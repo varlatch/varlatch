@@ -15,7 +15,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/db/schemadiff"
 )
 
-// What starts what schema versions 2 to 6 added to schema.sql: what comes
+// What starts what schema versions 2 to 9 added to schema.sql: what comes
 // before is the version before's schema (0.50.0-rc.1's is version 1, 0.50.0's
 // version 2, 0.50.2's version 3; CI's G6 job checks against a tag's own
 // file).
@@ -26,10 +26,12 @@ const (
 	v4Marker  = "\n-- One-time codes given (ADR-0061)"
 	v5Marker  = "\n-- OAuth connections"
 	v6Marker  = "\n-- Entry links (ADR-0063)"
-	// v7Marker is no section: schema version 8 widened approval_intents'
-	// operation CHECK in place (installation.upgrade, ADR-0065), so the
-	// version before it is the whole file with the CHECK as it was.
+	// v7Marker is no section of its own: schema version 8 widened
+	// approval_intents' operation CHECK in place (installation.upgrade,
+	// ADR-0065), so schema 7 is everything before v8Marker with the CHECK as
+	// it was.
 	v7Marker = ""
+	v8Marker = "\n-- Webhook URLs under the Organization KEK"
 )
 
 // The operation CHECK's end before schema version 8 and from it.
@@ -39,19 +41,24 @@ const (
 )
 
 // schemaBefore is schema.sql as released before marker's section, with
-// approval_intents' operation CHECK as it was before schema version 8.
+// approval_intents' operation CHECK as it was before schema version 8 for
+// every version before 8.
 func schemaBefore(t *testing.T, marker string) string {
 	t.Helper()
 	if !strings.Contains(schemaSQL, approvalOpsV8) {
 		t.Fatal("schema.sql has no installation.upgrade in approval_intents' operation CHECK")
 	}
-	s := schemaSQL
-	if marker != v7Marker {
-		i := strings.Index(schemaSQL, marker)
-		if i < 0 {
-			t.Fatalf("schema.sql has no section %q", marker)
-		}
-		s = schemaSQL[:i] + "\n"
+	cut := marker
+	if marker == v7Marker {
+		cut = v8Marker
+	}
+	i := strings.Index(schemaSQL, cut)
+	if i < 0 {
+		t.Fatalf("schema.sql has no section %q", cut)
+	}
+	s := schemaSQL[:i] + "\n"
+	if marker == v8Marker {
+		return s
 	}
 	return strings.Replace(s, approvalOpsV8, approvalOpsV7, 1)
 }
@@ -135,7 +142,7 @@ func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 // adds is a step of its own, never more of that one.
 func TestEveryEarlierVersionUpgrades(t *testing.T) {
 	ctx := context.Background()
-	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker}
+	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker}
 	if len(markers) != SchemaVersion-1 {
 		t.Fatalf("%d markers for schema version %d", len(markers), SchemaVersion)
 	}
@@ -160,7 +167,9 @@ func TestEveryEarlierVersionUpgrades(t *testing.T) {
 		// The new tables take rows, checked.
 		key := strings.Repeat("0f", 32)
 		exec(t, older, "INSERT INTO oidc_token_uses (token_key, used_at, expires_at) VALUES ('"+key+"', 1, 2)")
+		exec(t, older, "SELECT url_envelope FROM webhooks")
 		for _, bad := range []string{
+			"INSERT INTO webhooks (id, organization_id, url, secret_envelope, cursor_occurred_at, url_envelope) VALUES ('whk', 'org_none', 'https://a.test', '{}', 1, 'not json')",
 			"INSERT INTO oidc_token_uses (token_key, used_at, expires_at) VALUES ('" + key + "', 1, 2)",
 			"INSERT INTO oidc_token_uses (token_key, used_at, expires_at) VALUES ('jti', 1, 2)",
 			"INSERT INTO exercise_credentials (credential_id, oidc_binding_id) VALUES ('crd_none', 'oib_none')",

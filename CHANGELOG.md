@@ -113,6 +113,22 @@ fixes.
   id, the new binaries' SHA-256, the pre-upgrade snapshot's archive, the
   start and end times, and `source: host`. It has no actor and no
   Organization; Installation Admins see it in the installation's audit log.
+- **Webhook URLs are stored encrypted (the Go server only; database schema
+  9).** A webhook's URL may carry a token, so it now rests sealed under its
+  Organization's key, as its signing secret does. Every reader (the API,
+  delivery, the member review, the audit events' redaction) takes the URL
+  from its envelope. At each start, and on every delivery pass, `varlatchd`
+  seals the URL of every webhook that has none yet: existing ones, imported
+  ones, and ones a restore brings in. This release still keeps the
+  plaintext copy beside it, so the release before works after a rollback;
+  the next release removes it.
+
+### Upgrading
+
+- Schema 9 is rollback-safe: it adds one column. The container image
+  upgrades it at start; a systemd host runs `varlatch upgrade`. Rolling
+  back to 0.51.0 keeps every webhook working. A URL changed there is
+  sealed again when this release starts.
 
 ## 0.51.0 (2026-11-27)
 

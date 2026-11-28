@@ -246,4 +246,12 @@ CREATE INDEX approval_intents_expires ON approval_intents (expires_at);
 CREATE INDEX approval_intent_challenges_identity ON approval_intent_challenges (identity_id, created_at);
 CREATE INDEX approval_intent_challenges_intent ON approval_intent_challenges (intent_id);
 `},
+	// 9: webhook URLs under the Organization KEK. A new nullable column only,
+	// so rollback-safe: an older varlatchd never reads it, and url, which it
+	// reads and writes, stays filled. A URL it changes leaves an envelope of
+	// the old one, which this release seals again when it starts
+	// (webhooks.SealURLs).
+	{To: 9, CompatibleFrom: 1, SQL: `
+ALTER TABLE webhooks ADD COLUMN url_envelope TEXT CHECK (json_valid(url_envelope));
+`},
 }

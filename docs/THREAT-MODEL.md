@@ -148,6 +148,87 @@ replay or a suite named here does not exist.
 | Freezing an organization, lifting its freeze, changing a security control, and creating, checking, changing, re-keying or removing its audit export recheck the requester's `organization.manage` inside their transaction, on the single writer, whatever the controls' modes: a requester who lost it meanwhile is refused and nothing changes (a lift's approval stays unused). The refusal is audited once as `authorization.denied`, after the rollback, when at least one control is at `report` or `enforce` in the state read there (for a control change, the state before it); otherwise it records nothing, as before the controls. The operator's reset takes the same gate, so a request waiting for it decides on the state the reset committed. If the controls cannot be read there, the request still gets the same refusal | **SHIPPED GUARANTEE** | replay `security`; `server/freeze.TestOperatorUnfreezeAndReset`, `server/daemon.TestOperatorCommandsWaitForAnEffect`, `server/access.TestMemberAndProjectWritesRecheckTheGroup`. **Not proven by a Go test:** a concurrent demotion between the check and the transaction for each of these operations; they recheck through the same code |
 | Validation verdicts are value-derived, so `POST …/validate` evaluates an item only if the caller may read what the verdict describes: presence needs `config.metadata.read`, non-sensitive verdicts `config.value.read`, Secret verdicts `secret.reveal` including its Requirements (`secret.use` alone is not enough). Everything else is reported as not evaluated, with an authorization-derived reason only, and a partial evaluation is never valid. Validation decryption is audited before it happens (`secret.validated`/`value.validated`, `item@versionId`, no verdicts). Residual: a `secret.reveal` holder who can also change the Contract can probe by repeated activation, but can already read the value, and each probe is audited | **SHIPPED GUARANTEE** | replay `core` (validation by permission); `cmd/varlatch/internal/cli.TestValidationVectors`; `apps/web/test/validationSummary.test.ts` |
 
+### At rest: what the host's disk holds
+
+What a self-hosted installation keeps on disk, and what a copy of it gives.
+Paths are a systemd host's; in the container image the keys are under
+`/keys` and the configuration's directory is mounted read-only.
+
+**Encrypted:**
+
+- Every stored Value and Secret version: ciphertext under its own DEK,
+  wrapped by its Organization KEK, wrapped by the Root KEK (AES-256-GCM,
+  with associated data that binds each envelope to its purpose and record).
+- Under an Organization KEK as well: TOTP seeds and OAuth client secrets
+  (inside their Values), OAuth access and refresh tokens and PKCE
+  verifiers, webhook signing secrets, **webhook URLs** (schema version 9;
+  see the plaintext copy below), Platform Credentials, GitHub App private
+  keys, audit export credentials.
+- Under the Root KEK: the Organization KEKs, the KEK canary, and an audit
+  export's credential while a deleted organization's export drains.
+- Backup archives (`backups/*.vltbak`, an upgrade's
+  `upgrades/<id>/snapshot.vltbak`, and the root-owned copy of that
+  snapshot the upgrade keeps beside the binaries): sealed as a whole under
+  the Backup Encryption Key.
+
+**Hashed:** bearer credentials, browser sessions, setup, invite and
+recovery links, device sign-in codes, entry links and Capability secrets
+are stored as SHA-256 digests of 32 random bytes; approval bodies and
+idempotency bodies as HMACs keyed by the Root KEK.
+
+**Plaintext:**
+
+- In the database: names (Organizations, Projects, Environments, items),
+  Contracts (their defaults and examples included), Grants and other
+  authorization state, people's names and email addresses, session IP
+  addresses and user agents, passkeys' public keys, the audit log, sync
+  destinations and mappings, OAuth endpoints and client IDs, TOTP issuers
+  and accounts.
+- **A plaintext copy of every webhook URL**, which may embed a token, for
+  one release more. varlatchd reads a URL from its envelope, and seals the
+  URL of a row that has none when it starts and on every delivery pass,
+  but it still writes the plaintext `url` column beside it, so that the
+  release before, which reads only that column, works after a rollback.
+  The next release removes the plaintext copy. Audit events recorded
+  before webhook URLs were redacted in them may still hold a full URL.
+- In the data directory: the tailnet node's state (`tailnet/`, its private
+  keys), public HTTPS's ACME account key, certificate and private key
+  (`acme/`), the backups' status records, and **plain copies of the
+  database** while some operations run: a backup's snapshot
+  (`backups/.work-*`), a restore's (`.restore-work/`), an upgrade's
+  (`upgrades/<id>/db`, `upgrades/<id>/original`) and a reverse migration's
+  frozen copy. Each is removed when its operation ends, except a
+  rollback's `upgrades/<id>/original`, the database it replaced, kept 30
+  days ([Upgrading](operations/upgrade.md#what-is-kept)). All are 0600
+  in the 0700 data directory.
+- In `/etc/varlatch`: **the Root KEK and the backup key** (`root-kek`,
+  `backup-key`: root, 0600), the configuration (no secrets), setup's
+  journal (no key), the destinations file, the **bucket key**
+  (`writeCredentialsFile`, root and the service's group, 0640), and, until
+  the node has joined, the **tailnet auth key**.
+
+**What a copy gives:**
+
+- **A whole disk of a systemd host**, with the keys where setup puts them:
+  everything the installation holds. The Root KEK opens every envelope;
+  the backup key opens every local archive and upgrade snapshot; the tsnet
+  keys and the ACME key let the copy pose as the node and as the public
+  name until they are replaced; the bucket key can write to the bucket,
+  and, if it may read, download every archive the bucket keeps, older ones
+  included (so give it write access only:
+  [backups](operations/backup.md#scoping-destination-credentials-per-provider)).
+  The hashes do not give a sign-in. Keeping the two keys off that disk
+  (another volume, or a host that hands them in at start) is the
+  operator's choice; Varlatch does not do it.
+- **The data directory alone** (the keys elsewhere): no Value and no
+  envelope's content, but all the plaintext metadata above, any plain
+  database copy that is there, the tailnet node's keys and the public
+  certificate's key. Archives stay closed.
+- **One archive alone:** nothing without the backup key. With it, the
+  database as it was, under the same envelopes: the Root KEK is still
+  needed for any Value. An archive never holds the keys, the tailnet
+  state or the ACME material.
+
 ## 5. Explicit assumptions and non-guarantees
 
 These are the boundaries of the model. None of them is a bug.
