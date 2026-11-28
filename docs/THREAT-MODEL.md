@@ -185,11 +185,17 @@ idempotency bodies as HMACs keyed by the Root KEK.
   destinations and mappings, OAuth endpoints and client IDs, TOTP issuers
   and accounts.
 - **A plaintext copy of every webhook URL**, which may embed a token, for
-  one release more. varlatchd reads a URL from its envelope, and seals the
-  URL of a row that has none when it starts and on every delivery pass,
-  but it still writes the plaintext `url` column beside it, so that the
-  release before, which reads only that column, works after a rollback.
-  The next release removes the plaintext copy. Audit events recorded
+  one release more. varlatchd seals the URL of a row that has none when it
+  starts and on every delivery pass, but it still writes the plaintext
+  `url` column beside it, so that the release before, which reads only
+  that column, works after a rollback. Every reader opens the envelope and
+  refuses a URL whose envelope does not open; when the envelope opens to
+  another URL than `url`, it reads `url`, because only the release before
+  writes `url` alone, so `url` is the newer value, and the envelope is
+  sealed again. This gives no more to someone who can write the database
+  than before: `url` is written only by varlatchd, and anyone who can
+  write it could already clear the envelope. The next release removes the
+  plaintext copy, and the envelope becomes the only source. Audit events recorded
   before webhook URLs were redacted in them may still hold a full URL.
 - In the data directory: the tailnet node's state (`tailnet/`, its private
   keys), public HTTPS's ACME account key, certificate and private key

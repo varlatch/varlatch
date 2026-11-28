@@ -55,6 +55,10 @@ type Service struct {
 	Log    *slog.Logger
 	// client replaces the policy's client (tests only).
 	client *http.Client
+	// lastFull is when the delivery loop's last full seal pass completed
+	// (sealPass); trouble, what it last logged about unreadable URLs.
+	lastFull time.Time
+	trouble  urlTrouble
 }
 
 func (s *Service) store() *storage.DB { return s.Writer.Store }
@@ -371,7 +375,13 @@ func (s *Service) Create(ctx context.Context, req Request, org authz.Organizatio
 	if err != nil {
 		return Created{}, nil, err
 	}
-	sealedURL, err := SealURL(kek, org.ID, id, url)
+	// The envelope holds what url will (write.Text's form), so the two
+	// agree (URLOf); a URL write.Text refuses fails the job below.
+	toSeal := url
+	if t, err := write.Text(url); err == nil {
+		toSeal = t
+	}
+	sealedURL, err := SealURL(kek, org.ID, id, toSeal)
 	if err != nil {
 		return Created{}, nil, err
 	}
@@ -565,7 +575,7 @@ func (s *Service) Update(ctx context.Context, req Request, organizationID, webho
 		if err != nil {
 			return write.Response{}, err
 		}
-		sealedURL, err := SealURL(kek, organizationID, webhookID, url)
+		sealedURL, err := SealURL(kek, organizationID, webhookID, stored)
 		clear(kek)
 		if err != nil {
 			return write.Response{}, err

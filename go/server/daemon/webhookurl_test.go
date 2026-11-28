@@ -7,8 +7,10 @@ package daemon
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,7 +125,7 @@ func sealedAll(t *testing.T, in install, org string, all map[string][2]sql.NullS
 		if !v[1].Valid {
 			return false
 		}
-		got, err := urls.Of(context.Background(), org, id, "", v[1])
+		got, err := urls.Envelope(context.Background(), org, id, v[1].String)
 		if err != nil {
 			t.Fatalf("%s: %v", id, err)
 		}
@@ -208,6 +210,69 @@ func TestWebhookURLsAcrossARollback(t *testing.T) {
 	startSealed(t, in, org)
 	if again := webhookURLs(t, in); again["whk_old"] != after["whk_old"] || again["whk_new"] != after["whk_new"] {
 		t.Fatal("a start with nothing to seal wrote an envelope again")
+	}
+}
+
+// `admin outbound check` reads a webhook's URL as every reader does: the
+// Root KEK read from the configured file once a row has an envelope (and
+// held against the canary), url by the reader rule; a wrong Root KEK or
+// an envelope that does not open fails the check, never read by url alone.
+func TestAdminOutboundCheckReadsSealedURLs(t *testing.T) {
+	in := newInstall(t, "backup_interval = off\n")
+	start(t, in).stop(t)
+	rootKEK := installRootKEK(t, in)
+	var org string
+	withStore(t, in, func(ctx context.Context, w *write.Writer) {
+		if err := w.Store.Write(ctx, func(tx *storage.Tx) error {
+			_, err := tx.ExecContext(ctx, `INSERT INTO identities (id, kind, name) VALUES ('idn_a', 'human', 'Alice')`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		o, err := orgs.Create(ctx, w, rootKEK, "idn_a", "acme", "Acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		org = o.ID
+	})
+	if _, err := sqlExec(t, in, previousInsertWebhook, "whk_s", org, "http://127.0.0.1:9/hook?token=one", nil, "{}", "idn_a", 1, 1, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	startSealed(t, in, org)
+	check := func() (int, string, string) {
+		t.Helper()
+		return runAdmin(t, "outbound", "check", "--config", in.conf)
+	}
+	if code, out, errOut := check(); code != ExitFailure || !strings.Contains(out, "acme  webhook  whk_s  http://127.0.0.1:9  ") {
+		t.Fatalf("sealed: %d %q %q", code, out, errOut)
+	}
+	// The release before changed url: url is read.
+	if _, err := sqlExec(t, in, previousUpdateWebhook, "http://127.0.0.2:9/changed?token=two", nil, 2, "whk_s"); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := check(); code != ExitFailure || !strings.Contains(out, "acme  webhook  whk_s  http://127.0.0.2:9  ") {
+		t.Fatalf("stale envelope: %d %q %q", code, out, errOut)
+	}
+	// Another Root KEK: refused by the canary.
+	good, err := os.ReadFile(in.kekFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(in.kekFile, []byte(hex.EncodeToString(envelope.GenerateKey())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := check(); code != ExitFailure || !strings.Contains(errOut, "canary") || strings.Contains(out, "whk_s") {
+		t.Fatalf("another Root KEK: %d %q %q", code, out, errOut)
+	}
+	if err := os.WriteFile(in.kekFile, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An envelope that does not open.
+	if _, err := sqlExec(t, in, `UPDATE webhooks SET url_envelope = '{"formatVersion":1}' WHERE id = 'whk_s'`); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := check(); code != ExitFailure || !strings.Contains(errOut, "whk_s") || strings.Contains(out, "127.0.0.2") {
+		t.Fatalf("an envelope that does not open: %d %q %q", code, out, errOut)
 	}
 }
 

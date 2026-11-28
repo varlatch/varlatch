@@ -80,7 +80,7 @@ func TestRunCheck(t *testing.T) {
 	dns := checkDNS()
 	p := New(nil, Options{Resolve: dns.resolve})
 	now := func() time.Time { return time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC) }
-	r, err := p.RunCheck(context.Background(), reader, "", now)
+	r, err := p.RunCheck(context.Background(), reader, nil, "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestRunCheck(t *testing.T) {
 	}
 	// One Organization (by slug), and an allow list that opens it.
 	entries, _ := ParseAllow("private.test,private.test:8443,10.0.0.9/32")
-	r, _ = New(entries, Options{Resolve: dns.resolve}).RunCheck(context.Background(), reader, "acme", now)
+	r, _ = New(entries, Options{Resolve: dns.resolve}).RunCheck(context.Background(), reader, nil, "acme", now)
 	if len(r.Destinations) != 7 || r.Suggested != nil || r.ExitCode != 1 || len(r.Apart) != 1 {
 		t.Errorf("acme with an allow list: %d destinations, suggested %v, exit %d, apart %v", len(r.Destinations), r.Suggested, r.ExitCode, r.Apart)
 	}
@@ -128,7 +128,7 @@ func TestRunCheck(t *testing.T) {
 		t.Errorf("%s", strings.Join(r.Lines(), "\n"))
 	}
 	// Nothing configured: exit 0, and the line that says so.
-	if r, _ := p.RunCheck(context.Background(), nil, "", now); r.ExitCode != 0 || !strings.Contains(strings.Join(r.Lines(), "\n"), "No destinations configured.") {
+	if r, _ := p.RunCheck(context.Background(), nil, nil, "", now); r.ExitCode != 0 || !strings.Contains(strings.Join(r.Lines(), "\n"), "No destinations configured.") {
 		t.Errorf("no database: %+v", r)
 	}
 }
@@ -144,7 +144,7 @@ func TestRunAdminCheck(t *testing.T) {
 	dns.set("api.github.com", v4("140.82.121.6"))
 	p := New(nil, Options{Resolve: dns.resolve})
 	now := func() time.Time { return time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC) }
-	r, err := p.RunAdminCheck(context.Background(), reader, "", now)
+	r, err := p.RunAdminCheck(context.Background(), reader, nil, "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,12 +167,12 @@ func TestRunAdminCheck(t *testing.T) {
 		t.Errorf("the lines:\n%s", lines)
 	}
 	// RunCheck (the API's report) leaves them out.
-	if r, _ := p.RunCheck(context.Background(), reader, "", now); len(r.Destinations) != 8 {
+	if r, _ := p.RunCheck(context.Background(), reader, nil, "", now); len(r.Destinations) != 8 {
 		t.Errorf("RunCheck lists %d destinations", len(r.Destinations))
 	}
 	// Refused: suggested, and exit 1, with nothing else refused.
 	dns.set("api.github.com", v4("10.1.2.3"))
-	r, err = New(nil, Options{Resolve: dns.resolve}).RunAdminCheck(context.Background(), reader, "beta", now)
+	r, err = New(nil, Options{Resolve: dns.resolve}).RunAdminCheck(context.Background(), reader, nil, "beta", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestRunAdminCheck(t *testing.T) {
 		r.Suggested == nil || *r.Suggested != "private.test,api.github.com" || r.ExitCode != 1 {
 		t.Errorf("beta, GitHub's API private: %+v, suggested %v", r.Destinations, r.Suggested)
 	}
-	if r, err := p.RunAdminCheck(context.Background(), nil, "", now); err != nil || len(r.Destinations) != 0 || r.ExitCode != 0 {
+	if r, err := p.RunAdminCheck(context.Background(), nil, nil, "", now); err != nil || len(r.Destinations) != 0 || r.ExitCode != 0 {
 		t.Errorf("no database: %+v %v", r, err)
 	}
 }
@@ -219,7 +219,7 @@ func TestSharedCheck(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			reports[i], _ = p.SharedCheck(context.Background(), reader, "", now)
+			reports[i], _ = p.SharedCheck(context.Background(), reader, nil, "", now)
 		}()
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -234,19 +234,19 @@ func TestSharedCheck(t *testing.T) {
 			t.Fatalf("a shared report: %d destinations", len(r.Destinations))
 		}
 	}
-	p.SharedCheck(context.Background(), reader, "", now)
+	p.SharedCheck(context.Background(), reader, nil, "", now)
 	if lookups.Load() != 4 {
 		t.Error("a scan within its TTL was not reused")
 	}
 	mu.Lock()
 	clock = clock.Add(ScanTTL)
 	mu.Unlock()
-	p.SharedCheck(context.Background(), reader, "", now)
+	p.SharedCheck(context.Background(), reader, nil, "", now)
 	if lookups.Load() != 8 {
 		t.Errorf("after the TTL: %d lookups", lookups.Load())
 	}
 	// Another Organization is another scan.
-	p.SharedCheck(context.Background(), reader, "beta", now)
+	p.SharedCheck(context.Background(), reader, nil, "beta", now)
 	if lookups.Load() != 9 {
 		t.Errorf("beta's scan: %d lookups", lookups.Load())
 	}

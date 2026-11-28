@@ -249,8 +249,8 @@ CREATE INDEX approval_intent_challenges_intent ON approval_intent_challenges (in
 	// 9: webhook URLs under the Organization KEK. A new nullable column only,
 	// so rollback-safe: an older varlatchd never reads it, and url, which it
 	// reads and writes, stays filled. A URL it changes leaves an envelope of
-	// the old one, which this release seals again when it starts
-	// (webhooks.SealURLs).
+	// the old one: this release reads url then (webhooks.URLOf), and seals
+	// it again when it starts (webhooks.SealURLs).
 	{To: 9, CompatibleFrom: 1, SQL: `
 ALTER TABLE webhooks ADD COLUMN url_envelope TEXT CHECK (json_valid(url_envelope));
 `},

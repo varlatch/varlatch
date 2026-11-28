@@ -211,8 +211,10 @@ type OrganizationWebhooksRow struct {
 // integrationstepup.ts' readWebhook; ADR-0016, ADR-0029 section 8,
 // ADR-0051 Decision 9, ADR-0057; ADR-0059 step 4.7b). Every time written
 // is varlatchd's clock, passed in. event_types is a JSON array of strings,
-// or NULL for every event. The URL is url_envelope's (schema version 8),
-// and url's only while that is NULL (webhooks.URLs); both are written.
+// or NULL for every event. Both forms of the URL are written at once:
+// url and url_envelope (schema version 8); webhooks.URLOf reads them (url
+// while the envelope is NULL or opens to another URL, never past an
+// envelope that does not open).
 // listWebhooks: the live webhooks, oldest first.
 func (q *Queries) OrganizationWebhooks(ctx context.Context, organizationID string) ([]OrganizationWebhooksRow, error) {
 	rows, err := q.db.QueryContext(ctx, organizationWebhooks, organizationID)
@@ -335,6 +337,56 @@ func (q *Queries) StoredWebhookURL(ctx context.Context, arg StoredWebhookURLPara
 	var i StoredWebhookURLRow
 	err := row.Scan(&i.Url, &i.UrlEnvelope)
 	return i, err
+}
+
+const unsealedWebhookURLsAfter = `-- name: UnsealedWebhookURLsAfter :many
+SELECT w.id, w.organization_id, w.url, w.url_envelope, o.wrapped_org_kek
+FROM webhooks w JOIN organizations o ON o.id = w.organization_id
+WHERE w.id > ?1 AND w.url_envelope IS NULL ORDER BY w.id LIMIT ?2
+`
+
+type UnsealedWebhookURLsAfterParams struct {
+	After string
+	Batch int64
+}
+
+type UnsealedWebhookURLsAfterRow struct {
+	ID             string
+	OrganizationID string
+	Url            string
+	UrlEnvelope    sql.NullString
+	WrappedOrgKek  sql.NullString
+}
+
+// SealURLs' fast batch (a pass that is not full): WebhookURLsAfter's rows
+// with no envelope only.
+func (q *Queries) UnsealedWebhookURLsAfter(ctx context.Context, arg UnsealedWebhookURLsAfterParams) ([]UnsealedWebhookURLsAfterRow, error) {
+	rows, err := q.db.QueryContext(ctx, unsealedWebhookURLsAfter, arg.After, arg.Batch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UnsealedWebhookURLsAfterRow
+	for rows.Next() {
+		var i UnsealedWebhookURLsAfterRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrganizationID,
+			&i.Url,
+			&i.UrlEnvelope,
+			&i.WrappedOrgKek,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateWebhook = `-- name: UpdateWebhook :one

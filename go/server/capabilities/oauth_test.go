@@ -1763,7 +1763,7 @@ func TestTheAdminCheckListsEndpoints(t *testing.T) {
 	w := newOAuthWorld(t)
 	w.names["private.example"] = "10.0.0.9"
 	w.create(nil)
-	r, err := w.policy.RunAdminCheck(context.Background(), w.store.Reader(), "cap", w.now)
+	r, err := w.policy.RunAdminCheck(context.Background(), w.store.Reader(), nil, "cap", w.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1774,7 +1774,7 @@ func TestTheAdminCheckListsEndpoints(t *testing.T) {
 	if !slices.Equal(got, []string{"oauth-connection idp.example public"}) {
 		t.Errorf("%q", got)
 	}
-	if r, err := w.policy.RunCheck(context.Background(), w.store.Reader(), "cap", w.now); err != nil || len(r.Destinations) != 0 {
+	if r, err := w.policy.RunCheck(context.Background(), w.store.Reader(), nil, "cap", w.now); err != nil || len(r.Destinations) != 0 {
 		t.Errorf("%v, %v", r.Destinations, err)
 	}
 }

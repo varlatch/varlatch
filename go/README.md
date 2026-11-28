@@ -1493,15 +1493,27 @@ of `<seconds>.<body>` with the webhook's secret).
 - **The URL rests sealed too** (schema version 8, Go only,
   `webhooks/url.go`): `url_envelope`, under the Organization KEK
   (`webhook-url`, bound to the Organization and the webhook). Create and
-  update write it and the plaintext `url`, which the release before reads
-  after a rollback; every reader (`List`, the update's read, delivery,
-  `people.MemberReview`'s host) takes the envelope, and `url` only for a row
-  with none. `SealURLs` runs first in every delivery pass, so at start and
-  after a restore or a migration: it seals each row with no envelope, or
-  one that does not hold its `url` (an older release changed the URL),
-  in batches whose writes hold only while the row is as read; one that
-  does not open is reported and left. A reverse carries `url`, and the
-  migration check opens every envelope against it (`check.TargetOnlyClassNames`).
+  update write it and the plaintext `url` in one statement, which the
+  release before reads after a rollback. Every reader (`List`, the
+  update's read, delivery, `people.MemberReview`'s host, and the outbound
+  check through `outbound.WebhookURLs`: the dashboard's pages with the
+  server's Root KEK, `varlatchd admin outbound check` with the Root KEK
+  file, read once a row has an envelope and held against the canary)
+  applies one rule, `webhooks.URLOf`: no envelope, `url`; an envelope that
+  does not open, an error; one that opens, `url`, since the two differ only
+  when an older release changed `url` after a rollback, so `url` is the
+  newer value (an empty `url`, which no writer writes, reads the
+  envelope's, so the next release may blank `url` and still roll back to
+  this one). The next release drops `url`, and the envelope is the only
+  source. The seal pass runs first in every delivery pass: on the first
+  pass and then hourly (`FullCompareInterval`) it is full, opening every
+  envelope and sealing again each one of another URL than `url`; between
+  those it reads only the rows with no envelope (after a restore or a
+  migration), decrypting nothing. Each batch's writes hold only while the
+  row is as read; an envelope that does not open is left, and logged once
+  per webhook and kind of trouble, by the pass or by delivery (in memory),
+  and once when it reads again. A reverse carries `url`, and the migration
+  check opens every envelope against it (`check.TargetOnlyClassNames`).
 - **Delivery.** A pass at once, then every 30 seconds
   (feature-parity decision 10), skipped while the maintenance admission
   is closed. Per live webhook of a live Organization, not suspended by a

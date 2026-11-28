@@ -2,8 +2,10 @@
 -- integrationstepup.ts' readWebhook; ADR-0016, ADR-0029 section 8,
 -- ADR-0051 Decision 9, ADR-0057; ADR-0059 step 4.7b). Every time written
 -- is varlatchd's clock, passed in. event_types is a JSON array of strings,
--- or NULL for every event. The URL is url_envelope's (schema version 8),
--- and url's only while that is NULL (webhooks.URLs); both are written.
+-- or NULL for every event. Both forms of the URL are written at once:
+-- url and url_envelope (schema version 8); webhooks.URLOf reads them (url
+-- while the envelope is NULL or opens to another URL, never past an
+-- envelope that does not open).
 
 -- name: OrganizationWebhooks :many
 -- listWebhooks: the live webhooks, oldest first.
@@ -35,6 +37,13 @@ WHERE id = sqlc.arg(id) RETURNING version, updated_at;
 SELECT w.id, w.organization_id, w.url, w.url_envelope, o.wrapped_org_kek
 FROM webhooks w JOIN organizations o ON o.id = w.organization_id
 WHERE w.id > sqlc.arg(after) ORDER BY w.id LIMIT sqlc.arg(batch);
+
+-- name: UnsealedWebhookURLsAfter :many
+-- SealURLs' fast batch (a pass that is not full): WebhookURLsAfter's rows
+-- with no envelope only.
+SELECT w.id, w.organization_id, w.url, w.url_envelope, o.wrapped_org_kek
+FROM webhooks w JOIN organizations o ON o.id = w.organization_id
+WHERE w.id > sqlc.arg(after) AND w.url_envelope IS NULL ORDER BY w.id LIMIT sqlc.arg(batch);
 
 -- name: SealWebhookURL :execrows
 -- SealURLs' write: the envelope of the URL the pass read, only while the

@@ -4,6 +4,8 @@ package outbound
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -22,7 +24,26 @@ import (
 // refused ones. It reads only webhooks, platform_connections,
 // oidc_bindings, OAuth connections' endpoints and the Organizations' slugs, and makes DNS lookups only,
 // never an HTTP request: an OIDC issuer's jwks_uri is known only from its
-// discovery document, so it is checked when it connects.
+// discovery document, so it is checked when it connects. A webhook's URL
+// is read as every other reader reads it (WebhookURLs: webhooks.URLOf,
+// under its Organization's KEK), never from url alone.
+
+// URLReader reads webhooks' URLs in one snapshot (webhooks.URLs): Of by
+// the reader rule, from a row's url (plain) and url_envelope (sealed);
+// Close clears its keys.
+type URLReader interface {
+	Of(ctx context.Context, organizationID, webhookID, plain string, sealed sql.NullString) (string, error)
+	Close()
+}
+
+// WebhookURLs makes the URLReader of the check's snapshot (db), the first
+// time a webhook's row has an envelope (webhooks.URLReader). nil reads a
+// row with no envelope only: one with one is an error.
+type WebhookURLs func(db query.DBTX) (URLReader, error)
+
+// errNoURLReader is a webhook with an envelope met by a check given no
+// WebhookURLs.
+var errNoURLReader = errors.New("a webhook's URL is sealed under its Organization KEK, and this check has no Root KEK to read it")
 
 // Kind is a destination's kind.
 type Kind string
@@ -168,9 +189,12 @@ type row struct {
 	id                           string
 	name                         *string
 	url                          string
+	// sealed is a webhook's url_envelope (url is its url column until
+	// liveDestinations reads it).
+	sealed sql.NullString
 }
 
-func liveDestinations(ctx context.Context, db query.DBTX, org string) ([]row, error) {
+func liveDestinations(ctx context.Context, db query.DBTX, urls WebhookURLs, org string) ([]row, error) {
 	if db == nil {
 		return nil, nil
 	}
@@ -194,12 +218,40 @@ func liveDestinations(ctx context.Context, db query.DBTX, org string) ([]row, er
 		}
 		return rs.Err()
 	}
-	if err := scan(`SELECT w.organization_id, o.slug, w.id, w.url FROM webhooks w JOIN organizations o ON o.id = w.organization_id
+	if err := scan(`SELECT w.organization_id, o.slug, w.id, w.url, w.url_envelope FROM webhooks w JOIN organizations o ON o.id = w.organization_id
 		WHERE w.revoked_at IS NULL AND o.deleted_at IS NULL`+filter+` ORDER BY o.slug, w.created_at, w.id`, func(r *row, _ []any) []any {
 		r.kind = KindWebhook
-		return []any{&r.organizationID, &r.organization, &r.id, &r.url}
+		return []any{&r.organizationID, &r.organization, &r.id, &r.url, &r.sealed}
 	}); err != nil {
 		return nil, err
+	}
+	// The webhooks' URLs as every reader takes them, once the scan is done
+	// (the reader queries the same snapshot).
+	var reader URLReader
+	defer func() {
+		if reader != nil {
+			reader.Close()
+		}
+	}()
+	for i := range rows {
+		r := &rows[i]
+		if !r.sealed.Valid {
+			continue
+		}
+		if reader == nil {
+			if urls == nil {
+				return nil, errNoURLReader
+			}
+			var err error
+			if reader, err = urls(db); err != nil {
+				return nil, err
+			}
+		}
+		url, err := reader.Of(ctx, r.organizationID, r.id, r.url, r.sealed)
+		if err != nil {
+			return nil, err
+		}
+		r.url = url
 	}
 	if err := scan(`SELECT c.organization_id, o.slug, c.id, c.name, c.platform, c.base_identity FROM platform_connections c
 		JOIN organizations o ON o.id = c.organization_id
@@ -310,8 +362,9 @@ const rowsAtOnce = 8
 
 // RunCheck is outboundCheck: DNS lookups and the policy's decisions, for
 // every live destination (org: an Organization's id or slug, "" for all).
-func (p *Policy) RunCheck(ctx context.Context, db query.DBTX, org string, now func() time.Time) (Report, error) {
-	rows, err := liveDestinations(ctx, db, org)
+// urls reads the webhooks' URLs (WebhookURLs).
+func (p *Policy) RunCheck(ctx context.Context, db query.DBTX, urls WebhookURLs, org string, now func() time.Time) (Report, error) {
+	rows, err := liveDestinations(ctx, db, urls, org)
 	if err != nil {
 		return Report{}, err
 	}
@@ -323,8 +376,8 @@ func (p *Policy) RunCheck(ctx context.Context, db query.DBTX, org string, now fu
 // scan (GitHub's API resolved once, and in the suggestion when refused):
 // `varlatchd admin outbound check` lists them, the API's report keeps the
 // kinds it documents.
-func (p *Policy) RunAdminCheck(ctx context.Context, db query.DBTX, org string, now func() time.Time) (Report, error) {
-	rows, err := liveDestinations(ctx, db, org)
+func (p *Policy) RunAdminCheck(ctx context.Context, db query.DBTX, urls WebhookURLs, org string, now func() time.Time) (Report, error) {
+	rows, err := liveDestinations(ctx, db, urls, org)
 	if err != nil {
 		return Report{}, err
 	}
@@ -475,7 +528,7 @@ type scans struct {
 // already running for the same policy and Organization (or the whole
 // installation) is shared, and a finished one is reused for ScanTTL. A
 // failed scan is never kept.
-func (p *Policy) SharedCheck(ctx context.Context, db query.DBTX, org string, now func() time.Time) (Report, error) {
+func (p *Policy) SharedCheck(ctx context.Context, db query.DBTX, urls WebhookURLs, org string, now func() time.Time) (Report, error) {
 	s := &p.scans
 	s.mu.Lock()
 	if s.kept == nil {
@@ -499,7 +552,7 @@ func (p *Policy) SharedCheck(ctx context.Context, db query.DBTX, org string, now
 	s.kept[org] = sc
 	s.order = append(s.order, org)
 	s.mu.Unlock()
-	sc.report, sc.err = p.RunCheck(context.WithoutCancel(ctx), db, org, now)
+	sc.report, sc.err = p.RunCheck(context.WithoutCancel(ctx), db, urls, org, now)
 	s.mu.Lock()
 	if sc.err != nil {
 		if s.kept[org] == sc {

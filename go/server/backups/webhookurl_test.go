@@ -84,7 +84,7 @@ func TestRestoreCarriesWebhookURLs(t *testing.T) {
 			t.Errorf("%s: still no envelope", id)
 			continue
 		}
-		if got, err := urls.Of(ctx, org.ID, id, "", sealed); err != nil || got != url {
+		if got, err := urls.Envelope(ctx, org.ID, id, sealed.String); err != nil || got != url {
 			t.Errorf("%s: the envelope holds %q (%v), url %q", id, got, err, url)
 		}
 	}

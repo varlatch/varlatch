@@ -73,7 +73,12 @@ func (s *Service) DeliverOnce(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := s.deliverOne(ctx, h); err != nil && ctx.Err() == nil {
+		var unreadable *URLError
+		switch err := s.deliverOne(ctx, h); {
+		case err == nil || ctx.Err() != nil:
+		case errors.As(err, &unreadable):
+			s.trouble.report(s.log(), unreadable)
+		default:
 			s.log().Error("webhook delivery failed", "webhook", h.ID, "error", err)
 		}
 	}
@@ -208,13 +213,13 @@ func (s *Service) deliverOne(ctx context.Context, h query.DeliverableWebhooksRow
 	if err != nil {
 		return err
 	}
-	// The URL is its envelope's; url only while the row has none.
-	target := h.Url
-	if h.UrlEnvelope.Valid {
-		if target, err = OpenURL(kek, h.OrganizationID, h.ID, h.UrlEnvelope.String); err != nil {
-			return err
-		}
+	// The URL by the reader rule (URLOf): an envelope that does not open
+	// is reported once (urlTrouble), not on every pass.
+	target, _, err := URLOf(kek, h.OrganizationID, h.ID, h.Url, h.UrlEnvelope)
+	if err != nil {
+		return err
 	}
+	s.trouble.read(s.log(), webhookKey(h.ID))
 	events := make([]any, len(rows))
 	for i, r := range rows {
 		if events[i], err = audit.Serialize(r); err != nil {
@@ -316,14 +321,12 @@ func (s *Service) pass(ctx context.Context, admit func() (func(), bool)) {
 		}
 		defer leave()
 	}
-	// The URLs first (SealURLs): the first pass is at start, and a later one
-	// seals what a restore or a migration brought in. A failure is logged,
-	// and delivery goes on: a row with no envelope is read by its url.
-	if n, err := SealURLs(ctx, s.Writer, s.RootKEK); err != nil && ctx.Err() == nil {
-		s.log().Error("cannot seal every webhook URL under its Organization KEK; tried again on the next pass", "sealed", n, "error", err)
-	} else if n > 0 {
-		s.log().Info("sealed webhook URLs under their Organization KEK", "webhooks", n)
-	}
+	// The URLs first (sealPass): the first pass is at start and full, a
+	// later one seals what a restore or a migration brought in, and one an
+	// hour holds every envelope against url again. A failure is logged,
+	// and delivery goes on: a row with no envelope, or a stale one, is read
+	// by its url.
+	s.sealPass(ctx)
 	if err := s.DeliverOnce(ctx); err != nil && ctx.Err() == nil {
 		s.log().Error("webhook loop error", "error", err)
 	}

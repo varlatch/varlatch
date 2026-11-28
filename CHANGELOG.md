@@ -116,19 +116,25 @@ fixes.
 - **Webhook URLs are stored encrypted (the Go server only; database schema
   9).** A webhook's URL may carry a token, so it now rests sealed under its
   Organization's key, as its signing secret does. Every reader (the API,
-  delivery, the member review, the audit events' redaction) takes the URL
-  from its envelope. At each start, and on every delivery pass, `varlatchd`
-  seals the URL of every webhook that has none yet: existing ones, imported
-  ones, and ones a restore brings in. This release still keeps the
-  plaintext copy beside it, so the release before works after a rollback;
-  the next release removes it.
+  delivery, the member review, the audit events' redaction, the outbound
+  destinations check in the dashboard and in `varlatchd admin outbound
+  check`) opens the envelope and refuses a URL whose envelope does not
+  open. At each start, and on every delivery pass, `varlatchd` seals the
+  URL of every webhook that has none yet: existing ones, imported ones, and
+  ones a restore brings in. This release still keeps the plaintext copy
+  beside it, so the release before works after a rollback; while both
+  exist, the plaintext copy is the URL read, and the envelope is sealed
+  again when it holds another one. The next release removes the plaintext
+  copy, and the envelope becomes the only source.
 
 ### Upgrading
 
 - Schema 9 is rollback-safe: it adds one column. The container image
   upgrades it at start; a systemd host runs `varlatch upgrade`. Rolling
-  back to 0.51.0 keeps every webhook working. A URL changed there is
-  sealed again when this release starts.
+  back to 0.51.0 keeps every webhook working. A URL changed there is the
+  one this release reads, and is sealed again when this release starts.
+  `varlatchd admin outbound check` reads the Root KEK file once a webhook
+  URL is sealed, as the other offline admin commands do.
 
 ## 0.51.0 (2026-11-27)
 
