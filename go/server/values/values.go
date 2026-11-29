@@ -57,10 +57,10 @@ var Purposes = []string{"scan", "export"}
 
 // Service serves the read path.
 type Service struct {
-	store   *storage.DB
-	rootKEK []byte
-	log     *slog.Logger
-	now     func() time.Time
+	store    *storage.DB
+	rootKeys *envelope.KeyRing
+	log      *slog.Logger
+	now      func() time.Time
 
 	// The report counts queued after responses (securityreport.ts
 	// queueAccessCount): bounded, best effort.
@@ -91,12 +91,16 @@ type Options struct {
 	// Tokens refreshes OAuth connections (ADR-0062); without it an exercise
 	// gives the access tokens there are.
 	Tokens Tokens
+	// RootKeys holds the loaded Root KEK versions (ADR-0066); when nil, the
+	// rootKEK slice passed to New is used as version 1.
+	RootKeys *envelope.KeyRing
 }
 
 // maxQueuedCounts is ACCESS_COUNTS.maxQueued: counts beyond it are dropped.
 const maxQueuedCounts = 1000
 
-// New returns the read path over store, opening values with rootKEK.
+// New returns the read path over store, opening values with rootKEK (or
+// opts.RootKeys when set).
 func New(store *storage.DB, rootKEK []byte, opts Options) *Service {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
@@ -104,7 +108,7 @@ func New(store *storage.DB, rootKEK []byte, opts Options) *Service {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &Service{store: store, rootKEK: rootKEK, log: opts.Log, now: opts.Now, pending: make(chan struct{}, maxQueuedCounts),
+	return &Service{store: store, rootKeys: envelope.EnsureKeyRing(opts.RootKeys, rootKEK), log: opts.Log, now: opts.Now, pending: make(chan struct{}, maxQueuedCounts),
 		approvals: opts.Approvals, gates: opts.Gates, admit: opts.Admit, tokens: opts.Tokens}
 }
 
@@ -181,13 +185,14 @@ type contractDoc struct {
 
 // State is everything a retrieval read, from one snapshot (CapturedState).
 type State struct {
-	Now        int64 // microseconds: the snapshot's time, the request's only clock
-	Org        authz.Organization
-	wrappedKEK sql.NullString
-	Project    query.LiveProjectRow
-	Env        query.LiveEnvironmentRow
-	revision   *query.ProjectContractRevisionRow
-	contract   *contractDoc
+	Now               int64 // microseconds: the snapshot's time, the request's only clock
+	Org               authz.Organization
+	wrappedKEK        sql.NullString
+	wrappedKEKVersion int64
+	Project           query.LiveProjectRow
+	Env               query.LiveEnvironmentRow
+	revision          *query.ProjectContractRevisionRow
+	contract          *contractDoc
 	// Items are the values. Every path that delivers values reads them from
 	// here, so none of them can deliver a seed.
 	Items []Item
@@ -377,6 +382,7 @@ func capture(ctx context.Context, db query.DBTX, st *State, now int64, wants fun
 		return err
 	}
 	st.wrappedKEK = org.WrappedOrgKek
+	st.wrappedKEKVersion = org.RootKekVersion
 	if st.Project.ActiveContractRevisionID.Valid {
 		rev, err := q.ProjectContractRevision(ctx, query.ProjectContractRevisionParams{ID: st.Project.ActiveContractRevisionID.String, ProjectID: st.Project.ID})
 		if errors.Is(err, sql.ErrNoRows) {
@@ -601,7 +607,7 @@ func (s *Service) orgKEK(st *State) ([]byte, error) {
 	if err := json.Unmarshal([]byte(st.wrappedKEK.String), &wrapped); err != nil {
 		return nil, fmt.Errorf("values: the wrapped KEK of %s is not an envelope: %w", st.Org.ID, err)
 	}
-	return envelope.UnwrapOrgKEK(s.rootKEK, wrapped, st.Org.ID)
+	return s.rootKeys.UnwrapOrgKEK(wrapped, st.Org.ID, st.wrappedKEKVersion)
 }
 
 // beforeAudit runs in the audit's write job, before its events.

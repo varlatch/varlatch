@@ -33,6 +33,7 @@ type Service struct {
 	Writer    *write.Writer
 	Approvals *auth.Service
 	RootKEK   []byte
+	RootKeys  *envelope.KeyRing
 	// Policy is the outbound policy: every request to a destination goes
 	// through its audit_export client, and the endpoint is checked before
 	// anything is held.
@@ -48,6 +49,25 @@ type Service struct {
 	Log *slog.Logger
 	// Hooks are the worker's test-only fault injection.
 	Hooks Hooks
+}
+
+func (s *Service) keys() *envelope.KeyRing { return envelope.EnsureKeyRing(s.RootKeys, s.RootKEK) }
+
+func (s *Service) activeDrainKey(ctx context.Context, db query.DBTX) ([]byte, error) {
+	ring := s.keys()
+	inst, err := query.New(db).GetInstallation(ctx)
+	if err == nil {
+		k, ok := ring.Key(inst.RootKekVersion)
+		if !ok {
+			return nil, fmt.Errorf("auditexport: %w", envelope.ErrVersionNotLoaded(inst.RootKekVersion))
+		}
+		return k, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	_, k := ring.Active()
+	return k, nil
 }
 
 func (s *Service) now() time.Time {
@@ -182,7 +202,7 @@ func (s *Service) orgKEK(ctx context.Context, db query.DBTX, organizationID stri
 	if err := json.Unmarshal([]byte(o.WrappedOrgKek.String), &env); err != nil {
 		return nil, err
 	}
-	return envelope.UnwrapOrgKEK(s.RootKEK, env, organizationID)
+	return s.keys().UnwrapOrgKEK(env, organizationID, o.RootKekVersion)
 }
 
 // sealCredential is encryptAuditExportCredential of the key's JSON.

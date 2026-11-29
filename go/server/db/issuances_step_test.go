@@ -32,6 +32,7 @@ const (
 	// it was.
 	v7Marker = ""
 	v8Marker = "\n-- Webhook URLs under the Organization KEK"
+	v9Marker = "\n-- Root KEK versions (ADR-0066 Decision 1a)"
 )
 
 // The operation CHECK's end before schema version 8 and from it.
@@ -57,7 +58,7 @@ func schemaBefore(t *testing.T, marker string) string {
 		t.Fatalf("schema.sql has no section %q", cut)
 	}
 	s := schemaSQL[:i] + "\n"
-	if marker == v8Marker {
+	if marker == v8Marker || marker == v9Marker {
 		return s
 	}
 	return strings.Replace(s, approvalOpsV8, approvalOpsV7, 1)
@@ -142,7 +143,7 @@ func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 // adds is a step of its own, never more of that one.
 func TestEveryEarlierVersionUpgrades(t *testing.T) {
 	ctx := context.Background()
-	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker}
+	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker}
 	if len(markers) != SchemaVersion-1 {
 		t.Fatalf("%d markers for schema version %d", len(markers), SchemaVersion)
 	}

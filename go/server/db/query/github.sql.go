@@ -86,14 +86,15 @@ func (q *Queries) CreateGitHubAppRegistration(ctx context.Context, arg CreateGit
 }
 
 const createOrganization = `-- name: CreateOrganization :exec
-INSERT INTO organizations (id, slug, name, wrapped_org_kek) VALUES (?, ?, ?, ?)
+INSERT INTO organizations (id, slug, name, wrapped_org_kek, root_kek_version) VALUES (?, ?, ?, ?, ?)
 `
 
 type CreateOrganizationParams struct {
-	ID            string
-	Slug          string
-	Name          string
-	WrappedOrgKek sql.NullString
+	ID             string
+	Slug           string
+	Name           string
+	WrappedOrgKek  sql.NullString
+	RootKekVersion int64
 }
 
 func (q *Queries) CreateOrganization(ctx context.Context, arg CreateOrganizationParams) error {
@@ -102,6 +103,7 @@ func (q *Queries) CreateOrganization(ctx context.Context, arg CreateOrganization
 		arg.Slug,
 		arg.Name,
 		arg.WrappedOrgKek,
+		arg.RootKekVersion,
 	)
 	return err
 }

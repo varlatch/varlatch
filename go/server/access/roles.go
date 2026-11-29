@@ -208,7 +208,7 @@ func UpdateRole(ctx context.Context, w *write.Writer, approvals *auth.Service, r
 	}
 	r := req.security(approvals)
 	actor := req.Principal.Identity.ID
-	claim := write.Claim{IdentityID: actor, Endpoint: "PATCH roles " + roleID, Key: req.IdempotencyKey, Digest: write.BodyHash(patch.Body, rootKEK)}
+	claim := write.BodyClaim(actor, "PATCH roles "+roleID, req.IdempotencyKey, patch.Body, hmacKeys(approvals, rootKEK))
 	return security.IdempotentProtected(ctx, w, r, organizationID, claim, func(ctx context.Context, tx *storage.Tx, reports *[]auth.PendingReport) (write.Response, error) {
 		next := func(current Role) Role {
 			n := Role{ID: current.ID, Name: current.Name, Actions: current.Actions}

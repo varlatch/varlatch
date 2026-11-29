@@ -62,7 +62,7 @@ func runAuditExport(ctx context.Context, env *hostEnv, rest []string, stdout, st
 		fmt.Fprintln(stderr, msg)
 		return 64
 	}
-	svc := &auditexport.Service{Writer: &write.Writer{Store: env.store, Gates: env.gates}, RootKEK: env.rootKEK, Now: time.Now, Log: env.log}
+	svc := &auditexport.Service{Writer: &write.Writer{Store: env.store, Gates: env.gates}, RootKEK: env.rootKEK, RootKeys: env.rootKeys, Now: time.Now, Log: env.log}
 	streamID, err := svc.DiscardPlan(ctx, a.export, a.reason)
 	if err != nil {
 		fmt.Fprintf(stderr, "varlatchd admin audit-export: %s\n", err.Error())

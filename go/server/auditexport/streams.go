@@ -175,7 +175,11 @@ func (s *Service) RewrapForDrain(ctx context.Context, db query.DBTX, organizatio
 	if err != nil {
 		return "", err
 	}
-	drained, err := envelope.Seal(s.RootKEK, plain, envelope.AuditExportDrainContext(organizationID, r.ID))
+	drainKey, err := s.activeDrainKey(ctx, db)
+	if err != nil {
+		return "", err
+	}
+	drained, err := envelope.Seal(drainKey, plain, envelope.AuditExportDrainContext(organizationID, r.ID))
 	if err != nil {
 		return "", err
 	}

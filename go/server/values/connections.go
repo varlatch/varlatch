@@ -180,13 +180,17 @@ type ConnectionInput struct {
 // oauth_connections, and value.written. It returns the value row and the
 // version.
 func CreateConnection(ctx context.Context, tx *storage.Tx, rootKEK []byte, p *auth.Principal, t Target, item string, in ConnectionInput, requestID string, at int64) (valueID, versionID string, reports []auth.PendingReport, err error) {
+	return CreateConnectionWithKeys(ctx, tx, envelope.NewKeyRing(1, rootKEK), p, t, item, in, requestID, at)
+}
+
+func CreateConnectionWithKeys(ctx context.Context, tx *storage.Tx, keys *envelope.KeyRing, p *auth.Principal, t Target, item string, in ConnectionInput, requestID string, at int64) (valueID, versionID string, reports []auth.PendingReport, err error) {
 	if err := checkItemName(item); err != nil {
 		return "", "", nil, err
 	}
 	if err := checkNotExpired(t.Env, at); err != nil {
 		return "", "", nil, err
 	}
-	orgKEK, err := orgKEKIn(ctx, tx, rootKEK, t.OrganizationID)
+	orgKEK, err := orgKEKIn(ctx, tx, keys, t.OrganizationID)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -304,7 +308,12 @@ func ConnectionSecret(orgKEK []byte, organizationID, valueID, versionID, paramsT
 
 // OrgKEK is the Organization's KEK, read in db, for go/server/oauth.
 func OrgKEK(ctx context.Context, db query.DBTX, rootKEK []byte, organizationID string) ([]byte, error) {
-	return orgKEKIn(ctx, db, rootKEK, organizationID)
+	return orgKEKIn(ctx, db, envelope.NewKeyRing(1, rootKEK), organizationID)
+}
+
+// OrgKEKWithKeys is OrgKEK using a multi-version KeyRing (ADR-0066).
+func OrgKEKWithKeys(ctx context.Context, db query.DBTX, keys *envelope.KeyRing, organizationID string) ([]byte, error) {
+	return orgKEKIn(ctx, db, keys, organizationID)
 }
 
 // Tokens gets an OAuth connection a new access token (go/server/oauth).

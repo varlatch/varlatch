@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/audit"
 	"github.com/varlatch/varlatch/go/server/authz"
@@ -382,5 +383,54 @@ func TestText(t *testing.T) {
 	})
 	if err == nil || count(t, w.Store, `SELECT count(*) FROM organizations WHERE name = 'changed'`) != 0 || count(t, w.Store, `SELECT count(*) FROM idempotency_keys`) != 0 {
 		t.Errorf("a response with U+0000: %v", err)
+	}
+}
+
+// Idempotent refuses an empty Digest (such as from a cleared KeyRing) instead
+// of storing or matching claims under an empty HMAC key.
+func TestIdempotentRefusesEmptyDigest(t *testing.T) {
+	w := newWriter(t)
+	ctx := context.Background()
+	ring := envelope.NewKeyRing(1, make([]byte, 32))
+
+	// Store a valid claim first while the key is loaded.
+	validClaim := BodyClaim("idn_a", "PUT values env/KEY", "idem_1", jsvalue.Object{{Key: "value", Value: "v1"}}, ring)
+	if validClaim.Digest == "" {
+		t.Fatal("expected non-empty digest before Clear")
+	}
+	if _, _, err := Idempotent(ctx, w.Store, validClaim, nil, func(tx *storage.Tx) (Response, error) {
+		return Response{Status: 200, Payload: jsvalue.Object{{Key: "ok", Value: true}}}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ring.Clear()
+	clearedClaim := BodyClaim("idn_a", "PUT values env/KEY", "idem_1", jsvalue.Object{{Key: "value", Value: "v1"}}, ring)
+	if clearedClaim.Digest != "" {
+		t.Fatalf("expected empty digest after Clear, got %q", clearedClaim.Digest)
+	}
+
+	cases := []struct {
+		name  string
+		claim Claim
+	}{
+		{name: "cleared KeyRing replay", claim: clearedClaim},
+		{name: "cleared KeyRing fresh key", claim: BodyClaim("idn_a", "PUT values env/KEY", "idem_2", jsvalue.Object{{Key: "value", Value: "v2"}}, ring)},
+		{name: "explicit empty Digest", claim: Claim{IdentityID: "idn_a", Endpoint: "PUT values env/KEY", Key: "idem_3", Digest: ""}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ran := false
+			_, _, err := Idempotent(ctx, w.Store, tc.claim, nil, func(tx *storage.Tx) (Response, error) {
+				ran = true
+				return Response{Status: 200, Payload: jsvalue.Object{}}, nil
+			})
+			if err == nil || !strings.Contains(err.Error(), "no Root KEK loaded") {
+				t.Fatalf("%s: want missing Root KEK error, got %v", tc.name, err)
+			}
+			if ran {
+				t.Fatalf("%s: write callback executed despite empty Digest", tc.name)
+			}
+		})
 	}
 }

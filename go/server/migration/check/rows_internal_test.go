@@ -29,7 +29,7 @@ func TestTargetOnlyTablesInTheReverseChecks(t *testing.T) {
 	}
 	m.Tables = nil // no bundle table: every table here is target-only
 	m.TargetOnly.Tables = map[string]string{"schema_version": "", "certificate_issuances": "", "exercise_credentials": "", "oidc_token_uses": "", "one_time_codes_given": "",
-		"oauth_connections": "", "oauth_authorizations": "", "entry_links": "", "other_target_only": ""}
+		"oauth_connections": "", "oauth_authorizations": "", "entry_links": "", "root_kek_versions": "", "other_target_only": ""}
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -37,6 +37,7 @@ func TestTargetOnlyTablesInTheReverseChecks(t *testing.T) {
 	defer db.Close()
 	for _, q := range []string{
 		"CREATE TABLE schema_version (version INTEGER)", "INSERT INTO schema_version VALUES (2)",
+		"CREATE TABLE root_kek_versions (version INTEGER)", "INSERT INTO root_kek_versions VALUES (1)",
 		"CREATE TABLE certificate_issuances (name TEXT)", "INSERT INTO certificate_issuances VALUES ('varlatch.example.test'), ('varlatch.example.test')",
 		"CREATE TABLE exercise_credentials (x TEXT)", "INSERT INTO exercise_credentials VALUES ('crd')",
 		"CREATE TABLE oidc_token_uses (x TEXT)", "INSERT INTO oidc_token_uses VALUES ('key')",

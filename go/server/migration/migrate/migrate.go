@@ -317,8 +317,16 @@ func Import(ctx context.Context, in io.ReadSeeker, o Options) (res Result, err e
 			return err
 		}
 		id, err := canaryHolds(actx, tx, o.RootKEK)
+		if err != nil {
+			return err
+		}
 		res.InstallationID = id
-		return err
+		if _, err := tx.ExecContext(actx,
+			"INSERT INTO root_kek_versions (version, canary, state, created_at, activated_at) "+
+				"SELECT root_kek_version, kek_canary, 'active', created_at, created_at FROM installation"); err != nil {
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		return res, err

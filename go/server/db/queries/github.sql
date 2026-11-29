@@ -1,5 +1,5 @@
 -- name: CreateOrganization :exec
-INSERT INTO organizations (id, slug, name, wrapped_org_kek) VALUES (?, ?, ?, ?);
+INSERT INTO organizations (id, slug, name, wrapped_org_kek, root_kek_version) VALUES (?, ?, ?, ?, ?);
 
 -- name: CreateGitHubAppRegistration :one
 INSERT INTO github_app_registrations (state_hash, organization_id, actor_identity_id, account_login, account_type, created_at, expires_at)

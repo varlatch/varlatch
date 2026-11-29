@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 
 	"github.com/varlatch/varlatch/go/lib/envelope"
@@ -39,12 +40,21 @@ func (o Org) JS() jsvalue.Object {
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-// Create is createOrganization: any authenticated person may create an
+// Create is createOrganization using a single active Root KEK at version 1.
+// Serving code uses CreateWithKeys so new Organizations are wrapped under the
+// version the current rotation state requires (ADR-0066 Decision 1e).
+func Create(ctx context.Context, w *write.Writer, rootKEK []byte, actorID, slug, name string) (Org, error) {
+	return CreateWithKeys(ctx, w, envelope.NewKeyRing(1, rootKEK), actorID, slug, name)
+}
+
+// CreateWithKeys is createOrganization: any authenticated person may create an
 // Organization and becomes its Organization Admin (ADR-0010 §6). The slug
 // is checked first; then, in one job, its uniqueness (across deleted
 // Organizations too, as the column's constraint), the Organization with
-// its wrapped KEK, the admin membership, and organization.created.
-func Create(ctx context.Context, w *write.Writer, rootKEK []byte, actorID, slug, name string) (Org, error) {
+// its wrapped KEK (under the active version while idle or aborting, and the
+// pending version while rewrapping or verifying forward; ADR-0066 1e), the
+// admin membership, and organization.created.
+func CreateWithKeys(ctx context.Context, w *write.Writer, keys *envelope.KeyRing, actorID, slug, name string) (Org, error) {
 	if !slugPattern.MatchString(slug) {
 		return Org{}, domainerr.New("VALIDATION_FAILED", "Invalid organization slug")
 	}
@@ -67,8 +77,12 @@ func Create(ctx context.Context, w *write.Writer, rootKEK []byte, actorID, slug,
 		if taken > 0 {
 			return domainerr.New("VALIDATION_FAILED", "Organization slug already exists")
 		}
+		targetVer, wrapKey, err := wrapTargetForNewOrg(ctx, q, keys)
+		if err != nil {
+			return err
+		}
 		id := ids.New("org")
-		kek, wrapped, err := envelope.WrapOrgKEK(rootKEK, id)
+		kek, wrapped, err := envelope.WrapOrgKEK(wrapKey, id)
 		if err != nil {
 			return err
 		}
@@ -77,7 +91,11 @@ func Create(ctx context.Context, w *write.Writer, rootKEK []byte, actorID, slug,
 		if err != nil {
 			return err
 		}
-		if err := q.InsertOrganization(ctx, query.InsertOrganizationParams{ID: id, Slug: slug, Name: stored, WrappedOrgKek: sql.NullString{String: string(b), Valid: true}}); err != nil {
+		if err := q.InsertOrganization(ctx, query.InsertOrganizationParams{
+			ID: id, Slug: slug, Name: stored,
+			WrappedOrgKek:  sql.NullString{String: string(b), Valid: true},
+			RootKekVersion: targetVer,
+		}); err != nil {
 			return err
 		}
 		if err := q.InsertOrganizationAdmin(ctx, query.InsertOrganizationAdminParams{OrganizationID: id, IdentityID: actorID}); err != nil {
@@ -93,6 +111,40 @@ func Create(ctx context.Context, w *write.Writer, rootKEK []byte, actorID, slug,
 		return err
 	})
 	return org, err
+}
+
+// wrapTargetForNewOrg chooses the Root KEK version and key bytes for a newly
+// created Organization inside the creating write transaction (ADR-0066 1e):
+//   - idle (with or without a pending row): active version
+//   - rewrapping or verifying with a pending row: pending version
+//   - aborting: active version
+func wrapTargetForNewOrg(ctx context.Context, q *query.Queries, keys *envelope.KeyRing) (int64, []byte, error) {
+	if keys == nil {
+		return 0, nil, errors.New("orgs: no Root KEK loaded")
+	}
+	targetVer, _ := keys.Active()
+	if targetVer <= 0 {
+		targetVer = 1
+	}
+	inst, err := q.GetInstallation(ctx)
+	if err == nil {
+		targetVer = inst.RootKekVersion
+		if inst.KeyRotationState == "rewrapping" || inst.KeyRotationState == "verifying" {
+			inFlight, err := q.GetInFlightRootKEKVersion(ctx)
+			if err == nil && inFlight.State == "pending" {
+				targetVer = inFlight.Version
+			} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return 0, nil, err
+			}
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, nil, err
+	}
+	key, ok := keys.Key(targetVer)
+	if !ok {
+		return 0, nil, fmt.Errorf("orgs: %w", envelope.ErrVersionNotLoaded(targetVer))
+	}
+	return targetVer, key, nil
 }
 
 // Rename is renameOrganization: the display name only; the slug, which the

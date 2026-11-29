@@ -66,10 +66,7 @@ func (o *operations) writeTarget(ctx context.Context, route string) (*projectReq
 // (none when absent or empty), the endpoint, and the digest of the parsed
 // body.
 func (p *projectRequest) claim(endpoint string, body any) write.Claim {
-	return write.Claim{
-		IdentityID: p.p.Identity.ID, Endpoint: endpoint, Key: p.r.Header.Get("Idempotency-Key"),
-		Digest: write.BodyHash(body, p.o.s.opts.RootKEK),
-	}
+	return write.BodyClaim(p.p.Identity.ID, endpoint, p.r.Header.Get("Idempotency-Key"), body, p.o.s.opts.RootKeys)
 }
 
 // seedOf is the body's otpauth, parsed (ADR-0061): nil when it has none.
@@ -136,7 +133,7 @@ func (o *operations) SetValue(ctx context.Context, _ api.SetValueRequestObject) 
 	}
 	item := tryDecodeURIComponent(p.segs[8])
 	claim := p.claim("PUT values "+t.Env.ID+"/"+item, parsed)
-	resp, _, reports, err := values.SetValue(ctx, o.s.opts.Writer, o.s.opts.RootKEK, p.p, t, item, in, claim, o.s.opts.Now)
+	resp, _, reports, err := values.SetValueWithKeys(ctx, o.s.opts.Writer, o.s.opts.RootKeys, p.p, t, item, in, claim, o.s.opts.Now)
 	if err != nil {
 		return nil, p.refused(ctx, err)
 	}
@@ -181,7 +178,7 @@ func (o *operations) ApplyChangeSet(ctx context.Context, _ api.ApplyChangeSetReq
 		return nil, err
 	}
 	claim := p.claim("POST changes "+t.Env.ID, parsed)
-	resp, _, reports, err := values.ApplyChangeSet(ctx, o.s.opts.Writer, o.s.opts.RootKEK, p.p, t, changes, requestIDOf(p.r), claim, o.s.opts.Now)
+	resp, _, reports, err := values.ApplyChangeSetWithKeys(ctx, o.s.opts.Writer, o.s.opts.RootKeys, p.p, t, changes, requestIDOf(p.r), claim, o.s.opts.Now)
 	if err != nil {
 		return nil, p.refused(ctx, err)
 	}
@@ -313,7 +310,7 @@ func (o *operations) BeginRotation(ctx context.Context, _ api.BeginRotationReque
 		n := int64(v.(float64))
 		in.GraceSeconds = &n
 	}
-	answer, reports, err := values.BeginRotation(ctx, o.s.opts.Writer, o.s.opts.RootKEK, p.p, t, tryDecodeURIComponent(p.segs[8]), in, o.s.opts.Now)
+	answer, reports, err := values.BeginRotationWithKeys(ctx, o.s.opts.Writer, o.s.opts.RootKeys, p.p, t, tryDecodeURIComponent(p.segs[8]), in, o.s.opts.Now)
 	if err != nil {
 		return nil, p.refused(ctx, err)
 	}

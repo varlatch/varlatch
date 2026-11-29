@@ -340,7 +340,7 @@ func (q *Queries) StoredWebhookURL(ctx context.Context, arg StoredWebhookURLPara
 }
 
 const unsealedWebhookURLsAfter = `-- name: UnsealedWebhookURLsAfter :many
-SELECT w.id, w.organization_id, w.url, w.url_envelope, o.wrapped_org_kek
+SELECT w.id, w.organization_id, w.url, w.url_envelope, o.wrapped_org_kek, o.root_kek_version
 FROM webhooks w JOIN organizations o ON o.id = w.organization_id
 WHERE w.id > ?1 AND w.url_envelope IS NULL ORDER BY w.id LIMIT ?2
 `
@@ -356,6 +356,7 @@ type UnsealedWebhookURLsAfterRow struct {
 	Url            string
 	UrlEnvelope    sql.NullString
 	WrappedOrgKek  sql.NullString
+	RootKekVersion int64
 }
 
 // SealURLs' fast batch (a pass that is not full): WebhookURLsAfter's rows
@@ -375,6 +376,7 @@ func (q *Queries) UnsealedWebhookURLsAfter(ctx context.Context, arg UnsealedWebh
 			&i.Url,
 			&i.UrlEnvelope,
 			&i.WrappedOrgKek,
+			&i.RootKekVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -525,23 +527,28 @@ func (q *Queries) WebhookFailed(ctx context.Context, arg WebhookFailedParams) er
 }
 
 const webhookStillDeliverable = `-- name: WebhookStillDeliverable :one
-SELECT o.wrapped_org_kek FROM webhooks w JOIN organizations o ON o.id = w.organization_id
+SELECT o.wrapped_org_kek, o.root_kek_version FROM webhooks w JOIN organizations o ON o.id = w.organization_id
 WHERE w.id = ? AND w.revoked_at IS NULL AND w.suspended_by_deletion IS NULL AND o.deleted_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM organization_deletions d
                   WHERE d.organization_id = o.id AND d.cancelled_at IS NULL AND d.completed_at IS NULL)
 `
 
+type WebhookStillDeliverableRow struct {
+	WrappedOrgKek  sql.NullString
+	RootKekVersion int64
+}
+
 // Eligibility right before sending (ADR-0051 Decision 9): the webhook is
 // active, its Organization live and not being deleted; the KEK read afresh.
-func (q *Queries) WebhookStillDeliverable(ctx context.Context, id string) (sql.NullString, error) {
+func (q *Queries) WebhookStillDeliverable(ctx context.Context, id string) (WebhookStillDeliverableRow, error) {
 	row := q.db.QueryRowContext(ctx, webhookStillDeliverable, id)
-	var wrapped_org_kek sql.NullString
-	err := row.Scan(&wrapped_org_kek)
-	return wrapped_org_kek, err
+	var i WebhookStillDeliverableRow
+	err := row.Scan(&i.WrappedOrgKek, &i.RootKekVersion)
+	return i, err
 }
 
 const webhookURLsAfter = `-- name: WebhookURLsAfter :many
-SELECT w.id, w.organization_id, w.url, w.url_envelope, o.wrapped_org_kek
+SELECT w.id, w.organization_id, w.url, w.url_envelope, o.wrapped_org_kek, o.root_kek_version
 FROM webhooks w JOIN organizations o ON o.id = w.organization_id
 WHERE w.id > ?1 ORDER BY w.id LIMIT ?2
 `
@@ -557,6 +564,7 @@ type WebhookURLsAfterRow struct {
 	Url            string
 	UrlEnvelope    sql.NullString
 	WrappedOrgKek  sql.NullString
+	RootKekVersion int64
 }
 
 // SealURLs' batch: every webhook after the cursor, revoked ones included,
@@ -576,6 +584,7 @@ func (q *Queries) WebhookURLsAfter(ctx context.Context, arg WebhookURLsAfterPara
 			&i.Url,
 			&i.UrlEnvelope,
 			&i.WrappedOrgKek,
+			&i.RootKekVersion,
 		); err != nil {
 			return nil, err
 		}

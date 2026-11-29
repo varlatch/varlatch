@@ -26,22 +26,282 @@ func (q *Queries) CreateInstallation(ctx context.Context, arg CreateInstallation
 	return err
 }
 
+const deleteInFlightRootKEKVersion = `-- name: DeleteInFlightRootKEKVersion :execrows
+DELETE FROM root_kek_versions
+WHERE version = ?1 AND state IN ('pending', 'aborting')
+`
+
+func (q *Queries) DeleteInFlightRootKEKVersion(ctx context.Context, version int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteInFlightRootKEKVersion, version)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const getInFlightRootKEKVersion = `-- name: GetInFlightRootKEKVersion :one
+SELECT version, canary, state, created_at, activated_at, retired_at
+FROM root_kek_versions
+WHERE state IN ('pending', 'aborting')
+LIMIT 1
+`
+
+func (q *Queries) GetInFlightRootKEKVersion(ctx context.Context) (RootKekVersion, error) {
+	row := q.db.QueryRowContext(ctx, getInFlightRootKEKVersion)
+	var i RootKekVersion
+	err := row.Scan(
+		&i.Version,
+		&i.Canary,
+		&i.State,
+		&i.CreatedAt,
+		&i.ActivatedAt,
+		&i.RetiredAt,
+	)
+	return i, err
+}
+
 const getInstallation = `-- name: GetInstallation :one
 
-SELECT id, kek_canary, bootstrapped_at FROM installation LIMIT 1
+SELECT id, kek_canary, bootstrapped_at, root_kek_version, key_rotation_state FROM installation LIMIT 1
 `
 
 type GetInstallationRow struct {
-	ID             string
-	KekCanary      string
-	BootstrappedAt sql.NullInt64
+	ID               string
+	KekCanary        string
+	BootstrappedAt   sql.NullInt64
+	RootKekVersion   int64
+	KeyRotationState string
 }
 
-// The installation row and its Root KEK canary (ADR-0011, ADR-0019): one
-// row, created at first start (go/server/daemon).
+// The installation row, its Root KEK canary (ADR-0011, ADR-0019), and its
+// Root KEK versions (ADR-0066 Decision 1a).
 func (q *Queries) GetInstallation(ctx context.Context) (GetInstallationRow, error) {
 	row := q.db.QueryRowContext(ctx, getInstallation)
 	var i GetInstallationRow
-	err := row.Scan(&i.ID, &i.KekCanary, &i.BootstrappedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.KekCanary,
+		&i.BootstrappedAt,
+		&i.RootKekVersion,
+		&i.KeyRotationState,
+	)
 	return i, err
+}
+
+const insertRootKEKVersion = `-- name: InsertRootKEKVersion :exec
+INSERT INTO root_kek_versions (version, canary, state, created_at, activated_at, retired_at)
+VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type InsertRootKEKVersionParams struct {
+	Version     int64
+	Canary      string
+	State       string
+	CreatedAt   int64
+	ActivatedAt sql.NullInt64
+	RetiredAt   sql.NullInt64
+}
+
+func (q *Queries) InsertRootKEKVersion(ctx context.Context, arg InsertRootKEKVersionParams) error {
+	_, err := q.db.ExecContext(ctx, insertRootKEKVersion,
+		arg.Version,
+		arg.Canary,
+		arg.State,
+		arg.CreatedAt,
+		arg.ActivatedAt,
+		arg.RetiredAt,
+	)
+	return err
+}
+
+const listOrganizationsForKEK = `-- name: ListOrganizationsForKEK :many
+SELECT id, wrapped_org_kek, root_kek_version, org_kek_destroyed_at
+FROM organizations
+ORDER BY id
+`
+
+type ListOrganizationsForKEKRow struct {
+	ID                string
+	WrappedOrgKek     sql.NullString
+	RootKekVersion    int64
+	OrgKekDestroyedAt sql.NullInt64
+}
+
+func (q *Queries) ListOrganizationsForKEK(ctx context.Context) ([]ListOrganizationsForKEKRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOrganizationsForKEK)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOrganizationsForKEKRow
+	for rows.Next() {
+		var i ListOrganizationsForKEKRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WrappedOrgKek,
+			&i.RootKekVersion,
+			&i.OrgKekDestroyedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRootKEKVersions = `-- name: ListRootKEKVersions :many
+SELECT version, canary, state, created_at, activated_at, retired_at
+FROM root_kek_versions
+ORDER BY version
+`
+
+func (q *Queries) ListRootKEKVersions(ctx context.Context) ([]RootKekVersion, error) {
+	rows, err := q.db.QueryContext(ctx, listRootKEKVersions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RootKekVersion
+	for rows.Next() {
+		var i RootKekVersion
+		if err := rows.Scan(
+			&i.Version,
+			&i.Canary,
+			&i.State,
+			&i.CreatedAt,
+			&i.ActivatedAt,
+			&i.RetiredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const relabelOrganizationKEKVersion = `-- name: RelabelOrganizationKEKVersion :execrows
+UPDATE organizations
+SET root_kek_version = ?1
+WHERE id = ?2 AND root_kek_version = ?3
+`
+
+type RelabelOrganizationKEKVersionParams struct {
+	RootKekVersion  int64
+	ID              string
+	ExpectedVersion int64
+}
+
+func (q *Queries) RelabelOrganizationKEKVersion(ctx context.Context, arg RelabelOrganizationKEKVersionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, relabelOrganizationKEKVersion, arg.RootKekVersion, arg.ID, arg.ExpectedVersion)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const switchInstallationRootKEK = `-- name: SwitchInstallationRootKEK :exec
+UPDATE installation SET kek_canary = ?, root_kek_version = ?, key_rotation_state = 'idle'
+`
+
+type SwitchInstallationRootKEKParams struct {
+	KekCanary      string
+	RootKekVersion int64
+}
+
+func (q *Queries) SwitchInstallationRootKEK(ctx context.Context, arg SwitchInstallationRootKEKParams) error {
+	_, err := q.db.ExecContext(ctx, switchInstallationRootKEK, arg.KekCanary, arg.RootKekVersion)
+	return err
+}
+
+const updateDestroyedOrganizationKEKVersion = `-- name: UpdateDestroyedOrganizationKEKVersion :execrows
+UPDATE organizations
+SET root_kek_version = ?1
+WHERE id = ?2 AND root_kek_version = ?3 AND wrapped_org_kek IS NULL
+`
+
+type UpdateDestroyedOrganizationKEKVersionParams struct {
+	RootKekVersion  int64
+	ID              string
+	ExpectedVersion int64
+}
+
+func (q *Queries) UpdateDestroyedOrganizationKEKVersion(ctx context.Context, arg UpdateDestroyedOrganizationKEKVersionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateDestroyedOrganizationKEKVersion, arg.RootKekVersion, arg.ID, arg.ExpectedVersion)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateInstallationRotationState = `-- name: UpdateInstallationRotationState :exec
+UPDATE installation SET key_rotation_state = ?
+`
+
+func (q *Queries) UpdateInstallationRotationState(ctx context.Context, keyRotationState string) error {
+	_, err := q.db.ExecContext(ctx, updateInstallationRotationState, keyRotationState)
+	return err
+}
+
+const updateOrganizationKEK = `-- name: UpdateOrganizationKEK :execrows
+UPDATE organizations
+SET wrapped_org_kek = ?1, root_kek_version = ?2
+WHERE id = ?3 AND root_kek_version = ?4 AND wrapped_org_kek IS NOT NULL
+`
+
+type UpdateOrganizationKEKParams struct {
+	WrappedOrgKek   sql.NullString
+	RootKekVersion  int64
+	ID              string
+	ExpectedVersion int64
+}
+
+func (q *Queries) UpdateOrganizationKEK(ctx context.Context, arg UpdateOrganizationKEKParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateOrganizationKEK,
+		arg.WrappedOrgKek,
+		arg.RootKekVersion,
+		arg.ID,
+		arg.ExpectedVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateRootKEKVersionState = `-- name: UpdateRootKEKVersionState :execrows
+UPDATE root_kek_versions
+SET state = ?1, activated_at = ?2, retired_at = ?3
+WHERE version = ?4
+`
+
+type UpdateRootKEKVersionStateParams struct {
+	State       string
+	ActivatedAt sql.NullInt64
+	RetiredAt   sql.NullInt64
+	Version     int64
+}
+
+func (q *Queries) UpdateRootKEKVersionState(ctx context.Context, arg UpdateRootKEKVersionStateParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateRootKEKVersionState,
+		arg.State,
+		arg.ActivatedAt,
+		arg.RetiredAt,
+		arg.Version,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

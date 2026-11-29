@@ -414,7 +414,7 @@ func newSessionFixture(t *testing.T) *sessionFixture {
 		if err := q.CreateIdentity(ctx, query.CreateIdentityParams{ID: f.person, Kind: "human", Name: "Jeremy"}); err != nil {
 			return err
 		}
-		if err := q.CreateOrganization(ctx, query.CreateOrganizationParams{ID: f.org, Slug: "acme", Name: "Acme", WrappedOrgKek: ns("{}")}); err != nil {
+		if err := q.CreateOrganization(ctx, query.CreateOrganizationParams{ID: f.org, Slug: "acme", Name: "Acme", WrappedOrgKek: ns("{}"), RootKekVersion: 1}); err != nil {
 			return err
 		}
 		if err := q.CreateIdentity(ctx, query.CreateIdentityParams{ID: "idn_machine", Kind: "service", Name: "prod-api", OrganizationID: ns(f.org)}); err != nil {
@@ -695,7 +695,7 @@ func newRegistration(t *testing.T) *registrationFixture {
 	f := &registrationFixture{s: openDB(t), now: time.Now().UnixMicro()}
 	write(t, f.s, func(ctx context.Context, q *query.Queries, _ *storage.Tx) error {
 		for _, org := range []string{"org_a", "org_b"} {
-			if err := q.CreateOrganization(ctx, query.CreateOrganizationParams{ID: org, Slug: org, Name: org, WrappedOrgKek: ns("{}")}); err != nil {
+			if err := q.CreateOrganization(ctx, query.CreateOrganizationParams{ID: org, Slug: org, Name: org, WrappedOrgKek: ns("{}"), RootKekVersion: 1}); err != nil {
 				return err
 			}
 		}

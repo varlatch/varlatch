@@ -43,7 +43,7 @@ func (r reply) VisitRevokeWebhookResponse(w http.ResponseWriter) error { return 
 // webhookService is the operations' server/webhooks, on this server's
 // writer, approvals, Root KEK and outbound policy.
 func (o *operations) webhookService() *webhooks.Service {
-	return &webhooks.Service{Writer: o.s.opts.Writer, Approvals: o.s.opts.Auth, RootKEK: o.s.opts.RootKEK, Policy: o.policy(), Now: o.clock(), Log: o.s.opts.Log}
+	return &webhooks.Service{Writer: o.s.opts.Writer, Approvals: o.s.opts.Auth, RootKEK: o.s.opts.RootKEK, RootKeys: o.s.opts.RootKeys, Policy: o.policy(), Now: o.clock(), Log: o.s.opts.Log}
 }
 
 func (q *orgRequest) webhookRequest(ctx context.Context) webhooks.Request {
@@ -84,7 +84,7 @@ func (o *operations) ListWebhooks(ctx context.Context, _ api.ListWebhooksRequest
 	if err != nil {
 		return nil, err
 	}
-	items, err := webhooks.List(ctx, o.s.opts.Auth.Store().Reader(), o.s.opts.RootKEK, q.org.ID)
+	items, err := webhooks.ListWithKeys(ctx, o.s.opts.Auth.Store().Reader(), o.s.opts.RootKeys, q.org.ID)
 	if err != nil {
 		return nil, err
 	}

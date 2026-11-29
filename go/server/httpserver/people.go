@@ -317,7 +317,7 @@ func (o *operations) ReviewMember(ctx context.Context, _ api.ReviewMemberRequest
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	review, err := people.PreviewReview(ctx, tx, o.s.opts.RootKEK, q.org.ID, member, q.p, o.s.opts.Now().UnixMicro())
+	review, err := people.PreviewReviewWithKeys(ctx, tx, o.s.opts.RootKeys, q.org.ID, member, q.p, o.s.opts.Now().UnixMicro())
 	if err != nil {
 		return nil, o.memberDenied(ctx, q, member, err)
 	}
@@ -463,7 +463,7 @@ func (o *operations) MemberExposure(ctx context.Context, _ api.MemberExposureReq
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	report, err := people.MemberExposure(ctx, tx, o.s.opts.RootKEK, q.org.ID, member, o.s.opts.Now().UnixMicro())
+	report, err := people.MemberExposureWithKeys(ctx, tx, o.s.opts.RootKeys, q.org.ID, member, o.s.opts.Now().UnixMicro())
 	if err != nil {
 		return nil, err
 	}

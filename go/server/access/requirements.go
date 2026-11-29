@@ -209,7 +209,7 @@ type RequirementPatch struct {
 func UpdateRequirement(ctx context.Context, w *write.Writer, approvals *auth.Service, rootKEK []byte, req Request, organizationID, requirementID string, patch RequirementPatch, now func() time.Time) (write.Response, []auth.PendingReport, error) {
 	r := req.security(approvals)
 	actor := req.Principal.Identity.ID
-	claim := write.Claim{IdentityID: actor, Endpoint: "PATCH requirements " + requirementID, Key: req.IdempotencyKey, Digest: write.BodyHash(patch.Body, rootKEK)}
+	claim := write.BodyClaim(actor, "PATCH requirements "+requirementID, req.IdempotencyKey, patch.Body, hmacKeys(approvals, rootKEK))
 	next := func(current Requirement) (jsvalue.Object, jsvalue.Object) {
 		target, selector := current.Target, current.Selector
 		if patch.Target != nil {

@@ -80,7 +80,7 @@ func (r reply) VisitListGitHubAppInstallationsResponse(w http.ResponseWriter) er
 
 // githubAppService is the operations' server/githubapps.
 func (o *operations) githubAppService() *githubapps.Service {
-	s := &githubapps.Service{Writer: o.s.opts.Writer, Approvals: o.s.opts.Auth, RootKEK: o.s.opts.RootKEK, Policy: o.policy(),
+	s := &githubapps.Service{Writer: o.s.opts.Writer, Approvals: o.s.opts.Auth, RootKEK: o.s.opts.RootKEK, RootKeys: o.s.opts.RootKeys, Policy: o.policy(),
 		Now: o.clock(), Log: o.s.opts.Log}
 	if o.s.opts.SyncClient != nil {
 		githubapps.UseClient(s, o.s.opts.SyncClient)

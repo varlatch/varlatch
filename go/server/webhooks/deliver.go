@@ -201,7 +201,7 @@ func (s *Service) deliverOne(ctx context.Context, h query.DeliverableWebhooksRow
 	if err != nil {
 		return err
 	}
-	kek, err := s.orgKEK(h.OrganizationID, wrapped)
+	kek, err := s.orgKEK(h.OrganizationID, wrapped.WrappedOrgKek, wrapped.RootKekVersion)
 	if err != nil {
 		return err
 	}

@@ -57,7 +57,7 @@ func (r reply) VisitRemoveAuditExportResponse(w http.ResponseWriter) error { ret
 
 // auditExportService is the operations' server/auditexport.
 func (o *operations) auditExportService() *auditexport.Service {
-	return &auditexport.Service{Writer: o.s.opts.Writer, Approvals: o.s.opts.Auth, RootKEK: o.s.opts.RootKEK, Policy: o.policy(),
+	return &auditexport.Service{Writer: o.s.opts.Writer, Approvals: o.s.opts.Auth, RootKEK: o.s.opts.RootKEK, RootKeys: o.s.opts.RootKeys, Policy: o.policy(),
 		Now: o.clock(), Enabled: !o.s.opts.AuditExportOff, VerifiedProvider: o.s.opts.AuditExportVerifiedProvider}
 }
 

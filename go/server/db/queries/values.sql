@@ -2,8 +2,8 @@
 -- captured state, and the report counts of the Security Controls it meets.
 
 -- name: RetrievalOrganization :one
--- The Organization's KEK, read in the retrieval's snapshot (orgKekOf).
-SELECT id, wrapped_org_kek FROM organizations WHERE id = ?;
+-- The Organization's KEK and its Root KEK version, read in the retrieval's snapshot (orgKekOf).
+SELECT id, wrapped_org_kek, root_kek_version FROM organizations WHERE id = ?;
 
 -- name: LiveProject :one
 -- domain/projects.ts getProject: by ID or slug, not deleted.

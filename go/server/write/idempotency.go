@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/db/query"
 	"github.com/varlatch/varlatch/go/server/domainerr"
@@ -41,8 +42,46 @@ type Claim struct {
 	Endpoint string
 	// Key is the Idempotency-Key header; "" when the request has none.
 	Key string
-	// Digest is BodyHash of the parsed body.
+	// Digest is BodyHash of the parsed body under the current HMAC write key.
 	Digest string
+	// AcceptDigests are optional additional acceptable digests (ADR-0066 1c:
+	// while two Root KEK versions are loaded during a rotation or before
+	// finish, a stored claim made under the other key still matches).
+	AcceptDigests []string
+}
+
+// BodyClaim builds a Claim whose Digest uses keys.HMACWriteKey() and whose
+// AcceptDigests cover every key in keys.HMACVerifyKeys().
+func BodyClaim(identityID, endpoint, key string, body any, keys *envelope.KeyRing) Claim {
+	c := Claim{IdentityID: identityID, Endpoint: endpoint, Key: key}
+	if keys == nil {
+		return c
+	}
+	if wk := keys.HMACWriteKey(); len(wk) > 0 {
+		c.Digest = BodyHash(body, wk)
+	}
+	for _, vk := range keys.HMACVerifyKeys() {
+		d := BodyHash(body, vk)
+		if d != c.Digest {
+			c.AcceptDigests = append(c.AcceptDigests, d)
+		}
+	}
+	return c
+}
+
+func (c Claim) matchesDigest(stored string) bool {
+	if c.Digest == "" {
+		return false
+	}
+	if hmac.Equal([]byte(stored), []byte(c.Digest)) {
+		return true
+	}
+	for _, alt := range c.AcceptDigests {
+		if alt != "" && hmac.Equal([]byte(stored), []byte(alt)) {
+			return true
+		}
+	}
+	return false
 }
 
 // MaxKey is the longest Idempotency-Key accepted, in UTF-16 code units.
@@ -125,12 +164,15 @@ func Idempotent(ctx context.Context, store *storage.DB, c Claim, replay func(tx 
 	if err := claimText(c); err != nil {
 		return Response{}, false, err
 	}
+	if c.Digest == "" {
+		return Response{}, false, errors.New("write: no Root KEK loaded to key Idempotency-Key digest")
+	}
 	err = store.Write(ctx, func(tx *storage.Tx) error {
 		resp, replayed = Response{}, false
 		q := query.New(tx)
 		row, err := q.IdempotencyClaim(ctx, query.IdempotencyClaimParams{IdentityID: c.IdentityID, Endpoint: c.Endpoint, IdempotencyKey: c.Key})
 		if err == nil {
-			if row.BodyHash != c.Digest {
+			if !c.matchesDigest(row.BodyHash) {
 				return domainerr.New("IDEMPOTENCY_CONFLICT", "Idempotency key reused with a different request body")
 			}
 			if replay != nil {

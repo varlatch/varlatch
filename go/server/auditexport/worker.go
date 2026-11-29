@@ -234,7 +234,21 @@ func (s *Service) workerCredential(ctx context.Context, r query.AuditExport) (Cr
 	if err := json.Unmarshal([]byte(r.CredentialEnvelope.String), &env); err != nil {
 		return Credential{}, err
 	}
-	plain, err := envelope.Open(s.RootKEK, env, envelope.AuditExportDrainContext(r.OrganizationID, r.ID))
+	drainCtx := envelope.AuditExportDrainContext(r.OrganizationID, r.ID)
+	drainKey, err := s.activeDrainKey(ctx, s.store().Reader())
+	if err != nil {
+		return Credential{}, err
+	}
+	plain, err := envelope.Open(drainKey, env, drainCtx)
+	if err != nil {
+		// If a rotation switch committed after r was fetched, r may still hold
+		// the pre-switch drain envelope sealed under the retired key.
+		if st := s.keys().Rotation(); st.Retired > 0 {
+			if retiredKey, ok := s.keys().Key(st.Retired); ok {
+				plain, err = envelope.Open(retiredKey, env, drainCtx)
+			}
+		}
+	}
 	if err != nil {
 		return Credential{}, err
 	}

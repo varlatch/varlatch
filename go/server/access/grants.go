@@ -15,6 +15,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/audit"
 	"github.com/varlatch/varlatch/go/server/auth"
@@ -26,6 +27,15 @@ import (
 	"github.com/varlatch/varlatch/go/server/security"
 	"github.com/varlatch/varlatch/go/server/write"
 )
+
+func hmacKeys(approvals *auth.Service, rootKEK []byte) *envelope.KeyRing {
+	if approvals != nil {
+		if rk := approvals.RootKeys(); rk != nil && len(rk.HMACWriteKey()) > 0 {
+			return rk
+		}
+	}
+	return envelope.NewKeyRing(1, rootKEK)
+}
 
 // Request is who asks, with what Varlatch-Approval header (nil for none;
 // read only when an approval is due), the request's id, and for the writes
@@ -390,7 +400,7 @@ func ReplaceGrant(ctx context.Context, w *write.Writer, approvals *auth.Service,
 		return write.Response{}, nil, err
 	}
 	defer release()
-	claim := write.Claim{IdentityID: actor, Endpoint: "POST grants " + grantID + " replace", Key: req.IdempotencyKey, Digest: write.BodyHash(in.Body, rootKEK)}
+	claim := write.BodyClaim(actor, "POST grants "+grantID+" replace", req.IdempotencyKey, in.Body, hmacKeys(approvals, rootKEK))
 	var reports []auth.PendingReport
 	resp, _, err := write.Idempotent(ctx, w.Store, claim,
 		func(tx *storage.Tx) error {

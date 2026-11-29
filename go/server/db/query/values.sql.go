@@ -475,21 +475,22 @@ func (q *Queries) ProjectFreshness(ctx context.Context, id string) (ProjectFresh
 
 const retrievalOrganization = `-- name: RetrievalOrganization :one
 
-SELECT id, wrapped_org_kek FROM organizations WHERE id = ?
+SELECT id, wrapped_org_kek, root_kek_version FROM organizations WHERE id = ?
 `
 
 type RetrievalOrganizationRow struct {
-	ID            string
-	WrappedOrgKek sql.NullString
+	ID             string
+	WrappedOrgKek  sql.NullString
+	RootKekVersion int64
 }
 
 // The read path of values (ADR-0059 step 3.6): a retrieval's scope, its
 // captured state, and the report counts of the Security Controls it meets.
-// The Organization's KEK, read in the retrieval's snapshot (orgKekOf).
+// The Organization's KEK and its Root KEK version, read in the retrieval's snapshot (orgKekOf).
 func (q *Queries) RetrievalOrganization(ctx context.Context, id string) (RetrievalOrganizationRow, error) {
 	row := q.db.QueryRowContext(ctx, retrievalOrganization, id)
 	var i RetrievalOrganizationRow
-	err := row.Scan(&i.ID, &i.WrappedOrgKek)
+	err := row.Scan(&i.ID, &i.WrappedOrgKek, &i.RootKekVersion)
 	return i, err
 }
 

@@ -1599,3 +1599,22 @@ CREATE INDEX entry_links_expires ON entry_links (expires_at);
 -- the release before it reads the same webhooks after a rollback; the next
 -- release drops it, and the envelope is the only source.
 ALTER TABLE webhooks ADD COLUMN url_envelope TEXT CHECK (json_valid(url_envelope));
+
+-- Root KEK versions (ADR-0066 Decision 1a): Go only, schema version 10. One
+-- row per Root KEK version this installation has had; each canary is sealed
+-- under that version with the kek-canary context. At most one row is pending
+-- or aborting.
+CREATE TABLE root_kek_versions (
+  version INTEGER NOT NULL PRIMARY KEY
+    CONSTRAINT root_kek_versions_version_check CHECK (version > 0)
+    CONSTRAINT int4_version CHECK (version <= 2147483647),
+  canary TEXT NOT NULL CHECK (json_valid(canary)),
+  state TEXT NOT NULL
+    CONSTRAINT root_kek_versions_state_check CHECK (state IN ('pending', 'aborting', 'active', 'retired')),
+  created_at INTEGER NOT NULL DEFAULT (CAST(round(unixepoch('subsec') * 1000) AS INTEGER) * 1000),
+  activated_at INTEGER,
+  retired_at INTEGER,
+  CONSTRAINT root_kek_versions_activated_check CHECK ((state IN ('active', 'retired')) = (activated_at IS NOT NULL)),
+  CONSTRAINT root_kek_versions_retired_check CHECK ((state = 'retired') = (retired_at IS NOT NULL))
+) STRICT;
+CREATE UNIQUE INDEX root_kek_versions_one_in_flight ON root_kek_versions (1) WHERE state IN ('pending', 'aborting');

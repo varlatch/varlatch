@@ -7,6 +7,9 @@ package audit
 // server's list is frozen. Record accepts them beside EventTypes; the
 // vectors check none is in AUDIT_EVENT_TYPES.
 var GoOnlyEventTypes = []string{
+	// Start-time or offline relabelling of an Organization KEK whose version
+	// label differed from the key that opened it (ADR-0066 Decision 1e).
+	"installation.kek_version_relabelled",
 	// An installation migrated from the TypeScript server (or back): after
 	// the source's events and the revocations of the sessions it ended
 	// (`varlatchd admin migrate import`, `export --reverse`; step 7.3a).

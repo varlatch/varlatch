@@ -3,6 +3,7 @@
 package auth_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -191,5 +192,69 @@ func TestMachineCredentialCannotAskForApproval(t *testing.T) {
 	err := e.svc.RemoveOwnPasskey(e.ctx, auth.Requester{IdentityID: me.identityID, IdentityKind: "human", CredentialID: "crd_svc", CredentialKind: auth.KindService}, pk, "")
 	if reasonOf(err) != "machine-credential" {
 		t.Fatalf("%v", err)
+	}
+}
+
+// A cleared KeyRing refuses approval creation, consumption, and precheck
+// instead of computing HMACs under an empty key.
+func TestApprovalsRefuseClearedKeyRing(t *testing.T) {
+	e := newEnv(t)
+	k := newSoftKey(t)
+	me := e.dashboard(k)
+	req := auth.RequesterOf(me.principal)
+	e.enforce(me.identityID)
+	binding := auth.Binding{
+		Operation: "passkey.remove",
+		Target:    map[string]string{"passkeyId": "pky_1"},
+		Body:      jsvalue.Object{{Key: "confirm", Value: true}},
+		Summary:   auth.ApprovalSummary{Title: "Remove passkey"},
+	}
+
+	// Create and approve an intent while the key is loaded, then clear the ring.
+	id, _ := approvalOf(t, e.svc.StepUpRequired(e.ctx, req, binding))
+	o, err := e.svc.StartApproval(e.ctx, me.identityID, me.session.ID, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.ApproveApproval(e.ctx, me.identityID, me.session.ID, id, k.Assert(t, o, origin), "req_1"); err != nil {
+		t.Fatal(err)
+	}
+
+	e.svc.RootKeys().Clear()
+
+	cases := []struct {
+		name string
+		run  func() error
+	}{
+		{
+			name: "createApproval",
+			run:  func() error { return e.svc.StepUpRequired(e.ctx, req, binding) },
+		},
+		{
+			name: "ConsumeApproval",
+			run: func() error {
+				return e.store.Write(e.ctx, func(tx *storage.Tx) error {
+					_, err := e.svc.ConsumeApproval(e.ctx, tx, req, id, binding)
+					return err
+				})
+			},
+		},
+		{
+			name: "PrecheckApproval",
+			run: func() error {
+				return e.svc.PrecheckApproval(e.ctx, e.store.Reader(), req, id, binding)
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.run()
+			if err == nil {
+				t.Fatalf("%s: succeeded with cleared KeyRing", tc.name)
+			}
+			if !strings.Contains(err.Error(), "no Root KEK loaded") {
+				t.Fatalf("%s: want missing Root KEK error, got %v", tc.name, err)
+			}
+		})
 	}
 }

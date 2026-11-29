@@ -121,9 +121,9 @@ func URLOf(orgKEK []byte, organizationID, webhookID, plain string, sealed sql.Nu
 	return plain, held != plain, nil
 }
 
-// unwrapOrgKEK is orgKekOf on a row's wrapped_org_kek: a deleted
-// Organization's KEK is destroyed, so it fails closed.
-func unwrapOrgKEK(rootKEK []byte, organizationID string, wrapped sql.NullString) ([]byte, error) {
+// unwrapOrgKEK is orgKekOf on a row's wrapped_org_kek and root_kek_version: a
+// deleted Organization's KEK is destroyed, so it fails closed.
+func unwrapOrgKEK(keys *envelope.KeyRing, organizationID string, wrapped sql.NullString, version int64) ([]byte, error) {
 	if !wrapped.Valid {
 		return nil, domainerr.New("ORGANIZATION_DELETED", "This Organization was deleted: its key is destroyed")
 	}
@@ -131,25 +131,38 @@ func unwrapOrgKEK(rootKEK []byte, organizationID string, wrapped sql.NullString)
 	if err := json.Unmarshal([]byte(wrapped.String), &env); err != nil {
 		return nil, err
 	}
-	return envelope.UnwrapOrgKEK(rootKEK, env, organizationID)
+	return keys.UnwrapOrgKEK(env, organizationID, version)
 }
 
 // URLs reads webhooks' URLs in one snapshot (DB) by the reader rule, each
 // Organization's KEK unwrapped once, when its first envelope needs it.
 // Close clears the keys.
 type URLs struct {
-	RootKEK []byte
-	DB      query.DBTX
-	keks    map[string][]byte
+	RootKEK  []byte
+	RootKeys *envelope.KeyRing
+	DB       query.DBTX
+	keks     map[string][]byte
 }
+
+func (u *URLs) keys() *envelope.KeyRing { return envelope.EnsureKeyRing(u.RootKeys, u.RootKEK) }
 
 // NewURLs reads URLs in db's snapshot.
 func NewURLs(rootKEK []byte, db query.DBTX) *URLs { return &URLs{RootKEK: rootKEK, DB: db} }
+
+// NewURLsWithKeys reads URLs in db's snapshot using a multi-version KeyRing.
+func NewURLsWithKeys(keys *envelope.KeyRing, db query.DBTX) *URLs {
+	return &URLs{RootKeys: keys, DB: db}
+}
 
 // URLReader is NewURLs as the outbound check takes it (outbound.WebhookURLs:
 // that package cannot import this one).
 func URLReader(rootKEK []byte) outbound.WebhookURLs {
 	return func(db query.DBTX) (outbound.URLReader, error) { return NewURLs(rootKEK, db), nil }
+}
+
+// URLReaderWithKeys is URLReader using a multi-version KeyRing.
+func URLReaderWithKeys(keys *envelope.KeyRing) outbound.WebhookURLs {
+	return func(db query.DBTX) (outbound.URLReader, error) { return NewURLsWithKeys(keys, db), nil }
 }
 
 func (u *URLs) kek(ctx context.Context, organizationID string) ([]byte, error) {
@@ -160,7 +173,7 @@ func (u *URLs) kek(ctx context.Context, organizationID string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	kek, err := unwrapOrgKEK(u.RootKEK, organizationID, o.WrappedOrgKek)
+	kek, err := unwrapOrgKEK(u.keys(), organizationID, o.WrappedOrgKek, o.RootKekVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +232,11 @@ var afterSealBatch func(n int) error
 // row has no envelope or one of another URL than url is sealed; the rows
 // whose URL cannot be read are joined into the error.
 func SealURLs(ctx context.Context, w *write.Writer, rootKEK []byte) (sealed int, err error) {
-	sealed, problems, err := sealURLs(ctx, w, rootKEK, true, nil)
+	return SealURLsWithKeys(ctx, w, envelope.NewKeyRing(1, rootKEK))
+}
+
+func SealURLsWithKeys(ctx context.Context, w *write.Writer, keys *envelope.KeyRing) (sealed int, err error) {
+	sealed, problems, err := sealURLs(ctx, w, keys, true, nil)
 	if err != nil {
 		return sealed, err
 	}
@@ -249,7 +266,7 @@ func SealURLs(ctx context.Context, w *write.Writer, rootKEK []byte) (sealed int,
 // sealed is how many rows were written; read is told, for every row a full
 // pass opened (or every Organization whose KEK it unwrapped), that it read
 // (nil: none).
-func sealURLs(ctx context.Context, w *write.Writer, rootKEK []byte, full bool, read func(key string)) (sealed int, problems []*URLError, err error) {
+func sealURLs(ctx context.Context, w *write.Writer, keys *envelope.KeyRing, full bool, read func(key string)) (sealed int, problems []*URLError, err error) {
 	type pending struct {
 		id, url, seen, envelope string
 	}
@@ -285,7 +302,7 @@ func sealURLs(ctx context.Context, w *write.Writer, rootKEK []byte, full bool, r
 			}
 			kek, ok := keks[r.OrganizationID]
 			if !ok {
-				if kek, err = unwrapOrgKEK(rootKEK, r.OrganizationID, r.WrappedOrgKek); err != nil {
+				if kek, err = unwrapOrgKEK(keys, r.OrganizationID, r.WrappedOrgKek, r.RootKekVersion); err != nil {
 					problems = append(problems, &URLError{OrganizationID: r.OrganizationID, Kind: KEKDoesNotOpen, Err: err})
 					keks[r.OrganizationID] = nil
 					continue
@@ -411,7 +428,7 @@ func (t *urlTrouble) read(log *slog.Logger, key string) {
 func (s *Service) sealPass(ctx context.Context) {
 	now := s.now()
 	full := s.lastFull.IsZero() || now.Sub(s.lastFull) >= FullCompareInterval
-	n, problems, err := sealURLs(ctx, s.Writer, s.RootKEK, full, func(key string) { s.trouble.read(s.log(), key) })
+	n, problems, err := sealURLs(ctx, s.Writer, s.keys(), full, func(key string) { s.trouble.read(s.log(), key) })
 	for _, p := range problems {
 		s.trouble.report(s.log(), p)
 	}

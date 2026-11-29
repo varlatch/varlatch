@@ -48,6 +48,7 @@ type Service struct {
 	Writer    *write.Writer
 	Approvals *auth.Service
 	RootKEK   []byte
+	RootKeys  *envelope.KeyRing
 	// Policy is the outbound policy; every delivery goes through its
 	// webhook client.
 	Policy *outbound.Policy
@@ -62,6 +63,8 @@ type Service struct {
 }
 
 func (s *Service) store() *storage.DB { return s.Writer.Store }
+
+func (s *Service) keys() *envelope.KeyRing { return envelope.EnsureKeyRing(s.RootKeys, s.RootKEK) }
 
 func (s *Service) now() time.Time {
 	if s.Now != nil {
@@ -179,11 +182,16 @@ func fromRow(id, url string, types sql.NullString, createdAt, failures int64, at
 // List is listWebhooks: the Organization's live webhooks, oldest first,
 // each URL its envelope's (URLs).
 func List(ctx context.Context, db query.DBTX, rootKEK []byte, organizationID string) ([]any, error) {
+	return ListWithKeys(ctx, db, envelope.NewKeyRing(1, rootKEK), organizationID)
+}
+
+// ListWithKeys is List using a multi-version KeyRing.
+func ListWithKeys(ctx context.Context, db query.DBTX, keys *envelope.KeyRing, organizationID string) ([]any, error) {
 	rows, err := query.New(db).OrganizationWebhooks(ctx, organizationID)
 	if err != nil {
 		return nil, err
 	}
-	urls := NewURLs(rootKEK, db)
+	urls := NewURLsWithKeys(keys, db)
 	defer urls.Close()
 	out := make([]any, 0, len(rows))
 	for _, r := range rows {
@@ -202,7 +210,7 @@ func List(ctx context.Context, db query.DBTX, rootKEK []byte, organizationID str
 
 // read is readWebhook (and updateWebhook's row read): a live webhook of
 // the Organization, its URL its envelope's; nil when there is none.
-func read(ctx context.Context, db query.DBTX, rootKEK []byte, organizationID, webhookID string) (*Webhook, error) {
+func read(ctx context.Context, db query.DBTX, keys *envelope.KeyRing, organizationID, webhookID string) (*Webhook, error) {
 	r, err := query.New(db).LiveWebhook(ctx, query.LiveWebhookParams{ID: webhookID, OrganizationID: organizationID})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -210,7 +218,7 @@ func read(ctx context.Context, db query.DBTX, rootKEK []byte, organizationID, we
 	if err != nil {
 		return nil, err
 	}
-	urls := NewURLs(rootKEK, db)
+	urls := NewURLsWithKeys(keys, db)
 	defer urls.Close()
 	url, err := urls.Of(ctx, r.OrganizationID, r.ID, r.Url, r.UrlEnvelope)
 	if err != nil {
@@ -322,8 +330,8 @@ func NewSecret() string {
 
 // orgKEK is orgKekOf, read in db: a deleted Organization's KEK is
 // destroyed, so it fails closed.
-func (s *Service) orgKEK(organizationID string, wrapped sql.NullString) ([]byte, error) {
-	return unwrapOrgKEK(s.RootKEK, organizationID, wrapped)
+func (s *Service) orgKEK(organizationID string, wrapped sql.NullString, version int64) ([]byte, error) {
+	return unwrapOrgKEK(s.keys(), organizationID, wrapped, version)
 }
 
 // Created is createWebhook's answer: the webhook and its signing secret,
@@ -363,7 +371,7 @@ func (s *Service) Create(ctx context.Context, req Request, org authz.Organizatio
 	if err != nil {
 		return Created{}, nil, err
 	}
-	kek, err := s.orgKEK(org.ID, o.WrappedOrgKek)
+	kek, err := s.orgKEK(org.ID, o.WrappedOrgKek, o.RootKekVersion)
 	if err != nil {
 		return Created{}, nil, err
 	}
@@ -464,7 +472,7 @@ type Patch struct {
 // yet is written; one that changes nothing answers the current row.
 func (s *Service) Update(ctx context.Context, req Request, organizationID, webhookID string, patch Patch) (write.Response, []auth.PendingReport, error) {
 	actor := req.Principal.Identity.ID
-	claim := write.Claim{IdentityID: actor, Endpoint: "PATCH webhooks " + webhookID, Key: req.IdempotencyKey, Digest: write.BodyHash(patch.Body, s.RootKEK)}
+	claim := write.BodyClaim(actor, "PATCH webhooks "+webhookID, req.IdempotencyKey, patch.Body, s.keys())
 	// The TypeScript route runs updateWebhook inside withIdempotency: a
 	// key's length first, then its claim, whose INSERT fails on U+0000 in
 	// the key or the endpoint's webhook id (a replay answers its stored
@@ -487,7 +495,7 @@ func (s *Service) Update(ctx context.Context, req Request, organizationID, webho
 		}
 		stored := ""
 		if err == nil {
-			urls := NewURLs(s.RootKEK, reader)
+			urls := NewURLsWithKeys(s.keys(), reader)
 			stored, err = urls.Of(ctx, organizationID, webhookID, row.Url, row.UrlEnvelope)
 			urls.Close()
 			if err != nil {
@@ -516,14 +524,14 @@ func (s *Service) Update(ctx context.Context, req Request, organizationID, webho
 			Scope:  write.Scope{OrganizationID: organizationID},
 			Checks: []security.Check{{Control: security.AdminStepUp, Operation: "webhook.update"}},
 			Preflight: func(ctx context.Context, db query.DBTX) error {
-				w, err := read(ctx, db, s.RootKEK, organizationID, webhookID)
+				w, err := read(ctx, db, s.keys(), organizationID, webhookID)
 				if err == nil && w == nil {
 					err = notFound()
 				}
 				return err
 			},
 			Binding: func(ctx context.Context, db query.DBTX, _ *int64) (*auth.Binding, error) {
-				current, err := read(ctx, db, s.RootKEK, organizationID, webhookID)
+				current, err := read(ctx, db, s.keys(), organizationID, webhookID)
 				switch {
 				case err != nil:
 					return nil, err
@@ -544,7 +552,7 @@ func (s *Service) Update(ctx context.Context, req Request, organizationID, webho
 			return write.Response{}, err
 		}
 		*reports = p.Access
-		row, err := read(ctx, tx, s.RootKEK, organizationID, webhookID)
+		row, err := read(ctx, tx, s.keys(), organizationID, webhookID)
 		switch {
 		case err != nil:
 			return write.Response{}, err
@@ -571,7 +579,7 @@ func (s *Service) Update(ctx context.Context, req Request, organizationID, webho
 		if err != nil {
 			return write.Response{}, err
 		}
-		kek, err := s.orgKEK(organizationID, o.WrappedOrgKek)
+		kek, err := s.orgKEK(organizationID, o.WrappedOrgKek, o.RootKekVersion)
 		if err != nil {
 			return write.Response{}, err
 		}
@@ -640,14 +648,14 @@ func (s *Service) Revoke(ctx context.Context, req Request, organizationID, webho
 			Scope:  write.Scope{OrganizationID: organizationID},
 			Checks: []security.Check{{Control: security.AdminStepUp, Operation: "webhook.delete"}},
 			Preflight: func(ctx context.Context, db query.DBTX) error {
-				w, err := read(ctx, db, s.RootKEK, organizationID, webhookID)
+				w, err := read(ctx, db, s.keys(), organizationID, webhookID)
 				if err == nil && w == nil {
 					err = notFound()
 				}
 				return err
 			},
 			Binding: func(ctx context.Context, db query.DBTX, _ *int64) (*auth.Binding, error) {
-				w, err := read(ctx, db, s.RootKEK, organizationID, webhookID)
+				w, err := read(ctx, db, s.keys(), organizationID, webhookID)
 				switch {
 				case err != nil:
 					return nil, err
@@ -663,7 +671,7 @@ func (s *Service) Revoke(ctx context.Context, req Request, organizationID, webho
 		}
 		reports = p.Access
 		if p.Binding != nil {
-			locked, err := read(ctx, tx, s.RootKEK, organizationID, webhookID)
+			locked, err := read(ctx, tx, s.keys(), organizationID, webhookID)
 			switch {
 			case err != nil:
 				return err

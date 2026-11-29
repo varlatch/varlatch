@@ -200,14 +200,15 @@ func (q *Queries) InsertIdempotencyClaim(ctx context.Context, arg InsertIdempote
 }
 
 const insertOrganization = `-- name: InsertOrganization :exec
-INSERT INTO organizations (id, slug, name, wrapped_org_kek) VALUES (?, ?, ?, ?)
+INSERT INTO organizations (id, slug, name, wrapped_org_kek, root_kek_version) VALUES (?, ?, ?, ?, ?)
 `
 
 type InsertOrganizationParams struct {
-	ID            string
-	Slug          string
-	Name          string
-	WrappedOrgKek sql.NullString
+	ID             string
+	Slug           string
+	Name           string
+	WrappedOrgKek  sql.NullString
+	RootKekVersion int64
 }
 
 func (q *Queries) InsertOrganization(ctx context.Context, arg InsertOrganizationParams) error {
@@ -216,6 +217,7 @@ func (q *Queries) InsertOrganization(ctx context.Context, arg InsertOrganization
 		arg.Slug,
 		arg.Name,
 		arg.WrappedOrgKek,
+		arg.RootKekVersion,
 	)
 	return err
 }
