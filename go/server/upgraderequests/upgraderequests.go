@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -97,6 +98,9 @@ type Service struct {
 	// warned is, by file, the error last logged for a file that cannot be
 	// read: Watch logs it once, not at each look.
 	warned map[string]string
+	// cancelWarned is the expired request and error last logged when its
+	// removal failed: Watch logs it once, not at each look.
+	cancelWarned string
 }
 
 // The records of the upgrade-request directory a State can say cannot be
@@ -393,7 +397,9 @@ func (s *Service) Request(ctx context.Context, req auth.Requester, version, requ
 	}
 	// One at a time: none waiting, none the host is on.
 	cur, _ := s.read()
-	if !cur.Final() {
+	if !cur.Final() && cur.Request == nil && len(cur.Unreadable) > 0 {
+		return State{}, stateChanged("pending", "The upgrade request's records on the host cannot be read ("+strings.Join(cur.Unreadable, ", ")+"), so no new request can be filed until they are fixed or removed on the host")
+	} else if !cur.Final() {
 		return State{}, stateChanged("pending", "Another upgrade request is pending or running: wait for it, or cancel it before the host takes it")
 	} else if cur.Request != nil && cur.Request.ID == requestID {
 		return State{}, stateChanged("request-id-used", "This request id was used: start again for a new one")
@@ -581,6 +587,7 @@ func (s *Service) Pass(ctx context.Context) error {
 	if r, err := upgraderequest.ReadRequest(s.DataDir); err == nil && r != nil && !s.now().Before(r.Expires()) {
 		switch err := upgraderequest.CancelRequest(s.DataDir, r.ID); {
 		case err == nil:
+			s.cancelWarned = ""
 			// Once the request is gone, audit its expiry even if last.json
 			// cannot be updated, and update last.json only when it still
 			// names this open request.
@@ -597,7 +604,16 @@ func (s *Service) Pass(ctx context.Context) error {
 				return writeErr
 			}
 		case !errors.Is(err, upgraderequest.ErrTaken):
-			return err
+			// It cannot be removed (a link where the request was, a
+			// read-only file system): say so once and look on, so that
+			// the rest of the watch still runs. The helper refuses an
+			// expired request whether or not it is removed.
+			if key := r.ID + "/" + err.Error(); s.cancelWarned != key {
+				s.cancelWarned = key
+				if s.Log != nil {
+					s.Log.Warn("an expired upgrade request cannot be removed; the host helper refuses it", "requestId", r.ID, "error", err)
+				}
+			}
 		}
 	}
 	st, bad := s.read()

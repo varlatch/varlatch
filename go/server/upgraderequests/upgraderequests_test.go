@@ -210,3 +210,54 @@ func TestSymlinkedUpgradeRequestDirIsRefusedAndUntouched(t *testing.T) {
 		t.Fatalf("expected 3 warnings (once per record), got %d:\n%s", n, logged.String())
 	}
 }
+
+// An expired request that cannot be removed (here a request.json that is
+// a link, which the removal refuses) does not stop the watch: each pass
+// returns no error and still reads the records, the failure is logged
+// once, and nothing is audited as cancelled.
+func TestAnExpiredRequestThatCannotBeRemovedDoesNotStopTheWatch(t *testing.T) {
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	svc, store := newTestService(t, &now)
+	var logged strings.Builder
+	svc.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	ctx := context.Background()
+
+	id := "upr_" + strings.Repeat("a", 26)
+	req := upgraderequest.NewRequest(id, "0.52.0", "idn_"+strings.Repeat("b", 26), now)
+	if err := upgraderequest.WriteRequest(svc.DataDir, req); err != nil {
+		t.Fatal(err)
+	}
+	// Move the request elsewhere and leave a link in its place.
+	target := filepath.Join(t.TempDir(), "request.json")
+	if err := os.Rename(filepath.Join(svc.dir(), upgraderequest.RequestFile), target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(svc.dir(), upgraderequest.RequestFile)); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks unavailable on this Windows host: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if r, err := upgraderequest.ReadRequest(svc.DataDir); err != nil || r == nil {
+		t.Skipf("this platform's reader does not follow the link (%v), so there is no expired request to remove", err)
+	}
+
+	now = now.Add(upgraderequest.Lifetime + time.Minute)
+	for range 3 {
+		if err := svc.Pass(ctx); err != nil {
+			t.Fatalf("a removal that fails stopped the pass: %v", err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(svc.dir(), upgraderequest.RequestFile)); err != nil {
+		t.Fatalf("the link was removed: %v", err)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("the link's target was touched: %v", err)
+	}
+	if n := countExpiredEvents(t, store, id); n != 0 {
+		t.Fatalf("audited a cancellation that did not happen: %d", n)
+	}
+	if n := strings.Count(logged.String(), "cannot be removed"); n != 1 {
+		t.Fatalf("expected the failure logged once, got %d:\n%s", n, logged.String())
+	}
+}
