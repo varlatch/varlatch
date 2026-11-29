@@ -40,6 +40,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/audit"
 )
@@ -50,9 +51,10 @@ type Service struct {
 	// rp is the relying party, from the public URL; nil without one.
 	rp        *RelyingParty
 	publicURL *url.URL
-	// rootKEK keys the hashes an approval binds a request's body and query
-	// with (approvalHash).
-	rootKEK []byte
+	// rootKeys keys the hashes an approval binds a request's body and query
+	// with (approvalHash), supporting two loaded versions across rotation
+	// (ADR-0066 1c).
+	rootKeys *envelope.KeyRing
 	// now is the clock (tests replace it).
 	now        func() time.Time
 	ceremonies *ceremonyStore
@@ -78,15 +80,18 @@ type Options struct {
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	Log *slog.Logger
-	// RootKEK keys step-up approvals' request hashes (approvals.go).
+	// RootKEK keys step-up approvals' request hashes (approvals.go) when
+	// RootKeys is nil.
 	RootKEK []byte
+	// RootKeys holds the loaded Root KEK versions (ADR-0066 1c).
+	RootKeys *envelope.KeyRing
 	// PersonGate is the write path's person gates; nil takes none (tests).
 	PersonGate PersonGate
 }
 
 // New returns the Service for store.
 func New(store *storage.DB, opts Options) *Service {
-	s := &Service{store: store, now: opts.Now, log: opts.Log, ceremonies: newCeremonyStore(), publicURL: opts.PublicURL, rootKEK: opts.RootKEK, gate: opts.PersonGate}
+	s := &Service{store: store, now: opts.Now, log: opts.Log, ceremonies: newCeremonyStore(), publicURL: opts.PublicURL, rootKeys: envelope.EnsureKeyRing(opts.RootKeys, opts.RootKEK), gate: opts.PersonGate}
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -102,6 +107,9 @@ func New(store *storage.DB, opts Options) *Service {
 
 // Store is the storage the Service writes through.
 func (s *Service) Store() *storage.DB { return s.store }
+
+// RootKeys returns the loaded Root KEK ring.
+func (s *Service) RootKeys() *envelope.KeyRing { return s.rootKeys }
 
 // RP returns the relying party, or nil when the installation has no public
 // URL.

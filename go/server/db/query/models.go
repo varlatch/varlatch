@@ -707,6 +707,15 @@ type Role struct {
 	UpdatedAt      sql.NullInt64
 }
 
+type RootKekVersion struct {
+	Version     int64
+	Canary      string
+	State       string
+	CreatedAt   int64
+	ActivatedAt sql.NullInt64
+	RetiredAt   sql.NullInt64
+}
+
 type SchemaVersion struct {
 	Singleton        int64
 	Version          int64

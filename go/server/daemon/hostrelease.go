@@ -112,7 +112,7 @@ func runStatus(ctx context.Context, env *hostEnv, rest []string, stdout, stderr 
 		st.Ready.Schema, st.Ready.RootKEK, st.Ready.Installation = env.ready(ctx)
 	}
 	if st.Ready.Installation && env.store != nil {
-		if id, err := (&backend{store: env.store, rootKEK: env.rootKEK}).InstallationID(ctx); err == nil {
+		if id, err := (&backend{store: env.store, rootKEK: env.rootKEK, rootKeys: env.rootKeys}).InstallationID(ctx); err == nil {
 			st.Installation = id
 		}
 	}

@@ -399,10 +399,11 @@ func (s *Service) createApproval(ctx context.Context, req Requester, b Binding) 
 		if origin == "dashboard" {
 			session = sql.NullString{String: *req.AuthSessionID, Valid: true}
 		}
+		writeKey := s.rootKeys.HMACWriteKey()
 		if err := q.InsertApprovalIntent(ctx, query.InsertApprovalIntentParams{
 			ID: id, CredentialID: req.CredentialID, IdentityID: req.IdentityID, OrganizationID: nullStr(b.OrganizationID),
-			Operation: b.Operation, Target: canonicalJSON(b.Target), BodyHash: approvalHash(s.rootKEK, "body", b.Body),
-			QueryHash: approvalHash(s.rootKEK, "query", b.Query), ExpectedVersion: nullInt(b.ExpectedVersion),
+			Operation: b.Operation, Target: canonicalJSON(b.Target), BodyHash: approvalHash(writeKey, "body", b.Body),
+			QueryHash: approvalHash(writeKey, "query", b.Query), ExpectedVersion: nullInt(b.ExpectedVersion),
 			Summary: string(jsvalue.Stringify(b.Summary.value())), Origin: origin, CreatedAt: now,
 			ExpiresAt: now + lifetime.Microseconds(), PollInterval: approvalInterval, AuthSessionID: session,
 		}); err != nil {
@@ -485,16 +486,28 @@ func (s *Service) consumeApproval(ctx context.Context, tx query.DBTX, req Reques
 func (s *Service) ConsumeApproval(ctx context.Context, tx query.DBTX, req Requester, approvalID string, b Binding) (UsedApproval, error) {
 	q := query.New(tx)
 	now := s.micros()
-	bodyHash, queryHash := approvalHash(s.rootKEK, "body", b.Body), approvalHash(s.rootKEK, "query", b.Query)
 	var kind any = req.CredentialKind
-	consumed, err := q.ConsumeApprovalIntent(ctx, query.ConsumeApprovalIntentParams{
-		Now: sql.NullInt64{Int64: now, Valid: true}, ID: approvalID, IdentityID: req.IdentityID, Operation: b.Operation,
-		CredentialID: req.CredentialID, CredentialKind: kind, AuthSessionID: nullStr(req.AuthSessionID),
-		OrganizationID: nullStr(b.OrganizationID), Target: canonicalJSON(b.Target), BodyHash: bodyHash, QueryHash: queryHash,
-		ExpectedVersion: nullInt(b.ExpectedVersion),
-	})
+	target := canonicalJSON(b.Target)
+	verifyKeys := s.rootKeys.HMACVerifyKeys()
+	if len(verifyKeys) == 0 {
+		verifyKeys = [][]byte{nil}
+	}
+	var consumed query.ConsumeApprovalIntentRow
+	var err error
+	for _, key := range verifyKeys {
+		bodyHash, queryHash := approvalHash(key, "body", b.Body), approvalHash(key, "query", b.Query)
+		consumed, err = q.ConsumeApprovalIntent(ctx, query.ConsumeApprovalIntentParams{
+			Now: sql.NullInt64{Int64: now, Valid: true}, ID: approvalID, IdentityID: req.IdentityID, Operation: b.Operation,
+			CredentialID: req.CredentialID, CredentialKind: kind, AuthSessionID: nullStr(req.AuthSessionID),
+			OrganizationID: nullStr(b.OrganizationID), Target: target, BodyHash: bodyHash, QueryHash: queryHash,
+			ExpectedVersion: nullInt(b.ExpectedVersion),
+		})
+		if err == nil || !errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return UsedApproval{}, s.refusalOf(ctx, tx, req, approvalID, b, bodyHash, queryHash, now)
+		return UsedApproval{}, s.refusalOf(ctx, tx, req, approvalID, b, verifyKeys, now)
 	}
 	if err != nil {
 		return UsedApproval{}, err
@@ -526,7 +539,7 @@ func (s *Service) ConsumeApproval(ctx context.Context, tx query.DBTX, req Reques
 }
 
 // refusalOf is why an approval does not fit this request now.
-func (s *Service) refusalOf(ctx context.Context, tx query.DBTX, req Requester, approvalID string, b Binding, bodyHash, queryHash string, now int64) error {
+func (s *Service) refusalOf(ctx context.Context, tx query.DBTX, req Requester, approvalID string, b Binding, verifyKeys [][]byte, now int64) error {
 	r, err := s.intentOf(ctx, tx, approvalID, req.IdentityID)
 	if err != nil {
 		return err
@@ -546,7 +559,16 @@ func (s *Service) refusalOf(ctx context.Context, tx query.DBTX, req Requester, a
 		stored = v
 		sameTarget = canonicalJSON(stored) == canonicalJSON(b.Target)
 	}
-	sameRequest := sameRequester && r.Operation == b.Operation && sameOrg && sameTarget && r.BodyHash == bodyHash && r.QueryHash == queryHash
+	sameHashes := false
+	for _, key := range verifyKeys {
+		bh := approvalHash(key, "body", b.Body)
+		qh := approvalHash(key, "query", b.Query)
+		if hmac.Equal([]byte(r.BodyHash), []byte(bh)) && hmac.Equal([]byte(r.QueryHash), []byte(qh)) {
+			sameHashes = true
+			break
+		}
+	}
+	sameRequest := sameRequester && r.Operation == b.Operation && sameOrg && sameTarget && sameHashes
 	sameVersion := r.ExpectedVersion.Valid == (b.ExpectedVersion != nil) && (b.ExpectedVersion == nil || r.ExpectedVersion.Int64 == *b.ExpectedVersion)
 	if sameRequest && !sameVersion {
 		return ApprovalInvalid("stale", &approvalID)
@@ -864,21 +886,29 @@ var ControlApprovalOperations = map[string][]string{
 // the final job, checks everything again). It refuses as consumption does.
 func (s *Service) PrecheckApproval(ctx context.Context, db query.DBTX, req Requester, approvalID string, b Binding) error {
 	now := s.micros()
-	bodyHash, queryHash := approvalHash(s.rootKEK, "body", b.Body), approvalHash(s.rootKEK, "query", b.Query)
 	var kind any = req.CredentialKind
-	n, err := query.New(db).PrecheckApprovalIntent(ctx, query.PrecheckApprovalIntentParams{
-		ID: approvalID, Now: now, IdentityID: req.IdentityID, Operation: b.Operation,
-		CredentialID: req.CredentialID, CredentialKind: kind, AuthSessionID: nullStr(req.AuthSessionID),
-		OrganizationID: nullStr(b.OrganizationID), Target: canonicalJSON(b.Target), BodyHash: bodyHash, QueryHash: queryHash,
-		ExpectedVersion: nullInt(b.ExpectedVersion),
-	})
-	if err != nil {
-		return err
+	target := canonicalJSON(b.Target)
+	verifyKeys := s.rootKeys.HMACVerifyKeys()
+	if len(verifyKeys) == 0 {
+		verifyKeys = [][]byte{nil}
 	}
-	if n == 0 {
-		return s.refusalOf(ctx, db, req, approvalID, b, bodyHash, queryHash, now)
+	q := query.New(db)
+	for _, key := range verifyKeys {
+		bodyHash, queryHash := approvalHash(key, "body", b.Body), approvalHash(key, "query", b.Query)
+		n, err := q.PrecheckApprovalIntent(ctx, query.PrecheckApprovalIntentParams{
+			ID: approvalID, Now: now, IdentityID: req.IdentityID, Operation: b.Operation,
+			CredentialID: req.CredentialID, CredentialKind: kind, AuthSessionID: nullStr(req.AuthSessionID),
+			OrganizationID: nullStr(b.OrganizationID), Target: target, BodyHash: bodyHash, QueryHash: queryHash,
+			ExpectedVersion: nullInt(b.ExpectedVersion),
+		})
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return nil
+		}
 	}
-	return nil
+	return s.refusalOf(ctx, db, req, approvalID, b, verifyKeys, now)
 }
 
 // Close reasons (closeOpenApprovals).

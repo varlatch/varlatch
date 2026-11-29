@@ -25,7 +25,7 @@ INSERT INTO idempotency_keys (identity_id, endpoint, idempotency_key, body_hash,
 SELECT count(*) FROM organizations WHERE slug = ?;
 
 -- name: InsertOrganization :exec
-INSERT INTO organizations (id, slug, name, wrapped_org_kek) VALUES (?, ?, ?, ?);
+INSERT INTO organizations (id, slug, name, wrapped_org_kek, root_kek_version) VALUES (?, ?, ?, ?, ?);
 
 -- name: InsertOrganizationAdmin :exec
 INSERT INTO org_memberships (organization_id, identity_id, role) VALUES (?, ?, 'admin');

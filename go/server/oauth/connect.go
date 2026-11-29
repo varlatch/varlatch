@@ -103,7 +103,7 @@ func (s *Service) Start(ctx context.Context, req Request, item string, accountCh
 		if n >= maxPending {
 			return domainerr.New("RATE_LIMITED", "Too many authorizations are in progress: finish one, or wait ten minutes")
 		}
-		kek, err := values.OrgKEK(ctx, tx, s.RootKEK, r.OrganizationID)
+		kek, err := values.OrgKEKWithKeys(ctx, tx, s.keys(), r.OrganizationID)
 		if err != nil {
 			return err
 		}
@@ -274,7 +274,7 @@ func (s *Service) Complete(ctx context.Context, req Request, item string, in Ans
 			if r.ValueID != begun.ValueID || r.VersionID != begun.VersionID {
 				return domainerr.New("STATE_CHANGED", "The OAuth connection changed since this authorization began. Connect again.")
 			}
-			kek, err := values.OrgKEK(ctx, tx, s.RootKEK, r.OrganizationID)
+			kek, err := values.OrgKEKWithKeys(ctx, tx, s.keys(), r.OrganizationID)
 			if err != nil {
 				return err
 			}
@@ -523,7 +523,7 @@ func audienceIs(claims jsvalue.Object, clientID string) bool {
 // storeConsent stores the tokens of a consent, in its job, with what came before
 // gone in the same one.
 func (s *Service) storeConsent(ctx context.Context, tx *storage.Tx, req Request, r *row, o outcome) error {
-	kek, err := values.OrgKEK(ctx, tx, s.RootKEK, r.OrganizationID)
+	kek, err := values.OrgKEKWithKeys(ctx, tx, s.keys(), r.OrganizationID)
 	if err != nil {
 		return err
 	}

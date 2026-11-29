@@ -38,6 +38,7 @@ import (
 	"strings"
 	"time"
 
+	kekenv "github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/server/api"
 	"github.com/varlatch/varlatch/go/server/audit"
 	"github.com/varlatch/varlatch/go/server/auth"
@@ -129,9 +130,11 @@ type Options struct {
 	// authenticates and the browser session is not served.
 	Auth *auth.Service
 	// Writer is the write path (go/server/write): the single writer and
-	// the process's gates. RootKEK wraps a new Organization's KEK.
-	Writer  *write.Writer
-	RootKEK []byte
+	// the process's gates. RootKEK / RootKeys wrap and unwrap Organization KEKs
+	// and key HMACs (ADR-0066).
+	Writer   *write.Writer
+	RootKEK  []byte
+	RootKeys *kekenv.KeyRing
 	// Values is the read path of values (ADR-0059 step 3.6): the effective
 	// configuration and disclosures. Without it they answer 500.
 	Values *values.Service
@@ -364,8 +367,9 @@ func New(opts Options) (*Server, error) {
 	if opts.Backend == nil {
 		return nil, errors.New("httpserver: no backend")
 	}
+	opts.RootKeys = kekenv.EnsureKeyRing(opts.RootKeys, opts.RootKEK)
 	s := &Server{opts: opts, window: newRequestWindow(opts.Now)}
-	s.entry = &entry.Service{Writer: opts.Writer, RootKEK: opts.RootKEK, Now: opts.Now}
+	s.entry = &entry.Service{Writer: opts.Writer, RootKEK: opts.RootKEK, RootKeys: opts.RootKeys, Now: opts.Now}
 	if opts.Writer != nil && (opts.Outbound != nil || opts.OIDCFetch != nil) {
 		fetch := opts.OIDCFetch
 		if fetch == nil {

@@ -350,7 +350,7 @@ func normalize(v any) any {
 // refreshed there (ADR-0062). And entry_links (schema version 7): there is
 // no page to enter a value on (ADR-0063).
 var reverseKeeps = map[string]bool{"certificate_issuances": true, "exercise_credentials": true, "oidc_token_uses": true, "one_time_codes_given": true,
-	"oauth_connections": true, "oauth_authorizations": true, "entry_links": true}
+	"oauth_connections": true, "oauth_authorizations": true, "entry_links": true, "root_kek_versions": true}
 
 // otherTables checks the target holds no table the bundle does not
 // account for, and the target-only tables what an import writes:
@@ -394,7 +394,7 @@ func (c *checker) otherTables(ctx context.Context) error {
 			return err
 		}
 		want := 0
-		if name == "schema_version" {
+		if name == "schema_version" || name == "root_kek_versions" {
 			want = 1
 		}
 		if n != want {

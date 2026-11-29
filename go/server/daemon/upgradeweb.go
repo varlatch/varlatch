@@ -39,7 +39,7 @@ func upgradeHost(env *hostEnv, configDir string) func(ctx context.Context) upgra
 		if inImage() {
 			h.Deployment = upgradecheck.Image
 		}
-		installation, _ := (&backend{store: env.store, rootKEK: env.rootKEK}).InstallationID(ctx)
+		installation, _ := (&backend{store: env.store, rootKEK: env.rootKEK, rootKeys: env.rootKeys}).InstallationID(ctx)
 		if env.backups.HasDestination() {
 			h.Backups.Destination = env.cfg.BackupDestination
 		}

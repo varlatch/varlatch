@@ -26,6 +26,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/db"
 	"github.com/varlatch/varlatch/go/server/freeze"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
+	"github.com/varlatch/varlatch/go/server/kek"
 	"github.com/varlatch/varlatch/go/server/maintenance"
 	"github.com/varlatch/varlatch/go/server/security"
 	"github.com/varlatch/varlatch/go/server/servecli"
@@ -113,9 +114,15 @@ func admin(args []string, stdout, stderr io.Writer) int {
 			return 64
 		}
 	case sub == "kek":
-		if len(rest) == 0 || !slices.Contains([]string{"verify", "export", "restore", "split", "combine"}, rest[0]) {
+		if len(rest) == 0 || !slices.Contains([]string{"verify", "export", "restore", "split", "combine", "relabel"}, rest[0]) {
 			fmt.Fprintln(stderr, kekUsage)
 			return 64
+		}
+		if rest[0] == "relabel" {
+			if _, msg := relabelArgs(rest[1:]); msg != "" {
+				fmt.Fprintln(stderr, msg)
+				return 64
+			}
 		}
 	case sub == "audit-export":
 		if _, msg := auditExportArgs(rest); msg != "" {
@@ -241,6 +248,8 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		return runConfigCheck(cfg, stdout, stderr)
 	case sub == "outbound":
 		return runOutboundCheck(cfg, path, rest, stdout, stderr)
+	case sub == "kek" && rest[0] == "relabel":
+		return runKekRelabel(cfg, rest[1:], stdout, stderr)
 	case sub == "kek":
 		return runKek(cfg, rest, os.Stdin, stdout, stderr)
 	case sub == "custody" && rest[0] == "status":
@@ -294,7 +303,7 @@ func adminUsage(stderr io.Writer, msg string) int {
 	fmt.Fprintf(stderr, "varlatchd admin: %s\nUsage: varlatchd admin bootstrap [--cli-credential] [--name <name>] [--revoke-unused] | varlatchd admin bootstrap-status | "+
 		"varlatchd admin recover --identity <id> [--enable] | --new-admin [--cli-credential] [--name <name>] [--revoke-unused] | "+
 		"varlatchd admin security reset ... | varlatchd admin unfreeze ... | varlatchd admin backup run|status|restore|test-bucket | varlatchd admin restore status|resume | varlatchd admin maintenance begin|end|status | "+
-		"varlatchd admin kek verify|export|restore|split|combine | varlatchd admin custody attest|status | varlatchd admin outbound check | "+
+		"varlatchd admin kek verify|export|restore|split|combine|relabel | varlatchd admin custody attest|status | varlatchd admin outbound check | "+
 		"varlatchd admin audit-export discard-plan --export <id> --reason <expired|unsupported-format> | varlatchd admin tailnet repin [--yes [--adopt] [--offer <token>]] [--json] | "+
 		"varlatchd admin schema status|upgrade [--json] [--database <file>] | varlatchd admin doctor [--json] | varlatchd admin certificate issuances [--all] [--json]|record --attempts <json> | "+
 		"varlatchd admin migrate import|check|export --reverse|keys|state|discard|open|barrier|release | "+
@@ -332,7 +341,7 @@ func runOperator(ctx context.Context, env *hostEnv, sub string, rest []string, s
 		return 64
 	}
 	w := &write.Writer{Store: env.store, Gates: env.gates}
-	approvals := auth.New(env.store, auth.Options{PublicURL: env.cfg.PublicURL, RootKEK: env.rootKEK, PersonGate: env.gates.PersonGate})
+	approvals := auth.New(env.store, auth.Options{PublicURL: env.cfg.PublicURL, RootKEK: env.rootKEK, RootKeys: env.rootKeys, PersonGate: env.gates.PersonGate})
 	var lines []string
 	var js jsvalue.Object
 	var asJSON bool
@@ -413,6 +422,14 @@ func openOffline(cfg *config.Config, what string, stderr io.Writer) (*hostEnv, i
 		fmt.Fprintf(stderr, "%s: the Root KEK file does not hold a Root KEK: %v\n", what, err)
 		return nil, ExitConfig
 	}
+	primaryFile := kek.KeyFile{Path: cfg.RootKEKFile, Present: true, Key: rootKEK}
+	defer primaryFile.Clear()
+	nextFile, err := kek.ReadKeyFile(cfg.NextRootKEKFile())
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: cannot read the next Root KEK file: %v\n", what, err)
+		return nil, ExitFailure
+	}
+	defer nextFile.Clear()
 	ctx := context.Background()
 	store, err := storage.Open(ctx, storage.Options{Path: cfg.DatabasePath()})
 	if err != nil {
@@ -427,14 +444,19 @@ func openOffline(cfg *config.Config, what string, stderr io.Writer) (*hostEnv, i
 	if _, err := db.Init(ctx, store, buildinfo.Version); err != nil {
 		return fail(ExitFailure, "%s", err.Error())
 	}
-	inst, _, err := ensureInstallation(ctx, store, rootKEK)
-	if err != nil {
+	if _, _, err := ensureInstallation(ctx, store, rootKEK); err != nil {
 		return fail(ExitFailure, "%s", err.Error())
 	}
-	if !verify(rootKEK, inst) {
-		return fail(ExitConfig, "the configured Root KEK does not open this installation's canary")
+	loaded, err := kek.Load(ctx, store.Reader(), primaryFile, nextFile)
+	if err != nil {
+		var cerr *kek.LoadConfigError
+		if errors.As(err, &cerr) {
+			return fail(ExitConfig, "%s", cerr.Error())
+		}
+		return fail(ExitFailure, "%s", err.Error())
 	}
-	env := &hostEnv{cfg: cfg, store: store, rootKEK: rootKEK, gates: write.NewGates(), admission: maintenance.Open(cfg.DataDir, nil), log: slog.New(slog.NewTextHandler(stderr, nil))}
+	_, activeKEK := loaded.Ring.Active()
+	env := &hostEnv{cfg: cfg, store: store, rootKEK: activeKEK, rootKeys: loaded.Ring, kekLoad: loaded, gates: write.NewGates(), admission: maintenance.Open(cfg.DataDir, nil), log: slog.New(slog.NewTextHandler(stderr, nil))}
 	// No varlatchd runs (this process holds the data directory), so no
 	// request waits behind a backup: it is not paced.
 	env.tune = func(o *backups.Options) { o.SealRate, o.Snapshot = -1, storage.Unpaced }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/audit"
 	"github.com/varlatch/varlatch/go/server/auth"
@@ -72,6 +73,11 @@ func nullStringJS(s sql.NullString) any {
 // version's deadline is read against; rootKEK reads its review's webhook
 // URLs.
 func MemberExposure(ctx context.Context, db query.DBTX, rootKEK []byte, organizationID, identityID string, now int64) (jsvalue.Object, error) {
+	return MemberExposureWithKeys(ctx, db, envelope.NewKeyRing(1, rootKEK), organizationID, identityID, now)
+}
+
+// MemberExposureWithKeys is MemberExposure using a multi-version KeyRing.
+func MemberExposureWithKeys(ctx context.Context, db query.DBTX, keys *envelope.KeyRing, organizationID, identityID string, now int64) (jsvalue.Object, error) {
 	if err := pgText(identityID); err != nil {
 		return nil, err
 	}
@@ -170,7 +176,7 @@ func MemberExposure(ctx context.Context, db query.DBTX, rootKEK []byte, organiza
 	if err != nil {
 		return nil, err
 	}
-	indirect, err := MemberReview(ctx, db, rootKEK, organizationID, identityID, now)
+	indirect, err := MemberReviewWithKeys(ctx, db, keys, organizationID, identityID, now)
 	if err != nil {
 		return nil, err
 	}

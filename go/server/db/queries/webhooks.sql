@@ -34,14 +34,14 @@ WHERE id = sqlc.arg(id) RETURNING version, updated_at;
 -- name: WebhookURLsAfter :many
 -- SealURLs' batch: every webhook after the cursor, revoked ones included,
 -- by id, with its Organization's KEK (NULL once destroyed).
-SELECT w.id, w.organization_id, w.url, w.url_envelope, o.wrapped_org_kek
+SELECT w.id, w.organization_id, w.url, w.url_envelope, o.wrapped_org_kek, o.root_kek_version
 FROM webhooks w JOIN organizations o ON o.id = w.organization_id
 WHERE w.id > sqlc.arg(after) ORDER BY w.id LIMIT sqlc.arg(batch);
 
 -- name: UnsealedWebhookURLsAfter :many
 -- SealURLs' fast batch (a pass that is not full): WebhookURLsAfter's rows
 -- with no envelope only.
-SELECT w.id, w.organization_id, w.url, w.url_envelope, o.wrapped_org_kek
+SELECT w.id, w.organization_id, w.url, w.url_envelope, o.wrapped_org_kek, o.root_kek_version
 FROM webhooks w JOIN organizations o ON o.id = w.organization_id
 WHERE w.id > sqlc.arg(after) AND w.url_envelope IS NULL ORDER BY w.id LIMIT sqlc.arg(batch);
 
@@ -83,7 +83,7 @@ WHERE p.deleted_at IS NOT NULL
 -- name: WebhookStillDeliverable :one
 -- Eligibility right before sending (ADR-0051 Decision 9): the webhook is
 -- active, its Organization live and not being deleted; the KEK read afresh.
-SELECT o.wrapped_org_kek FROM webhooks w JOIN organizations o ON o.id = w.organization_id
+SELECT o.wrapped_org_kek, o.root_kek_version FROM webhooks w JOIN organizations o ON o.id = w.organization_id
 WHERE w.id = ? AND w.revoked_at IS NULL AND w.suspended_by_deletion IS NULL AND o.deleted_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM organization_deletions d
                   WHERE d.organization_id = o.id AND d.cancelled_at IS NULL AND d.completed_at IS NULL);

@@ -176,6 +176,16 @@ func LoopbackHost(hostname string) bool {
 // DatabasePath is the database file in the data directory.
 func (c *Config) DatabasePath() string { return filepath.Join(c.DataDir, DatabaseFile) }
 
+// NextRootKEKFile is the next Root KEK's path during a rotation (ADR-0066 1f):
+// root-kek-next in the same directory as RootKEKFile, or "" when RootKEKFile
+// is empty.
+func (c *Config) NextRootKEKFile() string {
+	if c == nil || c.RootKEKFile == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(c.RootKEKFile), "root-kek-next")
+}
+
 // Error is a configuration error no retry can fix.
 type Error struct {
 	Line    int // 0 when the error is about the file as a whole

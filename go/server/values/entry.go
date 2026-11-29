@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 
+	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/lib/totp"
 	"github.com/varlatch/varlatch/go/server/audit"
@@ -124,7 +125,11 @@ func CheckEntered(value string) error {
 // value.written with metadata added, by actor, or by nobody known when it is
 // "" (a link open to anyone). The caller has checked everything in this job.
 func Enter(ctx context.Context, tx *storage.Tx, rootKEK []byte, t Target, item, value string, seed *totp.Seed, actor string, requestID string, metadata jsvalue.Object, at int64) error {
-	orgKEK, err := orgKEKIn(ctx, tx, rootKEK, t.OrganizationID)
+	return EnterWithKeys(ctx, tx, envelope.NewKeyRing(1, rootKEK), t, item, value, seed, actor, requestID, metadata, at)
+}
+
+func EnterWithKeys(ctx context.Context, tx *storage.Tx, keys *envelope.KeyRing, t Target, item, value string, seed *totp.Seed, actor string, requestID string, metadata jsvalue.Object, at int64) error {
+	orgKEK, err := orgKEKIn(ctx, tx, keys, t.OrganizationID)
 	if err != nil {
 		return err
 	}

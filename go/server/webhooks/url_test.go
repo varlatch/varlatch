@@ -162,7 +162,7 @@ func TestTheReaderRule(t *testing.T) {
 	if got := list(); got != rc.url("/newer?token=new") {
 		t.Fatalf("list: %q", got)
 	}
-	if w, err := read(context.Background(), wd.store.Reader(), wd.s.RootKEK, wd.org.ID, id); err != nil || w.URL != rc.url("/newer?token=new") {
+	if w, err := read(context.Background(), wd.store.Reader(), wd.s.keys(), wd.org.ID, id); err != nil || w.URL != rc.url("/newer?token=new") {
 		t.Fatalf("read: %+v %v", w, err)
 	}
 	wd.event("project.created", nil)
@@ -228,7 +228,7 @@ func TestTheReaderRule(t *testing.T) {
 	if _, err := List(context.Background(), wd.store.Reader(), wd.s.RootKEK, wd.org.ID); err == nil {
 		t.Fatal("listed a webhook whose envelope does not open")
 	}
-	if _, err := read(context.Background(), wd.store.Reader(), wd.s.RootKEK, wd.org.ID, id); err == nil {
+	if _, err := read(context.Background(), wd.store.Reader(), wd.s.keys(), wd.org.ID, id); err == nil {
 		t.Fatal("read a webhook whose envelope does not open")
 	}
 	wd.event("project.created", nil)

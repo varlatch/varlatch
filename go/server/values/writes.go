@@ -68,7 +68,7 @@ func checkNotExpired(env query.LiveEnvironmentRow, now int64) error {
 
 // orgKEKIn is orgKekOf, read in db: a deleted Organization's KEK is
 // destroyed (ADR-0051 Decision 6), so it fails closed.
-func orgKEKIn(ctx context.Context, db query.DBTX, rootKEK []byte, organizationID string) ([]byte, error) {
+func orgKEKIn(ctx context.Context, db query.DBTX, keys *envelope.KeyRing, organizationID string) ([]byte, error) {
 	org, err := query.New(db).RetrievalOrganization(ctx, organizationID)
 	if err != nil {
 		return nil, err
@@ -80,7 +80,7 @@ func orgKEKIn(ctx context.Context, db query.DBTX, rootKEK []byte, organizationID
 	if err := json.Unmarshal([]byte(org.WrappedOrgKek.String), &wrapped); err != nil {
 		return nil, err
 	}
-	return envelope.UnwrapOrgKEK(rootKEK, wrapped, organizationID)
+	return keys.UnwrapOrgKEK(wrapped, organizationID, org.RootKekVersion)
 }
 
 // sensitivity is sensitivityOf on the Project's active Contract as the
@@ -234,6 +234,10 @@ type Clock func() time.Time
 // (VERSION_CONFLICT with the current one); then the sealed version, the
 // row pointed at it, and value.written. The answer is the route's.
 func SetValue(ctx context.Context, w *write.Writer, rootKEK []byte, p *auth.Principal, t Target, item string, in SetInput, claim write.Claim, now Clock) (write.Response, bool, []auth.PendingReport, error) {
+	return SetValueWithKeys(ctx, w, envelope.NewKeyRing(1, rootKEK), p, t, item, in, claim, now)
+}
+
+func SetValueWithKeys(ctx context.Context, w *write.Writer, keys *envelope.KeyRing, p *auth.Principal, t Target, item string, in SetInput, claim write.Claim, now Clock) (write.Response, bool, []auth.PendingReport, error) {
 	var reports []auth.PendingReport
 	resp, replayed, err := idempotentJob(ctx, w, p, t.OrganizationID, claim, &reports, func(ctx context.Context, tx *storage.Tx) (write.Response, error) {
 		at := now().UnixMicro()
@@ -243,7 +247,7 @@ func SetValue(ctx context.Context, w *write.Writer, rootKEK []byte, p *auth.Prin
 		if err := checkNotExpired(t.Env, at); err != nil {
 			return write.Response{}, err
 		}
-		orgKEK, err := orgKEKIn(ctx, tx, rootKEK, t.OrganizationID)
+		orgKEK, err := orgKEKIn(ctx, tx, keys, t.OrganizationID)
 		if err != nil {
 			return write.Response{}, err
 		}
@@ -400,6 +404,10 @@ type Change struct {
 // change in order, and the audit events after every row, each carrying
 // the set's changeSetId and the request's id.
 func ApplyChangeSet(ctx context.Context, w *write.Writer, rootKEK []byte, p *auth.Principal, t Target, changes []Change, requestID string, claim write.Claim, now Clock) (write.Response, bool, []auth.PendingReport, error) {
+	return ApplyChangeSetWithKeys(ctx, w, envelope.NewKeyRing(1, rootKEK), p, t, changes, requestID, claim, now)
+}
+
+func ApplyChangeSetWithKeys(ctx context.Context, w *write.Writer, keys *envelope.KeyRing, p *auth.Principal, t Target, changes []Change, requestID string, claim write.Claim, now Clock) (write.Response, bool, []auth.PendingReport, error) {
 	var reports []auth.PendingReport
 	resp, replayed, err := idempotentJob(ctx, w, p, t.OrganizationID, claim, &reports, func(ctx context.Context, tx *storage.Tx) (write.Response, error) {
 		at := now().UnixMicro()
@@ -421,7 +429,7 @@ func ApplyChangeSet(ctx context.Context, w *write.Writer, rootKEK []byte, p *aut
 			seen[c.Item] = true
 			names = append(names, c.Item)
 		}
-		orgKEK, err := orgKEKIn(ctx, tx, rootKEK, t.OrganizationID)
+		orgKEK, err := orgKEKIn(ctx, tx, keys, t.OrganizationID)
 		if err != nil {
 			return write.Response{}, err
 		}

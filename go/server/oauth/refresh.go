@@ -337,7 +337,7 @@ func (s *Service) claim(ctx context.Context, tx *storage.Tx, valueID string, see
 		none, err := s.ended(ctx, tx, r, Request{}, "no-refresh-token")
 		return nil, none, err
 	}
-	kek, err := values.OrgKEK(ctx, tx, s.RootKEK, r.OrganizationID)
+	kek, err := values.OrgKEKWithKeys(ctx, tx, s.keys(), r.OrganizationID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -413,7 +413,7 @@ func (s *Service) settle(ctx context.Context, tx *storage.Tx, c *claimed, t toke
 		}
 		return &values.NoToken{Status: values.Failing, Reason: f.reason, RetryAfter: backoff}, failing(f.reason)
 	}
-	kek, err := values.OrgKEK(ctx, tx, s.RootKEK, r.OrganizationID)
+	kek, err := values.OrgKEKWithKeys(ctx, tx, s.keys(), r.OrganizationID)
 	if err != nil {
 		return nil, err
 	}

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/lib/whatwg"
 	"github.com/varlatch/varlatch/go/server/audit"
@@ -292,6 +293,11 @@ func urlHost(raw string) string {
 // (webhooks.URLs, under rootKEK). now is the time a credential's expiry is
 // read against.
 func MemberReview(ctx context.Context, db query.DBTX, rootKEK []byte, organizationID, identityID string, now int64) (jsvalue.Object, error) {
+	return MemberReviewWithKeys(ctx, db, envelope.NewKeyRing(1, rootKEK), organizationID, identityID, now)
+}
+
+// MemberReviewWithKeys is MemberReview using a multi-version KeyRing.
+func MemberReviewWithKeys(ctx context.Context, db query.DBTX, keys *envelope.KeyRing, organizationID, identityID string, now int64) (jsvalue.Object, error) {
 	q := query.New(db)
 	org, who := organizationID, sql.NullString{String: identityID, Valid: true}
 	targets, err := q.ReviewSyncTargets(ctx, query.ReviewSyncTargetsParams{IdentityID: identityID, OrganizationID: org})
@@ -328,7 +334,7 @@ func MemberReview(ctx context.Context, db query.DBTX, rootKEK []byte, organizati
 	if err != nil {
 		return nil, err
 	}
-	urls := webhooks.NewURLs(rootKEK, db)
+	urls := webhooks.NewURLsWithKeys(keys, db)
 	defer urls.Close()
 	hookList := []any{}
 	for _, w := range hooks {
@@ -389,6 +395,10 @@ func MemberReview(ctx context.Context, db query.DBTX, rootKEK []byte, organizati
 // or a leave, from one read snapshot: for a live admin about any live
 // member, for a member about themselves.
 func PreviewReview(ctx context.Context, db query.DBTX, rootKEK []byte, organizationID, identityID string, actor *auth.Principal, now int64) (jsvalue.Object, error) {
+	return PreviewReviewWithKeys(ctx, db, envelope.NewKeyRing(1, rootKEK), organizationID, identityID, actor, now)
+}
+
+func PreviewReviewWithKeys(ctx context.Context, db query.DBTX, keys *envelope.KeyRing, organizationID, identityID string, actor *auth.Principal, now int64) (jsvalue.Object, error) {
 	if actor.Identity.ID != identityID {
 		if err := requireLiveAdmin(ctx, db, organizationID, actor); err != nil {
 			return nil, err
@@ -401,7 +411,7 @@ func PreviewReview(ctx context.Context, db query.DBTX, rootKEK []byte, organizat
 	if m == nil {
 		return nil, memberNotFound()
 	}
-	return MemberReview(ctx, db, rootKEK, organizationID, identityID, now)
+	return MemberReviewWithKeys(ctx, db, keys, organizationID, identityID, now)
 }
 
 func membershipChanged() error {
@@ -507,7 +517,13 @@ func RemoveMember(ctx context.Context, w *write.Writer, approvals *auth.Service,
 		if err != nil {
 			return err
 		}
-		review, err := MemberReview(ctx, tx, rootKEK, organizationID, identityID, at)
+		keys := envelope.NewKeyRing(1, rootKEK)
+		if approvals != nil {
+			if rk := approvals.RootKeys(); rk != nil && len(rk.LoadedVersions()) > 0 {
+				keys = rk
+			}
+		}
+		review, err := MemberReviewWithKeys(ctx, tx, keys, organizationID, identityID, at)
 		if err != nil {
 			return err
 		}

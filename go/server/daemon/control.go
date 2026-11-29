@@ -17,10 +17,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/backups"
 	"github.com/varlatch/varlatch/go/server/capabilities"
 	"github.com/varlatch/varlatch/go/server/config"
+	"github.com/varlatch/varlatch/go/server/kek"
 	"github.com/varlatch/varlatch/go/server/maintenance"
 	"github.com/varlatch/varlatch/go/server/publictls"
 	"github.com/varlatch/varlatch/go/server/tailnet"
@@ -62,10 +64,13 @@ var controlTimeout = 5 * time.Minute
 // hostEnv is what a host command runs with: the daemon's, or an offline
 // command's own.
 type hostEnv struct {
-	cfg     *config.Config
-	store   *storage.DB
-	rootKEK []byte
-	gates   *write.Gates
+	cfg        *config.Config
+	store      *storage.DB
+	rootKEK    []byte
+	rootKeys   *envelope.KeyRing
+	kekLoad    kek.LoadResult
+	relabelled []kek.Relabelled
+	gates      *write.Gates
 	// admission is the maintenance gate, backups the backup service
 	// (backup.go).
 	admission *maintenance.Admission

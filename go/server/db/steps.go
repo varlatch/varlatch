@@ -254,4 +254,27 @@ CREATE INDEX approval_intent_challenges_intent ON approval_intent_challenges (in
 	{To: 9, CompatibleFrom: 1, SQL: `
 ALTER TABLE webhooks ADD COLUMN url_envelope TEXT CHECK (json_valid(url_envelope));
 `},
+	// 10: Root KEK versions (ADR-0066 Decision 1a). One new table and a
+	// partial unique index on it, seeded with the installation's active
+	// version and canary: purely additive, so rollback-safe. An older
+	// varlatchd never reads the table, and a finished rotation's active
+	// canary stays in installation.kek_canary.
+	{To: 10, CompatibleFrom: 1, SQL: `
+CREATE TABLE root_kek_versions (
+  version INTEGER NOT NULL PRIMARY KEY
+    CONSTRAINT root_kek_versions_version_check CHECK (version > 0)
+    CONSTRAINT int4_version CHECK (version <= 2147483647),
+  canary TEXT NOT NULL CHECK (json_valid(canary)),
+  state TEXT NOT NULL
+    CONSTRAINT root_kek_versions_state_check CHECK (state IN ('pending', 'aborting', 'active', 'retired')),
+  created_at INTEGER NOT NULL DEFAULT (CAST(round(unixepoch('subsec') * 1000) AS INTEGER) * 1000),
+  activated_at INTEGER,
+  retired_at INTEGER,
+  CONSTRAINT root_kek_versions_activated_check CHECK ((state IN ('active', 'retired')) = (activated_at IS NOT NULL)),
+  CONSTRAINT root_kek_versions_retired_check CHECK ((state = 'retired') = (retired_at IS NOT NULL))
+) STRICT;
+CREATE UNIQUE INDEX root_kek_versions_one_in_flight ON root_kek_versions (1) WHERE state IN ('pending', 'aborting');
+INSERT INTO root_kek_versions (version, canary, state, created_at, activated_at)
+SELECT root_kek_version, kek_canary, 'active', created_at, created_at FROM installation;
+`},
 }

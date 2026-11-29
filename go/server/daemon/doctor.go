@@ -137,7 +137,7 @@ func runDoctorLive(ctx context.Context, env *hostEnv, rest []string, stdout, std
 		fmt.Fprintln(stderr, doctorUsage)
 		return 64
 	}
-	b := &backend{store: env.store, rootKEK: env.rootKEK}
+	b := &backend{store: env.store, rootKEK: env.rootKEK, rootKeys: env.rootKeys}
 	live := doctor.Live{Storage: env.store.Metrics(), WALBound: env.store.Settings().WALBound}
 	live.Schema, live.KEK, live.Installation = b.Ready(ctx)
 	if live.Installation {

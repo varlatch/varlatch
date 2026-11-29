@@ -55,7 +55,7 @@ func (r reply) VisitRevokePlatformConnectionResponse(w http.ResponseWriter) erro
 // syncService is the operations' server/syncs, on this server's writer,
 // approvals, Root KEK, outbound policy and allowed adapters.
 func (o *operations) syncService() *syncs.Service {
-	s := &syncs.Service{Writer: o.s.opts.Writer, Approvals: o.s.opts.Auth, RootKEK: o.s.opts.RootKEK, Policy: o.policy(),
+	s := &syncs.Service{Writer: o.s.opts.Writer, Approvals: o.s.opts.Auth, RootKEK: o.s.opts.RootKEK, RootKeys: o.s.opts.RootKeys, Policy: o.policy(),
 		Adapters: o.s.opts.SyncAdapters, Now: o.clock(), Log: o.s.opts.Log}
 	if o.s.opts.SyncClient != nil {
 		syncs.UseClient(s, o.s.opts.SyncClient)

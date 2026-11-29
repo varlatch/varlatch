@@ -49,6 +49,7 @@ type Service struct {
 	Writer    *write.Writer
 	Approvals *auth.Service
 	RootKEK   []byte
+	RootKeys  *envelope.KeyRing
 	// Policy is the outbound policy: base identities are checked before
 	// anything is held, and every request goes through its clients.
 	Policy *outbound.Policy
@@ -427,7 +428,7 @@ func (s *Service) orgKEK(ctx context.Context, db query.DBTX, organizationID stri
 	if err := json.Unmarshal([]byte(o.WrappedOrgKek.String), &env); err != nil {
 		return nil, err
 	}
-	return envelope.UnwrapOrgKEK(s.RootKEK, env, organizationID)
+	return envelope.EnsureKeyRing(s.RootKeys, s.RootKEK).UnwrapOrgKEK(env, organizationID, o.RootKekVersion)
 }
 
 // seal is encryptPlatformCredential: the credential's UTF-8 (a lone

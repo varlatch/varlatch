@@ -254,7 +254,7 @@ func (o *operations) CreateOrganization(ctx context.Context, _ api.CreateOrganiz
 	obj := body.(jsvalue.Object)
 	name, _ := obj.Get("name")
 	slug, _ := obj.Get("slug")
-	org, err := orgs.Create(ctx, o.s.opts.Writer, o.s.opts.RootKEK, p.Identity.ID, slug.(string), name.(string))
+	org, err := orgs.CreateWithKeys(ctx, o.s.opts.Writer, o.s.opts.RootKeys, p.Identity.ID, slug.(string), name.(string))
 	if err != nil {
 		return nil, err
 	}

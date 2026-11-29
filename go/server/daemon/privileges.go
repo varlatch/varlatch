@@ -39,7 +39,10 @@ import (
 // (runMigrate).
 func staysRoot(cfg *config.Config, sub string, rest []string) bool {
 	switch sub {
-	case "kek", "config", "doctor", "outbound", "conformance-probe", "conformance-fixture":
+	case "kek":
+		// relabel writes to the database, so it drops to the data directory's owner.
+		return len(rest) == 0 || rest[0] != "relabel"
+	case "config", "doctor", "outbound", "conformance-probe", "conformance-fixture":
 		return true
 	case "migrate":
 		return len(rest) > 0 && rest[0] == "keys" && keysAreRoots(cfg)
@@ -215,6 +218,7 @@ func keepForOwner(cfg *config.Config, configDir, sub string, rest []string) {
 	preread.Keep(filepath.Join(configDir, upgradejournal.File), nil)
 	noteBoundToUpgrade(configDir)
 	preread.Keep(cfg.RootKEKFile, nil)
+	preread.Keep(cfg.NextRootKEKFile(), nil)
 	preread.Keep(cfg.BackupKeyFile, nil)
 	if cfg.Tailnet != nil && slices.Contains([]string{"tailnet", "migrate"}, sub) {
 		preread.Keep(cfg.Tailnet.AuthKeyFile, nil)

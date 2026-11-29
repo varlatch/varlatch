@@ -275,7 +275,7 @@ INSERT INTO sync_runs (target_id, generation, started_at, deadline) VALUES (?, ?
 -- name: RunConnection :one
 -- reconcileTarget: the Connection and the Organization's key, after the lease.
 SELECT c.platform, c.base_identity, c.credential_envelope, c.version, c.revoked_at, c.credential_kind, c.github_app_id, c.github_installation_id,
-       o.wrapped_org_kek
+       o.wrapped_org_kek, o.root_kek_version
 FROM platform_connections c
 JOIN organizations o ON o.id = sqlc.arg(organization_id) AND o.deleted_at IS NULL
 WHERE c.id = sqlc.arg(id);

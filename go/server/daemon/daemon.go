@@ -47,6 +47,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/httpserver"
 	"github.com/varlatch/varlatch/go/server/ids"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
+	"github.com/varlatch/varlatch/go/server/kek"
 	"github.com/varlatch/varlatch/go/server/maintenance"
 	"github.com/varlatch/varlatch/go/server/oauth"
 	"github.com/varlatch/varlatch/go/server/oidc"
@@ -221,7 +222,8 @@ func serve(opts Options, h *hooks) int {
 		return fail(ExitConfig, "varlatchd does not start: "+err.Error())
 	}
 	// The key files looked at before they are read (keyfiles.go).
-	for _, k := range [][2]string{{"the Root KEK file", cfg.RootKEKFile}, {"the backup key file", cfg.BackupKeyFile}} {
+	nextKEKFile := cfg.NextRootKEKFile()
+	for _, k := range [][2]string{{"the Root KEK file", cfg.RootKEKFile}, {"the next Root KEK file", nextKEKFile}, {"the backup key file", cfg.BackupKeyFile}} {
 		loose, refuse := keyFileProblem(k[0], k[1], os.Getenv("CREDENTIALS_DIRECTORY"))
 		if refuse != nil {
 			return fail(ExitConfig, "varlatchd does not start: "+refuse.Error())
@@ -239,9 +241,19 @@ func serve(opts Options, h *hooks) int {
 	if err != nil {
 		return fail(ExitConfig, "the Root KEK file does not hold a Root KEK", "file", cfg.RootKEKFile, "error", err)
 	}
+	primaryFile := kek.KeyFile{Path: cfg.RootKEKFile, Present: true, Key: rootKEK}
+	defer primaryFile.Clear()
+	nextFile, err := kek.ReadKeyFile(nextKEKFile)
+	if err != nil {
+		return fail(ExitFailure, "cannot read the next Root KEK file", "file", nextKEKFile, "error", err)
+	}
+	defer nextFile.Clear()
 	// No key in the environment (lib/keyenv): checked before anything is
-	// opened, against the Root KEK and, when one is configured, the BEK.
+	// opened, against the Root KEK(s) and, when one is configured, the BEK.
 	keys := []keyenv.Key{{What: keyenv.RootKEK, Bytes: rootKEK}}
+	if len(nextFile.Key) > 0 {
+		keys = append(keys, keyenv.Key{What: keyenv.RootKEK, Bytes: nextFile.Key})
+	}
 	if cfg.BackupKeyFile != "" {
 		if raw, err := os.ReadFile(cfg.BackupKeyFile); err == nil {
 			if bek, err := backup.ParseKey(string(raw)); err == nil {
@@ -329,6 +341,9 @@ func serve(opts Options, h *hooks) int {
 	// schema, no installation, no canary check, until the restore is run
 	// again (server/backups Restore).
 	var inst installation
+	rootKeys := envelope.NewKeyRing(1, rootKEK)
+	var kekLoad kek.LoadResult
+	var relabelled []kek.Relabelled
 	if g, err := backup.ReadGate(cfg.DataDir); err != nil || g != nil && g.Kind == "restore" {
 		log.Warn("a restore has not completed: varlatchd answers 503 MAINTENANCE and leaves the database as it is; run varlatchd admin backup restore again", "file", filepath.Join(cfg.DataDir, backup.GateFile))
 	} else {
@@ -344,10 +359,35 @@ func serve(opts Options, h *hooks) int {
 		if created {
 			log.Info("installation initialized", "installationId", inst.ID)
 		}
-		if !verify(rootKEK, inst) {
-			// The installation was read and the key is not its key: restarting
-			// cannot change that, only configuring the right Root KEK can.
-			return fail(ExitConfig, "the configured Root KEK does not open this installation's canary; refusing to start with a wrong key (ADR-0019): configure this installation's Root KEK and start varlatchd again")
+		kekLoad, err = kek.Load(ctx, store.Reader(), primaryFile, nextFile)
+		if err != nil {
+			var cerr *kek.LoadConfigError
+			if errors.As(err, &cerr) {
+				return fail(ExitConfig, cerr.Error())
+			}
+			return fail(ExitFailure, "cannot check the Root KEK", "error", err)
+		}
+		for _, w := range kekLoad.Warnings {
+			log.Warn(w)
+		}
+		rootKeys = kekLoad.Ring
+		defer rootKeys.Clear()
+		_, rootKEK = rootKeys.Active()
+		relab, err := kek.Relabel(ctx, store, rootKeys)
+		if err != nil {
+			var uerr *kek.UnopenableError
+			if errors.As(err, &uerr) {
+				return fail(ExitConfig, uerr.Error())
+			}
+			return fail(ExitFailure, "cannot check Organization KEK versions", "error", err)
+		}
+		relabelled = relab.Relabelled
+		if len(relabelled) > 0 {
+			ids := make([]string, len(relabelled))
+			for i, r := range relabelled {
+				ids[i] = r.OrganizationID
+			}
+			log.Info("relabelled Organization KEK versions to match the key that opened them", "count", len(relabelled), "organizations", ids)
 		}
 	}
 	if h.prepare != nil && inst.ID != "" {
@@ -422,8 +462,8 @@ func serve(opts Options, h *hooks) int {
 		defer public.Close()
 	}
 	capRepair := &capabilities.Repair{}
-	env := &hostEnv{cfg: cfg, store: store, rootKEK: rootKEK, gates: gates, admission: admission, capabilityRepair: capRepair, log: log, tune: h.backups, public: public,
-		serving: &atomic.Bool{}, ready: (&backend{store: store, rootKEK: rootKEK}).Ready,
+	env := &hostEnv{cfg: cfg, store: store, rootKEK: rootKEK, rootKeys: rootKeys, kekLoad: kekLoad, relabelled: relabelled, gates: gates, admission: admission, capabilityRepair: capRepair, log: log, tune: h.backups, public: public,
+		serving: &atomic.Bool{}, ready: (&backend{store: store, rootKeys: rootKeys}).Ready,
 		// Host commands are served before the hub is made.
 		endStreams: func() {
 			if hub := live.Load(); hub != nil {
@@ -499,12 +539,12 @@ func serve(opts Options, h *hooks) int {
 	// The read path of values (ADR-0059 step 3.6). Its report counts run
 	// after their responses: a stop waits for them before the database
 	// closes.
-	approvals := auth.New(store, auth.Options{PublicURL: cfg.PublicURL, Log: log, RootKEK: rootKEK, PersonGate: gates.PersonGate})
+	approvals := auth.New(store, auth.Options{PublicURL: cfg.PublicURL, Log: log, RootKEK: rootKEK, RootKeys: rootKeys, PersonGate: gates.PersonGate})
 	// OAuth connections (ADR-0062): one in the process, so a connection's
 	// refreshes are shared. Its writer and its outbound policy are set below,
 	// before anything is served.
-	connections := &oauth.Service{RootKEK: rootKEK, Log: log, Admit: admission.Enter}
-	readPath := values.New(store, rootKEK, values.Options{Log: log, Approvals: approvals, Gates: gates, Admit: admission.Enter, Tokens: connections})
+	connections := &oauth.Service{RootKEK: rootKEK, RootKeys: rootKeys, Log: log, Admit: admission.Enter}
+	readPath := values.New(store, rootKEK, values.Options{Log: log, Approvals: approvals, Gates: gates, Admit: admission.Enter, Tokens: connections, RootKeys: rootKeys})
 	defer readPath.Settled()
 	writer := &write.Writer{Store: store, Gates: gates}
 	if h.writer != nil {
@@ -567,7 +607,7 @@ func serve(opts Options, h *hooks) int {
 	webhookDone := make(chan struct{})
 	go func() {
 		defer close(webhookDone)
-		hooks := &webhooks.Service{Writer: writer, Approvals: approvals, RootKEK: rootKEK, Policy: policy, Log: log}
+		hooks := &webhooks.Service{Writer: writer, Approvals: approvals, RootKEK: rootKEK, RootKeys: rootKeys, Policy: policy, Log: log}
 		hooks.RunLoop(ctx, webhooks.Interval, admission.EnterWork)
 	}()
 	defer func() { cancel(); <-webhookDone }()
@@ -580,7 +620,7 @@ func serve(opts Options, h *hooks) int {
 		syncDone := make(chan struct{})
 		go func() {
 			defer close(syncDone)
-			engine := &syncs.Service{Writer: writer, Approvals: approvals, RootKEK: rootKEK, Policy: policy, Adapters: cfg.SyncAdapters, Log: log}
+			engine := &syncs.Service{Writer: writer, Approvals: approvals, RootKEK: rootKEK, RootKeys: rootKeys, Policy: policy, Adapters: cfg.SyncAdapters, Log: log}
 			engine.RunLoop(ctx, syncs.SyncInterval, admission.EnterWork)
 		}()
 		defer func() { cancel(); <-syncDone }()
@@ -596,7 +636,7 @@ func serve(opts Options, h *hooks) int {
 		exportDone := make(chan struct{})
 		go func() {
 			defer close(exportDone)
-			worker := &auditexport.Service{Writer: writer, Approvals: approvals, RootKEK: rootKEK, Policy: policy, Now: time.Now, Enabled: true, Log: log}
+			worker := &auditexport.Service{Writer: writer, Approvals: approvals, RootKEK: rootKEK, RootKeys: rootKeys, Policy: policy, Now: time.Now, Enabled: true, Log: log}
 			worker.RunLoop(ctx, auditexport.Interval, admission.EnterWork)
 		}()
 		defer func() { cancel(); <-exportDone }()
@@ -610,7 +650,7 @@ func serve(opts Options, h *hooks) int {
 	deletionDone := make(chan struct{})
 	go func() {
 		defer close(deletionDone)
-		drains := &auditexport.Service{Writer: writer, Approvals: approvals, RootKEK: rootKEK, Policy: policy, Now: time.Now, Log: log}
+		drains := &auditexport.Service{Writer: writer, Approvals: approvals, RootKEK: rootKEK, RootKeys: rootKeys, Policy: policy, Now: time.Now, Log: log}
 		deletions := &orgdeletion.Service{Writer: writer, Approvals: approvals, Drains: drains, Now: time.Now, Log: log}
 		deletions.RunLoop(ctx, orgdeletion.Interval, admission.EnterWork)
 	}()
@@ -621,7 +661,7 @@ func serve(opts Options, h *hooks) int {
 	sweepDone := make(chan struct{})
 	go func() {
 		defer close(sweepDone)
-		apps := &githubapps.Service{Writer: writer, Approvals: approvals, RootKEK: rootKEK, Policy: policy, Now: time.Now, Log: log}
+		apps := &githubapps.Service{Writer: writer, Approvals: approvals, RootKEK: rootKEK, RootKeys: rootKeys, Policy: policy, Now: time.Now, Log: log}
 		apps.RunSweepLoop(ctx, githubapps.SweepInterval, admission.EnterWork)
 	}()
 	defer func() { cancel(); <-sweepDone }()
@@ -668,13 +708,14 @@ func serve(opts Options, h *hooks) int {
 		TrustedProxies:  trusts,
 		AccessLog:       httpserver.NewAccessLog(accessOut),
 		Web:             web.FS(),
-		Backend:         &backend{store: store, rootKEK: rootKEK},
+		Backend:         &backend{store: store, rootKeys: rootKeys},
 		Auth:            approvals,
 		Realtime:        hub,
 		Values:          readPath,
 		OAuth:           connections,
 		Writer:          writer,
 		RootKEK:         rootKEK,
+		RootKeys:        rootKeys,
 		Maintenance:     admission,
 		Held:            admission.Held,
 		Capabilities:    capRepair,
@@ -877,6 +918,16 @@ func ensureInstallation(ctx context.Context, store *storage.DB, rootKEK []byte) 
 			if err := q.CreateInstallation(ctx, query.CreateInstallationParams{ID: id, KekCanary: string(b)}); err != nil {
 				return err
 			}
+			now := time.Now().UnixMicro()
+			if err := q.InsertRootKEKVersion(ctx, query.InsertRootKEKVersionParams{
+				Version:     1,
+				Canary:      string(b),
+				State:       "active",
+				CreatedAt:   now,
+				ActivatedAt: sql.NullInt64{Int64: now, Valid: true},
+			}); err != nil {
+				return err
+			}
 			if _, err := audit.Record(ctx, tx, audit.Event{
 				Type:     "installation.initialized",
 				Decision: audit.Info,
@@ -906,14 +957,17 @@ func verify(rootKEK []byte, inst installation) bool {
 // NewBackend is the HTTP layer's Backend serve uses: the installation and
 // readiness, read from store (the read path's parity tests use it).
 func NewBackend(store *storage.DB, rootKEK []byte) httpserver.Backend {
-	return &backend{store: store, rootKEK: rootKEK}
+	return &backend{store: store, rootKeys: envelope.NewKeyRing(1, rootKEK)}
 }
 
 // backend answers the HTTP layer's reads.
 type backend struct {
-	store   *storage.DB
-	rootKEK []byte
+	store    *storage.DB
+	rootKEK  []byte
+	rootKeys *envelope.KeyRing
 }
+
+func (b *backend) keys() *envelope.KeyRing { return envelope.EnsureKeyRing(b.rootKeys, b.rootKEK) }
 
 func (b *backend) InstallationID(ctx context.Context) (string, error) {
 	row, err := query.New(b.store.Reader()).GetInstallation(ctx)
@@ -937,7 +991,9 @@ func (b *backend) Ready(ctx context.Context) (schema, kek, inst bool) {
 	}
 	var canary envelope.Envelope
 	if json.Unmarshal([]byte(row.KekCanary), &canary) == nil {
-		kek = envelope.VerifyCanary(b.rootKEK, canary, row.ID)
+		if key, ok := b.keys().Key(row.RootKekVersion); ok {
+			kek = envelope.VerifyCanary(key, canary, row.ID)
+		}
 	}
 	return schema, kek, true
 }

@@ -188,7 +188,7 @@ func UpdateGroup(ctx context.Context, w *write.Writer, approvals *auth.Service, 
 	}
 	r := req.security(approvals)
 	actor := req.Principal.Identity.ID
-	claim := write.Claim{IdentityID: actor, Endpoint: "PATCH " + kind + "s " + groupID, Key: req.IdempotencyKey, Digest: write.BodyHash(patch.Body, rootKEK)}
+	claim := write.BodyClaim(actor, "PATCH "+kind+"s "+groupID, req.IdempotencyKey, patch.Body, hmacKeys(approvals, rootKEK))
 	return security.IdempotentProtected(ctx, w, r, organizationID, claim, func(ctx context.Context, tx *storage.Tx, reports *[]auth.PendingReport) (write.Response, error) {
 		p, err := security.Prepare(ctx, tx, r, security.Protected{
 			Scope:  write.Scope{OrganizationID: organizationID},

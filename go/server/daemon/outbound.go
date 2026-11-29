@@ -15,6 +15,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/preread"
 	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/db/query"
+	"github.com/varlatch/varlatch/go/server/kek"
 	"github.com/varlatch/varlatch/go/server/outbound"
 	"github.com/varlatch/varlatch/go/server/webhooks"
 )
@@ -138,22 +139,25 @@ func webhookURLsOf(cfg *config.Config) outbound.WebhookURLs {
 		if err != nil {
 			return nil, fmt.Errorf("the Root KEK file does not hold a Root KEK: %w", err)
 		}
-		inst, err := installationCanary(cfg)
-		if err == nil && (inst.id == "" || !envelope.VerifyCanary(rootKEK, inst.canary, inst.id)) {
-			err = fmt.Errorf("the configured Root KEK does not open this installation's canary")
-		}
+		primary := kek.KeyFile{Path: cfg.RootKEKFile, Present: true, Key: rootKEK}
+		defer primary.Clear()
+		next, err := kek.ReadKeyFile(cfg.NextRootKEKFile())
 		if err != nil {
-			clear(rootKEK)
+			return nil, fmt.Errorf("cannot read the next Root KEK file: %w", err)
+		}
+		defer next.Clear()
+		loaded, err := kek.Load(context.Background(), db, primary, next)
+		if err != nil {
 			return nil, err
 		}
-		return keyedURLs{webhooks.NewURLs(rootKEK, db)}, nil
+		return keyedURLs{webhooks.NewURLsWithKeys(loaded.Ring, db)}, nil
 	}
 }
 
-// keyedURLs is a URLs whose Root KEK is its own, cleared with its keys.
+// keyedURLs is a URLs whose Root KEK ring is its own, cleared with its keys.
 type keyedURLs struct{ *webhooks.URLs }
 
 func (k keyedURLs) Close() {
 	k.URLs.Close()
-	clear(k.RootKEK)
+	k.RootKeys.Clear()
 }

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 
 	"github.com/varlatch/varlatch/go/lib/contract"
+	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/lib/totp"
 	"github.com/varlatch/varlatch/go/server/audit"
@@ -102,6 +103,10 @@ func rotationRow(ctx context.Context, q *query.Queries, environmentID, item stri
 // it with the prior one retiring until the deadline, and
 // value.rotation_started. The answer is the route's body, 201.
 func BeginRotation(ctx context.Context, w *write.Writer, rootKEK []byte, p *auth.Principal, t Target, item string, in RotationInput, now Clock) (jsvalue.Object, []auth.PendingReport, error) {
+	return BeginRotationWithKeys(ctx, w, envelope.NewKeyRing(1, rootKEK), p, t, item, in, now)
+}
+
+func BeginRotationWithKeys(ctx context.Context, w *write.Writer, keys *envelope.KeyRing, p *auth.Principal, t Target, item string, in RotationInput, now Clock) (jsvalue.Object, []auth.PendingReport, error) {
 	if err := checkItemName(item); err != nil {
 		return nil, nil, err
 	}
@@ -114,7 +119,7 @@ func BeginRotation(ctx context.Context, w *write.Writer, rootKEK []byte, p *auth
 	)
 	gates := []write.Gate{write.Organization(t.OrganizationID, write.Shared), write.Person(p.Identity.ID, write.Shared)}
 	err := w.Job(ctx, gates, func(ctx context.Context, tx *storage.Tx) error {
-		orgKEK, err := orgKEKIn(ctx, tx, rootKEK, t.OrganizationID)
+		orgKEK, err := orgKEKIn(ctx, tx, keys, t.OrganizationID)
 		if err != nil {
 			return err
 		}

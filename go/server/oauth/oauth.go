@@ -58,9 +58,10 @@ import (
 // Service is what the operations, the exercise and the worker work with: one
 // in a process.
 type Service struct {
-	Writer  *write.Writer
-	RootKEK []byte
-	Policy  *outbound.Policy
+	Writer   *write.Writer
+	RootKEK  []byte
+	RootKeys *envelope.KeyRing
+	Policy   *outbound.Policy
 	Now     func() time.Time
 	Log     *slog.Logger
 	// Admit is the maintenance admission (nil for none): a refresh outlives
@@ -81,6 +82,8 @@ type Service struct {
 }
 
 func (s *Service) store() *storage.DB { return s.Writer.Store }
+
+func (s *Service) keys() *envelope.KeyRing { return envelope.EnsureKeyRing(s.RootKeys, s.RootKEK) }
 
 func (s *Service) now() time.Time {
 	if s.Now != nil {
@@ -579,7 +582,7 @@ func (s *Service) Create(ctx context.Context, req Request, in Input, base *url.U
 	var out jsvalue.Object
 	var reports []auth.PendingReport
 	err = s.Writer.Job(ctx, req.gates(), func(ctx context.Context, tx *storage.Tx) error {
-		_, _, r, err := values.CreateConnection(ctx, tx, s.RootKEK, req.Principal, req.Target, in.Item,
+		_, _, r, err := values.CreateConnectionWithKeys(ctx, tx, s.keys(), req.Principal, req.Target, in.Item,
 			values.ConnectionInput{Params: p, ClientSecret: in.ClientSecret}, req.RequestID, s.now().UnixMicro())
 		if err != nil {
 			return err
@@ -747,7 +750,7 @@ func (s *Service) rewrite(ctx context.Context, tx *storage.Tx, req Request, r *r
 		return &domainerr.Error{Code: "VALIDATION_FAILED", Message: "The provider and the client of a connected OAuth connection stay: disconnect it first",
 			Details: jsvalue.Object{{Key: "reason", Value: "connected"}}}
 	}
-	kek, err := values.OrgKEK(ctx, tx, s.RootKEK, r.OrganizationID)
+	kek, err := values.OrgKEKWithKeys(ctx, tx, s.keys(), r.OrganizationID)
 	if err != nil {
 		return err
 	}
@@ -995,7 +998,7 @@ func (s *Service) Disconnect(ctx context.Context, req Request, item string, revo
 		if !revoke {
 			return nil
 		}
-		kek, err := values.OrgKEK(gctx, tx, s.RootKEK, r.OrganizationID)
+		kek, err := values.OrgKEKWithKeys(gctx, tx, s.keys(), r.OrganizationID)
 		if err != nil {
 			return err
 		}

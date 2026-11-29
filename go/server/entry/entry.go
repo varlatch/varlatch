@@ -31,6 +31,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/lib/totp"
 	"github.com/varlatch/varlatch/go/server/audit"
@@ -77,10 +78,11 @@ const (
 
 // Service makes, shows and takes entry links.
 type Service struct {
-	Writer  *write.Writer
-	RootKEK []byte
-	Now     func() time.Time
-	limit   limiter
+	Writer   *write.Writer
+	RootKEK  []byte
+	RootKeys *envelope.KeyRing
+	Now      func() time.Time
+	limit    limiter
 }
 
 // Request is who asks, and the environment a link is of.
@@ -762,7 +764,7 @@ func (s *Service) Submit(ctx context.Context, p *auth.Principal, token, client, 
 		if p != nil {
 			actor = p.Identity.ID
 		}
-		return values.Enter(ctx, tx, s.RootKEK, t.Target, l.ItemName, in.Value, in.Seed, actor, requestID, jsvalue.Object{
+		return values.EnterWithKeys(ctx, tx, envelope.EnsureKeyRing(s.RootKeys, s.RootKEK), t.Target, l.ItemName, in.Value, in.Seed, actor, requestID, jsvalue.Object{
 			{Key: "entryLinkId", Value: l.ID}, {Key: "entryLink", Value: l.RestrictedTo}, {Key: "requestedByIdentityId", Value: l.RequestedBy}}, at)
 	})
 	if err != nil {
