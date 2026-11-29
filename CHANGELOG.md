@@ -70,9 +70,9 @@ version 9, safe to roll back to 0.51.0.
   state's `unreadable`, never an error. The pre-flight's in-the-way line
   fails for a version root's upgrade journal says the host undid after the
   stop, or rolled back from, so it is not offered again; its helper line
-  fails when the helper could not take the last request. **api-breaking (label):** the pre-flight line ids
-  (`UpgradePreflightLine.id`, from the Unreleased phase 1) gain `helper`, the
-  host helper's line; no released server or client has the enum.
+  fails when the helper could not take the last request. The pre-flight
+  line ids (`UpgradePreflightLine.id`, new in phase 1 above) gain
+  `helper`, the host helper's line; no earlier release has the enum.
 
 - **`GET /v1/installation/release` answers more (the Go server only).**
   New members, absent from a server that does not send them: `deployment`
