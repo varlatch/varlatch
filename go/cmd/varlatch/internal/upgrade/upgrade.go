@@ -395,14 +395,23 @@ func (u *Upgrader) Inspect(ctx context.Context) (Installed, error) {
 		Database *struct {
 			SchemaVersion int64 `json:"schemaVersion"`
 		} `json:"database"`
-		Opens   bool   `json:"opens"`
-		DataDir string `json:"dataDir"`
+		Opens              bool   `json:"opens"`
+		DataDir            string `json:"dataDir"`
+		KeyRotationOpen    bool   `json:"keyRotationOpen"`
+		KeyRotationSummary string `json:"keyRotationSummary"`
 	}
 	if err := json.Unmarshal(raw, &st); err != nil || st.DataDir == "" || st.Binary.SchemaVersion < 1 {
 		return Installed{}, errors.New("varlatchd admin schema status gave no schema or data directory")
 	}
 	if st.Database == nil {
 		return Installed{}, fmt.Errorf("there is no database in %s yet: set the installation up (varlatch setup) before an upgrade", st.DataDir)
+	}
+	if st.KeyRotationOpen {
+		summary := st.KeyRotationSummary
+		if summary == "" {
+			summary = "finish or abort the Root KEK rotation first"
+		}
+		return Installed{}, fmt.Errorf("a Root KEK rotation is open (%s); run `varlatchd admin kek rotate status` and finish or abort it before upgrading", summary)
 	}
 	if !st.Opens || st.Database.SchemaVersion < st.Binary.SchemaVersion {
 		return Installed{}, fmt.Errorf("the database's schema (version %d) is not the installed varlatchd's (%d): check the installation (varlatch doctor) before an upgrade", st.Database.SchemaVersion, st.Binary.SchemaVersion)
@@ -1466,7 +1475,10 @@ type identity struct {
 	Installation string `json:"installation"`
 	History      int64  `json:"history"`
 	// Release last changed the database's schema.
-	Release string `json:"release"`
+	Release            string `json:"release"`
+	RootKEKVersion     int64  `json:"rootKekVersion"`
+	KeyRotationOpen    bool   `json:"keyRotationOpen"`
+	KeyRotationSummary string `json:"keyRotationSummary"`
 }
 
 func (u *Upgrader) identity(ctx context.Context, varlatchd, dir string) (id identity, err error) {

@@ -145,18 +145,26 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 		return writePrivate(path, []byte(hex.EncodeToString(key)+"\n"))
 	}
 	// verifyRecovered checks a recovered key against the installation's
-	// canary when there is a database; a fresh host gets a warning.
+	// canary and every root_kek_versions canary (ADR-0066 1b/1d: restoring a
+	// lost pending/aborting root-kek-next or a retired key for an old archive);
+	// a fresh host gets a warning.
 	verifyRecovered := func(key []byte, label string) error {
 		inst, err := installationCanary(cfg)
 		if err != nil || inst.id == "" {
 			fmt.Fprintf(stderr, "WARNING: could not reach the database to verify the %s against the installation canary. Run `admin kek verify` once the database is restored.\n", label)
 			return nil
 		}
-		if !envelope.VerifyCanary(key, inst.canary, inst.id) {
-			return fmt.Errorf("The %s does not match this installation's canary; refusing to write it.", label)
+		if envelope.VerifyCanary(key, inst.canary, inst.id) {
+			fmt.Fprintf(stdout, "%s verified against the installation canary.\n", label)
+			return nil
 		}
-		fmt.Fprintf(stdout, "%s verified against the installation canary.\n", label)
-		return nil
+		for _, vc := range inst.versions {
+			if envelope.VerifyCanary(key, vc.canary, inst.id) {
+				fmt.Fprintf(stdout, "%s verified against Root KEK version %d (%s).\n", label, vc.version, vc.state)
+				return nil
+			}
+		}
+		return fmt.Errorf("The %s does not match this installation's canary; refusing to write it.", label)
 	}
 
 	switch rest[0] {
@@ -170,10 +178,20 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 		if err != nil {
 			return fail(err.Error())
 		}
-		if inst.id == "" || !envelope.VerifyCanary(key, inst.canary, inst.id) {
+		if inst.id == "" {
 			return fail("KEK verification failed.")
 		}
-		fmt.Fprintln(stdout, "KEK backup matches this installation.")
+		if envelope.VerifyCanary(key, inst.canary, inst.id) {
+			fmt.Fprintln(stdout, "KEK backup matches this installation.")
+			return ExitOK
+		}
+		for _, vc := range inst.versions {
+			if envelope.VerifyCanary(key, vc.canary, inst.id) {
+				fmt.Fprintf(stdout, "KEK backup matches Root KEK version %d (%s) for this installation.\n", vc.version, vc.state)
+				return ExitOK
+			}
+		}
+		return fail("KEK verification failed.")
 	case "export":
 		key, err := keyFile()
 		if err != nil {
@@ -413,13 +431,21 @@ func openReadOnly(cfg *config.Config) (*sql.DB, error) {
 	return sql.Open("sqlite", b.String()+"?mode=ro")
 }
 
-type canaryOf struct {
-	id     string
-	canary envelope.Envelope
+type versionCanary struct {
+	version int64
+	state   string
+	canary  envelope.Envelope
 }
 
-// installationCanary reads the installation and its canary, read-only;
-// an empty id when there is no database or no installation yet.
+type canaryOf struct {
+	id       string
+	canary   envelope.Envelope
+	versions []versionCanary
+}
+
+// installationCanary reads the installation, its active canary, and every
+// version canary in root_kek_versions (when present), read-only; an empty id
+// when there is no database or no installation yet.
 func installationCanary(cfg *config.Config) (canaryOf, error) {
 	conn, err := openReadOnly(cfg)
 	if err != nil || conn == nil {
@@ -436,6 +462,19 @@ func installationCanary(cfg *config.Config) (canaryOf, error) {
 	}
 	if err := json.Unmarshal([]byte(raw), &c.canary); err != nil {
 		return canaryOf{}, fmt.Errorf("the installation's canary is not an envelope: %w", err)
+	}
+	rows, err := conn.Query("SELECT version, state, canary FROM root_kek_versions ORDER BY version")
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var vc versionCanary
+			var vraw string
+			if err := rows.Scan(&vc.version, &vc.state, &vraw); err == nil {
+				if json.Unmarshal([]byte(vraw), &vc.canary) == nil {
+					c.versions = append(c.versions, vc)
+				}
+			}
+		}
 	}
 	return c, nil
 }

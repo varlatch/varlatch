@@ -111,6 +111,10 @@ type RollbackPlan struct {
 	// Sessions are the browser sessions in the snapshot, which are valid
 	// again: also those that ended since, of which not all are recorded.
 	Sessions int64
+	// RotatedWarning warns when rolling back past the Root KEK rotation
+	// release (schema 10) on an installation whose Root KEK has rotated past
+	// version 1 (ADR-0066 1e).
+	RotatedWarning string
 	// database is the one it is made on.
 	database identity
 }
@@ -168,12 +172,27 @@ func (u *Upgrader) PlanRollback(ctx context.Context) (RollbackPlan, error) {
 	if err != nil {
 		return RollbackPlan{}, err
 	}
-	opens, database, err := u.databaseNow(ctx, last)
+	opens, prevSchema, database, err := u.databaseNow(ctx, last)
 	if err != nil {
 		return RollbackPlan{}, err
 	}
+	if database.KeyRotationOpen {
+		summary := database.KeyRotationSummary
+		if summary == "" {
+			summary = "finish or abort the Root KEK rotation first"
+		}
+		return RollbackPlan{}, fmt.Errorf("a Root KEK rotation is open (%s); run `varlatchd admin kek rotate status` and finish or abort it before rolling back", summary)
+	}
 	plan := RollbackPlan{Last: last, Declared: last.DeclaredRollbackSafe, Opens: opens, Migration: migration, database: database}
 	plan.Safe = plan.Declared && plan.Opens
+	if plan.Safe && database.RootKEKVersion > 1 && prevSchema > 0 && prevSchema < 10 {
+		plan.RotatedWarning = fmt.Sprintf(
+			"this installation has rotated its Root KEK (version %d); %s (schema %d) opens existing data under version %d, "+
+				"but any new Organization it creates will be labelled version 1, which blocks %s's backups (and pre-upgrade snapshot) "+
+				"until a rotation-aware release starts once or `varlatchd admin kek relabel` is run offline",
+			database.RootKEKVersion, last.From, prevSchema, database.RootKEKVersion, last.From,
+		)
+	}
 	switch {
 	case plan.Safe:
 		plan.Rule = fmt.Sprintf("%s's release.json declares it rollback-safe for %s, and %s opens the database as it is: the database stays", last.To, last.From, last.From)
@@ -213,16 +232,19 @@ func (u *Upgrader) PlanRollback(ctx context.Context) (RollbackPlan, error) {
 // databaseNow is the database the configuration names now: it must be there,
 // in the upgrade's data directory, and the upgrade's installation's. opens is
 // whether the previous release opens it.
-func (u *Upgrader) databaseNow(ctx context.Context, last *journal.Journal) (opens bool, id identity, err error) {
+func (u *Upgrader) databaseNow(ctx context.Context, last *journal.Journal) (opens bool, prevSchema int64, id identity, err error) {
 	prev, err := u.kept(last, last.From, "varlatchd")
 	if err != nil {
-		return false, id, err
+		return false, 0, id, err
 	}
 	out, err := u.admin(ctx, prev, "admin", "schema", "status", "--json")
 	if err != nil {
-		return false, id, fmt.Errorf("%s's varlatchd admin schema status: %v", last.From, err)
+		return false, 0, id, fmt.Errorf("%s's varlatchd admin schema status: %v", last.From, err)
 	}
 	var st struct {
+		Binary struct {
+			SchemaVersion int64 `json:"schemaVersion"`
+		} `json:"binary"`
 		Opens    bool   `json:"opens"`
 		DataDir  string `json:"dataDir"`
 		Database *struct {
@@ -230,27 +252,27 @@ func (u *Upgrader) databaseNow(ctx context.Context, last *journal.Journal) (open
 		} `json:"database"`
 	}
 	if err := json.Unmarshal(out, &st); err != nil {
-		return false, id, fmt.Errorf("%s's varlatchd admin schema status gave no answer", last.From)
+		return false, 0, id, fmt.Errorf("%s's varlatchd admin schema status gave no answer", last.From)
 	}
 	if st.DataDir != last.DataDir {
-		return false, id, fmt.Errorf("%s names the data directory %s, and the upgrade was made in %s: a rollback returns only that one", u.ConfigPath, st.DataDir, last.DataDir)
+		return false, 0, id, fmt.Errorf("%s names the data directory %s, and the upgrade was made in %s: a rollback returns only that one", u.ConfigPath, st.DataDir, last.DataDir)
 	}
 	if st.Database == nil {
 		// A varlatchd started here would make an empty one.
-		return false, id, fmt.Errorf("there is no database in %s: a rollback has nothing to keep. Put it back, or restore an archive (varlatchd admin backup restore)", last.DataDir)
+		return false, 0, id, fmt.Errorf("there is no database in %s: a rollback has nothing to keep. Put it back, or restore an archive (varlatchd admin backup restore)", last.DataDir)
 	}
 	if id, err = u.identity(ctx, u.varlatchd(), last.DataDir); err != nil {
-		return false, id, fmt.Errorf("the database in %s: %w", last.DataDir, err)
+		return false, 0, id, fmt.Errorf("the database in %s: %w", last.DataDir, err)
 	}
 	if id.Installation == "" || id.Installation != last.Installation {
-		return false, id, fmt.Errorf("the database in %s is the installation %q's, and the upgrade was %s's", last.DataDir, id.Installation, last.Installation)
+		return false, 0, id, fmt.Errorf("the database in %s is the installation %q's, and the upgrade was %s's", last.DataDir, id.Installation, last.Installation)
 	}
-	return st.Opens, id, nil
+	return st.Opens, st.Binary.SchemaVersion, id, nil
 }
 
 // sameDatabase checks that the database is still the one a plan was made on.
 func (u *Upgrader) sameDatabase(ctx context.Context, plan RollbackPlan) error {
-	opens, id, err := u.databaseNow(ctx, plan.Last)
+	opens, _, id, err := u.databaseNow(ctx, plan.Last)
 	switch {
 	case err != nil:
 		return err

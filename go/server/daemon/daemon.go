@@ -363,7 +363,7 @@ func serve(opts Options, h *hooks) int {
 		log.Warn("a restore has not completed: varlatchd answers 503 MAINTENANCE and leaves the database as it is; run varlatchd admin backup restore again", "file", filepath.Join(cfg.DataDir, backup.GateFile))
 	} else {
 		// In the image, a rollback-safe schema upgrade too (schemastart.go).
-		if err := schemaAtStart(ctx, store, log); err != nil {
+		if err := schemaAtStart(ctx, store, cfg, log); err != nil {
 			return fail(ExitFailure, "the database cannot be used", "file", cfg.DatabasePath(), "error", err)
 		}
 		var created bool

@@ -30,6 +30,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -154,6 +155,32 @@ type Live struct {
 	// answered.
 	BucketKeyReads  *bool  `json:"bucketKeyReads,omitempty"`
 	BucketKeyDetail string `json:"bucketKeyDetail,omitempty"`
+	// Rotation is the running varlatchd's Root KEK rotation state and any
+	// Organizations relabelled at start (ADR-0066 Decisions 1b and 1e).
+	Rotation *RotationLive `json:"rotation,omitempty"`
+}
+
+// RelabelledOrg is one Organization whose root_kek_version label was updated
+// at start (ADR-0066 1e).
+type RelabelledOrg struct {
+	OrganizationID string `json:"organizationId"`
+	FromVersion    int64  `json:"fromVersion"`
+	ToVersion      int64  `json:"toVersion"`
+}
+
+// RotationLive is the running daemon's Root KEK rotation status for doctor.
+type RotationLive struct {
+	ActiveVersion   int64           `json:"activeVersion"`
+	State           string          `json:"state"`
+	InFlightVersion int64           `json:"inFlightVersion,omitempty"`
+	InFlightState   string          `json:"inFlightState,omitempty"`
+	ActiveFromNext  bool            `json:"activeFromNext,omitempty"`
+	NextPresent     bool            `json:"nextPresent,omitempty"`
+	NextWrong       bool            `json:"nextWrong,omitempty"`
+	StrayNext       bool            `json:"strayNext,omitempty"`
+	LeftoverNext    bool            `json:"leftoverNext,omitempty"`
+	DropInPresent   bool            `json:"dropInPresent,omitempty"`
+	Relabelled      []RelabelledOrg `json:"relabelled,omitempty"`
 }
 
 // Thresholds.
@@ -262,6 +289,7 @@ func Run(ctx context.Context, in Inputs) Report {
 	}
 	add(backupsStatus(in))
 	add(custodyCheck(in))
+	add(kekRotation(in))
 	add(Check{ID: "realtime.browser", Title: "Live updates reach browsers", Status: Unknown, Class: Mandatory,
 		Detail: "only a browser sees whether live updates reach it: open the dashboard and watch a change arrive"})
 	add(latestRelease(in))
@@ -866,8 +894,13 @@ func backupsStatus(in Inputs) Check {
 		problems = append(problems, "no destination: archives stay on this host, lost with it")
 	}
 	problems = append(problems, st.Warnings...)
+	byVersion := newestArchivesByVersion(st.Archives)
 	if len(problems) > 0 {
-		c.Status, c.Detail, c.Remedy = Fail, strings.Join(problems, "; "), "See `varlatchd admin backup status`; "+remedy
+		detail := strings.Join(problems, "; ")
+		if byVersion != "" {
+			detail += "; " + byVersion
+		}
+		c.Status, c.Detail, c.Remedy = Fail, detail, "See `varlatchd admin backup status`; "+remedy
 		return c
 	}
 	if n := len(st.Archives); n > 0 {
@@ -878,10 +911,112 @@ func backupsStatus(in Inputs) Check {
 				break
 			}
 		}
-		c.Status, c.Detail = Pass, fmt.Sprintf("%d archives; the newest %s, %s%s", n, newest.ArchiveID, newest.CreatedAt, unchecked)
+		detail := fmt.Sprintf("%d archives; the newest %s, %s%s", n, newest.ArchiveID, newest.CreatedAt, unchecked)
+		if byVersion != "" {
+			detail += "; " + byVersion
+		}
+		c.Status, c.Detail = Pass, detail
 		return c
 	}
 	c.Status, c.Detail = Pass, "no archive yet"
+	return c
+}
+
+// newestArchivesByVersion names the newest retained archive per Root KEK
+// version (ADR-0066 1d): Varlatch never claims an old key is safe to discard;
+// it only lists which archives still need which version.
+func newestArchivesByVersion(archives []backup.StatusRecord) string {
+	if len(archives) == 0 {
+		return ""
+	}
+	newest := map[int]backup.StatusRecord{}
+	for _, a := range archives {
+		for _, v := range a.RequiredKeyVersions {
+			if prev, ok := newest[v]; !ok || a.CreatedAt > prev.CreatedAt {
+				newest[v] = a
+			}
+		}
+	}
+	if len(newest) == 0 {
+		return ""
+	}
+	vers := make([]int, 0, len(newest))
+	for v := range newest {
+		vers = append(vers, v)
+	}
+	slices.Sort(vers)
+	parts := make([]string, 0, len(vers))
+	for _, v := range vers {
+		a := newest[v]
+		parts = append(parts, fmt.Sprintf("v%d %s (%s)", v, a.ArchiveID, a.CreatedAt))
+	}
+	return "newest retained archive per Root KEK version: " + strings.Join(parts, ", ")
+}
+
+// kekRotation checks Root KEK rotation state, leftover/stray next-key files,
+// unfinished rotations, and Organizations relabelled at start (ADR-0066 1b, 1e).
+func kekRotation(in Inputs) Check {
+	c := Check{ID: "kek.rotation", Title: "Root KEK rotation", Class: Advisory}
+	if in.Live == nil {
+		if nextPath := in.Config.NextRootKEKFile(); nextPath != "" {
+			if _, err := in.Stat(nextPath); err == nil {
+				c.Status = Fail
+				c.Detail = fmt.Sprintf("root-kek-next (%s) is present while varlatchd is not running", nextPath)
+				c.Remedy = "Run `varlatchd admin kek rotate status` to inspect any open or leftover rotation"
+				return c
+			}
+		}
+		c.Status, c.Detail, c.Remedy = Unknown, notRunning, startIt
+		return c
+	}
+	r := in.Live.Rotation
+	if r == nil {
+		c.Status, c.Detail = Pass, "no rotation in progress"
+		return c
+	}
+	var problems, remedies []string
+	switch {
+	case r.InFlightState == "aborting":
+		problems = append(problems, fmt.Sprintf("Root KEK rotation from version %d to %d is aborting", r.ActiveVersion, r.InFlightVersion))
+		remedies = append(remedies, "Run `varlatchd admin kek rotate status` and let varlatchd finish aborting (or run `varlatchd admin kek rotate abort`)")
+	case r.State != "" && r.State != "idle":
+		problems = append(problems, fmt.Sprintf("Root KEK rotation from version %d to %d is %s", r.ActiveVersion, r.InFlightVersion, r.State))
+		remedies = append(remedies, "Run `varlatchd admin kek rotate status`")
+	case r.InFlightState == "pending" && !r.NextPresent:
+		problems = append(problems, fmt.Sprintf("Root KEK version %d is pending, but root-kek-next is missing", r.InFlightVersion))
+		remedies = append(remedies, fmt.Sprintf("Restore Root KEK version %d from escrow or run `varlatchd admin kek rotate abort`", r.InFlightVersion))
+	case r.InFlightState == "pending" && r.NextWrong:
+		problems = append(problems, fmt.Sprintf("Root KEK version %d is pending, but root-kek-next does not match it", r.InFlightVersion))
+		remedies = append(remedies, fmt.Sprintf("Replace root-kek-next with version %d or run `varlatchd admin kek rotate abort`", r.InFlightVersion))
+	case r.InFlightState == "pending":
+		problems = append(problems, fmt.Sprintf("Root KEK version %d is pending (not yet rewrapped)", r.InFlightVersion))
+		remedies = append(remedies, "Run `varlatchd admin kek rotate run` to complete or `varlatchd admin kek rotate abort` to cancel")
+	case r.ActiveFromNext:
+		problems = append(problems, fmt.Sprintf("Root KEK rotation switched to version %d, but the active key still comes from root-kek-next", r.ActiveVersion))
+		remedies = append(remedies, fmt.Sprintf("Run `varlatchd admin backup run` to deliver an archive under version %d, then run `varlatchd admin kek rotate finish`", r.ActiveVersion))
+	case r.LeftoverNext || (r.DropInPresent && !r.StrayNext):
+		problems = append(problems, fmt.Sprintf("Root KEK rotation to version %d left root-kek-next or its rotation drop-in behind", r.ActiveVersion))
+		remedies = append(remedies, "Run `varlatchd admin kek rotate finish` to clean up")
+	case r.StrayNext || r.DropInPresent:
+		problems = append(problems, "stray root-kek-next or rotation drop-in found with no pending rotation")
+		remedies = append(remedies, "Run `varlatchd admin kek rotate abort` to remove it")
+	}
+	if len(r.Relabelled) > 0 {
+		ids := make([]string, 0, len(r.Relabelled))
+		for _, o := range r.Relabelled {
+			ids = append(ids, fmt.Sprintf("%s (%d->%d)", o.OrganizationID, o.FromVersion, o.ToVersion))
+		}
+		problems = append(problems, fmt.Sprintf("%d Organization(s) were relabelled at last start: %s", len(r.Relabelled), strings.Join(ids, ", ")))
+		remedies = append(remedies, "Inspect `installation.kek_version_relabelled` audit events; if this followed a rollback past 0.53.0, no further action is needed")
+	}
+	if len(problems) > 0 {
+		c.Status = Fail
+		c.Detail = strings.Join(problems, "; ")
+		c.Remedy = strings.Join(remedies, "; ")
+		return c
+	}
+	c.Status = Pass
+	c.Detail = fmt.Sprintf("idle on Root KEK version %d", r.ActiveVersion)
 	return c
 }
 

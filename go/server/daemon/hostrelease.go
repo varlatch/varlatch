@@ -16,6 +16,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/db"
+	"github.com/varlatch/varlatch/go/server/kek"
 )
 
 // The release commands `varlatch upgrade` runs (ADR-0059 Decision 8;
@@ -73,6 +74,10 @@ type statusJSON struct {
 	UpgradeHold string `json:"upgradeHold,omitempty"`
 	// Held is whether a restore's hold stands (backup.Hold).
 	Held bool `json:"held,omitempty"`
+	// Root KEK version and open-rotation status (ADR-0066 1e).
+	RootKEKVersion     int64  `json:"rootKekVersion,omitempty"`
+	KeyRotationOpen    bool   `json:"keyRotationOpen,omitempty"`
+	KeyRotationSummary string `json:"keyRotationSummary,omitempty"`
 }
 
 // statusOnline is `admin status` in this process: the running varlatchd
@@ -114,6 +119,13 @@ func runStatus(ctx context.Context, env *hostEnv, rest []string, stdout, stderr 
 	if st.Ready.Installation && env.store != nil {
 		if id, err := (&backend{store: env.store, rootKEK: env.rootKEK, rootKeys: env.rootKeys}).InstallationID(ctx); err == nil {
 			st.Installation = id
+		}
+		if kst, err := kek.ReadStatus(ctx, env.store.Reader(), env.cfg.RootKEKFile, env.cfg.NextRootKEKFile(), kekRotateHost().dropInPresent()); err == nil {
+			st.RootKEKVersion = kst.ActiveVersion
+			if kst.Open {
+				st.KeyRotationOpen = true
+				st.KeyRotationSummary = kst.NextAction
+			}
 		}
 	}
 	if env.admission != nil {

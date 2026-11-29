@@ -223,7 +223,7 @@ func runBackupCommand(ctx context.Context, env *hostEnv, sub string, rest []stri
 
 // newBackups is the backup service of a host environment.
 func newBackups(env *hostEnv) *backups.Service {
-	o := backups.Options{Config: env.cfg, Store: env.store, RootKEK: env.rootKEK, Admission: env.admission, Log: env.log}
+	o := backups.Options{Config: env.cfg, Store: env.store, RootKEK: env.rootKEK, RootKeys: env.rootKeys, Admission: env.admission, Log: env.log}
 	if env.tune != nil {
 		env.tune(&o)
 	}

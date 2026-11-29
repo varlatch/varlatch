@@ -23,6 +23,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/preread"
 	"github.com/varlatch/varlatch/go/server/backups"
 	"github.com/varlatch/varlatch/go/server/config"
+	"github.com/varlatch/varlatch/go/server/kek"
 	"github.com/varlatch/varlatch/go/server/maintenance"
 	"github.com/varlatch/varlatch/go/server/migration/check"
 	"github.com/varlatch/varlatch/go/server/migration/migrate"
@@ -230,6 +231,17 @@ func runMigrate(cfg *config.Config, rest []string, stdin io.Reader, stdout, stde
 	// reads the barrier's frozen copy, a file nothing writes, never the
 	// database varlatchd holds.
 	var frozen *frozenCopy
+	// ADR-0066 1e: refuse migration operations on a Go installation with an
+	// open or unfinished Root KEK rotation.
+	if a.sub == "export" || (a.sub == "import" && a.scratch == "") {
+		if conn, err := openReadOnly(cfg); err == nil && conn != nil {
+			rerr := kek.CheckNoOpenRotation(context.Background(), conn, cfg.RootKEKFile, cfg.NextRootKEKFile(), kekRotateHost().dropInPresent())
+			_ = conn.Close()
+			if rerr != nil {
+				return fail(ExitFailure, "%v; nothing was written", rerr)
+			}
+		}
+	}
 	if a.sub == "export" {
 		if _, _, err := checkClientDir(cfg.DataDir, os.Getuid()); err != nil {
 			return fail(ExitConfig, "%v; nothing was written", err)

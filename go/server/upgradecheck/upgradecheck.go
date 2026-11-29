@@ -144,6 +144,10 @@ type Host struct {
 	// WindowErr a migration journal that cannot be read.
 	WindowOpen bool
 	WindowErr  error
+	// KeyRotationOpen is whether a Root KEK rotation is open or unfinished
+	// (ADR-0066 1e); KeyRotationSummary describes what remains.
+	KeyRotationOpen    bool
+	KeyRotationSummary string
 	// Helper is the web upgrade's host helper (systemd only).
 	Helper Helper
 }
@@ -492,6 +496,14 @@ func inTheWayLine(in Input, newer string, target *release.Target) Line {
 	if h.Maintenance {
 		details = append(details, "Installation maintenance is active.")
 		remedies = append(remedies, command(h.Deployment, "varlatchd admin maintenance status")+" says whose it is")
+	}
+	if h.KeyRotationOpen {
+		detail := "A Root KEK rotation is open or unfinished."
+		if h.KeyRotationSummary != "" {
+			detail = "A Root KEK rotation is open (" + h.KeyRotationSummary + ")."
+		}
+		details = append(details, detail)
+		remedies = append(remedies, command(h.Deployment, "varlatchd admin kek rotate status")+" shows what is left to finish or abort it")
 	}
 	if target != nil && target.Verified != nil && target.Verified.EndsRollbackWindow {
 		switch {
