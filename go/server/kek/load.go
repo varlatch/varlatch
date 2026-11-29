@@ -36,6 +36,7 @@ type KeyFile struct {
 	Path     string
 	Present  bool
 	Key      []byte
+	ReadErr  error
 	ParseErr error
 }
 
@@ -48,9 +49,11 @@ func (f *KeyFile) Clear() {
 }
 
 // ReadKeyFile reads and parses a Root KEK file. A missing file returns
-// Present: false with a nil error; a file whose contents do not parse as a
-// 32-byte Root KEK returns Present: true with ParseErr set, so callers can
-// decide whether the current rotation state requires that file (ADR-0066 1b).
+// Present: false with nil errors; an unreadable file (such as EACCES or a
+// non-regular file) returns Present: true with ReadErr set, and a file whose
+// contents do not parse as a 32-byte Root KEK returns Present: true with
+// ParseErr set, so callers can decide whether the current rotation state
+// requires that file (ADR-0066 1b).
 func ReadKeyFile(path string) (KeyFile, error) {
 	if path == "" {
 		return KeyFile{}, nil
@@ -60,7 +63,7 @@ func ReadKeyFile(path string) (KeyFile, error) {
 		return KeyFile{Path: path, Present: false}, nil
 	}
 	if err != nil {
-		return KeyFile{Path: path}, err
+		return KeyFile{Path: path, Present: true, ReadErr: err}, nil
 	}
 	k, parseErr := envelope.ParseRootKEK(string(raw))
 	clear(raw)
@@ -192,10 +195,10 @@ func Load(ctx context.Context, db query.DBTX, primary, next KeyFile) (LoadResult
 		return 0
 	}
 
-	if primary.Present && primary.ParseErr == nil {
+	if primary.Present && primary.ReadErr == nil && primary.ParseErr == nil {
 		res.PrimaryVersion = matchKey(primary.Key)
 	}
-	if next.Present && next.ParseErr == nil {
+	if next.Present && next.ReadErr == nil && next.ParseErr == nil {
 		res.NextVersion = matchKey(next.Key)
 	}
 
@@ -236,6 +239,8 @@ func Load(ctx context.Context, db query.DBTX, primary, next KeyFile) (LoadResult
 			}
 			why := "root-kek-next is missing"
 			switch {
+			case next.Present && next.ReadErr != nil:
+				why = fmt.Sprintf("root-kek-next cannot be read (%v)", next.ReadErr)
 			case next.Present && next.ParseErr != nil:
 				why = "root-kek-next does not hold a valid Root KEK"
 			case next.Present:
@@ -261,6 +266,12 @@ func Load(ctx context.Context, db query.DBTX, primary, next KeyFile) (LoadResult
 				"a Root KEK rotation to version %d is pending, but root-kek-next is missing: serving under version %d; restore version %d or run varlatchd admin kek rotate abort",
 				inFlight.Version, inst.RootKekVersion, inFlight.Version,
 			))
+		case next.ReadErr != nil:
+			res.NextWrong = true
+			res.Warnings = append(res.Warnings, fmt.Sprintf(
+				"a Root KEK rotation to version %d is pending, but root-kek-next cannot be read (%v): ignoring it and serving under version %d; fix its permissions, restore version %d, or run varlatchd admin kek rotate abort",
+				inFlight.Version, next.ReadErr, inst.RootKekVersion, inFlight.Version,
+			))
 		default:
 			res.NextWrong = true
 			res.Warnings = append(res.Warnings, fmt.Sprintf(
@@ -284,7 +295,14 @@ func Load(ctx context.Context, db query.DBTX, primary, next KeyFile) (LoadResult
 				inst.RootKekVersion, inst.RootKekVersion,
 			))
 		} else if next.Present {
-			if res.NextVersion == inst.RootKekVersion {
+			if next.ReadErr != nil {
+				res.StrayNext = true
+				res.NextWrong = true
+				res.Warnings = append(res.Warnings, fmt.Sprintf(
+					"ignoring unreadable stray root-kek-next (%v) with no pending rotation (serving under version %d): run varlatchd admin kek rotate abort to remove it",
+					next.ReadErr, inst.RootKekVersion,
+				))
+			} else if res.NextVersion == inst.RootKekVersion {
 				res.LeftoverNext = true
 				res.Warnings = append(res.Warnings, fmt.Sprintf(
 					"root-kek-next holds the same active Root KEK (version %d) as root-kek, left over from an interrupted finish: run varlatchd admin kek rotate finish to remove it",
@@ -323,8 +341,11 @@ func activeKeyMissingError(inst query.GetInstallationRow, rows []VersionRow, byV
 	}
 	if len(rows) > 1 || inst.RootKekVersion > 1 || inst.KeyRotationState != "idle" {
 		detail := "neither root-kek nor root-kek-next opens it"
-		if !next.Present {
+		switch {
+		case !next.Present:
 			detail = "root-kek does not open it and root-kek-next is not present"
+		case next.ReadErr != nil:
+			detail = fmt.Sprintf("root-kek does not open it and root-kek-next cannot be read (%v)", next.ReadErr)
 		}
 		return &LoadConfigError{Msg: fmt.Sprintf(
 			"the active Root KEK is version %d (rotation state %s), and %s: restore version %d from escrow (admin kek restore), then start again (varlatchd admin kek rotate status shows the state)",

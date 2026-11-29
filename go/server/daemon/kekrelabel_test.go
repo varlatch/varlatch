@@ -151,3 +151,47 @@ func TestStartRelabelsAndAdminKekRelabel(t *testing.T) {
 		t.Fatalf("unopenable org start = %d, stderr=%q; want exit 78 naming org_broken_kek", code, serveErr.String())
 	}
 }
+
+func TestStartWithValidNextKeyAndUnreadableStrayNext(t *testing.T) {
+	in := newInstall(t, "")
+	r := start(t, in)
+	r.stop(t)
+
+	// 1. Daemon starts cleanly when idle with a valid pending root-kek-next.
+	k2 := envelope.GenerateKey()
+	nextPath := filepath.Join(filepath.Dir(in.kekFile), "root-kek-next")
+	if err := os.WriteFile(nextPath, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withStore(t, in, func(ctx context.Context, w *write.Writer) {
+		inst, err := query.New(w.Store.Reader()).GetInstallation(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c2, err := envelope.NewCanary(k2, inst.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b2, _ := json.Marshal(c2)
+		if err := w.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+			return query.New(tx).InsertRootKEKVersion(ctx, query.InsertRootKEKVersionParams{
+				Version: 2, Canary: string(b2), State: "pending", CreatedAt: time.Now().UnixMicro(),
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	r2 := start(t, in)
+	r2.stop(t)
+
+	// 2. Non-regular stray root-kek-next (directory) warns and does NOT stop serve while idle.
+	_ = os.Remove(nextPath)
+	if err := os.Mkdir(nextPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r3 := start(t, in)
+	r3.stop(t)
+	if !strings.Contains(r3.stderr.String(), "root-kek-next") {
+		t.Fatalf("expected warning about unreadable root-kek-next, got %q", r3.stderr.String())
+	}
+}

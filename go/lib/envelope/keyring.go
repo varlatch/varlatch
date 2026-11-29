@@ -179,7 +179,7 @@ func (r *KeyRing) LoadedVersions() []int64 {
 func (r *KeyRing) UnwrapOrgKEK(wrapped Envelope, organizationID string, version int64) ([]byte, error) {
 	key, ok := r.Key(version)
 	if !ok {
-		return nil, fmt.Errorf("envelope: Root KEK version %d is not loaded", version)
+		return nil, fmt.Errorf("envelope: Root KEK version %d is not loaded (start varlatchd or run `varlatchd admin kek relabel` if this Organization was created after a rollback)", version)
 	}
 	return UnwrapOrgKEK(key, wrapped, organizationID)
 }

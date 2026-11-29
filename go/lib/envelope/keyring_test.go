@@ -97,9 +97,12 @@ func TestKeyRingSingleAndMultiVersion(t *testing.T) {
 		t.Fatal("after finish HMACVerifyKeys should be [v2]")
 	}
 
-	// Clear zeroes keys.
+	// Clear zeroes keys and yields no HMAC keys.
 	r.Clear()
 	if len(r.LoadedVersions()) != 0 {
 		t.Fatalf("after Clear LoadedVersions = %v, want empty", r.LoadedVersions())
+	}
+	if len(r.HMACWriteKey()) != 0 || len(r.HMACVerifyKeys()) != 0 {
+		t.Fatal("cleared KeyRing should return no HMAC keys")
 	}
 }

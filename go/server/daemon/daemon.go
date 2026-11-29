@@ -222,8 +222,11 @@ func serve(opts Options, h *hooks) int {
 		return fail(ExitConfig, "varlatchd does not start: "+err.Error())
 	}
 	// The key files looked at before they are read (keyfiles.go).
+	// root-kek-next is checked separately so an unusable stray or pending
+	// next-key file is carried into kek.Load as ReadErr and only refuses start
+	// when the rotation state needs it (ADR-0066 1b).
 	nextKEKFile := cfg.NextRootKEKFile()
-	for _, k := range [][2]string{{"the Root KEK file", cfg.RootKEKFile}, {"the next Root KEK file", nextKEKFile}, {"the backup key file", cfg.BackupKeyFile}} {
+	for _, k := range [][2]string{{"the Root KEK file", cfg.RootKEKFile}, {"the backup key file", cfg.BackupKeyFile}} {
 		loose, refuse := keyFileProblem(k[0], k[1], os.Getenv("CREDENTIALS_DIRECTORY"))
 		if refuse != nil {
 			return fail(ExitConfig, "varlatchd does not start: "+refuse.Error())
@@ -231,6 +234,10 @@ func serve(opts Options, h *hooks) int {
 		if loose != "" {
 			log.Warn(loose)
 		}
+	}
+	nextLoose, nextRefuse := keyFileProblem("the next Root KEK file", nextKEKFile, os.Getenv("CREDENTIALS_DIRECTORY"))
+	if nextLoose != "" {
+		log.Warn(nextLoose)
 	}
 	material, err := os.ReadFile(cfg.RootKEKFile)
 	if err != nil {
@@ -243,9 +250,14 @@ func serve(opts Options, h *hooks) int {
 	}
 	primaryFile := kek.KeyFile{Path: cfg.RootKEKFile, Present: true, Key: rootKEK}
 	defer primaryFile.Clear()
-	nextFile, err := kek.ReadKeyFile(nextKEKFile)
-	if err != nil {
-		return fail(ExitFailure, "cannot read the next Root KEK file", "file", nextKEKFile, "error", err)
+	var nextFile kek.KeyFile
+	if nextRefuse != nil {
+		nextFile = kek.KeyFile{Path: nextKEKFile, Present: true, ReadErr: nextRefuse}
+	} else {
+		nextFile, err = kek.ReadKeyFile(nextKEKFile)
+		if err != nil {
+			nextFile = kek.KeyFile{Path: nextKEKFile, Present: true, ReadErr: err}
+		}
 	}
 	defer nextFile.Clear()
 	// No key in the environment (lib/keyenv): checked before anything is

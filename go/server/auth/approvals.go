@@ -400,6 +400,9 @@ func (s *Service) createApproval(ctx context.Context, req Requester, b Binding) 
 			session = sql.NullString{String: *req.AuthSessionID, Valid: true}
 		}
 		writeKey := s.rootKeys.HMACWriteKey()
+		if len(writeKey) == 0 {
+			return errors.New("auth: no Root KEK loaded to key approval intent")
+		}
 		if err := q.InsertApprovalIntent(ctx, query.InsertApprovalIntentParams{
 			ID: id, CredentialID: req.CredentialID, IdentityID: req.IdentityID, OrganizationID: nullStr(b.OrganizationID),
 			Operation: b.Operation, Target: canonicalJSON(b.Target), BodyHash: approvalHash(writeKey, "body", b.Body),
@@ -490,7 +493,7 @@ func (s *Service) ConsumeApproval(ctx context.Context, tx query.DBTX, req Reques
 	target := canonicalJSON(b.Target)
 	verifyKeys := s.rootKeys.HMACVerifyKeys()
 	if len(verifyKeys) == 0 {
-		verifyKeys = [][]byte{nil}
+		return UsedApproval{}, errors.New("auth: no Root KEK loaded to verify approval intent")
 	}
 	var consumed query.ConsumeApprovalIntentRow
 	var err error
@@ -890,7 +893,7 @@ func (s *Service) PrecheckApproval(ctx context.Context, db query.DBTX, req Reque
 	target := canonicalJSON(b.Target)
 	verifyKeys := s.rootKeys.HMACVerifyKeys()
 	if len(verifyKeys) == 0 {
-		verifyKeys = [][]byte{nil}
+		return errors.New("auth: no Root KEK loaded to verify approval intent")
 	}
 	q := query.New(db)
 	for _, key := range verifyKeys {

@@ -40,7 +40,7 @@ type UnopenableError struct {
 }
 
 func (e *UnopenableError) Error() string {
-	return fmt.Sprintf("cannot open Organization KEK for %d Organization(s) under any loaded Root KEK: %s",
+	return fmt.Sprintf("cannot open Organization KEK for %d Organization(s) under any loaded Root KEK: %s. Check which Root KEK file is loaded and its version (`varlatchd admin kek verify`), and see the key rotation documentation.",
 		len(e.OrganizationIDs), strings.Join(e.OrganizationIDs, ", "))
 }
 

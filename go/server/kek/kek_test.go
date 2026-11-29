@@ -217,7 +217,7 @@ func TestLoadStatesAndErrors(t *testing.T) {
 
 func TestRelabel(t *testing.T) {
 	ctx := context.Background()
-	store, instID, k1 := openTestDB(t)
+	store, instID, _ := openTestDB(t)
 	k2 := envelope.GenerateKey()
 	k3 := envelope.GenerateKey()
 	c2 := addVersion(t, store, instID, 2, k2, "active")
@@ -293,12 +293,143 @@ func TestRelabel(t *testing.T) {
 		t.Fatalf("second Relabel = %+v, %v", res2, err)
 	}
 
-	// Unopenable org (wrapped under k3, not loaded) returns UnopenableError naming org ID.
+	// Unopenable org (wrapped under k3, not loaded) returns UnopenableError naming org ID and next steps.
 	insertOrg("org_unopenable", k3, 2, false)
-	_ = k1
 	_, err = Relabel(ctx, store, ring)
 	var uerr *UnopenableError
 	if !errors.As(err, &uerr) || !slices.Equal(uerr.OrganizationIDs, []string{"org_unopenable"}) {
 		t.Fatalf("unopenable err = %v, want UnopenableError([org_unopenable])", err)
 	}
+	if !strings.Contains(err.Error(), "admin kek verify") {
+		t.Fatalf("UnopenableError should name next step: %q", err.Error())
+	}
+}
+
+func TestRelabelTrialOpensWhenLabelVersionIsLoadedButWrong(t *testing.T) {
+	ctx := context.Background()
+	store, instID, k1 := openTestDB(t)
+	k2 := envelope.GenerateKey()
+	addVersion(t, store, instID, 2, k2, "active")
+
+	// org_wrong_loaded: wrapped under k2, but labelled 1 — and BOTH v1 and v2 are loaded in ring!
+	_, env, err := envelope.WrapOrgKEK(k2, "org_wrong_loaded")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eb, _ := json.Marshal(env)
+	if err := store.Write(ctx, func(tx *storage.Tx) error {
+		return query.New(tx).InsertOrganization(ctx, query.InsertOrganizationParams{
+			ID: "org_wrong_loaded", Slug: "wrong-loaded", Name: "Wrong Loaded",
+			WrappedOrgKek: sql.NullString{String: string(eb), Valid: true}, RootKekVersion: 1,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ring := envelope.NewKeyRing(2, k2)
+	ring.SetKey(1, k1)
+	res, err := Relabel(ctx, store, ring)
+	if err != nil {
+		t.Fatalf("Relabel: %v", err)
+	}
+	if len(res.Relabelled) != 1 || res.Relabelled[0].OrganizationID != "org_wrong_loaded" || res.Relabelled[0].FromVersion != 1 || res.Relabelled[0].ToVersion != 2 {
+		t.Fatalf("unexpected relabel result: %+v", res)
+	}
+}
+
+func TestLoadUnreadableNextSwappedFilesAndIdleAborting(t *testing.T) {
+	ctx := context.Background()
+	readErr := errors.New("permission denied")
+
+	t.Run("unreadable root-kek-next in idle is ignored with warning", func(t *testing.T) {
+		store, _, k1 := openTestDB(t)
+		res, err := Load(ctx, store.Reader(),
+			KeyFile{Path: "/etc/varlatch/root-kek", Present: true, Key: k1},
+			KeyFile{Path: "/etc/varlatch/root-kek-next", Present: true, ReadErr: readErr},
+		)
+		if err != nil {
+			t.Fatalf("expected idle start to succeed with unreadable stray root-kek-next, got %v", err)
+		}
+		if !res.StrayNext || !res.NextWrong || len(res.Warnings) == 0 {
+			t.Fatalf("expected StrayNext+NextWrong+warning, got %+v", res)
+		}
+	})
+
+	t.Run("unreadable root-kek-next in idle with pending warns and serves under active", func(t *testing.T) {
+		store, instID, k1 := openTestDB(t)
+		k2 := envelope.GenerateKey()
+		addVersion(t, store, instID, 2, k2, "pending")
+		res, err := Load(ctx, store.Reader(),
+			KeyFile{Path: "/etc/varlatch/root-kek", Present: true, Key: k1},
+			KeyFile{Path: "/etc/varlatch/root-kek-next", Present: true, ReadErr: readErr},
+		)
+		if err != nil {
+			t.Fatalf("expected pending start to succeed with unreadable root-kek-next, got %v", err)
+		}
+		if !res.NextWrong || len(res.Warnings) == 0 {
+			t.Fatalf("expected NextWrong+warning, got %+v", res)
+		}
+	})
+
+	t.Run("unreadable root-kek-next when state needs both fails with LoadConfigError", func(t *testing.T) {
+		store, instID, k1 := openTestDB(t)
+		k2 := envelope.GenerateKey()
+		addVersion(t, store, instID, 2, k2, "pending")
+		if err := store.Write(ctx, func(tx *storage.Tx) error {
+			return query.New(tx).UpdateInstallationRotationState(ctx, "rewrapping")
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Load(ctx, store.Reader(),
+			KeyFile{Path: "/etc/varlatch/root-kek", Present: true, Key: k1},
+			KeyFile{Path: "/etc/varlatch/root-kek-next", Present: true, ReadErr: readErr},
+		)
+		var cerr *LoadConfigError
+		if !errors.As(err, &cerr) || !strings.Contains(cerr.Error(), "permission denied") {
+			t.Fatalf("expected LoadConfigError naming read error, got %v", err)
+		}
+	})
+
+	t.Run("swapped files during rewrapping still load both versions", func(t *testing.T) {
+		store, instID, k1 := openTestDB(t)
+		k2 := envelope.GenerateKey()
+		addVersion(t, store, instID, 2, k2, "pending")
+		if err := store.Write(ctx, func(tx *storage.Tx) error {
+			return query.New(tx).UpdateInstallationRotationState(ctx, "rewrapping")
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// root-kek holds pending v2, root-kek-next holds active v1.
+		res, err := Load(ctx, store.Reader(),
+			KeyFile{Path: "/etc/varlatch/root-kek", Present: true, Key: k2},
+			KeyFile{Path: "/etc/varlatch/root-kek-next", Present: true, Key: k1},
+		)
+		if err != nil {
+			t.Fatalf("swapped files Load failed: %v", err)
+		}
+		if !res.ActiveFromNext || !slices.Equal(res.Ring.LoadedVersions(), []int64{1, 2}) {
+			t.Fatalf("unexpected swapped files result: %+v", res)
+		}
+	})
+
+	t.Run("idle installation with aborting row requires both keys", func(t *testing.T) {
+		store, instID, k1 := openTestDB(t)
+		k2 := envelope.GenerateKey()
+		addVersion(t, store, instID, 2, k2, "aborting")
+		// Missing next must fail even though installation.key_rotation_state is idle.
+		if _, err := Load(ctx, store.Reader(), KeyFile{Path: "/etc/varlatch/root-kek", Present: true, Key: k1}, KeyFile{}); err == nil {
+			t.Fatal("expected idle+aborting without next key to fail")
+		}
+		// With both keys, loads both with Aborting=true.
+		res, err := Load(ctx, store.Reader(),
+			KeyFile{Path: "/etc/varlatch/root-kek", Present: true, Key: k1},
+			KeyFile{Path: "/etc/varlatch/root-kek-next", Present: true, Key: k2},
+		)
+		if err != nil {
+			t.Fatalf("idle+aborting with both keys failed: %v", err)
+		}
+		if !res.Ring.Rotation().Aborting || !slices.Equal(res.Ring.LoadedVersions(), []int64{1, 2}) {
+			t.Fatalf("unexpected idle+aborting rotation state: %+v", res.Ring.Rotation())
+		}
+	})
 }

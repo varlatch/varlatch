@@ -70,11 +70,14 @@ func BodyClaim(identityID, endpoint, key string, body any, keys *envelope.KeyRin
 }
 
 func (c Claim) matchesDigest(stored string) bool {
+	if c.Digest == "" {
+		return false
+	}
 	if hmac.Equal([]byte(stored), []byte(c.Digest)) {
 		return true
 	}
 	for _, alt := range c.AcceptDigests {
-		if hmac.Equal([]byte(stored), []byte(alt)) {
+		if alt != "" && hmac.Equal([]byte(stored), []byte(alt)) {
 			return true
 		}
 	}
@@ -160,6 +163,9 @@ func Idempotent(ctx context.Context, store *storage.DB, c Claim, replay func(tx 
 	}
 	if err := claimText(c); err != nil {
 		return Response{}, false, err
+	}
+	if c.Digest == "" {
+		return Response{}, false, errors.New("write: no Root KEK loaded to key Idempotency-Key digest")
 	}
 	err = store.Write(ctx, func(tx *storage.Tx) error {
 		resp, replayed = Response{}, false
