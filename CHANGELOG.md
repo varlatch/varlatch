@@ -5,9 +5,36 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.52.0 (2026-11-29)
+
+Upgrades from the web app: on a systemd host, an Installation Admin can
+upgrade to the next release from the dashboard's Release tab, after a
+check of everything the upgrade needs and a passkey step-up, through a
+root helper the host turns on with `sudo varlatch upgrade --enable-web`.
+Webhook URLs are now stored encrypted, and `varlatchd` and `varlatch
+doctor` check the key files on the host. The database goes to schema
+version 9, safe to roll back to 0.51.0.
 
 ### Dashboard
+
+- **Upgrade to the next release from the Release tab (ADR-0065, phase 2;
+  the Go server on a systemd host whose operator ran `sudo varlatch upgrade
+  --enable-web`).** When every line of the pre-flight passes, the new
+  seventh one among them (the host helper is installed and answered at the
+  last release check), the tab shows **Upgrade to <version>**. It says what
+  happens and that Varlatch is unavailable for about a minute, then asks
+  for your approval with a trusted passkey. The tab then follows the host:
+  waiting for it (with a cancel until it takes the request, and "too late"
+  after), verifying the release, backing up and checking the delivered copy,
+  restarting, checking health, done; it says when the host did not answer,
+  and each refusal or failure in words, with what it changed, and reloads
+  once the new release answers. A version the host undid is not offered
+  again; a newer one is. While the button is offered, the tab looks every
+  10 seconds, so another admin's request and its progress show up. Every
+  signed-in dashboard shows "Varlatch is restarting for an upgrade" before
+  the stop. The commands stay on the card. The audit log describes the new
+  upgrade events.
+  [Upgrading from the web app](docs/operations/upgrade.md#upgrading-from-the-web-app)
 
 - **The Release tab checks an upgrade before you run it (ADR-0065, phase
   1; the Go server only).** When a newer release is known, the tab shows
@@ -22,11 +49,30 @@ fixes.
   on a systemd host, one release at a time for a jump that skips releases;
   the verified digest, the schema check and the redeploy steps for Coolify
   and Docker. The server says how `varlatchd` runs, so the "as a service /
-  in a container" choice is gone from the tab. The dashboard still upgrades
-  nothing: there is no upgrade button.
+  in a container" choice is gone from the tab.
   [The pre-flight checklist](docs/operations/upgrade.md#the-pre-flight-checklist)
 
 ### API
+
+- **Upgrades asked for in the web app: the request route (ADR-0065, phase
+  2; the Go server on a systemd host, capability `installation.upgrade`).**
+  `GET /v1/installation/upgrade-request` is the last request and how far
+  the host got with it; `POST` files one for the release the Release tab
+  offers when every pre-flight line passes, with a step-up approval with a
+  trusted passkey bound to that request (operation
+  `installation.upgrade`); `POST .../{upgradeRequest}/cancel` cancels it
+  until the host takes it, and says when it was too late. New audit
+  events: `installation.upgrade_requested`, `_cancelled`,
+  `_cancel_too_late`, `_refused` and `_undone`; `installation.upgraded`
+  says `source: web` and the request for an upgrade a request asked for.
+  The dashboard's live updates gain an `installation` event, the restart
+  notice. A record of the request that cannot be read is named in the
+  state's `unreadable`, never an error. The pre-flight's in-the-way line
+  fails for a version root's upgrade journal says the host undid after the
+  stop, or rolled back from, so it is not offered again; its helper line
+  fails when the helper could not take the last request. The pre-flight
+  line ids (`UpgradePreflightLine.id`, new in phase 1 above) gain
+  `helper`, the host helper's line; no earlier release has the enum.
 
 - **`GET /v1/installation/release` answers more (the Go server only).**
   New members, absent from a server that does not send them: `deployment`
@@ -82,12 +128,18 @@ fixes.
 
 ### Server
 
+- **Schema version 8, rollback-safe.** `approval_intents` takes the new
+  operation `installation.upgrade`: `varlatch upgrade` makes both approval
+  tables again with their rows; the release before opens the database as
+  it is. A reverse migration to 0.23.1 leaves such approvals out.
+
 - **A new audit event, `installation.upgraded`.** The release an upgrade
   went to records it once per upgrade, from root's upgrade journal
   (`/etc/varlatch/upgrade.json`), when it serves: from, to, the journal's
   id, the new binaries' SHA-256, the pre-upgrade snapshot's archive, the
   start and end times, and `source: host`. It has no actor and no
   Organization; Installation Admins see it in the installation's audit log.
+
 - **Key files are checked before `varlatchd serve` reads them.** A Root KEK
   or backup key file that is not a regular file stops the start, with exit
   78. One its group or others may read is logged as a warning at each start
@@ -104,6 +156,29 @@ fixes.
   `backups.bucket-key-read`, asks the destination whether the key may
   read archives, with one `HEAD` request that downloads nothing.
   [Scoping destination credentials](docs/operations/backup.md#scoping-destination-credentials-per-provider)
+
+- **Webhook URLs are stored encrypted (the Go server only; database schema
+  9).** A webhook's URL may carry a token, so it now rests sealed under its
+  Organization's key, as its signing secret does. Every reader (the API,
+  delivery, the member review, the audit events' redaction, the outbound
+  destinations check in the dashboard and in `varlatchd admin outbound
+  check`) opens the envelope and refuses a URL whose envelope does not
+  open. At each start, and on every delivery pass, `varlatchd` seals the
+  URL of every webhook that has none yet: existing ones, imported ones, and
+  ones a restore brings in. This release still keeps the plaintext copy
+  beside it, so the release before works after a rollback; while both
+  exist, the plaintext copy is the URL read, and the envelope is sealed
+  again when it holds another one. The next release removes the plaintext
+  copy, and the envelope becomes the only source.
+
+### Upgrading
+
+- Schema 9 is rollback-safe: it adds one column. The container image
+  upgrades it at start; a systemd host runs `varlatch upgrade`. Rolling
+  back to 0.51.0 keeps every webhook working. A URL changed there is the
+  one this release reads, and is sealed again when this release starts.
+  `varlatchd admin outbound check` reads the Root KEK file once a webhook
+  URL is sealed, as the other offline admin commands do.
 
 ## 0.51.0 (2026-11-27)
 

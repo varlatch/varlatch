@@ -73,7 +73,12 @@ func (s *Service) DeliverOnce(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := s.deliverOne(ctx, h); err != nil && ctx.Err() == nil {
+		var unreadable *URLError
+		switch err := s.deliverOne(ctx, h); {
+		case err == nil || ctx.Err() != nil:
+		case errors.As(err, &unreadable):
+			s.trouble.report(s.log(), unreadable)
+		default:
 			s.log().Error("webhook delivery failed", "webhook", h.ID, "error", err)
 		}
 	}
@@ -208,6 +213,13 @@ func (s *Service) deliverOne(ctx context.Context, h query.DeliverableWebhooksRow
 	if err != nil {
 		return err
 	}
+	// The URL by the reader rule (URLOf): an envelope that does not open
+	// is reported once (urlTrouble), not on every pass.
+	target, _, err := URLOf(kek, h.OrganizationID, h.ID, h.Url, h.UrlEnvelope)
+	if err != nil {
+		return err
+	}
+	s.trouble.read(s.log(), webhookKey(h.ID))
 	events := make([]any, len(rows))
 	for i, r := range rows {
 		if events[i], err = audit.Serialize(r); err != nil {
@@ -216,7 +228,7 @@ func (s *Service) deliverOne(ctx context.Context, h query.DeliverableWebhooksRow
 	}
 	body := jsvalue.Stringify(jsvalue.Object{{Key: "webhookId", Value: h.ID}, {Key: "organizationId", Value: h.OrganizationID}, {Key: "events", Value: events}})
 	seconds := s.now().Unix()
-	status, ok := s.post(ctx, h, body, "t="+strconv.FormatInt(seconds, 10)+",v1="+Sign(string(secret), seconds, body))
+	status, ok := s.post(ctx, h, target, body, "t="+strconv.FormatInt(seconds, 10)+",v1="+Sign(string(secret), seconds, body))
 	if ctx.Err() != nil {
 		// Stopping: the attempt is not recorded, and the next start
 		// retries it, as a restart of the TypeScript server does.
@@ -241,8 +253,8 @@ func (s *Service) deliverOne(ctx context.Context, h query.DeliverableWebhooksRow
 // delivery's own deadline as TimeoutError (fetch's AbortSignal.timeout);
 // any other failure as TypeError (fetch's network error), the dialer's
 // connect timeout included, as undici reports it.
-func (s *Service) post(ctx context.Context, h query.DeliverableWebhooksRow, body []byte, signature string) (string, bool) {
-	target, valid := outbound.RequestURL(h.Url)
+func (s *Service) post(ctx context.Context, h query.DeliverableWebhooksRow, to string, body []byte, signature string) (string, bool) {
+	target, valid := outbound.RequestURL(to)
 	if !valid {
 		return "TypeError", false
 	}
@@ -309,6 +321,12 @@ func (s *Service) pass(ctx context.Context, admit func() (func(), bool)) {
 		}
 		defer leave()
 	}
+	// The URLs first (sealPass): the first pass is at start and full, a
+	// later one seals what a restore or a migration brought in, and one an
+	// hour holds every envelope against url again. A failure is logged,
+	// and delivery goes on: a row with no envelope, or a stale one, is read
+	// by its url.
+	s.sealPass(ctx)
 	if err := s.DeliverOnce(ctx); err != nil && ctx.Err() == nil {
 		s.log().Error("webhook loop error", "error", err)
 	}

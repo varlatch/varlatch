@@ -161,11 +161,17 @@ func TestTheRealStepsHoldTheirDeclarations(t *testing.T) {
 // Steps that do not reach the declaration's schema version are another
 // build's: a note says they are not judged.
 func TestStepsOfAnotherVersionAreNotJudged(t *testing.T) {
-	if db.SchemaVersion == 8 {
+	var decl struct {
+		SchemaVersion int64 `json:"schemaVersion"`
+	}
+	if err := json.Unmarshal([]byte(fixture(t, "fixture.json")), &decl); err != nil {
+		t.Fatal(err)
+	}
+	if db.SchemaVersion == decl.SchemaVersion {
 		t.Skip("this build's steps reach the fixture's version")
 	}
 	code, out, errs := runIt(t, "schema", "--previous", schemaFile, "--current", schemaWith(t, "additive.sql"), "--declaration", filepath.Join(g6, "fixture.json"))
-	want := fmt.Sprintf("note: this build's upgrade steps reach schema %d, not the declaration's 8: they are not judged", db.SchemaVersion)
+	want := fmt.Sprintf("note: this build's upgrade steps reach schema %d, not the declaration's %d: they are not judged", db.SchemaVersion, decl.SchemaVersion)
 	if code != exitOK || !strings.Contains(out, want) {
 		t.Fatalf("%d %q %q", code, out, errs)
 	}

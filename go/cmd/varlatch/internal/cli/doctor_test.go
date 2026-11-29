@@ -293,7 +293,7 @@ func TestDoctorWebUpgradeUnits(t *testing.T) {
 	}
 	failed = []string{"varlatch-upgrade.path", "varlatch-upgrade.service"}
 	c := webUpgradeUnits(failed)
-	if c.Status != "fail" || c.Class != "advisory" || !strings.Contains(c.Remedy, "systemctl reset-failed varlatch-upgrade.path varlatch-upgrade.service") || !strings.Contains(c.Remedy, "systemctl start varlatch-upgrade.path") {
+	if c.Status != "fail" || c.Class != "advisory" || !strings.Contains(c.Remedy, "systemctl reset-failed varlatch-upgrade.path varlatch-upgrade.service") || !strings.Contains(c.Remedy, "systemctl start varlatch-upgrade.path") || !strings.Contains(c.Remedy, "journalctl -u varlatch-upgrade.path -u varlatch-upgrade.service") {
 		t.Fatalf("failed units: %+v", c)
 	}
 }

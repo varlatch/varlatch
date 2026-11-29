@@ -15,6 +15,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/authz"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
 	"github.com/varlatch/varlatch/go/server/outbound"
+	"github.com/varlatch/varlatch/go/server/webhooks"
 )
 
 // Where refused outbound destinations are visible (ADR-0057 Decision 8;
@@ -72,7 +73,7 @@ func (o *operations) GetInstallationOutbound(ctx context.Context, _ api.GetInsta
 	writerOf(ctx).Header().Set("Cache-Control", "no-store")
 	p := o.policy()
 	reader := o.s.opts.Auth.Store().Reader()
-	report, err := p.SharedCheck(ctx, reader, "", o.clock())
+	report, err := p.SharedCheck(ctx, reader, webhooks.URLReader(o.s.opts.RootKEK), "", o.clock())
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +159,7 @@ func (o *operations) RefusedDestinations(ctx context.Context, _ api.RefusedDesti
 	}
 	writerOf(ctx).Header().Set("Cache-Control", "no-store")
 	reader := o.s.opts.Auth.Store().Reader()
-	report, err := o.policy().SharedCheck(ctx, reader, q.org.ID, o.clock())
+	report, err := o.policy().SharedCheck(ctx, reader, webhooks.URLReader(o.s.opts.RootKEK), q.org.ID, o.clock())
 	if err != nil {
 		return nil, err
 	}

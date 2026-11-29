@@ -780,6 +780,42 @@
       "direction": "go-to-ts",
       "level": "not-applicable",
       "reason": "varlatchd's own (ADR-0062), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "webhook-url",
+      "class": "Webhook URLs (webhooks.url_envelope)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 9): the TypeScript line keeps the plaintext URL and seals none. An import leaves the envelope empty and varlatchd seals it at start; the reverse export carries the plaintext url, never the envelope (server/migration/check TargetOnlyClassNames)."
+    },
+    {
+      "purpose": "webhook-url",
+      "class": "Webhook URLs (webhooks.url_envelope)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 9): the TypeScript line keeps the plaintext URL and seals none. An import leaves the envelope empty and varlatchd seals it at start; the reverse export carries the plaintext url, never the envelope (server/migration/check TargetOnlyClassNames)."
+    },
+    {
+      "purpose": "webhook-url",
+      "class": "Webhook URLs (webhooks.url_envelope)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 9): the TypeScript line keeps the plaintext URL and seals none. An import leaves the envelope empty and varlatchd seals it at start; the reverse export carries the plaintext url, never the envelope (server/migration/check TargetOnlyClassNames)."
+    },
+    {
+      "purpose": "webhook-url",
+      "class": "Webhook URLs (webhooks.url_envelope)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 9): the TypeScript line keeps the plaintext URL and seals none. An import leaves the envelope empty and varlatchd seals it at start; the reverse export carries the plaintext url, never the envelope (server/migration/check TargetOnlyClassNames)."
     }
   ]
 }

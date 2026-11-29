@@ -251,7 +251,7 @@ func webUpgradeUnits(failed []string) doctorCheck {
 	}
 	c.Status = "fail"
 	c.Detail = strings.Join(failed, ", ") + " failed: no upgrade request from the web app is taken until they are reset"
-	c.Remedy = "Read why (journalctl -u " + webupgrade.ServiceUnit + "), put it right, then run sudo systemctl reset-failed " + strings.Join(failed, " ") + " and sudo systemctl start " + webupgrade.PathUnit
+	c.Remedy = "Read why (journalctl -u " + strings.Join(failed, " -u ") + "), put it right, then run sudo systemctl reset-failed " + strings.Join(failed, " ") + " and sudo systemctl start " + webupgrade.PathUnit
 	return c
 }
 

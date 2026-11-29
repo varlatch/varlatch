@@ -968,7 +968,7 @@ CREATE TABLE approval_intents (
     'connection.create', 'connection.replace_credential', 'connection.delete',
     'github_app.register', 'github_app.import', 'github_app.replace_key', 'github_app.remove',
     'project.delete', 'organization.delete', 'secret.export',
-    'audit_export.change', 'audit_export.remove')),
+    'audit_export.change', 'audit_export.remove', 'installation.upgrade')),
   target TEXT NOT NULL CONSTRAINT approval_intents_target_check CHECK (json_valid(target) AND json_type(target) = 'object'),
   body_hash TEXT NOT NULL,
   query_hash TEXT NOT NULL,
@@ -1586,3 +1586,16 @@ CREATE TABLE entry_links (
 CREATE INDEX entry_links_environment ON entry_links (environment_id, created_at);
 CREATE INDEX entry_links_requested_by ON entry_links (requested_by, created_at);
 CREATE INDEX entry_links_expires ON entry_links (expires_at);
+
+-- Webhook URLs under the Organization KEK: Go only, schema version 9. A
+-- URL may carry a token in its path or query, so it rests sealed as its
+-- signing secret does (envelope purpose webhook-url, bound to the
+-- Organization and the webhook). varlatchd writes both at once; every
+-- reader applies webhooks.URLOf: url while url_envelope is NULL or opens to
+-- another URL (only an older release writes url alone), an error when it
+-- does not open. varlatchd seals what it finds without one when it starts
+-- and on every delivery pass, and one an older release changed the URL
+-- under when it starts and hourly. url stays filled in this release, so
+-- the release before it reads the same webhooks after a rollback; the next
+-- release drops it, and the envelope is the only source.
+ALTER TABLE webhooks ADD COLUMN url_envelope TEXT CHECK (json_valid(url_envelope));
