@@ -591,11 +591,18 @@ func serve(opts Options, h *hooks) int {
 	if kekLoad.RotationState == "rewrapping" || kekLoad.RotationState == "verifying" || (kekLoad.InFlight != nil && kekLoad.InFlight.State == "aborting") {
 		resumeDone := make(chan struct{})
 		aborting := kekLoad.InFlight != nil && kekLoad.InFlight.State == "aborting"
+		dir := "forward"
+		if aborting {
+			dir = "abort"
+		}
+		kekEngine.SetResumeStarted(dir)
 		go func() {
 			defer close(resumeDone)
 			if aborting {
 				log.Info("kek: resuming aborting Root KEK rotation at start")
-				if res, err := kekEngine.Abort(ctx, nil); err != nil {
+				res, err := kekEngine.Abort(ctx, nil)
+				kekEngine.SetResumeFinished(err)
+				if err != nil {
 					log.Error("kek: resumed Root KEK abort did not complete", "error", err)
 				} else {
 					log.Info("kek: resumed Root KEK abort completed", "fromVersion", res.FromVersion, "toVersion", res.ToVersion, "organizationsRewrappedBack", res.OrganizationsRewrappedBack)
@@ -603,7 +610,9 @@ func serve(opts Options, h *hooks) int {
 				return
 			}
 			log.Info("kek: resuming Root KEK rotation at start", "state", kekLoad.RotationState)
-			if res, err := kekEngine.Run(ctx, nil); err != nil {
+			res, err := kekEngine.Run(ctx, nil)
+			kekEngine.SetResumeFinished(err)
+			if err != nil {
 				log.Error("kek: resumed Root KEK rotation did not complete", "error", err)
 			} else {
 				log.Info("kek: resumed Root KEK rotation switched", "fromVersion", res.FromVersion, "toVersion", res.ToVersion, "organizationsRewrapped", res.OrganizationsRewrapped)

@@ -45,6 +45,12 @@ type rotationHost struct {
 	dropInPath string
 	unitName   string
 	systemctl  func(args ...string) ([]byte, error)
+
+	// Unexported fault-injection hooks for finish/abort ordering & crash tests.
+	afterReplacePrimary func() error
+	beforeRemoveDropIn  func() error
+	afterRemoveDropIn   func() error
+	afterRemoveNext     func() error
 }
 
 var defaultRotationHost = func() *rotationHost {
@@ -61,6 +67,9 @@ var defaultRotationHost = func() *rotationHost {
 // kekRotateHost is replaced in tests to direct drop-in writes and systemctl
 // calls at a test directory.
 var kekRotateHost = defaultRotationHost
+
+// kekRotateIsTTY is replaced in tests exercising interactive paste-back.
+var kekRotateIsTTY = isInteractiveTerminal
 
 func (h *rotationHost) hasUnit() bool {
 	if inImage() || h == nil || h.unitPath == "" {
@@ -87,8 +96,7 @@ func (h *rotationHost) writeDropIn(nextPath string) error {
 		return fmt.Errorf("create drop-in directory %s: %w", dir, err)
 	}
 	content := fmt.Sprintf("# Managed by varlatchd admin kek rotate (ADR-0066). Removed by rotate finish or abort.\n[Service]\nLoadCredential=root-kek-next:%s\n", nextPath)
-	tmp := h.dropInPath + ".new"
-	if err := writeAtomicFile(tmp, h.dropInPath, []byte(content), 0o644); err != nil {
+	if err := writeAtomicFile(h.dropInPath, []byte(content), 0o644, nil); err != nil {
 		return fmt.Errorf("write rotation drop-in %s: %w", h.dropInPath, err)
 	}
 	if out, err := h.systemctl("daemon-reload"); err != nil {
@@ -98,6 +106,11 @@ func (h *rotationHost) writeDropIn(nextPath string) error {
 }
 
 func (h *rotationHost) removeDropIn() error {
+	if h.beforeRemoveDropIn != nil {
+		if err := h.beforeRemoveDropIn(); err != nil {
+			return err
+		}
+	}
 	if !h.dropInPresent() {
 		return nil
 	}
@@ -111,6 +124,11 @@ func (h *rotationHost) removeDropIn() error {
 			return fmt.Errorf("systemctl daemon-reload: %v (%s)", err, strings.TrimSpace(string(out)))
 		}
 	}
+	if h.afterRemoveDropIn != nil {
+		if err := h.afterRemoveDropIn(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -122,7 +140,7 @@ func (h *rotationHost) isActive() bool {
 	return err == nil
 }
 
-func (h *rotationHost) restartAndWait(cfg *config.Config, timeout time.Duration) error {
+func (h *rotationHost) restartAndWait(cfg *config.Config, configPath string, timeout time.Duration) error {
 	if !h.hasUnit() {
 		return nil
 	}
@@ -131,40 +149,106 @@ func (h *rotationHost) restartAndWait(cfg *config.Config, timeout time.Duration)
 	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if controlAnswers(cfg.DataDir, 500*time.Millisecond) {
+		if controlAnswers(cfg.DataDir, 500*time.Millisecond) && daemonReady(cfg, configPath) {
 			return nil
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	return fmt.Errorf("%s did not answer on its control socket within %s after restart (check journalctl -u %s)", h.unitName, timeout, h.unitName)
+	return fmt.Errorf("%s did not become ready within %s after restart (check journalctl -u %s)", h.unitName, timeout, h.unitName)
 }
 
-func writeAtomicFile(tmp, dst string, data []byte, mode fs.FileMode) error {
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+func daemonReady(cfg *config.Config, configPath string) bool {
+	var out, errBuf bytes.Buffer
+	if route(cfg, filepath.Dir(configPath), []string{"status", "--json"}, &out, &errBuf) != ExitOK {
+		return false
+	}
+	var st struct {
+		Serving bool `json:"serving"`
+		Ready   struct {
+			Schema       bool `json:"schema"`
+			RootKEK      bool `json:"rootKek"`
+			Installation bool `json:"installation"`
+		} `json:"ready"`
+	}
+	if json.Unmarshal(out.Bytes(), &st) != nil {
+		return false
+	}
+	return st.Serving && st.Ready.Schema && st.Ready.RootKEK && st.Ready.Installation
+}
+
+// writeAtomicFile writes data to an exclusive temporary file in dst's
+// directory, applies mode (and preserves preserveOwner's uid/gid when non-nil),
+// fsyncs, renames over dst, and fsyncs dst's directory.
+func writeAtomicFile(dst string, data []byte, mode fs.FileMode, preserveOwner fs.FileInfo) error {
+	dir, base := filepath.Split(dst)
+	if dir == "" {
+		dir = "."
+	}
+	f, err := os.CreateTemp(dir, "."+base+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	cleanup := func() { _ = os.Remove(tmp) }
+	if err := f.Chmod(mode); err != nil {
+		_ = f.Close()
+		cleanup()
+		return err
+	}
+	if err := preserveFileOwner(preserveOwner, f); err != nil {
+		_ = f.Close()
+		cleanup()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		cleanup()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		cleanup()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		cleanup()
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
+}
+
+// writeExclusiveFile creates a brand-new file with O_EXCL (refusing to
+// overwrite an existing file), fsyncs it, and fsyncs its parent directory.
+func writeExclusiveFile(path string, data []byte, mode fs.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
-		_ = os.Remove(tmp)
+		_ = os.Remove(path)
 		return err
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
-		_ = os.Remove(tmp)
+		_ = os.Remove(path)
 		return err
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
+		_ = os.Remove(path)
 		return err
 	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if dir, err := os.Open(filepath.Dir(dst)); err == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
 	}
 	return nil
 }
@@ -225,7 +309,7 @@ func runKekRotate(cfg *config.Config, configPath string, rest []string, stdin io
 	args := rest[1:]
 	switch sub {
 	case "status":
-		return runKekRotateStatus(cfg, args, stdout, stderr)
+		return runKekRotateStatus(cfg, configPath, args, stdout, stderr)
 	case "begin":
 		return runKekRotateBegin(cfg, configPath, args, stdin, stdout, stderr)
 	case "run":
@@ -274,7 +358,7 @@ func runRotateDB(cfg *config.Config, configPath string, dbArgs []string, stdout,
 
 // runKekRotateStatus prints the installation's rotation state, versions,
 // Organizations per version, key files, and what remains to be done.
-func runKekRotateStatus(cfg *config.Config, args []string, stdout, stderr io.Writer) int {
+func runKekRotateStatus(cfg *config.Config, configPath string, args []string, stdout, stderr io.Writer) int {
 	asJSON := slices.Contains(args, "--json")
 	conn, err := openReadOnly(cfg)
 	if err == nil && conn == nil {
@@ -292,6 +376,10 @@ func runKekRotateStatus(cfg *config.Config, args []string, stdout, stderr io.Wri
 		fmt.Fprintf(stderr, "varlatchd admin kek rotate status: %v\n", err)
 		return ExitFailure
 	}
+	if controlAnswers(cfg.DataDir, 2*time.Second) {
+		_, resume := queryLoadedAndResume(cfg, configPath)
+		st.Resume = resume
+	}
 	if asJSON {
 		b, err := json.MarshalIndent(st, "", "  ")
 		if err != nil {
@@ -305,6 +393,16 @@ func runKekRotateStatus(cfg *config.Config, args []string, stdout, stderr io.Wri
 	fmt.Fprintf(stdout, "Rotation state:          %s\n", st.RotationState)
 	if st.InFlightVersion > 0 {
 		fmt.Fprintf(stdout, "In-flight version:       %d (%s)\n", st.InFlightVersion, st.InFlightState)
+	}
+	if st.Resume != nil {
+		switch {
+		case st.Resume.Active:
+			fmt.Fprintf(stdout, "Startup resume:          in progress (%s)\n", st.Resume.Direction)
+		case st.Resume.Error != "":
+			fmt.Fprintf(stdout, "Startup resume error:    %s\n", st.Resume.Error)
+		case st.Resume.Completed:
+			fmt.Fprintf(stdout, "Startup resume:          completed (%s)\n", st.Resume.Direction)
+		}
 	}
 	fmt.Fprintf(stdout, "Versions:\n")
 	for _, v := range st.Versions {
@@ -453,7 +551,10 @@ func runKekRotateBegin(cfg *config.Config, configPath string, args []string, std
 		}
 		hexLine := []byte(hex.EncodeToString(nextKey) + "\n")
 		defer clear(hexLine)
-		if err := writeAtomicFile(nextPath+".new", nextPath, hexLine, 0o600); err != nil {
+		if err := writeExclusiveFile(nextPath, hexLine, 0o600); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return fail(fmt.Sprintf("%s already exists (another rotate begin may have run concurrently); run `varlatchd admin kek rotate status` or `varlatchd admin kek rotate abort`", nextPath))
+			}
 			return fail(fmt.Sprintf("write %s: %v", nextPath, err))
 		}
 		if err := h.writeDropIn(nextPath); err != nil {
@@ -525,8 +626,15 @@ func writeNewEscrowFile(path string, key []byte) error {
 
 // pasteBackKey shows the key (when show is true) on the terminal only and asks
 // the operator to paste back the copy they saved, checking all 32 bytes in
-// constant time (up to 3 attempts), clearing every buffer.
+// constant time (up to 3 attempts), clearing every buffer. It refuses before
+// printing anything unless both stdin and stderr are interactive terminals.
 func pasteBackKey(stdin io.Reader, stderr io.Writer, key []byte, version int64, show bool) error {
+	if !kekRotateIsTTY(stdin, stderr) {
+		if inImage() {
+			return errors.New("no interactive terminal on stdin/stderr (refusing to prompt without a TTY): pass --confirm-escrow for non-interactive image runs")
+		}
+		return errors.New("no interactive terminal on stdin/stderr (refusing to print the Root KEK to a non-terminal): pass --out <file> for non-interactive runs")
+	}
 	if show {
 		hexKey := []byte(hex.EncodeToString(key))
 		fmt.Fprintf(stderr, "\nNew Root KEK (version %d). Save this copy in your off-host escrow now; it will not be shown again:\n\n  %s\n\n", version, string(hexKey))
@@ -594,6 +702,20 @@ func runKekRotateRun(cfg *config.Config, configPath string, args []string, stdou
 	}
 
 	if st.InFlightVersion == 0 {
+		if st.ActiveFromNext || st.LeftoverNext {
+			msg := fmt.Sprintf("rotation to Root KEK version %d already completed; run `varlatchd admin backup run` to deliver an archive under version %d, then run `varlatchd admin kek rotate finish`", st.ActiveVersion, st.ActiveVersion)
+			if asJSON {
+				b, _ := json.MarshalIndent(map[string]any{
+					"activeVersion":    st.ActiveVersion,
+					"alreadyCompleted": true,
+					"nextAction":       st.NextAction,
+				}, "", "  ")
+				fmt.Fprintln(stdout, string(b))
+			} else {
+				fmt.Fprintln(stdout, msg+".")
+			}
+			return ExitOK
+		}
 		return fail("no pending Root KEK rotation; run `varlatchd admin kek rotate begin` first (`varlatchd admin kek rotate status` shows details)")
 	}
 	if st.InFlightState == "aborting" {
@@ -603,16 +725,20 @@ func runKekRotateRun(cfg *config.Config, configPath string, args []string, stdou
 		return fail(fmt.Sprintf("root-kek-next does not hold Root KEK version %d; restore it from escrow or run `varlatchd admin kek rotate abort`", st.InFlightVersion))
 	}
 
-	// If varlatchd is running, check whether it has loaded the pending version.
-	// On a systemd host, restart varlatchd so LoadCredential loads root-kek-next.
+	// If varlatchd is running, check whether a startup resume is already in
+	// progress and whether it has loaded the pending version. On a systemd host,
+	// restart varlatchd so LoadCredential loads root-kek-next.
 	if controlAnswers(cfg.DataDir, 2*time.Second) {
-		loaded := queryLoadedVersions(cfg, configPath)
+		loaded, resume := queryLoadedAndResume(cfg, configPath)
+		if resume != nil && resume.Active {
+			return fail(fmt.Sprintf("startup rotation resume (%s) is already in progress; run `varlatchd admin kek rotate status`", resume.Direction))
+		}
 		if !slices.Contains(loaded, st.InFlightVersion) {
 			if h.hasUnit() {
 				if !asJSON {
 					fmt.Fprintf(stdout, "Restarting %s to load Root KEK versions %d and %d...\n", h.unitName, st.ActiveVersion, st.InFlightVersion)
 				}
-				if err := h.restartAndWait(cfg, 30*time.Second); err != nil {
+				if err := h.restartAndWait(cfg, configPath, 30*time.Second); err != nil {
 					return fail(err.Error())
 				}
 			} else if inImage() {
@@ -625,15 +751,23 @@ func runKekRotateRun(cfg *config.Config, configPath string, args []string, stdou
 		if !asJSON {
 			fmt.Fprintf(stdout, "Starting %s with Root KEK versions %d and %d...\n", h.unitName, st.ActiveVersion, st.InFlightVersion)
 		}
-		if err := h.restartAndWait(cfg, 30*time.Second); err != nil {
+		if err := h.restartAndWait(cfg, configPath, 30*time.Second); err != nil {
 			return fail(err.Error())
 		}
 	}
 
 	var dbOut, dbErr bytes.Buffer
-	code := runRotateDB(cfg, configPath, []string{"run"}, &dbOut, &dbErr)
+	dbArgs := []string{"run"}
+	var errTarget io.Writer = &dbErr
+	if !asJSON {
+		dbArgs = append(dbArgs, "--progress")
+		errTarget = stderr
+	}
+	code := runRotateDB(cfg, configPath, dbArgs, &dbOut, errTarget)
 	if code != ExitOK {
-		_, _ = stderr.Write(dbErr.Bytes())
+		if asJSON {
+			_, _ = stderr.Write(dbErr.Bytes())
+		}
 		return code
 	}
 
@@ -653,18 +787,19 @@ func runKekRotateRun(cfg *config.Config, configPath string, args []string, stdou
 	return ExitOK
 }
 
-func queryLoadedVersions(cfg *config.Config, configPath string) []int64 {
+func queryLoadedAndResume(cfg *config.Config, configPath string) ([]int64, *kek.ResumeState) {
 	var out, errBuf bytes.Buffer
 	if runRotateDB(cfg, configPath, []string{"loaded"}, &out, &errBuf) != ExitOK {
-		return nil
+		return nil, nil
 	}
 	var resp struct {
-		Versions []int64 `json:"versions"`
+		Versions []int64          `json:"versions"`
+		Resume   *kek.ResumeState `json:"resume"`
 	}
 	if json.Unmarshal(out.Bytes(), &resp) != nil {
-		return nil
+		return nil, nil
 	}
-	return resp.Versions
+	return resp.Versions, resp.Resume
 }
 
 // runKekRotateFinish implements ADR-0066 1b step 6 and 1f.
@@ -697,10 +832,20 @@ func runKekRotateFinish(cfg *config.Config, configPath string, args []string, st
 		return fail(fmt.Sprintf("rotation is not switched yet (state=%q, in-flight version=%d); run `varlatchd admin kek rotate status`", st.RotationState, st.InFlightVersion))
 	}
 
-	// Already finished? Record installation.kek_retired idempotently and return OK.
+	// Already finished or never rotated?
 	if !st.ActiveFromNext && !st.LeftoverNext && !st.DropInPresent {
 		if st.StrayNext {
 			return fail("a stray root-kek-next exists that does not match the active version; run `varlatchd admin kek rotate abort` to remove it")
+		}
+		hasRetired := false
+		for _, v := range st.Versions {
+			if v.State == "retired" {
+				hasRetired = true
+				break
+			}
+		}
+		if !hasRetired {
+			return fail(fmt.Sprintf("no rotation to finish (installation is on Root KEK version %d)", st.ActiveVersion))
 		}
 		var dbOut, dbErr bytes.Buffer
 		_ = runRotateDB(cfg, configPath, []string{"retire"}, &dbOut, &dbErr)
@@ -776,8 +921,18 @@ func runKekRotateFinish(cfg *config.Config, configPath string, args []string, st
 			return fail(fmt.Sprintf("%s does not hold a valid Root KEK", nextPath))
 		}
 		clear(parsed)
-		if err := writeAtomicFile(cfg.RootKEKFile+".new", cfg.RootKEKFile, rawNext, 0o600); err != nil {
+		primaryMode := fs.FileMode(0o600)
+		primaryInfo, statErr := os.Stat(cfg.RootKEKFile)
+		if statErr == nil {
+			primaryMode = primaryInfo.Mode().Perm()
+		}
+		if err := writeAtomicFile(cfg.RootKEKFile, rawNext, primaryMode, primaryInfo); err != nil {
 			return fail(fmt.Sprintf("replace %s: %v", cfg.RootKEKFile, err))
+		}
+		if h.afterReplacePrimary != nil {
+			if err := h.afterReplacePrimary(); err != nil {
+				return fail(err.Error())
+			}
 		}
 	}
 
@@ -788,9 +943,14 @@ func runKekRotateFinish(cfg *config.Config, configPath string, args []string, st
 	if err := os.Remove(nextPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fail(fmt.Sprintf("remove %s: %v", nextPath, err))
 	}
+	if h.afterRemoveNext != nil {
+		if err := h.afterRemoveNext(); err != nil {
+			return fail(err.Error())
+		}
+	}
 
 	if h.isActive() {
-		if err := h.restartAndWait(cfg, 30*time.Second); err != nil {
+		if err := h.restartAndWait(cfg, configPath, 30*time.Second); err != nil {
 			return fail(err.Error())
 		}
 	}
@@ -836,7 +996,7 @@ func hasVerifiedArchiveForVersion(cfg *config.Config, instID string, ver int) (h
 			continue
 		}
 		hasLocal = true
-		if a.Delivery != nil && a.Delivery.UploadedAt != "" {
+		if a.Delivery != nil && a.Delivery.UploadedAt != "" && a.Delivery.Destination == cfg.BackupDestination {
 			if a.Delivery.RemoteVerification == nil || (a.Delivery.RemoteVerification.Integrity && a.Delivery.RemoteVerification.Compatibility && a.Delivery.RemoteVerification.KeyMatch) {
 				hasDelivered = true
 				break
@@ -944,8 +1104,13 @@ func runKekRotateAbort(cfg *config.Config, configPath string, args []string, std
 		if err := os.Remove(cfg.NextRootKEKFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fail(fmt.Sprintf("remove %s: %v", cfg.NextRootKEKFile(), err))
 		}
+		if h.afterRemoveNext != nil {
+			if err := h.afterRemoveNext(); err != nil {
+				return fail(err.Error())
+			}
+		}
 		if h.isActive() {
-			if err := h.restartAndWait(cfg, 30*time.Second); err != nil {
+			if err := h.restartAndWait(cfg, configPath, 30*time.Second); err != nil {
 				return fail(err.Error())
 			}
 		}
@@ -996,7 +1161,10 @@ func runKekRotateDB(ctx context.Context, env *hostEnv, rest []string, stdout, st
 
 	switch op {
 	case "loaded":
-		b, _ := json.Marshal(map[string]any{"versions": env.rootKeys.LoadedVersions()})
+		b, _ := json.Marshal(map[string]any{
+			"versions": env.rootKeys.LoadedVersions(),
+			"resume":   engine.ResumeState(),
+		})
 		fmt.Fprintln(stdout, string(b))
 		return ExitOK
 
@@ -1036,7 +1204,24 @@ func runKekRotateDB(ctx context.Context, env *hostEnv, rest []string, stdout, st
 		return ExitOK
 
 	case "run":
-		res, err := engine.Run(ctx, nil)
+		var onProgress func(kek.Progress)
+		if slices.Contains(args, "--progress") {
+			onProgress = func(p kek.Progress) {
+				switch p.Phase {
+				case "rewrapping":
+					if p.OrganizationID != "" {
+						fmt.Fprintf(stderr, "Rewrapping Organization %s (%d/%d)...\n", p.OrganizationID, p.Done, p.Total)
+					} else {
+						fmt.Fprintln(stderr, "Rewrapping Organizations...")
+					}
+				case "verifying":
+					fmt.Fprintln(stderr, "Verifying envelopes under new Root KEK...")
+				case "switching":
+					fmt.Fprintln(stderr, "Switching active Root KEK...")
+				}
+			}
+		}
+		res, err := engine.Run(ctx, onProgress)
 		if err != nil {
 			fmt.Fprintf(stderr, "varlatchd admin kek rotate run: %v\n", err)
 			return ExitFailure

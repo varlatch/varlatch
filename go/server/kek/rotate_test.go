@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/custody"
 	"github.com/varlatch/varlatch/go/server/db/query"
+	"github.com/varlatch/varlatch/go/server/jsvalue"
 	"github.com/varlatch/varlatch/go/server/write"
 )
 
@@ -166,7 +169,7 @@ func TestRotationFullLifecycleAndPostFinishIsolation(t *testing.T) {
 	}
 
 	var phases []string
-	eng.AfterStartRewrap = func() error {
+	eng.afterStartRewrap = func() error {
 		// From start of rewrapping, HMAC write key is k2 and verify keys are [k2, k1].
 		if string(ring.HMACWriteKey()) != string(k2) {
 			t.Fatal("HMACWriteKey during rewrapping should be k2")
@@ -332,7 +335,7 @@ func TestRotationVerifyFailureStaysInVerifyingAndCanAbort(t *testing.T) {
 	eng := &Engine{
 		Writer:   w,
 		RootKeys: ring,
-		AfterVerifyState: func() error {
+		afterVerifyState: func() error {
 			// Corrupt org_corrupt's wrapped KEK right as verifying starts.
 			return store.Write(ctx, func(tx *storage.Tx) error {
 				_, err := tx.ExecContext(ctx, `UPDATE organizations SET wrapped_org_kek = json_set(wrapped_org_kek, '$.ciphertext', 'AAAA') WHERE id = 'org_corrupt'`)
@@ -406,7 +409,7 @@ func TestRotationAbortStates(t *testing.T) {
 		eng := &Engine{
 			Writer:   w,
 			RootKeys: ring,
-			AfterOrgRewrap: func(_ string, done, _ int) error {
+			afterOrgRewrap: func(_ string, done, _ int) error {
 				if done == 2 {
 					return stopErr
 				}
@@ -421,7 +424,7 @@ func TestRotationAbortStates(t *testing.T) {
 		engAbort1 := &Engine{
 			Writer:   w,
 			RootKeys: ring,
-			AfterAbortOrg: func(_ string, done, _ int) error {
+			afterAbortOrg: func(_ string, done, _ int) error {
 				if done == 1 {
 					return stopErr
 				}
@@ -547,7 +550,7 @@ func TestRotationKeyRingUpdatesAtomicallyWithinStateTx(t *testing.T) {
 	eng := &Engine{
 		Writer:   w,
 		RootKeys: ring,
-		AfterStartRewrap: func() error {
+		afterStartRewrap: func() error {
 			return w.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
 				inst, err := query.New(tx).GetInstallation(ctx)
 				if err != nil {
@@ -562,7 +565,7 @@ func TestRotationKeyRingUpdatesAtomicallyWithinStateTx(t *testing.T) {
 				return stopErr
 			})
 		},
-		AfterAbortStart: func() error {
+		afterAbortStart: func() error {
 			return w.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
 				inf, err := query.New(tx).GetInFlightRootKEKVersion(ctx)
 				if err != nil {
@@ -584,4 +587,414 @@ func TestRotationKeyRingUpdatesAtomicallyWithinStateTx(t *testing.T) {
 	if _, err := eng.Abort(ctx, nil); !errors.Is(err, stopErr) {
 		t.Fatalf("Abort = %v, want stopErr", err)
 	}
+}
+
+func realDiskFullErr(t *testing.T) error {
+	t.Helper()
+	d, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "full.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	d.SetMaxOpenConns(1)
+	if _, err := d.Exec(`CREATE TABLE t (b BLOB); PRAGMA max_page_count = 3`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = d.Exec(`INSERT INTO t VALUES (?)`, make([]byte, 1<<20))
+	if !storage.IsDiskFull(err) {
+		t.Fatalf("expected SQLITE_FULL error, got %v", err)
+	}
+	return err
+}
+
+// TestRotationRunStateTxRestoresRingOnCommitFailure verifies P2-3: when a
+// sibling job in the same storage.DB batch returns a non-own SQLite error
+// (forcing the whole batch to roll back AFTER runStateTx updated KeyRing),
+// runStateTx restores KeyRing to its previous rotation state.
+func TestRotationRunStateTxRestoresRingOnCommitFailure(t *testing.T) {
+	ctx := context.Background()
+	store, k1, instID := openTestStore(t)
+	w := testWriter(t, store)
+	k2 := envelope.GenerateKey()
+	if _, err := BeginRecord(ctx, w, nil, 2, makeCanaryJSON(t, k2, instID), "copy", time.Now); err != nil {
+		t.Fatal(err)
+	}
+	ring := envelope.NewKeyRing(1, k1)
+	ring.SetKey(2, k2)
+	ring.UpdateRotation(1, 2, 0, "idle", false, false)
+	eng := &Engine{Writer: w, RootKeys: ring}
+	diskFull := realDiskFullErr(t)
+
+	// Hold the single writer open while we enqueue both runStateTx and a
+	// failing sibling job so both execute in the same SQLite batch.
+	inBlocker := make(chan struct{})
+	releaseBlocker := make(chan struct{})
+	blockerDone := make(chan error, 1)
+	go func() {
+		blockerDone <- store.Write(ctx, func(tx *storage.Tx) error {
+			close(inBlocker)
+			<-releaseBlocker
+			return nil
+		})
+	}()
+	<-inBlocker
+
+	stateTxRan := false
+	stateTxDone := make(chan error, 1)
+	siblingDone := make(chan error, 1)
+	go func() {
+		stateTxDone <- eng.runStateTx(ctx, func(ctx context.Context, tx *storage.Tx) error {
+			stateTxRan = true
+			return query.New(tx).UpdateInstallationRotationState(ctx, "rewrapping")
+		}, 1, 2, 0, "rewrapping", false, false)
+	}()
+	// Give the goroutine a moment to enqueue on the writer channel before the sibling.
+	time.Sleep(25 * time.Millisecond)
+	go func() {
+		siblingDone <- store.Write(ctx, func(tx *storage.Tx) error {
+			return diskFull
+		})
+	}()
+	time.Sleep(25 * time.Millisecond)
+	close(releaseBlocker)
+
+	if err := <-blockerDone; err != nil {
+		t.Fatalf("blocker write: %v", err)
+	}
+	stateErr := <-stateTxDone
+	sibErr := <-siblingDone
+	if !stateTxRan {
+		t.Fatal("runStateTx callback never ran")
+	}
+	if stateErr == nil || sibErr == nil {
+		t.Fatalf("expected batch rollback error for both jobs, got stateErr=%v sibErr=%v", stateErr, sibErr)
+	}
+	// KeyRing MUST have been restored to idle (HMACWriteKey back to k1).
+	rot := ring.Rotation()
+	if rot.State != "idle" || rot.Active != 1 || rot.Pending != 2 || rot.Aborting {
+		t.Fatalf("KeyRing not restored after commit failure: %+v", rot)
+	}
+	if string(ring.HMACWriteKey()) != string(k1) {
+		t.Fatal("HMACWriteKey not restored to k1 after commit failure")
+	}
+	// And DB state MUST still be idle.
+	inst, err := query.New(store.Reader()).GetInstallation(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.KeyRotationState != "idle" {
+		t.Fatalf("DB state = %q, want idle after batch rollback", inst.KeyRotationState)
+	}
+}
+
+// TestRotationVerifyFailureSigningKeyAndDrainingExport verifies P3-8: corrupt
+// signing_keys or draining audit_exports fail in verifying with *VerifyError
+// naming the failing IDs (never key material) without committing the switch.
+func TestRotationVerifyFailureSigningKeyAndDrainingExport(t *testing.T) {
+	ctx := context.Background()
+	store, k1, instID := openTestStore(t)
+	w := testWriter(t, store)
+	insertOrgWithValue(t, store, k1, 1, "org_ok", "org-ok")
+
+	wrongKey := envelope.GenerateKey()
+	badJWT, _ := envelope.Seal(wrongKey, []byte(`{"kty":"EC"}`), envelope.JWTSigningKeyContext("sk_bad"))
+	badJWTRaw, _ := json.Marshal(badJWT)
+	badDrain, _ := envelope.Seal(wrongKey, []byte(`{"accessKeyId":"A"}`), envelope.AuditExportDrainContext("org_ok", "aex_bad"))
+	badDrainRaw, _ := json.Marshal(badDrain)
+	now := time.Now().UnixMicro()
+	if err := store.Write(ctx, func(tx *storage.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO identities (id, kind, name) VALUES ('idn_ae', 'human', 'AE')`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO signing_keys (id, algorithm, public_jwk, private_key_wrapped) VALUES ('sk_bad', 'ES256', '{}', ?)`,
+			string(badJWTRaw)); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO audit_exports (id, organization_id, endpoint, region, bucket, prefix, path_style, credential_envelope, stream_id, stream_started_at, cursor_order, state, drain_deadline, created_by)
+			 VALUES ('aex_bad', 'org_ok', 'https://s3.example', 'us-east-1', 'bkt', 'p/', 0, ?, 'st_bad', 1, 0, 'draining', ?, 'idn_ae')`,
+			string(badDrainRaw), now+1_000_000)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	k2 := envelope.GenerateKey()
+	if _, err := BeginRecord(ctx, w, nil, 2, makeCanaryJSON(t, k2, instID), "copy", time.Now); err != nil {
+		t.Fatal(err)
+	}
+	ring := envelope.NewKeyRing(1, k1)
+	ring.SetKey(2, k2)
+	eng := &Engine{Writer: w, RootKeys: ring}
+
+	_, err := eng.Run(ctx, nil)
+	var ve *VerifyError
+	if !errors.As(err, &ve) {
+		t.Fatalf("expected *VerifyError, got %v", err)
+	}
+	if len(ve.SigningKeyIDs) != 1 || ve.SigningKeyIDs[0] != "sk_bad" {
+		t.Fatalf("SigningKeyIDs = %v, want [sk_bad]", ve.SigningKeyIDs)
+	}
+	if len(ve.AuditExportIDs) != 1 || ve.AuditExportIDs[0] != "aex_bad" {
+		t.Fatalf("AuditExportIDs = %v, want [aex_bad]", ve.AuditExportIDs)
+	}
+	if strings.Contains(err.Error(), hex.EncodeToString(k1)) || strings.Contains(err.Error(), hex.EncodeToString(k2)) {
+		t.Fatal("VerifyError leaked key material")
+	}
+	inst, _ := query.New(store.Reader()).GetInstallation(ctx)
+	if inst.KeyRotationState != "verifying" || inst.RootKekVersion != 1 {
+		t.Fatalf("expected state=verifying ver=1, got state=%q ver=%d", inst.KeyRotationState, inst.RootKekVersion)
+	}
+	// Abort from verifying still succeeds cleanly.
+	if _, err := eng.Abort(ctx, nil); err != nil {
+		t.Fatalf("Abort after verify failure: %v", err)
+	}
+}
+
+// TestRotationAbortCancelsRunningRun verifies P2-4: calling Abort while Run is
+// actively executing cancels Run, waits for it to stop, rewraps moved orgs back
+// to N, and returns cleanly.
+func TestRotationAbortCancelsRunningRun(t *testing.T) {
+	ctx := context.Background()
+	store, k1, instID := openTestStore(t)
+	w := testWriter(t, store)
+	insertOrgWithValue(t, store, k1, 1, "org_c1", "org-c1")
+	insertOrgWithValue(t, store, k1, 1, "org_c2", "org-c2")
+	insertOrgWithValue(t, store, k1, 1, "org_c3", "org-c3")
+
+	k2 := envelope.GenerateKey()
+	if _, err := BeginRecord(ctx, w, nil, 2, makeCanaryJSON(t, k2, instID), "copy", time.Now); err != nil {
+		t.Fatal(err)
+	}
+	ring := envelope.NewKeyRing(1, k1)
+	ring.SetKey(2, k2)
+
+	paused := make(chan struct{})
+	runCtx, runCancel := context.WithCancel(ctx)
+	defer runCancel()
+
+	eng := &Engine{
+		Writer:   w,
+		RootKeys: ring,
+		afterOrgRewrap: func(_ string, done, _ int) error {
+			if done == 1 {
+				close(paused)
+				// Wait until Abort cancels our runCtx (Engine cancels its internal runCtx).
+				time.Sleep(150 * time.Millisecond)
+			}
+			return nil
+		},
+	}
+
+	runErrCh := make(chan error, 1)
+	go func() {
+		_, err := eng.Run(runCtx, nil)
+		runErrCh <- err
+	}()
+	<-paused
+
+	res, err := eng.Abort(ctx, nil)
+	if err != nil {
+		t.Fatalf("Abort while Run active failed: %v", err)
+	}
+	runErr := <-runErrCh
+	if runErr == nil {
+		t.Fatal("expected cancelled Run to return error")
+	}
+	if !res.HadHMACWindow || res.FromVersion != 1 || res.ToVersion != 2 || res.OrganizationsRewrappedBack < 1 {
+		t.Fatalf("unexpected AbortResult: %+v", res)
+	}
+	// Every organization must be back on v1 and open under k1.
+	orgs, err := query.New(store.Reader()).ListOrganizationsForKEK(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range orgs {
+		if o.RootKekVersion != 1 {
+			t.Fatalf("org %s still on version %d after abort", o.ID, o.RootKekVersion)
+		}
+		var env envelope.Envelope
+		_ = json.Unmarshal([]byte(o.WrappedOrgKek.String), &env)
+		if _, err := envelope.UnwrapOrgKEK(k1, env, o.ID); err != nil {
+			t.Fatalf("org %s failed to open under k1 after abort: %v", o.ID, err)
+		}
+	}
+}
+
+// TestRotationConcurrencyOrgCreationAndHMAC verifies P2-4: concurrent
+// Organization creation and Idempotency HMAC writes/replays during forward
+// rewrapping/verifying and during aborting stay consistent and open cleanly.
+func TestRotationConcurrencyOrgCreationAndHMAC(t *testing.T) {
+	ctx := context.Background()
+
+	runScenario := func(t *testing.T, doAbort bool) {
+		store, k1, instID := openTestStore(t)
+		w := testWriter(t, store)
+		if err := store.Write(ctx, func(tx *storage.Tx) error {
+			_, err := tx.ExecContext(ctx, `INSERT INTO identities (id, kind, name) VALUES ('idn_conc', 'human', 'Conc')`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 6; i++ {
+			id := fmt.Sprintf("org_seed_%d", i)
+			insertOrgWithValue(t, store, k1, 1, id, strings.ReplaceAll(id, "_", "-"))
+		}
+		k2 := envelope.GenerateKey()
+		if _, err := BeginRecord(ctx, w, nil, 2, makeCanaryJSON(t, k2, instID), "copy", time.Now); err != nil {
+			t.Fatal(err)
+		}
+		ring := envelope.NewKeyRing(1, k1)
+		ring.SetKey(2, k2)
+		ring.UpdateRotation(1, 2, 0, "idle", false, false)
+
+		var eng *Engine
+		stopWorkers := make(chan struct{})
+		var wg sync.WaitGroup
+		errCh := make(chan error, 64)
+
+		// Worker 1: continuously create Organizations under the DB's current target version.
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 12; i++ {
+				select {
+				case <-stopWorkers:
+					return
+				default:
+				}
+				orgID := fmt.Sprintf("org_live_%d", i)
+				err := w.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+					q := query.New(tx)
+					inst, err := q.GetInstallation(ctx)
+					if err != nil {
+						return err
+					}
+					targetVer := inst.RootKekVersion
+					if inst.KeyRotationState == "rewrapping" || inst.KeyRotationState == "verifying" {
+						if inf, err := q.GetInFlightRootKEKVersion(ctx); err == nil && inf.State == "pending" {
+							targetVer = inf.Version
+						}
+					}
+					key, ok := ring.Key(targetVer)
+					if !ok {
+						return fmt.Errorf("missing key %d", targetVer)
+					}
+					_, env, err := envelope.WrapOrgKEK(key, orgID)
+					if err != nil {
+						return err
+					}
+					eb, _ := json.Marshal(env)
+					return q.InsertOrganization(ctx, query.InsertOrganizationParams{
+						ID:             orgID,
+						Slug:           strings.ReplaceAll(orgID, "_", "-"),
+						Name:           orgID,
+						WrappedOrgKek:  sql.NullString{String: string(eb), Valid: true},
+						RootKekVersion: targetVer,
+					})
+				})
+				if err != nil {
+					errCh <- err
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}()
+
+		// Worker 2: continuously write & replay idempotent claims using BodyClaim(ring).
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 12; i++ {
+				select {
+				case <-stopWorkers:
+					return
+				default:
+				}
+				idemKey := fmt.Sprintf("idem_%d", i)
+				body := jsvalue.Object{{Key: "n", Value: float64(i)}}
+				c1 := write.BodyClaim("idn_conc", "PUT values env/K", idemKey, body, ring)
+				if _, _, err := write.Idempotent(ctx, store, c1, nil, func(tx *storage.Tx) (write.Response, error) {
+					return write.Response{Status: 200, Payload: jsvalue.Object{{Key: "i", Value: float64(i)}}}, nil
+				}); err != nil {
+					errCh <- fmt.Errorf("idempotent write %s: %w", idemKey, err)
+					return
+				}
+				// Replay immediately while both keys are loaded: must replay, never conflict.
+				c2 := write.BodyClaim("idn_conc", "PUT values env/K", idemKey, body, ring)
+				_, replayed, err := write.Idempotent(ctx, store, c2, nil, func(tx *storage.Tx) (write.Response, error) {
+					return write.Response{}, errors.New("should have replayed")
+				})
+				if err != nil || !replayed {
+					errCh <- fmt.Errorf("idempotent replay %s: replayed=%v err=%v", idemKey, replayed, err)
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}()
+
+		if doAbort {
+			stopErr := errors.New("trigger abort")
+			eng = &Engine{
+				Writer:   w,
+				RootKeys: ring,
+				afterOrgRewrap: func(_ string, done, _ int) error {
+					if done == 2 {
+						return stopErr
+					}
+					return nil
+				},
+			}
+			if _, err := eng.Run(ctx, nil); !errors.Is(err, stopErr) {
+				t.Fatalf("Run before abort = %v, want stopErr", err)
+			}
+			if _, err := eng.Abort(ctx, nil); err != nil {
+				t.Fatalf("Abort = %v", err)
+			}
+		} else {
+			eng = &Engine{
+				Writer:   w,
+				RootKeys: ring,
+				afterOrgRewrap: func(_ string, _, _ int) error {
+					time.Sleep(5 * time.Millisecond)
+					return nil
+				},
+			}
+			if _, err := eng.Run(ctx, nil); err != nil {
+				t.Fatalf("Run = %v", err)
+			}
+		}
+
+		close(stopWorkers)
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatalf("concurrent worker error: %v", err)
+		}
+
+		wantVer := int64(2)
+		wantKey := k2
+		if doAbort {
+			wantVer = 1
+			wantKey = k1
+		}
+		orgs, err := query.New(store.Reader()).ListOrganizationsForKEK(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range orgs {
+			if o.RootKekVersion != wantVer {
+				t.Fatalf("org %s has version %d, want %d", o.ID, o.RootKekVersion, wantVer)
+			}
+			var env envelope.Envelope
+			_ = json.Unmarshal([]byte(o.WrappedOrgKek.String), &env)
+			if _, err := envelope.UnwrapOrgKEK(wantKey, env, o.ID); err != nil {
+				t.Fatalf("org %s failed unwrap under version %d: %v", o.ID, wantVer, err)
+			}
+		}
+	}
+
+	t.Run("forward_switch", func(t *testing.T) { runScenario(t, false) })
+	t.Run("abort", func(t *testing.T) { runScenario(t, true) })
 }

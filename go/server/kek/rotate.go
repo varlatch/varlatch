@@ -31,12 +31,16 @@ const (
 	RetiredEvent         = "installation.kek_retired"
 )
 
-// VerifyError is returned when the verify step cannot open one or more
-// Organization KEKs under the target Root KEK. The installation stays in
-// verifying and does not switch (ADR-0066 1b step 4).
+// VerifyError is returned when the verify step cannot open the target canary,
+// one or more Organization KEKs under the target Root KEK, or one or more
+// signing keys or draining audit-export credentials under the active Root KEK.
+// The installation stays in verifying and does not switch (ADR-0066 1b step 4).
 type VerifyError struct {
 	TargetVersion   int64
+	SourceVersion   int64
 	OrganizationIDs []string
+	SigningKeyIDs   []string
+	AuditExportIDs  []string
 	CanaryFailed    bool
 }
 
@@ -44,8 +48,29 @@ func (e *VerifyError) Error() string {
 	if e.CanaryFailed {
 		return fmt.Sprintf("verification failed: Root KEK version %d did not open its canary; installation remains in verifying", e.TargetVersion)
 	}
-	return fmt.Sprintf("verification failed: %d Organization(s) did not open under Root KEK version %d (%s); installation remains in verifying",
-		len(e.OrganizationIDs), e.TargetVersion, strings.Join(e.OrganizationIDs, ", "))
+	var parts []string
+	if len(e.OrganizationIDs) > 0 {
+		parts = append(parts, fmt.Sprintf("%d Organization(s) did not open under Root KEK version %d (%s)",
+			len(e.OrganizationIDs), e.TargetVersion, strings.Join(e.OrganizationIDs, ", ")))
+	}
+	if len(e.SigningKeyIDs) > 0 {
+		parts = append(parts, fmt.Sprintf("%d signing key(s) did not open under Root KEK version %d (%s)",
+			len(e.SigningKeyIDs), e.SourceVersion, strings.Join(e.SigningKeyIDs, ", ")))
+	}
+	if len(e.AuditExportIDs) > 0 {
+		parts = append(parts, fmt.Sprintf("%d draining audit export(s) did not open under Root KEK version %d (%s)",
+			len(e.AuditExportIDs), e.SourceVersion, strings.Join(e.AuditExportIDs, ", ")))
+	}
+	return fmt.Sprintf("verification failed: %s; installation remains in verifying", strings.Join(parts, "; "))
+}
+
+// ResumeState describes an automatic startup rotation resume in the running
+// daemon (ADR-0066 1b).
+type ResumeState struct {
+	Active    bool   `json:"active"`
+	Direction string `json:"direction,omitempty"`
+	Completed bool   `json:"completed,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 // Progress reports per-Organization progress during rewrapping or aborting.
@@ -89,6 +114,7 @@ type Status struct {
 	Unfinished         bool             `json:"unfinished"`
 	Open               bool             `json:"open"`
 	NextAction         string           `json:"nextAction"`
+	Resume             *ResumeState     `json:"resume,omitempty"`
 }
 
 // ReadStatus inspects the database and the key files without modifying either.
@@ -335,6 +361,9 @@ type AbortResult struct {
 	HadHMACWindow              bool      `json:"hadHmacWindow"`
 }
 
+// ErrResumeInProgress indicates a startup rotation resume is already running.
+var ErrResumeInProgress = errors.New("a startup Root KEK rotation resume is already in progress; check `varlatchd admin kek rotate status`")
+
 // Engine drives Root KEK rotation forward (Run) or backward before switch
 // (Abort) in one process, keeping the in-memory KeyRing synchronized with the
 // database's committed state.
@@ -345,18 +374,59 @@ type Engine struct {
 	Now      func() time.Time
 	Log      *slog.Logger
 
-	// Optional test hooks for deterministic crash/restart tests.
-	AfterStartRewrap func() error
-	AfterOrgRewrap   func(orgID string, done, total int) error
-	AfterVerifyState func() error
-	BeforeSwitch     func() error
-	AfterAbortStart  func() error
-	AfterAbortOrg    func(orgID string, done, total int) error
+	// Unexported test hooks for deterministic crash/restart tests within package kek.
+	afterStartRewrap func() error
+	afterOrgRewrap   func(orgID string, done, total int) error
+	afterVerifyState func() error
+	beforeSwitch     func() error
+	afterAbortStart  func() error
+	afterAbortOrg    func(orgID string, done, total int) error
 
 	mu        sync.Mutex
 	running   bool
 	cancelRun context.CancelFunc
 	runDone   chan struct{}
+	resume    *ResumeState
+}
+
+// SetResumeStarted records that a startup resume goroutine has begun in dir
+// ("forward" or "abort").
+func (e *Engine) SetResumeStarted(dir string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.resume = &ResumeState{Active: true, Direction: dir}
+}
+
+// SetResumeFinished records the outcome of a startup resume goroutine.
+func (e *Engine) SetResumeFinished(err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.resume == nil {
+		e.resume = &ResumeState{}
+	}
+	e.resume.Active = false
+	if err != nil {
+		e.resume.Error = err.Error()
+		e.resume.Completed = false
+	} else {
+		e.resume.Error = ""
+		e.resume.Completed = true
+	}
+}
+
+// ResumeState returns a copy of the startup resume state, or nil if no startup
+// resume ran in this process.
+func (e *Engine) ResumeState() *ResumeState {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.resume == nil {
+		return nil
+	}
+	cp := *e.resume
+	return &cp
 }
 
 func (e *Engine) now() time.Time {
@@ -417,7 +487,11 @@ func (e *Engine) runStateTx(ctx context.Context, fn func(context.Context, *stora
 func (e *Engine) Run(ctx context.Context, onProgress func(Progress)) (RunResult, error) {
 	e.mu.Lock()
 	if e.running {
+		resuming := e.resume != nil && e.resume.Active
 		e.mu.Unlock()
+		if resuming {
+			return RunResult{}, ErrResumeInProgress
+		}
 		return RunResult{}, errors.New("a Root KEK rotation job is already running; check `varlatchd admin kek rotate status`")
 	}
 	runCtx, cancel := context.WithCancel(ctx)
@@ -513,8 +587,14 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 			return RunResult{}, err
 		}
 		state = "rewrapping"
-		if e.AfterStartRewrap != nil {
-			if err := e.AfterStartRewrap(); err != nil {
+		if onProgress != nil {
+			onProgress(Progress{Phase: "rewrapping"})
+		}
+		if err := ctx.Err(); err != nil {
+			return RunResult{}, err
+		}
+		if e.afterStartRewrap != nil {
+			if err := e.afterStartRewrap(); err != nil {
 				return RunResult{}, err
 			}
 		}
@@ -554,8 +634,11 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 				if onProgress != nil {
 					onProgress(Progress{Phase: "rewrapping", OrganizationID: o.ID, Done: i + 1, Total: total})
 				}
-				if e.AfterOrgRewrap != nil {
-					if err := e.AfterOrgRewrap(o.ID, i+1, total); err != nil {
+				if err := ctx.Err(); err != nil {
+					return RunResult{}, err
+				}
+				if e.afterOrgRewrap != nil {
+					if err := e.afterOrgRewrap(o.ID, i+1, total); err != nil {
 						return RunResult{}, err
 					}
 				}
@@ -589,8 +672,8 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 			return RunResult{}, err
 		}
 		state = "verifying"
-		if e.AfterVerifyState != nil {
-			if err := e.AfterVerifyState(); err != nil {
+		if e.afterVerifyState != nil {
+			if err := e.afterVerifyState(); err != nil {
 				return RunResult{}, err
 			}
 		}
@@ -601,14 +684,20 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 	}
 	e.RootKeys.UpdateRotation(fromVer, toVer, 0, "verifying", false, false)
 
-	// Step 4: Verify every Organization KEK and the target canary open under N+1.
+	// Step 4: Verify every Organization KEK and the target canary open under N+1,
+	// and verify every signing key and draining audit-export credential opens
+	// under N before entering the switch transaction (ADR-0066 1b step 4).
 	if onProgress != nil {
 		onProgress(Progress{Phase: "verifying"})
 	}
-	if !envelope.VerifyCanary(keyTo, inFlight.Canary, inst.ID) {
-		return RunResult{}, &VerifyError{TargetVersion: toVer, CanaryFailed: true}
+	if err := ctx.Err(); err != nil {
+		return RunResult{}, err
 	}
-	orgs, err := query.New(e.Writer.Store.Reader()).ListOrganizationsForKEK(ctx)
+	if !envelope.VerifyCanary(keyTo, inFlight.Canary, inst.ID) {
+		return RunResult{}, &VerifyError{TargetVersion: toVer, SourceVersion: fromVer, CanaryFailed: true}
+	}
+	qRead := query.New(e.Writer.Store.Reader())
+	orgs, err := qRead.ListOrganizationsForKEK(ctx)
 	if err != nil {
 		return RunResult{}, err
 	}
@@ -636,11 +725,56 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 		clear(plain)
 		verifiedIDs[o.ID] = struct{}{}
 	}
-	if len(failedIDs) > 0 {
-		return RunResult{}, &VerifyError{TargetVersion: toVer, OrganizationIDs: failedIDs}
+	skeysRead, err := qRead.ListSigningKeysForKEK(ctx)
+	if err != nil {
+		return RunResult{}, err
 	}
-	if e.BeforeSwitch != nil {
-		if err := e.BeforeSwitch(); err != nil {
+	var failedSigningIDs []string
+	for _, sk := range skeysRead {
+		var env envelope.Envelope
+		if err := json.Unmarshal([]byte(sk.PrivateKeyWrapped), &env); err != nil {
+			failedSigningIDs = append(failedSigningIDs, sk.ID)
+			continue
+		}
+		plain, err := envelope.Open(keyFrom, env, envelope.JWTSigningKeyContext(sk.ID))
+		if err != nil {
+			failedSigningIDs = append(failedSigningIDs, sk.ID)
+			continue
+		}
+		clear(plain)
+	}
+	drainsRead, err := qRead.ListDrainingAuditExportsForKEK(ctx)
+	if err != nil {
+		return RunResult{}, err
+	}
+	var failedDrainIDs []string
+	for _, d := range drainsRead {
+		if !d.CredentialEnvelope.Valid {
+			continue
+		}
+		var env envelope.Envelope
+		if err := json.Unmarshal([]byte(d.CredentialEnvelope.String), &env); err != nil {
+			failedDrainIDs = append(failedDrainIDs, d.ID)
+			continue
+		}
+		plain, err := envelope.Open(keyFrom, env, envelope.AuditExportDrainContext(d.OrganizationID, d.ID))
+		if err != nil {
+			failedDrainIDs = append(failedDrainIDs, d.ID)
+			continue
+		}
+		clear(plain)
+	}
+	if len(failedIDs) > 0 || len(failedSigningIDs) > 0 || len(failedDrainIDs) > 0 {
+		return RunResult{}, &VerifyError{
+			TargetVersion:   toVer,
+			SourceVersion:   fromVer,
+			OrganizationIDs: failedIDs,
+			SigningKeyIDs:   failedSigningIDs,
+			AuditExportIDs:  failedDrainIDs,
+		}
+	}
+	if e.beforeSwitch != nil {
+		if err := e.beforeSwitch(); err != nil {
 			return RunResult{}, err
 		}
 	}
@@ -1084,8 +1218,8 @@ func (e *Engine) abortLocked(ctx context.Context, onProgress func(Progress)) (Ab
 		if err != nil {
 			return AbortResult{}, err
 		}
-		if e.AfterAbortStart != nil {
-			if err := e.AfterAbortStart(); err != nil {
+		if e.afterAbortStart != nil {
+			if err := e.afterAbortStart(); err != nil {
 				return AbortResult{}, err
 			}
 		}
@@ -1125,8 +1259,11 @@ func (e *Engine) abortLocked(ctx context.Context, onProgress func(Progress)) (Ab
 			if onProgress != nil {
 				onProgress(Progress{Phase: "aborting", OrganizationID: o.ID, Done: i + 1, Total: total})
 			}
-			if e.AfterAbortOrg != nil {
-				if err := e.AfterAbortOrg(o.ID, i+1, total); err != nil {
+			if err := ctx.Err(); err != nil {
+				return AbortResult{}, err
+			}
+			if e.afterAbortOrg != nil {
+				if err := e.afterAbortOrg(o.ID, i+1, total); err != nil {
 					return AbortResult{}, err
 				}
 			}
