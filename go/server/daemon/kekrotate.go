@@ -419,6 +419,9 @@ func runKekRotateBegin(cfg *config.Config, configPath string, args []string, std
 		if err != nil {
 			return fail(fmt.Sprintf("cannot read %s: %v", nextPath, err))
 		}
+		if kf.ReadErr != nil {
+			return fail(fmt.Sprintf("cannot read %s: %v", nextPath, kf.ReadErr))
+		}
 		if !kf.Present {
 			return fail(fmt.Sprintf("%s does not exist; create it on the host first (for example: openssl rand -hex 32 | install -m 400 -o 65532 -g 65532 /dev/stdin /srv/varlatch/keys/root-kek-next), then run `varlatchd admin kek rotate begin` again", nextPath))
 		}

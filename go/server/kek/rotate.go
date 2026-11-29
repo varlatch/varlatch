@@ -161,7 +161,7 @@ func ReadStatus(ctx context.Context, db query.DBTX, primaryPath, nextPath string
 	if err == nil {
 		defer primary.Clear()
 		st.PrimaryPresent = primary.Present
-		if primary.Present && primary.ParseErr == nil {
+		if primary.Present && primary.ReadErr == nil && primary.ParseErr == nil {
 			st.PrimaryVersion = matchKey(primary.Key)
 		}
 	}
@@ -169,7 +169,7 @@ func ReadStatus(ctx context.Context, db query.DBTX, primaryPath, nextPath string
 	if err == nil {
 		defer next.Clear()
 		st.NextPresent = next.Present
-		if next.Present && next.ParseErr == nil {
+		if next.Present && next.ReadErr == nil && next.ParseErr == nil {
 			st.NextVersion = matchKey(next.Key)
 		}
 	}
@@ -380,6 +380,37 @@ func (e *Engine) enterAdmit() (func(), error) {
 	return e.Admit()
 }
 
+// runStateTx executes fn inside the single-writer transaction and updates
+// e.RootKeys.UpdateRotation inside the same critical section (before the
+// writer releases to the next queued job, e.g. approval or idempotency
+// writes, ADR-0066 1c). If the transaction fails to commit, the previous
+// KeyRing rotation metadata is restored.
+func (e *Engine) runStateTx(ctx context.Context, fn func(context.Context, *storage.Tx) error, active, pending, retired int64, state string, aborting, activeFromNext bool) error {
+	release, err := e.enterAdmit()
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	var prev envelope.RotationState
+	updated := false
+	err = e.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+		if err := fn(ctx, tx); err != nil {
+			return err
+		}
+		if e.RootKeys != nil {
+			prev = e.RootKeys.Rotation()
+			e.RootKeys.UpdateRotation(active, pending, retired, state, aborting, activeFromNext)
+			updated = true
+		}
+		return nil
+	})
+	if err != nil && updated && e.RootKeys != nil {
+		e.RootKeys.UpdateRotation(prev.Active, prev.Pending, prev.Retired, prev.State, prev.Aborting, prev.ActiveFromNext)
+	}
+	return err
+}
+
 // Run drives a pending, rewrapping, or verifying rotation through rewrap,
 // verify, and switch (ADR-0066 1b steps 3-5). Both active (N) and pending
 // (N+1) keys must be loaded in e.RootKeys.
@@ -442,13 +473,10 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 	startedAt := e.rotationStartedAt(ctx, fromVer, toVer)
 	state := inst.KeyRotationState
 
-	// Step 3a: idle -> rewrapping in one transaction.
+	// Step 3a: idle -> rewrapping in one transaction (and KeyRing update in the
+	// same single-writer critical section, ADR-0066 1c).
 	if state == "idle" {
-		release, err := e.enterAdmit()
-		if err != nil {
-			return RunResult{}, err
-		}
-		err = e.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+		err = e.runStateTx(ctx, func(ctx context.Context, tx *storage.Tx) error {
 			q := query.New(tx)
 			cur, err := q.GetInstallation(ctx)
 			if err != nil {
@@ -480,12 +508,10 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 			}
 			startedAt = time.UnixMicro(rec[0].OccurredAt).UTC()
 			return nil
-		})
-		release()
+		}, fromVer, toVer, 0, "rewrapping", false, false)
 		if err != nil {
 			return RunResult{}, err
 		}
-		e.RootKeys.UpdateRotation(fromVer, toVer, 0, "rewrapping", false, false)
 		state = "rewrapping"
 		if e.AfterStartRewrap != nil {
 			if err := e.AfterStartRewrap(); err != nil {
@@ -537,11 +563,7 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 		}
 
 		// Transition rewrapping -> verifying in one transaction.
-		release, err := e.enterAdmit()
-		if err != nil {
-			return RunResult{}, err
-		}
-		err = e.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+		err = e.runStateTx(ctx, func(ctx context.Context, tx *storage.Tx) error {
 			q := query.New(tx)
 			cur, err := q.GetInstallation(ctx)
 			if err != nil {
@@ -562,12 +584,10 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 				return fmt.Errorf("%d Organization(s) still not on version %d", remaining, toVer)
 			}
 			return q.UpdateInstallationRotationState(ctx, "verifying")
-		})
-		release()
+		}, fromVer, toVer, 0, "verifying", false, false)
 		if err != nil {
 			return RunResult{}, err
 		}
-		e.RootKeys.UpdateRotation(fromVer, toVer, 0, "verifying", false, false)
 		state = "verifying"
 		if e.AfterVerifyState != nil {
 			if err := e.AfterVerifyState(); err != nil {
@@ -625,17 +645,14 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 		}
 	}
 
-	// Step 5: Switch in a single transaction.
+	// Step 5: Switch in a single transaction (and keep N loaded as retired for
+	// HMAC verification only, updated in the same single-writer critical section).
 	if onProgress != nil {
 		onProgress(Progress{Phase: "switching"})
 	}
 	var signingRewrapped, drainsRewrapped, totalOrgs int
 	var durationMs int64
-	release, err := e.enterAdmit()
-	if err != nil {
-		return RunResult{}, err
-	}
-	err = e.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+	err = e.runStateTx(ctx, func(ctx context.Context, tx *storage.Tx) error {
 		q := query.New(tx)
 		cur, err := q.GetInstallation(ctx)
 		if err != nil {
@@ -798,14 +815,11 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 			},
 		})
 		return err
-	})
-	release()
+	}, toVer, 0, fromVer, "idle", false, true)
 	if err != nil {
 		return RunResult{}, err
 	}
 
-	// Keep N loaded as retired for HMAC verification only (ADR-0066 1b step 5, 1c).
-	e.RootKeys.UpdateRotation(toVer, 0, fromVer, "idle", false, true)
 	orgsCount := rewrappedOrgs
 	if orgsCount == 0 && totalOrgs > 0 {
 		orgsCount = totalOrgs
@@ -980,11 +994,7 @@ func (e *Engine) abortLocked(ctx context.Context, onProgress func(Progress)) (Ab
 
 	// Fast path: idle + pending (nothing moved yet, no HMACs written under N+1).
 	if inst.KeyRotationState == "idle" && inFlight.State == "pending" {
-		release, err := e.enterAdmit()
-		if err != nil {
-			return AbortResult{}, err
-		}
-		err = e.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+		err = e.runStateTx(ctx, func(ctx context.Context, tx *storage.Tx) error {
 			q := query.New(tx)
 			cur, err := q.GetInstallation(ctx)
 			if err != nil {
@@ -1018,13 +1028,9 @@ func (e *Engine) abortLocked(ctx context.Context, onProgress func(Progress)) (Ab
 				},
 			})
 			return err
-		})
-		release()
+		}, fromVer, 0, 0, "idle", false, false)
 		if err != nil {
 			return AbortResult{}, err
-		}
-		if e.RootKeys != nil {
-			e.RootKeys.UpdateRotation(fromVer, 0, 0, "idle", false, false)
 		}
 		return AbortResult{
 			FromVersion: fromVer,
@@ -1055,13 +1061,10 @@ func (e *Engine) abortLocked(ctx context.Context, onProgress func(Progress)) (Ab
 		startedAt = time.UnixMicro(inFlight.CreatedAt).UTC()
 	}
 
-	// Mark row aborting and state rewrapping in one transaction.
+	// Mark row aborting and state rewrapping in one transaction (and switch
+	// KeyRing back to N in the same single-writer critical section, ADR-0066 1c).
 	if inFlight.State == "pending" {
-		release, err := e.enterAdmit()
-		if err != nil {
-			return AbortResult{}, err
-		}
-		err = e.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+		err = e.runStateTx(ctx, func(ctx context.Context, tx *storage.Tx) error {
 			q := query.New(tx)
 			cur, err := q.GetInstallation(ctx)
 			if err != nil {
@@ -1077,12 +1080,10 @@ func (e *Engine) abortLocked(ctx context.Context, onProgress func(Progress)) (Ab
 				return err
 			}
 			return q.UpdateInstallationRotationState(ctx, "rewrapping")
-		})
-		release()
+		}, fromVer, toVer, 0, "rewrapping", true, false)
 		if err != nil {
 			return AbortResult{}, err
 		}
-		e.RootKeys.UpdateRotation(fromVer, toVer, 0, "rewrapping", true, false)
 		if e.AfterAbortStart != nil {
 			if err := e.AfterAbortStart(); err != nil {
 				return AbortResult{}, err
@@ -1133,11 +1134,7 @@ func (e *Engine) abortLocked(ctx context.Context, onProgress func(Progress)) (Ab
 	}
 
 	// Final abort transaction: delete aborting row, return to idle, record audit event.
-	release, err := e.enterAdmit()
-	if err != nil {
-		return AbortResult{}, err
-	}
-	err = e.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+	err = e.runStateTx(ctx, func(ctx context.Context, tx *storage.Tx) error {
 		q := query.New(tx)
 		var remaining int
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM organizations WHERE root_kek_version != ?", fromVer).Scan(&remaining); err != nil {
@@ -1163,13 +1160,11 @@ func (e *Engine) abortLocked(ctx context.Context, onProgress func(Progress)) (Ab
 			},
 		})
 		return err
-	})
-	release()
+	}, fromVer, 0, 0, "idle", false, false)
 	if err != nil {
 		return AbortResult{}, err
 	}
 
-	e.RootKeys.UpdateRotation(fromVer, 0, 0, "idle", false, false)
 	return AbortResult{
 		FromVersion:                fromVer,
 		ToVersion:                  toVer,

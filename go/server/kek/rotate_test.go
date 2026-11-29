@@ -523,3 +523,65 @@ func TestReadStatusDetectsAllStates(t *testing.T) {
 		t.Fatalf("pending status: %+v", st)
 	}
 }
+
+// TestRotationKeyRingUpdatesAtomicallyWithinStateTx verifies ADR-0066 1c's
+// timing invariant (P3-5): a write job that runs immediately after a state
+// transition commits on storage.DB's single writer already observes the
+// updated KeyRing HMACWriteKey, with zero gap between DB state and KeyRing.
+func TestRotationKeyRingUpdatesAtomicallyWithinStateTx(t *testing.T) {
+	ctx := context.Background()
+	store, k1, instID := openTestStore(t)
+	w := testWriter(t, store)
+	insertOrgWithValue(t, store, k1, 1, "org_sync", "org-sync")
+
+	k2 := envelope.GenerateKey()
+	if _, err := BeginRecord(ctx, w, nil, 2, makeCanaryJSON(t, k2, instID), "copy", time.Now); err != nil {
+		t.Fatal(err)
+	}
+	ring := envelope.NewKeyRing(1, k1)
+	ring.SetKey(2, k2)
+
+	// Observe the exact HMACWriteKey visible to the very next writer job after
+	// idle -> rewrapping, and again after pending -> aborting.
+	stopErr := errors.New("stop after transition")
+	eng := &Engine{
+		Writer:   w,
+		RootKeys: ring,
+		AfterStartRewrap: func() error {
+			return w.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+				inst, err := query.New(tx).GetInstallation(ctx)
+				if err != nil {
+					return err
+				}
+				if inst.KeyRotationState != "rewrapping" {
+					t.Fatalf("expected DB state rewrapping, got %q", inst.KeyRotationState)
+				}
+				if string(ring.HMACWriteKey()) != string(k2) {
+					t.Fatal("next writer tx after idle->rewrapping saw wrong HMACWriteKey")
+				}
+				return stopErr
+			})
+		},
+		AfterAbortStart: func() error {
+			return w.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+				inf, err := query.New(tx).GetInFlightRootKEKVersion(ctx)
+				if err != nil {
+					return err
+				}
+				if inf.State != "aborting" {
+					t.Fatalf("expected DB in-flight state aborting, got %q", inf.State)
+				}
+				if string(ring.HMACWriteKey()) != string(k1) {
+					t.Fatal("next writer tx after pending->aborting saw wrong HMACWriteKey")
+				}
+				return stopErr
+			})
+		},
+	}
+	if _, err := eng.Run(ctx, nil); !errors.Is(err, stopErr) {
+		t.Fatalf("Run = %v, want stopErr", err)
+	}
+	if _, err := eng.Abort(ctx, nil); !errors.Is(err, stopErr) {
+		t.Fatalf("Abort = %v, want stopErr", err)
+	}
+}
