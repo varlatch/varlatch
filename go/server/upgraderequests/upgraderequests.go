@@ -21,7 +21,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -397,9 +396,7 @@ func (s *Service) Request(ctx context.Context, req auth.Requester, version, requ
 	}
 	// One at a time: none waiting, none the host is on.
 	cur, _ := s.read()
-	if !cur.Final() && cur.Request == nil && len(cur.Unreadable) > 0 {
-		return State{}, stateChanged("pending", "The upgrade request's records on the host cannot be read ("+strings.Join(cur.Unreadable, ", ")+"), so no new request can be filed until they are fixed or removed on the host")
-	} else if !cur.Final() {
+	if !cur.Final() {
 		return State{}, stateChanged("pending", "Another upgrade request is pending or running: wait for it, or cancel it before the host takes it")
 	} else if cur.Request != nil && cur.Request.ID == requestID {
 		return State{}, stateChanged("request-id-used", "This request id was used: start again for a new one")
@@ -584,8 +581,13 @@ func (s *Service) Pass(ctx context.Context) error {
 	// A pending request past its expiry is removed, whether last.json names
 	// it, is missing, or cannot be read.
 	last, _ := s.readLast()
-	if r, err := upgraderequest.ReadRequest(s.DataDir); err == nil && r != nil && !s.now().Before(r.Expires()) {
+	r, err := upgraderequest.ReadRequest(s.DataDir)
+	if err != nil || r == nil || s.now().Before(r.Expires()) {
+		s.cancelWarned = ""
+	} else {
 		switch err := upgraderequest.CancelRequest(s.DataDir, r.ID); {
+		case errors.Is(err, upgraderequest.ErrTaken):
+			s.cancelWarned = ""
 		case err == nil:
 			s.cancelWarned = ""
 			// Once the request is gone, audit its expiry even if last.json
@@ -603,7 +605,7 @@ func (s *Service) Pass(ctx context.Context) error {
 			if writeErr != nil {
 				return writeErr
 			}
-		case !errors.Is(err, upgraderequest.ErrTaken):
+		default:
 			// It cannot be removed (a link where the request was, a
 			// read-only file system): say so once and look on, so that
 			// the rest of the watch still runs. The helper refuses an
