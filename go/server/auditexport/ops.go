@@ -59,7 +59,7 @@ func (s *Service) activeDrainKey(ctx context.Context, db query.DBTX) ([]byte, er
 	if err == nil {
 		k, ok := ring.Key(inst.RootKekVersion)
 		if !ok {
-			return nil, fmt.Errorf("auditexport: Root KEK version %d is not loaded", inst.RootKekVersion)
+			return nil, fmt.Errorf("auditexport: %w", envelope.ErrVersionNotLoaded(inst.RootKekVersion))
 		}
 		return k, nil
 	}

@@ -174,12 +174,18 @@ func (r *KeyRing) LoadedVersions() []int64 {
 	return out
 }
 
+// ErrVersionNotLoaded formats the shared error when a requested Root KEK
+// version is not present in a KeyRing.
+func ErrVersionNotLoaded(version int64) error {
+	return fmt.Errorf("Root KEK version %d is not loaded (either the key file for version %d is not loaded, or an Organization was created after a rollback; check which key files are loaded, start varlatchd, or run `varlatchd admin kek relabel`)", version, version)
+}
+
 // UnwrapOrgKEK opens an Organization's wrapped KEK using the loaded Root KEK
 // matching version.
 func (r *KeyRing) UnwrapOrgKEK(wrapped Envelope, organizationID string, version int64) ([]byte, error) {
 	key, ok := r.Key(version)
 	if !ok {
-		return nil, fmt.Errorf("envelope: Root KEK version %d is not loaded (start varlatchd or run `varlatchd admin kek relabel` if this Organization was created after a rollback)", version)
+		return nil, fmt.Errorf("envelope: %w", ErrVersionNotLoaded(version))
 	}
 	return UnwrapOrgKEK(key, wrapped, organizationID)
 }

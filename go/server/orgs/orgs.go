@@ -142,7 +142,7 @@ func wrapTargetForNewOrg(ctx context.Context, q *query.Queries, keys *envelope.K
 	}
 	key, ok := keys.Key(targetVer)
 	if !ok {
-		return 0, nil, fmt.Errorf("orgs: Root KEK version %d is not loaded", targetVer)
+		return 0, nil, fmt.Errorf("orgs: %w", envelope.ErrVersionNotLoaded(targetVer))
 	}
 	return targetVer, key, nil
 }

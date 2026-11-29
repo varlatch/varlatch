@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"time"
@@ -58,8 +57,7 @@ func runKekRelabel(cfg *config.Config, rest []string, stdout, stderr io.Writer) 
 	if err != nil {
 		return fail(ExitConfig, "%v; nothing was written", err)
 	}
-	if conn, err := net.DialTimeout("unix", filepath.Join(cfg.DataDir, ControlSocket), 5*time.Second); err == nil {
-		_ = conn.Close()
+	if controlAnswers(cfg.DataDir, 5*time.Second) {
 		return fail(ExitFailure, "varlatchd is running on %s: stop it before running relabel; nothing was written", cfg.DataDir)
 	}
 	unlock, err := lockDataDir(cfg.DataDir)
