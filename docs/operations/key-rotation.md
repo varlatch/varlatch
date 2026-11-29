@@ -55,6 +55,13 @@ Custody Attestation for version N+1.
 The installation stays `idle` and nothing depends on version N+1 yet: backups
 continue normally, and `rotate abort` cleanly removes the pending row and files.
 
+`rotate begin` refuses to start if anything from a prior rotation is in the way:
+a stray `root-kek-next` file or rotation drop-in, an unfinished prior rotation
+(active key still loaded from `root-kek-next`), an existing `pending` or
+`aborting` row, or any non-`idle` rotation state. Run
+`sudo varlatchd admin kek rotate status` to see what remains, then clear it
+with `rotate abort` (before a switch) or `rotate finish` (after a switch).
+
 For non-interactive runs (scripts), write the escrow copy to a new `0600` file
 instead of printing it:
 
@@ -64,8 +71,10 @@ sudo varlatchd admin kek rotate begin \
   --custody-method copy
 ```
 
-Move that file to your off-host escrow and remove the local copy.
-`--custody-method` accepts `copy`, `passphrase-escrow`, or `shamir-split`.
+Move that file to your off-host escrow and remove the local copy. Because
+`--out` writes the file locally without verifying your off-host copy,
+interactive paste-back safety does not apply. `--custody-method` accepts
+`copy`, `passphrase-escrow`, or `shamir-split`.
 
 ### 2. Rewrap, verify, and switch
 
@@ -101,9 +110,11 @@ sudo varlatchd admin backup run
 ```
 
 `rotate finish` refuses to remove the old key from the host until a verified
-backup archive under version N+1 has been delivered to your configured off-host
-destination. Without an off-host destination configured, `finish` requires you
-to type `no off-host backup` interactively (or pass
+backup archive under version N+1 (passing local verification, and remote
+verification if recorded) has been delivered to your currently configured
+`backup_destination`. An archive delivered to a different destination does not
+satisfy the gate. Without an off-host destination configured, `finish` requires
+you to type `no off-host backup` interactively (or pass
 `--confirm-no-offhost-backup` non-interactively).
 
 ### 4. Finish and remove the old key from the host
@@ -144,48 +155,58 @@ Inside the single-container image, `/keys` is mounted read-only, so you create
 and move the key files on the host and run the `rotate` commands via
 `docker exec`:
 
-1. Create `root-kek-next` on the host with the same owner and mode as `root-kek`
-   and save an off-host escrow copy of it:
+1. Create `root-kek-next` on the host with the same owner and mode as `root-kek`:
 
    ```sh
-   openssl rand -hex 32 | install -m 400 -o 65532 -g 65532 /dev/stdin /srv/varlatch/keys/root-kek-next
+   openssl rand -hex 32 | sudo install -m 400 -o 65532 -g 65532 /dev/stdin /srv/varlatch/keys/root-kek-next
    ```
 
-2. Register and attest it (paste back your off-host copy when prompted, or pass
-   `--confirm-escrow --custody-method copy` non-interactively):
+2. Read the new key back on the host, save it to your off-host escrow storage,
+   and clear your terminal before continuing:
+
+   ```sh
+   sudo cat /srv/varlatch/keys/root-kek-next
+   ```
+
+3. Register and attest it (paste back your off-host copy when prompted):
 
    ```sh
    docker exec -it <container> varlatchd admin kek rotate begin
    ```
 
-3. Restart the container (in Coolify: **Restart**; no compose change is needed
+   For non-interactive runs, you can pass `--confirm-escrow --custody-method copy`
+   instead of interactive paste-back. `--confirm-escrow` skips paste-back
+   verification and is weaker than interactive paste-back because it does not
+   verify your off-host copy.
+
+4. Restart the container (in Coolify: **Restart**; no compose change is needed
    because the whole `/keys` directory is mounted) so `varlatchd` loads both
    `/keys/root-kek` and `/keys/root-kek-next`.
-4. Rewrap, verify, and switch:
+5. Rewrap, verify, and switch:
 
    ```sh
    docker exec <container> varlatchd admin kek rotate run
    ```
 
-5. Take and deliver a backup under the new key:
+6. Take and deliver a backup under the new key:
 
    ```sh
    docker exec <container> varlatchd admin backup run
    ```
 
-6. Check readiness to finish and print the host cleanup commands:
+7. Check readiness to finish and print the host cleanup commands:
 
    ```sh
    docker exec <container> varlatchd admin kek rotate finish
    ```
 
-7. Run the printed commands on the host in that exact order, then restart the
+8. Run the printed commands on the host in that exact order, then restart the
    container:
 
    ```sh
-   install -m 400 -o 65532 -g 65532 /srv/varlatch/keys/root-kek-next /srv/varlatch/keys/root-kek.new
-   mv /srv/varlatch/keys/root-kek.new /srv/varlatch/keys/root-kek
-   rm /srv/varlatch/keys/root-kek-next
+   sudo install -m 400 -o 65532 -g 65532 /srv/varlatch/keys/root-kek-next /srv/varlatch/keys/root-kek.new
+   sudo mv /srv/varlatch/keys/root-kek.new /srv/varlatch/keys/root-kek
+   sudo rm /srv/varlatch/keys/root-kek-next
    ```
 
    When the container starts with `/keys/root-kek` alone, `varlatchd` records
@@ -208,6 +229,16 @@ sudo varlatchd admin kek rotate abort
   back to version N, deletes the `aborting` row, records
   `installation.kek_rotation_aborted`, removes the drop-in and `root-kek-next`
   (drop-in first), and restarts `varlatchd` with version N alone.
+- **In the container image:** `/keys` is mounted read-only inside the
+  container, so `docker exec <container> varlatchd admin kek rotate abort`
+  updates the database (rewrapping any moved Organizations back to version N
+  and deleting the pending or aborting row) and prints the host cleanup step
+  without removing `/keys/root-kek-next`. Remove the file on the host and
+  restart the container so `varlatchd` unloads version N+1:
+
+  ```sh
+  sudo rm /srv/varlatch/keys/root-kek-next
+  ```
 - **HMAC consequence on abort:** approvals requested and `Idempotency-Key`
   values recorded between the start of `rewrapping` and the start of the abort
   were keyed under version N+1 and stop matching once version N+1 is unloaded.
@@ -227,9 +258,10 @@ as long as that archive is kept, including any bucket retention or Object Lock
 period.
 
 Varlatch never deletes an escrowed key and never tells you an old key is safe to
-discard. `varlatchd admin backup status` and `varlatch doctor` list the newest
-retained archive per Root KEK version so you can see which versions retained
-archives still require.
+discard. `varlatchd admin backup status` lists retained archives and the Root
+KEK versions each archive requires; `varlatch doctor` names the newest retained
+archive per Root KEK version so you can see which versions retained archives
+still require.
 
 If you restore an older archive made under version N, configure version N as the
 installation's Root KEK to restore it, and rotate again afterward if version N
@@ -243,6 +275,13 @@ was retired due to exposure.
 and `admin migrate` refuse while a rotation is in progress, pending, or
 unfinished (switched but not yet finished). Check `varlatchd admin kek rotate
 status` and finish or abort the rotation first.
+
+**Rolling back a container image by hand during a rotation.** If a container
+deployment is manually pointed back to an older image tag (such as `0.52.0`)
+while a rotation is open, the older image loads only `/keys/root-kek` and fails
+per request for any Organization already rewrapped to version N+1 (it never
+serves wrong data). Redeploy the release that started the rotation so it can
+resume and finish or abort cleanly.
 
 **Rolling back past 0.53.0 on a rotated installation.** Schema 10 is
 rollback-safe: a finished rotation (for example on version 2) opens in 0.52.0
@@ -265,12 +304,15 @@ mislabelled Organizations and restore backups:
   trial-opens each mislabelled Organization KEK against its loaded key, updates
   its `root_kek_version` label, records `installation.kek_version_relabelled`,
   and backups work again.
-- **On a systemd host:** stop `varlatchd`, run the 0.53.0+ `varlatchd` binary
-  offline to relabel, start `varlatchd`, then run `varlatch upgrade`:
+- **On a systemd host:** stop `varlatchd`, run a `0.53.0+` `varlatchd` binary
+  offline to relabel (either the binary kept by `varlatch upgrade --rollback`
+  at `/usr/local/lib/varlatch/releases/<version>/varlatchd`, or a freshly
+  downloaded and verified `0.53.0+` release binary), start `varlatchd`, then
+  run `varlatch upgrade`:
 
   ```sh
   sudo systemctl stop varlatchd
-  sudo /path/to/varlatchd-0.53+ admin kek relabel
+  sudo /usr/local/lib/varlatch/releases/<version>/varlatchd admin kek relabel
   sudo systemctl start varlatchd
   sudo varlatch upgrade
   ```
@@ -291,24 +333,30 @@ sudo varlatchd admin kek rotate status
 ```
 
 - If the rotation already switched to N+1 and `root-kek` still holds retired N,
-  restore N+1 from escrow (`sudo varlatchd admin kek restore --in <blob> --out
-  /etc/varlatch/root-kek-next`), then run `sudo varlatchd admin kek rotate
-  finish`.
+  restore N+1 from escrow into `/etc/varlatch/root-kek-next` (`0600`, `root:root`),
+  then run `sudo varlatchd admin kek rotate finish`. How you restore depends on
+  your escrow method:
+  - Plain copy: write the 64-hex key to `/etc/varlatch/root-kek-next` with mode
+    `0600` owned by `root:root`.
+  - Passphrase escrow: `sudo varlatchd admin kek restore --in <blob> --out /etc/varlatch/root-kek-next`.
+  - Shamir shares: `sudo varlatchd admin kek combine --out /etc/varlatch/root-kek-next --share <s1> --share <s2> ...`.
 - If the rotation was only `pending` (or already aborted), run
   `sudo varlatchd admin kek rotate abort` offline as `root` to remove the
   drop-in and start `varlatchd` again.
 - If the rotation was `rewrapping`, `verifying`, or `aborting`, restore version
-  N+1 from escrow to `/etc/varlatch/root-kek-next` (`0600`, root) and start
-  `varlatchd`: it resumes automatically in the direction recorded in the
-  database.
+  N+1 from escrow to `/etc/varlatch/root-kek-next` (`0600`, `root:root`) using
+  one of the three methods above and start `varlatchd`: it resumes
+  automatically in the direction recorded in the database.
 
 ### `varlatchd` exits 78 at startup during a rotation
 
 Read `sudo journalctl -u varlatchd` and `sudo varlatchd admin kek rotate
 status`. The error names the exact rotation state and the missing or mismatched
-key version (never key material). Restore the missing version from escrow with
-`varlatchd admin kek restore` (or `combine`) and restart `varlatchd`, or run
-`rotate finish` / `rotate abort` offline as `root` as indicated.
+key version (never key material). Restore the missing version from escrow
+(writing the plain hex copy to `/etc/varlatch/root-kek-next` at `0600` root,
+running `varlatchd admin kek restore --in <blob> --out <path>`, or running
+`varlatchd admin kek combine --out <path> --share ...`) and restart `varlatchd`,
+or run `rotate finish` / `rotate abort` offline as `root` as indicated.
 
 ## Audit events
 

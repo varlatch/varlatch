@@ -31,10 +31,10 @@ version 10, safe to roll back to 0.52.0.
     updating `installation.kek_canary` and `installation.root_kek_version`,
     retiring version N, and returning `key_rotation_state` to `idle`).
   - `finish` refuses until a verified backup archive under version N+1 has
-    been delivered to the configured off-host destination (or explicitly
-    confirmed when no off-host destination is configured), then promotes
-    `root-kek-next` over `root-kek`, removes the drop-in and old key file, and
-    restarts `varlatchd` with version N+1 alone.
+    been delivered to the currently configured `backup_destination` (or
+    explicitly confirmed when no off-host destination is configured), then
+    promotes `root-kek-next` over `root-kek`, removes the drop-in and old key
+    file, and restarts `varlatchd` with version N+1 alone.
   - `abort` abandons a `pending`, `rewrapping`, or `verifying` rotation,
     rewrapping moved Organizations back to version N and reporting the exact
     HMAC window for approvals and idempotency keys created under version N+1.
@@ -48,20 +48,24 @@ version 10, safe to roll back to 0.52.0.
   - Backups run during `idle` and `pending` (using the active version's canary)
     and refuse during `rewrapping`, `verifying`, and `aborting`. `admin kek
     verify`, `restore`, and `combine` verify against all rows of
-    `root_kek_versions` and report the matched version.
+    `root_kek_versions`, report the matched version, refuse overwriting the
+    active `root_kek_file` with a non-active version, and warn when writing a
+    non-active version elsewhere.
   - `varlatch upgrade`, `varlatch upgrade --rollback`, the dashboard Release
     tab pre-flight (`in-the-way`), container image automatic schema upgrades,
     `admin schema upgrade`, and `admin migrate` refuse while a rotation is
     open (`pending`, `rewrapping`, `verifying`, `aborting`, or switched but
-    not yet finished).
+    not yet finished), and fail closed if rotation status cannot be read.
   - `varlatch upgrade --rollback` warns when rolling back past 0.53.0 on a
     rotated installation (`root_kek_version > 1`). Start-time relabelling and
     offline `varlatchd admin kek relabel` repair Organizations left with
     `root_kek_version = 1` by older releases.
-  - `varlatch doctor` adds `kek.rotation` (advisory during an open rotation;
-    mandatory failure when `key_rotation_state` is `verifying` or `aborting`,
-    or when `root-kek-next` is missing/mismatched) and reports the newest
-    retained backup archive per Root KEK version in `backups.status`.
+  - `varlatch doctor` adds advisory check `kek.rotation` (reporting `FAIL` as
+    advisory when a rotation is open, unfinished, missing/mismatched
+    `root-kek-next`, or has a stray file/drop-in; `PASS` with an informational
+    note when Organizations were relabelled at start; and `UNKNOWN` when
+    rotation status cannot be read) and reports the newest retained backup
+    archive per Root KEK version in `backups.status`.
 
 - **Audit events (Go server only).** Added five installation-scoped audit
   events (`installation.kek_rotation_started`, `installation.kek_rotated`,
