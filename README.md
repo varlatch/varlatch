@@ -237,6 +237,8 @@ The same documentation, searchable, is at
   every setting of an installation
 - [`docs/operations/backup.md`](docs/operations/backup.md): backups and
   recovery
+- [`docs/operations/key-rotation.md`](docs/operations/key-rotation.md):
+  online Root KEK rotation
 - [`docs/operations/upgrade.md`](docs/operations/upgrade.md): upgrading, from
   0.50
 - [`docs/operations/verify-release.md`](docs/operations/verify-release.md):

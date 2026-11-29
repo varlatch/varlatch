@@ -105,6 +105,7 @@ lists the exact cleanup commands, or you can
    [Set up with a coding agent](set-up-with-an-agent.md)).
 3. **Day-2 operations:** [Operate and recover](self-hosting/operate.md)
    (`varlatch doctor`, key custody, break-glass recovery),
+   [Rotating the Root KEK](operations/key-rotation.md),
    [Upgrading](operations/upgrade.md), and
    [Configuration](self-hosting/configuration.md).
 

@@ -24,7 +24,9 @@ To restore, you need all of these:
 Setup makes both keys, in `/etc/varlatch/backup-key` and
 `/etc/varlatch/root-kek`, readable by root only, and shows each once for you
 to keep elsewhere. Losing either key makes every archive that needs it
-useless. Keep old copies for as long as you keep archives that need them.
+useless. Keep old copies for as long as you keep archives that need them
+(including earlier Root KEK versions after a
+[Root KEK rotation](key-rotation.md#backups-and-keeping-old-keys)).
 Never put a key in the backup bucket. Keep the two keys apart from each
 other: whoever has the archive and both keys has every value.
 [The Root KEK is your responsibility](../self-hosting/operate.md#the-root-kek-is-your-responsibility)

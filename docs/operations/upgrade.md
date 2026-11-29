@@ -51,9 +51,10 @@ window closes as soon as you confirm, before those checks and before the
 upgrade: one that is refused, fails or is undone does not open it again.
 
 It refuses while the installation is held after a
-[restore](backup.md#restore-on-a-fresh-host-or-retry-an-interrupted-restore):
-[resume](backup.md#restore-on-a-fresh-host-or-retry-an-interrupted-restore)
-first.
+[restore](backup.md#restore-on-a-fresh-host-or-retry-an-interrupted-restore)
+([resume](backup.md#restore-on-a-fresh-host-or-retry-an-interrupted-restore)
+first) or while a [Root KEK rotation](key-rotation.md) is open (finish or abort
+the rotation first).
 
 ## If an upgrade is interrupted
 
@@ -158,8 +159,12 @@ there is nothing to roll back: to go further back, restore an
 [archive](backup.md#put-an-archive-back-on-the-same-host), which brings back
 the database and leaves the installed binaries. It refuses when the kept
 binaries are gone or are not the recorded ones; when it would restore the
-snapshot, the same for the snapshot; and while a backup, a migration or a
-restore holds the installation.
+snapshot, the same for the snapshot; while a [Root KEK rotation](key-rotation.md)
+is open; and while a backup, a migration or a restore holds the installation.
+Rolling back past 0.53.0 on an installation that has already rotated its Root
+KEK prints a warning because older releases leave newly created Organizations
+labelled with version 1; see
+[Upgrades and rolling back past 0.53.0](key-rotation.md#upgrades-and-rolling-back-past-0530).
 
 ### To a release before 0.50.0-rc.4
 

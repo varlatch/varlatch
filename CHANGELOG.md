@@ -5,6 +5,75 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased (0.53.0)
+
+Online Root KEK rotation: `varlatchd admin kek rotate` replaces the
+installation's Root KEK in place without downtime, rewrapping Organization
+KEKs, JWT signing keys, and draining audit-export credentials while leaving
+stored values and per-version DEKs untouched. The database goes to schema
+version 10, safe to roll back to 0.52.0.
+
+### Server and Operations
+
+- **Online Root KEK rotation (ADR-0066, phase 1; Go server only).**
+  `varlatchd admin kek rotate begin|run|status|finish|abort` drives an
+  escrowed, crash-safe, abortable Root KEK rotation on both systemd hosts
+  (managing `/etc/systemd/system/varlatchd.service.d/rotation.conf`) and the
+  container image (`/keys/root-kek-next`):
+  - `begin` generates version N+1, verifies paste-back escrow (or writes a
+    `0600` file via `--out` with `--custody-method`), installs the systemd
+    drop-in, inserts the `pending` row in `root_kek_versions`, and records a
+    Custody Attestation for version N+1 in the same transaction.
+  - `run` restarts `varlatchd` to load both keys, transitions through
+    `rewrapping` and `verifying` (rewrapping Organization KEKs one transaction
+    at a time while serving continues), and commits the atomic switch
+    (rewrapping JWT signing keys and draining audit-export credentials,
+    updating `installation.kek_canary` and `installation.root_kek_version`,
+    retiring version N, and returning `key_rotation_state` to `idle`).
+  - `finish` refuses until a verified backup archive under version N+1 has
+    been delivered to the configured off-host destination (or explicitly
+    confirmed when no off-host destination is configured), then promotes
+    `root-kek-next` over `root-kek`, removes the drop-in and old key file, and
+    restarts `varlatchd` with version N+1 alone.
+  - `abort` abandons a `pending`, `rewrapping`, or `verifying` rotation,
+    rewrapping moved Organizations back to version N and reporting the exact
+    HMAC window for approvals and idempotency keys created under version N+1.
+  - `status` reports the active version, rotation state, `root_kek_versions`
+    rows, Organizations per version, key files on disk, and next step (online
+    or offline, with `--json`).
+  - [Rotating the Root KEK](docs/operations/key-rotation.md)
+
+- **Backups, custody, guards, and doctor checks across Root KEK rotation
+  (Go server only).**
+  - Backups run during `idle` and `pending` (using the active version's canary)
+    and refuse during `rewrapping`, `verifying`, and `aborting`. `admin kek
+    verify`, `restore`, and `combine` verify against all rows of
+    `root_kek_versions` and report the matched version.
+  - `varlatch upgrade`, `varlatch upgrade --rollback`, the dashboard Release
+    tab pre-flight (`in-the-way`), container image automatic schema upgrades,
+    `admin schema upgrade`, and `admin migrate` refuse while a rotation is
+    open (`pending`, `rewrapping`, `verifying`, `aborting`, or switched but
+    not yet finished).
+  - `varlatch upgrade --rollback` warns when rolling back past 0.53.0 on a
+    rotated installation (`root_kek_version > 1`). Start-time relabelling and
+    offline `varlatchd admin kek relabel` repair Organizations left with
+    `root_kek_version = 1` by older releases.
+  - `varlatch doctor` adds `kek.rotation` (advisory during an open rotation;
+    mandatory failure when `key_rotation_state` is `verifying` or `aborting`,
+    or when `root-kek-next` is missing/mismatched) and reports the newest
+    retained backup archive per Root KEK version in `backups.status`.
+
+- **Audit events (Go server only).** Added five installation-scoped audit
+  events (`installation.kek_rotation_started`, `installation.kek_rotated`,
+  `installation.kek_rotation_aborted`, `installation.kek_retired`, and
+  `installation.kek_version_relabelled`), alongside
+  `installation.custody_attested` for version N+1.
+
+- **Database schema version 10 (rollback-safe to 0.52.0).** Adds
+  `root_kek_versions` (with a partial unique index enforcing at most one
+  in-flight rotation row) and seeds the current active version row from
+  `installation`.
+
 ## 0.52.0 (2026-11-29)
 
 Upgrades from the web app: on a systemd host, an Installation Admin can
