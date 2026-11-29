@@ -213,8 +213,9 @@ func TestSymlinkedUpgradeRequestDirIsRefusedAndUntouched(t *testing.T) {
 
 // An expired request that cannot be removed (here a request.json that is
 // a link, which the removal refuses) does not stop the watch: each pass
-// returns no error and still reads the records, the failure is logged
-// once, and nothing is audited as cancelled.
+// returns no error and still reads the records (a status.json that cannot
+// be read is reported, once), the failure is logged once, and nothing is
+// audited as cancelled.
 func TestAnExpiredRequestThatCannotBeRemovedDoesNotStopTheWatch(t *testing.T) {
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	svc, store := newTestService(t, &now)
@@ -242,11 +243,19 @@ func TestAnExpiredRequestThatCannotBeRemovedDoesNotStopTheWatch(t *testing.T) {
 		t.Skipf("this platform's reader does not follow the link (%v), so there is no expired request to remove", err)
 	}
 
+	// A record the rest of the pass reads, and reports when it cannot.
+	if err := os.WriteFile(filepath.Join(svc.dir(), upgraderequest.StatusFile), []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	now = now.Add(upgraderequest.Lifetime + time.Minute)
 	for range 3 {
 		if err := svc.Pass(ctx); err != nil {
 			t.Fatalf("a removal that fails stopped the pass: %v", err)
 		}
+	}
+	if n := strings.Count(logged.String(), "cannot be read"); n != 1 {
+		t.Fatalf("the pass did not go on to read the records (status.json reported %d times):\n%s", n, logged.String())
 	}
 	if _, err := os.Lstat(filepath.Join(svc.dir(), upgraderequest.RequestFile)); err != nil {
 		t.Fatalf("the link was removed: %v", err)
