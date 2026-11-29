@@ -5,7 +5,15 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.52.0 (2026-11-29)
+
+Upgrades from the web app: on a systemd host, an Installation Admin can
+upgrade to the next release from the dashboard's Release tab, after a
+check of everything the upgrade needs and a passkey step-up, through a
+root helper the host turns on with `sudo varlatch upgrade --enable-web`.
+Webhook URLs are now stored encrypted, and `varlatchd` and `varlatch
+doctor` check the key files on the host. The database goes to schema
+version 9, safe to roll back to 0.51.0.
 
 ### Dashboard
 
