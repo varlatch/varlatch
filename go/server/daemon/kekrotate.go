@@ -1,0 +1,1069 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package daemon
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/varlatch/varlatch/go/lib/backup"
+	"github.com/varlatch/varlatch/go/lib/envelope"
+	"github.com/varlatch/varlatch/go/server/config"
+	"github.com/varlatch/varlatch/go/server/custody"
+	"github.com/varlatch/varlatch/go/server/kek"
+	"github.com/varlatch/varlatch/go/server/maintenance"
+	"github.com/varlatch/varlatch/go/server/write"
+)
+
+const kekRotateUsage = "Usage: varlatchd admin kek rotate <begin | run | status | finish | abort> [options]"
+
+const (
+	defaultUnitPath   = "/etc/systemd/system/varlatchd.service"
+	defaultDropInPath = "/etc/systemd/system/varlatchd.service.d/rotation.conf"
+	defaultUnitName   = "varlatchd"
+)
+
+// rotationHost abstracts systemd drop-in and restart operations so tests can
+// exercise both systemd and non-systemd hosts deterministically.
+type rotationHost struct {
+	unitPath   string
+	dropInPath string
+	unitName   string
+	systemctl  func(args ...string) ([]byte, error)
+}
+
+var defaultRotationHost = func() *rotationHost {
+	return &rotationHost{
+		unitPath:   defaultUnitPath,
+		dropInPath: defaultDropInPath,
+		unitName:   defaultUnitName,
+		systemctl: func(args ...string) ([]byte, error) {
+			return exec.Command("systemctl", args...).CombinedOutput()
+		},
+	}
+}
+
+// kekRotateHost is replaced in tests to direct drop-in writes and systemctl
+// calls at a test directory.
+var kekRotateHost = defaultRotationHost
+
+func (h *rotationHost) hasUnit() bool {
+	if inImage() || h == nil || h.unitPath == "" {
+		return false
+	}
+	_, err := os.Stat(h.unitPath)
+	return err == nil
+}
+
+func (h *rotationHost) dropInPresent() bool {
+	if inImage() || h == nil || h.dropInPath == "" {
+		return false
+	}
+	_, err := os.Stat(h.dropInPath)
+	return err == nil
+}
+
+func (h *rotationHost) writeDropIn(nextPath string) error {
+	if !h.hasUnit() {
+		return nil
+	}
+	dir := filepath.Dir(h.dropInPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create drop-in directory %s: %w", dir, err)
+	}
+	content := fmt.Sprintf("# Managed by varlatchd admin kek rotate (ADR-0066). Removed by rotate finish or abort.\n[Service]\nLoadCredential=root-kek-next:%s\n", nextPath)
+	tmp := h.dropInPath + ".new"
+	if err := writeAtomicFile(tmp, h.dropInPath, []byte(content), 0o644); err != nil {
+		return fmt.Errorf("write rotation drop-in %s: %w", h.dropInPath, err)
+	}
+	if out, err := h.systemctl("daemon-reload"); err != nil {
+		return fmt.Errorf("systemctl daemon-reload: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func (h *rotationHost) removeDropIn() error {
+	if !h.dropInPresent() {
+		return nil
+	}
+	if err := os.Remove(h.dropInPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove rotation drop-in %s: %w", h.dropInPath, err)
+	}
+	// Remove empty drop-in directory if nothing else is in it; ignore errors.
+	_ = os.Remove(filepath.Dir(h.dropInPath))
+	if h.hasUnit() {
+		if out, err := h.systemctl("daemon-reload"); err != nil {
+			return fmt.Errorf("systemctl daemon-reload: %v (%s)", err, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
+}
+
+func (h *rotationHost) isActive() bool {
+	if !h.hasUnit() {
+		return false
+	}
+	_, err := h.systemctl("is-active", "--quiet", h.unitName)
+	return err == nil
+}
+
+func (h *rotationHost) restartAndWait(cfg *config.Config, timeout time.Duration) error {
+	if !h.hasUnit() {
+		return nil
+	}
+	if out, err := h.systemctl("restart", h.unitName); err != nil {
+		return fmt.Errorf("systemctl restart %s: %v (%s)", h.unitName, err, strings.TrimSpace(string(out)))
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if controlAnswers(cfg.DataDir, 500*time.Millisecond) {
+			return nil
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return fmt.Errorf("%s did not answer on its control socket within %s after restart (check journalctl -u %s)", h.unitName, timeout, h.unitName)
+}
+
+func writeAtomicFile(tmp, dst string, data []byte, mode fs.FileMode) error {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if dir, err := os.Open(filepath.Dir(dst)); err == nil {
+		_ = dir.Sync()
+		_ = dir.Close()
+	}
+	return nil
+}
+
+// kekRotateArgs validates `admin kek rotate ...` arguments before running.
+func kekRotateArgs(rest []string) string {
+	if len(rest) == 0 {
+		return kekRotateUsage
+	}
+	switch rest[0] {
+	case "begin":
+		for i := 1; i < len(rest); i++ {
+			switch rest[i] {
+			case "--out", "--custody-method":
+				if i+1 >= len(rest) {
+					return "kek rotate begin: " + rest[i] + " needs a value"
+				}
+				i++
+			case "--confirm-escrow", "--json":
+			default:
+				return "kek rotate begin: unknown argument " + rest[i]
+			}
+		}
+		return ""
+	case "run", "status", "abort":
+		for i := 1; i < len(rest); i++ {
+			if rest[i] != "--json" {
+				return "kek rotate " + rest[0] + ": unknown argument " + rest[i]
+			}
+		}
+		return ""
+	case "finish":
+		for i := 1; i < len(rest); i++ {
+			switch rest[i] {
+			case "--confirm-no-offhost-backup", "--json":
+			default:
+				return "kek rotate finish: unknown argument " + rest[i]
+			}
+		}
+		return ""
+	case "_db":
+		if len(rest) < 2 {
+			return kekRotateUsage
+		}
+		return ""
+	default:
+		return kekRotateUsage
+	}
+}
+
+// runKekRotate is the root-side dispatcher for `varlatchd admin kek rotate ...`.
+func runKekRotate(cfg *config.Config, configPath string, rest []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if msg := kekRotateArgs(rest); msg != "" {
+		fmt.Fprintln(stderr, msg)
+		return 64
+	}
+	sub := rest[0]
+	args := rest[1:]
+	switch sub {
+	case "status":
+		return runKekRotateStatus(cfg, args, stdout, stderr)
+	case "begin":
+		return runKekRotateBegin(cfg, configPath, args, stdin, stdout, stderr)
+	case "run":
+		return runKekRotateRun(cfg, configPath, args, stdout, stderr)
+	case "finish":
+		return runKekRotateFinish(cfg, configPath, args, stdin, stdout, stderr)
+	case "abort":
+		return runKekRotateAbort(cfg, configPath, args, stdout, stderr)
+	case "_db":
+		return route(cfg, filepath.Dir(configPath), append([]string{"kek", "rotate"}, rest...), stdout, stderr)
+	default:
+		fmt.Fprintln(stderr, kekRotateUsage)
+		return 64
+	}
+}
+
+// runRotateDB routes an internal DB operation to the running daemon over its
+// control socket, or offline as the data directory's owner so root never writes
+// SQLite files owned by uid 0 into a varlatch-owned data directory.
+func runRotateDB(cfg *config.Config, configPath string, dbArgs []string, stdout, stderr io.Writer) int {
+	full := append([]string{"kek", "rotate", "_db"}, dbArgs...)
+	if controlAnswers(cfg.DataDir, 2*time.Second) || !rootOverOwner(cfg.DataDir) {
+		return route(cfg, filepath.Dir(configPath), full, stdout, stderr)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		fmt.Fprintf(stderr, "varlatchd admin kek rotate: cannot locate executable for privilege drop: %v\n", err)
+		return ExitFailure
+	}
+	cmdArgs := append([]string{"admin"}, full...)
+	cmdArgs = append(cmdArgs, "--config", configPath)
+	cmd := exec.Command(exe, cmdArgs...)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	err = cmd.Run()
+	if err == nil {
+		return ExitOK
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() > 0 {
+		return exitErr.ExitCode()
+	}
+	fmt.Fprintf(stderr, "varlatchd admin kek rotate: %v\n", err)
+	return ExitFailure
+}
+
+// runKekRotateStatus prints the installation's rotation state, versions,
+// Organizations per version, key files, and what remains to be done.
+func runKekRotateStatus(cfg *config.Config, args []string, stdout, stderr io.Writer) int {
+	asJSON := slices.Contains(args, "--json")
+	conn, err := openReadOnly(cfg)
+	if err == nil && conn == nil {
+		err = errors.New("installation is not initialized")
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "varlatchd admin kek rotate status: %v\n", err)
+		return ExitFailure
+	}
+	defer conn.Close()
+
+	h := kekRotateHost()
+	st, err := kek.ReadStatus(context.Background(), conn, cfg.RootKEKFile, cfg.NextRootKEKFile(), h.dropInPresent())
+	if err != nil {
+		fmt.Fprintf(stderr, "varlatchd admin kek rotate status: %v\n", err)
+		return ExitFailure
+	}
+	if asJSON {
+		b, err := json.MarshalIndent(st, "", "  ")
+		if err != nil {
+			fmt.Fprintf(stderr, "varlatchd admin kek rotate status: %v\n", err)
+			return ExitFailure
+		}
+		fmt.Fprintln(stdout, string(b))
+		return ExitOK
+	}
+	fmt.Fprintf(stdout, "Active Root KEK version: %d\n", st.ActiveVersion)
+	fmt.Fprintf(stdout, "Rotation state:          %s\n", st.RotationState)
+	if st.InFlightVersion > 0 {
+		fmt.Fprintf(stdout, "In-flight version:       %d (%s)\n", st.InFlightVersion, st.InFlightState)
+	}
+	fmt.Fprintf(stdout, "Versions:\n")
+	for _, v := range st.Versions {
+		line := fmt.Sprintf("  v%d  %-8s  created %s", v.Version, v.State, v.CreatedAt)
+		if v.ActivatedAt != nil {
+			line += "  activated " + *v.ActivatedAt
+		}
+		if v.RetiredAt != nil {
+			line += "  retired " + *v.RetiredAt
+		}
+		fmt.Fprintln(stdout, line)
+	}
+	fmt.Fprintf(stdout, "Organizations per version:\n")
+	if len(st.OrganizationsByVer) == 0 {
+		fmt.Fprintln(stdout, "  (none)")
+	} else {
+		vers := make([]int64, 0, len(st.OrganizationsByVer))
+		for v := range st.OrganizationsByVer {
+			vers = append(vers, v)
+		}
+		slices.Sort(vers)
+		for _, v := range vers {
+			fmt.Fprintf(stdout, "  v%d: %d\n", v, st.OrganizationsByVer[v])
+		}
+	}
+	fmt.Fprintf(stdout, "Key files:\n")
+	fmt.Fprintf(stdout, "  root-kek:      %s (present=%v, version=%d)\n", st.PrimaryFile, st.PrimaryPresent, st.PrimaryVersion)
+	fmt.Fprintf(stdout, "  root-kek-next: %s (present=%v, version=%d)\n", st.NextFile, st.NextPresent, st.NextVersion)
+	if st.DropInPresent {
+		fmt.Fprintf(stdout, "  drop-in:       %s (present)\n", h.dropInPath)
+	}
+	fmt.Fprintf(stdout, "Next action: %s\n", st.NextAction)
+	return ExitOK
+}
+
+// runKekRotateBegin implements ADR-0066 1b step 1 and 1f.
+func runKekRotateBegin(cfg *config.Config, configPath string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fail := func(msg string) int {
+		fmt.Fprintf(stderr, "varlatchd admin kek rotate begin: %s\n", msg)
+		return ExitFailure
+	}
+	if maintenance.Open(cfg.DataDir, nil).Isolated() {
+		return fail(MaintenanceRefusal)
+	}
+	var outFile, method string
+	var confirmEscrow, asJSON bool
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--out":
+			outFile = args[i+1]
+			i++
+		case "--custody-method":
+			method = args[i+1]
+			i++
+		case "--confirm-escrow":
+			confirmEscrow = true
+		case "--json":
+			asJSON = true
+		}
+	}
+	if method == "" {
+		method = "copy"
+	}
+	if !slices.Contains(custody.Methods, method) {
+		return fail("invalid --custody-method; must be one of " + strings.Join(custody.Methods, ", "))
+	}
+
+	conn, err := openReadOnly(cfg)
+	if err == nil && conn == nil {
+		err = errors.New("installation is not initialized")
+	}
+	if err != nil {
+		return fail(err.Error())
+	}
+	h := kekRotateHost()
+	st, err := kek.ReadStatus(context.Background(), conn, cfg.RootKEKFile, cfg.NextRootKEKFile(), h.dropInPresent())
+	_ = conn.Close()
+	if err != nil {
+		return fail(err.Error())
+	}
+
+	// Refuse if any rotation is pending/aborting, non-idle, or unfinished.
+	if st.InFlightVersion > 0 {
+		return fail(fmt.Sprintf("Root KEK version %d is already %s; run `varlatchd admin kek rotate status` or `varlatchd admin kek rotate abort`", st.InFlightVersion, st.InFlightState))
+	}
+	if st.RotationState != "idle" {
+		return fail(fmt.Sprintf("rotation state is %q, not idle; run `varlatchd admin kek rotate status`", st.RotationState))
+	}
+	if st.ActiveFromNext || st.LeftoverNext {
+		return fail(fmt.Sprintf("previous rotation to version %d is not finished; run `varlatchd admin kek rotate finish` first (`varlatchd admin kek rotate status` shows details)", st.ActiveVersion))
+	}
+	if !inImage() && (st.StrayNext || st.DropInPresent) {
+		return fail("a stray root-kek-next file or rotation drop-in exists; run `varlatchd admin kek rotate abort` to remove it first (`varlatchd admin kek rotate status` shows details)")
+	}
+
+	var maxVer int64 = st.ActiveVersion
+	for _, v := range st.Versions {
+		if v.Version > maxVer {
+			maxVer = v.Version
+		}
+	}
+	nextVer := maxVer + 1
+	nextPath := cfg.NextRootKEKFile()
+
+	var nextKey []byte
+	defer func() { clear(nextKey) }()
+
+	if inImage() {
+		// In the container image, /keys is read-only: the operator created
+		// /keys/root-kek-next on the host before running `rotate begin`.
+		kf, err := kek.ReadKeyFile(nextPath)
+		if err != nil {
+			return fail(fmt.Sprintf("cannot read %s: %v", nextPath, err))
+		}
+		if !kf.Present {
+			return fail(fmt.Sprintf("%s does not exist; create it on the host first (for example: openssl rand -hex 32 | install -m 400 -o 65532 -g 65532 /dev/stdin /srv/varlatch/keys/root-kek-next), then run `varlatchd admin kek rotate begin` again", nextPath))
+		}
+		if kf.ParseErr != nil {
+			return fail(fmt.Sprintf("%s does not hold a valid 32-byte Root KEK", nextPath))
+		}
+		if st.NextVersion > 0 {
+			kf.Clear()
+			return fail(fmt.Sprintf("%s already matches existing Root KEK version %d; generate a fresh random key", nextPath, st.NextVersion))
+		}
+		nextKey = kf.Key
+		if !confirmEscrow {
+			if err := pasteBackKey(stdin, stderr, nextKey, nextVer, false); err != nil {
+				return fail(err.Error())
+			}
+		}
+	} else {
+		// On a host: generate a fresh random key, escrow it FIRST, then write
+		// root-kek-next and the systemd drop-in, and ONLY THEN commit the DB tx.
+		nextKey = envelope.GenerateKey()
+		if outFile != "" {
+			if err := writeNewEscrowFile(outFile, nextKey); err != nil {
+				return fail(err.Error())
+			}
+		} else {
+			if err := pasteBackKey(stdin, stderr, nextKey, nextVer, true); err != nil {
+				return fail(err.Error())
+			}
+		}
+		hexLine := []byte(hex.EncodeToString(nextKey) + "\n")
+		defer clear(hexLine)
+		if err := writeAtomicFile(nextPath+".new", nextPath, hexLine, 0o600); err != nil {
+			return fail(fmt.Sprintf("write %s: %v", nextPath, err))
+		}
+		if err := h.writeDropIn(nextPath); err != nil {
+			return fail(err.Error())
+		}
+	}
+
+	canary, err := envelope.NewCanary(nextKey, st.InstallationID)
+	if err != nil {
+		return fail(err.Error())
+	}
+	canaryJSON, err := json.Marshal(canary)
+	if err != nil {
+		return fail(err.Error())
+	}
+
+	var dbOut, dbErr bytes.Buffer
+	code := runRotateDB(cfg, configPath, []string{
+		"begin",
+		"--version", strconv.FormatInt(nextVer, 10),
+		"--canary", string(canaryJSON),
+		"--custody-method", method,
+	}, &dbOut, &dbErr)
+	if code != ExitOK {
+		_, _ = stderr.Write(dbErr.Bytes())
+		return code
+	}
+
+	var res kek.BeginResult
+	if err := json.Unmarshal(dbOut.Bytes(), &res); err != nil {
+		return fail(fmt.Sprintf("decode begin result: %v", err))
+	}
+	if asJSON {
+		b, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Fprintln(stdout, string(b))
+		return ExitOK
+	}
+	fmt.Fprintf(stdout, "Root KEK version %d is pending (from version %d) and attested (%s).\n", res.ToVersion, res.FromVersion, res.Attestation.Method)
+	if outFile != "" {
+		fmt.Fprintf(stdout, "Escrow copy written to %s (mode 0600); move it to your off-host escrow and remove the local copy.\n", outFile)
+	}
+	if inImage() {
+		fmt.Fprintln(stdout, "Next step: restart the container so varlatchd loads both keys, then run `varlatchd admin kek rotate run`.")
+	} else {
+		fmt.Fprintln(stdout, "Next step: run `varlatchd admin kek rotate run` to restart varlatchd with both keys, rewrap Organizations, verify, and switch.")
+	}
+	return ExitOK
+}
+
+func writeNewEscrowFile(path string, key []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("create escrow file %s: %w (must be a new file)", path, err)
+	}
+	line := []byte(hex.EncodeToString(key) + "\n")
+	defer clear(line)
+	if _, err := f.Write(line); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	return f.Close()
+}
+
+// pasteBackKey shows the key (when show is true) on the terminal only and asks
+// the operator to paste back the copy they saved, checking all 32 bytes in
+// constant time (up to 3 attempts), clearing every buffer.
+func pasteBackKey(stdin io.Reader, stderr io.Writer, key []byte, version int64, show bool) error {
+	if show {
+		hexKey := []byte(hex.EncodeToString(key))
+		fmt.Fprintf(stderr, "\nNew Root KEK (version %d). Save this copy in your off-host escrow now; it will not be shown again:\n\n  %s\n\n", version, string(hexKey))
+		clear(hexKey)
+	} else {
+		fmt.Fprintf(stderr, "\nConfirm you have saved an off-host escrow copy of Root KEK version %d by pasting it back below.\n\n", version)
+	}
+	var reader *bufio.Reader
+	for attempt := 0; attempt < 3; attempt++ {
+		prompt := fmt.Sprintf("Paste Root KEK version %d to confirm escrow: ", version)
+		var line string
+		var err error
+		if hidden, ok, herr := readHidden(prompt, stderr); ok {
+			line, err = hidden, herr
+		} else {
+			if stdin == nil {
+				return errors.New("no TTY: supply --out <file> (or --confirm-escrow in the image) for non-interactive runs")
+			}
+			fmt.Fprint(stderr, prompt)
+			if reader == nil {
+				reader = bufio.NewReader(stdin)
+			}
+			line, err = reader.ReadString('\n')
+			if errors.Is(err, io.EOF) && len(strings.TrimSpace(line)) > 0 {
+				err = nil
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("cannot read paste-back: %w (use --out <file> for non-interactive runs)", err)
+		}
+		parsed, perr := envelope.ParseRootKEK(line)
+		match := perr == nil && subtle.ConstantTimeCompare(parsed, key) == 1
+		clear(parsed)
+		if match {
+			return nil
+		}
+		fmt.Fprintf(stderr, "That is not Root KEK version %d: check the copy you saved, and paste it again.\n", version)
+	}
+	return fmt.Errorf("the Root KEK version %d pasted back did not match three times: nothing was written", version)
+}
+
+// runKekRotateRun implements ADR-0066 1b steps 2-5.
+func runKekRotateRun(cfg *config.Config, configPath string, args []string, stdout, stderr io.Writer) int {
+	fail := func(msg string) int {
+		fmt.Fprintf(stderr, "varlatchd admin kek rotate run: %s\n", msg)
+		return ExitFailure
+	}
+	if maintenance.Open(cfg.DataDir, nil).Isolated() {
+		return fail(MaintenanceRefusal)
+	}
+	asJSON := slices.Contains(args, "--json")
+
+	conn, err := openReadOnly(cfg)
+	if err == nil && conn == nil {
+		err = errors.New("installation is not initialized")
+	}
+	if err != nil {
+		return fail(err.Error())
+	}
+	h := kekRotateHost()
+	st, err := kek.ReadStatus(context.Background(), conn, cfg.RootKEKFile, cfg.NextRootKEKFile(), h.dropInPresent())
+	_ = conn.Close()
+	if err != nil {
+		return fail(err.Error())
+	}
+
+	if st.InFlightVersion == 0 {
+		return fail("no pending Root KEK rotation; run `varlatchd admin kek rotate begin` first (`varlatchd admin kek rotate status` shows details)")
+	}
+	if st.InFlightState == "aborting" {
+		return fail(fmt.Sprintf("rotation from version %d to %d is aborting; run `varlatchd admin kek rotate abort` to complete the abort", st.ActiveVersion, st.InFlightVersion))
+	}
+	if !st.NextPresent || st.NextWrong {
+		return fail(fmt.Sprintf("root-kek-next does not hold Root KEK version %d; restore it from escrow or run `varlatchd admin kek rotate abort`", st.InFlightVersion))
+	}
+
+	// If varlatchd is running, check whether it has loaded the pending version.
+	// On a systemd host, restart varlatchd so LoadCredential loads root-kek-next.
+	if controlAnswers(cfg.DataDir, 2*time.Second) {
+		loaded := queryLoadedVersions(cfg, configPath)
+		if !slices.Contains(loaded, st.InFlightVersion) {
+			if h.hasUnit() {
+				if !asJSON {
+					fmt.Fprintf(stdout, "Restarting %s to load Root KEK versions %d and %d...\n", h.unitName, st.ActiveVersion, st.InFlightVersion)
+				}
+				if err := h.restartAndWait(cfg, 30*time.Second); err != nil {
+					return fail(err.Error())
+				}
+			} else if inImage() {
+				return fail(fmt.Sprintf("varlatchd has not loaded Root KEK version %d yet: restart the container so /keys/root-kek-next is loaded, then run `varlatchd admin kek rotate run` again", st.InFlightVersion))
+			} else {
+				return fail(fmt.Sprintf("running varlatchd has not loaded Root KEK version %d yet: restart varlatchd so root-kek-next is loaded, then run `varlatchd admin kek rotate run` again", st.InFlightVersion))
+			}
+		}
+	} else if h.hasUnit() {
+		if !asJSON {
+			fmt.Fprintf(stdout, "Starting %s with Root KEK versions %d and %d...\n", h.unitName, st.ActiveVersion, st.InFlightVersion)
+		}
+		if err := h.restartAndWait(cfg, 30*time.Second); err != nil {
+			return fail(err.Error())
+		}
+	}
+
+	var dbOut, dbErr bytes.Buffer
+	code := runRotateDB(cfg, configPath, []string{"run"}, &dbOut, &dbErr)
+	if code != ExitOK {
+		_, _ = stderr.Write(dbErr.Bytes())
+		return code
+	}
+
+	var res kek.RunResult
+	if err := json.Unmarshal(dbOut.Bytes(), &res); err != nil {
+		return fail(fmt.Sprintf("decode run result: %v", err))
+	}
+	if asJSON {
+		b, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Fprintln(stdout, string(b))
+		return ExitOK
+	}
+	fmt.Fprintf(stdout, "Rotated Root KEK from version %d to version %d (%d Organization(s) rewrapped in %d ms).\n",
+		res.FromVersion, res.ToVersion, res.OrganizationsRewrapped, res.DurationMs)
+	fmt.Fprintf(stdout, "Note: version %d stays loaded for HMAC verification until `rotate finish`. After finish, step-up approvals and Idempotency-Keys created before this rotation will stop matching.\n", res.FromVersion)
+	fmt.Fprintf(stdout, "Next step: run `varlatchd admin backup run` to deliver a backup archive under version %d, then run `varlatchd admin kek rotate finish`.\n", res.ToVersion)
+	return ExitOK
+}
+
+func queryLoadedVersions(cfg *config.Config, configPath string) []int64 {
+	var out, errBuf bytes.Buffer
+	if runRotateDB(cfg, configPath, []string{"loaded"}, &out, &errBuf) != ExitOK {
+		return nil
+	}
+	var resp struct {
+		Versions []int64 `json:"versions"`
+	}
+	if json.Unmarshal(out.Bytes(), &resp) != nil {
+		return nil
+	}
+	return resp.Versions
+}
+
+// runKekRotateFinish implements ADR-0066 1b step 6 and 1f.
+func runKekRotateFinish(cfg *config.Config, configPath string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fail := func(msg string) int {
+		fmt.Fprintf(stderr, "varlatchd admin kek rotate finish: %s\n", msg)
+		return ExitFailure
+	}
+	if maintenance.Open(cfg.DataDir, nil).Isolated() {
+		return fail(MaintenanceRefusal)
+	}
+	confirmNoOffhost := slices.Contains(args, "--confirm-no-offhost-backup")
+	asJSON := slices.Contains(args, "--json")
+
+	conn, err := openReadOnly(cfg)
+	if err == nil && conn == nil {
+		err = errors.New("installation is not initialized")
+	}
+	if err != nil {
+		return fail(err.Error())
+	}
+	h := kekRotateHost()
+	st, err := kek.ReadStatus(context.Background(), conn, cfg.RootKEKFile, cfg.NextRootKEKFile(), h.dropInPresent())
+	_ = conn.Close()
+	if err != nil {
+		return fail(err.Error())
+	}
+
+	if st.InFlightVersion > 0 || st.RotationState != "idle" {
+		return fail(fmt.Sprintf("rotation is not switched yet (state=%q, in-flight version=%d); run `varlatchd admin kek rotate status`", st.RotationState, st.InFlightVersion))
+	}
+
+	// Already finished? Record installation.kek_retired idempotently and return OK.
+	if !st.ActiveFromNext && !st.LeftoverNext && !st.DropInPresent {
+		if st.StrayNext {
+			return fail("a stray root-kek-next exists that does not match the active version; run `varlatchd admin kek rotate abort` to remove it")
+		}
+		var dbOut, dbErr bytes.Buffer
+		_ = runRotateDB(cfg, configPath, []string{"retire"}, &dbOut, &dbErr)
+		if asJSON {
+			b, _ := json.MarshalIndent(map[string]any{
+				"activeVersion": st.ActiveVersion,
+				"finished":      true,
+				"alreadyDone":   true,
+			}, "", "  ")
+			fmt.Fprintln(stdout, string(b))
+		} else {
+			fmt.Fprintf(stdout, "Rotation to Root KEK version %d is already finished.\n", st.ActiveVersion)
+		}
+		return ExitOK
+	}
+
+	// Archive check (ADR-0066 1b step 6, Owner decision #2).
+	hasLocal, hasDelivered, err := hasVerifiedArchiveForVersion(cfg, st.InstallationID, int(st.ActiveVersion))
+	if err != nil {
+		return fail(fmt.Sprintf("cannot read backup status: %v", err))
+	}
+	hasDest := cfg.BackupDestinationsFile != "" && cfg.BackupDestination != ""
+	if hasDest {
+		if !hasDelivered {
+			return fail(fmt.Sprintf("no verified backup archive under Root KEK version %d has been delivered to %s; run `varlatchd admin backup run` first, then run `varlatchd admin kek rotate finish` again", st.ActiveVersion, cfg.BackupDestination))
+		}
+	} else {
+		if !confirmNoOffhost {
+			if err := confirmNoOffhostBackup(stdin, stderr, st.ActiveVersion, hasLocal); err != nil {
+				return fail(err.Error())
+			}
+		}
+	}
+
+	if inImage() {
+		nextPath := cfg.NextRootKEKFile()
+		primaryPath := cfg.RootKEKFile
+		cmds := []string{
+			fmt.Sprintf("install -m 400 -o 65532 -g 65532 %s %s.new", nextPath, primaryPath),
+			fmt.Sprintf("mv %s.new %s", primaryPath, primaryPath),
+			fmt.Sprintf("rm %s", nextPath),
+			"# Then restart the container so varlatchd loads the active Root KEK alone.",
+		}
+		if asJSON {
+			b, _ := json.MarshalIndent(map[string]any{
+				"activeVersion": st.ActiveVersion,
+				"imageMode":     true,
+				"hostCommands":  cmds,
+			}, "", "  ")
+			fmt.Fprintln(stdout, string(b))
+		} else {
+			fmt.Fprintf(stdout, "Backup check passed for Root KEK version %d. Because /keys is read-only inside the container, run these commands on the host in this exact order (using your host keys directory path):\n\n", st.ActiveVersion)
+			for _, c := range cmds {
+				fmt.Fprintln(stdout, "  "+c)
+			}
+			fmt.Fprintln(stdout)
+			fmt.Fprintln(stdout, "Keep your escrowed copies of retired Root KEK versions for as long as any retained backup archive names them.")
+		}
+		return ExitOK
+	}
+
+	// Host finish in crash-safe order: (a) replace root-kek, (b) remove drop-in
+	// & reload systemd, (c) remove root-kek-next, (d) restart varlatchd.
+	nextPath := cfg.NextRootKEKFile()
+	if st.ActiveFromNext {
+		rawNext, err := os.ReadFile(nextPath)
+		if err != nil {
+			return fail(fmt.Sprintf("cannot read %s: %v", nextPath, err))
+		}
+		defer clear(rawNext)
+		parsed, err := envelope.ParseRootKEK(string(rawNext))
+		if err != nil {
+			return fail(fmt.Sprintf("%s does not hold a valid Root KEK", nextPath))
+		}
+		clear(parsed)
+		if err := writeAtomicFile(cfg.RootKEKFile+".new", cfg.RootKEKFile, rawNext, 0o600); err != nil {
+			return fail(fmt.Sprintf("replace %s: %v", cfg.RootKEKFile, err))
+		}
+	}
+
+	if err := h.removeDropIn(); err != nil {
+		return fail(err.Error())
+	}
+
+	if err := os.Remove(nextPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fail(fmt.Sprintf("remove %s: %v", nextPath, err))
+	}
+
+	if h.isActive() {
+		if err := h.restartAndWait(cfg, 30*time.Second); err != nil {
+			return fail(err.Error())
+		}
+	}
+
+	var dbOut, dbErr bytes.Buffer
+	code := runRotateDB(cfg, configPath, []string{"retire"}, &dbOut, &dbErr)
+	if code != ExitOK {
+		_, _ = stderr.Write(dbErr.Bytes())
+		return code
+	}
+
+	var retired []int64
+	_ = json.Unmarshal(dbOut.Bytes(), &retired)
+
+	if asJSON {
+		b, _ := json.MarshalIndent(map[string]any{
+			"activeVersion":   st.ActiveVersion,
+			"finished":        true,
+			"retiredRecorded": retired,
+		}, "", "  ")
+		fmt.Fprintln(stdout, string(b))
+		return ExitOK
+	}
+	fmt.Fprintf(stdout, "Finished Root KEK rotation to version %d; the previous Root KEK has been removed from this host.\n", st.ActiveVersion)
+	fmt.Fprintln(stdout, "Note: step-up approvals and Idempotency-Keys created before the rotation will no longer match once the old key is unloaded.")
+	fmt.Fprintln(stdout, "Keep your escrowed copies of retired Root KEK versions for as long as any retained backup archive names them.")
+	return ExitOK
+}
+
+func hasVerifiedArchiveForVersion(cfg *config.Config, instID string, ver int) (hasLocal, hasDelivered bool, err error) {
+	st, err := backup.ReadStatusFor(cfg.DataDir, time.Now(), backup.Lifecycle{InstallationID: instID})
+	if err != nil {
+		return false, false, err
+	}
+	for _, a := range st.Archives {
+		if instID != "" && a.InstallationID != instID {
+			continue
+		}
+		if !slices.Contains(a.RequiredKeyVersions, ver) {
+			continue
+		}
+		if a.Verification == nil || !a.Verification.Integrity || !a.Verification.Compatibility || !a.Verification.KeyMatch {
+			continue
+		}
+		hasLocal = true
+		if a.Delivery != nil && a.Delivery.UploadedAt != "" {
+			if a.Delivery.RemoteVerification == nil || (a.Delivery.RemoteVerification.Integrity && a.Delivery.RemoteVerification.Compatibility && a.Delivery.RemoteVerification.KeyMatch) {
+				hasDelivered = true
+				break
+			}
+		}
+	}
+	return hasLocal, hasDelivered, nil
+}
+
+func confirmNoOffhostBackup(stdin io.Reader, stderr io.Writer, version int64, hasLocal bool) error {
+	if hasLocal {
+		fmt.Fprintf(stderr, "No off-host backup destination is configured (a local archive exists for Root KEK version %d, but no off-host copy was delivered).\n", version)
+	} else {
+		fmt.Fprintf(stderr, "Warning: no off-host backup destination is configured and no backup archive exists for Root KEK version %d.\n", version)
+	}
+	if stdin == nil {
+		return errors.New("no off-host backup destination is configured; pass --confirm-no-offhost-backup for non-interactive runs, or configure backup_destination and run `varlatchd admin backup run` first")
+	}
+	fmt.Fprint(stderr, "Type `no off-host backup` to confirm removing the previous Root KEK anyway: ")
+	line, err := bufio.NewReader(stdin).ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || strings.TrimSpace(line) == "") {
+		return errors.New("confirmation cancelled (pass --confirm-no-offhost-backup for non-interactive runs)")
+	}
+	if strings.TrimSpace(line) != "no off-host backup" {
+		return errors.New("confirmation did not match `no off-host backup`; nothing was changed")
+	}
+	return nil
+}
+
+// runKekRotateAbort implements ADR-0066 1b "Abort" and 1c's abort warning.
+func runKekRotateAbort(cfg *config.Config, configPath string, args []string, stdout, stderr io.Writer) int {
+	fail := func(msg string) int {
+		fmt.Fprintf(stderr, "varlatchd admin kek rotate abort: %s\n", msg)
+		return ExitFailure
+	}
+	if maintenance.Open(cfg.DataDir, nil).Isolated() {
+		return fail(MaintenanceRefusal)
+	}
+	asJSON := slices.Contains(args, "--json")
+
+	conn, err := openReadOnly(cfg)
+	if err == nil && conn == nil {
+		err = errors.New("installation is not initialized")
+	}
+	if err != nil {
+		return fail(err.Error())
+	}
+	h := kekRotateHost()
+	st, err := kek.ReadStatus(context.Background(), conn, cfg.RootKEKFile, cfg.NextRootKEKFile(), h.dropInPresent())
+	_ = conn.Close()
+	if err != nil {
+		return fail(err.Error())
+	}
+
+	// Never abort after the switch!
+	if st.ActiveFromNext || st.LeftoverNext {
+		return fail(fmt.Sprintf("the rotation has already switched to Root KEK version %d; abort is only available before the switch (run `varlatchd admin kek rotate finish`, or start a new rotation to version %d)", st.ActiveVersion, st.ActiveVersion+1))
+	}
+
+	// Case 1: No in-flight row, clean up stray root-kek-next or leftover drop-in.
+	if st.InFlightVersion == 0 && st.RotationState == "idle" {
+		if !st.StrayNext && !st.DropInPresent {
+			return fail("no rotation is in progress; nothing to abort")
+		}
+		if !inImage() {
+			if err := h.removeDropIn(); err != nil {
+				return fail(err.Error())
+			}
+			if err := os.Remove(cfg.NextRootKEKFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return fail(fmt.Sprintf("remove %s: %v", cfg.NextRootKEKFile(), err))
+			}
+		}
+		if asJSON {
+			b, _ := json.MarshalIndent(map[string]any{
+				"cleanedUp":     true,
+				"activeVersion": st.ActiveVersion,
+			}, "", "  ")
+			fmt.Fprintln(stdout, string(b))
+		} else if inImage() {
+			fmt.Fprintf(stdout, "No rotation is pending in the database. Remove %s on the host and restart the container.\n", cfg.NextRootKEKFile())
+		} else {
+			fmt.Fprintln(stdout, "Removed stray rotation files; installation remains idle on version", st.ActiveVersion)
+		}
+		return ExitOK
+	}
+
+	// Case 2: In-flight pending/aborting rotation in DB.
+	var dbOut, dbErr bytes.Buffer
+	code := runRotateDB(cfg, configPath, []string{"abort"}, &dbOut, &dbErr)
+	if code != ExitOK {
+		_, _ = stderr.Write(dbErr.Bytes())
+		return code
+	}
+
+	var res kek.AbortResult
+	if err := json.Unmarshal(dbOut.Bytes(), &res); err != nil {
+		return fail(fmt.Sprintf("decode abort result: %v", err))
+	}
+
+	// Remove drop-in FIRST, then root-kek-next, then restart systemd unit.
+	if !inImage() {
+		if err := h.removeDropIn(); err != nil {
+			return fail(err.Error())
+		}
+		if err := os.Remove(cfg.NextRootKEKFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fail(fmt.Sprintf("remove %s: %v", cfg.NextRootKEKFile(), err))
+		}
+		if h.isActive() {
+			if err := h.restartAndWait(cfg, 30*time.Second); err != nil {
+				return fail(err.Error())
+			}
+		}
+	}
+
+	if asJSON {
+		b, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Fprintln(stdout, string(b))
+		return ExitOK
+	}
+	fmt.Fprintf(stdout, "Aborted Root KEK rotation from version %d to version %d (stage: %s, %d Organization(s) rewrapped back).\n",
+		res.FromVersion, res.ToVersion, res.Stage, res.OrganizationsRewrappedBack)
+	if res.HadHMACWindow {
+		fmt.Fprintf(stdout, "Warning: hashes made under Root KEK version %d between %s and %s will stop matching once version %d is unloaded: step-up approvals asked for during that window must be requested again, and a retry of a write made during it with the same Idempotency-Key will be refused with IDEMPOTENCY_CONFLICT.\n",
+			res.ToVersion, res.HMACWindowStart.UTC().Format(time.RFC3339), res.HMACWindowEnd.UTC().Format(time.RFC3339), res.ToVersion)
+	}
+	if inImage() {
+		fmt.Fprintf(stdout, "Next step: remove %s on the host and restart the container.\n", cfg.NextRootKEKFile())
+	}
+	return ExitOK
+}
+
+// runKekRotateDB executes inside the running daemon (over control socket) or
+// offline as the data directory's owner.
+func runKekRotateDB(ctx context.Context, env *hostEnv, rest []string, stdout, stderr io.Writer) int {
+	if len(rest) < 3 || rest[0] != "rotate" || rest[1] != "_db" {
+		fmt.Fprintln(stderr, kekRotateUsage)
+		return 64
+	}
+	op := rest[2]
+	args := rest[3:]
+
+	admit := func() (func(), error) {
+		if env.admission == nil {
+			return func() {}, nil
+		}
+		leave, ok := env.admission.Enter()
+		if !ok {
+			return nil, errors.New(MaintenanceRefusal)
+		}
+		return leave, nil
+	}
+	writer := &write.Writer{Store: env.store, Gates: env.gates}
+	engine := env.kekEngine
+	if engine == nil {
+		engine = &kek.Engine{Writer: writer, RootKeys: env.rootKeys, Admit: admit, Now: time.Now, Log: env.log}
+	}
+
+	switch op {
+	case "loaded":
+		b, _ := json.Marshal(map[string]any{"versions": env.rootKeys.LoadedVersions()})
+		fmt.Fprintln(stdout, string(b))
+		return ExitOK
+
+	case "begin":
+		var verStr, canaryJSON, method string
+		for i := 0; i < len(args); i++ {
+			switch args[i] {
+			case "--version":
+				if i+1 < len(args) {
+					verStr = args[i+1]
+					i++
+				}
+			case "--canary":
+				if i+1 < len(args) {
+					canaryJSON = args[i+1]
+					i++
+				}
+			case "--custody-method":
+				if i+1 < len(args) {
+					method = args[i+1]
+					i++
+				}
+			}
+		}
+		ver, err := strconv.ParseInt(verStr, 10, 64)
+		if err != nil || ver < 2 || canaryJSON == "" || method == "" {
+			fmt.Fprintln(stderr, "varlatchd admin kek rotate begin: invalid internal begin arguments")
+			return 64
+		}
+		res, err := kek.BeginRecord(ctx, writer, admit, ver, canaryJSON, method, time.Now)
+		if err != nil {
+			fmt.Fprintf(stderr, "varlatchd admin kek rotate begin: %v\n", err)
+			return ExitFailure
+		}
+		b, _ := json.Marshal(res)
+		fmt.Fprintln(stdout, string(b))
+		return ExitOK
+
+	case "run":
+		res, err := engine.Run(ctx, nil)
+		if err != nil {
+			fmt.Fprintf(stderr, "varlatchd admin kek rotate run: %v\n", err)
+			return ExitFailure
+		}
+		b, _ := json.Marshal(res)
+		fmt.Fprintln(stdout, string(b))
+		return ExitOK
+
+	case "abort":
+		res, err := engine.Abort(ctx, nil)
+		if err != nil {
+			fmt.Fprintf(stderr, "varlatchd admin kek rotate abort: %v\n", err)
+			return ExitFailure
+		}
+		b, _ := json.Marshal(res)
+		fmt.Fprintln(stdout, string(b))
+		return ExitOK
+
+	case "retire":
+		retired, err := kek.RecordRetiredIfNeeded(ctx, writer)
+		if err != nil {
+			fmt.Fprintf(stderr, "varlatchd admin kek rotate finish: %v\n", err)
+			return ExitFailure
+		}
+		b, _ := json.Marshal(retired)
+		fmt.Fprintln(stdout, string(b))
+		return ExitOK
+
+	default:
+		fmt.Fprintln(stderr, kekRotateUsage)
+		return 64
+	}
+}

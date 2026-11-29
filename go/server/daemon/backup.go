@@ -45,6 +45,9 @@ const backupRunTimeout = 12 * time.Hour
 
 // commandTimeout is how long the socket waits for a command.
 func commandTimeout(args []string) time.Duration {
+	if len(args) >= 4 && args[0] == "kek" && args[1] == "rotate" && args[2] == "_db" && (args[3] == "run" || args[3] == "abort") {
+		return time.Hour
+	}
 	if len(args) >= 2 && args[0] == "backup" && args[1] == "run" {
 		return backupRunTimeout
 	}

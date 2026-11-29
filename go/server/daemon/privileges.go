@@ -40,8 +40,15 @@ import (
 func staysRoot(cfg *config.Config, sub string, rest []string) bool {
 	switch sub {
 	case "kek":
-		// relabel writes to the database, so it drops to the data directory's owner.
-		return len(rest) == 0 || rest[0] != "relabel"
+		// relabel and rotate _db write to the database offline, so they drop
+		// to the data directory's owner.
+		if len(rest) > 0 && rest[0] == "relabel" {
+			return false
+		}
+		if len(rest) > 1 && rest[0] == "rotate" && rest[1] == "_db" {
+			return false
+		}
+		return true
 	case "config", "doctor", "outbound", "conformance-probe", "conformance-fixture":
 		return true
 	case "migrate":

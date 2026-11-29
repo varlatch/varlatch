@@ -69,6 +69,7 @@ type hostEnv struct {
 	rootKEK    []byte
 	rootKeys   *envelope.KeyRing
 	kekLoad    kek.LoadResult
+	kekEngine  *kek.Engine
 	relabelled []kek.Relabelled
 	gates      *write.Gates
 	// admission is the maintenance gate, backups the backup service

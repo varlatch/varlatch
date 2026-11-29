@@ -45,7 +45,7 @@ import (
 // VARLATCH_KEK_PASSPHRASE, then the terminal without echo.
 
 const (
-	kekUsage     = "Usage: varlatchd admin kek <verify | export | restore | split | combine | relabel>"
+	kekUsage     = "Usage: varlatchd admin kek <verify | export | restore | split | combine | relabel | rotate>"
 	custodyUsage = "Usage: varlatchd admin custody attest --key root-kek|backup-key --method passphrase-escrow|shamir-split|copy | custody status"
 )
 

@@ -1,0 +1,1304 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package kek
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/varlatch/varlatch/go/lib/envelope"
+	"github.com/varlatch/varlatch/go/lib/storage"
+	"github.com/varlatch/varlatch/go/server/audit"
+	"github.com/varlatch/varlatch/go/server/custody"
+	"github.com/varlatch/varlatch/go/server/db/query"
+	"github.com/varlatch/varlatch/go/server/jsvalue"
+	"github.com/varlatch/varlatch/go/server/write"
+)
+
+// Security Audit Event types recorded during Root KEK rotation (ADR-0066 1f).
+const (
+	RotationStartedEvent = "installation.kek_rotation_started"
+	RotatedEvent         = "installation.kek_rotated"
+	RotationAbortedEvent = "installation.kek_rotation_aborted"
+	RetiredEvent         = "installation.kek_retired"
+)
+
+// VerifyError is returned when the verify step cannot open one or more
+// Organization KEKs under the target Root KEK. The installation stays in
+// verifying and does not switch (ADR-0066 1b step 4).
+type VerifyError struct {
+	TargetVersion   int64
+	OrganizationIDs []string
+	CanaryFailed    bool
+}
+
+func (e *VerifyError) Error() string {
+	if e.CanaryFailed {
+		return fmt.Sprintf("verification failed: Root KEK version %d did not open its canary; installation remains in verifying", e.TargetVersion)
+	}
+	return fmt.Sprintf("verification failed: %d Organization(s) did not open under Root KEK version %d (%s); installation remains in verifying",
+		len(e.OrganizationIDs), e.TargetVersion, strings.Join(e.OrganizationIDs, ", "))
+}
+
+// Progress reports per-Organization progress during rewrapping or aborting.
+type Progress struct {
+	Phase          string `json:"phase"`
+	OrganizationID string `json:"organizationId,omitempty"`
+	Done           int    `json:"done"`
+	Total          int    `json:"total"`
+}
+
+// VersionSummary is one row of root_kek_versions for status output.
+type VersionSummary struct {
+	Version     int64   `json:"version"`
+	State       string  `json:"state"`
+	CreatedAt   string  `json:"createdAt"`
+	ActivatedAt *string `json:"activatedAt,omitempty"`
+	RetiredAt   *string `json:"retiredAt,omitempty"`
+}
+
+// Status summarizes the installation's Root KEK rotation state, versions,
+// Organizations per version, key files on disk, and what remains to be done.
+type Status struct {
+	InstallationID     string           `json:"installationId"`
+	ActiveVersion      int64            `json:"activeVersion"`
+	RotationState      string           `json:"rotationState"`
+	InFlightVersion    int64            `json:"inFlightVersion,omitempty"`
+	InFlightState      string           `json:"inFlightState,omitempty"`
+	Versions           []VersionSummary `json:"versions"`
+	OrganizationsByVer map[int64]int    `json:"organizationsByVersion"`
+	PrimaryFile        string           `json:"primaryFile,omitempty"`
+	PrimaryPresent     bool             `json:"primaryPresent"`
+	PrimaryVersion     int64            `json:"primaryVersion,omitempty"`
+	NextFile           string           `json:"nextFile,omitempty"`
+	NextPresent        bool             `json:"nextPresent"`
+	NextVersion        int64            `json:"nextVersion,omitempty"`
+	NextWrong          bool             `json:"nextWrong,omitempty"`
+	ActiveFromNext     bool             `json:"activeFromNext,omitempty"`
+	StrayNext          bool             `json:"strayNext,omitempty"`
+	LeftoverNext       bool             `json:"leftoverNext,omitempty"`
+	DropInPresent      bool             `json:"dropInPresent,omitempty"`
+	Unfinished         bool             `json:"unfinished"`
+	Open               bool             `json:"open"`
+	NextAction         string           `json:"nextAction"`
+}
+
+// ReadStatus inspects the database and the key files without modifying either.
+func ReadStatus(ctx context.Context, db query.DBTX, primaryPath, nextPath string, dropInPresent bool) (Status, error) {
+	inst, activeCanary, rows, err := ReadVersions(ctx, db)
+	if err != nil {
+		return Status{}, err
+	}
+	st := Status{
+		InstallationID:     inst.ID,
+		ActiveVersion:      inst.RootKekVersion,
+		RotationState:      inst.KeyRotationState,
+		OrganizationsByVer: map[int64]int{},
+		PrimaryFile:        primaryPath,
+		NextFile:           nextPath,
+		DropInPresent:      dropInPresent,
+	}
+	var inFlight *VersionRow
+	for i := range rows {
+		r := &rows[i]
+		vs := VersionSummary{
+			Version:   r.Version,
+			State:     r.State,
+			CreatedAt: formatMicro(r.CreatedAt),
+		}
+		if r.ActivatedAt.Valid {
+			s := formatMicro(r.ActivatedAt.Int64)
+			vs.ActivatedAt = &s
+		}
+		if r.RetiredAt.Valid {
+			s := formatMicro(r.RetiredAt.Int64)
+			vs.RetiredAt = &s
+		}
+		st.Versions = append(st.Versions, vs)
+		if r.State == "pending" || r.State == "aborting" {
+			cp := *r
+			inFlight = &cp
+			st.InFlightVersion = r.Version
+			st.InFlightState = r.State
+		}
+	}
+
+	orgs, err := query.New(db).ListOrganizationsForKEK(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	for _, o := range orgs {
+		st.OrganizationsByVer[o.RootKekVersion]++
+	}
+
+	matchKey := func(k []byte) int64 {
+		if len(k) == 0 {
+			return 0
+		}
+		if envelope.VerifyCanary(k, activeCanary, inst.ID) {
+			return inst.RootKekVersion
+		}
+		for _, r := range rows {
+			if r.Version == inst.RootKekVersion {
+				continue
+			}
+			if envelope.VerifyCanary(k, r.Canary, inst.ID) {
+				return r.Version
+			}
+		}
+		return 0
+	}
+
+	primary, err := ReadKeyFile(primaryPath)
+	if err == nil {
+		defer primary.Clear()
+		st.PrimaryPresent = primary.Present
+		if primary.Present && primary.ParseErr == nil {
+			st.PrimaryVersion = matchKey(primary.Key)
+		}
+	}
+	next, err := ReadKeyFile(nextPath)
+	if err == nil {
+		defer next.Clear()
+		st.NextPresent = next.Present
+		if next.Present && next.ParseErr == nil {
+			st.NextVersion = matchKey(next.Key)
+		}
+	}
+
+	if st.PrimaryVersion != inst.RootKekVersion && st.NextVersion == inst.RootKekVersion {
+		st.ActiveFromNext = true
+	}
+	if inFlight != nil {
+		if next.Present && st.NextVersion != inFlight.Version {
+			st.NextWrong = true
+		}
+	} else if next.Present {
+		switch {
+		case st.ActiveFromNext:
+			// Unfinished rotation after switch: root-kek-next holds active.
+		case st.PrimaryVersion == inst.RootKekVersion && st.NextVersion == inst.RootKekVersion:
+			st.LeftoverNext = true
+		default:
+			st.StrayNext = true
+		}
+	}
+
+	st.Unfinished = st.ActiveFromNext || st.LeftoverNext || (inFlight == nil && dropInPresent && !st.StrayNext)
+	st.Open = st.RotationState != "idle" || inFlight != nil || st.Unfinished || st.StrayNext || dropInPresent
+
+	st.NextAction = describeNextAction(st)
+	return st, nil
+}
+
+func formatMicro(us int64) string {
+	if us == 0 {
+		return ""
+	}
+	return time.UnixMicro(us).UTC().Format(time.RFC3339)
+}
+
+func describeNextAction(st Status) string {
+	switch {
+	case st.InFlightState == "aborting":
+		return fmt.Sprintf("aborting rotation from version %d to %d: start varlatchd or run `varlatchd admin kek rotate abort` to complete the abort", st.ActiveVersion, st.InFlightVersion)
+	case st.RotationState == "rewrapping":
+		return fmt.Sprintf("rewrapping Organizations from version %d to %d: varlatchd resumes on start, or run `varlatchd admin kek rotate run` (or `rotate abort` to cancel)", st.ActiveVersion, st.InFlightVersion)
+	case st.RotationState == "verifying":
+		return fmt.Sprintf("verifying Organizations under version %d: varlatchd resumes on start, or run `varlatchd admin kek rotate run` (or `rotate abort` to cancel)", st.InFlightVersion)
+	case st.InFlightState == "pending":
+		if !st.NextPresent {
+			return fmt.Sprintf("version %d is pending, but root-kek-next is missing: restore version %d from escrow or run `varlatchd admin kek rotate abort`", st.InFlightVersion, st.InFlightVersion)
+		}
+		if st.NextWrong {
+			return fmt.Sprintf("version %d is pending, but root-kek-next does not match version %d: replace root-kek-next with version %d or run `varlatchd admin kek rotate abort`", st.InFlightVersion, st.InFlightVersion, st.InFlightVersion)
+		}
+		return fmt.Sprintf("version %d is pending: run `varlatchd admin kek rotate run` to rewrap and switch (or `rotate abort` to cancel)", st.InFlightVersion)
+	case st.ActiveFromNext:
+		return fmt.Sprintf("switched to version %d, but root-kek still holds version %d: run `varlatchd admin backup run` to deliver an archive under version %d, then run `varlatchd admin kek rotate finish`", st.ActiveVersion, st.PrimaryVersion, st.ActiveVersion)
+	case st.LeftoverNext || (st.DropInPresent && !st.StrayNext):
+		return fmt.Sprintf("switched to version %d, with leftover rotation files: run `varlatchd admin kek rotate finish` to clean up", st.ActiveVersion)
+	case st.StrayNext || st.DropInPresent:
+		return "stray root-kek-next or rotation drop-in found with no pending rotation: run `varlatchd admin kek rotate abort` to remove it"
+	default:
+		return fmt.Sprintf("idle on version %d; no rotation in progress", st.ActiveVersion)
+	}
+}
+
+// BeginResult is returned by BeginRecord.
+type BeginResult struct {
+	InstallationID string              `json:"installationId"`
+	FromVersion    int64               `json:"fromVersion"`
+	ToVersion      int64               `json:"toVersion"`
+	Attestation    custody.Attestation `json:"attestation"`
+}
+
+// BeginRecord commits step 1 of ADR-0066 1b: in a single write transaction
+// (under the maintenance admission, when provided), it verifies the
+// installation is idle with no pending or aborting version, inserts the
+// pending row for nextVersion with its canary, and records a Custody
+// Attestation for nextVersion.
+func BeginRecord(ctx context.Context, writer *write.Writer, admit func() (func(), error), nextVersion int64, canaryJSON, custodyMethod string, now func() time.Time) (BeginResult, error) {
+	if now == nil {
+		now = time.Now
+	}
+	if admit != nil {
+		done, err := admit()
+		if err != nil {
+			return BeginResult{}, err
+		}
+		defer done()
+	}
+	var env envelope.Envelope
+	if err := json.Unmarshal([]byte(canaryJSON), &env); err != nil {
+		return BeginResult{}, fmt.Errorf("invalid canary envelope: %w", err)
+	}
+	var res BeginResult
+	err := writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+		q := query.New(tx)
+		inst, err := q.GetInstallation(ctx)
+		if err != nil {
+			return err
+		}
+		if inst.KeyRotationState != "idle" {
+			return fmt.Errorf("a rotation is already in state %q; run `varlatchd admin kek rotate status`", inst.KeyRotationState)
+		}
+		if inFlight, err := q.GetInFlightRootKEKVersion(ctx); err == nil {
+			return fmt.Errorf("Root KEK version %d is already %s; run `varlatchd admin kek rotate status` or `varlatchd admin kek rotate abort`", inFlight.Version, inFlight.State)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		versions, err := q.ListRootKEKVersions(ctx)
+		if err != nil {
+			return err
+		}
+		maxVer := inst.RootKekVersion
+		for _, v := range versions {
+			if v.Version > maxVer {
+				maxVer = v.Version
+			}
+		}
+		wantVersion := maxVer + 1
+		if nextVersion != wantVersion {
+			return fmt.Errorf("expected next Root KEK version %d, got %d", wantVersion, nextVersion)
+		}
+		ts := now().UTC().UnixMicro()
+		if err := q.InsertRootKEKVersion(ctx, query.InsertRootKEKVersionParams{
+			Version:   nextVersion,
+			Canary:    canaryJSON,
+			State:     "pending",
+			CreatedAt: ts,
+		}); err != nil {
+			return fmt.Errorf("insert pending Root KEK version: %w", err)
+		}
+		att, err := custody.AttestVersion(ctx, tx, "root-kek", custodyMethod, nextVersion)
+		if err != nil {
+			return err
+		}
+		res = BeginResult{
+			InstallationID: inst.ID,
+			FromVersion:    inst.RootKekVersion,
+			ToVersion:      nextVersion,
+			Attestation:    att,
+		}
+		return nil
+	})
+	return res, err
+}
+
+// RunResult summarizes a completed forward rotation (rewrap, verify, switch).
+type RunResult struct {
+	FromVersion            int64 `json:"fromVersion"`
+	ToVersion              int64 `json:"toVersion"`
+	OrganizationsRewrapped int   `json:"organizationsRewrapped"`
+	SigningKeysRewrapped   int   `json:"signingKeysRewrapped"`
+	DrainsRewrapped        int   `json:"drainsRewrapped"`
+	DurationMs             int64 `json:"durationMs"`
+}
+
+// AbortResult summarizes an aborted rotation.
+type AbortResult struct {
+	FromVersion                int64     `json:"fromVersion"`
+	ToVersion                  int64     `json:"toVersion"`
+	Stage                      string    `json:"stage"`
+	OrganizationsRewrappedBack int       `json:"organizationsRewrappedBack"`
+	HMACWindowStart            time.Time `json:"hmacWindowStart,omitempty"`
+	HMACWindowEnd              time.Time `json:"hmacWindowEnd,omitempty"`
+	HadHMACWindow              bool      `json:"hadHmacWindow"`
+}
+
+// Engine drives Root KEK rotation forward (Run) or backward before switch
+// (Abort) in one process, keeping the in-memory KeyRing synchronized with the
+// database's committed state.
+type Engine struct {
+	Writer   *write.Writer
+	RootKeys *envelope.KeyRing
+	Admit    func() (func(), error)
+	Now      func() time.Time
+	Log      *slog.Logger
+
+	// Optional test hooks for deterministic crash/restart tests.
+	AfterStartRewrap func() error
+	AfterOrgRewrap   func(orgID string, done, total int) error
+	AfterVerifyState func() error
+	BeforeSwitch     func() error
+	AfterAbortStart  func() error
+	AfterAbortOrg    func(orgID string, done, total int) error
+
+	mu        sync.Mutex
+	running   bool
+	cancelRun context.CancelFunc
+	runDone   chan struct{}
+}
+
+func (e *Engine) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
+}
+
+func (e *Engine) log() *slog.Logger {
+	if e.Log != nil {
+		return e.Log
+	}
+	return slog.New(slog.DiscardHandler)
+}
+
+func (e *Engine) enterAdmit() (func(), error) {
+	if e.Admit == nil {
+		return func() {}, nil
+	}
+	return e.Admit()
+}
+
+// Run drives a pending, rewrapping, or verifying rotation through rewrap,
+// verify, and switch (ADR-0066 1b steps 3-5). Both active (N) and pending
+// (N+1) keys must be loaded in e.RootKeys.
+func (e *Engine) Run(ctx context.Context, onProgress func(Progress)) (RunResult, error) {
+	e.mu.Lock()
+	if e.running {
+		e.mu.Unlock()
+		return RunResult{}, errors.New("a Root KEK rotation job is already running; check `varlatchd admin kek rotate status`")
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	doneCh := make(chan struct{})
+	e.running = true
+	e.cancelRun = cancel
+	e.runDone = doneCh
+	e.mu.Unlock()
+	defer func() {
+		cancel()
+		e.mu.Lock()
+		e.running = false
+		e.cancelRun = nil
+		e.runDone = nil
+		close(doneCh)
+		e.mu.Unlock()
+	}()
+
+	return e.runLocked(runCtx, onProgress)
+}
+
+func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunResult, error) {
+	inst, activeCanary, rows, err := ReadVersions(ctx, e.Writer.Store.Reader())
+	if err != nil {
+		return RunResult{}, err
+	}
+	var inFlight *VersionRow
+	for i := range rows {
+		if rows[i].State == "pending" || rows[i].State == "aborting" {
+			cp := rows[i]
+			inFlight = &cp
+			break
+		}
+	}
+	if inFlight == nil {
+		return RunResult{}, fmt.Errorf("no pending Root KEK rotation (active version %d, state %q); run `varlatchd admin kek rotate begin` first", inst.RootKekVersion, inst.KeyRotationState)
+	}
+	if inFlight.State == "aborting" {
+		return RunResult{}, fmt.Errorf("rotation from version %d to %d is aborting; cannot run forward (check `varlatchd admin kek rotate status`)", inst.RootKekVersion, inFlight.Version)
+	}
+
+	fromVer := inst.RootKekVersion
+	toVer := inFlight.Version
+	keyFrom, okFrom := e.RootKeys.Key(fromVer)
+	if !okFrom || !envelope.VerifyCanary(keyFrom, activeCanary, inst.ID) {
+		return RunResult{}, fmt.Errorf("active Root KEK version %d is not loaded in varlatchd", fromVer)
+	}
+	keyTo, okTo := e.RootKeys.Key(toVer)
+	if !okTo || !envelope.VerifyCanary(keyTo, inFlight.Canary, inst.ID) {
+		return RunResult{}, fmt.Errorf("pending Root KEK version %d is not loaded in varlatchd; restart varlatchd with root-kek-next before running `rotate run`", toVer)
+	}
+
+	startedAt := e.rotationStartedAt(ctx, fromVer, toVer)
+	state := inst.KeyRotationState
+
+	// Step 3a: idle -> rewrapping in one transaction.
+	if state == "idle" {
+		release, err := e.enterAdmit()
+		if err != nil {
+			return RunResult{}, err
+		}
+		err = e.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+			q := query.New(tx)
+			cur, err := q.GetInstallation(ctx)
+			if err != nil {
+				return err
+			}
+			if cur.KeyRotationState != "idle" || cur.RootKekVersion != fromVer {
+				return fmt.Errorf("rotation state changed concurrently (state=%q, version=%d)", cur.KeyRotationState, cur.RootKekVersion)
+			}
+			inf, err := q.GetInFlightRootKEKVersion(ctx)
+			if err != nil {
+				return fmt.Errorf("pending Root KEK version disappeared: %w", err)
+			}
+			if inf.State != "pending" || inf.Version != toVer {
+				return fmt.Errorf("in-flight Root KEK version changed concurrently (version=%d, state=%q)", inf.Version, inf.State)
+			}
+			if err := q.UpdateInstallationRotationState(ctx, "rewrapping"); err != nil {
+				return err
+			}
+			rec, err := audit.Record(ctx, tx, audit.Event{
+				Type:     RotationStartedEvent,
+				Decision: audit.Info,
+				Metadata: jsvalue.Object{
+					{Key: "fromVersion", Value: float64(fromVer)},
+					{Key: "toVersion", Value: float64(toVer)},
+				},
+			})
+			if err != nil {
+				return err
+			}
+			startedAt = time.UnixMicro(rec[0].OccurredAt).UTC()
+			return nil
+		})
+		release()
+		if err != nil {
+			return RunResult{}, err
+		}
+		e.RootKeys.UpdateRotation(fromVer, toVer, 0, "rewrapping", false, false)
+		state = "rewrapping"
+		if e.AfterStartRewrap != nil {
+			if err := e.AfterStartRewrap(); err != nil {
+				return RunResult{}, err
+			}
+		}
+	}
+
+	rewrappedOrgs := 0
+
+	// Step 3b: rewrap each Organization, one writer job per Organization.
+	if state == "rewrapping" {
+		e.RootKeys.UpdateRotation(fromVer, toVer, 0, "rewrapping", false, false)
+		for {
+			orgs, err := query.New(e.Writer.Store.Reader()).ListOrganizationsForKEK(ctx)
+			if err != nil {
+				return RunResult{}, err
+			}
+			var pendingOrgs []query.ListOrganizationsForKEKRow
+			for _, o := range orgs {
+				if o.RootKekVersion != toVer {
+					pendingOrgs = append(pendingOrgs, o)
+				}
+			}
+			if len(pendingOrgs) == 0 {
+				break
+			}
+			total := len(pendingOrgs)
+			for i, o := range pendingOrgs {
+				if err := ctx.Err(); err != nil {
+					return RunResult{}, err
+				}
+				did, err := e.rewrapOneOrg(ctx, o.ID, toVer, false)
+				if err != nil {
+					return RunResult{}, err
+				}
+				if did {
+					rewrappedOrgs++
+				}
+				if onProgress != nil {
+					onProgress(Progress{Phase: "rewrapping", OrganizationID: o.ID, Done: i + 1, Total: total})
+				}
+				if e.AfterOrgRewrap != nil {
+					if err := e.AfterOrgRewrap(o.ID, i+1, total); err != nil {
+						return RunResult{}, err
+					}
+				}
+			}
+		}
+
+		// Transition rewrapping -> verifying in one transaction.
+		release, err := e.enterAdmit()
+		if err != nil {
+			return RunResult{}, err
+		}
+		err = e.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+			q := query.New(tx)
+			cur, err := q.GetInstallation(ctx)
+			if err != nil {
+				return err
+			}
+			if cur.KeyRotationState != "rewrapping" {
+				return fmt.Errorf("rotation state changed from rewrapping to %q", cur.KeyRotationState)
+			}
+			inf, err := q.GetInFlightRootKEKVersion(ctx)
+			if err != nil || inf.State != "pending" || inf.Version != toVer {
+				return errors.New("rotation was aborted before entering verifying")
+			}
+			var remaining int
+			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM organizations WHERE root_kek_version != ?", toVer).Scan(&remaining); err != nil {
+				return err
+			}
+			if remaining > 0 {
+				return fmt.Errorf("%d Organization(s) still not on version %d", remaining, toVer)
+			}
+			return q.UpdateInstallationRotationState(ctx, "verifying")
+		})
+		release()
+		if err != nil {
+			return RunResult{}, err
+		}
+		e.RootKeys.UpdateRotation(fromVer, toVer, 0, "verifying", false, false)
+		state = "verifying"
+		if e.AfterVerifyState != nil {
+			if err := e.AfterVerifyState(); err != nil {
+				return RunResult{}, err
+			}
+		}
+	}
+
+	if state != "verifying" {
+		return RunResult{}, fmt.Errorf("unexpected rotation state %q", state)
+	}
+	e.RootKeys.UpdateRotation(fromVer, toVer, 0, "verifying", false, false)
+
+	// Step 4: Verify every Organization KEK and the target canary open under N+1.
+	if onProgress != nil {
+		onProgress(Progress{Phase: "verifying"})
+	}
+	if !envelope.VerifyCanary(keyTo, inFlight.Canary, inst.ID) {
+		return RunResult{}, &VerifyError{TargetVersion: toVer, CanaryFailed: true}
+	}
+	orgs, err := query.New(e.Writer.Store.Reader()).ListOrganizationsForKEK(ctx)
+	if err != nil {
+		return RunResult{}, err
+	}
+	verifiedIDs := make(map[string]struct{}, len(orgs))
+	var failedIDs []string
+	for _, o := range orgs {
+		if o.RootKekVersion != toVer {
+			failedIDs = append(failedIDs, o.ID)
+			continue
+		}
+		if !o.WrappedOrgKek.Valid {
+			verifiedIDs[o.ID] = struct{}{}
+			continue
+		}
+		var env envelope.Envelope
+		if err := json.Unmarshal([]byte(o.WrappedOrgKek.String), &env); err != nil {
+			failedIDs = append(failedIDs, o.ID)
+			continue
+		}
+		plain, err := envelope.UnwrapOrgKEK(keyTo, env, o.ID)
+		if err != nil {
+			failedIDs = append(failedIDs, o.ID)
+			continue
+		}
+		clear(plain)
+		verifiedIDs[o.ID] = struct{}{}
+	}
+	if len(failedIDs) > 0 {
+		return RunResult{}, &VerifyError{TargetVersion: toVer, OrganizationIDs: failedIDs}
+	}
+	if e.BeforeSwitch != nil {
+		if err := e.BeforeSwitch(); err != nil {
+			return RunResult{}, err
+		}
+	}
+
+	// Step 5: Switch in a single transaction.
+	if onProgress != nil {
+		onProgress(Progress{Phase: "switching"})
+	}
+	var signingRewrapped, drainsRewrapped, totalOrgs int
+	var durationMs int64
+	release, err := e.enterAdmit()
+	if err != nil {
+		return RunResult{}, err
+	}
+	err = e.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+		q := query.New(tx)
+		cur, err := q.GetInstallation(ctx)
+		if err != nil {
+			return err
+		}
+		if cur.KeyRotationState != "verifying" || cur.RootKekVersion != fromVer {
+			return fmt.Errorf("rotation state changed before switch (state=%q, version=%d)", cur.KeyRotationState, cur.RootKekVersion)
+		}
+		inf, err := q.GetInFlightRootKEKVersion(ctx)
+		if err != nil || inf.State != "pending" || inf.Version != toVer {
+			return errors.New("rotation was aborted before switch")
+		}
+		// Verify any Organization created between Verify's read and this Switch tx.
+		txOrgs, err := q.ListOrganizationsForKEK(ctx)
+		if err != nil {
+			return err
+		}
+		totalOrgs = len(txOrgs)
+		var lateFailed []string
+		for _, o := range txOrgs {
+			if o.RootKekVersion != toVer {
+				lateFailed = append(lateFailed, o.ID)
+				continue
+			}
+			if _, already := verifiedIDs[o.ID]; already || !o.WrappedOrgKek.Valid {
+				continue
+			}
+			var env envelope.Envelope
+			if err := json.Unmarshal([]byte(o.WrappedOrgKek.String), &env); err != nil {
+				lateFailed = append(lateFailed, o.ID)
+				continue
+			}
+			plain, err := envelope.UnwrapOrgKEK(keyTo, env, o.ID)
+			if err != nil {
+				lateFailed = append(lateFailed, o.ID)
+				continue
+			}
+			clear(plain)
+		}
+		if len(lateFailed) > 0 {
+			return &VerifyError{TargetVersion: toVer, OrganizationIDs: lateFailed}
+		}
+
+		// Rewrap signing_keys.private_key_wrapped from N to N+1.
+		skeys, err := q.ListSigningKeysForKEK(ctx)
+		if err != nil {
+			return err
+		}
+		signingRewrapped = 0
+		for _, sk := range skeys {
+			var env envelope.Envelope
+			if err := json.Unmarshal([]byte(sk.PrivateKeyWrapped), &env); err != nil {
+				return fmt.Errorf("signing key %s envelope: %w", sk.ID, err)
+			}
+			plain, err := envelope.Open(keyFrom, env, envelope.JWTSigningKeyContext(sk.ID))
+			if err != nil {
+				return fmt.Errorf("signing key %s open under version %d: %w", sk.ID, fromVer, err)
+			}
+			rewrapped, err := envelope.Seal(keyTo, plain, envelope.JWTSigningKeyContext(sk.ID))
+			clear(plain)
+			if err != nil {
+				return fmt.Errorf("signing key %s seal under version %d: %w", sk.ID, toVer, err)
+			}
+			raw, err := json.Marshal(rewrapped)
+			if err != nil {
+				return err
+			}
+			if err := q.UpdateSigningKeyWrapped(ctx, query.UpdateSigningKeyWrappedParams{
+				PrivateKeyWrapped: string(raw),
+				ID:                sk.ID,
+			}); err != nil {
+				return err
+			}
+			signingRewrapped++
+		}
+
+		// Rewrap draining audit_exports.credential_envelope from N to N+1.
+		drains, err := q.ListDrainingAuditExportsForKEK(ctx)
+		if err != nil {
+			return err
+		}
+		drainsRewrapped = 0
+		for _, d := range drains {
+			if !d.CredentialEnvelope.Valid {
+				continue
+			}
+			var env envelope.Envelope
+			if err := json.Unmarshal([]byte(d.CredentialEnvelope.String), &env); err != nil {
+				return fmt.Errorf("draining audit export %s envelope: %w", d.ID, err)
+			}
+			plain, err := envelope.Open(keyFrom, env, envelope.AuditExportDrainContext(d.OrganizationID, d.ID))
+			if err != nil {
+				return fmt.Errorf("draining audit export %s open under version %d: %w", d.ID, fromVer, err)
+			}
+			rewrapped, err := envelope.Seal(keyTo, plain, envelope.AuditExportDrainContext(d.OrganizationID, d.ID))
+			clear(plain)
+			if err != nil {
+				return fmt.Errorf("draining audit export %s seal under version %d: %w", d.ID, toVer, err)
+			}
+			raw, err := json.Marshal(rewrapped)
+			if err != nil {
+				return err
+			}
+			if err := q.UpdateAuditExportCredential(ctx, query.UpdateAuditExportCredentialParams{
+				CredentialEnvelope: sql.NullString{String: string(raw), Valid: true},
+				ID:                 d.ID,
+			}); err != nil {
+				return err
+			}
+			drainsRewrapped++
+		}
+
+		// Update root_kek_versions: N -> retired, N+1 -> active.
+		nowTime := e.now().UTC()
+		nowUS := nowTime.UnixMicro()
+		if !startedAt.IsZero() && nowTime.After(startedAt) {
+			durationMs = nowTime.Sub(startedAt).Milliseconds()
+		}
+		var fromActivated sql.NullInt64
+		for _, r := range rows {
+			if r.Version == fromVer {
+				fromActivated = r.ActivatedAt
+				break
+			}
+		}
+		if _, err := q.UpdateRootKEKVersionState(ctx, query.UpdateRootKEKVersionStateParams{
+			State:       "retired",
+			ActivatedAt: fromActivated,
+			RetiredAt:   sql.NullInt64{Int64: nowUS, Valid: true},
+			Version:     fromVer,
+		}); err != nil {
+			return err
+		}
+		if _, err := q.UpdateRootKEKVersionState(ctx, query.UpdateRootKEKVersionStateParams{
+			State:       "active",
+			ActivatedAt: sql.NullInt64{Int64: nowUS, Valid: true},
+			Version:     toVer,
+		}); err != nil {
+			return err
+		}
+		if err := q.SwitchInstallationRootKEK(ctx, query.SwitchInstallationRootKEKParams{
+			KekCanary:      inFlight.CanaryRaw,
+			RootKekVersion: toVer,
+		}); err != nil {
+			return err
+		}
+		orgsCount := rewrappedOrgs
+		if orgsCount == 0 && totalOrgs > 0 {
+			// Resumed in verifying after a crash: all live/destroyed orgs were rewrapped.
+			orgsCount = totalOrgs
+		}
+		_, err = audit.Record(ctx, tx, audit.Event{
+			Type:     RotatedEvent,
+			Decision: audit.Info,
+			Metadata: jsvalue.Object{
+				{Key: "fromVersion", Value: float64(fromVer)},
+				{Key: "toVersion", Value: float64(toVer)},
+				{Key: "organizationsRewrapped", Value: float64(orgsCount)},
+				{Key: "durationMs", Value: float64(durationMs)},
+			},
+		})
+		return err
+	})
+	release()
+	if err != nil {
+		return RunResult{}, err
+	}
+
+	// Keep N loaded as retired for HMAC verification only (ADR-0066 1b step 5, 1c).
+	e.RootKeys.UpdateRotation(toVer, 0, fromVer, "idle", false, true)
+	orgsCount := rewrappedOrgs
+	if orgsCount == 0 && totalOrgs > 0 {
+		orgsCount = totalOrgs
+	}
+	return RunResult{
+		FromVersion:            fromVer,
+		ToVersion:              toVer,
+		OrganizationsRewrapped: orgsCount,
+		SigningKeysRewrapped:   signingRewrapped,
+		DrainsRewrapped:        drainsRewrapped,
+		DurationMs:             durationMs,
+	}, nil
+}
+
+// rewrapOneOrg opens one Organization's wrapped KEK under its current version
+// and wraps it under targetVer with the same AAD, in one write job.
+func (e *Engine) rewrapOneOrg(ctx context.Context, orgID string, targetVer int64, aborting bool) (bool, error) {
+	keyTarget, ok := e.RootKeys.Key(targetVer)
+	if !ok {
+		return false, fmt.Errorf("Root KEK version %d is not loaded", targetVer)
+	}
+	release, err := e.enterAdmit()
+	if err != nil {
+		return false, err
+	}
+	defer release()
+
+	var did bool
+	err = e.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+		q := query.New(tx)
+		inst, err := q.GetInstallation(ctx)
+		if err != nil {
+			return err
+		}
+		if inst.KeyRotationState != "rewrapping" {
+			return fmt.Errorf("rotation state changed from rewrapping to %q", inst.KeyRotationState)
+		}
+		inf, err := q.GetInFlightRootKEKVersion(ctx)
+		if err != nil {
+			return fmt.Errorf("in-flight Root KEK version disappeared: %w", err)
+		}
+		if aborting {
+			if inf.State != "aborting" {
+				return fmt.Errorf("expected aborting version row, got %q", inf.State)
+			}
+		} else {
+			if inf.State != "pending" {
+				return errors.New("rotation is aborting; stopping forward rewrap")
+			}
+		}
+
+		var wrapped sql.NullString
+		var curVer int64
+		err = tx.QueryRowContext(ctx, "SELECT wrapped_org_kek, root_kek_version FROM organizations WHERE id = ?", orgID).Scan(&wrapped, &curVer)
+		if errors.Is(err, sql.ErrNoRows) || curVer == targetVer {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !wrapped.Valid {
+			n, err := q.UpdateDestroyedOrganizationKEKVersion(ctx, query.UpdateDestroyedOrganizationKEKVersionParams{
+				RootKekVersion:  targetVer,
+				ID:              orgID,
+				ExpectedVersion: curVer,
+			})
+			if err != nil {
+				return err
+			}
+			did = n > 0
+			return nil
+		}
+		keyCur, ok := e.RootKeys.Key(curVer)
+		if !ok {
+			return fmt.Errorf("Organization %s is wrapped under Root KEK version %d, which is not loaded", orgID, curVer)
+		}
+		var env envelope.Envelope
+		if err := json.Unmarshal([]byte(wrapped.String), &env); err != nil {
+			return fmt.Errorf("Organization %s wrapped KEK envelope: %w", orgID, err)
+		}
+		plain, err := envelope.UnwrapOrgKEK(keyCur, env, orgID)
+		if err != nil {
+			return fmt.Errorf("Organization %s unwrap under version %d: %w", orgID, curVer, err)
+		}
+		newEnv, err := envelope.Seal(keyTarget, plain, envelope.OrgKEKContext(orgID))
+		clear(plain)
+		if err != nil {
+			return fmt.Errorf("Organization %s wrap under version %d: %w", orgID, targetVer, err)
+		}
+		raw, err := json.Marshal(newEnv)
+		if err != nil {
+			return err
+		}
+		n, err := q.UpdateOrganizationKEK(ctx, query.UpdateOrganizationKEKParams{
+			WrappedOrgKek:   sql.NullString{String: string(raw), Valid: true},
+			RootKekVersion:  targetVer,
+			ID:              orgID,
+			ExpectedVersion: curVer,
+		})
+		if err != nil {
+			return err
+		}
+		did = n > 0
+		return nil
+	})
+	return did, err
+}
+
+// Abort abandons a rotation before the switch (ADR-0066 1b "Abort"):
+//   - If idle with a pending row: deletes the pending row and records
+//     installation.kek_rotation_aborted.
+//   - If rewrapping or verifying with a pending row, or rewrapping with an
+//     aborting row: marks the row aborting (state rewrapping), rewraps any
+//     moved Organizations back to N, then deletes the aborting row, returns to
+//     idle, and records installation.kek_rotation_aborted.
+func (e *Engine) Abort(ctx context.Context, onProgress func(Progress)) (AbortResult, error) {
+	// If a forward Run is currently executing in this process, cancel it and
+	// wait for it to stop before beginning the abort.
+	for {
+		e.mu.Lock()
+		if !e.running {
+			runCtx, cancel := context.WithCancel(ctx)
+			doneCh := make(chan struct{})
+			e.running = true
+			e.cancelRun = cancel
+			e.runDone = doneCh
+			e.mu.Unlock()
+			defer func() {
+				cancel()
+				e.mu.Lock()
+				e.running = false
+				e.cancelRun = nil
+				e.runDone = nil
+				close(doneCh)
+				e.mu.Unlock()
+			}()
+			return e.abortLocked(runCtx, onProgress)
+		}
+		cancel := e.cancelRun
+		waitCh := e.runDone
+		e.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		select {
+		case <-waitCh:
+		case <-ctx.Done():
+			return AbortResult{}, ctx.Err()
+		}
+	}
+}
+
+func (e *Engine) abortLocked(ctx context.Context, onProgress func(Progress)) (AbortResult, error) {
+	inst, activeCanary, rows, err := ReadVersions(ctx, e.Writer.Store.Reader())
+	if err != nil {
+		return AbortResult{}, err
+	}
+	var inFlight *VersionRow
+	for i := range rows {
+		if rows[i].State == "pending" || rows[i].State == "aborting" {
+			cp := rows[i]
+			inFlight = &cp
+			break
+		}
+	}
+	if inFlight == nil {
+		return AbortResult{}, ErrNoInFlightRotation
+	}
+
+	fromVer := inst.RootKekVersion
+	toVer := inFlight.Version
+
+	// Fast path: idle + pending (nothing moved yet, no HMACs written under N+1).
+	if inst.KeyRotationState == "idle" && inFlight.State == "pending" {
+		release, err := e.enterAdmit()
+		if err != nil {
+			return AbortResult{}, err
+		}
+		err = e.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+			q := query.New(tx)
+			cur, err := q.GetInstallation(ctx)
+			if err != nil {
+				return err
+			}
+			if cur.KeyRotationState != "idle" {
+				return fmt.Errorf("rotation state changed from idle to %q; run abort again", cur.KeyRotationState)
+			}
+			var onNext int
+			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM organizations WHERE root_kek_version = ?", toVer).Scan(&onNext); err != nil {
+				return err
+			}
+			if onNext > 0 {
+				return fmt.Errorf("%d Organization(s) are already on version %d; cannot skip rewrap back", onNext, toVer)
+			}
+			n, err := q.DeleteInFlightRootKEKVersion(ctx, toVer)
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return ErrNoInFlightRotation
+			}
+			_, err = audit.Record(ctx, tx, audit.Event{
+				Type:     RotationAbortedEvent,
+				Decision: audit.Info,
+				Metadata: jsvalue.Object{
+					{Key: "fromVersion", Value: float64(fromVer)},
+					{Key: "toVersion", Value: float64(toVer)},
+					{Key: "stage", Value: "pending"},
+					{Key: "organizationsRewrappedBack", Value: float64(0)},
+				},
+			})
+			return err
+		})
+		release()
+		if err != nil {
+			return AbortResult{}, err
+		}
+		if e.RootKeys != nil {
+			e.RootKeys.UpdateRotation(fromVer, 0, 0, "idle", false, false)
+		}
+		return AbortResult{
+			FromVersion: fromVer,
+			ToVersion:   toVer,
+			Stage:       "pending",
+		}, nil
+	}
+
+	// Rewrapping, verifying, or already aborting: needs both N and N+1 loaded.
+	if e.RootKeys == nil {
+		return AbortResult{}, fmt.Errorf("aborting from state %q needs both Root KEK versions %d and %d loaded", inst.KeyRotationState, fromVer, toVer)
+	}
+	keyFrom, okFrom := e.RootKeys.Key(fromVer)
+	if !okFrom || !envelope.VerifyCanary(keyFrom, activeCanary, inst.ID) {
+		return AbortResult{}, fmt.Errorf("active Root KEK version %d is not loaded", fromVer)
+	}
+	keyTo, okTo := e.RootKeys.Key(toVer)
+	if !okTo || !envelope.VerifyCanary(keyTo, inFlight.Canary, inst.ID) {
+		return AbortResult{}, fmt.Errorf("Root KEK version %d is not loaded; restore version %d from escrow to complete the abort", toVer, toVer)
+	}
+
+	stage := inst.KeyRotationState
+	if inFlight.State == "aborting" {
+		stage = "aborting"
+	}
+	startedAt := e.rotationStartedAt(ctx, fromVer, toVer)
+	if startedAt.IsZero() && inFlight.CreatedAt > 0 {
+		startedAt = time.UnixMicro(inFlight.CreatedAt).UTC()
+	}
+
+	// Mark row aborting and state rewrapping in one transaction.
+	if inFlight.State == "pending" {
+		release, err := e.enterAdmit()
+		if err != nil {
+			return AbortResult{}, err
+		}
+		err = e.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+			q := query.New(tx)
+			cur, err := q.GetInstallation(ctx)
+			if err != nil {
+				return err
+			}
+			if cur.RootKekVersion != fromVer {
+				return fmt.Errorf("rotation already switched to version %d; abort is only available before the switch", cur.RootKekVersion)
+			}
+			if _, err := q.UpdateRootKEKVersionState(ctx, query.UpdateRootKEKVersionStateParams{
+				State:   "aborting",
+				Version: toVer,
+			}); err != nil {
+				return err
+			}
+			return q.UpdateInstallationRotationState(ctx, "rewrapping")
+		})
+		release()
+		if err != nil {
+			return AbortResult{}, err
+		}
+		e.RootKeys.UpdateRotation(fromVer, toVer, 0, "rewrapping", true, false)
+		if e.AfterAbortStart != nil {
+			if err := e.AfterAbortStart(); err != nil {
+				return AbortResult{}, err
+			}
+		}
+	} else {
+		e.RootKeys.UpdateRotation(fromVer, toVer, 0, "rewrapping", true, false)
+	}
+	abortStartedAt := e.now().UTC()
+
+	// Rewrap any Organizations on toVer back to fromVer, one job per Organization.
+	rewrappedBack := 0
+	for {
+		orgs, err := query.New(e.Writer.Store.Reader()).ListOrganizationsForKEK(ctx)
+		if err != nil {
+			return AbortResult{}, err
+		}
+		var toMove []query.ListOrganizationsForKEKRow
+		for _, o := range orgs {
+			if o.RootKekVersion != fromVer {
+				toMove = append(toMove, o)
+			}
+		}
+		if len(toMove) == 0 {
+			break
+		}
+		total := len(toMove)
+		for i, o := range toMove {
+			if err := ctx.Err(); err != nil {
+				return AbortResult{}, err
+			}
+			did, err := e.rewrapOneOrg(ctx, o.ID, fromVer, true)
+			if err != nil {
+				return AbortResult{}, err
+			}
+			if did {
+				rewrappedBack++
+			}
+			if onProgress != nil {
+				onProgress(Progress{Phase: "aborting", OrganizationID: o.ID, Done: i + 1, Total: total})
+			}
+			if e.AfterAbortOrg != nil {
+				if err := e.AfterAbortOrg(o.ID, i+1, total); err != nil {
+					return AbortResult{}, err
+				}
+			}
+		}
+	}
+
+	// Final abort transaction: delete aborting row, return to idle, record audit event.
+	release, err := e.enterAdmit()
+	if err != nil {
+		return AbortResult{}, err
+	}
+	err = e.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+		q := query.New(tx)
+		var remaining int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM organizations WHERE root_kek_version != ?", fromVer).Scan(&remaining); err != nil {
+			return err
+		}
+		if remaining > 0 {
+			return fmt.Errorf("%d Organization(s) still not back on version %d", remaining, fromVer)
+		}
+		if _, err := q.DeleteInFlightRootKEKVersion(ctx, toVer); err != nil {
+			return err
+		}
+		if err := q.UpdateInstallationRotationState(ctx, "idle"); err != nil {
+			return err
+		}
+		_, err = audit.Record(ctx, tx, audit.Event{
+			Type:     RotationAbortedEvent,
+			Decision: audit.Info,
+			Metadata: jsvalue.Object{
+				{Key: "fromVersion", Value: float64(fromVer)},
+				{Key: "toVersion", Value: float64(toVer)},
+				{Key: "stage", Value: stage},
+				{Key: "organizationsRewrappedBack", Value: float64(rewrappedBack)},
+			},
+		})
+		return err
+	})
+	release()
+	if err != nil {
+		return AbortResult{}, err
+	}
+
+	e.RootKeys.UpdateRotation(fromVer, 0, 0, "idle", false, false)
+	return AbortResult{
+		FromVersion:                fromVer,
+		ToVersion:                  toVer,
+		Stage:                      stage,
+		OrganizationsRewrappedBack: rewrappedBack,
+		HMACWindowStart:            startedAt,
+		HMACWindowEnd:              abortStartedAt,
+		HadHMACWindow:              true,
+	}, nil
+}
+
+// ErrNoInFlightRotation indicates no pending or aborting row exists in
+// root_kek_versions.
+var ErrNoInFlightRotation = errors.New("no pending or aborting Root KEK rotation")
+
+func (e *Engine) rotationStartedAt(ctx context.Context, fromVer, toVer int64) time.Time {
+	rows, err := e.Writer.Store.Reader().QueryContext(ctx,
+		"SELECT occurred_at, metadata FROM audit_events WHERE event_type = ? ORDER BY event_order DESC LIMIT 20",
+		RotationStartedEvent)
+	if err != nil {
+		return time.Time{}
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var at int64
+		var raw sql.NullString
+		if err := rows.Scan(&at, &raw); err != nil || !raw.Valid {
+			continue
+		}
+		var meta struct {
+			FromVersion int64 `json:"fromVersion"`
+			ToVersion   int64 `json:"toVersion"`
+		}
+		if json.Unmarshal([]byte(raw.String), &meta) == nil && meta.FromVersion == fromVer && meta.ToVersion == toVer {
+			return time.UnixMicro(at).UTC()
+		}
+	}
+	return time.Time{}
+}
+
+// RecordRetiredIfNeeded records installation.kek_retired for every retired
+// version in root_kek_versions that does not yet have an installation.kek_retired
+// audit event. It is idempotent and returns the versions recorded.
+func RecordRetiredIfNeeded(ctx context.Context, writer *write.Writer) ([]int64, error) {
+	versions, err := query.New(writer.Store.Reader()).ListRootKEKVersions(ctx)
+	if err != nil {
+		if isNoSuchTable(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var retired []int64
+	for _, v := range versions {
+		if v.State == "retired" {
+			retired = append(retired, v.Version)
+		}
+	}
+	if len(retired) == 0 {
+		return nil, nil
+	}
+	recorded := map[int64]bool{}
+	rows, err := writer.Store.Reader().QueryContext(ctx,
+		"SELECT metadata FROM audit_events WHERE event_type = ?", RetiredEvent)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var raw sql.NullString
+		if err := rows.Scan(&raw); err != nil || !raw.Valid {
+			continue
+		}
+		var meta struct {
+			Version int64 `json:"version"`
+		}
+		if json.Unmarshal([]byte(raw.String), &meta) == nil && meta.Version > 0 {
+			recorded[meta.Version] = true
+		}
+	}
+	rows.Close()
+
+	var missing []int64
+	for _, v := range retired {
+		if !recorded[v] {
+			missing = append(missing, v)
+		}
+	}
+	if len(missing) == 0 {
+		return nil, nil
+	}
+	slices.Sort(missing)
+
+	var out []int64
+	err = writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+		// Re-check inside tx to keep idempotent under concurrent calls.
+		txRecorded := map[int64]bool{}
+		r2, err := tx.QueryContext(ctx, "SELECT metadata FROM audit_events WHERE event_type = ?", RetiredEvent)
+		if err != nil {
+			return err
+		}
+		for r2.Next() {
+			var raw sql.NullString
+			if err := r2.Scan(&raw); err != nil || !raw.Valid {
+				continue
+			}
+			var meta struct {
+				Version int64 `json:"version"`
+			}
+			if json.Unmarshal([]byte(raw.String), &meta) == nil && meta.Version > 0 {
+				txRecorded[meta.Version] = true
+			}
+		}
+		r2.Close()
+		out = out[:0]
+		for _, v := range missing {
+			if txRecorded[v] {
+				continue
+			}
+			if _, err := audit.Record(ctx, tx, audit.Event{
+				Type:     RetiredEvent,
+				Decision: audit.Info,
+				Metadata: jsvalue.Object{
+					{Key: "version", Value: float64(v)},
+				},
+			}); err != nil {
+				return err
+			}
+			out = append(out, v)
+		}
+		return nil
+	})
+	return out, err
+}

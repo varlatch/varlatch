@@ -114,12 +114,18 @@ func admin(args []string, stdout, stderr io.Writer) int {
 			return 64
 		}
 	case sub == "kek":
-		if len(rest) == 0 || !slices.Contains([]string{"verify", "export", "restore", "split", "combine", "relabel"}, rest[0]) {
+		if len(rest) == 0 || !slices.Contains([]string{"verify", "export", "restore", "split", "combine", "relabel", "rotate"}, rest[0]) {
 			fmt.Fprintln(stderr, kekUsage)
 			return 64
 		}
 		if rest[0] == "relabel" {
 			if _, msg := relabelArgs(rest[1:]); msg != "" {
+				fmt.Fprintln(stderr, msg)
+				return 64
+			}
+		}
+		if rest[0] == "rotate" {
+			if msg := kekRotateArgs(rest[1:]); msg != "" {
 				fmt.Fprintln(stderr, msg)
 				return 64
 			}
@@ -250,6 +256,8 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		return runOutboundCheck(cfg, path, rest, stdout, stderr)
 	case sub == "kek" && rest[0] == "relabel":
 		return runKekRelabel(cfg, rest[1:], stdout, stderr)
+	case sub == "kek" && rest[0] == "rotate":
+		return runKekRotate(cfg, path, rest[1:], os.Stdin, stdout, stderr)
 	case sub == "kek":
 		return runKek(cfg, rest, os.Stdin, stdout, stderr)
 	case sub == "custody" && rest[0] == "status":
@@ -303,7 +311,7 @@ func adminUsage(stderr io.Writer, msg string) int {
 	fmt.Fprintf(stderr, "varlatchd admin: %s\nUsage: varlatchd admin bootstrap [--cli-credential] [--name <name>] [--revoke-unused] | varlatchd admin bootstrap-status | "+
 		"varlatchd admin recover --identity <id> [--enable] | --new-admin [--cli-credential] [--name <name>] [--revoke-unused] | "+
 		"varlatchd admin security reset ... | varlatchd admin unfreeze ... | varlatchd admin backup run|status|restore|test-bucket | varlatchd admin restore status|resume | varlatchd admin maintenance begin|end|status | "+
-		"varlatchd admin kek verify|export|restore|split|combine|relabel | varlatchd admin custody attest|status | varlatchd admin outbound check | "+
+		"varlatchd admin kek verify|export|restore|split|combine|relabel|rotate | varlatchd admin custody attest|status | varlatchd admin outbound check | "+
 		"varlatchd admin audit-export discard-plan --export <id> --reason <expired|unsupported-format> | varlatchd admin tailnet repin [--yes [--adopt] [--offer <token>]] [--json] | "+
 		"varlatchd admin schema status|upgrade [--json] [--database <file>] | varlatchd admin doctor [--json] | varlatchd admin certificate issuances [--all] [--json]|record --attempts <json> | "+
 		"varlatchd admin migrate import|check|export --reverse|keys|state|discard|open|barrier|release | "+
@@ -475,7 +483,7 @@ const MaintenanceRefusal = "Installation is in maintenance; ordinary admin opera
 // status (which only read), migrate (which manages its own gate), and
 // move-facts, which only reads.
 func writes(sub string) bool {
-	return sub != "backup" && sub != "restore" && sub != "maintenance" && sub != "doctor" && sub != "status" && sub != "migrate" && sub != "move-facts"
+	return sub != "backup" && sub != "restore" && sub != "maintenance" && sub != "doctor" && sub != "status" && sub != "migrate" && sub != "move-facts" && sub != "kek"
 }
 
 // runHost runs one host command, in the daemon or offline, with env. A
@@ -507,6 +515,8 @@ func runHost(ctx context.Context, env *hostEnv, args []string, stdout, stderr io
 		return runHold(ctx, env, rest, stdout, stderr)
 	case sub == "custody":
 		return runCustodyAttest(ctx, env, rest, stdout, stderr)
+	case sub == "kek":
+		return runKekRotateDB(ctx, env, rest, stdout, stderr)
 	case sub == "audit-export":
 		return runAuditExport(ctx, env, rest, stdout, stderr)
 	case sub == "tailnet" && isNodeCmd(rest):

@@ -157,6 +157,9 @@ type hooks struct {
 	// (nil when that listener is off).
 	publicTLS   func(*publictls.Options)
 	publicReady func(https, http net.Addr)
+	// kekEngine observes or instruments the daemon's rotation engine (tests:
+	// deterministic crash points at each step of ADR-0066 1b).
+	kekEngine func(*kek.Engine)
 }
 
 // productionStorage is the storage engine's options for serving: the
@@ -562,6 +565,52 @@ func serve(opts Options, h *hooks) int {
 	if h.writer != nil {
 		h.writer(writer)
 	}
+	kekAdmit := func() (func(), error) {
+		leave, ok := admission.Enter()
+		if !ok {
+			return nil, errors.New(MaintenanceRefusal)
+		}
+		return leave, nil
+	}
+	kekEngine := &kek.Engine{Writer: writer, RootKeys: rootKeys, Admit: kekAdmit, Now: time.Now, Log: log}
+	if h.kekEngine != nil {
+		h.kekEngine(kekEngine)
+	}
+	env.kekEngine = kekEngine
+	// Record installation.kek_retired idempotently when booted with the active
+	// Root KEK alone after finish (covers image restarts and crash after finish (d)).
+	if kekLoad.RotationState == "idle" && kekLoad.InFlight == nil && !kekLoad.ActiveFromNext && !kekLoad.NextPresent {
+		if retired, err := kek.RecordRetiredIfNeeded(ctx, writer); err != nil {
+			log.Warn("kek: failed to record retired Root KEK audit event", "error", err)
+		} else if len(retired) > 0 {
+			log.Info("kek: recorded retired Root KEK versions", "versions", retired)
+		}
+	}
+	// ADR-0066 1b: resume a rewrapping, verifying, or aborting rotation on start,
+	// in the direction the root_kek_versions row says.
+	if kekLoad.RotationState == "rewrapping" || kekLoad.RotationState == "verifying" || (kekLoad.InFlight != nil && kekLoad.InFlight.State == "aborting") {
+		resumeDone := make(chan struct{})
+		aborting := kekLoad.InFlight != nil && kekLoad.InFlight.State == "aborting"
+		go func() {
+			defer close(resumeDone)
+			if aborting {
+				log.Info("kek: resuming aborting Root KEK rotation at start")
+				if res, err := kekEngine.Abort(ctx, nil); err != nil {
+					log.Error("kek: resumed Root KEK abort did not complete", "error", err)
+				} else {
+					log.Info("kek: resumed Root KEK abort completed", "fromVersion", res.FromVersion, "toVersion", res.ToVersion, "organizationsRewrappedBack", res.OrganizationsRewrappedBack)
+				}
+				return
+			}
+			log.Info("kek: resuming Root KEK rotation at start", "state", kekLoad.RotationState)
+			if res, err := kekEngine.Run(ctx, nil); err != nil {
+				log.Error("kek: resumed Root KEK rotation did not complete", "error", err)
+			} else {
+				log.Info("kek: resumed Root KEK rotation switched", "fromVersion", res.FromVersion, "toVersion", res.ToVersion, "organizationsRewrapped", res.OrganizationsRewrapped)
+			}
+		}()
+		defer func() { cancel(); <-resumeDone }()
+	}
 	// The Security Control report summary (feature-parity decision 10):
 	// every minute, each hour's report counts become audit events once the
 	// hour has been over for 10 minutes. A stop ends it before the
@@ -700,7 +749,7 @@ func serve(opts Options, h *hooks) int {
 	if !inImage() {
 		upgradeRequests = &upgraderequests.Service{
 			DataDir: cfg.DataDir, ConfigDir: configDir, Version: buildinfo.Version, Writer: writer, Approvals: approvals,
-			Installation: (&backend{store: store, rootKEK: rootKEK}).InstallationID, Preflight: preflightOf(env, configDir, buildinfo.Version),
+			Installation: (&backend{store: store, rootKEK: rootKEK, rootKeys: rootKeys}).InstallationID, Preflight: preflightOf(env, configDir, buildinfo.Version),
 			Announce: hub.Announce, Now: time.Now, Log: log,
 		}
 		watchDone := make(chan struct{})
