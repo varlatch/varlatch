@@ -1587,7 +1587,7 @@ CREATE INDEX entry_links_environment ON entry_links (environment_id, created_at)
 CREATE INDEX entry_links_requested_by ON entry_links (requested_by, created_at);
 CREATE INDEX entry_links_expires ON entry_links (expires_at);
 
--- Webhook URLs under the Organization KEK: Go only, schema version 8. A
+-- Webhook URLs under the Organization KEK: Go only, schema version 9. A
 -- URL may carry a token in its path or query, so it rests sealed as its
 -- signing secret does (envelope purpose webhook-url, bound to the
 -- Organization and the webhook). varlatchd writes both at once; every

@@ -43,7 +43,7 @@ const (
 	PurposeOAuthAccessToken  = "oauth-access-token"
 	PurposeOAuthRefreshToken = "oauth-refresh-token"
 	PurposeOAuthVerifier     = "oauth-verifier"
-	// varlatchd's own, since schema version 8: a webhook's URL (org KEK),
+	// varlatchd's own, since schema version 9: a webhook's URL (org KEK),
 	// which may carry a token.
 	PurposeWebhookURL = "webhook-url"
 )

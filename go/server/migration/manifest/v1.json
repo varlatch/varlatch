@@ -61,7 +61,7 @@
     ]
   },
   "target": {
-    "schemaVersion": 8
+    "schemaVersion": 9
   },
   "foreignKeys": "The schema's foreign keys form cycles (identities and organization_deletions refer to each other), so no table order satisfies them all: tables are listed by name, the import defers foreign keys and checks every one before it commits.",
   "tables": [
@@ -1184,7 +1184,7 @@
       "schema_version": "Written by the import: the target schema version above."
     },
     "columns": {
-      "webhooks.url_envelope": "The webhook's URL sealed under the Organization KEK (envelope purpose webhook-url), schema version 8: varlatchd's own. An import leaves it NULL and varlatchd seals it from url when it starts; a reverse carries url, which this release keeps filled, and not the envelope."
+      "webhooks.url_envelope": "The webhook's URL sealed under the Organization KEK (envelope purpose webhook-url), schema version 9: varlatchd's own. An import leaves it NULL and varlatchd seals it from url when it starts; a reverse carries url, which this release keeps filled, and not the envelope."
     }
   },
   "transformations": [

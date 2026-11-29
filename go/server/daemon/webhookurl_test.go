@@ -23,9 +23,9 @@ import (
 	"github.com/varlatch/varlatch/go/server/write"
 )
 
-// The release before schema 8 (0.51.0, schema 7) reads and writes webhooks
+// The release before schema 9 (0.51.0, schema 7) reads and writes webhooks
 // with these statements (its queries/webhooks.sql): url only. After a
-// rollback it runs them on the schema-8 database, which it may open
+// rollback it runs them on the schema-9 database, which it may open
 // (compatible from 1).
 const (
 	previousListWebhooks = `SELECT id, organization_id, url, event_types, created_at, revoked_at, failure_count, last_attempt_at, last_status, version, updated_at
@@ -136,16 +136,18 @@ func sealedAll(t *testing.T, in install, org string, all map[string][2]sql.NullS
 	return true
 }
 
-// Schema 8 is rollback-safe for webhook URLs. A database of the release
-// before (schema 7) is upgraded at start in the image, and its URLs sealed
-// at start; url stays filled, so the release before, rolled back to, reads
-// the same webhooks with its own statements and writes them; rolled
-// forward again, varlatchd seals what it wrote (a new webhook, a changed
-// URL) at start, and a start after that writes nothing.
+// Schema 9 is rollback-safe for webhook URLs. A database before step 9
+// (0.51.0 is schema 7; previousSchema stops one step back, before
+// webhooks.url_envelope) is upgraded at start in the image, and its URLs
+// sealed at start; url stays filled, so the release before (0.51.0,
+// schema 7), rolled back to, reads the same webhooks with its own
+// statements and writes them; rolled forward again, varlatchd seals what
+// it wrote (a new webhook, a changed URL) at start, and a start after
+// that writes nothing.
 func TestWebhookURLsAcrossARollback(t *testing.T) {
 	t.Setenv(keyenv.ImageMarker, "varlatchd")
 	if !db.RollbackSafeFrom(db.SchemaVersion - 1) {
-		t.Fatal("schema 8 must be rollback-safe")
+		t.Fatal("schema 9 must be rollback-safe")
 	}
 	in := newInstall(t, "")
 	start(t, in).stop(t)
@@ -164,8 +166,9 @@ func TestWebhookURLsAcrossARollback(t *testing.T) {
 		}
 		org = o.ID
 	})
-	// The release before: schema 7, a webhook as it writes one. Its URL is
-	// on loopback, which the outbound policy refuses without a request.
+	// Before step 9 (same webhooks table as 0.51.0, schema 7), a webhook as
+	// it writes one. Its URL is on loopback, which the outbound policy
+	// refuses without a request.
 	previousSchema(t, in)
 	if _, err := sqlExec(t, in, previousInsertWebhook, "whk_old", org, "http://127.0.0.1:9/old?token=one", nil, "{}", "idn_a", 1, 1, "", 0); err != nil {
 		t.Fatal(err)

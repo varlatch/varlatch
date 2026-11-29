@@ -21,7 +21,7 @@ import (
 )
 
 // A webhook's URL rests sealed under its Organization's KEK (schema
-// version 8, envelope purpose webhook-url, bound to the Organization and
+// version 9, envelope purpose webhook-url, bound to the Organization and
 // the webhook), as its signing secret does: a URL may carry a token in its
 // path or query. This release writes the envelope and the plaintext url
 // column both, in one statement, so the release before it, which reads url

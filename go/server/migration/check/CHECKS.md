@@ -60,7 +60,7 @@ cleared once digested.
 | `audit-export-drain` | `audit_exports.credential_envelope`, state `draining` | Root KEK | `organizationId`, `exportId` |
 | `jwt-signing-key` | `signing_keys.private_key_wrapped` | Root KEK | `keyId` |
 
-One class is varlatchd's own (schema version 8), so no bundle has its
+One class is varlatchd's own (schema version 9), so no bundle has its
 digests: each item is opened and held against the plaintext its row keeps
 beside it, which the rows check holds against the bundle. An import writes
 none (varlatchd seals them from `url` when it starts), so they are met in

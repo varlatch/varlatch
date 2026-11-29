@@ -212,7 +212,7 @@ type OrganizationWebhooksRow struct {
 // ADR-0051 Decision 9, ADR-0057; ADR-0059 step 4.7b). Every time written
 // is varlatchd's clock, passed in. event_types is a JSON array of strings,
 // or NULL for every event. Both forms of the URL are written at once:
-// url and url_envelope (schema version 8); webhooks.URLOf reads them (url
+// url and url_envelope (schema version 9); webhooks.URLOf reads them (url
 // while the envelope is NULL or opens to another URL, never past an
 // envelope that does not open).
 // listWebhooks: the live webhooks, oldest first.

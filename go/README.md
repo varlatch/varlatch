@@ -1490,7 +1490,7 @@ of `<seconds>.<body>` with the webhook's secret).
   bytes) is sealed under the Organization KEK (`webhook-secret`) and shown
   once. `IdempotentProtected` (the claim inside the approval gate) moved
   from server/access to server/security, which both use.
-- **The URL rests sealed too** (schema version 8, Go only,
+- **The URL rests sealed too** (schema version 9, Go only,
   `webhooks/url.go`): `url_envelope`, under the Organization KEK
   (`webhook-url`, bound to the Organization and the webhook). Create and
   update write it and the plaintext `url` in one statement, which the

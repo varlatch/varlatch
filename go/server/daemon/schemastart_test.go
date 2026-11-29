@@ -277,7 +277,7 @@ func readRecorded(t *testing.T, in install) recordedSchema {
 	if err := conn.QueryRow("SELECT version, compatible_from, updated_by_release FROM schema_version").Scan(&r.version, &r.compatibleFrom, &r.updatedBy); err != nil {
 		t.Fatal(err)
 	}
-	// The columns too: a step may add one (schema 8's webhooks.url_envelope).
+	// The columns too: a step may add one (schema 9's webhooks.url_envelope).
 	if err := conn.QueryRow(`SELECT group_concat(entry, ', ') FROM (
 		SELECT type || ' ' || name AS entry FROM sqlite_schema WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\'
 		UNION ALL SELECT 'column ' || m.name || '.' || c.name FROM sqlite_schema m, pragma_table_xinfo(m.name) c
