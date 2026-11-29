@@ -82,9 +82,12 @@ func (s *Service) TestBucket(ctx context.Context) (backup.BucketReport, error) {
 		if o.Manifest.ArchiveID != id {
 			return errors.New("the object holds another archive")
 		}
+		ring := s.keys()
 		candidates := map[int][]byte{}
 		for _, v := range o.Manifest.RequiredKeyVersions {
-			candidates[v] = s.o.RootKEK
+			if k, ok := ring.Key(int64(v)); ok {
+				candidates[v] = k
+			}
 		}
 		if !backup.CheckKeys(o.Manifest, candidates) {
 			return errors.New("the Root KEK does not open its canary")

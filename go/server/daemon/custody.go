@@ -147,8 +147,9 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 	// verifyRecovered checks a recovered key against the installation's
 	// canary and every root_kek_versions canary (ADR-0066 1b/1d: restoring a
 	// lost pending/aborting root-kek-next or a retired key for an old archive);
-	// a fresh host gets a warning.
-	verifyRecovered := func(key []byte, label string) error {
+	// a fresh host gets a warning. It refuses to overwrite the configured
+	// active root_kek_file with a non-active version (P3-d).
+	verifyRecovered := func(key []byte, label, outPath string) error {
 		inst, err := installationCanary(cfg)
 		if err != nil || inst.id == "" {
 			fmt.Fprintf(stderr, "WARNING: could not reach the database to verify the %s against the installation canary. Run `admin kek verify` once the database is restored.\n", label)
@@ -160,6 +161,12 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 		}
 		for _, vc := range inst.versions {
 			if envelope.VerifyCanary(key, vc.canary, inst.id) {
+				if vc.state != "active" {
+					if sameFilePath(outPath, cfg.RootKEKFile) {
+						return fmt.Errorf("refusing to overwrite the configured active Root KEK file (%s) with non-active Root KEK version %d (%s); write to a different path (for example root-kek-next or a restore path)", cfg.RootKEKFile, vc.version, vc.state)
+					}
+					fmt.Fprintf(stderr, "WARNING: %s matches non-active Root KEK version %d (%s), not the installation's active Root KEK.\n", label, vc.version, vc.state)
+				}
 				fmt.Fprintf(stdout, "%s verified against Root KEK version %d (%s).\n", label, vc.version, vc.state)
 				return nil
 			}
@@ -242,7 +249,7 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 			return fail(err.Error())
 		}
 		defer clear(key)
-		if err := verifyRecovered(key, "restored KEK"); err != nil {
+		if err := verifyRecovered(key, "restored KEK", out); err != nil {
 			return fail(err.Error())
 		}
 		if err := writeKey(out, key); err != nil {
@@ -290,7 +297,7 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 			return fail(err.Error())
 		}
 		defer clear(key)
-		if err := verifyRecovered(key, "combined KEK"); err != nil {
+		if err := verifyRecovered(key, "combined KEK", out); err != nil {
 			return fail(err.Error())
 		}
 		if err := writeKey(out, key); err != nil {
@@ -477,4 +484,21 @@ func installationCanary(cfg *config.Config) (canaryOf, error) {
 		}
 	}
 	return c, nil
+}
+
+func sameFilePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA == nil && errB == nil && filepath.Clean(absA) == filepath.Clean(absB) {
+		return true
+	}
+	if stA, errA := os.Stat(a); errA == nil {
+		if stB, errB := os.Stat(b); errB == nil {
+			return os.SameFile(stA, stB)
+		}
+	}
+	return false
 }

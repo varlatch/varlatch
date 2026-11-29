@@ -104,7 +104,7 @@ func runSchema(cfg *config.Config, rest []string, stdout, stderr io.Writer) int 
 		if cmd == "upgrade" {
 			return fail(ExitFailure, "there is no database at %s: nothing to upgrade (varlatchd creates it when it first starts)", path)
 		}
-		return printSchemaStatus(stdout, asJSON, cfg, binary, nil, kek.Status{})
+		return printSchemaStatus(stdout, asJSON, cfg, binary, nil, kek.Status{}, nil)
 	}
 	if cmd == "status" {
 		d, err := readSchema(path)
@@ -112,11 +112,21 @@ func runSchema(cfg *config.Config, rest []string, stdout, stderr io.Writer) int 
 			return fail(ExitFailure, "%v", err)
 		}
 		var kst kek.Status
-		if conn, err := openReadOnly(cfg); err == nil && conn != nil {
-			kst, _ = kek.ReadStatus(context.Background(), conn, cfg.RootKEKFile, cfg.NextRootKEKFile(), kekRotateHost().dropInPresent())
+		var kerr error
+		conn, oerr := openReadOnly(cfg)
+		switch {
+		case oerr != nil:
+			kerr = oerr
+		case conn == nil:
+			kerr = errors.New("database is no longer readable")
+		default:
+			kst, kerr = kek.ReadStatus(context.Background(), conn, cfg.RootKEKFile, cfg.NextRootKEKFile(), kekRotateHost().dropInPresent())
 			_ = conn.Close()
+			if errors.Is(kerr, sql.ErrNoRows) {
+				kerr = nil
+			}
 		}
-		return printSchemaStatus(stdout, asJSON, cfg, binary, d, kst)
+		return printSchemaStatus(stdout, asJSON, cfg, binary, d, kst, kerr)
 	}
 	if database != "" {
 		if copied, done := upgradeCopy(cfg, database, asJSON, binary, stdout, stderr); done {
@@ -195,6 +205,8 @@ type identityJSON struct {
 	// Root KEK version and open-rotation status (ADR-0066 1e).
 	RootKEKVersion     int64  `json:"rootKekVersion,omitempty"`
 	KeyRotationOpen    bool   `json:"keyRotationOpen,omitempty"`
+	KeyRotationStatus  string `json:"keyRotationStatus,omitempty"`
+	KeyRotationError   string `json:"keyRotationError,omitempty"`
 	KeyRotationSummary string `json:"keyRotationSummary,omitempty"`
 }
 
@@ -226,9 +238,17 @@ func readIdentity(cfg *config.Config, path string) (id identityJSON, err error) 
 		nextPath = cfg.NextRootKEKFile()
 		dropIn = kekRotateHost().dropInPresent()
 	}
-	if kst, err := kek.ReadStatus(context.Background(), conn, primaryPath, nextPath, dropIn); err == nil && kst.Open {
+	kst, kerr := kek.ReadStatus(context.Background(), conn, primaryPath, nextPath, dropIn)
+	switch {
+	case kerr != nil:
+		id.KeyRotationStatus = "unknown"
+		id.KeyRotationError = kerr.Error()
+	case kst.Open:
 		id.KeyRotationOpen = true
+		id.KeyRotationStatus = "open"
 		id.KeyRotationSummary = kst.NextAction
+	default:
+		id.KeyRotationStatus = "idle"
 	}
 	return id, nil
 }
@@ -258,14 +278,23 @@ func readSchema(path string) (*databaseJSON, error) {
 	return &d, nil
 }
 
-func printSchemaStatus(stdout io.Writer, asJSON bool, cfg *config.Config, binary schemaJSON, d *databaseJSON, kst kek.Status) int {
+func printSchemaStatus(stdout io.Writer, asJSON bool, cfg *config.Config, binary schemaJSON, d *databaseJSON, kst kek.Status, kerr error) int {
 	dataDir := cfg.DataDir
 	opens := d == nil || d.SchemaVersion == binary.SchemaVersion || d.SchemaVersion > binary.SchemaVersion && d.CompatibleFrom <= binary.SchemaVersion
 	needsUpgrade := d != nil && d.SchemaVersion < binary.SchemaVersion
 	if asJSON {
-		var rotSummary string
-		if kst.Open {
-			rotSummary = kst.NextAction
+		var rotStatus, rotErr, rotSummary string
+		if d != nil {
+			switch {
+			case kerr != nil:
+				rotStatus = "unknown"
+				rotErr = kerr.Error()
+			case kst.Open:
+				rotStatus = "open"
+				rotSummary = kst.NextAction
+			default:
+				rotStatus = "idle"
+			}
 		}
 		return printJSON(stdout, io.Discard, "", struct {
 			Binary             schemaJSON    `json:"binary"`
@@ -275,8 +304,10 @@ func printSchemaStatus(stdout io.Writer, asJSON bool, cfg *config.Config, binary
 			DataDir            string        `json:"dataDir"`
 			RootKEKVersion     int64         `json:"rootKekVersion,omitempty"`
 			KeyRotationOpen    bool          `json:"keyRotationOpen,omitempty"`
+			KeyRotationStatus  string        `json:"keyRotationStatus,omitempty"`
+			KeyRotationError   string        `json:"keyRotationError,omitempty"`
 			KeyRotationSummary string        `json:"keyRotationSummary,omitempty"`
-		}{binary, d, opens, needsUpgrade, dataDir, kst.ActiveVersion, kst.Open, rotSummary})
+		}{binary, d, opens, needsUpgrade, dataDir, kst.ActiveVersion, kst.Open, rotStatus, rotErr, rotSummary})
 	}
 	fmt.Fprintf(stdout, "This varlatchd: schema version %d; a database it writes opens in varlatchd of schema %d and later.\n", binary.SchemaVersion, binary.CompatibleFrom)
 	switch {

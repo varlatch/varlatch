@@ -28,6 +28,12 @@ const ManifestVersion = 2
 // amendment 4; go-step7.md O1).
 const LastTypeScriptRelease = "0.23.1"
 
+// RootKEKRotationSchemaVersion is the database schema version that introduced
+// Root KEK rotation (ADR-0066 Decision 1a, `root_kek_versions`). Rolling back
+// past this schema on a rotated installation (root_kek_version > 1) triggers
+// the ADR-0066 1e warning.
+const RootKEKRotationSchemaVersion int64 = 10
+
 // RollbackWindowNotice is what `varlatch upgrade` says before upgrading to a
 // release that ends the migration's rollback window.
 const RollbackWindowNotice = "This release ends the migration's rollback window: after it, `varlatch migrate --rollback` can no longer return this installation to the TypeScript release (" + LastTypeScriptRelease + "). Its data stays; only the way back goes."

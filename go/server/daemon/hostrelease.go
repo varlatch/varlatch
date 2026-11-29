@@ -77,6 +77,8 @@ type statusJSON struct {
 	// Root KEK version and open-rotation status (ADR-0066 1e).
 	RootKEKVersion     int64  `json:"rootKekVersion,omitempty"`
 	KeyRotationOpen    bool   `json:"keyRotationOpen,omitempty"`
+	KeyRotationStatus  string `json:"keyRotationStatus,omitempty"`
+	KeyRotationError   string `json:"keyRotationError,omitempty"`
 	KeyRotationSummary string `json:"keyRotationSummary,omitempty"`
 }
 
@@ -120,11 +122,20 @@ func runStatus(ctx context.Context, env *hostEnv, rest []string, stdout, stderr 
 		if id, err := (&backend{store: env.store, rootKEK: env.rootKEK, rootKeys: env.rootKeys}).InstallationID(ctx); err == nil {
 			st.Installation = id
 		}
-		if kst, err := kek.ReadStatus(ctx, env.store.Reader(), env.cfg.RootKEKFile, env.cfg.NextRootKEKFile(), kekRotateHost().dropInPresent()); err == nil {
+		if env.cfg == nil {
+			st.KeyRotationStatus = "unknown"
+			st.KeyRotationError = "server configuration is unavailable"
+		} else if kst, err := kek.ReadStatus(ctx, env.store.Reader(), env.cfg.RootKEKFile, env.cfg.NextRootKEKFile(), kekRotateHost().dropInPresent()); err != nil {
+			st.KeyRotationStatus = "unknown"
+			st.KeyRotationError = err.Error()
+		} else {
 			st.RootKEKVersion = kst.ActiveVersion
 			if kst.Open {
 				st.KeyRotationOpen = true
+				st.KeyRotationStatus = "open"
 				st.KeyRotationSummary = kst.NextAction
+			} else {
+				st.KeyRotationStatus = "idle"
 			}
 		}
 	}

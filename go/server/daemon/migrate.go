@@ -232,9 +232,13 @@ func runMigrate(cfg *config.Config, rest []string, stdin io.Reader, stdout, stde
 	// database varlatchd holds.
 	var frozen *frozenCopy
 	// ADR-0066 1e: refuse migration operations on a Go installation with an
-	// open or unfinished Root KEK rotation.
+	// open or unfinished Root KEK rotation, failing closed if state cannot be read.
 	if a.sub == "export" || (a.sub == "import" && a.scratch == "") {
-		if conn, err := openReadOnly(cfg); err == nil && conn != nil {
+		conn, err := openReadOnly(cfg)
+		if err != nil {
+			return fail(ExitFailure, "cannot check Root KEK rotation state: %v; nothing was written", err)
+		}
+		if conn != nil {
 			rerr := kek.CheckNoOpenRotation(context.Background(), conn, cfg.RootKEKFile, cfg.NextRootKEKFile(), kekRotateHost().dropInPresent())
 			_ = conn.Close()
 			if rerr != nil {

@@ -80,7 +80,9 @@ func upgradeHost(env *hostEnv, configDir string) func(ctx context.Context) upgra
 			h.Maintenance = true
 		}
 		h.WindowOpen, h.WindowErr = migrationWindowOpen(env.cfg.DataDir, time.Now())
-		if kst, err := kek.ReadStatus(ctx, env.store.Reader(), env.cfg.RootKEKFile, env.cfg.NextRootKEKFile(), kekRotateHost().dropInPresent()); err == nil && kst.Open {
+		if kst, err := kek.ReadStatus(ctx, env.store.Reader(), env.cfg.RootKEKFile, env.cfg.NextRootKEKFile(), kekRotateHost().dropInPresent()); err != nil {
+			h.KeyRotationErr = err
+		} else if kst.Open {
 			h.KeyRotationOpen = true
 			h.KeyRotationSummary = kst.NextAction
 		}

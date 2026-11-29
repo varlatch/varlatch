@@ -176,7 +176,14 @@ func (u *Upgrader) PlanRollback(ctx context.Context) (RollbackPlan, error) {
 	if err != nil {
 		return RollbackPlan{}, err
 	}
-	if database.KeyRotationOpen {
+	if database.KeyRotationStatus == "unknown" || database.KeyRotationError != "" {
+		detail := database.KeyRotationError
+		if detail == "" {
+			detail = "rotation state could not be read"
+		}
+		return RollbackPlan{}, fmt.Errorf("cannot verify Root KEK rotation state (%s); check `varlatchd admin kek rotate status` before rolling back", detail)
+	}
+	if database.KeyRotationOpen || database.KeyRotationStatus == "open" {
 		summary := database.KeyRotationSummary
 		if summary == "" {
 			summary = "finish or abort the Root KEK rotation first"
@@ -185,7 +192,7 @@ func (u *Upgrader) PlanRollback(ctx context.Context) (RollbackPlan, error) {
 	}
 	plan := RollbackPlan{Last: last, Declared: last.DeclaredRollbackSafe, Opens: opens, Migration: migration, database: database}
 	plan.Safe = plan.Declared && plan.Opens
-	if plan.Safe && database.RootKEKVersion > 1 && prevSchema > 0 && prevSchema < 10 {
+	if plan.Safe && database.RootKEKVersion > 1 && prevSchema > 0 && prevSchema < release.RootKEKRotationSchemaVersion {
 		plan.RotatedWarning = fmt.Sprintf(
 			"this installation has rotated its Root KEK (version %d); %s (schema %d) opens existing data under version %d, "+
 				"but any new Organization it creates will be labelled version 1, which blocks %s's backups (and pre-upgrade snapshot) "+

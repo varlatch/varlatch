@@ -120,13 +120,40 @@ func TestDoctorKEKRotationChecksAndArchivesByVersion(t *testing.T) {
 		t.Fatalf("stray next = %+v", rot)
 	}
 
-	// 5. Relabelled orgs at start are reported.
+	// 5. Relabelled orgs at start are reported as informational Pass without hard-coding a version.
 	rep = runWith(&Live{Rotation: &RotationLive{
 		ActiveVersion: 2, State: "idle",
 		Relabelled: []RelabelledOrg{{OrganizationID: "org_r", FromVersion: 1, ToVersion: 2}},
 	}})
 	rot = findCheck(t, rep, "kek.rotation")
-	if rot.Status != Fail || !strings.Contains(rot.Detail, "org_r") {
+	if rot.Status != Pass || !strings.Contains(rot.Detail, "org_r") || strings.Contains(rot.Detail, "0.53.0") {
 		t.Fatalf("relabelled orgs = %+v", rot)
+	}
+
+	// 6. Live == nil without root-kek-next -> Unknown; with root-kek-next -> Fail.
+	rep = runWith(nil)
+	rot = findCheck(t, rep, "kek.rotation")
+	if rot.Status != Unknown {
+		t.Fatalf("offline without root-kek-next = %+v, want Unknown", rot)
+	}
+	nextPath := filepath.Join(dir, "root-kek-next")
+	_ = os.WriteFile(nextPath, []byte("stray"), 0o600)
+	rep = runWith(nil)
+	rot = findCheck(t, rep, "kek.rotation")
+	if rot.Status != Fail || !strings.Contains(rot.Detail, "root-kek-next") {
+		t.Fatalf("offline with root-kek-next = %+v, want Fail", rot)
+	}
+	_ = os.Remove(nextPath)
+
+	// 7. Live != nil but Live.Rotation == nil -> Unknown (never false Pass), surfacing RotationError if set.
+	rep = runWith(&Live{Schema: true, KEK: true, Installation: true, RotationError: "database locked"})
+	rot = findCheck(t, rep, "kek.rotation")
+	if rot.Status != Unknown || !strings.Contains(rot.Detail, "database locked") {
+		t.Fatalf("live with RotationError = %+v, want Unknown with error", rot)
+	}
+	rep = runWith(&Live{Schema: true, KEK: true, Installation: true})
+	rot = findCheck(t, rep, "kek.rotation")
+	if rot.Status != Unknown {
+		t.Fatalf("live with nil Rotation = %+v, want Unknown", rot)
 	}
 }

@@ -87,6 +87,7 @@ func newFixture(t *testing.T, extra string) *fixture {
 	f.in = Inputs{
 		Config: cfg, ConfigPath: f.conf, Now: func() time.Time { return f.now },
 		Live: &Live{Schema: true, KEK: true, Installation: true, InstallationID: "inst_test",
+			Rotation: &RotationLive{ActiveVersion: 1, State: "idle"},
 			Storage:  storage.Metrics{WALBytes: 4 << 20, Truncates: 3, LastTruncate: storage.CheckpointResult{Duration: 30 * time.Millisecond, Trigger: "size"}, MaxTruncate: 40 * time.Millisecond},
 			WALBound: 64 << 20,
 			Custody: &custody.Status{RootKEKVersion: 1, Attestations: map[string]*custody.Attestation{

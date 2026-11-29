@@ -24,18 +24,20 @@ import (
 	"github.com/varlatch/varlatch/go/server/custody"
 	"github.com/varlatch/varlatch/go/server/db/query"
 	"github.com/varlatch/varlatch/go/server/kek"
+	"github.com/varlatch/varlatch/go/server/maintenance"
 	"github.com/varlatch/varlatch/go/server/write"
 )
 
-// TestRollbackTo0520AndRelabelWindow tests ADR-0066 1e:
-//   - upgrade schema 9 -> 10 in image mode (using schemastart's previousSchema helper);
-//   - rotate to version 2 and finish;
-//   - simulate rollback to 0.52.0 creating an Organization wrapped under k2
-//     with default root_kek_version = 1;
+// TestSchema9To10UpgradeAndRelabelWindow tests ADR-0066 1e:
+//   - upgrade schema 9 -> 10 at image start (using schemastart's previousSchema helper);
+//   - rotate v1 -> v2 through the real `admin kek rotate begin|run|finish` CLI;
+//   - simulate a pre-0.53.0 release creating an Organization wrapped under k2
+//     with column default root_kek_version = 1 (running the actual 0.52.0 binary
+//     and image rollback is a 0.53.0 release rehearsal step, not simulated here);
 //   - verify backups refuse with ErrRewraps;
-//   - verify starting a rotation-aware release (or running offline `admin kek relabel`)
-//     relabels it 1 -> 2 and backups succeed again.
-func TestRollbackTo0520AndRelabelWindow(t *testing.T) {
+//   - verify starting a rotation-aware release relabels org_0520 from 1 -> 2,
+//     records installation.kek_version_relabelled, and backups succeed again.
+func TestSchema9To10UpgradeAndRelabelWindow(t *testing.T) {
 	ctx := context.Background()
 	bekFile := filepath.Join(t.TempDir(), "backup-key")
 	if err := os.WriteFile(bekFile, []byte(hex.EncodeToString(envelope.GenerateKey())+"\n"), 0o600); err != nil {
@@ -45,21 +47,323 @@ func TestRollbackTo0520AndRelabelWindow(t *testing.T) {
 	r := start(t, in)
 	r.stop(t)
 
-	// Prove schema 10 rolls back cleanly to schema 9 (0.52.0) and upgrades back
-	// to schema 10 at image start.
+	// Prove schema 10 rolls back cleanly to schema 9 and upgrades back to
+	// schema 10 at image start.
 	previousSchema(t, in)
 	t.Setenv(keyenv.ImageMarker, "1")
 	r = start(t, in)
 	assertReadyz(t, r.addr)
 	r.stop(t)
 
-	// Rotate from v1 to v2 and finish.
-	k1 := readKeyHex(t, in.kekFile)
+	// Switch to fake systemd host for the real begin/run/finish CLI sequence.
+	t.Setenv(keyenv.ImageMarker, "")
+	sysDir := t.TempDir()
+	unitPath := filepath.Join(sysDir, "varlatchd.service")
+	dropInPath := filepath.Join(sysDir, "varlatchd.service.d", "rotation.conf")
+	if err := os.WriteFile(unitPath, []byte("[Unit]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var activeDaemon *running
+	origHost := kekRotateHost
+	t.Cleanup(func() {
+		kekRotateHost = origHost
+		if activeDaemon != nil {
+			activeDaemon.stop(t)
+		}
+	})
+	kekRotateHost = func() *rotationHost {
+		return &rotationHost{
+			unitPath:   unitPath,
+			dropInPath: dropInPath,
+			unitName:   "varlatchd",
+			systemctl: func(args ...string) ([]byte, error) {
+				if len(args) >= 1 && args[0] == "is-active" {
+					if activeDaemon != nil {
+						return nil, nil
+					}
+					return nil, os.ErrNotExist
+				}
+				if len(args) >= 1 && args[0] == "restart" {
+					if activeDaemon != nil {
+						activeDaemon.stop(t)
+						activeDaemon = nil
+					}
+					activeDaemon = start(t, in)
+					return nil, nil
+				}
+				return nil, nil
+			},
+		}
+	}
+
+	activeDaemon = start(t, in)
+	assertReadyz(t, activeDaemon.addr)
+
+	escrowOut := filepath.Join(t.TempDir(), "v2-escrow")
+	var out, errBuf bytes.Buffer
+	if code := Admin([]string{"kek", "rotate", "begin", "--out", escrowOut, "--config", in.conf}, &out, &errBuf); code != ExitOK {
+		t.Fatalf("rotate begin = %d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := Admin([]string{"kek", "rotate", "run", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+		t.Fatalf("rotate run = %d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := Admin([]string{"kek", "rotate", "finish", "--confirm-no-offhost-backup", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+		t.Fatalf("rotate finish = %d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+	activeDaemon.stop(t)
+	activeDaemon = nil
+
+	k2 := readKeyHex(t, in.kekFile)
+
+	// Simulate a pre-0.53.0 release creating an Organization wrapped under k2
+	// with column default root_kek_version = 1.
+	withStore(t, in, func(ctx context.Context, w *write.Writer) {
+		_, env, err := envelope.WrapOrgKEK(k2, "org_0520")
+		if err != nil {
+			t.Fatal(err)
+		}
+		eb, _ := json.Marshal(env)
+		if err := w.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+			_, err := tx.ExecContext(ctx,
+				`INSERT INTO organizations (id, slug, name, wrapped_org_kek) VALUES ('org_0520', 'org-0520', 'Created By Pre-0.53.0', ?)`,
+				string(eb))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// Backup refuses because org_0520 has root_kek_version=1 while installation is 2.
+	store, err := storage.Open(ctx, storage.Options{Path: filepath.Join(in.data, "varlatch.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{DataDir: in.data, RootKEKFile: in.kekFile, BackupKeyFile: bekFile, BackupKeep: 5}
+	bSvc := backups.New(backups.Options{Config: cfg, Store: store, RootKEK: k2, RootKeys: envelope.NewKeyRing(2, k2), SealRate: -1, Snapshot: storage.Unpaced})
+	if _, err := bSvc.Run(ctx); !errors.Is(err, backups.ErrRewraps) {
+		_ = store.Close()
+		t.Fatalf("backup with mislabelled org = %v, want ErrRewraps", err)
+	}
+	_ = store.Close()
+
+	// Starting the rotation-aware release relabels org_0520 from 1 -> 2,
+	// writes installation.kek_version_relabelled, and backups work again.
+	r = start(t, in)
+	assertReadyz(t, r.addr)
+	out.Reset()
+	errBuf.Reset()
+	if code := Admin([]string{"backup", "run", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+		t.Fatalf("backup run after relabel failed: %d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+	r.stop(t)
+
+	// Assert both organizations.root_kek_version == 2 and the audit event.
+	verifyStore, err := storage.Open(ctx, storage.Options{Path: filepath.Join(in.data, "varlatch.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer verifyStore.Close()
+	var orgVer int64
+	if err := verifyStore.Reader().QueryRowContext(ctx, `SELECT root_kek_version FROM organizations WHERE id = 'org_0520'`).Scan(&orgVer); err != nil {
+		t.Fatal(err)
+	}
+	if orgVer != 2 {
+		t.Fatalf("org_0520 root_kek_version = %d, want 2", orgVer)
+	}
+	var auditMeta string
+	if err := verifyStore.Reader().QueryRowContext(ctx, `SELECT metadata FROM audit_events WHERE event_type = 'installation.kek_version_relabelled'`).Scan(&auditMeta); err != nil {
+		t.Fatalf("missing installation.kek_version_relabelled audit event: %v", err)
+	}
+	var meta struct {
+		OrganizationID string `json:"organizationId"`
+		FromVersion    int64  `json:"fromVersion"`
+		ToVersion      int64  `json:"toVersion"`
+	}
+	if err := json.Unmarshal([]byte(auditMeta), &meta); err != nil {
+		t.Fatalf("unmarshal audit metadata %q: %v", auditMeta, err)
+	}
+	if meta.OrganizationID != "org_0520" || meta.FromVersion != 1 || meta.ToVersion != 2 {
+		t.Fatalf("unexpected relabel audit metadata: %+v", meta)
+	}
+}
+
+func TestUpgradeSchemaMigrateGuardsDuringOpenRotation(t *testing.T) {
+	ctx := context.Background()
+	in := newInstall(t, "")
+	r := start(t, in)
+
+	// Idle live status reports keyRotationStatus="idle" and rootKekVersion=1.
+	var out, errBuf bytes.Buffer
+	if code := Admin([]string{"status", "--json", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+		t.Fatalf("admin status idle = %d err=%q", code, errBuf.String())
+	}
+	var liveSt struct {
+		RootKEKVersion     int64  `json:"rootKekVersion"`
+		KeyRotationOpen    bool   `json:"keyRotationOpen"`
+		KeyRotationStatus  string `json:"keyRotationStatus"`
+		KeyRotationSummary string `json:"keyRotationSummary"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &liveSt); err != nil || liveSt.RootKEKVersion != 1 || liveSt.KeyRotationOpen || liveSt.KeyRotationStatus != "idle" {
+		t.Fatalf("unexpected idle status JSON: %s (err=%v)", out.String(), err)
+	}
+	r.stop(t)
+
+	// Put installation into idle+pending v2 state.
 	k2 := envelope.GenerateKey()
 	nextPath := filepath.Join(filepath.Dir(in.kekFile), "root-kek-next")
 	if err := os.WriteFile(nextPath, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	withStore(t, in, func(ctx context.Context, w *write.Writer) {
+		inst, _ := query.New(w.Store.Reader()).GetInstallation(ctx)
+		c2, _ := envelope.NewCanary(k2, inst.ID)
+		c2Raw, _ := json.Marshal(c2)
+		if _, err := kek.BeginRecord(ctx, w, nil, 2, string(c2Raw), "copy", time.Now); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// 1. admin schema upgrade (in-place AND --database <copy>) MUST refuse.
+	out.Reset()
+	errBuf.Reset()
+	if code := Admin([]string{"schema", "upgrade", "--config", in.conf}, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "rotate status") {
+		t.Fatalf("schema upgrade during pending rotation = %d err=%q", code, errBuf.String())
+	}
+	dbCopy := filepath.Join(t.TempDir(), "copy.db")
+	rawDB, err := os.ReadFile(filepath.Join(in.data, "varlatch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dbCopy, rawDB, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := Admin([]string{"schema", "upgrade", "--database", dbCopy, "--config", in.conf}, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "rotate status") {
+		t.Fatalf("schema upgrade --database copy during pending rotation = %d err=%q", code, errBuf.String())
+	}
+
+	// 2. admin schema status --json and admin schema identity --json report open rotation.
+	out.Reset()
+	errBuf.Reset()
+	if code := Admin([]string{"schema", "status", "--json", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+		t.Fatalf("schema status = %d err=%q", code, errBuf.String())
+	}
+	var st struct {
+		RootKEKVersion     int64  `json:"rootKekVersion"`
+		KeyRotationOpen    bool   `json:"keyRotationOpen"`
+		KeyRotationStatus  string `json:"keyRotationStatus"`
+		KeyRotationSummary string `json:"keyRotationSummary"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil || !st.KeyRotationOpen || st.KeyRotationStatus != "open" || st.RootKEKVersion != 1 || st.KeyRotationSummary == "" {
+		t.Fatalf("expected open rotation in schema status: %s", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := Admin([]string{"schema", "identity", "--database", filepath.Join(in.data, "varlatch.db"), "--json", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+		t.Fatalf("schema identity = %d err=%q", code, errBuf.String())
+	}
+	var ident struct {
+		RootKEKVersion     int64  `json:"rootKekVersion"`
+		KeyRotationOpen    bool   `json:"keyRotationOpen"`
+		KeyRotationStatus  string `json:"keyRotationStatus"`
+		KeyRotationSummary string `json:"keyRotationSummary"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &ident); err != nil || !ident.KeyRotationOpen || ident.KeyRotationStatus != "open" || ident.RootKEKVersion != 1 || ident.KeyRotationSummary == "" {
+		t.Fatalf("expected open rotation in schema identity: %s", out.String())
+	}
+
+	// 3. Offline admin migrate export and import refuse during open rotation.
+	out.Reset()
+	errBuf.Reset()
+	if code := Admin([]string{"migrate", "export", "--reverse", "--out", filepath.Join(t.TempDir(), "bundle.tar"), "--config", in.conf}, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "rotate status") {
+		t.Fatalf("migrate export during pending rotation = %d err=%q", code, errBuf.String())
+	}
+	dummyBundle := filepath.Join(t.TempDir(), "in.bundle")
+	_ = os.WriteFile(dummyBundle, []byte("x"), 0o600)
+	out.Reset()
+	errBuf.Reset()
+	if code := Admin([]string{"migrate", "import", "--in", dummyBundle, "--config", in.conf}, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "rotate status") {
+		t.Fatalf("migrate import during pending rotation = %d err=%q", code, errBuf.String())
+	}
+
+	// 4. Live admin status --json, admin migrate barrier, and upgradeHost reflect open rotation.
+	r = start(t, in)
+	out.Reset()
+	errBuf.Reset()
+	if code := Admin([]string{"status", "--json", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+		t.Fatalf("live status = %d err=%q", code, errBuf.String())
+	}
+	liveSt = struct {
+		RootKEKVersion     int64  `json:"rootKekVersion"`
+		KeyRotationOpen    bool   `json:"keyRotationOpen"`
+		KeyRotationStatus  string `json:"keyRotationStatus"`
+		KeyRotationSummary string `json:"keyRotationSummary"`
+	}{}
+	if err := json.Unmarshal(out.Bytes(), &liveSt); err != nil || !liveSt.KeyRotationOpen || liveSt.KeyRotationStatus != "open" || liveSt.KeyRotationSummary == "" {
+		t.Fatalf("expected open rotation in live status JSON: %s", out.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := Admin([]string{"migrate", "barrier", "--id", "mig_0001", "--config", in.conf}, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "rotate status") {
+		t.Fatalf("migrate barrier during pending rotation = %d err=%q", code, errBuf.String())
+	}
+	r.stop(t)
+
+	// 5. upgradeHost wiring: open rotation -> KeyRotationOpen=true; unreadable canary -> KeyRotationErr!=nil.
+	cfg, err := config.Load(in.conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(ctx, storage.Options{Path: cfg.DatabasePath()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k1 := readKeyHex(t, in.kekFile)
+	bSvc := backups.New(backups.Options{Config: cfg, Store: store, RootKEK: k1, RootKeys: envelope.NewKeyRing(1, k1)})
+	env := &hostEnv{cfg: cfg, store: store, rootKEK: k1, rootKeys: envelope.NewKeyRing(1, k1), backups: bSvc, admission: maintenance.Open(cfg.DataDir, nil)}
+	h := upgradeHost(env, filepath.Dir(in.conf))(ctx)
+	if !h.KeyRotationOpen || h.KeyRotationErr != nil || h.KeyRotationSummary == "" {
+		_ = store.Close()
+		t.Fatalf("upgradeHost during pending rotation = %+v", h)
+	}
+	// Close the store so kek.ReadStatus errors -> KeyRotationErr must be set.
+	_ = store.Close()
+	hErr := upgradeHost(env, filepath.Dir(in.conf))(ctx)
+	if hErr.KeyRotationErr == nil {
+		t.Fatalf("upgradeHost with closed DB should set KeyRotationErr, got %+v", hErr)
+	}
+
+	// 6. Image schemaAtStart refuses schema upgrade when a stray root-kek-next exists.
+	in2 := newInstall(t, "")
+	r2 := start(t, in2)
+	r2.stop(t)
+	previousSchema(t, in2)
+	strayNext := filepath.Join(filepath.Dir(in2.kekFile), "root-kek-next")
+	_ = os.WriteFile(strayNext, []byte(hex.EncodeToString(envelope.GenerateKey())+"\n"), 0o600)
+	t.Setenv(keyenv.ImageMarker, "1")
+	var serveErr bytes.Buffer
+	if code := Serve(Options{ConfigPath: in2.conf, Stderr: &serveErr}); code == ExitOK || !strings.Contains(serveErr.String(), "rotate status") {
+		t.Fatalf("image schemaAtStart during stray root-kek-next = %d stderr=%q", code, serveErr.String())
+	}
+}
+
+func TestCustodyCommandsAcrossRootKEKVersions(t *testing.T) {
+	in := newInstall(t, "")
+	r := start(t, in)
+	r.stop(t)
+
+	k1 := readKeyHex(t, in.kekFile)
+	k2 := envelope.GenerateKey()
+	k3 := envelope.GenerateKey()
+	kRandom := envelope.GenerateKey()
+
+	// Rotate v1 -> v2 (so v1=retired, v2=active) and start pending v3.
 	withStore(t, in, func(ctx context.Context, w *write.Writer) {
 		inst, err := query.New(w.Store.Reader()).GetInstallation(ctx)
 		if err != nil {
@@ -75,121 +379,148 @@ func TestRollbackTo0520AndRelabelWindow(t *testing.T) {
 		if _, err := (&kek.Engine{Writer: w, RootKeys: ring}).Run(ctx, nil); err != nil {
 			t.Fatal(err)
 		}
+		c3, _ := envelope.NewCanary(k3, inst.ID)
+		c3Raw, _ := json.Marshal(c3)
+		if _, err := kek.BeginRecord(ctx, w, nil, 3, string(c3Raw), "copy", time.Now); err != nil {
+			t.Fatal(err)
+		}
 	})
-	_ = os.WriteFile(in.kekFile, []byte(hex.EncodeToString(k2)+"\n"), 0o600)
-	_ = os.Remove(nextPath)
+	// Place k2 in active root_kek_file.
+	if err := os.WriteFile(in.kekFile, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
-	// Simulate 0.52.0 after rollback creating an Organization wrapped under k2
-	// (the one key it knows) with column default root_kek_version = 1.
-	withStore(t, in, func(ctx context.Context, w *write.Writer) {
-		_, env, err := envelope.WrapOrgKEK(k2, "org_0520")
+	writeKey := func(name string, k []byte) string {
+		p := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(p, []byte(hex.EncodeToString(k)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	writeBlob := func(name string, k []byte) (string, string) {
+		blob, err := custody.Export(k, "passphrase-for-test-only")
 		if err != nil {
 			t.Fatal(err)
 		}
-		eb, _ := json.Marshal(env)
-		if err := w.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
-			_, err := tx.ExecContext(ctx,
-				`INSERT INTO organizations (id, slug, name, wrapped_org_kek) VALUES ('org_0520', 'org-0520', 'Created By 0.52.0', ?)`,
-				string(eb))
-			return err
-		}); err != nil {
+		blobPath := filepath.Join(t.TempDir(), name)
+		b, _ := json.Marshal(blob)
+		if err := os.WriteFile(blobPath, b, 0o600); err != nil {
 			t.Fatal(err)
 		}
-	})
-
-	// 0.52.0's backup check sees root_kek_version (1) != installation (2) and refuses with ErrRewraps!
-	store, err := storage.Open(ctx, storage.Options{Path: filepath.Join(in.data, "varlatch.db")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := &config.Config{DataDir: in.data, RootKEKFile: in.kekFile, BackupKeyFile: bekFile, BackupKeep: 5}
-	bSvc := backups.New(backups.Options{Config: cfg, Store: store, RootKEK: k2, RootKeys: envelope.NewKeyRing(2, k2), SealRate: -1, Snapshot: storage.Unpaced})
-	if _, err := bSvc.Run(ctx); !errors.Is(err, backups.ErrRewraps) {
-		_ = store.Close()
-		t.Fatalf("backup with mislabelled org = %v, want ErrRewraps", err)
-	}
-	_ = store.Close()
-
-	// Starting the rotation-aware release relabels org_0520 from 1 -> 2, and backups work again!
-	r = start(t, in)
-	assertReadyz(t, r.addr)
-	var out, errBuf bytes.Buffer
-	if code := Admin([]string{"backup", "run", "--config", in.conf}, &out, &errBuf); code != ExitOK {
-		t.Fatalf("backup run after relabel failed: %d out=%q err=%q", code, out.String(), errBuf.String())
-	}
-	r.stop(t)
-}
-
-func TestUpgradeAndSchemaGuardsDuringOpenRotationAndCustodyRestoreVersion(t *testing.T) {
-	in := newInstall(t, "")
-	r := start(t, in)
-	r.stop(t)
-
-	k1 := readKeyHex(t, in.kekFile)
-	k2 := envelope.GenerateKey()
-	nextPath := filepath.Join(filepath.Dir(in.kekFile), "root-kek-next")
-	if err := os.WriteFile(nextPath, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	withStore(t, in, func(ctx context.Context, w *write.Writer) {
-		inst, _ := query.New(w.Store.Reader()).GetInstallation(ctx)
-		c2, _ := envelope.NewCanary(k2, inst.ID)
-		c2Raw, _ := json.Marshal(c2)
-		if _, err := kek.BeginRecord(ctx, w, nil, 2, string(c2Raw), "copy", time.Now); err != nil {
+		passPath := filepath.Join(t.TempDir(), name+".pass")
+		if err := os.WriteFile(passPath, []byte("passphrase-for-test-only\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-	})
-
-	// 1. admin schema upgrade MUST refuse while pending rotation is open.
-	var out, errBuf bytes.Buffer
-	if code := Admin([]string{"schema", "upgrade", "--config", in.conf}, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "rotate status") {
-		t.Fatalf("schema upgrade during pending rotation = %d err=%q", code, errBuf.String())
+		return blobPath, passPath
 	}
 
-	// 2. admin schema status --json reports keyRotationOpen: true.
-	out.Reset()
-	errBuf.Reset()
-	if code := Admin([]string{"schema", "status", "--json", "--config", in.conf}, &out, &errBuf); code != ExitOK {
-		t.Fatalf("schema status = %d err=%q", code, errBuf.String())
-	}
-	var st struct {
-		KeyRotationOpen bool `json:"keyRotationOpen"`
-	}
-	if err := json.Unmarshal(out.Bytes(), &st); err != nil || !st.KeyRotationOpen {
-		t.Fatalf("expected keyRotationOpen=true in schema status: %s", out.String())
-	}
-
-	// 3. admin kek restore verifies a pending key (k2) against root_kek_versions!
-	blob, err := custody.Export(k2, "passphrase-for-test-only")
-	if err != nil {
-		t.Fatal(err)
-	}
-	blobPath := filepath.Join(t.TempDir(), "v2.json")
-	blobBytes, _ := json.Marshal(blob)
-	_ = os.WriteFile(blobPath, blobBytes, 0o600)
-	passFile := filepath.Join(t.TempDir(), "pass")
-	_ = os.WriteFile(passFile, []byte("passphrase-for-test-only\n"), 0o600)
-	restoredPath := filepath.Join(t.TempDir(), "restored-v2")
-	out.Reset()
-	errBuf.Reset()
-	if code := Admin([]string{"kek", "restore", "--in", blobPath, "--out", restoredPath, "--passphrase-file", passFile, "--config", in.conf}, &out, &errBuf); code != ExitOK {
-		t.Fatalf("admin kek restore of pending v2 failed: %d out=%q err=%q", code, out.String(), errBuf.String())
-	}
-	if !strings.Contains(out.String(), "version 2") {
-		t.Fatalf("expected restore output to name version 2: %q", out.String())
+	// 1. admin kek verify: active (v2), pending (v3), retired (v1) pass; random fails.
+	for _, tc := range []struct {
+		name      string
+		key       []byte
+		wantOK    bool
+		wantSubst string
+	}{
+		{"active v2", k2, true, "matches this installation"},
+		{"pending v3", k3, true, "version 3"},
+		{"retired v1", k1, true, "version 1"},
+		{"random key", kRandom, false, "verification failed"},
+	} {
+		t.Run("verify/"+tc.name, func(t *testing.T) {
+			p := writeKey("k", tc.key)
+			var out, errBuf bytes.Buffer
+			code := Admin([]string{"kek", "verify", "--file", p, "--config", in.conf}, &out, &errBuf)
+			if tc.wantOK {
+				if code != ExitOK || !strings.Contains(out.String(), tc.wantSubst) {
+					t.Fatalf("verify %s = %d out=%q err=%q", tc.name, code, out.String(), errBuf.String())
+				}
+			} else if code == ExitOK || !strings.Contains(errBuf.String(), tc.wantSubst) {
+				t.Fatalf("verify %s = %d out=%q err=%q, want failure %q", tc.name, code, out.String(), errBuf.String(), tc.wantSubst)
+			}
+		})
 	}
 
-	// 4. Image schemaAtStart refuses schema upgrade when a stray root-kek-next exists.
-	in2 := newInstall(t, "")
-	r2 := start(t, in2)
-	r2.stop(t)
-	previousSchema(t, in2)
-	strayNext := filepath.Join(filepath.Dir(in2.kekFile), "root-kek-next")
-	_ = os.WriteFile(strayNext, []byte(hex.EncodeToString(envelope.GenerateKey())+"\n"), 0o600)
-	t.Setenv(keyenv.ImageMarker, "1")
-	var serveErr bytes.Buffer
-	if code := Serve(Options{ConfigPath: in2.conf, Stderr: &serveErr}); code == ExitOK || !strings.Contains(serveErr.String(), "rotate status") {
-		t.Fatalf("image schemaAtStart during stray root-kek-next = %d stderr=%q", code, serveErr.String())
+	// 2. admin kek restore:
+	//    - refuses overwriting active root_kek_file with non-active version (v1 retired or v3 pending)
+	//    - succeeds writing non-active version to a separate path, warning on stderr
+	//    - succeeds for active v2
+	//    - refuses random key
+	for _, tc := range []struct {
+		name     string
+		key      []byte
+		toActive bool
+		wantOK   bool
+		wantOut  string
+		wantErr  string
+	}{
+		{"retired v1 to active path refused", k1, true, false, "", "refusing to overwrite"},
+		{"pending v3 to active path refused", k3, true, false, "", "refusing to overwrite"},
+		{"retired v1 to other path warns", k1, false, true, "version 1", "non-active Root KEK version 1"},
+		{"pending v3 to other path warns", k3, false, true, "version 3", "non-active Root KEK version 3"},
+		{"active v2 to other path clean", k2, false, true, "verified against the installation canary", ""},
+		{"random key refused", kRandom, false, false, "", "does not match"},
+	} {
+		t.Run("restore/"+tc.name, func(t *testing.T) {
+			blobPath, passPath := writeBlob("blob.json", tc.key)
+			outPath := filepath.Join(t.TempDir(), "restored")
+			if tc.toActive {
+				outPath = in.kekFile
+			}
+			var out, errBuf bytes.Buffer
+			code := Admin([]string{"kek", "restore", "--in", blobPath, "--out", outPath, "--passphrase-file", passPath, "--config", in.conf}, &out, &errBuf)
+			if tc.wantOK {
+				if code != ExitOK || !strings.Contains(out.String(), tc.wantOut) {
+					t.Fatalf("restore %s = %d out=%q err=%q", tc.name, code, out.String(), errBuf.String())
+				}
+				if tc.wantErr != "" && !strings.Contains(errBuf.String(), tc.wantErr) {
+					t.Fatalf("restore %s stderr=%q, want warning %q", tc.name, errBuf.String(), tc.wantErr)
+				}
+			} else if code == ExitOK || !strings.Contains(errBuf.String(), tc.wantErr) {
+				t.Fatalf("restore %s = %d out=%q err=%q, want failure %q", tc.name, code, out.String(), errBuf.String(), tc.wantErr)
+			}
+		})
 	}
-	_ = k1
+	// Verify active root_kek_file still holds k2 after the refused overwrites.
+	if got := readKeyHex(t, in.kekFile); !bytes.Equal(got, k2) {
+		t.Fatal("active root_kek_file was modified after refused restore")
+	}
+
+	// 3. admin kek combine across active (v2), pending (v3), retired (v1), active overwrite refusal, and random refusal.
+	for _, tc := range []struct {
+		name     string
+		key      []byte
+		toActive bool
+		wantOK   bool
+		wantOut  string
+		wantErr  string
+	}{
+		{"active v2", k2, false, true, "verified against the installation canary", ""},
+		{"pending v3", k3, false, true, "version 3", "non-active Root KEK version 3"},
+		{"retired v1", k1, false, true, "version 1", "non-active Root KEK version 1"},
+		{"retired v1 to active path refused", k1, true, false, "", "refusing to overwrite"},
+		{"random key refused", kRandom, false, false, "", "does not match"},
+	} {
+		t.Run("combine/"+tc.name, func(t *testing.T) {
+			shares, _, err := custody.Split(tc.key, 3, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outPath := filepath.Join(t.TempDir(), "combined")
+			if tc.toActive {
+				outPath = in.kekFile
+			}
+			var out, errBuf bytes.Buffer
+			code := Admin([]string{"kek", "combine", "--out", outPath, "--share", shares[0], "--share", shares[1], "--config", in.conf}, &out, &errBuf)
+			if tc.wantOK {
+				if code != ExitOK || !strings.Contains(out.String(), tc.wantOut) {
+					t.Fatalf("combine %s = %d out=%q err=%q", tc.name, code, out.String(), errBuf.String())
+				}
+				if tc.wantErr != "" && !strings.Contains(errBuf.String(), tc.wantErr) {
+					t.Fatalf("combine %s stderr=%q, want warning %q", tc.name, errBuf.String(), tc.wantErr)
+				}
+			} else if code == ExitOK || !strings.Contains(errBuf.String(), tc.wantErr) {
+				t.Fatalf("combine %s = %d out=%q err=%q, want failure %q", tc.name, code, out.String(), errBuf.String(), tc.wantErr)
+			}
+		})
+	}
 }

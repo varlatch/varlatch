@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -112,46 +113,124 @@ func TestBackupAndRestoreAcrossRootKEKRotation(t *testing.T) {
 	}
 	ring.SetKey(2, k2)
 	ring.UpdateRotation(1, 2, 0, "idle", false, false)
-	if _, err := svc.Run(ctx); err != nil {
+	resPending, err := svc.Run(ctx)
+	if err != nil {
 		t.Fatalf("backup during idle+pending failed: %v", err)
 	}
+	// Restore the archive taken during idle+pending: k1 succeeds, k2 fails.
+	rDirPending := filepath.Join(t.TempDir(), "restore-pending")
+	_ = os.MkdirAll(rDirPending, 0o700)
+	if _, err := Restore(ctx, &config.Config{DataDir: rDirPending}, resPending.Path, bek, k2, time.Now); err == nil {
+		t.Fatal("idle+pending archive restored with k2")
+	}
+	if _, err := Restore(ctx, &config.Config{DataDir: rDirPending}, resPending.Path, bek, k1, time.Now); err != nil {
+		t.Fatalf("idle+pending archive failed to restore with k1: %v", err)
+	}
+
+	// Backup refuses when BEK equals the pending key (k2) in the ring.
+	bekPendingFile := filepath.Join(dir, "bek-equals-pending")
+	if err := os.WriteFile(bekPendingFile, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.BackupKeyFile = bekPendingFile
+	if _, err := svc.Run(ctx); err == nil {
+		t.Fatal("backup accepted BEK equal to pending Root KEK k2")
+	}
+	cfg.BackupKeyFile = bekFile
 
 	// 3. During rewrapping, backup MUST refuse with ErrRotation.
-	stopErr := errors.New("pause")
-	eng := &kek.Engine{
-		Writer:           w,
-		RootKeys:         ring,
-		AfterStartRewrap: func() error { return stopErr },
-	}
-	if _, err := eng.Run(ctx, nil); !errors.Is(err, stopErr) {
-		t.Fatalf("expected pause in rewrapping, got %v", err)
+	eng := &kek.Engine{Writer: w, RootKeys: ring}
+	rewrapCtx, cancelRewrap := context.WithCancel(ctx)
+	if _, err := eng.Run(rewrapCtx, func(p kek.Progress) {
+		if p.Phase == "rewrapping" {
+			cancelRewrap()
+		}
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancel in rewrapping, got %v", err)
 	}
 	if _, err := svc.Run(ctx); !errors.Is(err, ErrRotation) {
 		t.Fatalf("backup during rewrapping = %v, want ErrRotation", err)
 	}
 
 	// 4. During verifying, backup MUST refuse with ErrRotation.
-	eng2 := &kek.Engine{
-		Writer:           w,
-		RootKeys:         ring,
-		AfterVerifyState: func() error { return stopErr },
-	}
-	if _, err := eng2.Run(ctx, nil); !errors.Is(err, stopErr) {
-		t.Fatalf("expected pause in verifying, got %v", err)
+	verifyCtx, cancelVerify := context.WithCancel(ctx)
+	if _, err := eng.Run(verifyCtx, func(p kek.Progress) {
+		if p.Phase == "verifying" {
+			cancelVerify()
+		}
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancel in verifying, got %v", err)
 	}
 	if _, err := svc.Run(ctx); !errors.Is(err, ErrRotation) {
 		t.Fatalf("backup during verifying = %v, want ErrRotation", err)
 	}
 
 	// 5. Complete switch to v2 (k1 still retired in ring, before finish!).
-	if _, err := (&kek.Engine{Writer: w, RootKeys: ring}).Run(ctx, nil); err != nil {
+	if _, err := eng.Run(ctx, nil); err != nil {
 		t.Fatalf("switch to v2 failed: %v", err)
 	}
+
+	// Backup refuses when BEK equals the retired key (k1) still in the ring.
+	bekRetiredFile := filepath.Join(dir, "bek-equals-retired")
+	if err := os.WriteFile(bekRetiredFile, []byte(hex.EncodeToString(k1)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.BackupKeyFile = bekRetiredFile
+	if _, err := svc.Run(ctx); err == nil {
+		t.Fatal("backup accepted BEK equal to retired Root KEK k1")
+	}
+	cfg.BackupKeyFile = bekFile
 
 	// 6. Backup right after switch succeeds under v2 (using RootKeys, even though Options.RootKEK was k1!).
 	resV2, err := svc.Run(ctx)
 	if err != nil {
 		t.Fatalf("backup after switch under v2 failed: %v", err)
+	}
+
+	// 6b. TestBucket right after in-process switch ALSO uses RootKeys (not stale Options.RootKEK k1!).
+	s3Stub := &fakeS3{objects: map[string][]byte{}}
+	s3Srv := httptest.NewServer(s3Stub)
+	defer s3Srv.Close()
+	confDir := filepath.Join(dir, "bucket-conf")
+	if err := os.MkdirAll(confDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(confDir, "destinations.json"), []byte(`{"offsite":{"endpoint":"`+s3Srv.URL+`","region":"us-east-1","bucket":"b","writeCredentialsFile":"write.json"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(confDir, "write.json"), []byte(`{"accessKeyId":"AKIDTEST","secretAccessKey":"not-a-secret"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.BackupDestination = "offsite"
+	cfg.BackupDestinationsFile = filepath.Join(confDir, "destinations.json")
+	brep, err := svc.TestBucket(ctx)
+	if err != nil || !brep.Delivery.OK || !brep.Recoverability.OK {
+		t.Fatalf("TestBucket after in-process switch = %+v, err=%v", brep, err)
+	}
+
+	// 6c. During an aborting rotation, backup MUST refuse with ErrRotation.
+	k3 := envelope.GenerateKey()
+	c3, _ := envelope.NewCanary(k3, instID)
+	c3Raw, _ := json.Marshal(c3)
+	if _, err := kek.BeginRecord(ctx, w, nil, 3, string(c3Raw), "copy", time.Now); err != nil {
+		t.Fatal(err)
+	}
+	ring.SetKey(3, k3)
+	if err := store.Write(ctx, func(tx *storage.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE root_kek_versions SET state = 'aborting' WHERE version = 3`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Run(ctx); !errors.Is(err, ErrRotation) {
+		t.Fatalf("backup during aborting row = %v, want ErrRotation", err)
+	}
+	// Clean up aborting row so remaining assertions stay self-contained.
+	if err := store.Write(ctx, func(tx *storage.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM root_kek_versions WHERE version = 3`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	// 7. Restore v1 archive: succeeds with k1, fails with k2.
@@ -172,5 +251,53 @@ func TestBackupAndRestoreAcrossRootKEKRotation(t *testing.T) {
 	}
 	if _, err := Restore(ctx, &config.Config{DataDir: rDir2}, resV2.Path, bek, k2, time.Now); err != nil {
 		t.Fatalf("v2 archive failed to restore with k2: %v", err)
+	}
+}
+
+func TestBackupPreSchema10SnapshotFallback(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "data")
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bekKey := envelope.GenerateKey()
+	bekFile := filepath.Join(dir, "backup-key")
+	if err := os.WriteFile(bekFile, []byte(hex.EncodeToString(bekKey)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Listen: "127.0.0.1:0", DataDir: dataDir, BackupKeyFile: bekFile, BackupKeep: 5}
+	store, err := storage.Open(ctx, storage.Options{Path: cfg.DatabasePath()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := db.Init(ctx, store, "0.52.0-test"); err != nil {
+		t.Fatal(err)
+	}
+	instID := "inst_pre10_000000000000000001"
+	k1 := envelope.GenerateKey()
+	c1, _ := envelope.NewCanary(k1, instID)
+	c1Raw, _ := json.Marshal(c1)
+	if err := store.Write(ctx, func(tx *storage.Tx) error {
+		if err := query.New(tx).CreateInstallation(ctx, query.CreateInstallationParams{ID: instID, KekCanary: string(c1Raw)}); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DROP TABLE root_kek_versions`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(Options{
+		Config:   cfg,
+		Store:    store,
+		RootKEK:  k1,
+		RootKeys: envelope.NewKeyRing(1, k1),
+		SealRate: -1,
+		Snapshot: storage.Unpaced,
+	})
+	if _, err := svc.Run(ctx); err != nil {
+		t.Fatalf("backup on pre-schema-10 DB (no root_kek_versions table) failed: %v", err)
 	}
 }

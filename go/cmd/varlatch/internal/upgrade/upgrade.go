@@ -398,6 +398,8 @@ func (u *Upgrader) Inspect(ctx context.Context) (Installed, error) {
 		Opens              bool   `json:"opens"`
 		DataDir            string `json:"dataDir"`
 		KeyRotationOpen    bool   `json:"keyRotationOpen"`
+		KeyRotationStatus  string `json:"keyRotationStatus"`
+		KeyRotationError   string `json:"keyRotationError"`
 		KeyRotationSummary string `json:"keyRotationSummary"`
 	}
 	if err := json.Unmarshal(raw, &st); err != nil || st.DataDir == "" || st.Binary.SchemaVersion < 1 {
@@ -406,7 +408,14 @@ func (u *Upgrader) Inspect(ctx context.Context) (Installed, error) {
 	if st.Database == nil {
 		return Installed{}, fmt.Errorf("there is no database in %s yet: set the installation up (varlatch setup) before an upgrade", st.DataDir)
 	}
-	if st.KeyRotationOpen {
+	if st.KeyRotationStatus == "unknown" || st.KeyRotationError != "" {
+		detail := st.KeyRotationError
+		if detail == "" {
+			detail = "rotation state could not be read"
+		}
+		return Installed{}, fmt.Errorf("cannot verify Root KEK rotation state (%s); check `varlatchd admin kek rotate status` before upgrading", detail)
+	}
+	if st.KeyRotationOpen || st.KeyRotationStatus == "open" {
 		summary := st.KeyRotationSummary
 		if summary == "" {
 			summary = "finish or abort the Root KEK rotation first"
@@ -1478,6 +1487,8 @@ type identity struct {
 	Release            string `json:"release"`
 	RootKEKVersion     int64  `json:"rootKekVersion"`
 	KeyRotationOpen    bool   `json:"keyRotationOpen"`
+	KeyRotationStatus  string `json:"keyRotationStatus"`
+	KeyRotationError   string `json:"keyRotationError"`
 	KeyRotationSummary string `json:"keyRotationSummary"`
 }
 

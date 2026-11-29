@@ -551,16 +551,26 @@ func readMetadata(ctx context.Context, path string) (metadata, error) {
 	}
 	// When root_kek_versions exists (schema 10+), read the active version's
 	// canary straight from it and refuse if an aborting row exists (ADR-0066
-	// Decisions 1a and 1d).
+	// Decisions 1a and 1d). Only a missing table (pre-schema-10 snapshot) falls
+	// back to installation.kek_canary; any other SQL error fails closed.
 	var aborting int
-	if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM root_kek_versions WHERE state = 'aborting'").Scan(&aborting); err == nil {
+	err = conn.QueryRowContext(ctx, "SELECT count(*) FROM root_kek_versions WHERE state = 'aborting'").Scan(&aborting)
+	switch {
+	case err == nil:
 		if aborting > 0 {
 			return m, ErrRotation
 		}
 		var verCanary string
-		if err := conn.QueryRowContext(ctx, "SELECT canary FROM root_kek_versions WHERE version = ?", m.keyVersion).Scan(&verCanary); err == nil && verCanary != "" {
+		err = conn.QueryRowContext(ctx, "SELECT canary FROM root_kek_versions WHERE version = ?", m.keyVersion).Scan(&verCanary)
+		if err == nil && verCanary != "" {
 			canary = verCanary
+		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return m, fmt.Errorf("read root_kek_versions canary for version %d: %w", m.keyVersion, err)
 		}
+	case isNoSuchTableErr(err):
+		// Pre-schema-10 snapshot: use installation.kek_canary read above.
+	default:
+		return m, fmt.Errorf("read root_kek_versions: %w", err)
 	}
 	if err := json.Unmarshal([]byte(canary), &m.canary); err != nil {
 		return m, fmt.Errorf("the snapshot's canary is not an envelope: %w", err)
@@ -569,6 +579,10 @@ func readMetadata(ctx context.Context, path string) (metadata, error) {
 		return m, fmt.Errorf("the snapshot has no schema version: %w", err)
 	}
 	return m, nil
+}
+
+func isNoSuchTableErr(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "no such table")
 }
 
 // Configuration is an archive's configuration.json: the installation's

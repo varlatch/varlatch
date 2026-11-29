@@ -156,8 +156,10 @@ type Live struct {
 	BucketKeyReads  *bool  `json:"bucketKeyReads,omitempty"`
 	BucketKeyDetail string `json:"bucketKeyDetail,omitempty"`
 	// Rotation is the running varlatchd's Root KEK rotation state and any
-	// Organizations relabelled at start (ADR-0066 Decisions 1b and 1e).
-	Rotation *RotationLive `json:"rotation,omitempty"`
+	// Organizations relabelled at start (ADR-0066 Decisions 1b and 1e);
+	// RotationError says why it could not be read.
+	Rotation      *RotationLive `json:"rotation,omitempty"`
+	RotationError string        `json:"rotationError,omitempty"`
 }
 
 // RelabelledOrg is one Organization whose root_kek_version label was updated
@@ -971,7 +973,13 @@ func kekRotation(in Inputs) Check {
 	}
 	r := in.Live.Rotation
 	if r == nil {
-		c.Status, c.Detail = Pass, "no rotation in progress"
+		c.Status = Unknown
+		if in.Live.RotationError != "" {
+			c.Detail = "Root KEK rotation status could not be read: " + in.Live.RotationError
+		} else {
+			c.Detail = "Root KEK rotation status was not reported by varlatchd"
+		}
+		c.Remedy = "Run `varlatchd admin kek rotate status`"
 		return c
 	}
 	var problems, remedies []string
@@ -1001,22 +1009,29 @@ func kekRotation(in Inputs) Check {
 		problems = append(problems, "stray root-kek-next or rotation drop-in found with no pending rotation")
 		remedies = append(remedies, "Run `varlatchd admin kek rotate abort` to remove it")
 	}
+	var relabelledNote string
 	if len(r.Relabelled) > 0 {
 		ids := make([]string, 0, len(r.Relabelled))
 		for _, o := range r.Relabelled {
 			ids = append(ids, fmt.Sprintf("%s (%d->%d)", o.OrganizationID, o.FromVersion, o.ToVersion))
 		}
-		problems = append(problems, fmt.Sprintf("%d Organization(s) were relabelled at last start: %s", len(r.Relabelled), strings.Join(ids, ", ")))
-		remedies = append(remedies, "Inspect `installation.kek_version_relabelled` audit events; if this followed a rollback past 0.53.0, no further action is needed")
+		relabelledNote = fmt.Sprintf("%d Organization(s) were relabelled at last start: %s (inspect `installation.kek_version_relabelled` audit events; if this followed a rollback to an earlier release, no further action is needed)", len(r.Relabelled), strings.Join(ids, ", "))
 	}
 	if len(problems) > 0 {
 		c.Status = Fail
+		if relabelledNote != "" {
+			problems = append(problems, relabelledNote)
+		}
 		c.Detail = strings.Join(problems, "; ")
 		c.Remedy = strings.Join(remedies, "; ")
 		return c
 	}
 	c.Status = Pass
-	c.Detail = fmt.Sprintf("idle on Root KEK version %d", r.ActiveVersion)
+	if relabelledNote != "" {
+		c.Detail = fmt.Sprintf("idle on Root KEK version %d; %s", r.ActiveVersion, relabelledNote)
+	} else {
+		c.Detail = fmt.Sprintf("idle on Root KEK version %d", r.ActiveVersion)
+	}
 	return c
 }
 
