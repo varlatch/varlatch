@@ -146,8 +146,10 @@ func sealedAll(t *testing.T, in install, org string, all map[string][2]sql.NullS
 // that writes nothing.
 func TestWebhookURLsAcrossARollback(t *testing.T) {
 	t.Setenv(keyenv.ImageMarker, "varlatchd")
-	if !db.RollbackSafeFrom(db.SchemaVersion - 1) {
-		t.Fatal("schema 9 must be rollback-safe")
+	// The release before is 0.51.0, schema 7 (go/release/release.json):
+	// an upgrade from it must be one that release can open.
+	if !db.RollbackSafeFrom(7) {
+		t.Fatal("schema 9 must be rollback-safe from 0.51.0's schema 7")
 	}
 	in := newInstall(t, "")
 	start(t, in).stop(t)
