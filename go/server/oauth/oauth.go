@@ -62,8 +62,8 @@ type Service struct {
 	RootKEK  []byte
 	RootKeys *envelope.KeyRing
 	Policy   *outbound.Policy
-	Now     func() time.Time
-	Log     *slog.Logger
+	Now      func() time.Time
+	Log      *slog.Logger
 	// Admit is the maintenance admission (nil for none): a refresh outlives
 	// the request that asked for it, so it enters on its own.
 	Admit func() (leave func(), ok bool)

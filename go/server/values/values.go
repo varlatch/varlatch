@@ -185,14 +185,14 @@ type contractDoc struct {
 
 // State is everything a retrieval read, from one snapshot (CapturedState).
 type State struct {
-	Now        int64 // microseconds: the snapshot's time, the request's only clock
+	Now               int64 // microseconds: the snapshot's time, the request's only clock
 	Org               authz.Organization
 	wrappedKEK        sql.NullString
 	wrappedKEKVersion int64
-	Project    query.LiveProjectRow
-	Env        query.LiveEnvironmentRow
-	revision   *query.ProjectContractRevisionRow
-	contract   *contractDoc
+	Project           query.LiveProjectRow
+	Env               query.LiveEnvironmentRow
+	revision          *query.ProjectContractRevisionRow
+	contract          *contractDoc
 	// Items are the values. Every path that delivers values reads them from
 	// here, so none of them can deliver a seed.
 	Items []Item

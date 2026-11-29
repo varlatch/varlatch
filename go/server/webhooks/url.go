@@ -150,7 +150,9 @@ func (u *URLs) keys() *envelope.KeyRing { return envelope.EnsureKeyRing(u.RootKe
 func NewURLs(rootKEK []byte, db query.DBTX) *URLs { return &URLs{RootKEK: rootKEK, DB: db} }
 
 // NewURLsWithKeys reads URLs in db's snapshot using a multi-version KeyRing.
-func NewURLsWithKeys(keys *envelope.KeyRing, db query.DBTX) *URLs { return &URLs{RootKeys: keys, DB: db} }
+func NewURLsWithKeys(keys *envelope.KeyRing, db query.DBTX) *URLs {
+	return &URLs{RootKeys: keys, DB: db}
+}
 
 // URLReader is NewURLs as the outbound check takes it (outbound.WebhookURLs:
 // that package cannot import this one).
