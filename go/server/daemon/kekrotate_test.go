@@ -356,8 +356,21 @@ func TestKekRotateImageFlow(t *testing.T) {
 	if code := Admin([]string{"kek", "rotate", "finish", "--confirm-no-offhost-backup", "--config", in.conf}, &out, &errBuf); code != ExitOK {
 		t.Fatalf("image finish failed: %d out=%q err=%q", code, out.String(), errBuf.String())
 	}
-	if !strings.Contains(out.String(), "root-kek.new") || !strings.Contains(out.String(), "rm ") {
-		t.Fatalf("image finish did not print host commands: %q", out.String())
+	// One chain: install, check the installed file is the one finish
+	// verified, rename, and only then remove root-kek-next.
+	newPath := in.kekFile + ".new"
+	// Stand in for the install step, so the printed check can run.
+	if err := os.WriteFile(newPath, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := assertHostCheck(t, out.String(), newPath)
+	_ = os.Remove(newPath)
+	wantChain := "  sudo install -m 400 -o 65532 -g 65532 " + nextPath + " " + newPath + " &&\n" +
+		"    " + check + "\n" +
+		"    sudo mv " + newPath + " " + in.kekFile + " &&\n" +
+		"    sudo rm " + nextPath + "\n"
+	if !strings.Contains(out.String(), wantChain) {
+		t.Fatalf("image finish output = %q, want the host commands chained %q", out.String(), wantChain)
 	}
 	r.stop(t)
 

@@ -140,6 +140,16 @@ sudo varlatchd admin kek rotate finish
 4. Restarts `varlatchd` with version N+1 alone and records
    `installation.kek_retired`.
 
+Before it removes anything, `finish` checks that one of the key files holds
+the active version N+1, read again at that moment. If neither `root-kek` nor
+`root-kek-next` does (for example, `root-kek-next` was replaced after you
+checked it), `finish` refuses and removes nothing: not the drop-in, not
+`root-kek-next`. Restore version N+1 from your escrow into `root-kek-next`
+as in the recovery steps under
+[Aborting before the switch](#aborting-before-the-switch) (from step 2), then
+run `finish` again. `abort` refuses the same way before it removes a stray
+`root-kek-next`.
+
 If `finish` fails after step 3 (for example, `systemctl restart` fails),
 re-running `rotate finish` detects that the running service still holds a
 retired key (or is not ready) and restarts it before recording retirement.
@@ -229,15 +239,35 @@ deployment:
    interactive confirmation prompt (`docker exec -it <container> varlatchd admin
    kek rotate finish`) or pass `--confirm-no-offhost-backup`.
 
-8. Run the printed commands on the host in that exact order, replacing `/keys`
-   with your host keys directory path (the block below uses the example path
-   `/srv/varlatch/keys`), then restart the container:
+8. Run the printed command on the host, replacing `/keys` with your host keys
+   directory path (the block below uses the example path
+   `/srv/varlatch/keys`), then restart the container. It is one command: its
+   steps are joined with `&&`, so each runs only if the one before it
+   succeeded. Paste all its lines at once. Copy it from `finish`'s output, not
+   from this page: `<salt>` and `<digest>` stand for the values `finish`
+   prints, which change on every run.
 
    ```sh
-   sudo install -m 400 -o 65532 -g 65532 /srv/varlatch/keys/root-kek-next /srv/varlatch/keys/root-kek.new
-   sudo mv /srv/varlatch/keys/root-kek.new /srv/varlatch/keys/root-kek
-   sudo rm /srv/varlatch/keys/root-kek-next
+   sudo install -m 400 -o 65532 -g 65532 /srv/varlatch/keys/root-kek-next /srv/varlatch/keys/root-kek.new &&
+     { printf %s <salt>; sudo cat /srv/varlatch/keys/root-kek.new; } | sha256sum | grep -q '^<digest> ' &&
+     sudo mv /srv/varlatch/keys/root-kek.new /srv/varlatch/keys/root-kek &&
+     sudo rm /srv/varlatch/keys/root-kek-next
    ```
+
+   The steps install a copy of `root-kek-next` as `root-kek.new`, check that
+   the copy holds exactly the key `finish` just verified opens the active
+   version N+1, rename it over `root-kek`, and only then remove
+   `root-kek-next`. The check hashes a one-time random salt followed by the
+   file, so the printed digest is never a bare hash of the key. If a step
+   fails, nothing after it runs and `root-kek-next` stays in place: run
+   `rotate status`, then `rotate finish` again for a fresh command.
+
+   `finish` checks the key files again before it prints anything. If neither
+   `root-kek` nor `root-kek-next` holds the active version, it refuses and
+   prints no commands: restore version N+1 from your escrow into
+   `root-kek-next` as in the recovery steps under
+   [Aborting before the switch](#aborting-before-the-switch) (from step 2,
+   with the image paths there), then run `finish` again.
 
    When the container starts with `/keys/root-kek` alone, `varlatchd` records
    `installation.kek_retired` automatically. If you re-run `rotate finish`
@@ -248,8 +278,7 @@ deployment:
    `rotate status` and `varlatchd admin doctor` report it; `rotate finish`
    cannot remove it in the image (`/keys` is read-only), so remove it on the
    host (`sudo rm /srv/varlatch/keys/root-kek.new`). If `root-kek-next` is
-   still there, run `rotate finish` again and run the commands it prints, in
-   order, from the first.
+   still there, run `rotate finish` again and run the command it prints.
 
 9. Confirm the rotation is complete:
 
@@ -284,6 +313,68 @@ The same form runs `admin kek rotate abort` (see
 [Aborting before the switch](#aborting-before-the-switch)): run `abort` this
 way only while the container is stopped. `docker inspect -f '{{.Config.Image}}' <container>`
 shows the image the container was created from.
+
+#### Recovering a key from escrow in the image
+
+The image has no writable place for a recovered key: its root file system and
+`/keys` are read-only. To recover a key from passphrase escrow
+(`admin kek restore`) or Shamir shares (`admin kek combine`) on an image-only
+install, run the command in a one-off container with the same image digest,
+user and mounts as above, plus a private host directory mounted read-write at
+`/out` for the output. Make that directory with `mktemp -d` (created
+atomically with a unique name, mode `0700`), and give its `out` subdirectory
+to the image's user:
+
+```sh
+dir=$(sudo mktemp -d /root/kek-recovery.XXXXXXXXXX) && echo "$dir"
+sudo install -d -m 700 -o 65532 -g 65532 "$dir/out"
+```
+
+Note the path it prints: the commands below use `$dir`, and a new shell does
+not have it. `sudo find /root -maxdepth 1 -name 'kek-recovery.*'` lists these
+directories if you lose it.
+
+- **Passphrase escrow:** copy the escrow blob into the directory, then run
+  `restore`. It prompts for the passphrase, so pass `-i` and `-t`:
+
+  ```sh
+  sudo install -m 400 -o 65532 -g 65532 /path/to/kek-escrow.json "$dir/out/kek-escrow.json"
+  docker run --rm -i -t --user 65532:65532 --network none --read-only \
+    -v /srv/varlatch/data:/var/lib/varlatch \
+    -v /srv/varlatch/keys:/keys:ro \
+    -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+    -v "$dir/out":/out \
+    ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek restore --in /out/kek-escrow.json --out /out/root-kek
+  ```
+
+- **Shamir shares:** `combine` reads the shares from stdin, so pass `-i`
+  (it shows no prompt, so `-t` is not needed). Type or paste one share per
+  line, then press Ctrl-D:
+
+  ```sh
+  docker run --rm -i --user 65532:65532 --network none --read-only \
+    -v /srv/varlatch/data:/var/lib/varlatch \
+    -v /srv/varlatch/keys:/keys:ro \
+    -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+    -v "$dir/out":/out \
+    ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek combine --out /out/root-kek
+  ```
+
+Both check the recovered key against the installation's canary and print
+which Root KEK version it is. Then install it into your host keys directory
+with the owner and mode of `root-kek`, under the name the step you are
+following asks for (for the recovery steps below,
+`/srv/varlatch/keys/root-kek-next.restore`):
+
+```sh
+sudo install -m 400 -o 65532 -g 65532 "$dir/out/root-kek" /srv/varlatch/keys/root-kek-next.restore
+```
+
+When you no longer need it, remove the directory with the plain key in it:
+
+```sh
+sudo find "$dir" -type f -exec shred -u {} + && sudo rm -r "$dir"
+```
 
 The server's own messages (for example the reason for an exit 78) are in
 `docker logs <container>`, or in Coolify's logs for the application: the image
@@ -331,12 +422,21 @@ sudo varlatchd admin kek rotate abort
     ```
 
   Either way, then delete the file in your host keys directory (for example
-  `/srv/varlatch/keys`) and start (or restart) the container so `varlatchd`
-  runs on version N alone:
+  `/srv/varlatch/keys`) with the command `abort` prints, and start (or
+  restart) the container so `varlatchd` runs on version N alone. The command
+  deletes `root-kek-next` only if `root-kek` still holds exactly the key
+  `abort` just verified opens version N (copy it from `abort`'s output:
+  `<salt>` and `<digest>` change on every run):
 
   ```sh
-  sudo rm /srv/varlatch/keys/root-kek-next
+  { printf %s <salt>; sudo cat /srv/varlatch/keys/root-kek; } | sha256sum | grep -q '^<digest> ' &&
+    sudo rm /srv/varlatch/keys/root-kek-next
   ```
+
+  If the check fails, nothing is deleted: run `rotate status` before you do
+  anything else. If neither `root-kek` nor `root-kek-next` holds version N,
+  `abort` prints no command and says so; recover version N from your escrow
+  with the recovery steps below.
 
   An aborted key is never registered again: a later `rotate begin` refuses a
   `/keys/root-kek-next` last changed before the abort and asks for a freshly
@@ -345,9 +445,9 @@ sudo varlatchd admin kek rotate abort
   `aborting` (`root-kek-next` holds the active version N and `root-kek` does
   not), `abort` still aborts: on a host it copies version N from
   `root-kek-next` back over `root-kek` before removing `root-kek-next`; in the
-  image it prints the host commands that do the same, in order. On a host, it
-  copies only a `root-kek-next` that still opens the active version when the
-  copy is made.
+  image it prints one host command that does the same, its steps joined with
+  `&&` as in step 8 of the image steps. On a host, it copies only a
+  `root-kek-next` that still opens the active version when the copy is made.
 - **If that abort is interrupted** on a host after its database step and
   before the copy back (a crash, or the copy failing), the installation is
   `idle` on version N, `root-kek` still holds the aborted version N+1 and
@@ -373,20 +473,28 @@ sudo varlatchd admin kek rotate abort
   1. Confirm the state: `sudo varlatchd admin kek rotate status` shows
      `Rotation state: idle` on version N and no `In-flight version` line.
   2. Keep a copy of the changed file, so nothing is lost while you recover.
-     Copy it (do not move it) to a new root-only file with a unique name; the
-     `test` refuses a name that is already taken:
+     Make a private directory for this recovery with `mktemp -d` (created
+     atomically with a unique name, mode `0700`), then copy the file into it
+     (do not move it):
 
      ```sh
-     copy=/root/root-kek-next.changed.$(date -u +%Y%m%dT%H%M%SZ)
-     sudo test ! -e "$copy" && sudo install -m 600 -o root -g root /etc/varlatch/root-kek-next "$copy"
+     dir=$(sudo mktemp -d /root/kek-recovery.XXXXXXXXXX) && echo "$dir"
+     sudo install -m 600 -o root -g root /etc/varlatch/root-kek-next "$dir/root-kek-next.changed"
      ```
+
+     Note the path it prints: the later steps use `$dir`, and a new shell
+     does not have it (set `dir=` to the noted path again). If you lose it,
+     `sudo find /root -maxdepth 1 -name 'kek-recovery.*'` lists the recovery
+     directories. If you start these steps again, step 2 makes a new
+     directory each time: note each path, and keep the earlier ones until
+     step 8 removes them.
 
   3. Stage version N from escrow in a new file next to `root-kek-next`,
      `/etc/varlatch/root-kek-next.restore`, with the same mode and owner
      (`0600`, `root:root`), using your escrow method:
-     - Plain copy: bring your escrowed 64-hex key to a root-only file (for
-       example `/root/root-kek-vN.escrow`), then
-       `sudo install -m 600 -o root -g root /root/root-kek-vN.escrow /etc/varlatch/root-kek-next.restore`.
+     - Plain copy: bring your escrowed 64-hex key into the recovery
+       directory as `$dir/root-kek-vN.escrow` (mode `0600`), then
+       `sudo install -m 600 -o root -g root "$dir/root-kek-vN.escrow" /etc/varlatch/root-kek-next.restore`.
      - Passphrase escrow: `sudo varlatchd admin kek restore --in <blob> --out
        /etc/varlatch/root-kek-next.restore`.
      - Shamir shares: run `sudo varlatchd admin kek combine --out
@@ -402,8 +510,14 @@ sudo varlatchd admin kek rotate abort
      ```
 
      It must print `KEK backup matches this installation.` If it names a
-     Root KEK version instead, that file is not version N: delete it and
-     stage another escrow copy.
+     Root KEK version instead, or fails, that file is not version N: remove
+     it, and the plain escrow copy you staged it from if you made one, then
+     stage another escrow copy (step 3):
+
+     ```sh
+     sudo shred -u /etc/varlatch/root-kek-next.restore
+     sudo shred -u "$dir/root-kek-vN.escrow"
+     ```
   5. Rename the staged file over `root-kek-next` (one rename in the same
      directory, so `root-kek-next` is never missing), then confirm the result:
 
@@ -415,9 +529,8 @@ sudo varlatchd admin kek rotate abort
      `status` must still show `Rotation state: idle` on version N with no
      `In-flight version` line, and `root-kek-next` with `version=N`. Do not
      run `finish` until it does: `finish` copies `root-kek-next` over
-     `root-kek` only when `root-kek-next` opens the active version. Otherwise
-     it skips the copy and still removes the drop-in and `root-kek-next`,
-     leaving no file that holds version N.
+     `root-kek` only when `root-kek-next` opens the active version, and when
+     neither file holds it, `finish` refuses and removes nothing.
   6. If `finish`'s backup check needs an archive under version N (see above),
      take it now with `sudo varlatchd admin backup run`, after version N is back in
      `root-kek-next`, so the `varlatchd` that makes it can load version N.
@@ -427,9 +540,20 @@ sudo varlatchd admin kek rotate abort
      was down, start it: `sudo systemctl start varlatchd`.
   8. Once `systemctl status varlatchd` shows it running and `rotate status`
      shows `root-kek` holding version N with `root-kek-next` absent, and you
-     no longer need the changed file, shred that exact copy (and the plain
-     escrow copy from step 3, if you made one):
-     `sudo shred -u "$copy"`.
+     no longer need the changed file, remove the recovery directory. It holds
+     the changed file and the plain escrow copy from step 3, if you made one:
+
+     ```sh
+     sudo find "$dir" -type f -exec shred -u {} + && sudo rm -r "$dir"
+     ```
+
+     If you started these steps more than once, run it again for each
+     earlier directory (set `dir=` to each path you noted; `sudo find /root
+     -maxdepth 1 -name 'kek-recovery.*'` lists them). If `rotate status`
+     does not show `root-kek` holding version N with `root-kek-next` absent,
+     do not remove anything: the directory holds your copy of the changed
+     file. Run `sudo varlatchd admin kek rotate status` again and act on what
+     it says, or start again from step 1.
 
   **In the container image** the same state arises if `root-kek-next` changes
   on the host after `abort` reads it: `abort` does not copy there, it prints
@@ -441,22 +565,27 @@ sudo varlatchd admin kek rotate abort
   directory (for example `/srv/varlatch/keys`), with the steps above and these
   host paths, owner and mode:
 
-  - Step 2: `sudo install -m 600 -o root -g root /srv/varlatch/keys/root-kek-next "$copy"`
-    (after the same unique `copy=` and `test`).
-  - Step 3: recover the plain key to a root-only file first for passphrase
-    escrow or Shamir shares (shares one per line on stdin, as above; see
-    [Operate and recover](../self-hosting/operate.md)), then stage it with
-    the owner and mode of `root-kek`:
-    `sudo install -m 400 -o 65532 -g 65532 /root/root-kek-vN.escrow /srv/varlatch/keys/root-kek-next.restore`.
+  - Step 2: `sudo install -m 600 -o root -g root /srv/varlatch/keys/root-kek-next "$dir/root-kek-next.changed"`
+    (after the same `dir=$(sudo mktemp -d ...)`).
+  - Step 3: for a plain copy, stage `$dir/root-kek-vN.escrow` with the owner
+    and mode of `root-kek`:
+    `sudo install -m 400 -o 65532 -g 65532 "$dir/root-kek-vN.escrow" /srv/varlatch/keys/root-kek-next.restore`.
+    For passphrase escrow or Shamir shares, recover the key in a one-off
+    container into `$dir/out` and install it from there, as in
+    [Recovering a key from escrow in the image](#recovering-a-key-from-escrow-in-the-image)
+    (use the same `$dir`; skip its `mktemp -d` line).
   - Step 4: `varlatchd admin kek verify --file /keys/root-kek-next.restore`,
     through `docker exec <container>` or the one-off form.
   - Step 5: `sudo mv -T /srv/varlatch/keys/root-kek-next.restore /srv/varlatch/keys/root-kek-next`,
     then `rotate status` as above.
   - Steps 6 and 7: start the container if it is stopped, then run
-    `admin backup run` (if needed) and `rotate finish` through `docker exec`; `finish` prints the host commands, which you run in order.
-    Then restart the container.
-  - Step 8: shred `"$copy"` and the plain escrow copy once the container runs
-    on version N alone.
+    `admin backup run` (if needed) and `rotate finish` through `docker exec`;
+    `finish` prints one host command, which you run as in step 8 of the
+    image steps. Then restart the container.
+  - Step 8: once the container runs on version N alone, remove `$dir` (and
+    each earlier recovery directory) with the same `find ... shred` and
+    `rm -r` command; if `rotate status` does not show `root-kek` holding
+    version N with `root-kek-next` absent, keep it as above.
 - **HMAC consequence on abort:** approvals requested and `Idempotency-Key`
   values recorded between the start of `rewrapping` and the start of the abort
   were keyed under version N+1 and stop matching once version N+1 is unloaded.
@@ -604,9 +733,11 @@ host, in your host keys directory (for example `/srv/varlatch/keys`):
   sudo shred -u /root/root-kek-vN.escrow
   ```
 
-  For passphrase escrow or Shamir shares, recover the plain key to a root-only
-  file first with `admin kek restore` or `admin kek combine` (see
-  [Operate and recover](../self-hosting/operate.md)), then install it as above.
+  For passphrase escrow or Shamir shares, recover the plain key in a one-off
+  container as in
+  [Recovering a key from escrow in the image](#recovering-a-key-from-escrow-in-the-image),
+  install it as `root-kek-next` instead of `root-kek-next.restore`, then
+  remove the recovery directory as shown there.
   A container that starts during `rewrapping`, `verifying` or
   `aborting` resumes in the direction recorded in the database.
 - To abandon a rotation that has not switched instead, run the offline

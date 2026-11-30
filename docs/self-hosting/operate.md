@@ -136,6 +136,62 @@ sudo varlatchd admin kek combine --out /root/root-kek
 `combine` reads shares from stdin (paste one per line, then press `Ctrl-D`).
 Never pass shares as CLI arguments, and clear your terminal afterward.
 
+### Recovering in the container image
+
+In the container image there is no writable place for a recovered key: the
+root file system and `/keys` are read-only. Run `restore` or `combine` in a
+one-off container from the same image digest as your deployment, with the
+deployment's user and mounts, no network, and a private host directory
+mounted read-write at `/out` for the output. The example uses the paths
+`/srv/varlatch/data`, `/srv/varlatch/keys` and `/srv/varlatch/varlatchd.conf`;
+use your deployment's. Make the directory with `mktemp -d` (created
+atomically with a unique name, mode `0700`) and give its `out` subdirectory to
+the image's user; note the path it prints:
+
+```sh
+dir=$(sudo mktemp -d /root/kek-recovery.XXXXXXXXXX) && echo "$dir"
+sudo install -d -m 700 -o 65532 -g 65532 "$dir/out"
+```
+
+Passphrase escrow: copy the blob in, then run `restore`. It prompts for the
+passphrase, so pass `-i` and `-t`:
+
+```sh
+sudo install -m 400 -o 65532 -g 65532 kek-escrow.json "$dir/out/kek-escrow.json"
+docker run --rm -i -t --user 65532:65532 --network none --read-only \
+  -v /srv/varlatch/data:/var/lib/varlatch \
+  -v /srv/varlatch/keys:/keys:ro \
+  -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+  -v "$dir/out":/out \
+  ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek restore --in /out/kek-escrow.json --out /out/root-kek
+```
+
+Shamir shares: `combine` reads them from stdin, so pass `-i` (there is no
+prompt, so `-t` is not needed); paste one per line, then press `Ctrl-D`:
+
+```sh
+docker run --rm -i --user 65532:65532 --network none --read-only \
+  -v /srv/varlatch/data:/var/lib/varlatch \
+  -v /srv/varlatch/keys:/keys:ro \
+  -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+  -v "$dir/out":/out \
+  ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek combine --out /out/root-kek
+```
+
+`docker inspect -f '{{.Config.Image}}' <container>` shows the image the
+container was created from. Then install the key into your host keys
+directory with the owner and mode the image expects, and remove the recovery
+directory with the plain key in it:
+
+```sh
+sudo install -m 400 -o 65532 -g 65532 "$dir/out/root-kek" /srv/varlatch/keys/root-kek
+sudo find "$dir" -type f -exec shred -u {} + && sudo rm -r "$dir"
+```
+
+During a Root KEK rotation, install it under the name the
+[rotation guide](../operations/key-rotation.md#recovering-a-key-from-escrow-in-the-image)
+asks for instead of `root-kek`.
+
 ## Break-glass recovery
 
 If everyone loses access to their passkeys, `root` on the host can issue a

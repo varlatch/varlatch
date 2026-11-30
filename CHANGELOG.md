@@ -15,6 +15,22 @@ fixes.
   writes an escrow file named `--json`, and `--custody-method
   --confirm-escrow` no longer takes the flag as the method; called
   directly, a value-less flag could index past its arguments and crash.
+- In the container image, `varlatchd admin kek rotate finish` and `abort`
+  print their host cleanup as one command whose steps are joined with `&&`:
+  install `root-kek.new`, check that it holds exactly the key just verified
+  to open the active Root KEK version (a SHA-256 of a one-time random salt
+  and the file, never a bare hash of the key), rename it over `root-kek`, and
+  only then remove `root-kek-next`. Before, they printed separate commands,
+  and a failed or partial install followed by the `rm` could remove the only
+  copy of the active key. `abort`'s deletion of an aborted `root-kek-next`
+  now runs only after the same check confirms `root-kek` holds the active
+  version.
+- `varlatchd admin kek rotate finish` refuses, and removes nothing, when
+  neither `root-kek` nor `root-kek-next` holds the active Root KEK version
+  (read again just before any removal). Before, if `root-kek-next` changed
+  after the operator checked it, `finish` skipped the copy and still removed
+  the rotation drop-in and `root-kek-next`. `abort`'s cleanup of a stray
+  `root-kek-next` refuses the same way.
 - Every varlatchd command (`serve`, `admin`, including `admin outbound
   check`, and the doctor) reads whether it runs as the container image
   through one helper, `keyenv.InImage`, instead of repeating the
@@ -28,6 +44,13 @@ fixes.
   guide now gives the steps to recover the active version from escrow,
   on a host and in the image, without ever leaving `root-kek-next` missing,
   and with Shamir shares read from stdin rather than command arguments.
+- The same guide keeps the changed `root-kek-next` and any plain escrow copy
+  in a private recovery directory made with `mktemp -d`, says how to find it
+  again after a retry, and ends with an explicit cleanup command, including
+  when a check fails. It and [Operate and recover](docs/self-hosting/operate.md)
+  now give the `docker run` commands for `kek restore` and `kek combine` on
+  image-only installs (a private output directory, `-i`/`-t`, the deployed
+  image digest) and the install step into the keys directory.
 
 ## 0.53.0 (2026-11-30)
 
