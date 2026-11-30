@@ -45,7 +45,7 @@ import (
 // VARLATCH_KEK_PASSPHRASE, then the terminal without echo.
 
 const (
-	kekUsage     = "Usage: varlatchd admin kek <verify | export | restore | split | combine | relabel | rotate>"
+	kekUsage     = "Usage: varlatchd admin kek <verify | export | restore | split | combine | relabel | rotate | promote>"
 	custodyUsage = "Usage: varlatchd admin custody attest --key root-kek|backup-key --method passphrase-escrow|shamir-split|copy | custody status"
 )
 
@@ -421,6 +421,11 @@ func runCustodyAttest(ctx context.Context, env *hostEnv, rest []string, stdout, 
 // openReadOnly opens the data directory's database read-only; nil without
 // one, so nothing is created.
 func openReadOnly(cfg *config.Config) (*sql.DB, error) {
+	return openReadOnlyWith(cfg, "mode=ro")
+}
+
+// openReadOnlyWith is openReadOnly with the URI parameters params.
+func openReadOnlyWith(cfg *config.Config, params string) (*sql.DB, error) {
 	path := cfg.DatabasePath()
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -435,7 +440,7 @@ func openReadOnly(cfg *config.Config) (*sql.DB, error) {
 			b.WriteByte(c)
 		}
 	}
-	return sql.Open("sqlite", b.String()+"?mode=ro")
+	return sql.Open("sqlite", b.String()+"?"+params)
 }
 
 type versionCanary struct {

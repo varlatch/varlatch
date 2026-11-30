@@ -356,43 +356,38 @@ func TestKekRotateImageFlow(t *testing.T) {
 	if code := Admin([]string{"kek", "rotate", "finish", "--confirm-no-offhost-backup", "--config", in.conf}, &out, &errBuf); code != ExitOK {
 		t.Fatalf("image finish failed: %d out=%q err=%q", code, out.String(), errBuf.String())
 	}
-	// One command, run in bash: refuse a symlink or directory root-kek,
-	// check root-kek-next is the file finish verified before writing
-	// anything, stage a copy in a new file made by mktemp (never
-	// root-kek.new), check it, rename it, check root-kek, check
-	// root-kek-next is still that file, and only then remove it.
-	standIn := filepath.Join(t.TempDir(), "version-2")
-	// Stand in for the staged copy and the installed root-kek, so their
-	// printed checks can run.
-	if err := os.WriteFile(standIn, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	// One one-off container: the keys directory read-write, the data
+	// directory and the configuration read-only, `admin kek promote`.
+	var want strings.Builder
+	want.WriteString("\n")
+	for _, l := range promoteCommandLines(loadConfig(t, in), in.conf, false) {
+		want.WriteString("  " + l + "\n")
 	}
-	nextCheck := assertHostCheck(t, out.String(), nextPath)
-	stagedCheck := assertHostCheckWord(t, out.String(), `"$t"`, standIn)
-	primaryCheck := assertHostCheckWord(t, out.String(), in.kekFile, standIn)
-	wantChain := "  bash -c 'set -o pipefail &&\n" +
-		"    sudo test ! -L " + in.kekFile + " && sudo test ! -d " + in.kekFile + " &&\n" +
-		"    " + nextCheck + " &&\n" +
-		"    t=$(sudo mktemp " + in.kekFile + ".staged.XXXXXXXXXX) &&\n" +
-		"    sudo install -m 400 -o 65532 -g 65532 " + nextPath + " \"$t\" &&\n" +
-		"    " + stagedCheck + " &&\n" +
-		"    sudo mv -T \"$t\" " + in.kekFile + " &&\n" +
-		"    " + primaryCheck + " &&\n" +
-		"    " + nextCheck + " &&\n" +
-		"    sudo rm " + nextPath + "'\n"
-	if !strings.Contains(out.String(), wantChain) {
-		t.Fatalf("image finish output = %q, want the host commands chained %q", out.String(), wantChain)
+	if !strings.Contains(out.String(), want.String()) {
+		t.Fatalf("image finish output = %q, want the promote command %q", out.String(), want.String())
 	}
-	if strings.Contains(out.String(), "sudo install -m 400 -o 65532 -g 65532 "+nextPath+" "+in.kekFile+".new") {
-		t.Fatal("finish's command writes root-kek.new")
+	for _, part := range []string{`-v "/srv/varlatch/keys":` + filepath.Dir(in.kekFile) + ` \`, `-v "/srv/varlatch/data":` + in.data + `:ro \`, `:ro \`, "--network none --read-only", "admin kek promote --config " + in.conf, "docker inspect -f '{{.Config.Image}}' <container>"} {
+		if !strings.Contains(out.String(), part) {
+			t.Fatalf("image finish output = %q, want %q", out.String(), part)
+		}
+	}
+	if strings.Contains(out.String(), "bash -c") || strings.Contains(out.String(), "sudo ") || strings.Contains(out.String(), "--abort") {
+		t.Fatalf("image finish output = %q, want no shell chain and no --abort", out.String())
 	}
 	r.stop(t)
 
-	// Simulate operator running the host commands and restarting container.
-	if err := os.WriteFile(in.kekFile, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	// The operator stops the container and runs promote.
+	out.Reset()
+	errBuf.Reset()
+	if code := Admin([]string{"kek", "promote", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+		t.Fatalf("promote = %d out=%q err=%q", code, out.String(), errBuf.String())
 	}
-	_ = os.Remove(nextPath)
+	if got := readKeyHex(t, in.kekFile); !bytes.Equal(got, k2) {
+		t.Fatal("root-kek does not hold version 2 after promote")
+	}
+	if _, err := os.Lstat(nextPath); !os.IsNotExist(err) {
+		t.Fatalf("root-kek-next after promote: %v, want removed", err)
+	}
 	r = start(t, in)
 	assertReadyz(t, r.addr)
 	r.stop(t)

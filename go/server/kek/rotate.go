@@ -117,17 +117,30 @@ type Status struct {
 	NewFile            string           `json:"newFile,omitempty"`
 	LeftoverNew        bool             `json:"leftoverNew,omitempty"`
 	NewVersion         int64            `json:"newVersion,omitempty"`
-	// StagedFiles are copies staged by the image's host commands for
-	// `rotate finish` (StagedPrefix) that an interrupted run left behind.
-	StagedFiles []string `json:"stagedFiles,omitempty"`
+	// NewProblem says why a leftover root-kek.new could not be read as a
+	// key file (a symlink, a FIFO, too large, unreadable, not a key).
+	NewProblem string `json:"newProblem,omitempty"`
+	// StagedFiles are copies staged by an interrupted `rotate finish` or
+	// `admin kek promote` (StagedPrefix), each with the version it holds.
+	StagedFiles []StagedCopy `json:"stagedFiles,omitempty"`
 	// ActiveKeyFile is the key file that holds the active version, read
-	// now: root-kek, then root-kek-next, then a leftover root-kek.new. It
-	// is empty when none of them does (or none could be read).
+	// now: root-kek, then root-kek-next, then a leftover root-kek.new, then
+	// a staged copy. It is empty when none of them does (or none could be
+	// read).
 	ActiveKeyFile string       `json:"activeKeyFile,omitempty"`
 	Unfinished    bool         `json:"unfinished"`
 	Open          bool         `json:"open"`
 	NextAction    string       `json:"nextAction"`
 	Resume        *ResumeState `json:"resume,omitempty"`
+}
+
+// StagedCopy is a staged copy of a key left by an interrupted finish or
+// promote, and the Root KEK version it holds (0: none of the installation's,
+// or it could not be read; Problem says why when it could not).
+type StagedCopy struct {
+	Path    string `json:"path"`
+	Version int64  `json:"version,omitempty"`
+	Problem string `json:"problem,omitempty"`
 }
 
 // ReadStatus inspects the database and the key files without modifying either.
@@ -152,7 +165,9 @@ func ReadStatus(ctx context.Context, db query.DBTX, primaryPath, nextPath string
 		if _, err := os.Lstat(st.NewFile); err == nil {
 			st.LeftoverNew = true
 		}
-		st.StagedFiles = StagedFiles(primaryPath)
+		for _, p := range StagedFiles(primaryPath) {
+			st.StagedFiles = append(st.StagedFiles, StagedCopy{Path: p})
+		}
 	}
 	var inFlight *VersionRow
 	for i := range rows {
@@ -222,13 +237,27 @@ func ReadStatus(ctx context.Context, db query.DBTX, primaryPath, nextPath string
 		}
 	}
 
-	if st.LeftoverNew {
-		if leftover, err := ReadKeyFile(st.NewFile); err == nil {
-			defer leftover.Clear()
-			if leftover.Present && leftover.ReadErr == nil && leftover.ParseErr == nil {
-				st.NewVersion = matchKey(leftover.Key)
-			}
+	// Leftovers are read without blocking or following a link
+	// (ReadKeyFileNoFollow): a FIFO under their names cannot hang status or
+	// the start-time check that reads it.
+	leftoverVersion := func(path string) (int64, string) {
+		kf := ReadKeyFileNoFollow(path)
+		defer kf.Clear()
+		switch {
+		case !kf.Present:
+			return 0, "gone since it was listed"
+		case kf.ReadErr != nil:
+			return 0, kf.ReadErr.Error()
+		case kf.ParseErr != nil:
+			return 0, "does not hold a Root KEK"
 		}
+		return matchKey(kf.Key), ""
+	}
+	if st.LeftoverNew {
+		st.NewVersion, st.NewProblem = leftoverVersion(st.NewFile)
+	}
+	for i := range st.StagedFiles {
+		st.StagedFiles[i].Version, st.StagedFiles[i].Problem = leftoverVersion(st.StagedFiles[i].Path)
 	}
 	switch inst.RootKekVersion {
 	case st.PrimaryVersion:
@@ -237,6 +266,13 @@ func ReadStatus(ctx context.Context, db query.DBTX, primaryPath, nextPath string
 		st.ActiveKeyFile = nextPath
 	case st.NewVersion:
 		st.ActiveKeyFile = st.NewFile
+	default:
+		for _, c := range st.StagedFiles {
+			if c.Version == inst.RootKekVersion {
+				st.ActiveKeyFile = c.Path
+				break
+			}
+		}
 	}
 
 	if st.PrimaryVersion != inst.RootKekVersion && st.NextVersion == inst.RootKekVersion {
@@ -264,15 +300,16 @@ func ReadStatus(ctx context.Context, db query.DBTX, primaryPath, nextPath string
 	return st, nil
 }
 
-// StagedPrefix is the name prefix of the copy the image's host commands for
-// `rotate finish` stage next to root-kek (`mktemp <prefix>XXXXXXXXXX`), so
-// they never write over a root-kek.new that may be the one copy of a key.
+// StagedPrefix is the name prefix of the copy `rotate finish` on a host and
+// `admin kek promote` stage next to root-kek (a new file created with
+// O_EXCL under a random name), so they never write over a root-kek.new
+// that may be the one copy of a key.
 func StagedPrefix(primaryPath string) string {
 	return primaryPath + ".staged."
 }
 
 // StagedFiles lists the files named StagedPrefix(primaryPath)* in
-// root-kek's directory: copies an interrupted run of those commands left.
+// root-kek's directory: copies an interrupted finish or promote left.
 func StagedFiles(primaryPath string) []string {
 	prefix := filepath.Base(StagedPrefix(primaryPath))
 	entries, err := os.ReadDir(filepath.Dir(primaryPath))
@@ -296,16 +333,25 @@ func leftoverAction(st Status) string {
 	if st.LeftoverNew {
 		files = append(files, st.NewFile)
 	}
-	files = append(files, st.StagedFiles...)
+	holder := ""
+	if st.NewVersion == st.ActiveVersion && st.LeftoverNew {
+		holder = st.NewFile
+	}
+	for _, c := range st.StagedFiles {
+		files = append(files, c.Path)
+		if holder == "" && c.Version == st.ActiveVersion {
+			holder = c.Path
+		}
+	}
 	names := strings.Join(files, ", ")
 	switch {
 	case st.PrimaryVersion == st.ActiveVersion:
 		if keyenv.InImage() {
-			return fmt.Sprintf("idle on version %d, with leftover %s from an interrupted finish; root-kek holds version %d, so it is safe to remove: /keys is read-only in the container, so remove it on the host (in your host keys directory)", st.ActiveVersion, names, st.ActiveVersion)
+			return fmt.Sprintf("idle on version %d, with leftover %s from an interrupted finish; root-kek holds version %d, so it is safe to remove: /keys is read-only in the container, so stop the container and run `varlatchd admin kek promote` in a one-off container with /keys mounted read-write (the command `rotate finish` prints; see docs/operations/key-rotation.md), which removes it", st.ActiveVersion, names, st.ActiveVersion)
 		}
 		return fmt.Sprintf("idle on version %d, with leftover %s from an interrupted finish; root-kek holds version %d: run `varlatchd admin kek rotate finish` to remove it", st.ActiveVersion, names, st.ActiveVersion)
-	case st.NewVersion == st.ActiveVersion:
-		return fmt.Sprintf("idle on version %d, but root-kek does not hold it and the leftover %s does: do not delete it. Copy it to %s (keep %s), check the copy with `varlatchd admin kek verify --file %s` (it must print \"KEK backup matches this installation.\"), then run `varlatchd admin kek rotate finish`", st.ActiveVersion, st.NewFile, st.NextFile, st.NewFile, st.NextFile)
+	case holder != "":
+		return fmt.Sprintf("idle on version %d, but root-kek does not hold it and the leftover %s does: do not delete it. Copy it to %s (keep %s), check the copy with `varlatchd admin kek verify --file %s` (it must print \"KEK backup matches this installation.\"), then run `varlatchd admin kek rotate finish`", st.ActiveVersion, holder, st.NextFile, holder, st.NextFile)
 	default:
 		return fmt.Sprintf("idle on version %d, but neither root-kek nor root-kek-next holds it: do not delete %s. `varlatchd admin kek verify --file <file>` prints \"KEK backup matches this installation.\" for a file that holds version %d; copy such a file to %s, or restore version %d there from escrow (see \"Aborting before the switch\" in docs/operations/key-rotation.md), then run `varlatchd admin kek rotate finish`", st.ActiveVersion, names, st.ActiveVersion, st.NextFile, st.ActiveVersion)
 	}
