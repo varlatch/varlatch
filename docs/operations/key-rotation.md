@@ -347,7 +347,8 @@ mislabelled Organizations and restore backups:
 If `/etc/varlatch/root-kek-next` was removed by hand while
 `/etc/systemd/system/varlatchd.service.d/rotation.conf` still exists, systemd
 fails to start `varlatchd` with `status=243/CREDENTIALS` before `varlatchd`
-runs.
+runs. If a restart after `rotate finish` fails with `243/CREDENTIALS`, run
+`sudo systemctl daemon-reload` and `sudo systemctl restart varlatchd`.
 
 Check the rotation state offline as `root`:
 
