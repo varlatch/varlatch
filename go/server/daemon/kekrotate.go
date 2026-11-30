@@ -425,14 +425,15 @@ type kekBeginArgs struct {
 
 // kekRotateBeginArgs parses `admin kek rotate begin`'s arguments, or says
 // why they are wrong: an unknown argument, or --out or --custody-method
-// with no value (last, or empty). Both the dispatch check and
+// with no value (last, empty, or followed by another flag: `--out --json`
+// must not write an escrow file named --json). Both the dispatch check and
 // runKekRotateBegin parse with it, so a direct call refuses the same way.
 func kekRotateBeginArgs(args []string) (kekBeginArgs, string) {
 	var a kekBeginArgs
 	for i := 0; i < len(args); i++ {
 		switch f := args[i]; f {
 		case "--out", "--custody-method":
-			if i+1 >= len(args) || args[i+1] == "" {
+			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--") {
 				return a, "kek rotate begin: " + f + " needs a value"
 			}
 			if f == "--out" {

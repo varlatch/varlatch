@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/envelope"
@@ -73,7 +72,7 @@ func outboundArgs(rest []string) (outboundOpts, string) {
 // it, on a host install or in the image.
 func outboundSetting(path string) outbound.Setting {
 	restart := "sudo systemctl restart varlatchd"
-	if os.Getenv(keyenv.ImageMarker) != "" {
+	if keyenv.InImage() {
 		restart = "restart its container"
 	}
 	return outbound.Setting{Name: "outbound_allow (" + path + ")", Suggest: func(v string) []string {

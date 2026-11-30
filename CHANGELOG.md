@@ -10,18 +10,24 @@ fixes.
 ### Server and Operations
 
 - `varlatchd admin kek rotate begin` with `--out` or `--custody-method` as
-  its last argument, or with an empty value, is a usage error (exit 64)
-  wherever it is parsed; called directly, it could index past its arguments
-  and crash.
-- varlatchd reads whether it runs as the container image in one place
-  (`keyenv.InImage`), instead of three copies of the same check.
+  its last argument, with an empty value, or followed by another flag, is a
+  usage error (exit 64) wherever it is parsed. `--out --json` no longer
+  writes an escrow file named `--json`, and `--custody-method
+  --confirm-escrow` no longer takes the flag as the method; called
+  directly, a value-less flag could index past its arguments and crash.
+- Every varlatchd command (`serve`, `admin`, including `admin outbound
+  check`, and the doctor) reads whether it runs as the container image
+  through one helper, `keyenv.InImage`, instead of repeating the
+  environment check.
 
 ### Documentation
 
 - [Rotating the Root KEK](docs/operations/key-rotation.md): an abort whose
   last check refuses the copy back (because `root-kek-next` changed and no
   longer opens the active version) has already aborted in the database; the
-  guide now gives the steps to recover the active version from escrow.
+  guide now gives the steps to recover the active version from escrow,
+  on a host and in the image, without ever leaving `root-kek-next` missing,
+  and with Shamir shares read from stdin rather than command arguments.
 
 ## 0.53.0 (2026-11-30)
 

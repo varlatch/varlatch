@@ -11,7 +11,8 @@ import (
 )
 
 // TestKekRotateArgsRefusesMissingValues: `kek rotate begin` with --out or
-// --custody-method last (or given an empty value) is a usage error, both
+// --custody-method last (or given an empty value, or followed by another
+// flag, which is never taken as the value) is a usage error, both
 // at dispatch (kekRotateArgs) and when runKekRotateBegin is called directly;
 // it used to index past the end of its arguments and panic.
 func TestKekRotateArgsRefusesMissingValues(t *testing.T) {
@@ -25,6 +26,10 @@ func TestKekRotateArgsRefusesMissingValues(t *testing.T) {
 		{[]string{"begin", "--custody-method"}, "--custody-method needs a value"},
 		{[]string{"begin", "--out", "/root/escrow", "--custody-method"}, "--custody-method needs a value"},
 		{[]string{"begin", "--custody-method", ""}, "--custody-method needs a value"},
+		{[]string{"begin", "--out", "--json"}, "--out needs a value"},
+		{[]string{"begin", "--out", "--custody-method", "copy"}, "--out needs a value"},
+		{[]string{"begin", "--custody-method", "--confirm-escrow"}, "--custody-method needs a value"},
+		{[]string{"begin", "--confirm-escrow", "--custody-method", "--json"}, "--custody-method needs a value"},
 		{[]string{"begin", "--bogus"}, "unknown argument --bogus"},
 		{[]string{"run", "--out"}, "unknown argument --out"},
 		{[]string{"status", "--json", "--x"}, "unknown argument --x"},
@@ -59,7 +64,7 @@ func TestKekRotateArgsRefusesMissingValues(t *testing.T) {
 	}
 
 	// Called directly, before any state is read: a usage refusal, no panic.
-	for _, args := range [][]string{{"--out"}, {"--json", "--custody-method"}} {
+	for _, args := range [][]string{{"--out"}, {"--json", "--custody-method"}, {"--out", "--json"}, {"--custody-method", "--confirm-escrow"}} {
 		var out, errBuf bytes.Buffer
 		code := runKekRotateBegin(&config.Config{}, "", args, nil, &out, &errBuf)
 		if code != 64 || !strings.Contains(errBuf.String(), "needs a value") || out.Len() != 0 {
