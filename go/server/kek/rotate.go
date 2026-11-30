@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -111,6 +112,8 @@ type Status struct {
 	StrayNext          bool             `json:"strayNext,omitempty"`
 	LeftoverNext       bool             `json:"leftoverNext,omitempty"`
 	DropInPresent      bool             `json:"dropInPresent,omitempty"`
+	NewFile            string           `json:"newFile,omitempty"`
+	LeftoverNew        bool             `json:"leftoverNew,omitempty"`
 	Unfinished         bool             `json:"unfinished"`
 	Open               bool             `json:"open"`
 	NextAction         string           `json:"nextAction"`
@@ -131,6 +134,14 @@ func ReadStatus(ctx context.Context, db query.DBTX, primaryPath, nextPath string
 		PrimaryFile:        primaryPath,
 		NextFile:           nextPath,
 		DropInPresent:      dropInPresent,
+	}
+	if primaryPath != "" {
+		// Finish's step (a) writes root-kek.new and renames it over root-kek;
+		// a crash between the two leaves it behind.
+		st.NewFile = primaryPath + ".new"
+		if _, err := os.Lstat(st.NewFile); err == nil {
+			st.LeftoverNew = true
+		}
 	}
 	var inFlight *VersionRow
 	for i := range rows {
@@ -254,6 +265,8 @@ func describeNextAction(st Status) string {
 		return fmt.Sprintf("switched to version %d, with leftover rotation files: run `varlatchd admin kek rotate finish` to clean up", st.ActiveVersion)
 	case st.StrayNext || st.DropInPresent:
 		return "stray root-kek-next or rotation drop-in found with no pending rotation: run `varlatchd admin kek rotate abort` to remove it"
+	case st.LeftoverNew:
+		return fmt.Sprintf("idle on version %d, with a leftover %s from an interrupted finish: run `varlatchd admin kek rotate finish` to remove it", st.ActiveVersion, st.NewFile)
 	default:
 		return fmt.Sprintf("idle on version %d; no rotation in progress", st.ActiveVersion)
 	}
@@ -1311,6 +1324,40 @@ func (e *Engine) abortLocked(ctx context.Context, onProgress func(Progress)) (Ab
 		HMACWindowEnd:              abortStartedAt,
 		HadHMACWindow:              true,
 	}, nil
+}
+
+// AbortRecord is the latest installation.kek_rotation_aborted event.
+type AbortRecord struct {
+	At          time.Time
+	FromVersion int64
+	ToVersion   int64
+}
+
+// LastAbort returns the latest recorded rotation abort, if any. Image begin
+// uses its time to refuse a root-kek-next left over from that abort.
+func LastAbort(ctx context.Context, db query.DBTX) (AbortRecord, bool, error) {
+	var at int64
+	var raw sql.NullString
+	err := db.QueryRowContext(ctx,
+		"SELECT occurred_at, metadata FROM audit_events WHERE event_type = ? ORDER BY event_order DESC LIMIT 1",
+		RotationAbortedEvent).Scan(&at, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AbortRecord{}, false, nil
+	}
+	if err != nil {
+		return AbortRecord{}, false, fmt.Errorf("read the last rotation abort: %w", err)
+	}
+	rec := AbortRecord{At: time.UnixMicro(at).UTC()}
+	if raw.Valid {
+		var meta struct {
+			FromVersion int64 `json:"fromVersion"`
+			ToVersion   int64 `json:"toVersion"`
+		}
+		if json.Unmarshal([]byte(raw.String), &meta) == nil {
+			rec.FromVersion, rec.ToVersion = meta.FromVersion, meta.ToVersion
+		}
+	}
+	return rec, true, nil
 }
 
 // ErrNoInFlightRotation indicates no pending or aborting row exists in

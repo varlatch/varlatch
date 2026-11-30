@@ -38,6 +38,12 @@ const (
 	defaultUnitName   = "varlatchd"
 )
 
+// kekRotateInternalEnv marks a `varlatchd admin kek rotate _db ...` process
+// started by runRotateDB for its privilege drop. `_db` records rows and
+// attestations without escrow or key files, so the CLI refuses it without
+// this marker.
+const kekRotateInternalEnv = "VARLATCHD_KEK_ROTATE_INTERNAL"
+
 // rotationHost abstracts systemd drop-in and restart operations so tests can
 // exercise both systemd and non-systemd hosts deterministically.
 type rotationHost struct {
@@ -47,6 +53,7 @@ type rotationHost struct {
 	systemctl  func(args ...string) ([]byte, error)
 
 	// Unexported fault-injection hooks for finish/abort ordering & crash tests.
+	afterWriteNew       func() error
 	afterReplacePrimary func() error
 	beforeRemoveDropIn  func() error
 	afterRemoveDropIn   func() error
@@ -200,6 +207,16 @@ func writeAtomicFile(dst string, data []byte, mode fs.FileMode, preserveOwner fs
 	if err != nil {
 		return err
 	}
+	if err := writeSyncedFile(f, data, mode, preserveOwner); err != nil {
+		return err
+	}
+	return renameSynced(f.Name(), dst)
+}
+
+// writeSyncedFile applies mode (and preserveOwner's uid/gid when non-nil) to
+// the open, empty file f, writes data, fsyncs and closes it. On an error it
+// removes the file.
+func writeSyncedFile(f *os.File, data []byte, mode fs.FileMode, preserveOwner fs.FileInfo) error {
 	tmp := f.Name()
 	cleanup := func() { _ = os.Remove(tmp) }
 	if err := f.Chmod(mode); err != nil {
@@ -226,13 +243,77 @@ func writeAtomicFile(dst string, data []byte, mode fs.FileMode, preserveOwner fs
 		cleanup()
 		return err
 	}
+	return nil
+}
+
+// renameSynced renames tmp over dst (in the same directory) and fsyncs the
+// directory. On an error it removes tmp.
+func renameSynced(tmp, dst string) error {
 	if err := os.Rename(tmp, dst); err != nil {
-		cleanup()
+		_ = os.Remove(tmp)
 		return err
 	}
-	if d, err := os.Open(dir); err == nil {
+	if d, err := os.Open(filepath.Dir(dst)); err == nil {
 		_ = d.Sync()
 		_ = d.Close()
+	}
+	return nil
+}
+
+// newPrimaryPath is finish's fixed temporary name for step (a) (ADR-0066 1b):
+// `root-kek.new` next to root-kek. A crash leaves it behind; `rotate status`
+// and doctor report it, and finish and abort remove it before anything else.
+func newPrimaryPath(cfg *config.Config) string {
+	return cfg.RootKEKFile + ".new"
+}
+
+// removeLeftoverNew removes a root-kek.new left by an interrupted finish.
+func removeLeftoverNew(cfg *config.Config) error {
+	p := newPrimaryPath(cfg)
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove leftover %s: %w", p, err)
+	}
+	return nil
+}
+
+// replacePrimaryFromNext copies root-kek-next to root-kek.new (fsynced, with
+// root-kek's mode and owner) and renames it over root-kek: finish's step (a),
+// also used by abort when root-kek-next holds the active version.
+func replacePrimaryFromNext(cfg *config.Config, h *rotationHost) error {
+	nextPath := cfg.NextRootKEKFile()
+	rawNext, err := os.ReadFile(nextPath)
+	if err != nil {
+		return fmt.Errorf("cannot read %s: %v", nextPath, err)
+	}
+	defer clear(rawNext)
+	parsed, err := envelope.ParseRootKEK(string(rawNext))
+	if err != nil {
+		return fmt.Errorf("%s does not hold a valid Root KEK", nextPath)
+	}
+	clear(parsed)
+	primaryMode := fs.FileMode(0o600)
+	primaryInfo, statErr := os.Stat(cfg.RootKEKFile)
+	if statErr == nil {
+		primaryMode = primaryInfo.Mode().Perm()
+	}
+	newPath := newPrimaryPath(cfg)
+	if err := removeLeftoverNew(cfg); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(newPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("create %s: %v", newPath, err)
+	}
+	if err := writeSyncedFile(f, rawNext, primaryMode, primaryInfo); err != nil {
+		return fmt.Errorf("write %s: %v", newPath, err)
+	}
+	if h.afterWriteNew != nil {
+		if err := h.afterWriteNew(); err != nil {
+			return err
+		}
+	}
+	if err := renameSynced(newPath, cfg.RootKEKFile); err != nil {
+		return fmt.Errorf("replace %s: %v", cfg.RootKEKFile, err)
 	}
 	return nil
 }
@@ -331,6 +412,13 @@ func runKekRotate(cfg *config.Config, configPath string, rest []string, stdin io
 	case "abort":
 		return runKekRotateAbort(cfg, configPath, args, stdout, stderr)
 	case "_db":
+		// Internal: only runRotateDB's privilege drop starts it, with the
+		// marker set. Run by hand it would record a pending row and a Custody
+		// Attestation for a key that was never escrowed or written.
+		if os.Getenv(kekRotateInternalEnv) != "1" {
+			fmt.Fprintln(stderr, "varlatchd admin kek rotate _db: internal command, not for direct use; run `varlatchd admin kek rotate begin|run|finish|abort` instead")
+			return 64
+		}
 		return route(cfg, filepath.Dir(configPath), append([]string{"kek", "rotate"}, rest...), stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, kekRotateUsage)
@@ -354,6 +442,7 @@ func runRotateDB(cfg *config.Config, configPath string, dbArgs []string, stdout,
 	cmdArgs := append([]string{"admin"}, full...)
 	cmdArgs = append(cmdArgs, "--config", configPath)
 	cmd := exec.Command(exe, cmdArgs...)
+	cmd.Env = append(os.Environ(), kekRotateInternalEnv+"=1")
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	err = cmd.Run()
@@ -446,6 +535,9 @@ func runKekRotateStatus(cfg *config.Config, configPath string, args []string, st
 	if st.DropInPresent {
 		fmt.Fprintf(stdout, "  drop-in:       %s (present)\n", h.dropInPath)
 	}
+	if st.LeftoverNew {
+		fmt.Fprintf(stdout, "  leftover:      %s (from an interrupted finish; `rotate finish` or `rotate abort` removes it)\n", st.NewFile)
+	}
 	fmt.Fprintf(stdout, "Next action: %s\n", st.NextAction)
 	return ExitOK
 }
@@ -491,6 +583,11 @@ func runKekRotateBegin(cfg *config.Config, configPath string, args []string, std
 	}
 	h := kekRotateHost()
 	st, err := kek.ReadStatus(context.Background(), conn, cfg.RootKEKFile, cfg.NextRootKEKFile(), h.dropInPresent())
+	var lastAbort kek.AbortRecord
+	var abortFound bool
+	if err == nil && inImage() {
+		lastAbort, abortFound, err = kek.LastAbort(context.Background(), conn)
+	}
 	_ = conn.Close()
 	if err != nil {
 		return fail(err.Error())
@@ -542,6 +639,17 @@ func runKekRotateBegin(cfg *config.Config, configPath string, args []string, std
 			kf.Clear()
 			return fail(fmt.Sprintf("%s already matches existing Root KEK version %d; generate a fresh random key", nextPath, st.NextVersion))
 		}
+		// An abort deletes the aborted key's row, so its canary is gone, but
+		// the file stays on the host until the operator removes it (/keys is
+		// read-only here). A root-kek-next last changed before the latest
+		// abort is that key, or one made before it: never register it again.
+		if abortFound {
+			if fi, statErr := os.Stat(nextPath); statErr == nil && fi.ModTime().Before(lastAbort.At) {
+				kf.Clear()
+				return fail(fmt.Sprintf("%s was last changed at %s, before the rotation to Root KEK version %d was aborted at %s: an aborted key is never registered again. Remove it on the host, create a fresh key (for example: openssl rand -hex 32 | install -m 400 -o 65532 -g 65532 /dev/stdin /srv/varlatch/keys/root-kek-next), then run `varlatchd admin kek rotate begin` again",
+					nextPath, fi.ModTime().UTC().Format(time.RFC3339), lastAbort.ToVersion, lastAbort.At.UTC().Format(time.RFC3339)))
+			}
+		}
 		nextKey = kf.Key
 		if !confirmEscrow {
 			if err := pasteBackKey(stdin, stderr, nextKey, nextVer, false); err != nil {
@@ -583,8 +691,10 @@ func runKekRotateBegin(cfg *config.Config, configPath string, args []string, std
 		return fail(err.Error())
 	}
 
+	// ADR-0066 1b step 1: the key is escrowed and on disk (with its drop-in)
+	// before this one transaction inserts the pending row and attestation.
 	var dbOut, dbErr bytes.Buffer
-	code := runRotateDB(cfg, configPath, []string{
+	code := kekRotateRunDB(cfg, configPath, []string{
 		"begin",
 		"--version", strconv.FormatInt(nextVer, 10),
 		"--canary", string(canaryJSON),
@@ -849,6 +959,12 @@ func runKekRotateFinish(cfg *config.Config, configPath string, args []string, st
 		return fail(err.Error())
 	}
 
+	if !inImage() {
+		if err := removeLeftoverNew(cfg); err != nil {
+			return fail(err.Error())
+		}
+	}
+
 	if st.InFlightVersion > 0 || st.RotationState != "idle" {
 		return fail(fmt.Sprintf("rotation is not switched yet (state=%q, in-flight version=%d); run `varlatchd admin kek rotate status`", st.RotationState, st.InFlightVersion))
 	}
@@ -981,23 +1097,8 @@ func runKekRotateFinish(cfg *config.Config, configPath string, args []string, st
 	// & reload systemd, (c) remove root-kek-next, (d) restart varlatchd.
 	nextPath := cfg.NextRootKEKFile()
 	if st.ActiveFromNext {
-		rawNext, err := os.ReadFile(nextPath)
-		if err != nil {
-			return fail(fmt.Sprintf("cannot read %s: %v", nextPath, err))
-		}
-		defer clear(rawNext)
-		parsed, err := envelope.ParseRootKEK(string(rawNext))
-		if err != nil {
-			return fail(fmt.Sprintf("%s does not hold a valid Root KEK", nextPath))
-		}
-		clear(parsed)
-		primaryMode := fs.FileMode(0o600)
-		primaryInfo, statErr := os.Stat(cfg.RootKEKFile)
-		if statErr == nil {
-			primaryMode = primaryInfo.Mode().Perm()
-		}
-		if err := writeAtomicFile(cfg.RootKEKFile, rawNext, primaryMode, primaryInfo); err != nil {
-			return fail(fmt.Sprintf("replace %s: %v", cfg.RootKEKFile, err))
+		if err := replacePrimaryFromNext(cfg, h); err != nil {
+			return fail(err.Error())
 		}
 		if h.afterReplacePrimary != nil {
 			if err := h.afterReplacePrimary(); err != nil {
@@ -1121,8 +1222,17 @@ func runKekRotateAbort(cfg *config.Config, configPath string, args []string, std
 		return fail(err.Error())
 	}
 
-	// Never abort after the switch!
-	if st.ActiveFromNext || st.LeftoverNext {
+	if !inImage() {
+		if err := removeLeftoverNew(cfg); err != nil {
+			return fail(err.Error())
+		}
+	}
+
+	// Never abort after the switch. A pending or aborting row means the
+	// rotation has not switched, whatever the key files say: root-kek-next
+	// holding the active version then means the files were swapped by hand,
+	// which the cleanup below repairs.
+	if st.InFlightVersion == 0 && (st.ActiveFromNext || st.LeftoverNext) {
 		return fail(fmt.Sprintf("the rotation has already switched to Root KEK version %d; abort is only available before the switch (run `varlatchd admin kek rotate finish`, or start a new rotation to version %d)", st.ActiveVersion, st.ActiveVersion+1))
 	}
 
@@ -1172,7 +1282,15 @@ func runKekRotateAbort(cfg *config.Config, configPath string, args []string, std
 	}
 
 	// Remove drop-in FIRST, then root-kek-next, then restart systemd unit.
+	// When root-kek-next holds the active version (files swapped by hand),
+	// it is copied over root-kek first: removing it would leave no active
+	// key on the host.
 	if !inImage() {
+		if st.ActiveFromNext {
+			if err := replacePrimaryFromNext(cfg, h); err != nil {
+				return fail(err.Error())
+			}
+		}
 		if err := h.removeDropIn(); err != nil {
 			return fail(err.Error())
 		}
@@ -1203,7 +1321,19 @@ func runKekRotateAbort(cfg *config.Config, configPath string, args []string, std
 			res.ToVersion, res.HMACWindowStart.UTC().Format(time.RFC3339), res.HMACWindowEnd.UTC().Format(time.RFC3339), res.ToVersion)
 	}
 	if inImage() {
-		fmt.Fprintf(stdout, "Next step: remove %s on the host and restart the container.\n", cfg.NextRootKEKFile())
+		if st.ActiveFromNext {
+			fmt.Fprintf(stdout, "Next step: %s holds the active Root KEK version %d and %s does not. On the host (using your host keys directory path), run in this order:\n\n", cfg.NextRootKEKFile(), res.FromVersion, cfg.RootKEKFile)
+			for _, c := range []string{
+				fmt.Sprintf("install -m 400 -o 65532 -g 65532 %s %s.new", cfg.NextRootKEKFile(), cfg.RootKEKFile),
+				fmt.Sprintf("mv %s.new %s", cfg.RootKEKFile, cfg.RootKEKFile),
+				fmt.Sprintf("rm %s", cfg.NextRootKEKFile()),
+			} {
+				fmt.Fprintln(stdout, "  "+c)
+			}
+			fmt.Fprintln(stdout, "\nThen restart the container.")
+		} else {
+			fmt.Fprintf(stdout, "Next step: delete %s on the host now (it holds the aborted Root KEK version %d; `rotate begin` refuses to register it again), then restart the container. A new rotation needs a freshly made key.\n", cfg.NextRootKEKFile(), res.ToVersion)
+		}
 	}
 	return ExitOK
 }
