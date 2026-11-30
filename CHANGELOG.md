@@ -5,7 +5,7 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased (0.53.0)
+## 0.53.0 (2026-11-30)
 
 Online Root KEK rotation: `varlatchd admin kek rotate` replaces the
 installation's Root KEK in place without downtime, rewrapping Organization

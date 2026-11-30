@@ -182,6 +182,8 @@ deployment:
 
    ```sh
    sudo install -m 600 -o root -g root /srv/varlatch/keys/root-kek-next /root/root-kek-vN.escrow
+   # copy /root/root-kek-vN.escrow to your off-host escrow storage, then:
+   sudo shred -u /root/root-kek-vN.escrow
    ```
 
    Replace `N` with the new version (the active version plus one; `rotate
@@ -499,6 +501,7 @@ host, in your host keys directory (for example `/srv/varlatch/keys`):
 
   ```sh
   sudo install -m 400 -o 65532 -g 65532 /root/root-kek-vN.escrow /srv/varlatch/keys/root-kek-next
+  sudo shred -u /root/root-kek-vN.escrow
   ```
 
   For passphrase escrow or Shamir shares, recover the plain key to a root-only
