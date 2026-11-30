@@ -125,10 +125,12 @@ sudo varlatchd admin kek rotate finish
 
 `finish` removes the old key in crash-safe order:
 
-1. Writes `root-kek-next` to a temporary file (`.root-kek.<random>.tmp`) in the
-   same directory, preserving the existing `/etc/varlatch/root-kek` file's
-   owner and mode (ACLs, xattrs, and SELinux labels are not preserved), fsyncs
-   it, and renames it over `/etc/varlatch/root-kek`.
+1. Copies `root-kek-next` to `/etc/varlatch/root-kek.new`, preserving the
+   existing `/etc/varlatch/root-kek` file's owner and mode (ACLs, xattrs, and
+   SELinux labels are not preserved), fsyncs it, and renames it over
+   `/etc/varlatch/root-kek`. A crash between the two leaves `root-kek.new`
+   behind: `rotate status` and `varlatchd admin doctor` report it, and
+   `rotate finish` (or `rotate abort`) removes it before doing anything else.
 2. Removes `/etc/systemd/system/varlatchd.service.d/rotation.conf` and runs
    `systemctl daemon-reload`.
 3. Removes `/etc/varlatch/root-kek-next`.
@@ -152,7 +154,8 @@ sudo varlatchd admin kek rotate status
 
 Shows the active version, rotation state, any background startup resume state
 (`Startup resume` or `Startup resume error`), all rows in `root_kek_versions`,
-Organizations per version, key files on disk, and what remains to be done. Works
+Organizations per version, key files on disk (including a leftover
+`root-kek.new` from an interrupted `finish`), and what remains to be done. Works
 both while `varlatchd` is running and offline as `root`. Add `--json` for
 machine-readable output.
 
@@ -249,13 +252,22 @@ sudo varlatchd admin kek rotate abort
   container, so `docker exec <container> varlatchd admin kek rotate abort`
   updates the database (rewrapping any moved Organizations back to version N
   and deleting the pending or aborting row) and prints the host cleanup step
-  without removing `/keys/root-kek-next`. Remove the file in your host keys
+  without removing `/keys/root-kek-next`. Delete the file in your host keys
   directory (for example `/srv/varlatch/keys`) and restart the container so
   `varlatchd` unloads version N+1:
 
   ```sh
   sudo rm /srv/varlatch/keys/root-kek-next
   ```
+
+  An aborted key is never registered again: a later `rotate begin` refuses a
+  `/keys/root-kek-next` last changed before the abort and asks for a freshly
+  made key (step 1 of the image steps above).
+- **If the key files were swapped by hand** while a rotation is `pending` or
+  `aborting` (`root-kek-next` holds the active version N and `root-kek` does
+  not), `abort` still aborts: on a host it copies version N from
+  `root-kek-next` back over `root-kek` before removing `root-kek-next`; in the
+  image it prints the host commands that do the same, in order.
 - **HMAC consequence on abort:** approvals requested and `Idempotency-Key`
   values recorded between the start of `rewrapping` and the start of the abort
   were keyed under version N+1 and stop matching once version N+1 is unloaded.
