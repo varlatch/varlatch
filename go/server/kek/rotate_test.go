@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/custody"
 	"github.com/varlatch/varlatch/go/server/db/query"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
+	"github.com/varlatch/varlatch/go/server/orgs"
 	"github.com/varlatch/varlatch/go/server/write"
 )
 
@@ -39,7 +41,7 @@ func writeKeyFile(t *testing.T, path string, key []byte) {
 
 func testWriter(t *testing.T, store *storage.DB) *write.Writer {
 	t.Helper()
-	return &write.Writer{Store: store, Gates: &write.Gates{}}
+	return &write.Writer{Store: store, Gates: write.NewGates()}
 }
 
 func makeCanaryJSON(t *testing.T, key []byte, instID string) string {
@@ -822,9 +824,10 @@ func TestRotationAbortCancelsRunningRun(t *testing.T) {
 	}
 }
 
-// TestRotationConcurrencyOrgCreationAndHMAC verifies P2-4: concurrent
-// Organization creation and Idempotency HMAC writes/replays during forward
-// rewrapping/verifying and during aborting stay consistent and open cleanly.
+// TestRotationConcurrencyOrgCreationAndHMAC verifies P2-4 / P3-b: concurrent
+// Organization creation via orgs.CreateWithKeys and Idempotency HMAC
+// writes/replays during forward rewrapping/verifying and during aborting stay
+// consistent, deterministically execute while non-idle, and open cleanly.
 func TestRotationConcurrencyOrgCreationAndHMAC(t *testing.T) {
 	ctx := context.Background()
 
@@ -849,100 +852,122 @@ func TestRotationConcurrencyOrgCreationAndHMAC(t *testing.T) {
 		ring.SetKey(2, k2)
 		ring.UpdateRotation(1, 2, 0, "idle", false, false)
 
-		var eng *Engine
-		stopWorkers := make(chan struct{})
+		// Deterministic phase gates: each engine hook signals phaseReady and waits
+		// on phaseDone until concurrent workers execute real orgs.CreateWithKeys
+		// and write.Idempotent ops while the rotation is in that non-idle phase.
+		type phaseGate struct {
+			name     string
+			ready    chan struct{}
+			done     chan struct{}
+			orgCount atomic.Int32
+		}
+		var gates []*phaseGate
+		if doAbort {
+			gates = []*phaseGate{
+				{name: "rewrapping", ready: make(chan struct{}), done: make(chan struct{})},
+				{name: "aborting", ready: make(chan struct{}), done: make(chan struct{})},
+			}
+		} else {
+			gates = []*phaseGate{
+				{name: "rewrapping", ready: make(chan struct{}), done: make(chan struct{})},
+				{name: "verifying", ready: make(chan struct{}), done: make(chan struct{})},
+			}
+		}
+
 		var wg sync.WaitGroup
 		errCh := make(chan error, 64)
+		var orgSeq atomic.Int32
+		var idemSeq atomic.Int32
 
-		// Worker 1: continuously create Organizations under the DB's current target version.
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 12; i++ {
-				select {
-				case <-stopWorkers:
-					return
-				default:
-				}
-				orgID := fmt.Sprintf("org_live_%d", i)
-				err := w.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
-					q := query.New(tx)
-					inst, err := q.GetInstallation(ctx)
-					if err != nil {
-						return err
-					}
-					targetVer := inst.RootKekVersion
-					if inst.KeyRotationState == "rewrapping" || inst.KeyRotationState == "verifying" {
-						if inf, err := q.GetInFlightRootKEKVersion(ctx); err == nil && inf.State == "pending" {
-							targetVer = inf.Version
+		runBurst := func(g *phaseGate) {
+			var burstWG sync.WaitGroup
+			// 2 concurrent org creators calling production orgs.CreateWithKeys
+			for worker := 0; worker < 2; worker++ {
+				burstWG.Add(1)
+				go func() {
+					defer burstWG.Done()
+					for j := 0; j < 2; j++ {
+						n := orgSeq.Add(1)
+						slug := fmt.Sprintf("org-live-%s-%d", g.name, n)
+						// Confirm DB rotation state is non-idle (or aborting row exists).
+						inst, err := query.New(store.Reader()).GetInstallation(ctx)
+						if err != nil {
+							errCh <- err
+							return
+						}
+						isNonIdle := inst.KeyRotationState != "idle"
+						if !isNonIdle {
+							if inf, ierr := query.New(store.Reader()).GetInFlightRootKEKVersion(ctx); ierr == nil && inf.State == "aborting" {
+								isNonIdle = true
+							}
+						}
+						if _, err := orgs.CreateWithKeys(ctx, w, ring, "idn_conc", slug, "Live "+slug); err != nil {
+							errCh <- fmt.Errorf("CreateWithKeys(%s) in %s: %w", slug, g.name, err)
+							return
+						}
+						if isNonIdle {
+							g.orgCount.Add(1)
 						}
 					}
-					key, ok := ring.Key(targetVer)
-					if !ok {
-						return fmt.Errorf("missing key %d", targetVer)
-					}
-					_, env, err := envelope.WrapOrgKEK(key, orgID)
-					if err != nil {
-						return err
-					}
-					eb, _ := json.Marshal(env)
-					return q.InsertOrganization(ctx, query.InsertOrganizationParams{
-						ID:             orgID,
-						Slug:           strings.ReplaceAll(orgID, "_", "-"),
-						Name:           orgID,
-						WrappedOrgKek:  sql.NullString{String: string(eb), Valid: true},
-						RootKekVersion: targetVer,
-					})
-				})
-				if err != nil {
-					errCh <- err
-					return
-				}
-				time.Sleep(5 * time.Millisecond)
+				}()
 			}
-		}()
+			// Concurrent HMAC write + replay worker
+			burstWG.Add(1)
+			go func() {
+				defer burstWG.Done()
+				for j := 0; j < 3; j++ {
+					n := idemSeq.Add(1)
+					idemKey := fmt.Sprintf("idem_%s_%d", g.name, n)
+					body := jsvalue.Object{{Key: "n", Value: float64(n)}}
+					c1 := write.BodyClaim("idn_conc", "PUT values env/K", idemKey, body, ring)
+					if _, _, err := write.Idempotent(ctx, store, c1, nil, func(tx *storage.Tx) (write.Response, error) {
+						return write.Response{Status: 200, Payload: jsvalue.Object{{Key: "i", Value: float64(n)}}}, nil
+					}); err != nil {
+						errCh <- fmt.Errorf("idempotent write %s: %w", idemKey, err)
+						return
+					}
+					c2 := write.BodyClaim("idn_conc", "PUT values env/K", idemKey, body, ring)
+					_, replayed, err := write.Idempotent(ctx, store, c2, nil, func(tx *storage.Tx) (write.Response, error) {
+						return write.Response{}, errors.New("should have replayed")
+					})
+					if err != nil || !replayed {
+						errCh <- fmt.Errorf("idempotent replay %s: replayed=%v err=%v", idemKey, replayed, err)
+						return
+					}
+				}
+			}()
+			burstWG.Wait()
+		}
 
-		// Worker 2: continuously write & replay idempotent claims using BodyClaim(ring).
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 12; i++ {
-				select {
-				case <-stopWorkers:
-					return
-				default:
-				}
-				idemKey := fmt.Sprintf("idem_%d", i)
-				body := jsvalue.Object{{Key: "n", Value: float64(i)}}
-				c1 := write.BodyClaim("idn_conc", "PUT values env/K", idemKey, body, ring)
-				if _, _, err := write.Idempotent(ctx, store, c1, nil, func(tx *storage.Tx) (write.Response, error) {
-					return write.Response{Status: 200, Payload: jsvalue.Object{{Key: "i", Value: float64(i)}}}, nil
-				}); err != nil {
-					errCh <- fmt.Errorf("idempotent write %s: %w", idemKey, err)
-					return
-				}
-				// Replay immediately while both keys are loaded: must replay, never conflict.
-				c2 := write.BodyClaim("idn_conc", "PUT values env/K", idemKey, body, ring)
-				_, replayed, err := write.Idempotent(ctx, store, c2, nil, func(tx *storage.Tx) (write.Response, error) {
-					return write.Response{}, errors.New("should have replayed")
-				})
-				if err != nil || !replayed {
-					errCh <- fmt.Errorf("idempotent replay %s: replayed=%v err=%v", idemKey, replayed, err)
-					return
-				}
-				time.Sleep(5 * time.Millisecond)
+			for _, g := range gates {
+				<-g.ready
+				runBurst(g)
+				close(g.done)
 			}
 		}()
 
 		if doAbort {
 			stopErr := errors.New("trigger abort")
-			eng = &Engine{
+			eng := &Engine{
 				Writer:   w,
 				RootKeys: ring,
+				afterStartRewrap: func() error {
+					close(gates[0].ready)
+					<-gates[0].done
+					return nil
+				},
 				afterOrgRewrap: func(_ string, done, _ int) error {
 					if done == 2 {
 						return stopErr
 					}
+					return nil
+				},
+				afterAbortStart: func() error {
+					close(gates[1].ready)
+					<-gates[1].done
 					return nil
 				},
 			}
@@ -953,11 +978,17 @@ func TestRotationConcurrencyOrgCreationAndHMAC(t *testing.T) {
 				t.Fatalf("Abort = %v", err)
 			}
 		} else {
-			eng = &Engine{
+			eng := &Engine{
 				Writer:   w,
 				RootKeys: ring,
-				afterOrgRewrap: func(_ string, _, _ int) error {
-					time.Sleep(5 * time.Millisecond)
+				afterStartRewrap: func() error {
+					close(gates[0].ready)
+					<-gates[0].done
+					return nil
+				},
+				afterVerifyState: func() error {
+					close(gates[1].ready)
+					<-gates[1].done
 					return nil
 				},
 			}
@@ -966,11 +997,15 @@ func TestRotationConcurrencyOrgCreationAndHMAC(t *testing.T) {
 			}
 		}
 
-		close(stopWorkers)
 		wg.Wait()
 		close(errCh)
 		for err := range errCh {
 			t.Fatalf("concurrent worker error: %v", err)
+		}
+		for _, g := range gates {
+			if g.orgCount.Load() == 0 {
+				t.Fatalf("expected >0 orgs created via orgs.CreateWithKeys during %s phase, got 0", g.name)
+			}
 		}
 
 		wantVer := int64(2)
@@ -979,11 +1014,11 @@ func TestRotationConcurrencyOrgCreationAndHMAC(t *testing.T) {
 			wantVer = 1
 			wantKey = k1
 		}
-		orgs, err := query.New(store.Reader()).ListOrganizationsForKEK(ctx)
+		rows, err := query.New(store.Reader()).ListOrganizationsForKEK(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, o := range orgs {
+		for _, o := range rows {
 			if o.RootKekVersion != wantVer {
 				t.Fatalf("org %s has version %d, want %d", o.ID, o.RootKekVersion, wantVer)
 			}

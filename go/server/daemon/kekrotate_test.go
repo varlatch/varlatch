@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/keyenv"
 	"github.com/varlatch/varlatch/go/lib/storage"
+	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/db/query"
 	"github.com/varlatch/varlatch/go/server/kek"
 	"github.com/varlatch/varlatch/go/server/write"
@@ -841,12 +843,14 @@ func TestKekRotateFinishAndAbortStepOrderingAndFaultInjection(t *testing.T) {
 				activeDaemon.stop(t)
 			}
 		})
+		var sysCalls []string
 		kekRotateHost = func() *rotationHost {
 			return &rotationHost{
 				unitPath:   unitPath,
 				dropInPath: dropInPath,
 				unitName:   "varlatchd",
 				systemctl: func(args ...string) ([]byte, error) {
+					sysCalls = append(sysCalls, strings.Join(args, " "))
 					if len(args) > 0 && args[0] == "is-active" {
 						if activeDaemon != nil {
 							return nil, nil
@@ -960,21 +964,39 @@ func TestKekRotateFinishAndAbortStepOrderingAndFaultInjection(t *testing.T) {
 			t.Fatal("root-kek-next should be gone after (c)")
 		}
 
-		// Re-create leftover root-kek-next and test failing systemctl restart at (d).
-		_ = os.WriteFile(nextPath, []byte(hex.EncodeToString(k2)+"\n"), 0o600)
+		// Re-run finish WITHOUT recreating root-kek-next while daemon still has v1+v2 loaded,
+		// and inject systemctl restart failure at (d) (P3-a).
+		restartsBeforeD := 0
+		for _, c := range sysCalls {
+			if strings.HasPrefix(c, "restart ") {
+				restartsBeforeD++
+			}
+		}
 		failStage = "d"
 		out.Reset()
 		errBuf.Reset()
 		if code := Admin([]string{"kek", "rotate", "finish", "--confirm-no-offhost-backup", "--config", in.conf}, &out, &errBuf); code == ExitOK {
-			t.Fatal("expected injected systemctl restart failure at (d)")
+			t.Fatal("expected injected systemctl restart failure at (d) even after (c) removed root-kek-next")
 		}
 
-		// Final re-run of finish succeeds idempotently and records installation.kek_retired!
+		// Final re-run of finish MUST actually restart varlatchd to unload v1, then record installation.kek_retired!
 		failStage = ""
 		out.Reset()
 		errBuf.Reset()
 		if code := Admin([]string{"kek", "rotate", "finish", "--confirm-no-offhost-backup", "--config", in.conf}, &out, &errBuf); code != ExitOK {
 			t.Fatalf("final finish failed: %d err=%q", code, errBuf.String())
+		}
+		restartsAfterFinish := 0
+		for _, c := range sysCalls {
+			if strings.HasPrefix(c, "restart ") {
+				restartsAfterFinish++
+			}
+		}
+		if restartsAfterFinish <= restartsBeforeD+1 {
+			t.Fatalf("expected finish re-run after (c)/(d) to call systemctl restart (beforeD=%d, after=%d, calls=%v)", restartsBeforeD, restartsAfterFinish, sysCalls)
+		}
+		if !strings.Contains(out.String(), "restarted varlatchd") {
+			t.Fatalf("expected finish output to confirm restart, got %q", out.String())
 		}
 		conn, _ := sql.Open("sqlite", "file:"+filepath.Join(in.data, "varlatch.db")+"?mode=ro")
 		defer conn.Close()
@@ -982,6 +1004,44 @@ func TestKekRotateFinishAndAbortStepOrderingAndFaultInjection(t *testing.T) {
 		_ = conn.QueryRow("SELECT COUNT(*) FROM audit_events WHERE event_type = 'installation.kek_retired'").Scan(&cnt)
 		if cnt != 1 {
 			t.Fatalf("installation.kek_retired count = %d, want 1", cnt)
+		}
+	})
+
+	t.Run("image_finish_rerun_before_container_restart_instructs_restart", func(t *testing.T) {
+		in := newInstall(t, "")
+		r := start(t, in)
+		r.stop(t)
+
+		t.Setenv(keyenv.ImageMarker, "1")
+		k2 := envelope.GenerateKey()
+		nextPath := filepath.Join(filepath.Dir(in.kekFile), "root-kek-next")
+		if err := os.WriteFile(nextPath, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errBuf bytes.Buffer
+		if code := Admin([]string{"kek", "rotate", "begin", "--confirm-escrow", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+			t.Fatalf("image begin = %d err=%q", code, errBuf.String())
+		}
+		// Start container daemon with both k1 and k2 loaded, then run switch.
+		r = start(t, in)
+		defer r.stop(t)
+		out.Reset()
+		errBuf.Reset()
+		if code := Admin([]string{"kek", "rotate", "run", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+			t.Fatalf("image run = %d err=%q", code, errBuf.String())
+		}
+		// Operator replaces root-kek and removes root-kek-next on host, BEFORE restarting container.
+		if err := os.WriteFile(in.kekFile, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(nextPath)
+		out.Reset()
+		errBuf.Reset()
+		if code := Admin([]string{"kek", "rotate", "finish", "--confirm-no-offhost-backup", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+			t.Fatalf("image finish before restart = %d err=%q", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "Restart") || !strings.Contains(out.String(), "still has retired") {
+			t.Fatalf("expected restart instruction when container still has retired key loaded, got %q", out.String())
 		}
 	})
 
@@ -1138,4 +1198,125 @@ func TestKekRotateStartupResumeStatusAndRunMessages(t *testing.T) {
 	if code := Admin([]string{"kek", "rotate", "run", "--config", in.conf}, &out, &errBuf); code != ExitOK || !strings.Contains(out.String(), "already completed") {
 		t.Fatalf("rotate run after startup resume completed = %d out=%q err=%q", code, out.String(), errBuf.String())
 	}
+}
+
+// TestKekRotateBeginPasteBack verifies P3-c: interactive paste-back succeeds
+// on matching input (including after a typo), refuses after 3 mismatches, and
+// writes nothing (no root-kek-next, no drop-in, no pending DB row) on refusal.
+func TestKekRotateBeginPasteBack(t *testing.T) {
+	origTTY := kekRotateIsTTY
+	t.Cleanup(func() { kekRotateIsTTY = origTTY })
+	kekRotateIsTTY = func(io.Reader, io.Writer) bool { return true }
+
+	key := envelope.GenerateKey()
+	goodHex := hex.EncodeToString(key)
+	wrongHex := hex.EncodeToString(envelope.GenerateKey())
+
+	t.Run("pasteBackKey_succeeds_first_and_second_attempt", func(t *testing.T) {
+		var errBuf bytes.Buffer
+		if err := pasteBackKey(strings.NewReader(goodHex+"\n"), &errBuf, key, 2, true); err != nil {
+			t.Fatalf("first-attempt match failed: %v", err)
+		}
+		if !strings.Contains(errBuf.String(), goodHex) {
+			t.Fatal("expected show=true to print key once")
+		}
+		errBuf.Reset()
+		if err := pasteBackKey(strings.NewReader(wrongHex+"\n"+goodHex+"\n"), &errBuf, key, 2, false); err != nil {
+			t.Fatalf("second-attempt match failed: %v", err)
+		}
+		if strings.Contains(errBuf.String(), goodHex) {
+			t.Fatal("show=false must not print key")
+		}
+	})
+
+	t.Run("pasteBackKey_refuses_after_three_mismatches", func(t *testing.T) {
+		var errBuf bytes.Buffer
+		input := strings.Join([]string{wrongHex, "not-hex", wrongHex}, "\n") + "\n"
+		err := pasteBackKey(strings.NewReader(input), &errBuf, key, 2, true)
+		if err == nil || !strings.Contains(err.Error(), "did not match three times") {
+			t.Fatalf("3-attempt mismatch err = %v, want 3-attempt refusal", err)
+		}
+	})
+
+	t.Run("host_begin_writes_nothing_on_three_mismatches", func(t *testing.T) {
+		in := newInstall(t, "")
+		r := start(t, in)
+		r.stop(t)
+		cfg, err := config.Load(in.conf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sysDir := t.TempDir()
+		unitPath := filepath.Join(sysDir, "varlatchd.service")
+		dropInPath := filepath.Join(sysDir, "varlatchd.service.d", "rotation.conf")
+		_ = os.WriteFile(unitPath, []byte("[Unit]\n"), 0o644)
+		origHost := kekRotateHost
+		t.Cleanup(func() { kekRotateHost = origHost })
+		kekRotateHost = func() *rotationHost {
+			return &rotationHost{unitPath: unitPath, dropInPath: dropInPath, unitName: "varlatchd"}
+		}
+
+		var out, errBuf bytes.Buffer
+		badInput := strings.Repeat(wrongHex+"\n", 3)
+		code := runKekRotateBegin(cfg, in.conf, nil, strings.NewReader(badInput), &out, &errBuf)
+		if code == ExitOK || !strings.Contains(errBuf.String(), "did not match three times") {
+			t.Fatalf("begin mismatch = %d out=%q err=%q", code, out.String(), errBuf.String())
+		}
+		if _, err := os.Stat(cfg.NextRootKEKFile()); !os.IsNotExist(err) {
+			t.Fatal("root-kek-next was written despite paste-back mismatch")
+		}
+		if _, err := os.Stat(dropInPath); !os.IsNotExist(err) {
+			t.Fatal("drop-in was written despite paste-back mismatch")
+		}
+		conn, err := openReadOnly(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		var pending int
+		if err := conn.QueryRow(`SELECT COUNT(*) FROM root_kek_versions WHERE state = 'pending'`).Scan(&pending); err != nil {
+			t.Fatal(err)
+		}
+		if pending != 0 {
+			t.Fatalf("pending rows = %d, want 0 after paste-back refusal", pending)
+		}
+	})
+
+	t.Run("image_begin_paste_back_success_and_refusal", func(t *testing.T) {
+		in := newInstall(t, "")
+		r := start(t, in)
+		r.stop(t)
+		cfg, err := config.Load(in.conf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(keyenv.ImageMarker, "1")
+		k2 := envelope.GenerateKey()
+		k2Hex := hex.EncodeToString(k2)
+		if err := os.WriteFile(cfg.NextRootKEKFile(), []byte(k2Hex+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		// 3 mismatches write no DB row.
+		var out, errBuf bytes.Buffer
+		code := runKekRotateBegin(cfg, in.conf, nil, strings.NewReader(strings.Repeat(wrongHex+"\n", 3)), &out, &errBuf)
+		if code == ExitOK || !strings.Contains(errBuf.String(), "did not match three times") {
+			t.Fatalf("image begin mismatch = %d err=%q", code, errBuf.String())
+		}
+		conn, _ := openReadOnly(cfg)
+		var pending int
+		_ = conn.QueryRow(`SELECT COUNT(*) FROM root_kek_versions WHERE state = 'pending'`).Scan(&pending)
+		_ = conn.Close()
+		if pending != 0 {
+			t.Fatalf("pending rows after image mismatch = %d, want 0", pending)
+		}
+
+		// Matching paste-back commits pending v2 row.
+		out.Reset()
+		errBuf.Reset()
+		code = runKekRotateBegin(cfg, in.conf, nil, strings.NewReader(k2Hex+"\n"), &out, &errBuf)
+		if code != ExitOK || !strings.Contains(out.String(), "version 2 is pending") {
+			t.Fatalf("image begin match = %d out=%q err=%q", code, out.String(), errBuf.String())
+		}
+	})
 }

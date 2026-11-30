@@ -847,15 +847,49 @@ func runKekRotateFinish(cfg *config.Config, configPath string, args []string, st
 		if !hasRetired {
 			return fail(fmt.Sprintf("no rotation to finish (installation is on Root KEK version %d)", st.ActiveVersion))
 		}
+		loaded, _ := queryLoadedAndResume(cfg, configPath)
+		needsRestart := false
+		for _, v := range loaded {
+			if v != st.ActiveVersion {
+				needsRestart = true
+				break
+			}
+		}
+		restarted := false
+		if !inImage() && h.isActive() {
+			if needsRestart || !daemonReady(cfg, configPath) {
+				if err := h.restartAndWait(cfg, configPath, 30*time.Second); err != nil {
+					return fail(err.Error())
+				}
+				restarted = true
+			}
+		} else if needsRestart {
+			if asJSON {
+				b, _ := json.MarshalIndent(map[string]any{
+					"activeVersion":  st.ActiveVersion,
+					"finished":       false,
+					"restartNeeded":  true,
+					"loadedVersions": loaded,
+					"nextStep":       "restart varlatchd (or the container) so it unloads retired Root KEK versions",
+				}, "", "  ")
+				fmt.Fprintln(stdout, string(b))
+			} else {
+				fmt.Fprintf(stdout, "Key files are already updated to Root KEK version %d, but varlatchd still has retired Root KEK version(s) loaded (%v). Restart varlatchd (or the container) so it unloads them.\n", st.ActiveVersion, loaded)
+			}
+			return ExitOK
+		}
 		var dbOut, dbErr bytes.Buffer
 		_ = runRotateDB(cfg, configPath, []string{"retire"}, &dbOut, &dbErr)
 		if asJSON {
 			b, _ := json.MarshalIndent(map[string]any{
 				"activeVersion": st.ActiveVersion,
 				"finished":      true,
-				"alreadyDone":   true,
+				"alreadyDone":   !restarted,
+				"restarted":     restarted,
 			}, "", "  ")
 			fmt.Fprintln(stdout, string(b))
+		} else if restarted {
+			fmt.Fprintf(stdout, "Finished rotation to Root KEK version %d; restarted varlatchd to unload retired Root KEK.\n", st.ActiveVersion)
 		} else {
 			fmt.Fprintf(stdout, "Rotation to Root KEK version %d is already finished.\n", st.ActiveVersion)
 		}
