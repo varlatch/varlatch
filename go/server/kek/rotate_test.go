@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/envelope"
+	"github.com/varlatch/varlatch/go/lib/keyenv"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/custody"
 	"github.com/varlatch/varlatch/go/server/db/query"
@@ -526,6 +527,36 @@ func TestReadStatusDetectsAllStates(t *testing.T) {
 	}
 	if st.InFlightVersion != 2 || st.InFlightState != "pending" || st.NextWrong || !st.Open {
 		t.Fatalf("pending status: %+v", st)
+	}
+}
+
+// TestReadStatusLeftoverNewRemedy: a leftover root-kek.new from an
+// interrupted finish names `rotate finish` on a host, and removal on the host
+// in the image, where /keys is read-only and finish never removes it.
+func TestReadStatusLeftoverNewRemedy(t *testing.T) {
+	ctx := context.Background()
+	store, k1, _ := openTestStore(t)
+	dir := t.TempDir()
+	p1 := filepath.Join(dir, "root-kek")
+	p2 := filepath.Join(dir, "root-kek-next")
+	writeKeyFile(t, p1, k1)
+	writeKeyFile(t, p1+".new", envelope.GenerateKey())
+
+	st, err := ReadStatus(ctx, store.Reader(), p1, p2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.LeftoverNew || st.NewFile != p1+".new" || !strings.Contains(st.NextAction, "rotate finish") || strings.Contains(st.NextAction, "on the host") {
+		t.Fatalf("host status = %+v, want leftoverNew and `rotate finish`", st)
+	}
+
+	t.Setenv(keyenv.ImageMarker, "1")
+	st, err = ReadStatus(ctx, store.Reader(), p1, p2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.LeftoverNew || !strings.Contains(st.NextAction, "remove it on the host") || strings.Contains(st.NextAction, "rotate finish") {
+		t.Fatalf("image status next action = %q, want removal on the host and no `rotate finish`", st.NextAction)
 	}
 }
 

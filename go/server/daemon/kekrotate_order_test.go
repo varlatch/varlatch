@@ -443,6 +443,241 @@ func TestKekRotateFinishLeftoverNew(t *testing.T) {
 	})
 }
 
+// TestKekRotateImageBeginRefusesOut: in the image begin never writes an
+// escrow file (the key is made on the host), so --out is refused before
+// anything is recorded, never reported as written.
+func TestKekRotateImageBeginRefusesOut(t *testing.T) {
+	t.Setenv(keyenv.ImageMarker, "1")
+	in := newInstall(t, "")
+	r := start(t, in)
+	r.stop(t)
+	cfg := loadConfig(t, in)
+	if err := os.WriteFile(cfg.NextRootKEKFile(), []byte(hex.EncodeToString(envelope.GenerateKey())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	escrow := filepath.Join(t.TempDir(), "escrow")
+	var out, errBuf bytes.Buffer
+	if code := runKekRotateBegin(cfg, in.conf, []string{"--out", escrow, "--confirm-escrow"}, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "--out does not apply in the container image") {
+		t.Fatalf("image begin --out = %d out=%q err=%q, want a refusal", code, out.String(), errBuf.String())
+	}
+	if strings.Contains(out.String(), "Escrow copy written") {
+		t.Fatalf("image begin claimed an escrow copy: %q", out.String())
+	}
+	if _, err := os.Stat(escrow); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("escrow file after the refusal: %v, want none", err)
+	}
+	if pending, attested := rotationRows(t, cfg, 2); pending != 0 || attested != 0 {
+		t.Fatalf("after the refusal: pending=%d attested=%d, want 0 and 0", pending, attested)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := runKekRotateBegin(cfg, in.conf, []string{"--confirm-escrow"}, nil, &out, &errBuf); code != ExitOK {
+		t.Fatalf("image begin without --out = %d err=%q", code, errBuf.String())
+	}
+}
+
+// TestKekRotateBeginLeftoverNew: a root-kek.new left by an interrupted
+// finish: begin refuses it in the image (/keys is read-only: removed on the
+// host), and removes it, then proceeds, on a host.
+func TestKekRotateBeginLeftoverNew(t *testing.T) {
+	t.Run("image", func(t *testing.T) {
+		t.Setenv(keyenv.ImageMarker, "1")
+		in := newInstall(t, "")
+		r := start(t, in)
+		r.stop(t)
+		cfg := loadConfig(t, in)
+		if err := os.WriteFile(cfg.NextRootKEKFile(), []byte(hex.EncodeToString(envelope.GenerateKey())+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		newPath := in.kekFile + ".new"
+		if err := os.WriteFile(newPath, []byte("partial"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errBuf bytes.Buffer
+		if code := runKekRotateStatus(cfg, in.conf, nil, &out, &errBuf); code != ExitOK || !strings.Contains(out.String(), "remove it on the host") || strings.Contains(out.String(), "`rotate finish` or `rotate abort` removes it") {
+			t.Fatalf("image status = %d %q, want removal on the host", code, out.String())
+		}
+		out.Reset()
+		errBuf.Reset()
+		if code := runKekRotateBegin(cfg, in.conf, []string{"--confirm-escrow"}, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "leftover "+newPath) || !strings.Contains(errBuf.String(), "remove it on the host") {
+			t.Fatalf("image begin with root-kek.new = %d out=%q err=%q, want a refusal naming it", code, out.String(), errBuf.String())
+		}
+		if _, err := os.Stat(newPath); err != nil {
+			t.Fatalf("root-kek.new after the image refusal: %v, want it left for the host", err)
+		}
+		if pending, attested := rotationRows(t, cfg, 2); pending != 0 || attested != 0 {
+			t.Fatalf("after the refusal: pending=%d attested=%d, want 0 and 0", pending, attested)
+		}
+		_ = os.Remove(newPath)
+		out.Reset()
+		errBuf.Reset()
+		if code := runKekRotateBegin(cfg, in.conf, []string{"--confirm-escrow"}, nil, &out, &errBuf); code != ExitOK {
+			t.Fatalf("image begin once removed = %d err=%q", code, errBuf.String())
+		}
+	})
+
+	t.Run("host", func(t *testing.T) {
+		in := newInstall(t, "")
+		r := start(t, in)
+		r.stop(t)
+		cfg := loadConfig(t, in)
+		noSystemdHost(t, &rotationHost{})
+		newPath := in.kekFile + ".new"
+		if err := os.WriteFile(newPath, []byte("partial"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errBuf bytes.Buffer
+		if code := runKekRotateBegin(cfg, in.conf, []string{"--out", filepath.Join(t.TempDir(), "escrow")}, nil, &out, &errBuf); code != ExitOK {
+			t.Fatalf("host begin with root-kek.new = %d err=%q, want it removed and begin to proceed", code, errBuf.String())
+		}
+		if _, err := os.Stat(newPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("root-kek.new after host begin: %v, want removed", err)
+		}
+		if pending, _ := rotationRows(t, cfg, 2); pending != 1 {
+			t.Fatalf("pending after host begin = %d, want 1", pending)
+		}
+	})
+}
+
+// TestKekRotateCopyBackRechecksActiveCanary: finish and abort copy
+// root-kek-next over root-kek only if it opens the installation's ACTIVE
+// canary when the copy is made, not merely when the command read the status.
+func TestKekRotateCopyBackRechecksActiveCanary(t *testing.T) {
+	swapNext := func(t *testing.T, path string) func() error {
+		return func() error {
+			return os.WriteFile(path, []byte(hex.EncodeToString(envelope.GenerateKey())+"\n"), 0o600)
+		}
+	}
+	noNew := func(t *testing.T, kekFile string) {
+		t.Helper()
+		if _, err := os.Stat(kekFile + ".new"); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("root-kek.new: %v, want none", err)
+		}
+	}
+
+	t.Run("abort", func(t *testing.T) {
+		in := newInstall(t, "")
+		r := start(t, in)
+		r.stop(t)
+		cfg := loadConfig(t, in)
+		k1 := readKeyHex(t, in.kekFile)
+		seedTestOrgs(t, in, k1, 1, "org_c1")
+		noSystemdHost(t, &rotationHost{})
+		escrow := filepath.Join(t.TempDir(), "escrow")
+		var out, errBuf bytes.Buffer
+		if code := runKekRotateBegin(cfg, in.conf, []string{"--out", escrow}, nil, &out, &errBuf); code != ExitOK {
+			t.Fatalf("begin = %d err=%q", code, errBuf.String())
+		}
+		k2 := readKeyHex(t, escrow)
+		nextPath := cfg.NextRootKEKFile()
+		// Swapped by hand: root-kek holds the pending 2, root-kek-next the active 1.
+		if err := os.WriteFile(in.kekFile, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(nextPath, []byte(hex.EncodeToString(k1)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		noSystemdHost(t, &rotationHost{beforeReplacePrimary: swapNext(t, nextPath)})
+		out.Reset()
+		errBuf.Reset()
+		if code := runKekRotateAbort(cfg, in.conf, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "does not hold the active Root KEK version 1") {
+			t.Fatalf("abort with root-kek-next replaced before the copy = %d out=%q err=%q, want a refusal", code, out.String(), errBuf.String())
+		}
+		if got := readKeyHex(t, in.kekFile); !bytes.Equal(got, k2) {
+			t.Fatal("root-kek was replaced by a key that does not open the active canary")
+		}
+		noNew(t, in.kekFile)
+	})
+
+	t.Run("finish", func(t *testing.T) {
+		in := newInstall(t, "")
+		r := start(t, in)
+		r.stop(t)
+		cfg := loadConfig(t, in)
+		k1 := readKeyHex(t, in.kekFile)
+		seedTestOrgs(t, in, k1, 1, "org_c2")
+		noSystemdHost(t, &rotationHost{})
+		var out, errBuf bytes.Buffer
+		if code := runKekRotateBegin(cfg, in.conf, []string{"--out", filepath.Join(t.TempDir(), "escrow")}, nil, &out, &errBuf); code != ExitOK {
+			t.Fatalf("begin = %d err=%q", code, errBuf.String())
+		}
+		r = start(t, in)
+		out.Reset()
+		errBuf.Reset()
+		if code := runKekRotateRun(cfg, in.conf, nil, &out, &errBuf); code != ExitOK {
+			t.Fatalf("run = %d err=%q", code, errBuf.String())
+		}
+		r.stop(t)
+		noSystemdHost(t, &rotationHost{beforeReplacePrimary: swapNext(t, cfg.NextRootKEKFile())})
+		out.Reset()
+		errBuf.Reset()
+		if code := runKekRotateFinish(cfg, in.conf, []string{"--confirm-no-offhost-backup"}, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "does not hold the active Root KEK version 2") {
+			t.Fatalf("finish with root-kek-next replaced before the copy = %d out=%q err=%q, want a refusal", code, out.String(), errBuf.String())
+		}
+		if got := readKeyHex(t, in.kekFile); !bytes.Equal(got, k1) {
+			t.Fatal("root-kek was replaced by a key that does not open the active canary")
+		}
+		noNew(t, in.kekFile)
+	})
+}
+
+// TestKekRotateAbortCrashBeforeCopyBack pins the runbook's recovery note: a
+// crash after abort's database step and before its copy-back (root-kek-next
+// holding the active version) leaves the database idle on the old version
+// with root-kek holding the aborted key; abort then refuses (already
+// switched) and `rotate finish` copies the active key back.
+func TestKekRotateAbortCrashBeforeCopyBack(t *testing.T) {
+	in := newInstall(t, "")
+	r := start(t, in)
+	r.stop(t)
+	cfg := loadConfig(t, in)
+	k1 := readKeyHex(t, in.kekFile)
+	seedTestOrgs(t, in, k1, 1, "org_x1")
+	noSystemdHost(t, &rotationHost{})
+	escrow := filepath.Join(t.TempDir(), "escrow")
+	var out, errBuf bytes.Buffer
+	if code := runKekRotateBegin(cfg, in.conf, []string{"--out", escrow}, nil, &out, &errBuf); code != ExitOK {
+		t.Fatalf("begin = %d err=%q", code, errBuf.String())
+	}
+	k2 := readKeyHex(t, escrow)
+	nextPath := cfg.NextRootKEKFile()
+	if err := os.WriteFile(in.kekFile, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nextPath, []byte(hex.EncodeToString(k1)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noSystemdHost(t, &rotationHost{beforeReplacePrimary: func() error { return errors.New("injected crash before the copy-back") }})
+	out.Reset()
+	errBuf.Reset()
+	if code := runKekRotateAbort(cfg, in.conf, nil, &out, &errBuf); code == ExitOK {
+		t.Fatal("abort succeeded through an injected crash")
+	}
+	if pending, _ := rotationRows(t, cfg, 2); pending != 0 {
+		t.Fatalf("pending rows after the crash = %d, want 0 (abort's database step done)", pending)
+	}
+	noSystemdHost(t, &rotationHost{})
+	out.Reset()
+	errBuf.Reset()
+	if code := runKekRotateAbort(cfg, in.conf, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "already switched") {
+		t.Fatalf("abort again = %d out=%q err=%q, want the already-switched refusal", code, out.String(), errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := runKekRotateFinish(cfg, in.conf, []string{"--confirm-no-offhost-backup"}, nil, &out, &errBuf); code != ExitOK {
+		t.Fatalf("finish = %d out=%q err=%q, want it to copy version 1 back", code, out.String(), errBuf.String())
+	}
+	if got := readKeyHex(t, in.kekFile); !bytes.Equal(got, k1) {
+		t.Fatal("root-kek does not hold the active version 1 after finish")
+	}
+	if _, err := os.Stat(nextPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("root-kek-next after finish: %v, want removed", err)
+	}
+	r = start(t, in)
+	assertReadyz(t, r.addr)
+	r.stop(t)
+}
+
 // TestKekRotateInternalDBRefusedFromCLI: `admin kek rotate _db ...` records
 // rows and attestations without escrow or key files; the CLI refuses it unless
 // runRotateDB's privilege drop started it.
