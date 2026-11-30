@@ -60,7 +60,9 @@ a stray `root-kek-next` file or rotation drop-in, an unfinished prior rotation
 (active key still loaded from `root-kek-next`), an existing `pending` or
 `aborting` row, or any non-`idle` rotation state. Run
 `sudo varlatchd admin kek rotate status` to see what remains, then clear it
-with `rotate abort` (before a switch) or `rotate finish` (after a switch).
+with `rotate abort` (before a switch) or `rotate finish` (after a switch). A
+leftover `root-kek.new` from an interrupted `finish` is not in the way on a
+host: `begin` removes it first.
 
 For non-interactive runs (scripts), write the escrow copy to a new `0600` file
 instead of printing it:
@@ -130,7 +132,8 @@ sudo varlatchd admin kek rotate finish
    SELinux labels are not preserved), fsyncs it, and renames it over
    `/etc/varlatch/root-kek`. A crash between the two leaves `root-kek.new`
    behind: `rotate status` and `varlatchd admin doctor` report it, and
-   `rotate finish` (or `rotate abort`) removes it before doing anything else.
+   `rotate finish` (or `rotate abort`, or a later `rotate begin`) removes it
+   before doing anything else.
 2. Removes `/etc/systemd/system/varlatchd.service.d/rotation.conf` and runs
    `systemctl daemon-reload`.
 3. Removes `/etc/varlatch/root-kek-next`.
@@ -173,12 +176,16 @@ deployment:
    openssl rand -hex 32 | sudo install -m 400 -o 65532 -g 65532 /dev/stdin /srv/varlatch/keys/root-kek-next
    ```
 
-2. Read the new key back on the host, save it to your off-host escrow storage,
-   and clear your terminal before continuing:
+2. Make the escrow copy on the host without printing the key (a key printed on
+   a terminal stays in its scrollback and in any multiplexer history), move
+   that file to your off-host escrow storage, then remove the local copy:
 
    ```sh
-   sudo cat /srv/varlatch/keys/root-kek-next
+   sudo install -m 600 -o root -g root /srv/varlatch/keys/root-kek-next /root/root-kek-vN.escrow
    ```
+
+   Replace `N` with the new version (the active version plus one; `rotate
+   status` shows the active version).
 
 3. Register and attest it (paste back your off-host copy when prompted):
 
@@ -189,7 +196,11 @@ deployment:
    For non-interactive runs, you can pass `--confirm-escrow --custody-method copy`
    instead of interactive paste-back. `--confirm-escrow` skips paste-back
    verification and is weaker than interactive paste-back because it does not
-   verify your off-host copy.
+   verify your off-host copy. `--out` does not apply in the image: the key is
+   the one you made on the host, its escrow copy is the file from step 2, and
+   `begin` refuses `--out`. `begin` also refuses while a leftover
+   `/keys/root-kek.new` from an interrupted step 8 exists: remove it in your
+   host keys directory first.
 
 4. Restart the container (in Coolify: **Restart**; no compose change is needed
    because the whole `/keys` directory is mounted) so `varlatchd` loads both
@@ -231,6 +242,51 @@ deployment:
    after updating the host files but before restarting the container, it tells
    you to restart the container so `varlatchd` unloads the retired key.
 
+   If these commands are interrupted, `/keys/root-kek.new` can be left behind.
+   `rotate status` and `varlatchd admin doctor` report it; `rotate finish`
+   cannot remove it in the image (`/keys` is read-only), so remove it on the
+   host (`sudo rm /srv/varlatch/keys/root-kek.new`). If `root-kek-next` is
+   still there, run `rotate finish` again and run the commands it prints, in
+   order, from the first.
+
+9. Confirm the rotation is complete:
+
+   ```sh
+   docker exec <container> varlatchd admin kek rotate status
+   docker exec <container> varlatchd admin doctor
+   ```
+
+   `status` shows rotation state `idle` on the new active version, the old
+   version `retired`, `root-kek` holding the new version, `root-kek-next`
+   absent, no leftover `root-kek.new`, and the next action `idle on version
+   N+1; no rotation in progress`. The doctor's `kek.rotation` check passes.
+
+### Offline commands in the image
+
+When the container is stopped, or exits at start (for example with code 78
+during a rotation), there is nothing to `docker exec` into. Run the command in
+a one-off container instead: the same image (by digest) the deployment runs,
+the same user and the same mounts, with no network. Using the example paths
+(`/srv/varlatch/data`, `/srv/varlatch/keys` and `/srv/varlatch/varlatchd.conf`;
+use your deployment's):
+
+```sh
+docker run --rm --user 65532:65532 --network none --read-only \
+  -v /srv/varlatch/data:/var/lib/varlatch \
+  -v /srv/varlatch/keys:/keys:ro \
+  -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+  ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek rotate status
+```
+
+The same form runs `admin kek rotate abort` (see
+[Aborting before the switch](#aborting-before-the-switch)): run `abort` this
+way only while the container is stopped. `docker inspect -f '{{.Config.Image}}' <container>`
+shows the image the container was created from.
+
+The server's own messages (for example the reason for an exit 78) are in
+`docker logs <container>`, or in Coolify's logs for the application: the image
+has no `journalctl -u varlatchd`.
+
 ## Aborting before the switch
 
 At any point before the switch completes (`pending`, `rewrapping`, or
@@ -249,12 +305,32 @@ sudo varlatchd admin kek rotate abort
   `installation.kek_rotation_aborted`, removes the drop-in and `root-kek-next`
   (drop-in first), and restarts `varlatchd` with version N alone.
 - **In the container image:** `/keys` is mounted read-only inside the
-  container, so `docker exec <container> varlatchd admin kek rotate abort`
-  updates the database (rewrapping any moved Organizations back to version N
-  and deleting the pending or aborting row) and prints the host cleanup step
-  without removing `/keys/root-kek-next`. Delete the file in your host keys
-  directory (for example `/srv/varlatch/keys`) and restart the container so
-  `varlatchd` unloads version N+1:
+  container, so `abort` updates the database (rewrapping any moved
+  Organizations back to version N and deleting the pending or aborting row)
+  and prints the host cleanup step without removing `/keys/root-kek-next`.
+  - **While `pending`** (before `rotate run`): run it in the running container
+    with `docker exec <container> varlatchd admin kek rotate abort`.
+  - **In the middle of the rewrap** (`rewrapping` or `verifying`): the
+    container must be stopped. `rotate run` runs in the foreground until the
+    switch, and a container that starts during a rotation resumes it forward
+    on its own, so a running container offers no moment to abort it. Stop the
+    container (in Coolify: **Stop**; with Docker: `docker stop <container>`),
+    then run `abort` offline in a one-off container with the deployment's
+    image, user and mounts (see
+    [Offline commands in the image](#offline-commands-in-the-image)) before
+    anything starts the container again:
+
+    ```sh
+    docker run --rm --user 65532:65532 --network none --read-only \
+      -v /srv/varlatch/data:/var/lib/varlatch \
+      -v /srv/varlatch/keys:/keys:ro \
+      -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+      ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek rotate abort
+    ```
+
+  Either way, then delete the file in your host keys directory (for example
+  `/srv/varlatch/keys`) and start (or restart) the container so `varlatchd`
+  runs on version N alone:
 
   ```sh
   sudo rm /srv/varlatch/keys/root-kek-next
@@ -267,7 +343,19 @@ sudo varlatchd admin kek rotate abort
   `aborting` (`root-kek-next` holds the active version N and `root-kek` does
   not), `abort` still aborts: on a host it copies version N from
   `root-kek-next` back over `root-kek` before removing `root-kek-next`; in the
-  image it prints the host commands that do the same, in order.
+  image it prints the host commands that do the same, in order. On a host, it
+  copies only a `root-kek-next` that still opens the active version when the
+  copy is made.
+- **If that abort is interrupted** on a host after its database step and
+  before the copy back (a crash, or the copy failing), the installation is
+  `idle` on version N, `root-kek` still holds the aborted version N+1 and
+  `root-kek-next` holds version N. `abort` then refuses, saying the rotation
+  has already switched to version N. Run `sudo varlatchd admin kek rotate
+  finish`: it copies version N from `root-kek-next` over `root-kek` and removes
+  `root-kek-next`. Its backup check is the usual one, for version N: a
+  retained, verified archive under version N delivered to your destination
+  (a recent one made before the rotation began usually is); if there is none,
+  run `sudo varlatchd admin backup run` first.
 - **HMAC consequence on abort:** approvals requested and `Idempotency-Key`
   values recorded between the start of `rewrapping` and the start of the abort
   were keyed under version N+1 and stop matching once version N+1 is unloaded.
@@ -394,6 +482,34 @@ key version (never key material). Restore the missing version from escrow
 running `varlatchd admin kek restore --in <blob> --out <path>`, or running
 `varlatchd admin kek combine --out <path> --share ...`) and restart `varlatchd`,
 or run `rotate finish` / `rotate abort` offline as `root` as indicated.
+
+### The container exits 78 or stays stopped during a rotation
+
+Read the reason in `docker logs <container>` (or Coolify's logs for the
+application), and the rotation state with the one-off `rotate status` from
+[Offline commands in the image](#offline-commands-in-the-image). Then, on the
+host, in your host keys directory (for example `/srv/varlatch/keys`):
+
+- If a version the state needs is missing from `root-kek-next` (version N+1
+  while `pending`, `rewrapping` or `verifying`, or after the switch while
+  `root-kek` still holds version N), copy it back from your off-host escrow
+  to a root-only file on the host (for example `/root/root-kek-vN.escrow`),
+  install it with the same owner and mode as `root-kek`, remove the root-only
+  copy, then start the container:
+
+  ```sh
+  sudo install -m 400 -o 65532 -g 65532 /root/root-kek-vN.escrow /srv/varlatch/keys/root-kek-next
+  ```
+
+  For passphrase escrow or Shamir shares, recover the plain key to a root-only
+  file first with `admin kek restore` or `admin kek combine` (see
+  [Operate and recover](../self-hosting/operate.md)), then install it as above.
+  A container that starts during `rewrapping`, `verifying` or
+  `aborting` resumes in the direction recorded in the database.
+- To abandon a rotation that has not switched instead, run the offline
+  `rotate abort` before starting the container, as in
+  [Aborting before the switch](#aborting-before-the-switch), then remove
+  `root-kek-next` on the host and start the container.
 
 ## Audit events
 
