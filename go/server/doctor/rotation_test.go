@@ -12,6 +12,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/diskprobe"
+	"github.com/varlatch/varlatch/go/lib/keyenv"
 	"github.com/varlatch/varlatch/go/server/config"
 )
 
@@ -156,9 +157,19 @@ func TestDoctorKEKRotationChecksAndArchivesByVersion(t *testing.T) {
 	_ = os.WriteFile(newPath, []byte("partial"), 0o600)
 	rep = runWith(nil)
 	rot = findCheck(t, rep, "kek.rotation")
-	if rot.Status != Fail || !strings.Contains(rot.Detail, newPath) {
-		t.Fatalf("offline with root-kek.new = %+v, want Fail naming it", rot)
+	if rot.Status != Fail || !strings.Contains(rot.Detail, newPath) || !strings.Contains(rot.Remedy, "rotate finish") {
+		t.Fatalf("offline with root-kek.new = %+v, want Fail naming it and rotate finish", rot)
 	}
+	// In the image /keys is read-only and finish never removes it: the
+	// remedy is removal on the host, live and offline.
+	t.Setenv(keyenv.ImageMarker, "1")
+	for _, live := range []*Live{nil, {Rotation: &RotationLive{ActiveVersion: 2, State: "idle", LeftoverNew: true, NewFile: newPath}}} {
+		rot = findCheck(t, runWith(live), "kek.rotation")
+		if rot.Status != Fail || !strings.Contains(rot.Remedy, "on the host") || strings.Contains(rot.Remedy, "rotate finish") {
+			t.Fatalf("image, live=%v, root-kek.new = %+v, want removal on the host and no rotate finish", live != nil, rot)
+		}
+	}
+	_ = os.Unsetenv(keyenv.ImageMarker)
 	_ = os.Remove(newPath)
 
 	// 7. Live != nil but Live.Rotation == nil -> Unknown (never false Pass), surfacing RotationError if set.

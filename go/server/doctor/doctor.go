@@ -957,6 +957,19 @@ func newestArchivesByVersion(archives []backup.StatusRecord) string {
 	return "newest retained archive per Root KEK version: " + strings.Join(parts, ", ")
 }
 
+// leftoverNewRemedy says how to remove a leftover root-kek.new: finish removes
+// it on a host; in the image /keys is read-only, so the operator removes it on
+// the host (finish there only prints host commands).
+func leftoverNewRemedy(offline bool) string {
+	if os.Getenv(keyenv.ImageMarker) != "" {
+		return "Remove root-kek.new from your host keys directory on the host (/keys is read-only in the container); `varlatchd admin kek rotate status` shows the rotation's state"
+	}
+	if offline {
+		return "Run `varlatchd admin kek rotate status`, then `varlatchd admin kek rotate finish` to remove it"
+	}
+	return "Run `varlatchd admin kek rotate finish` to remove it"
+}
+
 // kekRotation checks Root KEK rotation state, leftover/stray next-key files,
 // unfinished rotations, and Organizations relabelled at start (ADR-0066 1b, 1e).
 func kekRotation(in Inputs) Check {
@@ -975,7 +988,7 @@ func kekRotation(in Inputs) Check {
 			if _, err := in.Stat(newPath); err == nil {
 				c.Status = Fail
 				c.Detail = fmt.Sprintf("a leftover %s from an interrupted `rotate finish` is present while varlatchd is not running", newPath)
-				c.Remedy = "Run `varlatchd admin kek rotate status`, then `varlatchd admin kek rotate finish` to remove it"
+				c.Remedy = leftoverNewRemedy(true)
 				return c
 			}
 		}
@@ -1022,7 +1035,7 @@ func kekRotation(in Inputs) Check {
 	}
 	if r.LeftoverNew {
 		problems = append(problems, fmt.Sprintf("a leftover %s from an interrupted `rotate finish` is present", r.NewFile))
-		remedies = append(remedies, "Run `varlatchd admin kek rotate finish` to remove it")
+		remedies = append(remedies, leftoverNewRemedy(false))
 	}
 	var relabelledNote string
 	if len(r.Relabelled) > 0 {
