@@ -161,6 +161,16 @@ binaries are gone or are not the recorded ones; when it would restore the
 snapshot, the same for the snapshot; and while a backup, a migration or a
 restore holds the installation.
 
+### To a release before 0.51.0, with limited OIDC bindings
+
+Releases before 0.51.0 do not know the limits of an OIDC binding
+(`exerciseOnly`, `runIdClaim`, `singleExchange`): they would read them as one
+more claim a token must carry. A rollback to such a release refuses while a
+limited binding is live, says how many there are, and changes nothing; it
+counts them again after it stops `varlatchd`. Revoke them first, and create
+them again after the next upgrade to 0.51.0 or later. See
+[CI and machines](../reference/ci-and-machines.md).
+
 ### To a release before 0.50.0-rc.4
 
 Those releases cannot read a rollback's record, so the command refuses and

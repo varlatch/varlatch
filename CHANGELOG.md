@@ -5,6 +5,35 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Server
+
+- **Limited OIDC bindings hardened (ADR-0060).** A verified token that
+  carries a claim whose name starts with `varlatch:` is refused before any
+  binding is matched (`reserved-claim` in its `authentication.failed`
+  event). A binding whose stored limits this server does not understand
+  matches no token, and still counts as limited for its identity.
+- **A Capability used more than once, revoked during an exercise, gives
+  nothing.** The exercise checks it again in the job that records
+  `capability.exercised`, as a single-use one already was.
+- `varlatchd admin schema identity --json` adds `limitedOidcBindings`, the
+  number of live limited OIDC bindings.
+
+### Upgrading
+
+- `varlatch upgrade --rollback` to a release before 0.51.0, and
+  `varlatch migrate --rollback` to the TypeScript release, refuse while a
+  limited OIDC binding (`exerciseOnly` or `singleExchange`) is live, and
+  say how many there are: revoke them first, and create them again once
+  the installation runs 0.51.0 or later.
+- Your identity provider must not let workloads set claims whose names
+  start with `varlatch:`.
+- The single exchange of a token does not span a migration back to the
+  TypeScript release and forward again. After such a round trip, wait 24
+  hours and 60 seconds from the migration back before creating limited
+  bindings again.
+
 ## 0.52.0 (2026-11-29)
 
 Upgrades from the web app: on a systemd host, an Installation Admin can

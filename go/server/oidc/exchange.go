@@ -265,6 +265,35 @@ func utf16Prefix(s string, n int) string {
 	return s
 }
 
+// matchBindings is the bindings a verified token's claims match, with
+// each one's limits, and whether each identity's bindings for the issuer,
+// matching or not, limit (true) or not (false): one entry of each when
+// they are mixed. A reserved claim this server does not understand limits
+// in a way it cannot enforce: its binding matches nothing, though it
+// still counts among its identity's kinds.
+func matchBindings(claims jsvalue.Object, bindings []query.OidcBinding) (matched []query.OidcBinding, each []limits.Limits, kinds map[string]map[bool]bool, err error) {
+	kinds = map[string]map[bool]bool{}
+	for _, b := range bindings {
+		var extra jsvalue.Object
+		if b.Claims.Valid {
+			v, err := jsvalue.Parse([]byte(b.Claims.String))
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			extra, _ = v.(jsvalue.Object)
+		}
+		if kinds[b.IdentityID] == nil {
+			kinds[b.IdentityID] = map[bool]bool{}
+		}
+		kinds[b.IdentityID][limits.IsLimited(extra)] = true
+		plain, l, understood := limits.Split(extra)
+		if understood && Matches(claims, b.Audience, b.Subject, plain) {
+			matched, each = append(matched, b), append(each, l)
+		}
+	}
+	return matched, each, kinds, nil
+}
+
 // Exchange is exchangeOidcToken: the issuer's live bindings in the
 // Organization (by id or slug), the token verified against the issuer's
 // keys, the bindings it matches, all of one identity; then an oidc
@@ -327,28 +356,15 @@ func (s *Service) Exchange(ctx context.Context, token, organization string, ttl 
 		}
 		return Issued{}, s.reject(ctx, reason, requestID)
 	}
-	var matched []query.OidcBinding
-	var each []limits.Limits
-	// Whether an identity's bindings for the issuer, matching or not, limit
-	// (true) or not (false): one entry of each when they are mixed.
-	kinds := map[string]map[bool]bool{}
-	for _, b := range bindings {
-		var extra jsvalue.Object
-		if b.Claims.Valid {
-			v, err := jsvalue.Parse([]byte(b.Claims.String))
-			if err != nil {
-				return Issued{}, err
-			}
-			extra, _ = v.(jsvalue.Object)
-		}
-		if kinds[b.IdentityID] == nil {
-			kinds[b.IdentityID] = map[bool]bool{}
-		}
-		kinds[b.IdentityID][limits.IsLimited(extra)] = true
-		plain, l := limits.Split(extra)
-		if Matches(claims, b.Audience, b.Subject, plain) {
-			matched, each = append(matched, b), append(each, l)
-		}
+	// A token that carries a reserved claim is refused before any binding
+	// is matched: no identity provider should let a workload set one, and
+	// a server that does not know limits would match it as a plain claim.
+	if limits.HasReserved(claims) {
+		return Issued{}, s.reject(ctx, "reserved-claim", requestID)
+	}
+	matched, each, kinds, err := matchBindings(claims, bindings)
+	if err != nil {
+		return Issued{}, err
 	}
 	if len(matched) == 0 {
 		return Issued{}, s.reject(ctx, "no-matching-binding", requestID)

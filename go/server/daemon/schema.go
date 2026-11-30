@@ -21,6 +21,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/db"
+	"github.com/varlatch/varlatch/go/server/oidc/limits"
 )
 
 const schemaUsage = "Usage: varlatchd admin schema status [--json] [--config <file>] | varlatchd admin schema upgrade [--json] [--database <file>] [--config <file>] | varlatchd admin schema identity --database <file> [--json] [--config <file>]"
@@ -182,6 +183,11 @@ type identityJSON struct {
 	History      int64  `json:"history"`
 	// Release last changed its schema (created it, or upgraded it).
 	Release string `json:"release"`
+	// LimitedOIDCBindings are its live OIDC bindings that limit their
+	// exchanges (ADR-0060), which a release before 0.51.0 reads as plain
+	// claims: `varlatch upgrade --rollback` refuses to return to one
+	// while any is live.
+	LimitedOIDCBindings int64 `json:"limitedOidcBindings"`
 }
 
 // readIdentity reads a database's identity, its log with it, without
@@ -204,6 +210,9 @@ func readIdentity(path string) (id identityJSON, err error) {
 	}
 	if err := conn.QueryRow("SELECT updated_by_release FROM schema_version WHERE singleton = 1").Scan(&id.Release); err != nil {
 		return id, fmt.Errorf("its schema version cannot be read: %w", err)
+	}
+	if id.LimitedOIDCBindings, err = limits.CountLive(context.Background(), conn); err != nil {
+		return id, fmt.Errorf("its OIDC bindings cannot be read: %w", err)
 	}
 	return id, nil
 }

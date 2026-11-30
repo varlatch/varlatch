@@ -727,6 +727,18 @@ func (s *Service) exercise(ctx context.Context, req Request, capabilityID string
 			if _, err := spend(ctx, tx); err != nil {
 				return nil, err
 			}
+		} else {
+			// Nothing spent (a Capability used more than once, or an
+			// exercise that delivers nothing): it is still not revoked, as
+			// UseCapability checks for a single use.
+			now, err := query.New(tx).CapabilityOf(ctx, query.CapabilityOfParams{ID: row.ID, OrganizationID: st.Org.ID, EnvironmentID: st.Env.ID})
+			if err != nil {
+				return nil, err
+			}
+			if now.RevokedAt.Valid {
+				ended = "revoked"
+				return nil, errCapabilityEnded
+			}
 		}
 		switch {
 		case len(wanted) == 0:
