@@ -111,14 +111,13 @@ func (h *rotationHost) removeDropIn() error {
 			return err
 		}
 	}
-	if !h.dropInPresent() {
-		return nil
+	if h.dropInPath != "" {
+		if err := os.Remove(h.dropInPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove rotation drop-in %s: %w", h.dropInPath, err)
+		}
+		// Remove empty drop-in directory if nothing else is in it; ignore errors.
+		_ = os.Remove(filepath.Dir(h.dropInPath))
 	}
-	if err := os.Remove(h.dropInPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("remove rotation drop-in %s: %w", h.dropInPath, err)
-	}
-	// Remove empty drop-in directory if nothing else is in it; ignore errors.
-	_ = os.Remove(filepath.Dir(h.dropInPath))
 	if h.hasUnit() {
 		if out, err := h.systemctl("daemon-reload"); err != nil {
 			return fmt.Errorf("systemctl daemon-reload: %v (%s)", err, strings.TrimSpace(string(out)))
@@ -143,6 +142,11 @@ func (h *rotationHost) isActive() bool {
 func (h *rotationHost) restartAndWait(cfg *config.Config, configPath string, timeout time.Duration) error {
 	if !h.hasUnit() {
 		return nil
+	}
+	if out, err := h.systemctl("show", "-p", "NeedDaemonReload", "--value", h.unitName); err == nil && strings.TrimSpace(string(out)) == "yes" {
+		if rOut, rErr := h.systemctl("daemon-reload"); rErr != nil {
+			return fmt.Errorf("systemctl daemon-reload: %v (%s)", rErr, strings.TrimSpace(string(rOut)))
+		}
 	}
 	if out, err := h.systemctl("restart", h.unitName); err != nil {
 		return fmt.Errorf("systemctl restart %s: %v (%s)", h.unitName, err, strings.TrimSpace(string(out)))
@@ -1125,6 +1129,11 @@ func runKekRotateAbort(cfg *config.Config, configPath string, args []string, std
 			}
 			if err := os.Remove(cfg.NextRootKEKFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return fail(fmt.Sprintf("remove %s: %v", cfg.NextRootKEKFile(), err))
+			}
+			if h.isActive() {
+				if err := h.restartAndWait(cfg, configPath, 30*time.Second); err != nil {
+					return fail(err.Error())
+				}
 			}
 		}
 		if asJSON {

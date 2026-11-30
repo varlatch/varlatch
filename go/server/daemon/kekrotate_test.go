@@ -1313,6 +1313,213 @@ func TestKekRotateFinishAndAbortStepOrderingAndFaultInjection(t *testing.T) {
 			t.Fatal("root-kek-next still present after retry abort")
 		}
 	})
+
+	t.Run("daemon_reload_failure_after_dropin_remove_retries_reload_on_finish_and_abort", func(t *testing.T) {
+		for _, mode := range []string{"finish", "abort"} {
+			t.Run(mode, func(t *testing.T) {
+				in := newInstall(t, "")
+				r := start(t, in)
+				r.stop(t)
+				sysDir := t.TempDir()
+				unitPath := filepath.Join(sysDir, "varlatchd.service")
+				dropInPath := filepath.Join(sysDir, "varlatchd.service.d", "rotation.conf")
+				_ = os.WriteFile(unitPath, []byte("[Unit]\n"), 0o644)
+				nextPath := filepath.Join(filepath.Dir(in.kekFile), "root-kek-next")
+
+				var activeDaemon *running
+				// Simulate systemd's cached unit state: stale after drop-in file is removed
+				// until daemon-reload succeeds; restart fails with 243/CREDENTIALS if stale
+				// and root-kek-next is gone!
+				unitHasDropInLoaded := false
+				failNextReload := false
+				reloadsOnRetry := 0
+				restartsOnRetry := 0
+				inRetry := false
+
+				origHost := kekRotateHost
+				t.Cleanup(func() {
+					kekRotateHost = origHost
+					if activeDaemon != nil {
+						activeDaemon.stop(t)
+					}
+				})
+				kekRotateHost = func() *rotationHost {
+					return &rotationHost{
+						unitPath:   unitPath,
+						dropInPath: dropInPath,
+						unitName:   "varlatchd",
+						systemctl: func(args ...string) ([]byte, error) {
+							if len(args) == 0 {
+								return nil, nil
+							}
+							switch args[0] {
+							case "is-active":
+								if activeDaemon != nil {
+									return nil, nil
+								}
+								return nil, os.ErrNotExist
+							case "daemon-reload":
+								if failNextReload {
+									failNextReload = false
+									return []byte("simulated daemon-reload failure"), errors.New("exit status 1")
+								}
+								if inRetry {
+									reloadsOnRetry++
+								}
+								_, err := os.Stat(dropInPath)
+								unitHasDropInLoaded = err == nil
+								return nil, nil
+							case "show":
+								// NeedDaemonReload is "yes" whenever on-disk drop-in disagrees with loaded state.
+								_, err := os.Stat(dropInPath)
+								onDisk := err == nil
+								if onDisk != unitHasDropInLoaded {
+									return []byte("yes\n"), nil
+								}
+								return []byte("no\n"), nil
+							case "restart":
+								if unitHasDropInLoaded {
+									if _, err := os.Stat(nextPath); os.IsNotExist(err) {
+										return []byte("status=243/CREDENTIALS"), errors.New("exit status 1")
+									}
+								}
+								if inRetry {
+									restartsOnRetry++
+								}
+								if activeDaemon != nil {
+									activeDaemon.stop(t)
+									activeDaemon = nil
+								}
+								activeDaemon = start(t, in)
+								return nil, nil
+							}
+							return nil, nil
+						},
+					}
+				}
+
+				activeDaemon = start(t, in)
+				var out, errBuf bytes.Buffer
+				if code := Admin([]string{"kek", "rotate", "begin", "--out", filepath.Join(t.TempDir(), "escrow"), "--config", in.conf}, &out, &errBuf); code != ExitOK {
+					t.Fatalf("begin failed: %d err=%q", code, errBuf.String())
+				}
+				if mode == "finish" {
+					out.Reset()
+					errBuf.Reset()
+					if code := Admin([]string{"kek", "rotate", "run", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+						t.Fatalf("run failed: %d err=%q", code, errBuf.String())
+					}
+				}
+
+				// Inject failure right after os.Remove(dropInPath) and before daemon-reload!
+				failNextReload = true
+				out.Reset()
+				errBuf.Reset()
+				var cmdArgs []string
+				if mode == "finish" {
+					cmdArgs = []string{"kek", "rotate", "finish", "--confirm-no-offhost-backup", "--config", in.conf}
+				} else {
+					cmdArgs = []string{"kek", "rotate", "abort", "--config", in.conf}
+				}
+				if code := Admin(cmdArgs, &out, &errBuf); code == ExitOK {
+					t.Fatalf("%s unexpectedly succeeded despite daemon-reload failure", mode)
+				}
+				// Drop-in is now gone on disk, systemd STILL thinks drop-in is loaded,
+				// and root-kek-next was NOT deleted yet!
+				if _, err := os.Stat(dropInPath); !os.IsNotExist(err) {
+					t.Fatalf("expected drop-in to be removed before failed daemon-reload")
+				}
+				if !unitHasDropInLoaded {
+					t.Fatal("expected simulated systemd to still have stale drop-in loaded")
+				}
+				if _, err := os.Stat(nextPath); err != nil {
+					t.Fatalf("root-kek-next should still exist after failed daemon-reload: %v", err)
+				}
+
+				// Re-run finish/abort: removeDropIn MUST still run daemon-reload even though
+				// dropInPath is already gone, and restart MUST succeed without 243/CREDENTIALS!
+				inRetry = true
+				out.Reset()
+				errBuf.Reset()
+				if code := Admin(cmdArgs, &out, &errBuf); code != ExitOK {
+					t.Fatalf("retry %s failed: %d out=%q err=%q", mode, code, out.String(), errBuf.String())
+				}
+				if reloadsOnRetry == 0 {
+					t.Fatalf("expected daemon-reload to run on %s retry even when drop-in was already removed", mode)
+				}
+				if restartsOnRetry == 0 {
+					t.Fatalf("expected restart to succeed on %s retry", mode)
+				}
+				if unitHasDropInLoaded {
+					t.Fatalf("stale drop-in still loaded after %s retry", mode)
+				}
+				if _, err := os.Stat(nextPath); !os.IsNotExist(err) {
+					t.Fatalf("root-kek-next still present after %s retry", mode)
+				}
+			})
+		}
+	})
+
+	t.Run("restartAndWait_reloads_when_NeedDaemonReload_is_yes", func(t *testing.T) {
+		in := newInstall(t, "")
+		r := start(t, in)
+		cfg, err := config.Load(in.conf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sysDir := t.TempDir()
+		unitPath := filepath.Join(sysDir, "varlatchd.service")
+		_ = os.WriteFile(unitPath, []byte("[Unit]\n"), 0o644)
+
+		var calls []string
+		needReload := true
+		activeDaemon := r
+		t.Cleanup(func() {
+			if activeDaemon != nil {
+				activeDaemon.stop(t)
+			}
+		})
+		h := &rotationHost{
+			unitPath: unitPath,
+			unitName: "varlatchd",
+			systemctl: func(args ...string) ([]byte, error) {
+				calls = append(calls, strings.Join(args, " "))
+				if len(args) == 0 {
+					return nil, nil
+				}
+				switch args[0] {
+				case "show":
+					if needReload {
+						return []byte("yes\n"), nil
+					}
+					return []byte("no\n"), nil
+				case "daemon-reload":
+					needReload = false
+					return nil, nil
+				case "restart":
+					if needReload {
+						return []byte("stale unit"), errors.New("restart called before daemon-reload")
+					}
+					if activeDaemon != nil {
+						activeDaemon.stop(t)
+						activeDaemon = nil
+					}
+					activeDaemon = start(t, in)
+					return nil, nil
+				}
+				return nil, nil
+			},
+		}
+		if err := h.restartAndWait(cfg, in.conf, 10*time.Second); err != nil {
+			t.Fatalf("restartAndWait failed: %v (calls=%v)", err, calls)
+		}
+		if len(calls) < 3 ||
+			calls[0] != "show -p NeedDaemonReload --value varlatchd" ||
+			calls[1] != "daemon-reload" ||
+			calls[2] != "restart varlatchd" {
+			t.Fatalf("unexpected systemctl call order: %v", calls)
+		}
+	})
 }
 
 // TestKekRotateStartupResumeStatusAndRunMessages verifies P3-9: startup resume
