@@ -51,6 +51,7 @@ export default defineConfig({
             { label: "Self-hosted tailnet (Headscale)", slug: "self-hosting/self-hosted-tailnet-control" },
             { label: "Backup and recovery", slug: "operations/backup" },
             { label: "Off-host backup with B2", slug: "operations/backup-b2" },
+            { label: "Rotating the Root KEK", slug: "operations/key-rotation" },
             { label: "Upgrading", slug: "operations/upgrade" },
             { label: "Moving to another address", slug: "operations/move-installation" },
             { label: "Verifying a release", slug: "operations/verify-release" },

@@ -17,6 +17,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/db"
 	"github.com/varlatch/varlatch/go/server/doctor"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
+	"github.com/varlatch/varlatch/go/server/kek"
 	"github.com/varlatch/varlatch/go/server/upgradecheck"
 	"github.com/varlatch/varlatch/go/server/upgraderequests"
 	"github.com/varlatch/varlatch/go/server/write"
@@ -79,6 +80,12 @@ func upgradeHost(env *hostEnv, configDir string) func(ctx context.Context) upgra
 			h.Maintenance = true
 		}
 		h.WindowOpen, h.WindowErr = migrationWindowOpen(env.cfg.DataDir, time.Now())
+		if kst, err := kek.ReadStatus(ctx, env.store.Reader(), env.cfg.RootKEKFile, env.cfg.NextRootKEKFile(), kekRotateHost().dropInPresent()); err != nil {
+			h.KeyRotationErr = err
+		} else if kst.Open {
+			h.KeyRotationOpen = true
+			h.KeyRotationSummary = kst.NextAction
+		}
 		// The host helper's record of itself (phase 2): display state.
 		if rec, err := upgraderequest.ReadHelper(env.cfg.DataDir); err != nil {
 			h.Helper.Err = err

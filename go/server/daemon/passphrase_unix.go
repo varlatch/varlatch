@@ -37,3 +37,23 @@ func readHidden(prompt string, stderr io.Writer) (string, bool, error) {
 	}
 	return strings.TrimRight(line, "\r\n"), true, nil
 }
+
+// isInteractiveTerminal reports whether both r and w are connected to a
+// terminal device so secrets are never printed to redirected logs or pipes.
+func isInteractiveTerminal(r io.Reader, w io.Writer) bool {
+	rf, ok := r.(*os.File)
+	if !ok {
+		return false
+	}
+	wf, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	if _, err := unix.IoctlGetTermios(int(rf.Fd()), ioctlGetTermios); err != nil {
+		return false
+	}
+	if _, err := unix.IoctlGetTermios(int(wf.Fd()), ioctlGetTermios); err != nil {
+		return false
+	}
+	return true
+}

@@ -45,7 +45,7 @@ import (
 // VARLATCH_KEK_PASSPHRASE, then the terminal without echo.
 
 const (
-	kekUsage     = "Usage: varlatchd admin kek <verify | export | restore | split | combine | relabel>"
+	kekUsage     = "Usage: varlatchd admin kek <verify | export | restore | split | combine | relabel | rotate>"
 	custodyUsage = "Usage: varlatchd admin custody attest --key root-kek|backup-key --method passphrase-escrow|shamir-split|copy | custody status"
 )
 
@@ -145,18 +145,33 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 		return writePrivate(path, []byte(hex.EncodeToString(key)+"\n"))
 	}
 	// verifyRecovered checks a recovered key against the installation's
-	// canary when there is a database; a fresh host gets a warning.
-	verifyRecovered := func(key []byte, label string) error {
+	// canary and every root_kek_versions canary (ADR-0066 1b/1d: restoring a
+	// lost pending/aborting root-kek-next or a retired key for an old archive);
+	// a fresh host gets a warning. It refuses to overwrite the configured
+	// active root_kek_file with a non-active version (P3-d).
+	verifyRecovered := func(key []byte, label, outPath string) error {
 		inst, err := installationCanary(cfg)
 		if err != nil || inst.id == "" {
 			fmt.Fprintf(stderr, "WARNING: could not reach the database to verify the %s against the installation canary. Run `admin kek verify` once the database is restored.\n", label)
 			return nil
 		}
-		if !envelope.VerifyCanary(key, inst.canary, inst.id) {
-			return fmt.Errorf("The %s does not match this installation's canary; refusing to write it.", label)
+		if envelope.VerifyCanary(key, inst.canary, inst.id) {
+			fmt.Fprintf(stdout, "%s verified against the installation canary.\n", label)
+			return nil
 		}
-		fmt.Fprintf(stdout, "%s verified against the installation canary.\n", label)
-		return nil
+		for _, vc := range inst.versions {
+			if envelope.VerifyCanary(key, vc.canary, inst.id) {
+				if vc.state != "active" {
+					if sameFilePath(outPath, cfg.RootKEKFile) {
+						return fmt.Errorf("refusing to overwrite the configured active Root KEK file (%s) with non-active Root KEK version %d (%s); write to a different path (for example root-kek-next or a restore path)", cfg.RootKEKFile, vc.version, vc.state)
+					}
+					fmt.Fprintf(stderr, "WARNING: %s matches non-active Root KEK version %d (%s), not the installation's active Root KEK.\n", label, vc.version, vc.state)
+				}
+				fmt.Fprintf(stdout, "%s verified against Root KEK version %d (%s).\n", label, vc.version, vc.state)
+				return nil
+			}
+		}
+		return fmt.Errorf("The %s does not match this installation's canary; refusing to write it.", label)
 	}
 
 	switch rest[0] {
@@ -170,10 +185,20 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 		if err != nil {
 			return fail(err.Error())
 		}
-		if inst.id == "" || !envelope.VerifyCanary(key, inst.canary, inst.id) {
+		if inst.id == "" {
 			return fail("KEK verification failed.")
 		}
-		fmt.Fprintln(stdout, "KEK backup matches this installation.")
+		if envelope.VerifyCanary(key, inst.canary, inst.id) {
+			fmt.Fprintln(stdout, "KEK backup matches this installation.")
+			return ExitOK
+		}
+		for _, vc := range inst.versions {
+			if envelope.VerifyCanary(key, vc.canary, inst.id) {
+				fmt.Fprintf(stdout, "KEK backup matches Root KEK version %d (%s) for this installation.\n", vc.version, vc.state)
+				return ExitOK
+			}
+		}
+		return fail("KEK verification failed.")
 	case "export":
 		key, err := keyFile()
 		if err != nil {
@@ -224,7 +249,7 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 			return fail(err.Error())
 		}
 		defer clear(key)
-		if err := verifyRecovered(key, "restored KEK"); err != nil {
+		if err := verifyRecovered(key, "restored KEK", out); err != nil {
 			return fail(err.Error())
 		}
 		if err := writeKey(out, key); err != nil {
@@ -272,7 +297,7 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 			return fail(err.Error())
 		}
 		defer clear(key)
-		if err := verifyRecovered(key, "combined KEK"); err != nil {
+		if err := verifyRecovered(key, "combined KEK", out); err != nil {
 			return fail(err.Error())
 		}
 		if err := writeKey(out, key); err != nil {
@@ -413,13 +438,21 @@ func openReadOnly(cfg *config.Config) (*sql.DB, error) {
 	return sql.Open("sqlite", b.String()+"?mode=ro")
 }
 
-type canaryOf struct {
-	id     string
-	canary envelope.Envelope
+type versionCanary struct {
+	version int64
+	state   string
+	canary  envelope.Envelope
 }
 
-// installationCanary reads the installation and its canary, read-only;
-// an empty id when there is no database or no installation yet.
+type canaryOf struct {
+	id       string
+	canary   envelope.Envelope
+	versions []versionCanary
+}
+
+// installationCanary reads the installation, its active canary, and every
+// version canary in root_kek_versions (when present), read-only; an empty id
+// when there is no database or no installation yet.
 func installationCanary(cfg *config.Config) (canaryOf, error) {
 	conn, err := openReadOnly(cfg)
 	if err != nil || conn == nil {
@@ -437,5 +470,102 @@ func installationCanary(cfg *config.Config) (canaryOf, error) {
 	if err := json.Unmarshal([]byte(raw), &c.canary); err != nil {
 		return canaryOf{}, fmt.Errorf("the installation's canary is not an envelope: %w", err)
 	}
+	rows, err := conn.Query("SELECT version, state, canary FROM root_kek_versions ORDER BY version")
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var vc versionCanary
+			var vraw string
+			if err := rows.Scan(&vc.version, &vc.state, &vraw); err == nil {
+				if json.Unmarshal([]byte(vraw), &vc.canary) == nil {
+					c.versions = append(c.versions, vc)
+				}
+			}
+		}
+	}
 	return c, nil
+}
+
+func sameFilePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if stA, errA := os.Stat(a); errA == nil {
+		if stB, errB := os.Stat(b); errB == nil && os.SameFile(stA, stB) {
+			return true
+		}
+	}
+	canA, okA := canonicalPath(a)
+	canB, okB := canonicalPath(b)
+	if okA && okB {
+		return canA == canB
+	}
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && filepath.Clean(absA) == filepath.Clean(absB)
+}
+
+// canonicalPath resolves a path component by component, expanding symlinks
+// before applying "..", so missing files (the lost-key case), dangling
+// symlinks, and paths such as link/../root-kek through a symlink into the keys
+// directory resolve as the OS would.
+func canonicalPath(p string) (string, bool) {
+	if p == "" {
+		return "", false
+	}
+	splitRaw := func(s string) []string {
+		return strings.FieldsFunc(s, func(r rune) bool {
+			return r == '/' || r == os.PathSeparator
+		})
+	}
+	var cur string
+	var pending []string
+	if filepath.IsAbs(p) {
+		vol := filepath.VolumeName(p)
+		cur = vol + string(os.PathSeparator)
+		pending = splitRaw(p[len(vol):])
+	} else {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", false
+		}
+		if rwd, err := filepath.EvalSymlinks(wd); err == nil {
+			wd = rwd
+		}
+		cur = wd
+		pending = splitRaw(p)
+	}
+	const maxExpansions = 40
+	expansions := 0
+	for len(pending) > 0 {
+		comp := pending[0]
+		pending = pending[1:]
+		switch comp {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, comp)
+		if info, err := os.Lstat(next); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			expansions++
+			if expansions > maxExpansions {
+				return "", false
+			}
+			target, err := os.Readlink(next)
+			if err != nil {
+				return "", false
+			}
+			tVol := filepath.VolumeName(target)
+			if filepath.IsAbs(target) {
+				cur = tVol + string(os.PathSeparator)
+			}
+			tParts := splitRaw(target[len(tVol):])
+			pending = append(tParts, pending...)
+			continue
+		}
+		cur = next
+	}
+	return filepath.Clean(cur), true
 }

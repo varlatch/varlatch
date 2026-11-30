@@ -20,6 +20,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/custody"
 	"github.com/varlatch/varlatch/go/server/doctor"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
+	"github.com/varlatch/varlatch/go/server/kek"
 )
 
 // bucketKeyWait bounds doctor's question to the backup destination.
@@ -169,6 +170,34 @@ func runDoctorLive(ctx context.Context, env *hostEnv, rest []string, stdout, std
 		live.CustodyError = err.Error()
 	} else {
 		live.Custody = &st
+	}
+	if env.cfg == nil {
+		live.RotationError = "daemon configuration unavailable"
+	} else if kst, err := kek.ReadStatus(ctx, env.store.Reader(), env.cfg.RootKEKFile, env.cfg.NextRootKEKFile(), kekRotateHost().dropInPresent()); err != nil {
+		live.RotationError = err.Error()
+	} else {
+		rl := &doctor.RotationLive{
+			ActiveVersion:   kst.ActiveVersion,
+			State:           kst.RotationState,
+			InFlightVersion: kst.InFlightVersion,
+			InFlightState:   kst.InFlightState,
+			ActiveFromNext:  kst.ActiveFromNext,
+			NextPresent:     kst.NextPresent,
+			NextWrong:       kst.NextWrong,
+			StrayNext:       kst.StrayNext,
+			LeftoverNext:    kst.LeftoverNext,
+			DropInPresent:   kst.DropInPresent,
+			LeftoverNew:     kst.LeftoverNew,
+			NewFile:         kst.NewFile,
+		}
+		for _, o := range env.relabelled {
+			rl.Relabelled = append(rl.Relabelled, doctor.RelabelledOrg{
+				OrganizationID: o.OrganizationID,
+				FromVersion:    o.FromVersion,
+				ToVersion:      o.ToVersion,
+			})
+		}
+		live.Rotation = rl
 	}
 	enc, err := json.Marshal(live)
 	if err != nil {

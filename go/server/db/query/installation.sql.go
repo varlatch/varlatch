@@ -114,6 +114,42 @@ func (q *Queries) InsertRootKEKVersion(ctx context.Context, arg InsertRootKEKVer
 	return err
 }
 
+const listDrainingAuditExportsForKEK = `-- name: ListDrainingAuditExportsForKEK :many
+SELECT id, organization_id, credential_envelope
+FROM audit_exports
+WHERE state = 'draining' AND credential_envelope IS NOT NULL
+ORDER BY id
+`
+
+type ListDrainingAuditExportsForKEKRow struct {
+	ID                 string
+	OrganizationID     string
+	CredentialEnvelope sql.NullString
+}
+
+func (q *Queries) ListDrainingAuditExportsForKEK(ctx context.Context) ([]ListDrainingAuditExportsForKEKRow, error) {
+	rows, err := q.db.QueryContext(ctx, listDrainingAuditExportsForKEK)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDrainingAuditExportsForKEKRow
+	for rows.Next() {
+		var i ListDrainingAuditExportsForKEKRow
+		if err := rows.Scan(&i.ID, &i.OrganizationID, &i.CredentialEnvelope); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOrganizationsForKEK = `-- name: ListOrganizationsForKEK :many
 SELECT id, wrapped_org_kek, root_kek_version, org_kek_destroyed_at
 FROM organizations
@@ -191,6 +227,40 @@ func (q *Queries) ListRootKEKVersions(ctx context.Context) ([]RootKekVersion, er
 	return items, nil
 }
 
+const listSigningKeysForKEK = `-- name: ListSigningKeysForKEK :many
+SELECT id, private_key_wrapped
+FROM signing_keys
+ORDER BY id
+`
+
+type ListSigningKeysForKEKRow struct {
+	ID                string
+	PrivateKeyWrapped string
+}
+
+func (q *Queries) ListSigningKeysForKEK(ctx context.Context) ([]ListSigningKeysForKEKRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSigningKeysForKEK)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSigningKeysForKEKRow
+	for rows.Next() {
+		var i ListSigningKeysForKEKRow
+		if err := rows.Scan(&i.ID, &i.PrivateKeyWrapped); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const relabelOrganizationKEKVersion = `-- name: RelabelOrganizationKEKVersion :execrows
 UPDATE organizations
 SET root_kek_version = ?1
@@ -222,6 +292,22 @@ type SwitchInstallationRootKEKParams struct {
 
 func (q *Queries) SwitchInstallationRootKEK(ctx context.Context, arg SwitchInstallationRootKEKParams) error {
 	_, err := q.db.ExecContext(ctx, switchInstallationRootKEK, arg.KekCanary, arg.RootKekVersion)
+	return err
+}
+
+const updateAuditExportCredential = `-- name: UpdateAuditExportCredential :exec
+UPDATE audit_exports
+SET credential_envelope = ?
+WHERE id = ?
+`
+
+type UpdateAuditExportCredentialParams struct {
+	CredentialEnvelope sql.NullString
+	ID                 string
+}
+
+func (q *Queries) UpdateAuditExportCredential(ctx context.Context, arg UpdateAuditExportCredentialParams) error {
+	_, err := q.db.ExecContext(ctx, updateAuditExportCredential, arg.CredentialEnvelope, arg.ID)
 	return err
 }
 
@@ -304,4 +390,20 @@ func (q *Queries) UpdateRootKEKVersionState(ctx context.Context, arg UpdateRootK
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const updateSigningKeyWrapped = `-- name: UpdateSigningKeyWrapped :exec
+UPDATE signing_keys
+SET private_key_wrapped = ?
+WHERE id = ?
+`
+
+type UpdateSigningKeyWrappedParams struct {
+	PrivateKeyWrapped string
+	ID                string
+}
+
+func (q *Queries) UpdateSigningKeyWrapped(ctx context.Context, arg UpdateSigningKeyWrappedParams) error {
+	_, err := q.db.ExecContext(ctx, updateSigningKeyWrapped, arg.PrivateKeyWrapped, arg.ID)
+	return err
 }

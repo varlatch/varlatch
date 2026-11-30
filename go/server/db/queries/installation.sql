@@ -56,3 +56,24 @@ WHERE id = sqlc.arg(id) AND root_kek_version = sqlc.arg(expected_version) AND wr
 UPDATE organizations
 SET root_kek_version = sqlc.arg(root_kek_version)
 WHERE id = sqlc.arg(id) AND root_kek_version = sqlc.arg(expected_version);
+
+-- name: ListSigningKeysForKEK :many
+SELECT id, private_key_wrapped
+FROM signing_keys
+ORDER BY id;
+
+-- name: UpdateSigningKeyWrapped :exec
+UPDATE signing_keys
+SET private_key_wrapped = ?
+WHERE id = ?;
+
+-- name: ListDrainingAuditExportsForKEK :many
+SELECT id, organization_id, credential_envelope
+FROM audit_exports
+WHERE state = 'draining' AND credential_envelope IS NOT NULL
+ORDER BY id;
+
+-- name: UpdateAuditExportCredential :exec
+UPDATE audit_exports
+SET credential_envelope = ?
+WHERE id = ?;

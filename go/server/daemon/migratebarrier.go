@@ -19,6 +19,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/storage"
+	"github.com/varlatch/varlatch/go/server/kek"
 )
 
 // The reverse migration's barrier on Go (internal docs/design/go-step7.md
@@ -122,6 +123,11 @@ func runMigrateBarrier(ctx context.Context, env *hostEnv, rest []string, stdout,
 	env.barrier.Lock()
 	defer env.barrier.Unlock()
 	dir := env.cfg.DataDir
+	if env.store != nil {
+		if err := kek.CheckNoOpenRotation(ctx, env.store.Reader(), env.cfg.RootKEKFile, env.cfg.NextRootKEKFile(), kekRotateHost().dropInPresent()); err != nil {
+			return fail(ExitFailure, "%v; no barrier was opened", err)
+		}
+	}
 	if err := migrationOpen(dir, a.id, "the barrier"); err != nil {
 		return fail(ExitFailure, "%v; no barrier was opened", err)
 	}

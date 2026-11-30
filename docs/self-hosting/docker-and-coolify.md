@@ -109,7 +109,9 @@ docker exec <container> varlatchd admin doctor
 ```
 
 Next, configure off-host backups ([S3-compatible destinations](../operations/backup.md#s3-compatible-destinations))
-by mounting your destinations and key files readable by uid `65532`.
+by mounting your destinations and key files readable by uid `65532`. To rotate
+the Root KEK later, see
+[Rotating the Root KEK in the container image](../operations/key-rotation.md#in-the-container-image-docker-and-coolify).
 
 ## Upgrading by digest
 

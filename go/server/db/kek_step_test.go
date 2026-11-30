@@ -7,8 +7,26 @@ package db
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/varlatch/varlatch/go/lib/release"
 )
+
+func TestRootKEKRotationSchemaVersionMatchesStep(t *testing.T) {
+	found := false
+	for _, s := range releaseSteps {
+		if strings.Contains(s.SQL, "CREATE TABLE root_kek_versions") {
+			found = true
+			if s.To != release.RootKEKRotationSchemaVersion {
+				t.Fatalf("root_kek_versions migration step To = %d, want release.RootKEKRotationSchemaVersion (%d)", s.To, release.RootKEKRotationSchemaVersion)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("root_kek_versions migration step not found in releaseSteps")
+	}
+}
 
 // Schema version 10 (ADR-0066 Decision 1a): creates root_kek_versions and its
 // partial unique index for at most one in-flight (pending or aborting) row,

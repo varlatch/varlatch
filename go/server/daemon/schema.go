@@ -21,6 +21,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/db"
+	"github.com/varlatch/varlatch/go/server/kek"
 	"github.com/varlatch/varlatch/go/server/oidc/limits"
 )
 
@@ -88,7 +89,7 @@ func runSchema(cfg *config.Config, rest []string, stdout, stderr io.Writer) int 
 		return status
 	}
 	if cmd == "identity" {
-		id, err := readIdentity(database)
+		id, err := readIdentity(cfg, database)
 		if err != nil {
 			return fail(ExitFailure, "%s: %v", database, err)
 		}
@@ -104,14 +105,29 @@ func runSchema(cfg *config.Config, rest []string, stdout, stderr io.Writer) int 
 		if cmd == "upgrade" {
 			return fail(ExitFailure, "there is no database at %s: nothing to upgrade (varlatchd creates it when it first starts)", path)
 		}
-		return printSchemaStatus(stdout, asJSON, cfg.DataDir, binary, nil)
+		return printSchemaStatus(stdout, asJSON, cfg, binary, nil, kek.Status{}, nil)
 	}
 	if cmd == "status" {
 		d, err := readSchema(path)
 		if err != nil {
 			return fail(ExitFailure, "%v", err)
 		}
-		return printSchemaStatus(stdout, asJSON, cfg.DataDir, binary, d)
+		var kst kek.Status
+		var kerr error
+		conn, oerr := openReadOnly(cfg)
+		switch {
+		case oerr != nil:
+			kerr = oerr
+		case conn == nil:
+			kerr = errors.New("database is no longer readable")
+		default:
+			kst, kerr = kek.ReadStatus(context.Background(), conn, cfg.RootKEKFile, cfg.NextRootKEKFile(), kekRotateHost().dropInPresent())
+			_ = conn.Close()
+			if errors.Is(kerr, sql.ErrNoRows) {
+				kerr = nil
+			}
+		}
+		return printSchemaStatus(stdout, asJSON, cfg, binary, d, kst, kerr)
 	}
 	if database != "" {
 		if copied, done := upgradeCopy(cfg, database, asJSON, binary, stdout, stderr); done {
@@ -148,6 +164,10 @@ func runSchema(cfg *config.Config, rest []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		return fail(ExitFailure, "cannot open the database: %v", err)
 	}
+	if err := kek.CheckNoOpenRotation(ctx, store.Reader(), cfg.RootKEKFile, cfg.NextRootKEKFile(), kekRotateHost().dropInPresent()); err != nil {
+		_ = store.Close()
+		return fail(ExitFailure, "%v; nothing was changed", err)
+	}
 	up, err := db.Upgrade(ctx, store, buildinfo.Version)
 	if cerr := store.Close(); err == nil && cerr != nil {
 		err = cerr
@@ -183,6 +203,12 @@ type identityJSON struct {
 	History      int64  `json:"history"`
 	// Release last changed its schema (created it, or upgraded it).
 	Release string `json:"release"`
+	// Root KEK version and open-rotation status (ADR-0066 1e).
+	RootKEKVersion     int64  `json:"rootKekVersion,omitempty"`
+	KeyRotationOpen    bool   `json:"keyRotationOpen,omitempty"`
+	KeyRotationStatus  string `json:"keyRotationStatus,omitempty"`
+	KeyRotationError   string `json:"keyRotationError,omitempty"`
+	KeyRotationSummary string `json:"keyRotationSummary,omitempty"`
 	// LimitedOIDCBindings are its live OIDC bindings that limit their
 	// exchanges (ADR-0060), which a release before 0.51.0 reads as plain
 	// claims: `varlatch upgrade --rollback` refuses to return to one
@@ -192,7 +218,7 @@ type identityJSON struct {
 
 // readIdentity reads a database's identity, its log with it, without
 // changing it.
-func readIdentity(path string) (id identityJSON, err error) {
+func readIdentity(cfg *config.Config, path string) (id identityJSON, err error) {
 	if _, err := os.Stat(path); err != nil {
 		return id, err
 	}
@@ -202,7 +228,7 @@ func readIdentity(path string) (id identityJSON, err error) {
 		return id, err
 	}
 	defer conn.Close()
-	if err := conn.QueryRow("SELECT id FROM installation").Scan(&id.Installation); err != nil {
+	if err := conn.QueryRow("SELECT id, root_kek_version FROM installation").Scan(&id.Installation, &id.RootKEKVersion); err != nil {
 		return id, fmt.Errorf("its installation cannot be read: %w", err)
 	}
 	if err := conn.QueryRow("SELECT coalesce(max(event_order), 0) FROM audit_events").Scan(&id.History); err != nil {
@@ -210,6 +236,25 @@ func readIdentity(path string) (id identityJSON, err error) {
 	}
 	if err := conn.QueryRow("SELECT updated_by_release FROM schema_version WHERE singleton = 1").Scan(&id.Release); err != nil {
 		return id, fmt.Errorf("its schema version cannot be read: %w", err)
+	}
+	var primaryPath, nextPath string
+	var dropIn bool
+	if cfg != nil {
+		primaryPath = cfg.RootKEKFile
+		nextPath = cfg.NextRootKEKFile()
+		dropIn = kekRotateHost().dropInPresent()
+	}
+	kst, kerr := kek.ReadStatus(context.Background(), conn, primaryPath, nextPath, dropIn)
+	switch {
+	case kerr != nil:
+		id.KeyRotationStatus = "unknown"
+		id.KeyRotationError = kerr.Error()
+	case kst.Open:
+		id.KeyRotationOpen = true
+		id.KeyRotationStatus = "open"
+		id.KeyRotationSummary = kst.NextAction
+	default:
+		id.KeyRotationStatus = "idle"
 	}
 	if id.LimitedOIDCBindings, err = limits.CountLive(context.Background(), conn); err != nil {
 		return id, fmt.Errorf("its OIDC bindings cannot be read: %w", err)
@@ -242,17 +287,36 @@ func readSchema(path string) (*databaseJSON, error) {
 	return &d, nil
 }
 
-func printSchemaStatus(stdout io.Writer, asJSON bool, dataDir string, binary schemaJSON, d *databaseJSON) int {
+func printSchemaStatus(stdout io.Writer, asJSON bool, cfg *config.Config, binary schemaJSON, d *databaseJSON, kst kek.Status, kerr error) int {
+	dataDir := cfg.DataDir
 	opens := d == nil || d.SchemaVersion == binary.SchemaVersion || d.SchemaVersion > binary.SchemaVersion && d.CompatibleFrom <= binary.SchemaVersion
 	needsUpgrade := d != nil && d.SchemaVersion < binary.SchemaVersion
 	if asJSON {
+		var rotStatus, rotErr, rotSummary string
+		if d != nil {
+			switch {
+			case kerr != nil:
+				rotStatus = "unknown"
+				rotErr = kerr.Error()
+			case kst.Open:
+				rotStatus = "open"
+				rotSummary = kst.NextAction
+			default:
+				rotStatus = "idle"
+			}
+		}
 		return printJSON(stdout, io.Discard, "", struct {
-			Binary       schemaJSON    `json:"binary"`
-			Database     *databaseJSON `json:"database"`
-			Opens        bool          `json:"opens"`
-			NeedsUpgrade bool          `json:"needsUpgrade"`
-			DataDir      string        `json:"dataDir"`
-		}{binary, d, opens, needsUpgrade, dataDir})
+			Binary             schemaJSON    `json:"binary"`
+			Database           *databaseJSON `json:"database"`
+			Opens              bool          `json:"opens"`
+			NeedsUpgrade       bool          `json:"needsUpgrade"`
+			DataDir            string        `json:"dataDir"`
+			RootKEKVersion     int64         `json:"rootKekVersion,omitempty"`
+			KeyRotationOpen    bool          `json:"keyRotationOpen,omitempty"`
+			KeyRotationStatus  string        `json:"keyRotationStatus,omitempty"`
+			KeyRotationError   string        `json:"keyRotationError,omitempty"`
+			KeyRotationSummary string        `json:"keyRotationSummary,omitempty"`
+		}{binary, d, opens, needsUpgrade, dataDir, kst.ActiveVersion, kst.Open, rotStatus, rotErr, rotSummary})
 	}
 	fmt.Fprintf(stdout, "This varlatchd: schema version %d; a database it writes opens in varlatchd of schema %d and later.\n", binary.SchemaVersion, binary.CompatibleFrom)
 	switch {
@@ -318,6 +382,10 @@ func upgradeCopy(cfg *config.Config, database string, asJSON bool, binary schema
 	store, err := storage.Open(ctx, storage.Options{Path: database})
 	if err != nil {
 		return fail(ExitFailure, "cannot open the database copy: %v", err)
+	}
+	if err := kek.CheckNoOpenRotationDB(ctx, store.Reader()); err != nil {
+		_ = store.Close()
+		return fail(ExitFailure, "%v; nothing was changed", err)
 	}
 	up, err := db.Upgrade(ctx, store, buildinfo.Version)
 	if cerr := store.Close(); err == nil && cerr != nil {

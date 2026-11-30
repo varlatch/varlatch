@@ -12,7 +12,9 @@ import (
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
 	"github.com/varlatch/varlatch/go/lib/keyenv"
 	"github.com/varlatch/varlatch/go/lib/storage"
+	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/db"
+	"github.com/varlatch/varlatch/go/server/kek"
 )
 
 // inImage reports whether varlatchd runs as the single-container image:
@@ -52,11 +54,21 @@ const imageUpgradeProcedure = "varlatchd does not apply such an upgrade when it 
 //
 // On the host target, an older database stays refused: `varlatch upgrade`
 // upgrades it, with its snapshot and its way back.
-func schemaAtStart(ctx context.Context, store *storage.DB, log *slog.Logger) error {
+func schemaAtStart(ctx context.Context, store *storage.DB, cfg *config.Config, log *slog.Logger) error {
 	_, err := db.Init(ctx, store, buildinfo.Version)
 	var verr *db.VersionError
 	if !errors.As(err, &verr) || verr.Database >= verr.Binary || !inImage() {
 		return err
+	}
+	// ADR-0066 1e: refuse image schema update at start during an open or
+	// unfinished Root KEK rotation.
+	var primaryPath, nextPath string
+	if cfg != nil {
+		primaryPath = cfg.RootKEKFile
+		nextPath = cfg.NextRootKEKFile()
+	}
+	if rerr := kek.CheckNoOpenRotation(ctx, store.Reader(), primaryPath, nextPath, false); rerr != nil {
+		return fmt.Errorf("%w; nothing was changed", rerr)
 	}
 	log.Info("the database's schema is older than this varlatchd's: upgrading it before serving, if the upgrade is rollback-safe",
 		"from", verr.Database, "to", verr.Binary, "release", buildinfo.Version)

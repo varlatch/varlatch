@@ -7,8 +7,14 @@ package audit
 // server's list is frozen. Record accepts them beside EventTypes; the
 // vectors check none is in AUDIT_EVENT_TYPES.
 var GoOnlyEventTypes = []string{
-	// Start-time or offline relabelling of an Organization KEK whose version
-	// label differed from the key that opened it (ADR-0066 Decision 1e).
+	// Root KEK rotation events (ADR-0066 Decisions 1e and 1f): retiring an
+	// old Root KEK at finish, switching the active Root KEK, aborting a
+	// rotation before the switch, starting a rewrap, and relabelling an
+	// Organization KEK whose version label differed from the key that opened it.
+	"installation.kek_retired",
+	"installation.kek_rotated",
+	"installation.kek_rotation_aborted",
+	"installation.kek_rotation_started",
 	"installation.kek_version_relabelled",
 	// An installation migrated from the TypeScript server (or back): after
 	// the source's events and the revocations of the sessions it ended

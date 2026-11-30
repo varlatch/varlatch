@@ -395,14 +395,32 @@ func (u *Upgrader) Inspect(ctx context.Context) (Installed, error) {
 		Database *struct {
 			SchemaVersion int64 `json:"schemaVersion"`
 		} `json:"database"`
-		Opens   bool   `json:"opens"`
-		DataDir string `json:"dataDir"`
+		Opens              bool   `json:"opens"`
+		DataDir            string `json:"dataDir"`
+		KeyRotationOpen    bool   `json:"keyRotationOpen"`
+		KeyRotationStatus  string `json:"keyRotationStatus"`
+		KeyRotationError   string `json:"keyRotationError"`
+		KeyRotationSummary string `json:"keyRotationSummary"`
 	}
 	if err := json.Unmarshal(raw, &st); err != nil || st.DataDir == "" || st.Binary.SchemaVersion < 1 {
 		return Installed{}, errors.New("varlatchd admin schema status gave no schema or data directory")
 	}
 	if st.Database == nil {
 		return Installed{}, fmt.Errorf("there is no database in %s yet: set the installation up (varlatch setup) before an upgrade", st.DataDir)
+	}
+	if st.KeyRotationStatus == "unknown" || st.KeyRotationError != "" {
+		detail := st.KeyRotationError
+		if detail == "" {
+			detail = "rotation state could not be read"
+		}
+		return Installed{}, fmt.Errorf("cannot verify Root KEK rotation state (%s); check `varlatchd admin kek rotate status` before upgrading", detail)
+	}
+	if st.KeyRotationOpen || st.KeyRotationStatus == "open" {
+		summary := st.KeyRotationSummary
+		if summary == "" {
+			summary = "finish or abort the Root KEK rotation first"
+		}
+		return Installed{}, fmt.Errorf("a Root KEK rotation is open (%s); run `varlatchd admin kek rotate status` and finish or abort it before upgrading", summary)
 	}
 	if !st.Opens || st.Database.SchemaVersion < st.Binary.SchemaVersion {
 		return Installed{}, fmt.Errorf("the database's schema (version %d) is not the installed varlatchd's (%d): check the installation (varlatch doctor) before an upgrade", st.Database.SchemaVersion, st.Binary.SchemaVersion)
@@ -1466,7 +1484,12 @@ type identity struct {
 	Installation string `json:"installation"`
 	History      int64  `json:"history"`
 	// Release last changed the database's schema.
-	Release string `json:"release"`
+	Release            string `json:"release"`
+	RootKEKVersion     int64  `json:"rootKekVersion"`
+	KeyRotationOpen    bool   `json:"keyRotationOpen"`
+	KeyRotationStatus  string `json:"keyRotationStatus"`
+	KeyRotationError   string `json:"keyRotationError"`
+	KeyRotationSummary string `json:"keyRotationSummary"`
 	// LimitedOIDCBindings are its live limited OIDC bindings, nil from a
 	// varlatchd that does not count them (limitedBindings).
 	LimitedOIDCBindings *int64 `json:"limitedOidcBindings"`

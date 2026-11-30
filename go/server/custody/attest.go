@@ -115,6 +115,34 @@ func Attest(ctx context.Context, store *storage.DB, key, method string) (Attesta
 	return a, err
 }
 
+// AttestVersion records an attestation inside the caller's write transaction
+// for an explicit Root KEK version (ADR-0066 Decision 1b/1d: rotate begin
+// inserts the pending row and its Custody Attestation in one transaction).
+func AttestVersion(ctx context.Context, tx *storage.Tx, key, method string, version int64) (Attestation, error) {
+	if !slices.Contains(Keys, key) {
+		return Attestation{}, domainerr.New("VALIDATION_FAILED", "key must be one of "+strings.Join(Keys, ", "))
+	}
+	if !slices.Contains(Methods, method) {
+		return Attestation{}, domainerr.New("VALIDATION_FAILED", "method must be one of "+strings.Join(Methods, ", "))
+	}
+	a := Attestation{Key: key, Method: method}
+	meta := jsvalue.Object{{Key: "key", Value: key}, {Key: "method", Value: method}}
+	if key == "root-kek" {
+		if version < 1 {
+			return Attestation{}, domainerr.New("VALIDATION_FAILED", "keyVersion must be >= 1")
+		}
+		v := version
+		a.KeyVersion = &v
+		meta = append(meta, jsvalue.Member{Key: "keyVersion", Value: float64(v)})
+	}
+	r, err := audit.Record(ctx, tx, audit.Event{Type: attestedEvent, Decision: audit.Info, Metadata: meta})
+	if err != nil {
+		return Attestation{}, err
+	}
+	a.At = audit.ISOTime(r[0].OccurredAt)
+	return a, nil
+}
+
 // StatusOf is custodyStatus, read from db.
 func StatusOf(ctx context.Context, db query.DBTX) (Status, error) {
 	version, err := kekVersion(ctx, db)

@@ -525,6 +525,9 @@ func (r *Run) upgradeRollback(ctx context.Context, u *upgrade.Upgrader, yes, acc
 	if plan.Migration != "" {
 		lines = append(lines, "  migration: "+plan.Migration)
 	}
+	if plan.RotatedWarning != "" {
+		lines = append(lines, "  WARNING:   "+plan.RotatedWarning)
+	}
 	if plan.Safe {
 		lines = append(lines, "  database:  kept as it is, so every change made since the upgrade stays")
 	} else {

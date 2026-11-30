@@ -154,7 +154,7 @@ with its own SQLite database, dashboard, HTTPS certificates, and encrypted
 backups:
 
 ```sh
-V=0.52.0  # latest release
+V=0.53.0  # latest release
 curl -fsSL -o install.sh https://github.com/varlatch/varlatch/releases/download/v$V/install.sh
 sudo sh install.sh --server
 ```
@@ -237,6 +237,8 @@ The same documentation, searchable, is at
   every setting of an installation
 - [`docs/operations/backup.md`](docs/operations/backup.md): backups and
   recovery
+- [`docs/operations/key-rotation.md`](docs/operations/key-rotation.md):
+  online Root KEK rotation
 - [`docs/operations/upgrade.md`](docs/operations/upgrade.md): upgrading, from
   0.50
 - [`docs/operations/verify-release.md`](docs/operations/verify-release.md):

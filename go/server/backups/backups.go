@@ -86,6 +86,7 @@ type Options struct {
 	Config    *config.Config
 	Store     *storage.DB
 	RootKEK   []byte
+	RootKeys  *envelope.KeyRing
 	Admission *maintenance.Admission
 	Log       *slog.Logger
 	// Now is the clock (time.Now).
@@ -154,6 +155,10 @@ func New(o Options) *Service {
 		o.StartDelay = DefaultStartDelay
 	}
 	return &Service{o: o, dir: o.Config.DataDir}
+}
+
+func (s *Service) keys() *envelope.KeyRing {
+	return envelope.EnsureKeyRing(s.o.RootKeys, s.o.RootKEK)
 }
 
 // Status is the backup status (backupStatus): the archives' records,
@@ -308,7 +313,8 @@ func (s *Service) Run(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if !envelope.VerifyCanary(s.o.RootKEK, meta.canary, meta.installationID) {
+	keyForVer, ok := s.keys().Key(int64(meta.keyVersion))
+	if !ok || !envelope.VerifyCanary(keyForVer, meta.canary, meta.installationID) {
 		return Result{}, ErrCanary
 	}
 	configuration := filepath.Join(work, backup.ComponentConfiguration)
@@ -436,9 +442,14 @@ func (s *Service) bek() (backup.BEK, error) {
 	if err != nil {
 		return backup.BEK{}, err
 	}
-	if err := backup.DistinctKeys(bek, s.o.RootKEK); err != nil {
-		bek.Clear()
-		return backup.BEK{}, err
+	ring := s.keys()
+	for _, v := range ring.LoadedVersions() {
+		if k, ok := ring.Key(v); ok {
+			if err := backup.DistinctKeys(bek, k); err != nil {
+				bek.Clear()
+				return backup.BEK{}, err
+			}
+		}
 	}
 	return bek, nil
 }
@@ -538,6 +549,29 @@ func readMetadata(ctx context.Context, path string) (metadata, error) {
 	if outstanding > 0 {
 		return m, ErrRewraps
 	}
+	// When root_kek_versions exists (schema 10+), read the active version's
+	// canary straight from it and refuse if an aborting row exists (ADR-0066
+	// Decisions 1a and 1d). Only a missing table (pre-schema-10 snapshot) falls
+	// back to installation.kek_canary; any other SQL error fails closed.
+	var aborting int
+	err = conn.QueryRowContext(ctx, "SELECT count(*) FROM root_kek_versions WHERE state = 'aborting'").Scan(&aborting)
+	switch {
+	case err == nil:
+		if aborting > 0 {
+			return m, ErrRotation
+		}
+		var verCanary string
+		err = conn.QueryRowContext(ctx, "SELECT canary FROM root_kek_versions WHERE version = ?", m.keyVersion).Scan(&verCanary)
+		if err == nil && verCanary != "" {
+			canary = verCanary
+		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return m, fmt.Errorf("read root_kek_versions canary for version %d: %w", m.keyVersion, err)
+		}
+	case isNoSuchTableErr(err):
+		// Pre-schema-10 snapshot: use installation.kek_canary read above.
+	default:
+		return m, fmt.Errorf("read root_kek_versions: %w", err)
+	}
 	if err := json.Unmarshal([]byte(canary), &m.canary); err != nil {
 		return m, fmt.Errorf("the snapshot's canary is not an envelope: %w", err)
 	}
@@ -545,6 +579,10 @@ func readMetadata(ctx context.Context, path string) (metadata, error) {
 		return m, fmt.Errorf("the snapshot has no schema version: %w", err)
 	}
 	return m, nil
+}
+
+func isNoSuchTableErr(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "no such table")
 }
 
 // Configuration is an archive's configuration.json: the installation's
@@ -705,9 +743,23 @@ func (s *Service) verify(ctx context.Context, id, archive string, bek backup.BEK
 		s.o.Log.Warn("backup: the archive is another one", "archive", archive, "archiveId", id, "found", o.Manifest.ArchiveID)
 		_ = o.Close()
 	} else {
+		ring := s.keys()
+		candidates := map[int][]byte{}
+		for _, ver := range ring.LoadedVersions() {
+			if k, ok := ring.Key(ver); ok {
+				candidates[int(ver)] = k
+			}
+		}
+		_, verifyKey := ring.Active()
+		for _, version := range o.Manifest.RequiredKeyVersions {
+			if k, ok := candidates[version]; ok {
+				verifyKey = k
+				break
+			}
+		}
 		// The archive, and what a restore of it reads: the settings, and
 		// the database's installation.
-		if _, err := contents(ctx, o, s.o.RootKEK); err != nil {
+		if _, err := contents(ctx, o, verifyKey); err != nil {
 			s.o.Log.Warn("backup: the archive opens, but a restore would refuse it", "archive", archive, "error", err)
 		} else {
 			v.Integrity = true
@@ -716,14 +768,10 @@ func (s *Service) verify(ctx context.Context, id, archive string, bek backup.BEK
 		// own writes, made in the copy unpacked here, which is thrown away.
 		v.Compatibility = Compatible(ctx, o.Manifest, o.Path(backup.ComponentDatabase))
 		if writes && v.Compatibility && v.Integrity {
-			if err := reconcile(ctx, o, s.o.RootKEK, s.o.Now()); err != nil {
+			if err := reconcile(ctx, o, verifyKey, s.o.Now()); err != nil {
 				s.o.Log.Warn("backup: the archive opens, but a restore would fail on it", "archive", archive, "error", err)
 				v.Compatibility = false
 			}
-		}
-		candidates := map[int][]byte{}
-		for _, version := range o.Manifest.RequiredKeyVersions {
-			candidates[version] = s.o.RootKEK
 		}
 		v.KeyMatch = backup.CheckKeys(o.Manifest, candidates)
 		_ = o.Close()

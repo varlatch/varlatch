@@ -104,6 +104,9 @@ sudo varlatchd admin custody status
 
 `--method` is `copy`, `passphrase-escrow`, or `shamir-split`.
 
+To replace the Root KEK in place without downtime, see
+[Rotating the Root KEK](../operations/key-rotation.md).
+
 ### A passphrase-protected copy
 
 `kek export` wraps the Root KEK with a passphrase so the resulting file is safe
