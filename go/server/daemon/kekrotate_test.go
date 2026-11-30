@@ -1731,3 +1731,70 @@ func TestKekRotateBeginPasteBack(t *testing.T) {
 		}
 	})
 }
+
+// TestRemoveDropInReloadsWhenTheFileIsAlreadyGone pins the guarantee on its
+// own: a retry after "drop-in removed, reload failed" must still reload
+// systemd, independently of restartAndWait's NeedDaemonReload check.
+func TestRemoveDropInReloadsWhenTheFileIsAlreadyGone(t *testing.T) {
+	dir := t.TempDir()
+	unitPath := filepath.Join(dir, "varlatchd.service")
+	if err := os.WriteFile(unitPath, []byte("[Service]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dropInPath := filepath.Join(dir, "varlatchd.service.d", "rotation.conf")
+	var calls []string
+	h := &rotationHost{unitPath: unitPath, dropInPath: dropInPath, unitName: "varlatchd", systemctl: func(args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(args, " "))
+		return nil, nil
+	}}
+
+	// The drop-in file does not exist (an earlier attempt removed it).
+	if err := h.removeDropIn(); err != nil {
+		t.Fatalf("removeDropIn: %v", err)
+	}
+	if len(calls) != 1 || calls[0] != "daemon-reload" {
+		t.Fatalf("systemctl calls = %q, want exactly [daemon-reload]", calls)
+	}
+
+	// A sibling drop-in in the same directory survives.
+	if err := os.MkdirAll(filepath.Dir(dropInPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(filepath.Dir(dropInPath), "other.conf")
+	if err := os.WriteFile(other, []byte("[Service]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dropInPath, []byte("[Service]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	calls = nil
+	if err := h.removeDropIn(); err != nil {
+		t.Fatalf("removeDropIn: %v", err)
+	}
+	if _, err := os.Stat(dropInPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("drop-in still present: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("sibling drop-in removed: %v", err)
+	}
+	if len(calls) != 1 || calls[0] != "daemon-reload" {
+		t.Fatalf("systemctl calls = %q, want exactly [daemon-reload]", calls)
+	}
+
+	// A failed reload is reported, so the caller stops before removing root-kek-next.
+	h.systemctl = func(args ...string) ([]byte, error) { return []byte("denied"), errors.New("exit status 1") }
+	if err := h.removeDropIn(); err == nil {
+		t.Fatal("removeDropIn: want an error when daemon-reload fails")
+	}
+
+	// In the image there is no systemd: nothing is touched or reloaded.
+	t.Setenv(keyenv.ImageMarker, "1")
+	calls = nil
+	h.systemctl = func(args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(args, " "))
+		return nil, nil
+	}
+	if err := h.removeDropIn(); err != nil || len(calls) != 0 {
+		t.Fatalf("in the image: err=%v calls=%q, want nil and none", err, calls)
+	}
+}

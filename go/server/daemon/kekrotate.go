@@ -105,7 +105,15 @@ func (h *rotationHost) writeDropIn(nextPath string) error {
 	return nil
 }
 
+// removeDropIn removes the rotation drop-in and always reloads systemd when
+// the unit exists, even if the file is already gone: a crash or a failed
+// reload after an earlier removal leaves systemd with LoadCredential for
+// root-kek-next, and the next restart would fail with 243/CREDENTIALS once
+// that file is removed.
 func (h *rotationHost) removeDropIn() error {
+	if inImage() || h == nil {
+		return nil
+	}
 	if h.beforeRemoveDropIn != nil {
 		if err := h.beforeRemoveDropIn(); err != nil {
 			return err
