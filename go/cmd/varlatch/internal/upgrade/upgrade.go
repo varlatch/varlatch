@@ -1467,6 +1467,9 @@ type identity struct {
 	History      int64  `json:"history"`
 	// Release last changed the database's schema.
 	Release string `json:"release"`
+	// LimitedOIDCBindings are its live limited OIDC bindings, nil from a
+	// varlatchd that does not count them (limitedBindings).
+	LimitedOIDCBindings *int64 `json:"limitedOidcBindings"`
 }
 
 func (u *Upgrader) identity(ctx context.Context, varlatchd, dir string) (id identity, err error) {

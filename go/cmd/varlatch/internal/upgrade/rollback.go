@@ -172,6 +172,9 @@ func (u *Upgrader) PlanRollback(ctx context.Context) (RollbackPlan, error) {
 	if err != nil {
 		return RollbackPlan{}, err
 	}
+	if err := limitedBindings(last, database); err != nil {
+		return RollbackPlan{}, err
+	}
 	plan := RollbackPlan{Last: last, Declared: last.DeclaredRollbackSafe, Opens: opens, Migration: migration, database: database}
 	plan.Safe = plan.Declared && plan.Opens
 	switch {
@@ -258,6 +261,35 @@ func (u *Upgrader) sameDatabase(ctx context.Context, plan RollbackPlan) error {
 		return fmt.Errorf("the database in %s is not the one the rollback was planned on (installation %q at audit position %d, not %q at %d or later)", plan.Last.DataDir, id.Installation, id.History, plan.database.Installation, plan.database.History)
 	case plan.Safe && !opens:
 		return fmt.Errorf("%s no longer opens the database in %s", plan.Last.From, plan.Last.DataDir)
+	}
+	return limitedBindings(plan.Last, id)
+}
+
+// LimitsSince is the first release whose OIDC bindings may limit their
+// exchanges (ADR-0060). An earlier one reads a limited binding's reserved
+// claim as one more claim a token must carry, not as limits.
+const LimitsSince = "0.51.0"
+
+// limitedBindings refuses a rollback to a release before LimitsSince while
+// the database holds a live limited OIDC binding: it is revoked first. The
+// installed varlatchd counts them (`admin schema identity`); one that does
+// not, from LimitsSince on, could hold some, and is refused too.
+func limitedBindings(last *journal.Journal, id identity) error {
+	if order, ok := release.CompareVersions(last.From, LimitsSince); ok && order >= 0 {
+		return nil
+	}
+	if id.LimitedOIDCBindings == nil {
+		if order, ok := release.CompareVersions(last.To, LimitsSince); ok && order < 0 {
+			return nil
+		}
+		return fmt.Errorf("%s's varlatchd does not say whether a limited OIDC binding is live, and %s does not know their limits: revoke every limited OIDC binding (exerciseOnly or singleExchange) first, then run this rollback again", last.To, last.From)
+	}
+	if n := *id.LimitedOIDCBindings; n > 0 {
+		noun := "bindings are"
+		if n == 1 {
+			noun = "binding is"
+		}
+		return fmt.Errorf("%d limited OIDC %s live (exerciseOnly or singleExchange), and %s, before %s, does not know their limits: revoke them first, then roll back. Create them again after the next upgrade to %s or later", n, noun, last.From, LimitsSince, LimitsSince)
 	}
 	return nil
 }

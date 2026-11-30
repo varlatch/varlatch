@@ -51,7 +51,10 @@ type standHost struct {
 	badTo          bool // To fails its health checks
 	badFrom        bool // From does, once it is not the first installed
 	keeps          bool // To is rollback-safe: From opens its database
-	crash          func(string) bool
+	// limited is what schema identity adds: its count of limited OIDC
+	// bindings (`,"limitedOidcBindings":1`), or nothing.
+	limited string
+	crash   func(string) bool
 	// The writes the pre-upgrade snapshot holds, and those made when a
 	// rollback restored it.
 	snapshot, rolled int
@@ -122,7 +125,7 @@ func (h *standHost) run(binary string, args ...string) ([]byte, error) {
 		if !strings.Contains(content, "schema 1\n") {
 			of = h.to
 		}
-		return fmt.Appendf(nil, `{"installation":"inst_%s","history":%d,"release":%q}`, name, strings.Count(content+log, "write "), of), nil
+		return fmt.Appendf(nil, `{"installation":"inst_%s","history":%d,"release":%q%s}`, name, strings.Count(content+log, "write "), of, h.limited), nil
 	case "status --json":
 		if h.svc.running != version {
 			return nil, errors.New("it is not running")
@@ -1613,6 +1616,51 @@ func TestARollbackThatCannotRecordTheStopChangesNothing(t *testing.T) {
 		t.Fatalf("%s runs, %+v", h.svc.running, h.journal())
 	}
 	h.ends("a stop that cannot be recorded")
+}
+
+// A rollback to a release before limits (ADR-0060) is refused while the
+// installed varlatchd counts a live limited OIDC binding: when it is
+// planned, before the stop, and after it (undone then). Once there is none,
+// it runs.
+func TestARollbackBelowLimitsWaitsForLimitedBindings(t *testing.T) {
+	ctx := context.Background()
+	h := newUpgradedHost(t, false, false, false)
+	h.limited = `,"limitedOidcBindings":2`
+	if _, err := h.upgrader(nil).PlanRollback(ctx); err == nil || !strings.Contains(err.Error(), "2 limited OIDC bindings are live") || !strings.Contains(err.Error(), "revoke them first") {
+		t.Fatalf("planned: %v", err)
+	}
+	h.limited = `,"limitedOidcBindings":0`
+	plan, err := h.upgrader(nil).PlanRollback(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.limited = `,"limitedOidcBindings":1`
+	if _, err := h.upgrader(nil).Rollback(ctx, plan, nil); err == nil || !strings.Contains(err.Error(), "1 limited OIDC binding is live") || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("before the stop: %v", err)
+	}
+	if h.svc.running != standTo || h.journal().ID != plan.Last.ID {
+		t.Fatalf("%s runs, %+v", h.svc.running, h.journal())
+	}
+	h.limited = ""
+	stopped := func(p string) bool {
+		if p == "stop:done" {
+			h.limited = `,"limitedOidcBindings":1`
+		}
+		return false
+	}
+	accept := func(*Changes) (bool, error) { return true, nil }
+	if _, err := h.upgrader(stopped).Rollback(ctx, plan, accept); err == nil || !strings.Contains(err.Error(), "1 limited OIDC binding is live") || !strings.Contains(err.Error(), "it was undone") {
+		t.Fatalf("after the stop: %v", err)
+	}
+	if j := h.journal(); h.svc.running != standTo || j.Kind != journal.Upgrade {
+		t.Fatalf("%s runs, %+v", h.svc.running, j)
+	}
+	// None: the count, or a varlatchd before limits that gives none.
+	h.limited = ""
+	if j, err := h.rollback(nil); err != nil || j.State != journal.Done {
+		t.Fatalf("with none: %+v, %v", j, err)
+	}
+	h.ends("a rollback once no limited binding is live")
 }
 
 // A directory's sync that fails in a rollback, or in its undo, each in turn.

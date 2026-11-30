@@ -748,6 +748,16 @@ made before the migration.
 
 ### Roll back
 
+Revoke every limited OIDC binding (`exerciseOnly` or `singleExchange`) first.
+The TypeScript release does not know their limits, so the export in step 2
+refuses while one is live, says how many there are, and the rollback is
+undone: the new server serves on.
+
+The record of tokens exchanged once does not survive the way back. After you
+migrate forward again, wait 24 hours and 60 seconds from the rollback (the
+longest such a token is accepted) before you create limited bindings again,
+or a token exchanged before the rollback can be exchanged once more.
+
 From the Compose directory of the migration (or with `--from`), with the
 new server running:
 

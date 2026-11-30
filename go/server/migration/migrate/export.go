@@ -20,6 +20,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/migration/bundle"
 	"github.com/varlatch/varlatch/go/server/migration/canonical"
 	"github.com/varlatch/varlatch/go/server/migration/manifest"
+	"github.com/varlatch/varlatch/go/server/oidc/limits"
 )
 
 // ExportReverse writes the reverse bundle of the database in o.DataDir to
@@ -111,6 +112,13 @@ func ExportReverse(ctx context.Context, out io.Writer, o Options) (Result, error
 				return fmt.Errorf("the frozen copy's last audit position is %d, not its barrier's frozen point %d: it is not the copy that barrier made", frozen, o.FrozenAt)
 			}
 		}
+		// The TypeScript release knows no limits (ADR-0060): it would read a
+		// limited binding's reserved claim as one more claim to match.
+		if n, err := limits.CountLive(actx, tx); err != nil {
+			return err
+		} else if n > 0 {
+			return &LimitedBindingsError{Count: n}
+		}
 		if err := tx.QueryRowContext(actx, "SELECT count(*) FROM auth_sessions").Scan(&res.SessionsEnded); err != nil {
 			return err
 		}
@@ -139,6 +147,10 @@ func ExportReverse(ctx context.Context, out io.Writer, o Options) (Result, error
 		res.MigratedPosition = recorded[0].Position
 		return nil
 	})
+	var limited *LimitedBindingsError
+	if errors.As(err, &limited) {
+		return res, limited
+	}
 	if err != nil {
 		return res, fmt.Errorf("migrate: the transformations on the copy: %w", err)
 	}
@@ -181,6 +193,18 @@ func ExportReverse(ctx context.Context, out io.Writer, o Options) (Result, error
 		kept = true
 	}
 	return res, nil
+}
+
+// LimitedBindingsError refuses a reverse export while limited OIDC
+// bindings are live: they are revoked first.
+type LimitedBindingsError struct{ Count int64 }
+
+func (e *LimitedBindingsError) Error() string {
+	noun := "bindings are"
+	if e.Count == 1 {
+		noun = "binding is"
+	}
+	return fmt.Sprintf("migrate: %d limited OIDC %s live (exerciseOnly or singleExchange), and the TypeScript release does not know their limits: revoke them first, then run the reverse migration again", e.Count, noun)
 }
 
 // emptyDir makes dir, or finds it an empty directory.
