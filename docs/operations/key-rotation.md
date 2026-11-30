@@ -214,8 +214,8 @@ deployment:
    kek rotate finish`) or pass `--confirm-no-offhost-backup`.
 
 8. Run the printed commands on the host in that exact order, replacing `/keys`
-   with your host keys directory path (for example `/srv/varlatch/keys`), then
-   restart the container:
+   with your host keys directory path (the block below uses the example path
+   `/srv/varlatch/keys`), then restart the container:
 
    ```sh
    sudo install -m 400 -o 65532 -g 65532 /srv/varlatch/keys/root-kek-next /srv/varlatch/keys/root-kek.new
