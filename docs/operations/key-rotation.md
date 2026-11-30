@@ -358,6 +358,32 @@ sudo varlatchd admin kek rotate abort
   retained, verified archive under version N delivered to your destination
   (a recent one made before the rotation began usually is); if there is none,
   run `sudo varlatchd admin backup run` first.
+
+  Just before the copy back, `abort` checks once more that `root-kek-next`
+  still opens the active version N. If that check refuses (`root-kek-next`
+  changed after `abort` read it, and `abort` reports that `root-kek` was not
+  replaced), the database abort has already happened: the installation is
+  `idle` on version N, `root-kek` still holds the aborted version N+1, and
+  `root-kek-next` no longer holds version N. Running `abort` again does not
+  help. Recover version N from your escrow instead:
+
+  1. Confirm the state: `sudo varlatchd admin kek rotate status` shows the
+     installation `idle` on version N.
+  2. Move the changed file aside to a root-only place, so nothing is lost
+     while you recover:
+     `sudo mv /etc/varlatch/root-kek-next /root/root-kek-next.changed`.
+  3. Restore version N from escrow to `/etc/varlatch/root-kek-next` (`0600`,
+     `root:root`) with your escrow method: a plain copy written as the 64-hex
+     key, `sudo varlatchd admin kek restore --in <blob> --out
+     /etc/varlatch/root-kek-next` for passphrase escrow, or `sudo varlatchd
+     admin kek combine --out /etc/varlatch/root-kek-next --share <s1> --share
+     <s2> ...` for Shamir shares (see [Troubleshooting](#troubleshooting)).
+  4. Run `sudo varlatchd admin kek rotate finish`. As above, it copies version
+     N from `root-kek-next` over `root-kek`, removes `root-kek-next`, and
+     applies the usual backup check for version N.
+  5. Once `varlatchd` runs on version N, delete
+     `/root/root-kek-next.changed` (`sudo shred -u /root/root-kek-next.changed`)
+     when you no longer need it.
 - **HMAC consequence on abort:** approvals requested and `Idempotency-Key`
   values recorded between the start of `rewrapping` and the start of the abort
   were keyed under version N+1 and stop matching once version N+1 is unloaded.

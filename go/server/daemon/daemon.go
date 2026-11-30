@@ -755,7 +755,7 @@ func serve(opts Options, h *hooks) int {
 	// host only: the request route, and its watch (expiry, the helper's
 	// refusals, the restart notice to every dashboard).
 	var upgradeRequests *upgraderequests.Service
-	if !inImage() {
+	if !keyenv.InImage() {
 		upgradeRequests = &upgraderequests.Service{
 			DataDir: cfg.DataDir, ConfigDir: configDir, Version: buildinfo.Version, Writer: writer, Approvals: approvals,
 			Installation: (&backend{store: store, rootKEK: rootKEK, rootKeys: rootKeys}).InstallationID, Preflight: preflightOf(env, configDir, buildinfo.Version),

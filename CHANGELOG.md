@@ -5,6 +5,24 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Server and Operations
+
+- `varlatchd admin kek rotate begin` with `--out` or `--custody-method` as
+  its last argument, or with an empty value, is a usage error (exit 64)
+  wherever it is parsed; called directly, it could index past its arguments
+  and crash.
+- varlatchd reads whether it runs as the container image in one place
+  (`keyenv.InImage`), instead of three copies of the same check.
+
+### Documentation
+
+- [Rotating the Root KEK](docs/operations/key-rotation.md): an abort whose
+  last check refuses the copy back (because `root-kek-next` changed and no
+  longer opens the active version) has already aborted in the database; the
+  guide now gives the steps to recover the active version from escrow.
+
 ## 0.53.0 (2026-11-30)
 
 Online Root KEK rotation: `varlatchd admin kek rotate` replaces the

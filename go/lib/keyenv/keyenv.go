@@ -32,6 +32,11 @@ import (
 // ImageMarker is set in the single-container image (go/image/Dockerfile).
 const ImageMarker = "VARLATCH_IMAGE"
 
+// InImage reports whether this process runs as the single-container image:
+// the image sets ImageMarker. Never a guess from the filesystem. varlatchd
+// (serve, admin, doctor, kek rotation) and the CLI all read it here.
+func InImage() bool { return os.Getenv(ImageMarker) != "" }
+
 // Variables are names for a key or a key's passphrase (the TypeScript line
 // used VARLATCH_KEK and VARLATCH_KEK_PASSPHRASE; the others are their
 // obvious siblings), refused whatever their value and whatever their case.

@@ -237,10 +237,6 @@ func ReadStatus(ctx context.Context, db query.DBTX, primaryPath, nextPath string
 	return st, nil
 }
 
-// inImage reports whether this process runs in the container image, where
-// /keys is read-only and the operator changes key files on the host.
-func inImage() bool { return os.Getenv(keyenv.ImageMarker) != "" }
-
 func formatMicro(us int64) string {
 	if us == 0 {
 		return ""
@@ -271,7 +267,7 @@ func describeNextAction(st Status) string {
 	case st.StrayNext || st.DropInPresent:
 		return "stray root-kek-next or rotation drop-in found with no pending rotation: run `varlatchd admin kek rotate abort` to remove it"
 	case st.LeftoverNew:
-		if inImage() {
+		if keyenv.InImage() {
 			return fmt.Sprintf("idle on version %d, with a leftover %s from an interrupted finish: /keys is read-only in the container, so remove it on the host (in your host keys directory)", st.ActiveVersion, st.NewFile)
 		}
 		return fmt.Sprintf("idle on version %d, with a leftover %s from an interrupted finish: run `varlatchd admin kek rotate finish` to remove it", st.ActiveVersion, st.NewFile)

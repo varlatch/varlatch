@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
 	"github.com/varlatch/varlatch/go/lib/keyenv"
@@ -16,12 +15,6 @@ import (
 	"github.com/varlatch/varlatch/go/server/db"
 	"github.com/varlatch/varlatch/go/server/kek"
 )
-
-// inImage reports whether varlatchd runs as the single-container image:
-// the image sets keyenv.ImageMarker (VARLATCH_IMAGE, go/image/Dockerfile),
-// the switch admin and the CLI already read there. Never a guess from the
-// filesystem.
-func inImage() bool { return os.Getenv(keyenv.ImageMarker) != "" }
 
 // upgradeIfRollbackSafe is db.UpgradeIfRollbackSafe; tests replace it for
 // an upgrade that is not rollback-safe, which no released step is.
@@ -57,7 +50,7 @@ const imageUpgradeProcedure = "varlatchd does not apply such an upgrade when it 
 func schemaAtStart(ctx context.Context, store *storage.DB, cfg *config.Config, log *slog.Logger) error {
 	_, err := db.Init(ctx, store, buildinfo.Version)
 	var verr *db.VersionError
-	if !errors.As(err, &verr) || verr.Database >= verr.Binary || !inImage() {
+	if !errors.As(err, &verr) || verr.Database >= verr.Binary || !keyenv.InImage() {
 		return err
 	}
 	// ADR-0066 1e: refuse image schema update at start during an open or
