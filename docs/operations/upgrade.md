@@ -165,8 +165,8 @@ restore holds the installation.
 
 Releases before 0.51.0 do not know the limits of an OIDC binding
 (`exerciseOnly`, `runIdClaim`, `singleExchange`): they would read them as one
-more claim a token must carry. A rollback to such a release refuses while a
-limited binding is live, says how many there are, and changes nothing; it
+more claim a token must carry. From 0.53.0, a rollback to such a release
+refuses while a limited binding is live, says how many there are, and changes nothing; it
 counts them again after it stops `varlatchd`. Revoke them first, and create
 them again after the next upgrade to 0.51.0 or later. See
 [CI and machines](../reference/ci-and-machines.md).

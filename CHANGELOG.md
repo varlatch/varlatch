@@ -14,6 +14,9 @@ fixes.
   binding is matched (`reserved-claim` in its `authentication.failed`
   event). A binding whose stored limits this server does not understand
   matches no token, and still counts as limited for its identity.
+  A binding that itself requires a claim named `varlatch:...` (possible
+  only for one created before 0.51.0, which reserved the prefix) now
+  matches no token: recreate it with another claim name.
 - **A Capability used more than once, revoked during an exercise, gives
   nothing.** The exercise checks it again in the job that records
   `capability.exercised`, as a single-use one already was.

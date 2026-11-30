@@ -282,7 +282,7 @@ func limitedBindings(last *journal.Journal, id identity) error {
 		if order, ok := release.CompareVersions(last.To, LimitsSince); ok && order < 0 {
 			return nil
 		}
-		return fmt.Errorf("%s's varlatchd does not say whether a limited OIDC binding is live, and %s does not know their limits: revoke every limited OIDC binding (exerciseOnly or singleExchange) first, then roll back with %s's own varlatch", last.To, last.From, last.To)
+		return fmt.Errorf("%s's varlatchd does not say whether a limited OIDC binding is live, and %s does not know their limits: revoke every limited OIDC binding (exerciseOnly or singleExchange) first, then run this rollback again", last.To, last.From)
 	}
 	if n := *id.LimitedOIDCBindings; n > 0 {
 		noun := "bindings are"
