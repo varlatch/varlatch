@@ -16,11 +16,17 @@ fixes.
   --confirm-escrow` no longer takes the flag as the method; called
   directly, a value-less flag could index past its arguments and crash.
 - In the container image, `varlatchd admin kek rotate finish` and `abort`
-  print their host cleanup as one command whose steps are joined with `&&`:
-  install `root-kek.new`, check that it holds exactly the key just verified
-  to open the active Root KEK version (a SHA-256 of a one-time random salt
-  and the file, never a bare hash of the key), rename it over `root-kek`, and
-  only then remove `root-kek-next`. Before, they printed separate commands,
+  print their host cleanup as one command, `bash -c '...'`, whose steps are
+  joined with `&&`: check that `root-kek-next` holds exactly the key just
+  verified to open the active Root KEK version (a SHA-256 of a one-time
+  random salt and the file, never a bare hash of the key) before writing
+  anything, stage a copy in a new `root-kek.staged.<random>` file that
+  `mktemp` creates, check it, rename it over `root-kek`, check `root-kek`,
+  and only then remove `root-kek-next`. The command never writes or removes
+  `root-kek.new`, so a command printed earlier and replayed after the keys
+  changed cannot overwrite a `root-kek.new` that holds the one copy of a
+  key. Bash runs the steps whatever the operator's shell is, so `pipefail`
+  applies where `/bin/sh` is dash. Before, they printed separate commands,
   and a failed or partial install followed by the `rm` could remove the only
   copy of the active key. `abort`'s deletion of an aborted `root-kek-next`
   now runs only after the same check confirms `root-kek` holds the active
@@ -31,7 +37,7 @@ fixes.
   `root-kek-next`, stops and deletes nothing. When `root-kek-next` is
   already gone they say so and print no command. The rename uses `mv -T`
   and the chain stops first if `root-kek` is a symlink or a directory; each
-  check runs with `pipefail`, so it fails when `sudo cat` fails. On a host,
+  check runs under `pipefail`, so it fails when `sudo cat` fails. On a host,
   `finish` and `abort` refuse to copy over a `root-kek` that is a symlink or
   a directory.
 - `varlatchd admin kek rotate finish` refuses, and removes nothing, when
@@ -45,7 +51,16 @@ fixes.
   rotation finished or asks for a restart, and refuses otherwise. `finish`
   and `abort` remove a leftover `root-kek.new` only once a key file is known
   to hold the active version: a refusal keeps it (it may be the one copy
-  that does) and names it.
+  that does) and names it. `abort` with no rotation in progress now shows
+  that refusal instead of saying there is nothing to abort, and on a host
+  `begin` removes a leftover `root-kek.new` only after the same check.
+- `varlatchd admin kek rotate status` says which key file holds the active
+  Root KEK version (`Active key in:`, `activeKeyFile` in `--json`), checking
+  a leftover `root-kek.new` too (`newVersion`), and lists staged copies left
+  by an interrupted host command (`stagedFiles`). It, and the doctor in the
+  image, advise removing a leftover copy only while `root-kek` holds the
+  active version; otherwise the next action says to keep it and how to check
+  it with `varlatchd admin kek verify --file`.
 - Every varlatchd command (`serve`, `admin`, including `admin outbound
   check`, and the doctor) reads whether it runs as the container image
   through one helper, `keyenv.InImage`, instead of repeating the
@@ -69,7 +84,11 @@ fixes.
 - [Operate and recover](docs/self-hosting/operate.md) installs a key
   recovered in the image as `root-kek` only after `kek verify` confirms it
   opens the active Root KEK version, and both guides remove the recovered
-  copy when a check fails. Shamir shares are typed with the terminal's echo
+  copy when that check fails. A failed install is told apart from a failed
+  check: the verified copy is kept, and removed only once the installed
+  `root-kek` itself passes `kek verify`. The rotation guide removes a
+  leftover `root-kek.new` in the image only after `kek verify` confirms
+  `root-kek` holds the active version. Shamir shares are typed with the terminal's echo
   off (`stty -echo`).
 
 ## 0.53.0 (2026-11-30)

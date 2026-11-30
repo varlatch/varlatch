@@ -356,25 +356,35 @@ func TestKekRotateImageFlow(t *testing.T) {
 	if code := Admin([]string{"kek", "rotate", "finish", "--confirm-no-offhost-backup", "--config", in.conf}, &out, &errBuf); code != ExitOK {
 		t.Fatalf("image finish failed: %d out=%q err=%q", code, out.String(), errBuf.String())
 	}
-	// One chain: refuse a symlink or directory root-kek, install, check
-	// the installed file is the one finish verified, rename, check
+	// One command, run in bash: refuse a symlink or directory root-kek,
+	// check root-kek-next is the file finish verified before writing
+	// anything, stage a copy in a new file made by mktemp (never
+	// root-kek.new), check it, rename it, check root-kek, check
 	// root-kek-next is still that file, and only then remove it.
-	newPath := in.kekFile + ".new"
-	// Stand in for the install step, so the printed check can run.
-	if err := os.WriteFile(newPath, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
+	standIn := filepath.Join(t.TempDir(), "version-2")
+	// Stand in for the staged copy and the installed root-kek, so their
+	// printed checks can run.
+	if err := os.WriteFile(standIn, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	check := assertHostCheck(t, out.String(), newPath)
-	_ = os.Remove(newPath)
 	nextCheck := assertHostCheck(t, out.String(), nextPath)
-	wantChain := "  sudo test ! -L " + in.kekFile + " && sudo test ! -d " + in.kekFile + " &&\n" +
-		"    sudo install -m 400 -o 65532 -g 65532 " + nextPath + " " + newPath + " &&\n" +
-		"    " + check + "\n" +
-		"    sudo mv -T " + newPath + " " + in.kekFile + " &&\n" +
-		"    " + nextCheck + "\n" +
-		"    sudo rm " + nextPath + "\n"
+	stagedCheck := assertHostCheckWord(t, out.String(), `"$t"`, standIn)
+	primaryCheck := assertHostCheckWord(t, out.String(), in.kekFile, standIn)
+	wantChain := "  bash -c 'set -o pipefail &&\n" +
+		"    sudo test ! -L " + in.kekFile + " && sudo test ! -d " + in.kekFile + " &&\n" +
+		"    " + nextCheck + " &&\n" +
+		"    t=$(sudo mktemp " + in.kekFile + ".staged.XXXXXXXXXX) &&\n" +
+		"    sudo install -m 400 -o 65532 -g 65532 " + nextPath + " \"$t\" &&\n" +
+		"    " + stagedCheck + " &&\n" +
+		"    sudo mv -T \"$t\" " + in.kekFile + " &&\n" +
+		"    " + primaryCheck + " &&\n" +
+		"    " + nextCheck + " &&\n" +
+		"    sudo rm " + nextPath + "'\n"
 	if !strings.Contains(out.String(), wantChain) {
 		t.Fatalf("image finish output = %q, want the host commands chained %q", out.String(), wantChain)
+	}
+	if strings.Contains(out.String(), "sudo install -m 400 -o 65532 -g 65532 "+nextPath+" "+in.kekFile+".new") {
+		t.Fatal("finish's command writes root-kek.new")
 	}
 	r.stop(t)
 

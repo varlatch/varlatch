@@ -958,11 +958,12 @@ func newestArchivesByVersion(archives []backup.StatusRecord) string {
 }
 
 // leftoverNewRemedy says how to remove a leftover root-kek.new: finish removes
-// it on a host; in the image /keys is read-only, so the operator removes it on
-// the host (finish there only prints host commands).
+// it on a host, and only once root-kek holds the active version; in the image
+// /keys is read-only, so the operator removes it on the host, and only once
+// status shows root-kek holds the active version (it may be the one copy).
 func leftoverNewRemedy(offline bool) string {
 	if keyenv.InImage() {
-		return "Remove root-kek.new from your host keys directory on the host (/keys is read-only in the container); `varlatchd admin kek rotate status` shows the rotation's state"
+		return "Run `varlatchd admin kek rotate status`: only if it shows `Active key in:` root-kek (or `varlatchd admin kek verify` prints \"KEK backup matches this installation.\"), remove root-kek.new from your host keys directory on the host (/keys is read-only in the container); otherwise keep it and follow the status's next action"
 	}
 	if offline {
 		return "Run `varlatchd admin kek rotate status`, then `varlatchd admin kek rotate finish` to remove it"

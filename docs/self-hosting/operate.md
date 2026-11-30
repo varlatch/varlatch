@@ -186,29 +186,55 @@ stty -echo; docker run --rm -i --user 65532:65532 --network none --read-only \
 container was created from. `restore` and `combine` write a key that matches
 an older Root KEK version with only a warning, so when the installation has a
 database, check that the recovered key opens the active version before you
-install it. The command below installs it into your host keys directory, with
-the owner and mode the image expects, only if `kek verify` prints exactly
-`KEK backup matches this installation.`:
+install it, then check the installed copy. Keep the recovered copy in
+`$dir/out` until the installed `root-kek` itself passes the check.
 
-```sh
-docker run --rm --user 65532:65532 --network none --read-only \
-  -v /srv/varlatch/data:/var/lib/varlatch \
-  -v /srv/varlatch/keys:/keys:ro \
-  -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
-  -v "$dir/out":/out:ro \
-  ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek verify --file /out/root-kek |
-  grep -qx 'KEK backup matches this installation.' &&
-  sudo install -m 400 -o 65532 -g 65532 "$dir/out/root-kek" /srv/varlatch/keys/root-kek
-```
+1. Verify the recovered key:
 
-If it installs nothing (it exits non-zero), the recovered key is not the
-active Root KEK: do not install it by hand. Remove it with
-`sudo shred -u "$dir/out/root-kek"` and recover from another escrow copy. On
-a new host where no database exists yet, `restore` and `combine` warned that
-they could not check the key: install it with the `sudo install` line alone,
-restore the database, and run `kek verify` before you start the container.
+   ```sh
+   docker run --rm --user 65532:65532 --network none --read-only \
+     -v /srv/varlatch/data:/var/lib/varlatch \
+     -v /srv/varlatch/keys:/keys:ro \
+     -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+     -v "$dir/out":/out:ro \
+     ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek verify --file /out/root-kek
+   ```
 
-Then remove the recovery directory with the plain key in it:
+   Go on only if it prints exactly `KEK backup matches this installation.`.
+   Anything else (`KEK verification failed.`, or a match with an older Root
+   KEK version) means the recovered key is not the active Root KEK: do not
+   install it. Remove it with `sudo shred -u "$dir/out/root-kek"` and recover
+   from another escrow copy.
+
+2. Install the verified key into your host keys directory, with the owner
+   and mode the image expects:
+
+   ```sh
+   sudo install -m 400 -o 65532 -g 65532 "$dir/out/root-kek" /srv/varlatch/keys/root-kek
+   ```
+
+3. Verify the installed key (`kek verify` without `--file` checks
+   `/keys/root-kek`):
+
+   ```sh
+   docker run --rm --user 65532:65532 --network none --read-only \
+     -v /srv/varlatch/data:/var/lib/varlatch \
+     -v /srv/varlatch/keys:/keys:ro \
+     -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+     ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek verify
+   ```
+
+   If the install fails, or this does not print exactly `KEK backup matches
+   this installation.`, the key is still good: keep `$dir/out/root-kek` (it
+   passed step 1), fix the cause (for example the keys directory path, its
+   permissions, or free space), and repeat steps 2 and 3. Do not shred it
+   until this check passes.
+
+On a new host where no database exists yet, `restore` and `combine` warned
+that they could not check the key: install it with step 2 alone, restore the
+database, and run step 3 before you start the container.
+
+Once step 3 passes, remove the recovery directory with the plain key in it:
 
 ```sh
 sudo find "$dir" -type f -exec shred -u {} + && sudo rm -r "$dir"

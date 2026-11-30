@@ -18,17 +18,18 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/keyenv"
+	"github.com/varlatch/varlatch/go/server/kek"
 )
 
-// hostChain returns the host command chain printed in out (its first line
-// starts with "  sudo " or "  ( set", each line but the last ends with &&),
-// ready to run in bash on the test's files: without sudo, and without
-// install's owner flags (the test does not run as root).
+// hostChain returns the host command printed in out (its first line starts
+// with "  bash -c '", each line but the last ends with &&), ready to run on
+// the test's files: without sudo, and without install's owner flags (the
+// test does not run as root).
 func hostChain(t *testing.T, out string) string {
 	t.Helper()
 	var lines []string
 	for _, l := range strings.Split(out, "\n") {
-		if len(lines) == 0 && !strings.HasPrefix(l, "  sudo ") && !strings.HasPrefix(l, "  ( set") {
+		if len(lines) == 0 && !strings.HasPrefix(l, "  bash -c '") {
 			continue
 		}
 		lines = append(lines, strings.TrimSpace(l))
@@ -44,9 +45,12 @@ func hostChain(t *testing.T, out string) string {
 	return strings.ReplaceAll(chain, "-o 65532 -g 65532 ", "")
 }
 
+// runChain runs the printed command as an operator pastes it, from sh (dash
+// where /bin/sh is dash, which has no pipefail): the command runs its steps
+// in bash itself.
 func runChain(t *testing.T, chain string) error {
 	t.Helper()
-	b, err := exec.Command("bash", "-c", chain).CombinedOutput()
+	b, err := exec.Command("sh", "-c", chain).CombinedOutput()
 	if err != nil {
 		t.Logf("chain stopped: %v %s", err, b)
 	}
@@ -76,8 +80,8 @@ func TestKekRotateHostDigestCheckFailsWhenCatFails(t *testing.T) {
 	}
 	digest := saltedDigest(salt, nil)
 	run := func(path string) error {
-		line := strings.TrimSuffix(strings.ReplaceAll(hostDigestCheck(salt, path, digest), "sudo ", ""), " &&")
-		return exec.Command("bash", "-c", line).Run()
+		line := strings.ReplaceAll(hostDigestCheck(salt, hostWord(path), digest), "sudo ", "")
+		return exec.Command("bash", "-c", "set -o pipefail && "+line).Run()
 	}
 	if err := run(empty); err != nil {
 		t.Fatalf("check of the file it was made for: %v, want it to pass", err)
@@ -112,7 +116,7 @@ func TestKekRotateImageAbortReplayAfterLaterRotation(t *testing.T) {
 		t.Fatalf("image abort = %d err=%q", code, errBuf.String())
 	}
 	chain := hostChain(t, out.String())
-	if !strings.HasSuffix(chain, "rm "+nextPath) {
+	if !strings.HasSuffix(chain, "rm "+nextPath+"'") {
 		t.Fatalf("abort's chain = %q, want it to end removing %s", chain, nextPath)
 	}
 	primary, err := os.ReadFile(in.kekFile)
@@ -188,10 +192,10 @@ func TestKekRotateImageAbortNextAlreadyGone(t *testing.T) {
 	}
 }
 
-// TestKekRotateImageFinishChainRefusesSymlinkOrDirectory: finish's host
-// command in the image stops before it stages anything when root-kek is a
-// symlink or a directory, and replaces a regular root-kek with `mv -T`.
-func TestKekRotateImageFinishChainRefusesSymlinkOrDirectory(t *testing.T) {
+// imageFinishChain runs a rotation to version 2 in the image and returns
+// finish's printed host command, ready for runChain, with version 2's key.
+func imageFinishChain(t *testing.T) (install, string, []byte) {
+	t.Helper()
 	t.Setenv(keyenv.ImageMarker, "1")
 	in := newInstall(t, "")
 	r := start(t, in)
@@ -199,9 +203,8 @@ func TestKekRotateImageFinishChainRefusesSymlinkOrDirectory(t *testing.T) {
 	k1 := readKeyHex(t, in.kekFile)
 	seedTestOrgs(t, in, k1, 1, "org_mv1")
 	cfg := loadConfig(t, in)
-	nextPath := cfg.NextRootKEKFile()
 	k2 := envelope.GenerateKey()
-	if err := os.WriteFile(nextPath, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfg.NextRootKEKFile(), []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var out, errBuf bytes.Buffer
@@ -220,7 +223,23 @@ func TestKekRotateImageFinishChainRefusesSymlinkOrDirectory(t *testing.T) {
 		t.Fatalf("image finish = %d err=%q", code, errBuf.String())
 	}
 	r.stop(t)
-	chain := hostChain(t, out.String())
+	return in, hostChain(t, out.String()), k2
+}
+
+// assertNoStaged fails if a staged copy (kek.StagedPrefix) is left.
+func assertNoStaged(t *testing.T, in install, what string) {
+	t.Helper()
+	if staged := kek.StagedFiles(in.kekFile); len(staged) != 0 {
+		t.Fatalf("staged copies left after %s: %v", what, staged)
+	}
+}
+
+// TestKekRotateImageFinishChainRefusesSymlinkOrDirectory: finish's host
+// command in the image stops before it stages anything when root-kek is a
+// symlink or a directory, and replaces a regular root-kek with `mv -T`.
+func TestKekRotateImageFinishChainRefusesSymlinkOrDirectory(t *testing.T) {
+	in, chain, k2 := imageFinishChain(t)
+	nextPath := loadConfig(t, in).NextRootKEKFile()
 	newPath := in.kekFile + ".new"
 	rawPrimary, err := os.ReadFile(in.kekFile)
 	if err != nil {
@@ -229,6 +248,7 @@ func TestKekRotateImageFinishChainRefusesSymlinkOrDirectory(t *testing.T) {
 	untouched := func(what string) {
 		t.Helper()
 		assertAbsent(t, newPath, "root-kek.new after "+what)
+		assertNoStaged(t, in, what)
 		if _, err := os.Stat(nextPath); err != nil {
 			t.Fatalf("root-kek-next after %s: %v, want it kept", what, err)
 		}
@@ -283,6 +303,119 @@ func TestKekRotateImageFinishChainRefusesSymlinkOrDirectory(t *testing.T) {
 	}
 	assertAbsent(t, nextPath, "root-kek-next after finish's command")
 	assertAbsent(t, newPath, "root-kek.new after finish's command")
+	assertNoStaged(t, in, "finish's command")
+}
+
+// TestKekRotateImageFinishReplayKeepsNew: finish's host command in the image
+// stages its copy in a new file and never writes or removes root-kek.new
+// (which may be the one copy of a key). Replayed after root-kek-next
+// changed, it stops before it writes anything: root-kek.new survives and
+// nothing is staged or replaced. On the files it was printed for, it
+// installs version 2 as root-kek and still leaves root-kek.new alone.
+func TestKekRotateImageFinishReplayKeepsNew(t *testing.T) {
+	in, chain, k2 := imageFinishChain(t)
+	nextPath := loadConfig(t, in).NextRootKEKFile()
+	newPath := in.kekFile + ".new"
+	rawNext, err := os.ReadFile(nextPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawPrimary, err := os.ReadFile(in.kekFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// root-kek.new holds version 2: the copy an operator kept.
+	if err := os.WriteFile(newPath, rawNext, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	changed := keyLine()
+	if err := os.WriteFile(nextPath, changed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runChain(t, chain); err == nil {
+		t.Fatal("finish's command ran to the end after root-kek-next changed")
+	}
+	if got, err := os.ReadFile(newPath); err != nil || !bytes.Equal(got, rawNext) {
+		t.Fatalf("root-kek.new after the replay: err=%v, want it kept unchanged", err)
+	}
+	if got, err := os.ReadFile(in.kekFile); err != nil || !bytes.Equal(got, rawPrimary) {
+		t.Fatalf("root-kek replaced by the replay: %v", err)
+	}
+	if got, err := os.ReadFile(nextPath); err != nil || !bytes.Equal(got, changed) {
+		t.Fatalf("root-kek-next after the replay: %v, want the changed file kept", err)
+	}
+	assertNoStaged(t, in, "the replay")
+
+	if err := os.WriteFile(nextPath, rawNext, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runChain(t, chain); err != nil {
+		t.Fatalf("finish's command on the files it was printed for: %v", err)
+	}
+	if got := readKeyHex(t, in.kekFile); !bytes.Equal(got, k2) {
+		t.Fatal("root-kek does not hold version 2 after finish's command")
+	}
+	if got, err := os.ReadFile(newPath); err != nil || !bytes.Equal(got, rawNext) {
+		t.Fatalf("root-kek.new after finish's command: err=%v, want it untouched", err)
+	}
+	assertAbsent(t, nextPath, "root-kek-next after finish's command")
+	assertNoStaged(t, in, "finish's command")
+}
+
+// TestKekRotateHostCommandQuoting: a step's file name with a space and a
+// single quote reaches bash as one word through the outer `bash -c '...'`.
+func TestKekRotateHostCommandQuoting(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "it's a key")
+	w := hostWord(name)
+	chain := strings.Join(hostCommandLines([]string{"touch " + w, "test -f " + w, "printf %s ok > " + w}), "\n")
+	if err := runChain(t, chain); err != nil {
+		t.Fatalf("command with a quoted name: %v", err)
+	}
+	if got, err := os.ReadFile(name); err != nil || string(got) != "ok" {
+		t.Fatalf("file %q = %q, %v; want ok", name, got, err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("files made: %v, want just the one", entries)
+	}
+}
+
+// TestKekRotateIdleAbortSurfacesRefusal: abort with no rotation in progress
+// and a leftover root-kek.new, while root-kek does not hold the active
+// version, refuses with the reason and names the kept root-kek.new, as
+// finish does, instead of saying there is nothing to abort.
+func TestKekRotateIdleAbortSurfacesRefusal(t *testing.T) {
+	in := newInstall(t, "")
+	r := start(t, in)
+	r.stop(t)
+	cfg := loadConfig(t, in)
+	noSystemdHost(t, &rotationHost{})
+	active, err := os.ReadFile(in.kekFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPath := in.kekFile + ".new"
+	if err := os.WriteFile(newPath, active, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(in.kekFile, keyLine(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, image := range []bool{false, true} {
+		marker := ""
+		if image {
+			marker = "1"
+		}
+		t.Setenv(keyenv.ImageMarker, marker)
+		var out, errBuf bytes.Buffer
+		code := runKekRotateAbort(cfg, in.conf, nil, &out, &errBuf)
+		if code == ExitOK || !strings.Contains(errBuf.String(), "holds the active Root KEK version 1; nothing was removed") || !strings.Contains(errBuf.String(), newPath+", left by an interrupted finish, was kept") || strings.Contains(errBuf.String(), "nothing to abort") {
+			t.Fatalf("image=%v idle abort = %d out=%q err=%q, want the refusal naming %s", image, code, out.String(), errBuf.String(), newPath)
+		}
+		if got, err := os.ReadFile(newPath); err != nil || !bytes.Equal(got, active) {
+			t.Fatalf("image=%v root-kek.new after the refusal: err=%v, want it kept", image, err)
+		}
+	}
 }
 
 // TestKekRotateFinishRefusesSymlinkPrimary: on a host, finish's copy refuses

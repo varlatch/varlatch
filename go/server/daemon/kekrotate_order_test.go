@@ -310,7 +310,7 @@ func TestKekRotateImageBeginRefusesAbortedKey(t *testing.T) {
 	if err := os.Chtimes(nextPath, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if wantChain := "  " + check + "\n    " + nextCheck + "\n    sudo rm " + nextPath + "\n"; !strings.Contains(out.String(), wantChain) {
+	if wantChain := "  bash -c 'set -o pipefail &&\n    " + check + " &&\n    " + nextCheck + " &&\n    sudo rm " + nextPath + "'\n"; !strings.Contains(out.String(), wantChain) {
 		t.Fatalf("image abort output = %q, want the deletion chained after the root-kek and root-kek-next checks %q", out.String(), wantChain)
 	}
 
@@ -737,16 +737,25 @@ func TestKekRotateInternalDBRefusedFromCLI(t *testing.T) {
 	}
 }
 
-// assertHostCheck finds the printed check of path in out ("( set -o
-// pipefail && { printf %s <salt>; sudo cat <path>; } | sha256sum | grep -q
-// '^<digest> ' ) &&") and runs it in bash without sudo: it must pass on path
-// as it is and fail once path changes by one byte. It returns the check line.
+// assertHostCheck finds the printed salted check of path and runs it in
+// bash, the way the printed command runs it (`bash -c 'set -o pipefail &&
+// ...'`): it passes on the file and fails once the file changes.
 func assertHostCheck(t *testing.T, out, path string) string {
 	t.Helper()
-	re := regexp.MustCompile(`\( set -o pipefail && \{ printf %s ([A-Z2-7]{26}); sudo cat ` + regexp.QuoteMeta(path) + `; \} \| sha256sum \| grep -q '\^([0-9a-f]{64}) ' \) &&`)
+	return assertHostCheckWord(t, out, hostWord(path), path)
+}
+
+// assertHostCheckWord finds the printed salted check of the shell word
+// word (a path, or "$t" for finish's staged copy) and checks it against the
+// file at path: the digest is SHA-256(salt || the file), never a bare hash,
+// and the check, run in bash on path, passes on the file and fails once the
+// file changes. It returns the check as printed.
+func assertHostCheckWord(t *testing.T, out, word, path string) string {
+	t.Helper()
+	re := regexp.MustCompile(`\{ printf %s ([A-Z2-7]{26}); sudo cat ` + regexp.QuoteMeta(word) + `; \} \| sha256sum \| grep -q "\^([0-9a-f]{64}) "`)
 	m := re.FindStringSubmatch(out)
 	if m == nil {
-		t.Fatalf("output = %q, want a salted sha256sum check of %s", out, path)
+		t.Fatalf("output = %q, want a salted sha256sum check of %s", out, word)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -760,7 +769,8 @@ func assertHostCheck(t *testing.T, out, path string) string {
 	if strings.Contains(out, hex.EncodeToString(plain[:])) {
 		t.Fatal("output carries a bare SHA-256 of the key file")
 	}
-	line := strings.TrimSuffix(strings.ReplaceAll(m[0], "sudo ", ""), " &&")
+	line := strings.ReplaceAll(m[0], "sudo ", "")
+	line = "set -o pipefail && " + strings.Replace(line, "cat "+word+";", "cat "+hostWord(path)+";", 1)
 	if b, err := exec.Command("bash", "-c", line).CombinedOutput(); err != nil {
 		t.Fatalf("check %q failed on the verified file: %v %s", line, err, b)
 	}

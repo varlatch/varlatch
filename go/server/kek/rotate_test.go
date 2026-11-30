@@ -558,6 +558,48 @@ func TestReadStatusLeftoverNewRemedy(t *testing.T) {
 	if !st.LeftoverNew || !strings.Contains(st.NextAction, "remove it on the host") || strings.Contains(st.NextAction, "rotate finish") {
 		t.Fatalf("image status next action = %q, want removal on the host and no `rotate finish`", st.NextAction)
 	}
+	if st.ActiveKeyFile != p1 {
+		t.Fatalf("active key file = %q, want %s", st.ActiveKeyFile, p1)
+	}
+
+	// root-kek loses the active key. With neither file holding it, the
+	// remedy never advises deleting root-kek.new, on a host or in the image,
+	// and gives the check to run.
+	writeKeyFile(t, p1, envelope.GenerateKey())
+	for _, image := range []string{"", "1"} {
+		t.Setenv(keyenv.ImageMarker, image)
+		st, err = ReadStatus(ctx, store.Reader(), p1, p2, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.ActiveKeyFile != "" || !strings.Contains(st.NextAction, "do not delete "+p1+".new") || !strings.Contains(st.NextAction, "kek verify --file") || strings.Contains(st.NextAction, "remove it") {
+			t.Fatalf("image=%q status with no file holding version 1 = %+v, want no deletion advice", image, st)
+		}
+		// A staged copy is never advised for deletion either.
+		staged := StagedPrefix(p1) + "abc"
+		writeKeyFile(t, staged, envelope.GenerateKey())
+		st, err = ReadStatus(ctx, store.Reader(), p1, p2, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.StagedFiles) != 1 || st.StagedFiles[0] != staged || !strings.Contains(st.NextAction, "do not delete") || !strings.Contains(st.NextAction, staged) || strings.Contains(st.NextAction, "remove it") {
+			t.Fatalf("image=%q status with a staged copy = %+v, want it named and not advised for deletion", image, st)
+		}
+		if err := os.Remove(staged); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// root-kek.new holds the active key: status names it as the active key
+	// file and says to copy it, never to delete it.
+	writeKeyFile(t, p1+".new", k1)
+	st, err = ReadStatus(ctx, store.Reader(), p1, p2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.ActiveKeyFile != p1+".new" || st.NewVersion != 1 || !strings.Contains(st.NextAction, "do not delete it") || !strings.Contains(st.NextAction, "Copy it to "+p2) {
+		t.Fatalf("status with root-kek.new holding version 1 = %+v, want it named and kept", st)
+	}
 }
 
 // TestRotationKeyRingUpdatesAtomicallyWithinStateTx verifies ADR-0066 1c's
