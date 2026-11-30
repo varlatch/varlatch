@@ -377,7 +377,7 @@ func runKekRotateStatus(cfg *config.Config, configPath string, args []string, st
 		return ExitFailure
 	}
 	if controlAnswers(cfg.DataDir, 2*time.Second) {
-		_, resume := queryLoadedAndResume(cfg, configPath)
+		_, resume, _ := kekRotateQueryLoaded(cfg, configPath)
 		st.Resume = resume
 	}
 	if asJSON {
@@ -729,7 +729,7 @@ func runKekRotateRun(cfg *config.Config, configPath string, args []string, stdou
 	// progress and whether it has loaded the pending version. On a systemd host,
 	// restart varlatchd so LoadCredential loads root-kek-next.
 	if controlAnswers(cfg.DataDir, 2*time.Second) {
-		loaded, resume := queryLoadedAndResume(cfg, configPath)
+		loaded, resume, _ := kekRotateQueryLoaded(cfg, configPath)
 		if resume != nil && resume.Active {
 			return fail(fmt.Sprintf("startup rotation resume (%s) is already in progress; run `varlatchd admin kek rotate status`", resume.Direction))
 		}
@@ -787,19 +787,28 @@ func runKekRotateRun(cfg *config.Config, configPath string, args []string, stdou
 	return ExitOK
 }
 
-func queryLoadedAndResume(cfg *config.Config, configPath string) ([]int64, *kek.ResumeState) {
+var (
+	kekRotateQueryLoaded = queryLoadedAndResume
+	kekRotateRunDB       = runRotateDB
+)
+
+func queryLoadedAndResume(cfg *config.Config, configPath string) ([]int64, *kek.ResumeState, error) {
 	var out, errBuf bytes.Buffer
-	if runRotateDB(cfg, configPath, []string{"loaded"}, &out, &errBuf) != ExitOK {
-		return nil, nil
+	if code := kekRotateRunDB(cfg, configPath, []string{"loaded"}, &out, &errBuf); code != ExitOK {
+		msg := strings.TrimSpace(errBuf.String())
+		if msg == "" {
+			msg = fmt.Sprintf("exit %d", code)
+		}
+		return nil, nil, fmt.Errorf("query loaded keys: %s", msg)
 	}
 	var resp struct {
 		Versions []int64          `json:"versions"`
 		Resume   *kek.ResumeState `json:"resume"`
 	}
-	if json.Unmarshal(out.Bytes(), &resp) != nil {
-		return nil, nil
+	if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+		return nil, nil, fmt.Errorf("decode loaded keys: %w", err)
 	}
-	return resp.Versions, resp.Resume
+	return resp.Versions, resp.Resume, nil
 }
 
 // runKekRotateFinish implements ADR-0066 1b step 6 and 1f.
@@ -847,8 +856,8 @@ func runKekRotateFinish(cfg *config.Config, configPath string, args []string, st
 		if !hasRetired {
 			return fail(fmt.Sprintf("no rotation to finish (installation is on Root KEK version %d)", st.ActiveVersion))
 		}
-		loaded, _ := queryLoadedAndResume(cfg, configPath)
-		needsRestart := false
+		loaded, _, loadedErr := kekRotateQueryLoaded(cfg, configPath)
+		needsRestart := loadedErr != nil
 		for _, v := range loaded {
 			if v != st.ActiveVersion {
 				needsRestart = true
@@ -865,21 +874,36 @@ func runKekRotateFinish(cfg *config.Config, configPath string, args []string, st
 			}
 		} else if needsRestart {
 			if asJSON {
-				b, _ := json.MarshalIndent(map[string]any{
-					"activeVersion":  st.ActiveVersion,
-					"finished":       false,
-					"restartNeeded":  true,
-					"loadedVersions": loaded,
-					"nextStep":       "restart varlatchd (or the container) so it unloads retired Root KEK versions",
-				}, "", "  ")
+				payload := map[string]any{
+					"activeVersion": st.ActiveVersion,
+					"finished":      false,
+					"restartNeeded": true,
+					"nextStep":      "restart varlatchd (or the container) so it unloads retired Root KEK versions",
+				}
+				if len(loaded) > 0 {
+					payload["loadedVersions"] = loaded
+				}
+				if loadedErr != nil {
+					payload["loadedError"] = loadedErr.Error()
+				}
+				b, _ := json.MarshalIndent(payload, "", "  ")
 				fmt.Fprintln(stdout, string(b))
+			} else if loadedErr != nil {
+				fmt.Fprintf(stdout, "Key files are already updated to Root KEK version %d, but loaded key versions could not be checked (%v). Restart varlatchd (or the container) so it unloads any retired Root KEK versions.\n", st.ActiveVersion, loadedErr)
 			} else {
 				fmt.Fprintf(stdout, "Key files are already updated to Root KEK version %d, but varlatchd still has retired Root KEK version(s) loaded (%v). Restart varlatchd (or the container) so it unloads them.\n", st.ActiveVersion, loaded)
 			}
 			return ExitOK
 		}
 		var dbOut, dbErr bytes.Buffer
-		_ = runRotateDB(cfg, configPath, []string{"retire"}, &dbOut, &dbErr)
+		if code := kekRotateRunDB(cfg, configPath, []string{"retire"}, &dbOut, &dbErr); code != ExitOK {
+			if dbErr.Len() > 0 {
+				_, _ = stderr.Write(dbErr.Bytes())
+			} else {
+				fmt.Fprintf(stderr, "varlatchd admin kek rotate finish: recording retirement failed (exit %d)\n", code)
+			}
+			return code
+		}
 		if asJSON {
 			b, _ := json.MarshalIndent(map[string]any{
 				"activeVersion": st.ActiveVersion,

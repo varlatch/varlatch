@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -1042,6 +1043,209 @@ func TestKekRotateFinishAndAbortStepOrderingAndFaultInjection(t *testing.T) {
 		}
 		if !strings.Contains(out.String(), "Restart") || !strings.Contains(out.String(), "still has retired") {
 			t.Fatalf("expected restart instruction when container still has retired key loaded, got %q", out.String())
+		}
+	})
+
+	t.Run("finish_rerun_queryLoaded_error_fails_closed_host_and_image", func(t *testing.T) {
+		// Setup a rotated installation whose files are already cleaned up to v2,
+		// with no installation.kek_retired recorded yet.
+		setupSwitchedCleaned := func(t *testing.T) install {
+			t.Helper()
+			in := newInstall(t, "")
+			r := start(t, in)
+			r.stop(t)
+			k1 := readKeyHex(t, in.kekFile)
+			k2 := envelope.GenerateKey()
+			withStore(t, in, func(ctx context.Context, w *write.Writer) {
+				inst, _ := query.New(w.Store.Reader()).GetInstallation(ctx)
+				c2, _ := envelope.NewCanary(k2, inst.ID)
+				c2Raw, _ := json.Marshal(c2)
+				if _, err := kek.BeginRecord(ctx, w, nil, 2, string(c2Raw), "copy", time.Now); err != nil {
+					t.Fatal(err)
+				}
+				ring := envelope.NewKeyRing(1, k1)
+				ring.SetKey(2, k2)
+				if _, err := (&kek.Engine{Writer: w, RootKeys: ring}).Run(ctx, nil); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if err := os.WriteFile(in.kekFile, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return in
+		}
+
+		// 1. Host (systemd active): daemon was started with k1+k2 (pre-restart state after
+		// step (c)), then files were cleaned up to k2 alone. A queryLoaded error MUST treat
+		// as restart needed, call systemctl restart, and NOT record retirement if restart fails.
+		inHost := newInstall(t, "")
+		r0 := start(t, inHost)
+		r0.stop(t)
+		k1Host := readKeyHex(t, inHost.kekFile)
+		k2Host := envelope.GenerateKey()
+		nextHost := filepath.Join(filepath.Dir(inHost.kekFile), "root-kek-next")
+		if err := os.WriteFile(nextHost, []byte(hex.EncodeToString(k2Host)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		withStore(t, inHost, func(ctx context.Context, w *write.Writer) {
+			inst, _ := query.New(w.Store.Reader()).GetInstallation(ctx)
+			c2, _ := envelope.NewCanary(k2Host, inst.ID)
+			c2Raw, _ := json.Marshal(c2)
+			if _, err := kek.BeginRecord(ctx, w, nil, 2, string(c2Raw), "copy", time.Now); err != nil {
+				t.Fatal(err)
+			}
+			ring := envelope.NewKeyRing(1, k1Host)
+			ring.SetKey(2, k2Host)
+			if _, err := (&kek.Engine{Writer: w, RootKeys: ring}).Run(ctx, nil); err != nil {
+				t.Fatal(err)
+			}
+		})
+		sysDir := t.TempDir()
+		unitPath := filepath.Join(sysDir, "varlatchd.service")
+		dropInPath := filepath.Join(sysDir, "varlatchd.service.d", "rotation.conf")
+		_ = os.WriteFile(unitPath, []byte("[Unit]\n"), 0o644)
+		var activeDaemon *running
+		restartCount := 0
+		failRestart := true
+		origHost := kekRotateHost
+		origQuery := kekRotateQueryLoaded
+		t.Cleanup(func() {
+			kekRotateHost = origHost
+			kekRotateQueryLoaded = origQuery
+			if activeDaemon != nil {
+				activeDaemon.stop(t)
+			}
+		})
+		kekRotateHost = func() *rotationHost {
+			return &rotationHost{
+				unitPath:   unitPath,
+				dropInPath: dropInPath,
+				unitName:   "varlatchd",
+				systemctl: func(args ...string) ([]byte, error) {
+					if len(args) > 0 && args[0] == "is-active" {
+						return nil, nil
+					}
+					if len(args) > 0 && args[0] == "restart" {
+						restartCount++
+						if failRestart {
+							return []byte("boom"), errors.New("exit status 1")
+						}
+						if activeDaemon != nil {
+							activeDaemon.stop(t)
+							activeDaemon = nil
+						}
+						activeDaemon = start(t, inHost)
+						return nil, nil
+					}
+					return nil, nil
+				},
+			}
+		}
+		// Start daemon with both k1 and k2 loaded (so single-key start retirement has NOT happened),
+		// then clean up disk files to k2 alone (simulating crash after step (c)).
+		activeDaemon = start(t, inHost)
+		if err := os.WriteFile(inHost.kekFile, []byte(hex.EncodeToString(k2Host)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(nextHost)
+		kekRotateQueryLoaded = func(*config.Config, string) ([]int64, *kek.ResumeState, error) {
+			return nil, nil, errors.New("simulated control socket failure")
+		}
+
+		var out, errBuf bytes.Buffer
+		if code := Admin([]string{"kek", "rotate", "finish", "--confirm-no-offhost-backup", "--config", inHost.conf}, &out, &errBuf); code == ExitOK {
+			t.Fatalf("expected finish to attempt restart and fail when restart fails, got exit 0 out=%q", out.String())
+		}
+		if restartCount != 1 {
+			t.Fatalf("restartCount = %d, want 1", restartCount)
+		}
+		connHost, _ := sql.Open("sqlite", "file:"+filepath.Join(inHost.data, "varlatch.db")+"?mode=ro")
+		var cnt int
+		_ = connHost.QueryRow("SELECT COUNT(*) FROM audit_events WHERE event_type = 'installation.kek_retired'").Scan(&cnt)
+		_ = connHost.Close()
+		if cnt != 0 {
+			t.Fatalf("installation.kek_retired recorded despite failed restart (count=%d)", cnt)
+		}
+
+		// When restart succeeds, finish records retirement.
+		failRestart = false
+		out.Reset()
+		errBuf.Reset()
+		if code := Admin([]string{"kek", "rotate", "finish", "--confirm-no-offhost-backup", "--config", inHost.conf}, &out, &errBuf); code != ExitOK {
+			t.Fatalf("host finish after restart recovery = %d err=%q", code, errBuf.String())
+		}
+		if restartCount != 2 || !strings.Contains(out.String(), "restarted varlatchd") {
+			t.Fatalf("expected restart on recovery: restartCount=%d out=%q", restartCount, out.String())
+		}
+
+		// 2. Image mode: queryLoaded error MUST tell operator to restart container and NOT record retirement.
+		inImg := setupSwitchedCleaned(t)
+		t.Setenv(keyenv.ImageMarker, "1")
+		out.Reset()
+		errBuf.Reset()
+		if code := Admin([]string{"kek", "rotate", "finish", "--json", "--confirm-no-offhost-backup", "--config", inImg.conf}, &out, &errBuf); code != ExitOK {
+			t.Fatalf("image finish on queryLoaded error = %d err=%q", code, errBuf.String())
+		}
+		var imgResp struct {
+			Finished      bool   `json:"finished"`
+			RestartNeeded bool   `json:"restartNeeded"`
+			LoadedError   string `json:"loadedError"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &imgResp); err != nil || imgResp.Finished || !imgResp.RestartNeeded || !strings.Contains(imgResp.LoadedError, "simulated control socket failure") {
+			t.Fatalf("unexpected image finish JSON on queryLoaded error: %s (err=%v)", out.String(), err)
+		}
+		connImg, _ := sql.Open("sqlite", "file:"+filepath.Join(inImg.data, "varlatch.db")+"?mode=ro")
+		cnt = 0
+		_ = connImg.QueryRow("SELECT COUNT(*) FROM audit_events WHERE event_type = 'installation.kek_retired'").Scan(&cnt)
+		_ = connImg.Close()
+		if cnt != 0 {
+			t.Fatalf("installation.kek_retired recorded in image mode despite queryLoaded error (count=%d)", cnt)
+		}
+	})
+
+	t.Run("finish_rerun_retire_error_surfaced", func(t *testing.T) {
+		in := newInstall(t, "")
+		r := start(t, in)
+		r.stop(t)
+		k1 := readKeyHex(t, in.kekFile)
+		k2 := envelope.GenerateKey()
+		withStore(t, in, func(ctx context.Context, w *write.Writer) {
+			inst, _ := query.New(w.Store.Reader()).GetInstallation(ctx)
+			c2, _ := envelope.NewCanary(k2, inst.ID)
+			c2Raw, _ := json.Marshal(c2)
+			if _, err := kek.BeginRecord(ctx, w, nil, 2, string(c2Raw), "copy", time.Now); err != nil {
+				t.Fatal(err)
+			}
+			ring := envelope.NewKeyRing(1, k1)
+			ring.SetKey(2, k2)
+			if _, err := (&kek.Engine{Writer: w, RootKeys: ring}).Run(ctx, nil); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if err := os.WriteFile(in.kekFile, []byte(hex.EncodeToString(k2)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		origRunDB := kekRotateRunDB
+		t.Cleanup(func() { kekRotateRunDB = origRunDB })
+		kekRotateRunDB = func(cfg *config.Config, configPath string, dbArgs []string, stdout, stderr io.Writer) int {
+			if len(dbArgs) > 0 && dbArgs[0] == "retire" {
+				fmt.Fprintln(stderr, "simulated retire write failure")
+				return ExitFailure
+			}
+			return origRunDB(cfg, configPath, dbArgs, stdout, stderr)
+		}
+
+		var out, errBuf bytes.Buffer
+		code := Admin([]string{"kek", "rotate", "finish", "--confirm-no-offhost-backup", "--config", in.conf}, &out, &errBuf)
+		if code == ExitOK {
+			t.Fatalf("expected non-zero exit when retire fails, got 0 out=%q", out.String())
+		}
+		if !strings.Contains(errBuf.String(), "simulated retire write failure") {
+			t.Fatalf("expected retire error on stderr, got %q", errBuf.String())
+		}
+		if strings.Contains(out.String(), "already finished") {
+			t.Fatalf("must not print already finished when retire fails, got %q", out.String())
 		}
 	})
 
