@@ -130,11 +130,13 @@ shares reconstructs it and fewer reveal nothing:
 
 ```sh
 sudo varlatchd admin kek split --shares 3 --threshold 2
-sudo varlatchd admin kek combine --out /root/root-kek
+stty -echo; sudo varlatchd admin kek combine --out /root/root-kek; stty echo
 ```
 
 `combine` reads shares from stdin (paste one per line, then press `Ctrl-D`).
-Never pass shares as CLI arguments, and clear your terminal afterward.
+`stty -echo` stops your terminal from showing them and `stty echo` turns it
+back on (run `stty echo` yourself if the command is interrupted). Never pass
+shares as CLI arguments, and clear your terminal afterward.
 
 ### Recovering in the container image
 
@@ -167,24 +169,48 @@ docker run --rm -i -t --user 65532:65532 --network none --read-only \
 ```
 
 Shamir shares: `combine` reads them from stdin, so pass `-i` (there is no
-prompt, so `-t` is not needed); paste one per line, then press `Ctrl-D`:
+prompt, so `-t` is not needed). `stty -echo` stops your terminal from showing
+the shares; paste one per line, then press `Ctrl-D`, and `stty echo` turns it
+back on (run `stty echo` yourself if the command is interrupted):
 
 ```sh
-docker run --rm -i --user 65532:65532 --network none --read-only \
+stty -echo; docker run --rm -i --user 65532:65532 --network none --read-only \
   -v /srv/varlatch/data:/var/lib/varlatch \
   -v /srv/varlatch/keys:/keys:ro \
   -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
   -v "$dir/out":/out \
-  ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek combine --out /out/root-kek
+  ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek combine --out /out/root-kek; stty echo
 ```
 
 `docker inspect -f '{{.Config.Image}}' <container>` shows the image the
-container was created from. Then install the key into your host keys
-directory with the owner and mode the image expects, and remove the recovery
-directory with the plain key in it:
+container was created from. `restore` and `combine` write a key that matches
+an older Root KEK version with only a warning, so when the installation has a
+database, check that the recovered key opens the active version before you
+install it. The command below installs it into your host keys directory, with
+the owner and mode the image expects, only if `kek verify` prints exactly
+`KEK backup matches this installation.`:
 
 ```sh
-sudo install -m 400 -o 65532 -g 65532 "$dir/out/root-kek" /srv/varlatch/keys/root-kek
+docker run --rm --user 65532:65532 --network none --read-only \
+  -v /srv/varlatch/data:/var/lib/varlatch \
+  -v /srv/varlatch/keys:/keys:ro \
+  -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+  -v "$dir/out":/out:ro \
+  ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek verify --file /out/root-kek |
+  grep -qx 'KEK backup matches this installation.' &&
+  sudo install -m 400 -o 65532 -g 65532 "$dir/out/root-kek" /srv/varlatch/keys/root-kek
+```
+
+If it installs nothing (it exits non-zero), the recovered key is not the
+active Root KEK: do not install it by hand. Remove it with
+`sudo shred -u "$dir/out/root-kek"` and recover from another escrow copy. On
+a new host where no database exists yet, `restore` and `combine` warned that
+they could not check the key: install it with the `sudo install` line alone,
+restore the database, and run `kek verify` before you start the container.
+
+Then remove the recovery directory with the plain key in it:
+
+```sh
 sudo find "$dir" -type f -exec shred -u {} + && sudo rm -r "$dir"
 ```
 

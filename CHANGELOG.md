@@ -25,12 +25,27 @@ fixes.
   copy of the active key. `abort`'s deletion of an aborted `root-kek-next`
   now runs only after the same check confirms `root-kek` holds the active
   version.
+- Those host commands also check, with the same salted digest, that
+  `root-kek-next` is still the file the command read before they remove it:
+  an `abort` command run late, after a new rotation put a fresh key in
+  `root-kek-next`, stops and deletes nothing. When `root-kek-next` is
+  already gone they say so and print no command. The rename uses `mv -T`
+  and the chain stops first if `root-kek` is a symlink or a directory; each
+  check runs with `pipefail`, so it fails when `sudo cat` fails. On a host,
+  `finish` and `abort` refuse to copy over a `root-kek` that is a symlink or
+  a directory.
 - `varlatchd admin kek rotate finish` refuses, and removes nothing, when
   neither `root-kek` nor `root-kek-next` holds the active Root KEK version
   (read again just before any removal). Before, if `root-kek-next` changed
   after the operator checked it, `finish` skipped the copy and still removed
   the rotation drop-in and `root-kek-next`. `abort`'s cleanup of a stray
   `root-kek-next` refuses the same way.
+- `varlatchd admin kek rotate finish` on an already finished rotation checks
+  that `root-kek` holds the active Root KEK version before it reports the
+  rotation finished or asks for a restart, and refuses otherwise. `finish`
+  and `abort` remove a leftover `root-kek.new` only once a key file is known
+  to hold the active version: a refusal keeps it (it may be the one copy
+  that does) and names it.
 - Every varlatchd command (`serve`, `admin`, including `admin outbound
   check`, and the doctor) reads whether it runs as the container image
   through one helper, `keyenv.InImage`, instead of repeating the
@@ -51,6 +66,11 @@ fixes.
   now give the `docker run` commands for `kek restore` and `kek combine` on
   image-only installs (a private output directory, `-i`/`-t`, the deployed
   image digest) and the install step into the keys directory.
+- [Operate and recover](docs/self-hosting/operate.md) installs a key
+  recovered in the image as `root-kek` only after `kek verify` confirms it
+  opens the active Root KEK version, and both guides remove the recovered
+  copy when a check fails. Shamir shares are typed with the terminal's echo
+  off (`stty -echo`).
 
 ## 0.53.0 (2026-11-30)
 

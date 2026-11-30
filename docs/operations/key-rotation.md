@@ -248,19 +248,25 @@ deployment:
    prints, which change on every run.
 
    ```sh
-   sudo install -m 400 -o 65532 -g 65532 /srv/varlatch/keys/root-kek-next /srv/varlatch/keys/root-kek.new &&
-     { printf %s <salt>; sudo cat /srv/varlatch/keys/root-kek.new; } | sha256sum | grep -q '^<digest> ' &&
-     sudo mv /srv/varlatch/keys/root-kek.new /srv/varlatch/keys/root-kek &&
+   sudo test ! -L /srv/varlatch/keys/root-kek && sudo test ! -d /srv/varlatch/keys/root-kek &&
+     sudo install -m 400 -o 65532 -g 65532 /srv/varlatch/keys/root-kek-next /srv/varlatch/keys/root-kek.new &&
+     ( set -o pipefail && { printf %s <salt>; sudo cat /srv/varlatch/keys/root-kek.new; } | sha256sum | grep -q '^<digest> ' ) &&
+     sudo mv -T /srv/varlatch/keys/root-kek.new /srv/varlatch/keys/root-kek &&
+     ( set -o pipefail && { printf %s <salt>; sudo cat /srv/varlatch/keys/root-kek-next; } | sha256sum | grep -q '^<digest> ' ) &&
      sudo rm /srv/varlatch/keys/root-kek-next
    ```
 
-   The steps install a copy of `root-kek-next` as `root-kek.new`, check that
-   the copy holds exactly the key `finish` just verified opens the active
-   version N+1, rename it over `root-kek`, and only then remove
-   `root-kek-next`. The check hashes a one-time random salt followed by the
-   file, so the printed digest is never a bare hash of the key. If a step
-   fails, nothing after it runs and `root-kek-next` stays in place: run
-   `rotate status`, then `rotate finish` again for a fresh command.
+   The steps stop if `root-kek` is a symlink or a directory, install a copy
+   of `root-kek-next` as `root-kek.new`, check that the copy holds exactly
+   the key `finish` just verified opens the active version N+1, rename it
+   over `root-kek` (`mv -T`, so it never moves into a directory), check that
+   `root-kek-next` is still that same file, and only then remove it. Each
+   check hashes a one-time random salt followed by the file, so the printed
+   digest is never a bare hash of the key; `pipefail` makes a check fail when
+   `sudo cat` fails. If a step fails, nothing after it runs and
+   `root-kek-next` stays in place: run `rotate status`, then `rotate finish`
+   again for a fresh command. If `root-kek` already holds version N+1 and
+   `root-kek-next` is gone, `finish` says so and prints no command.
 
    `finish` checks the key files again before it prints anything. If neither
    `root-kek` nor `root-kek-next` holds the active version, it refuses and
@@ -348,16 +354,18 @@ directories if you lose it.
   ```
 
 - **Shamir shares:** `combine` reads the shares from stdin, so pass `-i`
-  (it shows no prompt, so `-t` is not needed). Type or paste one share per
-  line, then press Ctrl-D:
+  (it shows no prompt, so `-t` is not needed). `stty -echo` stops your
+  terminal from showing what you type; type or paste one share per line,
+  then press Ctrl-D, and `stty echo` turns it back on (run `stty echo`
+  yourself if the command is interrupted):
 
   ```sh
-  docker run --rm -i --user 65532:65532 --network none --read-only \
+  stty -echo; docker run --rm -i --user 65532:65532 --network none --read-only \
     -v /srv/varlatch/data:/var/lib/varlatch \
     -v /srv/varlatch/keys:/keys:ro \
     -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
     -v "$dir/out":/out \
-    ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek combine --out /out/root-kek
+    ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek combine --out /out/root-kek; stty echo
   ```
 
 Both check the recovered key against the installation's canary and print
@@ -429,14 +437,18 @@ sudo varlatchd admin kek rotate abort
   `<salt>` and `<digest>` change on every run):
 
   ```sh
-  { printf %s <salt>; sudo cat /srv/varlatch/keys/root-kek; } | sha256sum | grep -q '^<digest> ' &&
+  ( set -o pipefail && { printf %s <salt>; sudo cat /srv/varlatch/keys/root-kek; } | sha256sum | grep -q '^<digest> ' ) &&
+    ( set -o pipefail && { printf %s <salt>; sudo cat /srv/varlatch/keys/root-kek-next; } | sha256sum | grep -q '^<digest> ' ) &&
     sudo rm /srv/varlatch/keys/root-kek-next
   ```
 
-  If the check fails, nothing is deleted: run `rotate status` before you do
-  anything else. If neither `root-kek` nor `root-kek-next` holds version N,
-  `abort` prints no command and says so; recover version N from your escrow
-  with the recovery steps below.
+  The second check binds the deletion to the `root-kek-next` that `abort`
+  read: run later, after a new rotation put a fresh key there, the command
+  stops and deletes nothing. If a check fails, nothing is deleted: run
+  `rotate status` before you do anything else. If `root-kek-next` is already
+  gone, `abort` says so and prints no command. If neither `root-kek` nor
+  `root-kek-next` holds version N, `abort` prints no command and says so;
+  recover version N from your escrow with the recovery steps below.
 
   An aborted key is never registered again: a later `rotate begin` refuses a
   `/keys/root-kek-next` last changed before the abort and asks for a freshly
@@ -497,10 +509,16 @@ sudo varlatchd admin kek rotate abort
        `sudo install -m 600 -o root -g root "$dir/root-kek-vN.escrow" /etc/varlatch/root-kek-next.restore`.
      - Passphrase escrow: `sudo varlatchd admin kek restore --in <blob> --out
        /etc/varlatch/root-kek-next.restore`.
-     - Shamir shares: run `sudo varlatchd admin kek combine --out
-       /etc/varlatch/root-kek-next.restore`, then type or paste one share per
-       line and press Ctrl-D. Never pass shares as `--share` arguments here:
-       arguments stay in your shell history and in the sudo log.
+     - Shamir shares: run the command below, then type or paste one share
+       per line and press Ctrl-D. `stty -echo` stops your terminal from
+       showing the shares and `stty echo` turns it back on (run `stty echo`
+       yourself if the command is interrupted). Never pass shares as
+       `--share` arguments here: arguments stay in your shell history and in
+       the sudo log.
+
+       ```sh
+       stty -echo; sudo varlatchd admin kek combine --out /etc/varlatch/root-kek-next.restore; stty echo
+       ```
   4. Check that the staged file holds the active version N, not an older
      version from an earlier escrow (`restore` and `combine` write an older
      version with only a warning):
@@ -511,13 +529,17 @@ sudo varlatchd admin kek rotate abort
 
      It must print `KEK backup matches this installation.` If it names a
      Root KEK version instead, or fails, that file is not version N: remove
-     it, and the plain escrow copy you staged it from if you made one, then
-     stage another escrow copy (step 3):
+     it, the plain escrow copy you staged it from if you made one, and the
+     recovered copy in `$dir/out` if you recovered it in a one-off container
+     (image steps below), then stage another escrow copy (step 3):
 
      ```sh
      sudo shred -u /etc/varlatch/root-kek-next.restore
      sudo shred -u "$dir/root-kek-vN.escrow"
+     sudo shred -u "$dir/out/root-kek"
      ```
+
+     `shred` reports a file you did not make as missing; that is fine.
   5. Rename the staged file over `root-kek-next` (one rename in the same
      directory, so `root-kek-next` is never missing), then confirm the result:
 
@@ -575,7 +597,11 @@ sudo varlatchd admin kek rotate abort
     [Recovering a key from escrow in the image](#recovering-a-key-from-escrow-in-the-image)
     (use the same `$dir`; skip its `mktemp -d` line).
   - Step 4: `varlatchd admin kek verify --file /keys/root-kek-next.restore`,
-    through `docker exec <container>` or the one-off form.
+    through `docker exec <container>` or the one-off form. If it does not
+    print `KEK backup matches this installation.`, remove
+    `/srv/varlatch/keys/root-kek-next.restore`, `$dir/root-kek-vN.escrow`
+    and `$dir/out/root-kek` with `sudo shred -u` before you stage another
+    copy.
   - Step 5: `sudo mv -T /srv/varlatch/keys/root-kek-next.restore /srv/varlatch/keys/root-kek-next`,
     then `rotate status` as above.
   - Steps 6 and 7: start the container if it is stopped, then run
