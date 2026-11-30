@@ -125,13 +125,19 @@ sudo varlatchd admin kek rotate finish
 
 `finish` removes the old key in crash-safe order:
 
-1. Copies `root-kek-next` to `root-kek.new` (mode `0600`, synced) and renames it
-   over `/etc/varlatch/root-kek`.
+1. Writes `root-kek-next` to a temporary file (`.root-kek.<random>.tmp`) in the
+   same directory, preserving the existing `/etc/varlatch/root-kek` file's
+   owner and mode (ACLs, xattrs, and SELinux labels are not preserved), fsyncs
+   it, and renames it over `/etc/varlatch/root-kek`.
 2. Removes `/etc/systemd/system/varlatchd.service.d/rotation.conf` and runs
    `systemctl daemon-reload`.
 3. Removes `/etc/varlatch/root-kek-next`.
 4. Restarts `varlatchd` with version N+1 alone and records
    `installation.kek_retired`.
+
+If `finish` fails after step 3 (for example, `systemctl restart` fails),
+re-running `rotate finish` detects that the running service still holds a
+retired key (or is not ready) and restarts it before recording retirement.
 
 Once version N is unloaded, step-up approvals requested before the rotation must
 be requested again, and retries reusing an `Idempotency-Key` from before the
@@ -144,7 +150,8 @@ twice).
 sudo varlatchd admin kek rotate status
 ```
 
-Shows the active version, rotation state, all rows in `root_kek_versions`,
+Shows the active version, rotation state, any background startup resume state
+(`Startup resume` or `Startup resume error`), all rows in `root_kek_versions`,
 Organizations per version, key files on disk, and what remains to be done. Works
 both while `varlatchd` is running and offline as `root`. Add `--json` for
 machine-readable output.
@@ -153,7 +160,9 @@ machine-readable output.
 
 Inside the single-container image, `/keys` is mounted read-only, so you create
 and move the key files on the host and run the `rotate` commands via
-`docker exec`:
+`docker exec`. The examples below use `/srv/varlatch/keys` as an example host
+directory; replace it with the host directory mounted as `/keys` in your
+deployment:
 
 1. Create `root-kek-next` on the host with the same owner and mode as `root-kek`:
 
@@ -200,8 +209,13 @@ and move the key files on the host and run the `rotate` commands via
    docker exec <container> varlatchd admin kek rotate finish
    ```
 
-8. Run the printed commands on the host in that exact order, then restart the
-   container:
+   If no off-host backup destination is configured, pass `-it` for the
+   interactive confirmation prompt (`docker exec -it <container> varlatchd admin
+   kek rotate finish`) or pass `--confirm-no-offhost-backup`.
+
+8. Run the printed commands on the host in that exact order, replacing `/keys`
+   with your host keys directory path (for example `/srv/varlatch/keys`), then
+   restart the container:
 
    ```sh
    sudo install -m 400 -o 65532 -g 65532 /srv/varlatch/keys/root-kek-next /srv/varlatch/keys/root-kek.new
@@ -210,7 +224,9 @@ and move the key files on the host and run the `rotate` commands via
    ```
 
    When the container starts with `/keys/root-kek` alone, `varlatchd` records
-   `installation.kek_retired` automatically.
+   `installation.kek_retired` automatically. If you re-run `rotate finish`
+   after updating the host files but before restarting the container, it tells
+   you to restart the container so `varlatchd` unloads the retired key.
 
 ## Aborting before the switch
 
@@ -233,8 +249,9 @@ sudo varlatchd admin kek rotate abort
   container, so `docker exec <container> varlatchd admin kek rotate abort`
   updates the database (rewrapping any moved Organizations back to version N
   and deleting the pending or aborting row) and prints the host cleanup step
-  without removing `/keys/root-kek-next`. Remove the file on the host and
-  restart the container so `varlatchd` unloads version N+1:
+  without removing `/keys/root-kek-next`. Remove the file in your host keys
+  directory (for example `/srv/varlatch/keys`) and restart the container so
+  `varlatchd` unloads version N+1:
 
   ```sh
   sudo rm /srv/varlatch/keys/root-kek-next
@@ -261,11 +278,17 @@ Varlatch never deletes an escrowed key and never tells you an old key is safe to
 discard. `varlatchd admin backup status` lists retained archives and the Root
 KEK versions each archive requires; `varlatch doctor` names the newest retained
 archive per Root KEK version so you can see which versions retained archives
-still require.
+still require. When `varlatchd` is not running, `varlatch doctor`'s
+`kek.rotation` check reports `UNKNOWN` as advisory (unless a `root-kek-next`
+file is present on disk, which fails as advisory).
 
 If you restore an older archive made under version N, configure version N as the
 installation's Root KEK to restore it, and rotate again afterward if version N
-was retired due to exposure.
+was retired due to exposure. `admin kek restore` and `admin kek combine` refuse
+to write a non-active version to the configured active `root_kek_file` path
+(including through relative paths, symlinked directories, or symlinks such as
+dangling links when the active key file is missing), so write restored
+non-active keys to a separate path such as `root-kek-next` or a restore path.
 
 ## Upgrades and rolling back past 0.53.0
 
@@ -342,7 +365,8 @@ sudo varlatchd admin kek rotate status
   - Shamir shares: `sudo varlatchd admin kek combine --out /etc/varlatch/root-kek-next --share <s1> --share <s2> ...`.
 - If the rotation was only `pending` (or already aborted), run
   `sudo varlatchd admin kek rotate abort` offline as `root` to remove the
-  drop-in and start `varlatchd` again.
+  drop-in, then start `varlatchd` explicitly (`sudo systemctl start varlatchd`)
+  because offline `abort` only restarts an already-active unit.
 - If the rotation was `rewrapping`, `verifying`, or `aborting`, restore version
   N+1 from escrow to `/etc/varlatch/root-kek-next` (`0600`, `root:root`) using
   one of the three methods above and start `varlatchd`: it resumes

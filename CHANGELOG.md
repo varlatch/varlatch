@@ -33,8 +33,10 @@ version 10, safe to roll back to 0.52.0.
   - `finish` refuses until a verified backup archive under version N+1 has
     been delivered to the currently configured `backup_destination` (or
     explicitly confirmed when no off-host destination is configured), then
-    promotes `root-kek-next` over `root-kek`, removes the drop-in and old key
-    file, and restarts `varlatchd` with version N+1 alone.
+    promotes `root-kek-next` over `root-kek` (preserving owner and mode),
+    removes the drop-in and old key file, and restarts `varlatchd` with
+    version N+1 alone (including on re-run if an earlier restart failed after
+    file cleanup).
   - `abort` abandons a `pending`, `rewrapping`, or `verifying` rotation,
     rewrapping moved Organizations back to version N and reporting the exact
     HMAC window for approvals and idempotency keys created under version N+1.
@@ -49,8 +51,9 @@ version 10, safe to roll back to 0.52.0.
     and refuse during `rewrapping`, `verifying`, and `aborting`. `admin kek
     verify`, `restore`, and `combine` verify against all rows of
     `root_kek_versions`, report the matched version, refuse overwriting the
-    active `root_kek_file` with a non-active version, and warn when writing a
-    non-active version elsewhere.
+    active `root_kek_file` with a non-active version (including through
+    symlinks or missing-file paths), and warn when writing a non-active
+    version elsewhere.
   - `varlatch upgrade`, `varlatch upgrade --rollback`, the dashboard Release
     tab pre-flight (`in-the-way`), container image automatic schema upgrades,
     `admin schema upgrade`, and `admin migrate` refuse while a rotation is
@@ -64,8 +67,9 @@ version 10, safe to roll back to 0.52.0.
     advisory when a rotation is open, unfinished, missing/mismatched
     `root-kek-next`, or has a stray file/drop-in; `PASS` with an informational
     note when Organizations were relabelled at start; and `UNKNOWN` when
-    rotation status cannot be read) and reports the newest retained backup
-    archive per Root KEK version in `backups.status`.
+    `varlatchd` is not running or rotation status cannot be read) and reports
+    the newest retained backup archive per Root KEK version in
+    `backups.status`.
 
 - **Audit events (Go server only).** Added five installation-scoped audit
   events (`installation.kek_rotation_started`, `installation.kek_rotated`,
