@@ -145,6 +145,22 @@ func TestDoctorKEKRotationChecksAndArchivesByVersion(t *testing.T) {
 	}
 	_ = os.Remove(nextPath)
 
+	// 6b. A leftover root-kek.new from an interrupted finish names rotate
+	// finish, live and offline.
+	newPath := kekFile + ".new"
+	rep = runWith(&Live{Rotation: &RotationLive{ActiveVersion: 2, State: "idle", LeftoverNew: true, NewFile: newPath}})
+	rot = findCheck(t, rep, "kek.rotation")
+	if rot.Status != Fail || !strings.Contains(rot.Detail, newPath) || !strings.Contains(rot.Remedy, "rotate finish") {
+		t.Fatalf("leftover root-kek.new = %+v, want Fail naming it and rotate finish", rot)
+	}
+	_ = os.WriteFile(newPath, []byte("partial"), 0o600)
+	rep = runWith(nil)
+	rot = findCheck(t, rep, "kek.rotation")
+	if rot.Status != Fail || !strings.Contains(rot.Detail, newPath) {
+		t.Fatalf("offline with root-kek.new = %+v, want Fail naming it", rot)
+	}
+	_ = os.Remove(newPath)
+
 	// 7. Live != nil but Live.Rotation == nil -> Unknown (never false Pass), surfacing RotationError if set.
 	rep = runWith(&Live{Schema: true, KEK: true, Installation: true, RotationError: "database locked"})
 	rot = findCheck(t, rep, "kek.rotation")

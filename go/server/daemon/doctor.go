@@ -187,6 +187,8 @@ func runDoctorLive(ctx context.Context, env *hostEnv, rest []string, stdout, std
 			StrayNext:       kst.StrayNext,
 			LeftoverNext:    kst.LeftoverNext,
 			DropInPresent:   kst.DropInPresent,
+			LeftoverNew:     kst.LeftoverNew,
+			NewFile:         kst.NewFile,
 		}
 		for _, o := range env.relabelled {
 			rl.Relabelled = append(rl.Relabelled, doctor.RelabelledOrg{

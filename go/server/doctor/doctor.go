@@ -182,6 +182,8 @@ type RotationLive struct {
 	StrayNext       bool            `json:"strayNext,omitempty"`
 	LeftoverNext    bool            `json:"leftoverNext,omitempty"`
 	DropInPresent   bool            `json:"dropInPresent,omitempty"`
+	LeftoverNew     bool            `json:"leftoverNew,omitempty"`
+	NewFile         string          `json:"newFile,omitempty"`
 	Relabelled      []RelabelledOrg `json:"relabelled,omitempty"`
 }
 
@@ -968,6 +970,15 @@ func kekRotation(in Inputs) Check {
 				return c
 			}
 		}
+		if in.Config.RootKEKFile != "" {
+			newPath := in.Config.RootKEKFile + ".new"
+			if _, err := in.Stat(newPath); err == nil {
+				c.Status = Fail
+				c.Detail = fmt.Sprintf("a leftover %s from an interrupted `rotate finish` is present while varlatchd is not running", newPath)
+				c.Remedy = "Run `varlatchd admin kek rotate status`, then `varlatchd admin kek rotate finish` to remove it"
+				return c
+			}
+		}
 		c.Status, c.Detail, c.Remedy = Unknown, notRunning, startIt
 		return c
 	}
@@ -1008,6 +1019,10 @@ func kekRotation(in Inputs) Check {
 	case r.StrayNext || r.DropInPresent:
 		problems = append(problems, "stray root-kek-next or rotation drop-in found with no pending rotation")
 		remedies = append(remedies, "Run `varlatchd admin kek rotate abort` to remove it")
+	}
+	if r.LeftoverNew {
+		problems = append(problems, fmt.Sprintf("a leftover %s from an interrupted `rotate finish` is present", r.NewFile))
+		remedies = append(remedies, "Run `varlatchd admin kek rotate finish` to remove it")
 	}
 	var relabelledNote string
 	if len(r.Relabelled) > 0 {
