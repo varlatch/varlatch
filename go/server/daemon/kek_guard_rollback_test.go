@@ -694,6 +694,25 @@ func TestSameFilePathAndCustodyRefusalThroughSymlinks(t *testing.T) {
 	if !sameFilePath(relDangling, activeFile) {
 		t.Fatalf("sameFilePath(%q, %q) = false, want true (relative dangling symlink via symlinked dir)", relDangling, activeFile)
 	}
+	// Symlink into subdirectory of realDir followed by ../root-kek (missing file):
+	// lexical Clean would collapse subLink/.. wrongly; component-wise resolution catches it.
+	realSub := filepath.Join(realDir, "sub")
+	if err := os.MkdirAll(realSub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(base, "elsewhere")
+	if err := os.MkdirAll(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	subLink := filepath.Join(elsewhere, "sub-link")
+	if err := os.Symlink(realSub, subLink); err != nil {
+		t.Fatal(err)
+	}
+	// Use uncleaned string concatenation so filepath.Join does not lexically collapse sub-link/..
+	dotDotViaSymlink := subLink + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "root-kek"
+	if !sameFilePath(dotDotViaSymlink, activeFile) {
+		t.Fatalf("sameFilePath(%q, %q) = false, want true (link/../root-kek into keys dir)", dotDotViaSymlink, activeFile)
+	}
 	// Symlink loop does not hang and returns false
 	loopA := filepath.Join(base, "loop-a")
 	loopB := filepath.Join(base, "loop-b")

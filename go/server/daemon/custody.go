@@ -490,74 +490,82 @@ func sameFilePath(a, b string) bool {
 	if a == "" || b == "" {
 		return false
 	}
-	absA, errA := filepath.Abs(a)
-	absB, errB := filepath.Abs(b)
-	if errA == nil && errB == nil && filepath.Clean(absA) == filepath.Clean(absB) {
-		return true
-	}
 	if stA, errA := os.Stat(a); errA == nil {
 		if stB, errB := os.Stat(b); errB == nil && os.SameFile(stA, stB) {
 			return true
 		}
 	}
-	canA, okA := canonicalPath(a, 0)
-	canB, okB := canonicalPath(b, 0)
-	return okA && okB && canA == canB
+	canA, okA := canonicalPath(a)
+	canB, okB := canonicalPath(b)
+	if okA && okB {
+		return canA == canB
+	}
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && filepath.Clean(absA) == filepath.Clean(absB)
 }
 
-// canonicalPath resolves a path through symlinks even when the final file does
-// not exist (the lost-key case) or is a dangling symlink.
-func canonicalPath(p string, depth int) (string, bool) {
-	if p == "" || depth > 40 {
+// canonicalPath resolves a path component by component, expanding symlinks
+// before applying "..", so missing files (the lost-key case), dangling
+// symlinks, and paths such as link/../root-kek through a symlink into the keys
+// directory resolve as the OS would.
+func canonicalPath(p string) (string, bool) {
+	if p == "" {
 		return "", false
 	}
-	if resolved, err := filepath.EvalSymlinks(p); err == nil {
-		abs, err := filepath.Abs(resolved)
+	splitRaw := func(s string) []string {
+		return strings.FieldsFunc(s, func(r rune) bool {
+			return r == '/' || r == os.PathSeparator
+		})
+	}
+	var cur string
+	var pending []string
+	if filepath.IsAbs(p) {
+		vol := filepath.VolumeName(p)
+		cur = vol + string(os.PathSeparator)
+		pending = splitRaw(p[len(vol):])
+	} else {
+		wd, err := os.Getwd()
 		if err != nil {
 			return "", false
 		}
-		return filepath.Clean(abs), true
-	}
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", false
-	}
-	abs = filepath.Clean(abs)
-	if info, err := os.Lstat(abs); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		target, err := os.Readlink(abs)
-		if err != nil {
-			return "", false
+		if rwd, err := filepath.EvalSymlinks(wd); err == nil {
+			wd = rwd
 		}
-		if !filepath.IsAbs(target) {
-			dir := filepath.Dir(abs)
-			if rdir, err := filepath.EvalSymlinks(dir); err == nil {
-				dir = rdir
+		cur = wd
+		pending = splitRaw(p)
+	}
+	const maxExpansions = 40
+	expansions := 0
+	for len(pending) > 0 {
+		comp := pending[0]
+		pending = pending[1:]
+		switch comp {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, comp)
+		if info, err := os.Lstat(next); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			expansions++
+			if expansions > maxExpansions {
+				return "", false
 			}
-			target = filepath.Join(dir, target)
-		}
-		return canonicalPath(target, depth+1)
-	}
-	var tail []string
-	cur := abs
-	for {
-		parent := filepath.Dir(cur)
-		base := filepath.Base(cur)
-		if parent == cur {
-			return abs, true
-		}
-		tail = append(tail, base)
-		if resolved, err := filepath.EvalSymlinks(parent); err == nil {
-			parts := make([]string, 0, 1+len(tail))
-			parts = append(parts, resolved)
-			for i := len(tail) - 1; i >= 0; i-- {
-				parts = append(parts, tail[i])
-			}
-			out, err := filepath.Abs(filepath.Join(parts...))
+			target, err := os.Readlink(next)
 			if err != nil {
 				return "", false
 			}
-			return filepath.Clean(out), true
+			tVol := filepath.VolumeName(target)
+			if filepath.IsAbs(target) {
+				cur = tVol + string(os.PathSeparator)
+			}
+			tParts := splitRaw(target[len(tVol):])
+			pending = append(tParts, pending...)
+			continue
 		}
-		cur = parent
+		cur = next
 	}
+	return filepath.Clean(cur), true
 }
