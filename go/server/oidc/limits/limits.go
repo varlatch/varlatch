@@ -6,12 +6,16 @@
 // The limits are kept in the binding's claims column, under one reserved
 // claim no caller may name. To a server that does not know it (an earlier
 // varlatchd after a rollback, the TypeScript server after a reverse
-// migration) it is one more claim the token must carry, which none does: the
-// binding exchanges nothing there, rather than exchanging without its
-// limits. So does, here, a limit a later release adds.
+// migration) it is one more claim the token must carry: the binding is
+// meant to exchange nothing there, so an identity provider must not let a
+// workload set a varlatch: claim, and limited bindings are revoked before
+// such a rollback. Here, a reserved claim Split does not understand (a
+// limit a later release adds, or a damaged one) is never matched.
 package limits
 
 import (
+	"context"
+	"database/sql"
 	"strings"
 
 	"github.com/varlatch/varlatch/go/server/domainerr"
@@ -81,10 +85,8 @@ func New(exerciseOnly bool, runIDClaim *string, singleExchange *bool) (Limits, e
 
 // CheckClaims refuses a caller's claims that name the reserved one.
 func CheckClaims(claims jsvalue.Object) error {
-	for _, m := range claims {
-		if strings.HasPrefix(m.Key, ReservedPrefix) {
-			return invalid("claims: names that start with " + ReservedPrefix + " are reserved")
-		}
+	if HasReserved(claims) {
+		return invalid("claims: names that start with " + ReservedPrefix + " are reserved")
 	}
 	return nil
 }
@@ -99,26 +101,40 @@ func Join(claims jsvalue.Object, l Limits) jsvalue.Object {
 	return append(out, jsvalue.Member{Key: claim, Value: string(jsvalue.Stringify(append(jsvalue.Object{{Key: "v", Value: 1}}, l.JS()...)))})
 }
 
-// Split reads a row's claims: the caller's (nil for none) and the limits. A
-// reserved claim it does not understand is left among the claims, where no
-// token matches it.
-func Split(claims jsvalue.Object) (jsvalue.Object, Limits) {
+// Split reads a row's claims: the caller's (nil for none) and the limits.
+// understood is false when the row holds a reserved claim that is not
+// exactly what Join writes (a limit a later release adds, or a damaged
+// one): the claims are then returned as they are, the limits are none, and
+// the binding must match no token.
+func Split(claims jsvalue.Object) (rest jsvalue.Object, l Limits, understood bool) {
 	v, ok := claims.Get(claim)
 	if !ok {
-		return claims, Limits{}
+		return claims, Limits{}, true
 	}
 	text, _ := v.(string)
-	l, ok := parse(text)
+	l, ok = parse(text)
 	if !ok {
-		return claims, Limits{}
+		return claims, Limits{}, false
 	}
-	var out jsvalue.Object
 	for _, m := range claims {
 		if m.Key != claim {
-			out = append(out, m)
+			rest = append(rest, m)
 		}
 	}
-	return out, l
+	return rest, l, true
+}
+
+// HasReserved reports whether claims (a caller's, or a verified token's)
+// name one whose name starts with ReservedPrefix. A token that does is
+// refused before any binding is matched: no identity provider should let a
+// workload set one.
+func HasReserved(claims jsvalue.Object) bool {
+	for _, m := range claims {
+		if strings.HasPrefix(m.Key, ReservedPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // parse reads the reserved claim's value, strictly: exactly what Join
@@ -175,4 +191,18 @@ func Combine(a, b Limits) (l Limits, ok bool) {
 		l.RunIDClaim = b.RunIDClaim
 	}
 	return l, true
+}
+
+// Querier is a database connection or transaction that reads one row.
+type Querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// CountLive counts the bindings not revoked whose stored claims hold the
+// reserved claim, whatever its value (IsLimited), of an identity disabled
+// or an Organization deleted too: either may come back.
+func CountLive(ctx context.Context, q Querier) (n int64, err error) {
+	err = q.QueryRowContext(ctx, `SELECT count(*) FROM oidc_bindings WHERE revoked_at IS NULL AND json_type(claims) = 'object'
+  AND json_type(claims, '$."`+claim+`"') IS NOT NULL`).Scan(&n)
+	return n, err
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/migration/bundle"
 	"github.com/varlatch/varlatch/go/server/migration/manifest"
 	"github.com/varlatch/varlatch/go/server/migration/migrationtest"
+	"github.com/varlatch/varlatch/go/server/oidc/limits"
 )
 
 // The source is migrationtest's: the TypeScript server's rows of the
@@ -542,6 +544,59 @@ func TestTheReverseExportDropsUpgradeApprovals(t *testing.T) {
 		if !strings.Contains(rows, `"`+want+`"`) || strings.Contains(rows, "installation.upgrade") || strings.Contains(rows, "apr_installation_upgrade") {
 			t.Errorf("%s in the reverse bundle: %s", table, rows)
 		}
+	}
+}
+
+// The reverse export refuses while a limited OIDC binding (ADR-0060) is
+// live, since the TypeScript release does not know limits, and writes
+// nothing; an unlimited or a revoked one does not count.
+func TestTheReverseExportRefusesLimitedBindings(t *testing.T) {
+	s := loadSource(t)
+	dir := t.TempDir()
+	if _, err := importInto(t, dir, sourceBundle(t, s, nil, false), s.RootKEK); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := sql.Open("sqlite", "file:"+filepath.Join(dir, config.DatabaseFile)+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var identity, org string
+	if err := conn.QueryRow("SELECT id, organization_id FROM identities WHERE organization_id IS NOT NULL LIMIT 1").Scan(&identity, &org); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(id string, claims any) {
+		t.Helper()
+		if _, err := conn.Exec(`INSERT INTO oidc_bindings (id, identity_id, organization_id, issuer, audience, subject, claims, created_at)
+			VALUES (?, ?, ?, 'https://issuer.example', 'varlatch', 'machine:*', ?, 1)`, id, identity, org, claims); err != nil {
+			t.Fatal(err)
+		}
+	}
+	export := func() (*bytes.Buffer, error) {
+		var rev bytes.Buffer
+		_, err := ExportReverse(context.Background(), &rev, Options{DataDir: dir, Release: "0.50.0-test"})
+		return &rev, err
+	}
+	insert("oib_plain", `{"team":"a"}`)
+	insert("oib_none", nil)
+	limited := string(jsvalue.Stringify(jsvalue.Jsonb(limits.Join(jsvalue.Object{{Key: "team", Value: "b"}}, limits.Limits{SingleExchange: true}))))
+	insert("oib_limited", limited)
+	insert("oib_later", `{"varlatch:limits":"{\"v\":2}"}`)
+	var limitedErr *LimitedBindingsError
+	if rev, err := export(); !errors.As(err, &limitedErr) || limitedErr.Count != 2 || !strings.Contains(err.Error(), "2 limited OIDC bindings are live") || !strings.Contains(err.Error(), "revoke them first") || rev.Len() != 0 {
+		t.Fatalf("two limited: %v, %d bytes", err, rev.Len())
+	}
+	if _, err := conn.Exec("UPDATE oidc_bindings SET revoked_at = 2 WHERE id = 'oib_later'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := export(); !errors.As(err, &limitedErr) || limitedErr.Count != 1 || !strings.Contains(err.Error(), "1 limited OIDC binding is live") {
+		t.Fatalf("one limited: %v", err)
+	}
+	if _, err := conn.Exec("UPDATE oidc_bindings SET revoked_at = 2 WHERE id = 'oib_limited'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := export(); err != nil {
+		t.Fatalf("none limited: %v", err)
 	}
 }
 

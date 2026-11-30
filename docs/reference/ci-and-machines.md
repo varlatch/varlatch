@@ -173,6 +173,16 @@ unlimited one after a rollback), no token of that issuer exchanges as that
 identity (`mixed-bindings` in the audit log) until the bindings of one kind
 are revoked.
 
+A binding keeps its limits in a claim whose name starts with `varlatch:`, a
+prefix a binding's own claims may not use. Your identity provider must not let
+a workload set a claim with that prefix: Varlatch refuses a token that carries
+one before it matches any binding (`reserved-claim` in the audit log), and a
+release before 0.51.0 would read the limits as one more claim to match.
+Revoke every limited binding before you roll back below 0.51.0
+(`varlatch upgrade --rollback`) or migrate back to the TypeScript release
+(`varlatch migrate --rollback`): both refuse while one is live, and say how
+many there are. Create them again once the installation runs 0.51.0 or later.
+
 A machine that types a value into a page or a desktop application, or hands
 it to a process over a pipe, says so the same way: the Capability names
 [pages, applications and pipes](typed-destinations.md), and the broker reports
@@ -196,6 +206,11 @@ way: the Capability names an item that holds a
 `singleExchange` on its own, without `exerciseOnly`, makes each token of an
 ordinary binding exchange once. It is off by default: a CI job that runs
 `varlatch login --oidc` more than once with one token needs it off.
+
+The record of exchanged tokens does not survive a migration back to the
+TypeScript release and forward again. A token is accepted under such a binding
+for at most 24 hours and 60 seconds, so after a round trip wait that long,
+counted from the migration back, before you create limited bindings again.
 
 ## What a machine can reach
 

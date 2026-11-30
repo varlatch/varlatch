@@ -6,6 +6,7 @@ package daemon
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -143,6 +144,50 @@ func TestAdminSchemaStatusAndUpgrade(t *testing.T) {
 		t.Fatal("serve served a database it may not open")
 	case <-time.After(30 * time.Second):
 		t.Fatal("serve neither served nor stopped")
+	}
+}
+
+// schema identity counts the live limited OIDC bindings, which a rollback
+// below 0.51.0 refuses: a revoked or an unlimited one is not counted;
+// one of a later release's limits is.
+func TestAdminSchemaIdentityCountsLimitedBindings(t *testing.T) {
+	in := newInstall(t, "")
+	start(t, in).stop(t)
+	path := filepath.Join(in.data, "varlatch.db")
+	identity := func() identityJSON {
+		t.Helper()
+		code, out, errOut := runAdmin(t, "schema", "identity", "--database", path, "--json", "--config", in.conf)
+		var id identityJSON
+		if code != ExitOK || json.Unmarshal([]byte(out), &id) != nil || !strings.Contains(out, `"limitedOidcBindings":`) {
+			t.Fatalf("schema identity --json: %d %q %q", code, out, errOut)
+		}
+		return id
+	}
+	if id := identity(); id.LimitedOIDCBindings != 0 || id.Installation == "" {
+		t.Fatalf("%+v", id)
+	}
+	// Without its foreign keys: only the bindings' own columns count.
+	conn, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		claims  any
+		revoked any
+	}{
+		{nil, nil}, {`{"team":"a"}`, nil}, {`{"varlatch:limits":"{\"v\":1,\"singleExchange\":true}"}`, nil},
+		{`{"team":"b","varlatch:limits":"{\"v\":2}"}`, nil}, {`{"varlatch:limits":"{\"v\":1,\"singleExchange\":true}"}`, 5},
+	} {
+		if _, err := conn.Exec(`INSERT INTO oidc_bindings (id, identity_id, organization_id, issuer, audience, subject, claims, created_at, revoked_at)
+			VALUES (?, 'idn_x', 'org_x', 'https://issuer.example', 'varlatch', 'machine:*', ?, 1, ?)`, fmt.Sprint("oib_", i), c.claims, c.revoked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if id := identity(); id.LimitedOIDCBindings != 2 {
+		t.Fatalf("%+v", id)
 	}
 }
 

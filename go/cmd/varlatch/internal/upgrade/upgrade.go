@@ -1490,6 +1490,9 @@ type identity struct {
 	KeyRotationStatus  string `json:"keyRotationStatus"`
 	KeyRotationError   string `json:"keyRotationError"`
 	KeyRotationSummary string `json:"keyRotationSummary"`
+	// LimitedOIDCBindings are its live limited OIDC bindings, nil from a
+	// varlatchd that does not count them (limitedBindings).
+	LimitedOIDCBindings *int64 `json:"limitedOidcBindings"`
 }
 
 func (u *Upgrader) identity(ctx context.Context, varlatchd, dir string) (id identity, err error) {

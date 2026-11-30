@@ -52,7 +52,7 @@ func BindingJS(b query.OidcBinding) (jsvalue.Object, error) {
 		claims = v
 		if o, ok := v.(jsvalue.Object); ok {
 			var rest jsvalue.Object
-			if rest, l = limits.Split(o); l.Any() {
+			if rest, l, _ = limits.Split(o); l.Any() {
 				claims = nil
 				if rest != nil {
 					claims = rest

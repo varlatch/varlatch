@@ -12,6 +12,8 @@ installation's Root KEK in place without downtime, rewrapping Organization
 KEKs, JWT signing keys, and draining audit-export credentials while leaving
 stored values and per-version DEKs untouched. The database goes to schema
 version 10, safe to roll back to 0.52.0.
+Limited OIDC bindings are hardened against tokens and rollbacks that would
+read their limits as a plain claim.
 
 ### Server and Operations
 
@@ -44,6 +46,20 @@ version 10, safe to roll back to 0.52.0.
     rows, Organizations per version, key files on disk, and next step (online
     or offline, with `--json`).
   - [Rotating the Root KEK](docs/operations/key-rotation.md)
+
+- **Limited OIDC bindings hardened (ADR-0060).** A verified token that
+  carries a claim whose name starts with `varlatch:` is refused before any
+  binding is matched (`reserved-claim` in its `authentication.failed`
+  event). A binding whose stored limits this server does not understand
+  matches no token, and still counts as limited for its identity.
+  A binding that itself requires a claim named `varlatch:...` (possible
+  only for one created before 0.51.0, which reserved the prefix) now
+  matches no token: recreate it with another claim name.
+- **A Capability used more than once, revoked during an exercise, gives
+  nothing.** The exercise checks it again in the job that records
+  `capability.exercised`, as a single-use one already was.
+- `varlatchd admin schema identity --json` adds `limitedOidcBindings`, the
+  number of live limited OIDC bindings.
 
 - **Backups, custody, guards, and doctor checks across Root KEK rotation
   (Go server only).**
@@ -81,6 +97,21 @@ version 10, safe to roll back to 0.52.0.
   `root_kek_versions` (with a partial unique index enforcing at most one
   in-flight rotation row) and seeds the current active version row from
   `installation`.
+
+### Upgrading
+
+- `varlatch upgrade --rollback` to a release before 0.51.0, and
+  `varlatch migrate --rollback` to the TypeScript release, refuse while a
+  limited OIDC binding (`exerciseOnly` or `singleExchange`) is live, and
+  say how many there are: revoke them first, and create them again once
+  the installation runs 0.51.0 or later.
+- Your identity provider must not let workloads set claims whose names
+  start with `varlatch:`.
+- The single exchange of a token does not span a migration back to the
+  TypeScript release and forward again. After such a round trip, wait 24
+  hours and 60 seconds from the migration back before creating limited
+  bindings again.
+
 
 ## 0.52.0 (2026-11-29)
 

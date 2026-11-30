@@ -38,6 +38,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/oauth"
 	"github.com/varlatch/varlatch/go/server/oauth/oauthtest"
 	"github.com/varlatch/varlatch/go/server/oidc"
+	"github.com/varlatch/varlatch/go/server/oidc/limits"
 	"github.com/varlatch/varlatch/go/server/outbound"
 	"github.com/varlatch/varlatch/go/server/paritytest"
 	"github.com/varlatch/varlatch/go/server/values"
@@ -1239,6 +1240,50 @@ func TestMixedBindingsExchangeNothing(t *testing.T) {
 	}
 }
 
+// A token that carries a varlatch: claim is refused before any binding is
+// matched, whatever the bindings; and a binding whose reserved claim this
+// server does not understand matches no token, while its identity's other
+// limited bindings still exchange.
+func TestReservedClaimsInTokensAndUnknownLimits(t *testing.T) {
+	w := newWorld(t)
+	limited := string(jsvalue.Stringify(jsvalue.Jsonb(limits.Join(nil, limits.Limits{SingleExchange: true}))))
+	reason := func(what, want string) {
+		t.Helper()
+		if e := w.event("authentication.failed"); !strings.Contains(fmt.Sprint(e["metadata"]), want) {
+			t.Errorf("%s: %v", what, e["metadata"])
+		}
+	}
+	w.want("plain", w.bind("broker2", with{"subject": "machine:m9"}), 201, "")
+	w.exchanged(w.token(map[string]any{"sub": "machine:m9"}))
+	for _, name := range []string{limits.ReservedPrefix + "limits", limits.ReservedPrefix + "other"} {
+		for _, v := range []any{"x", true, map[string]any{"v": 1}} {
+			w.want(name, w.exchange(w.token(map[string]any{"sub": "machine:m9", name: v})), 401, "INVALID_CREDENTIAL")
+			reason(name, "reserved-claim")
+		}
+	}
+
+	// A later release's limit, as it would be stored: its binding matches
+	// nothing, also a token that carries the claim as it is stored (that
+	// one refused first, as above).
+	unknown := `{"v":2,"exerciseOnly":true,"singleExchange":true}`
+	w.exec(`INSERT INTO oidc_bindings (id, identity_id, organization_id, issuer, audience, subject, claims, created_at)
+		SELECT 'oib_later', ?, id, ?, 'varlatch', 'machine:*', ?, ? FROM organizations WHERE slug = 'cap'`,
+		w.idn("broker"), testIssuer, string(jsvalue.Stringify(jsvalue.Jsonb(jsvalue.Object{{Key: limits.ReservedPrefix + "limits", Value: unknown}}))), w.now().UnixMicro())
+	w.want("the later limit", w.exchange(w.token(nil)), 401, "INVALID_CREDENTIAL")
+	reason("the later limit", "no-matching-binding")
+	w.want("the later limit's claim", w.exchange(w.token(map[string]any{limits.ReservedPrefix + "limits": unknown})), 401, "INVALID_CREDENTIAL")
+	reason("the later limit's claim", "reserved-claim")
+	// Beside it, a limited binding of the same identity that this server
+	// understands exchanges, with its limits: both are limited.
+	w.exec(`INSERT INTO oidc_bindings (id, identity_id, organization_id, issuer, audience, subject, claims, created_at)
+		SELECT 'oib_known', ?, id, ?, 'varlatch', 'machine:*', ?, ? FROM organizations WHERE slug = 'cap'`,
+		w.idn("broker"), testIssuer, limited, w.now().UnixMicro())
+	token := w.token(nil)
+	w.exchanged(token)
+	w.want("again", w.exchange(token), 401, "INVALID_CREDENTIAL")
+	reason("again", "token-already-exchanged")
+}
+
 // A binding revoked while a token it matches is verified gives nothing:
 // rotating from an unlimited to a limited one leaves no exchange that began
 // before with an unlimited credential after.
@@ -1425,6 +1470,36 @@ func TestSingleUseRevocationDuringGrantedExercise(t *testing.T) {
 	}
 	if n := w.text("SELECT count(*) FROM audit_events WHERE event_type = 'capability.exercised' AND json_extract(resource, '$.capabilityId') = ?", c.id); n != "0" {
 		t.Errorf("capability.exercised recorded for revoked capability: %s", n)
+	}
+}
+
+// A Capability used more than once, revoked after the exercise's snapshot
+// read it as live and before capability.exercised is recorded, is refused
+// in that job too: nothing is given and nothing says it was.
+func TestMultiUseRevocationDuringGrantedExercise(t *testing.T) {
+	w := newWorld(t)
+	c := w.issue("broker", nil)
+	w.wantValue("before", w.exercise("broker", c, nil))
+	var once sync.Once
+	ctx := values.WithReadHook(context.Background(), func(point string) {
+		if point == "between the environment's values and its parent's" {
+			once.Do(func() {
+				w.want("revoke mid-exercise", w.call("DELETE", capsPath+"/"+c.id, "broker", nil), 204, "")
+			})
+		}
+	})
+	body := map[string]any{
+		"capabilitySecret": c.secret,
+		"destination":      map[string]any{"host": "api.example.com", "port": 443},
+		"placements":       []any{map[string]any{"item": "SECRET_A", "target": "header:authorization"}},
+	}
+	a := w.callCtx(ctx, "POST", capsPath+"/"+c.id+"/exercises", "broker", body)
+	w.want("revoked before the exercise's job", a, 403, "PERMISSION_DENIED")
+	if !strings.Contains(a.raw, `"reason":"revoked"`) || strings.Contains(a.raw, "a-secret") {
+		t.Errorf("expected reason revoked, got %s", a.raw)
+	}
+	if n := w.text("SELECT count(*) FROM audit_events WHERE event_type = 'capability.exercised' AND json_extract(resource, '$.capabilityId') = ?", c.id); n != "1" {
+		t.Errorf("capability.exercised recorded for the revoked exercise: %s in all", n)
 	}
 }
 
