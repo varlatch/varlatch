@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/custody"
 	"github.com/varlatch/varlatch/go/server/db/query"
+	"github.com/varlatch/varlatch/go/server/doctor"
 	"github.com/varlatch/varlatch/go/server/kek"
 	"github.com/varlatch/varlatch/go/server/maintenance"
 	"github.com/varlatch/varlatch/go/server/write"
@@ -522,5 +524,249 @@ func TestCustodyCommandsAcrossRootKEKVersions(t *testing.T) {
 				t.Fatalf("combine %s = %d out=%q err=%q, want failure %q", tc.name, code, out.String(), errBuf.String(), tc.wantErr)
 			}
 		})
+	}
+}
+
+// TestReadStatusFailureFailsClosedInDaemon verifies P3-1: when kek.ReadStatus
+// returns an error, readIdentity, printSchemaStatus, and runStatus each emit
+// keyRotationStatus="unknown" with a non-empty keyRotationError, and
+// runDoctorLive populates RotationError (with Rotation=nil).
+func TestReadStatusFailureFailsClosedInDaemon(t *testing.T) {
+	ctx := context.Background()
+	in := newInstall(t, "")
+	r := start(t, in)
+	r.stop(t)
+
+	// Force kek.ReadStatus to fail while keeping installation, schema_version,
+	// audit_events, and b.Ready intact: '[]' satisfies SQLite's json_valid CHECK
+	// on root_kek_versions.canary, but fails json.Unmarshal into envelope.Envelope.
+	withStore(t, in, func(ctx context.Context, w *write.Writer) {
+		if err := w.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE root_kek_versions SET canary = '[]' WHERE version = 1`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	cfg, err := config.Load(in.conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. readIdentity (admin schema identity --json)
+	var out, errBuf bytes.Buffer
+	if code := Admin([]string{"schema", "identity", "--database", cfg.DatabasePath(), "--json", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+		t.Fatalf("schema identity = %d err=%q", code, errBuf.String())
+	}
+	var ident struct {
+		KeyRotationStatus string `json:"keyRotationStatus"`
+		KeyRotationError  string `json:"keyRotationError"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &ident); err != nil || ident.KeyRotationStatus != "unknown" || ident.KeyRotationError == "" {
+		t.Fatalf("readIdentity on ReadStatus failure = %s (err=%v), want keyRotationStatus=unknown + keyRotationError", out.String(), err)
+	}
+
+	// 2. printSchemaStatus (admin schema status --json)
+	out.Reset()
+	errBuf.Reset()
+	if code := Admin([]string{"schema", "status", "--json", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+		t.Fatalf("schema status = %d err=%q", code, errBuf.String())
+	}
+	var st struct {
+		KeyRotationStatus string `json:"keyRotationStatus"`
+		KeyRotationError  string `json:"keyRotationError"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil || st.KeyRotationStatus != "unknown" || st.KeyRotationError == "" {
+		t.Fatalf("printSchemaStatus on ReadStatus failure = %s (err=%v), want keyRotationStatus=unknown + keyRotationError", out.String(), err)
+	}
+
+	// 3. runStatus (admin status --json) and 4. runDoctorLive
+	store, err := storage.Open(ctx, storage.Options{Path: cfg.DatabasePath()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	k1 := readKeyHex(t, in.kekFile)
+	ring := envelope.NewKeyRing(1, k1)
+	b := &backend{store: store, rootKEK: k1, rootKeys: ring}
+	var serving atomic.Bool
+	serving.Store(true)
+	env := &hostEnv{
+		cfg:       cfg,
+		store:     store,
+		rootKEK:   k1,
+		rootKeys:  ring,
+		serving:   &serving,
+		ready:     b.Ready,
+		admission: maintenance.Open(cfg.DataDir, nil),
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := runStatus(ctx, env, []string{"--json"}, &out, &errBuf); code != ExitOK {
+		t.Fatalf("runStatus = %d err=%q", code, errBuf.String())
+	}
+	var liveSt struct {
+		KeyRotationStatus string `json:"keyRotationStatus"`
+		KeyRotationError  string `json:"keyRotationError"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &liveSt); err != nil || liveSt.KeyRotationStatus != "unknown" || liveSt.KeyRotationError == "" {
+		t.Fatalf("runStatus on ReadStatus failure = %s (err=%v), want keyRotationStatus=unknown + keyRotationError", out.String(), err)
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := runDoctorLive(ctx, env, []string{"--live"}, &out, &errBuf); code != ExitOK {
+		t.Fatalf("runDoctorLive = %d err=%q", code, errBuf.String())
+	}
+	var docLive doctor.Live
+	if err := json.Unmarshal(out.Bytes(), &docLive); err != nil || docLive.Rotation != nil || docLive.RotationError == "" {
+		t.Fatalf("runDoctorLive on ReadStatus failure = %s (err=%v), want Rotation=nil + RotationError!=empty", out.String(), err)
+	}
+}
+
+// TestSameFilePathAndCustodyRefusalThroughSymlinks verifies P3-2: sameFilePath
+// catches relative paths, symlinked files, symlinked parent directories, and
+// dangling symlinks (including the lost-key case when root_kek_file is missing),
+// and admin kek restore/combine refuse writing a non-active key through them.
+func TestSameFilePathAndCustodyRefusalThroughSymlinks(t *testing.T) {
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real-etc")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dirLink := filepath.Join(base, "link-etc")
+	if err := os.Symlink(realDir, dirLink); err != nil {
+		t.Fatal(err)
+	}
+	activeFile := filepath.Join(realDir, "root-kek")
+	otherFile := filepath.Join(realDir, "root-kek-v1")
+
+	// 1. Existing file: relative path and symlinked file.
+	if err := os.WriteFile(activeFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relActive, err := filepath.Rel(wd, activeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameFilePath(relActive, activeFile) {
+		t.Fatalf("sameFilePath(%q, %q) = false, want true (relative path)", relActive, activeFile)
+	}
+	fileLink := filepath.Join(base, "file-link")
+	if err := os.Symlink(activeFile, fileLink); err != nil {
+		t.Fatal(err)
+	}
+	if !sameFilePath(fileLink, activeFile) {
+		t.Fatalf("sameFilePath(%q, %q) = false, want true (symlinked file)", fileLink, activeFile)
+	}
+	if sameFilePath(otherFile, activeFile) {
+		t.Fatalf("sameFilePath(%q, %q) = true, want false (distinct file)", otherFile, activeFile)
+	}
+
+	// 2. Lost-key case: root_kek_file is missing!
+	if err := os.Remove(activeFile); err != nil {
+		t.Fatal(err)
+	}
+	// Relative path to missing file
+	if !sameFilePath(relActive, activeFile) {
+		t.Fatalf("sameFilePath(%q, %q) = false, want true (relative missing)", relActive, activeFile)
+	}
+	// Symlinked parent directory reaching missing file
+	viaDirLink := filepath.Join(dirLink, "root-kek")
+	if !sameFilePath(viaDirLink, activeFile) {
+		t.Fatalf("sameFilePath(%q, %q) = false, want true (symlinked dir, missing target)", viaDirLink, activeFile)
+	}
+	// Dangling symlink pointing directly to missing activeFile (fileLink now dangles!)
+	if !sameFilePath(fileLink, activeFile) {
+		t.Fatalf("sameFilePath(%q, %q) = false, want true (dangling symlink to missing target)", fileLink, activeFile)
+	}
+	// Relative dangling symlink pointing through symlinked directory to missing activeFile
+	relDangling := filepath.Join(base, "rel-dangling")
+	if err := os.Symlink(filepath.Join("link-etc", "root-kek"), relDangling); err != nil {
+		t.Fatal(err)
+	}
+	if !sameFilePath(relDangling, activeFile) {
+		t.Fatalf("sameFilePath(%q, %q) = false, want true (relative dangling symlink via symlinked dir)", relDangling, activeFile)
+	}
+	// Symlink loop does not hang and returns false
+	loopA := filepath.Join(base, "loop-a")
+	loopB := filepath.Join(base, "loop-b")
+	_ = os.Symlink(loopB, loopA)
+	_ = os.Symlink(loopA, loopB)
+	if sameFilePath(loopA, activeFile) {
+		t.Fatal("sameFilePath(loopA, activeFile) = true, want false")
+	}
+
+	// 3. End-to-end lost-key refusal via admin kek restore & combine through symlinked dir and dangling link.
+	in := newInstall(t, "")
+	r := start(t, in)
+	r.stop(t)
+	k1 := readKeyHex(t, in.kekFile)
+	k2 := envelope.GenerateKey()
+	withStore(t, in, func(ctx context.Context, w *write.Writer) {
+		inst, _ := query.New(w.Store.Reader()).GetInstallation(ctx)
+		c2, _ := envelope.NewCanary(k2, inst.ID)
+		c2Raw, _ := json.Marshal(c2)
+		if _, err := kek.BeginRecord(ctx, w, nil, 2, string(c2Raw), "copy", time.Now); err != nil {
+			t.Fatal(err)
+		}
+		ring := envelope.NewKeyRing(1, k1)
+		ring.SetKey(2, k2)
+		if _, err := (&kek.Engine{Writer: w, RootKeys: ring}).Run(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	// Simulate lost active key file!
+	if err := os.Remove(in.kekFile); err != nil {
+		t.Fatal(err)
+	}
+	kekDirLink := filepath.Join(t.TempDir(), "etc-link")
+	if err := os.Symlink(filepath.Dir(in.kekFile), kekDirLink); err != nil {
+		t.Fatal(err)
+	}
+	danglingOut := filepath.Join(t.TempDir(), "dangling-kek")
+	if err := os.Symlink(in.kekFile, danglingOut); err != nil {
+		t.Fatal(err)
+	}
+
+	blob, err := custody.Export(k1, "passphrase-for-test-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobPath := filepath.Join(t.TempDir(), "v1.json")
+	bBytes, _ := json.Marshal(blob)
+	_ = os.WriteFile(blobPath, bBytes, 0o600)
+	passPath := filepath.Join(t.TempDir(), "pass")
+	_ = os.WriteFile(passPath, []byte("passphrase-for-test-only\n"), 0o600)
+	shares, _, err := custody.Split(k1, 3, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, target := range []struct {
+		name string
+		out  string
+	}{
+		{"symlinked_dir_lost_key", filepath.Join(kekDirLink, filepath.Base(in.kekFile))},
+		{"dangling_symlink_lost_key", danglingOut},
+	} {
+		var out, errBuf bytes.Buffer
+		if code := Admin([]string{"kek", "restore", "--in", blobPath, "--out", target.out, "--passphrase-file", passPath, "--config", in.conf}, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "refusing to overwrite") {
+			t.Fatalf("restore %s = %d out=%q err=%q, want overwrite refusal", target.name, code, out.String(), errBuf.String())
+		}
+		out.Reset()
+		errBuf.Reset()
+		if code := Admin([]string{"kek", "combine", "--out", target.out, "--share", shares[0], "--share", shares[1], "--config", in.conf}, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "refusing to overwrite") {
+			t.Fatalf("combine %s = %d out=%q err=%q, want overwrite refusal", target.name, code, out.String(), errBuf.String())
+		}
+	}
+	if _, err := os.Stat(in.kekFile); !os.IsNotExist(err) {
+		t.Fatal("missing active root_kek_file was created despite refusal")
 	}
 }

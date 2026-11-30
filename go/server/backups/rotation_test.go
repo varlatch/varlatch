@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -299,5 +300,85 @@ func TestBackupPreSchema10SnapshotFallback(t *testing.T) {
 	})
 	if _, err := svc.Run(ctx); err != nil {
 		t.Fatalf("backup on pre-schema-10 DB (no root_kek_versions table) failed: %v", err)
+	}
+}
+
+func TestReadMetadataFailsClosedOnRootKEKVersionsError(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name       string
+		replaceSQL string
+		wantErr    string
+	}{
+		{
+			name:       "missing_state_column",
+			replaceSQL: `DROP TABLE root_kek_versions; CREATE TABLE root_kek_versions (version INTEGER PRIMARY KEY, canary TEXT)`,
+			wantErr:    "read root_kek_versions",
+		},
+		{
+			name:       "missing_canary_column",
+			replaceSQL: `DROP TABLE root_kek_versions; CREATE TABLE root_kek_versions (version INTEGER PRIMARY KEY, state TEXT)`,
+			wantErr:    "read root_kek_versions canary",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			dataDir := filepath.Join(dir, "data")
+			if err := os.MkdirAll(dataDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			bekKey := envelope.GenerateKey()
+			bekFile := filepath.Join(dir, "backup-key")
+			if err := os.WriteFile(bekFile, []byte(hex.EncodeToString(bekKey)+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg := &config.Config{Listen: "127.0.0.1:0", DataDir: dataDir, BackupKeyFile: bekFile, BackupKeep: 5}
+			store, err := storage.Open(ctx, storage.Options{Path: cfg.DatabasePath()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			if _, err := db.Init(ctx, store, "0.53.0-test"); err != nil {
+				t.Fatal(err)
+			}
+			instID := "inst_badver_0000000000000001"
+			k1 := envelope.GenerateKey()
+			c1, _ := envelope.NewCanary(k1, instID)
+			c1Raw, _ := json.Marshal(c1)
+			if err := store.Write(ctx, func(tx *storage.Tx) error {
+				if err := query.New(tx).CreateInstallation(ctx, query.CreateInstallationParams{ID: instID, KekCanary: string(c1Raw)}); err != nil {
+					return err
+				}
+				_, err := tx.ExecContext(ctx, tc.replaceSQL)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			// Direct readMetadata check on a real checkpointed snapshot: MUST fail closed
+			// (would have silently fallen back to installation.kek_canary under the old code).
+			snapPath := filepath.Join(t.TempDir(), "snap.db")
+			if _, err := store.Snapshot(ctx, snapPath, storage.Unpaced); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := readMetadata(ctx, snapPath); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("readMetadata() err = %v, want substring %q", err, tc.wantErr)
+			}
+
+			// End-to-end backup Run check: MUST fail closed with the same root_kek_versions error.
+			svc := New(Options{
+				Config:   cfg,
+				Store:    store,
+				RootKEK:  k1,
+				RootKeys: envelope.NewKeyRing(1, k1),
+				SealRate: -1,
+				Snapshot: storage.Unpaced,
+			})
+			if _, err := svc.Run(ctx); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("svc.Run() err = %v, want fail-closed substring %q", err, tc.wantErr)
+			}
+		})
 	}
 }

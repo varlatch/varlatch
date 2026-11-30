@@ -496,9 +496,68 @@ func sameFilePath(a, b string) bool {
 		return true
 	}
 	if stA, errA := os.Stat(a); errA == nil {
-		if stB, errB := os.Stat(b); errB == nil {
-			return os.SameFile(stA, stB)
+		if stB, errB := os.Stat(b); errB == nil && os.SameFile(stA, stB) {
+			return true
 		}
 	}
-	return false
+	canA, okA := canonicalPath(a, 0)
+	canB, okB := canonicalPath(b, 0)
+	return okA && okB && canA == canB
+}
+
+// canonicalPath resolves a path through symlinks even when the final file does
+// not exist (the lost-key case) or is a dangling symlink.
+func canonicalPath(p string, depth int) (string, bool) {
+	if p == "" || depth > 40 {
+		return "", false
+	}
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		abs, err := filepath.Abs(resolved)
+		if err != nil {
+			return "", false
+		}
+		return filepath.Clean(abs), true
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", false
+	}
+	abs = filepath.Clean(abs)
+	if info, err := os.Lstat(abs); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(abs)
+		if err != nil {
+			return "", false
+		}
+		if !filepath.IsAbs(target) {
+			dir := filepath.Dir(abs)
+			if rdir, err := filepath.EvalSymlinks(dir); err == nil {
+				dir = rdir
+			}
+			target = filepath.Join(dir, target)
+		}
+		return canonicalPath(target, depth+1)
+	}
+	var tail []string
+	cur := abs
+	for {
+		parent := filepath.Dir(cur)
+		base := filepath.Base(cur)
+		if parent == cur {
+			return abs, true
+		}
+		tail = append(tail, base)
+		if resolved, err := filepath.EvalSymlinks(parent); err == nil {
+			parts := make([]string, 0, 1+len(tail))
+			parts = append(parts, resolved)
+			for i := len(tail) - 1; i >= 0; i-- {
+				parts = append(parts, tail[i])
+			}
+			out, err := filepath.Abs(filepath.Join(parts...))
+			if err != nil {
+				return "", false
+			}
+			return filepath.Clean(out), true
+		}
+		cur = parent
+	}
 }
