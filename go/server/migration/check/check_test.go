@@ -505,10 +505,13 @@ func TestTheReverseChecksWithLimits(t *testing.T) {
 	path := copyDB(t, s)
 	const broker = "(SELECT id FROM identities WHERE kind = 'broker' ORDER BY id LIMIT 1)"
 	const org = "(SELECT organization_id FROM identities WHERE kind = 'broker' ORDER BY id LIMIT 1)"
+	// The limited binding is revoked: a live one makes the reverse refuse
+	// (migrate.TestTheReverseExportRefusesLimitedBindings); a revoked one is
+	// carried as it is, and the checks must still pass on it.
 	for _, q := range []string{
-		`INSERT INTO oidc_bindings (id, identity_id, organization_id, issuer, audience, subject, claims, created_at)
+		`INSERT INTO oidc_bindings (id, identity_id, organization_id, issuer, audience, subject, claims, created_at, revoked_at)
 		 VALUES ('oib_limited', ` + broker + `, ` + org + `, 'https://issuer.example', 'varlatch', 'machine:*',
-		 '{"varlatch:limits": "{\"v\":1,\"exerciseOnly\":true,\"singleExchange\":true}"}', 1000)`,
+		 '{"varlatch:limits": "{\"v\":1,\"exerciseOnly\":true,\"singleExchange\":true}"}', 1000, 1500)`,
 		`INSERT INTO credentials (id, identity_id, kind, token_hash, created_at, expires_at)
 		 VALUES ('crd_limited', ` + broker + `, 'oidc', 'exercise:' || printf('%064d', 7), 1000, 2000)`,
 		`INSERT INTO exercise_credentials (credential_id, oidc_binding_id, run_id) VALUES ('crd_limited', 'oib_limited', 'run-left-behind')`,
