@@ -118,7 +118,7 @@ func TestHelpIsTheUsageText(t *testing.T) {
 // commands, each entry once, and none of a Compose installation's; the rest
 // is the TypeScript text, in its order.
 func TestUsageIsAGoInstallations(t *testing.T) {
-	for _, text := range []string{setupUsage, moveUsage, doctorUsage, adminUsage, selfUpdateUsage, upgradeUsage, migrateUsage, "x\n" + tailnetRepinEntry} {
+	for _, text := range []string{setupUsage, moveUsage, doctorUsage, adminUsage, InviteHelp, MemberHelp, selfUpdateUsage, upgradeUsage, migrateUsage, "x\n" + tailnetRepinEntry} {
 		_, entries, _ := strings.Cut(text, "\n")
 		if strings.Count(Usage, entries) != 1 {
 			t.Errorf("%d times in the usage:\n%s", strings.Count(Usage, entries), entries)
@@ -130,18 +130,18 @@ func TestUsageIsAGoInstallations(t *testing.T) {
 		}
 	}
 	start := regexp.MustCompile(`^ {2}(?:sudo )?varlatch (\S+)`)
-	host := func(line string) bool {
+	replaced := func(line string) bool {
 		m := start.FindStringSubmatch(line)
-		return m != nil && slices.Contains([]string{"admin", "setup", "adopt", "move", "doctor", "self-update", "upgrade", "migrate"}, m[1])
+		return m != nil && slices.Contains([]string{"admin", "setup", "adopt", "move", "doctor", "invite", "member", "self-update", "upgrade", "migrate"}, m[1])
 	}
-	// Without the host commands' entries, and the title's dash, both texts
+	// Without the replaced entries and the title's dash, both texts
 	// are the same.
 	rest := func(text string) string {
 		var out []string
 		dropping := false
 		for _, line := range strings.Split(strings.Replace(strings.Replace(text, tailnetRepinEntry+"\n", "", 1), "varlatch \u2014 ", "varlatch: ", 1), "\n") {
 			if start.MatchString(line) {
-				dropping = host(line)
+				dropping = replaced(line)
 			} else if !entryMore.MatchString(line) {
 				dropping = false
 			}
