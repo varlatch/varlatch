@@ -18,7 +18,10 @@ type keyFileRead struct {
 	raw      []byte
 	mode     uint32
 	uid, gid int
+	id       fileID
 }
+
+type fileID struct{ dev, ino uint64 }
 
 func (r *keyFileRead) clear() { clear(r.raw) }
 
@@ -26,6 +29,9 @@ var errKeyDirUnsupported = errors.New("changing Root KEK files is not supported 
 
 func openKeyDir(string, func(string)) (*keyDir, error) { return nil, errKeyDirUnsupported }
 func (d *keyDir) close()                               {}
+func (d *keyDir) lock() error                          { return errKeyDirUnsupported }
+func (d *keyDir) id(string) (fileID, bool, error)      { return fileID{}, false, errKeyDirUnsupported }
+func lockDaemonStopped(string) (func(), error)         { return nil, errKeyDirUnsupported }
 func (d *keyDir) full(name string) string              { return d.path + "/" + name }
 func (d *keyDir) kind(string) (fs.FileMode, bool, error) {
 	return 0, false, errKeyDirUnsupported

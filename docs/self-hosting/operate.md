@@ -182,8 +182,10 @@ stty -echo; docker run --rm -i --user 65532:65532 --network none --read-only \
   ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek combine --out /out/root-kek; stty echo
 ```
 
-`docker inspect -f '{{.Config.Image}}' <container>` shows the image the
-container was created from. `restore` and `combine` write a key that matches
+`docker inspect -f '{{index .RepoDigests 0}}' "$(docker inspect -f
+'{{.Image}}' <container>)"` shows the digest of the image the container was
+created from (`docker inspect -f '{{.Config.Image}}' <container>` shows it
+only when the container was created from an `@sha256:` reference). `restore` and `combine` write a key that matches
 an older Root KEK version with only a warning, so when the installation has a
 database, check that the recovered key opens the active version before you
 install it, then check the installed copy. Keep the recovered copy in
@@ -201,10 +203,15 @@ install it, then check the installed copy. Keep the recovered copy in
    ```
 
    Go on only if it prints exactly `KEK backup matches this installation.`.
-   Anything else (`KEK verification failed.`, or a match with an older Root
-   KEK version) means the recovered key is not the active Root KEK: do not
-   install it. Remove it with `sudo shred -u "$dir/out/root-kek"` and recover
-   from another escrow copy.
+   If it exits with status 3 and prints `KEK verification failed: the key
+   does not match this installation (exit status 3).`, the recovered key is
+   not this installation's: do not install it. Remove it with
+   `sudo shred -u "$dir/out/root-kek"` and recover from another escrow copy.
+   If it names an older Root KEK version, it is that version's key, not the
+   active one: do not install it, keep it, and recover from another escrow
+   copy. Any other failure (exit status 1, or a Docker error: the database
+   or the file could not be read) says nothing about the key: remove
+   nothing, fix the cause, and run the check again.
 
 2. Install the verified key into your host keys directory, with the owner
    and mode the image expects:

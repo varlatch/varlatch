@@ -186,7 +186,7 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 			return fail(err.Error())
 		}
 		if inst.id == "" {
-			return fail("KEK verification failed.")
+			return fail("KEK verification failed: the installation is not initialized, so there is nothing to check the key against.")
 		}
 		if envelope.VerifyCanary(key, inst.canary, inst.id) {
 			fmt.Fprintln(stdout, "KEK backup matches this installation.")
@@ -198,7 +198,11 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 				return ExitOK
 			}
 		}
-		return fail("KEK verification failed.")
+		// The one positive mismatch: the file holds a key, the database
+		// was read, and the key opens none of its canaries. Every other
+		// failure (unreadable file, no key in it, database error) exits 1.
+		fmt.Fprintln(stderr, KeyMismatchLine)
+		return ExitKeyMismatch
 	case "export":
 		key, err := keyFile()
 		if err != nil {

@@ -44,6 +44,15 @@ func rotationRows(t *testing.T, cfg *config.Config, ver int64) (pending, atteste
 
 // fakeSystemdHost points kekRotateHost at a unit and drop-in under a test
 // directory, with a systemctl that succeeds and starts nothing.
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func fakeSystemdHost(t *testing.T, dropInPath string) {
 	t.Helper()
 	unitPath := filepath.Join(t.TempDir(), "varlatchd.service")
@@ -296,7 +305,7 @@ func TestKekRotateImageBeginRefusesAbortedKey(t *testing.T) {
 	if code := runKekRotateAbort(cfg, in.conf, nil, &out, &errBuf); code != ExitOK {
 		t.Fatalf("image abort = %d err=%q", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), nextPath+" holds the aborted Root KEK version 2") || !strings.Contains(out.String(), "  "+promoteImageRef+" admin kek promote --abort") {
+	if !strings.Contains(out.String(), nextPath+" holds the aborted Root KEK version 2") || !strings.Contains(out.String(), "  "+promoteImageRef+" admin kek promote --abort --next-fingerprint "+nextFingerprint(installationID(t, cfg), mustRead(t, nextPath))) {
 		t.Fatalf("image abort output = %q, want it to name the aborted key and print `admin kek promote --abort`", out.String())
 	}
 

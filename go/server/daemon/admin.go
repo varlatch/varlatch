@@ -131,7 +131,7 @@ func admin(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 		if rest[0] == "promote" {
-			if _, _, msg := kekPromoteArgs(rest[1:]); msg != "" {
+			if _, msg := kekPromoteArgs(rest[1:]); msg != "" {
 				fmt.Fprintln(stderr, msg)
 				return 64
 			}

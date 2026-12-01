@@ -5,7 +5,9 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,26 +18,83 @@ import (
 	"strings"
 
 	"github.com/varlatch/varlatch/go/lib/envelope"
+	"github.com/varlatch/varlatch/go/lib/keyenv"
 	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/kek"
 )
 
-const kekPromoteUsage = "Usage: varlatchd admin kek promote [--abort] [--json]"
+const kekPromoteUsage = "Usage: varlatchd admin kek promote [--abort --next-fingerprint <fingerprint|none>] [--confirm-no-offhost-backup] [--json]"
+
+// promoteArgs are `admin kek promote`'s arguments.
+type promoteArgs struct {
+	// discardNext (--abort): abort's cleanup, bound to the root-kek-next
+	// that `rotate abort` read by nextFingerprint (--next-fingerprint).
+	discardNext      bool
+	nextFingerprint  string
+	confirmNoOffhost bool
+	asJSON           bool
+}
 
 // kekPromoteArgs parses `admin kek promote`'s arguments, or says why they
 // are wrong.
-func kekPromoteArgs(args []string) (discardNext, asJSON bool, msg string) {
-	for _, a := range args {
-		switch a {
+func kekPromoteArgs(args []string) (a promoteArgs, msg string) {
+	bad := func(m string) (promoteArgs, string) {
+		return promoteArgs{}, "kek promote: " + m + "\n" + kekPromoteUsage
+	}
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
 		case "--abort":
-			discardNext = true
+			a.discardNext = true
+		case "--next-fingerprint":
+			if i+1 >= len(args) || !validNextFingerprint(args[i+1]) {
+				return bad("--next-fingerprint needs the fingerprint `rotate abort` printed (or none)")
+			}
+			i++
+			a.nextFingerprint = args[i]
+		case "--confirm-no-offhost-backup":
+			a.confirmNoOffhost = true
 		case "--json":
-			asJSON = true
+			a.asJSON = true
 		default:
-			return false, false, "kek promote: unknown argument " + a + "\n" + kekPromoteUsage
+			return bad("unknown argument " + args[i])
 		}
 	}
-	return discardNext, asJSON, ""
+	if a.discardNext != (a.nextFingerprint != "") {
+		return bad("--abort and --next-fingerprint go together: run the command `varlatchd admin kek rotate abort` printed")
+	}
+	return a, ""
+}
+
+// noNext is the --next-fingerprint of a root-kek-next that was absent.
+const noNext = "none"
+
+// nextFingerprint identifies the root-kek-next file `rotate abort` read, for
+// the `admin kek promote --abort` it prints: promote --abort removes
+// root-kek-next only while it holds exactly these bytes, so a saved command
+// run again later never removes a key made since for the next rotation. It
+// is a digest of the file salted with the installation ID, cut to 128 bits:
+// it names the file without revealing the key.
+func nextFingerprint(installationID string, raw []byte) string {
+	if raw == nil {
+		return noNext
+	}
+	h := sha256.New()
+	h.Write([]byte("varlatch root-kek-next fingerprint v1\x00"))
+	h.Write([]byte(installationID))
+	h.Write([]byte{0})
+	h.Write(raw)
+	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+func validNextFingerprint(s string) bool {
+	if s == noNext {
+		return true
+	}
+	if len(s) != 32 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil && strings.ToLower(s) == s
 }
 
 // notRegularError refuses a key file name that is not a regular file: a
@@ -55,9 +114,11 @@ func (e *notRegularError) Error() string {
 // `admin kek promote` in the container image (as one one-off container with
 // the keys directory mounted read-write for this step only), and the key
 // file steps of `rotate finish` and `rotate abort` on a host. Every file
-// operation is on root-kek's directory, opened once (keyDir): no name is
-// followed if it is a symlink, a FIFO is never opened blocking, and every
-// key file is checked to be a regular file before it is read.
+// operation is on root-kek's directory, opened once (keyDir) and locked
+// (flock, exclusive) before anything is read, so two promotions never
+// interleave: no name is followed if it is a symlink, a FIFO is never opened
+// blocking, and every key file is checked to be a regular file before it is
+// read.
 //
 // It only ever runs with the database idle and no rotation in flight, and
 // it checks every key it keeps or installs against the installation's
@@ -67,13 +128,15 @@ func (e *notRegularError) Error() string {
 //  1. installPrimary: when root-kek does not hold the active version and
 //     root-kek-next does, it re-reads and re-checks root-kek-next, stages
 //     its bytes in a new file (O_EXCL, random name, kek.StagedPrefix, with
-//     root-kek's mode and owner), fsyncs it, renames it over root-kek
-//     (renameat), fsyncs the directory, and re-reads root-kek to check it
-//     holds the active version. Then it removes a leftover root-kek.new and
-//     staged copies, and fsyncs the directory.
+//     root-kek's mode and owner), fsyncs it, checks root-kek still holds the
+//     bytes read at the start, renames the copy over root-kek (renameat),
+//     fsyncs the directory, and re-reads root-kek to check it holds the
+//     active version. Then it removes a leftover root-kek.new and staged
+//     copies, and fsyncs the directory.
 //  2. removeNext: it re-reads root-kek-next (it must be the bytes read at
-//     the start) and root-kek (it must still hold the active version),
-//     removes root-kek-next, and fsyncs the directory.
+//     the start) and root-kek (it must still hold the active version, and
+//     not be the same file), removes root-kek-next, and fsyncs the
+//     directory.
 //
 // A host's rotation drop-in goes between the two. Every state a crash can
 // leave is one a new run completes: a staged copy is a leftover, a rename
@@ -84,27 +147,74 @@ type keyPromotion struct {
 	cfg *config.Config
 	h   *rotationHost
 	dir *keyDir
+	// stopped releases the shared lock on the data directory's
+	// varlatchd.lock (promote's proof that varlatchd is stopped).
+	stopped func()
 
 	primary, next string // names in dir
 	leftovers     []string
 	active        int64
+	instID        string
 	discardNext   bool
 
 	primaryHolds bool
 	nextHolds    bool
+	// primaryRaw is root-kek as read at the start (nil when absent):
+	// installPrimary renames over it only while it still holds these bytes.
+	primaryRaw []byte
 	// nextRaw is root-kek-next as read at the start (nil when absent):
 	// removeNext removes it only while it still holds exactly these bytes.
 	nextRaw []byte
 }
 
-// newKeyPromotion reads the database and the key files and decides; it
-// changes nothing. discardNext (abort's cleanup) lets removeNext remove a
-// root-kek-next that does not hold the active version (an aborted key);
-// without it such a file is kept and the promotion refuses.
-func newKeyPromotion(cfg *config.Config, discardNext bool, h *rotationHost) (_ *keyPromotion, err error) {
+// promoteOptions say what a promotion may do and must check.
+type promoteOptions struct {
+	// discardNext (abort's cleanup) lets removeNext remove a root-kek-next
+	// that does not hold the active version (an aborted key); without it
+	// such a file is kept and the promotion refuses.
+	discardNext bool
+	// nextFingerprint, when set, binds discardNext to the root-kek-next
+	// `rotate abort` read (nextFingerprint; noNext: it was absent).
+	nextFingerprint string
+	// requireStopped: varlatchd must not be running on the data directory
+	// (lockDaemonStopped), for as long as the promotion is open.
+	requireStopped bool
+}
+
+// newKeyPromotion locks the key directory, then reads the database and the
+// key files and decides; it changes nothing. Close it to release its locks.
+func newKeyPromotion(cfg *config.Config, h *rotationHost, opt promoteOptions) (_ *keyPromotion, err error) {
 	dirPath := filepath.Dir(cfg.RootKEKFile)
 	if filepath.Dir(cfg.NextRootKEKFile()) != dirPath {
 		return nil, fmt.Errorf("%s and %s are not in the same directory", cfg.RootKEKFile, cfg.NextRootKEKFile())
+	}
+	if filepath.Base(cfg.RootKEKFile) == filepath.Base(cfg.NextRootKEKFile()) {
+		return nil, fmt.Errorf("root_kek_file is %s, the name a rotation's next key takes: nothing was changed. Set root_kek_file to another name in that directory (root-kek is the default), with the active key in it, then run this command again", cfg.RootKEKFile)
+	}
+	var trace func(string)
+	if h != nil {
+		trace = h.fileTrace
+	}
+	d, err := openKeyDir(dirPath, trace)
+	if err != nil {
+		return nil, err
+	}
+	p := &keyPromotion{cfg: cfg, h: h, dir: d, primary: filepath.Base(cfg.RootKEKFile), next: filepath.Base(cfg.NextRootKEKFile()),
+		discardNext: opt.discardNext}
+	defer func() {
+		if err != nil {
+			p.close()
+		}
+	}()
+	// The lock comes before every check: what is read below stays true
+	// until close, as far as any other promotion is concerned.
+	if err := d.lock(); err != nil {
+		return nil, err
+	}
+	if opt.requireStopped {
+		if p.stopped, err = lockDaemonStopped(cfg.DataDir); err != nil {
+			return nil, err
+		}
 	}
 	conn, err := openForKeyCheck(cfg)
 	if err == nil && conn == nil {
@@ -126,21 +236,7 @@ func newKeyPromotion(cfg *config.Config, discardNext bool, h *rotationHost) (_ *
 			return nil, fmt.Errorf("Root KEK version %d is %s: no key file was changed; finish or abort the rotation first (`varlatchd admin kek rotate status` shows the next step)", r.Version, r.State)
 		}
 	}
-	var trace func(string)
-	if h != nil {
-		trace = h.fileTrace
-	}
-	d, err := openKeyDir(dirPath, trace)
-	if err != nil {
-		return nil, err
-	}
-	p := &keyPromotion{cfg: cfg, h: h, dir: d, primary: filepath.Base(cfg.RootKEKFile), next: filepath.Base(cfg.NextRootKEKFile()),
-		active: inst.RootKekVersion, discardNext: discardNext}
-	defer func() {
-		if err != nil {
-			p.close()
-		}
-	}()
+	p.active, p.instID = inst.RootKekVersion, inst.ID
 	if p.leftovers, err = leftoverNames(d, p.primary); err != nil {
 		return nil, err
 	}
@@ -159,25 +255,56 @@ func newKeyPromotion(cfg *config.Config, discardNext bool, h *rotationHost) (_ *
 		return nil, err
 	}
 	defer prim.clear()
-	if p.primaryHolds, err = p.holdsActive(prim); err != nil {
-		return nil, err
+	if prim.present {
+		p.primaryRaw = bytes.Clone(prim.raw)
 	}
 	nxt, err := d.read(p.next)
 	if err != nil {
 		return nil, err
 	}
+	defer nxt.clear()
+	if prim.present && nxt.present && prim.id == nxt.id {
+		// Two names of one file (a hard link): removing root-kek-next
+		// would be removing root-kek's key from under it.
+		return nil, fmt.Errorf("%s and %s are the same file (hard links to one inode): nothing was changed. Make %s a separate copy of the key it should hold, then run this command again", cfg.RootKEKFile, cfg.NextRootKEKFile(), cfg.RootKEKFile)
+	}
+	if p.primaryHolds, err = p.holdsActive(prim); err != nil {
+		return nil, err
+	}
 	if nxt.present {
-		p.nextRaw = nxt.raw
+		p.nextRaw = bytes.Clone(nxt.raw)
 		if p.nextHolds, err = p.holdsActive(nxt); err != nil {
 			return nil, err
 		}
 	}
+	if opt.nextFingerprint != "" {
+		if got := nextFingerprint(inst.ID, p.nextRaw); got != opt.nextFingerprint {
+			what := fmt.Sprintf("%s is not the file `rotate abort` read (its fingerprint is %s, not %s)", cfg.NextRootKEKFile(), got, opt.nextFingerprint)
+			if opt.nextFingerprint == noNext {
+				what = fmt.Sprintf("%s is there, but `rotate abort` found none", cfg.NextRootKEKFile())
+			}
+			return nil, fmt.Errorf("%s: it may be a key made since for a new rotation, so it was kept and nothing was changed. Run `varlatchd admin kek rotate status`; to clean up after an abort, run `rotate abort` again and the command it prints now", what)
+		}
+	}
 	switch {
 	case p.primaryHolds:
-		if nxt.present && !p.nextHolds && !discardNext {
-			return nil, fmt.Errorf("%s holds the active Root KEK version %d, but %s does not: it was kept and nothing was changed. If it is the key of an aborted rotation, `varlatchd admin kek rotate abort` removes it (in the container image: `admin kek promote --abort`); if it is a new rotation's key, keep it", cfg.RootKEKFile, p.active, cfg.NextRootKEKFile())
+		if nxt.present && !p.nextHolds && !opt.discardNext {
+			return nil, fmt.Errorf("%s holds the active Root KEK version %d, but %s does not: it was kept and nothing was changed. If it is the key of an aborted rotation, `varlatchd admin kek rotate abort` removes it (in the container image it prints the `admin kek promote --abort` command that does); if it is a new rotation's key, keep it", cfg.RootKEKFile, p.active, cfg.NextRootKEKFile())
 		}
 	case p.nextHolds:
+		if opt.discardNext && prim.present {
+			// root-kek holding a known, non-active version is the retired
+			// key of a rotation that switched: only finish (and its backup
+			// check) may replace it with root-kek-next.
+			if key, perr := envelope.ParseRootKEK(string(prim.raw)); perr == nil {
+				defer clear(key)
+				for _, r := range rows {
+					if r.Version != p.active && envelope.VerifyCanary(key, r.Canary, inst.ID) {
+						return nil, fmt.Errorf("%s holds Root KEK version %d (%s), not the active version %d: the rotation has switched, so it is not aborted and --abort does not apply; nothing was changed. Run `varlatchd admin kek rotate finish` (in the container image it prints the `admin kek promote` command)", cfg.RootKEKFile, r.Version, r.State, p.active)
+					}
+				}
+			}
+		}
 	default:
 		return nil, errors.New(neitherHoldsActive(cfg, p.active))
 	}
@@ -225,7 +352,12 @@ func (p *keyPromotion) close() {
 		p.dir.close()
 		p.dir = nil
 	}
+	if p.stopped != nil {
+		p.stopped()
+		p.stopped = nil
+	}
 	clear(p.nextRaw)
+	clear(p.primaryRaw)
 }
 
 // holdsActive reports whether r holds a Root KEK that opens the
@@ -283,23 +415,14 @@ func (p *keyPromotion) installPrimary() error {
 		// root-kek takes its own mode and owner when it is there, else
 		// root-kek-next's.
 		perm, uid, gid := nxt.mode&0o777, nxt.uid, nxt.gid
-		mode, present, err := d.kind(p.primary)
+		prim, err := p.primaryAsRead()
 		if err != nil {
 			return err
 		}
-		if present && !mode.IsRegular() {
-			return &notRegularError{path: d.full(p.primary), mode: mode}
+		if prim.present {
+			perm, uid, gid = prim.mode&0o777, prim.uid, prim.gid
 		}
-		if present {
-			prim, err := d.read(p.primary)
-			if err != nil {
-				return err
-			}
-			prim.clear()
-			if prim.present {
-				perm, uid, gid = prim.mode&0o777, prim.uid, prim.gid
-			}
-		}
+		prim.clear()
 		euid, egid := currentOwner()
 		staged, err := d.stage(filepath.Base(kek.StagedPrefix(p.primary)), nxt.raw, perm, uid != euid || gid != egid, uid, gid)
 		if err != nil {
@@ -310,6 +433,15 @@ func (p *keyPromotion) installPrimary() error {
 				return err
 			}
 		}
+		// The rename target, right before the rename: still what this
+		// promotion read (and checked) under its lock.
+		prim, err = p.primaryAsRead()
+		prim.clear()
+		if err != nil {
+			_ = d.unlink(staged)
+			_ = d.sync()
+			return err
+		}
 		if err := d.rename(staged, p.primary); err != nil {
 			_ = d.unlink(staged)
 			return err
@@ -319,7 +451,9 @@ func (p *keyPromotion) installPrimary() error {
 		}
 		clear(p.nextRaw)
 		p.nextRaw = bytes.Clone(nxt.raw)
-		prim, err := d.read(p.primary)
+		clear(p.primaryRaw)
+		p.primaryRaw = bytes.Clone(nxt.raw)
+		prim, err = d.read(p.primary)
 		if err != nil {
 			return err
 		}
@@ -354,6 +488,20 @@ func (p *keyPromotion) installPrimary() error {
 		return d.sync()
 	}
 	return nil
+}
+
+// primaryAsRead re-reads root-kek and fails unless it still holds exactly
+// the bytes read at the start (or is still absent).
+func (p *keyPromotion) primaryAsRead() (keyFileRead, error) {
+	prim, err := p.dir.read(p.primary)
+	if err != nil {
+		return keyFileRead{}, err
+	}
+	if prim.present != (p.primaryRaw != nil) || !bytes.Equal(prim.raw, p.primaryRaw) {
+		prim.clear()
+		return keyFileRead{}, fmt.Errorf("%s changed since this command read it: it was not replaced, and %s was kept. Run `varlatchd admin kek rotate status`", p.cfg.RootKEKFile, p.cfg.NextRootKEKFile())
+	}
+	return prim, nil
 }
 
 // checkPrimary re-reads root-kek and fails unless it holds the active
@@ -394,6 +542,11 @@ func (p *keyPromotion) removeNext() error {
 	if err := p.checkPrimary(); err != nil {
 		return err
 	}
+	if id, present, err := p.dir.id(p.primary); err != nil {
+		return err
+	} else if present && id == nxt.id {
+		return fmt.Errorf("%s and %s are the same file (hard links to one inode): %s was kept. Run `varlatchd admin kek rotate status`", p.cfg.RootKEKFile, p.cfg.NextRootKEKFile(), p.cfg.NextRootKEKFile())
+	}
 	if err := p.dir.unlink(p.next); err != nil {
 		return err
 	}
@@ -418,7 +571,7 @@ func shellWord(s string) string {
 
 // Host paths the printed promote command shows: the defaults of
 // docs/self-hosting/docker-and-coolify.md, which the operator replaces
-// with the deployment's (inside the quotes) when they differ.
+// with the deployment's (inside the single quotes) when they differ.
 const (
 	defaultHostKeysDir = "/srv/varlatch/keys"
 	defaultHostDataDir = "/srv/varlatch/data"
@@ -426,55 +579,88 @@ const (
 	promoteImageRef    = "ghcr.io/varlatch/varlatchd@sha256:<deployed-digest>"
 )
 
+// promoteRun is what the printed promote command runs: abort's cleanup
+// (bound to the root-kek-next abort read, by fingerprint), or finish's
+// promotion (with the backup confirmation finish was given, if any).
+type promoteRun struct {
+	abort            bool
+	nextFingerprint  string
+	confirmNoOffhost bool
+}
+
+// args is the arguments after `admin kek promote`.
+func (r promoteRun) args() string {
+	var a string
+	if r.abort {
+		a += " --abort --next-fingerprint " + r.nextFingerprint
+	}
+	if r.confirmNoOffhost {
+		a += " --confirm-no-offhost-backup"
+	}
+	return a
+}
+
+// bindMount is one --mount argument: the host path in single quotes (the
+// shell expands nothing in them; docker reads the commas), the container
+// path as one shell word.
+func bindMount(host, target string, readonly bool) string {
+	m := "--mount type=bind,source='" + host + "',target=" + shellWord(target)
+	if readonly {
+		m += ",readonly"
+	}
+	return m
+}
+
 // promoteCommandLines is the one-off container command that runs `admin
-// kek promote` (with --abort for abort's cleanup) on the host: the keys
-// directory mounted read-write for this step only, the data directory and
-// the configuration read-only, no network. The container-side paths are
-// this installation's (from its configuration); the only substitutions are
-// the host paths, inside double quotes, and the image digest.
-func promoteCommandLines(cfg *config.Config, configPath string, discardNext bool) []string {
+// kek promote` on the host: the keys directory mounted read-write for this
+// step only, the data directory and the configuration read-only, no
+// network. The container-side paths are this installation's (from its
+// configuration); the only substitutions are the host paths, inside single
+// quotes, and the image digest.
+func promoteCommandLines(cfg *config.Config, configPath string, run promoteRun) []string {
 	conf := configPath
 	if abs, err := filepath.Abs(conf); err == nil {
 		conf = abs
 	}
-	run := "  " + promoteImageRef + " admin kek promote"
-	if discardNext {
-		run += " --abort"
-	}
+	cmd := "  " + promoteImageRef + " admin kek promote" + run.args()
 	if conf != config.DefaultPath {
-		run += " --config " + shellWord(conf)
+		cmd += " --config " + shellWord(conf)
 	}
 	return []string{
 		"docker run --rm --user 65532:65532 --network none --read-only \\",
-		`  -v "` + defaultHostKeysDir + `":` + shellWord(filepath.Dir(cfg.RootKEKFile)) + ` \`,
-		`  -v "` + defaultHostDataDir + `":` + shellWord(cfg.DataDir) + `:ro \`,
-		`  -v "` + defaultHostConf + `":` + shellWord(conf) + `:ro \`,
-		run,
+		"  " + bindMount(defaultHostKeysDir, filepath.Dir(cfg.RootKEKFile), false) + " \\",
+		"  " + bindMount(defaultHostDataDir, cfg.DataDir, true) + " \\",
+		"  " + bindMount(defaultHostConf, conf, true) + " \\",
+		cmd,
 	}
 }
 
 // promoteCommandLine is promoteCommandLines as one line (for --json).
-func promoteCommandLine(cfg *config.Config, configPath string, discardNext bool) string {
+func promoteCommandLine(cfg *config.Config, configPath string, run promoteRun) string {
 	var parts []string
-	for _, l := range promoteCommandLines(cfg, configPath, discardNext) {
+	for _, l := range promoteCommandLines(cfg, configPath, run) {
 		parts = append(parts, strings.TrimSpace(strings.TrimSuffix(l, "\\")))
 	}
 	return strings.Join(parts, " ")
 }
 
+// promoteImageHint says how to fill in the printed command.
+const promoteImageHint = "The single-quoted paths are the host paths of the keys directory, the data directory and the configuration (the defaults are shown); put your deployment's inside the quotes (a host path that contains a single quote, a comma or a newline is not supported: move or link it to a plain path first). Use the image your deployment runs, by digest: `docker inspect -f '{{index .RepoDigests 0}}' \"$(docker inspect -f '{{.Image}}' <container>)\"` prints it (if `docker inspect -f '{{.Config.Image}}' <container>` already shows an @sha256: reference, use that)."
+
 // printPromoteCommand prints the command, indented, then how to fill it in.
-func printPromoteCommand(w io.Writer, cfg *config.Config, configPath string, discardNext bool) {
+func printPromoteCommand(w io.Writer, cfg *config.Config, configPath string, run promoteRun) {
 	fmt.Fprintln(w)
-	for _, l := range promoteCommandLines(cfg, configPath, discardNext) {
+	for _, l := range promoteCommandLines(cfg, configPath, run) {
 		fmt.Fprintln(w, "  "+l)
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "The quoted paths are the host paths of the keys directory, the data directory and the configuration (the defaults are shown); use your deployment's, inside the quotes. Use the image your deployment runs, by digest: `docker inspect -f '{{.Config.Image}}' <container>` prints it.")
+	fmt.Fprintln(w, promoteImageHint)
 }
 
-// runKekPromote is `varlatchd admin kek promote [--abort] [--json]`.
+// runKekPromote is `varlatchd admin kek promote`: in the container image
+// only, as a one-off container while varlatchd is stopped.
 func runKekPromote(cfg *config.Config, args []string, stdout, stderr io.Writer) int {
-	discardNext, asJSON, msg := kekPromoteArgs(args)
+	a, msg := kekPromoteArgs(args)
 	if msg != "" {
 		fmt.Fprintln(stderr, msg)
 		return 64
@@ -483,15 +669,25 @@ func runKekPromote(cfg *config.Config, args []string, stdout, stderr io.Writer) 
 		fmt.Fprintf(stderr, "varlatchd admin kek promote: %s\n", msg)
 		return ExitFailure
 	}
-	h := kekRotateHost()
-	if h.dropInPresent() {
-		return fail(fmt.Sprintf("the rotation drop-in %s is present: on a host, run `varlatchd admin kek rotate finish` (or `rotate abort`), which removes it before root-kek-next; nothing was changed", h.dropInPath))
+	if !keyenv.InImage() {
+		// On a host, finish and abort change the key files themselves,
+		// in order with the systemd drop-in and the restart.
+		return fail("promote runs only in the container image (as the one-off container `rotate finish` and `rotate abort` print there); on a host, run `varlatchd admin kek rotate finish` (or `rotate abort`), which change the key files themselves; nothing was changed")
 	}
-	p, err := newKeyPromotion(cfg, discardNext, h)
+	h := kekRotateHost()
+	p, err := newKeyPromotion(cfg, h, promoteOptions{discardNext: a.discardNext, nextFingerprint: a.nextFingerprint, requireStopped: true})
 	if err != nil {
 		return fail(err.Error())
 	}
 	defer p.close()
+	if !a.discardNext && p.nextHolds {
+		// root-kek-next holds the active version: this finishes the
+		// rotation, and replaces (or replaced) the retired key in
+		// root-kek. The same backup check as `rotate finish`.
+		if err := finishBackupGate(cfg, p.instID, p.active, a.confirmNoOffhost, nil, stderr); err != nil {
+			return fail(err.Error())
+		}
+	}
 	copied, hadNext, leftovers := p.copies(), p.nextRaw != nil, append([]string(nil), p.leftovers...)
 	already := p.nothingToDo()
 	if !already {
@@ -502,7 +698,7 @@ func runKekPromote(cfg *config.Config, args []string, stdout, stderr io.Writer) 
 			return fail(err.Error())
 		}
 	}
-	if asJSON {
+	if a.asJSON {
 		b, _ := json.MarshalIndent(map[string]any{
 			"activeVersion":    p.active,
 			"alreadyDone":      already,
@@ -544,7 +740,7 @@ func cleanLeftovers(cfg *config.Config, h *rotationHost) error {
 	}
 	// discardNext: root-kek-next is never removed here (removeNext is not
 	// called), so its contents do not matter.
-	p, err := newKeyPromotion(cfg, true, h)
+	p, err := newKeyPromotion(cfg, h, promoteOptions{discardNext: true})
 	if err != nil {
 		return err
 	}

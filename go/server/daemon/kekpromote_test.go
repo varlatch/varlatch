@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -100,11 +101,78 @@ func (f *promoteFixture) set(t *testing.T, primary, next []byte) {
 	f.hookHost = rotationHost{}
 }
 
+// promote runs `admin kek promote` with args, adding the backup
+// confirmation the fixture's finish would carry (it has no off-host
+// destination) unless args hold --abort.
 func (f *promoteFixture) promote(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
+	if !slices.Contains(args, "--abort") {
+		args = append(args, "--confirm-no-offhost-backup")
+	}
+	return f.promoteRaw(t, f.cfg, args...)
+}
+
+func (f *promoteFixture) promoteRaw(t *testing.T, cfg *config.Config, args ...string) (int, string, string) {
+	t.Helper()
 	var out, errBuf bytes.Buffer
-	code := runKekPromote(f.cfg, args, &out, &errBuf)
+	code := runKekPromote(cfg, args, &out, &errBuf)
 	return code, out.String(), errBuf.String()
+}
+
+// abort runs `admin kek promote --abort` bound to root-kek-next as it is
+// now, as the command `rotate abort` printed for it would be.
+func (f *promoteFixture) abort(t *testing.T) (int, string, string) {
+	t.Helper()
+	return f.promote(t, "--abort", "--next-fingerprint", f.fingerprint(t))
+}
+
+// fingerprint is nextFingerprint of root-kek-next as it is now.
+func (f *promoteFixture) fingerprint(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(f.next)
+	if errors.Is(err, os.ErrNotExist) {
+		raw = nil
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return nextFingerprint(installationID(t, f.cfg), raw)
+}
+
+// installationID reads the installation's ID from its database.
+func installationID(t *testing.T, cfg *config.Config) string {
+	t.Helper()
+	conn, err := openReadOnly(cfg)
+	if err != nil || conn == nil {
+		t.Fatalf("open the database: %v", err)
+	}
+	defer conn.Close()
+	inst, _, _, err := kek.ReadVersions(t.Context(), conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inst.ID
+}
+
+// holdKeyDirLock takes the key directory's lock as another promotion
+// would, until the test ends or the returned function is called.
+func holdKeyDirLock(t *testing.T, dir string) func() {
+	t.Helper()
+	fd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	var once bool
+	release := func() {
+		if !once {
+			once = true
+			_ = syscall.Close(fd)
+		}
+	}
+	t.Cleanup(release)
+	return release
 }
 
 // unchanged fails unless path holds exactly want (nil: absent), and is
@@ -294,30 +362,39 @@ func TestKekPromote(t *testing.T) {
 
 	t.Run("refuses when neither file holds the active version", func(t *testing.T) {
 		other := random()
-		for _, args := range [][]string{nil, {"--abort"}} {
-			f.set(t, f.k1, other)
+		for _, abort := range []bool{false, true} {
+			// root-kek holds the aborted key (none of the
+			// installation's versions), not the retired version 1.
+			f.set(t, other, random())
 			// A leftover holding version 2 is kept and named.
 			newPath := f.in.kekFile + ".new"
 			if err := os.WriteFile(newPath, f.k2, 0o400); err != nil {
 				t.Fatal(err)
 			}
-			code, out, errOut := f.promote(t, args...)
+			nextKey, _ := os.ReadFile(f.next)
+			var code int
+			var out, errOut string
+			if abort {
+				code, out, errOut = f.abort(t)
+			} else {
+				code, out, errOut = f.promote(t)
+			}
 			if code == ExitOK || !strings.Contains(errOut, "neither "+f.in.kekFile+" nor "+f.next+" holds the active Root KEK version 2; nothing was removed") || !strings.Contains(errOut, newPath+", left by an interrupted finish, was kept") {
-				t.Fatalf("promote %v with neither file holding version 2 = %d out=%q err=%q, want a refusal", args, code, out, errOut)
+				t.Fatalf("promote (abort %v) with neither file holding version 2 = %d out=%q err=%q, want a refusal", abort, code, out, errOut)
 			}
 			if len(f.trace) != 0 {
-				t.Fatalf("promote %v: steps %q, want none", args, f.trace)
+				t.Fatalf("promote (abort %v): steps %q, want none", abort, f.trace)
 			}
-			unchanged(t, f.in.kekFile, f.k1, "root-kek")
-			unchanged(t, f.next, other, "root-kek-next")
+			unchanged(t, f.in.kekFile, other, "root-kek")
+			unchanged(t, f.next, nextKey, "root-kek-next")
 			unchanged(t, newPath, f.k2, "root-kek.new")
 		}
 		// root-kek-next missing too.
-		f.set(t, f.k1, nil)
-		if code, out, errOut := f.promote(t, "--abort"); code == ExitOK || !strings.Contains(errOut, "holds the active Root KEK version 2; nothing was removed") {
+		f.set(t, other, nil)
+		if code, out, errOut := f.abort(t); code == ExitOK || !strings.Contains(errOut, "holds the active Root KEK version 2; nothing was removed") {
 			t.Fatalf("promote with root-kek-next missing = %d out=%q err=%q, want a refusal", code, out, errOut)
 		}
-		unchanged(t, f.in.kekFile, f.k1, "root-kek")
+		unchanged(t, f.in.kekFile, other, "root-kek")
 	})
 
 	t.Run("keeps a root-kek-next that is not the active key unless --abort", func(t *testing.T) {
@@ -328,7 +405,7 @@ func TestKekPromote(t *testing.T) {
 			t.Fatalf("promote with a stray root-kek-next = %d out=%q err=%q, want a refusal", code, out, errOut)
 		}
 		unchanged(t, f.next, other, "root-kek-next")
-		code, out, errOut = f.promote(t, "--abort")
+		code, out, errOut = f.abort(t)
 		if code != ExitOK || !strings.Contains(out, "removed "+f.next) {
 			t.Fatalf("promote --abort = %d out=%q err=%q", code, out, errOut)
 		}
@@ -372,7 +449,7 @@ func TestKekPromote(t *testing.T) {
 		if code := runKekRotateBegin(f.cfg, f.in.conf, []string{"--confirm-escrow"}, nil, &out, &errBuf); code != ExitOK {
 			t.Fatalf("begin = %d err=%q", code, errBuf.String())
 		}
-		for _, args := range [][]string{nil, {"--abort"}} {
+		for _, args := range [][]string{nil, {"--abort", "--next-fingerprint", f.fingerprint(t)}} {
 			code, o, errOut := f.promote(t, args...)
 			if code == ExitOK || !strings.Contains(errOut, "Root KEK version 3 is pending: no key file was changed") {
 				t.Fatalf("promote %v during a pending rotation = %d out=%q err=%q", args, code, o, errOut)
@@ -382,62 +459,106 @@ func TestKekPromote(t *testing.T) {
 	})
 }
 
-// TestKekPromoteRefusesWithDropIn: on a host, promote leaves a rotation
-// drop-in's root-kek-next to `rotate finish` or `rotate abort`, which
-// remove the drop-in first.
-func TestKekPromoteRefusesWithDropIn(t *testing.T) {
-	in := newInstall(t, "")
-	r := start(t, in)
-	r.stop(t)
-	cfg := loadConfig(t, in)
-	dropIn := filepath.Join(t.TempDir(), "rotation.conf")
-	if err := os.WriteFile(dropIn, []byte("[Service]\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	fakeSystemdHost(t, dropIn)
-	var out, errBuf bytes.Buffer
-	if code := runKekPromote(cfg, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "rotation drop-in") {
-		t.Fatalf("promote with a drop-in = %d out=%q err=%q", code, out.String(), errBuf.String())
+// TestKekPromoteImageOnly: on a host, promote refuses and points to
+// `rotate finish` and `rotate abort`, which change the key files in order
+// with the systemd drop-in and the restart.
+func TestKekPromoteImageOnly(t *testing.T) {
+	f := newPromoteFixture(t)
+	f.set(t, f.k1, f.k2)
+	t.Setenv(keyenv.ImageMarker, "")
+	for _, args := range [][]string{{"--confirm-no-offhost-backup"}, {"--abort", "--next-fingerprint", f.fingerprint(t)}} {
+		code, out, errOut := f.promoteRaw(t, f.cfg, args...)
+		if code == ExitOK || !strings.Contains(errOut, "promote runs only in the container image") || !strings.Contains(errOut, "`varlatchd admin kek rotate finish` (or `rotate abort`)") {
+			t.Fatalf("promote %v on a host = %d out=%q err=%q, want a refusal", args, code, out, errOut)
+		}
+		if len(f.trace) != 0 {
+			t.Fatalf("promote %v on a host: steps %q, want none", args, f.trace)
+		}
+		unchanged(t, f.in.kekFile, f.k1, "root-kek")
+		unchanged(t, f.next, f.k2, "root-kek-next")
 	}
 }
 
-// TestKekPromoteArgs: promote takes --abort and --json only.
+// TestKekPromoteArgs: promote takes --abort (only with --next-fingerprint),
+// --confirm-no-offhost-backup and --json.
 func TestKekPromoteArgs(t *testing.T) {
 	var out, errBuf bytes.Buffer
 	if code := Admin([]string{"kek", "promote", "--force"}, &out, &errBuf); code != 64 || !strings.Contains(errBuf.String(), kekPromoteUsage) {
 		t.Fatalf("promote --force = %d err=%q", code, errBuf.String())
 	}
-	if d, j, msg := kekPromoteArgs([]string{"--abort", "--json"}); !d || !j || msg != "" {
-		t.Fatalf("kekPromoteArgs = %v %v %q", d, j, msg)
+	fp := strings.Repeat("0a", 16)
+	if a, msg := kekPromoteArgs([]string{"--abort", "--next-fingerprint", fp, "--json"}); !a.discardNext || a.nextFingerprint != fp || !a.asJSON || a.confirmNoOffhost || msg != "" {
+		t.Fatalf("kekPromoteArgs = %+v %q", a, msg)
+	}
+	if a, msg := kekPromoteArgs([]string{"--confirm-no-offhost-backup"}); a.discardNext || !a.confirmNoOffhost || msg != "" {
+		t.Fatalf("kekPromoteArgs = %+v %q", a, msg)
+	}
+	if a, msg := kekPromoteArgs([]string{"--next-fingerprint", "none", "--abort"}); !a.discardNext || a.nextFingerprint != noNext || msg != "" {
+		t.Fatalf("kekPromoteArgs = %+v %q", a, msg)
+	}
+	for _, bad := range [][]string{{"--abort"}, {"--next-fingerprint", fp}, {"--abort", "--next-fingerprint"}, {"--abort", "--next-fingerprint", "--json"}, {"--abort", "--next-fingerprint", "0A" + fp[2:]}, {"--abort", "--next-fingerprint", fp[:30]}} {
+		if _, msg := kekPromoteArgs(bad); msg == "" {
+			t.Fatalf("kekPromoteArgs(%q) accepted, want a usage error", bad)
+		}
+		errBuf.Reset()
+		if code := Admin(append([]string{"kek", "promote"}, bad...), &out, &errBuf); code != 64 {
+			t.Fatalf("promote %q = %d err=%q, want 64", bad, code, errBuf.String())
+		}
 	}
 }
 
 // TestKekPromoteCommandQuoting: the printed command's container-side paths
 // reach docker as one word each, whatever they hold; the host paths are in
-// double quotes.
+// single quotes, so a host path with $, a backquote, spaces or colons put
+// inside them reaches docker as it is, and nothing in it is run.
 func TestKekPromoteCommandQuoting(t *testing.T) {
 	cfg := &config.Config{RootKEKFile: "/keys dir/it's/root-kek", DataDir: "/var/lib/var latch"}
-	lines := promoteCommandLines(cfg, "/etc/varlatch/my conf", true)
-	script := "for a in " + strings.Join(func() []string {
+	canary := filepath.Join(t.TempDir(), "ran")
+	hostKeys := "/srv/my keys:$(touch " + canary + ")/`touch " + canary + "`/$HOME:x"
+	for _, run := range []promoteRun{{abort: true, nextFingerprint: strings.Repeat("0a", 16)}, {confirmNoOffhost: true}} {
+		lines := promoteCommandLines(cfg, "/etc/varlatch/my conf", run)
 		var ws []string
 		for _, l := range lines {
 			l = strings.ReplaceAll(l, promoteImageRef, "IMAGE")
+			// The operator puts the deployment's host path inside the
+			// quotes.
+			l = strings.Replace(l, "source='"+defaultHostKeysDir+"'", "source='"+hostKeys+"'", 1)
 			ws = append(ws, strings.TrimSuffix(strings.TrimSpace(l), "\\"))
 		}
-		return ws
-	}(), " ") + "; do printf '%s\\n' \"$a\"; done"
-	got, err := exec.Command("sh", "-c", script).Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	words := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n")
-	for _, want := range []string{"/srv/varlatch/keys:/keys dir/it's", "/srv/varlatch/data:/var/lib/var latch:ro", "/srv/varlatch/varlatchd.conf:/etc/varlatch/my conf:ro", "--abort", "/etc/varlatch/my conf"} {
-		if !slices.Contains(words, want) {
-			t.Fatalf("words %q, want %q", words, want)
+		script := "for a in " + strings.Join(ws, " ") + "; do printf '%s\\n' \"$a\"; done"
+		got, err := exec.Command("sh", "-c", script).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(canary); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the shell ran a command from the host path: %v", err)
+		}
+		words := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n")
+		want := []string{
+			"type=bind,source=" + hostKeys + ",target=/keys dir/it's",
+			"type=bind,source=/srv/varlatch/data,target=/var/lib/var latch,readonly",
+			"type=bind,source=/srv/varlatch/varlatchd.conf,target=/etc/varlatch/my conf,readonly",
+			"/etc/varlatch/my conf",
+		}
+		if run.abort {
+			want = append(want, "--abort", "--next-fingerprint", run.nextFingerprint)
+		} else {
+			want = append(want, "--confirm-no-offhost-backup")
+		}
+		for _, w := range want {
+			if !slices.Contains(words, w) {
+				t.Fatalf("words %q, want %q", words, w)
+			}
+		}
+		if slices.Contains(words, "--abort") != run.abort {
+			t.Fatalf("words %q: --abort present = %v, want %v", words, !run.abort, run.abort)
+		}
+		if !strings.HasPrefix(lines[1], "  --mount type=bind,source='/srv/varlatch/keys',target=") || strings.Contains(lines[1], "readonly") || !strings.HasSuffix(lines[2], `,readonly \`) || !strings.HasSuffix(lines[3], `,readonly \`) {
+			t.Fatalf("lines = %q, want the keys directory read-write and the rest read-only", lines)
 		}
 	}
-	if !strings.HasPrefix(lines[1], `  -v "/srv/varlatch/keys":`) || strings.Contains(lines[1], ":ro") || !strings.HasSuffix(lines[2], `:ro \`) || !strings.HasSuffix(lines[3], `:ro \`) {
-		t.Fatalf("lines = %q, want the keys directory read-write and the rest read-only", lines)
+	if !strings.Contains(promoteImageHint, "a single quote, a comma or a newline is not supported") || !strings.Contains(promoteImageHint, "{{index .RepoDigests 0}}") || !strings.Contains(promoteImageHint, "@sha256:") {
+		t.Fatalf("hint = %q", promoteImageHint)
 	}
 }
 
@@ -466,6 +587,7 @@ func TestKekPromoteBinaryEndToEnd(t *testing.T) {
 	if err := os.WriteFile(staged, f.k2[:20], 0o400); err != nil {
 		t.Fatal(err)
 	}
+	abortArgs := []string{"--abort", "--next-fingerprint", f.fingerprint(t)}
 	// A write-ahead log with content: varlatchd running, or not stopped
 	// cleanly. The database file alone may be stale: refused.
 	wal := f.cfg.DatabasePath() + "-wal"
@@ -488,11 +610,35 @@ func TestKekPromoteBinaryEndToEnd(t *testing.T) {
 		}
 		return cmd.ProcessState.ExitCode(), string(out)
 	}
-	if code, out := run(); code == ExitOK || !strings.Contains(out, "-wal is not empty: varlatchd is running, or did not stop cleanly") {
+	if code, out := run("--confirm-no-offhost-backup"); code == ExitOK || !strings.Contains(out, "-wal is not empty: varlatchd is running, or did not stop cleanly") {
 		t.Fatalf("promote with a write-ahead log = %d %s, want a refusal", code, out)
 	}
 	unchanged(t, f.in.kekFile, f.k1, "root-kek after the refusal")
 	unchanged(t, f.next, f.k2, "root-kek-next after the refusal")
+	if err := os.Chmod(f.in.data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// varlatchd running with a write-ahead log it just truncated (it
+	// does while it serves): the empty log proves nothing, the lock it
+	// holds on varlatchd.lock does. Refused, nothing changed.
+	if err := os.Truncate(wal, 0); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockDataDir(f.in.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(f.in.data, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--confirm-no-offhost-backup"}, abortArgs} {
+		if code, out := run(args...); code == ExitOK || !strings.Contains(out, "varlatchd is running on "+f.in.data) {
+			t.Fatalf("promote %v while varlatchd holds its lock, with an empty write-ahead log = %d %s, want a refusal", args, code, out)
+		}
+		unchanged(t, f.in.kekFile, f.k1, "root-kek after the refusal")
+		unchanged(t, f.next, f.k2, "root-kek-next after the refusal")
+	}
+	unlock()
 	if err := os.Chmod(f.in.data, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +650,7 @@ func TestKekPromoteBinaryEndToEnd(t *testing.T) {
 	}
 	before := dirListing(t, f.in.data)
 
-	code, out := run("--json")
+	code, out := run("--json", "--confirm-no-offhost-backup")
 	if code != ExitOK {
 		t.Fatalf("varlatchd admin kek promote = %d %s", code, out)
 	}
@@ -525,17 +671,294 @@ func TestKekPromoteBinaryEndToEnd(t *testing.T) {
 		t.Fatalf("data directory changed: %q -> %q", before, after)
 	}
 	// Run again: nothing to do.
-	if code, out := run(); code != ExitOK || !strings.Contains(out, "nothing to do") {
+	if code, out := run("--confirm-no-offhost-backup"); code != ExitOK || !strings.Contains(out, "nothing to do") {
 		t.Fatalf("second promote = %d %s", code, out)
 	}
 	// A symlinked root-kek-next is refused by the binary too.
 	if err := os.Symlink(f.in.kekFile, f.next); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := run("--abort"); code == ExitOK || !strings.Contains(out, "is a symlink, not a regular key file") {
+	if code, out := run("--abort", "--next-fingerprint", noNext); code == ExitOK || !strings.Contains(out, "is a symlink, not a regular key file") {
 		t.Fatalf("promote with a symlinked root-kek-next = %d %s", code, out)
 	}
 	unchanged(t, f.in.kekFile, f.k2, "root-kek after the refusal")
+}
+
+// TestKekPromoteRefusesOneFileUnderTwoNames: root_kek_file set to the
+// next key's name, or root-kek and root-kek-next hard links to one file,
+// would let promote remove the active key while both "hold" it.
+func TestKekPromoteRefusesOneFileUnderTwoNames(t *testing.T) {
+	f := newPromoteFixture(t)
+
+	t.Run("root_kek_file is root-kek-next", func(t *testing.T) {
+		f.set(t, nil, f.k2)
+		cfg := *f.cfg
+		cfg.RootKEKFile = f.next
+		for _, args := range [][]string{{"--confirm-no-offhost-backup"}, {"--abort", "--next-fingerprint", f.fingerprint(t)}} {
+			code, out, errOut := f.promoteRaw(t, &cfg, args...)
+			if code == ExitOK || !strings.Contains(errOut, "root_kek_file is "+f.next+", the name a rotation's next key takes: nothing was changed") {
+				t.Fatalf("promote %v = %d out=%q err=%q, want a refusal", args, code, out, errOut)
+			}
+			if len(f.trace) != 0 {
+				t.Fatalf("steps %q, want none", f.trace)
+			}
+			unchanged(t, f.next, f.k2, "the only key")
+		}
+	})
+
+	t.Run("hard links", func(t *testing.T) {
+		f.set(t, f.k2, nil)
+		if err := os.Link(f.in.kekFile, f.next); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"--confirm-no-offhost-backup"}, {"--abort", "--next-fingerprint", f.fingerprint(t)}} {
+			code, out, errOut := f.promoteRaw(t, f.cfg, args...)
+			if code == ExitOK || !strings.Contains(errOut, "are the same file (hard links to one inode): nothing was changed") {
+				t.Fatalf("promote %v = %d out=%q err=%q, want a refusal", args, code, out, errOut)
+			}
+			if len(f.trace) != 0 {
+				t.Fatalf("steps %q, want none", f.trace)
+			}
+			unchanged(t, f.in.kekFile, f.k2, "root-kek")
+			unchanged(t, f.next, f.k2, "root-kek-next")
+		}
+	})
+}
+
+// TestKekPromoteSerialized: promote, and the key file steps of a host's
+// finish and abort, take the key directory's lock before any check, and
+// refuse while another holds it; the rename target is checked again right
+// before the rename.
+func TestKekPromoteSerialized(t *testing.T) {
+	f := newPromoteFixture(t)
+	dir := filepath.Dir(f.in.kekFile)
+
+	t.Run("promote refuses while the lock is held", func(t *testing.T) {
+		f.set(t, f.k1, f.k2)
+		release := holdKeyDirLock(t, dir)
+		for _, args := range [][]string{nil, {"--abort", "--next-fingerprint", f.fingerprint(t)}} {
+			code, out, errOut := f.promote(t, args...)
+			if code == ExitOK || !strings.Contains(errOut, "holds the lock on the key directory); nothing was changed") {
+				t.Fatalf("promote %v under another's lock = %d out=%q err=%q, want a refusal", args, code, out, errOut)
+			}
+			if len(f.trace) != 0 {
+				t.Fatalf("steps %q, want none", f.trace)
+			}
+			unchanged(t, f.in.kekFile, f.k1, "root-kek")
+			unchanged(t, f.next, f.k2, "root-kek-next")
+		}
+		release()
+		if code, out, errOut := f.promote(t); code != ExitOK {
+			t.Fatalf("promote once the lock is free = %d out=%q err=%q", code, out, errOut)
+		}
+		f.promoted(t, "promote")
+	})
+
+	t.Run("host finish and abort take the same lock", func(t *testing.T) {
+		t.Setenv(keyenv.ImageMarker, "")
+		f.set(t, f.k1, f.k2)
+		holdKeyDirLock(t, dir)
+		var out, errBuf bytes.Buffer
+		if code := runKekRotateFinish(f.cfg, f.in.conf, []string{"--confirm-no-offhost-backup"}, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "holds the lock on the key directory") {
+			t.Fatalf("host finish under another's lock = %d out=%q err=%q, want a refusal", code, out.String(), errBuf.String())
+		}
+		unchanged(t, f.in.kekFile, f.k1, "root-kek after finish")
+		unchanged(t, f.next, f.k2, "root-kek-next after finish")
+		stray := []byte(hex.EncodeToString(envelope.GenerateKey()) + "\n")
+		f.set(t, f.k2, stray)
+		out.Reset()
+		errBuf.Reset()
+		if code := runKekRotateAbort(f.cfg, f.in.conf, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "holds the lock on the key directory") {
+			t.Fatalf("host abort under another's lock = %d out=%q err=%q, want a refusal", code, out.String(), errBuf.String())
+		}
+		unchanged(t, f.in.kekFile, f.k2, "root-kek after abort")
+		unchanged(t, f.next, stray, "root-kek-next after abort")
+		if len(f.trace) != 0 {
+			t.Fatalf("steps %q, want none", f.trace)
+		}
+	})
+
+	t.Run("root-kek changed before the rename", func(t *testing.T) {
+		f.set(t, f.k1, f.k2)
+		other := []byte(hex.EncodeToString(envelope.GenerateKey()) + "\n")
+		f.hookHost.afterWriteNew = func() error {
+			// What a writer that takes no lock does between the copy and
+			// the rename.
+			if err := os.Remove(f.in.kekFile); err != nil {
+				return err
+			}
+			return os.WriteFile(f.in.kekFile, other, 0o400)
+		}
+		code, out, errOut := f.promote(t)
+		if code == ExitOK || !strings.Contains(errOut, f.in.kekFile+" changed since this command read it: it was not replaced") {
+			t.Fatalf("promote with root-kek changed before the rename = %d out=%q err=%q, want a refusal", code, out, errOut)
+		}
+		if slices.ContainsFunc(f.trace, func(s string) bool { return strings.HasPrefix(s, "rename ") }) {
+			t.Fatalf("steps %q, want no rename", f.trace)
+		}
+		unchanged(t, f.in.kekFile, other, "root-kek")
+		unchanged(t, f.next, f.k2, "root-kek-next")
+		if staged := kek.StagedFiles(f.in.kekFile); len(staged) != 0 {
+			t.Fatalf("staged copies: %v, want the copy removed", staged)
+		}
+	})
+}
+
+// TestKekPromoteBackupGate: promote finishing a rotation (root-kek-next
+// holds the active version) checks the backup as `rotate finish` does; with
+// --abort it refuses a rotation that switched.
+func TestKekPromoteBackupGate(t *testing.T) {
+	f := newPromoteFixture(t)
+	for _, state := range [][2][]byte{{f.k1, f.k2}, {f.k2, f.k2}} {
+		f.set(t, state[0], state[1])
+		// No off-host destination: the confirmation, as finish asks it.
+		code, out, errOut := f.promoteRaw(t, f.cfg)
+		if code == ExitOK || !strings.Contains(errOut, "no off-host backup destination is configured; pass --confirm-no-offhost-backup") {
+			t.Fatalf("promote without the confirmation = %d out=%q err=%q, want a refusal", code, out, errOut)
+		}
+		// An off-host destination with no verified archive delivered.
+		cfg := *f.cfg
+		cfg.BackupDestinationsFile, cfg.BackupDestination = filepath.Join(t.TempDir(), "destinations"), "offsite"
+		code, out, errOut = f.promoteRaw(t, &cfg, "--confirm-no-offhost-backup")
+		if code == ExitOK || !strings.Contains(errOut, "no verified backup archive under Root KEK version 2 has been delivered to offsite") {
+			t.Fatalf("promote with no delivered archive = %d out=%q err=%q, want a refusal", code, out, errOut)
+		}
+		if len(f.trace) != 0 {
+			t.Fatalf("steps %q, want none", f.trace)
+		}
+		unchanged(t, f.in.kekFile, state[0], "root-kek")
+		unchanged(t, f.next, state[1], "root-kek-next")
+	}
+	// --abort on a switched rotation: root-kek holds the retired version.
+	f.set(t, f.k1, f.k2)
+	code, out, errOut := f.abort(t)
+	if code == ExitOK || !strings.Contains(errOut, "holds Root KEK version 1 (retired), not the active version 2: the rotation has switched") {
+		t.Fatalf("promote --abort after the switch = %d out=%q err=%q, want a refusal", code, out, errOut)
+	}
+	unchanged(t, f.in.kekFile, f.k1, "root-kek")
+	unchanged(t, f.next, f.k2, "root-kek-next")
+	// Leftovers alone (nothing finishes): no backup check.
+	f.set(t, f.k2, nil)
+	if err := os.WriteFile(f.in.kekFile+".new", f.k2, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := f.promoteRaw(t, f.cfg); code != ExitOK {
+		t.Fatalf("promote removing a leftover = %d out=%q err=%q", code, out, errOut)
+	}
+	f.promoted(t, "promote")
+}
+
+// TestKekPromoteAbortBoundToAbortedKey: the `promote --abort` that image
+// abort prints removes root-kek-next only while it is the file abort read:
+// run again after a fresh key was made for the next rotation, it refuses
+// and keeps that key.
+func TestKekPromoteAbortBoundToAbortedKey(t *testing.T) {
+	t.Setenv(keyenv.ImageMarker, "1")
+	in := newInstall(t, "")
+	r := start(t, in)
+	r.stop(t)
+	cfg := loadConfig(t, in)
+	nextPath := cfg.NextRootKEKFile()
+	aborted := []byte(hex.EncodeToString(envelope.GenerateKey()) + "\n")
+	if err := os.WriteFile(nextPath, aborted, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	if code := runKekRotateBegin(cfg, in.conf, []string{"--confirm-escrow"}, nil, &out, &errBuf); code != ExitOK {
+		t.Fatalf("image begin = %d err=%q", code, errBuf.String())
+	}
+	out.Reset()
+	if code := runKekRotateAbort(cfg, in.conf, nil, &out, &errBuf); code != ExitOK {
+		t.Fatalf("image abort = %d err=%q", code, errBuf.String())
+	}
+	m := regexp.MustCompile(`admin kek promote --abort --next-fingerprint ([0-9a-f]{32})`).FindStringSubmatch(out.String())
+	if m == nil || m[1] != nextFingerprint(installationID(t, cfg), aborted) {
+		t.Fatalf("image abort output = %q, want promote --abort bound to the aborted key", out.String())
+	}
+	promote := func(fp string) (int, string) {
+		t.Helper()
+		var o, e bytes.Buffer
+		code := runKekPromote(cfg, []string{"--abort", "--next-fingerprint", fp}, &o, &e)
+		return code, e.String()
+	}
+	// A fresh key made since for the next rotation: kept.
+	fresh := []byte(hex.EncodeToString(envelope.GenerateKey()) + "\n")
+	if err := os.Remove(nextPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nextPath, fresh, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	for _, fp := range []string{m[1], noNext} {
+		if code, errOut := promote(fp); code == ExitOK || !strings.Contains(errOut, "it may be a key made since for a new rotation, so it was kept and nothing was changed") {
+			t.Fatalf("saved promote --abort (%s) on a fresh key = %d err=%q, want a refusal", fp, code, errOut)
+		}
+		unchanged(t, nextPath, fresh, "the fresh key")
+	}
+	// The aborted key itself: removed.
+	if err := os.Remove(nextPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nextPath, aborted, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if code, errOut := promote(m[1]); code != ExitOK {
+		t.Fatalf("promote --abort on the aborted key = %d err=%q", code, errOut)
+	}
+	assertAbsent(t, nextPath, "the aborted key")
+}
+
+// TestKekRotateImageBeginRefusesIrregularLeftover: image begin goes on past
+// a leftover copy only when it is a regular file; anything else (which
+// promote would refuse at the end) refuses begin, naming how to remove it.
+func TestKekRotateImageBeginRefusesIrregularLeftover(t *testing.T) {
+	t.Setenv(keyenv.ImageMarker, "1")
+	in := newInstall(t, "")
+	r := start(t, in)
+	r.stop(t)
+	cfg := loadConfig(t, in)
+	if err := os.WriteFile(cfg.NextRootKEKFile(), []byte(hex.EncodeToString(envelope.GenerateKey())+"\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(in.kekFile)
+	for _, c := range []struct{ name, kind, rm string }{
+		{"root-kek.new", "symlink", "sudo rm -- /srv/varlatch/keys/root-kek.new"},
+		{filepath.Base(kek.StagedPrefix(in.kekFile)) + "x", "FIFO", "sudo rm -- /srv/varlatch/keys/" + filepath.Base(kek.StagedPrefix(in.kekFile)) + "x"},
+		{"root-kek.new", "directory", "sudo rm -r -- /srv/varlatch/keys/root-kek.new"},
+	} {
+		p := filepath.Join(dir, c.name)
+		var err error
+		switch c.kind {
+		case "symlink":
+			err = os.Symlink(in.kekFile, p)
+		case "FIFO":
+			err = syscall.Mkfifo(p, 0o600)
+		default:
+			err = os.Mkdir(p, 0o700)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out, errBuf bytes.Buffer
+		code := runKekRotateBegin(cfg, in.conf, []string{"--confirm-escrow"}, nil, &out, &errBuf)
+		if code == ExitOK || !strings.Contains(errBuf.String(), p+" is a") || !strings.Contains(errBuf.String(), "not a regular file") || !strings.Contains(errBuf.String(), c.rm) {
+			t.Fatalf("image begin with a %s leftover = %d out=%q err=%q, want a refusal naming %q", c.kind, code, out.String(), errBuf.String(), c.rm)
+		}
+		if pending, _ := rotationRows(t, cfg, 2); pending != 0 {
+			t.Fatalf("pending rows after the refusal = %d, want 0", pending)
+		}
+		if err := os.RemoveAll(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A regular leftover: begin goes on (promote removes it at the end).
+	if err := os.WriteFile(in.kekFile+".new", []byte("partial"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	if code := runKekRotateBegin(cfg, in.conf, []string{"--confirm-escrow"}, nil, &out, &errBuf); code != ExitOK {
+		t.Fatalf("image begin with a regular leftover = %d err=%q", code, errBuf.String())
+	}
 }
 
 func dirListing(t *testing.T, dir string) []string {

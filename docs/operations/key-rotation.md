@@ -268,18 +268,34 @@ deployment:
 
    ```sh
    docker run --rm --user 65532:65532 --network none --read-only \
-     -v "/srv/varlatch/keys":/keys \
-     -v "/srv/varlatch/data":/var/lib/varlatch:ro \
-     -v "/srv/varlatch/varlatchd.conf":/etc/varlatch/varlatchd.conf:ro \
+     --mount type=bind,source='/srv/varlatch/keys',target=/keys \
+     --mount type=bind,source='/srv/varlatch/data',target=/var/lib/varlatch,readonly \
+     --mount type=bind,source='/srv/varlatch/varlatchd.conf',target=/etc/varlatch/varlatchd.conf,readonly \
      ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek promote
    ```
 
-   The quoted paths are the host paths: use your deployment's, inside the
-   quotes. Use the image your deployment runs, by digest: `docker inspect -f
-   '{{.Config.Image}}' <container>` prints it. Then start the container again.
+   The single-quoted paths are the host paths: use your deployment's, inside
+   the quotes (the shell expands nothing there). A host path that contains a
+   single quote, a comma or a newline is not supported: move or link it to a
+   plain path first. Use the image your deployment runs, by digest:
+   `docker inspect -f '{{index .RepoDigests 0}}' "$(docker inspect -f
+   '{{.Image}}' <container>)"` prints it (if `docker inspect -f
+   '{{.Config.Image}}' <container>` already shows an `@sha256:` reference,
+   use that). Then start the container again.
 
-   `promote` changes nothing unless the database is `idle` with no rotation
-   in flight. It reads the active version N+1 and its canary from the
+   With no off-host backup destination configured, the command `finish`
+   prints ends in `admin kek promote --confirm-no-offhost-backup`: `promote`
+   checks the backup again exactly as `finish` did (a verified archive under
+   version N+1 delivered to your destination, or that confirmation) before
+   it replaces `root-kek`, and refuses, changing nothing, without it.
+
+   `promote` runs only in the container image, and only while `varlatchd` is
+   stopped: `varlatchd` holds a lock on `varlatchd.lock` in the data
+   directory for as long as it runs, and `promote` refuses while that lock is
+   held (it holds it itself until it ends, so the container cannot start
+   meanwhile). It also refuses while another `promote` holds its lock on the
+   keys directory. It changes nothing unless the database is `idle` with no
+   rotation in flight. It reads the active version N+1 and its canary from the
    database (opened read-only) and checks every key against it. It refuses,
    changing nothing, when `root-kek`, `root-kek-next`, `root-kek.new` or a
    staged copy is a symlink, a directory or a FIFO (it never follows a
@@ -349,8 +365,9 @@ The same form runs `admin kek rotate abort` (see
 [Aborting before the switch](#aborting-before-the-switch)): run `abort` this
 way only while the container is stopped. `admin kek promote` (step 8 above)
 is the one command that mounts `/keys` read-write, and it mounts the data
-directory read-only. `docker inspect -f '{{.Config.Image}}' <container>`
-shows the image the container was created from.
+directory read-only. `docker inspect -f '{{index .RepoDigests 0}}'
+"$(docker inspect -f '{{.Image}}' <container>)"` shows the digest of the
+image the container was created from.
 
 #### Recovering a key from escrow in the image
 
@@ -404,9 +421,17 @@ Both check the recovered key against the installation's canary and print
 which Root KEK version it is. Check the recovered key itself before you
 install it, with `admin kek verify --file /out/root-kek` in the same kind of
 one-off container (mount `"$dir/out":/out:ro`; the recovery steps below show
-it). Only if that check fails is the recovered key wrong (it is not the
-version you need): then remove it with `sudo shred -u "$dir/out/root-kek"`.
-When it passes, install it into your host keys directory with the owner and
+it). Only a positive mismatch says the recovered key is wrong: `kek verify`
+exits with status 3 and prints `KEK verification failed: the key does not
+match this installation (exit status 3).` when the file holds a key, the
+database was read, and the key opens none of the installation's Root KEK
+versions. Then remove it with `sudo shred -u "$dir/out/root-kek"`. Any other
+failure (exit status 1, or a Docker error: the database or the file could
+not be read, or the file holds no key) says nothing about the key: keep
+every file, fix the cause, and run the check again. If it prints `KEK backup
+matches Root KEK version M (...)`, it is another version's key: do not
+install it in place of the active key, and keep it (it may be the copy that
+an archive made under version M needs). When it passes, install it into your host keys directory with the owner and
 mode of `root-kek`, under the name the step you are following asks for (for
 the recovery steps below, `/srv/varlatch/keys/root-kek-next.restore`):
 
@@ -473,23 +498,29 @@ sudo varlatchd admin kek rotate abort
   Either way, `abort` then prints the one-off container that removes
   `root-kek-next` (it holds the aborted key) in your host keys directory:
   `admin kek promote --abort`, the command of step 8 of the image steps with
-  `--abort`. Stop the container, run it on the host, then start the container
-  so `varlatchd` runs on version N alone:
+  `--abort` and the fingerprint of the `root-kek-next` that `abort` read.
+  Stop the container, run it on the host, then start the container so
+  `varlatchd` runs on version N alone:
 
   ```sh
   docker run --rm --user 65532:65532 --network none --read-only \
-    -v "/srv/varlatch/keys":/keys \
-    -v "/srv/varlatch/data":/var/lib/varlatch:ro \
-    -v "/srv/varlatch/varlatchd.conf":/etc/varlatch/varlatchd.conf:ro \
-    ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek promote --abort
+    --mount type=bind,source='/srv/varlatch/keys',target=/keys \
+    --mount type=bind,source='/srv/varlatch/data',target=/var/lib/varlatch,readonly \
+    --mount type=bind,source='/srv/varlatch/varlatchd.conf',target=/etc/varlatch/varlatchd.conf,readonly \
+    ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek promote --abort --next-fingerprint <fingerprint>
   ```
 
   It does what step 8's `promote` does, with one difference: it removes a
   `root-kek-next` that does not hold the active version (without `--abort`,
-  `promote` keeps such a file and refuses). It checks first that the
-  database has no rotation in flight and that `root-kek` holds version N
-  (read now), so run later, after a new rotation put a fresh key in
-  `root-kek-next`, it refuses and removes nothing. If `root-kek-next` is
+  `promote` keeps such a file and refuses). It removes only the file `abort`
+  read: `<fingerprint>` (printed by `abort`; `none` when it found no
+  `root-kek-next`) is a digest of that file salted with the installation ID,
+  and `promote --abort` refuses, removing nothing, when `root-kek-next` is
+  any other file. So a saved command run again later, after you made a
+  fresh key in `root-kek-next` for the next rotation, keeps that key. It
+  also checks first that the database has no rotation in flight and that
+  `root-kek` holds version N (read now), and refuses when `root-kek` holds a
+  retired version (the rotation switched: run `finish` instead). If `root-kek-next` is
   already gone, `abort` says so and prints no command. If neither `root-kek`
   nor `root-kek-next` holds version N, `abort` prints no command and says so;
   recover version N from your escrow with the recovery steps below.
@@ -571,10 +602,14 @@ sudo varlatchd admin kek rotate abort
      sudo varlatchd admin kek verify --file /etc/varlatch/root-kek-next.restore
      ```
 
-     It must print `KEK backup matches this installation.` If it names a
-     Root KEK version instead, or fails, remove the staged file, then find
-     out whether the copy or its source is wrong before you remove anything
-     else:
+     It must print `KEK backup matches this installation.` If it fails with
+     any status other than 3 (the database or the file could not be read, or
+     the file holds no key), the check said nothing about the key: keep
+     every file, fix the cause, and run it again. If it names another Root
+     KEK version, or exits with status 3 and prints `KEK verification
+     failed: the key does not match this installation (exit status 3).`,
+     the staged file is not version N: remove it, then find out whether the
+     copy or its source is wrong before you remove anything else:
 
      ```sh
      sudo shred -u /etc/varlatch/root-kek-next.restore
@@ -585,14 +620,17 @@ sudo varlatchd admin kek rotate abort
        If it prints `KEK backup matches this installation.`, the source is
        version N and only the copy failed (for example the install was
        interrupted, or the disk was full): keep the source, fix the cause,
-       and stage it again (step 3). Only if the source itself does not
-       match (it is another version) remove it with
+       and stage it again (step 3). Only if the source itself is a positive
+       mismatch (exit status 3 with the line above) remove it with
        `sudo shred -u "$dir/root-kek-vN.escrow"` and bring another escrow
-       copy.
+       copy. If it names another Root KEK version, keep it (it is that
+       version's key) and bring another escrow copy for version N. On any
+       other failure keep it, fix the cause, and check it again.
      - Passphrase escrow or Shamir shares: `restore` and `combine` write
-       the recovered key straight to the staged file, so a mismatch means
-       that escrow holds another version: use another escrow (blob or set
-       of shares) for version N.
+       the recovered key straight to the staged file, so a positive
+       mismatch, or a match with another version, means that escrow holds
+       another version: use another escrow (blob or set of shares) for
+       version N.
 
      Never remove the source you staged from until the staged file itself
      passes this check.
@@ -665,19 +703,28 @@ sudo varlatchd admin kek rotate abort
       ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek verify --file /out/root-kek
     ```
 
-    Only if this does not print `KEK backup matches this installation.` is
-    the source itself wrong (another version): then remove it (and the
-    plain copy it came from) with `sudo shred -u "$dir/out/root-kek"
-    "$dir/root-kek-vN.escrow"` and use another escrow copy. When it matches,
+    It prints `KEK backup matches this installation.` when the source is
+    version N. Only a positive mismatch says the source is wrong: the
+    command exits with status 3 and prints `KEK verification failed: the
+    key does not match this installation (exit status 3).` Then remove it
+    (and the plain copy it came from) with `sudo shred -u "$dir/out/root-kek"
+    "$dir/root-kek-vN.escrow"` and use another escrow copy. If it names
+    another Root KEK version, do not install it and keep both files (they
+    are that version's key); use another escrow copy for version N. On any
+    other failure (exit status 1, or a Docker error: the database or the
+    file could not be read) remove nothing: fix the cause and run the check
+    again. When it matches,
     install it with the owner and mode of `root-kek`:
     `sudo install -m 400 -o 65532 -g 65532 "$dir/out/root-kek" /srv/varlatch/keys/root-kek-next.restore`.
   - Step 4: `varlatchd admin kek verify --file /keys/root-kek-next.restore`,
-    through `docker exec <container>` or the one-off form. If it does not
-    print `KEK backup matches this installation.`, the source passed its
-    check in step 3, so the install failed: remove only the installed copy
+    through `docker exec <container>` or the one-off form. If it exits with
+    status 3 (the positive mismatch line above) or names another version,
+    the source passed its check in step 3, so the install failed: remove
+    only the installed copy
     (`sudo shred -u /srv/varlatch/keys/root-kek-next.restore`), keep
     `$dir/out/root-kek`, fix the cause (for example the keys directory path,
-    its permissions, or free space), and install it again. Keep
+    its permissions, or free space), and install it again. On any other
+    failure remove nothing: fix the cause and run the check again. Keep
     `$dir/out/root-kek` until the installed copy passes this check.
   - Step 5: `sudo mv -T /srv/varlatch/keys/root-kek-next.restore /srv/varlatch/keys/root-kek-next`,
     then `rotate status` as above.

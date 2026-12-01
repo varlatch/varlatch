@@ -9,22 +9,56 @@ fixes.
 
 ### Server and Operations
 
+- `varlatchd admin kek verify` exits with status 3, printing `KEK
+  verification failed: the key does not match this installation (exit
+  status 3).`, only when the file holds a key, the database was read, and
+  the key opens none of the installation's Root KEK versions; every other
+  failure (the file or the database could not be read, the file holds no
+  key, the installation is not initialized) still exits 1. The recovery
+  steps in docs/operations/key-rotation.md and docs/self-hosting/operate.md
+  now remove a key file only on that positive mismatch and keep every file
+  on any other failure.
+- In the container image, `varlatchd admin kek rotate begin` refuses a
+  leftover `root-kek.new` or staged copy that is a symlink, a directory, a
+  FIFO or a device (which `admin kek promote` would refuse at the end of
+  the rotation), naming the entry and how to remove it on the host.
 - `varlatchd admin kek rotate begin` with `--out` or `--custody-method` as
   its last argument, with an empty value, or followed by another flag, is a
   usage error (exit 64) wherever it is parsed. `--out --json` no longer
   writes an escrow file named `--json`, and `--custody-method
   --confirm-escrow` no longer takes the flag as the method; called
   directly, a value-less flag could index past its arguments and crash.
-- New `varlatchd admin kek promote [--abort] [--json]` changes the key files
-  at the end of a rotation in the container image. In the image, `rotate
-  finish` and `abort` now print a `docker run ... admin kek promote` line
-  (`promote --abort` for abort) instead of a chain of shell commands: one
-  one-off container that mounts the host keys directory read-write for this
-  step only, and the data directory and the configuration read-only, with no
-  network. Its only substitutions are the host paths, inside quoted `-v`
-  arguments, and the deployed image digest (`docker inspect -f
-  '{{.Config.Image}}' <container>` prints it). `promote` runs only while the
-  database (opened read-only) is idle with no rotation in flight, and checks
+- New `varlatchd admin kek promote [--abort --next-fingerprint
+  <fingerprint|none>] [--confirm-no-offhost-backup] [--json]` changes the key
+  files at the end of a rotation in the container image. In the image,
+  `rotate finish` and `abort` now print a `docker run ... admin kek promote`
+  line (`promote --abort --next-fingerprint <fingerprint>` for abort) instead
+  of a chain of shell commands: one one-off container that mounts the host
+  keys directory read-write for this step only, and the data directory and
+  the configuration read-only, with no network. Its only substitutions are
+  the host paths, inside single quotes in `--mount
+  type=bind,source='<host path>',...` arguments (a host path with a single
+  quote, a comma or a newline is not supported), and the deployed image
+  digest (`docker inspect -f '{{index .RepoDigests 0}}' "$(docker inspect -f
+  '{{.Image}}' <container>)"` prints it). `promote` runs only in the image
+  (on a host it refuses and points to `rotate finish` and `rotate abort`),
+  and only while varlatchd is stopped: it refuses while the lock varlatchd
+  holds on `varlatchd.lock` in the data directory for its whole life is
+  held, and holds a shared lock on it until it ends. It takes an exclusive
+  lock on the keys directory before any check, as the key file steps of a
+  host's `rotate finish` and `rotate abort` now do, so two of them never
+  interleave; it re-reads `root-kek` right before renaming over it. It
+  refuses when `root_kek_file` is the next key's name (`root-kek-next`) or
+  when `root-kek` and `root-kek-next` are one file (hard links). When it
+  finishes a rotation (`root-kek-next` holds the active version) it checks
+  the backup as `rotate finish` does (the printed command carries
+  `--confirm-no-offhost-backup` when no off-host destination is configured).
+  `--abort` removes `root-kek-next` only while it is the file `rotate abort`
+  read (a salted fingerprint of it, printed by abort), so a saved command
+  run again later keeps a fresh key made for the next rotation, and it
+  refuses when `root-kek` holds a retired version (the rotation switched).
+  `promote` runs only while the database (opened read-only) is idle with no
+  rotation in flight, and checks
   every key it keeps or installs against the active Root KEK canary. It
   refuses a `root-kek`, `root-kek-next`, `root-kek.new` or staged copy that
   is a symlink, a directory or a FIFO (it opens key files with `O_NOFOLLOW`

@@ -360,13 +360,13 @@ func TestKekRotateImageFlow(t *testing.T) {
 	// directory and the configuration read-only, `admin kek promote`.
 	var want strings.Builder
 	want.WriteString("\n")
-	for _, l := range promoteCommandLines(loadConfig(t, in), in.conf, false) {
+	for _, l := range promoteCommandLines(loadConfig(t, in), in.conf, promoteRun{confirmNoOffhost: true}) {
 		want.WriteString("  " + l + "\n")
 	}
 	if !strings.Contains(out.String(), want.String()) {
 		t.Fatalf("image finish output = %q, want the promote command %q", out.String(), want.String())
 	}
-	for _, part := range []string{`-v "/srv/varlatch/keys":` + filepath.Dir(in.kekFile) + ` \`, `-v "/srv/varlatch/data":` + in.data + `:ro \`, `:ro \`, "--network none --read-only", "admin kek promote --config " + in.conf, "docker inspect -f '{{.Config.Image}}' <container>"} {
+	for _, part := range []string{"--mount type=bind,source='/srv/varlatch/keys',target=" + filepath.Dir(in.kekFile) + ` \`, "--mount type=bind,source='/srv/varlatch/data',target=" + in.data + `,readonly \`, "--network none --read-only", "admin kek promote --confirm-no-offhost-backup --config " + in.conf, "{{index .RepoDigests 0}}"} {
 		if !strings.Contains(out.String(), part) {
 			t.Fatalf("image finish output = %q, want %q", out.String(), part)
 		}
@@ -379,7 +379,7 @@ func TestKekRotateImageFlow(t *testing.T) {
 	// The operator stops the container and runs promote.
 	out.Reset()
 	errBuf.Reset()
-	if code := Admin([]string{"kek", "promote", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+	if code := Admin([]string{"kek", "promote", "--confirm-no-offhost-backup", "--config", in.conf}, &out, &errBuf); code != ExitOK {
 		t.Fatalf("promote = %d out=%q err=%q", code, out.String(), errBuf.String())
 	}
 	if got := readKeyHex(t, in.kekFile); !bytes.Equal(got, k2) {

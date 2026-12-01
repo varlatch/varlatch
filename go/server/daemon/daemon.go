@@ -83,6 +83,17 @@ const (
 	ExitConfig = 78
 )
 
+// `varlatchd admin kek verify`'s answer when the key is positively not this
+// installation's: it holds a key, the database was read, and the key opens
+// none of the installation's canaries (any Root KEK version). Only this
+// exit status (with this line on stderr) says the key is wrong; any other
+// failure exits 1 and says nothing about the key, so recovery steps remove
+// a key file only on this one.
+const (
+	ExitKeyMismatch = 3
+	KeyMismatchLine = "KEK verification failed: the key does not match this installation (exit status 3)."
+)
+
 // StopTimeout is how long a stop waits for requests in flight, within the
 // unit's TimeoutStopSec (30 s), leaving time for the writer to commit.
 const StopTimeout = 20 * time.Second

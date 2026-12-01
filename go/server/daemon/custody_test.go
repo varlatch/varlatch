@@ -81,6 +81,11 @@ func TestKeyCustodyCommands(t *testing.T) {
 		t.Errorf("kek created the database: %v", err)
 	}
 
+	// No database yet: a failure, but not a mismatch (exit 1, not 3).
+	if code, _, errOut := run("kek", "verify"); code != ExitFailure || strings.Contains(errOut, KeyMismatchLine) {
+		t.Errorf("verify before the database exists: %d %q, want exit 1 without the mismatch line", code, errOut)
+	}
+
 	r := start(t, in)
 	code, out, errOut = run("kek", "verify")
 	if code != ExitOK || out != "KEK backup matches this installation.\n" {
@@ -88,8 +93,18 @@ func TestKeyCustodyCommands(t *testing.T) {
 	}
 	wrong := filepath.Join(dir, "wrong")
 	os.WriteFile(wrong, []byte(hex.EncodeToString(envelope.GenerateKey())), 0o600)
-	if code, _, errOut := run("kek", "verify", "--file", wrong); code != ExitFailure || errOut != "KEK verification failed.\n" {
+	// A positive mismatch alone exits 3 with the mismatch line; a file that
+	// cannot be read, or holds no key, is a failure that says nothing
+	// about the key (exit 1).
+	if code, _, errOut := run("kek", "verify", "--file", wrong); code != ExitKeyMismatch || errOut != KeyMismatchLine+"\n" {
 		t.Errorf("verify a wrong key: %d %q", code, errOut)
+	}
+	notKey := filepath.Join(dir, "not-a-key")
+	os.WriteFile(notKey, []byte("half a key"), 0o600)
+	for _, f := range []string{filepath.Join(dir, "missing"), notKey} {
+		if code, _, errOut := run("kek", "verify", "--file", f); code != ExitFailure || strings.Contains(errOut, KeyMismatchLine) {
+			t.Errorf("verify %s: %d %q, want exit 1 without the mismatch line", f, code, errOut)
+		}
 	}
 	code, out, errOut = run("kek", "restore", "--in", filepath.Join(dir, "blob.json"), "--out", filepath.Join(dir, "restored2"), "--passphrase-file", pass)
 	if code != ExitOK || out != "restored KEK verified against the installation canary.\nKEK written to "+filepath.Join(dir, "restored2")+" (mode 0600).\n" ||
