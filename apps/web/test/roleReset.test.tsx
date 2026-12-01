@@ -42,11 +42,18 @@ const PASTED = "pasted-plain";
 const downloads = vi.hoisted(() => ({ files: [] as string[] }));
 /** The window's timers, fired by the tests: retries, degraded polls. */
 const clock = vi.hoisted(() => ({ timers: [] as { id: number; fn: () => void; ms: number }[], next: 1 }));
+/** The window's key listeners, so a test can press a key through them. */
+const keyboard = vi.hoisted(() => ({ listeners: [] as { fn: (e: unknown) => void; capture: boolean }[] }));
 await vi.hoisted(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const nothing = { addEventListener: () => {}, removeEventListener: () => {} };
   vi.stubGlobal("window", {
-    ...nothing,
+    addEventListener: (type: string, fn: (e: unknown) => void, capture?: boolean) => {
+      if (type === "keydown") keyboard.listeners.push({ fn, capture: capture === true });
+    },
+    removeEventListener: (type: string, fn: (e: unknown) => void, capture?: boolean) => {
+      if (type === "keydown") keyboard.listeners = keyboard.listeners.filter((l) => l.fn !== fn || l.capture !== (capture === true));
+    },
     scrollTo: () => {},
     dispatchEvent: () => true,
     setTimeout: (fn: () => void, ms = 0) => {
@@ -85,7 +92,9 @@ const server = vi.hoisted(() => ({
   permissionReads: 0,
   failPermissions: null as null | { status: number },
   holds: {} as Record<string, Promise<void>>,
-  stepUp: null as null | ((approval: unknown) => Promise<boolean>),
+  stepUp: null as null | ((approval: unknown, scope?: unknown) => Promise<boolean>),
+  metaFails: false,
+  pushes: 0,
 }));
 const ORGS = [
   { id: "org_a", slug: "acme", name: "Acme" },
@@ -136,7 +145,10 @@ const revision = (role: Role, id = "rev_1") =>
 const accessChanged = vi.fn();
 const cancelApproval = vi.fn(async () => undefined);
 const named: Record<string, (...args: never[]) => unknown> = {
-  meta: async () => ({ capabilities: ["organizations.permissions"] }),
+  meta: async () => {
+    if (server.metaFails) throw refused(503);
+    return { capabilities: ["organizations.permissions"] };
+  },
   listOrganizations: async () => ({ items: ORGS.filter((o) => server.roles[o.slug]) }),
   getOrganization: async (org: string) => {
     roleIn(org);
@@ -162,6 +174,7 @@ const named: Record<string, (...args: never[]) => unknown> = {
     return revision(roleIn(org));
   },
   pushContractRevision: async (org: string) => {
+    server.pushes += 1;
     const role = roleIn(org);
     if (!ACCESS[role].publish) throw refused();
     await gate("push");
@@ -198,9 +211,34 @@ const named: Record<string, (...args: never[]) => unknown> = {
 // Any other read (lists on the pages around): empty.
 const api = new Proxy(named, { get: (target, name: string) => target[name] ?? (async () => ({ items: [], nextCursor: null })) });
 
-const setStepUpHandler = (fn: ((approval: unknown) => Promise<boolean>) | null) => void (server.stepUp = fn);
-const session = { api, accessChanged, identityId: "idn_ada", signOut: () => {}, authEpoch: 0, accessEpoch: 0, setStepUpHandler };
-vi.mock("../src/lib/session", () => ({ useSession: () => session }));
+const setStepUpHandler = (fn: ((approval: unknown, scope?: unknown) => Promise<boolean>) | null) => void (server.stepUp = fn);
+/**
+ * The pages' client, as the session makes it for a view: a change that
+ * needs a step-up approval asks for it as part of the view its request
+ * started in (once the server answered, which a test may hold).
+ */
+const viewApi = (scope: unknown) =>
+  new Proxy(named, {
+    get: (target, name: string) =>
+      name === "stepUpChange"
+        ? async () => {
+            await gate("step-up");
+            return server.stepUp!(APPROVAL, scope);
+          }
+        : (target[name] ?? (async () => ({ items: [], nextCursor: null }))),
+  });
+const session = { api, accessChanged, identityId: "idn_ada", signOut: () => {}, authEpoch: 0, accessEpoch: 0, setStepUpHandler, viewApi };
+vi.mock("../src/lib/session", async () => {
+  const React = await import("react");
+  const { ViewApiContext } = await import("../src/lib/orgView");
+  return {
+    // As the real one: inside a view, its pages' client.
+    useSession: () => {
+      const pages = React.useContext(ViewApiContext);
+      return pages ? { ...session, api: pages } : session;
+    },
+  };
+});
 // Portals render in place: the test renderer has no DOM.
 vi.mock("react-dom", async (original) => ({ ...(await original<object>()), createPortal: (node: React.ReactNode) => node }));
 vi.mock("../src/lib/hotkeys", () => ({ useHotkeys: () => {}, modKey: () => "Ctrl" }));
@@ -219,6 +257,8 @@ vi.mock("../src/features/audit/WebhooksSection", () => ({ WebhooksSection: () =>
 vi.mock("../src/features/audit/useAuditNames", () => ({ useAuditNames: () => ({ names: {}, identities: [], identityById: new Map() }) }));
 
 import { Shell } from "../src/shell/Shell";
+import { useSession } from "../src/lib/session";
+import { Drawer } from "../src/components/Drawer";
 import { SseProvider } from "../src/lib/sseProvider";
 import { SseLiveUpdatesStatus } from "../src/components/LiveUpdatesStatus";
 import { DialogProvider, useConfirm } from "../src/components/Dialog";
@@ -379,6 +419,10 @@ function RevealPage() {
     <div>
       <button data-testid="reveal" onClick={() => void disclosure.reveal("development", ["TOKEN"]).catch(() => undefined)} />
       <p data-testid="revealed">{disclosure.shown("development", "TOKEN")?.value ?? "(masked)"}</p>
+      {/* The item's side panel, a portal outside the page. */}
+      <Drawer open={disclosure.isDisclosed("development", "TOKEN")} onClose={() => {}} title="TOKEN" data-testid="secret-drawer">
+        <p>{disclosure.shown("development", "TOKEN")?.value}</p>
+      </Drawer>
     </div>
   );
 }
@@ -397,13 +441,13 @@ function ConfirmPage() {
   const confirm = useConfirm();
   const contract = useContractItems(org!, "api");
   const bucket = contract.items[0]?.description ?? "";
+  const ask = () => confirm({ title: `Remove the bucket ${bucket}?`, tone: "danger", confirmLabel: "Remove" }).then((ok) => asked.confirm.push(ok));
   return (
-    <button
-      data-testid="ask"
-      onClick={() =>
-        void confirm({ title: `Remove the bucket ${bucket}?`, tone: "danger", confirmLabel: "Remove" }).then((ok) => asked.confirm.push(ok))
-      }
-    />
+    <>
+      <button data-testid="ask" onClick={() => void ask()} />
+      {/* Asks once a read it started lands: possibly after its view ended. */}
+      <button data-testid="ask-later" onClick={() => void gate("ask").then(ask)} />
+    </>
   );
 }
 
@@ -421,10 +465,16 @@ const APPROVAL = {
   expiresAt: "2099-12-01T10:02:00Z",
   approvedAt: null,
 } as unknown as Approval;
-/** A change that needs a step-up approval: the session's client asks the approval provider. */
+/** A change that needs a step-up approval: the view's client asks the approval provider. */
 function ApprovalPage() {
   useMountCount("approval");
-  return <button data-testid="change" onClick={() => void server.stepUp!(APPROVAL).then((ok) => asked.approval.push(ok))} />;
+  const { api: pages } = useSession();
+  return (
+    <button
+      data-testid="change"
+      onClick={() => void (pages as unknown as { stepUpChange: () => Promise<boolean> }).stepUpChange().then((ok) => asked.approval.push(ok))}
+    />
+  );
 }
 
 /** An EventSource the test drives. */
@@ -469,10 +519,15 @@ async function settle() {
   for (let i = 0; i < 12; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 }
 
-/** Fires the window's pending timers of at least `minMs` (a retry, the grace period, a poll). */
+/**
+ * Fires the window's pending timers from `minMs` up to a minute (a retry,
+ * the grace period, a poll), not longer ones such as re-masking revealed
+ * values after five minutes.
+ */
 async function fireTimers(minMs: number) {
-  const due = clock.timers.filter((t) => t.ms >= minMs);
-  clock.timers = clock.timers.filter((t) => t.ms < minMs);
+  const fires = (t: { ms: number }) => t.ms >= minMs && t.ms <= 60_000;
+  const due = clock.timers.filter(fires);
+  clock.timers = clock.timers.filter((t) => !fires(t));
   await act(async () => {
     for (const t of due) t.fn();
   });
@@ -484,6 +539,8 @@ async function open(path: string) {
   router = createMemoryRouter(
     [
       { path: "/", element: <p data-testid="home">home</p> },
+      // The account pages: the same shell, as a sibling route (app.tsx).
+      { element: <Shell />, children: [{ path: "/account", element: <p data-testid="account">account</p> }] },
       {
         path: "/o/:org",
         element: <Shell />,
@@ -529,6 +586,16 @@ async function ready() {
   await settle();
 }
 
+/** Role reads fail (the server is unreachable) until `back()`: one read, then the retry; the view is hidden after the second. */
+async function failReads() {
+  server.failPermissions = { status: 503 };
+  await membershipSignal();
+  await fireTimers(1);
+}
+function back() {
+  server.failPermissions = null;
+}
+
 async function membershipSignal() {
   events += 1;
   await act(async () => stream().emit("identity", { lastEventId: `evt_${events}`, domains: ["membership"] }));
@@ -560,12 +627,29 @@ function cached(org?: string): string {
 const orgView = () => byTestId("org-view")[0];
 const shown = () => orgView()?.props.style.display === "contents" && orgView()?.props.inert === false;
 const click = (id: string) => act(async () => void byTestId(id)[0]!.props.onClick());
+/** Presses a key through the window's listeners: capture first, then bubble, as a browser does. */
+async function press(key: string, mods: { ctrlKey?: boolean; metaKey?: boolean } = {}) {
+  let stopped = false;
+  const event = { key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods, preventDefault() {}, stopPropagation: () => void (stopped = true) };
+  await act(async () => {
+    for (const phase of [true, false]) {
+      for (const l of keyboard.listeners.filter((x) => x.capture === phase)) {
+        if (stopped) return;
+        l.fn(event);
+      }
+    }
+  });
+  await settle();
+}
 
 beforeEach(() => {
   server.roles = { acme: "admin", beta: "admin" };
   server.permissionReads = 0;
   server.failPermissions = null;
   server.holds = {};
+  server.metaFails = false;
+  server.pushes = 0;
+  keyboard.listeners = [];
   sources = [];
   reconnects = [];
   clock.timers = [];
@@ -946,11 +1030,10 @@ describe.each(DEMOTIONS)("from $from to $to, with the page loaded", ({ from, to 
     expect(mounts.values).toBe(2);
   });
 
-  it("hides the view while a read fails, and resets it when the next read finds the new role", async () => {
+  it("hides the view while reads fail, and resets it when the next read finds the new role", async () => {
     await open("values/development");
     await ready();
-    server.failPermissions = { status: 503 };
-    await membershipSignal();
+    await failReads();
     expect(shown()).toBe(false);
     expect(byTestId("role-view-unresolved")).toHaveLength(1);
     server.failPermissions = null;
@@ -959,6 +1042,25 @@ describe.each(DEMOTIONS)("from $from to $to, with the page loaded", ({ from, to 
     expect(mounts.values).toBe(2);
     expect(shown()).toBe(true);
     expect(rendered()).not.toContain(before);
+  });
+});
+
+describe("promoted from member to admin", () => {
+  it("withdraws a step-up approval that a request of the old view asks for after the reset", async () => {
+    server.roles.acme = "member";
+    await open("approval");
+    await ready();
+    const land = hold("step-up");
+    // The request started in the member's view; the server asks for an approval only later.
+    await click("change");
+    server.roles.acme = "admin";
+    await membershipSignal();
+    expect(mounts.approval).toBe(2);
+    await act(async () => land());
+    await settle();
+    expect(asked.approval).toEqual([false]);
+    expect(cancelApproval).toHaveBeenCalledWith("apr_1");
+    expect(byTestId("approval-dialog")).toHaveLength(0);
   });
 });
 
@@ -988,7 +1090,8 @@ describe("downloads check the view they were started in", () => {
       land();
     });
     await settle();
-    expect(byTestId("export-dialog")).toHaveLength(1);
+    // Still mounted (the view ended, its dialog no longer rendered): only the guard stands in the way.
+    expect(root!.root.findAllByType(ExportDialog)).toHaveLength(1);
     expect(downloads.files).toEqual([]);
   });
 });
@@ -1022,8 +1125,7 @@ describe("a role that stays the same", () => {
     await ready();
     await click("edit-API_URL");
     await act(async () => byTestId("cell-editor")[0]!.props.onBlur());
-    server.failPermissions = { status: 503 };
-    await membershipSignal();
+    await failReads();
     // Hidden and inert, still mounted: nothing to see or reach.
     expect(shown()).toBe(false);
     expect(byTestId("role-view-unresolved")).toHaveLength(1);
@@ -1032,11 +1134,118 @@ describe("a role that stays the same", () => {
     await fireTimers(1);
     expect(server.permissionReads).toBe(reads + 1);
     expect(shown()).toBe(false);
-    server.failPermissions = null;
+    back();
     await fireTimers(1);
     expect(shown()).toBe(true);
     expect(mounts.editor).toBe(1);
     expect(byTestId("draft")).toHaveLength(1);
+  });
+
+  it("keeps a shown view through one failed read", async () => {
+    await open("values/development");
+    await ready();
+    server.failPermissions = { status: 503 };
+    await membershipSignal();
+    expect(shown()).toBe(true);
+    expect(byTestId("role-view-unresolved")).toHaveLength(0);
+    back();
+    await fireTimers(1);
+    expect(shown()).toBe(true);
+    expect(mounts.values).toBe(1);
+  });
+
+  it("while hidden, renders none of the view's drawers and confirmations, and shows them again after", async () => {
+    await open("reveal");
+    await ready();
+    await click("reveal");
+    await settle();
+    expect(byTestId("secret-drawer")).toHaveLength(1);
+    await failReads();
+    expect(byTestId("secret-drawer")).toHaveLength(0);
+    back();
+    await fireTimers(1);
+    expect(byTestId("secret-drawer")).toHaveLength(1);
+    expect(mounts.reveal).toBe(1);
+
+    await go("/o/acme/confirm");
+    await click("ask");
+    expect(byTestId("confirm-dialog")).toHaveLength(1);
+    await failReads();
+    expect(byTestId("confirm-dialog")).toHaveLength(0);
+    expect(asked.confirm).toEqual([]);
+    back();
+    await fireTimers(1);
+    expect(byTestId("confirm-dialog")).toHaveLength(1);
+  });
+
+  it("while hidden, Ctrl+S publishes nothing from the Contract editor; shown again, it does", async () => {
+    await open("contract");
+    await ready();
+    const description = () => hosts().filter((n) => n.props["aria-label"] === "Description of API_URL" && n.type === "input");
+    await act(async () => description()[0]!.props.onChange({ target: { value: UNSAVED } }));
+    await failReads();
+    await press("s", { ctrlKey: true });
+    await press("s", { metaKey: true });
+    expect(server.pushes).toBe(0);
+    back();
+    await fireTimers(1);
+    await press("s", { ctrlKey: true });
+    expect(server.pushes).toBe(1);
+  });
+
+  it("shows an Organization it comes back to at once when its role is trusted, and reads it again", async () => {
+    await open("values/development");
+    await ready();
+    await go("/o/beta/values/development");
+    expect(mounts.values).toBe(2);
+    const landRole = hold("permissions");
+    await go("/o/acme/values/development");
+    // No wait: shown while the role is read again.
+    expect(byTestId("role-view-pending")).toHaveLength(0);
+    expect(shown()).toBe(true);
+    expect(mounts.values).toBe(3);
+    await act(async () => landRole());
+    await settle();
+    expect(mounts.values).toBe(3);
+  });
+
+  it("asks the role when the server's capabilities could not be read, and keeps the view when they can again", async () => {
+    server.metaFails = true;
+    await open("values/development");
+    expect(mounts.values).toBe(1);
+    const reads = server.permissionReads;
+    expect(reads).toBeGreaterThan(0);
+    server.metaFails = false;
+    await act(async () => void qc.refetchQueries({ queryKey: ["meta"] }));
+    await settle();
+    expect(mounts.values).toBe(1);
+    expect(shown()).toBe(true);
+  });
+
+  it("ends the view when the shell leaves the Organization: an export landing later is not written", async () => {
+    await open("audit");
+    await ready();
+    const land = hold("audit");
+    await click("audit-export");
+    await go("/account");
+    expect(byTestId("account")).toHaveLength(1);
+    await act(async () => land());
+    await settle();
+    expect(downloads.files).toEqual([]);
+  });
+
+  it("answers cancel at once to a confirmation its view asks for after it ended", async () => {
+    await open("confirm");
+    await ready();
+    const land = hold("ask");
+    await click("ask-later");
+    server.roles.acme = "member";
+    await membershipSignal();
+    expect(mounts.confirm).toBe(2);
+    await act(async () => land());
+    await settle();
+    expect(asked.confirm).toEqual([false]);
+    expect(byTestId("confirm-dialog")).toHaveLength(0);
   });
 
   it("leaves an Organization the caller lost, when the read says so before the stream opened", async () => {

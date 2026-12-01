@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
-import { activeViewScope } from "../lib/orgView";
+import { InScope, activeViewScope, useViewScope, useViewVisible, type ViewScope } from "../lib/orgView";
 import { createPortal } from "react-dom";
 import { Check, TriangleAlert, X } from "lucide-react";
 import { Button, IconButton, Input, cn } from "./ui";
@@ -44,9 +44,12 @@ export function Dialog({
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
+  // Not rendered, and deaf to keys, while its Organization view is hidden (lib/orgView.ts).
+  const visible = useViewVisible();
+  const shown = open && visible;
 
   useEffect(() => {
-    if (!open) return;
+    if (!shown) return;
     restoreRef.current = document.activeElement as HTMLElement | null;
     // Focus the first focusable control that is not the close button.
     const t = window.setTimeout(() => {
@@ -63,10 +66,10 @@ export function Dialog({
       window.clearTimeout(t);
       restoreRef.current?.focus?.();
     };
-  }, [open]);
+  }, [shown]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!shown) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && dismissable) {
         e.stopPropagation();
@@ -93,9 +96,9 @@ export function Dialog({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, dismissable, onClose]);
+  }, [shown, dismissable, onClose]);
 
-  if (!open) return null;
+  if (!shown) return null;
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto p-4 pt-[10vh]">
       <div
@@ -168,81 +171,97 @@ export type PromptOptions = {
   validate?: ((value: string) => string | null) | undefined;
 };
 
-type DialogRequest =
+type DialogRequest = (
   | { kind: "confirm"; options: ConfirmOptions; resolve: (ok: boolean) => void }
-  | { kind: "prompt"; options: PromptOptions; resolve: (value: string | null) => void };
+  | { kind: "prompt"; options: PromptOptions; resolve: (value: string | null) => void }
+) & { scope?: ViewScope | undefined };
 
 const DialogContext = createContext<{
-  confirm: (o: ConfirmOptions) => Promise<boolean>;
-  prompt: (o: PromptOptions) => Promise<string | null>;
+  confirm: (o: ConfirmOptions, scope?: ViewScope) => Promise<boolean>;
+  prompt: (o: PromptOptions, scope?: ViewScope) => Promise<string | null>;
 } | null>(null);
 
 export function DialogProvider({ children }: { children: React.ReactNode }) {
   const [request, setRequest] = useState<DialogRequest | null>(null);
   /**
-   * A request belongs to the Organization view on screen when it is asked
-   * (lib/orgView.ts): when that view ends, for instance on a change of the
-   * caller's role, the dialog goes away and answers as cancelled.
+   * A request belongs to the Organization view that asked (useConfirm binds
+   * the asking component's), else the one on screen (lib/orgView.ts): when
+   * that view ends, for instance on a change of the caller's role, the
+   * dialog goes away and answers as cancelled.
    */
-  const ask = useCallback(<T,>(make: (resolve: (value: T) => void) => DialogRequest, cancelled: T) => {
+  const ask = useCallback(<T,>(make: (resolve: (value: T) => void) => DialogRequest, cancelled: T, from?: ViewScope) => {
+    const scope = from ?? activeViewScope() ?? undefined;
+    // Asked by a view that has ended: cancelled at once, never shown.
+    if (scope && !scope.alive) return Promise.resolve(cancelled);
     return new Promise<T>((resolve) => {
       let off = () => {};
       const once = (value: T) => {
         off();
         resolve(value);
       };
-      const req = make(once);
-      off = activeViewScope()?.onEnd(() => {
-        once(cancelled);
-        setRequest((r) => (r === req ? null : r));
-      }) ?? (() => {});
+      const req: DialogRequest = { ...make(once), scope };
+      off =
+        scope?.onEnd(() => {
+          once(cancelled);
+          setRequest((r) => (r === req ? null : r));
+        }) ?? (() => {});
       setRequest(req);
     });
   }, []);
   const confirm = useCallback(
-    (options: ConfirmOptions) => ask<boolean>((resolve) => ({ kind: "confirm", options, resolve }), false),
+    (options: ConfirmOptions, scope?: ViewScope) => ask<boolean>((resolve) => ({ kind: "confirm", options, resolve }), false, scope),
     [ask],
   );
   const prompt = useCallback(
-    (options: PromptOptions) => ask<string | null>((resolve) => ({ kind: "prompt", options, resolve }), null),
+    (options: PromptOptions, scope?: ViewScope) => ask<string | null>((resolve) => ({ kind: "prompt", options, resolve }), null, scope),
     [ask],
   );
   const value = React.useMemo(() => ({ confirm, prompt }), [confirm, prompt]);
   return (
     <DialogContext.Provider value={value}>
       {children}
-      {request?.kind === "confirm" && (
-        <ConfirmDialog
-          options={request.options}
-          onDone={(ok) => {
-            request.resolve(ok);
-            setRequest(null);
-          }}
-        />
-      )}
-      {request?.kind === "prompt" && (
-        <PromptDialog
-          options={request.options}
-          onDone={(v) => {
-            request.resolve(v);
-            setRequest(null);
-          }}
-        />
+      {request && (
+        // In the view that asked: hidden with it while its role is read again.
+        <InScope scope={request.scope}>
+          {request.kind === "confirm" && (
+            <ConfirmDialog
+              options={request.options}
+              onDone={(ok) => {
+                request.resolve(ok);
+                setRequest(null);
+              }}
+            />
+          )}
+          {request.kind === "prompt" && (
+            <PromptDialog
+              options={request.options}
+              onDone={(v) => {
+                request.resolve(v);
+                setRequest(null);
+              }}
+            />
+          )}
+        </InScope>
       )}
     </DialogContext.Provider>
   );
 }
 
+/** Asks in the view of the component that calls it: an ended view's question is answered "cancel" at once. */
 export function useConfirm(): (o: ConfirmOptions) => Promise<boolean> {
   const ctx = useContext(DialogContext);
   if (!ctx) throw new Error("useConfirm outside DialogProvider");
-  return ctx.confirm;
+  const scope = useViewScope();
+  const confirm = ctx.confirm;
+  return useCallback((o: ConfirmOptions) => confirm(o, scope), [confirm, scope]);
 }
 
 export function usePrompt(): (o: PromptOptions) => Promise<string | null> {
   const ctx = useContext(DialogContext);
   if (!ctx) throw new Error("usePrompt outside DialogProvider");
-  return ctx.prompt;
+  const scope = useViewScope();
+  const prompt = ctx.prompt;
+  return useCallback((o: PromptOptions) => prompt(o, scope), [prompt, scope]);
 }
 
 function ConfirmDialog({ options, onDone }: { options: ConfirmOptions; onDone: (ok: boolean) => void }) {

@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Lock, MoreHorizontal, Plus, RotateCcw, ShieldAlert, Trash2, Undo2 } from "lucide-react";
 import type { ContractRevision, Tier } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
+import { useViewActive } from "../../lib/orgView";
 import { modKey } from "../../lib/hotkeys";
 import { Dialog } from "../../components/Dialog";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
@@ -102,6 +103,7 @@ export function ManagedContractEditor({
   onPublished: () => Promise<unknown>;
 }) {
   const { api } = useSession();
+  const viewActive = useViewActive();
   const toast = useToast();
   const [rows, setRows] = useState<DraftRow[]>(() => rowsFrom(items));
   const [baseId, setBaseId] = useState(active?.id ?? null);
@@ -195,6 +197,8 @@ export function ManagedContractEditor({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        // Not while the Organization view is hidden (lib/orgView.ts).
+        if (!viewActive()) return;
         e.preventDefault();
         startRef.current();
       }

@@ -13,6 +13,7 @@ import { createAuthClient } from "better-auth/client";
 import { passkeyClient } from "@better-auth/passkey/client";
 import { VarlatchClient, type Approval } from "@varlatch/sdk";
 import { backend } from "./backend";
+import { ViewApiContext, type ViewScope } from "./orgView";
 import * as varlatchd from "./varlatchdSession";
 
 /**
@@ -83,6 +84,12 @@ interface SessionState {
    * false when none is registered.
    */
   onStepUp: StepUpHandler;
+  /**
+   * A client for one Organization view's pages (lib/orgView.ts): its
+   * step-up approvals carry that view, so one asked for after the view
+   * ended is withdrawn, never approved.
+   */
+  viewApi: (scope: ViewScope) => VarlatchClient;
   signInWithPasskey: () => Promise<void>;
   /**
    * Ends this browser's session (the cookie sign-out). With throwOnFailure,
@@ -92,7 +99,8 @@ interface SessionState {
   signOut: (options?: { throwOnFailure?: boolean }) => Promise<void>;
 }
 
-export type StepUpHandler = (approval: Approval) => Promise<boolean>;
+/** `scope`: the Organization view the request started in, when it came from one. */
+export type StepUpHandler = (approval: Approval, scope?: ViewScope) => Promise<boolean>;
 
 /** Why passkey-verification refused a sign-in (details.reason of PASSKEY_VERIFICATION_REQUIRED). */
 export type VerificationGap = "no-evidence" | "not-user-verified" | "untrusted-passkey";
@@ -339,7 +347,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const setStepUpHandler = useCallback((handler: StepUpHandler | null) => {
     stepUp.current = handler;
   }, []);
-  const onStepUp = useCallback<StepUpHandler>((approval) => (stepUp.current ? stepUp.current(approval) : Promise.resolve(false)), []);
+  const onStepUp = useCallback<StepUpHandler>(
+    (approval, scope) => (stepUp.current ? stepUp.current(approval, scope) : Promise.resolve(false)),
+    [],
+  );
+  const viewApi = useCallback(
+    (scope: ViewScope) => new VarlatchClient({ server: location.origin, fetch: sessionFetch, onStepUp: (approval) => onStepUp(approval, scope) }),
+    [sessionFetch, onStepUp],
+  );
   const api = useMemo(
     () =>
       new VarlatchClient({
@@ -384,8 +399,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [clearSession]);
 
   const value = useMemo(
-    () => ({ identityId, needsAuth, maintenance, authEpoch, accessEpoch, accessChanged, verificationRequired, dismissVerificationRequired, api, fetch: sessionFetch, mintConvexToken, setStepUpHandler, onStepUp, signInWithPasskey, signOut }),
-    [identityId, needsAuth, maintenance, authEpoch, accessEpoch, accessChanged, verificationRequired, dismissVerificationRequired, api, sessionFetch, mintConvexToken, setStepUpHandler, onStepUp, signInWithPasskey, signOut],
+    () => ({ identityId, needsAuth, maintenance, authEpoch, accessEpoch, accessChanged, verificationRequired, dismissVerificationRequired, api, fetch: sessionFetch, mintConvexToken, setStepUpHandler, onStepUp, viewApi, signInWithPasskey, signOut }),
+    [identityId, needsAuth, maintenance, authEpoch, accessEpoch, accessChanged, verificationRequired, dismissVerificationRequired, api, sessionFetch, mintConvexToken, setStepUpHandler, onStepUp, viewApi, signInWithPasskey, signOut],
   );
 
   if (!checked) return <p className="p-8 text-muted">Loading…</p>;
@@ -395,5 +410,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 export function useSession(): SessionState {
   const ctx = useContext(SessionContext);
   if (!ctx) throw new Error("useSession outside SessionProvider");
-  return ctx;
+  // Inside an Organization view, its pages' client (lib/orgView.ts).
+  const viewApi = useContext(ViewApiContext);
+  return useMemo(() => (viewApi ? { ...ctx, api: viewApi } : ctx), [ctx, viewApi]);
 }

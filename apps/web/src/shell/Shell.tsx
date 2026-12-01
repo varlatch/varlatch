@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useMatches, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -24,7 +24,7 @@ import {
 import { useSession } from "../lib/session";
 import { useMembershipWatcher } from "../lib/membership";
 import { useRoleView } from "./roleView";
-import { ViewScopeContext } from "../lib/orgView";
+import { ViewApiContext, ViewScopeContext } from "../lib/orgView";
 import { displayEmail } from "../lib/identity";
 import { applyTheme, initialTheme, type Theme } from "../lib/theme";
 import { modKey, useHotkeys } from "../lib/hotkeys";
@@ -91,6 +91,19 @@ export function Shell() {
   const { org: orgParam } = useParams();
   // The pages of an Organization, built for the caller's role in it (roleView.ts).
   const view = useRoleView(orgParam);
+  // The pages' client: the step-up approvals their requests ask for belong to this view.
+  const { viewApi } = useSession();
+  const pagesApi = useMemo(() => viewApi?.(view.scope) ?? null, [viewApi, view.scope]);
+  // While the view is hidden, no shortcut of it acts (each also checks; this is a second guard).
+  const hidden = view.mounted && !view.visible;
+  useEffect(() => {
+    if (!hidden) return;
+    const stop = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) e.stopPropagation();
+    };
+    window.addEventListener("keydown", stop, true);
+    return () => window.removeEventListener("keydown", stop, true);
+  }, [hidden]);
   const navigate = useNavigate();
   const location = useLocation();
   const notFound = isNotFound(useMatches());
@@ -228,6 +241,7 @@ export function Shell() {
           <DeletionBanner org={orgParam} />
           <FreezeGate org={orgParam} notFound={notFound}>
             <ViewScopeContext.Provider value={view.scope}>
+              <ViewApiContext.Provider value={pagesApi}>
               {view.mounted && (
                 // Hidden and inert, not unmounted, while the role is read
                 // again: the same role confirmed shows it as it was.
@@ -242,6 +256,7 @@ export function Shell() {
                 </div>
               )}
               {!view.visible && <PagePending unresolved={view.unresolved} onRetry={view.retry} />}
+              </ViewApiContext.Provider>
             </ViewScopeContext.Provider>
           </FreezeGate>
         </div>
