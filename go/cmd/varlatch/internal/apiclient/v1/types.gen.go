@@ -1194,6 +1194,7 @@ func (e ExpiringCredentialState) Valid() bool {
 const (
 	ExposureReportAuthorityAtRemovalRoleAdmin  ExposureReportAuthorityAtRemovalRole = "admin"
 	ExposureReportAuthorityAtRemovalRoleMember ExposureReportAuthorityAtRemovalRole = "member"
+	ExposureReportAuthorityAtRemovalRoleViewer ExposureReportAuthorityAtRemovalRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the ExposureReportAuthorityAtRemovalRole enum.
@@ -1202,6 +1203,8 @@ func (e ExposureReportAuthorityAtRemovalRole) Valid() bool {
 	case ExposureReportAuthorityAtRemovalRoleAdmin:
 		return true
 	case ExposureReportAuthorityAtRemovalRoleMember:
+		return true
+	case ExposureReportAuthorityAtRemovalRoleViewer:
 		return true
 	default:
 		return false
@@ -1213,6 +1216,7 @@ const (
 	ExposureReportMemberRoleAdmin       ExposureReportMemberRole = "admin"
 	ExposureReportMemberRoleLessThannil ExposureReportMemberRole = "<nil>"
 	ExposureReportMemberRoleMember      ExposureReportMemberRole = "member"
+	ExposureReportMemberRoleViewer      ExposureReportMemberRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the ExposureReportMemberRole enum.
@@ -1223,6 +1227,8 @@ func (e ExposureReportMemberRole) Valid() bool {
 	case ExposureReportMemberRoleLessThannil:
 		return true
 	case ExposureReportMemberRoleMember:
+		return true
+	case ExposureReportMemberRoleViewer:
 		return true
 	default:
 		return false
@@ -1672,6 +1678,7 @@ const (
 	IdentityOrgRoleAdmin       IdentityOrgRole = "admin"
 	IdentityOrgRoleLessThannil IdentityOrgRole = "<nil>"
 	IdentityOrgRoleMember      IdentityOrgRole = "member"
+	IdentityOrgRoleViewer      IdentityOrgRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the IdentityOrgRole enum.
@@ -1682,6 +1689,8 @@ func (e IdentityOrgRole) Valid() bool {
 	case IdentityOrgRoleLessThannil:
 		return true
 	case IdentityOrgRoleMember:
+		return true
+	case IdentityOrgRoleViewer:
 		return true
 	default:
 		return false
@@ -1749,6 +1758,7 @@ func (e InstallationReleaseDeployment) Valid() bool {
 const (
 	InvitationOrgRoleAdmin  InvitationOrgRole = "admin"
 	InvitationOrgRoleMember InvitationOrgRole = "member"
+	InvitationOrgRoleViewer InvitationOrgRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the InvitationOrgRole enum.
@@ -1757,6 +1767,8 @@ func (e InvitationOrgRole) Valid() bool {
 	case InvitationOrgRoleAdmin:
 		return true
 	case InvitationOrgRoleMember:
+		return true
+	case InvitationOrgRoleViewer:
 		return true
 	default:
 		return false
@@ -1908,6 +1920,7 @@ func (e MachineReachIdentityState) Valid() bool {
 const (
 	MemberRemovalRoleAdmin  MemberRemovalRole = "admin"
 	MemberRemovalRoleMember MemberRemovalRole = "member"
+	MemberRemovalRoleViewer MemberRemovalRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the MemberRemovalRole enum.
@@ -1916,6 +1929,8 @@ func (e MemberRemovalRole) Valid() bool {
 	case MemberRemovalRoleAdmin:
 		return true
 	case MemberRemovalRoleMember:
+		return true
+	case MemberRemovalRoleViewer:
 		return true
 	default:
 		return false
@@ -2326,6 +2341,7 @@ const (
 	OrganizationPermissionsRoleAdmin       OrganizationPermissionsRole = "admin"
 	OrganizationPermissionsRoleLessThannil OrganizationPermissionsRole = "<nil>"
 	OrganizationPermissionsRoleMember      OrganizationPermissionsRole = "member"
+	OrganizationPermissionsRoleViewer      OrganizationPermissionsRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the OrganizationPermissionsRole enum.
@@ -2336,6 +2352,8 @@ func (e OrganizationPermissionsRole) Valid() bool {
 	case OrganizationPermissionsRoleLessThannil:
 		return true
 	case OrganizationPermissionsRoleMember:
+		return true
+	case OrganizationPermissionsRoleViewer:
 		return true
 	default:
 		return false
@@ -3585,6 +3603,7 @@ func (e ListInvitationsParamsStatus) Valid() bool {
 const (
 	CreateInvitationJSONBodyRoleAdmin  CreateInvitationJSONBodyRole = "admin"
 	CreateInvitationJSONBodyRoleMember CreateInvitationJSONBodyRole = "member"
+	CreateInvitationJSONBodyRoleViewer CreateInvitationJSONBodyRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the CreateInvitationJSONBodyRole enum.
@@ -3593,6 +3612,8 @@ func (e CreateInvitationJSONBodyRole) Valid() bool {
 	case CreateInvitationJSONBodyRoleAdmin:
 		return true
 	case CreateInvitationJSONBodyRoleMember:
+		return true
+	case CreateInvitationJSONBodyRoleViewer:
 		return true
 	default:
 		return false
@@ -3603,6 +3624,7 @@ func (e CreateInvitationJSONBodyRole) Valid() bool {
 const (
 	ChangeMemberRoleJSONBodyRoleAdmin  ChangeMemberRoleJSONBodyRole = "admin"
 	ChangeMemberRoleJSONBodyRoleMember ChangeMemberRoleJSONBodyRole = "member"
+	ChangeMemberRoleJSONBodyRoleViewer ChangeMemberRoleJSONBodyRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the ChangeMemberRoleJSONBodyRole enum.
@@ -3611,6 +3633,8 @@ func (e ChangeMemberRoleJSONBodyRole) Valid() bool {
 	case ChangeMemberRoleJSONBodyRoleAdmin:
 		return true
 	case ChangeMemberRoleJSONBodyRoleMember:
+		return true
+	case ChangeMemberRoleJSONBodyRoleViewer:
 		return true
 	default:
 		return false
@@ -3621,6 +3645,7 @@ func (e ChangeMemberRoleJSONBodyRole) Valid() bool {
 const (
 	ChangeMemberRole200JSONResponseBodyPreviousRoleAdmin  ChangeMemberRole200JSONResponseBodyPreviousRole = "admin"
 	ChangeMemberRole200JSONResponseBodyPreviousRoleMember ChangeMemberRole200JSONResponseBodyPreviousRole = "member"
+	ChangeMemberRole200JSONResponseBodyPreviousRoleViewer ChangeMemberRole200JSONResponseBodyPreviousRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the ChangeMemberRole200JSONResponseBodyPreviousRole enum.
@@ -3629,6 +3654,8 @@ func (e ChangeMemberRole200JSONResponseBodyPreviousRole) Valid() bool {
 	case ChangeMemberRole200JSONResponseBodyPreviousRoleAdmin:
 		return true
 	case ChangeMemberRole200JSONResponseBodyPreviousRoleMember:
+		return true
+	case ChangeMemberRole200JSONResponseBodyPreviousRoleViewer:
 		return true
 	default:
 		return false
@@ -3639,6 +3666,7 @@ func (e ChangeMemberRole200JSONResponseBodyPreviousRole) Valid() bool {
 const (
 	ChangeMemberRole200JSONResponseBodyRoleAdmin  ChangeMemberRole200JSONResponseBodyRole = "admin"
 	ChangeMemberRole200JSONResponseBodyRoleMember ChangeMemberRole200JSONResponseBodyRole = "member"
+	ChangeMemberRole200JSONResponseBodyRoleViewer ChangeMemberRole200JSONResponseBodyRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the ChangeMemberRole200JSONResponseBodyRole enum.
@@ -3647,6 +3675,8 @@ func (e ChangeMemberRole200JSONResponseBodyRole) Valid() bool {
 	case ChangeMemberRole200JSONResponseBodyRoleAdmin:
 		return true
 	case ChangeMemberRole200JSONResponseBodyRoleMember:
+		return true
+	case ChangeMemberRole200JSONResponseBodyRoleViewer:
 		return true
 	default:
 		return false
@@ -4628,7 +4658,7 @@ type EntryLink struct {
 	Replace               bool   `json:"replace"`
 	RequestedByIdentityId string `json:"requestedByIdentityId"`
 
-	// RestrictedTo Who may enter the value: whoever holds the link, a signed-in member of the Organization, or the one person in identityId.
+	// RestrictedTo Who may enter the value: whoever holds the link, anyone signed in with a live membership of the Organization (viewers included), or the one person in identityId.
 	RestrictedTo EntryLinkRestrictedTo `json:"restrictedTo"`
 
 	// Status pending until the value is entered, the link expires, or it is cancelled (reason says by what).
@@ -4641,7 +4671,7 @@ type EntryLinkAccepts string
 // EntryLinkReason Present when the status is cancelled: somebody cancelled it, the item's value changed before a value was entered, or the link ended with the credential that made it (createEntryLink).
 type EntryLinkReason string
 
-// EntryLinkRestrictedTo Who may enter the value: whoever holds the link, a signed-in member of the Organization, or the one person in identityId.
+// EntryLinkRestrictedTo Who may enter the value: whoever holds the link, anyone signed in with a live membership of the Organization (viewers included), or the one person in identityId.
 type EntryLinkRestrictedTo string
 
 // EntryLinkInput defines model for EntryLinkInput.

@@ -42,7 +42,7 @@ func TestVersion10SeedsRootKEKVersionsAndLimitsInFlight(t *testing.T) {
 	)
 
 	up, err := Upgrade(ctx, older, testRelease)
-	if err != nil || !up.Changed || up.From != 9 || up.To != SchemaVersion || up.CompatibleFrom != 1 {
+	if err != nil || !up.Changed || up.From != 9 || up.To != SchemaVersion || up.CompatibleFrom != CompatibleFrom {
 		t.Fatalf("Upgrade = %+v, %v", up, err)
 	}
 

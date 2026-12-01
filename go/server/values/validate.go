@@ -115,7 +115,7 @@ func (s *Service) Validate(ctx context.Context, req Request) (jsvalue.Object, er
 	t := &tracker{}
 	var st State
 	var denied *authz.Decision
-	var metadata, plain, secret authz.Decision
+	var metadata, plain, secret, contractRead authz.Decision
 	err := s.snapshot(ctx, func(tx *sql.Tx, now int64) error {
 		var err error
 		if st, err = scope(ctx, tx, req); err != nil {
@@ -137,6 +137,11 @@ func (s *Service) Validate(ctx context.Context, req Request) (jsvalue.Object, er
 			return err
 		}
 		if secret, err = t.decide(ctx, tx, req, "secret.reveal", r, false); err != nil {
+			return err
+		}
+		// contract.read only decides how an invalid enum value's reason
+		// reads (ADR-0068 Decision 2); it refuses nothing.
+		if contractRead, err = t.decide(ctx, tx, req, "contract.read", authz.Resource{OrganizationID: st.Org.ID, ProjectID: st.Project.ID}, false); err != nil {
 			return err
 		}
 		if err := capture(ctx, tx, &st, now, func(it Item) bool {
@@ -173,7 +178,7 @@ func (s *Service) Validate(ctx context.Context, req Request) (jsvalue.Object, er
 	}
 	result, err := s.validateEnvironment(ctx, req, &st, map[string]func() (string, error){
 		"metadata": consult(metadata), "plain": consult(plain), "secret": consult(secret),
-	}, allowedAuthz(&plain), allowedAuthz(&secret))
+	}, allowedAuthz(&plain), allowedAuthz(&secret), contractRead.Allowed)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +186,23 @@ func (s *Service) Validate(ctx context.Context, req Request) (jsvalue.Object, er
 	return result.js(&st), nil
 }
 
-func (s *Service) validateEnvironment(ctx context.Context, req Request, st *State, access map[string]func() (string, error), plainAuthz, secretAuthz any) (*validation, error) {
+// withheldEnumReason is an invalid enum value's reason for a caller who
+// cannot read the Contract (ADR-0068 Decision 2): the validator's own names
+// every allowed value, which is Contract content.
+const withheldEnumReason = "not one of the Contract's allowed values"
+
+// problemOf is the validator's verdict on a value, its reason generic for an
+// enum item when the caller may not read the Contract (contractRead false),
+// whoever the caller is.
+func problemOf(sem contract.Semantics, it contract.Item, value string, contractRead bool) string {
+	problem := sem.Validate(it, value)
+	if problem != "" && !contractRead && it.Type == "enum" {
+		return withheldEnumReason
+	}
+	return problem
+}
+
+func (s *Service) validateEnvironment(ctx context.Context, req Request, st *State, access map[string]func() (string, error), plainAuthz, secretAuthz any, contractRead bool) (*validation, error) {
 	result := newValidation(st)
 	c, err := st.fullContract()
 	if err != nil || c == nil {
@@ -415,7 +436,7 @@ func (s *Service) validateEnvironment(ctx context.Context, req Request, st *Stat
 			result.unresolved = append(result.unresolved, named(ch.item.Name, reason))
 			continue
 		}
-		if problem := sem.Validate(ch.item, delivered); problem != "" {
+		if problem := problemOf(sem, ch.item, delivered, contractRead); problem != "" {
 			result.invalid = append(result.invalid, named(ch.item.Name, problem))
 		}
 	}

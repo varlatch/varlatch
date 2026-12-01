@@ -169,16 +169,31 @@ type fakeTarget struct {
 	// importRefusal is what the target's state says an import would be
 	// refused for ("" for none).
 	importRefusal string
+	// notReversible is the target's varlatchd saying its data does not go
+	// back to the TypeScript release (schema 11 and later).
+	notReversible bool
 }
 
 func (t *fakeTarget) call(name string) error {
 	t.calls = append(t.calls, name)
 	return t.fail[name]
 }
+
+// stamp is varlatchd's record that an open migration into data that does
+// not go back has no rollback window (stampIrreversibleWindow), made when
+// its journal is read or written.
+func (t *fakeTarget) stamp() {
+	if t.notReversible && t.journal != nil && t.journal.Phase == Open && t.journal.WindowEnded == nil {
+		t.journal.WindowEnded = &WindowEndedRecord{Release: t.info.Release, At: "2026-12-01T10:00:00Z"}
+	}
+}
+
 func (t *fakeTarget) Describe(context.Context) (TargetInfo, TargetState, error) {
+	t.stamp()
 	info := t.info
 	info.Config, info.DataDir = "/etc/varlatch/varlatchd.conf", t.dataDir
-	return info, TargetState{Journal: t.journal, Database: t.database, Gate: t.gate, Barrier: t.barrier, Running: t.running, ImportRefusal: t.importRefusal}, t.call("describe")
+	return info, TargetState{Journal: t.journal, Database: t.database, Gate: t.gate, Barrier: t.barrier, Running: t.running, ImportRefusal: t.importRefusal,
+		NotReversible: t.notReversible}, t.call("describe")
 }
 func (t *fakeTarget) Start(context.Context) error {
 	if err := t.call("start"); err != nil {
@@ -217,7 +232,9 @@ func (t *fakeTarget) OpenLive(_ context.Context, id string) error {
 		return errors.New("not a running target of this switched migration")
 	}
 	t.gate = false
-	t.journal = &JournalHead{ID: id, Phase: Open}
+	// varlatchd's open keeps the journal's other members.
+	t.journal = &JournalHead{ID: id, Phase: Open, WindowEnded: t.journal.WindowEnded}
+	t.stamp()
 	return nil
 }
 
@@ -290,7 +307,14 @@ func (t *fakeTarget) WriteJournal(_ context.Context, j *Journal) error {
 	}
 	b, _ := j.Encode()
 	t.journals = append(t.journals, b)
-	t.journal = &JournalHead{ID: j.ID, Phase: j.Phase}
+	// The window's end is Go's record: kept when a journal of the same
+	// migration comes without it.
+	window := j.WindowEnded
+	if window == nil && t.journal != nil && t.journal.ID == j.ID {
+		window = t.journal.WindowEnded
+	}
+	t.journal = &JournalHead{ID: j.ID, Phase: j.Phase, WindowEnded: window}
+	t.stamp()
 	switch j.Phase {
 	case Transfer:
 		t.gate = true
@@ -308,6 +332,12 @@ func (t *fakeTarget) WriteJournal(_ context.Context, j *Journal) error {
 // holds (open and released excepted).
 func (t *fakeTarget) refuses(j *Journal) error {
 	old := t.journal
+	if old != nil && old.ID == j.ID && old.WindowEnded != nil && j.WindowEnded != nil && *old.WindowEnded != *j.WindowEnded {
+		return errors.New("the migration's rollback window ended already: that record does not change; nothing was written")
+	}
+	if t.notReversible && old != nil && old.ID == j.ID && old.Phase == Open && slices.Contains(reverseHeld, j.Phase) {
+		return errors.New("no reverse migration starts from it; nothing was written")
+	}
 	if t.running {
 		same := old != nil && old.ID == j.ID && old.Phase == j.Phase && j.Phase != Open && j.Phase != Released
 		if j.Phase != Switched && !same {

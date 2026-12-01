@@ -131,12 +131,11 @@ func inviteAdminBinding(organizationID, name string) *auth.Binding {
 }
 
 // memberRoleBinding is memberRoleBinding: member.promote or member.demote
-// of a live membership whose role differs.
-func memberRoleBinding(organizationID string, m Member, role string) *auth.Binding {
-	op, title := "member.demote", "Make "+security.LabelWithID("", m.Name, m.IdentityID)+" a member instead of an admin"
-	if role == "admin" {
-		op, title = "member.promote", "Make "+security.LabelWithID("", m.Name, m.IdentityID)+" an Organization Admin"
-	}
+// of a live membership whose role differs. op is the change's rank
+// classification (classifyRoleChange, ADR-0068 Decision 5), never inferred
+// here from the target role; the title names both roles.
+func memberRoleBinding(organizationID string, m Member, role, op string) *auth.Binding {
+	title := "Change " + security.LabelWithID("", m.Name, m.IdentityID) + " from " + m.Role + " to " + role
 	version := m.Version
 	return binding(op, organizationID, map[string]string{"identityId": m.IdentityID}, jsvalue.Object{{Key: "role", Value: role}}, &version,
 		auth.ApprovalSummary{Title: title, Changes: []auth.ApprovalChange{{Field: "role", From: strp(m.Role), To: strp(role)}}})
@@ -158,8 +157,8 @@ func readRemovalCounts(ctx context.Context, db query.DBTX, organizationID, ident
 // memberRemoveBinding is memberRemoveBinding: member.remove of someone
 // else's live membership, bound to the version the server read.
 func memberRemoveBinding(organizationID, organizationName string, m Member, c removalCounts) *auth.Binding {
-	who := "a member"
-	if m.Role == "admin" {
+	who := "a " + m.Role
+	if m.Role == authz.Admin {
 		who = "an admin"
 	}
 	version := m.Version

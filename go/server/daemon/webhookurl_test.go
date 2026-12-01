@@ -137,19 +137,21 @@ func sealedAll(t *testing.T, in install, org string, all map[string][2]sql.NullS
 }
 
 // Schema 9 is rollback-safe for webhook URLs. A database before step 9
-// (0.51.0 is schema 7; previousSchema stops one step back, before
-// webhooks.url_envelope) is upgraded at start in the image, and its URLs
-// sealed at start; url stays filled, so the release before (0.51.0,
-// schema 7), rolled back to, reads the same webhooks with its own
-// statements and writes them; rolled forward again, varlatchd seals what
-// it wrote (a new webhook, a changed URL) at start, and a start after
-// that writes nothing.
+// (previousSchemaAt 8: the webhooks table as 0.51.0, schema 7, has it) is
+// upgraded, and its URLs sealed at start; url stays filled, so the
+// statements of the release before step 9 read the same webhooks and write
+// them; varlatchd then seals what they wrote (a new webhook, a changed URL)
+// at start, and a start after that writes nothing. Since schema 11 (the
+// viewer role) the upgrade from 8 is not rollback-safe as a whole: the
+// image refuses it at start and `admin schema upgrade` runs it. What step
+// 9 does to webhooks, which this test holds, is the same either way.
 func TestWebhookURLsAcrossARollback(t *testing.T) {
 	t.Setenv(keyenv.ImageMarker, "varlatchd")
-	// The release before is 0.51.0, schema 7 (go/release/release.json):
-	// an upgrade from it must be one that release can open.
-	if !db.RollbackSafeFrom(7) {
-		t.Fatal("schema 9 must be rollback-safe from 0.51.0's schema 7")
+	// Step 9 itself was released rollback-safe from 0.51.0's schema 7.
+	for _, st := range db.Steps() {
+		if st.To == 9 && st.CompatibleFrom > 7 {
+			t.Fatalf("step 9 declares compatibleFrom %d: it was released rollback-safe from 0.51.0's schema 7", st.CompatibleFrom)
+		}
 	}
 	in := newInstall(t, "")
 	start(t, in).stop(t)
@@ -171,12 +173,19 @@ func TestWebhookURLsAcrossARollback(t *testing.T) {
 	// Before step 9 (same webhooks table as 0.51.0, schema 7), a webhook as
 	// it writes one. Its URL is on loopback, which the outbound policy
 	// refuses without a request.
-	previousSchema(t, in)
+	previousSchemaAt(t, in, 8)
 	if _, err := sqlExec(t, in, previousInsertWebhook, "whk_old", org, "http://127.0.0.1:9/old?token=one", nil, "{}", "idn_a", 1, 1, "", 0); err != nil {
 		t.Fatal(err)
 	}
 
-	// This release: upgraded and sealed at start; url kept.
+	// This release: refused at image start (not rollback-safe from 8),
+	// upgraded by admin schema upgrade, then sealed at start; url kept.
+	if code, logged := serveRefused(t, in); code != ExitFailure || !strings.Contains(logged, "is not rollback-safe") {
+		t.Fatalf("the image upgraded schema 8 at start: %d %q", code, logged)
+	}
+	if code, out, errOut := runAdmin(t, "schema", "upgrade", "--config", in.conf); code != ExitOK {
+		t.Fatalf("admin schema upgrade from schema 8: %d %q %q", code, out, errOut)
+	}
 	startSealed(t, in, org)
 	if got := readRecorded(t, in); got.version != db.SchemaVersion {
 		t.Fatalf("not upgraded: %+v", got)
@@ -185,8 +194,8 @@ func TestWebhookURLsAcrossARollback(t *testing.T) {
 		t.Fatalf("url after the start pass: %q", v[0].String)
 	}
 
-	// Rolled back: the release before reads url, as this release left it,
-	// and writes url only.
+	// The release before step 9's statements read url, as this release
+	// left it, and write url only.
 	var listed []string
 	rows := sqlQuery(t, in, previousListWebhooks, org)
 	for _, r := range rows {

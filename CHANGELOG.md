@@ -5,6 +5,75 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+A third built-in organization role, **viewer**, for people who need to see
+what exists but must change nothing. **This release is not rollback-safe,
+and it closes the window for migrating back to the TypeScript server.**
+
+### API
+
+- Invitations, role changes, identities, `/me/permissions`, removals and
+  the exposure report accept or report the role `viewer`. A viewer sees
+  every project, environment and item, and each item's metadata, in
+  every tier, and no values and no Contract. Grants add access as for any
+  role.
+- `PATCH /v1/organizations/{org}/members/{member}` moves between any two
+  of admin, member and viewer, ranked in that order. A change to a higher
+  role is a promotion (`member.promote`), refused while the organization
+  is frozen. A change to a lower role is a demotion (`member.demote`),
+  allowed then. The same role is a no-op: it records nothing, needs no
+  approval, and is allowed while frozen (admin to admin was refused
+  before). Step-up approval titles name both roles, for example `Change
+  "Ada" (idn_...) from admin to viewer`.
+- Validation and strict retrieval no longer list an enum item's allowed
+  values in an invalid value's reason when the caller cannot read the
+  Contract (no `contract.read`, machines included). The reason reads "not
+  one of the Contract's allowed values", and the verdict is unchanged.
+- The TypeScript SDK exports `OrgRole` and uses it for `createInvitation`,
+  `changeMemberRole` and an identity's `orgRole`.
+- `POST /v1/organizations/{org}/members/{member}/exposure/confirmations`
+  checks the caller's authority to confirm, from where the version's value
+  lives, before it reads the person's exposure. A caller who may not
+  confirm gets the same refusal whether or not the person received the
+  version.
+
+### Server
+
+- **Database schema version 11, not rollback-safe.** The role checks of
+  memberships, invitations, removals and the authority recorded at a
+  removal accept `viewer`. The tables are rebuilt with every row, index
+  and foreign key kept.
+
+### Upgrading
+
+- The release is not rollback-safe: once upgraded, an older `varlatchd`
+  refuses the database. Going back means restoring the backup taken
+  before the upgrade. On a host, upgrade with `sudo varlatch upgrade`
+  and its confirmations ([Upgrade](docs/operations/upgrade.md#upgrade));
+  the web app's upgrade guides you to that command. In a container, follow
+  [Upgrading by digest](docs/self-hosting/docker-and-coolify.md#upgrading-by-digest)
+  for a release that is not rollback-safe: take a backup, stop the old
+  container, run the new image once with `admin schema upgrade` on the
+  same volume, then deploy the new digest.
+- Upgrading closes the window for migrating back to the TypeScript server
+  (`varlatch migrate --rollback`), as soon as the upgrade starts, even if
+  the upgrade then fails.
+- A migration straight from the TypeScript server into this release has no
+  rollback window. `varlatchd` records that in its migration journal as
+  the migration opens (and whenever `admin migrate state` reads it), and
+  `varlatch migrate` copies that record. `varlatch migrate --rollback`
+  refuses before it changes anything, whatever release of `varlatch`
+  opened the migration or asks for the reverse. This `varlatchd` refuses a
+  reverse migration's journal, barrier and export as well.
+  `varlatchd admin migrate state` reports `reversible`. The TypeScript
+  installation's data volumes stay until `varlatch migrate --finish
+  --delete-old-data` (see
+  [the migration guide](docs/operations/migrate-to-0.50.md#no-rollback-window-into-schema-11-or-later)).
+- In the container image, an older database is no longer upgraded when
+  `varlatchd` starts, because this upgrade is not rollback-safe: use the
+  container procedure above.
+
 ## 0.54.1 (2026-12-01)
 
 0.54.0 was tagged but never published: advisories published after its

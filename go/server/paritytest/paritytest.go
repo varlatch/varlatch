@@ -148,13 +148,32 @@ func GoSettings(b []byte) []byte {
 	return b
 }
 
+// The viewer role's differences (ADR-0068), which no TypeScript server has:
+// the role validation names a third role, and a role change's approval title
+// names both roles. Recorded titles are of TypeScript's two roles only, so a
+// demotion was admin to member and a promotion member to admin. The names
+// are matched at any JSON escaping depth.
+var (
+	roleOptions   = regexp.MustCompile(`(\\*)"admin\\*"\|\\*"member(\\*)"`)
+	demotionTitle = regexp.MustCompile(`Make (\\*"[^"\\]*\\*") \((idn_[a-z0-9]+)\) a member instead of an admin`)
+	promoteTitle  = regexp.MustCompile(`Make (\\*"[^"\\]*\\*") \((idn_[a-z0-9]+)\) an Organization Admin`)
+)
+
+// ViewerRole is recorded TypeScript text as varlatchd words it with the
+// viewer role.
+func ViewerRole(b []byte) []byte {
+	b = roleOptions.ReplaceAll(b, []byte(`$0|${1}"viewer${2}"`))
+	b = demotionTitle.ReplaceAll(b, []byte(`Change $1 ($2) from admin to member`))
+	return promoteTitle.ReplaceAll(b, []byte(`Change $1 ($2) from member to admin`))
+}
+
 // Read reads a fixture file.
 func Read(path string) (Fixture, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return Fixture{}, err
 	}
-	b = GoSettings(b)
+	b = ViewerRole(GoSettings(b))
 	var f Fixture
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()

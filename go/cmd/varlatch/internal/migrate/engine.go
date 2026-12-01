@@ -962,6 +962,47 @@ func (e *Engine) sourceAnswers(ctx context.Context) error {
 	}
 }
 
+// adoptWindow makes the source's journal carry Go's record of the
+// rollback window's end exactly: Go's journal holds the record (varlatchd
+// writes it when its data does not go back, varlatch upgrade when its
+// release ends the window), and varlatchd refuses a journal of the same
+// migration with another. A source journal with none, another, or one Go
+// lacks takes Go's (nil included), written when it changes. The answer is
+// whether it changed.
+func (e *Engine) adoptWindow(j *Journal, st TargetState) (bool, error) {
+	if st.Journal == nil || st.Journal.ID != j.ID {
+		return false, nil
+	}
+	want := st.Journal.WindowEnded
+	if j.WindowEnded == nil && want == nil || j.WindowEnded != nil && want != nil && *j.WindowEnded == *want {
+		return false, nil
+	}
+	if want == nil {
+		j.WindowEnded = nil
+	} else {
+		w := *want
+		j.WindowEnded = &w
+	}
+	if err := writeJournal(e.Source.Dir(), j); err != nil {
+		return false, fmt.Errorf("the journal in %s: %w", e.Source.Dir(), err)
+	}
+	return true, nil
+}
+
+// adoptWindowNow is adoptWindow on the target's state now, saying when the
+// window ended because the target's data does not go back.
+func (e *Engine) adoptWindowNow(ctx context.Context, j *Journal) error {
+	info, st, err := e.Target.Describe(ctx)
+	if err != nil {
+		return err
+	}
+	changed, err := e.adoptWindow(j, st)
+	if err == nil && changed && st.NotReversible && j.WindowEnded != nil {
+		e.say("varlatchd %s's data does not go back to the TypeScript release: this migration has no rollback window (varlatch migrate --rollback refuses). The TypeScript installation's data stays until varlatch migrate --finish --delete-old-data.", info.Release)
+	}
+	return err
+}
+
 // open restarts the target out of the transfer's isolation: stopped, its
 // journal open (varlatchd removes the gate first), started. Interrupted
 // anywhere, --resume finishes it (finishOpen).
@@ -981,9 +1022,18 @@ func (e *Engine) open(ctx context.Context, j *Journal) error {
 		if err := e.Target.OpenLive(ctx, j.ID); err != nil {
 			return fmt.Errorf("opening the target: %w; varlatch migrate --resume finishes it", err)
 		}
+		// A target whose data does not go back (schema 11) recorded, as it
+		// opened, that the migration has no rollback window: the source's
+		// journal takes that record (decision 17).
+		if err := e.adoptWindowNow(ctx, j); err != nil {
+			return err
+		}
 	} else {
 		if err := e.enter(ctx, j, Open); err != nil {
 			return fmt.Errorf("opening the target: %w; varlatch migrate --resume finishes it", err)
+		}
+		if err := e.adoptWindowNow(ctx, j); err != nil {
+			return err
 		}
 		if err := e.Target.Start(ctx); err != nil {
 			return e.waitForHuman(err, "The migration is open; start the target, then varlatch migrate --resume checks it serves.")
@@ -1271,6 +1321,9 @@ func (e *Engine) Resume(ctx context.Context) (*Journal, error) {
 		return j, e.open(ctx, j)
 	case j.Phase == Open:
 		if err := e.finishOpen(ctx, j); err != nil {
+			return j, err
+		}
+		if err := e.adoptWindowNow(ctx, j); err != nil {
 			return j, err
 		}
 		return j, e.finishRestore(ctx, j)

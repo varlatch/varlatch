@@ -7,6 +7,7 @@ package daemon
 import (
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -169,6 +170,12 @@ func TestTheTailnetAuthKeyAndState(t *testing.T) {
 	code, out, errOut := runAdmin(t, "migrate", "state", "--config", in.conf)
 	if code != ExitOK || !strings.Contains(out, `"tailnet":{"hostname":"vault","tags":["tag:varlatch"],"httpsPort":0,"authKey":false,"enrolled":false,"heldAs":"","pinnedTo":""}`) {
 		t.Fatalf("state before: %d %q %q", code, out, errOut)
+	}
+	// Whether this varlatchd starts a reverse (reverseRefusal: a release
+	// build refuses from schema 11, TestOlderCLIReverseRefused; this
+	// package's tests reverse on purpose).
+	if want := fmt.Sprintf(`"reversible":%v`, reverseRefusal() == nil); !strings.Contains(out, want) {
+		t.Fatalf("state's reversible, want %s: %q", want, out)
 	}
 	code, out, errOut = migrateWith(t, in.conf, doc(authKey), "keys")
 	if code != ExitOK || strings.TrimSpace(out) != `{"rootKek":"written","bek":"absent","tailnetAuthKey":"written"}` || strings.Contains(out+errOut, string(authKey)) {

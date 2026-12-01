@@ -132,15 +132,21 @@ func (e *Engine) Rollback(ctx context.Context) (*Journal, error) {
 	if e.now().Sub(at) > RollbackWindow {
 		return j, fmt.Errorf("the migration %s switched at %s, more than %d days ago: the rollback window is over (go-step7 decision 17)", j.ID, at.Format(time.RFC3339), int(RollbackWindow.Hours()/24))
 	}
-	_, st, err := e.Target.Describe(ctx)
+	info, st, err := e.Target.Describe(ctx)
 	if err != nil {
 		return j, err
+	}
+	if st.NotReversible {
+		// Whatever the journals say: one an older varlatch opened records no
+		// end of the window. Refused before anything of the reverse is
+		// journalled (varlatchd refuses its barrier and export as well).
+		return j, fmt.Errorf("the migration %s has no rollback window: varlatchd %s's data does not go back to the TypeScript release (schema 11 and later: the viewer role); nothing was done", j.ID, info.Release)
 	}
 	if st.Journal == nil || st.Journal.ID != j.ID || st.Journal.Phase != Open {
 		return j, fmt.Errorf("the target's journal says %v, not the migration %s open: nothing was done", st.Journal, j.ID)
 	}
 	if w := st.Journal.WindowEnded; w != nil {
-		return j, fmt.Errorf("the migration %s's rollback window ended when varlatchd %s was installed (%s, varlatch upgrade): that release's data does not go back to the TypeScript release; nothing was done", j.ID, w.Release, w.At)
+		return j, fmt.Errorf("the migration %s's rollback window ended when varlatchd %s was installed (%s): that release's data does not go back to the TypeScript release; nothing was done", j.ID, w.Release, w.At)
 	}
 	if !st.Running {
 		return j, errors.New("the Go installation does not run: a reverse migration starts from the installation that serves (start it; it stays running until the address moves)")

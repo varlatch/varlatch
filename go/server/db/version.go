@@ -22,13 +22,13 @@ package db
 // applies; go/release/release.json declares whether the release is
 // rollback-safe, and G6 checks it, and each step's own CompatibleFrom
 // against that step's changes (server/db/releasecheck).
-const SchemaVersion = 10
+const SchemaVersion = 11
 
 // CompatibleFrom is the oldest schema version whose varlatchd may open a
 // database of this schema: the last step's CompatibleFrom, or SchemaVersion
 // when there is none. Init records it for a new database and Upgrade after
 // the last step.
-const CompatibleFrom = 1
+const CompatibleFrom = 11
 
 // steps are the upgrades from each released schema version to the next, in
 // order: steps[i] upgrades version i+1 to i+2.

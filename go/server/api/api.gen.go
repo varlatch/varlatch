@@ -1202,6 +1202,7 @@ func (e ExpiringCredentialState) Valid() bool {
 const (
 	ExposureReportAuthorityAtRemovalRoleAdmin  ExposureReportAuthorityAtRemovalRole = "admin"
 	ExposureReportAuthorityAtRemovalRoleMember ExposureReportAuthorityAtRemovalRole = "member"
+	ExposureReportAuthorityAtRemovalRoleViewer ExposureReportAuthorityAtRemovalRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the ExposureReportAuthorityAtRemovalRole enum.
@@ -1210,6 +1211,8 @@ func (e ExposureReportAuthorityAtRemovalRole) Valid() bool {
 	case ExposureReportAuthorityAtRemovalRoleAdmin:
 		return true
 	case ExposureReportAuthorityAtRemovalRoleMember:
+		return true
+	case ExposureReportAuthorityAtRemovalRoleViewer:
 		return true
 	default:
 		return false
@@ -1221,6 +1224,7 @@ const (
 	ExposureReportMemberRoleAdmin       ExposureReportMemberRole = "admin"
 	ExposureReportMemberRoleLessThannil ExposureReportMemberRole = "<nil>"
 	ExposureReportMemberRoleMember      ExposureReportMemberRole = "member"
+	ExposureReportMemberRoleViewer      ExposureReportMemberRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the ExposureReportMemberRole enum.
@@ -1231,6 +1235,8 @@ func (e ExposureReportMemberRole) Valid() bool {
 	case ExposureReportMemberRoleLessThannil:
 		return true
 	case ExposureReportMemberRoleMember:
+		return true
+	case ExposureReportMemberRoleViewer:
 		return true
 	default:
 		return false
@@ -1680,6 +1686,7 @@ const (
 	IdentityOrgRoleAdmin       IdentityOrgRole = "admin"
 	IdentityOrgRoleLessThannil IdentityOrgRole = "<nil>"
 	IdentityOrgRoleMember      IdentityOrgRole = "member"
+	IdentityOrgRoleViewer      IdentityOrgRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the IdentityOrgRole enum.
@@ -1690,6 +1697,8 @@ func (e IdentityOrgRole) Valid() bool {
 	case IdentityOrgRoleLessThannil:
 		return true
 	case IdentityOrgRoleMember:
+		return true
+	case IdentityOrgRoleViewer:
 		return true
 	default:
 		return false
@@ -1757,6 +1766,7 @@ func (e InstallationReleaseDeployment) Valid() bool {
 const (
 	InvitationOrgRoleAdmin  InvitationOrgRole = "admin"
 	InvitationOrgRoleMember InvitationOrgRole = "member"
+	InvitationOrgRoleViewer InvitationOrgRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the InvitationOrgRole enum.
@@ -1765,6 +1775,8 @@ func (e InvitationOrgRole) Valid() bool {
 	case InvitationOrgRoleAdmin:
 		return true
 	case InvitationOrgRoleMember:
+		return true
+	case InvitationOrgRoleViewer:
 		return true
 	default:
 		return false
@@ -1916,6 +1928,7 @@ func (e MachineReachIdentityState) Valid() bool {
 const (
 	MemberRemovalRoleAdmin  MemberRemovalRole = "admin"
 	MemberRemovalRoleMember MemberRemovalRole = "member"
+	MemberRemovalRoleViewer MemberRemovalRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the MemberRemovalRole enum.
@@ -1924,6 +1937,8 @@ func (e MemberRemovalRole) Valid() bool {
 	case MemberRemovalRoleAdmin:
 		return true
 	case MemberRemovalRoleMember:
+		return true
+	case MemberRemovalRoleViewer:
 		return true
 	default:
 		return false
@@ -2334,6 +2349,7 @@ const (
 	OrganizationPermissionsRoleAdmin       OrganizationPermissionsRole = "admin"
 	OrganizationPermissionsRoleLessThannil OrganizationPermissionsRole = "<nil>"
 	OrganizationPermissionsRoleMember      OrganizationPermissionsRole = "member"
+	OrganizationPermissionsRoleViewer      OrganizationPermissionsRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the OrganizationPermissionsRole enum.
@@ -2344,6 +2360,8 @@ func (e OrganizationPermissionsRole) Valid() bool {
 	case OrganizationPermissionsRoleLessThannil:
 		return true
 	case OrganizationPermissionsRoleMember:
+		return true
+	case OrganizationPermissionsRoleViewer:
 		return true
 	default:
 		return false
@@ -3593,6 +3611,7 @@ func (e ListInvitationsParamsStatus) Valid() bool {
 const (
 	CreateInvitationJSONBodyRoleAdmin  CreateInvitationJSONBodyRole = "admin"
 	CreateInvitationJSONBodyRoleMember CreateInvitationJSONBodyRole = "member"
+	CreateInvitationJSONBodyRoleViewer CreateInvitationJSONBodyRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the CreateInvitationJSONBodyRole enum.
@@ -3601,6 +3620,8 @@ func (e CreateInvitationJSONBodyRole) Valid() bool {
 	case CreateInvitationJSONBodyRoleAdmin:
 		return true
 	case CreateInvitationJSONBodyRoleMember:
+		return true
+	case CreateInvitationJSONBodyRoleViewer:
 		return true
 	default:
 		return false
@@ -3611,6 +3632,7 @@ func (e CreateInvitationJSONBodyRole) Valid() bool {
 const (
 	ChangeMemberRoleJSONBodyRoleAdmin  ChangeMemberRoleJSONBodyRole = "admin"
 	ChangeMemberRoleJSONBodyRoleMember ChangeMemberRoleJSONBodyRole = "member"
+	ChangeMemberRoleJSONBodyRoleViewer ChangeMemberRoleJSONBodyRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the ChangeMemberRoleJSONBodyRole enum.
@@ -3619,6 +3641,8 @@ func (e ChangeMemberRoleJSONBodyRole) Valid() bool {
 	case ChangeMemberRoleJSONBodyRoleAdmin:
 		return true
 	case ChangeMemberRoleJSONBodyRoleMember:
+		return true
+	case ChangeMemberRoleJSONBodyRoleViewer:
 		return true
 	default:
 		return false
@@ -3629,6 +3653,7 @@ func (e ChangeMemberRoleJSONBodyRole) Valid() bool {
 const (
 	ChangeMemberRole200JSONResponseBodyPreviousRoleAdmin  ChangeMemberRole200JSONResponseBodyPreviousRole = "admin"
 	ChangeMemberRole200JSONResponseBodyPreviousRoleMember ChangeMemberRole200JSONResponseBodyPreviousRole = "member"
+	ChangeMemberRole200JSONResponseBodyPreviousRoleViewer ChangeMemberRole200JSONResponseBodyPreviousRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the ChangeMemberRole200JSONResponseBodyPreviousRole enum.
@@ -3637,6 +3662,8 @@ func (e ChangeMemberRole200JSONResponseBodyPreviousRole) Valid() bool {
 	case ChangeMemberRole200JSONResponseBodyPreviousRoleAdmin:
 		return true
 	case ChangeMemberRole200JSONResponseBodyPreviousRoleMember:
+		return true
+	case ChangeMemberRole200JSONResponseBodyPreviousRoleViewer:
 		return true
 	default:
 		return false
@@ -3647,6 +3674,7 @@ func (e ChangeMemberRole200JSONResponseBodyPreviousRole) Valid() bool {
 const (
 	ChangeMemberRole200JSONResponseBodyRoleAdmin  ChangeMemberRole200JSONResponseBodyRole = "admin"
 	ChangeMemberRole200JSONResponseBodyRoleMember ChangeMemberRole200JSONResponseBodyRole = "member"
+	ChangeMemberRole200JSONResponseBodyRoleViewer ChangeMemberRole200JSONResponseBodyRole = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the ChangeMemberRole200JSONResponseBodyRole enum.
@@ -3655,6 +3683,8 @@ func (e ChangeMemberRole200JSONResponseBodyRole) Valid() bool {
 	case ChangeMemberRole200JSONResponseBodyRoleAdmin:
 		return true
 	case ChangeMemberRole200JSONResponseBodyRoleMember:
+		return true
+	case ChangeMemberRole200JSONResponseBodyRoleViewer:
 		return true
 	default:
 		return false
@@ -4636,7 +4666,7 @@ type EntryLink struct {
 	Replace               bool   `json:"replace"`
 	RequestedByIdentityId string `json:"requestedByIdentityId"`
 
-	// RestrictedTo Who may enter the value: whoever holds the link, a signed-in member of the Organization, or the one person in identityId.
+	// RestrictedTo Who may enter the value: whoever holds the link, anyone signed in with a live membership of the Organization (viewers included), or the one person in identityId.
 	RestrictedTo EntryLinkRestrictedTo `json:"restrictedTo"`
 
 	// Status pending until the value is entered, the link expires, or it is cancelled (reason says by what).
@@ -4649,7 +4679,7 @@ type EntryLinkAccepts string
 // EntryLinkReason Present when the status is cancelled: somebody cancelled it, the item's value changed before a value was entered, or the link ended with the credential that made it (createEntryLink).
 type EntryLinkReason string
 
-// EntryLinkRestrictedTo Who may enter the value: whoever holds the link, a signed-in member of the Organization, or the one person in identityId.
+// EntryLinkRestrictedTo Who may enter the value: whoever holds the link, anyone signed in with a live membership of the Organization (viewers included), or the one person in identityId.
 type EntryLinkRestrictedTo string
 
 // EntryLinkInput defines model for EntryLinkInput.
@@ -9436,13 +9466,13 @@ type ServerInterface interface {
 	// RemoveMember Remove a person from the Organization, or leave it when {member} is the caller or "me" (capability members.lifecycle, ADR-0052). Removing someone else needs a live built-in admin membership; an explicit Grant such as organization.manage does not substitute. Leaving needs only a live membership. The last admin can neither be removed nor leave (VALIDATION_FAILED, details.reason last-admin).
 	// (DELETE /organizations/{org}/members/{member})
 	RemoveMember(w http.ResponseWriter, r *http.Request, org Org, member string, params RemoveMemberParams)
-	// ChangeMemberRole Make a member an admin, or an admin a member (capability members.lifecycle, ADR-0052 Decision 3). Needs a live built-in admin membership; the last admin cannot be demoted, themselves included. Demotion removes the built-in admin bundle only: explicit and group Grants stay. The same role again changes and records nothing; a change is audited as membership.role_changed.
+	// ChangeMemberRole Change a member's built-in role to admin, member or viewer (capability members.lifecycle). Needs a live built-in admin membership; the last admin cannot be demoted, themselves included. Roles rank admin above member above viewer: a change to a higher role is a promotion (member.promote, refused while the Organization is frozen), to a lower one a demotion (member.demote, allowed while frozen). A demotion removes the higher built-in bundle only: explicit and group Grants stay. The same role again changes and records nothing, needs no approval and leaves one it carries unused; a change is audited as membership.role_changed.
 	// (PATCH /organizations/{org}/members/{member})
 	ChangeMemberRole(w http.ResponseWriter, r *http.Request, org Org, member string, params ChangeMemberRoleParams)
 	// MemberExposure What a current or former member received, what they could reach at removal, and what they set up (capability members.lifecycle, ADR-0052 Decision 6). Needs audit.read; existence-hiding. Three kinds of facts, never mixed: received (observed in their own audit events: Secrets and values disclosed to them in any mode, and values they wrote; one entry per version, with the environments and ways they received it), authority at removal (the snapshot taken when they were removed, with the Tailnet Requirements it was conditional on; null for a current member), and indirect paths (what they created or changed; not evidence that they held any value). Each version says whether Varlatch still serves it (current, or retiring until its deadline), and whether an operator confirmed it revoked at its provider. No longer served is not safe: replacing a value does not revoke the old credential at its provider. Names, IDs and states only, never a value. Returned whole, never paginated. While older audit history is still being indexed, coverage names that period.
 	// (GET /organizations/{org}/members/{member}/exposure)
 	MemberExposure(w http.ResponseWriter, r *http.Request, org Org, member string)
-	// ConfirmExposureRevocation Record that a version in this member's exposure was revoked or rotated at its provider (capability members.lifecycle, ADR-0052 Decision 7), audited as exposure.revocation_confirmed. Needs config.value.write where the value lives; once the value or its environment is deleted, a live Organization Admin. A version not in the member's exposure is RESOURCE_NOT_FOUND. Once per version: a repeated confirmation returns the first with 200.
+	// ConfirmExposureRevocation Record that a version in this member's exposure was revoked or rotated at its provider (capability members.lifecycle), audited as exposure.revocation_confirmed. Authorization comes first, from the version itself, before the member's exposure is looked up: it needs config.value.write where the version's value lives, or a live Organization Admin when the value or its environment is deleted or the version is unknown in this Organization. A caller without that authority gets PERMISSION_DENIED whether or not the member received the version. An authorized caller then gets RESOURCE_NOT_FOUND for a version not in the member's exposure. Once per version: a repeated confirmation returns the first with 200.
 	// (POST /organizations/{org}/members/{member}/exposure/confirmations)
 	ConfirmExposureRevocation(w http.ResponseWriter, r *http.Request, org Org, member string)
 	// ReviewMember What a live member created or changed that may keep working without them (capability members.lifecycle, ADR-0052 Decision 4): the list a removal returns, before it happens. For a live built-in admin about any live member, and for a member about themselves.
@@ -29464,13 +29494,13 @@ type StrictServerInterface interface {
 	// RemoveMember Remove a person from the Organization, or leave it when {member} is the caller or "me" (capability members.lifecycle, ADR-0052). Removing someone else needs a live built-in admin membership; an explicit Grant such as organization.manage does not substitute. Leaving needs only a live membership. The last admin can neither be removed nor leave (VALIDATION_FAILED, details.reason last-admin).
 	// (DELETE /organizations/{org}/members/{member})
 	RemoveMember(ctx context.Context, request RemoveMemberRequestObject) (RemoveMemberResponseObject, error)
-	// ChangeMemberRole Make a member an admin, or an admin a member (capability members.lifecycle, ADR-0052 Decision 3). Needs a live built-in admin membership; the last admin cannot be demoted, themselves included. Demotion removes the built-in admin bundle only: explicit and group Grants stay. The same role again changes and records nothing; a change is audited as membership.role_changed.
+	// ChangeMemberRole Change a member's built-in role to admin, member or viewer (capability members.lifecycle). Needs a live built-in admin membership; the last admin cannot be demoted, themselves included. Roles rank admin above member above viewer: a change to a higher role is a promotion (member.promote, refused while the Organization is frozen), to a lower one a demotion (member.demote, allowed while frozen). A demotion removes the higher built-in bundle only: explicit and group Grants stay. The same role again changes and records nothing, needs no approval and leaves one it carries unused; a change is audited as membership.role_changed.
 	// (PATCH /organizations/{org}/members/{member})
 	ChangeMemberRole(ctx context.Context, request ChangeMemberRoleRequestObject) (ChangeMemberRoleResponseObject, error)
 	// MemberExposure What a current or former member received, what they could reach at removal, and what they set up (capability members.lifecycle, ADR-0052 Decision 6). Needs audit.read; existence-hiding. Three kinds of facts, never mixed: received (observed in their own audit events: Secrets and values disclosed to them in any mode, and values they wrote; one entry per version, with the environments and ways they received it), authority at removal (the snapshot taken when they were removed, with the Tailnet Requirements it was conditional on; null for a current member), and indirect paths (what they created or changed; not evidence that they held any value). Each version says whether Varlatch still serves it (current, or retiring until its deadline), and whether an operator confirmed it revoked at its provider. No longer served is not safe: replacing a value does not revoke the old credential at its provider. Names, IDs and states only, never a value. Returned whole, never paginated. While older audit history is still being indexed, coverage names that period.
 	// (GET /organizations/{org}/members/{member}/exposure)
 	MemberExposure(ctx context.Context, request MemberExposureRequestObject) (MemberExposureResponseObject, error)
-	// ConfirmExposureRevocation Record that a version in this member's exposure was revoked or rotated at its provider (capability members.lifecycle, ADR-0052 Decision 7), audited as exposure.revocation_confirmed. Needs config.value.write where the value lives; once the value or its environment is deleted, a live Organization Admin. A version not in the member's exposure is RESOURCE_NOT_FOUND. Once per version: a repeated confirmation returns the first with 200.
+	// ConfirmExposureRevocation Record that a version in this member's exposure was revoked or rotated at its provider (capability members.lifecycle), audited as exposure.revocation_confirmed. Authorization comes first, from the version itself, before the member's exposure is looked up: it needs config.value.write where the version's value lives, or a live Organization Admin when the value or its environment is deleted or the version is unknown in this Organization. A caller without that authority gets PERMISSION_DENIED whether or not the member received the version. An authorized caller then gets RESOURCE_NOT_FOUND for a version not in the member's exposure. Once per version: a repeated confirmation returns the first with 200.
 	// (POST /organizations/{org}/members/{member}/exposure/confirmations)
 	ConfirmExposureRevocation(ctx context.Context, request ConfirmExposureRevocationRequestObject) (ConfirmExposureRevocationResponseObject, error)
 	// ReviewMember What a live member created or changed that may keep working without them (capability members.lifecycle, ADR-0052 Decision 4): the list a removal returns, before it happens. For a live built-in admin about any live member, and for a member about themselves.

@@ -45,17 +45,27 @@ var releasedSchema1, _ = filepath.Abs(filepath.Join("..", "db", "releasecheck", 
 // cannot undo fails here rather than in the tests that use it.
 func previousSchema(t *testing.T, in install) {
 	t.Helper()
+	previousSchemaAt(t, in, db.SchemaVersion-1)
+}
+
+// previousSchemaAt is previousSchema back to schema version: every step
+// after it undone at once, the way previousSchema undoes the last one. A
+// test about an earlier release's upgrade (schema 9 to 10, say) starts from
+// that release's schema, whatever steps came since.
+func previousSchemaAt(t *testing.T, in install, version int64) {
+	t.Helper()
 	ctx := context.Background()
 	steps := db.Steps()
-	if len(steps) == 0 {
-		t.Fatal("this varlatchd has no upgrade step to undo")
+	if version < 1 || version >= int64(len(steps))+1 {
+		t.Fatalf("this varlatchd has no upgrade step after schema %d to undo", version)
 	}
 	last := steps[len(steps)-1]
 	schema1, err := os.ReadFile(releasedSchema1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := stepsSchema(t, string(schema1), steps[:len(steps)-1])
+	kept := steps[:version-1]
+	before := stepsSchema(t, string(schema1), kept)
 	after := stepsSchema(t, string(schema1), steps)
 
 	var drop, rebuild, recreate []string
@@ -91,8 +101,8 @@ func previousSchema(t *testing.T, in install) {
 	slices.SortStableFunc(recreate, func(x, y string) int { return kindOrder(before[x].kind) - kindOrder(before[y].kind) })
 
 	compatibleFrom := int64(1)
-	if len(steps) > 1 {
-		compatibleFrom = steps[len(steps)-2].CompatibleFrom
+	if len(kept) > 0 {
+		compatibleFrom = kept[len(kept)-1].CompatibleFrom
 	}
 	pool, err := sql.Open("sqlite", "file:"+filepath.Join(in.data, "varlatch.db"))
 	if err != nil {
@@ -154,14 +164,14 @@ func previousSchema(t *testing.T, in install) {
 	for _, name := range recreate {
 		exec(before[name].sql)
 	}
-	exec("UPDATE schema_version SET version = ?, compatible_from = ?, updated_by_release = 'previous'", last.To-1, compatibleFrom)
+	exec("UPDATE schema_version SET version = ?, compatible_from = ?, updated_by_release = 'previous'", version, compatibleFrom)
 	exec("COMMIT")
 	var broken int
 	if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM pragma_foreign_key_check").Scan(&broken); err != nil || broken != 0 {
 		t.Fatalf("the previous schema's rows break %d references: %v", broken, err)
 	}
 	if changes := schemaChanges(t, definitions(before), definitions(schemaObjects(t, conn))); len(changes) != 0 {
-		t.Fatalf("previousSchema did not make schema %d: %v", last.To-1, changes)
+		t.Fatalf("previousSchema did not make schema %d: %v", version, changes)
 	}
 }
 
@@ -395,13 +405,17 @@ func TestServeInTheImageRefusesAnUpgradeThatIsNotRollbackSafe(t *testing.T) {
 	start(t, in).stop(t)
 	previousSchema(t, in)
 	before := readRecorded(t, in)
-	// No released step is unsafe: the upgrade db.UpgradeIfRollbackSafe
-	// refuses (server/db tests that it changes nothing then).
-	upgradeIfRollbackSafe = func(context.Context, *storage.DB, string) (db.Upgraded, error) {
-		return db.Upgraded{From: db.SchemaVersion - 1, To: db.SchemaVersion - 1, CompatibleFrom: 1},
-			&db.NotRollbackSafeError{Database: db.SchemaVersion - 1, CompatibleFrom: db.SchemaVersion, Binary: db.SchemaVersion}
+	// While this release's last step is rollback-safe, the refusal is
+	// stubbed: what db.UpgradeIfRollbackSafe returns for one that is not
+	// (server/db tests that it changes nothing then). A release whose last
+	// step is not (schema 11, the viewer role) is refused for real.
+	if db.RollbackSafeFrom(db.SchemaVersion - 1) {
+		upgradeIfRollbackSafe = func(context.Context, *storage.DB, string) (db.Upgraded, error) {
+			return db.Upgraded{From: db.SchemaVersion - 1, To: db.SchemaVersion - 1, CompatibleFrom: 1},
+				&db.NotRollbackSafeError{Database: db.SchemaVersion - 1, CompatibleFrom: db.SchemaVersion, Binary: db.SchemaVersion}
+		}
+		t.Cleanup(func() { upgradeIfRollbackSafe = db.UpgradeIfRollbackSafe })
 	}
-	t.Cleanup(func() { upgradeIfRollbackSafe = db.UpgradeIfRollbackSafe })
 	code, logged := serveRefused(t, in)
 	if code != ExitFailure {
 		t.Fatalf("exit %d: %q", code, logged)

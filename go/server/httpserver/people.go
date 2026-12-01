@@ -66,7 +66,7 @@ const (
 	membersRoute     = "/v1/organizations/:org/members/:member"
 )
 
-var orgRoles = zEnum{"admin", "member"}
+var orgRoles = zEnum{"admin", "member", "viewer"}
 
 var invitationBody = zObject{{name: "name", schema: zString{min: 1, max: 200}}, {name: "role", schema: orgRoles}}
 
@@ -502,15 +502,15 @@ func (o *operations) ConfirmExposureRevocation(ctx context.Context, _ api.Confir
 		member = q.p.Identity.ID
 	}
 	reader := o.s.opts.Auth.Store().Reader()
-	version, err := people.ReadExposedVersion(ctx, reader, q.org.ID, member, versionID.(string))
+	// The authority first, from where the version's value lives, and only
+	// then the person's exposure: a caller refused the confirmation gets
+	// the same answer whether or not the person received the version.
+	scope, err := people.VersionScope(ctx, reader, q.org.ID, member, versionID.(string))
 	if err != nil {
 		return nil, err
 	}
-	if version == nil {
-		return nil, people.NotExposed()
-	}
-	if version.Live && version.EnvironmentID.Valid && version.ProjectID.Valid {
-		env, err := query.New(reader).EnvironmentForAuthorization(ctx, version.EnvironmentID.String)
+	if scope.Live && scope.EnvironmentID.Valid && scope.ProjectID.Valid {
+		env, err := query.New(reader).EnvironmentForAuthorization(ctx, scope.EnvironmentID.String)
 		if err != nil {
 			return nil, err
 		}
@@ -518,7 +518,7 @@ func (o *operations) ConfirmExposureRevocation(ctx context.Context, _ api.Confir
 		if env.ParentEnvironmentID.Valid {
 			root = env.ParentEnvironmentID.String
 		}
-		if err := q.authorizeWith(ctx, "config.value.write", authz.Resource{OrganizationID: q.org.ID, ProjectID: version.ProjectID.String,
+		if err := q.authorizeWith(ctx, "config.value.write", authz.Resource{OrganizationID: q.org.ID, ProjectID: scope.ProjectID.String,
 			Environment: &authz.Environment{ID: env.ID, RootID: root, Tier: env.Tier}}, false); err != nil {
 			return nil, err
 		}
@@ -532,6 +532,13 @@ func (o *operations) ConfirmExposureRevocation(ctx context.Context, _ api.Confir
 		if role != "admin" {
 			return nil, domainerr.New("PERMISSION_DENIED", "The value or its environment was deleted: only an Organization Admin can confirm its revocation")
 		}
+	}
+	version, err := people.ReadExposedVersion(ctx, reader, q.org.ID, member, versionID.(string))
+	if err != nil {
+		return nil, err
+	}
+	if version == nil {
+		return nil, people.NotExposed()
 	}
 	out, created, reports, err := people.ConfirmRevocation(ctx, o.s.opts.Writer, q.p, q.org.ID, member, versionID.(string), *version, o.s.opts.Now)
 	if err != nil {

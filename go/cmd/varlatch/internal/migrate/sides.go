@@ -223,6 +223,11 @@ type TargetState struct {
 	// would be refused now (varlatchd's check, the import's own), empty
 	// when it would not: the preflight refuses it before the barrier.
 	ImportRefusal string
+	// NotReversible is the target's varlatchd saying its data does not go
+	// back to the TypeScript release (schema 11 and later: the viewer role,
+	// ADR-0068). The migration's rollback window ends as it opens. A
+	// varlatchd older than that says nothing, and is reversible.
+	NotReversible bool
 }
 
 // JournalHead is what the target's journal says.

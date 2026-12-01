@@ -452,3 +452,39 @@ func (q *Queries) RemovalRequirementRows(ctx context.Context, removalID string) 
 	}
 	return items, nil
 }
+
+const versionScope = `-- name: VersionScope :one
+SELECT ev.environment_id, e.project_id,
+       ((ev.deleted_at IS NULL OR EXISTS (SELECT 1 FROM value_versions s WHERE s.id = ev.current_version_id AND (json_type(s.payload, '$.totp') = 'object' OR json_type(s.payload, '$.oauth') = 'object')))
+         AND e.deleted_at IS NULL AND p.deleted_at IS NULL) AS live
+FROM value_versions v
+JOIN env_values ev ON ev.id = v.value_id
+JOIN environments e ON e.id = ev.environment_id
+JOIN projects p ON p.id = e.project_id
+WHERE p.organization_id = ? AND v.id = ?
+LIMIT 1
+`
+
+type VersionScopeParams struct {
+	OrganizationID string
+	ID             string
+}
+
+type VersionScopeRow struct {
+	EnvironmentID string
+	ProjectID     string
+	Live          interface{}
+}
+
+// Where a version's value lives in this Organization, and whether it, its
+// environment and its Project are live, as ExposedVersion says it, read
+// from the version itself: a confirmation is authorized on this before
+// anyone's exposure is read (ADR-0068 review), so whether a person
+// received the version decides nothing a refused caller sees. No row: the
+// version is not this Organization's, or unknown here.
+func (q *Queries) VersionScope(ctx context.Context, arg VersionScopeParams) (VersionScopeRow, error) {
+	row := q.db.QueryRowContext(ctx, versionScope, arg.OrganizationID, arg.ID)
+	var i VersionScopeRow
+	err := row.Scan(&i.EnvironmentID, &i.ProjectID, &i.Live)
+	return i, err
+}

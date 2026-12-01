@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, Lock, Mail, MoreHorizontal, RefreshCw, ShieldAlert, UserPlus } from "lucide-react";
 import type { Grant } from "@varlatch/protocol";
-import { VarlatchApiError } from "@varlatch/sdk";
+import { VarlatchApiError, type OrgRole } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { displayEmail } from "../../lib/identity";
 import { timeAgo, timeUntil, useNow } from "../../lib/time";
@@ -337,14 +337,18 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
 
 const isDenied = (err: unknown) => err instanceof VarlatchApiError && err.status === 403;
 
-/** Built-in grants of the two organization roles, in words. */
-export const ROLE_ACCESS = {
+/** Built-in grants of the organization roles, in words. */
+export const ROLE_ACCESS: Record<OrgRole, { short: string; long: string }> = {
   admin: { short: "Everything in the organization", long: "Admins can do every organization action, but network requirements still apply." },
   member: {
     short: "Member defaults",
     long: "Development: read, write and reveal. Staging: read and reveal. Production: item names only; anything more needs a grant.",
   },
-} as const;
+  viewer: {
+    short: "Viewer defaults",
+    long: "By default, a viewer sees names and structure, never values; anything more needs a grant.",
+  },
+};
 
 function AccessSummary({
   orgRole,
@@ -353,7 +357,7 @@ function AccessSummary({
   roleName,
   onGrant,
 }: {
-  orgRole: "admin" | "member" | null;
+  orgRole: OrgRole | null;
   grants: Grant[];
   names: Names;
   roleName: (id: string | null | undefined) => string | null;
@@ -488,7 +492,7 @@ function PendingInvitations({
     onError: (err) => toast.error("Could not revoke the invitation", { description: errorMessage(err) }),
   });
   const reissue = useMutation({
-    mutationFn: async (inv: { id: string; name: string; orgRole: "admin" | "member" }) => {
+    mutationFn: async (inv: { id: string; name: string; orgRole: OrgRole }) => {
       const created = await api.createInvitation(org, { name: inv.name, role: inv.orgRole });
       await api.revokeInvitation(org, inv.id);
       return { name: inv.name, url: `${window.location.origin}/enroll#${created.token}` };

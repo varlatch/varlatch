@@ -43,6 +43,21 @@ rules.
 
 ## Before you start
 
+### No rollback window into schema 11 or later
+
+Migrating with `varlatch migrate` into a release whose database is schema
+11 or later (the release that adds the viewer role, and every release
+after it) has **no rollback window**. Such a server's data does not go
+back to the TypeScript release, so `varlatch migrate --rollback` refuses
+from the moment the migration opens, and the new server refuses to start a
+reverse migration. The rest of this guide's [rollback window](#the-rollback-window)
+applies only to migrations into an earlier 0.50 release.
+
+Your way back is then the TypeScript installation as it was before the
+migration: its data volumes stay until you remove them with `varlatch
+migrate --finish --delete-old-data` (a plain `--finish` keeps them). Keep
+them, and a backup, until you are sure of the new server.
+
 ### What 0.23.1 says about 0.50
 
 Once 0.50.0 is the latest release, 0.23.1 and earlier notice it, but look in it
@@ -724,6 +739,10 @@ sudo varlatch migrate --ingress coolify \
   back to the old node, then the address.
 
 ## The rollback window
+
+A migration into schema 11 or later has none: see [No rollback window into
+schema 11 or later](#no-rollback-window-into-schema-11-or-later). For a
+migration into an earlier release:
 
 For **30 days after the switch**, `varlatch migrate --rollback` returns the
 installation to the last TypeScript release, with everything that changed

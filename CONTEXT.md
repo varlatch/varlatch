@@ -166,8 +166,12 @@ A restrictive object (e.g., a Tailnet Constraint; future dual-control) evaluated
 _Avoid_: condition, constraint policy
 
 **Organization Role**:
-A built-in Grant bundle for humans. There are exactly two: Organization Admin and Organization Member. Evaluated directly from org membership, never through Grants; distinct from a Custom Role. Machine identities have no Organization Role and start with zero Grants.
+A built-in Grant bundle for humans. There are exactly three: Organization Admin, Organization Member and Organization Viewer. Evaluated directly from org membership, never through Grants; distinct from a Custom Role. Machine identities have no Organization Role and start with zero Grants.
 _Avoid_: role (ambiguous with Custom Role)
+
+**Organization Viewer**:
+A person in an Organization whose built-in bundle shows its Projects, Environments and item metadata, and no values and no Contract. Anything more comes from Grants.
+_Avoid_: read-only member, guest
 
 **Custom Role**:
 A named, reusable bundle of actions an org defines; a Grant may cite a Role instead of listing actions, and editing the Role re-points every Grant that uses it. Org-scoped, expanded to actions at evaluation (a revoked or missing Role contributes nothing). Never carries Organization-Role semantics.

@@ -89,6 +89,9 @@ type barrierRecord struct {
 
 // migrationOpen checks the data directory's journal: the migration id, open.
 func migrationOpen(dir, id, what string) error {
+	if err := reverseRefusal(); err != nil {
+		return err
+	}
 	h, ok, err := readJournal(dir)
 	switch {
 	case err != nil:

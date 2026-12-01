@@ -45,16 +45,24 @@ var conditionedAction = map[string]bool{"config.value.read": true, "secret.revea
 // requireLiveAdmin is requireLiveAdmin: removal, demotion and promotion
 // need a live built-in admin membership; a Grant does not substitute.
 func requireLiveAdmin(ctx context.Context, db query.DBTX, organizationID string, actor *auth.Principal) error {
-	if actor.Identity.Kind == "human" {
-		m, err := readMember(ctx, db, organizationID, actor.Identity.ID)
-		if err != nil {
-			return err
-		}
-		if m != nil && m.Role == "admin" {
-			return nil
-		}
+	admin, err := isLiveAdmin(ctx, db, organizationID, actor)
+	if err != nil || admin {
+		return err
 	}
 	return domainerr.New("PERMISSION_DENIED", "Only an Organization Admin can remove members or change their role")
+}
+
+// isLiveAdmin reports whether the actor is a person with a live built-in
+// admin membership.
+func isLiveAdmin(ctx context.Context, db query.DBTX, organizationID string, actor *auth.Principal) (bool, error) {
+	if actor.Identity.Kind != "human" {
+		return false, nil
+	}
+	m, err := readMember(ctx, db, organizationID, actor.Identity.ID)
+	if err != nil {
+		return false, err
+	}
+	return m != nil && m.Role == authz.Admin, nil
 }
 
 // requireAnotherAdmin is requireAnotherAdmin: the last admin can neither
@@ -557,24 +565,88 @@ func RemoveMember(ctx context.Context, w *write.Writer, approvals *auth.Service,
 	return out, reports, nil
 }
 
-// ChangeMemberRole is changeMemberRole: admin and member (ADR-0052
-// Decision 3), with removal's permission and last-admin rule. A protected
-// operation (member.promote or member.demote); the same role again
-// changes nothing, records nothing and needs no approval. Demotion is
-// recovery while frozen; promotion is refused then.
+// roleRank is the built-in roles' order (ADR-0068 Decision 1): admin above
+// member above viewer.
+var roleRank = map[string]int{authz.Viewer: 1, authz.Member: 2, authz.Admin: 3}
+
+// roleChange is how a role change is classified (ADR-0068 Decision 5). It is
+// read once in each attempt's job, before security.Prepare, and everything
+// downstream takes it from there: the freeze scope, the step-up operation,
+// the approval binding, the write and the report counts. Nothing infers it
+// again on its own, so viewer to member can never be bound as a demotion.
+type roleChange struct {
+	// op is member.promote or member.demote; "" for the same role, which
+	// changes nothing and needs no approval.
+	op string
+	// freeze is the write scope's exception during an incident freeze:
+	// recovery for a demotion and for the same role, none for a promotion.
+	freeze string
+}
+
+var (
+	promotion = roleChange{op: "member.promote"}
+	demotion  = roleChange{op: "member.demote", freeze: authz.DuringFreezeRecovery}
+	sameRole  = roleChange{freeze: authz.DuringFreezeRecovery}
+)
+
+// classifyRoleChange compares the ranks of the target's live role and the
+// requested one. Live-admin authorization comes first: for a caller who is
+// not a live admin, and for a target with no live membership, it is the
+// requested role's classification alone (admin a promotion, anything else a
+// demotion), so which refusal such a caller gets never depends on the
+// target. Prepare's preflight then refuses the request as before.
+func classifyRoleChange(ctx context.Context, db query.DBTX, organizationID string, actor *auth.Principal, identityID, role string) (roleChange, error) {
+	blind := demotion
+	if role == authz.Admin {
+		blind = promotion
+	}
+	admin, err := isLiveAdmin(ctx, db, organizationID, actor)
+	if err != nil || !admin {
+		return blind, err
+	}
+	m, err := readMember(ctx, db, organizationID, identityID)
+	if err != nil || m == nil {
+		return blind, err
+	}
+	switch from, to := roleRank[m.Role], roleRank[role]; {
+	case to == from:
+		return sameRole, nil
+	case to > from:
+		return promotion, nil
+	}
+	return demotion, nil
+}
+
+// ChangeMemberRole is changeMemberRole: any two of admin, member and viewer
+// (ADR-0052 Decision 3, ADR-0068 Decision 5), with removal's permission and
+// last-admin rule. A protected operation, classified by rank in each
+// attempt's job before Prepare (classifyRoleChange): a promotion
+// (member.promote) is refused while frozen, a demotion (member.demote) is
+// recovery then. The same role again changes nothing, records nothing and
+// needs no approval, but still goes through Prepare under the recovery
+// scope: live-admin authorization, the Organization's liveness and the
+// passkey-verification checkpoint still run, and an approval it carries
+// (issued for an earlier membership version) is left unused.
 func ChangeMemberRole(ctx context.Context, w *write.Writer, approvals *auth.Service, req Request, organizationID, identityID, role string, now func() time.Time) (jsvalue.Object, []auth.PendingReport, error) {
+	if roleRank[role] == 0 {
+		return nil, nil, domainerr.New("VALIDATION_FAILED", "The role must be admin, member or viewer")
+	}
 	r := req.security(approvals)
 	actor := req.Principal
-	op, freeze := "member.demote", authz.DuringFreezeRecovery
-	if role == "admin" {
-		op, freeze = "member.promote", ""
-	}
 	var out jsvalue.Object
 	var reports []auth.PendingReport
 	err := w.Job(ctx, r.Gates(organizationID), func(ctx context.Context, tx *storage.Tx) error {
+		change, err := classifyRoleChange(ctx, tx, organizationID, actor, identityID, role)
+		if err != nil {
+			return err
+		}
+		var checks []security.Check
+		if change.op != "" {
+			checks = []security.Check{{Control: security.AdminStepUp, Operation: change.op}}
+		}
 		p, err := security.Prepare(ctx, tx, r, security.Protected{
-			Scope:  write.Scope{OrganizationID: organizationID, DuringFreeze: freeze},
-			Checks: []security.Check{{Control: security.AdminStepUp, Operation: op}},
+			Scope:  write.Scope{OrganizationID: organizationID, DuringFreeze: change.freeze},
+			Checks: checks,
 			Preflight: func(ctx context.Context, db query.DBTX) error {
 				if err := requireLiveAdmin(ctx, db, organizationID, actor); err != nil {
 					return err
@@ -596,15 +668,15 @@ func ChangeMemberRole(ctx context.Context, w *write.Writer, approvals *auth.Serv
 				if m == nil {
 					return nil, memberNotFound()
 				}
-				if m.Role == role {
+				if change.op == "" {
 					return nil, nil
 				}
-				if m.Role == "admin" {
+				if m.Role == authz.Admin {
 					if err := requireAnotherAdmin(ctx, db, organizationID, identityID); err != nil {
 						return nil, err
 					}
 				}
-				return memberRoleBinding(organizationID, *m, role), nil
+				return memberRoleBinding(organizationID, *m, role, change.op), nil
 			},
 		}, now)
 		if err != nil {
@@ -624,11 +696,11 @@ func ChangeMemberRole(ctx context.Context, w *write.Writer, approvals *auth.Serv
 		answer := func(previous string) {
 			out = jsvalue.Object{{Key: "identityId", Value: identityID}, {Key: "role", Value: role}, {Key: "previousRole", Value: previous}}
 		}
-		if m.Role == role {
+		if change.op == "" {
 			answer(role)
 			return nil
 		}
-		if m.Role == "admin" {
+		if m.Role == authz.Admin {
 			if err := requireAnotherAdmin(ctx, tx, organizationID, identityID); err != nil {
 				return err
 			}

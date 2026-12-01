@@ -1318,7 +1318,7 @@ export interface paths {
         delete: operations["removeMember"];
         options?: never;
         head?: never;
-        /** Make a member an admin, or an admin a member (capability members.lifecycle, ADR-0052 Decision 3). Needs a live built-in admin membership; the last admin cannot be demoted, themselves included. Demotion removes the built-in admin bundle only: explicit and group Grants stay. The same role again changes and records nothing; a change is audited as membership.role_changed. */
+        /** Change a member's built-in role to admin, member or viewer (capability members.lifecycle). Needs a live built-in admin membership; the last admin cannot be demoted, themselves included. Roles rank admin above member above viewer: a change to a higher role is a promotion (member.promote, refused while the Organization is frozen), to a lower one a demotion (member.demote, allowed while frozen). A demotion removes the higher built-in bundle only: explicit and group Grants stay. The same role again changes and records nothing, needs no approval and leaves one it carries unused; a change is audited as membership.role_changed. */
         patch: operations["changeMemberRole"];
         trace?: never;
     };
@@ -1365,7 +1365,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Record that a version in this member's exposure was revoked or rotated at its provider (capability members.lifecycle, ADR-0052 Decision 7), audited as exposure.revocation_confirmed. Needs config.value.write where the value lives; once the value or its environment is deleted, a live Organization Admin. A version not in the member's exposure is RESOURCE_NOT_FOUND. Once per version: a repeated confirmation returns the first with 200. */
+        /** Record that a version in this member's exposure was revoked or rotated at its provider (capability members.lifecycle), audited as exposure.revocation_confirmed. Authorization comes first, from the version itself, before the member's exposure is looked up: it needs config.value.write where the version's value lives, or a live Organization Admin when the value or its environment is deleted or the version is unknown in this Organization. A caller without that authority gets PERMISSION_DENIED whether or not the member received the version. An authorized caller then gets RESOURCE_NOT_FOUND for a version not in the member's exposure. Once per version: a repeated confirmation returns the first with 200. */
         post: operations["confirmExposureRevocation"];
         delete?: never;
         options?: never;
@@ -3307,7 +3307,7 @@ export interface components {
              * @description In an Organization's identity listing, a live member's built-in role; null for machines and former members.
              * @enum {string|null}
              */
-            orgRole: "admin" | "member" | null;
+            orgRole: "admin" | "member" | "viewer" | null;
             /**
              * Format: date-time
              * @description In an Organization's identity listing, when a former member was removed or left (capability members.lifecycle); null otherwise.
@@ -3374,7 +3374,7 @@ export interface components {
                 identityId: string;
                 name: string;
                 /** @enum {string|null} */
-                role: "admin" | "member" | null;
+                role: "admin" | "member" | "viewer" | null;
                 /** Format: date-time */
                 removedAt: string | null;
             };
@@ -3423,7 +3423,7 @@ export interface components {
                 /** Format: date-time */
                 removedAt: string;
                 /** @enum {string} */
-                role: "admin" | "member";
+                role: "admin" | "member" | "viewer";
                 left: boolean;
                 environments: {
                     environmentId: string;
@@ -3503,7 +3503,7 @@ export interface components {
              * @description Their role when removed
              * @enum {string}
              */
-            role: "admin" | "member";
+            role: "admin" | "member" | "viewer";
             /** @description True when the person removed themselves */
             left: boolean;
             /** Format: date-time */
@@ -3636,7 +3636,7 @@ export interface components {
              * @description The Organization Role the invitee receives on enrolling.
              * @enum {string}
              */
-            orgRole: "admin" | "member";
+            orgRole: "admin" | "member" | "viewer";
             status: components["schemas"]["InvitationStatus"];
             /** Format: date-time */
             createdAt: string;
@@ -3922,7 +3922,7 @@ export interface components {
             /** @description It replaces the value there was when it was made. */
             replace: boolean;
             /**
-             * @description Who may enter the value: whoever holds the link, a signed-in member of the Organization, or the one person in identityId.
+             * @description Who may enter the value: whoever holds the link, anyone signed in with a live membership of the Organization (viewers included), or the one person in identityId.
              * @enum {string}
              */
             restrictedTo: "anyone" | "member" | "identity";
@@ -4161,7 +4161,7 @@ export interface components {
              * @description The caller's role; null for a machine identity.
              * @enum {string|null}
              */
-            role: "admin" | "member" | null;
+            role: "admin" | "member" | "viewer" | null;
             /** @description The organization-scoped actions the caller is allowed here. */
             actions: ("organization.read" | "organization.manage" | "project.read" | "project.manage" | "identity.read" | "identity.manage" | "policy.read" | "policy.manage" | "audit.read")[];
         };
@@ -7817,7 +7817,7 @@ export interface operations {
                 "application/json": {
                     name: string;
                     /** @enum {string} */
-                    role: "admin" | "member";
+                    role: "admin" | "member" | "viewer";
                 };
             };
         };
@@ -8242,7 +8242,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    role: "admin" | "member";
+                    role: "admin" | "member" | "viewer";
                 };
             };
         };
@@ -8256,9 +8256,9 @@ export interface operations {
                     "application/json": {
                         identityId: string;
                         /** @enum {string} */
-                        role: "admin" | "member";
+                        role: "admin" | "member" | "viewer";
                         /** @enum {string} */
-                        previousRole: "admin" | "member";
+                        previousRole: "admin" | "member" | "viewer";
                     };
                 };
             };

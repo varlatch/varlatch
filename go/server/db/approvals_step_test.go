@@ -34,7 +34,7 @@ func TestVersion8KeepsTheApprovals(t *testing.T) {
 		t.Fatal("version 7 accepted installation.upgrade")
 	}
 	up, err := Upgrade(ctx, older, testRelease)
-	if err != nil || up.From != 7 || up.To != SchemaVersion || up.CompatibleFrom != 1 {
+	if err != nil || up.From != 7 || up.To != SchemaVersion || up.CompatibleFrom != CompatibleFrom {
 		t.Fatalf("%+v %v", up, err)
 	}
 	count := func(q string) int {

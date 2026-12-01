@@ -1371,7 +1371,7 @@ jobs:
           else
             # The not-rollback-safe path, cheaply (no conformance runs): the
             # same fixture step declared not rollback-safe (g6unsafe:
-            # compatibleFrom 2) passes declared so, since the previous
+            # compatibleFrom above the released schema) passes declared so, since the previous
             # release refuses its database, and fails declared rollback-safe.
             (cd go && go build -tags conformance,g6fixture,g6unsafe -o "$RUNNER_TEMP/varlatchd-g6unsafe" ./cmd/varlatchd)
             G6_ROLLBACK_SAFE=false G6_CONFORMANCE=off sh go/release/g6.sh "$old" "$RUNNER_TEMP/varlatchd-g6unsafe" "$RUNNER_TEMP/g6-unsafe"
