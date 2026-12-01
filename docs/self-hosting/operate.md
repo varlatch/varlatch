@@ -123,6 +123,15 @@ Omit `--passphrase-file` in an interactive terminal to be prompted. On a fresh
 host where no database exists yet, `kek restore` writes the key with a warning: run
 `kek verify` once the database is restored.
 
+The shell's `>` and the `--out` of `kek restore` and `kek combine` replace a
+file that is already there. Write only to names that do not exist yet (`sudo
+test -e <path>` tells you): an older `kek-escrow.json` may be the only escrow
+of an older Root KEK version, and an earlier `/root/root-kek` may hold a key
+you still need. Never shred or overwrite a key file unless a verified copy of
+the key it holds survives elsewhere, or it is a working copy you made during
+the procedure (see
+[Recovering key files safely](../operations/key-rotation.md#recovering-key-files-safely)).
+
 ### Shares for several people
 
 `kek split` splits the Root KEK using Shamir secret sharing so any threshold of
@@ -136,7 +145,8 @@ stty -echo; sudo varlatchd admin kek combine --out /root/root-kek; stty echo
 `combine` reads shares from stdin (paste one per line, then press `Ctrl-D`).
 `stty -echo` stops your terminal from showing them and `stty echo` turns it
 back on (run `stty echo` yourself if the command is interrupted). Never pass
-shares as CLI arguments, and clear your terminal afterward.
+shares as CLI arguments, and clear your terminal afterward. As with `restore`,
+`--out` replaces an existing file: use a path that does not exist yet.
 
 ### Recovering in the container image
 
@@ -214,10 +224,28 @@ install it, then check the installed copy. Keep the recovered copy in
    nothing, fix the cause, and run the check again.
 
 2. Install the verified key into your host keys directory, with the owner
-   and mode the image expects:
+   and mode the image expects, never over another key. With the container
+   stopped, look at what is there first:
 
    ```sh
-   sudo install -m 400 -o 65532 -g 65532 "$dir/out/root-kek" /srv/varlatch/keys/root-kek
+   sudo ls -l /srv/varlatch/keys/root-kek
+   ```
+
+   If it exists, check it with step 3's command. If that prints `KEK backup
+   matches this installation.`, the active key is already in place: do not
+   install anything, and go on to step 3. Any other result means it holds
+   another key, possibly the only copy of it (an older version's key, or a
+   key the check cannot place): move it into the recovery directory, where
+   the check before you remove the directory finds it:
+
+   ```sh
+   sudo mv -n /srv/varlatch/keys/root-kek "$dir/root-kek.displaced"
+   ```
+
+   Then install the verified key, only while no `root-kek` is there:
+
+   ```sh
+   if sudo test -e /srv/varlatch/keys/root-kek; then echo "root-kek exists: stop"; else sudo install -m 400 -o 65532 -g 65532 "$dir/out/root-kek" /srv/varlatch/keys/root-kek; fi
    ```
 
 3. Verify the installed key (`kek verify` without `--file` checks
@@ -231,17 +259,27 @@ install it, then check the installed copy. Keep the recovered copy in
      ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek verify
    ```
 
-   If the install fails, or this does not print exactly `KEK backup matches
-   this installation.`, the key is still good: keep `$dir/out/root-kek` (it
-   passed step 1), fix the cause (for example the keys directory path, its
-   permissions, or free space), and repeat steps 2 and 3. Do not shred it
-   until this check passes.
+   If the install fails, or this exits with status 3, names another
+   version, or says the file does not contain a 32-byte KEK, the key is
+   still good (it passed step 1) and only the copy you installed in step 2
+   is wrong: remove only that copy (`sudo shred -u
+   /srv/varlatch/keys/root-kek`, a working copy made from
+   `$dir/out/root-kek`), keep `$dir/out/root-kek`, fix the cause (for
+   example the keys directory path, its permissions, or free space), and
+   run the last command of step 2 and then step 3 again. On any other
+   failure (exit status 1, or a Docker error: the database could not be
+   read) remove nothing: fix the cause and run the check again. Do not
+   shred `$dir/out/root-kek` until this check passes.
 
 On a new host where no database exists yet, `restore` and `combine` warned
 that they could not check the key: install it with step 2 alone, restore the
 database, and run step 3 before you start the container.
 
-Once step 3 passes, remove the recovery directory with the plain key in it:
+Once step 3 passes, check every file in the recovery directory as in
+[Before you remove a recovery directory](../operations/key-rotation.md#before-you-remove-a-recovery-directory)
+(a `root-kek.displaced` you moved there in step 2 may be the only copy of
+its key: move it into your escrow storage unless the check shows a verified
+copy survives elsewhere), then remove the directory with the plain key in it:
 
 ```sh
 sudo find "$dir" -type f -exec shred -u {} + && sudo rm -r "$dir"

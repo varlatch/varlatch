@@ -19,6 +19,7 @@ any key is placed in an environment variable.
 install -d -m 700 -o 65532 -g 65532 /srv/varlatch/data /srv/varlatch/keys
 
 for key in root-kek backup-key; do
+  if [ -e /srv/varlatch/keys/$key ]; then echo "/srv/varlatch/keys/$key already exists: kept"; continue; fi
   openssl rand -hex 32 | install -m 400 -o 65532 -g 65532 /dev/stdin /srv/varlatch/keys/$key
 done
 
@@ -42,6 +43,10 @@ replace `coolify-proxy` with your reverse proxy container's name or IP.
 - **Back up both keys off this host now**, apart from each other. Without
   `root-kek`, every stored secret is unrecoverable; without `backup-key`, no
   backup can be restored.
+- **The loop never replaces a key file that is already there.** If it says
+  one was kept, that file may hold the only copy of an existing
+  installation's key: never delete or overwrite it unless a verified copy
+  of that key survives elsewhere.
 - **Create `/srv/varlatch/varlatchd.conf` before starting the container**, or
   Docker will create an empty directory at that path and `varlatchd` will fail
   with `EISDIR`.

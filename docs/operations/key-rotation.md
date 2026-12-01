@@ -189,6 +189,139 @@ what remains to be done. It advises removing a leftover copy only while
 `root-kek` holds the active version. Works both while `varlatchd` is running
 and offline as `root`. Add `--json` for machine-readable output.
 
+## Recovering key files safely
+
+> **Rule:** never shred, remove or overwrite a key file unless a verified
+> copy of the key it holds survives elsewhere (in another key file of this
+> installation, or in your escrow storage), or it is a working copy you made
+> during this procedure from an original that stays in your escrow storage.
+> When in doubt, keep the file.
+
+Every recovery step in this guide follows this rule. The checks below are
+how you apply it.
+
+### Telling which key a file holds
+
+`varlatchd admin kek verify --file <path>` checks a key file against the
+installation's database without printing the key:
+
+- `KEK backup matches this installation.` (exit status 0): the file holds
+  the active version.
+- `KEK backup matches Root KEK version M (<state>) for this installation.`
+  (exit status 0): it holds version M, which is not the active version
+  (`<state>` is `pending`, `aborting` or `retired`).
+- `KEK verification failed: the key does not match this installation (exit
+  status 3).` (exit status 3): it holds a key that opens no Root KEK
+  version's canary in the database. That is a key of no version this
+  installation knows (for example the key of an aborted rotation), or the
+  database's canary is damaged: the check cannot tell which.
+- Any other failure (exit status 1, or a Docker error) says nothing about
+  the key: the database or the file could not be read, a canary could not
+  be read or decoded, or the file holds no plain key (it says `does not
+  contain a 32-byte KEK`, for example for a passphrase blob). Fix the cause
+  and run the check again.
+
+On a host, run it as `root`. In the image, run it in a one-off container
+as in [Offline commands in the image](#offline-commands-in-the-image), with
+the directory that holds the file mounted read-only (the examples below
+show both).
+
+### Before you write over a key file
+
+`install`, `mv -T`, and the `--out` of `kek restore` and `kek combine` all
+replace a file that is already there. Before you write a key to a path,
+look at what is there. On a host (here for `/etc/varlatch/root-kek-next`):
+
+```sh
+sudo ls -l /etc/varlatch/root-kek-next
+sudo varlatchd admin kek verify --file /etc/varlatch/root-kek-next; echo "exit status $?"
+```
+
+In the image (here for `/srv/varlatch/keys/root-kek-next`, which the
+one-off container sees as `/keys/root-kek-next`):
+
+```sh
+sudo ls -l /srv/varlatch/keys/root-kek-next
+docker run --rm --user 65532:65532 --network none --read-only \
+  -v /srv/varlatch/data:/var/lib/varlatch \
+  -v /srv/varlatch/keys:/keys:ro \
+  -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+  ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek verify --file /keys/root-kek-next; echo "exit status $?"
+```
+
+- If `ls` reports no such file, there is nothing to lose: write the key.
+- If the file already holds the version you are restoring, it is already
+  in place: do not write over it.
+- Otherwise (it names another version, exits with status 3, or the check
+  fails in any other way), never write over it in place. Keep a copy of it
+  in a recovery directory first and replace it by rename, as steps 2 to 5
+  of the recovery under
+  [Aborting before the switch](#aborting-before-the-switch) do (with the
+  version you are restoring in place of N, and that version's line from
+  `kek verify` in step 4). After the rename, the copy in the recovery
+  directory is the only copy of what the file held: check it before you
+  remove the directory (below).
+
+### Before you remove a recovery directory
+
+A recovery directory (`/root/kek-recovery.*`) can hold the only copy of a
+key: the copy of a key file that a later step replaced by rename, or an
+escrow copy that an earlier release's instructions put there. Before you
+remove one, check every file in it. On a host:
+
+```sh
+sudo find "$dir" -type f -exec sh -c 'for f; do echo "== $f"; varlatchd admin kek verify --file "$f" </dev/null; echo "exit status $?"; done' sh {} +
+```
+
+In the image, give the directory to the image's user so the one-off
+container can read it, then check each file:
+
+```sh
+sudo chown -R 65532:65532 "$dir"
+sudo find "$dir" -type f -printf '%P\n' | while IFS= read -r f; do
+  echo "== $f"
+  docker run --rm --user 65532:65532 --network none --read-only \
+    -v /srv/varlatch/data:/var/lib/varlatch \
+    -v /srv/varlatch/keys:/keys:ro \
+    -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+    -v "$dir":/rec:ro \
+    ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek verify --file "/rec/$f" </dev/null
+  echo "exit status $?"
+done
+```
+
+Then account for every file:
+
+- `KEK backup matches this installation.`: it holds the active version.
+  It is a spare copy once `rotate status` shows `Active key in:` naming
+  `root-kek`.
+- `KEK backup matches Root KEK version M (...)`: it is a spare copy only if
+  your escrow storage holds a verified copy of version M (a plain copy that
+  `kek verify --file` named as version M, or a passphrase blob or set of
+  shares that `kek restore` or `kek combine` recovered as version M).
+  Otherwise move it into your escrow storage.
+- Exit status 3: move it into your escrow storage, labelled as a key that
+  matched no version of this installation. A positive mismatch cannot tell
+  a different key from a damaged canary, so it is never a reason to
+  destroy a key.
+- `does not contain a 32-byte KEK`: it is not a plain key. It is a spare
+  copy only if it is a working copy you brought from your escrow storage
+  during this procedure (for example `kek-escrow.json`); move anything else
+  into your escrow storage.
+- Any other failure: remove nothing, fix the cause, and check again.
+
+To move a file into your escrow storage, copy it there the way you store
+escrow copies and confirm the copy, then remove it here with
+`sudo shred -u "$dir/<name>"`. Remove the directory only once every file
+left in it is a spare copy:
+
+```sh
+sudo find "$dir" -type f -exec shred -u {} + && sudo rm -r "$dir"
+```
+
+Do this for each recovery directory: `sudo find /root -maxdepth 1 -name
+'kek-recovery.*'` lists them.
+
 ## In the container image (Docker and Coolify)
 
 Inside the single-container image, `/keys` is mounted read-only, so you create
@@ -197,24 +330,36 @@ and move the key files on the host and run the `rotate` commands via
 directory; replace it with the host directory mounted as `/keys` in your
 deployment:
 
-1. Create `root-kek-next` on the host with the same owner and mode as `root-kek`:
+1. Create `root-kek-next` on the host with the same owner and mode as
+   `root-kek`, only if no `root-kek-next` is there yet:
 
    ```sh
-   openssl rand -hex 32 | sudo install -m 400 -o 65532 -g 65532 /dev/stdin /srv/varlatch/keys/root-kek-next
+   if sudo test -e /srv/varlatch/keys/root-kek-next; then echo "root-kek-next already exists: stop"; else openssl rand -hex 32 | sudo install -m 400 -o 65532 -g 65532 /dev/stdin /srv/varlatch/keys/root-kek-next; fi
    ```
+
+   If it says `root-kek-next already exists`, stop: it may hold the active
+   key or an unfinished rotation's key. Never write over it; run `rotate
+   status` and follow
+   [Recovering key files safely](#recovering-key-files-safely).
 
 2. Make the escrow copy on the host without printing the key (a key printed on
    a terminal stays in its scrollback and in any multiplexer history), move
-   that file to your off-host escrow storage, then remove the local copy:
+   that file to your off-host escrow storage, then remove the local copy
+   (`root-kek-next` still holds the key):
 
    ```sh
-   sudo install -m 600 -o root -g root /srv/varlatch/keys/root-kek-next /root/root-kek-vN.escrow
+   if sudo test -e /root/root-kek-vN.escrow; then echo "/root/root-kek-vN.escrow already exists: stop"; else sudo install -m 600 -o root -g root /srv/varlatch/keys/root-kek-next /root/root-kek-vN.escrow; fi
    # copy /root/root-kek-vN.escrow to your off-host escrow storage, then:
    sudo shred -u /root/root-kek-vN.escrow
    ```
 
    Replace `N` with the new version (the active version plus one; `rotate
-   status` shows the active version).
+   status` shows the active version). If the first command says the file
+   already exists, it copied nothing: do not run the other commands. Find
+   out what that file holds (see
+   [Telling which key a file holds](#telling-which-key-a-file-holds)) and
+   keep it unless the [rule](#recovering-key-files-safely) allows removing
+   it, then make this copy under another name.
 
 3. Register and attest it (paste back your off-host copy when prompted):
 
@@ -371,6 +516,8 @@ image the container was created from.
 
 #### Recovering a key from escrow in the image
 
+Follow the rule in
+[Recovering key files safely](#recovering-key-files-safely) throughout.
 The image has no writable place for a recovered key: its root file system and
 `/keys` are read-only. To recover a key from passphrase escrow
 (`admin kek restore`) or Shamir shares (`admin kek combine`) on an image-only
@@ -436,7 +583,9 @@ matches Root KEK version M (...)`, it is another version's key: do not
 install it in place of the active key, and keep it (it may be the copy that
 an archive made under version M needs). When it passes, install it into your host keys directory with the owner and
 mode of `root-kek`, under the name the step you are following asks for (for
-the recovery steps below, `/srv/varlatch/keys/root-kek-next.restore`):
+the recovery steps below, `/srv/varlatch/keys/root-kek-next.restore`, a
+working copy of this procedure; for a name that may already hold a key,
+first see [Before you write over a key file](#before-you-write-over-a-key-file)):
 
 ```sh
 sudo install -m 400 -o 65532 -g 65532 "$dir/out/root-kek" /srv/varlatch/keys/root-kek-next.restore
@@ -446,8 +595,10 @@ Keep `$dir/out/root-kek` until the installed copy itself passes its check
 (for the recovery steps below, step 4's `kek verify --file`): if the install
 fails, or the installed copy fails that check although the recovered key
 passed, remove only the installed copy and install it again from this copy.
-Once the installed copy passes, and you no longer need the directory, remove
-it with the plain key in it:
+Once the installed copy passes, and you no longer need the directory, check
+every file in it as in
+[Before you remove a recovery directory](#before-you-remove-a-recovery-directory),
+then remove it with the plain key in it:
 
 ```sh
 sudo find "$dir" -type f -exec shred -u {} + && sudo rm -r "$dir"
@@ -542,7 +693,11 @@ sudo varlatchd admin kek rotate abort
   `root-kek-next` back over `root-kek` before removing `root-kek-next`; in the
   image it prints the `admin kek promote --abort` one-off container, which
   does the same. Either way, it copies only a `root-kek-next` that still
-  opens the active version when the copy is made.
+  opens the active version when the copy is made. This is why you never
+  remove `root-kek-next` by hand after an abort: here it holds the only
+  copy of the active key on the host. In the image, run exactly the
+  command `abort` prints; if `abort` prints no command, or `promote
+  --abort` refuses, remove nothing and run `rotate status`.
 - **If that abort is interrupted** on a host after its database step and
   before the copy back (a crash, or the copy failing), the installation is
   `idle` on version N, `root-kek` still holds the aborted version N+1 and
@@ -563,7 +718,8 @@ sudo varlatchd admin kek rotate abort
   help. Recover version N from your escrow instead. Do not move or delete
   `root-kek-next` while you do: the rotation drop-in still names it, so if
   `varlatchd` restarts in the meantime systemd fails it with
-  `243/CREDENTIALS`. Replace it in one rename instead:
+  `243/CREDENTIALS`. Replace it in one rename instead, following the
+  [rule for key files](#recovering-key-files-safely):
 
   1. Confirm the state: `sudo varlatchd admin kek rotate status` shows
      `Rotation state: idle` on version N and no `In-flight version` line.
@@ -650,13 +806,22 @@ sudo varlatchd admin kek rotate abort
 
      Never remove the source you staged from until the staged file itself
      passes this check.
-  5. Rename the staged file over `root-kek-next` (one rename in the same
-     directory, so `root-kek-next` is never missing), then confirm the result:
+  5. Check that `root-kek-next` is still the file you copied in step 2, then
+     rename the staged file over it (one rename in the same directory, so
+     `root-kek-next` is never missing) and confirm the result:
 
      ```sh
-     sudo mv -T /etc/varlatch/root-kek-next.restore /etc/varlatch/root-kek-next
+     sudo cmp /etc/varlatch/root-kek-next "$dir/root-kek-next.changed" && sudo mv -T /etc/varlatch/root-kek-next.restore /etc/varlatch/root-kek-next
      sudo varlatchd admin kek rotate status
      ```
+
+     If `cmp` reports a difference (or a missing file), `root-kek-next`
+     changed again after step 2: nothing was renamed. Copy it again as in
+     step 2 (into the same `$dir`, under a new name such as
+     `root-kek-next.changed2`), then repeat this step comparing against that
+     copy. Once the rename is done, `$dir/root-kek-next.changed` is the only
+     copy of the key that `root-kek-next` held: step 8 checks it before
+     anything removes it.
 
      `status` must still show `Rotation state: idle` on version N with no
      `In-flight version` line, and `root-kek-next` with `version=N`. Do not
@@ -671,22 +836,29 @@ sudo varlatchd admin kek rotate abort
      the drop-in. It restarts `varlatchd` only if the unit is active; if it
      was down, start it: `sudo systemctl start varlatchd`.
   8. Once `systemctl status varlatchd` shows it running and `rotate status`
-     shows `root-kek` holding version N with `root-kek-next` absent, and you
-     no longer need the changed file, remove the recovery directory. It holds
-     only working copies: the changed file and, for a plain copy, the copy of
-     your escrow from step 3. The originals stay in your escrow storage:
+     shows `root-kek` holding version N with `root-kek-next` absent, check
+     every file in the recovery directory before you remove it, as in
+     [Before you remove a recovery directory](#before-you-remove-a-recovery-directory).
+     Your copy of the changed file is now the only copy of the key that
+     `root-kek-next` held: unless the check shows it holds version N (now in
+     `root-kek`) or a version with a verified copy in your escrow storage,
+     move it into your escrow storage first. The copy of your escrow from
+     step 3 (for a plain copy) is a working copy: its original stays in
+     your escrow storage. Then remove the directory:
 
      ```sh
      sudo find "$dir" -type f -exec shred -u {} + && sudo rm -r "$dir"
      ```
 
-     If you started these steps more than once, run it again for each
-     earlier directory (set `dir=` to each path you noted; `sudo find /root
-     -maxdepth 1 -name 'kek-recovery.*'` lists them). If `rotate status`
-     does not show `root-kek` holding version N with `root-kek-next` absent,
-     do not remove anything: the directory holds your copy of the changed
-     file. Run `sudo varlatchd admin kek rotate status` again and act on what
-     it says, or start again from step 1.
+     If you started these steps more than once, check and remove each
+     earlier directory the same way (set `dir=` to each path you noted;
+     `sudo find /root -maxdepth 1 -name 'kek-recovery.*'` lists them): an
+     earlier directory can hold an escrow copy that older instructions put
+     there. If `rotate status` does not show `root-kek` holding version N
+     with `root-kek-next` absent, do not remove anything: the directory
+     holds your copy of the changed file. Run `sudo varlatchd admin kek
+     rotate status` again and act on what it says, or start again from
+     step 1.
 
   **In the container image** the same state arises if `root-kek-next` changes
   on the host after `abort` reads it: `abort` does not copy there, it prints
@@ -746,16 +918,23 @@ sudo varlatchd admin kek rotate abort
     its permissions, or free space), and install it again. On any other
     failure remove nothing: fix the cause and run the check again. Keep
     `$dir/out/root-kek` until the installed copy passes this check.
-  - Step 5: `sudo mv -T /srv/varlatch/keys/root-kek-next.restore /srv/varlatch/keys/root-kek-next`,
-    then `rotate status` as above.
+  - Step 5: `sudo cmp /srv/varlatch/keys/root-kek-next "$dir/root-kek-next.changed" && sudo mv -T /srv/varlatch/keys/root-kek-next.restore /srv/varlatch/keys/root-kek-next`,
+    then `rotate status` as above. If `cmp` reports a difference, nothing
+    was renamed: copy `root-kek-next` again as in step 2 under a new name
+    and compare against that copy, as above.
   - Steps 6 and 7: start the container if it is stopped, then run
     `admin backup run` (if needed) and `rotate finish` through `docker exec`;
     `finish` prints the `admin kek promote` one-off container, which you run
     as in step 8 of the image steps. Then start the container.
-  - Step 8: once the container runs on version N alone, remove `$dir` (and
-    each earlier recovery directory) with the same `find ... shred` and
-    `rm -r` command; if `rotate status` does not show `root-kek` holding
-    version N with `root-kek-next` absent, keep it as above.
+  - Step 8: once the container runs on version N alone, check every file
+    in `$dir` (and in each earlier recovery directory) with the image
+    commands in
+    [Before you remove a recovery directory](#before-you-remove-a-recovery-directory),
+    move into your escrow storage each file that is not a spare copy (the
+    changed file is the only copy of what `root-kek-next` held), then
+    remove the directory with the same `find ... shred` and `rm -r`
+    command; if `rotate status` does not show `root-kek` holding version N
+    with `root-kek-next` absent, keep it as above.
 - **HMAC consequence on abort:** approvals requested and `Idempotency-Key`
   values recorded between the start of `rewrapping` and the start of the abort
   were keyed under version N+1 and stop matching once version N+1 is unloaded.
@@ -856,12 +1035,22 @@ Check the rotation state offline as `root`:
 sudo varlatchd admin kek rotate status
 ```
 
+Before you restore a key into `/etc/varlatch/root-kek-next` below, look at
+what is there as in
+[Before you write over a key file](#before-you-write-over-a-key-file). Write
+straight to it only when it is absent (the usual case here, since it was
+removed by hand). If it exists and does not already hold the version you
+need, never write over it: restore into `/etc/varlatch/root-kek-next.restore`
+instead and rename it over as described there.
+
 - If the rotation already switched to N+1 and `root-kek` still holds retired N,
   restore N+1 from escrow into `/etc/varlatch/root-kek-next` (`0600`, `root:root`),
   then run `sudo varlatchd admin kek rotate finish`. How you restore depends on
   your escrow method:
-  - Plain copy: write the 64-hex key to `/etc/varlatch/root-kek-next` with mode
-    `0600` owned by `root:root`.
+  - Plain copy: copy the 64-hex key to `/etc/varlatch/root-kek-next` with
+    mode `0600` owned by `root:root`, from a working copy of your escrow
+    (the original stays in your escrow storage):
+    `sudo install -m 600 -o root -g root /root/root-kek-vN.escrow /etc/varlatch/root-kek-next`.
   - Passphrase escrow: `sudo varlatchd admin kek restore --in <blob> --out /etc/varlatch/root-kek-next`.
   - Shamir shares: `sudo varlatchd admin kek combine --out /etc/varlatch/root-kek-next`, then type or paste one share per line and press Ctrl-D (shares passed as `--share` arguments stay in your shell history and the sudo log).
 - If the rotation was only `pending` (or already aborted), run
@@ -883,6 +1072,9 @@ running `varlatchd admin kek restore --in <blob> --out <path>`, or running
 `varlatchd admin kek combine --out <path>` with one share per line on stdin)
 and restart `varlatchd`,
 or run `rotate finish` / `rotate abort` offline as `root` as indicated.
+Before you write to a key path that already exists, follow
+[Before you write over a key file](#before-you-write-over-a-key-file):
+`install`, `restore --out` and `combine --out` replace what is there.
 
 ### The container exits 78 or stays stopped during a rotation
 
@@ -893,27 +1085,55 @@ host, in your host keys directory (for example `/srv/varlatch/keys`):
 
 - If a version the state needs is missing from `root-kek-next` (version N+1
   while `pending`, `rewrapping` or `verifying`, or after the switch while
-  `root-kek` still holds version N), copy it back from your off-host escrow
-  to a root-only file on the host (for example `/root/root-kek-vN.escrow`),
-  install it with the same owner and mode as `root-kek`, remove the root-only
-  copy, then start the container:
+  `root-kek` still holds version N), first look at
+  `/srv/varlatch/keys/root-kek-next` as in
+  [Before you write over a key file](#before-you-write-over-a-key-file). If
+  it exists, never write over it: install the recovered key as
+  `root-kek-next.restore` and rename it over as described there. If it is
+  absent, copy the key back from your off-host escrow to a new root-only
+  file on the host (for example `/root/root-kek-vN.escrow`, a working copy:
+  the original stays in your escrow storage), install it with the same
+  owner and mode as `root-kek` only if `root-kek-next` is still absent:
 
   ```sh
-  sudo install -m 400 -o 65532 -g 65532 /root/root-kek-vN.escrow /srv/varlatch/keys/root-kek-next
+  if sudo test -e /srv/varlatch/keys/root-kek-next; then echo "root-kek-next exists: stop"; else sudo install -m 400 -o 65532 -g 65532 /root/root-kek-vN.escrow /srv/varlatch/keys/root-kek-next; fi
+  ```
+
+  Check the installed copy with the one-off `admin kek verify --file
+  /keys/root-kek-next` (as in
+  [Before you write over a key file](#before-you-write-over-a-key-file)): it
+  must name the version the state needs (`KEK backup matches this
+  installation.` for the active version, or `KEK backup matches Root KEK
+  version M (...)` for version M). If it names another version or exits
+  with status 3, remove only the copy you just installed (`sudo shred -u
+  /srv/varlatch/keys/root-kek-next`), keep the working copy, and find out
+  whether that escrow copy is the one you need. On any other failure remove
+  nothing and fix the cause. Only once it passes, remove the working copy,
+  and start the container:
+
+  ```sh
   sudo shred -u /root/root-kek-vN.escrow
   ```
 
   For passphrase escrow or Shamir shares, recover the plain key in a one-off
   container as in
   [Recovering a key from escrow in the image](#recovering-a-key-from-escrow-in-the-image),
-  install it as `root-kek-next` instead of `root-kek-next.restore`, then
-  remove the recovery directory as shown there.
+  install it as `root-kek-next` instead of `root-kek-next.restore` (only
+  while `root-kek-next` is absent, with the same `if sudo test -e` guard),
+  then check the recovery directory and remove it as shown there.
   A container that starts during `rewrapping`, `verifying` or
   `aborting` resumes in the direction recorded in the database.
 - To abandon a rotation that has not switched instead, run the offline
   `rotate abort` before starting the container, as in
-  [Aborting before the switch](#aborting-before-the-switch), then remove
-  `root-kek-next` on the host and start the container.
+  [Aborting before the switch](#aborting-before-the-switch). Never remove
+  `root-kek-next` by hand: if the key files were swapped, it holds the
+  active key. Run exactly the command `abort` prints (`admin kek promote
+  --abort --next-fingerprint <fingerprint>` in a one-off container), then
+  start the container. If `abort` says there is nothing to run on the
+  host, just start the container. If `abort` refuses, prints no command
+  because neither file holds the active version, or `promote --abort`
+  refuses, stop and remove nothing: run `rotate status` and follow
+  [Aborting before the switch](#aborting-before-the-switch).
 
 ## Audit events
 
