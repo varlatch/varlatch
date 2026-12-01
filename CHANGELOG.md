@@ -5,7 +5,11 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## 0.54.0 (2026-12-01)
+## 0.54.1 (2026-12-01)
+
+0.54.0 was tagged but never published: advisories published after its
+release checks had passed failed the release's dependency audit. 0.54.1 is
+that release with the dependency updates below.
 
 Root KEK rotation follow-ups. In the container image, the new `varlatchd
 admin kek promote` changes the key files at the end of a rotation or an
@@ -134,6 +138,18 @@ schema version 10, so rolling back to 0.53.0 is safe.
   check`, and the doctor) reads whether it runs as the container image
   through one helper, `keyenv.InImage`, instead of repeating the
   environment check.
+
+### Dependencies
+
+- Dependency updates for published advisories: `react-router-dom` and
+  `react-router` 7.18.7 in the dashboard (GHSA-2rq8-3rm6-2w8f, a denial of
+  service during server-side rendering; GHSA-qhgm-jj2j-75wj, prototype
+  pollution in the deserializer of framework-mode data requests), and
+  `cross-spawn` 7.1.2 through the MCP SDK (GHSA-ghv9-86vm-4v8m, command
+  injection when spawning batch files on Windows). The dashboard renders in
+  the browser only, with no server rendering or framework-mode data
+  requests, and the MCP server never spawns a process through the SDK, so
+  no installation was exposed.
 
 ### Documentation
 

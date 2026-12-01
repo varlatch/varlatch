@@ -135,7 +135,7 @@ what the bundler includes.
 | cookie | 1.1.1 | MIT | dashboard |
 | cookie-signature | 1.2.2 | MIT | CLI |
 | cors | 2.8.6 | MIT | CLI |
-| cross-spawn | 7.0.6 | MIT | CLI |
+| cross-spawn | 7.1.2 | MIT | CLI |
 | debug | 4.4.3 | MIT | CLI |
 | defu | 6.1.7 | MIT | varlatchd, dashboard |
 | depd | 2.0.0 | MIT | CLI |
@@ -217,8 +217,8 @@ what the bundler includes.
 | raw-body | 3.0.2 | MIT | CLI |
 | react | 19.1.1 | MIT | dashboard |
 | react-dom | 19.1.1 | MIT | dashboard |
-| react-router | 7.18.4 | MIT | dashboard |
-| react-router-dom | 7.18.4 | MIT | dashboard |
+| react-router | 7.18.7 | MIT | dashboard |
+| react-router-dom | 7.18.7 | MIT | dashboard |
 | readable-stream | 3.6.2 | MIT | varlatchd, CLI |
 | reflect-metadata | 0.2.2 | Apache-2.0 | varlatchd, dashboard |
 | require-from-string | 2.0.2 | MIT | CLI |
@@ -2763,7 +2763,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ````
 
-### cross-spawn@7.0.6
+### cross-spawn@7.1.2
 
 ````text
 The MIT License (MIT)
@@ -4443,7 +4443,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ````
 
-### react-router@7.18.4, react-router-dom@7.18.4
+### react-router@7.18.7, react-router-dom@7.18.7
 
 ````text
 MIT License
