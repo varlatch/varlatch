@@ -6,7 +6,7 @@ import { useSession } from "../../lib/session";
 import { dropLostOrganizations } from "../../lib/membership";
 import { Badge, Button, Callout } from "../../components/ui";
 import { Dialog } from "../../components/Dialog";
-import { useToast } from "../../components/Toast";
+import { useSessionToast, useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { permissionPhrase, scopeParts, type Names } from "./model";
 
@@ -153,6 +153,8 @@ export function RemoveMemberDialog({
   const { api, accessChanged } = useSession();
   const qc = useQueryClient();
   const toast = useToast();
+  // Leaving the Organization ends its view; the acknowledgment outlives it.
+  const sessionToast = useSessionToast();
   const navigate = useNavigate();
   const target = self ? "me" : (person?.id ?? "");
   const review = useQuery({
@@ -172,7 +174,7 @@ export function RemoveMemberDialog({
         accessChanged();
         await dropLostOrganizations(qc, () => api.listOrganizations(), org);
         navigate("/", { replace: true });
-        toast.success(`You left ${orgName}`);
+        sessionToast.success(`You left ${orgName}`);
         return;
       }
       toast.success(`Removed ${person?.name ?? "them"} from ${orgName}`, {
@@ -275,6 +277,8 @@ export function DemoteDialog({
   const { api } = useSession();
   const qc = useQueryClient();
   const toast = useToast();
+  // A change of one's own role ends the view; its acknowledgment outlives it.
+  const sessionToast = useSessionToast();
   // Grants to groups and teams count when the person is in them.
   const groupIds = [...new Set((grants ?? []).map((g) => g.subjectGroupId).filter((id): id is string => Boolean(id)))];
   const memberships = useQueries({
@@ -294,7 +298,7 @@ export function DemoteDialog({
     mutationFn: () => api.changeMemberRole(org, person?.id ?? "", "member"),
     onSuccess: () => {
       onClose();
-      toast.success(`${self ? "You are" : `${person?.name ?? "They"} is`} now a member`);
+      (self ? sessionToast : toast).success(`${self ? "You are" : `${person?.name ?? "They"} is`} now a member`);
       void qc.invalidateQueries({ queryKey: ["identities", org] });
     },
   });

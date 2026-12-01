@@ -6,6 +6,7 @@ import { ChevronDown, Download, Eye, EyeOff, Layers, Lock, Plus, TriangleAlert }
 import type { Environment, Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
+import { useViewActive } from "../../lib/orgView";
 import { useToast } from "../../components/Toast";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
 import { Menu } from "../../components/Select";
@@ -70,6 +71,7 @@ export function ValuesGrid() {
     [["effective-values", org, slug], ["effective-meta", org, slug], keys.contract(org, slug)],
   );
   const { api } = useSession();
+  const viewActive = useViewActive();
   const qc = useQueryClient();
   const toast = useToast();
   const navigate = useNavigate();
@@ -228,6 +230,8 @@ export function ValuesGrid() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "s") return;
+      // Not while the Organization view is hidden (lib/orgView.ts).
+      if (!viewActive()) return;
       e.preventDefault();
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       review.openReview();

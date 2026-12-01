@@ -30,9 +30,11 @@ vi.mock("../src/lib/realtime", () => ({
   useLiveUpdatesBack: (fn: () => void) => void (fake.back = fn),
 }));
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)) }));
-vi.mock("../src/components/Toast", () => ({
-  useToast: () => ({ success: (t: string) => fake.toasts.push(t), error: (t: string) => fake.toasts.push(t) }),
-}));
+vi.mock("../src/components/Toast", () => {
+  const toasts = () => ({ success: (t: string) => fake.toasts.push(t), error: (t: string) => fake.toasts.push(t) });
+  // Leaving an organization says so with a toast that outlives its view.
+  return { useToast: toasts, useSessionToast: toasts };
+});
 vi.mock("react-router-dom", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-router-dom")>()),
   useNavigate: () => fake.navigate,

@@ -4,6 +4,7 @@ import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from 
 import { Clock, Fingerprint, ShieldAlert, ShieldCheck, ShieldX, TriangleAlert } from "lucide-react";
 import { VarlatchApiError, type Approval, type ApprovalChange, type VarlatchClient } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
+import { InScope, activeViewScope, type ViewScope } from "../../lib/orgView";
 import { countdown, formatDateTime, formatTime, useNow } from "../../lib/time";
 import { Badge, Button, Callout, cn } from "../../components/ui";
 import { Dialog } from "../../components/Dialog";
@@ -398,7 +399,7 @@ export function ApprovalActions({
   );
 }
 
-type Pending = { approval: Approval; resolve: (approved: boolean) => void };
+type Pending = { approval: Approval; resolve: (approved: boolean) => void; off: () => void; scope: ViewScope | undefined };
 
 /**
  * The inline approval for a change made here in the dashboard: the session's
@@ -409,25 +410,54 @@ type Pending = { approval: Approval; resolve: (approved: boolean) => void };
  * effort. Several requests queue: one dialog at a time.
  */
 export function ApprovalDialogProvider({ children }: { children: React.ReactNode }) {
-  const { setStepUpHandler } = useSession();
+  const { api, setStepUpHandler } = useSession();
   const [queue, setQueue] = useState<Pending[]>([]);
   useEffect(() => {
-    setStepUpHandler((approval) => new Promise<boolean>((resolve) => setQueue((q) => [...q, { approval, resolve }])));
+    setStepUpHandler((approval, from) => {
+      // A change asked for by an Organization view (lib/orgView.ts): the
+      // view its request started in (the session's clients say SESSION_SCOPE,
+      // which no view adopts; the view on screen only when nothing is said).
+      // Once that view ends, for instance on a change of the caller's role,
+      // its approval is withdrawn and the change not repeated; one asked for
+      // after it ended is withdrawn at once and never shown.
+      const scope = from ?? activeViewScope() ?? undefined;
+      const withdraw = () => void api.cancelApproval(approval.id).catch(() => undefined);
+      if (scope && !scope.alive) {
+        withdraw();
+        return Promise.resolve(false);
+      }
+      return new Promise<boolean>((resolve) => {
+        const entry: Pending = { approval, resolve, off: () => {}, scope };
+        entry.off =
+          scope?.onEnd(() => {
+            setQueue((q) => q.filter((p) => p !== entry));
+            withdraw();
+            resolve(false);
+          }) ?? (() => {});
+        setQueue((q) => [...q, entry]);
+      });
+    });
     return () => setStepUpHandler(null);
-  }, [setStepUpHandler]);
+  }, [setStepUpHandler, api]);
   const current = queue[0];
   const done = useCallback(
     (approved: boolean) => {
       if (!current) return;
+      current.off();
       current.resolve(approved);
-      setQueue((q) => q.slice(1));
+      setQueue((q) => q.filter((p) => p !== current));
     },
     [current],
   );
   return (
     <>
       {children}
-      {current && <ApprovalDialog key={current.approval.id} approval={current.approval} onDone={done} />}
+      {current && (
+        // In the view that asked: hidden with it while its role is read again.
+        <InScope scope={current.scope}>
+          <ApprovalDialog key={current.approval.id} approval={current.approval} onDone={done} />
+        </InScope>
+      )}
     </>
   );
 }

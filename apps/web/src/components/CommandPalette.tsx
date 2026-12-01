@@ -26,11 +26,10 @@ import { useOrgRealtime } from "../lib/realtime";
 import { useSession } from "../lib/session";
 import { applyTheme } from "../lib/theme";
 import { modKey } from "../lib/hotkeys";
-import { keys, useCapability, useEnvironments } from "../features/projects/hooks";
+import { keys, useCapability } from "../features/projects/hooks";
 import { isTailnetOnly } from "../lib/tailnet";
 import { useTailnetConnection } from "../lib/tailnetConnection";
-import { NewProjectDialog } from "../features/projects/NewProjectDialog";
-import { NewEnvironmentDialog } from "../features/projects/NewEnvironmentDialog";
+import { openPaletteDialog, usePaletteHost } from "./PaletteDialogs";
 import { Highlight, matchesFilter } from "./FilterInput";
 import { Kbd, Spinner, TierDot, cn } from "./ui";
 
@@ -132,11 +131,12 @@ export function CommandPalette() {
   const routeProject = route?.[2];
   const routeEnv = route?.[3] ? decodeURIComponent(route[3]) : undefined;
   useOrgRealtime(org, ["project", "environment"], [["projects", org], ["environments", org]]);
+  // Creating is offered only while the Organization's view can show the dialog (PaletteDialogs).
+  const canCreate = usePaletteHost(org);
 
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [cursor, setCursor] = useState(0);
-  const [dialog, setDialog] = useState<null | { kind: "project" } | { kind: "environment"; project: string }>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
@@ -277,15 +277,15 @@ export function CommandPalette() {
           })
         : [];
     const actions: Entry[] = [
-      ...(org ? [{ id: "action:new-project", group: "actions" as const, label: "New project…", icon: <Plus size={16} />, run: () => setDialog({ kind: "project" }) }] : []),
-      ...(org && routeProject
+      ...(org && canCreate ? [{ id: "action:new-project", group: "actions" as const, label: "New project…", icon: <Plus size={16} />, run: () => openPaletteDialog({ kind: "project" }) }] : []),
+      ...(org && canCreate && routeProject
         ? [
             {
               id: "action:new-environment",
               group: "actions" as const,
               label: `New environment in ${routeProject}…`,
               icon: <Plus size={16} />,
-              run: () => setDialog({ kind: "environment", project: routeProject }),
+              run: () => openPaletteDialog({ kind: "environment", project: routeProject }),
             },
           ]
         : []),
@@ -524,17 +524,6 @@ export function CommandPalette() {
           </div>,
           document.body,
         )}
-      {org && dialog?.kind === "project" && <NewProjectDialog org={org} open onClose={() => setDialog(null)} />}
-      {org && dialog?.kind === "environment" && (
-        <PaletteEnvironmentDialog org={org} project={dialog.project} onClose={() => setDialog(null)} />
-      )}
     </>
   );
-}
-
-/** Mounts the shared dialog once the project's environments are known. */
-function PaletteEnvironmentDialog({ org, project, onClose }: { org: string; project: string; onClose: () => void }) {
-  const envs = useEnvironments(org, project);
-  if (!envs.data) return null;
-  return <NewEnvironmentDialog org={org} project={project} environments={envs.data.items} open onClose={onClose} />;
 }
