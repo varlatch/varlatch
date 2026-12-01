@@ -51,6 +51,19 @@ and it closes the window for migrating back to the TypeScript server.**
   removal accept `viewer`. The tables are rebuilt with every row, index
   and foreign key kept.
 
+### CLI
+
+- `varlatch invite <name> --role viewer` invites a viewer (the default stays
+  `member`), and `varlatch member role <member> admin|member|viewer` moves a
+  member between any two roles, printing both the new role and the previous
+  role returned by the server (and the grants-stay reminder on demotions).
+  `varlatch member list` and `varlatch member exposure` display `viewer` in
+  text and JSON output.
+- The TypeScript CLIs 0.21.0 and 0.22.0 list viewers in `member list` and
+  `member exposure`, and their `invite --role viewer` works against this
+  server. Their `member role` cannot set `viewer`: use this release's CLI or
+  the dashboard.
+
 ### Dashboard
 
 - Access, People now has a role picker for invitations (`viewer`, `member`

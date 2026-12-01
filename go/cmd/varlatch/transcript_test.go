@@ -250,6 +250,44 @@ var differences = map[string]transcript.Difference{
 		o.Stdout = strings.Replace(o.Stdout, cli.TypeScriptUsage, cli.Usage, 1)
 		o.Stderr = strings.Replace(o.Stderr, cli.TypeScriptUsage, cli.Usage, 1)
 	},
+	// `varlatch help invite`, `invite --help`, `invite -h` and `invite`'s
+	// usage error include the viewer role (ADR-0068).
+	"invite-usage": func(o *transcript.Outcome, _ transcript.Outcome) {
+		if strings.HasPrefix(o.Stdout, "Usage:\n  varlatch invite ") {
+			o.Stdout = cli.InviteHelp + "\n"
+		}
+		o.Stderr = strings.Replace(o.Stderr,
+			"Usage: varlatch invite <name> [--role member|admin]",
+			"Usage: varlatch invite <name> [--role member|admin|viewer]",
+			1,
+		)
+	},
+	// `varlatch help member`, `member --help`, `member -h` and `member`'s
+	// usage errors include the viewer role (ADR-0068).
+	"member-usage": func(o *transcript.Outcome, _ transcript.Outcome) {
+		if strings.HasPrefix(o.Stdout, "Usage:\n  varlatch member ") {
+			o.Stdout = cli.MemberHelp + "\n"
+		}
+		o.Stderr = strings.Replace(o.Stderr,
+			"Usage: varlatch member <list [--json]|remove <member> --confirm <member>|leave --confirm <organization>|role <member> admin|member|exposure <member> [--json]> [--server <url>]",
+			"Usage: varlatch member <list [--json]|remove <member> --confirm <member>|leave --confirm <organization>|role <member> admin|member|viewer|exposure <member> [--json]> [--server <url>]",
+			1,
+		)
+	},
+	// `varlatch member role` names the previous role when the server returns
+	// previousRole (ADR-0068).
+	"member-role-previous": func(o *transcript.Outcome, _ transcript.Outcome) {
+		o.Stdout = strings.Replace(o.Stdout,
+			"Bob is now an admin of acme.\n",
+			"Bob is now an admin of acme. Previous role: member.\n",
+			1,
+		)
+		o.Stdout = strings.Replace(o.Stdout,
+			"Ada is now a member of acme. Grants given to them directly",
+			"Ada is now a member of acme. Previous role: admin. Grants given to them directly",
+			1,
+		)
+	},
 	// `varlatch help tailnet` (and `tailnet --help`, `tailnet -h`) has `repin`
 	// too, which only the Go CLI has.
 	"tailnet-usage": func(o *transcript.Outcome, _ transcript.Outcome) {
