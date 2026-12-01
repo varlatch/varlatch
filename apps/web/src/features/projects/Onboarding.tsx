@@ -5,6 +5,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Check, ChevronDown, ChevronRight, Plus, UserPlus } from "lucide-react";
 import type { Environment, Project, Tier } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
+import { useViewScope } from "../../lib/orgView";
 import { Button, cn } from "../../components/ui";
 import { CodeBlock } from "../../components/CodeBlock";
 import { useToast } from "../../components/Toast";
@@ -469,6 +470,7 @@ function Step({
 /** Creates whichever of development, staging and production are missing. */
 function CreateStandardEnvironments({ org, project, existing }: { org: string; project: string; existing: Environment[] }) {
   const { api } = useSession();
+  const scope = useViewScope();
   const qc = useQueryClient();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -479,6 +481,8 @@ function CreateStandardEnvironments({ org, project, existing }: { org: string; p
     const made: string[] = [];
     try {
       for (const tier of missing) {
+        // The view ended (the caller's role changed): no further environment is created.
+        if (!scope.alive) break;
         await api.createEnvironment(org, project, { name: tier, tier });
         made.push(tier);
       }

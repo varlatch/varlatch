@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { GitBranch, Pencil, Plus, X } from "lucide-react";
 import type { Project, Tier } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
+import { useViewScope } from "../../lib/orgView";
 import { Dialog } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { Button, Field, IconButton, Input, Select, TierDot, cn } from "../../components/ui";
@@ -37,6 +38,7 @@ export function NewProjectDialog({
   onCreated?: ((project: Project) => void) | undefined;
 }) {
   const { api } = useSession();
+  const scope = useViewScope();
   const qc = useQueryClient();
   const toast = useToast();
   const navigate = useNavigate();
@@ -102,6 +104,8 @@ export function NewProjectDialog({
       return;
     }
     for (const env of envs) {
+      // The view ended (the caller's role changed): no further environment is created.
+      if (!scope.alive) break;
       if (done.has(env.name)) continue;
       try {
         await api.createEnvironment(org, project.slug, { name: env.name, tier: env.tier });

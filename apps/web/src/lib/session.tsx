@@ -13,7 +13,7 @@ import { createAuthClient } from "better-auth/client";
 import { passkeyClient } from "@better-auth/passkey/client";
 import { VarlatchClient, type Approval } from "@varlatch/sdk";
 import { backend } from "./backend";
-import { ViewApiContext, type ViewScope } from "./orgView";
+import { ViewApiContext, viewFetch, type ViewScope } from "./orgView";
 import * as varlatchd from "./varlatchdSession";
 
 /**
@@ -86,8 +86,10 @@ interface SessionState {
   onStepUp: StepUpHandler;
   /**
    * A client for one Organization view's pages (lib/orgView.ts): its
-   * step-up approvals carry that view, so one asked for after the view
-   * ended is withdrawn, never approved.
+   * requests carry the view's signal, so none is sent again once the view
+   * ended (sessionFetch checks it before resending after a token refresh),
+   * and its step-up approvals carry the view, so one asked for after the
+   * view ended is withdrawn, never approved.
    */
   viewApi: (scope: ViewScope) => VarlatchClient;
   signInWithPasskey: () => Promise<void>;
@@ -352,7 +354,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [],
   );
   const viewApi = useCallback(
-    (scope: ViewScope) => new VarlatchClient({ server: location.origin, fetch: sessionFetch, onStepUp: (approval) => onStepUp(approval, scope) }),
+    (scope: ViewScope) =>
+      new VarlatchClient({ server: location.origin, fetch: viewFetch(sessionFetch, scope), onStepUp: (approval) => onStepUp(approval, scope) }),
     [sessionFetch, onStepUp],
   );
   const api = useMemo(

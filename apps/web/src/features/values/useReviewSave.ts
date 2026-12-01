@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { Environment } from "@varlatch/protocol";
 import { VarlatchApiError } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
+import { useViewScope } from "../../lib/orgView";
 import { useToast } from "../../components/Toast";
 import { buildChanges, draftKind, listNames, plural, storedText, type Draft, type ServerItem } from "./model";
 import type { useDrafts } from "./useDrafts";
@@ -41,6 +42,7 @@ export function useReviewSave({
   const { api } = useSession();
   const qc = useQueryClient();
   const toast = useToast();
+  const scope = useViewScope();
   const [snapshot, setSnapshot] = useState<Map<string, Map<string, ServerItem>> | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,6 +99,8 @@ export function useReviewSave({
     let failure: string | null = null;
     let failedAt = -1;
     for (const [index, env] of order.entries()) {
+      // The view ended (the caller's role changed): no further change set is sent.
+      if (!scope.alive) break;
       const forEnv = drafts.ref.current.get(env.name);
       if (!forEnv?.size) continue;
       const reviewed = snapshot.get(env.name) ?? new Map<string, ServerItem>();
@@ -145,7 +149,7 @@ export function useReviewSave({
         { description: saved.length === 1 ? `${project} / ${saved[0]!.env}` : `${project}: ${listNames(saved.map((s) => s.env))}` },
       );
     }
-  }, [snapshot, environments, drafts, api, org, project, invalidate, onSaved, toast]);
+  }, [snapshot, environments, drafts, api, org, project, invalidate, onSaved, toast, scope]);
 
   return {
     reviewOpen: snapshot !== null,

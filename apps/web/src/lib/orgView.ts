@@ -10,8 +10,10 @@ import type { VarlatchClient } from "@varlatch/sdk";
  * before anything is unmounted, when the role changes, the person leaves
  * the Organization's pages or loses access to it. What the view started and
  * what outlives its components then has no effect: a download is not
- * written, and a confirmation or an approval it asked for is dismissed as
- * cancelled.
+ * written, a confirmation, an approval or a toast it asked for is
+ * dismissed (as cancelled), and every request it sent is aborted: one not
+ * yet answered is never sent again (for instance after a token refresh),
+ * and a loop of writes stops before its next one.
  *
  * A view can also be hidden while the caller's role is read again: its
  * pages stay mounted but hidden and inert, its dialogs, drawers and
@@ -21,11 +23,17 @@ import type { VarlatchClient } from "@varlatch/sdk";
 export class ViewScope {
   private ended = false;
   private shown = true;
+  private readonly controller = new AbortController();
   private readonly listeners = new Set<() => void>();
   private readonly visibility = new Set<() => void>();
 
   get alive(): boolean {
     return !this.ended;
+  }
+
+  /** Aborted when the view ends: every request of the view carries it. */
+  get signal(): AbortSignal {
+    return this.controller.signal;
   }
 
   /** Shown and not ended: what it renders may be seen, and its shortcuts act. */
@@ -58,11 +66,19 @@ export class ViewScope {
   end(): void {
     if (this.ended) return;
     this.ended = true;
+    this.controller.abort(new DOMException(VIEW_ENDED, "AbortError"));
     const listeners = [...this.listeners];
     this.listeners.clear();
     for (const fn of listeners) fn();
     for (const fn of [...this.visibility]) fn();
   }
+}
+
+const VIEW_ENDED = "The view ended";
+
+/** A request aborted because its view ended (not a network failure). */
+export function isViewEnded(err: unknown): boolean {
+  return err instanceof DOMException && err.name === "AbortError" && err.message === VIEW_ENDED;
 }
 
 /** Pages outside an Organization: a view that never ends. */
@@ -95,11 +111,36 @@ export function useViewActive(): () => boolean {
 }
 
 /**
- * The client of the view's pages (useSession gives it to them): a step-up
- * approval a request asks for belongs to the view the request started in,
- * and is withdrawn, never approved, once that view ended.
+ * The client of the view's pages (useSession gives it to them): its
+ * requests carry the view's signal (viewFetch), and a step-up approval one
+ * of them asks for belongs to that view, withdrawn, never approved, once it
+ * ended.
  */
 export const ViewApiContext = createContext<VarlatchClient | null>(null);
+
+/** `fetchImpl` for one view: every request carries the view's signal as well as its own. */
+export function viewFetch(fetchImpl: typeof fetch, scope: ViewScope): typeof fetch {
+  return (input, init) => {
+    const own = init?.signal;
+    const signal = own ? anySignal([own, scope.signal]) : scope.signal;
+    if (signal.aborted) return Promise.reject(signal.reason);
+    return fetchImpl(input, { ...init, signal });
+  };
+}
+
+function anySignal(signals: AbortSignal[]): AbortSignal {
+  const any = (AbortSignal as unknown as { any?: (s: AbortSignal[]) => AbortSignal }).any;
+  if (any) return any(signals);
+  const controller = new AbortController();
+  for (const s of signals) {
+    if (s.aborted) {
+      controller.abort(s.reason);
+      break;
+    }
+    s.addEventListener("abort", () => controller.abort(s.reason), { once: true });
+  }
+  return controller.signal;
+}
 
 // The view on screen, for what is asked from outside the page's tree: the
 // global confirmation dialog and the approval of a change (both above the
@@ -133,12 +174,7 @@ export function downloadIn(scope: ViewScope, blob: Blob, filename: string): bool
 }
 
 type Role = OrganizationPermissions["role"];
-/**
- * `trusted`: nothing since it was read could have changed it unseen (no
- * membership signal for the caller, no gap in live updates), so the
- * Organization's pages may show at once while it is read again.
- */
-export type VerifiedRole = { role: Role; trusted: boolean };
+export type VerifiedRole = { role: Role };
 
 // The role each Organization's cached data was loaded under, per cache: it
 // lives as long as that data, and goes with it when the Organization's
@@ -157,12 +193,7 @@ export function verifiedRole(qc: QueryClient, org: string): VerifiedRole | undef
 }
 
 export function setVerifiedRole(qc: QueryClient, org: string, role: Role): void {
-  rolesOf(qc).set(org, { role, trusted: true });
-}
-
-/** A change may have been missed: every Organization but `except` is read before it shows again. */
-export function distrustVerifiedRoles(qc: QueryClient, except?: string): void {
-  for (const [org, entry] of rolesOf(qc)) if (org !== except) entry.trusted = false;
+  rolesOf(qc).set(org, { role });
 }
 
 export function forgetVerifiedRole(qc: QueryClient, org: string): void {

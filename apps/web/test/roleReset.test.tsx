@@ -95,6 +95,7 @@ const server = vi.hoisted(() => ({
   stepUp: null as null | ((approval: unknown, scope?: unknown) => Promise<boolean>),
   metaFails: false,
   pushes: 0,
+  changeSets: [] as string[],
 }));
 const ORGS = [
   { id: "org_a", slug: "acme", name: "Acme" },
@@ -123,7 +124,7 @@ function hold(name: string): () => void {
   return () => release();
 }
 
-const env = (name: "development" | "production"): Environment =>
+const env = (name: "development" | "staging" | "production"): Environment =>
   ({ id: `env_${name}`, projectId: "prj_api", name, kind: "shared", tier: name, createdAt: "2026-10-01T00:00:00Z" }) as Environment;
 const revision = (role: Role, id = "rev_1") =>
   ({
@@ -207,6 +208,12 @@ const named: Record<string, (...args: never[]) => unknown> = {
     return `{"event":"event-as-${role}"}\n`;
   },
   cancelApproval,
+  applyChangeSet: async (org: string, _project: string, envName: string) => {
+    roleIn(org);
+    server.changeSets.push(envName);
+    await gate("save");
+    return { items: [] };
+  },
 };
 // Any other read (lists on the pages around): empty.
 const api = new Proxy(named, { get: (target, name: string) => target[name] ?? (async () => ({ items: [], nextCursor: null })) });
@@ -245,7 +252,6 @@ vi.mock("../src/lib/hotkeys", () => ({ useHotkeys: () => {}, modKey: () => "Ctrl
 vi.mock("../src/lib/theme", () => ({ applyTheme: () => {}, initialTheme: () => "dark" }));
 vi.mock("../src/components/CommandPalette", () => ({ CommandPalette: () => null }));
 vi.mock("../src/shell/ShortcutsDialog", () => ({ ShortcutsDialog: () => null }));
-vi.mock("../src/components/Toast", () => ({ useToast: () => ({ success: () => {}, error: () => {}, info: () => {} }) }));
 vi.mock("../src/features/settings/OrganizationDeletion", () => ({ DeletionBanner: () => null }));
 vi.mock("../src/features/installation/releaseNotice", () => ({
   NewerReleaseDot: () => null,
@@ -257,6 +263,7 @@ vi.mock("../src/features/audit/WebhooksSection", () => ({ WebhooksSection: () =>
 vi.mock("../src/features/audit/useAuditNames", () => ({ useAuditNames: () => ({ names: {}, identities: [], identityById: new Map() }) }));
 
 import { Shell } from "../src/shell/Shell";
+import { RETRY_START_MS, URGENT_DEADLINE_MS } from "../src/shell/roleView";
 import { useSession } from "../src/lib/session";
 import { Drawer } from "../src/components/Drawer";
 import { SseProvider } from "../src/lib/sseProvider";
@@ -271,11 +278,12 @@ import { keys } from "../src/features/projects/hooks";
 import { useContractItems, useEnvValues } from "../src/features/values/queries";
 import { parseDotenv } from "../src/features/values/model";
 import { useDisclosure } from "../src/features/values/useDisclosure";
-import { useDrafts } from "../src/features/values/useDrafts";
+import { useDrafts, useUnsavedGuard } from "../src/features/values/useDrafts";
+import { ToastProvider, useToast } from "../src/components/Toast";
 import { useReviewSave } from "../src/features/values/useReviewSave";
 import { ValueEditor } from "../src/features/values/ValueEditor";
 import { ExportDialog, ImportDialog } from "../src/features/values/TransferDialogs";
-import { GRACE_MS } from "../src/lib/liveUpdates";
+import { GRACE_MS, notifyLiveRefresh } from "../src/lib/liveUpdates";
 
 /*
  * Pages that hold state the way the real ones do (the values grid, the
@@ -341,9 +349,19 @@ function EditorPage() {
     setImportRows(null);
   };
   editorCapture = { onImport };
+  // Leaving with unsaved drafts asks first, as the real editor does.
+  useUnsavedGuard(drafts.count > 0, "Drafts are not saved.");
+  const toast = useToast();
+  // Discard the drafts, with an undo that brings them back (as the real editor offers).
+  const discard = () => {
+    const kept = drafts.drafts;
+    drafts.setDrafts(new Map());
+    toast.undo("Drafts discarded", () => drafts.setDrafts(kept));
+  };
   return (
     <div>
       <p data-testid="draft-count">{drafts.count}</p>
+      <button data-testid="discard" onClick={discard} />
       {[...(drafts.drafts.get(development.name)?.entries() ?? [])].map(([name, d]) => (
         <p key={name} data-testid="draft">
           {name} {d.op === "set" ? d.value : ""}
@@ -423,6 +441,36 @@ function RevealPage() {
       <Drawer open={disclosure.isDisclosed("development", "TOKEN")} onClose={() => {}} title="TOKEN" data-testid="secret-drawer">
         <p>{disclosure.shown("development", "TOKEN")?.value}</p>
       </Drawer>
+    </div>
+  );
+}
+
+/** Drafts in two environments, saved one change set after the other (the save review). */
+function SavePage() {
+  useMountCount("save");
+  const { org } = useParams();
+  const envs = [env("development"), env("staging")];
+  const drafts = useDrafts();
+  const review = useReviewSave({
+    org: org!,
+    project: "api",
+    environments: envs,
+    drafts,
+    serverOf: () => new Map(),
+    sensitiveOf: () => false,
+    targetsOf: () => [],
+  });
+  return (
+    <div>
+      <button
+        data-testid="draft-both"
+        onClick={() => {
+          drafts.setDraft("development", "API_URL", { op: "set", value: "one" });
+          drafts.setDraft("staging", "API_URL", { op: "set", value: "two" });
+        }}
+      />
+      <button data-testid="open-review" onClick={review.openReview} />
+      <button data-testid="save" onClick={() => void review.save()} />
     </div>
   );
 }
@@ -524,8 +572,8 @@ async function settle() {
  * the grace period, a poll), not longer ones such as re-masking revealed
  * values after five minutes.
  */
-async function fireTimers(minMs: number) {
-  const fires = (t: { ms: number }) => t.ms >= minMs && t.ms <= 60_000;
+async function fireTimers(minMs: number, maxMs = 60_000) {
+  const fires = (t: { ms: number }) => t.ms >= minMs && t.ms <= maxMs;
   const due = clock.timers.filter(fires);
   clock.timers = clock.timers.filter((t) => !fires(t));
   await act(async () => {
@@ -539,6 +587,7 @@ async function open(path: string) {
   router = createMemoryRouter(
     [
       { path: "/", element: <p data-testid="home">home</p> },
+      { path: "/device", element: <p data-testid="device">device</p> },
       // The account pages: the same shell, as a sibling route (app.tsx).
       { element: <Shell />, children: [{ path: "/account", element: <p data-testid="account">account</p> }] },
       {
@@ -550,6 +599,7 @@ async function open(path: string) {
           { path: "contract", element: <ContractPage /> },
           { path: "reveal", element: <RevealPage /> },
           { path: "export", element: <ExportPage /> },
+          { path: "save", element: <SavePage /> },
           { path: "audit", element: <AuditPage /> },
           { path: "confirm", element: <ConfirmPage /> },
           { path: "approval", element: <ApprovalPage /> },
@@ -561,6 +611,7 @@ async function open(path: string) {
   await act(async () => {
     root = create(
       <QueryClientProvider client={qc}>
+        <ToastProvider>
         <DialogProvider>
           <ApprovalDialogProvider>
             <SseProvider deps={deps}>
@@ -569,6 +620,7 @@ async function open(path: string) {
             </SseProvider>
           </ApprovalDialogProvider>
         </DialogProvider>
+        </ToastProvider>
       </QueryClientProvider>,
     );
   });
@@ -586,11 +638,10 @@ async function ready() {
   await settle();
 }
 
-/** Role reads fail (the server is unreachable) until `back()`: one read, then the retry; the view is hidden after the second. */
+/** Role reads fail (the server is unreachable) until `back()`; the membership signal's read fails, which hides the view. */
 async function failReads() {
   server.failPermissions = { status: 503 };
   await membershipSignal();
-  await fireTimers(1);
 }
 function back() {
   server.failPermissions = null;
@@ -649,6 +700,7 @@ beforeEach(() => {
   server.holds = {};
   server.metaFails = false;
   server.pushes = 0;
+  server.changeSets = [];
   keyboard.listeners = [];
   sources = [];
   reconnects = [];
@@ -901,6 +953,21 @@ describe.each(DEMOTIONS)("from $from to $to, with the page loaded", ({ from, to 
     expect(cancelApproval).toHaveBeenCalledWith("apr_1");
   });
 
+  it("sends no further change set of a save once the view ended", async () => {
+    await open("save");
+    await ready();
+    await click("draft-both");
+    await click("open-review");
+    const land = hold("save");
+    await click("save");
+    expect(server.changeSets).toEqual(["development"]);
+    await demote(to, { signal: true });
+    expect(mounts.save).toBe(2);
+    await act(async () => land());
+    await settle();
+    expect(server.changeSets).toEqual(["development"]);
+  });
+
   it("discards a read that started under the old role and lands after the reset", async () => {
     await open("values/development");
     await ready();
@@ -1141,17 +1208,58 @@ describe("a role that stays the same", () => {
     expect(byTestId("draft")).toHaveLength(1);
   });
 
-  it("keeps a shown view through one failed read", async () => {
+  it("hides the view at once when the read after a membership signal fails", async () => {
+    await open("values/development");
+    await ready();
+    await failReads();
+    expect(shown()).toBe(false);
+    expect(byTestId("role-view-unresolved")).toHaveLength(1);
+  });
+
+  it("hides the view when the read after a membership signal has not answered within the deadline", async () => {
+    await open("values/development");
+    await ready();
+    const land = hold("permissions");
+    await membershipSignal();
+    expect(shown()).toBe(true);
+    await fireTimers(URGENT_DEADLINE_MS);
+    expect(shown()).toBe(false);
+    await act(async () => land());
+    await settle();
+    expect(shown()).toBe(true);
+    expect(mounts.values).toBe(1);
+  });
+
+  it("keeps a shown view through one failed routine read of a degraded period, then hides it", async () => {
     await open("values/development");
     await ready();
     server.failPermissions = { status: 503 };
-    await membershipSignal();
+    await act(async () => notifyLiveRefresh());
+    await settle();
     expect(shown()).toBe(true);
-    expect(byTestId("role-view-unresolved")).toHaveLength(0);
+    // The retry is routine too: its failure hides the view.
+    await fireTimers(1);
+    expect(shown()).toBe(false);
     back();
     await fireTimers(1);
     expect(shown()).toBe(true);
     expect(mounts.values).toBe(1);
+  });
+
+  it("joins a routine read to the one in flight; a membership signal replaces it", async () => {
+    await open("values/development");
+    await ready();
+    const land = hold("permissions");
+    const reads = server.permissionReads;
+    await act(async () => notifyLiveRefresh());
+    await act(async () => notifyLiveRefresh());
+    await settle();
+    expect(server.permissionReads).toBe(reads + 1);
+    await membershipSignal();
+    expect(server.permissionReads).toBe(reads + 2);
+    await act(async () => land());
+    await settle();
+    expect(shown()).toBe(true);
   });
 
   it("while hidden, renders none of the view's drawers and confirmations, and shows them again after", async () => {
@@ -1193,20 +1301,64 @@ describe("a role that stays the same", () => {
     expect(server.pushes).toBe(1);
   });
 
-  it("shows an Organization it comes back to at once when its role is trusted, and reads it again", async () => {
-    await open("values/development");
+  it("lets navigation leave a hidden editor with unsaved drafts, and keeps asking when it is shown", async () => {
+    await open("editor");
     await ready();
-    await go("/o/beta/values/development");
-    expect(mounts.values).toBe(2);
-    const landRole = hold("permissions");
+    await click("edit-API_URL");
+    await act(async () => byTestId("cell-editor")[0]!.props.onBlur());
+    // Shown: leaving asks first.
     await go("/o/acme/values/development");
-    // No wait: shown while the role is read again.
-    expect(byTestId("role-view-pending")).toHaveLength(0);
-    expect(shown()).toBe(true);
-    expect(mounts.values).toBe(3);
-    await act(async () => landRole());
+    expect(byTestId("confirm-dialog")).toHaveLength(1);
+    expect(mounts.values).toBeUndefined();
+    await act(async () => byTestId("confirm-cancel")[0]!.props.onClick());
     await settle();
-    expect(mounts.values).toBe(3);
+    // Hidden: the question would be hidden with the page, so leaving passes.
+    await failReads();
+    await go("/o/acme/values/development");
+    expect(byTestId("confirm-dialog")).toHaveLength(0);
+    expect(mounts.values).toBe(1);
+  });
+
+  it("offers no undo of discarded drafts while the view is hidden, and drops it when the view ends", async () => {
+    await open("editor");
+    await ready();
+    await click("edit-API_URL");
+    await act(async () => byTestId("cell-editor")[0]!.props.onBlur());
+    await click("discard");
+    const undo = () => hosts().filter((n) => n.type === "button" && textOf(n) === "Undo");
+    expect(undo()).toHaveLength(1);
+    await failReads();
+    expect(undo()).toHaveLength(0);
+    back();
+    // The retry only (the toast's own six seconds have not run out).
+    await fireTimers(1, RETRY_START_MS);
+    expect(undo()).toHaveLength(1);
+    // The role changes: the toast goes with the view, and its undo with it.
+    server.roles.acme = "member";
+    await membershipSignal();
+    expect(mounts.editor).toBe(2);
+    expect(undo()).toHaveLength(0);
+    expect(byTestId("toast-info")).toHaveLength(0);
+  });
+
+  it("reads the role again before showing an Organization left for a page outside the shell", async () => {
+    await open("values/production");
+    await ready();
+    expect(rendered()).toContain("production-as-admin");
+    // A page outside the shell (the device approval page): the shell is gone.
+    await go("/device");
+    expect(byTestId("device")).toHaveLength(1);
+    // Demoted there; the signal reaches no shell.
+    server.roles.acme = "member";
+    await membershipSignal();
+    const land = hold("permissions");
+    await go("/o/acme/values/production");
+    expect(byTestId("role-view-pending")).toHaveLength(1);
+    expect(rendered()).not.toContain("-as-admin");
+    await act(async () => land());
+    await settle();
+    expect(rendered()).not.toContain("-as-admin");
+    expect(cached("acme")).not.toContain("-as-admin");
   });
 
   it("asks the role when the server's capabilities could not be read, and keeps the view when they can again", async () => {

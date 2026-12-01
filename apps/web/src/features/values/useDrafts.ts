@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBlocker } from "react-router-dom";
 import { useConfirm } from "../../components/Dialog";
+import { useViewActive } from "../../lib/orgView";
 import type { Draft } from "./model";
 
 /**
@@ -49,6 +50,7 @@ export function useDrafts() {
  */
 export function useUnsavedGuard(dirty: boolean, what: string) {
   const confirm = useConfirm();
+  const viewActive = useViewActive();
   useEffect(() => {
     if (!dirty) return;
     const handler = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -58,8 +60,11 @@ export function useUnsavedGuard(dirty: boolean, what: string) {
   const blocker = useBlocker(
     useCallback(
       ({ currentLocation, nextLocation }: { currentLocation: { pathname: string }; nextLocation: { pathname: string } }) =>
-        dirty && currentLocation.pathname !== nextLocation.pathname,
-      [dirty],
+        // While the view is hidden (its role is being read again), leaving
+        // passes: the hiding keeps the drafts from being seen, not from being
+        // lost, and the question would be hidden with the page.
+        dirty && viewActive() && currentLocation.pathname !== nextLocation.pathname,
+      [dirty, viewActive],
     ),
   );
   const asking = useRef(false);
