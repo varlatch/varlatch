@@ -516,13 +516,17 @@ func installationCanary(cfg *config.Config) (canaryOf, error) {
 	}
 	defer rows.Close()
 	var problems []error
+	have := map[int64]bool{}
+	scanFailed := false
 	for rows.Next() {
 		var vc versionCanary
 		var vraw string
 		if err := rows.Scan(&vc.version, &vc.state, &vraw); err != nil {
 			problems = append(problems, fmt.Errorf("a Root KEK version row cannot be read: %w", err))
+			scanFailed = true
 			continue
 		}
+		have[vc.version] = true
 		if err := json.Unmarshal([]byte(vraw), &vc.canary); err != nil {
 			problems = append(problems, fmt.Errorf("the canary of Root KEK version %d is not an envelope: %w", vc.version, err))
 			continue
@@ -531,6 +535,19 @@ func installationCanary(cfg *config.Config) (canaryOf, error) {
 	}
 	if err := rows.Err(); err != nil {
 		problems = append(problems, fmt.Errorf("the Root KEK versions cannot be read: %w", err))
+	}
+	// Every version up to the installation's own has a row (an aborted
+	// version's row is deleted, and its number is used again): a missing
+	// one is a key this check cannot recognize.
+	var current int64
+	if err := conn.QueryRow("SELECT root_kek_version FROM installation LIMIT 1").Scan(&current); err != nil {
+		problems = append(problems, fmt.Errorf("the installation's Root KEK version cannot be read: %w", err))
+	} else if !scanFailed {
+		for v := int64(1); v <= current; v++ {
+			if !have[v] {
+				problems = append(problems, fmt.Errorf("the row of Root KEK version %d is missing", v))
+			}
+		}
 	}
 	c.incomplete = joinProblems(problems)
 	return c, nil

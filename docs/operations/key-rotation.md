@@ -425,7 +425,10 @@ it). Only a positive mismatch says the recovered key is wrong: `kek verify`
 exits with status 3 and prints `KEK verification failed: the key does not
 match this installation (exit status 3).` when the file holds a key, every
 Root KEK version's canary in the database was read and decoded, and the key
-fails authentication against all of them. Then remove it with `sudo shred -u "$dir/out/root-kek"`. Any other
+fails authentication against all of them. Then remove it with `sudo shred -u "$dir/out/root-kek"` (it is a copy:
+the escrow it came from stays). A positive mismatch cannot tell a different
+key from a damaged canary in the database, so never destroy an escrow copy
+(a plain escrow file, a passphrase blob or a share) because of it. Any other
 failure (exit status 1, or a Docker error: the database or the file could
 not be read, or the file holds no key) says nothing about the key: keep
 every file, fix the cause, and run the check again. If it prints `KEK backup
@@ -626,12 +629,14 @@ sudo varlatchd admin kek rotate abort
        If it prints `KEK backup matches this installation.`, the source is
        version N and only the copy failed (for example the install was
        interrupted, or the disk was full): keep the source, fix the cause,
-       and stage it again (step 3). Only if the source itself is a positive
-       mismatch (exit status 3 with the line above) remove it with
-       `sudo shred -u "$dir/root-kek-vN.escrow"` and bring another escrow
-       copy. If it names another Root KEK version, keep it (it is that
-       version's key) and bring another escrow copy for version N. On any
-       other failure keep it, fix the cause, and check it again.
+       and stage it again (step 3). If the source itself is a positive
+       mismatch (exit status 3 with the line above), do not destroy it:
+       label it as not matching, set it aside, and bring another escrow copy
+       for version N. A positive mismatch cannot tell a different key from a
+       damaged canary in the database, so it is never a reason to destroy an
+       escrow copy. If it names another Root KEK version, keep it (it is
+       that version's key) and bring another escrow copy for version N. On
+       any other failure keep it, fix the cause, and check it again.
      - Passphrase escrow or Shamir shares: `restore` and `combine` write
        the recovered key straight to the staged file, so a positive
        mismatch, or a match with another version, means that escrow holds

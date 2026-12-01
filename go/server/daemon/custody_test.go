@@ -330,6 +330,14 @@ func TestKekVerifyIncompleteIsNotAMismatch(t *testing.T) {
 	exec("UPDATE root_kek_versions SET canary = " + quote(verCanary) + " WHERE version = 1")
 	mismatch("version canary put back after truncation")
 
+	// A version up to the installation's own with no row (here the
+	// installation says version 2 while only version 1 has a row): a key
+	// for the missing version could not be recognized.
+	exec("UPDATE installation SET root_kek_version = 2")
+	incomplete("a missing version row", "the row of Root KEK version 2 is missing")
+	exec("UPDATE installation SET root_kek_version = 1")
+	mismatch("installation version put back")
+
 	// Rows that cannot be read: the query fails (no state column), or a
 	// row's scan does (a NULL canary).
 	exec("ALTER TABLE root_kek_versions RENAME TO saved_root_kek_versions",
