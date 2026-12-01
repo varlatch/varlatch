@@ -969,6 +969,41 @@ func (e *Engine) sourceAnswers(ctx context.Context) error {
 // release build never sets it (testonly_off_test.go).
 var testReverseAfterWindowEnd bool
 
+// endWindowAtOpen records in both journals that the migration has no
+// rollback window: its target's data does not go back to the TypeScript
+// release.
+func (e *Engine) endWindowAtOpen(ctx context.Context, j *Journal, release string) error {
+	j.WindowEnded = &WindowEndedRecord{Release: release, At: e.now().UTC().Format(time.RFC3339Nano)}
+	if err := e.save(ctx, j); err != nil {
+		return err
+	}
+	e.say("varlatchd %s's data does not go back to the TypeScript release: this migration has no rollback window (varlatch migrate --rollback refuses). The TypeScript installation's data stays until varlatch migrate --finish --delete-old-data.", release)
+	return nil
+}
+
+// endWindowIfIrreversible records the end of the window of an open
+// migration whose target's data does not go back, when its journal does
+// not yet: one an older varlatch opened, which did not read the target's
+// reversible. The source's journal only: Go's is beside its running
+// varlatchd, which reports the window closed from its schema already
+// (migrationWindowOpen), and --rollback is refused from the target's state
+// whatever either journal says.
+func (e *Engine) endWindowIfIrreversible(ctx context.Context, j *Journal) error {
+	if j.WindowEnded != nil || testReverseAfterWindowEnd {
+		return nil
+	}
+	info, st, err := e.Target.Describe(ctx)
+	if err != nil || !st.NotReversible {
+		return err
+	}
+	j.WindowEnded = &WindowEndedRecord{Release: info.Release, At: e.now().UTC().Format(time.RFC3339Nano)}
+	if err := writeJournal(e.Source.Dir(), j); err != nil {
+		return fmt.Errorf("the journal in %s: %w", e.Source.Dir(), err)
+	}
+	e.say("varlatchd %s's data does not go back to the TypeScript release: this migration has no rollback window (varlatch migrate --rollback refuses). The TypeScript installation's data stays until varlatch migrate --finish --delete-old-data.", info.Release)
+	return nil
+}
+
 // open restarts the target out of the transfer's isolation: stopped, its
 // journal open (varlatchd removes the gate first), started. Interrupted
 // anywhere, --resume finishes it (finishOpen).
@@ -982,11 +1017,9 @@ func (e *Engine) open(ctx context.Context, j *Journal) error {
 		// (schema 11, the viewer role): the window ends as the migration
 		// opens, recorded in both journals before it does, so --rollback
 		// refuses before Go's barrier or anything else (decision 17).
-		j.WindowEnded = &WindowEndedRecord{Release: info.Release, At: e.now().UTC().Format(time.RFC3339Nano)}
-		if err := e.save(ctx, j); err != nil {
+		if err := e.endWindowAtOpen(ctx, j, info.Release); err != nil {
 			return err
 		}
-		e.say("varlatchd %s's data does not go back to the TypeScript release: this migration has no rollback window (varlatch migrate --rollback refuses). The TypeScript installation's data stays until varlatch migrate --finish.", info.Release)
 	}
 	if st.Running {
 		// The live open: the source's journal open, then the running
@@ -1289,6 +1322,9 @@ func (e *Engine) Resume(ctx context.Context) (*Journal, error) {
 		return j, e.open(ctx, j)
 	case j.Phase == Open:
 		if err := e.finishOpen(ctx, j); err != nil {
+			return j, err
+		}
+		if err := e.endWindowIfIrreversible(ctx, j); err != nil {
 			return j, err
 		}
 		return j, e.finishRestore(ctx, j)

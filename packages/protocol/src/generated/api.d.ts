@@ -1365,7 +1365,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Record that a version in this member's exposure was revoked or rotated at its provider (capability members.lifecycle, ADR-0052 Decision 7), audited as exposure.revocation_confirmed. Needs config.value.write where the value lives; once the value or its environment is deleted, a live Organization Admin. A version not in the member's exposure is RESOURCE_NOT_FOUND. Once per version: a repeated confirmation returns the first with 200. */
+        /** Record that a version in this member's exposure was revoked or rotated at its provider (capability members.lifecycle), audited as exposure.revocation_confirmed. Authorization comes first, from the version itself, before the member's exposure is looked up: it needs config.value.write where the version's value lives, or a live Organization Admin when the value or its environment is deleted or the version is unknown in this Organization. A caller without that authority gets PERMISSION_DENIED whether or not the member received the version. An authorized caller then gets RESOURCE_NOT_FOUND for a version not in the member's exposure. Once per version: a repeated confirmation returns the first with 200. */
         post: operations["confirmExposureRevocation"];
         delete?: never;
         options?: never;

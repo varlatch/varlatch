@@ -49,18 +49,28 @@ and it closes the window for migrating back to the TypeScript server.**
 
 - The release is not rollback-safe: once upgraded, an older `varlatchd`
   refuses the database. Going back means restoring the backup taken
-  before the upgrade.
+  before the upgrade. On a host, upgrade with `sudo varlatch upgrade`
+  and its confirmations ([Upgrade](docs/operations/upgrade.md#upgrade));
+  the web app's upgrade guides you to that command. In a container, follow
+  [Upgrading by digest](docs/self-hosting/docker-and-coolify.md#upgrading-by-digest)
+  for a release that is not rollback-safe: take a backup, stop the old
+  container, run the new image once with `admin schema upgrade` on the
+  same volume, then deploy the new digest.
 - Upgrading closes the window for migrating back to the TypeScript server
   (`varlatch migrate --rollback`), as soon as the upgrade starts, even if
   the upgrade then fails.
 - A migration straight from the TypeScript server into this release has no
   rollback window: `varlatch migrate` records that as the migration opens,
-  and `varlatch migrate --rollback` refuses before it changes anything.
-  The TypeScript installation's data stays until `varlatch migrate
-  --finish`. `varlatchd admin migrate state` reports `reversible`.
+  and `varlatch migrate --rollback` refuses before it changes anything,
+  whatever release of `varlatch` opened the migration. This `varlatchd`
+  refuses a reverse migration's barrier and export as well.
+  `varlatchd admin migrate state` reports `reversible`. The TypeScript
+  installation's data volumes stay until `varlatch migrate --finish
+  --delete-old-data` (see
+  [the migration guide](docs/operations/migrate-to-0.50.md#no-rollback-window-into-schema-11-or-later)).
 - In the container image, an older database is no longer upgraded when
-  `varlatchd` starts, because this upgrade is not rollback-safe: run
-  `varlatchd admin schema upgrade` once, as for any such release.
+  `varlatchd` starts, because this upgrade is not rollback-safe: use the
+  container procedure above.
 
 ## 0.54.1 (2026-12-01)
 

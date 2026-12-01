@@ -44,7 +44,10 @@ type gate struct {
 	secrets [][]byte
 }
 
-// build builds varlatchd from this checkout, as the release does (no cgo).
+// build builds varlatchd from this checkout, as the release does (no cgo),
+// with the reversetest tag alone: G5's reverse half reverses this
+// release's varlatchd on purpose, which a release build refuses from
+// schema 11 on (daemon reverseRefusal); the tag changes nothing else.
 func build(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
@@ -52,7 +55,7 @@ func build(t *testing.T) string {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "varlatchd")
-	cmd := exec.Command("go", "build", "-o", bin, "./cmd/varlatchd")
+	cmd := exec.Command("go", "build", "-tags", "reversetest", "-o", bin, "./cmd/varlatchd")
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {

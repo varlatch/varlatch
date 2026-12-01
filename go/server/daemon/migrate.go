@@ -247,6 +247,10 @@ func runMigrate(cfg *config.Config, rest []string, stdin io.Reader, stdout, stde
 		}
 	}
 	if a.sub == "export" {
+		// Live or stopped, no reverse bundle of data that does not go back.
+		if err := reverseRefusal(); err != nil {
+			return fail(ExitFailure, "%v; nothing was written", err)
+		}
 		if _, _, err := checkClientDir(cfg.DataDir, os.Getuid()); err != nil {
 			return fail(ExitConfig, "%v; nothing was written", err)
 		}

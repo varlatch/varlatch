@@ -111,6 +111,11 @@ func migrationWindowOpen(dataDir string, now time.Time) (bool, error) {
 	if h.Phase != "open" || h.WindowEnded != nil {
 		return false, nil
 	}
+	// Data that does not go back has no window, whatever the journal says
+	// (one an older varlatch opened records no end of it).
+	if reverseRefusal() != nil {
+		return false, nil
+	}
 	for _, s := range h.History {
 		if s.Phase == "switched" {
 			at, err := time.Parse(time.RFC3339Nano, s.At)
