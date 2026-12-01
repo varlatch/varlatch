@@ -57,7 +57,6 @@ export function ValuesGridCell({
   active,
   tabbable,
   editing,
-  readOnly = false,
   historyHref,
   actions,
 }: {
@@ -80,7 +79,6 @@ export function ValuesGridCell({
   /** Reachable with Tab (the active cell, or the first one before any is active). */
   tabbable: boolean;
   editing: boolean;
-  readOnly?: boolean;
   historyHref: string;
   actions: CellActions;
 }) {
@@ -88,7 +86,7 @@ export function ValuesGridCell({
   // Plaintext disclosed before a Tailnet Requirement appeared is never shown or copied.
   const disclosed = tailnetOnly ? undefined : revealed;
   // A one-time code's seed and an OAuth connection are entered on their environment's page.
-  const editable = !readOnly && !loading && !unavailable && !server?.totp && !server?.oauth;
+  const editable = !loading && !unavailable && !server?.totp && !server?.oauth;
   // Copy offers the saved value only; with a draft pending it would mislead.
   const copyValue = draft ? undefined : sensitive ? disclosed?.value : !withheld ? (server?.value ?? undefined) : undefined;
 
@@ -185,19 +183,17 @@ export function ValuesGridCell({
     content = (
       <span className="-mx-1.5 flex items-center justify-between gap-2 rounded-md border border-dashed border-deny/60 bg-deny/[0.05] py-1 pl-2.5 pr-1">
         <span className="truncate text-[12.5px] font-medium text-deny">missing · required</span>
-        {!readOnly && (
-          <button
-            type="button"
-            data-testid={`set-${env.name}-${name}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              actions.edit();
-            }}
-            className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-bd bg-raised px-2 text-xs font-medium text-fg hover:border-bd-strong hover:bg-hover"
-          >
-            <Plus size={12} /> Set
-          </button>
-        )}
+        <button
+          type="button"
+          data-testid={`set-${env.name}-${name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            actions.edit();
+          }}
+          className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-bd bg-raised px-2 text-xs font-medium text-fg hover:border-bd-strong hover:bg-hover"
+        >
+          <Plus size={12} /> Set
+        </button>
       </span>
     );
   } else {
@@ -210,12 +206,12 @@ export function ValuesGridCell({
     menu.push({ label: "Reveal", icon: <Eye size={14} />, hint: "audited", onSelect: actions.reveal });
   }
   if (sensitive && disclosed) menu.push({ label: "Hide again", icon: <Eye size={14} />, onSelect: actions.hide });
-  if (!readOnly && server?.source === "self" && !draft && !server.rotating && !server.totp && !server.oauth) {
+  if (server?.source === "self" && !draft && !server.rotating && !server.totp && !server.oauth) {
     menu.push({ label: "Rotate…", icon: <RefreshCw size={14} />, onSelect: actions.rotate });
   }
-  if (!readOnly && server?.rotating) menu.push({ label: "Finish rotation", icon: <RefreshCw size={14} />, onSelect: actions.finishRotation });
+  if (server?.rotating) menu.push({ label: "Finish rotation", icon: <RefreshCw size={14} />, onSelect: actions.finishRotation });
   if (draft) menu.push({ label: "Revert change", icon: <Undo2 size={14} />, onSelect: actions.revert, separatorBefore: true });
-  if (!readOnly && server?.source === "self" && draft?.op !== "delete") {
+  if (server?.source === "self" && draft?.op !== "delete") {
     menu.push({
       label: "Delete value",
       icon: <Trash2 size={14} />,

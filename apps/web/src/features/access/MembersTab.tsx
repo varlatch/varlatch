@@ -71,7 +71,7 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
   const [inviting, setInviting] = useState(false);
   const [freshLink, setFreshLink] = useState<{ name: string; url: string } | null>(null);
   const [removing, setRemoving] = useState<MemberRef | null>(null);
-  const [changingRole, setChangingRole] = useState<RoleMemberRef | null>(null);
+  const [changingRoleId, setChangingRoleId] = useState<string | null>(null);
   const [exposing, setExposing] = useState<MemberRef | null>(null);
   const now = useNow();
 
@@ -79,6 +79,12 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
   // Former members stay listed apart, so history keeps their names (ADR-0052).
   const people = humans.filter((p) => !p.removedAt);
   const former = humans.filter((p) => p.removedAt);
+  const changingRole: RoleMemberRef | null = useMemo(() => {
+    if (!changingRoleId) return null;
+    const match = people.find((p) => p.id === changingRoleId);
+    if (!match?.orgRole) return null;
+    return { id: match.id, name: match.name, role: match.orgRole };
+  }, [changingRoleId, people]);
   const myRole = people.find((p) => p.id === me)?.orgRole ?? null;
   const shown = people.filter((p) => matchesFilter(filter, p.name, displayEmail(p.email), p.orgRole));
   const actionsFor = (p: (typeof people)[number]): MenuItem[] => {
@@ -92,7 +98,11 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
       items.push({
         label: "Change role…",
         "data-testid": `change-role-${p.id}`,
-        onSelect: () => setChangingRole({ id: p.id, name: p.name, role: p.orgRole! }),
+        onSelect: () => {
+          setChangingRoleId(p.id);
+          void identities.refetch();
+          void grants.refetch();
+        },
       });
     }
     if (reports) {
@@ -315,12 +325,14 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
         org={org}
         person={changingRole}
         self={changingRole?.id === me}
+        roleFetching={identities.isFetching}
         grants={grants.data?.items}
         grantsError={grants.error}
+        grantsFetching={grants.isFetching}
         names={names}
         nameOf={nameOf}
         roleName={roleName}
-        onClose={() => setChangingRole(null)}
+        onClose={() => setChangingRoleId(null)}
       />
 
       <InviteDialog

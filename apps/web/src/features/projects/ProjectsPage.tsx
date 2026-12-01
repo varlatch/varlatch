@@ -13,7 +13,7 @@ import { useToast } from "../../components/Toast";
 import { PageHeader } from "../../components/PageHeader";
 import { FilterInput, Highlight, isTypingTarget, matchesFilter, useListNavigation } from "../../components/FilterInput";
 import { errorMessage } from "../../shell/Shell";
-import { useOrganizationPermission, useOrganizationRole } from "../access/shared";
+import { useOrganizationPermission } from "../access/shared";
 import { keys, useCapability, useOrgName, useProjects } from "./hooks";
 import type { EnvHealth } from "./health";
 import { useProjectSummary, useSeen } from "./projectSummary";
@@ -40,7 +40,6 @@ export function ProjectsPage() {
   const orgName = useOrgName(org);
   const projects = useProjects(org);
   const mayManageProjects = useOrganizationPermission(org, "project.manage") !== "denied";
-  const isViewer = useOrganizationRole(org) === "viewer";
   const all = useMemo(() => projects.data?.items ?? [], [projects.data]);
   const onboarding = useOnboarding(org, projects.data ? all : undefined);
   // Create from the header opens the new project; from the getting-started
@@ -122,7 +121,7 @@ export function ProjectsPage() {
             <h2 className="mb-3 flex items-center gap-2 text-[15px] font-semibold">
               Projects <Count>{all.length}</Count>
             </h2>
-            <ProjectList org={org} projects={all} mayManageProjects={mayManageProjects} isViewer={isViewer} />
+            <ProjectList org={org} projects={all} />
           </section>
         )}
         {dialog}
@@ -141,24 +140,14 @@ export function ProjectsPage() {
       {onboarding.visible && (
         <Onboarding org={org} state={onboarding} variant="card" onNewProject={() => setCreating("stay")} />
       )}
-      <ProjectList org={org} projects={all} mayManageProjects={mayManageProjects} isViewer={isViewer} />
+      <ProjectList org={org} projects={all} />
       {dialog}
     </>
   );
 }
 
 /** The filter, the rows and the keyboard hints. */
-function ProjectList({
-  org,
-  projects,
-  mayManageProjects,
-  isViewer,
-}: {
-  org: string;
-  projects: Project[];
-  mayManageProjects: boolean;
-  isViewer: boolean;
-}) {
+function ProjectList({ org, projects }: { org: string; projects: Project[] }) {
   const navigate = useNavigate();
   const now = useNow(60_000);
   const canRename = useCapability("projects.rename");
@@ -258,9 +247,7 @@ function ProjectList({
                 filter={filter}
                 active={selecting && i === nav.active}
                 navProps={nav.itemProps(i)}
-                canRename={canRename && mayManageProjects}
-                canDeleteProject={mayManageProjects}
-                canCreateEnv={!isViewer || mayManageProjects}
+                canRename={canRename}
                 showUpdated={showUpdated}
                 names={names}
                 now={now}
@@ -292,8 +279,6 @@ function ProjectRow({
   active,
   navProps,
   canRename,
-  canDeleteProject,
-  canCreateEnv,
   showUpdated,
   names,
   now,
@@ -304,8 +289,6 @@ function ProjectRow({
   active: boolean;
   navProps: { "data-nav-index": number; "data-active": true | undefined; onMouseMove: () => void };
   canRename: boolean;
-  canDeleteProject: boolean;
-  canCreateEnv: boolean;
   showUpdated: boolean;
   names: Map<string, string> | null;
   now: number;
@@ -314,7 +297,7 @@ function ProjectRow({
   const summary = useProjectSummary(org, project, seen);
   const last = useProjectLastChange(org, project, seen);
   const [addingEnv, setAddingEnv] = useState(false);
-  const canDelete = useCapability("projects.delete") && canDeleteProject;
+  const canDelete = useCapability("projects.delete");
   const deleteProject = useDeleteProject(org);
   const prompt = usePrompt();
   const toast = useToast();
@@ -386,7 +369,11 @@ function ProjectRow({
           ) : summary.envsError ? null : summary.contract === "unreadable" ? (
             <span
               data-testid="project-health-unavailable"
-              title="Contract is not readable; health and unset contract items are unavailable"
+              title={
+                summary.contractErrorKind === "denied"
+                  ? "Your access does not include reading the contract; health and unset contract items are unavailable"
+                  : "The contract could not be loaded; health and unset contract items are unavailable"
+              }
             >
               {summary.items !== undefined && summary.items > 0
                 ? `${summary.items} item${summary.items === 1 ? "" : "s"} · health unavailable`
@@ -434,17 +421,13 @@ function ProjectRow({
               "data-testid": "menu-open-project",
               onSelect: () => navigate(to),
             },
-            ...(canCreateEnv
-              ? [
-                  {
-                    label: "New environment…",
-                    icon: <Plus size={15} />,
-                    "data-testid": "menu-new-environment",
-                    disabled: summary.envsLoading,
-                    onSelect: () => setAddingEnv(true),
-                  },
-                ]
-              : []),
+            {
+              label: "New environment…",
+              icon: <Plus size={15} />,
+              "data-testid": "menu-new-environment",
+              disabled: summary.envsLoading,
+              onSelect: () => setAddingEnv(true),
+            },
             ...(canRename
               ? [
                   {

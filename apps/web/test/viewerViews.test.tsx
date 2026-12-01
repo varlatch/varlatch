@@ -15,6 +15,8 @@ import type { Environment, Project } from "@varlatch/protocol";
 const fake = vi.hoisted(() => ({
   api: {} as Record<string, ReturnType<typeof vi.fn>>,
   capabilities: [] as string[],
+  toastErrors: [] as { title: string; description?: string }[],
+  toastSuccesses: [] as string[],
 }));
 vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -73,7 +75,12 @@ vi.mock("../src/shell/Shell", () => ({
   slugify: (s: string) => s.toLowerCase(),
 }));
 vi.mock("../src/components/Toast", () => ({
-  useToast: () => ({ success: () => {}, error: () => {}, info: () => {}, undo: () => {} }),
+  useToast: () => ({
+    success: (title: string) => fake.toastSuccesses.push(title),
+    error: (title: string, opts?: { description?: string }) => fake.toastErrors.push({ title, description: opts?.description }),
+    info: () => {},
+    undo: () => {},
+  }),
 }));
 vi.mock("../src/components/Dialog", () => ({
   Dialog: ({ open, title, children, footer, "data-testid": id }: Record<string, React.ReactNode> & { open: boolean; "data-testid"?: string }) =>
@@ -90,7 +97,15 @@ vi.mock("../src/components/Dialog", () => ({
 vi.mock("../src/features/projects/hooks", async (original) => ({
   ...(await original<typeof import("../src/features/projects/hooks")>()),
   useCapability: (c: string) => fake.capabilities.includes(c),
-  useMeta: () => ({ data: { apiMajor: 1, serverVersion: "0.55.0", capabilities: fake.capabilities, syncAdapters: ["github-actions"] } }),
+  useMeta: () => ({
+    data: {
+      apiMajor: 1,
+      serverVersion: "0.55.0",
+      capabilities: fake.capabilities,
+      syncAdapters: ["github-actions"],
+      semanticsVersions: [1, 2, 3],
+    },
+  }),
   useOrgName: () => "Acme",
 }));
 vi.mock("../src/features/security-controls/IncidentFreeze", () => ({
@@ -102,6 +117,7 @@ vi.mock("../src/features/security-controls/RefusedDestinationsCard", () => ({
 
 import { VarlatchApiError } from "@varlatch/sdk";
 import { ProjectsPage } from "../src/features/projects/ProjectsPage";
+import { ProjectLayout } from "../src/features/projects/ProjectLayout";
 import { EnvironmentLayout } from "../src/features/environments/EnvironmentLayout";
 import { EditorPage } from "../src/features/environments/EditorPage";
 import { ValuesGrid } from "../src/features/projects/ValuesGrid";
@@ -165,7 +181,7 @@ async function mount(element: React.ReactElement, initialEntries = ["/o/acme/pro
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={initialEntries}>{element}</MemoryRouter>
       </QueryClientProvider>,
-      { createNodeMock: () => ({ querySelector: () => null }) },
+      { createNodeMock: () => ({ querySelector: () => null, focus: () => {} }) },
     );
   });
   for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
@@ -184,6 +200,8 @@ function viewerPerms() {
 }
 
 beforeEach(() => {
+  fake.toastErrors = [];
+  fake.toastSuccesses = [];
   fake.capabilities = [
     "organizations.permissions",
     "organizations.rename",
@@ -268,7 +286,7 @@ describe("project summary for a viewer", () => {
 });
 
 describe("environment header for a viewer", () => {
-  it("shows health unavailable instead of valid when the Contract is unreadable, and hides delete", async () => {
+  it("shows health unavailable instead of valid when the Contract is unreadable, and distinguishes 500 load failures", async () => {
     await mount(
       <Routes>
         <Route path="/o/:org/p/:project/e/:env" element={<EnvironmentLayout />}>
@@ -281,8 +299,28 @@ describe("environment header for a viewer", () => {
     expect(health).toHaveLength(1);
     expect(text(health[0]!)).toBe("health unavailable");
     expect(health[0]!.props["data-health"]).toBe("unavailable");
-    expect(all("environment-menu")).toHaveLength(0);
+    expect(health[0]!.props.title).toContain("does not include reading the contract");
+    // Delete stays reachable because environment.manage / project.manage can be granted per resource.
+    expect(all("environment-menu")).toHaveLength(1);
     expect(text(root.root)).toContain("2 items");
+    await act(async () => root.unmount());
+
+    // A 500 load failure reports load failure, not missing permission.
+    fake.api.getActiveContract = vi.fn(async () => {
+      throw new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req_2" });
+    });
+    await mount(
+      <Routes>
+        <Route path="/o/:org/p/:project/e/:env" element={<EnvironmentLayout />}>
+          <Route index element={<div />} />
+        </Route>
+      </Routes>,
+      ["/o/acme/p/api/e/development"],
+    );
+    const errHealth = all("environment-health")[0]!;
+    expect(text(errHealth)).toBe("health unavailable");
+    expect(errHealth.props.title).toContain("could not be loaded");
+    expect(errHealth.props.title).not.toContain("does not include reading");
   });
 
   it("shows missing count when the Contract is readable and a required item is absent", async () => {
@@ -316,7 +354,7 @@ describe("environment header for a viewer", () => {
   });
 });
 
-describe("values grid and Contract page for a viewer", () => {
+describe("values grid, Contract page and scoped Grants", () => {
   function WithProjectContext({ project = PROJECT, children }: { project?: Project; children: React.ReactNode }) {
     const context: ProjectContext = { org: "acme", project, environments: [DEV_ENV, PROD_ENV] };
     return (
@@ -328,7 +366,41 @@ describe("values grid and Contract page for a viewer", () => {
     );
   }
 
-  it("shows health unavailable on grid columns, withheld non-secret values, and hides AddItemForm", async () => {
+  it("shows health unavailable on grid columns and omits the Missing filter while Contract is loading or denied", async () => {
+    let resolveContract!: (v: unknown) => void;
+    fake.api.getActiveContract = vi.fn(() => new Promise((resolve) => (resolveContract = resolve)));
+
+    await mount(
+      <WithProjectContext>
+        <ValuesGrid />
+      </WithProjectContext>,
+      ["/o/acme/p/api"],
+    );
+    // Values arrived before the Contract response: must show health unavailable, never valid, and omit Missing filter.
+    expect(text(all("column-status-development")[0]!)).toBe("health unavailable");
+    expect(text(all("column-status-production")[0]!)).toBe("health unavailable");
+    expect(all("segment-missing")).toHaveLength(0);
+
+    // Once the Contract resolves with a missing required item, health and Missing filter appear.
+    await act(async () =>
+      resolveContract({
+        id: "rev_1",
+        semanticsVersion: 3,
+        contract: {
+          items: [
+            { name: "DATABASE_URL", type: "string", sensitive: true, required: { kind: "always" } },
+            { name: "REQUIRED_NEW", type: "string", sensitive: false, required: { kind: "always" } },
+          ],
+        },
+      }),
+    );
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    expect(text(all("column-status-development")[0]!)).toBe("1 missing");
+    expect(all("segment-missing")).toHaveLength(1);
+    await act(async () => root.unmount());
+
+    // After a 403 denial: health unavailable, withheld values, and no misleading Missing filter.
+    fake.api.getActiveContract = denyFn();
     await mount(
       <WithProjectContext>
         <ValuesGrid />
@@ -337,9 +409,196 @@ describe("values grid and Contract page for a viewer", () => {
     );
     expect(text(all("column-status-development")[0]!)).toBe("health unavailable");
     expect(text(all("column-status-production")[0]!)).toBe("health unavailable");
+    expect(all("segment-missing")).toHaveLength(0);
     expect(text(root.root)).toContain("set · value hidden");
-    // No add-item form footer for a viewer.
-    expect(root.root.findAll((n) => n.type === "tfoot")).toHaveLength(0);
+    expect(text(root.root)).not.toContain("Nothing is missing");
+  });
+
+  it("lets a viewer with config.value.write on development save there while surfacing refusal on ungranted production", async () => {
+    const applyChangeSet = vi.fn(async (_org: string, _project: string, env: string) => {
+      if (env === "production") throw denied();
+      return { applied: 1 };
+    });
+    fake.api.applyChangeSet = applyChangeSet;
+    await mount(
+      <WithProjectContext>
+        <ValuesGrid />
+      </WithProjectContext>,
+      ["/o/acme/p/api"],
+    );
+
+    // Draft a new item in development (granted) and save -> succeeds.
+    await act(async () => all("add-name")[0]!.props.onChange({ target: { value: "NEW_DEV_KEY" } }));
+    await act(async () => all("add-value")[0]!.props.onChange({ target: { value: "ok" } }));
+    await act(async () => root.root.findByType("form").props.onSubmit({ preventDefault: () => {} }));
+    await act(async () => all("review-save")[0]!.props.onClick());
+    await act(async () => all("commit-changes")[0]!.props.onClick());
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    expect(applyChangeSet).toHaveBeenCalledWith("acme", "api", "development", expect.anything(), expect.anything());
+    expect(all("editor-error")).toHaveLength(0);
+
+    // Draft an item in production (ungranted) and save -> server refusal surfaces clearly.
+    const envSelect = root.root.find((n) => n.props["data-testid"] === "add-env");
+    await act(async () => envSelect.props.onChange("production"));
+    await act(async () => all("add-name")[0]!.props.onChange({ target: { value: "NEW_PROD_KEY" } }));
+    await act(async () => all("add-value")[0]!.props.onChange({ target: { value: "nope" } }));
+    await act(async () => root.root.findByType("form").props.onSubmit({ preventDefault: () => {} }));
+    await act(async () => all("review-save")[0]!.props.onClick());
+    await act(async () => all("production-confirm")[0]!.props.onChange({ target: { value: "production" } }));
+    await act(async () => all("commit-changes")[0]!.props.onClick());
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    expect(applyChangeSet).toHaveBeenCalledWith("acme", "api", "production", expect.anything(), expect.anything());
+    expect(text(all("editor-error")[0]!)).toContain("Not authorized for this action");
+  });
+
+  it("keeps project-level rename, delete and new-environment reachable for a member with project-scoped project.manage", async () => {
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({
+      organizationId: "org_a",
+      role: "member" as const,
+      // Org-level project.manage is denied, but the member can hold a project-scoped Grant.
+      actions: ["organization.read", "project.read"],
+    }));
+    await mount(
+      <Routes>
+        <Route path="/o/:org/projects" element={<ProjectsPage />} />
+      </Routes>,
+      ["/o/acme/projects"],
+    );
+    // Org-level New project stays hidden (no project Grant can create a project).
+    expect(all("new-project")).toHaveLength(0);
+    // Project row menu keeps per-project actions reachable.
+    const rowMenu = root.root.find((n) => n.props["data-testid"] === "project-menu");
+    const rowIds = (rowMenu.props.items as { "data-testid"?: string }[]).map((i) => i["data-testid"]);
+    expect(rowIds).toEqual(["menu-open-project", "menu-new-environment", "menu-rename-project", "menu-delete-project"]);
+    await act(async () => root.unmount());
+
+    // ProjectLayout header menu also keeps New environment, Rename and Delete reachable.
+    await mount(
+      <Routes>
+        <Route path="/o/:org/p/:project" element={<ProjectLayout />}>
+          <Route index element={<div />} />
+        </Route>
+      </Routes>,
+      ["/o/acme/p/api"],
+    );
+    const headerMenu = root.root.find((n) => n.props["data-testid"] === "project-header-menu");
+    const headerIds = (headerMenu.props.items as { "data-testid"?: string }[]).map((i) => i["data-testid"]);
+    expect(headerIds).toEqual(["header-new-environment", "header-rename-project", "header-delete-project"]);
+  });
+
+  it("lets a new managed project add and publish its first Contract item using the newest rules version", async () => {
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({
+      organizationId: "org_a",
+      role: "admin" as const,
+      actions: ["organization.read", "organization.manage", "project.read", "project.manage"],
+    }));
+    const pushContractRevision = vi.fn(async () => ({
+      id: "rev_first",
+      semanticsVersion: 3,
+      contract: { schemaVersion: 1, items: [{ name: "PORT", type: "integer", sensitive: false, required: { kind: "always" } }] },
+      createdAt: "2026-10-01T00:00:00.000Z",
+    }));
+    const activateContractRevision = vi.fn(async () => ({ id: "rev_first" }));
+    fake.api.pushContractRevision = pushContractRevision;
+    fake.api.activateContractRevision = activateContractRevision;
+
+    const freshProject: Project = { ...PROJECT, slug: "fresh", name: "Fresh", activeContractRevisionId: null };
+    await mount(
+      <WithProjectContext project={freshProject}>
+        <ContractPage />
+      </WithProjectContext>,
+      ["/o/acme/p/fresh"],
+    );
+    expect(fake.api.getActiveContract).not.toHaveBeenCalled();
+    expect(all("managed-editor")).toHaveLength(1);
+    expect(all("integer-unavailable")).toHaveLength(0);
+
+    // Add an integer item (requires rules version 3) and publish the first revision.
+    await act(async () => all("contract-item-name")[0]!.props.onChange({ target: { value: "PORT" } }));
+    const typeSelect = root.root.find((n) => n.props["data-testid"] === "contract-item-type");
+    await act(async () => typeSelect.props.onChange("integer"));
+    await act(async () => all("contract-add-item")[0]!.props.onClick());
+    await act(async () => all("contract-publish")[0]!.props.onClick());
+    await act(async () => all("contract-publish-ack")[0]!.props.onChange({ target: { checked: true } }));
+    await act(async () => all("contract-publish-confirm")[0]!.props.onClick());
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+
+    expect(pushContractRevision).toHaveBeenCalledWith("acme", "fresh", {
+      contract: {
+        schemaVersion: 1,
+        items: [expect.objectContaining({ name: "PORT", type: "integer", sensitive: false })],
+      },
+    });
+    expect(activateContractRevision).toHaveBeenCalledWith("acme", "fresh", "rev_first");
+  });
+
+  it("supports a read-only Contract Grant and a publishing Contract Grant on separate projects for a viewer", async () => {
+    const baseRevision = {
+      id: "rev_1",
+      semanticsVersion: 2,
+      contract: {
+        schemaVersion: 1,
+        items: [{ name: "API_HOST", type: "string", sensitive: false, required: { kind: "always" } }],
+      },
+      createdAt: "2026-10-01T00:00:00.000Z",
+    };
+    fake.api.getActiveContract = vi.fn(async () => baseRevision);
+
+    // Project A: read-only Grant (contract.read only) -> reads Contract; publish / move rules surface server 403.
+    fake.api.pushContractRevision = denyFn();
+    const readonlyProject: Project = { ...PROJECT, id: "prj_ro", slug: "ro-app", name: "RO App" };
+    await mount(
+      <WithProjectContext project={readonlyProject}>
+        <ContractPage />
+      </WithProjectContext>,
+      ["/o/acme/p/ro-app"],
+    );
+    expect(all("contract-denied")).toHaveLength(0);
+    expect(all("managed-editor")).toHaveLength(1);
+    expect(all("move-rules")).toHaveLength(1);
+    await act(async () => all("move-rules")[0]!.props.onClick());
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    expect(fake.toastErrors.some((t) => t.title === "Could not push the revision" && t.description?.includes("Not authorized"))).toBe(true);
+    // Publishing an edit is refused too, and the refusal is shown.
+    fake.toastErrors = [];
+    await act(async () => all("contract-item-name")[0]!.props.onChange({ target: { value: "RO_FLAG" } }));
+    await act(async () => all("contract-add-item")[0]!.props.onClick());
+    await act(async () => all("contract-publish")[0]!.props.onClick());
+    await act(async () => all("contract-publish-ack")[0]!.props.onChange({ target: { checked: true } }));
+    await act(async () => all("contract-publish-confirm")[0]!.props.onClick());
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    expect(fake.toastErrors.some((t) => t.title === "Could not publish the revision" && t.description?.includes("Not authorized"))).toBe(true);
+    await act(async () => root.unmount());
+
+    // Project B: publishing Grant (contract.read + contract.submit + contract.activate) -> edits, publishes and moves rules.
+    fake.toastErrors = [];
+    const pushContractRevision = vi.fn(async () => ({ ...baseRevision, id: "rev_2", semanticsVersion: 3 }));
+    const activateContractRevision = vi.fn(async () => ({ id: "rev_2" }));
+    fake.api.pushContractRevision = pushContractRevision;
+    fake.api.activateContractRevision = activateContractRevision;
+    const writableProject: Project = { ...PROJECT, id: "prj_rw", slug: "rw-app", name: "RW App" };
+    await mount(
+      <WithProjectContext project={writableProject}>
+        <ContractPage />
+      </WithProjectContext>,
+      ["/o/acme/p/rw-app"],
+    );
+    await act(async () => all("contract-item-name")[0]!.props.onChange({ target: { value: "NEW_FLAG" } }));
+    await act(async () => all("contract-add-item")[0]!.props.onClick());
+    await act(async () => all("contract-publish")[0]!.props.onClick());
+    await act(async () => all("contract-publish-ack")[0]!.props.onChange({ target: { checked: true } }));
+    await act(async () => all("contract-publish-confirm")[0]!.props.onClick());
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    expect(pushContractRevision).toHaveBeenCalledWith(
+      "acme",
+      "rw-app",
+      expect.objectContaining({
+        contract: expect.objectContaining({
+          items: expect.arrayContaining([expect.objectContaining({ name: "NEW_FLAG" })]),
+        }),
+      }),
+    );
+    expect(activateContractRevision).toHaveBeenCalledWith("acme", "rw-app", "rev_2");
   });
 
   it("shows permission-denied on Contract page for both managed and git projects", async () => {
@@ -424,7 +683,7 @@ describe("hidden write actions across Settings, Audit, Access and Connections fo
     expect(all("new-connection")).toHaveLength(0);
   });
 
-  it("Environment editor hides write actions and does not misreport items as outside the contract", async () => {
+  it("Environment editor omits Missing filter on Contract denial and distinguishes 403 from load failures in ItemPanel", async () => {
     fake.capabilities = [...fake.capabilities, "values.totp", "values.entry-links"];
     const envContext: EnvironmentContext = {
       org: "acme",
@@ -440,10 +699,27 @@ describe("hidden write actions across Settings, Audit, Access and Connections fo
       </Routes>,
       ["/o/acme/p/api/e/development?item=LOG_LEVEL"],
     );
-    expect(all("edit-LOG_LEVEL")).toHaveLength(0);
-    expect(all("add-code")).toHaveLength(0);
-    expect(all("panel-edit")).toHaveLength(0);
+    expect(all("segment-missing")).toHaveLength(0);
     expect(all("panel-contract-unreadable")).toHaveLength(1);
+    expect(text(all("panel-contract-unreadable")[0]!)).toBe("Your access does not include reading the contract.");
     expect(text(root.root)).not.toContain("Not in the contract");
+    await act(async () => root.unmount());
+
+    // A 500 error shows a neutral load-failure message, not missing permission.
+    fake.api.getActiveContract = vi.fn(async () => {
+      throw new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req_3" });
+    });
+    await mount(
+      <Routes>
+        <Route path="/o/:org/p/:project/e/:env" element={<Outlet context={envContext} />}>
+          <Route index element={<EditorPage />} />
+        </Route>
+      </Routes>,
+      ["/o/acme/p/api/e/development?item=LOG_LEVEL"],
+    );
+    expect(all("segment-missing")).toHaveLength(0);
+    expect(all("panel-contract-unreadable")).toHaveLength(0);
+    expect(all("panel-contract-error")).toHaveLength(1);
+    expect(text(all("panel-contract-error")[0]!)).toBe("The contract could not be loaded.");
   });
 });

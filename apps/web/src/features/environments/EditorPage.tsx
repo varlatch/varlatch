@@ -12,7 +12,6 @@ import { CopyButton } from "../../components/CodeBlock";
 import { Button, Callout, EmptyState, IconButton, Kbd, Segmented, Skeleton, cn } from "../../components/ui";
 import { errorMessage } from "../../shell/Shell";
 import { formatDateTime, timeAgo, useNow } from "../../lib/time";
-import { useOrganizationPermission, useOrganizationRole } from "../access/shared";
 import { keys, useCapability, useEnvironmentContext } from "../projects/hooks";
 import {
   cellStateOf,
@@ -103,9 +102,6 @@ export function EditorPage() {
   const wide = useWide();
 
   const values = useEnvValues(org, slug, environment);
-  const isViewer = useOrganizationRole(org) === "viewer";
-  const mayManageProjects = useOrganizationPermission(org, "project.manage") !== "denied";
-  const readOnly = isViewer && !mayManageProjects;
   // A Tailnet Requirement covers this environment: its values are read
   // through the tailnet endpoint once this tab has connected, and otherwise
   // not at all (`tailnetOnly`: held back here).
@@ -113,7 +109,7 @@ export function EditorPage() {
   const tailnetOnly = access.blocked;
   const restricted = useMemo(() => new Set(tailnetOnly ? [envName] : []), [tailnetOnly, envName]);
   const protectedEnvs = useMemo(() => new Set(access.isProtected ? [envName] : []), [access.isProtected, envName]);
-  const contract = useContractItems(org, slug, project.activeContractRevisionId !== null);
+  const contract = useContractItems(org, slug, project.activeContractRevisionId);
   const targets = useEnvSyncTargets(org, slug, envName);
   const connections = usePlatformConnections(org);
   const changes = useItemChanges(org, environment.id);
@@ -169,12 +165,13 @@ export function EditorPage() {
     });
   }, [contract.items, contract.byName, values.data, serverByName, drafts.drafts, envName, environment]);
 
-  const missingCount = rows.filter((r) => r.state === "missing_required").length;
+  const missingCount = contract.known ? rows.filter((r) => r.state === "missing_required").length : 0;
   const secretCount = rows.filter((r) => r.sensitive).length;
+  const activeSegment: Segment = contract.known || segment !== "missing" ? segment : "all";
   const visible = rows.filter(
     (r) =>
       matchesFilter(filter, r.name) &&
-      (segment === "all" || (segment === "missing" ? r.state === "missing_required" : r.sensitive)),
+      (activeSegment === "all" || (activeSegment === "missing" ? r.state === "missing_required" : r.sensitive)),
   );
   const authorizedSecrets = rows.filter((r) => r.sensitive && r.server && !r.server.totp && !r.server.oauth).map((r) => r.name);
 
@@ -363,7 +360,6 @@ export function EditorPage() {
       select(name);
     } else if (e.key === "e" || e.key === "E") {
       e.preventDefault();
-      if (readOnly) return;
       if (serverByName?.get(name)?.oauth) select(name);
       else if (serverByName?.get(name)?.totp) setSeedItem(name);
       else if (draftKind(drafts.get(envName, name), serverByName?.get(name)) !== "deleted") setEditing(name);
@@ -396,14 +392,13 @@ export function EditorPage() {
           name={selectedRow.name}
           server={selectedRow.server}
           contract={selectedRow.contract}
-          contractUnreadable={contract.unreadable}
+          contractStatus={contract.status}
           sensitive={selectedRow.sensitive}
           state={selectedRow.state}
           draft={drafts.get(envName, selectedRow.name)}
           disclosed={disclosure.shown(envName, selectedRow.name)}
           withheld={values.data?.withheld.has(selectedRow.name) ?? false}
           tailnetOnly={tailnetOnly}
-          readOnly={readOnly}
           rotationDeadline={deadlines.get(selectedRow.name)}
           targets={envTargets.filter((t) => targetCoversItem(t, selectedRow.name))}
           connections={connections.data?.items}
@@ -461,13 +456,15 @@ export function EditorPage() {
           }}
         />
         <Segmented
-          value={segment}
+          value={activeSegment}
           onChange={setSegment}
           aria-label="Show"
           options={[
-            { value: "all", label: "All" },
-            { value: "missing", label: "Missing", count: missingCount },
-            { value: "secrets", label: "Secrets", count: secretCount },
+            { value: "all", label: "All", "data-testid": "segment-all" },
+            ...(contract.known
+              ? [{ value: "missing" as const, label: "Missing", count: missingCount, "data-testid": "segment-missing" }]
+              : []),
+            { value: "secrets", label: "Secrets", count: secretCount, "data-testid": "segment-secrets" },
           ]}
         />
         <div className="flex-1" />
@@ -529,17 +526,17 @@ export function EditorPage() {
               <EmptyState
                 title="No values yet"
                 description={
-                  contract.unreadable
+                  contract.status === "denied"
                     ? "Items appear here once values are set. Your access does not include reading the contract."
-                    : readOnly
-                      ? "No configuration items have been set in this environment yet."
+                    : contract.status === "error"
+                      ? "Items appear here once values are set. The contract could not be loaded."
                       : "Add an item below, paste a .env file into it, or push a contract with varlatch contract push."
                 }
               />
             )}
             {rows.length > 0 && visible.length === 0 && (
               <p className="px-5 py-8 text-center text-[13px] text-muted">
-                {filter ? `No item matches “${filter}”.` : segment === "missing" ? "Nothing is missing." : "No secrets."}
+                {filter ? `No item matches “${filter}”.` : activeSegment === "missing" ? "Nothing is missing." : "No secrets."}
               </p>
             )}
             {!values.isLoading && visible.map((row) => (
@@ -554,14 +551,12 @@ export function EditorPage() {
                 tailnetOnly={tailnetOnly}
                 selected={selected === row.name}
                 active={active === row.name || (!active && row === visible[0])}
-                editing={!readOnly && editing === row.name}
-                readOnly={readOnly}
+                editing={editing === row.name}
                 conflict={review.conflicts.has(`${envName}\u0000${row.name}`)}
                 changedAt={row.server?.source === "self" ? changes.data?.[row.name] : undefined}
                 now={now}
                 onSelect={() => select(row.name)}
                 onEdit={() => {
-                  if (readOnly) return;
                   setActive(row.name);
                   if (row.server?.oauth) select(row.name);
                   else if (row.server?.totp) setSeedItem(row.name);
@@ -580,32 +575,30 @@ export function EditorPage() {
               />
             ))}
           </div>
-          {!readOnly && (
-            <div className="border-t border-bd bg-inset/30 px-5 py-3">
-              <AddItemForm
-                environments={[environment]}
-                initialEnv={envName}
-                exists={existsIn}
-                onAdd={(_env, name, value) => drafts.setDraft(envName, name, { op: "set", value })}
-                onPaste={(text) => {
-                  const parsed = parseDotenv(text);
-                  if (!parsed || parsed.length < 2) return false;
-                  setImportRows(parsed);
-                  return true;
-                }}
-              />
-              {codesSupported && (
-                <Button size="sm" variant="ghost" className="mt-2" icon={<KeyRound size={13} />} data-testid="add-code" onClick={() => setSeedItem("")}>
-                  Add a one-time code…
-                </Button>
-              )}
-              {oauthSupported && (
-                <Button size="sm" variant="ghost" className="mt-2" icon={<Link2 size={13} />} data-testid="add-oauth" onClick={() => setAddingOAuth(true)}>
-                  Add an OAuth connection…
-                </Button>
-              )}
-            </div>
-          )}
+          <div className="border-t border-bd bg-inset/30 px-5 py-3">
+            <AddItemForm
+              environments={[environment]}
+              initialEnv={envName}
+              exists={existsIn}
+              onAdd={(_env, name, value) => drafts.setDraft(envName, name, { op: "set", value })}
+              onPaste={(text) => {
+                const parsed = parseDotenv(text);
+                if (!parsed || parsed.length < 2) return false;
+                setImportRows(parsed);
+                return true;
+              }}
+            />
+            {codesSupported && (
+              <Button size="sm" variant="ghost" className="mt-2" icon={<KeyRound size={13} />} data-testid="add-code" onClick={() => setSeedItem("")}>
+                Add a one-time code…
+              </Button>
+            )}
+            {oauthSupported && (
+              <Button size="sm" variant="ghost" className="mt-2" icon={<Link2 size={13} />} data-testid="add-oauth" onClick={() => setAddingOAuth(true)}>
+                Add an OAuth connection…
+              </Button>
+            )}
+          </div>
         </div>
         {panel}
       </div>
@@ -709,7 +702,6 @@ function ValueRow({
   selected,
   active,
   editing,
-  readOnly = false,
   conflict,
   changedAt,
   now,
@@ -729,7 +721,6 @@ function ValueRow({
   selected: boolean;
   active: boolean;
   editing: boolean;
-  readOnly?: boolean;
   conflict: boolean;
   /** Last write, deletion or rotation here, when the audit log can say. */
   changedAt: string | undefined;
@@ -829,7 +820,7 @@ function ValueRow({
       }}
       onDoubleClick={(e) => {
         if ((e.target as HTMLElement).closest("button, a, input, textarea")) return;
-        if (!readOnly && kind !== "deleted") onEdit();
+        if (kind !== "deleted") onEdit();
       }}
       className={cn(
         "group relative flex min-h-14 cursor-pointer items-center gap-4 border-b border-bd px-5 py-2 outline-none transition-colors last:border-b-0",
@@ -881,7 +872,7 @@ function ValueRow({
             </IconButton>
           )}
           {copy !== undefined && copy !== null && <CopyButton value={copy} label={`Copy ${name}`} />}
-          {!readOnly && kind !== "deleted" && (
+          {kind !== "deleted" && (
             <IconButton
               size="sm"
               label={sensitive && server ? "Overwrite (no reveal needed)" : "Edit"}
@@ -891,7 +882,7 @@ function ValueRow({
               <Pencil size={13} />
             </IconButton>
           )}
-          {!readOnly && <Kbd className="mx-1 hidden group-aria-selected:inline-flex">E</Kbd>}
+          <Kbd className="mx-1 hidden group-aria-selected:inline-flex">E</Kbd>
         </span>
       )}
     </div>

@@ -6,7 +6,7 @@ import { VarlatchApiError, type Page, type VarlatchClient } from "@varlatch/sdk"
 import { useSession } from "../../lib/session";
 import { isTailnetDenial, isTailnetOnly } from "../../lib/tailnet";
 import { TailnetUnreachableError, tailnetReadKey, useTailnetConnection, type TailnetConnection } from "../../lib/tailnetConnection";
-import { useOrganizationPermission } from "../access/shared";
+import { isPermissionDeniedError, useOrganizationPermission } from "../access/shared";
 import { keys, useCapability } from "../projects/hooks";
 import { contractItemsOf, type ContractItemMeta, type ServerItem } from "./model";
 
@@ -16,23 +16,51 @@ import { contractItemsOf, type ContractItemMeta, type ServerItem } from "./model
  * disclosure call and stay in component memory (`useDisclosure`).
  */
 
+export type ContractStatus = "loading" | "ready" | "none" | "denied" | "error";
+
 /** The active contract's items by name; a project without one has none. */
-export function useContractItems(org: string, project: string, hasContract = true) {
+export function useContractItems(
+  org: string,
+  project: string,
+  activeContractRevisionId?: string | null,
+  enabled = true,
+) {
   const { api } = useSession();
+  const hasContract = activeContractRevisionId !== null;
   // Same key and query function as the Contract tab, so the caches agree.
   const query = useQuery({
     queryKey: keys.contract(org, project),
     queryFn: () => api.getActiveContract(org, project),
-    enabled: hasContract,
+    enabled: enabled && hasContract,
     retry: false,
   });
-  const items = useMemo(() => contractItemsOf(query.data), [query.data]);
+  // A refused or failed refetch wins over an answer cached before it, and a
+  // project without an active revision has no items, whatever is cached.
+  const status: ContractStatus = !enabled
+    ? "loading"
+    : !hasContract
+      ? "none"
+      : query.isPending
+        ? "loading"
+        : query.isError
+          ? isPermissionDeniedError(query.error)
+            ? "denied"
+            : activeContractRevisionId === undefined && query.error instanceof VarlatchApiError && query.error.status === 404
+              ? "none"
+              : "error"
+          : "ready";
+  const revision = status === "ready" ? query.data : undefined;
+  const items = useMemo(() => contractItemsOf(revision), [revision]);
   const byName = useMemo(() => new Map(items.map((i) => [i.name, i])), [items]);
-  const unreadable =
-    hasContract &&
-    query.isError &&
-    !(query.error instanceof VarlatchApiError && query.error.status === 404);
-  return { items, byName, isLoading: hasContract && query.isLoading, revision: query.data, unreadable };
+  const known = status === "ready" || status === "none";
+  return {
+    items,
+    byName,
+    status,
+    known,
+    isLoading: status === "loading",
+    revision,
+  };
 }
 
 export type EnvValues = {

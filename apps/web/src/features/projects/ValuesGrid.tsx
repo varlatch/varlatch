@@ -21,7 +21,6 @@ import {
   cn,
 } from "../../components/ui";
 import { errorMessage } from "../../shell/Shell";
-import { useOrganizationPermission, useOrganizationRole } from "../access/shared";
 import { keys, useProjectContext } from "./hooks";
 import { NewEnvironmentDialog } from "./NewEnvironmentDialog";
 import { ValuesGridCell, type CellActions } from "./ValuesGridCell";
@@ -35,7 +34,15 @@ import {
   storedText,
   type ContractItemMeta,
 } from "../values/model";
-import { markTailnetOnly, tailnetAccess, useContractItems, useManyEnvValues, usePlatformConnections, useProjectSyncTargets } from "../values/queries";
+import {
+  markTailnetOnly,
+  tailnetAccess,
+  useContractItems,
+  useManyEnvValues,
+  usePlatformConnections,
+  useProjectSyncTargets,
+  type ContractStatus,
+} from "../values/queries";
 import { useDisclosure } from "../values/useDisclosure";
 import { useDrafts, useUnsavedGuard } from "../values/useDrafts";
 import { useReviewSave } from "../values/useReviewSave";
@@ -77,10 +84,7 @@ export function ValuesGrid() {
 
   const groups = useMemo(() => groupEnvironments(environments), [environments]);
   const roots = useMemo(() => groups.map((g) => g.root), [groups]);
-  const isViewer = useOrganizationRole(org) === "viewer";
-  const mayManageProjects = useOrganizationPermission(org, "project.manage") !== "denied";
-  const readOnly = isViewer && !mayManageProjects;
-  const contract = useContractItems(org, slug, project.activeContractRevisionId !== null);
+  const contract = useContractItems(org, slug, project.activeContractRevisionId);
   const columns = useManyEnvValues(org, slug, roots);
   const targetsByEnv = useProjectSyncTargets(org, project.id);
   const connections = usePlatformConnections(org);
@@ -164,14 +168,17 @@ export function ValuesGrid() {
     [roots, columns, rows, restricted],
   );
 
-  const missingRows = rows.filter((r) =>
-    roots.some((env, i) => columns[i]?.data && cellStateOf(columns[i]!.data!.byName.get(r.name), r.contract, env) === "missing_required"),
-  );
+  const missingRows = contract.known
+    ? rows.filter((r) =>
+        roots.some((env, i) => columns[i]?.data && cellStateOf(columns[i]!.data!.byName.get(r.name), r.contract, env) === "missing_required"),
+      )
+    : [];
   const secretRows = rows.filter((r) => r.sensitive);
+  const activeSegment: Segment = contract.known || segment !== "missing" ? segment : "all";
   const visible = rows.filter(
     (r) =>
       matchesFilter(filter, r.name) &&
-      (segment === "all" || (segment === "missing" ? missingRows.includes(r) : r.sensitive)),
+      (activeSegment === "all" || (activeSegment === "missing" ? missingRows.includes(r) : r.sensitive)),
   );
 
   // Keep the active cell on screen and focused after keyboard moves.
@@ -330,7 +337,6 @@ export function ValuesGrid() {
     }
     if (e.key === "Enter" || e.key === "e" || e.key === "E") {
       e.preventDefault();
-      if (readOnly) return;
       const col = columns[active.col];
       const held = col?.data?.byName.get(active.row);
       if (col?.data && !held?.totp && !held?.oauth) setEditing(active);
@@ -371,28 +377,20 @@ export function ValuesGrid() {
           className="rounded-xl border border-dashed border-bd"
           icon={<Layers size={20} />}
           title="No environments yet"
-          description={
-            readOnly
-              ? `No environments have been created in ${slug} yet.`
-              : `Create development, staging and production for ${slug}: each holds its own values against the shared contract.`
-          }
+          description={`Create development, staging and production for ${slug}: each holds its own values against the shared contract.`}
           actions={
-            !readOnly ? (
-              <Button variant="primary" icon={<Plus size={14} />} onClick={() => setNewEnvOpen(true)}>
-                New environment
-              </Button>
-            ) : undefined
+            <Button variant="primary" icon={<Plus size={14} />} onClick={() => setNewEnvOpen(true)}>
+              New environment
+            </Button>
           }
         />
-        {!readOnly && (
-          <NewEnvironmentDialog
-            org={org}
-            project={slug}
-            environments={environments}
-            open={newEnvOpen}
-            onClose={() => setNewEnvOpen(false)}
-          />
-        )}
+        <NewEnvironmentDialog
+          org={org}
+          project={slug}
+          environments={environments}
+          open={newEnvOpen}
+          onClose={() => setNewEnvOpen(false)}
+        />
       </>
     );
   }
@@ -418,12 +416,14 @@ export function ValuesGrid() {
           }}
         />
         <Segmented
-          value={segment}
+          value={activeSegment}
           onChange={setSegment}
           aria-label="Show"
           options={[
             { value: "all", label: "All", "data-testid": "segment-all" },
-            { value: "missing", label: "Missing", count: missingRows.length, "data-testid": "segment-missing" },
+            ...(contract.known
+              ? [{ value: "missing" as const, label: "Missing", count: missingRows.length, "data-testid": "segment-missing" }]
+              : []),
             { value: "secrets", label: "Secrets", count: secretRows.length, "data-testid": "segment-secrets" },
           ]}
         />
@@ -526,7 +526,7 @@ export function ValuesGrid() {
                   env={root}
                   derived={derived}
                   stat={stats[i]!}
-                  contractUnreadable={contract.unreadable}
+                  contractStatus={contract.status}
                   tailnetBadge={
                     protectedEnvs.has(root.name) && (
                       <TailnetOnlyBadge org={org} project={project} env={root} environments={environments} compact />
@@ -558,12 +558,12 @@ export function ValuesGrid() {
               <tr>
                 <td colSpan={roots.length + 1} className="border-b border-bd">
                   <EmptyState
-                    title={contract.unreadable || readOnly ? "No values set yet" : "No configuration yet"}
+                    title={!contract.known ? "No values set yet" : "No configuration yet"}
                     description={
-                      contract.unreadable
+                      contract.status === "denied"
                         ? "Items appear here once values are set. Your access does not include reading the contract."
-                        : readOnly
-                          ? "No configuration items have been set in these environments yet."
+                        : contract.status === "error"
+                          ? "Items appear here once values are set. The contract could not be loaded."
                           : "Add an item below, paste a .env file into it, or push a contract with varlatch contract push."
                     }
                   />
@@ -573,7 +573,7 @@ export function ValuesGrid() {
             {rows.length > 0 && visible.length === 0 && (
               <tr>
                 <td colSpan={roots.length + 1} className="border-b border-bd px-4 py-8 text-center text-[13px] text-muted">
-                  {filter ? `No item matches “${filter}”.` : segment === "missing" ? "Nothing is missing." : "No secrets."}
+                  {filter ? `No item matches “${filter}”.` : activeSegment === "missing" ? "Nothing is missing." : "No secrets."}
                 </td>
               </tr>
             )}
@@ -615,8 +615,7 @@ export function ValuesGrid() {
                       conflict={review.conflicts.has(`${env.name}\u0000${row.name}`)}
                       active={isActive}
                       tabbable={isActive || (!active && col === 0 && row === visible[0])}
-                      editing={!readOnly && editing?.row === row.name && editing.col === col}
-                      readOnly={readOnly}
+                      editing={editing?.row === row.name && editing.col === col}
                       historyHref={envPath(org, slug, env.name, row.name)}
                       actions={actionsFor(row, env, col)}
                     />
@@ -625,21 +624,19 @@ export function ValuesGrid() {
               </tr>
             ))}
           </tbody>
-          {!readOnly && (
-            <tfoot>
-              <tr>
-                <td colSpan={roots.length + 1} className="bg-inset/30 px-4 py-3">
-                  <AddItemForm
-                    environments={roots}
-                    initialEnv={roots[0]!.name}
-                    exists={existsIn}
-                    onAdd={(env, name, value) => drafts.setDraft(env, name, { op: "set", value })}
-                    onPaste={handlePaste}
-                  />
-                </td>
-              </tr>
-            </tfoot>
-          )}
+          <tfoot>
+            <tr>
+              <td colSpan={roots.length + 1} className="bg-inset/30 px-4 py-3">
+                <AddItemForm
+                  environments={roots}
+                  initialEnv={roots[0]!.name}
+                  exists={existsIn}
+                  onAdd={(env, name, value) => drafts.setDraft(env, name, { op: "set", value })}
+                  onPaste={handlePaste}
+                />
+              </td>
+            </tr>
+          </tfoot>
         </table>
       </div>
 
@@ -705,7 +702,7 @@ function ColumnHeader({
   env,
   derived,
   stat,
-  contractUnreadable,
+  contractStatus,
   tailnetBadge,
   revealed,
   onReveal,
@@ -717,13 +714,20 @@ function ColumnHeader({
   env: Environment;
   derived: Environment[];
   stat: { missing: number; secrets: string[]; loading: boolean; error: boolean; tailnetOnly: boolean };
-  contractUnreadable: boolean;
+  contractStatus: ContractStatus;
   tailnetBadge: React.ReactNode;
   revealed: boolean;
   onReveal: () => void;
   onMask: () => void;
   onOpenDerived: (env: Environment) => void;
 }) {
+  const contractKnown = contractStatus === "ready" || contractStatus === "none";
+  const unavailableTitle =
+    contractStatus === "denied"
+      ? "Your access does not include reading the contract; missing required items cannot be checked"
+      : contractStatus === "error"
+        ? "The contract could not be loaded; missing required items cannot be checked"
+        : "Waiting for the contract to load; missing required items cannot be checked yet";
   return (
     <th className="h-12 border-b border-l border-bd pl-4 pr-3 text-left font-normal" data-column={env.name}>
       <div className="flex min-w-0 items-center gap-1.5">
@@ -738,12 +742,12 @@ function ColumnHeader({
         {!stat.loading &&
           (stat.error ? (
             <Badge tone="neutral">unavailable</Badge>
-          ) : contractUnreadable ? (
+          ) : !contractKnown ? (
             <Badge
               tone="neutral"
               data-testid={`column-status-${env.name}`}
               data-health="unavailable"
-              title="Contract is not readable; missing required items cannot be checked"
+              title={unavailableTitle}
             >
               health unavailable
             </Badge>

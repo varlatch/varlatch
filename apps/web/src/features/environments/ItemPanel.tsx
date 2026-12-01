@@ -23,6 +23,7 @@ import {
   type ServerItem,
 } from "../values/model";
 import type { Disclosed } from "../values/useDisclosure";
+import type { ContractStatus } from "../values/queries";
 import { CodeValue, ConnectionValue, DraftMarker, SecretMask } from "../values/bits";
 import { OAuthPanel } from "../oauth/OAuthPanel";
 import { connectionLabel } from "../oauth/model";
@@ -53,14 +54,13 @@ export function ItemPanelBody({
   name,
   server,
   contract,
-  contractUnreadable = false,
+  contractStatus = "ready",
   sensitive,
   state,
   draft,
   disclosed: revealed,
   withheld,
   tailnetOnly = false,
-  readOnly = false,
   rotationDeadline,
   targets,
   connections,
@@ -73,7 +73,7 @@ export function ItemPanelBody({
   name: string;
   server: ServerItem | undefined;
   contract: ContractItemMeta | undefined;
-  contractUnreadable?: boolean;
+  contractStatus?: ContractStatus;
   sensitive: boolean;
   state: CellState;
   draft: Draft | undefined;
@@ -81,7 +81,6 @@ export function ItemPanelBody({
   withheld: boolean;
   /** A Tailnet Requirement covers the environment: values cannot be read here. */
   tailnetOnly?: boolean;
-  readOnly?: boolean;
   /** Known only when the rotation was started from this page. */
   rotationDeadline: string | undefined;
   targets: SyncTarget[];
@@ -95,20 +94,29 @@ export function ItemPanelBody({
   const kind = draftKind(draft, server);
   const own = server?.source === "self";
   const entryLinks = useCapability("values.entry-links");
+  const contractKnown = contractStatus === "ready" || contractStatus === "none";
   return (
     <>
       {contract?.description ? (
         <p className="-mt-2 text-[13px] text-muted">{contract.description}</p>
-      ) : contractUnreadable ? (
+      ) : contractStatus === "denied" ? (
         <p className="-mt-2 text-[13px] text-muted" data-testid="panel-contract-unreadable">
           Your access does not include reading the contract.
+        </p>
+      ) : contractStatus === "error" ? (
+        <p className="-mt-2 text-[13px] text-muted" data-testid="panel-contract-error">
+          The contract could not be loaded.
+        </p>
+      ) : contractStatus === "loading" ? (
+        <p className="-mt-2 text-[13px] text-muted" data-testid="panel-contract-loading">
+          Loading contract…
         </p>
       ) : !contract ? (
         <p className="-mt-2 text-[13px] text-muted">Not in the contract. Values outside the contract are treated as secrets.</p>
       ) : null}
 
       <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
-        {!contractUnreadable && (
+        {contractKnown && (
           <>
             <dt className="text-muted">Type</dt>
             <dd className="font-mono text-[12.5px]">
@@ -201,32 +209,30 @@ export function ItemPanelBody({
             )}
           </p>
         )}
-        {!readOnly && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {kind !== "deleted" && !server?.oauth && (
-              <Button size="sm" icon={<Pencil size={13} />} onClick={actions.edit} data-testid="panel-edit">
-                {server?.totp ? "Replace seed…" : sensitive && server ? "Overwrite…" : server || draft ? "Edit" : "Set value"}
-              </Button>
-            )}
-            {draft && (
-              <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={actions.revert}>
-                Revert change
-              </Button>
-            )}
-            {own && draft?.op !== "delete" && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="text-muted hover:text-deny"
-                icon={<Trash2 size={13} />}
-                onClick={actions.remove}
-                data-testid={`delete-${name}`}
-              >
-                {server?.oauth ? "Delete connection" : "Delete value"}
-              </Button>
-            )}
-          </div>
-        )}
+        <div className="mt-3 flex flex-wrap gap-2">
+          {kind !== "deleted" && !server?.oauth && (
+            <Button size="sm" icon={<Pencil size={13} />} onClick={actions.edit} data-testid="panel-edit">
+              {server?.totp ? "Replace seed…" : sensitive && server ? "Overwrite…" : server || draft ? "Edit" : "Set value"}
+            </Button>
+          )}
+          {draft && (
+            <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={actions.revert}>
+              Revert change
+            </Button>
+          )}
+          {own && draft?.op !== "delete" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-muted hover:text-deny"
+              icon={<Trash2 size={13} />}
+              onClick={actions.remove}
+              data-testid={`delete-${name}`}
+            >
+              {server?.oauth ? "Delete connection" : "Delete value"}
+            </Button>
+          )}
+        </div>
       </PanelSection>
 
       {server?.oauth && (
@@ -235,7 +241,7 @@ export function ItemPanelBody({
         </PanelSection>
       )}
 
-      {own && !server?.oauth && (!readOnly || server?.rotating) && (
+      {own && !server?.oauth && (
         <PanelSection title="Rotation">
           {server?.rotating ? (
             <div className="space-y-3" data-testid="panel-rotation">
@@ -261,17 +267,15 @@ export function ItemPanelBody({
                   Previous value: <span className="font-mono text-fg/90">{disclosed.retiring}</span>
                 </p>
               )}
-              {!readOnly && (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  data-testid={`complete-rotation-${name}`}
-                  loading={busy.finish}
-                  onClick={actions.finishRotation}
-                >
-                  Finish rotation
-                </Button>
-              )}
+              <Button
+                variant="primary"
+                size="sm"
+                data-testid={`complete-rotation-${name}`}
+                loading={busy.finish}
+                onClick={actions.finishRotation}
+              >
+                Finish rotation
+              </Button>
             </div>
           ) : (
             <div className="flex items-center justify-between gap-3">
@@ -299,7 +303,9 @@ export function ItemPanelBody({
       )}
 
       {entryLinks && sensitive && !server?.oauth && !server?.rotating && !draft && (
-        <EntryLinksPanel org={org} project={project} env={env.name} item={name} has={server !== undefined} seed={Boolean(server?.totp)} canCreate={!readOnly} sectioned />
+        <PanelSection title="Entry link">
+          <EntryLinksPanel org={org} project={project} env={env.name} item={name} has={server !== undefined} seed={Boolean(server?.totp)} />
+        </PanelSection>
       )}
 
       <SyncedTo org={org} project={project} env={env} name={name} targets={targets} connections={connections} />

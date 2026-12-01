@@ -6,6 +6,7 @@ import { useSession } from "../../lib/session";
 import { timeAgo, useNow } from "../../lib/time";
 import { Badge, Menu, cn } from "../../components/ui";
 import { useToast } from "../../components/Toast";
+import { useOrganizationPermission } from "../access/shared";
 import { useCapability } from "./hooks";
 import { revisionSemanticsVersion } from "./semanticsMove";
 
@@ -43,17 +44,19 @@ export function ContractRevisions({
   const toast = useToast();
   const now = useNow();
   const filters = useCapability("audit.filters");
+  const auditRead = useOrganizationPermission(org, "audit.read");
+  const identityRead = useOrganizationPermission(org, "identity.read");
   const history = useQuery({
     queryKey: ["audit", org, "contract-revisions", projectId],
     queryFn: () => api.listAuditEvents(org, { projectId, eventType: "contract.*", limit: 50 }),
-    enabled: filters,
+    enabled: filters && auditRead !== "denied",
     retry: false,
     staleTime: 30_000,
   });
   const identities = useQuery({
     queryKey: ["identities", org],
     queryFn: () => api.listIdentities(org),
-    enabled: filters,
+    enabled: filters && identityRead !== "denied",
     retry: false,
     staleTime: 60_000,
   });

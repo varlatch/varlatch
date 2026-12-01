@@ -6,7 +6,7 @@ import type { Grant, MemberReview } from "@varlatch/protocol";
 import type { OrgRole } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { dropLostOrganizations } from "../../lib/membership";
-import { Badge, Button, Callout, Field, Segmented } from "../../components/ui";
+import { Badge, Button, Callout, Checkbox, Field, Segmented } from "../../components/ui";
 import { Dialog } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
@@ -280,8 +280,10 @@ export function ChangeRoleDialog({
   person,
   self,
   initialRole,
+  roleFetching = false,
   grants,
   grantsError,
+  grantsFetching = false,
   names,
   nameOf,
   roleName,
@@ -291,9 +293,13 @@ export function ChangeRoleDialog({
   person: RoleMemberRef | null;
   self: boolean;
   initialRole?: OrgRole;
+  /** True while the identities query is refreshing the target's current role. */
+  roleFetching?: boolean;
   /** The organization's Grants; undefined until they are read. */
   grants: Grant[] | undefined;
   grantsError: unknown;
+  /** True while the organization's Grants query has an in-flight fetch. */
+  grantsFetching?: boolean;
   names: Names;
   nameOf: (id: string | null | undefined) => string;
   roleName: (id: string | null | undefined) => string | null;
@@ -302,7 +308,13 @@ export function ChangeRoleDialog({
   const { api } = useSession();
   const qc = useQueryClient();
   const toast = useToast();
+  const personId = person?.id ?? null;
+  const personRole = person?.role ?? null;
   const [target, setTarget] = useState<OrgRole>(initialRole ?? person?.role ?? "member");
+  const [openedFor, setOpenedFor] = useState<{ id: string; role: OrgRole } | null>(() =>
+    person ? { id: person.id, role: person.role } : null,
+  );
+  const [reconfirmed, setReconfirmed] = useState<{ from: OrgRole; to: OrgRole } | null>(null);
   const { mutate, reset, isPending, error } = useMutation({
     mutationFn: (nextRole: OrgRole) => api.changeMemberRole(org, person?.id ?? "", nextRole),
     onSuccess: (_, nextRole) => {
@@ -313,17 +325,35 @@ export function ChangeRoleDialog({
     },
   });
   useEffect(() => {
-    if (person) {
-      setTarget(initialRole ?? person.role);
+    if (personId && personRole) {
+      setTarget(initialRole ?? personRole);
+      setOpenedFor({ id: personId, role: personRole });
+      setReconfirmed(null);
+      reset();
+    } else {
+      setOpenedFor(null);
+      setReconfirmed(null);
+    }
+    // Only reset target and openedRole when opening for a (different) person,
+    // not when the same person's role changes underneath an open dialog.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [personId, initialRole, reset]);
+
+  useEffect(() => {
+    if (personId && personRole && openedFor && openedFor.id === personId && personRole !== openedFor.role) {
+      setReconfirmed(null);
       reset();
     }
-  }, [person?.id, person?.role, initialRole, reset]);
+  }, [personId, personRole, openedFor, reset]);
 
   const currentRole = person?.role ?? "member";
   const same = person !== null && target === currentRole;
   const demotion = person !== null && ROLE_RANK[target] < ROLE_RANK[currentRole];
   const promotion = person !== null && ROLE_RANK[target] > ROLE_RANK[currentRole];
   const toViewer = person !== null && target === "viewer" && currentRole !== "viewer";
+  const roleChanged = person !== null && openedFor !== null && openedFor.id === person.id && currentRole !== openedFor.role;
+  const reconfirmedCurrent = reconfirmed !== null && reconfirmed.from === currentRole && reconfirmed.to === target;
+  const needsReconfirm = roleChanged && !same && !reconfirmedCurrent;
 
   // Grants to groups and teams count when the person is in them.
   const groupIds = [...new Set((grants ?? []).map((g) => g.subjectGroupId).filter((id): id is string => Boolean(id)))];
@@ -332,14 +362,20 @@ export function ChangeRoleDialog({
       queryKey: ["group-members", org, id],
       queryFn: () => api.listGroupMembers(org, id),
       enabled: person !== null,
+      staleTime: 0,
     })),
   });
   const inGroups = new Set(groupIds.filter((_, i) => memberships[i]?.data?.items.some((m) => m.identityId === person?.id)));
   const staying = (grants ?? []).filter((g) => g.subjectIdentityId === person?.id || (g.subjectGroupId && inGroups.has(g.subjectGroupId)));
-  // The list is complete only when every Grant and every group lookup was
-  // read: a failed lookup must never read as "no other Grants".
+  // The list is complete only when every Grant and every group lookup has
+  // settled cleanly: a failed lookup or in-flight refetch must never satisfy
+  // completeness checks using stale cached success.
   const grantsFailed = grantsError ?? memberships.find((m) => m.error)?.error ?? null;
-  const grantsComplete = grants !== undefined && !grantsFailed && memberships.every((m) => m.isSuccess);
+  const grantsComplete =
+    grants !== undefined &&
+    !grantsFetching &&
+    !grantsFailed &&
+    memberships.every((m) => m.isSuccess && !m.isFetching);
   const grantsLoading = !grantsComplete && !grantsFailed;
 
   const reviewTarget = self ? "me" : (person?.id ?? "");
@@ -350,8 +386,11 @@ export function ChangeRoleDialog({
     staleTime: 0,
   });
   const personalEnvs = review.data?.personalEnvironments ?? [];
-  const reviewComplete = !toViewer || review.isSuccess;
-  const canConfirm = !same && (!demotion || grantsComplete) && reviewComplete;
+  const reviewFailed = toViewer && review.error ? review.error : null;
+  const reviewComplete = !toViewer || (review.isSuccess && !review.isFetching && !review.error);
+  const reviewLoading = toViewer && !reviewComplete && !reviewFailed;
+  const lookupsSettled = !roleFetching && (!demotion || grantsComplete) && reviewComplete;
+  const canConfirm = person !== null && !same && !needsReconfirm && lookupsSettled;
 
   const title = same
     ? self
@@ -408,6 +447,15 @@ export function ChangeRoleDialog({
       }
     >
       <div className="space-y-4">
+        {roleChanged && (
+          <Callout tone="warn" data-testid="role-changed-notice" title="Role changed while this dialog was open">
+            <p>
+              {self ? "Your" : `${person?.name ?? "Their"}'s`} role changed from {openedFor!.role} to {currentRole}.
+              {same ? " No change is needed for the selected role." : " Review the updated access below before confirming."}
+            </p>
+          </Callout>
+        )}
+
         <Field label="Organization role" hint={ROLE_ACCESS[target].long}>
           <Segmented
             value={target}
@@ -473,13 +521,13 @@ export function ChangeRoleDialog({
 
         {toViewer && (
           <div className="space-y-2">
-            {review.isLoading && <p className="text-[13px] text-muted">Looking up personal environments…</p>}
-            {review.error && (
+            {reviewLoading && <p className="text-[13px] text-muted">Looking up personal environments…</p>}
+            {reviewFailed !== null && (
               <p className="text-[13px] text-deny" data-testid="role-change-personal-envs-failed">
-                Could not list personal environments: {errorMessage(review.error)}. Try again before changing the role.
+                Could not list personal environments: {errorMessage(reviewFailed)}. Try again before changing the role.
               </p>
             )}
-            {review.isSuccess && personalEnvs.length > 0 && (
+            {reviewComplete && personalEnvs.length > 0 && (
               <>
                 <p className="text-[13px]">
                   Personal environments stay (reading their values will need a Grant):
@@ -494,6 +542,16 @@ export function ChangeRoleDialog({
               </>
             )}
           </div>
+        )}
+
+        {roleChanged && !same && (
+          <Checkbox
+            data-testid="reconfirm-role-change"
+            checked={reconfirmedCurrent}
+            disabled={!lookupsSettled}
+            onChange={(checked) => setReconfirmed(checked ? { from: currentRole, to: target } : null)}
+            label={`I have reviewed changing ${self ? "myself" : (person?.name ?? "this member")} from ${currentRole} to ${target}.`}
+          />
         )}
 
         {error && (

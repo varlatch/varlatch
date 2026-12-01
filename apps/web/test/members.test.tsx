@@ -418,4 +418,177 @@ describe("the role-change dialog", () => {
     await settle();
     expect(text(byTestId("role-change-error"))).toContain("needs your approval with a trusted passkey");
   });
+
+  it("re-renders the demotion review and requires reconfirmation when the target's role changes while open", async () => {
+    const changeMemberRole = vi.fn(async () => ({ identityId: "idn_bob", role: "member", previousRole: "admin" }));
+    fake.api = {
+      listGroupMembers: vi.fn(async () => ({ items: [] })),
+      changeMemberRole,
+    };
+    const grants = [grant("grt_direct", { subjectIdentityId: "idn_bob" })];
+    const renderDialog = (role: OrgRole) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ChangeRoleDialog
+            org="acme"
+            person={{ id: "idn_bob", name: "Bob", role }}
+            self={false}
+            grants={grants}
+            grantsError={null}
+            names={names}
+            nameOf={String}
+            roleName={() => null}
+            onClose={() => {}}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root = create(renderDialog("viewer"));
+    });
+    await settle();
+
+    // Open viewer -> member (promotion): confirm is enabled, no warning.
+    await act(async () => byTestId("role-option-member").props.onClick());
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+    expect(all("role-changed-notice")).toHaveLength(0);
+
+    // Another admin promotes Bob to admin while this dialog is still open.
+    await act(async () => {
+      root.update(renderDialog("admin"));
+    });
+    await settle();
+
+    // Now it is an admin -> member demotion: staying Grants and notice show, confirm is blocked until reconfirmed.
+    expect(text(byTestId("role-changed-notice"))).toContain("changed from viewer to admin");
+    expect(text(byTestId("role-change-staying"))).toContain("audit");
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+
+    // Explicitly acknowledge the updated role change, then confirm.
+    await act(async () => byTestId("reconfirm-role-change").props.onChange({ target: { checked: true } }));
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+    await act(async () => byTestId("confirm-role-change").props.onClick());
+    await settle();
+    expect(changeMemberRole).toHaveBeenCalledWith("acme", "idn_bob", "member");
+  });
+
+  it("disables confirmation while the target's current role is being read again", async () => {
+    fake.api = { listGroupMembers: vi.fn(async () => ({ items: [] })) };
+    const renderDialog = (roleFetching: boolean) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ChangeRoleDialog
+            org="acme"
+            person={{ id: "idn_bob", name: "Bob", role: "member" }}
+            initialRole="admin"
+            self={false}
+            roleFetching={roleFetching}
+            grants={[]}
+            grantsError={null}
+            names={names}
+            nameOf={String}
+            roleName={() => null}
+            onClose={() => {}}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root = create(renderDialog(true));
+    });
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+    await act(async () => {
+      root.update(renderDialog(false));
+    });
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+  });
+
+  it("disables confirmation while Grant, group-membership, or personal-environment refetches are in flight over cached success", async () => {
+    let resolveGroupRefetch!: (v: { items: { identityId: string }[] }) => void;
+    let groupCalls = 0;
+    let resolveReviewRefetch!: (v: MemberReview) => void;
+    let reviewCalls = 0;
+    fake.api = {
+      listGroupMembers: vi.fn(() => {
+        groupCalls += 1;
+        if (groupCalls === 1) return Promise.resolve({ items: [{ identityId: "idn_bob" }] });
+        return new Promise((resolve) => {
+          resolveGroupRefetch = resolve;
+        });
+      }),
+      reviewMember: vi.fn(() => {
+        reviewCalls += 1;
+        if (reviewCalls === 1) return Promise.resolve(PERSONAL_REVIEW);
+        return new Promise((resolve) => {
+          resolveReviewRefetch = resolve;
+        });
+      }),
+    };
+    const grants = [grant("grt_in", { subjectGroupId: "grp_in" })];
+    const renderDialog = (grantsFetching: boolean) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ChangeRoleDialog
+            org="acme"
+            person={{ id: "idn_bob", name: "Bob", role: "admin" }}
+            initialRole="viewer"
+            self={false}
+            grants={grants}
+            grantsError={null}
+            grantsFetching={grantsFetching}
+            names={names}
+            nameOf={(id) => (id === "grp_in" ? "ops" : String(id))}
+            roleName={() => null}
+            onClose={() => {}}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root = create(renderDialog(false));
+    });
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+
+    // 1. Grants refetch in flight over cached grants disables confirmation.
+    await act(async () => {
+      root.update(renderDialog(true));
+    });
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+    await act(async () => {
+      root.update(renderDialog(false));
+    });
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+
+    // 2. Group-membership refetch in flight over cached success disables confirmation until settled.
+    await act(async () => {
+      void client.invalidateQueries({ queryKey: ["group-members", "acme", "grp_in"] });
+    });
+    await settle();
+    expect(groupCalls).toBe(2);
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+    await act(async () => resolveGroupRefetch({ items: [{ identityId: "idn_bob" }] }));
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+
+    // 3. Personal-environment review refetch in flight over cached success disables confirmation until settled.
+    await act(async () => {
+      void client.invalidateQueries({ queryKey: ["member-review", "acme", "idn_bob"] });
+    });
+    await settle();
+    expect(reviewCalls).toBe(2);
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+    await act(async () => resolveReviewRefetch(PERSONAL_REVIEW));
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+  });
 });

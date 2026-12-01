@@ -4,6 +4,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { VarlatchApiError } from "@varlatch/sdk";
 import type { Environment, Project } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
+import { isPermissionDeniedError } from "../access/shared";
 import { contractItems, environmentHealth, itemCount, type ContractItemMeta, type EnvHealth } from "./health";
 import { keys, sortEnvironments } from "./hooks";
 
@@ -69,6 +70,9 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
           : undefined
       : undefined;
 
+  const contractErrorKind: "denied" | "error" | null =
+    contractState === "unreadable" ? (isPermissionDeniedError(contract.error) ? "denied" : "error") : null;
+
   return {
     environments: all,
     roots,
@@ -77,6 +81,7 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
     envsError: envs.isError,
     itemsLoading,
     contract: contractState,
+    contractErrorKind,
     health,
     items,
   };

@@ -5,7 +5,6 @@ import { Link2, X } from "lucide-react";
 import type { EntryLink } from "@varlatch/protocol";
 import { CopyButton } from "../../components/CodeBlock";
 import { Dialog } from "../../components/Dialog";
-import { PanelSection } from "../../components/Drawer";
 import { useToast } from "../../components/Toast";
 import { Button, Callout, Field, Input, Select, Switch } from "../../components/ui";
 import { useSession } from "../../lib/session";
@@ -25,25 +24,7 @@ const TTL = [
 ];
 
 /** The entry links of an item (ADR-0063): who was asked for its value, and asking somebody. */
-export function EntryLinksPanel({
-  org,
-  project,
-  env,
-  item,
-  has,
-  seed,
-  canCreate = true,
-  sectioned = false,
-}: {
-  org: string;
-  project: string;
-  env: string;
-  item: string;
-  has: boolean;
-  seed: boolean;
-  canCreate?: boolean;
-  sectioned?: boolean;
-}) {
+export function EntryLinksPanel({ org, project, env, item, has, seed }: { org: string; project: string; env: string; item: string; has: boolean; seed: boolean }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const toast = useToast();
@@ -57,17 +38,14 @@ export function EntryLinksPanel({
     onSuccess: () => qc.invalidateQueries({ queryKey }),
     onError: (err) => toast.error("Could not cancel the link", { description: errorMessage(err) }),
   });
-  if (!canCreate && pending.length === 0) return null;
-  const content = (
+  return (
     <div className="space-y-3" data-testid="entry-links">
-      {canCreate && (
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-[13px] text-muted">A link somebody enters this value with, once. They see nothing else, and you do not see the value.</p>
-          <Button size="sm" icon={<Link2 size={13} />} data-testid="entry-ask" onClick={() => setAsking(true)}>
-            Ask somebody…
-          </Button>
-        </div>
-      )}
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-[13px] text-muted">A link somebody enters this value with, once. They see nothing else, and you do not see the value.</p>
+        <Button size="sm" icon={<Link2 size={13} />} data-testid="entry-ask" onClick={() => setAsking(true)}>
+          Ask somebody…
+        </Button>
+      </div>
       {pending.map((l) => (
         <div key={l.id} className="flex items-center gap-3 rounded-lg border border-bd bg-inset px-3 py-2 text-[13px]" data-testid={`entry-link-${l.id}`}>
           <span className="min-w-0 flex-1">
@@ -79,22 +57,19 @@ export function EntryLinksPanel({
           </Button>
         </div>
       ))}
-      {canCreate && (
-        <EntryLinkDialog
-          open={asking}
-          org={org}
-          project={project}
-          env={env}
-          item={item}
-          has={has}
-          seed={seed}
-          onClose={() => setAsking(false)}
-          onMade={() => void qc.invalidateQueries({ queryKey })}
-        />
-      )}
+      <EntryLinkDialog
+        open={asking}
+        org={org}
+        project={project}
+        env={env}
+        item={item}
+        has={has}
+        seed={seed}
+        onClose={() => setAsking(false)}
+        onMade={() => void qc.invalidateQueries({ queryKey })}
+      />
     </div>
   );
-  return sectioned ? <PanelSection title="Entry link">{content}</PanelSection> : content;
 }
 
 export function EntryLinkDialog({

@@ -50,13 +50,16 @@ and it closes the window for migrating back to the TypeScript server.**
 - Access, People now has a role picker for invitations (`viewer`, `member`
   and `admin`, defaulting to `member`), a `viewer` role badge and help text,
   and one role-change dialog covering every pair of roles. Demotions list
-  the Grants that stay, and moving someone to `viewer` also lists their
-  personal environments.
-- Project summaries, environment headers, the values grid and the Contract
-  page show read-only states and report health as unavailable when the
-  caller cannot read the Contract, and write controls across Projects,
-  Environments, Access, Audit, Connections and Settings stay hidden for
-  callers without permission.
+  the Grants that stay (waiting for in-flight lookups and requiring
+  reconfirmation if the person's role changes while the dialog is open),
+  and moving someone to `viewer` also lists their personal environments.
+- Project summaries, environment headers, the values grid, the item panel
+  and the Contract page say "health unavailable" and leave out the Missing
+  filter while the Contract is loading or cannot be read. A missing
+  permission and a failed load are reported differently.
+- Controls that a Grant on one project or environment can allow stay
+  visible, and the server's refusal is shown when it says no. Controls for
+  organization-wide actions are hidden when the caller may not use them.
 
 ### Upgrading
 

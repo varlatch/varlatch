@@ -8,7 +8,7 @@ import { useSession } from "../../lib/session";
 import { InlineCommand } from "../../components/CodeBlock";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
 import { Button, EmptyState, Mono, Skeleton, TierDot, cn, table } from "../../components/ui";
-import { isPermissionDeniedError, useOrganizationRole } from "../access/shared";
+import { isPermissionDeniedError } from "../access/shared";
 import { keys, useMeta, useProjectContext } from "./hooks";
 import { ContractRevisions } from "./ContractRevisions";
 import { RulesCard } from "./MoveRules";
@@ -26,8 +26,6 @@ export function ContractPage() {
   const { org, project } = useProjectContext();
   const { api } = useSession();
   const qc = useQueryClient();
-  const role = useOrganizationRole(org);
-  const isViewer = role === "viewer";
   const hasContract = project.activeContractRevisionId !== null;
   const contract = useQuery({
     queryKey: keys.contract(org, project.slug),
@@ -50,7 +48,7 @@ export function ContractPage() {
       qc.invalidateQueries({ queryKey: ["audit", org] }),
     ]);
 
-  if ((hasContract && contract.isLoading) || (managed && !isViewer && !contractDenied && !meta.data)) {
+  if ((hasContract && contract.isLoading) || (managed && !contractDenied && !meta.data)) {
     return (
       <div className="space-y-3">
         <Skeleton className="h-14 w-full rounded-xl" />
@@ -97,39 +95,21 @@ export function ContractPage() {
   const side = active && (
     <>
       <ContractRevisions org={org} projectId={project.id} active={active} />
-      {!isViewer && (
-        <RulesCard
-          org={org}
-          project={project.slug}
-          active={active}
-          newest={newest}
-          authority={project.contractAuthority}
-          onActivated={refresh}
-        />
-      )}
+      <RulesCard
+        org={org}
+        project={project.slug}
+        active={active}
+        newest={newest}
+        authority={project.contractAuthority}
+        onActivated={refresh}
+      />
     </>
   );
 
   if (managed) {
-    if (isViewer) {
-      return !active ? (
-        <div className="rounded-xl border border-dashed border-bd">
-          <EmptyState
-            data-testid="contract-empty"
-            icon={<FileCode2 size={20} />}
-            title="No contract yet"
-            description="No contract has been published for this project yet."
-          />
-        </div>
-      ) : (
-        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-          <ContractTable items={items} />
-          <div className="space-y-4">{side}</div>
-        </div>
-      );
-    }
     // Edits keep the active revision's version; a first revision gets the newest.
-    const version = active ? revisionSemanticsVersion(active) : contract.isError && meta.data ? newest : undefined;
+    const noActiveRevision = !hasContract || contractNotFound;
+    const version = active ? revisionSemanticsVersion(active) : noActiveRevision && meta.data ? newest : undefined;
     return (
       <div className="space-y-4 pb-24">
         <ManagedContractEditor
@@ -148,19 +128,15 @@ export function ContractPage() {
 
   return (
     <div className="space-y-4">
-      {!isViewer && <GitBanner active={active} />}
+      <GitBanner active={active} />
       {!active ? (
         <div className="rounded-xl border border-dashed border-bd">
           <EmptyState
             data-testid="contract-empty"
             icon={<FileCode2 size={20} />}
             title="No contract yet"
-            description={
-              isViewer
-                ? "No contract has been pushed for this project yet."
-                : "Describe the items this project needs in your repository's schema file, then push it."
-            }
-            actions={!isViewer ? <InlineCommand command="varlatch contract push" /> : undefined}
+            description="Describe the items this project needs in your repository's schema file, then push it."
+            actions={<InlineCommand command="varlatch contract push" />}
           />
         </div>
       ) : (
