@@ -327,11 +327,17 @@ if [ "${VL_RH_TAILNET_BROWSER:-}" = 1 ]; then
   (cd "$gomod/server/web" && "$root/bin/webgen")
   rm -f "$root/bin/webgen"
 fi
-docker run --rm --name "vl-rh-$run-build" -u "$(id -u):$(id -g)" -e HOME=/tmp -e CGO_ENABLED=0 \
+# varlatchd as the release builds it (no tags) for a run that never
+# reverses (VL_RH_ONLY bundle, kill or setup: the published forward half);
+# with the rehearsal tag for one that does, since a release's varlatchd
+# starts no reverse from schema 11 on (daemon reverseRefusal).
+daemon_tags=rehearsal
+case "${VL_RH_ONLY:-}" in bundle | kill | setup) daemon_tags= ;; esac
+docker run --rm --name "vl-rh-$run-build" -u "$(id -u):$(id -g)" -e HOME=/tmp -e CGO_ENABLED=0 -e DAEMON_TAGS="$daemon_tags" \
   -e GOCACHE=/gocache -e GOMODCACHE=/gomod -v "$gocache:/gocache" -v "$gomodcache" \
   -v "$gomod/..:/src" -v "$root/bin:/out" -w /src/go golang:1.27.4 sh -c '
     go build -buildvcs=false -tags rehearsal,crashpoint -o /out/varlatch ./cmd/varlatch &&
-    go build -buildvcs=false -o /out/varlatchd ./cmd/varlatchd &&
+    go build -buildvcs=false -tags "$DAEMON_TAGS" -o /out/varlatchd ./cmd/varlatchd &&
     go build -buildvcs=false -o /out/enrollpasskey ./server/auth/authtest/enrollpasskey &&
     go test -buildvcs=false -c -tags rehearsal -o /out/rehearsal.test ./test/rehearsal/'
 # The sync case's platform stand-ins (VL_RH_SYNC=fakes), beside the

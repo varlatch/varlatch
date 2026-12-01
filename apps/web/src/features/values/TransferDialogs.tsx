@@ -4,6 +4,7 @@ import { Download, FileWarning, Lock, ShieldAlert, Wifi } from "lucide-react";
 import type { Environment, Tier } from "@varlatch/protocol";
 import { TAILNET_ONLY_GUIDANCE } from "../../lib/tailnet";
 import { useTailnetConnection } from "../../lib/tailnetConnection";
+import { downloadIn, useViewScope } from "../../lib/orgView";
 import { TailnetConnectStatus } from "./TailnetOnly";
 import { Dialog } from "../../components/Dialog";
 import { Button, Callout, Checkbox, Field, Select, Skeleton, TierDot } from "../../components/ui";
@@ -130,6 +131,7 @@ export function ExportDialog({
   const { items, withheld, secrets, plain, unwritable, includeSecrets, setIncludeSecrets, error: loadError, tailnetOnly, build } =
     useExport(org, project, env, exportOptions(useMeta()));
   const { connection, connect } = useTailnetConnection();
+  const scope = useViewScope();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // Set after a download that left values out, so the dialog can say which.
@@ -141,15 +143,8 @@ export function ExportDialog({
     setError("");
     try {
       const { text, filename, notWritten: left } = await build();
-      const blob = new Blob([text], { type: "text/plain" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.append(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      // Not written when the view ended after the values were read (the caller's role changed).
+      if (!downloadIn(scope, new Blob([text], { type: "text/plain" }), filename)) return;
       if (left.length > 0) setNotWritten(left);
       else onClose();
     } catch (err) {

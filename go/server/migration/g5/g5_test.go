@@ -44,22 +44,39 @@ type gate struct {
 	secrets [][]byte
 }
 
-// build builds varlatchd from this checkout, as the release does (no cgo),
-// with the reversetest tag alone: G5's reverse half reverses this
-// release's varlatchd on purpose, which a release build refuses from
-// schema 11 on (daemon reverseRefusal); the tag changes nothing else.
+// build builds varlatchd from this checkout as the release does: no cgo,
+// no tags (go/release/build-assets.sh, go/image/Dockerfile). The forward
+// checks and the refusal of the reverse run on it, so a shipped binary
+// that starts a reverse from schema 11 fails G5.
 func build(t *testing.T) string {
+	t.Helper()
+	return buildTagged(t, "")
+}
+
+// buildReverse is build with the reversetest tag alone, for the cases that
+// reverse this release's varlatchd on purpose (a release build refuses
+// from schema 11 on: daemon reverseRefusal); the tag changes nothing else.
+func buildReverse(t *testing.T) string {
+	t.Helper()
+	return buildTagged(t, "reversetest")
+}
+
+func buildTagged(t *testing.T, tags string) string {
 	t.Helper()
 	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "varlatchd")
-	cmd := exec.Command("go", "build", "-tags", "reversetest", "-o", bin, "./cmd/varlatchd")
+	args := []string{"build", "-o", bin}
+	if tags != "" {
+		args = append(args, "-tags", tags)
+	}
+	cmd := exec.Command("go", append(args, "./cmd/varlatchd")...)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build ./cmd/varlatchd: %v\n%s", err, out)
+		t.Fatalf("go build %s ./cmd/varlatchd: %v\n%s", tags, err, out)
 	}
 	return bin
 }
@@ -170,7 +187,13 @@ func writeBundle(t *testing.T, b []byte) string {
 // the binary.
 func setUp(t *testing.T) *gate {
 	t.Helper()
-	g := &gate{bin: build(t), source: migrationtest.Load(t)}
+	return setUpWith(t, build(t))
+}
+
+// setUpWith is setUp with the varlatchd binary bin.
+func setUpWith(t *testing.T, bin string) *gate {
+	t.Helper()
+	g := &gate{bin: bin, source: migrationtest.Load(t)}
 	g.runKey = make([]byte, 32)
 	_, _ = rand.Read(g.runKey)
 	digests := migrationtest.Digests(t, g.source, g.runKey)

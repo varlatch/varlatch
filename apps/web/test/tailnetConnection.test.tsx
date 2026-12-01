@@ -9,7 +9,8 @@ vi.hoisted(() => {
 });
 vi.mock("better-auth/client", () => ({ createAuthClient: () => ({ signOut: async () => {}, signIn: { passkey: async () => ({}) } }) }));
 vi.mock("@better-auth/passkey/client", () => ({ passkeyClient: () => ({}) }));
-import { SessionProvider } from "../src/lib/session";
+import { SessionProvider, useSession } from "../src/lib/session";
+import { ViewScope } from "../src/lib/orgView";
 import {
   endpointRequestInit,
   PERMISSION_PROBE_TIMEOUT_MS,
@@ -20,6 +21,7 @@ import {
   TailnetConnectionProvider,
   TailnetUnreachableError,
   useTailnetConnection,
+  ViewTailnetClient,
 } from "../src/lib/tailnetConnection";
 import { TailnetConnectStatus } from "../src/features/values/TailnetOnly";
 
@@ -109,6 +111,83 @@ const connect = async () => {
   await act(async () => state.connect());
   for (let i = 0; i < 5; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 };
+
+describe("the tailnet browser endpoint, for an Organization view", () => {
+  it("binds the client to the view: a step-up belongs to it, and its requests end with it", async () => {
+    const view = new ViewScope();
+    let viewState!: ReturnType<typeof useTailnetConnection>;
+    const askedFor: unknown[] = [];
+    function ViewProbe() {
+      viewState = useTailnetConnection();
+      return null;
+    }
+    function Approvals() {
+      const { setStepUpHandler } = useSession();
+      React.useEffect(() => {
+        setStepUpHandler((_approval, from) => {
+          askedFor.push(from);
+          return Promise.resolve(false);
+        });
+      }, [setStepUpHandler]);
+      return null;
+    }
+    endpoint = async () => Response.json(DEVICE);
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root = create(
+        <QueryClientProvider client={client}>
+          <SessionProvider>
+            <TailnetConnectionProvider>
+              <Probe />
+              <Approvals />
+              <ViewTailnetClient view={view}>
+                <ViewProbe />
+              </ViewTailnetClient>
+            </TailnetConnectionProvider>
+          </SessionProvider>
+        </QueryClientProvider>,
+      );
+    });
+    for (let i = 0; i < 5; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+    await connect();
+    expect(viewState.client).not.toBeNull();
+    expect(viewState.client).not.toBe(state.client);
+
+    // An export that needs an approval: asked for as part of the view.
+    endpoint = async (url) =>
+      url.endsWith("/disclosures")
+        ? Response.json(
+            { error: { code: "STEP_UP_REQUIRED", message: "Approve it", requestId: "req_1", details: { approval: { id: "apr_1" } } } },
+            { status: 403 },
+          )
+        : Response.json(DEVICE);
+    await act(async () => {
+      await viewState.client!.discloseSecrets("acme", "api", "production", { scope: "all-authorized-secrets" }).catch(() => undefined);
+    });
+    expect(askedFor).toEqual([view]);
+
+    // A read in flight when the view ends: aborted, and not taken for an unreachable endpoint.
+    endpoint = never;
+    const probes = toEndpoint().filter((r) => r.url.endsWith("/v1/tailnet/context")).length;
+    let failure: unknown;
+    const read = viewState.client!.discloseSecrets("acme", "api", "production", { scope: "all-authorized-secrets" }).catch((e: unknown) => void (failure = e));
+    await act(async () => {
+      view.end();
+      await read;
+    });
+    for (let i = 0; i < 5; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+    expect(failure).toMatchObject({ name: "AbortError" });
+    expect(failure).not.toBeInstanceOf(TailnetUnreachableError);
+    expect(toEndpoint().filter((r) => r.url.endsWith("/v1/tailnet/context"))).toHaveLength(probes);
+    expect(state.connection.status).toBe("connected");
+    // Nothing of the ended view is sent at all.
+    const before = toEndpoint().length;
+    await act(async () => {
+      await viewState.client!.discloseSecrets("acme", "api", "production", { scope: "all-authorized-secrets" }).catch(() => undefined);
+    });
+    expect(toEndpoint()).toHaveLength(before);
+  });
+});
 
 describe("the tailnet browser endpoint, from the dashboard", () => {
   it("sends nothing to the endpoint until the person connects, and claims no connection from configuration alone", async () => {

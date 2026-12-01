@@ -10,6 +10,7 @@ vi.hoisted(() => {
 vi.mock("better-auth/client", () => ({ createAuthClient: () => ({ signOut: async () => {}, signIn: { passkey: async () => ({}) } }) }));
 vi.mock("@better-auth/passkey/client", () => ({ passkeyClient: () => ({}) }));
 import { SessionProvider, useSession } from "../src/lib/session";
+import { SESSION_SCOPE, ViewScope } from "../src/lib/orgView";
 let state: ReturnType<typeof useSession>;
 let root: ReactTestRenderer;
 const probe = () => { state = useSession(); return null; };
@@ -123,4 +124,73 @@ it("raises no banner for turning passkey-verification on from a sign-in it would
   expect(await verificationGapOf(answer({ control: "passkey-verification", reason: "no-evidence", change: "refused" }))).toBeNull();
   expect(await verificationGapOf(answer({ control: "passkey-verification", reason: "untrusted-passkey" }))).toBe("untrusted-passkey");
   expect(await verificationGapOf(Response.json({ error: { code: "PERMISSION_DENIED", message: "no", requestId: "r" } }, { status: 403 }))).toBeNull();
+});
+
+it("never sends an Organization view's write again after a token refresh once the view ended", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("location", { origin: "https://varlatch.example" });
+  let exchanges = 0;
+  let release!: () => void;
+  const writes: string[] = [];
+  vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {
+    const u = String(url);
+    if (u.includes("varlatch-token")) {
+      exchanges += 1;
+      // The page's first exchange answers at once; the refresh after a 401 waits.
+      if (exchanges > 1) await new Promise<void>((r) => { release = r; });
+      return Response.json({ token: `token-${exchanges}`, identityId: "me" });
+    }
+    if (init?.method === "POST") {
+      writes.push(u);
+      return new Response(null, { status: 401 });
+    }
+    return Response.json({ items: [] });
+  });
+  await mount();
+  const view = new ViewScope();
+  const api = state.viewApi(view);
+  let failure: unknown;
+  const write = api
+    .applyChangeSet("acme", "api", "development", [{ op: "set", item: "API_URL", value: "edited" }], { idempotencyKey: "change-1" })
+    .catch((e: unknown) => void (failure = e));
+  for (let i = 0; i < 10 && exchanges < 2; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+  // The write was refused for a stale token, and the refresh is under way.
+  expect(writes).toHaveLength(1);
+  expect(exchanges).toBe(2);
+  // The view ends (its role changed) before the refresh lands.
+  view.end();
+  await act(async () => {
+    release();
+    await write;
+  });
+  expect(writes).toHaveLength(1);
+  expect(failure).toMatchObject({ name: "AbortError" });
+});
+
+it("says whose a step-up approval is: the session's own client its own, a view's client that view", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("location", { origin: "https://varlatch.example" });
+  vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {
+    if (String(url).includes("varlatch-token")) return Response.json({ token: "token", identityId: "me" });
+    if (init?.method === "POST")
+      return Response.json(
+        { error: { code: "STEP_UP_REQUIRED", message: "Approve it", requestId: "req_1", details: { approval: { id: "apr_1" } } } },
+        { status: 403 },
+      );
+    return Response.json({ items: [] });
+  });
+  await mount();
+  const askedFor: unknown[] = [];
+  state.setStepUpHandler((_approval, from) => {
+    askedFor.push(from);
+    return Promise.resolve(false);
+  });
+  const view = new ViewScope();
+  const change = (client: typeof state.api) =>
+    client.applyChangeSet("acme", "api", "development", [{ op: "set", item: "API_URL", value: "edited" }], { idempotencyKey: "change-1" }).catch(() => undefined);
+  await act(async () => {
+    await change(state.api);
+    await change(state.viewApi(view));
+  });
+  expect(askedFor).toEqual([SESSION_SCOPE, view]);
 });

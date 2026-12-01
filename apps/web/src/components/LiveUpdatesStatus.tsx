@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useConvex } from "convex/react";
 import { useQueryClient } from "@tanstack/react-query";
-import { LiveUpdatesController, type LiveStatus } from "../lib/liveUpdates";
+import { LiveUpdatesController, notifyLiveRefresh, type LiveStatus } from "../lib/liveUpdates";
 import { useSseStream } from "../lib/sseProvider";
 
 /**
@@ -45,7 +45,10 @@ function Status({ connected, subscribe }: { connected: () => boolean; subscribe:
     const controller = new LiveUpdatesController({
       // Polling touches only the queries on screen; the reconnect catch-up
       // also marks the rest stale so they refetch when next shown.
-      refresh: (scope) => void (scope === "all" ? qc.invalidateQueries() : qc.refetchQueries({ type: "active" })),
+      refresh: (scope) => {
+        void (scope === "all" ? qc.invalidateQueries() : qc.refetchQueries({ type: "active" }));
+        notifyLiveRefresh();
+      },
       isHidden: () => document.visibilityState === "hidden",
       now: () => Date.now(),
       setTimer: (fn, ms) => window.setTimeout(fn, ms),

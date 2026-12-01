@@ -305,6 +305,14 @@ func (e *Engine) finishAgrees(ctx context.Context, j *Journal) error {
 		}
 		return fmt.Errorf("the target's journal (--config) says %v, not the migration %s %s: nothing was done", says, j.ID, after)
 	}
+	if after == Open {
+		// Go's record of the window's end, exactly: a source journal with
+		// another (or one Go lacks) would have Go refuse the finished
+		// journal.
+		if _, err := e.adoptWindow(j, st); err != nil {
+			return err
+		}
+	}
 	if after == Open && j.Rollback != nil && j.Rollback.Unrestored != "" {
 		return fmt.Errorf("the last reverse of the migration %s was undone, but the TypeScript installation is not put back (%s): varlatch migrate --resume first; nothing was done", j.ID, j.Rollback.Unrestored)
 	}

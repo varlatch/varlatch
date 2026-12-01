@@ -715,8 +715,13 @@ func setUpShared(t *testing.T) {
 		_ = os.Mkdir(bin, 0o755)
 		// varlatchd with the crashpoint tag too: its tailnet node joins the
 		// gate's control server (tailnethook_crashpoint.go); without
-		// VARLATCH_TEST_TAILNET_CONTROL it is as a release builds it.
-		for _, b := range []struct{ out, pkg, tags string }{{"varlatchd", "./cmd/varlatchd", "crashpoint"}, {"varlatch", "./cmd/varlatch", "crashpoint"}} {
+		// VARLATCH_TEST_TAILNET_CONTROL it is as a release builds it. And
+		// reversetest: these worlds reverse this release's varlatchd too
+		// (TestG5Rollback, the finish after a rollback), which a release
+		// build refuses from schema 11 on; the untagged build's forward
+		// checks and refusal are TestG5, TestG5Kinds and
+		// TestG5TheReleaseRefusesTheReverse.
+		for _, b := range []struct{ out, pkg, tags string }{{"varlatchd", "./cmd/varlatchd", "crashpoint,reversetest"}, {"varlatch", "./cmd/varlatch", "crashpoint"}} {
 			args := []string{"build", "-o", filepath.Join(bin, b.out)}
 			if b.tags != "" {
 				args = append(args, "-tags", b.tags)

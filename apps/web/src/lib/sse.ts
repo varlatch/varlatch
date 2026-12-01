@@ -77,6 +77,7 @@ export class SignalStream {
   private notice: InstallationNotice | null = null;
   private listeners = new Set<() => void>();
   private connectionListeners = new Set<(connected: boolean) => void>();
+  private readyListeners = new Set<() => void>();
 
   constructor(private readonly deps: SignalStreamDeps) {}
 
@@ -101,6 +102,15 @@ export class SignalStream {
   onConnection = (fn: (connected: boolean) => void): (() => void) => {
     this.connectionListeners.add(fn);
     return () => this.connectionListeners.delete(fn);
+  };
+
+  /**
+   * Every ready event, the first one included: the stream replays nothing,
+   * so a listener reads again what may have changed before it opened.
+   */
+  onReady = (fn: () => void): (() => void) => {
+    this.readyListeners.add(fn);
+    return () => this.readyListeners.delete(fn);
   };
 
   /** Signal changes, for useSyncExternalStore. */
@@ -144,6 +154,7 @@ export class SignalStream {
       this.notice = null;
       this.setConnected(true);
       this.emit();
+      for (const fn of this.readyListeners) fn();
     });
     source.addEventListener("change", (e) => {
       const parsed = this.parse(e);

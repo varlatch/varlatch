@@ -5,6 +5,7 @@ import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react
 import { useToast } from "../components/Toast";
 import { useLiveUpdatesBack, useMeSignal } from "./realtime";
 import { useSession } from "./session";
+import { forgetVerifiedRole } from "./orgView";
 
 /**
  * When the signed-in person's membership changes (ADR-0052 Decision 9:
@@ -13,7 +14,9 @@ import { useSession } from "./session";
  * organization list and realtime token, cancels and drops everything cached
  * for an organization it lost, revealed values included, and leaves that
  * organization's pages. A realtime token minted before the removal keeps
- * its claim for up to ten minutes; it carries change signals only.
+ * its claim for up to ten minutes; it carries change signals only. A new
+ * role in an organization still listed resets that organization's pages
+ * (shell/roleView.ts).
  */
 
 export interface OrgSummary {
@@ -60,15 +63,18 @@ export async function dropLostOrganizations(
     const predicate = (q: { queryKey: QueryKey }) => mentionsOrganization(q.queryKey, org);
     await qc.cancelQueries({ predicate });
     qc.removeQueries({ predicate });
+    forgetVerifiedRole(qc, org.slug);
   }
   return lost;
 }
 
 /**
- * Mounted once in the shell: acts on the signed-in person's membership signal,
- * and when live updates open again after a gap, in which one may have been lost.
+ * The removal check: masks revealed values, mints the realtime token again,
+ * drops what is cached for an organization the caller is no longer in, and
+ * leaves its pages. Also run by the role check (shell/roleView.ts) when the
+ * caller's permissions read says they lost access to the organization.
  */
-export function useMembershipWatcher(): void {
+export function useAccessRecheck(): () => void {
   const qc = useQueryClient();
   const { api, accessChanged } = useSession();
   const navigate = useNavigate();
@@ -93,6 +99,15 @@ export function useMembershipWatcher(): void {
       await qc.invalidateQueries();
     })().catch(() => undefined);
   };
+  return recheck;
+}
+
+/**
+ * Mounted once in the shell: acts on the signed-in person's membership signal,
+ * and when live updates open again after a gap, in which one may have been lost.
+ */
+export function useMembershipWatcher(): void {
+  const recheck = useAccessRecheck();
   useMeSignal(["membership"], recheck);
   useLiveUpdatesBack(recheck);
 }

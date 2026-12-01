@@ -136,7 +136,7 @@ func (e *Engine) Rollback(ctx context.Context) (*Journal, error) {
 	if err != nil {
 		return j, err
 	}
-	if st.NotReversible && !testReverseAfterWindowEnd {
+	if st.NotReversible {
 		// Whatever the journals say: one an older varlatch opened records no
 		// end of the window. Refused before anything of the reverse is
 		// journalled (varlatchd refuses its barrier and export as well).
