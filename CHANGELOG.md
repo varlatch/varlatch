@@ -5,7 +5,15 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.54.0 (2026-12-01)
+
+Root KEK rotation follow-ups. In the container image, the new `varlatchd
+admin kek promote` changes the key files at the end of a rotation or an
+abort in one one-off container, in place of the printed shell command
+chains. `varlatchd admin kek verify` exits with status 3 only when the key
+positively does not match the installation, and the rotation and recovery
+guides keep every key file on any other failure. The database stays at
+schema version 10, so rolling back to 0.53.0 is safe.
 
 ### Server and Operations
 
