@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import { activeViewScope } from "../lib/orgView";
 import { createPortal } from "react-dom";
 import { Check, TriangleAlert, X } from "lucide-react";
 import { Button, IconButton, Input, cn } from "./ui";
@@ -178,13 +179,33 @@ const DialogContext = createContext<{
 
 export function DialogProvider({ children }: { children: React.ReactNode }) {
   const [request, setRequest] = useState<DialogRequest | null>(null);
+  /**
+   * A request belongs to the Organization view on screen when it is asked
+   * (lib/orgView.ts): when that view ends, for instance on a change of the
+   * caller's role, the dialog goes away and answers as cancelled.
+   */
+  const ask = useCallback(<T,>(make: (resolve: (value: T) => void) => DialogRequest, cancelled: T) => {
+    return new Promise<T>((resolve) => {
+      let off = () => {};
+      const once = (value: T) => {
+        off();
+        resolve(value);
+      };
+      const req = make(once);
+      off = activeViewScope()?.onEnd(() => {
+        once(cancelled);
+        setRequest((r) => (r === req ? null : r));
+      }) ?? (() => {});
+      setRequest(req);
+    });
+  }, []);
   const confirm = useCallback(
-    (options: ConfirmOptions) => new Promise<boolean>((resolve) => setRequest({ kind: "confirm", options, resolve })),
-    [],
+    (options: ConfirmOptions) => ask<boolean>((resolve) => ({ kind: "confirm", options, resolve }), false),
+    [ask],
   );
   const prompt = useCallback(
-    (options: PromptOptions) => new Promise<string | null>((resolve) => setRequest({ kind: "prompt", options, resolve })),
-    [],
+    (options: PromptOptions) => ask<string | null>((resolve) => ({ kind: "prompt", options, resolve }), null),
+    [ask],
   );
   const value = React.useMemo(() => ({ confirm, prompt }), [confirm, prompt]);
   return (

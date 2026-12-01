@@ -34,7 +34,11 @@ vi.mock("../src/lib/session", () => ({
   }),
 }));
 vi.mock("../src/lib/membership", () => ({ useMembershipWatcher: () => {} }));
-vi.mock("../src/shell/roleView", () => ({ useRoleView: () => ({ key: "acme", ready: true }) }));
+vi.mock("../src/shell/roleView", async () => {
+  const { ViewScope } = await import("../src/lib/orgView");
+  const scope = new ViewScope();
+  return { useRoleView: () => ({ key: "acme", scope, mounted: true, visible: true, unresolved: false, retry: () => {} }) };
+});
 vi.mock("../src/lib/hotkeys", () => ({ useHotkeys: () => {}, modKey: () => "Ctrl" }));
 vi.mock("../src/lib/theme", () => ({ applyTheme: () => {}, initialTheme: () => "dark" }));
 vi.mock("../src/components/CommandPalette", () => ({ CommandPalette: () => null }));

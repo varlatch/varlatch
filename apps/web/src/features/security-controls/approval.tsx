@@ -4,6 +4,7 @@ import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from 
 import { Clock, Fingerprint, ShieldAlert, ShieldCheck, ShieldX, TriangleAlert } from "lucide-react";
 import { VarlatchApiError, type Approval, type ApprovalChange, type VarlatchClient } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
+import { activeViewScope } from "../../lib/orgView";
 import { countdown, formatDateTime, formatTime, useNow } from "../../lib/time";
 import { Badge, Button, Callout, cn } from "../../components/ui";
 import { Dialog } from "../../components/Dialog";
@@ -398,7 +399,7 @@ export function ApprovalActions({
   );
 }
 
-type Pending = { approval: Approval; resolve: (approved: boolean) => void };
+type Pending = { approval: Approval; resolve: (approved: boolean) => void; off: () => void };
 
 /**
  * The inline approval for a change made here in the dashboard: the session's
@@ -409,16 +410,32 @@ type Pending = { approval: Approval; resolve: (approved: boolean) => void };
  * effort. Several requests queue: one dialog at a time.
  */
 export function ApprovalDialogProvider({ children }: { children: React.ReactNode }) {
-  const { setStepUpHandler } = useSession();
+  const { api, setStepUpHandler } = useSession();
   const [queue, setQueue] = useState<Pending[]>([]);
   useEffect(() => {
-    setStepUpHandler((approval) => new Promise<boolean>((resolve) => setQueue((q) => [...q, { approval, resolve }])));
+    setStepUpHandler(
+      (approval) =>
+        new Promise<boolean>((resolve) => {
+          // A change asked for by an Organization view (lib/orgView.ts):
+          // when that view ends, for instance on a change of the caller's
+          // role, its approval is withdrawn and the change not repeated.
+          const entry: Pending = { approval, resolve, off: () => {} };
+          entry.off =
+            activeViewScope()?.onEnd(() => {
+              setQueue((q) => q.filter((p) => p !== entry));
+              void api.cancelApproval(approval.id).catch(() => undefined);
+              resolve(false);
+            }) ?? (() => {});
+          setQueue((q) => [...q, entry]);
+        }),
+    );
     return () => setStepUpHandler(null);
-  }, [setStepUpHandler]);
+  }, [setStepUpHandler, api]);
   const current = queue[0];
   const done = useCallback(
     (approved: boolean) => {
       if (!current) return;
+      current.off();
       current.resolve(approved);
       setQueue((q) => q.slice(1));
     },
