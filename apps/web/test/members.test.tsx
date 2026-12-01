@@ -18,6 +18,7 @@ const fake = vi.hoisted(() => ({
   navigate: vi.fn(),
   accessChanged: vi.fn(),
   toasts: [] as string[],
+  sessionToasts: [] as string[],
   signal: () => {},
   back: () => {},
 }));
@@ -31,11 +32,11 @@ vi.mock("../src/lib/realtime", () => ({
   useLiveUpdatesBack: (fn: () => void) => void (fake.back = fn),
 }));
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)) }));
-vi.mock("../src/components/Toast", () => {
-  const toasts = () => ({ success: (t: string) => fake.toasts.push(t), error: (t: string) => fake.toasts.push(t) });
-  // Leaving an organization says so with a toast that outlives its view.
-  return { useToast: toasts, useSessionToast: toasts };
-});
+vi.mock("../src/components/Toast", () => ({
+  useToast: () => ({ success: (t: string) => fake.toasts.push(t), error: (t: string) => fake.toasts.push(t) }),
+  // Leaving an organization or changing one's own role uses a toast that outlives the view.
+  useSessionToast: () => ({ success: (t: string) => fake.sessionToasts.push(t), error: (t: string) => fake.sessionToasts.push(t) }),
+}));
 vi.mock("react-router-dom", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-router-dom")>()),
   useNavigate: () => fake.navigate,
@@ -101,6 +102,7 @@ beforeEach(() => {
   fake.navigate.mockReset();
   fake.accessChanged.mockReset();
   fake.toasts = [];
+  fake.sessionToasts = [];
 });
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -244,7 +246,8 @@ describe("the remove dialog", () => {
     expect(fake.navigate).toHaveBeenCalledWith("/", { replace: true });
     // Revealed values and the realtime token do not wait for the signal.
     expect(fake.accessChanged).toHaveBeenCalledTimes(1);
-    expect(fake.toasts).toEqual(["You left Acme"]);
+    expect(fake.sessionToasts).toEqual(["You left Acme"]);
+    expect(fake.toasts).toEqual([]);
     expect(reviewCount(REVIEW)).toBe(3);
   });
 });
@@ -318,6 +321,40 @@ describe("the role-change dialog", () => {
     await settle();
     expect(changeMemberRole).toHaveBeenCalledWith("acme", "idn_bob", to);
     expect(fake.toasts).toEqual([expectedToast]);
+    expect(fake.sessionToasts).toEqual([]);
+  });
+
+  it.each<[OrgRole, OrgRole, string]>([
+    ["admin", "viewer", "You are now a viewer"],
+    ["admin", "member", "You are now a member"],
+    ["viewer", "admin", "You are now an admin"],
+  ])("acknowledges changing your own role from %s to %s with a session toast", async (from, to, expectedToast) => {
+    const changeMemberRole = vi.fn(async () => ({ identityId: "idn_me", role: to, previousRole: from }));
+    fake.api = {
+      listGroupMembers: vi.fn(async () => ({ items: [] })),
+      reviewMember: vi.fn(async () => EMPTY),
+      changeMemberRole,
+    };
+    await mount(
+      <ChangeRoleDialog
+        org="acme"
+        person={{ id: "idn_me", name: "Me", role: from }}
+        self
+        grants={[]}
+        grantsError={null}
+        names={names}
+        nameOf={String}
+        roleName={() => null}
+        onClose={() => {}}
+      />,
+    );
+    await act(async () => byTestId(`role-option-${to}`).props.onClick());
+    await settle();
+    await act(async () => byTestId("confirm-role-change").props.onClick());
+    await settle();
+    expect(changeMemberRole).toHaveBeenCalledWith("acme", "idn_me", to);
+    expect(fake.sessionToasts).toEqual([expectedToast]);
+    expect(fake.toasts).toEqual([]);
   });
 
   it("says when only the target defaults remain on demotion", async () => {
