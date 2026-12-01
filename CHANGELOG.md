@@ -45,6 +45,15 @@ and it closes the window for migrating back to the TypeScript server.**
   removal accept `viewer`. The tables are rebuilt with every row, index
   and foreign key kept.
 
+### CLI
+
+- `varlatch invite <name> --role viewer` invites a viewer (the default stays
+  `member`), and `varlatch member role <member> admin|member|viewer` moves a
+  member between any two roles, printing both the new role and the previous
+  role returned by the server (and the grants-stay reminder on demotions).
+  `varlatch member list` and `varlatch member exposure` display `viewer` in
+  text and JSON output.
+
 ### Upgrading
 
 - The release is not rollback-safe: once upgraded, an older `varlatchd`

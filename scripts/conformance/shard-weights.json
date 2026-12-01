@@ -26,6 +26,7 @@
     "sdk": 1,
     "security": 1,
     "admin-cli": 6,
+    "viewer-cli": 10,
     "security-cli": 5,
     "audit-cli": 10,
     "deletion": 391,

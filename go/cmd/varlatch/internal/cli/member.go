@@ -17,8 +17,34 @@ import (
 
 const (
 	membersCapability = "members.lifecycle"
-	memberUsage       = "Usage: varlatch member <list [--json]|remove <member> --confirm <member>|leave --confirm <organization>|role <member> admin|member|exposure <member> [--json]> [--server <url>]"
+	memberUsage       = "Usage: varlatch member <list [--json]|remove <member> --confirm <member>|leave --confirm <organization>|role <member> admin|member|viewer|exposure <member> [--json]> [--server <url>]"
 )
+
+func roleArticle(role string) string {
+	switch role {
+	case "admin":
+		return "an admin"
+	case "member":
+		return "a member"
+	case "viewer":
+		return "a viewer"
+	default:
+		return "a " + Printable(shownValue(role))
+	}
+}
+
+func roleRank(role any) (int, bool) {
+	switch role {
+	case "viewer":
+		return 1, true
+	case "member":
+		return 2, true
+	case "admin":
+		return 3, true
+	default:
+		return 0, false
+	}
+}
 
 // field of a server's object, leniently: undefined when x is not one.
 func fld(x any, key string) (any, bool) { return jsval.Get(x, key) }
@@ -231,7 +257,7 @@ func memberCommand(r *Run) error {
 		if confirmGiven {
 			return UsageErrorWithUsage("varlatch member role: a role change needs no --confirm.", "\n"+memberUsage)
 		}
-		if len(parsed.Positionals) < 3 || parsed.Positionals[2] != "admin" && parsed.Positionals[2] != "member" {
+		if len(parsed.Positionals) < 3 || parsed.Positionals[2] != "admin" && parsed.Positionals[2] != "member" && parsed.Positionals[2] != "viewer" {
 			return UsageOnly(memberUsage)
 		}
 	} else if confirmGiven && confirm != target {
@@ -309,18 +335,24 @@ func memberCommand(r *Run) error {
 	}
 	now, nowOK, _ := get(changed, "role")
 	name := Printable(shownValue(jsTemplate(whoName, whoNameOK)))
-	switch {
-	case jsval.StrictEqual(orUndefined(previous, previousOK), orUndefined(now, nowOK)):
-		article := "a member"
-		if role == "admin" {
-			article = "an admin"
-		}
-		return r.println(name + " is already " + article + " of " + org + ". Nothing was changed.")
-	case role == "admin":
-		return r.println(name + " is now an admin of " + org + ".")
+	if jsval.StrictEqual(orUndefined(previous, previousOK), orUndefined(now, nowOK)) {
+		return r.println(name + " is already " + roleArticle(role) + " of " + org + ". Nothing was changed.")
 	}
-	return r.println(name + " is now a member of " + org + ". Grants given to them directly or through groups stay; " +
-		"review them in the dashboard's Access page.")
+	msg := name + " is now " + roleArticle(role) + " of " + org + "."
+	prevStr := ""
+	if previousOK {
+		if s, ok := previous.(string); ok && s != "" {
+			prevStr = s
+			msg += " Previous role: " + Printable(shownValue(prevStr)) + "."
+		}
+	}
+	prevRank, prevRankOK := roleRank(prevStr)
+	targetRank, targetRankOK := roleRank(role)
+	demoted := (prevRankOK && targetRankOK && targetRank < prevRank) || (!prevRankOK && role != "admin")
+	if demoted {
+		msg += " Grants given to them directly or through groups stay; review them in the dashboard's Access page."
+	}
+	return r.println(msg)
 }
 
 // orUndefined is v, or apiclient.Undefined when it is not there.
