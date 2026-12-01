@@ -53,6 +53,10 @@ and it closes the window for migrating back to the TypeScript server.**
   role returned by the server (and the grants-stay reminder on demotions).
   `varlatch member list` and `varlatch member exposure` display `viewer` in
   text and JSON output.
+- The TypeScript CLIs 0.21.0 and 0.22.0 list viewers in `member list` and
+  `member exposure`, and their `invite --role viewer` works against this
+  server. Their `member role` cannot set `viewer`: use this release's CLI or
+  the dashboard.
 
 ### Upgrading
 

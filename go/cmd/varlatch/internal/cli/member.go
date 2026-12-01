@@ -20,6 +20,8 @@ const (
 	memberUsage       = "Usage: varlatch member <list [--json]|remove <member> --confirm <member>|leave --confirm <organization>|role <member> admin|member|viewer|exposure <member> [--json]> [--server <url>]"
 )
 
+// roleArticle is a built-in Organization role with its article, as the
+// role-change messages name it.
 func roleArticle(role string) string {
 	switch role {
 	case "admin":
@@ -33,7 +35,9 @@ func roleArticle(role string) string {
 	}
 }
 
-func roleRank(role any) (int, bool) {
+// roleRank is the built-in Organization roles' order: admin above member
+// above viewer. Any other role has no rank.
+func roleRank(role string) (int, bool) {
 	switch role {
 	case "viewer":
 		return 1, true
