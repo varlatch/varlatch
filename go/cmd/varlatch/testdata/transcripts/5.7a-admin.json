@@ -229,7 +229,8 @@
         "invite"
       ],
       "differences": [
-        "user-agent"
+        "user-agent",
+        "invite-usage"
       ],
       "expect": {
         "status": 64,
@@ -8485,7 +8486,8 @@
         "Ada"
       ],
       "differences": [
-        "user-agent"
+        "user-agent",
+        "member-usage"
       ],
       "expect": {
         "status": 64,
@@ -9901,7 +9903,8 @@
         "beta"
       ],
       "differences": [
-        "user-agent"
+        "user-agent",
+        "member-usage"
       ],
       "expect": {
         "status": 64,
@@ -10052,7 +10055,8 @@
         }
       ],
       "differences": [
-        "user-agent"
+        "user-agent",
+        "member-role-previous"
       ],
       "expect": {
         "status": 0,
@@ -10237,7 +10241,8 @@
         }
       ],
       "differences": [
-        "user-agent"
+        "user-agent",
+        "member-role-previous"
       ],
       "expect": {
         "status": 0,
@@ -10504,7 +10509,8 @@
         "Bob"
       ],
       "differences": [
-        "user-agent"
+        "user-agent",
+        "member-usage"
       ],
       "expect": {
         "status": 64,
@@ -10550,7 +10556,8 @@
         "owner"
       ],
       "differences": [
-        "user-agent"
+        "user-agent",
+        "member-usage"
       ],
       "expect": {
         "status": 64,
@@ -10596,7 +10603,8 @@
         "--json"
       ],
       "differences": [
-        "user-agent"
+        "user-agent",
+        "member-usage"
       ],
       "expect": {
         "status": 64,
@@ -11878,7 +11886,8 @@
         "Old"
       ],
       "differences": [
-        "user-agent"
+        "user-agent",
+        "member-usage"
       ],
       "expect": {
         "status": 64,
@@ -11990,7 +11999,8 @@
         "invite"
       ],
       "differences": [
-        "user-agent"
+        "user-agent",
+        "member-usage"
       ],
       "expect": {
         "status": 64,
@@ -12033,7 +12043,8 @@
         "member"
       ],
       "differences": [
-        "user-agent"
+        "user-agent",
+        "member-usage"
       ],
       "expect": {
         "status": 64,
@@ -12078,7 +12089,8 @@
         "--all"
       ],
       "differences": [
-        "user-agent"
+        "user-agent",
+        "member-usage"
       ],
       "expect": {
         "status": 64,

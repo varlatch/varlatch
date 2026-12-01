@@ -293,7 +293,7 @@ func (r *Run) serverClient(server string) (*apiclient.Client, error) {
 // ---------------------------------------------------------------------------
 // invite
 
-const inviteUsage = "Usage: varlatch invite <name> [--role member|admin]"
+const inviteUsage = "Usage: varlatch invite <name> [--role member|admin|viewer]"
 
 // inviteTokenFormat is an invitation token as both servers make it:
 // vlt_invite_ and 32 random bytes in base64url (go/server/auth's
@@ -339,7 +339,7 @@ func (r *Run) showableToken(format *regexp.Regexp, token string) bool {
 	return true
 }
 
-// inviteCommand is `varlatch invite <name> [--role member|admin]`: a
+// inviteCommand is `varlatch invite <name> [--role member|admin|viewer]`: a
 // one-time enrollment link, its token printed on purpose (outShowing).
 func inviteCommand(r *Run) error {
 	name, ok := arg(r.Args, 0)

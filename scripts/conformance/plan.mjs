@@ -90,6 +90,9 @@ export const PLAN = [
   // per command, in an Organization of its own (internal
   // docs/design/go-cli.md, slice 5.7a).
   { suite: "admin-cli", args: (ctx) => [ctx.origin, ctx.token] },
+  // The viewer Organization role with the CLI under test (go-server checks):
+  // Go CLI and older TypeScript CLIs against an Organization with a viewer.
+  { suite: "viewer-cli", args: (ctx) => [ctx.origin, ctx.token] },
   { suite: "security-cli", args: (ctx) => [ctx.origin, ctx.token] },
   { suite: "audit-cli", args: (ctx) => [ctx.origin, ctx.token] },
   // Deletion over the API: a Project's deletion, its approval at enforce.
