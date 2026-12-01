@@ -296,7 +296,7 @@ var BuiltOperations = []string{
 	// Step 4.4c: Tailnet Requirements and the access reports
 	// (requirements.go).
 	listRequirementsPattern, createRequirementPattern, updateRequirementPattern, deleteRequirementPattern,
-	credentialReviewPattern, machineReachPattern, myPermissionsPattern,
+	credentialReviewPattern, machineReachPattern, myPermissionsPattern, myProjectPermissionsPattern,
 	// Step 4.7b: audit webhooks (webhooks.go).
 	listWebhooksPattern, createWebhookPattern, updateWebhookPattern, revokeWebhookPattern,
 	// Step 4.11a: the audit export's configuration (auditexport.go).

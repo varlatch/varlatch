@@ -1001,6 +1001,72 @@ func (e EnvironmentKind) Valid() bool {
 	}
 }
 
+// Defines values for EnvironmentPermissionsActions.
+const (
+	EnvironmentPermissionsActionsCapabilityIssue     EnvironmentPermissionsActions = "capability.issue"
+	EnvironmentPermissionsActionsConfigMetadataRead  EnvironmentPermissionsActions = "config.metadata.read"
+	EnvironmentPermissionsActionsConfigSyncManage    EnvironmentPermissionsActions = "config.sync.manage"
+	EnvironmentPermissionsActionsConfigValueRead     EnvironmentPermissionsActions = "config.value.read"
+	EnvironmentPermissionsActionsConfigValueWrite    EnvironmentPermissionsActions = "config.value.write"
+	EnvironmentPermissionsActionsEntryLinkCreate     EnvironmentPermissionsActions = "entry-link.create"
+	EnvironmentPermissionsActionsEntryLinkCreateOpen EnvironmentPermissionsActions = "entry-link.create-open"
+	EnvironmentPermissionsActionsEnvironmentManage   EnvironmentPermissionsActions = "environment.manage"
+	EnvironmentPermissionsActionsEnvironmentRead     EnvironmentPermissionsActions = "environment.read"
+	EnvironmentPermissionsActionsSecretReveal        EnvironmentPermissionsActions = "secret.reveal"
+	EnvironmentPermissionsActionsSecretUse           EnvironmentPermissionsActions = "secret.use"
+)
+
+// Valid indicates whether the value is a known member of the EnvironmentPermissionsActions enum.
+func (e EnvironmentPermissionsActions) Valid() bool {
+	switch e {
+	case EnvironmentPermissionsActionsCapabilityIssue:
+		return true
+	case EnvironmentPermissionsActionsConfigMetadataRead:
+		return true
+	case EnvironmentPermissionsActionsConfigSyncManage:
+		return true
+	case EnvironmentPermissionsActionsConfigValueRead:
+		return true
+	case EnvironmentPermissionsActionsConfigValueWrite:
+		return true
+	case EnvironmentPermissionsActionsEntryLinkCreate:
+		return true
+	case EnvironmentPermissionsActionsEntryLinkCreateOpen:
+		return true
+	case EnvironmentPermissionsActionsEnvironmentManage:
+		return true
+	case EnvironmentPermissionsActionsEnvironmentRead:
+		return true
+	case EnvironmentPermissionsActionsSecretReveal:
+		return true
+	case EnvironmentPermissionsActionsSecretUse:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EnvironmentPermissionsConditionalActions.
+const (
+	EnvironmentPermissionsConditionalActionsConfigValueRead EnvironmentPermissionsConditionalActions = "config.value.read"
+	EnvironmentPermissionsConditionalActionsSecretReveal    EnvironmentPermissionsConditionalActions = "secret.reveal"
+	EnvironmentPermissionsConditionalActionsSecretUse       EnvironmentPermissionsConditionalActions = "secret.use"
+)
+
+// Valid indicates whether the value is a known member of the EnvironmentPermissionsConditionalActions enum.
+func (e EnvironmentPermissionsConditionalActions) Valid() bool {
+	switch e {
+	case EnvironmentPermissionsConditionalActionsConfigValueRead:
+		return true
+	case EnvironmentPermissionsConditionalActionsSecretReveal:
+		return true
+	case EnvironmentPermissionsConditionalActionsSecretUse:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ErrorCode.
 const (
 	ACCESSDENIED                ErrorCode = "ACCESS_DENIED"
@@ -2495,6 +2561,60 @@ func (e PlatformConnectionCredentialKind) Valid() bool {
 	case PlatformConnectionCredentialKindGithubApp:
 		return true
 	case PlatformConnectionCredentialKindToken:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectPermissionsActions.
+const (
+	ProjectPermissionsActionsConfigSyncManage ProjectPermissionsActions = "config.sync.manage"
+	ProjectPermissionsActionsContractActivate ProjectPermissionsActions = "contract.activate"
+	ProjectPermissionsActionsContractRead     ProjectPermissionsActions = "contract.read"
+	ProjectPermissionsActionsContractSubmit   ProjectPermissionsActions = "contract.submit"
+	ProjectPermissionsActionsProjectManage    ProjectPermissionsActions = "project.manage"
+	ProjectPermissionsActionsProjectRead      ProjectPermissionsActions = "project.read"
+)
+
+// Valid indicates whether the value is a known member of the ProjectPermissionsActions enum.
+func (e ProjectPermissionsActions) Valid() bool {
+	switch e {
+	case ProjectPermissionsActionsConfigSyncManage:
+		return true
+	case ProjectPermissionsActionsContractActivate:
+		return true
+	case ProjectPermissionsActionsContractRead:
+		return true
+	case ProjectPermissionsActionsContractSubmit:
+		return true
+	case ProjectPermissionsActionsProjectManage:
+		return true
+	case ProjectPermissionsActionsProjectRead:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectPermissionsRole.
+const (
+	ProjectPermissionsRoleAdmin       ProjectPermissionsRole = "admin"
+	ProjectPermissionsRoleLessThannil ProjectPermissionsRole = "<nil>"
+	ProjectPermissionsRoleMember      ProjectPermissionsRole = "member"
+	ProjectPermissionsRoleViewer      ProjectPermissionsRole = "viewer"
+)
+
+// Valid indicates whether the value is a known member of the ProjectPermissionsRole enum.
+func (e ProjectPermissionsRole) Valid() bool {
+	switch e {
+	case ProjectPermissionsRoleAdmin:
+		return true
+	case ProjectPermissionsRoleLessThannil:
+		return true
+	case ProjectPermissionsRoleMember:
+		return true
+	case ProjectPermissionsRoleViewer:
 		return true
 	default:
 		return false
@@ -4762,6 +4882,22 @@ type EnvironmentKind string
 // EnvironmentName Free-form; derived environments use parent/suffix form (e.g. development/jeremy).
 type EnvironmentName = string
 
+// EnvironmentPermissions defines model for EnvironmentPermissions.
+type EnvironmentPermissions struct {
+	// Actions The environment-scoped actions unconditionally allowed for the caller here.
+	Actions []EnvironmentPermissionsActions `json:"actions"`
+
+	// ConditionalActions Environment-scoped actions allowed by the caller's role or Grants but constrained by one or more active Tailnet Requirements on this Environment. Only value reads (config.value.read, secret.reveal, secret.use) are constrained.
+	ConditionalActions []EnvironmentPermissionsConditionalActions `json:"conditionalActions"`
+	Id                 string                                     `json:"id"`
+}
+
+// EnvironmentPermissionsActions defines model for EnvironmentPermissions.Actions.
+type EnvironmentPermissionsActions string
+
+// EnvironmentPermissionsConditionalActions defines model for EnvironmentPermissions.ConditionalActions.
+type EnvironmentPermissionsConditionalActions string
+
 // ErrorCode defines model for ErrorCode.
 type ErrorCode string
 
@@ -6114,6 +6250,26 @@ type Project struct {
 	OrganizationId           string                    `json:"organizationId"`
 	Slug                     Slug                      `json:"slug"`
 }
+
+// ProjectPermissions defines model for ProjectPermissions.
+type ProjectPermissions struct {
+	// Actions The project-scoped actions the caller is allowed on this Project.
+	Actions []ProjectPermissionsActions `json:"actions"`
+
+	// Environments Each live Environment of the Project with the caller's allowed and conditional actions.
+	Environments   []EnvironmentPermissions `json:"environments"`
+	OrganizationId string                   `json:"organizationId"`
+	ProjectId      string                   `json:"projectId"`
+
+	// Role The caller's role; null for a machine identity.
+	Role nullable.Nullable[ProjectPermissionsRole] `json:"role"`
+}
+
+// ProjectPermissionsActions defines model for ProjectPermissions.Actions.
+type ProjectPermissionsActions string
+
+// ProjectPermissionsRole The caller's role; null for a machine identity.
+type ProjectPermissionsRole string
 
 // PublicListenerReport A Go installation's own public HTTPS (listen_https), present only when it is on: the certificate for the public URL's host that varlatchd obtains and renews over ACME. Its dates and issuer, never its key. An installation behind its own proxy has no such member.
 type PublicListenerReport struct {

@@ -1009,6 +1009,72 @@ func (e EnvironmentKind) Valid() bool {
 	}
 }
 
+// Defines values for EnvironmentPermissionsActions.
+const (
+	EnvironmentPermissionsActionsCapabilityIssue     EnvironmentPermissionsActions = "capability.issue"
+	EnvironmentPermissionsActionsConfigMetadataRead  EnvironmentPermissionsActions = "config.metadata.read"
+	EnvironmentPermissionsActionsConfigSyncManage    EnvironmentPermissionsActions = "config.sync.manage"
+	EnvironmentPermissionsActionsConfigValueRead     EnvironmentPermissionsActions = "config.value.read"
+	EnvironmentPermissionsActionsConfigValueWrite    EnvironmentPermissionsActions = "config.value.write"
+	EnvironmentPermissionsActionsEntryLinkCreate     EnvironmentPermissionsActions = "entry-link.create"
+	EnvironmentPermissionsActionsEntryLinkCreateOpen EnvironmentPermissionsActions = "entry-link.create-open"
+	EnvironmentPermissionsActionsEnvironmentManage   EnvironmentPermissionsActions = "environment.manage"
+	EnvironmentPermissionsActionsEnvironmentRead     EnvironmentPermissionsActions = "environment.read"
+	EnvironmentPermissionsActionsSecretReveal        EnvironmentPermissionsActions = "secret.reveal"
+	EnvironmentPermissionsActionsSecretUse           EnvironmentPermissionsActions = "secret.use"
+)
+
+// Valid indicates whether the value is a known member of the EnvironmentPermissionsActions enum.
+func (e EnvironmentPermissionsActions) Valid() bool {
+	switch e {
+	case EnvironmentPermissionsActionsCapabilityIssue:
+		return true
+	case EnvironmentPermissionsActionsConfigMetadataRead:
+		return true
+	case EnvironmentPermissionsActionsConfigSyncManage:
+		return true
+	case EnvironmentPermissionsActionsConfigValueRead:
+		return true
+	case EnvironmentPermissionsActionsConfigValueWrite:
+		return true
+	case EnvironmentPermissionsActionsEntryLinkCreate:
+		return true
+	case EnvironmentPermissionsActionsEntryLinkCreateOpen:
+		return true
+	case EnvironmentPermissionsActionsEnvironmentManage:
+		return true
+	case EnvironmentPermissionsActionsEnvironmentRead:
+		return true
+	case EnvironmentPermissionsActionsSecretReveal:
+		return true
+	case EnvironmentPermissionsActionsSecretUse:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EnvironmentPermissionsConditionalActions.
+const (
+	EnvironmentPermissionsConditionalActionsConfigValueRead EnvironmentPermissionsConditionalActions = "config.value.read"
+	EnvironmentPermissionsConditionalActionsSecretReveal    EnvironmentPermissionsConditionalActions = "secret.reveal"
+	EnvironmentPermissionsConditionalActionsSecretUse       EnvironmentPermissionsConditionalActions = "secret.use"
+)
+
+// Valid indicates whether the value is a known member of the EnvironmentPermissionsConditionalActions enum.
+func (e EnvironmentPermissionsConditionalActions) Valid() bool {
+	switch e {
+	case EnvironmentPermissionsConditionalActionsConfigValueRead:
+		return true
+	case EnvironmentPermissionsConditionalActionsSecretReveal:
+		return true
+	case EnvironmentPermissionsConditionalActionsSecretUse:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ErrorCode.
 const (
 	ACCESSDENIED                ErrorCode = "ACCESS_DENIED"
@@ -2503,6 +2569,60 @@ func (e PlatformConnectionCredentialKind) Valid() bool {
 	case PlatformConnectionCredentialKindGithubApp:
 		return true
 	case PlatformConnectionCredentialKindToken:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectPermissionsActions.
+const (
+	ProjectPermissionsActionsConfigSyncManage ProjectPermissionsActions = "config.sync.manage"
+	ProjectPermissionsActionsContractActivate ProjectPermissionsActions = "contract.activate"
+	ProjectPermissionsActionsContractRead     ProjectPermissionsActions = "contract.read"
+	ProjectPermissionsActionsContractSubmit   ProjectPermissionsActions = "contract.submit"
+	ProjectPermissionsActionsProjectManage    ProjectPermissionsActions = "project.manage"
+	ProjectPermissionsActionsProjectRead      ProjectPermissionsActions = "project.read"
+)
+
+// Valid indicates whether the value is a known member of the ProjectPermissionsActions enum.
+func (e ProjectPermissionsActions) Valid() bool {
+	switch e {
+	case ProjectPermissionsActionsConfigSyncManage:
+		return true
+	case ProjectPermissionsActionsContractActivate:
+		return true
+	case ProjectPermissionsActionsContractRead:
+		return true
+	case ProjectPermissionsActionsContractSubmit:
+		return true
+	case ProjectPermissionsActionsProjectManage:
+		return true
+	case ProjectPermissionsActionsProjectRead:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectPermissionsRole.
+const (
+	ProjectPermissionsRoleAdmin       ProjectPermissionsRole = "admin"
+	ProjectPermissionsRoleLessThannil ProjectPermissionsRole = "<nil>"
+	ProjectPermissionsRoleMember      ProjectPermissionsRole = "member"
+	ProjectPermissionsRoleViewer      ProjectPermissionsRole = "viewer"
+)
+
+// Valid indicates whether the value is a known member of the ProjectPermissionsRole enum.
+func (e ProjectPermissionsRole) Valid() bool {
+	switch e {
+	case ProjectPermissionsRoleAdmin:
+		return true
+	case ProjectPermissionsRoleLessThannil:
+		return true
+	case ProjectPermissionsRoleMember:
+		return true
+	case ProjectPermissionsRoleViewer:
 		return true
 	default:
 		return false
@@ -4770,6 +4890,22 @@ type EnvironmentKind string
 // EnvironmentName Free-form; derived environments use parent/suffix form (e.g. development/jeremy).
 type EnvironmentName = string
 
+// EnvironmentPermissions defines model for EnvironmentPermissions.
+type EnvironmentPermissions struct {
+	// Actions The environment-scoped actions unconditionally allowed for the caller here.
+	Actions []EnvironmentPermissionsActions `json:"actions"`
+
+	// ConditionalActions Environment-scoped actions allowed by the caller's role or Grants but constrained by one or more active Tailnet Requirements on this Environment. Only value reads (config.value.read, secret.reveal, secret.use) are constrained.
+	ConditionalActions []EnvironmentPermissionsConditionalActions `json:"conditionalActions"`
+	Id                 string                                     `json:"id"`
+}
+
+// EnvironmentPermissionsActions defines model for EnvironmentPermissions.Actions.
+type EnvironmentPermissionsActions string
+
+// EnvironmentPermissionsConditionalActions defines model for EnvironmentPermissions.ConditionalActions.
+type EnvironmentPermissionsConditionalActions string
+
 // ErrorCode defines model for ErrorCode.
 type ErrorCode string
 
@@ -6122,6 +6258,26 @@ type Project struct {
 	OrganizationId           string                    `json:"organizationId"`
 	Slug                     Slug                      `json:"slug"`
 }
+
+// ProjectPermissions defines model for ProjectPermissions.
+type ProjectPermissions struct {
+	// Actions The project-scoped actions the caller is allowed on this Project.
+	Actions []ProjectPermissionsActions `json:"actions"`
+
+	// Environments Each live Environment of the Project with the caller's allowed and conditional actions.
+	Environments   []EnvironmentPermissions `json:"environments"`
+	OrganizationId string                   `json:"organizationId"`
+	ProjectId      string                   `json:"projectId"`
+
+	// Role The caller's role; null for a machine identity.
+	Role nullable.Nullable[ProjectPermissionsRole] `json:"role"`
+}
+
+// ProjectPermissionsActions defines model for ProjectPermissions.Actions.
+type ProjectPermissionsActions string
+
+// ProjectPermissionsRole The caller's role; null for a machine identity.
+type ProjectPermissionsRole string
 
 // PublicListenerReport A Go installation's own public HTTPS (listen_https), present only when it is on: the certificate for the public URL's host that varlatchd obtains and renews over ACME. Its dates and issuer, never its key. An installation behind its own proxy has no such member.
 type PublicListenerReport struct {
@@ -9641,6 +9797,9 @@ type ServerInterface interface {
 	// CompleteRotation Complete a rotation early (ADR-0027): drop the retiring value so the old upstream credential can be revoked. Idempotent — a no-op success when the item is not rotating (an elapsed deadline already retired it).
 	// (POST /organizations/{org}/projects/{project}/environments/{environment}/values/{item}/rotations/complete)
 	CompleteRotation(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, item Item)
+	// MyProjectPermissions The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached.
+	// (GET /organizations/{org}/projects/{project}/permissions)
+	MyProjectPermissions(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter)
 	// ListRequirements List the organization's active Requirements
 	// (GET /organizations/{org}/requirements)
 	ListRequirements(w http.ResponseWriter, r *http.Request, org Org, params ListRequirementsParams)
@@ -16028,6 +16187,41 @@ func (siw *ServerInterfaceWrapper) CompleteRotation(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// MyProjectPermissions operation middleware
+func (siw *ServerInterfaceWrapper) MyProjectPermissions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org Org
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MyProjectPermissions(w, r, org, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRequirements operation middleware
 func (siw *ServerInterfaceWrapper) ListRequirements(w http.ResponseWriter, r *http.Request) {
 
@@ -17608,6 +17802,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/organizations/{org}/projects/{project}", wrapper.DeleteProject)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}", wrapper.GetProject)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/organizations/{org}/projects/{project}", wrapper.RenameProject)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/permissions", wrapper.MyProjectPermissions)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments", wrapper.ListEnvironments)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments", wrapper.CreateEnvironment)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}", wrapper.DeleteEnvironment)
@@ -27184,6 +27379,63 @@ func (response CompleteRotationdefaultJSONResponse) VisitCompleteRotationRespons
 	return err
 }
 
+type MyProjectPermissionsRequestObject struct {
+	Org     Org              `json:"org"`
+	Project ProjectParameter `json:"project"`
+}
+
+type MyProjectPermissionsResponseObject interface {
+	VisitMyProjectPermissionsResponse(w http.ResponseWriter) error
+}
+
+type MyProjectPermissions200JSONResponse ProjectPermissions
+
+func (response MyProjectPermissions200JSONResponse) VisitMyProjectPermissionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MyProjectPermissions429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response MyProjectPermissions429JSONResponse) VisitMyProjectPermissionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MyProjectPermissionsdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response MyProjectPermissionsdefaultJSONResponse) VisitMyProjectPermissionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListRequirementsRequestObject struct {
 	Org    Org `json:"org"`
 	Params ListRequirementsParams
@@ -29669,6 +29921,9 @@ type StrictServerInterface interface {
 	// CompleteRotation Complete a rotation early (ADR-0027): drop the retiring value so the old upstream credential can be revoked. Idempotent — a no-op success when the item is not rotating (an elapsed deadline already retired it).
 	// (POST /organizations/{org}/projects/{project}/environments/{environment}/values/{item}/rotations/complete)
 	CompleteRotation(ctx context.Context, request CompleteRotationRequestObject) (CompleteRotationResponseObject, error)
+	// MyProjectPermissions The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached.
+	// (GET /organizations/{org}/projects/{project}/permissions)
+	MyProjectPermissions(ctx context.Context, request MyProjectPermissionsRequestObject) (MyProjectPermissionsResponseObject, error)
 	// ListRequirements List the organization's active Requirements
 	// (GET /organizations/{org}/requirements)
 	ListRequirements(ctx context.Context, request ListRequirementsRequestObject) (ListRequirementsResponseObject, error)
@@ -34234,6 +34489,33 @@ func (sh *strictHandler) CompleteRotation(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CompleteRotationResponseObject); ok {
 		if err := validResponse.VisitCompleteRotationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MyProjectPermissions operation middleware
+func (sh *strictHandler) MyProjectPermissions(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter) {
+	var request MyProjectPermissionsRequestObject
+
+	request.Org = org
+	request.Project = project
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.MyProjectPermissions(ctx, request.(MyProjectPermissionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MyProjectPermissions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MyProjectPermissionsResponseObject); ok {
+		if err := validResponse.VisitMyProjectPermissionsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -170,6 +170,9 @@ export type AdminApprovalKeys = components["schemas"]["AdminApprovalKeys"];
 export type ApprovalKey = components["schemas"]["ApprovalKey"];
 /** The caller's own organization-level permissions (capability organizations.permissions). */
 export type OrganizationPermissions = components["schemas"]["OrganizationPermissions"];
+/** The caller's own permissions on a Project and each of its live Environments (capability projects.permissions). */
+export type ProjectPermissions = components["schemas"]["ProjectPermissions"];
+export type EnvironmentPermissions = components["schemas"]["EnvironmentPermissions"];
 /** An Organization's audit export to object storage (capability audit.storage-export, ADR-0056). */
 export type AuditExport = components["schemas"]["AuditExport"];
 export type AuditExportStatus = components["schemas"]["AuditExportStatus"];
