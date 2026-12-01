@@ -5,7 +5,7 @@ import { anyApi } from "convex/server";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useSession } from "./session";
 import { backend } from "./backend";
-import { useSseConnected, useSseMeDocs, useSseOrgDocs } from "./sseProvider";
+import { useSseConnected, useSseMeDocs, useSseOrgDocs, useSseReady } from "./sseProvider";
 
 /**
  * Reactive invalidation over live-update signals: the server sends a
@@ -115,6 +115,24 @@ export function useMeSignal(domains: "*" | string[], onChange: () => void): void
  * signal again by itself). Never on the drop itself, nor on the first opening.
  */
 export const useLiveUpdatesBack: (onBack: () => void) => void = transport === "sse" ? useSseBack : () => {};
+
+/**
+ * Runs `onOpen` each time live updates open, the first time included: over
+ * server-sent events on every ready event, since the stream does not replay
+ * a signal sent before it opened. Over Convex, each time the connection
+ * comes up. Never without live updates (polling covers that case).
+ */
+export const useLiveUpdatesReady: (onOpen: () => void) => void =
+  transport === "sse" ? useSseReady : transport === "convex" ? useConnectionOpened : () => {};
+
+function useConnectionOpened(onOpen: () => void): void {
+  const connected = useRealtimeConnected();
+  const latest = useRef(onOpen);
+  latest.current = onOpen;
+  useEffect(() => {
+    if (connected) latest.current();
+  }, [connected]);
+}
 
 function useSseBack(onBack: () => void): void {
   const connected = useSseConnected();

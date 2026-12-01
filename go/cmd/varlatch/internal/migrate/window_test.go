@@ -24,9 +24,10 @@ func (c *countingTarget) Barrier(ctx context.Context, id string, d time.Duration
 
 // A migration straight from the TypeScript release into a varlatchd whose
 // data does not go back (schema 11, the viewer role: its admin migrate
-// state says reversible false) has no rollback window: the end is recorded
-// in both journals as the migration opens, and --rollback refuses before
-// Go's barrier or anything else, with the journal as it was.
+// state says reversible false) has no rollback window: varlatchd records
+// the end in its journal as the migration opens, the source's journal takes
+// that exact record, and --rollback refuses before Go's barrier or anything
+// else, with the journal as it was.
 func TestAMigrationIntoAnIrreversibleTargetHasNoRollbackWindow(t *testing.T) {
 	w := newWorld(t)
 	w.tgt.notReversible = true
@@ -41,8 +42,8 @@ func TestAMigrationIntoAnIrreversibleTargetHasNoRollbackWindow(t *testing.T) {
 	if err != nil || disk.WindowEnded == nil {
 		t.Fatalf("the source's journal: %+v %v", disk, err)
 	}
-	if w.tgt.journal == nil || w.tgt.journal.Phase != Open || w.tgt.journal.WindowEnded == nil {
-		t.Fatalf("Go's journal: %+v", w.tgt.journal)
+	if w.tgt.journal == nil || w.tgt.journal.Phase != Open || w.tgt.journal.WindowEnded == nil || *w.tgt.journal.WindowEnded != *disk.WindowEnded {
+		t.Fatalf("Go's journal %+v, the source's record %+v", w.tgt.journal, disk.WindowEnded)
 	}
 	if !strings.Contains(strings.Join(w.said, "\n"), "this migration has no rollback window") {
 		t.Fatalf("not said: %q", w.said)
@@ -130,9 +131,9 @@ func TestARollbackOfAnOlderOpenIntoAnIrreversibleTargetIsRefused(t *testing.T) {
 	}
 }
 
-// --resume of such a journal records the end of the window in the
-// source's journal (Go's varlatchd reports its window closed from its
-// schema), and --rollback is refused after it.
+// --resume of such a journal: varlatchd records the end in its journal as
+// the state is read, the source's journal takes that exact record, and
+// --rollback is refused after it.
 func TestResumingAnOlderOpenIntoAnIrreversibleTargetEndsTheWindow(t *testing.T) {
 	w, j := olderOpen(t)
 	if _, err := w.eng.Resume(context.Background()); err != nil {
@@ -142,8 +143,8 @@ func TestResumingAnOlderOpenIntoAnIrreversibleTargetEndsTheWindow(t *testing.T) 
 	if err != nil || disk.Phase != Open || disk.WindowEnded == nil || disk.WindowEnded.Release != "0.50.0" {
 		t.Fatalf("the source's journal: %+v %v", disk, err)
 	}
-	if w.tgt.journal == nil || w.tgt.journal.ID != j.ID || w.tgt.journal.Phase != Open {
-		t.Fatalf("Go's journal: %+v", w.tgt.journal)
+	if w.tgt.journal == nil || w.tgt.journal.ID != j.ID || w.tgt.journal.Phase != Open || w.tgt.journal.WindowEnded == nil || *w.tgt.journal.WindowEnded != *disk.WindowEnded {
+		t.Fatalf("Go's journal %+v, the source's record %+v", w.tgt.journal, disk.WindowEnded)
 	}
 	if !strings.Contains(strings.Join(w.said, "\n"), "this migration has no rollback window") {
 		t.Fatalf("not said: %q", w.said)
@@ -152,4 +153,39 @@ func TestResumingAnOlderOpenIntoAnIrreversibleTargetEndsTheWindow(t *testing.T) 
 		t.Fatalf("the window is reported open: %v %v", open, err)
 	}
 	rollbackRefused(t, w)
+}
+
+// A source journal whose record is not Go's (a source-only record an
+// earlier varlatch wrote at --resume, then an upgrade that recorded its own
+// in Go's journal) takes Go's record before --finish writes anything, so Go
+// accepts the finished journal. Without the repair it refuses it.
+func TestFinishTakesGosRecordOfTheWindowsEnd(t *testing.T) {
+	for _, repair := range []bool{true, false} {
+		w, j := olderOpen(t)
+		w.tgt.notReversible = false
+		j.WindowEnded = &WindowEndedRecord{Release: "0.50.0", At: "2026-12-01T09:00:00Z"}
+		if err := writeJournal(w.src.dir, j); err != nil {
+			t.Fatal(err)
+		}
+		gos := WindowEndedRecord{Release: "0.56.0", At: "2026-12-02T09:00:00Z"}
+		w.tgt.journal.WindowEnded = &gos
+		if repair {
+			if err := w.eng.finishAgrees(context.Background(), j); err != nil {
+				t.Fatal(err)
+			}
+		}
+		disk, err := readJournal(w.src.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		disk.enter(Finished, w.eng.now())
+		w.tgt.running = false // the fake's rules beside a running varlatchd are not this test's
+		err = w.tgt.WriteJournal(context.Background(), disk)
+		switch {
+		case repair && (err != nil || disk.WindowEnded == nil || *disk.WindowEnded != gos):
+			t.Fatalf("repaired: %v, the source's record %+v", err, disk.WindowEnded)
+		case !repair && err == nil:
+			t.Fatal("Go accepted a finished journal with another record of the window's end")
+		}
+	}
 }

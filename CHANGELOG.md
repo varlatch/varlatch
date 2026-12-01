@@ -81,10 +81,12 @@ and it closes the window for migrating back to the TypeScript server.**
   (`varlatch migrate --rollback`), as soon as the upgrade starts, even if
   the upgrade then fails.
 - A migration straight from the TypeScript server into this release has no
-  rollback window: `varlatch migrate` records that as the migration opens,
-  and `varlatch migrate --rollback` refuses before it changes anything,
-  whatever release of `varlatch` opened the migration. This `varlatchd`
-  refuses a reverse migration's barrier and export as well.
+  rollback window. `varlatchd` records that in its migration journal as
+  the migration opens (and whenever `admin migrate state` reads it), and
+  `varlatch migrate` copies that record. `varlatch migrate --rollback`
+  refuses before it changes anything, whatever release of `varlatch`
+  opened the migration or asks for the reverse. This `varlatchd` refuses a
+  reverse migration's journal, barrier and export as well.
   `varlatchd admin migrate state` reports `reversible`. The TypeScript
   installation's data volumes stay until `varlatch migrate --finish
   --delete-old-data` (see

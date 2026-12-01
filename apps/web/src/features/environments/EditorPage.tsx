@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, KeyRound, Link2, Lock, Pencil, TriangleAlert } from "lucide-react";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
+import { useViewActive } from "../../lib/orgView";
 import { useToast } from "../../components/Toast";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
 import { Drawer, SidePanel } from "../../components/Drawer";
@@ -97,6 +98,7 @@ export function EditorPage() {
     ],
   );
   const { api } = useSession();
+  const viewActive = useViewActive();
   const qc = useQueryClient();
   const toast = useToast();
   const wide = useWide();
@@ -205,6 +207,8 @@ export function EditorPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "s") return;
+      // Not while the Organization view is hidden (lib/orgView.ts).
+      if (!viewActive()) return;
       e.preventDefault();
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       review.openReview();

@@ -5,6 +5,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"go/build/constraint"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/buildinfo"
 	"github.com/varlatch/varlatch/go/server/db"
 	"github.com/varlatch/varlatch/go/server/migration/manifest"
 )
@@ -40,7 +42,7 @@ func openJournal(t *testing.T, in install, id string) {
 // no reverse migration, whatever its journal says: the barrier is refused
 // before it opens (the service keeps serving), and the reverse export is
 // refused before it writes anything, live or on a stopped varlatchd.
-func TestAReleaseBuildRefusesTheReverseOfDataThatDoesNotGoBack(t *testing.T) {
+func TestReleaseRefusesReverse(t *testing.T) {
 	if db.SchemaVersion <= manifest.LastReversibleSchema {
 		t.Skip("this varlatchd's data goes back to the TypeScript release")
 	}
@@ -108,9 +110,95 @@ func TestTheReverseOverrideIsNotInARelease(t *testing.T) {
 			t.Fatalf("a build without tags for %s/%s includes the reverse override", p[0], p[1])
 		}
 	}
-	for _, tag := range []string{"crashpoint", "rehearsal", "reversetest"} {
+	for _, tag := range []string{"rehearsal", "reversetest"} {
 		if !expr.Eval(func(t string) bool { return t == tag || t == "linux" }) {
 			t.Fatalf("the %s build lacks the reverse override", tag)
 		}
+	}
+	// The crash points alone do not reverse (G5's forward interruptions).
+	if expr.Eval(func(t string) bool { return t == "crashpoint" || t == "linux" }) {
+		t.Fatal("the crashpoint build includes the reverse override")
+	}
+}
+
+// What an older varlatch does to an open migration into data that does not
+// go back, one admin migrate state --write after another: varlatchd records
+// that the migration has no rollback window as the journal is written open
+// (and as it is read), keeps that record when a journal comes without it,
+// refuses another, refuses the journal going on to the reverse (nothing
+// written, open still), and takes the finished journal with the same
+// record (--finish).
+func TestOlderCLIReverseRefused(t *testing.T) {
+	if db.SchemaVersion <= manifest.LastReversibleSchema {
+		t.Skip("this varlatchd's data goes back to the TypeScript release")
+	}
+	releaseBuild(t)
+	const id = "mig_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	in := newInstall(t, "backup_interval = off\n")
+	start(t, in).stop(t)
+	at := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano)
+	journal := func(phase, window string) []byte {
+		steps := `{"phase":"switched","at":"` + at + `"},{"phase":"open","at":"` + at + `"}`
+		if phase != "open" {
+			steps += `,{"phase":"` + phase + `","at":"` + at + `"}`
+		}
+		return []byte(`{"format":1,"id":"` + id + `","phase":"` + phase + `"` + window + `,"history":[` + steps + `]}`)
+	}
+	state := func() (string, string) {
+		t.Helper()
+		code, out, errOut := migrateWith(t, in.conf, nil, "state", "--config", in.conf)
+		if code != ExitOK {
+			t.Fatalf("state: %d %q", code, errOut)
+		}
+		var doc struct {
+			Journal struct {
+				Phase       string `json:"phase"`
+				WindowEnded *struct {
+					Release, At string
+				} `json:"windowEnded"`
+			} `json:"journal"`
+			Reversible bool `json:"reversible"`
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Reversible {
+			t.Fatalf("state: %q %v", out, err)
+		}
+		if doc.Journal.WindowEnded == nil {
+			return doc.Journal.Phase, ""
+		}
+		return doc.Journal.Phase, `,"windowEnded":{"release":"` + doc.Journal.WindowEnded.Release + `","at":"` + doc.Journal.WindowEnded.At + `"}`
+	}
+
+	if code, _, errOut := migrateWith(t, in.conf, journal("open", ""), "state", "--write", "--config", in.conf); code != ExitOK {
+		t.Fatalf("the open journal: %d %q", code, errOut)
+	}
+	phase, record := state()
+	if phase != "open" || !strings.Contains(record, `"release":"`+buildinfo.Version+`"`) {
+		t.Fatalf("after the open journal: %s %q", phase, record)
+	}
+	// Written again without it: kept as it was.
+	if code, _, errOut := migrateWith(t, in.conf, journal("open", ""), "state", "--write", "--config", in.conf); code != ExitOK {
+		t.Fatalf("the open journal again: %d %q", code, errOut)
+	}
+	if _, again := state(); again != record {
+		t.Fatalf("the record changed: %q, was %q", again, record)
+	}
+	// Another record is refused.
+	other := `,"windowEnded":{"release":"0.50.0","at":"` + at + `"}`
+	if code, _, errOut := migrateWith(t, in.conf, journal("open", other), "state", "--write", "--config", in.conf); code != ExitFailure || !strings.Contains(errOut, "does not change") {
+		t.Fatalf("another record: %d %q", code, errOut)
+	}
+	// The reverse's first phase, as an older varlatch writes it: refused.
+	if code, _, errOut := migrateWith(t, in.conf, journal("rollback", ""), "state", "--write", "--config", in.conf); code != ExitFailure || !strings.Contains(errOut, "no reverse migration starts from it") {
+		t.Fatalf("the reverse: %d %q", code, errOut)
+	}
+	if phase, _ := state(); phase != "open" {
+		t.Fatalf("after the refused reverse: %s", phase)
+	}
+	// --finish, with Go's record.
+	if code, _, errOut := migrateWith(t, in.conf, journal("finished", record), "state", "--write", "--config", in.conf); code != ExitOK {
+		t.Fatalf("finished: %d %q", code, errOut)
+	}
+	if phase, _ := state(); phase != "finished" {
+		t.Fatalf("after finished: %s", phase)
 	}
 }

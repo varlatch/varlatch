@@ -15,8 +15,6 @@ import (
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/envelope"
-	"github.com/varlatch/varlatch/go/server/db"
-	"github.com/varlatch/varlatch/go/server/migration/manifest"
 	"github.com/varlatch/varlatch/go/server/tailnet"
 )
 
@@ -173,10 +171,10 @@ func TestTheTailnetAuthKeyAndState(t *testing.T) {
 	if code != ExitOK || !strings.Contains(out, `"tailnet":{"hostname":"vault","tags":["tag:varlatch"],"httpsPort":0,"authKey":false,"enrolled":false,"heldAs":"","pinnedTo":""}`) {
 		t.Fatalf("state before: %d %q %q", code, out, errOut)
 	}
-	// From schema 11 (the viewer role) this varlatchd's data does not go
-	// back to the TypeScript release: varlatch migrate ends the window as a
-	// migration opens into it.
-	if want := fmt.Sprintf(`"reversible":%v`, db.SchemaVersion <= manifest.LastReversibleSchema); !strings.Contains(out, want) || db.SchemaVersion > 10 && want != `"reversible":false` {
+	// Whether this varlatchd starts a reverse (reverseRefusal: a release
+	// build refuses from schema 11, TestOlderCLIReverseRefused; this
+	// package's tests reverse on purpose).
+	if want := fmt.Sprintf(`"reversible":%v`, reverseRefusal() == nil); !strings.Contains(out, want) {
 		t.Fatalf("state's reversible, want %s: %q", want, out)
 	}
 	code, out, errOut = migrateWith(t, in.conf, doc(authKey), "keys")

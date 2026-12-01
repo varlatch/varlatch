@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TailnetDevice } from "@varlatch/protocol";
 import { VarlatchClient } from "@varlatch/sdk";
 import { useSession } from "./session";
+import { SESSION_SCOPE, isViewEnded, viewFetch, type ViewScope } from "./orgView";
 import { useCapability } from "../features/projects/hooks";
 
 /**
@@ -59,6 +60,8 @@ interface TailnetConnectionState {
   connect: () => void;
   /** Client for protected value reads; only while connected. */
   client: VarlatchClient | null;
+  /** The same, for one Organization view (ViewTailnetClient). */
+  clientFor?: ((view?: ViewScope) => VarlatchClient | null) | undefined;
 }
 
 const UNAVAILABLE: TailnetConnectionState = { connection: { status: "unavailable" }, connect: () => {}, client: null };
@@ -138,10 +141,11 @@ export function probeTimeout(localAddressSpace: boolean, connectedBefore: boolea
   return localAddressSpace && !connectedBefore ? PERMISSION_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS;
 }
 
-/** No answer: a network error, or this side gave up waiting (not a session change, which is its own abort). */
+/** No answer: a network error, or this side gave up waiting (not a session change or an ended view, which are their own aborts). */
 const isNetworkFailure = (err: unknown) =>
-  err instanceof TypeError ||
-  (err instanceof DOMException && (err.name === "TimeoutError" || (err.name === "AbortError" && err.message !== "Session changed")));
+  !isViewEnded(err) &&
+  (err instanceof TypeError ||
+  (err instanceof DOMException && (err.name === "TimeoutError" || (err.name === "AbortError" && err.message !== "Session changed"))));
 
 export function TailnetConnectionProvider({ children }: { children: React.ReactNode }) {
   const { api, fetch: sessionFetch, identityId, onStepUp } = useSession();
@@ -268,42 +272,58 @@ export function TailnetConnectionProvider({ children }: { children: React.ReactN
     });
   }, [qc, readKey]);
 
-  const client = useMemo(() => {
+  /**
+   * The endpoint's client, for one Organization view when `view` is given
+   * (lib/orgView.ts), as the session's viewApi: its requests carry the
+   * view's signal, and a step-up approval one of them asks for belongs to
+   * that view.
+   */
+  const clientFor = useCallback((view?: ViewScope): VarlatchClient | null => {
     if (connection.status !== "connected") return null;
     // The identity and endpoint this client reads for. Once either changes,
     // or the provider unmounts, a failed read checks nothing: the probe in
     // flight then belongs to another endpoint, or to nobody.
     const createdIn = scope.current;
+    const endpointFetch: typeof fetch = async (input, init) => {
+      try {
+        // The whole response, body included, within the time limit.
+        const res = await withTimeout(READ_TIMEOUT_MS, init?.signal, async (signal) => {
+          const answer = await sessionFetch(input, endpointRequestInit({ ...init, signal }, localAddressSpace));
+          const body = await answer.arrayBuffer();
+          return new Response([101, 204, 205, 304].includes(answer.status) ? null : body, {
+            status: answer.status,
+            statusText: answer.statusText,
+            headers: answer.headers,
+          });
+        });
+        return res;
+      } catch (err) {
+        if (!isNetworkFailure(err)) throw err;
+        // Never sent again; check the connection instead (ADR-0046, Failure handling).
+        if (createdIn && scope.current === createdIn) void runProbe();
+        throw new TailnetUnreachableError();
+      }
+    };
     return new VarlatchClient({
       server: connection.endpoint,
       // An export through the endpoint may need a step-up approval
       // (ADR-0054 amendment C): the dashboard's dialog handles it, as for
       // the dashboard's own requests.
-      onStepUp,
-      fetch: async (input, init) => {
-        try {
-          // The whole response, body included, within the time limit.
-          const res = await withTimeout(READ_TIMEOUT_MS, init?.signal, async (signal) => {
-            const answer = await sessionFetch(input, endpointRequestInit({ ...init, signal }, localAddressSpace));
-            const body = await answer.arrayBuffer();
-            return new Response([101, 204, 205, 304].includes(answer.status) ? null : body, {
-              status: answer.status,
-              statusText: answer.statusText,
-              headers: answer.headers,
-            });
-          });
-          return res;
-        } catch (err) {
-          if (!isNetworkFailure(err)) throw err;
-          // Never sent again; check the connection instead (ADR-0046, Failure handling).
-          if (createdIn && scope.current === createdIn) void runProbe();
-          throw new TailnetUnreachableError();
-        }
-      },
+      onStepUp: (approval) => onStepUp(approval, view ?? SESSION_SCOPE),
+      fetch: view ? viewFetch(endpointFetch, view) : endpointFetch,
     });
   }, [connection, sessionFetch, runProbe, onStepUp, localAddressSpace]);
+  const client = useMemo(() => clientFor(), [clientFor]);
 
-  const value = useMemo(() => ({ connection, connect: () => void runProbe(), client }), [connection, client, runProbe]);
+  const value = useMemo(() => ({ connection, connect: () => void runProbe(), client, clientFor }), [connection, client, clientFor, runProbe]);
+  return <TailnetConnectionContext.Provider value={value}>{children}</TailnetConnectionContext.Provider>;
+}
+
+/** Gives an Organization view's pages the endpoint's client bound to that view. */
+export function ViewTailnetClient({ view, children }: { view: ViewScope; children: React.ReactNode }) {
+  const outer = useContext(TailnetConnectionContext);
+  const client = useMemo(() => (outer.clientFor ? outer.clientFor(view) : outer.client), [outer, view]);
+  const value = useMemo(() => ({ ...outer, client }), [outer, client]);
   return <TailnetConnectionContext.Provider value={value}>{children}</TailnetConnectionContext.Provider>;
 }
 

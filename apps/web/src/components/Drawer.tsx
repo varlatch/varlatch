@@ -3,6 +3,7 @@ import React, { useEffect, useId } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { IconButton, cn } from "./ui";
+import { useViewVisible } from "../lib/orgView";
 
 /**
  * Right-hand slide-over for editing or inspecting one thing without leaving
@@ -28,15 +29,18 @@ export function Drawer({
   "data-testid"?: string | undefined;
 }) {
   const titleId = useId();
+  // Not rendered, and deaf to keys, while its Organization view is hidden (lib/orgView.ts).
+  const visible = useViewVisible();
+  const shown = open && visible;
   useEffect(() => {
-    if (!open) return;
+    if (!shown) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-  if (!open) return null;
+  }, [shown, onClose]);
+  if (!shown) return null;
   return createPortal(
     <div className="fixed inset-0 z-[55]">
       <div className="absolute inset-0 animate-fade-in bg-overlay" aria-hidden="true" onMouseDown={onClose} />

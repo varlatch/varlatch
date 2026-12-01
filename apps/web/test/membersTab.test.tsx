@@ -25,7 +25,10 @@ vi.hoisted(() => {
 });
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api, identityId: "idn_me", accessChanged: () => {} }) }));
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)) }));
-vi.mock("../src/components/Toast", () => ({ useToast: () => ({ success: () => {}, error: () => {} }) }));
+vi.mock("../src/components/Toast", () => ({
+  useToast: () => ({ success: () => {}, error: () => {} }),
+  useSessionToast: () => ({ success: () => {}, error: () => {} }),
+}));
 vi.mock("../src/features/projects/hooks", () => ({ useCapability: (c: string) => fake.capabilities.includes(c), useMeta: () => ({ data: { capabilities: fake.capabilities } }) }));
 vi.mock("../src/features/access/useAccessNames", () => ({
   useAccessNames: () => ({ names: { project: () => undefined, environment: () => undefined, team: () => undefined }, nameOf: String, roleName: () => null }),

@@ -5,6 +5,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Check, ChevronDown, ChevronRight, Plus, UserPlus } from "lucide-react";
 import type { Environment, Project, Tier } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
+import { useViewScope } from "../../lib/orgView";
 import { Button, cn } from "../../components/ui";
 import { CodeBlock } from "../../components/CodeBlock";
 import { useToast } from "../../components/Toast";
@@ -477,8 +478,9 @@ function Step({
 }
 
 /** Creates whichever of development, staging and production are missing. */
-function CreateStandardEnvironments({ org, project, existing }: { org: string; project: string; existing: Environment[] }) {
+export function CreateStandardEnvironments({ org, project, existing }: { org: string; project: string; existing: Environment[] }) {
   const { api } = useSession();
+  const scope = useViewScope();
   const qc = useQueryClient();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -488,18 +490,25 @@ function CreateStandardEnvironments({ org, project, existing }: { org: string; p
     setBusy(true);
     const made: string[] = [];
     try {
+      // Once the view has ended (the caller's role changed), nothing more
+      // happens here: checked as each write settles, succeeded or failed.
       for (const tier of missing) {
+        if (!scope.alive) return;
         await api.createEnvironment(org, project, { name: tier, tier });
+        if (!scope.alive) return;
         made.push(tier);
       }
       toast.success(`Created ${made.join(", ")}`, { description: `in ${project}` });
     } catch (err) {
+      if (!scope.alive) return;
       toast.error(made.length ? `Created ${made.join(", ")}, then stopped` : "Could not create the environments", {
         description: errorMessage(err),
       });
     } finally {
-      setBusy(false);
-      await qc.invalidateQueries({ queryKey: keys.environments(org, project) });
+      if (scope.alive) {
+        setBusy(false);
+        await qc.invalidateQueries({ queryKey: keys.environments(org, project) });
+      }
     }
   };
   return (

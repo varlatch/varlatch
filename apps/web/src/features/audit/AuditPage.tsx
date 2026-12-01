@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { useRealtimeConnected } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
+import { downloadIn, useViewScope } from "../../lib/orgView";
 import { Button, Status } from "../../components/ui";
 import { PageHeader } from "../../components/PageHeader";
 import { useToast } from "../../components/Toast";
@@ -40,17 +41,14 @@ export function AuditPage() {
   }));
   const server = useServerFiltering(filters);
   const [exporting, setExporting] = useState(false);
+  const scope = useViewScope();
 
   const exportNdjson = async () => {
     setExporting(true);
     try {
       const body = await api.exportAuditEventsNdjson(org, server ? serverFilters(filters, {}, rangeStart(filters.range)) : {});
-      const url = URL.createObjectURL(new Blob([body], { type: "application/x-ndjson" }));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `varlatch-audit-${org}.ndjson`;
-      a.click();
-      URL.revokeObjectURL(url);
+      // Not written when the view ended meanwhile (the caller's role changed).
+      downloadIn(scope, new Blob([body], { type: "application/x-ndjson" }), `varlatch-audit-${org}.ndjson`);
     } catch (err) {
       toast.error("Export failed", { description: err instanceof Error ? err.message : String(err) });
     } finally {

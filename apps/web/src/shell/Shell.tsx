@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useMatches, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -23,14 +23,18 @@ import {
 } from "lucide-react";
 import { useSession } from "../lib/session";
 import { useMembershipWatcher } from "../lib/membership";
+import { useRoleView } from "./roleView";
+import { ViewApiContext, ViewScopeContext } from "../lib/orgView";
+import { ViewTailnetClient } from "../lib/tailnetConnection";
 import { displayEmail } from "../lib/identity";
 import { applyTheme, initialTheme, type Theme } from "../lib/theme";
 import { modKey, useHotkeys } from "../lib/hotkeys";
-import { Avatar, Field, Input, Kbd, cn } from "../components/ui";
+import { Avatar, Callout, Field, Input, Kbd, Skeleton, cn } from "../components/ui";
 import { Menu } from "../components/Select";
 import { Dialog } from "../components/Dialog";
 import { Button } from "../components/ui";
 import { CommandPalette } from "../components/CommandPalette";
+import { PaletteDialogs } from "../components/PaletteDialogs";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { BrandMark } from "./BrandMark";
 import { TAILNET_ONLY_GUIDANCE, isTailnetDenial } from "../lib/tailnet";
@@ -87,6 +91,11 @@ export function Shell() {
   useMembershipWatcher();
   const org = useCurrentOrg();
   const { org: orgParam } = useParams();
+  // The pages of an Organization, built for the caller's role in it (roleView.ts).
+  const view = useRoleView(orgParam);
+  // The pages' client: the step-up approvals their requests ask for belong to this view.
+  const { viewApi } = useSession();
+  const pagesApi = useMemo(() => (orgParam ? (viewApi?.(view.scope) ?? null) : null), [orgParam, viewApi, view.scope]);
   const navigate = useNavigate();
   const location = useLocation();
   const notFound = isNotFound(useMatches());
@@ -223,12 +232,68 @@ export function Shell() {
         <div className="mx-auto w-full max-w-[1480px] px-8 pb-24 pt-3.5">
           <DeletionBanner org={orgParam} />
           <FreezeGate org={orgParam} notFound={notFound}>
-            <Outlet />
+            {orgParam ? (
+              // An Organization's pages live in its view (lib/orgView.ts):
+              // their client, toasts, dialogs and downloads end with it.
+              <ViewScopeContext.Provider value={view.scope}>
+                <ViewApiContext.Provider value={pagesApi}>
+                  <ViewTailnetClient view={view.scope}>
+                    {view.mounted && (
+                      // Hidden and inert, not unmounted, while the role is read
+                      // again: the same role confirmed shows it as it was.
+                      <div
+                        key={view.key}
+                        data-testid="org-view"
+                        style={{ display: view.visible ? "contents" : "none" }}
+                        inert={!view.visible}
+                        aria-hidden={view.visible ? undefined : true}
+                      >
+                        <Outlet />
+                        {/* The command palette's writes (new project, new environment) belong to the view too. */}
+                        <PaletteDialogs org={orgParam} />
+                      </div>
+                    )}
+                    {!view.visible && <PagePending unresolved={view.unresolved} onRetry={view.retry} />}
+                  </ViewTailnetClient>
+                </ViewApiContext.Provider>
+              </ViewScopeContext.Provider>
+            ) : (
+              // Account and installation pages: the session's client and toasts, no view.
+              <Outlet />
+            )}
           </FreezeGate>
         </div>
       </main>
       <CommandPalette />
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+    </div>
+  );
+}
+
+/** While the caller's role in the Organization is read: the pages wait for it. */
+function PagePending({ unresolved, onRetry }: { unresolved: boolean; onRetry: () => void }) {
+  return (
+    <div data-testid="role-view-pending" aria-busy={!unresolved} className="space-y-3 pt-6">
+      {unresolved ? (
+        <Callout
+          tone="warn"
+          data-testid="role-view-unresolved"
+          title="Checking your access to this organization"
+        >
+          <p>Varlatch could not confirm your access, so this page is hidden for now. It tries again by itself.</p>
+          <div className="mt-3">
+            <Button size="sm" data-testid="role-view-retry" onClick={onRetry}>
+              Try again
+            </Button>
+          </div>
+        </Callout>
+      ) : (
+        <>
+          <Skeleton className="h-7 w-56" />
+          <Skeleton className="h-4 w-96 max-w-full" />
+          <Skeleton className="h-48 w-full" />
+        </>
+      )}
     </div>
   );
 }

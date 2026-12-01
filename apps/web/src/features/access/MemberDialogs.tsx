@@ -8,7 +8,7 @@ import { useSession } from "../../lib/session";
 import { dropLostOrganizations } from "../../lib/membership";
 import { Badge, Button, Callout, Checkbox, Field, Segmented } from "../../components/ui";
 import { Dialog } from "../../components/Dialog";
-import { useToast } from "../../components/Toast";
+import { useSessionToast, useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage } from "../security-controls/approval";
 import { myPermissionsKey } from "../security-controls/keys";
@@ -177,6 +177,8 @@ export function RemoveMemberDialog({
   const { api, accessChanged } = useSession();
   const qc = useQueryClient();
   const toast = useToast();
+  // Leaving the Organization ends its view; the acknowledgment outlives it.
+  const sessionToast = useSessionToast();
   const navigate = useNavigate();
   const target = self ? "me" : (person?.id ?? "");
   const review = useQuery({
@@ -196,7 +198,7 @@ export function RemoveMemberDialog({
         accessChanged();
         await dropLostOrganizations(qc, () => api.listOrganizations(), org);
         navigate("/", { replace: true });
-        toast.success(`You left ${orgName}`);
+        sessionToast.success(`You left ${orgName}`);
         return;
       }
       toast.success(`Removed ${person?.name ?? "them"} from ${orgName}`, {
@@ -316,6 +318,8 @@ export function ChangeRoleDialog({
   const { api } = useSession();
   const qc = useQueryClient();
   const toast = useToast();
+  // A change of one's own role ends the view; its acknowledgment outlives it.
+  const sessionToast = useSessionToast();
   const personId = person?.id ?? null;
   const personRole = person?.role ?? null;
   const [target, setTarget] = useState<OrgRole>(initialRole ?? person?.role ?? "member");
@@ -327,7 +331,7 @@ export function ChangeRoleDialog({
     mutationFn: (nextRole: OrgRole) => api.changeMemberRole(org, person?.id ?? "", nextRole),
     onSuccess: (_, nextRole) => {
       onClose();
-      toast.success(`${self ? "You are" : `${person?.name ?? "They"} is`} now ${roleArticle(nextRole)}`);
+      (self ? sessionToast : toast).success(`${self ? "You are" : `${person?.name ?? "They"} is`} now ${roleArticle(nextRole)}`);
       void qc.invalidateQueries({ queryKey: ["identities", org] });
       void qc.invalidateQueries({ queryKey: myPermissionsKey(org) });
     },

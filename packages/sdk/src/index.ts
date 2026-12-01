@@ -1266,10 +1266,12 @@ export class VarlatchClient {
 
   /**
    * The caller's own role and organization-level actions in `org`
-   * (organization.read; capability organizations.permissions).
+   * (organization.read; capability organizations.permissions). `signal`
+   * aborts the request (the dashboard gives up on one that a newer read
+   * replaced, or that took too long).
    */
-  myOrganizationPermissions(org: string): Promise<OrganizationPermissions> {
-    return this.request("GET", `/v1/organizations/${encodeURIComponent(org)}/me/permissions`);
+  myOrganizationPermissions(org: string, options: { signal?: AbortSignal } = {}): Promise<OrganizationPermissions> {
+    return this.request("GET", `/v1/organizations/${encodeURIComponent(org)}/me/permissions`, undefined, {}, options.signal);
   }
 
   /**
