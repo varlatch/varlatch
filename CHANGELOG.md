@@ -58,6 +58,14 @@ and it closes the window for migrating back to the TypeScript server.**
   server. Their `member role` cannot set `viewer`: use this release's CLI or
   the dashboard.
 
+### Dependencies
+
+- `minimatch` 11.0.9 in the OpenAPI type generator's dependencies
+  (GHSA-cf2h-pxjq-68xw, quadratic compile time for long wildcard patterns).
+  It is build tooling only: it runs when the protocol types are generated,
+  on patterns from the repository's own configuration, and ships in no
+  release artifact.
+
 ### Upgrading
 
 - The release is not rollback-safe: once upgraded, an older `varlatchd`
