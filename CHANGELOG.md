@@ -60,11 +60,15 @@ and it closes the window for migrating back to the TypeScript server.**
 
 ### Dependencies
 
-- `minimatch` 11.0.9 in the OpenAPI type generator's dependencies
-  (GHSA-cf2h-pxjq-68xw, quadratic compile time for long wildcard patterns).
-  It is build tooling only: it runs when the protocol types are generated,
-  on patterns from the repository's own configuration, and ships in no
-  release artifact.
+- Dependency updates for published advisories:
+  - `minimatch` 11.0.9 in the OpenAPI type generator's dependencies
+    (GHSA-cf2h-pxjq-68xw, quadratic compile time for long wildcard
+    patterns). It is build tooling and ships in no release artifact; the
+    generator's only use of it matches remote `$ref` header rules, which
+    the protocol configuration does not set.
+  - `ws` 8.23.1 under the Convex client (GHSA-37g9-w4hg-h9qr, ws below
+    8.23.0). Only the client's Node transport uses it; the dashboard uses
+    the browser's own WebSocket.
 
 ### Upgrading
 

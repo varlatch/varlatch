@@ -110,6 +110,7 @@ overrides:
   '@hono/node-server@>=1.19.10 <2.1.6': 2.1.6
   hono@>=4.0.0 <4.13.16: 4.13.16
   '@redocly/openapi-core@1.34.19>minimatch': 11.0.9
+  ws@>=8.0.0 <8.23.0: 8.23.1
 
 pnpmfileChecksum: sha256-ik/M+vWrJ2nWNO/eXcYjfWF1Hlo62rVbicUUf7pu7q4=
 
@@ -2659,8 +2660,8 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.21.0:
-    resolution: {integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==}
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -3853,7 +3854,7 @@ snapshots:
     dependencies:
       esbuild: 0.27.0
       prettier: 3.9.6
-      ws: 8.21.0
+      ws: 8.23.1
     optionalDependencies:
       react: 19.1.1
     transitivePeerDependencies:
@@ -4681,7 +4682,7 @@ snapshots:
 
   wrappy@1.0.2: {}
 
-  ws@8.21.0: {}
+  ws@8.23.1: {}
 
   xtend@4.0.2: {}
 
