@@ -480,16 +480,17 @@ export function CreateStandardEnvironments({ org, project, existing }: { org: st
     setBusy(true);
     const made: string[] = [];
     try {
+      // Once the view has ended (the caller's role changed), nothing more
+      // happens here: checked as each write settles, succeeded or failed.
       for (const tier of missing) {
-        // The view ended (the caller's role changed): no further environment
-        // is created, and nothing more happens here.
         if (!scope.alive) return;
         await api.createEnvironment(org, project, { name: tier, tier });
+        if (!scope.alive) return;
         made.push(tier);
       }
-      if (!scope.alive) return;
       toast.success(`Created ${made.join(", ")}`, { description: `in ${project}` });
     } catch (err) {
+      if (!scope.alive) return;
       toast.error(made.length ? `Created ${made.join(", ")}, then stopped` : "Could not create the environments", {
         description: errorMessage(err),
       });

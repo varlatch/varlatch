@@ -88,6 +88,9 @@ export function NewProjectDialog({
     setError(null);
     let project = created?.project ?? null;
     const done = new Set(created?.envs ?? []);
+    // Once the view has ended (the caller's role changed), nothing more
+    // happens here: checked as each write settles, whether it succeeded or
+    // failed, before any state, cache or navigation is touched.
     try {
       if (!project) {
         project = await api.createProject(org, {
@@ -95,24 +98,26 @@ export function NewProjectDialog({
           name: name.trim() || effectiveSlug,
           contractAuthority: authority,
         });
+        if (!scope.alive) return;
         setCreated({ project, envs: [] });
         await qc.invalidateQueries({ queryKey: keys.projects(org) });
       }
     } catch (err) {
+      if (!scope.alive) return;
       setError(errorMessage(err));
       setBusy(false);
       return;
     }
     for (const env of envs) {
-      // The view ended (the caller's role changed): no further environment
-      // is created, and nothing more happens here.
       if (!scope.alive) return;
       if (done.has(env.name)) continue;
       try {
         await api.createEnvironment(org, project.slug, { name: env.name, tier: env.tier });
+        if (!scope.alive) return;
         done.add(env.name);
         setCreated({ project, envs: [...done] });
       } catch (err) {
+        if (!scope.alive) return;
         await qc.invalidateQueries({ queryKey: keys.environments(org, project.slug) });
         setError(
           <>

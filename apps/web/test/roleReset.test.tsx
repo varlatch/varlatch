@@ -100,6 +100,12 @@ const server = vi.hoisted(() => ({
   pushes: 0,
   changeSets: [] as string[],
   envsCreated: [] as string[],
+  envFails: false,
+  frozen: false,
+  /** Role reads answer this many (virtual) milliseconds late, when set. */
+  permissionsDelayMs: 0,
+  /** The abort signals the role reads were sent with. */
+  permissionSignals: [] as (AbortSignal | undefined)[],
   revoked: [] as string[],
   revokeFails: false,
 }));
@@ -114,6 +120,16 @@ const roleIn = (org: string): Role => {
   return role as Role;
 };
 const can = (org: string, what: keyof Access) => ACCESS[roleIn(org)][what];
+/** Rejects with the signal's reason once it aborts, as fetch does. */
+function abortable<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    work.then(resolve, reject);
+  });
+}
+
 /** Held by a test until it lets the answer through. */
 async function gate(name: string) {
   const held = server.holds[name];
@@ -154,8 +170,14 @@ const cancelApproval = vi.fn(async () => undefined);
 const named: Record<string, (...args: never[]) => unknown> = {
   meta: async () => {
     if (server.metaFails) throw refused(503);
-    return { capabilities: ["organizations.permissions"] };
+    return { capabilities: ["organizations.permissions", ...(server.frozen ? ["organizations.incident-freeze"] : [])] };
   },
+  incidentFreeze: async () => ({
+    freeze: server.frozen
+      ? { id: "ofz_1", frozenAt: "2026-12-01T10:00:00.000Z", frozenBy: { id: "idn_ada", name: "Ada" }, reason: "A token leaked", liftedAt: null, liftedBy: null, liftMethod: null }
+      : null,
+    resumingTargets: null,
+  }),
   listOrganizations: async () => ({ items: ORGS.filter((o) => server.roles[o.slug]) }),
   getOrganization: async (org: string) => {
     roleIn(org);
@@ -165,14 +187,22 @@ const named: Record<string, (...args: never[]) => unknown> = {
   getInstallationBackups: async () => {
     throw refused();
   },
-  myOrganizationPermissions: async (org: string): Promise<OrganizationPermissions> => {
+  myOrganizationPermissions: async (org: string, opts: { signal?: AbortSignal } = {}): Promise<OrganizationPermissions> => {
     server.permissionReads += 1;
+    server.permissionSignals.push(opts.signal);
     const n = server.permissionReads;
     // The answer is decided when the request arrives, whenever it lands.
     const failure = server.failPermissions;
     const role = failure ? null : roleIn(org);
-    await gate("permissions");
-    await gate(`permissions:${n}`);
+    // An aborted request rejects at once, as fetch does.
+    await abortable(
+      (async () => {
+        if (server.permissionsDelayMs) await new Promise((r) => window.setTimeout(r, server.permissionsDelayMs));
+        await gate("permissions");
+        await gate(`permissions:${n}`);
+      })(),
+      opts.signal,
+    );
     if (failure) throw refused(failure.status);
     return { organizationId: ORGS.find((o) => o.slug === org)!.id, role, actions: ["organization.read"] } as OrganizationPermissions;
   },
@@ -216,6 +246,7 @@ const named: Record<string, (...args: never[]) => unknown> = {
   cancelApproval,
   createProject: async (org: string, body: { slug: string; name: string }) => {
     roleIn(org);
+    await gate("project");
     return { id: "prj_new", slug: body.slug, name: body.name, createdAt: "2026-12-01T00:00:00Z" };
   },
   createEnvironment: async (org: string, _project: string, body: { name: string }) => {
@@ -223,9 +254,16 @@ const named: Record<string, (...args: never[]) => unknown> = {
     server.envsCreated.push(body.name);
     await gate("env");
     await gate(`env:${body.name}`);
+    if (server.envFails) throw refused(500);
     return { id: `env_${body.name}`, name: body.name };
   },
   signOutOtherSessions: async () => undefined,
+  // A change through the session's own client (an installation upgrade, say)
+  // that needs a step-up approval: the session says it is its own.
+  stepUpChange: async () => {
+    await gate("step-up");
+    return server.stepUp!(APPROVAL, SESSION_SCOPE);
+  },
   revokeMyCredential: async (id: string) => {
     await gate(`revoke:${id}`);
     if (server.revokeFails) throw refused(500);
@@ -279,7 +317,6 @@ vi.mock("../src/lib/session", async () => {
 vi.mock("react-dom", async (original) => ({ ...(await original<object>()), createPortal: (node: React.ReactNode) => node }));
 vi.mock("../src/lib/hotkeys", () => ({ useHotkeys: () => {}, modKey: () => "Ctrl" }));
 vi.mock("../src/lib/theme", () => ({ applyTheme: () => {}, initialTheme: () => "dark" }));
-vi.mock("../src/components/CommandPalette", () => ({ CommandPalette: () => null }));
 vi.mock("../src/shell/ShortcutsDialog", () => ({ ShortcutsDialog: () => null }));
 vi.mock("../src/features/settings/OrganizationDeletion", () => ({ DeletionBanner: () => null }));
 vi.mock("../src/features/installation/releaseNotice", () => ({
@@ -292,7 +329,8 @@ vi.mock("../src/features/audit/WebhooksSection", () => ({ WebhooksSection: () =>
 vi.mock("../src/features/audit/useAuditNames", () => ({ useAuditNames: () => ({ names: {}, identities: [], identityById: new Map() }) }));
 
 import { Shell } from "../src/shell/Shell";
-import { READ_TIME_LIMIT_MS, RETRY_START_MS, URGENT_DEADLINE_MS } from "../src/shell/roleView";
+import { REQUEST_TIME_LIMITS_MS, RETRY_START_MS, URGENT_DEADLINE_MS } from "../src/shell/roleView";
+import { SESSION_SCOPE } from "../src/lib/orgView";
 import { useSession } from "../src/lib/session";
 import { Drawer } from "../src/components/Drawer";
 import { SseProvider } from "../src/lib/sseProvider";
@@ -518,7 +556,12 @@ function SessionsAccountPage() {
       toast.error("Could not sign out everywhere else", { description: String(err) });
     }
   };
-  return <button data-testid="sign-out-others" onClick={() => void signOutOthers()} />;
+  return (
+    <>
+      <button data-testid="sign-out-others" onClick={() => void signOutOthers()} />
+      <button data-testid="upgrade" onClick={() => void (client as unknown as { stepUpChange: () => Promise<boolean> }).stepUpChange()} />
+    </>
+  );
 }
 
 function OnboardingPage() {
@@ -789,6 +832,10 @@ beforeEach(() => {
   server.pushes = 0;
   server.changeSets = [];
   server.envsCreated = [];
+  server.envFails = false;
+  server.frozen = false;
+  server.permissionsDelayMs = 0;
+  server.permissionSignals = [];
   server.revoked = [];
   server.revokeFails = false;
   keyboard.listeners = [];
@@ -1244,7 +1291,124 @@ describe("outside an Organization's view", () => {
   });
 });
 
+describe("the command palette's creation actions", () => {
+  const openPalette = async () => {
+    await act(async () => void window.dispatchEvent(new Event("varlatch:open-palette")));
+    await settle();
+  };
+  const entry = (id: string) => hosts().filter((n) => n.props["data-palette-entry"] === id);
+
+  it("are offered only once the view can show their dialog, not while the role is first read", async () => {
+    const land = hold("permissions");
+    await open("values/development");
+    await openPalette();
+    expect(byTestId("command-palette")).toHaveLength(1);
+    expect(entry("action:new-project")).toHaveLength(0);
+    await act(async () => land());
+    await settle();
+    await openPalette();
+    expect(entry("action:new-project")).toHaveLength(1);
+    await act(async () => entry("action:new-project")[0]!.props.onClick({ metaKey: false, ctrlKey: false }));
+    await settle();
+    expect(byTestId("new-project-dialog")).toHaveLength(1);
+  });
+
+  it("are not offered on a frozen page, where the view shows no page", async () => {
+    server.frozen = true;
+    await open("values/development");
+    await ready();
+    expect(byTestId("incident-freeze-banner")).toHaveLength(1);
+    await openPalette();
+    expect(byTestId("command-palette")).toHaveLength(1);
+    expect(entry("action:new-project")).toHaveLength(0);
+  });
+});
+
+describe("an approval the session's own client asks for", () => {
+  it("is not adopted by the Organization on screen, and outlives a reset of its view", async () => {
+    await open("values/development");
+    await ready();
+    await go("/account/sessions");
+    const land = hold("step-up");
+    // An installation-level change, answered with a step-up only later.
+    await click("upgrade");
+    await go("/o/acme/values/development");
+    await act(async () => land());
+    await settle();
+    expect(byTestId("approval-dialog")).toHaveLength(1);
+    // The Organization's view ends: the session's approval stays.
+    server.roles.acme = "member";
+    await membershipSignal();
+    expect(mounts.values).toBe(3);
+    expect(byTestId("approval-dialog")).toHaveLength(1);
+    expect(cancelApproval).not.toHaveBeenCalled();
+  });
+});
+
 describe("Organization writes that take several requests", () => {
+  /** The cache invalidations from now on, by key. */
+  const invalidations = () => {
+    const keys: unknown[] = [];
+    const original = qc.invalidateQueries.bind(qc);
+    qc.invalidateQueries = ((filters?: { queryKey?: unknown }, options?: unknown) => {
+      keys.push(filters?.queryKey);
+      return original(filters as never, options as never);
+    }) as typeof qc.invalidateQueries;
+    return keys;
+  };
+  const startProject = async () => {
+    await act(async () => openPaletteDialog({ kind: "project" }));
+    await settle();
+    await act(async () => byTestId("new-project-name")[0]!.props.onChange({ target: { value: "Shop" } }));
+    await click("create-project");
+    await settle();
+  };
+
+  it("touches nothing once the view ended while the project was being created", async () => {
+    await open("values/development");
+    await ready();
+    const land = hold("project");
+    await startProject();
+    server.roles.acme = "member";
+    await membershipSignal();
+    const touched = invalidations();
+    await act(async () => land());
+    await settle();
+    expect(touched.filter((k) => Array.isArray(k) && k[1] === "acme")).toEqual([]);
+    expect(server.envsCreated).toEqual([]);
+    expect(router.state.location.pathname).toBe("/o/acme/values/development");
+  });
+
+  it("touches nothing once the view ended while an environment request failed", async () => {
+    await open("values/development");
+    await ready();
+    const land = hold("env:development");
+    await startProject();
+    server.roles.acme = "member";
+    await membershipSignal();
+    const touched = invalidations();
+    server.envFails = true;
+    await act(async () => land());
+    await settle();
+    expect(touched.filter((k) => Array.isArray(k) && k[1] === "acme")).toEqual([]);
+    expect(byTestId("new-project-error")).toHaveLength(0);
+  });
+
+  it("says nothing of an onboarding environment request that failed after the view ended", async () => {
+    await open("onboarding");
+    await ready();
+    const land = hold("env:development");
+    await click("onboarding-create-environments");
+    server.roles.acme = "member";
+    await membershipSignal();
+    const touched = invalidations();
+    server.envFails = true;
+    await act(async () => land());
+    await settle();
+    expect(byTestId("toast-error")).toHaveLength(0);
+    expect(touched.filter((k) => Array.isArray(k) && k[1] === "acme")).toEqual([]);
+  });
+
   it("creates no further environment of a palette project, and does not navigate, once the view ended", async () => {
     await open("values/development");
     await ready();
@@ -1431,13 +1595,43 @@ describe("a role that stays the same", () => {
     await settle();
     expect(server.permissionReads).toBe(stalled);
     // Unanswered within the limit: it counts as failed (a shown view lives through one).
-    await advance(READ_TIME_LIMIT_MS);
+    await advance(REQUEST_TIME_LIMITS_MS[0]);
     expect(shown()).toBe(true);
     await act(async () => notifyLiveRefresh());
     await settle();
     expect(server.permissionReads).toBe(stalled + 1);
     expect(shown()).toBe(true);
     await act(async () => land());
+  });
+
+  it("lets a slow but healthy server through: each retry waits longer, and the view comes back", async () => {
+    await open("values/development");
+    await ready();
+    // Every answer now takes eleven seconds.
+    server.permissionsDelayMs = 11_000;
+    const reads = server.permissionReads;
+    await membershipSignal();
+    await advance(URGENT_DEADLINE_MS);
+    expect(shown()).toBe(false);
+    // The first request is aborted at its limit; the retry waits longer, and is answered.
+    await advance(30_000);
+    expect(server.permissionSignals[reads]?.aborted).toBe(true);
+    expect(shown()).toBe(true);
+    expect(mounts.values).toBe(1);
+  });
+
+  it("aborts the request of a read that a newer one replaced", async () => {
+    await open("values/development");
+    await ready();
+    const land = hold("permissions");
+    const first = server.permissionReads;
+    await membershipSignal();
+    await ready();
+    expect(server.permissionSignals[first]?.aborted).toBe(true);
+    expect(server.permissionSignals[first + 1]?.aborted).toBe(false);
+    await act(async () => land());
+    await settle();
+    expect(shown()).toBe(true);
   });
 
   it("counts the urgent deadline from the first unanswered read, however often it is replaced", async () => {

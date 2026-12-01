@@ -29,7 +29,7 @@ import { modKey } from "../lib/hotkeys";
 import { keys, useCapability } from "../features/projects/hooks";
 import { isTailnetOnly } from "../lib/tailnet";
 import { useTailnetConnection } from "../lib/tailnetConnection";
-import { openPaletteDialog } from "./PaletteDialogs";
+import { openPaletteDialog, usePaletteHost } from "./PaletteDialogs";
 import { Highlight, matchesFilter } from "./FilterInput";
 import { Kbd, Spinner, TierDot, cn } from "./ui";
 
@@ -131,6 +131,8 @@ export function CommandPalette() {
   const routeProject = route?.[2];
   const routeEnv = route?.[3] ? decodeURIComponent(route[3]) : undefined;
   useOrgRealtime(org, ["project", "environment"], [["projects", org], ["environments", org]]);
+  // Creating is offered only while the Organization's view can show the dialog (PaletteDialogs).
+  const canCreate = usePaletteHost(org);
 
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
@@ -275,8 +277,8 @@ export function CommandPalette() {
           })
         : [];
     const actions: Entry[] = [
-      ...(org ? [{ id: "action:new-project", group: "actions" as const, label: "New project…", icon: <Plus size={16} />, run: () => openPaletteDialog({ kind: "project" }) }] : []),
-      ...(org && routeProject
+      ...(org && canCreate ? [{ id: "action:new-project", group: "actions" as const, label: "New project…", icon: <Plus size={16} />, run: () => openPaletteDialog({ kind: "project" }) }] : []),
+      ...(org && canCreate && routeProject
         ? [
             {
               id: "action:new-environment",

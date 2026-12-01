@@ -415,10 +415,11 @@ export function ApprovalDialogProvider({ children }: { children: React.ReactNode
   useEffect(() => {
     setStepUpHandler((approval, from) => {
       // A change asked for by an Organization view (lib/orgView.ts): the
-      // view its request started in, else the one on screen. Once that view
-      // ends, for instance on a change of the caller's role, its approval is
-      // withdrawn and the change not repeated; one asked for after it ended
-      // is withdrawn at once and never shown.
+      // view its request started in (the session's clients say SESSION_SCOPE,
+      // which no view adopts; the view on screen only when nothing is said).
+      // Once that view ends, for instance on a change of the caller's role,
+      // its approval is withdrawn and the change not repeated; one asked for
+      // after it ended is withdrawn at once and never shown.
       const scope = from ?? activeViewScope() ?? undefined;
       const withdraw = () => void api.cancelApproval(approval.id).catch(() => undefined);
       if (scope && !scope.alive) {

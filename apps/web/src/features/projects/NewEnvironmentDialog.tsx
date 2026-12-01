@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Environment, Tier } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
+import { useViewScope } from "../../lib/orgView";
 import { Dialog } from "../../components/Dialog";
 import { Button, Field, Input, Segmented, Select, TierDot } from "../../components/ui";
 import { useToast } from "../../components/Toast";
@@ -31,6 +32,7 @@ export function NewEnvironmentDialog({
   onCreated?: ((env: Environment) => void) | undefined;
 }) {
   const { api } = useSession();
+  const scope = useViewScope();
   const qc = useQueryClient();
   const toast = useToast();
   const roots = environments.filter((e) => !e.parentEnvironmentId);
@@ -50,7 +52,10 @@ export function NewEnvironmentDialog({
         ...(derived ? { kind, parentEnvironmentId: parentId } : { tier }),
       }),
     onSuccess: async (env) => {
+      // The view ended (the caller's role changed) while it was created: nothing more here.
+      if (!scope.alive) return;
       await qc.invalidateQueries({ queryKey: keys.environments(org, project) });
+      if (!scope.alive) return;
       toast.success(`Created ${env.name}`, { description: `${project} / ${env.name}` });
       setName("");
       onCreated?.(env);

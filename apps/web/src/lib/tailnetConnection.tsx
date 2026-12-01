@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TailnetDevice } from "@varlatch/protocol";
 import { VarlatchClient } from "@varlatch/sdk";
 import { useSession } from "./session";
-import { isViewEnded, viewFetch, type ViewScope } from "./orgView";
+import { SESSION_SCOPE, isViewEnded, viewFetch, type ViewScope } from "./orgView";
 import { useCapability } from "../features/projects/hooks";
 
 /**
@@ -309,7 +309,7 @@ export function TailnetConnectionProvider({ children }: { children: React.ReactN
       // An export through the endpoint may need a step-up approval
       // (ADR-0054 amendment C): the dashboard's dialog handles it, as for
       // the dashboard's own requests.
-      onStepUp: (approval) => onStepUp(approval, view),
+      onStepUp: (approval) => onStepUp(approval, view ?? SESSION_SCOPE),
       fetch: view ? viewFetch(endpointFetch, view) : endpointFetch,
     });
   }, [connection, sessionFetch, runProbe, onStepUp, localAddressSpace]);

@@ -13,7 +13,7 @@ import { createAuthClient } from "better-auth/client";
 import { passkeyClient } from "@better-auth/passkey/client";
 import { VarlatchClient, type Approval } from "@varlatch/sdk";
 import { backend } from "./backend";
-import { ViewApiContext, viewFetch, type ViewScope } from "./orgView";
+import { SESSION_SCOPE, ViewApiContext, viewFetch, type ViewScope } from "./orgView";
 import * as varlatchd from "./varlatchdSession";
 
 /**
@@ -363,7 +363,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       new VarlatchClient({
         server: location.origin,
         fetch: sessionFetch,
-        onStepUp,
+        // The session's own requests: their approvals are never a view's.
+        onStepUp: (approval) => onStepUp(approval, SESSION_SCOPE),
       }),
     [sessionFetch, onStepUp],
   );

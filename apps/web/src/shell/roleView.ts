@@ -49,8 +49,10 @@ import { myPermissionsKey } from "../features/security-controls/keys";
  *   read is in flight, and a shown view lives through one failed routine
  *   read before it is hidden.
  *
- * Every read that has not answered within READ_TIME_LIMIT_MS counts as
- * failed, so a stalled one never holds the next back.
+ * Every read's request is aborted when a newer read replaces it, and when
+ * it has not answered within its time limit (REQUEST_TIME_LIMITS_MS, longer
+ * on each retry), which counts as a failure: a stalled read never holds the
+ * next back, and a slow but healthy server still gets through.
  *
  * A hidden view keeps its pages mounted but hidden and inert, and the
  * view's dialogs, drawers, popovers, toast actions and shortcuts with them;
@@ -95,23 +97,15 @@ export const RETRY_MAX_MS = 30_000;
 export const ROUTINE_FAILURES_BEFORE_HIDING = 2;
 /** An urgent read not answered by then hides the view until it is. */
 export const URGENT_DEADLINE_MS = 5_000;
-/** A read not answered by then counts as failed, so the next one is sent (and polling recovers). */
-export const READ_TIME_LIMIT_MS = 10_000;
+/**
+ * How long a read's request may take before it is aborted and counts as
+ * failed (so the next read is sent, and polling recovers): longer on each
+ * retry, so an endpoint that is slow but answers gets through.
+ */
+export const REQUEST_TIME_LIMITS_MS = [10_000, 20_000, 30_000] as const;
 
-function withTimeLimit<T>(read: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = window.setTimeout(() => reject(new DOMException("The role read did not answer in time", "TimeoutError")), ms);
-    read.then(
-      (value) => {
-        window.clearTimeout(timer);
-        resolve(value);
-      },
-      (err: unknown) => {
-        window.clearTimeout(timer);
-        reject(err);
-      },
-    );
-  });
+export function requestTimeLimit(failures: number): number {
+  return REQUEST_TIME_LIMITS_MS[Math.min(failures, REQUEST_TIME_LIMITS_MS.length - 1)]!;
 }
 
 export function retryDelay(attempt: number): number {
@@ -181,6 +175,8 @@ export function useRoleView(org: string | undefined): RoleView {
   const seq = useRef(0);
   /** The read in flight, if any. */
   const inFlight = useRef<number | null>(null);
+  /** The request of the read in flight, aborted when replaced or too slow. */
+  const request = useRef<AbortController | null>(null);
   const failures = useRef(0);
   const retryTimer = useRef<number | undefined>(undefined);
   const deadlineTimer = useRef<number | undefined>(undefined);
@@ -242,6 +238,14 @@ export function useRoleView(org: string | undefined): RoleView {
       // A routine read joins the one in flight; an urgent one replaces it.
       if (kind === "routine" && inFlight.current !== null) return;
       window.clearTimeout(retryTimer.current);
+      // The read it replaces is not waited for: its request is aborted.
+      request.current?.abort(new DOMException("Replaced by a newer read", "AbortError"));
+      const controller = new AbortController();
+      request.current = controller;
+      const timeLimit = window.setTimeout(
+        () => controller.abort(new DOMException("The role read did not answer in time", "TimeoutError")),
+        requestTimeLimit(failures.current),
+      );
       const mine = ++seq.current;
       inFlight.current = mine;
       // Counted from the first urgent read still unanswered: replacing it
@@ -253,13 +257,15 @@ export function useRoleView(org: string | undefined): RoleView {
         }, URGENT_DEADLINE_MS);
       }
       const settle = (then: () => void) => {
+        window.clearTimeout(timeLimit);
         if (mine !== seq.current) return;
         inFlight.current = null;
+        request.current = null;
         window.clearTimeout(deadlineTimer.current);
         deadlineTimer.current = undefined;
         if (orgNow.current === target) then();
       };
-      withTimeLimit(api.myOrganizationPermissions(target), READ_TIME_LIMIT_MS).then(
+      api.myOrganizationPermissions(target, { signal: controller.signal }).then(
         (permissions) => settle(() => handlers.current.onRead(target, permissions)),
         (err: unknown) => settle(() => handlers.current.onFailure(target, err, kind)),
       );
@@ -278,6 +284,8 @@ export function useRoleView(org: string | undefined): RoleView {
       window.clearTimeout(deadlineTimer.current);
       deadlineTimer.current = undefined;
       inFlight.current = null;
+      request.current?.abort(new DOMException("The view changed", "AbortError"));
+      request.current = null;
     },
     [org],
   );

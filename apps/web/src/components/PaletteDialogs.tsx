@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
+import { useViewVisible } from "../lib/orgView";
 import { useEnvironments } from "../features/projects/hooks";
 import { NewProjectDialog } from "../features/projects/NewProjectDialog";
 import { NewEnvironmentDialog } from "../features/projects/NewEnvironmentDialog";
@@ -15,12 +16,42 @@ export type PaletteDialog = { kind: "project" } | { kind: "environment"; project
 
 const EVENT = "varlatch:palette-dialog";
 
+// The Organizations whose view can show these dialogs now: mounted and
+// shown (not while its role is read, nor on a frozen page). The palette
+// offers the actions only then, so a request is never lost.
+const hosts = new Map<string, number>();
+const listeners = new Set<() => void>();
+const changed = () => {
+  for (const fn of [...listeners]) fn();
+};
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+};
+
+/** Whether `org`'s view can show the palette's dialogs now. */
+export function usePaletteHost(org: string | undefined): boolean {
+  return useSyncExternalStore(subscribe, () => (org ? (hosts.get(org) ?? 0) > 0 : false));
+}
+
 export function openPaletteDialog(dialog: PaletteDialog): void {
   window.dispatchEvent(new CustomEvent<PaletteDialog>(EVENT, { detail: dialog }));
 }
 
 export function PaletteDialogs({ org }: { org: string }) {
   const [dialog, setDialog] = useState<PaletteDialog | null>(null);
+  const visible = useViewVisible();
+  useEffect(() => {
+    if (!visible) return;
+    hosts.set(org, (hosts.get(org) ?? 0) + 1);
+    changed();
+    return () => {
+      const left = (hosts.get(org) ?? 1) - 1;
+      if (left > 0) hosts.set(org, left);
+      else hosts.delete(org);
+      changed();
+    };
+  }, [org, visible]);
   useEffect(() => {
     const onOpen = (e: Event) => setDialog((e as CustomEvent<PaletteDialog>).detail);
     window.addEventListener(EVENT, onOpen);

@@ -263,3 +263,22 @@ describe("an export whose read went stale under its approval (ADR-0054 amendment
     expect(plain.requests).toHaveLength(1);
   });
 });
+
+describe("the caller's own permissions", () => {
+  it("passes the abort signal to the request", async () => {
+    const inits: (RequestInit | undefined)[] = [];
+    const client = new VarlatchClient({
+      server: "https://v.example/",
+      token: "vlt_cli_x",
+      fetch: async (_input, init) => {
+        inits.push(init);
+        return new Response(JSON.stringify({ organizationId: "org_1", role: "member", actions: [] }));
+      },
+    });
+    const signal = new AbortController().signal;
+    await client.myOrganizationPermissions("acme", { signal });
+    await client.myOrganizationPermissions("acme");
+    expect(inits[0]).toMatchObject({ method: "GET", signal });
+    expect(inits[1]?.signal).toBeUndefined();
+  });
+});

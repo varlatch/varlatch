@@ -81,10 +81,14 @@ export function isViewEnded(err: unknown): boolean {
   return err instanceof DOMException && err.name === "AbortError" && err.message === VIEW_ENDED;
 }
 
-/** Pages outside an Organization: a view that never ends. */
-const ALWAYS = new ViewScope();
+/**
+ * The session's own scope, which never ends: pages outside an Organization,
+ * and what the session-level clients ask for (an installation upgrade's
+ * approval, say). Passing it says "not a view's": no view adopts it.
+ */
+export const SESSION_SCOPE = new ViewScope();
 
-export const ViewScopeContext = createContext<ViewScope>(ALWAYS);
+export const ViewScopeContext = createContext<ViewScope>(SESSION_SCOPE);
 
 /** Renders `children` as part of `scope`'s view, when there is one (a dialog asked for from it). */
 export function InScope({ scope, children }: { scope: ViewScope | undefined; children: ReactNode }) {
