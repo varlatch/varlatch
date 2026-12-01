@@ -96,7 +96,7 @@ func admin(args []string, stdout, stderr io.Writer) int {
 	// environment as serve does (lib/keyenv): the keys the configuration
 	// loads, as far as they can be read (those it names, and the
 	// credentials directory's), and the key variable names.
-	if os.Getenv(keyenv.ImageMarker) != "" {
+	if keyenv.InImage() {
 		keys := keyenv.Configured(path, env("CREDENTIALS_DIRECTORY"))
 		why := keyenv.Refusal(os.Environ(), keys...)
 		for _, k := range keys {
@@ -114,7 +114,7 @@ func admin(args []string, stdout, stderr io.Writer) int {
 			return 64
 		}
 	case sub == "kek":
-		if len(rest) == 0 || !slices.Contains([]string{"verify", "export", "restore", "split", "combine", "relabel", "rotate"}, rest[0]) {
+		if len(rest) == 0 || !slices.Contains([]string{"verify", "export", "restore", "split", "combine", "relabel", "rotate", "promote"}, rest[0]) {
 			fmt.Fprintln(stderr, kekUsage)
 			return 64
 		}
@@ -126,6 +126,12 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		}
 		if rest[0] == "rotate" {
 			if msg := kekRotateArgs(rest[1:]); msg != "" {
+				fmt.Fprintln(stderr, msg)
+				return 64
+			}
+		}
+		if rest[0] == "promote" {
+			if _, msg := kekPromoteArgs(rest[1:]); msg != "" {
 				fmt.Fprintln(stderr, msg)
 				return 64
 			}
@@ -258,6 +264,8 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		return runKekRelabel(cfg, rest[1:], stdout, stderr)
 	case sub == "kek" && rest[0] == "rotate":
 		return runKekRotate(cfg, path, rest[1:], os.Stdin, stdout, stderr)
+	case sub == "kek" && rest[0] == "promote":
+		return runKekPromote(cfg, rest[1:], stdout, stderr)
 	case sub == "kek":
 		return runKek(cfg, rest, os.Stdin, stdout, stderr)
 	case sub == "custody" && rest[0] == "status":

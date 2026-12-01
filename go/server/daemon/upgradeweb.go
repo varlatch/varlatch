@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/keyenv"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/lib/upgradejournal"
@@ -37,7 +38,7 @@ import (
 func upgradeHost(env *hostEnv, configDir string) func(ctx context.Context) upgradecheck.Host {
 	return func(ctx context.Context) upgradecheck.Host {
 		h := upgradecheck.Host{Deployment: upgradecheck.Systemd, Schema: db.SchemaVersion}
-		if inImage() {
+		if keyenv.InImage() {
 			h.Deployment = upgradecheck.Image
 		}
 		installation, _ := (&backend{store: env.store, rootKEK: env.rootKEK, rootKeys: env.rootKeys}).InstallationID(ctx)

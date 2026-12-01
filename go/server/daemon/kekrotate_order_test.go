@@ -44,6 +44,15 @@ func rotationRows(t *testing.T, cfg *config.Config, ver int64) (pending, atteste
 
 // fakeSystemdHost points kekRotateHost at a unit and drop-in under a test
 // directory, with a systemctl that succeeds and starts nothing.
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func fakeSystemdHost(t *testing.T, dropInPath string) {
 	t.Helper()
 	unitPath := filepath.Join(t.TempDir(), "varlatchd.service")
@@ -296,8 +305,8 @@ func TestKekRotateImageBeginRefusesAbortedKey(t *testing.T) {
 	if code := runKekRotateAbort(cfg, in.conf, nil, &out, &errBuf); code != ExitOK {
 		t.Fatalf("image abort = %d err=%q", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "delete "+nextPath) || !strings.Contains(out.String(), "aborted Root KEK version 2") {
-		t.Fatalf("image abort output = %q, want it to say to delete %s", out.String(), nextPath)
+	if !strings.Contains(out.String(), nextPath+" holds the aborted Root KEK version 2") || !strings.Contains(out.String(), "  "+promoteImageRef+" admin kek promote --abort --next-fingerprint "+nextFingerprint(installationID(t, cfg), mustRead(t, nextPath))) {
+		t.Fatalf("image abort output = %q, want it to name the aborted key and print `admin kek promote --abort`", out.String())
 	}
 
 	// The operator did not delete it: begin refuses the aborted key.
@@ -328,9 +337,11 @@ func TestKekRotateImageBeginRefusesAbortedKey(t *testing.T) {
 	}
 }
 
-// TestKekRotateFinishLeftoverNew: finish's step (a) goes through the fixed
-// name root-kek.new (ADR-0066 1b); a crash between its write and the rename
-// leaves it, status reports it, and finish (or abort) removes it.
+// TestKekRotateFinishLeftoverNew: finish's step (a) stages its copy in a
+// new file (kek.StagedPrefix, O_EXCL); a crash between its write and the
+// rename leaves it, status reports it with the version it holds, and
+// finish removes it. A root-kek.new from an earlier release's finish is
+// removed by abort once root-kek holds the active version.
 func TestKekRotateFinishLeftoverNew(t *testing.T) {
 	t.Run("finish", func(t *testing.T) {
 		in := newInstall(t, "")
@@ -364,21 +375,26 @@ func TestKekRotateFinishLeftoverNew(t *testing.T) {
 		}
 		r.stop(t)
 
-		newPath := in.kekFile + ".new"
 		out.Reset()
 		errBuf.Reset()
 		if code := runKekRotateFinish(cfg, in.conf, []string{"--confirm-no-offhost-backup"}, nil, &out, &errBuf); code == ExitOK {
 			t.Fatal("finish succeeded through an injected crash")
 		}
-		if got := readKeyHex(t, newPath); !bytes.Equal(got, k2) {
-			t.Fatal("root-kek.new does not hold version 2")
+		stagedFiles := kek.StagedFiles(in.kekFile)
+		if len(stagedFiles) != 1 {
+			t.Fatalf("staged copies after the crash: %v, want one", stagedFiles)
 		}
-		if info, err := os.Stat(newPath); err != nil || info.Mode().Perm() != 0o400 {
-			t.Fatalf("root-kek.new mode = %v (%v), want root-kek's 0400", info.Mode().Perm(), err)
+		stagedPath := stagedFiles[0]
+		if got := readKeyHex(t, stagedPath); !bytes.Equal(got, k2) {
+			t.Fatal("the staged copy does not hold version 2")
+		}
+		if info, err := os.Stat(stagedPath); err != nil || info.Mode().Perm() != 0o400 {
+			t.Fatalf("staged copy mode = %v (%v), want root-kek's 0400", info.Mode().Perm(), err)
 		}
 		if got := readKeyHex(t, in.kekFile); !bytes.Equal(got, k1) {
 			t.Fatal("root-kek changed before the rename")
 		}
+		assertAbsent(t, in.kekFile+".new", "root-kek.new (finish never writes it)")
 		if tmps, _ := filepath.Glob(filepath.Join(filepath.Dir(in.kekFile), ".root-kek.*")); len(tmps) != 0 {
 			t.Fatalf("random temporary files left: %v", tmps)
 		}
@@ -392,13 +408,13 @@ func TestKekRotateFinishLeftoverNew(t *testing.T) {
 		if err := json.Unmarshal(out.Bytes(), &st); err != nil {
 			t.Fatal(err)
 		}
-		if !st.LeftoverNew || st.NewFile != newPath {
-			t.Fatalf("status = %+v, want leftoverNew for %s", st, newPath)
+		if len(st.StagedFiles) != 1 || st.StagedFiles[0].Path != stagedPath || st.StagedFiles[0].Version != 2 {
+			t.Fatalf("status = %+v, want the staged copy holding version 2", st)
 		}
 		out.Reset()
 		errBuf.Reset()
-		if code := runKekRotateStatus(cfg, in.conf, nil, &out, &errBuf); code != ExitOK || !strings.Contains(out.String(), "leftover:      "+newPath) {
-			t.Fatalf("status text = %d %q, want the leftover root-kek.new", code, out.String())
+		if code := runKekRotateStatus(cfg, in.conf, nil, &out, &errBuf); code != ExitOK || !strings.Contains(out.String(), "staged:        "+stagedPath+" (version=2,") {
+			t.Fatalf("status text = %d %q, want the staged copy and its version", code, out.String())
 		}
 
 		crash = false
@@ -407,9 +423,7 @@ func TestKekRotateFinishLeftoverNew(t *testing.T) {
 		if code := runKekRotateFinish(cfg, in.conf, []string{"--confirm-no-offhost-backup"}, nil, &out, &errBuf); code != ExitOK {
 			t.Fatalf("finish again = %d err=%q", code, errBuf.String())
 		}
-		if _, err := os.Stat(newPath); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("root-kek.new after finish: %v, want removed", err)
-		}
+		assertAbsent(t, stagedPath, "the staged copy after finish")
 		if got := readKeyHex(t, in.kekFile); !bytes.Equal(got, k2) {
 			t.Fatal("root-kek does not hold version 2 after finish")
 		}
@@ -494,25 +508,93 @@ func TestKekRotateBeginLeftoverNew(t *testing.T) {
 			t.Fatal(err)
 		}
 		var out, errBuf bytes.Buffer
-		if code := runKekRotateStatus(cfg, in.conf, nil, &out, &errBuf); code != ExitOK || !strings.Contains(out.String(), "remove it on the host") || strings.Contains(out.String(), "`rotate finish` or `rotate abort` removes it") {
-			t.Fatalf("image status = %d %q, want removal on the host", code, out.String())
+		if code := runKekRotateStatus(cfg, in.conf, nil, &out, &errBuf); code != ExitOK || !strings.Contains(out.String(), "`admin kek promote` in a one-off container removes it") || strings.Contains(out.String(), "`rotate finish` or `rotate abort` removes it") {
+			t.Fatalf("image status = %d %q, want promote to remove it", code, out.String())
 		}
+		// /keys is read-only and root-kek-next already holds the new key:
+		// begin goes on, keeps the leftover, and says promote removes it.
 		out.Reset()
 		errBuf.Reset()
-		if code := runKekRotateBegin(cfg, in.conf, []string{"--confirm-escrow"}, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "leftover "+newPath) || !strings.Contains(errBuf.String(), "remove it on the host") {
-			t.Fatalf("image begin with root-kek.new = %d out=%q err=%q, want a refusal naming it", code, out.String(), errBuf.String())
+		if code := runKekRotateBegin(cfg, in.conf, []string{"--confirm-escrow"}, nil, &out, &errBuf); code != ExitOK || !strings.Contains(out.String(), "leftover "+newPath) || !strings.Contains(out.String(), "`admin kek promote`, which `rotate finish` prints, removes it") {
+			t.Fatalf("image begin with root-kek.new = %d out=%q err=%q, want it to go on and name the leftover", code, out.String(), errBuf.String())
 		}
 		if _, err := os.Stat(newPath); err != nil {
-			t.Fatalf("root-kek.new after the image refusal: %v, want it left for the host", err)
+			t.Fatalf("root-kek.new after the image begin: %v, want it kept", err)
 		}
-		if pending, attested := rotationRows(t, cfg, 2); pending != 0 || attested != 0 {
-			t.Fatalf("after the refusal: pending=%d attested=%d, want 0 and 0", pending, attested)
+		if pending, attested := rotationRows(t, cfg, 2); pending != 1 || attested != 1 {
+			t.Fatalf("after the image begin: pending=%d attested=%d, want 1 and 1", pending, attested)
 		}
-		_ = os.Remove(newPath)
-		out.Reset()
-		errBuf.Reset()
-		if code := runKekRotateBegin(cfg, in.conf, []string{"--confirm-escrow"}, nil, &out, &errBuf); code != ExitOK {
-			t.Fatalf("image begin once removed = %d err=%q", code, errBuf.String())
+	})
+
+	t.Run("image refuses when root-kek does not hold the active version", func(t *testing.T) {
+		t.Setenv(keyenv.ImageMarker, "1")
+		in := newInstall(t, "")
+		r := start(t, in)
+		r.stop(t)
+		cfg := loadConfig(t, in)
+		if err := os.WriteFile(cfg.NextRootKEKFile(), []byte(hex.EncodeToString(envelope.GenerateKey())+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		active, err := os.ReadFile(in.kekFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// root-kek is a symlink to the active key: never followed.
+		target := filepath.Join(t.TempDir(), "elsewhere")
+		if err := os.WriteFile(target, active, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(in.kekFile); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, in.kekFile); err != nil {
+			t.Fatal(err)
+		}
+		newPath := in.kekFile + ".new"
+		if err := os.WriteFile(newPath, []byte("partial"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errBuf bytes.Buffer
+		if code := runKekRotateBegin(cfg, in.conf, []string{"--confirm-escrow"}, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "symlink") {
+			t.Fatalf("image begin with root-kek a symlink = %d out=%q err=%q, want a refusal", code, out.String(), errBuf.String())
+		}
+		if pending, _ := rotationRows(t, cfg, 2); pending != 0 {
+			t.Fatalf("pending after the refusal = %d, want 0", pending)
+		}
+	})
+
+	t.Run("host refuses a symlinked root-kek", func(t *testing.T) {
+		in := newInstall(t, "")
+		r := start(t, in)
+		r.stop(t)
+		cfg := loadConfig(t, in)
+		noSystemdHost(t, &rotationHost{})
+		active, err := os.ReadFile(in.kekFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// root-kek is a symlink to a root-kek.new-named leftover that holds
+		// the active key: removing the leftover would remove the key.
+		newPath := in.kekFile + ".new"
+		if err := os.WriteFile(newPath, active, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(in.kekFile); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Base(newPath), in.kekFile); err != nil {
+			t.Fatal(err)
+		}
+		var out, errBuf bytes.Buffer
+		if code := runKekRotateBegin(cfg, in.conf, []string{"--out", filepath.Join(t.TempDir(), "escrow")}, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "symlink") {
+			t.Fatalf("host begin with root-kek a symlink = %d out=%q err=%q, want a refusal", code, out.String(), errBuf.String())
+		}
+		if got, err := os.ReadFile(newPath); err != nil || !bytes.Equal(got, active) {
+			t.Fatalf("root-kek.new after the refusal: err=%v, want the key kept", err)
+		}
+		assertAbsent(t, cfg.NextRootKEKFile(), "root-kek-next after the refusal")
+		if pending, _ := rotationRows(t, cfg, 2); pending != 0 {
+			t.Fatalf("pending after the refusal = %d, want 0", pending)
 		}
 	})
 
@@ -721,4 +803,108 @@ func TestKekRotateInternalDBRefusedFromCLI(t *testing.T) {
 	if pending, attested := rotationRows(t, cfg, 2); pending != 1 || attested != 1 {
 		t.Fatalf("with the marker: pending=%d attested=%d, want 1 and 1", pending, attested)
 	}
+}
+
+// TestKekRotateFinishRefusesWhenNeitherFileHoldsActive: after the switch,
+// root-kek-next replaced by a key that is not the active version (and
+// root-kek still on the retired one) leaves no file holding the active key.
+// finish then refuses and removes nothing: not the drop-in, not
+// root-kek-next, not root-kek; in the image it prints no host commands.
+func TestKekRotateFinishRefusesWhenNeitherFileHoldsActive(t *testing.T) {
+	switched := func(t *testing.T, image bool) (install, *config.Config, []byte, string) {
+		t.Helper()
+		in := newInstall(t, "")
+		r := start(t, in)
+		r.stop(t)
+		cfg := loadConfig(t, in)
+		k1 := readKeyHex(t, in.kekFile)
+		seedTestOrgs(t, in, k1, 1, "org_n1")
+		dropInPath := filepath.Join(t.TempDir(), "varlatchd.service.d", "rotation.conf")
+		fakeSystemdHost(t, dropInPath)
+		var out, errBuf bytes.Buffer
+		args := []string{"--out", filepath.Join(t.TempDir(), "escrow")}
+		if image {
+			if err := os.WriteFile(cfg.NextRootKEKFile(), []byte(hex.EncodeToString(envelope.GenerateKey())+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{"--confirm-escrow"}
+		}
+		if code := runKekRotateBegin(cfg, in.conf, args, nil, &out, &errBuf); code != ExitOK {
+			t.Fatalf("begin = %d err=%q", code, errBuf.String())
+		}
+		r = start(t, in)
+		out.Reset()
+		errBuf.Reset()
+		if code := runKekRotateRun(cfg, in.conf, nil, &out, &errBuf); code != ExitOK {
+			t.Fatalf("run = %d err=%q", code, errBuf.String())
+		}
+		r.stop(t)
+		// root-kek-next changes after the operator checked it.
+		if err := os.WriteFile(cfg.NextRootKEKFile(), []byte(hex.EncodeToString(envelope.GenerateKey())+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return in, cfg, k1, dropInPath
+	}
+
+	t.Run("host", func(t *testing.T) {
+		in, cfg, k1, dropInPath := switched(t, false)
+		if _, err := os.Stat(dropInPath); err != nil {
+			t.Fatalf("drop-in before finish: %v, want it on disk", err)
+		}
+		changed, err := os.ReadFile(cfg.NextRootKEKFile())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A root-kek.new left by an interrupted finish may be the one copy
+		// of the active key: a refusal keeps it and names it.
+		newPath := in.kekFile + ".new"
+		staged := []byte("staged copy\n")
+		if err := os.WriteFile(newPath, staged, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		var out, errBuf bytes.Buffer
+		if code := runKekRotateFinish(cfg, in.conf, []string{"--confirm-no-offhost-backup"}, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "neither") || !strings.Contains(errBuf.String(), "holds the active Root KEK version 2; nothing was removed") || !strings.Contains(errBuf.String(), "from your escrow") || !strings.Contains(errBuf.String(), newPath+", left by an interrupted finish, was kept") {
+			t.Fatalf("finish with neither file holding version 2 = %d out=%q err=%q, want a refusal", code, out.String(), errBuf.String())
+		}
+		kept := func(what string) {
+			t.Helper()
+			if _, err := os.Stat(dropInPath); err != nil {
+				t.Fatalf("drop-in after %s: %v, want it kept", what, err)
+			}
+			if got, err := os.ReadFile(cfg.NextRootKEKFile()); err != nil || !bytes.Equal(got, changed) {
+				t.Fatalf("root-kek-next after %s: err=%v, want it kept unchanged", what, err)
+			}
+			if got := readKeyHex(t, in.kekFile); !bytes.Equal(got, k1) {
+				t.Fatalf("root-kek changed by %s", what)
+			}
+			if got, err := os.ReadFile(newPath); err != nil || !bytes.Equal(got, staged) {
+				t.Fatalf("root-kek.new after %s: err=%v, want the staged copy kept", what, err)
+			}
+		}
+		kept("finish's refusal")
+		// abort's idle cleanup must not remove root-kek-next either.
+		out.Reset()
+		errBuf.Reset()
+		if code := runKekRotateAbort(cfg, in.conf, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "holds the active Root KEK version 2; nothing was removed") {
+			t.Fatalf("abort with neither file holding version 2 = %d out=%q err=%q, want a refusal", code, out.String(), errBuf.String())
+		}
+		kept("abort's refusal")
+	})
+
+	t.Run("image", func(t *testing.T) {
+		t.Setenv(keyenv.ImageMarker, "1")
+		in, cfg, _, _ := switched(t, true)
+		var out, errBuf bytes.Buffer
+		if code := runKekRotateFinish(cfg, in.conf, []string{"--confirm-no-offhost-backup"}, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "holds the active Root KEK version 2; nothing was removed") {
+			t.Fatalf("image finish with neither file holding version 2 = %d out=%q err=%q, want a refusal", code, out.String(), errBuf.String())
+		}
+		if strings.Contains(out.String(), "rm ") || strings.Contains(out.String(), "install ") {
+			t.Fatalf("image finish printed host commands despite the refusal: %q", out.String())
+		}
+		out.Reset()
+		errBuf.Reset()
+		if code := runKekRotateAbort(cfg, in.conf, nil, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "holds the active Root KEK version 2; nothing was removed") || strings.Contains(out.String(), "rm ") {
+			t.Fatalf("image abort with neither file holding version 2 = %d out=%q err=%q, want a refusal and no host commands", code, out.String(), errBuf.String())
+		}
+	})
 }

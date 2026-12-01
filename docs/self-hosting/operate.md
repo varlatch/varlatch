@@ -123,6 +123,15 @@ Omit `--passphrase-file` in an interactive terminal to be prompted. On a fresh
 host where no database exists yet, `kek restore` writes the key with a warning: run
 `kek verify` once the database is restored.
 
+The shell's `>` and the `--out` of `kek restore` and `kek combine` replace a
+file that is already there. Write only to names that do not exist yet (`sudo
+test -e <path>` tells you): an older `kek-escrow.json` may be the only escrow
+of an older Root KEK version, and an earlier `/root/root-kek` may hold a key
+you still need. Never shred or overwrite a key file unless a verified copy of
+the key it holds survives elsewhere, or it is a working copy you made during
+the procedure (see
+[Recovering key files safely](../operations/key-rotation.md#recovering-key-files-safely)).
+
 ### Shares for several people
 
 `kek split` splits the Root KEK using Shamir secret sharing so any threshold of
@@ -130,11 +139,155 @@ shares reconstructs it and fewer reveal nothing:
 
 ```sh
 sudo varlatchd admin kek split --shares 3 --threshold 2
-sudo varlatchd admin kek combine --out /root/root-kek
+stty -echo; sudo varlatchd admin kek combine --out /root/root-kek; stty echo
 ```
 
 `combine` reads shares from stdin (paste one per line, then press `Ctrl-D`).
-Never pass shares as CLI arguments, and clear your terminal afterward.
+`stty -echo` stops your terminal from showing them and `stty echo` turns it
+back on (run `stty echo` yourself if the command is interrupted). Never pass
+shares as CLI arguments, and clear your terminal afterward. As with `restore`,
+`--out` replaces an existing file: use a path that does not exist yet.
+
+### Recovering in the container image
+
+In the container image there is no writable place for a recovered key: the
+root file system and `/keys` are read-only. Run `restore` or `combine` in a
+one-off container from the same image digest as your deployment, with the
+deployment's user and mounts, no network, and a private host directory
+mounted read-write at `/out` for the output. The example uses the paths
+`/srv/varlatch/data`, `/srv/varlatch/keys` and `/srv/varlatch/varlatchd.conf`;
+use your deployment's. Make the directory with `mktemp -d` (created
+atomically with a unique name, mode `0700`) and give its `out` subdirectory to
+the image's user; note the path it prints:
+
+```sh
+dir=$(sudo mktemp -d /root/kek-recovery.XXXXXXXXXX) && echo "$dir"
+sudo install -d -m 700 -o 65532 -g 65532 "$dir/out"
+```
+
+Passphrase escrow: copy the blob in, then run `restore`. It prompts for the
+passphrase, so pass `-i` and `-t`:
+
+```sh
+sudo install -m 400 -o 65532 -g 65532 kek-escrow.json "$dir/out/kek-escrow.json"
+docker run --rm -i -t --user 65532:65532 --network none --read-only \
+  -v /srv/varlatch/data:/var/lib/varlatch \
+  -v /srv/varlatch/keys:/keys:ro \
+  -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+  -v "$dir/out":/out \
+  ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek restore --in /out/kek-escrow.json --out /out/root-kek
+```
+
+Shamir shares: `combine` reads them from stdin, so pass `-i` (there is no
+prompt, so `-t` is not needed). `stty -echo` stops your terminal from showing
+the shares; paste one per line, then press `Ctrl-D`, and `stty echo` turns it
+back on (run `stty echo` yourself if the command is interrupted):
+
+```sh
+stty -echo; docker run --rm -i --user 65532:65532 --network none --read-only \
+  -v /srv/varlatch/data:/var/lib/varlatch \
+  -v /srv/varlatch/keys:/keys:ro \
+  -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+  -v "$dir/out":/out \
+  ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek combine --out /out/root-kek; stty echo
+```
+
+`docker inspect -f '{{index .RepoDigests 0}}' "$(docker inspect -f
+'{{.Image}}' <container>)"` shows the digest of the image the container was
+created from (`docker inspect -f '{{.Config.Image}}' <container>` shows it
+only when the container was created from an `@sha256:` reference). `restore` and `combine` write a key that matches
+an older Root KEK version with only a warning, so when the installation has a
+database, check that the recovered key opens the active version before you
+install it, then check the installed copy. Keep the recovered copy in
+`$dir/out` until the installed `root-kek` itself passes the check.
+
+1. Verify the recovered key:
+
+   ```sh
+   docker run --rm --user 65532:65532 --network none --read-only \
+     -v /srv/varlatch/data:/var/lib/varlatch \
+     -v /srv/varlatch/keys:/keys:ro \
+     -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+     -v "$dir/out":/out:ro \
+     ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek verify --file /out/root-kek
+   ```
+
+   Go on only if it prints exactly `KEK backup matches this installation.`.
+   If it exits with status 3 and prints `KEK verification failed: the key
+   does not match this installation (exit status 3).`, the recovered key is
+   not this installation's: do not install it. Remove it with
+   `sudo shred -u "$dir/out/root-kek"` and recover from another escrow copy.
+   If it names an older Root KEK version, it is that version's key, not the
+   active one: do not install it, keep it, and recover from another escrow
+   copy. Any other failure (exit status 1, or a Docker error: the database
+   or the file could not be read) says nothing about the key: remove
+   nothing, fix the cause, and run the check again.
+
+2. Install the verified key into your host keys directory, with the owner
+   and mode the image expects, never over another key. With the container
+   stopped, look at what is there first:
+
+   ```sh
+   sudo ls -l /srv/varlatch/keys/root-kek
+   ```
+
+   If it exists, check it with step 3's command. If that prints `KEK backup
+   matches this installation.`, the active key is already in place: do not
+   install anything, and go on to step 3. Any other result means it holds
+   another key, possibly the only copy of it (an older version's key, or a
+   key the check cannot place): move it into the recovery directory, where
+   the check before you remove the directory finds it:
+
+   ```sh
+   sudo mv -n /srv/varlatch/keys/root-kek "$dir/root-kek.displaced"
+   ```
+
+   Then install the verified key, only while no `root-kek` is there:
+
+   ```sh
+   if sudo test -e /srv/varlatch/keys/root-kek; then echo "root-kek exists: stop"; else sudo install -m 400 -o 65532 -g 65532 "$dir/out/root-kek" /srv/varlatch/keys/root-kek; fi
+   ```
+
+3. Verify the installed key (`kek verify` without `--file` checks
+   `/keys/root-kek`):
+
+   ```sh
+   docker run --rm --user 65532:65532 --network none --read-only \
+     -v /srv/varlatch/data:/var/lib/varlatch \
+     -v /srv/varlatch/keys:/keys:ro \
+     -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+     ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek verify
+   ```
+
+   If the install fails, or this exits with status 3, names another
+   version, or says the file does not contain a 32-byte KEK, the key is
+   still good (it passed step 1) and only the copy you installed in step 2
+   is wrong: remove only that copy (`sudo shred -u
+   /srv/varlatch/keys/root-kek`, a working copy made from
+   `$dir/out/root-kek`), keep `$dir/out/root-kek`, fix the cause (for
+   example the keys directory path, its permissions, or free space), and
+   run the last command of step 2 and then step 3 again. On any other
+   failure (exit status 1, or a Docker error: the database could not be
+   read) remove nothing: fix the cause and run the check again. Do not
+   shred `$dir/out/root-kek` until this check passes.
+
+On a new host where no database exists yet, `restore` and `combine` warned
+that they could not check the key: install it with step 2 alone, restore the
+database, and run step 3 before you start the container.
+
+Once step 3 passes, check every file in the recovery directory as in
+[Before you remove a recovery directory](../operations/key-rotation.md#before-you-remove-a-recovery-directory)
+(a `root-kek.displaced` you moved there in step 2 may be the only copy of
+its key: move it into your escrow storage unless the check shows a verified
+copy survives elsewhere), then remove the directory with the plain key in it:
+
+```sh
+sudo find "$dir" -type f -exec shred -u {} + && sudo rm -r "$dir"
+```
+
+During a Root KEK rotation, install it under the name the
+[rotation guide](../operations/key-rotation.md#recovering-a-key-from-escrow-in-the-image)
+asks for instead of `root-kek`.
 
 ## Break-glass recovery
 

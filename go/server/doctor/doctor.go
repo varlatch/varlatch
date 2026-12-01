@@ -324,7 +324,7 @@ func latestRelease(in Inputs) Check {
 	c := Check{ID: "release.latest", Title: "Newer release check", Status: Unknown, Class: Advisory,
 		Remedy: "Run sudo varlatch upgrade --check, and schedule it (a systemd timer or cron)"}
 	upgradeBy := "Upgrade with sudo varlatch upgrade"
-	if os.Getenv(keyenv.ImageMarker) != "" {
+	if keyenv.InImage() {
 		c.Remedy = "Run varlatch upgrade --check in the container, and schedule it on the host"
 		upgradeBy = "Deploy the new release's image, by its digest"
 	}
@@ -354,7 +354,7 @@ func latestRelease(in Inputs) Check {
 		return c
 	} else if order > 0 {
 		c.Status, c.Remedy = Fail, upgradeBy
-		if os.Getenv(keyenv.ImageMarker) == "" && release.Prerelease(s.Latest.Version) && !release.Prerelease(buildinfo.Version) {
+		if !keyenv.InImage() && release.Prerelease(s.Latest.Version) && !release.Prerelease(buildinfo.Version) {
 			// Found by `upgrade --check --prerelease`: a plain upgrade skips it.
 			c.Remedy += " --prerelease"
 		}
@@ -958,11 +958,13 @@ func newestArchivesByVersion(archives []backup.StatusRecord) string {
 }
 
 // leftoverNewRemedy says how to remove a leftover root-kek.new: finish removes
-// it on a host; in the image /keys is read-only, so the operator removes it on
-// the host (finish there only prints host commands).
+// it on a host, and only once root-kek holds the active version; in the image
+// /keys is read-only, so `admin kek promote`, run in a one-off container with
+// the host keys directory mounted read-write, removes it, again only once
+// root-kek holds the active version (it may be the one copy).
 func leftoverNewRemedy(offline bool) string {
-	if os.Getenv(keyenv.ImageMarker) != "" {
-		return "Remove root-kek.new from your host keys directory on the host (/keys is read-only in the container); `varlatchd admin kek rotate status` shows the rotation's state"
+	if keyenv.InImage() {
+		return "Run `varlatchd admin kek rotate status`: if it shows `Active key in:` root-kek, stop the container and run `varlatchd admin kek promote` in a one-off container with your host keys directory mounted read-write (the command is in docs/operations/key-rotation.md, and `rotate finish` prints it), which removes root-kek.new once root-kek holds the active version; otherwise keep it and follow the status's next action"
 	}
 	if offline {
 		return "Run `varlatchd admin kek rotate status`, then `varlatchd admin kek rotate finish` to remove it"

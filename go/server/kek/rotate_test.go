@@ -531,8 +531,9 @@ func TestReadStatusDetectsAllStates(t *testing.T) {
 }
 
 // TestReadStatusLeftoverNewRemedy: a leftover root-kek.new from an
-// interrupted finish names `rotate finish` on a host, and removal on the host
-// in the image, where /keys is read-only and finish never removes it.
+// interrupted finish names `rotate finish` on a host, and `admin kek
+// promote` in a one-off container in the image, where /keys is read-only
+// and finish never removes it.
 func TestReadStatusLeftoverNewRemedy(t *testing.T) {
 	ctx := context.Background()
 	store, k1, _ := openTestStore(t)
@@ -555,8 +556,65 @@ func TestReadStatusLeftoverNewRemedy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !st.LeftoverNew || !strings.Contains(st.NextAction, "remove it on the host") || strings.Contains(st.NextAction, "rotate finish") {
-		t.Fatalf("image status next action = %q, want removal on the host and no `rotate finish`", st.NextAction)
+	if !st.LeftoverNew || !strings.Contains(st.NextAction, "`varlatchd admin kek promote` in a one-off container") || strings.Contains(st.NextAction, "`varlatchd admin kek rotate finish` to remove it") {
+		t.Fatalf("image status next action = %q, want promote and no `rotate finish`", st.NextAction)
+	}
+	if st.ActiveKeyFile != p1 {
+		t.Fatalf("active key file = %q, want %s", st.ActiveKeyFile, p1)
+	}
+
+	// root-kek loses the active key. With neither file holding it, the
+	// remedy never advises deleting root-kek.new, on a host or in the image,
+	// and gives the check to run.
+	writeKeyFile(t, p1, envelope.GenerateKey())
+	for _, image := range []string{"", "1"} {
+		t.Setenv(keyenv.ImageMarker, image)
+		st, err = ReadStatus(ctx, store.Reader(), p1, p2, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.ActiveKeyFile != "" || !strings.Contains(st.NextAction, "do not delete "+p1+".new") || !strings.Contains(st.NextAction, "kek verify --file") || strings.Contains(st.NextAction, "remove it") {
+			t.Fatalf("image=%q status with no file holding version 1 = %+v, want no deletion advice", image, st)
+		}
+		// A staged copy is never advised for deletion either.
+		staged := StagedPrefix(p1) + "abc"
+		writeKeyFile(t, staged, envelope.GenerateKey())
+		st, err = ReadStatus(ctx, store.Reader(), p1, p2, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.StagedFiles) != 1 || st.StagedFiles[0].Path != staged || st.StagedFiles[0].Version != 0 || !strings.Contains(st.NextAction, "do not delete") || !strings.Contains(st.NextAction, staged) || strings.Contains(st.NextAction, "remove it") {
+			t.Fatalf("image=%q status with a staged copy = %+v, want it named and not advised for deletion", image, st)
+		}
+		if err := os.Remove(staged); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// root-kek.new holds the active key: status names it as the active key
+	// file and says to copy it, never to delete it.
+	writeKeyFile(t, p1+".new", k1)
+	st, err = ReadStatus(ctx, store.Reader(), p1, p2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.ActiveKeyFile != p1+".new" || st.NewVersion != 1 || !strings.Contains(st.NextAction, "do not delete it") || !strings.Contains(st.NextAction, "Copy it to "+p2) {
+		t.Fatalf("status with root-kek.new holding version 1 = %+v, want it named and kept", st)
+	}
+
+	// A staged copy is read for its version too: holding version 1 (and
+	// root-kek.new not), it is the active key file and named as the copy
+	// to keep.
+	writeKeyFile(t, p1+".new", envelope.GenerateKey())
+	staged := StagedPrefix(p1) + "xyz"
+	writeKeyFile(t, staged, k1)
+	st, err = ReadStatus(ctx, store.Reader(), p1, p2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.StagedFiles) != 1 || st.StagedFiles[0].Path != staged || st.StagedFiles[0].Version != 1 || st.StagedFiles[0].Problem != "" ||
+		st.NewVersion != 0 || st.ActiveKeyFile != staged || !strings.Contains(st.NextAction, "the leftover "+staged+" does: do not delete it") {
+		t.Fatalf("status with a staged copy holding version 1 = %+v, want its version and it named as the copy to keep", st)
 	}
 }
 

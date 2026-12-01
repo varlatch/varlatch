@@ -45,7 +45,7 @@ import (
 // VARLATCH_KEK_PASSPHRASE, then the terminal without echo.
 
 const (
-	kekUsage     = "Usage: varlatchd admin kek <verify | export | restore | split | combine | relabel | rotate>"
+	kekUsage     = "Usage: varlatchd admin kek <verify | export | restore | split | combine | relabel | rotate | promote>"
 	custodyUsage = "Usage: varlatchd admin custody attest --key root-kek|backup-key --method passphrase-escrow|shamir-split|copy | custody status"
 )
 
@@ -155,21 +155,23 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 			fmt.Fprintf(stderr, "WARNING: could not reach the database to verify the %s against the installation canary. Run `admin kek verify` once the database is restored.\n", label)
 			return nil
 		}
-		if envelope.VerifyCanary(key, inst.canary, inst.id) {
+		check := checkKey(key, inst)
+		if check.active {
 			fmt.Fprintf(stdout, "%s verified against the installation canary.\n", label)
 			return nil
 		}
-		for _, vc := range inst.versions {
-			if envelope.VerifyCanary(key, vc.canary, inst.id) {
-				if vc.state != "active" {
-					if sameFilePath(outPath, cfg.RootKEKFile) {
-						return fmt.Errorf("refusing to overwrite the configured active Root KEK file (%s) with non-active Root KEK version %d (%s); write to a different path (for example root-kek-next or a restore path)", cfg.RootKEKFile, vc.version, vc.state)
-					}
-					fmt.Fprintf(stderr, "WARNING: %s matches non-active Root KEK version %d (%s), not the installation's active Root KEK.\n", label, vc.version, vc.state)
+		if vc := check.version; vc != nil {
+			if vc.state != "active" {
+				if sameFilePath(outPath, cfg.RootKEKFile) {
+					return fmt.Errorf("refusing to overwrite the configured active Root KEK file (%s) with non-active Root KEK version %d (%s); write to a different path (for example root-kek-next or a restore path)", cfg.RootKEKFile, vc.version, vc.state)
 				}
-				fmt.Fprintf(stdout, "%s verified against Root KEK version %d (%s).\n", label, vc.version, vc.state)
-				return nil
+				fmt.Fprintf(stderr, "WARNING: %s matches non-active Root KEK version %d (%s), not the installation's active Root KEK.\n", label, vc.version, vc.state)
 			}
+			fmt.Fprintf(stdout, "%s verified against Root KEK version %d (%s).\n", label, vc.version, vc.state)
+			return nil
+		}
+		if check.incomplete != nil {
+			return fmt.Errorf("The %s could not be checked against every Root KEK version of this installation (%s); refusing to write it.", label, check.incomplete)
 		}
 		return fmt.Errorf("The %s does not match this installation's canary; refusing to write it.", label)
 	}
@@ -186,19 +188,26 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 			return fail(err.Error())
 		}
 		if inst.id == "" {
-			return fail("KEK verification failed.")
+			return fail("KEK verification failed: the installation is not initialized, so there is nothing to check the key against.")
 		}
-		if envelope.VerifyCanary(key, inst.canary, inst.id) {
+		check := checkKey(key, inst)
+		if check.active {
 			fmt.Fprintln(stdout, "KEK backup matches this installation.")
 			return ExitOK
 		}
-		for _, vc := range inst.versions {
-			if envelope.VerifyCanary(key, vc.canary, inst.id) {
-				fmt.Fprintf(stdout, "KEK backup matches Root KEK version %d (%s) for this installation.\n", vc.version, vc.state)
-				return ExitOK
-			}
+		if vc := check.version; vc != nil {
+			fmt.Fprintf(stdout, "KEK backup matches Root KEK version %d (%s) for this installation.\n", vc.version, vc.state)
+			return ExitOK
 		}
-		return fail("KEK verification failed.")
+		// The one positive mismatch: the file holds a key, every canary
+		// was read and decoded, and the key fails authentication against
+		// all of them. Every other failure (unreadable file, no key in it,
+		// a row not read or decoded, a malformed canary) exits 1.
+		if check.incomplete != nil {
+			return fail(fmt.Sprintf("KEK verification incomplete: %s. This says nothing about the key: fix the cause and run the check again.", check.incomplete))
+		}
+		fmt.Fprintln(stderr, KeyMismatchLine)
+		return ExitKeyMismatch
 	case "export":
 		key, err := keyFile()
 		if err != nil {
@@ -421,6 +430,11 @@ func runCustodyAttest(ctx context.Context, env *hostEnv, rest []string, stdout, 
 // openReadOnly opens the data directory's database read-only; nil without
 // one, so nothing is created.
 func openReadOnly(cfg *config.Config) (*sql.DB, error) {
+	return openReadOnlyWith(cfg, "mode=ro")
+}
+
+// openReadOnlyWith is openReadOnly with the URI parameters params.
+func openReadOnlyWith(cfg *config.Config, params string) (*sql.DB, error) {
 	path := cfg.DatabasePath()
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -435,7 +449,7 @@ func openReadOnly(cfg *config.Config) (*sql.DB, error) {
 			b.WriteByte(c)
 		}
 	}
-	return sql.Open("sqlite", b.String()+"?mode=ro")
+	return sql.Open("sqlite", b.String()+"?"+params)
 }
 
 type versionCanary struct {
@@ -448,11 +462,20 @@ type canaryOf struct {
 	id       string
 	canary   envelope.Envelope
 	versions []versionCanary
+	// incomplete is set when a root_kek_versions row could not be read,
+	// scanned or decoded: a key that opens no canary then says nothing
+	// about the key, since the row left out may be the one it opens.
+	incomplete error
 }
 
+// rootKEKVersionsSchema is the schema version that added root_kek_versions.
+const rootKEKVersionsSchema = 10
+
 // installationCanary reads the installation, its active canary, and every
-// version canary in root_kek_versions (when present), read-only; an empty id
-// when there is no database or no installation yet.
+// version canary in root_kek_versions (when the table exists: a schema older
+// than ADR-0066 has none), read-only; an empty id when there is no database
+// or no installation yet. An installation that cannot be read is an error;
+// a version row that cannot be read, scanned or decoded sets incomplete.
 func installationCanary(cfg *config.Config) (canaryOf, error) {
 	conn, err := openReadOnly(cfg)
 	if err != nil || conn == nil {
@@ -470,20 +493,123 @@ func installationCanary(cfg *config.Config) (canaryOf, error) {
 	if err := json.Unmarshal([]byte(raw), &c.canary); err != nil {
 		return canaryOf{}, fmt.Errorf("the installation's canary is not an envelope: %w", err)
 	}
+	var tables int
+	if err := conn.QueryRow("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'root_kek_versions'").Scan(&tables); err != nil {
+		c.incomplete = fmt.Errorf("the Root KEK versions cannot be read: %w", err)
+		return c, nil
+	}
+	if tables == 0 {
+		// Only a schema older than 10 (ADR-0066) has no such table; on a
+		// newer one it was lost, and a retired key would look wrong.
+		var schema int
+		if err := conn.QueryRow("SELECT version FROM schema_version WHERE singleton = 1").Scan(&schema); err != nil {
+			c.incomplete = fmt.Errorf("the Root KEK versions table is missing and the schema version cannot be read: %w", err)
+		} else if schema >= rootKEKVersionsSchema {
+			c.incomplete = fmt.Errorf("the Root KEK versions table is missing from a schema %d database", schema)
+		}
+		return c, nil
+	}
 	rows, err := conn.Query("SELECT version, state, canary FROM root_kek_versions ORDER BY version")
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var vc versionCanary
-			var vraw string
-			if err := rows.Scan(&vc.version, &vc.state, &vraw); err == nil {
-				if json.Unmarshal([]byte(vraw), &vc.canary) == nil {
-					c.versions = append(c.versions, vc)
-				}
+	if err != nil {
+		c.incomplete = fmt.Errorf("the Root KEK versions cannot be read: %w", err)
+		return c, nil
+	}
+	defer rows.Close()
+	var problems []error
+	have := map[int64]bool{}
+	scanFailed := false
+	for rows.Next() {
+		var vc versionCanary
+		var vraw string
+		if err := rows.Scan(&vc.version, &vc.state, &vraw); err != nil {
+			problems = append(problems, fmt.Errorf("a Root KEK version row cannot be read: %w", err))
+			scanFailed = true
+			continue
+		}
+		have[vc.version] = true
+		if err := json.Unmarshal([]byte(vraw), &vc.canary); err != nil {
+			problems = append(problems, fmt.Errorf("the canary of Root KEK version %d is not an envelope: %w", vc.version, err))
+			continue
+		}
+		c.versions = append(c.versions, vc)
+	}
+	if err := rows.Err(); err != nil {
+		problems = append(problems, fmt.Errorf("the Root KEK versions cannot be read: %w", err))
+	}
+	// Every version up to the installation's own has a row (an aborted
+	// version's row is deleted, and its number is used again): a missing
+	// one is a key this check cannot recognize.
+	var current int64
+	if err := conn.QueryRow("SELECT root_kek_version FROM installation LIMIT 1").Scan(&current); err != nil {
+		problems = append(problems, fmt.Errorf("the installation's Root KEK version cannot be read: %w", err))
+	} else if !scanFailed {
+		for v := int64(1); v <= current; v++ {
+			if !have[v] {
+				problems = append(problems, fmt.Errorf("the row of Root KEK version %d is missing", v))
 			}
 		}
 	}
+	c.incomplete = joinProblems(problems)
 	return c, nil
+}
+
+// keyCheck is a key checked against every canary of an installation.
+type keyCheck struct {
+	active  bool           // the key opens the installation's canary
+	version *versionCanary // else the root_kek_versions row it opens, if any
+	// incomplete is set when some canary could not be checked at all (a
+	// row not read, or a malformed envelope); without a match, the check
+	// then says nothing about the key.
+	incomplete error
+}
+
+// matched reports whether the key opened a canary.
+func (k keyCheck) matched() bool { return k.active || k.version != nil }
+
+// checkKey checks key against the installation's canary and each version
+// canary, telling a key that fails authentication (a different key) from a
+// canary that cannot be checked (a malformed envelope).
+func checkKey(key []byte, inst canaryOf) keyCheck {
+	problems := []error{inst.incomplete}
+	open := func(canary envelope.Envelope, what string) bool {
+		_, err := envelope.Open(key, canary, envelope.KEKCanaryContext(inst.id))
+		switch {
+		case err == nil:
+			return true
+		case !errors.Is(err, envelope.ErrDecrypt):
+			problems = append(problems, fmt.Errorf("%s cannot be checked: %w", what, err))
+		case len(envelope.NodeBase64(canary.Ciphertext)) != envelope.KeySize:
+			// A canary seals a key: a ciphertext of any other length (empty
+			// or truncated) fails authentication for every key, the right
+			// one too, so it says nothing about this key.
+			problems = append(problems, fmt.Errorf("%s cannot be checked: its ciphertext is not a key's length", what))
+		}
+		return false
+	}
+	if open(inst.canary, "the installation's canary") {
+		return keyCheck{active: true}
+	}
+	for i := range inst.versions {
+		vc := &inst.versions[i]
+		if open(vc.canary, fmt.Sprintf("the canary of Root KEK version %d", vc.version)) {
+			return keyCheck{version: vc}
+		}
+	}
+	return keyCheck{incomplete: joinProblems(problems)}
+}
+
+// joinProblems joins the non-nil errors into one line; nil when none.
+func joinProblems(errs []error) error {
+	var msgs []string
+	for _, err := range errs {
+		if err != nil {
+			msgs = append(msgs, err.Error())
+		}
+	}
+	if len(msgs) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(msgs, "; "))
 }
 
 func sameFilePath(a, b string) bool {

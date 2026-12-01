@@ -5,6 +5,158 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Server and Operations
+
+- `varlatchd admin kek verify` exits with status 3, printing `KEK
+  verification failed: the key does not match this installation (exit
+  status 3).`, only when the file holds a key, every Root KEK version's
+  canary was read and decoded, and the key fails authentication against
+  all of them; every other failure (the file or the database could not be
+  read, a version row could not be read or decoded, a canary is a
+  malformed envelope, the file holds no key, the installation is not
+  initialized) exits 1. `admin kek restore` and `admin kek combine` say so
+  when they could not check a key against every version, instead of
+  calling it a mismatch. The recovery
+  steps in docs/operations/key-rotation.md and docs/self-hosting/operate.md
+  now remove a key file only on that positive mismatch and keep every file
+  on any other failure, and keep the escrow a checked staged copy came
+  from.
+- `varlatchd admin kek promote --abort --next-fingerprint <fingerprint>`
+  run again after it removed the aborted key (`root-kek-next` gone,
+  `root-kek` holding the active version) reports the cleanup already done
+  and exits 0, instead of refusing.
+- `varlatchd admin kek rotate finish` on a host runs its backup check under
+  the keys directory's lock, for the active version read under it, and
+  `varlatchd` takes its data directory's lock before it reads the key
+  files, so a concurrent `admin kek promote` cannot change them in
+  between.
+- In the container image, `varlatchd admin kek rotate begin` refuses a
+  leftover `root-kek.new` or staged copy that is a symlink, a directory, a
+  FIFO or a device (which `admin kek promote` would refuse at the end of
+  the rotation), naming the entry and how to remove it on the host.
+- `varlatchd admin kek rotate begin` with `--out` or `--custody-method` as
+  its last argument, with an empty value, or followed by another flag, is a
+  usage error (exit 64) wherever it is parsed. `--out --json` no longer
+  writes an escrow file named `--json`, and `--custody-method
+  --confirm-escrow` no longer takes the flag as the method; called
+  directly, a value-less flag could index past its arguments and crash.
+- New `varlatchd admin kek promote [--abort --next-fingerprint
+  <fingerprint|none>] [--confirm-no-offhost-backup] [--json]` changes the key
+  files at the end of a rotation in the container image. In the image,
+  `rotate finish` and `abort` now print a `docker run ... admin kek promote`
+  line (`promote --abort --next-fingerprint <fingerprint>` for abort) instead
+  of a chain of shell commands: one one-off container that mounts the host
+  keys directory read-write for this step only, and the data directory and
+  the configuration read-only, with no network. Its only substitutions are
+  the host paths, inside single quotes in `--mount
+  type=bind,source='<host path>',...` arguments (a host path with a single
+  quote, a double quote, a comma or a newline is not supported), and the deployed image
+  digest (`docker inspect -f '{{index .RepoDigests 0}}' "$(docker inspect -f
+  '{{.Image}}' <container>)"` prints it). `promote` runs only in the image
+  (on a host it refuses and points to `rotate finish` and `rotate abort`),
+  and only while varlatchd is stopped: it refuses while the lock varlatchd
+  holds on `varlatchd.lock` in the data directory for its whole life is
+  held, and holds a shared lock on it until it ends. It takes an exclusive
+  lock on the keys directory before any check, as the key file steps of a
+  host's `rotate finish` and `rotate abort` now do, so two of them never
+  interleave; it re-reads `root-kek` right before renaming over it. It
+  refuses when `root_kek_file` is the next key's name (`root-kek-next`) or
+  when `root-kek` and `root-kek-next` are one file (hard links). When it
+  finishes a rotation (`root-kek-next` holds the active version) it checks
+  the backup as `rotate finish` does (the printed command carries
+  `--confirm-no-offhost-backup` when no off-host destination is configured).
+  `--abort` removes `root-kek-next` only while it is the file `rotate abort`
+  read (a salted fingerprint of it, printed by abort), so a saved command
+  run again later keeps a fresh key made for the next rotation, and it
+  refuses when `root-kek` holds a retired version (the rotation switched).
+  `promote` runs only while the database (opened read-only) is idle with no
+  rotation in flight, and checks
+  every key it keeps or installs against the active Root KEK canary. It
+  refuses a `root-kek`, `root-kek-next`, `root-kek.new` or staged copy that
+  is a symlink, a directory or a FIFO (it opens key files with `O_NOFOLLOW`
+  and `O_NONBLOCK` and checks the open file is a regular file of key size).
+  When `root-kek-next` holds the active version it stages a copy in a new
+  file (`O_EXCL`), fsyncs it, renames it over `root-kek`, fsyncs the
+  directory and reads `root-kek` back; only then does it remove leftover
+  copies and, once `root-kek-next` is checked to be the file it read,
+  `root-kek-next`, and fsyncs the directory again. Run again after an
+  interruption, it completes the same steps; it refuses, changing nothing,
+  when neither `root-kek` nor `root-kek-next` holds the active version.
+  Without `--abort` it keeps a `root-kek-next` that does not hold the active
+  version. Before, the printed shell commands could be broken by an
+  operator's path, could follow a symlinked leftover, and removed
+  `root-kek-next` with no directory fsync after the rename.
+- On a host, `finish` and `abort` change the key files the same way (the
+  key directory opened once, no symlink followed, no FIFO opened, a staged
+  copy under a new random name instead of `root-kek.new`, the directory
+  fsynced after the rename and after each removal), and refuse a key file
+  that is not a regular file. `begin` removes a leftover copy only after the
+  same checks, and refuses when `root-kek` is a symlink, so it never removes
+  a file `root-kek` points to.
+- `varlatchd admin kek rotate finish` refuses, and removes nothing, when
+  neither `root-kek` nor `root-kek-next` holds the active Root KEK version
+  (read again just before any removal). Before, if `root-kek-next` changed
+  after the operator checked it, `finish` skipped the copy and still removed
+  the rotation drop-in and `root-kek-next`. `abort`'s cleanup of a stray
+  `root-kek-next` refuses the same way.
+- `varlatchd admin kek rotate finish` on an already finished rotation checks
+  that `root-kek` holds the active Root KEK version before it reports the
+  rotation finished or asks for a restart, and refuses otherwise. `finish`
+  and `abort` remove a leftover `root-kek.new` only once a key file is known
+  to hold the active version: a refusal keeps it (it may be the one copy
+  that does) and names it. `abort` with no rotation in progress now shows
+  that refusal instead of saying there is nothing to abort, and on a host
+  `begin` removes a leftover `root-kek.new` only after the same check.
+- `varlatchd admin kek rotate status` says which key file holds the active
+  Root KEK version (`Active key in:`, `activeKeyFile` in `--json`), checking
+  a leftover `root-kek.new` (`newVersion`) and each staged copy
+  (`stagedFiles`, with the version each holds) too. It reads them without
+  following a symlink or blocking, and only when they are regular files of
+  key size, so a FIFO under a leftover's name cannot hang `status` or the
+  image's start-time schema check; it says why a leftover was not read. It,
+  and the doctor in the image, advise removing a leftover copy only while
+  `root-kek` holds the active version (in the image, with `admin kek
+  promote`); otherwise the next action says to keep it and how to check it
+  with `varlatchd admin kek verify --file`. In the image, `begin` no longer
+  refuses a leftover when `root-kek` holds the active version: it keeps it
+  and says `promote` removes it.
+- Every varlatchd command (`serve`, `admin`, including `admin outbound
+  check`, and the doctor) reads whether it runs as the container image
+  through one helper, `keyenv.InImage`, instead of repeating the
+  environment check.
+
+### Documentation
+
+- [Rotating the Root KEK](docs/operations/key-rotation.md): an abort whose
+  last check refuses the copy back (because `root-kek-next` changed and no
+  longer opens the active version) has already aborted in the database; the
+  guide now gives the steps to recover the active version from escrow,
+  on a host and in the image, without ever leaving `root-kek-next` missing,
+  and with Shamir shares read from stdin rather than command arguments.
+- The same guide keeps the changed `root-kek-next` and any plain escrow copy
+  in a private recovery directory made with `mktemp -d`, says how to find it
+  again after a retry, and ends with an explicit cleanup command, including
+  when a check fails. It and [Operate and recover](docs/self-hosting/operate.md)
+  now give the `docker run` commands for `kek restore` and `kek combine` on
+  image-only installs (a private output directory, `-i`/`-t`, the deployed
+  image digest) and the install step into the keys directory.
+- [Operate and recover](docs/self-hosting/operate.md) installs a key
+  recovered in the image as `root-kek` only after `kek verify` confirms it
+  opens the active Root KEK version, and both guides remove the recovered
+  copy when that check fails. A failed install is told apart from a failed
+  check: the verified copy is kept, and removed only once the installed
+  `root-kek` itself passes `kek verify`. In the rotation guide's recovery
+  steps, a key is checked before it is installed, and a source (a plain
+  escrow copy, or a key recovered into the image's output directory) is
+  removed only when the source itself fails `kek verify`, never because
+  the installed copy did. Shamir shares are typed with the terminal's echo
+  off (`stty -echo`).
+- [Rotating the Root KEK](docs/operations/key-rotation.md) gives the image's
+  last step as the `admin kek promote` one-off container (and `promote
+  --abort` for an abort) in place of the shell command chains.
+
 ## 0.53.0 (2026-11-30)
 
 Online Root KEK rotation: `varlatchd admin kek rotate` replaces the

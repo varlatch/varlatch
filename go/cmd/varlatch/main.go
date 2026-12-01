@@ -78,7 +78,7 @@ const exitConfig = 78
 var imageAsRoot = func() bool { return os.Geteuid() == 0 }
 
 func imageRefusal() string {
-	if os.Getenv(keyenv.ImageMarker) == "" {
+	if !keyenv.InImage() {
 		return ""
 	}
 	// The keys the configuration loads, where varlatchd admin finds them:

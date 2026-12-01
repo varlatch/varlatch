@@ -18,6 +18,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
+	"github.com/varlatch/varlatch/go/lib/keyenv"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/db"
@@ -326,9 +327,9 @@ func printSchemaStatus(stdout io.Writer, asJSON bool, cfg *config.Config, binary
 		fmt.Fprintf(stdout, "Database: schema version %d, opens in varlatchd of schema %d and later; created by %s, last changed by %s.\n",
 			d.SchemaVersion, d.CompatibleFrom, d.CreatedByRelease, d.UpdatedByRelease)
 		switch {
-		case needsUpgrade && inImage() && db.RollbackSafeFrom(d.SchemaVersion):
+		case needsUpgrade && keyenv.InImage() && db.RollbackSafeFrom(d.SchemaVersion):
 			fmt.Fprintln(stdout, "It needs an upgrade, which is rollback-safe: this image's varlatchd applies it when it starts, and the previous image still opens the result.")
-		case needsUpgrade && inImage():
+		case needsUpgrade && keyenv.InImage():
 			fmt.Fprintln(stdout, "It needs an upgrade that is not rollback-safe: take a backup, stop varlatchd, and run varlatchd admin schema upgrade with this image.")
 		case needsUpgrade:
 			fmt.Fprintln(stdout, "It needs an upgrade: run varlatch upgrade.")

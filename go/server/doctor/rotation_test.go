@@ -161,12 +161,13 @@ func TestDoctorKEKRotationChecksAndArchivesByVersion(t *testing.T) {
 		t.Fatalf("offline with root-kek.new = %+v, want Fail naming it and rotate finish", rot)
 	}
 	// In the image /keys is read-only and finish never removes it: the
-	// remedy is removal on the host, live and offline.
+	// remedy is `admin kek promote` in a one-off container, live and
+	// offline.
 	t.Setenv(keyenv.ImageMarker, "1")
 	for _, live := range []*Live{nil, {Rotation: &RotationLive{ActiveVersion: 2, State: "idle", LeftoverNew: true, NewFile: newPath}}} {
 		rot = findCheck(t, runWith(live), "kek.rotation")
-		if rot.Status != Fail || !strings.Contains(rot.Remedy, "on the host") || strings.Contains(rot.Remedy, "rotate finish") {
-			t.Fatalf("image, live=%v, root-kek.new = %+v, want removal on the host and no rotate finish", live != nil, rot)
+		if rot.Status != Fail || !strings.Contains(rot.Remedy, "`varlatchd admin kek promote` in a one-off container") || strings.Contains(rot.Remedy, "Run `varlatchd admin kek rotate finish` to remove it") {
+			t.Fatalf("image, live=%v, root-kek.new = %+v, want admin kek promote and no rotate finish", live != nil, rot)
 		}
 	}
 	_ = os.Unsetenv(keyenv.ImageMarker)

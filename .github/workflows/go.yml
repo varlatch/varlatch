@@ -1039,12 +1039,13 @@ jobs:
           VARLATCH_REQUIRE_DASHBOARD: "1"
         # The installer tests run shells, not Go concurrency; go runs them once.
         # -timeout is per package binary: cmd/varlatch replays every CLI
-        # transcript as a race-instrumented process, and its case count grows
-        # with each slice, so it gets 20 minutes rather than go's default 10,
-        # inside the job's 40.
+        # transcript as a race-instrumented process, and server/daemon (about
+        # 17 minutes with the Root KEK rotation and promote tests) grows with
+        # each slice, so they get 30 minutes rather than go's default 10,
+        # inside the job's limit.
         run: |
           # shellcheck disable=SC2046 # one argument per package
-          go test -count=1 -race -timeout 20m -skip "$TIMING_TESTS" $(go list ./... | grep -v '/go/install$')
+          go test -count=1 -race -timeout 30m -skip "$TIMING_TESTS" $(go list ./... | grep -v '/go/install$')
 
       # The timing tests the step above skipped, alone, with the race
       # detector (TIMING_TESTS says why).
