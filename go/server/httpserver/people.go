@@ -66,7 +66,7 @@ const (
 	membersRoute     = "/v1/organizations/:org/members/:member"
 )
 
-var orgRoles = zEnum{"admin", "member"}
+var orgRoles = zEnum{"admin", "member", "viewer"}
 
 var invitationBody = zObject{{name: "name", schema: zString{min: 1, max: 200}}, {name: "role", schema: orgRoles}}
 

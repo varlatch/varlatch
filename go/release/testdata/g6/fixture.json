@@ -1,10 +1,10 @@
 {
-  "schemaVersion": 11,
-  "compatibleFrom": 1,
+  "schemaVersion": 12,
+  "compatibleFrom": 11,
   "rollbackSafe": true,
   "previous": {
     "version": "0.0.0-g6.base",
-    "schemaVersion": 10
+    "schemaVersion": 11
   },
   "reversibleTo": "0.23.1",
   "endsRollbackWindow": false

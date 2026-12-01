@@ -25,6 +25,9 @@ import (
 const (
 	Admin  = "admin"
 	Member = "member"
+	// Viewer is the read-only built-in role (ADR-0068): structure and
+	// item metadata, no values and no Contract.
+	Viewer = "viewer"
 )
 
 // Denial classes.
@@ -325,6 +328,19 @@ func memberAllows(action string, r Resource) bool {
 	return false
 }
 
+// viewerAllows is the fixed Organization Viewer bundle (ADR-0068 Decision
+// 2): which Projects, Environments and items exist, and their metadata, in
+// every tier. No value, reveal, use or Contract action, and no write.
+func viewerAllows(action string, r Resource) bool {
+	switch action {
+	case "organization.read", "project.read":
+		return true
+	case "environment.read", "config.metadata.read":
+		return r.Environment != nil && r.Environment.Tier != ""
+	}
+	return false
+}
+
 func hasAction(actions []*string, action string) bool {
 	for _, a := range actions {
 		if a != nil && *a == action {
@@ -441,7 +457,8 @@ func Evaluate(in Input) Evaluation {
 		})
 	}
 	roleAllows := (in.OrgRole == Admin && slices.Contains(Actions, in.Action)) ||
-		(in.OrgRole == Member && memberAllows(in.Action, in.Resource))
+		(in.OrgRole == Member && memberAllows(in.Action, in.Resource)) ||
+		(in.OrgRole == Viewer && viewerAllows(in.Action, in.Resource))
 	if roleAllows {
 		p.Role = in.OrgRole
 	}

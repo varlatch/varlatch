@@ -75,6 +75,7 @@ import type {
   Grant,
   GrantScope,
   Invitation,
+  OrgRole,
   Group,
   Role,
   Meta,
@@ -236,7 +237,7 @@ export interface OrgIdentity {
   kind: "human" | "service" | "workload" | "ci" | "broker" | "agent";
   disabled: boolean;
   /** A live member's built-in role; null for machines and former members. */
-  orgRole: "admin" | "member" | null;
+  orgRole: OrgRole | null;
   /** When a former member was removed or left (capability members.lifecycle); null otherwise. */
   removedAt?: string | null;
   /**
@@ -327,7 +328,7 @@ export type {
 } from "@varlatch/protocol";
 export type { Approval, ApprovalChange, ApprovalOptions, CredentialLifetimeConfig, SecurityControl, SecurityControlChange, SecurityControlChangeInput, SecurityControlList, SecurityControlMode, SecurityControlName } from "@varlatch/protocol";
 export type { SecurityControlCounts, SecurityControlReport, SecurityReportEntry, SecurityReportReason } from "@varlatch/protocol";
-export type { AuditCredential, AuditEventFilters, DeviceSignInLookup, DeviceSignInStarted, ExposureConfirmation, ExposureReport, Invitation, MachineReach, ReachAction, MemberRemoval, MemberReview, OrganizationDeletion, IncidentFreeze, IncidentFreezeLift, IncidentFreezeState, ResumingTarget, OwnCredential, OwnPasskey, PasskeyConfirmationOptions, IssuedCliCredential, Profile, TailnetDevice, TailnetEndpoint, WhoAmI } from "@varlatch/protocol";
+export type { AuditCredential, AuditEventFilters, DeviceSignInLookup, DeviceSignInStarted, ExposureConfirmation, ExposureReport, Invitation, MachineReach, OrgRole, ReachAction, MemberRemoval, MemberReview, OrganizationDeletion, IncidentFreeze, IncidentFreezeLift, IncidentFreezeState, ResumingTarget, OwnCredential, OwnPasskey, PasskeyConfirmationOptions, IssuedCliCredential, Profile, TailnetDevice, TailnetEndpoint, WhoAmI } from "@varlatch/protocol";
 
 const AUDIT_FILTERS = [
   "decision",
@@ -965,7 +966,7 @@ export class VarlatchClient {
   /** The token is returned once; `id` (servers with invitations.manage) is what list and revoke use. */
   createInvitation(
     org: string,
-    input: { name: string; role: "admin" | "member" },
+    input: { name: string; role: OrgRole },
   ): Promise<{ id?: string; token: string; expiresAt: string }> {
     return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/invitations`, input);
   }
@@ -1007,12 +1008,16 @@ export class VarlatchClient {
     );
   }
 
-  /** Admin or member (capability members.lifecycle); the last admin cannot be demoted. */
+  /**
+   * Admin, member or viewer (capability members.lifecycle): a higher role is
+   * a promotion, refused while the Organization is frozen; the last admin
+   * cannot be demoted.
+   */
   changeMemberRole(
     org: string,
     member: string,
-    role: "admin" | "member",
-  ): Promise<{ identityId: string; role: "admin" | "member"; previousRole: "admin" | "member" }> {
+    role: OrgRole,
+  ): Promise<{ identityId: string; role: OrgRole; previousRole: OrgRole }> {
     return this.request(
       "PATCH",
       `/v1/organizations/${encodeURIComponent(org)}/members/${encodeURIComponent(member)}`,

@@ -277,4 +277,109 @@ CREATE UNIQUE INDEX root_kek_versions_one_in_flight ON root_kek_versions (1) WHE
 INSERT INTO root_kek_versions (version, canary, state, created_at, activated_at)
 SELECT root_kek_version, kek_canary, 'active', created_at, created_at FROM installation;
 `},
+	// 11: the viewer Organization role (ADR-0068). The four role CHECKs
+	// (org_memberships, membership_removals, removal_authority and
+	// setup_grants' invite_role) accept 'viewer'. SQLite cannot change a
+	// CHECK in place, so the tables are made again with their rows and
+	// indexes: the old ones are set aside first (renamed, children before
+	// their parents, so every foreign key follows its table), the new ones
+	// made with schema.sql's text and filled parents first, then the old
+	// ones dropped children first, so no foreign key is left dangling and
+	// no row is lost. Not rollback-safe (CompatibleFrom 11): an older
+	// varlatchd does not know the role, and its role change would treat
+	// viewer to member as a demotion during an incident freeze.
+	{To: 11, CompatibleFrom: 11, SQL: `
+ALTER TABLE removal_conditions RENAME TO removal_conditions_v10;
+ALTER TABLE removal_requirements RENAME TO removal_requirements_v10;
+ALTER TABLE removal_authority RENAME TO removal_authority_v10;
+ALTER TABLE membership_removals RENAME TO membership_removals_v10;
+ALTER TABLE org_memberships RENAME TO org_memberships_v10;
+ALTER TABLE setup_grants RENAME TO setup_grants_v10;
+CREATE TABLE setup_grants (
+  id TEXT NOT NULL PRIMARY KEY,
+  kind TEXT NOT NULL
+    CONSTRAINT setup_grants_kind_check CHECK (kind IN ('bootstrap', 'recover', 'invite', 'reenroll')),
+  subject_identity_id TEXT REFERENCES identities (id),
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at INTEGER NOT NULL,
+  consumed_at INTEGER,
+  created_at INTEGER NOT NULL DEFAULT (CAST(round(unixepoch('subsec') * 1000) AS INTEGER) * 1000),
+  invite_organization_id TEXT REFERENCES organizations (id),
+  invite_role TEXT CONSTRAINT setup_grants_invite_role_check CHECK (invite_role IN ('admin', 'member', 'viewer')),
+  invite_name TEXT,
+  revoked_at INTEGER,
+  created_by TEXT REFERENCES identities (id),
+  CONSTRAINT invite_fields CHECK (
+    (kind = 'invite' AND invite_organization_id IS NOT NULL AND invite_role IS NOT NULL)
+    OR (kind <> 'invite' AND invite_organization_id IS NULL AND invite_role IS NULL)),
+  CONSTRAINT reenroll_subject CHECK (kind <> 'reenroll' OR subject_identity_id IS NOT NULL),
+  CONSTRAINT setup_grants_single_terminal_state CHECK (revoked_at IS NULL OR consumed_at IS NULL)
+) STRICT;
+CREATE TABLE org_memberships (
+  organization_id TEXT NOT NULL REFERENCES organizations (id),
+  identity_id TEXT NOT NULL REFERENCES identities (id),
+  role TEXT NOT NULL CONSTRAINT org_memberships_role_check CHECK (role IN ('admin', 'member', 'viewer')),
+  created_at INTEGER NOT NULL DEFAULT (CAST(round(unixepoch('subsec') * 1000) AS INTEGER) * 1000),
+  removed_at INTEGER,
+  version INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (organization_id, identity_id)
+) STRICT;
+CREATE TABLE membership_removals (
+  id TEXT NOT NULL PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations (id),
+  identity_id TEXT NOT NULL REFERENCES identities (id),
+  role TEXT NOT NULL CONSTRAINT membership_removals_role_check CHECK (role IN ('admin', 'member', 'viewer')),
+  actor_identity_id TEXT NOT NULL REFERENCES identities (id),
+  removed_at INTEGER NOT NULL DEFAULT (CAST(round(unixepoch('subsec') * 1000) AS INTEGER) * 1000),
+  UNIQUE (organization_id, identity_id)
+) STRICT;
+CREATE TABLE removal_authority (
+  removal_id TEXT NOT NULL REFERENCES membership_removals (id),
+  environment_id TEXT NOT NULL REFERENCES environments (id),
+  action TEXT NOT NULL CONSTRAINT removal_authority_action_check
+    CHECK (action IN ('config.metadata.read', 'config.value.read', 'secret.reveal', 'secret.use')),
+  source TEXT NOT NULL,
+  role TEXT CONSTRAINT removal_authority_role_check CHECK (role IN ('admin', 'member', 'viewer')),
+  grant_id TEXT,
+  via_group_id TEXT,
+  role_id TEXT,
+  PRIMARY KEY (removal_id, environment_id, action, source)
+) STRICT;
+CREATE TABLE removal_requirements (
+  removal_id TEXT NOT NULL REFERENCES membership_removals (id),
+  requirement_id TEXT NOT NULL,
+  requirement_version INTEGER CONSTRAINT int4_requirement_version CHECK (requirement_version BETWEEN -2147483648 AND 2147483647),
+  target TEXT NOT NULL CHECK (json_valid(target)),
+  selector TEXT NOT NULL CHECK (json_valid(selector)),
+  PRIMARY KEY (removal_id, requirement_id)
+) STRICT;
+CREATE TABLE removal_conditions (
+  removal_id TEXT NOT NULL REFERENCES membership_removals (id),
+  environment_id TEXT NOT NULL REFERENCES environments (id),
+  requirement_id TEXT NOT NULL,
+  PRIMARY KEY (removal_id, environment_id, requirement_id),
+  FOREIGN KEY (removal_id, requirement_id) REFERENCES removal_requirements (removal_id, requirement_id)
+) STRICT;
+INSERT INTO setup_grants (id, kind, subject_identity_id, token_hash, expires_at, consumed_at, created_at, invite_organization_id, invite_role, invite_name, revoked_at, created_by)
+  SELECT id, kind, subject_identity_id, token_hash, expires_at, consumed_at, created_at, invite_organization_id, invite_role, invite_name, revoked_at, created_by FROM setup_grants_v10;
+INSERT INTO org_memberships (organization_id, identity_id, role, created_at, removed_at, version)
+  SELECT organization_id, identity_id, role, created_at, removed_at, version FROM org_memberships_v10;
+INSERT INTO membership_removals (id, organization_id, identity_id, role, actor_identity_id, removed_at)
+  SELECT id, organization_id, identity_id, role, actor_identity_id, removed_at FROM membership_removals_v10;
+INSERT INTO removal_authority (removal_id, environment_id, action, source, role, grant_id, via_group_id, role_id)
+  SELECT removal_id, environment_id, action, source, role, grant_id, via_group_id, role_id FROM removal_authority_v10;
+INSERT INTO removal_requirements (removal_id, requirement_id, requirement_version, target, selector)
+  SELECT removal_id, requirement_id, requirement_version, target, selector FROM removal_requirements_v10;
+INSERT INTO removal_conditions (removal_id, environment_id, requirement_id)
+  SELECT removal_id, environment_id, requirement_id FROM removal_conditions_v10;
+DROP TABLE removal_conditions_v10;
+DROP TABLE removal_requirements_v10;
+DROP TABLE removal_authority_v10;
+DROP TABLE membership_removals_v10;
+DROP TABLE org_memberships_v10;
+DROP TABLE setup_grants_v10;
+CREATE INDEX setup_grants_invite_org_idx
+  ON setup_grants (invite_organization_id, created_at DESC, id DESC) WHERE kind = 'invite';
+CREATE INDEX org_memberships_live_identity ON org_memberships (identity_id) WHERE removed_at IS NULL;
+`},
 }

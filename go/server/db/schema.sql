@@ -153,7 +153,7 @@ CREATE TABLE setup_grants (
   consumed_at INTEGER,
   created_at INTEGER NOT NULL DEFAULT (CAST(round(unixepoch('subsec') * 1000) AS INTEGER) * 1000),
   invite_organization_id TEXT REFERENCES organizations (id),
-  invite_role TEXT CONSTRAINT setup_grants_invite_role_check CHECK (invite_role IN ('admin', 'member')),
+  invite_role TEXT CONSTRAINT setup_grants_invite_role_check CHECK (invite_role IN ('admin', 'member', 'viewer')),
   invite_name TEXT,
   revoked_at INTEGER,
   created_by TEXT REFERENCES identities (id),
@@ -473,7 +473,7 @@ CREATE TABLE organizations (
 CREATE TABLE org_memberships (
   organization_id TEXT NOT NULL REFERENCES organizations (id),
   identity_id TEXT NOT NULL REFERENCES identities (id),
-  role TEXT NOT NULL CONSTRAINT org_memberships_role_check CHECK (role IN ('admin', 'member')),
+  role TEXT NOT NULL CONSTRAINT org_memberships_role_check CHECK (role IN ('admin', 'member', 'viewer')),
   created_at INTEGER NOT NULL DEFAULT (CAST(round(unixepoch('subsec') * 1000) AS INTEGER) * 1000),
   removed_at INTEGER,
   version INTEGER NOT NULL DEFAULT 0,
@@ -486,7 +486,7 @@ CREATE TABLE membership_removals (
   id TEXT NOT NULL PRIMARY KEY,
   organization_id TEXT NOT NULL REFERENCES organizations (id),
   identity_id TEXT NOT NULL REFERENCES identities (id),
-  role TEXT NOT NULL CONSTRAINT membership_removals_role_check CHECK (role IN ('admin', 'member')),
+  role TEXT NOT NULL CONSTRAINT membership_removals_role_check CHECK (role IN ('admin', 'member', 'viewer')),
   actor_identity_id TEXT NOT NULL REFERENCES identities (id),
   removed_at INTEGER NOT NULL DEFAULT (CAST(round(unixepoch('subsec') * 1000) AS INTEGER) * 1000),
   UNIQUE (organization_id, identity_id)
@@ -498,7 +498,7 @@ CREATE TABLE removal_authority (
   action TEXT NOT NULL CONSTRAINT removal_authority_action_check
     CHECK (action IN ('config.metadata.read', 'config.value.read', 'secret.reveal', 'secret.use')),
   source TEXT NOT NULL,
-  role TEXT CONSTRAINT removal_authority_role_check CHECK (role IN ('admin', 'member')),
+  role TEXT CONSTRAINT removal_authority_role_check CHECK (role IN ('admin', 'member', 'viewer')),
   grant_id TEXT,
   via_group_id TEXT,
   role_id TEXT,

@@ -376,7 +376,7 @@ func (s *Service) strict(ctx context.Context, req Request, st *State, mode, plai
 				result.unresolved = append(result.unresolved, named(it.Name, reason))
 				continue
 			}
-			if problem := sem.Validate(it, evaluable[it.Name]); problem != "" {
+			if problem := problemOf(sem, it, evaluable[it.Name], contractAllowed); problem != "" {
 				result.invalid = append(result.invalid, named(it.Name, problem))
 			}
 		}

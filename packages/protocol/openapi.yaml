@@ -2893,7 +2893,7 @@ paths:
               required: [name, role]
               properties:
                 name: { type: string, minLength: 1, maxLength: 200 }
-                role: { type: string, enum: [admin, member] }
+                role: { type: string, enum: [admin, member, viewer] }
       responses:
         "201":
           description: One-time invitation token (shown exactly once)
@@ -3310,12 +3310,16 @@ paths:
       tags: [identities]
       operationId: changeMemberRole
       summary: >
-        Make a member an admin, or an admin a member (capability
-        members.lifecycle, ADR-0052 Decision 3). Needs a live built-in admin
-        membership; the last admin cannot be demoted, themselves included.
-        Demotion removes the built-in admin bundle only: explicit and group
-        Grants stay. The same role again changes and records nothing; a
-        change is audited as membership.role_changed.
+        Change a member's built-in role to admin, member or viewer
+        (capability members.lifecycle, ADR-0052 Decision 3). Needs a live
+        built-in admin membership; the last admin cannot be demoted,
+        themselves included. Roles rank admin above member above viewer: a
+        change to a higher role is a promotion (member.promote, refused while
+        the Organization is frozen), to a lower one a demotion (member.demote,
+        allowed while frozen). A demotion removes the higher built-in bundle
+        only: explicit and group Grants stay. The same role again changes and
+        records nothing, needs no approval and leaves one it carries unused;
+        a change is audited as membership.role_changed.
       parameters:
         - $ref: "#/components/parameters/org"
         - { name: member, in: path, required: true, schema: { type: string }, description: An identity ID, or "me" }
@@ -3329,7 +3333,7 @@ paths:
               additionalProperties: false
               required: [role]
               properties:
-                role: { type: string, enum: [admin, member] }
+                role: { type: string, enum: [admin, member, viewer] }
       responses:
         "200":
           description: The member's role
@@ -3340,8 +3344,8 @@ paths:
                 required: [identityId, role, previousRole]
                 properties:
                   identityId: { type: string }
-                  role: { type: string, enum: [admin, member] }
-                  previousRole: { type: string, enum: [admin, member] }
+                  role: { type: string, enum: [admin, member, viewer] }
+                  previousRole: { type: string, enum: [admin, member, viewer] }
         "403": { $ref: "#/components/responses/StepUpRequired" }
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
@@ -7478,7 +7482,7 @@ components:
           description: Avatar image (data or https URL) for human identities; null for machines.
         orgRole:
           type: [string, "null"]
-          enum: [admin, member, null]
+          enum: [admin, member, viewer, null]
           description: >
             In an Organization's identity listing, a live member's built-in
             role; null for machines and former members.
@@ -7587,7 +7591,7 @@ components:
           properties:
             identityId: { type: string }
             name: { type: string }
-            role: { type: [string, "null"], enum: [admin, member, null] }
+            role: { type: [string, "null"], enum: [admin, member, viewer, null] }
             removedAt: { type: [string, "null"], format: date-time }
         coverage:
           type: object
@@ -7639,7 +7643,7 @@ components:
           properties:
             removalId: { type: string }
             removedAt: { type: string, format: date-time }
-            role: { type: string, enum: [admin, member] }
+            role: { type: string, enum: [admin, member, viewer] }
             left: { type: boolean }
             environments:
               type: array
@@ -7740,7 +7744,7 @@ components:
       properties:
         removalId: { type: string }
         identityId: { type: string }
-        role: { type: string, enum: [admin, member], description: Their role when removed }
+        role: { type: string, enum: [admin, member, viewer], description: Their role when removed }
         left: { type: boolean, description: True when the person removed themselves }
         removedAt: { type: string, format: date-time }
         grantsRevoked: { type: integer }
@@ -7958,7 +7962,7 @@ components:
           description: The invitee's display name, as given at creation.
         orgRole:
           type: string
-          enum: [admin, member]
+          enum: [admin, member, viewer]
           description: The Organization Role the invitee receives on enrolling.
         status: { $ref: "#/components/schemas/InvitationStatus" }
         createdAt: { type: string, format: date-time }
@@ -8355,8 +8359,9 @@ components:
           type: string
           enum: [anyone, member, identity]
           description: >
-            Who may enter the value: whoever holds the link, a signed-in
-            member of the Organization, or the one person in identityId.
+            Who may enter the value: whoever holds the link, anyone signed
+            in with a live membership of the Organization (viewers
+            included), or the one person in identityId.
         identityId: { type: string, description: Present when restrictedTo is identity. }
         description: { type: [string, "null"] }
         requestedByIdentityId: { type: string }
@@ -8727,7 +8732,7 @@ components:
         organizationId: { type: string }
         role:
           type: [string, "null"]
-          enum: [admin, member, null]
+          enum: [admin, member, viewer, null]
           description: The caller's role; null for a machine identity.
         actions:
           type: array

@@ -900,7 +900,10 @@
         "membership_removals_organization_id_fkey": "foreign key",
         "membership_removals_organization_id_identity_id_key": "unique",
         "membership_removals_pkey": "primary key",
-        "membership_removals_role_check": "check"
+        "membership_removals_role_check": {
+          "sqlite": "check",
+          "rewritten": "PostgreSQL's list and one more role, viewer (schema version 11, ADR-0068): the read-only Organization role, which only varlatchd has. The window for migrating back to the TypeScript server closes with this release, so a reverse never carries it."
+        }
       },
       "indexes": {}
     },
@@ -942,7 +945,10 @@
         "org_memberships_identity_id_fkey": "foreign key",
         "org_memberships_organization_id_fkey": "foreign key",
         "org_memberships_pkey": "primary key",
-        "org_memberships_role_check": "check"
+        "org_memberships_role_check": {
+          "sqlite": "check",
+          "rewritten": "PostgreSQL's list and one more role, viewer (schema version 11, ADR-0068): the read-only Organization role, which only varlatchd has. The window for migrating back to the TypeScript server closes with this release, so a reverse never carries it."
+        }
       },
       "indexes": {
         "org_memberships_live_identity": "org_memberships_live_identity"
@@ -1213,7 +1219,10 @@
         "removal_authority_environment_id_fkey": "foreign key",
         "removal_authority_pkey": "primary key",
         "removal_authority_removal_id_fkey": "foreign key",
-        "removal_authority_role_check": "check"
+        "removal_authority_role_check": {
+          "sqlite": "check",
+          "rewritten": "PostgreSQL's list and one more role, viewer (schema version 11, ADR-0068): the read-only Organization role, which only varlatchd has. The window for migrating back to the TypeScript server closes with this release, so a reverse never carries it."
+        }
       },
       "indexes": {}
     },
@@ -1410,7 +1419,10 @@
         "reenroll_subject": "check",
         "setup_grants_created_by_fkey": "foreign key",
         "setup_grants_invite_organization_id_fkey": "foreign key",
-        "setup_grants_invite_role_check": "check",
+        "setup_grants_invite_role_check": {
+          "sqlite": "check",
+          "rewritten": "PostgreSQL's list and one more role, viewer (schema version 11, ADR-0068): the read-only Organization role, which only varlatchd has. The window for migrating back to the TypeScript server closes with this release, so a reverse never carries it."
+        },
         "setup_grants_kind_check": "check",
         "setup_grants_pkey": "primary key",
         "setup_grants_single_terminal_state": "check",

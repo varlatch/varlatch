@@ -43,8 +43,8 @@ func checkedIn(t *testing.T) release.Declaration {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Previous == nil || d.ReversibleTo == nil {
-		t.Fatalf("the checked-in declaration names no previous release or no reversibleTo: %+v", d)
+	if d.Previous == nil {
+		t.Fatalf("the checked-in declaration names no previous release: %+v", d)
 	}
 	return d
 }
@@ -70,15 +70,25 @@ func schemaWith(t *testing.T, fixture string) string {
 // The checked-in declaration is this build's: G6 runs this first.
 func TestTheDeclarationMatchesThisBuild(t *testing.T) {
 	d := checkedIn(t)
-	want := fmt.Sprintf("holds: schema %d, compatible from %d, rollback-safe %v, previous %s (schema %d), reversible to %s",
-		db.SchemaVersion, db.CompatibleFrom, d.RollbackSafe, d.Previous.Version, d.Previous.SchemaVersion, *d.ReversibleTo)
+	want := fmt.Sprintf("holds: schema %d, compatible from %d, rollback-safe %v, previous %s (schema %d), %s",
+		db.SchemaVersion, db.CompatibleFrom, d.RollbackSafe, d.Previous.Version, d.Previous.SchemaVersion, windowName(d))
 	code, out, errs := runIt(t, "declaration", "--declaration", declaration)
 	if code != exitOK || !strings.Contains(out, want) {
 		t.Fatalf("%d %q %q, want %q", code, out, errs, want)
 	}
 	// A declaration of another schema version does not match it.
 	code, _, errs = runIt(t, "declaration", "--declaration", filepath.Join(g6, "fixture.json"))
-	if code != exitFailed || !strings.Contains(errs, "declares schemaVersion 11 and compatibleFrom 1; this varlatchd's schema is 10, compatible from 1") {
+	fixture, err := os.ReadFile(filepath.Join(g6, "fixture.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := release.ParseDeclaration(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mismatch := fmt.Sprintf("declares schemaVersion %d and compatibleFrom %d; this varlatchd's schema is %d, compatible from %d",
+		other.SchemaVersion, other.CompatibleFrom, db.SchemaVersion, db.CompatibleFrom)
+	if other.SchemaVersion == db.SchemaVersion || code != exitFailed || !strings.Contains(errs, mismatch) {
 		t.Fatalf("%d %q", code, errs)
 	}
 }
@@ -97,7 +107,8 @@ func TestManifest(t *testing.T) {
 	m, err := release.ParseManifest([]byte(out))
 	if err != nil || m.Version != next || m.SchemaVersion != db.SchemaVersion || m.CompatibleFrom != db.CompatibleFrom || m.RollbackSafe != d.RollbackSafe ||
 		m.Previous == nil || *m.Previous != *d.Previous ||
-		m.ManifestVersion != release.ManifestVersion || m.ReversibleTo == nil || *m.ReversibleTo != release.LastTypeScriptRelease || m.EndsRollbackWindow() {
+		m.ManifestVersion != release.ManifestVersion || m.EndsRollbackWindow() != d.EndsRollbackWindow ||
+		(d.ReversibleTo == nil) != (m.ReversibleTo == nil) || m.ReversibleTo != nil && *m.ReversibleTo != release.LastTypeScriptRelease {
 		t.Fatalf("%+v, %v\n%s", m, err, out)
 	}
 	if code, _, errs := runIt(t, "manifest", "--version", "v0.50.0", "--declaration", declaration); code != exitFailed || !strings.Contains(errs, "is not a release version") {

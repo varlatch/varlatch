@@ -33,6 +33,10 @@ const (
 	v7Marker = ""
 	v8Marker = "\n-- Webhook URLs under the Organization KEK"
 	v9Marker = "\n-- Root KEK versions (ADR-0066 Decision 1a)"
+	// v10Marker is no section of its own either: schema version 11 widened
+	// the four role CHECKs in place (the viewer role, ADR-0068), so schema
+	// 10 is all of schema.sql with those CHECKs as they were.
+	v10Marker = "\x00v10"
 )
 
 // The operation CHECK's end before schema version 8 and from it.
@@ -41,24 +45,38 @@ const (
 	approvalOpsV8 = "'audit_export.change', 'audit_export.remove', 'installation.upgrade')),"
 )
 
+// The role CHECKs' list before schema version 11 and from it.
+const (
+	rolesV10 = "IN ('admin', 'member'))"
+	rolesV11 = "IN ('admin', 'member', 'viewer'))"
+)
+
 // schemaBefore is schema.sql as released before marker's section, with
 // approval_intents' operation CHECK as it was before schema version 8 for
-// every version before 8.
+// every version before 8, and the role CHECKs as they were before schema
+// version 11 for every version before 11.
 func schemaBefore(t *testing.T, marker string) string {
 	t.Helper()
 	if !strings.Contains(schemaSQL, approvalOpsV8) {
 		t.Fatal("schema.sql has no installation.upgrade in approval_intents' operation CHECK")
 	}
-	cut := marker
-	if marker == v7Marker {
-		cut = v8Marker
+	if n := strings.Count(schemaSQL, rolesV11); n != 4 {
+		t.Fatalf("schema.sql has %d role CHECKs with viewer; want 4", n)
 	}
-	i := strings.Index(schemaSQL, cut)
-	if i < 0 {
-		t.Fatalf("schema.sql has no section %q", cut)
+	s := schemaSQL
+	if marker != v10Marker {
+		cut := marker
+		if marker == v7Marker {
+			cut = v8Marker
+		}
+		i := strings.Index(schemaSQL, cut)
+		if i < 0 {
+			t.Fatalf("schema.sql has no section %q", cut)
+		}
+		s = schemaSQL[:i] + "\n"
 	}
-	s := schemaSQL[:i] + "\n"
-	if marker == v8Marker || marker == v9Marker {
+	s = strings.ReplaceAll(s, rolesV11, rolesV10)
+	if marker == v8Marker || marker == v9Marker || marker == v10Marker {
 		return s
 	}
 	return strings.Replace(s, approvalOpsV8, approvalOpsV7, 1)
@@ -94,7 +112,7 @@ func TestRC1DatabaseUpgradesToVersion2(t *testing.T) {
 	exec(t, older, rc1,
 		"INSERT INTO schema_version (version, compatible_from, created_at, created_by_release, updated_at, updated_by_release) VALUES (1, 1, 1, '0.50.0-rc.1', 1, '0.50.0-rc.1')")
 	up, err := Upgrade(ctx, older, testRelease)
-	if err != nil || !up.Changed || up.From != 1 || up.To != SchemaVersion || up.CompatibleFrom != 1 {
+	if err != nil || !up.Changed || up.From != 1 || up.To != SchemaVersion || up.CompatibleFrom != CompatibleFrom {
 		t.Fatalf("%+v, %v", up, err)
 	}
 	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
@@ -120,7 +138,7 @@ func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 	exec(t, older, v2,
 		"INSERT INTO schema_version (version, compatible_from, created_at, created_by_release, updated_at, updated_by_release) VALUES (2, 1, 1, '0.50.0', 1, '0.50.0')")
 	up, err := Upgrade(ctx, older, testRelease)
-	if err != nil || !up.Changed || up.From != 2 || up.To != SchemaVersion || up.CompatibleFrom != 1 {
+	if err != nil || !up.Changed || up.From != 2 || up.To != SchemaVersion || up.CompatibleFrom != CompatibleFrom {
 		t.Fatalf("%+v, %v", up, err)
 	}
 	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
@@ -143,7 +161,7 @@ func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 // adds is a step of its own, never more of that one.
 func TestEveryEarlierVersionUpgrades(t *testing.T) {
 	ctx := context.Background()
-	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker}
+	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker}
 	if len(markers) != SchemaVersion-1 {
 		t.Fatalf("%d markers for schema version %d", len(markers), SchemaVersion)
 	}
@@ -159,7 +177,7 @@ func TestEveryEarlierVersionUpgrades(t *testing.T) {
 		defer older.Close()
 		exec(t, older, before, fmt.Sprintf("INSERT INTO schema_version (version, compatible_from, created_at, created_by_release, updated_at, updated_by_release) VALUES (%d, 1, 1, 'earlier', 1, 'earlier')", from))
 		up, err := Upgrade(ctx, older, testRelease)
-		if err != nil || !up.Changed || up.From != from || up.To != SchemaVersion || up.CompatibleFrom != 1 {
+		if err != nil || !up.Changed || up.From != from || up.To != SchemaVersion || up.CompatibleFrom != CompatibleFrom {
 			t.Fatalf("from %d: %+v, %v", from, up, err)
 		}
 		if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
