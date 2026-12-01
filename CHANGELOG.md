@@ -5,7 +5,11 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## 0.54.0 (2026-12-01)
+## 0.54.1 (2026-12-01)
+
+0.54.0 was tagged but never published: advisories published after its
+release checks had passed failed the release's dependency audit. 0.54.1 is
+that release with the dependency updates below.
 
 Root KEK rotation follow-ups. In the container image, the new `varlatchd
 admin kek promote` changes the key files at the end of a rotation or an
