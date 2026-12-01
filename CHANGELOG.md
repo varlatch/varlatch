@@ -69,6 +69,11 @@ and it closes the window for migrating back to the TypeScript server.**
   - `ws` 8.23.1 under the Convex client (GHSA-37g9-w4hg-h9qr, ws below
     8.23.0). Only the client's Node transport uses it; the dashboard uses
     the browser's own WebSocket.
+  - `tar` 8.0.4 (GHSA-25mm-r35j-6hgm, tar 7.5.22 and later 7.x releases;
+    fixed only in 8.x), for the Tailwind CSS native package's install step
+    and as the TypeScript CLI's declared dependency. Neither reaches a
+    Varlatch release: the dashboard ships as built files, and the
+    TypeScript CLI calls the system `tar` command, not the library.
 
 ### Upgrading
 
