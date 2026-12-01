@@ -246,7 +246,7 @@ docker run --rm --user 65532:65532 --network none --read-only \
   -v /srv/varlatch/data:/var/lib/varlatch \
   -v /srv/varlatch/keys:/keys:ro \
   -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
-  ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek verify --file /keys/root-kek-next; echo "exit status $?"
+  ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek verify --file /keys/root-kek-next && s=0 || s=$?; echo "exit status $s"
 ```
 
 - If `ls` reports no such file, there is nothing to lose: write the key.
@@ -258,7 +258,10 @@ docker run --rm --user 65532:65532 --network none --read-only \
   of the recovery under
   [Aborting before the switch](#aborting-before-the-switch) do (with the
   version you are restoring in place of N, and that version's line from
-  `kek verify` in step 4). After the rename, the copy in the recovery
+  `kek verify` wherever a step checks the key: step 3's check of a staged or
+  recovered copy and step 4's check of the installed copy. For version N+1
+  while it is pending or aborting, that line is `KEK backup matches Root KEK
+  version N+1 (...) for this installation.` with exit status 0). After the rename, the copy in the recovery
   directory is the only copy of what the file held: check it before you
   remove the directory (below).
 
@@ -270,7 +273,7 @@ escrow copy that an earlier release's instructions put there. Before you
 remove one, check every file in it. On a host:
 
 ```sh
-sudo find "$dir" -type f -exec sh -c 'for f; do echo "== $f"; varlatchd admin kek verify --file "$f" </dev/null; echo "exit status $?"; done' sh {} +
+sudo find "$dir" -type f -exec sh -c 'for f; do echo "== $f"; if varlatchd admin kek verify --file "$f" </dev/null; then s=0; else s=$?; fi; echo "exit status $s"; done' sh {} +
 ```
 
 In the image, give the directory to the image's user so the one-off
@@ -280,13 +283,14 @@ container can read it, then check each file:
 sudo chown -R 65532:65532 "$dir"
 sudo find "$dir" -type f -printf '%P\n' | while IFS= read -r f; do
   echo "== $f"
-  docker run --rm --user 65532:65532 --network none --read-only \
+  if docker run --rm --user 65532:65532 --network none --read-only \
     -v /srv/varlatch/data:/var/lib/varlatch \
     -v /srv/varlatch/keys:/keys:ro \
     -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
     -v "$dir":/rec:ro \
     ghcr.io/varlatch/varlatchd@sha256:<deployed-digest> admin kek verify --file "/rec/$f" </dev/null
-  echo "exit status $?"
+  then s=0; else s=$?; fi
+  echo "exit status $s"
 done
 ```
 
@@ -585,7 +589,13 @@ an archive made under version M needs). When it passes, install it into your hos
 mode of `root-kek`, under the name the step you are following asks for (for
 the recovery steps below, `/srv/varlatch/keys/root-kek-next.restore`, a
 working copy of this procedure; for a name that may already hold a key,
-first see [Before you write over a key file](#before-you-write-over-a-key-file)):
+first see [Before you write over a key file](#before-you-write-over-a-key-file)).
+The staging name must not exist yet: an earlier recovery may have left a
+key there, and it may be the only copy. If `sudo ls -l
+/srv/varlatch/keys/root-kek-next.restore` shows a file, move it into this
+recovery directory first (`sudo mv -n /srv/varlatch/keys/root-kek-next.restore
+"$dir/root-kek-next.restore.earlier"`, then check that `ls` no longer shows
+it); the recovery directory's check before removal accounts for it:
 
 ```sh
 sudo install -m 400 -o 65532 -g 65532 "$dir/out/root-kek" /srv/varlatch/keys/root-kek-next.restore
@@ -742,7 +752,17 @@ sudo varlatchd admin kek rotate abort
 
   3. Stage version N from escrow in a new file next to `root-kek-next`,
      `/etc/varlatch/root-kek-next.restore`, with the same mode and owner
-     (`0600`, `root:root`), using your escrow method:
+     (`0600`, `root:root`). That name must not exist yet: an earlier
+     recovery may have left a key there, and it may be the only copy. If
+     `sudo ls -l /etc/varlatch/root-kek-next.restore` shows a file, move it
+     into this recovery directory first, then check that `ls` no longer
+     shows it (step 8 checks it before anything is removed):
+
+     ```sh
+     sudo mv -n /etc/varlatch/root-kek-next.restore "$dir/root-kek-next.restore.earlier"
+     ```
+
+     Then stage it using your escrow method:
      - Plain copy: copy your escrowed 64-hex key into the recovery
        directory as `$dir/root-kek-vN.escrow` (mode `0600`). It is a working
        copy: never move the original, and keep it in your escrow storage,
@@ -874,7 +894,12 @@ sudo varlatchd admin kek rotate abort
 
   - Step 2: `sudo install -m 600 -o root -g root /srv/varlatch/keys/root-kek-next "$dir/root-kek-next.changed"`
     (after the same `dir=$(sudo mktemp -d ...)`).
-  - Step 3: put the key to stage in `$dir/out/root-kek` first, and check it
+  - Step 3: as on a host, the staging name
+    `/srv/varlatch/keys/root-kek-next.restore` must not exist yet: if
+    `sudo ls -l` shows it, move it into the recovery directory first
+    (`sudo mv -n /srv/varlatch/keys/root-kek-next.restore "$dir/root-kek-next.restore.earlier"`,
+    then check that `ls` no longer shows it). Put the key to stage in
+    `$dir/out/root-kek` first, and check it
     there before you install it. For a plain copy:
     `sudo install -d -m 700 -o 65532 -g 65532 "$dir/out"` and
     `sudo install -m 400 -o 65532 -g 65532 "$dir/root-kek-vN.escrow" "$dir/out/root-kek"`
