@@ -27,11 +27,30 @@ type KeyAccess struct {
 // and lists; refused says nothing, since a key that reads without listing
 // is refused too).
 func (s *Service) KeyAccess(ctx context.Context) KeyAccess {
+	return s.KeyAccessFor(ctx, "")
+}
+
+// KeyAccessFor is KeyAccess targeting archiveID when non-empty (falling back
+// to the newest delivered archive, then an absent key).
+func (s *Service) KeyAccessFor(ctx context.Context, archiveID string) KeyAccess {
 	client, d, err := s.client()
 	if err != nil {
 		return KeyAccess{Detail: "the destination's key cannot be used: " + err.Error()}
 	}
 	yes, no := true, false
+	if archiveID != "" {
+		if key, err := backup.ObjectKey(d, archiveID); err == nil {
+			access, err := client.ReadAccess(ctx, key)
+			switch {
+			case err != nil:
+				return KeyAccess{Detail: "asking the destination failed" + backup.StorageErrorDetail(err)}
+			case access == backup.Readable:
+				return KeyAccess{Reads: &yes, Detail: "the key read the metadata of " + key}
+			case access == backup.ReadRefused:
+				return KeyAccess{Reads: &no, Detail: "the key may not read " + key}
+			}
+		}
+	}
 	st, err := backup.ReadStatus(s.dir, s.o.Now())
 	if err == nil {
 		for _, a := range st.Archives { // newest first

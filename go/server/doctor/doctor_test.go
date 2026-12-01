@@ -141,9 +141,10 @@ func TestHealthyInstallation(t *testing.T) {
 	}
 }
 
-// The remote copy's check: a host that never made one (its key may only
-// upload) says so and passes, as no check there could clear a warning; once
-// one was made, an old or failed one is a problem.
+// The remote copy's check: a delivered archive whose remote copy has never
+// been checked fails backups.status as an advisory (not mandatory) naming
+// verify-remote; an old or failed check is also an advisory failure; a
+// passing check within 30 days passes.
 func TestRemoteCopyUnchecked(t *testing.T) {
 	f := newFixture(t, "")
 	hour := f.now.Add(-time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
@@ -156,17 +157,33 @@ func TestRemoteCopyUnchecked(t *testing.T) {
 		}
 	}
 	record(nil)
-	if c := checkOf(t, f.run(t), "backups.status"); c.Status != Pass || !strings.Contains(c.Detail, "no remote copy was ever checked from this host") || strings.Contains(c.Detail, "30 days") {
+	rep := f.run(t)
+	if rep.Failed() {
+		t.Errorf("unchecked remote copy caused mandatory failure: %+v", rep)
+	}
+	if c := checkOf(t, rep, "backups.status"); c.Status != Fail || c.Class != Advisory || !strings.Contains(c.Detail, backup.NoRemoteCheckYet) || !strings.Contains(c.Remedy, "varlatch admin backup verify-remote") {
 		t.Errorf("never checked: %+v", c)
 	}
 	old := f.now.Add(-31 * 24 * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
 	record(&backup.Verification{Integrity: true, Compatibility: true, KeyMatch: true, TargetRelease: "0.50.0", CheckedAt: old})
-	if c := checkOf(t, f.run(t), "backups.status"); c.Status != Fail || !strings.Contains(c.Detail, "No remote copy has passed") {
+	rep = f.run(t)
+	if rep.Failed() {
+		t.Errorf("stale remote copy caused mandatory failure: %+v", rep)
+	}
+	if c := checkOf(t, rep, "backups.status"); c.Status != Fail || c.Class != Advisory || !strings.Contains(c.Detail, "No remote copy has passed") {
 		t.Errorf("checked long ago: %+v", c)
 	}
 	record(&backup.Verification{TargetRelease: "0.50.0", CheckedAt: hour})
-	if c := checkOf(t, f.run(t), "backups.status"); c.Status != Fail || !strings.Contains(c.Detail, "failed retrieval and verification") {
+	rep = f.run(t)
+	if rep.Failed() {
+		t.Errorf("failed remote copy caused mandatory failure: %+v", rep)
+	}
+	if c := checkOf(t, rep, "backups.status"); c.Status != Fail || c.Class != Advisory || !strings.Contains(c.Detail, "failed retrieval and verification") {
 		t.Errorf("failed: %+v", c)
+	}
+	record(&backup.Verification{Integrity: true, Compatibility: true, KeyMatch: true, TargetRelease: "0.50.0", CheckedAt: hour})
+	if c := checkOf(t, f.run(t), "backups.status"); c.Status != Pass {
+		t.Errorf("passing remote check: %+v", c)
 	}
 }
 

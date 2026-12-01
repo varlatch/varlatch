@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/backups"
@@ -104,7 +105,8 @@ type hostEnv struct {
 }
 
 type controlRequest struct {
-	Args []string `json:"args"`
+	Args            []string            `json:"args"`
+	ReadCredentials *backup.Credentials `json:"readCredentials,omitempty"`
 }
 
 type controlResponse struct {
@@ -193,9 +195,12 @@ func (c *controlServer) handle(ctx context.Context, conn *net.UnixConn) {
 	if err := json.NewDecoder(io.LimitReader(conn, 2<<20)).Decode(&req); err != nil || len(req.Args) == 0 {
 		return
 	}
+	if req.ReadCredentials != nil {
+		defer req.ReadCredentials.Clear()
+	}
 	_ = conn.SetDeadline(time.Now().Add(commandTimeout(req.Args)))
 	var stdout, stderr bytes.Buffer
-	status := runHost(ctx, c.env, req.Args, &stdout, &stderr)
+	status := runHostWith(ctx, c.env, req.Args, req.ReadCredentials, &stdout, &stderr)
 	_ = json.NewEncoder(conn).Encode(controlResponse{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), Status: status})
 }
 
@@ -215,6 +220,12 @@ func controlAnswers(dir string, timeout time.Duration) bool {
 // under the lock, else not at all. args[0] is the command, configDir the
 // configuration file's directory.
 func route(cfg *config.Config, configDir string, args []string, stdout, stderr io.Writer) int {
+	return routeWith(cfg, configDir, args, nil, stdout, stderr)
+}
+
+// routeWith is route carrying optional one-time credentials for this call
+// alone (sent over the control socket, never written or logged).
+func routeWith(cfg *config.Config, configDir string, args []string, creds *backup.Credentials, stdout, stderr io.Writer) int {
 	what := "varlatchd admin " + args[0]
 	owner, id, err := checkClientDir(cfg.DataDir, os.Getuid())
 	if err != nil {
@@ -224,7 +235,7 @@ func route(cfg *config.Config, configDir string, args []string, stdout, stderr i
 	if uc, status := daemonConn(cfg, owner, what, stderr); status != ExitOK {
 		return status
 	} else if uc != nil {
-		return viaSocket(uc, what, args, stdout, stderr)
+		return viaSocketWith(uc, what, args, creds, stdout, stderr)
 	}
 	// The lock comes first, as the TypeScript admin CLI takes its operator
 	// lease before it reads the gate: flock needs varlatchd.lock to exist
@@ -256,7 +267,7 @@ func route(cfg *config.Config, configDir string, args []string, stdout, stderr i
 	if fileOnly(args) {
 		env := &hostEnv{cfg: cfg, admission: maintenance.Open(cfg.DataDir, nil), log: slog.New(slog.NewTextHandler(stderr, nil))}
 		env.backups = newBackups(env)
-		return runHost(context.Background(), env, args, stdout, stderr)
+		return runHostWith(context.Background(), env, args, creds, stdout, stderr)
 	}
 	// Mid-upgrade the database may be away, or one an undo discards.
 	if err := upgradeOver(configDir); err != nil {
@@ -269,7 +280,11 @@ func route(cfg *config.Config, configDir string, args []string, stdout, stderr i
 			fmt.Fprintf(stderr, "%s: %s\n", what, MaintenanceRefusal)
 			return ExitFailure
 		case args[0] == "backup":
-			fmt.Fprintf(stderr, "%s %s: %s\n", what, args[1], backups.ErrMaintenance.Error())
+			if len(args) > 1 && args[1] == "verify-remote" {
+				fmt.Fprintf(stderr, "%s %s: %s\n", what, args[1], backups.ErrMaintenanceRemote.Error())
+			} else {
+				fmt.Fprintf(stderr, "%s %s: %s\n", what, args[1], backups.ErrMaintenance.Error())
+			}
 			return ExitFailure
 		}
 	}
@@ -283,7 +298,7 @@ func route(cfg *config.Config, configDir string, args []string, stdout, stderr i
 		return status
 	}
 	defer env.store.Close()
-	return runHost(context.Background(), env, args, stdout, stderr)
+	return runHostWith(context.Background(), env, args, creds, stdout, stderr)
 }
 
 // daemonConn is a connection to the varlatchd answering on the data
@@ -318,9 +333,13 @@ func fileOnly(args []string) bool {
 }
 
 func viaSocket(conn *net.UnixConn, what string, args []string, stdout, stderr io.Writer) int {
+	return viaSocketWith(conn, what, args, nil, stdout, stderr)
+}
+
+func viaSocketWith(conn *net.UnixConn, what string, args []string, creds *backup.Credentials, stdout, stderr io.Writer) int {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(commandTimeout(args)))
-	if err := json.NewEncoder(conn).Encode(controlRequest{Args: args}); err != nil {
+	if err := json.NewEncoder(conn).Encode(controlRequest{Args: args, ReadCredentials: creds}); err != nil {
 		fmt.Fprintf(stderr, "%s: the control socket: %v\n", what, err)
 		return ExitFailure
 	}

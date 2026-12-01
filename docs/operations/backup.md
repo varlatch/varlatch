@@ -35,8 +35,9 @@ says how to keep the copies.
 ## Create and verify
 
 ```sh
-sudo varlatch admin backup run      # make, check and deliver a backup now
-sudo varlatch admin backup status   # every archive, and the warnings
+sudo varlatch admin backup run            # make, check and deliver a backup now
+sudo varlatch admin backup verify-remote  # download and verify a remote copy
+sudo varlatch admin backup status         # every archive, and the warnings
 ```
 
 `run` prints the archive's path, what each check found, how long the
@@ -77,8 +78,8 @@ settings**, for Installation Admins) show the same warnings:
 - no archive within 48 hours;
 - the newest archive was not delivered to a destination, or did not pass
   its checks;
-- a remote copy failed its check, or, once one was checked, none passed
-  within 30 days;
+- no remote copy has been checked yet, a remote copy failed its check, or
+  none passed within 30 days;
 - a Root KEK version that archives need had no successful check within 30
   days.
 
@@ -198,12 +199,59 @@ stay there: Varlatch deletes nothing at a destination. Add a rule that
 expires incomplete multipart uploads, and never one that could remove the
 newest archive. A bucket on the same disk is no second place.
 
-`sudo varlatchd admin backup run --json --verify-remote` makes a backup,
-then downloads its uploaded copy and checks that it is that archive, whole,
-and opens with the Root KEK. It needs a key that may read: run it at least
-every 30 days with one. A key that only uploads cannot check the copy, so
-until a first check was made there is no warning about it, and `varlatch
-doctor` says that none was made.
+### Verify the remote copy (every 30 days)
+
+Uploading an archive does not prove that the bucket kept it intact and
+readable. Check a remote copy at least every 30 days:
+
+```sh
+sudo varlatch admin backup verify-remote
+```
+
+In a container deployment (Docker or Coolify), run it with an interactive
+terminal inside the container:
+
+```sh
+docker exec -it <container> varlatchd admin backup verify-remote
+```
+
+By default, `verify-remote` checks the newest delivered archive of the live
+database. Pass `--archive <id>` to check a specific archive, and `--json` for
+structured output.
+
+When your destination uses a write-only key (recommended), supply a separate
+read-only bucket key for that single check:
+
+- **Interactive prompt (recommended on a host or container):** when standard
+  input is a terminal and you do not pass `--read-credentials-file`,
+  `verify-remote` checks with one `HEAD` whether the destination's key is
+  upload-only. If it is, or if you pass `--ask`, it prompts for the read key ID
+  and secret without echoing them. Paste them from your password manager.
+- **One-time credentials file:** pass `--read-credentials-file <file>`, using
+  the same JSON format as `writeCredentialsFile`. The host command reads the
+  file as root before dropping privileges, refusing non-regular files (such as
+  FIFOs), files readable or writable by group or others (require `chmod 0600`),
+  and files larger than 16 KiB. Remove the temporary file once the check ends.
+- **Together with a fresh backup:**
+  `sudo varlatchd admin backup run --json --verify-remote --read-credentials-file <file>`
+  (or via `varlatch admin backup run`) creates a backup, uploads it with the
+  write key, and verifies the uploaded copy with the read key.
+
+The host command passes the read key to `varlatchd` over its Unix control
+socket for that one call only. `varlatchd` never writes, logs, stores, or
+echoes the read key. Without a read key (for example when the destination's
+key can also read, or non-interactively without `--read-credentials-file`),
+`verify-remote` uses the destination's configured key.
+
+Before downloading, `varlatchd` checks that the data volume has enough free
+space for the downloaded archive, its decrypted copy, and its unpacked
+database (plus a 64 MiB margin), and refuses before starting a download if not.
+Every attempted remote check is recorded in the archive's status record,
+including failed retrievals (such as 404, a rejected key, or an archive-ID
+mismatch), so `backup status`, the dashboard, and `varlatch doctor` report it.
+While archives have been delivered and no remote copy has been checked yet,
+`backup status` warns and `varlatch doctor` reports an advisory failure until a
+remote check passes.
 
 A bucket behind a private certificate authority needs that authority among
 the [certificates the server trusts](../reference/outbound-policy.md#a-private-certificate-authority).
@@ -214,20 +262,32 @@ A backup needs only to **write** under its prefix: `PutObject`, the
 multipart calls (`CreateMultipartUpload`, `UploadPart`,
 `CompleteMultipartUpload`), and `AbortMultipartUpload` on failure. Give the
 server a key of its own, as narrow as the provider allows, so a compromised
-host cannot list or delete existing archives.
+host cannot list, read, or delete existing archives.
 
-A destination has one key, and the server uses it for everything. So choose:
+Keep a **separate read-only key** off the host (for example in a password
+manager) for restores and for periodic remote checks with
+`sudo varlatch admin backup verify-remote`. Choose between:
 
-- **A key that may write only (recommended).** A compromised host cannot
-  read archives, but the server cannot download one either: `test-bucket`
-  then reports that retention and recoverability could not be checked, and
-  the status keeps the warning that no remote copy was verified within 30
-  days. Check archives from another machine instead, with a read key and a
+- **A write-only key on the host + an off-host read-only key (recommended).**
+  A compromised host cannot read older archives. Run
+  `sudo varlatch admin backup verify-remote` every 30 days and enter the
+  read-only key when prompted (it is never kept on the host). `test-bucket`
+  reports that retention and recoverability could not be checked with the
+  write-only key; verify retention in your bucket settings and run a periodic
   [restore rehearsal](#rehearse-a-restore).
 - **A key that may also read** (`GetObject`, `GetObjectVersion` and
-  `GetObjectRetention`) under the prefix. `test-bucket` and the remote
-  check then work. Archives are encrypted with the backup key, so a copy
-  stolen from the bucket opens only with that key.
+  `GetObjectRetention`) under the prefix. `test-bucket` and non-interactive
+  remote checks then work without a separate key. Archives are encrypted with
+  the backup key, so a copy stolen from the bucket opens only with that key.
+
+#### Creating a read-only bucket key
+
+Grant only read permissions scoped to the backup bucket and prefix, never
+write or delete:
+
+- **Backblaze B2:** `b2 key create --bucket YOUR-BUCKET --name-prefix production/ varlatch-backup-verify readFiles` (see the [B2 setup guide](backup-b2.md)).
+- **AWS S3 and MinIO:** allow only `s3:GetObject`, `s3:GetObjectVersion`, and `s3:GetObjectRetention` on `arn:aws:s3:::YOUR-BUCKET/production/*`.
+- **Scaleway Object Storage:** create an IAM application with `ObjectStorageObjectsRead` and scope its bucket policy to `s3:GetObject` on `YOUR-BUCKET/production/*`.
 
 Why write-only: the bucket key sits on the host's disk, and so does the
 backup key (`/etc/varlatch/backup-key`). Whoever gets a copy of that disk

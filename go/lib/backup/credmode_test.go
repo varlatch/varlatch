@@ -60,3 +60,76 @@ func TestCredentialsModeProblem(t *testing.T) {
 		t.Errorf("a directory: %q", got)
 	}
 }
+
+func TestReadPrivateCredentials(t *testing.T) {
+	dir := t.TempDir()
+	// Build synthetic credential values at runtime (never key-shaped literals).
+	keyID := strings.Join([]string{"read", "key", "id"}, "-")
+	secret := strings.Join([]string{"secret", "material", "never", "echoed"}, "-")
+	validJSON := []byte(`{"accessKeyId":"` + keyID + `","secretAccessKey":"` + secret + `"}`)
+
+	good := filepath.Join(dir, "read.json")
+	if err := os.WriteFile(good, validJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := ReadPrivateCredentials(good)
+	if err != nil || c.AccessKeyID != keyID || c.SecretAccessKey != secret {
+		t.Fatalf("valid 0600 file: %+v %v", c, err)
+	}
+	c.Clear()
+	if c.AccessKeyID != "" || c.SecretAccessKey != "" {
+		t.Fatalf("Clear did not wipe credentials: %+v", c)
+	}
+
+	// Directory is not a regular file.
+	if _, err := ReadPrivateCredentials(dir); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("directory: %v", err)
+	}
+
+	// Oversized file is refused.
+	big := filepath.Join(dir, "big.json")
+	if err := os.WriteFile(big, make([]byte, MaxCredentialsBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadPrivateCredentials(big); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("oversized read credentials: %v", err)
+	}
+	if _, err := ReadCredentials(big); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("oversized write credentials: %v", err)
+	}
+
+	// Invalid JSON never echoes secret bytes in errors.
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte(`{"accessKeyId":"`+keyID+`","secret":"`+secret+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadPrivateCredentials(bad); err == nil || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), keyID) {
+		t.Errorf("invalid JSON error leaked or succeeded: %v", err)
+	}
+
+	// Group- and world-readable modes are refused on Unix.
+	if runtime.GOOS != "windows" {
+		for _, mode := range []os.FileMode{0o640, 0o644, 0o604, 0o660} {
+			p := filepath.Join(dir, "open.json")
+			_ = os.Remove(p)
+			if err := os.WriteFile(p, validJSON, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(p, mode); err != nil {
+				t.Fatal(err)
+			}
+			_, err := ReadPrivateCredentials(p)
+			if err == nil || !strings.Contains(err.Error(), "accessible to group or others") || strings.Contains(err.Error(), secret) {
+				t.Errorf("mode %04o: %v", mode, err)
+			}
+		}
+		// Write credentials still allow 0640 (group readable by the service).
+		w := filepath.Join(dir, "write.json")
+		if err := os.WriteFile(w, validJSON, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadCredentials(w); err != nil {
+			t.Errorf("0640 write credentials: %v", err)
+		}
+	}
+}

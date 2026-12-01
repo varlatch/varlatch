@@ -888,11 +888,6 @@ func backupsStatus(in Inputs) Check {
 		c.Status, c.Detail = Unknown, "the backups' status cannot be read: "+oneLine(err.Error())
 		return c
 	}
-	unchecked := ""
-	if st.RemoteUnchecked() {
-		unchecked = "; no remote copy was ever checked from this host (with a key that may read: sudo varlatchd admin backup run --json --verify-remote)"
-	}
-	st = st.WithoutRemoteCheck()
 	var problems []string
 	if cfg.BackupDestinationsFile == "" {
 		problems = append(problems, "no destination: archives stay on this host, lost with it")
@@ -903,6 +898,14 @@ func backupsStatus(in Inputs) Check {
 		detail := strings.Join(problems, "; ")
 		if byVersion != "" {
 			detail += "; " + byVersion
+		}
+		if cfg.BackupDestinationsFile != "" && len(problems) == 1 && (problems[0] == backup.NoRemoteCheckYet || problems[0] == backup.NoRemoteCheck) {
+			verifyCmd := "`sudo varlatch admin backup verify-remote`"
+			if keyenv.InImage() {
+				verifyCmd = "`docker exec -it <container> varlatchd admin backup verify-remote`"
+			}
+			c.Status, c.Detail, c.Remedy = Fail, detail, "Run "+verifyCmd+" with a key that can read the bucket"
+			return c
 		}
 		c.Status, c.Detail, c.Remedy = Fail, detail, "See `varlatchd admin backup status`; "+remedy
 		return c
@@ -915,7 +918,7 @@ func backupsStatus(in Inputs) Check {
 				break
 			}
 		}
-		detail := fmt.Sprintf("%d archives; the newest %s, %s%s", n, newest.ArchiveID, newest.CreatedAt, unchecked)
+		detail := fmt.Sprintf("%d archives; the newest %s, %s", n, newest.ArchiveID, newest.CreatedAt)
 		if byVersion != "" {
 			detail += "; " + byVersion
 		}

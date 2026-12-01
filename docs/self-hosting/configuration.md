@@ -201,7 +201,10 @@ Older ones are removed there, never at a destination.
 
 An absolute path to the file that lists your buckets
 ([S3-compatible destinations](../operations/backup.md#s3-compatible-destinations)).
-Unset, archives stay on this host.
+Unset, archives stay on this host. Each destination configures only an upload
+key on disk; remote copies are checked on demand with
+`sudo varlatch admin backup verify-remote` using a one-time read key that is
+never stored.
 
 ### `backup_destination`
 

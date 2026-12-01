@@ -453,7 +453,7 @@ func TestUpload(t *testing.T) {
 		t.Errorf("%+v", res)
 	}
 	st, _ := s.Status()
-	if d := st.Archives[0].Delivery; d == nil || d.UploadedAt != res.Delivery.UploadedAt || len(st.Warnings) != 0 || !st.RemoteUnchecked() {
+	if d := st.Archives[0].Delivery; d == nil || d.UploadedAt != res.Delivery.UploadedAt || !slices.Equal(st.Warnings, []string{backup.NoRemoteCheckYet}) {
 		t.Errorf("%+v %q", d, st.Warnings)
 	}
 
@@ -941,6 +941,263 @@ func TestVerifyRemote(t *testing.T) {
 				t.Errorf("the download is left: %s", e.Name())
 			}
 		}
+	}
+}
+
+// authS3 enforces separate upload-only and read-only keys (matching SigV4
+// Credential=<keyID>/...), counts GET requests, and optionally pauses a GET
+// so tests can inspect maintenance admission while a download is in flight.
+type authS3 struct {
+	mu       sync.Mutex
+	objects  map[string][]byte
+	writeKey string
+	readKey  string
+	gets     int
+	onGet    func()
+}
+
+func (s *authS3) callerKey(r *http.Request) string {
+	auth := r.Header.Get("Authorization")
+	_, rest, ok := strings.Cut(auth, "Credential=")
+	if !ok {
+		return ""
+	}
+	key, _, _ := strings.Cut(rest, "/")
+	return key
+}
+
+func (s *authS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	key := s.callerKey(r)
+	switch r.Method {
+	case http.MethodPut:
+		if key != s.writeKey {
+			w.WriteHeader(403)
+			io.WriteString(w, `<?xml version="1.0"?><Error><Code>AccessDenied</Code><Message>write denied</Message></Error>`)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		s.mu.Lock()
+		s.objects[r.URL.Path] = b
+		s.mu.Unlock()
+		w.Header().Set("ETag", `"etag"`)
+		w.WriteHeader(200)
+	case http.MethodGet, http.MethodHead:
+		s.mu.Lock()
+		s.gets++
+		hook := s.onGet
+		s.mu.Unlock()
+		if hook != nil && r.Method == http.MethodGet {
+			hook()
+		}
+		if key == s.writeKey {
+			w.WriteHeader(403)
+			io.WriteString(w, `<?xml version="1.0"?><Error><Code>AccessDenied</Code><Message>upload-only key</Message></Error>`)
+			return
+		}
+		if key != s.readKey {
+			w.WriteHeader(403)
+			io.WriteString(w, `<?xml version="1.0"?><Error><Code>InvalidAccessKeyId</Code><Message>unknown key</Message></Error>`)
+			return
+		}
+		s.mu.Lock()
+		b, ok := s.objects[r.URL.Path]
+		s.mu.Unlock()
+		if !ok {
+			w.WriteHeader(404)
+			io.WriteString(w, `<?xml version="1.0"?><Error><Code>NoSuchKey</Code><Message>missing</Message></Error>`)
+			return
+		}
+		w.Header().Set("ETag", `"etag"`)
+		w.WriteHeader(200)
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(b)
+		}
+	default:
+		w.WriteHeader(400)
+	}
+}
+
+// VerifyRemoteWith: separate upload-only and read-only keys, default archive
+// selection (newest delivered of the live database's lifecycle), recording
+// every failed retrieval (403, 404, rejected key), free-space refusal before
+// download, and maintenance admission (gate refusal + Busy while running).
+func TestVerifyRemoteWithReadKeyAndGuards(t *testing.T) {
+	f := newFixture(t)
+	writeID := strings.Join([]string{"upload", "only", "key"}, "-")
+	writeSecret := strings.Join([]string{"upload", "secret", "val"}, "-")
+	readID := strings.Join([]string{"read", "only", "key"}, "-")
+	readSecret := strings.Join([]string{"read", "secret", "never", "echoed"}, "-")
+
+	fake := &authS3{objects: map[string][]byte{}, writeKey: writeID, readKey: readID}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+
+	conf := filepath.Join(f.dir, "conf")
+	if err := os.Mkdir(conf, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conf, "destinations.json"), []byte(`{"offsite":{"endpoint":"`+srv.URL+`","region":"us-east-1","bucket":"b","writeCredentialsFile":"write.json"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conf, "write.json"), []byte(`{"accessKeyId":"`+writeID+`","secretAccessKey":"`+writeSecret+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.cfg.BackupDestinationsFile = filepath.Join(conf, "destinations.json")
+	admission := maintenance.Open(f.dir, nil)
+	s := f.service(func(o *Options) { o.Admission = admission })
+
+	// No delivered archive yet -> ErrNoDeliveredArchive.
+	if _, err := s.VerifyRemoteWith(context.Background(), "", nil); !errors.Is(err, ErrNoDeliveredArchive) {
+		t.Fatalf("no delivered archive: %v", err)
+	}
+
+	// Upload one archive with the upload-only key.
+	up, err := s.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// KeyAccess detects the write key is upload-only.
+	if ka := s.KeyAccess(context.Background()); ka.Reads == nil || *ka.Reads {
+		t.Fatalf("KeyAccess on upload-only key: %+v", ka)
+	}
+	// Status immediately warns that no remote copy has been checked yet.
+	if st, err := s.Status(); err != nil || !slices.Contains(st.Warnings, backup.NoRemoteCheckYet) {
+		t.Fatalf("status before remote check: %+v %v", st.Warnings, err)
+	}
+
+	// Verify with the upload-only key (nil readCreds) fails cleanly and
+	// records the failed retrieval in the archive's status record.
+	f.add(time.Minute)
+	rres, err := s.VerifyRemoteWith(context.Background(), "", nil)
+	if err == nil || rres.ArchiveID != up.ArchiveID || rres.Verification.Integrity || rres.Error == "" {
+		t.Fatalf("upload-only key verify: %+v %v", rres, err)
+	}
+	if st, _ := s.Status(); !slices.Contains(st.Warnings, "Remote copy of "+up.ArchiveID+" failed retrieval and verification") {
+		t.Errorf("status after upload-only failure: %q", st.Warnings)
+	}
+
+	// Verify with the read-only key succeeds, records passing verification,
+	// clears the warning, and never puts the secret in output.
+	f.add(time.Minute)
+	readCreds := &backup.Credentials{AccessKeyID: readID, SecretAccessKey: readSecret}
+	rres, err = s.VerifyRemoteWith(context.Background(), "", readCreds)
+	if err != nil || rres.ArchiveID != up.ArchiveID || !rres.Verification.Integrity || !rres.Verification.Compatibility || !rres.Verification.KeyMatch {
+		t.Fatalf("read-only key verify: %+v %v", rres, err)
+	}
+	if st, _ := s.Status(); len(st.Warnings) != 0 {
+		t.Errorf("warnings after passing remote check: %q", st.Warnings)
+	}
+
+	// Rejected key records failure and never leaks the secret in error text.
+	f.add(time.Minute)
+	badSecret := strings.Join([]string{"bad", "secret", "must", "not", "leak"}, "-")
+	badCreds := &backup.Credentials{AccessKeyID: "unknown-key", SecretAccessKey: badSecret}
+	if _, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, badCreds); err == nil || strings.Contains(err.Error(), badSecret) {
+		t.Fatalf("rejected key: %v", err)
+	}
+	if st, _ := s.Status(); !slices.Contains(st.Warnings, "Remote copy of "+up.ArchiveID+" failed retrieval and verification") {
+		t.Errorf("status after rejected key: %q", st.Warnings)
+	}
+
+	// Restore passing state, then delete the remote object (404 NoSuchKey)
+	// and verify the 404 is recorded as a failed remote check.
+	f.add(time.Minute)
+	if _, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readCreds); err != nil {
+		t.Fatal(err)
+	}
+	f.add(time.Minute)
+	keyPath := "/b/varlatch/" + up.ArchiveID + ".vltbak"
+	fake.mu.Lock()
+	savedObj := fake.objects[keyPath]
+	delete(fake.objects, keyPath)
+	fake.mu.Unlock()
+	if _, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readCreds); err == nil || !strings.Contains(err.Error(), "NoSuchKey") {
+		t.Fatalf("404 retrieval: %v", err)
+	}
+	if st, _ := s.Status(); !slices.Contains(st.Warnings, "Remote copy of "+up.ArchiveID+" failed retrieval and verification") {
+		t.Errorf("status after 404: %q", st.Warnings)
+	}
+	fake.mu.Lock()
+	fake.objects[keyPath] = savedObj
+	fake.mu.Unlock()
+
+	// Free-space refusal happens before any S3 GET and does not overwrite
+	// the recorded remote verification.
+	f.add(time.Minute)
+	if _, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readCreds); err != nil {
+		t.Fatal(err)
+	}
+	getsBefore := fake.gets
+	lowSpace := f.service(func(o *Options) {
+		o.Admission = admission
+		o.FreeSpace = func(string) (int64, error) { return 1 << 20, nil }
+	})
+	var rse *RemoteSpaceError
+	if _, err := lowSpace.VerifyRemoteWith(context.Background(), up.ArchiveID, readCreds); !errors.As(err, &rse) {
+		t.Fatalf("free-space refusal: %v", err)
+	}
+	if fake.gets != getsBefore {
+		t.Errorf("download attempted despite low free space: gets %d -> %d", getsBefore, fake.gets)
+	}
+	if st, _ := s.Status(); len(st.Warnings) != 0 {
+		t.Errorf("free-space refusal overwrote passing status: %q", st.Warnings)
+	}
+
+	// Maintenance admission: refused while a gate is open.
+	gate, err := admission.Begin(time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readCreds); !errors.Is(err, ErrMaintenanceRemote) {
+		t.Fatalf("during maintenance gate: %v", err)
+	}
+	if err := admission.End(gate.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Maintenance admission: counted in admission.Busy() while running.
+	inGet := make(chan struct{})
+	releaseGet := make(chan struct{})
+	fake.mu.Lock()
+	fake.onGet = func() {
+		close(inGet)
+		<-releaseGet
+	}
+	fake.mu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readCreds)
+		done <- err
+	}()
+	<-inGet
+	if busy := admission.Busy(); busy != 1 {
+		t.Errorf("admission.Busy() during remote verify = %d, want 1", busy)
+	}
+	close(releaseGet)
+	if err := <-done; err != nil {
+		t.Fatalf("admitted remote verify: %v", err)
+	}
+	if busy := admission.Busy(); busy != 0 {
+		t.Errorf("admission.Busy() after remote verify = %d, want 0", busy)
+	}
+	fake.mu.Lock()
+	fake.onGet = nil
+	fake.mu.Unlock()
+
+	// Default archive picks the newest delivered archive of the live
+	// database's lifecycle, ignoring an earlier lifecycle's archive.
+	f.add(time.Minute)
+	earlierID := "00000000-0000-4000-8000-000000000099"
+	if err := backup.SaveStatus(f.dir, backup.StatusRecord{
+		ArchiveID: earlierID, InstallationID: "inst_other", CreatedAt: f.now.Add(time.Hour).UTC().Format("2006-01-02T15:04:05.000Z"),
+		Release: "0.54.1", RequiredKeyVersions: []int{1},
+		Verification: up.Verification, Delivery: &backup.Delivery{Destination: "offsite", UploadedAt: up.CreatedAt},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rres, err = s.VerifyRemoteWith(context.Background(), "", readCreds)
+	if err != nil || rres.ArchiveID != up.ArchiveID {
+		t.Fatalf("default archive picked wrong lifecycle: %+v %v", rres, err)
 	}
 }
 

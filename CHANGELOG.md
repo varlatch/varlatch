@@ -44,6 +44,29 @@ and it closes the window for migrating back to the TypeScript server.**
   memberships, invitations, removals and the authority recorded at a
   removal accept `viewer`. The tables are rebuilt with every row, index
   and foreign key kept.
+- **Off-site backup verification with a one-time read key.**
+  `varlatch admin backup verify-remote` (and `varlatchd admin backup
+  verify-remote`) downloads and verifies the newest delivered archive of
+  the live database (or `--archive <id>`) using a bucket read key supplied
+  for that single call, without storing the key on the host. Supply it
+  interactively on a terminal (prompted with no echo when `--ask` is
+  passed or when the destination's configured key is upload-only) or with
+  `--read-credentials-file <file>` (read as root, regular file only, mode
+  `0600`, max 16 KiB, non-blocking open to refuse FIFOs). `varlatchd admin
+  backup run --json --verify-remote` and `varlatch admin backup run` also
+  accept `--read-credentials-file <file>`. `varlatchd` receives the read
+  key over its Unix control socket for that one call only and never
+  writes, logs, or echoes it. Remote verification checks free space on the
+  data volume before downloading, runs as its own admitted work under
+  maintenance admission, and records every outcome (including failed
+  retrievals such as 404, rejected keys, or archive-ID mismatches) in the
+  archive's status record.
+- **Visible warning for unchecked off-site backups.** When archives have
+  been delivered and no remote copy has been checked yet, `backup status`
+  and the dashboard now warn (`No remote copy has been checked yet: run
+  varlatch admin backup verify-remote with a key that can read the
+  bucket`) instead of hiding the warning. `varlatch doctor` reports it as
+  an advisory failure (`backups.status`), never a mandatory failure.
 
 ### Upgrading
 

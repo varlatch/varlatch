@@ -181,3 +181,55 @@ func TestStatusCountsOnlyTheLiveDatabasesArchives(t *testing.T) {
 		t.Fatal("Holds by installation")
 	}
 }
+
+func TestStatusRemoteVerificationWarnings(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	iso := func(d time.Duration) string { return now.Add(d).Format("2006-01-02T15:04:05.000Z") }
+	checked := &Verification{Integrity: true, Compatibility: true, KeyMatch: true, CheckedAt: iso(-time.Hour), TargetRelease: "0.54.1"}
+	id := "00000000-0000-4000-8000-000000000010"
+
+	// Delivered with no remote check yet: visible warning naming the command.
+	rec := StatusRecord{
+		ArchiveID: id, InstallationID: "inst_a", CreatedAt: iso(-time.Hour), Release: "0.54.1",
+		RequiredKeyVersions: []int{1}, Verification: checked,
+		Delivery: &Delivery{Destination: "offsite", UploadedAt: iso(-time.Hour)},
+	}
+	if err := SaveStatus(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	st, err := ReadStatus(dir, now)
+	if err != nil || !slices.Contains(st.Warnings, NoRemoteCheckYet) || !strings.Contains(NoRemoteCheckYet, "varlatch admin backup verify-remote") {
+		t.Fatalf("unchecked remote warning missing: %+v %v", st.Warnings, err)
+	}
+
+	// Passing check within 30 days clears the warning.
+	rec.Delivery.RemoteVerification = checked
+	if err := SaveStatus(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	st, err = ReadStatus(dir, now)
+	if err != nil || len(st.Warnings) != 0 {
+		t.Fatalf("passing remote check kept warnings: %+v %v", st.Warnings, err)
+	}
+
+	// Passing check 31 days ago warns with NoRemoteCheck.
+	rec.Delivery.RemoteVerification = &Verification{Integrity: true, Compatibility: true, KeyMatch: true, CheckedAt: iso(-31 * 24 * time.Hour), TargetRelease: "0.54.1"}
+	if err := SaveStatus(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	st, err = ReadStatus(dir, now)
+	if err != nil || !slices.Contains(st.Warnings, NoRemoteCheck) {
+		t.Fatalf("stale remote check warning missing: %+v %v", st.Warnings, err)
+	}
+
+	// Failed remote check warns of the failed retrieval and verification.
+	rec.Delivery.RemoteVerification = &Verification{TargetRelease: "0.54.1", CheckedAt: iso(-10 * time.Minute)}
+	if err := SaveStatus(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	st, err = ReadStatus(dir, now)
+	if err != nil || !slices.Contains(st.Warnings, "Remote copy of "+id+" failed retrieval and verification") {
+		t.Fatalf("failed remote check warning missing: %+v %v", st.Warnings, err)
+	}
+}

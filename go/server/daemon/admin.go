@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/keyenv"
@@ -66,11 +67,11 @@ func admin(args []string, stdout, stderr io.Writer) int {
 	conformance := sub == "conformance-probe" && conformanceProbe != nil ||
 		sub == "conformance-fixture" && conformanceFixture != nil
 	operator := sub == "security" || sub == "unfreeze"
-	backup := sub == "backup" || sub == "maintenance"
+	isBackup := sub == "backup" || sub == "maintenance"
 	keys := sub == "kek" || sub == "custody"
 	move := isMoveCommand(sub) || sub == "config"
 	hold := sub == "restore"
-	if sub != "bootstrap" && sub != "recover" && sub != "outbound" && sub != "audit-export" && sub != "tailnet" && sub != "doctor" && sub != "bootstrap-status" && sub != "schema" && sub != "migrate" && sub != "certificate" && sub != "status" && sub != "release-check" && sub != "upgrade-request" && sub != "changes" && !conformance && !operator && !backup && !keys && !move && !hold {
+	if sub != "bootstrap" && sub != "recover" && sub != "outbound" && sub != "audit-export" && sub != "tailnet" && sub != "doctor" && sub != "bootstrap-status" && sub != "schema" && sub != "migrate" && sub != "certificate" && sub != "status" && sub != "release-check" && sub != "upgrade-request" && sub != "changes" && !conformance && !operator && !isBackup && !keys && !move && !hold {
 		return adminUsage(stderr, "unknown command "+sub)
 	}
 	// The one probe that needs no installation: nothing stands in front
@@ -196,7 +197,7 @@ func admin(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, msg)
 			return 64
 		}
-	case backup:
+	case isBackup:
 		if _, msg := backupArgs(sub, rest); msg != "" {
 			fmt.Fprintln(stderr, msg)
 			return 64
@@ -237,6 +238,23 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stderr, "varlatchd admin %s: %s\n", sub, err.Error())
 		return ExitFailure
+	}
+	// Read any one-time --read-credentials-file as root before becomeOwner
+	// drops privileges, then strip the flag so the daemon receives only the
+	// credentials over the control socket for this single call.
+	var readCreds *backup.Credentials
+	if sub == "backup" && len(rest) > 0 && (rest[0] == "verify-remote" || rest[0] == "run") {
+		credFile, stripped := stripBackupReadCredsFlag(rest)
+		if credFile != "" {
+			c, err := backup.ReadPrivateCredentials(credFile)
+			if err != nil {
+				fmt.Fprintf(stderr, "varlatchd admin backup %s: %s\n", rest[0], err.Error())
+				return ExitFailure
+			}
+			readCreds = &c
+			defer readCreds.Clear()
+			rest = stripped
+		}
 	}
 	if status, started := withRootsOutput(cfg, sub, rest, stdout, stderr); started {
 		return status
@@ -290,6 +308,10 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		return runDoctor(cfg, path, asJSON, stdout, stderr)
 	case sub == "backup" && rest[0] == "restore":
 		return restoreOffline(cfg, filepath.Dir(path), rest[1:], stdout, stderr)
+	case sub == "backup" && rest[0] == "verify-remote":
+		return runBackupVerifyRemote(cfg, filepath.Dir(path), rest, readCreds, stdout, stderr)
+	case sub == "backup" && rest[0] == "run":
+		return routeWith(cfg, filepath.Dir(path), append([]string{sub}, rest...), readCreds, stdout, stderr)
 	case sub == "schema":
 		return runSchema(cfg, rest, stdout, stderr)
 	case sub == "migrate" && (rest[0] == "open" || rest[0] == "barrier" || rest[0] == "release"):
@@ -318,7 +340,7 @@ var adminAsRoot = func() bool { return os.Geteuid() == 0 }
 func adminUsage(stderr io.Writer, msg string) int {
 	fmt.Fprintf(stderr, "varlatchd admin: %s\nUsage: varlatchd admin bootstrap [--cli-credential] [--name <name>] [--revoke-unused] | varlatchd admin bootstrap-status | "+
 		"varlatchd admin recover --identity <id> [--enable] | --new-admin [--cli-credential] [--name <name>] [--revoke-unused] | "+
-		"varlatchd admin security reset ... | varlatchd admin unfreeze ... | varlatchd admin backup run|status|restore|test-bucket | varlatchd admin restore status|resume | varlatchd admin maintenance begin|end|status | "+
+		"varlatchd admin security reset ... | varlatchd admin unfreeze ... | varlatchd admin backup run|verify-remote|status|restore|test-bucket | varlatchd admin restore status|resume | varlatchd admin maintenance begin|end|status | "+
 		"varlatchd admin kek verify|export|restore|split|combine|relabel|rotate | varlatchd admin custody attest|status | varlatchd admin outbound check | "+
 		"varlatchd admin audit-export discard-plan --export <id> --reason <expired|unsupported-format> | varlatchd admin tailnet repin [--yes [--adopt] [--offer <token>]] [--json] | "+
 		"varlatchd admin schema status|upgrade [--json] [--database <file>] | varlatchd admin doctor [--json] | varlatchd admin certificate issuances [--all] [--json]|record --attempts <json> | "+
@@ -499,6 +521,10 @@ func writes(sub string) bool {
 // gate or job, and is counted until it ends; while a gate is open it is
 // refused, as the TypeScript admin CLI refuses it.
 func runHost(ctx context.Context, env *hostEnv, args []string, stdout, stderr io.Writer) int {
+	return runHostWith(ctx, env, args, nil, stdout, stderr)
+}
+
+func runHostWith(ctx context.Context, env *hostEnv, args []string, readCreds *backup.Credentials, stdout, stderr io.Writer) int {
 	sub, rest := args[0], args[1:]
 	// The node's handoff commands write no installation data, and run under
 	// the migration's gate, which they are part of.
@@ -518,7 +544,7 @@ func runHost(ctx context.Context, env *hostEnv, args []string, stdout, stderr io
 	case sub == "security" || sub == "unfreeze":
 		return runOperator(ctx, env, sub, rest, stdout, stderr)
 	case sub == "backup" || sub == "maintenance":
-		return runBackupCommand(ctx, env, sub, rest, stdout, stderr)
+		return runBackupCommand(ctx, env, sub, rest, readCreds, stdout, stderr)
 	case sub == "restore":
 		return runHold(ctx, env, rest, stdout, stderr)
 	case sub == "custody":

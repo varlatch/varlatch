@@ -168,11 +168,7 @@ func (s *Service) Status() (backup.Status, error) {
 	if err != nil {
 		return backup.Status{}, err
 	}
-	st, err := backup.ReadStatusFor(s.dir, s.o.Now(), life)
-	if err != nil {
-		return backup.Status{}, err
-	}
-	return st.WithoutRemoteCheck(), nil
+	return backup.ReadStatusFor(s.dir, s.o.Now(), life)
 }
 
 // lifecycle is the live database's (backup.Lifecycle): its installation
@@ -232,12 +228,14 @@ type Result struct {
 
 // Errors a run refuses with before it writes anything.
 var (
-	ErrRunning     = errors.New("Another backup is running")
-	ErrMaintenance = errors.New("Installation maintenance is active; no backup was taken")
-	ErrNoKey       = errors.New("No Backup Encryption Key is configured (backup_key_file); no backup was taken")
-	ErrRotation    = errors.New("Root KEK rotation is incomplete")
-	ErrRewraps     = errors.New("Key rotation has unverified rewraps outstanding")
-	ErrCanary      = errors.New("The loaded Root KEK does not open the snapshot's canary")
+	ErrRunning            = errors.New("Another backup is running")
+	ErrMaintenance        = errors.New("Installation maintenance is active; no backup was taken")
+	ErrMaintenanceRemote  = errors.New("Installation maintenance is active; remote verification was not run")
+	ErrNoDeliveredArchive = errors.New("No delivered archive exists for this installation: run `varlatchd admin backup run` with a destination first")
+	ErrNoKey              = errors.New("No Backup Encryption Key is configured (backup_key_file); no backup was taken")
+	ErrRotation           = errors.New("Root KEK rotation is incomplete")
+	ErrRewraps            = errors.New("Key rotation has unverified rewraps outstanding")
+	ErrCanary             = errors.New("The loaded Root KEK does not open the snapshot's canary")
 )
 
 // SpaceError is a data directory without room for a run.
@@ -247,6 +245,16 @@ type SpaceError struct {
 
 func (e *SpaceError) Error() string {
 	return fmt.Sprintf("The data directory has %s free and a backup needs %s (the snapshot, the archive and its check); no backup was taken", size(e.Available), size(e.Need))
+}
+
+// RemoteSpaceError is a data directory without room to download and unpack
+// a remote archive for verification.
+type RemoteSpaceError struct {
+	Need, Available int64
+}
+
+func (e *RemoteSpaceError) Error() string {
+	return fmt.Sprintf("The data directory has %s free and verifying the remote copy needs %s (the download, its decrypted copy and its unpacked database); no download was started", size(e.Available), size(e.Need))
 }
 
 func size(n int64) string {
@@ -263,6 +271,13 @@ const spaceMargin = 64 << 20
 // it is compressed, but what a database holds sealed compresses little.
 // (doctor's disk.free counts the snapshot only.)
 func RequiredSpace(dbBytes int64) int64 { return 3*dbBytes + spaceMargin }
+
+// RequiredRemoteSpace is the free space a remote verification needs on the
+// data volume: the downloaded archive, its decrypted pack alongside it, and
+// the unpacked database, plus spaceMargin.
+func RequiredRemoteSpace(downloadBytes, unpackedBytes int64) int64 {
+	return 2*downloadBytes + unpackedBytes + spaceMargin
+}
 
 // Run takes one backup now.
 func (s *Service) Run(ctx context.Context) (Result, error) {
@@ -825,67 +840,186 @@ func (s *Service) HasDestination() bool {
 	return s.o.Config.BackupDestinationsFile != "" && s.o.Config.BackupDestination != ""
 }
 
+// RemoteResult is what a remote verification checked and recorded.
+type RemoteResult struct {
+	ArchiveID    string              `json:"archiveId"`
+	Destination  string              `json:"destination"`
+	Verification backup.Verification `json:"verification"`
+	Error        string              `json:"error,omitempty"`
+}
+
+// clientWith makes a client for the configured destination using readCreds
+// when non-nil, else the destination's write key (s.client).
+func (s *Service) clientWith(readCreds *backup.Credentials) (*backup.Client, backup.Destination, error) {
+	if readCreds == nil {
+		return s.client()
+	}
+	cfg := s.o.Config
+	d, err := backup.ReadDestination(cfg.BackupDestinationsFile, cfg.BackupDestination)
+	if err != nil {
+		return nil, d, err
+	}
+	return backup.NewClient(d, *readCreds, s.o.HTTPClient), d, nil
+}
+
+// checkRemoteSpace checks that the data volume has room for the downloaded
+// archive, its decrypted pack and its unpacked database, and returns the
+// maximum download size that fits within that headroom.
+func (s *Service) checkRemoteSpace(backupsDir, id string, record *backup.StatusRecord) (int64, error) {
+	var dbBytes int64
+	for _, suffix := range []string{"", "-wal"} {
+		if st, err := os.Stat(s.o.Config.DatabasePath() + suffix); err == nil {
+			dbBytes += st.Size()
+		}
+	}
+	var downloadEst, unpackedEst int64
+	if st, err := os.Stat(filepath.Join(backupsDir, id+".vltbak")); err == nil && st.Size() > 0 {
+		downloadEst = st.Size()
+	}
+	if record.Capture != nil && record.Capture.DumpBytes > 0 {
+		unpackedEst = record.Capture.DumpBytes
+	}
+	if downloadEst == 0 {
+		if unpackedEst > 0 {
+			downloadEst = unpackedEst
+		} else {
+			downloadEst = dbBytes
+		}
+	}
+	if unpackedEst == 0 {
+		unpackedEst = max(downloadEst, dbBytes)
+	}
+	avail, err := s.o.FreeSpace(backupsDir)
+	if err != nil {
+		return 0, fmt.Errorf("cannot read the data directory's free space: %w", err)
+	}
+	need := RequiredRemoteSpace(downloadEst, unpackedEst)
+	if avail < need {
+		return 0, &RemoteSpaceError{Need: need, Available: avail}
+	}
+	headroom := (avail - unpackedEst - spaceMargin) / 2
+	return min(int64(backup.MaxBytes+1<<20), headroom), nil
+}
+
 // VerifyRemote downloads the archive id's uploaded copy from the
-// configured destination, opens it and checks it as the run checked the
-// local one (integrity: it opens and is the archive id; this release restores it, the Root KEK opens its
-// canaries), and records the result as its delivery's remote
-// verification. The download is removed after. An archive with no
-// recorded upload is refused.
+// configured destination using the destination's own key, opens it and
+// checks it as the run checked the local one, and records the result as
+// its delivery's remote verification.
 func (s *Service) VerifyRemote(ctx context.Context, id string) (backup.Verification, error) {
+	res, err := s.VerifyRemoteWith(ctx, id, nil)
+	return res.Verification, err
+}
+
+// VerifyRemoteWith downloads the archive id's uploaded copy (or, when id is
+// empty, the newest delivered archive of the live database's lifecycle)
+// from the configured destination using readCreds (or the destination's
+// write key when readCreds is nil), checks it as VerifyRemote does, and
+// records every outcome -- including failed retrievals -- in the archive's
+// status record. It runs as its own admitted work under maintenance
+// admission and checks free space before downloading.
+func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readCreds *backup.Credentials) (RemoteResult, error) {
 	if !s.HasDestination() {
-		return backup.Verification{}, ErrNoDestination
+		return RemoteResult{}, ErrNoDestination
 	}
 	// Never beside a run, whose clean removes a .remote-<id> left by a
 	// killed verification.
 	if !s.running.TryLock() {
-		return backup.Verification{}, ErrRunning
+		return RemoteResult{}, ErrRunning
 	}
 	defer s.running.Unlock()
-	st, err := backup.ReadStatus(s.dir, s.o.Now())
+	// Admitted on its own under maintenance admission so a migration drain
+	// or upgrade gate sees it while it downloads, checks and writes status.
+	if s.o.Admission != nil {
+		leave, ok := s.o.Admission.Enter()
+		if !ok {
+			return RemoteResult{}, ErrMaintenanceRemote
+		}
+		defer leave()
+	}
+	life, err := s.lifecycle(ctx)
 	if err != nil {
-		return backup.Verification{}, err
+		return RemoteResult{}, err
+	}
+	st, err := backup.ReadStatusFor(s.dir, s.o.Now(), life)
+	if err != nil {
+		return RemoteResult{}, err
 	}
 	var record *backup.StatusRecord
-	for i := range st.Archives {
-		if st.Archives[i].ArchiveID == id {
-			record = &st.Archives[i]
+	if id == "" {
+		live := life.At(s.o.Now())
+		for i := range st.Archives { // newest first
+			if live.Holds(st.Archives[i]) && st.Archives[i].Delivery != nil {
+				record = &st.Archives[i]
+				id = record.ArchiveID
+				break
+			}
 		}
-	}
-	if record == nil || record.Delivery == nil {
-		return backup.Verification{}, fmt.Errorf("the archive %s has no recorded upload: there is no remote copy to verify", id)
+		if record == nil {
+			return RemoteResult{}, ErrNoDeliveredArchive
+		}
+	} else {
+		for i := range st.Archives {
+			if st.Archives[i].ArchiveID == id {
+				record = &st.Archives[i]
+				break
+			}
+		}
+		if record == nil || record.Delivery == nil {
+			return RemoteResult{}, fmt.Errorf("the archive %s has no recorded upload: there is no remote copy to verify", id)
+		}
 	}
 	bek, err := s.bek()
 	if err != nil {
-		return backup.Verification{}, err
+		return RemoteResult{}, err
 	}
 	defer bek.Clear()
-	client, d, err := s.client()
+	client, d, err := s.clientWith(readCreds)
 	if err != nil {
-		return backup.Verification{}, err
+		return RemoteResult{}, err
 	}
 	key, err := backup.ObjectKey(d, id)
 	if err != nil {
-		return backup.Verification{}, err
+		return RemoteResult{}, err
 	}
-	work := filepath.Join(s.dir, Dir, ".remote-"+id)
+	backupsDir := filepath.Join(s.dir, Dir)
+	if err := os.MkdirAll(backupsDir, 0o700); err != nil {
+		return RemoteResult{}, err
+	}
+	maxDownload, err := s.checkRemoteSpace(backupsDir, id, record)
+	if err != nil {
+		return RemoteResult{}, err
+	}
+	work := filepath.Join(backupsDir, ".remote-"+id)
 	_ = os.RemoveAll(work) // a killed verification's
 	if err := os.Mkdir(work, 0o700); err != nil {
-		return backup.Verification{}, err
+		return RemoteResult{}, err
 	}
 	defer os.RemoveAll(work)
+	res := RemoteResult{ArchiveID: id, Destination: record.Delivery.Destination}
 	downloaded := filepath.Join(work, id+".vltbak")
-	if _, err := client.Download(ctx, key, downloaded); err != nil {
-		return backup.Verification{}, err
+	if _, err := client.DownloadMax(ctx, key, downloaded, maxDownload); err != nil {
+		if ctx.Err() != nil {
+			return RemoteResult{}, ctx.Err()
+		}
+		v := backup.Verification{TargetRelease: buildinfo.Version, CheckedAt: iso(s.o.Now())}
+		record.Delivery.RemoteVerification = &v
+		res.Verification = v
+		res.Error = err.Error()
+		if saveErr := backup.SaveStatus(s.dir, *record); saveErr != nil {
+			return res, fmt.Errorf("%w (and the failed remote check could not be recorded: %v)", err, saveErr)
+		}
+		return res, err
 	}
 	v, err := s.verify(ctx, id, downloaded, bek, work, &backup.KeyCache{}, true)
 	if err != nil {
-		return v, err
+		return RemoteResult{}, err
 	}
 	record.Delivery.RemoteVerification = &v
+	res.Verification = v
 	if err := backup.SaveStatus(s.dir, *record); err != nil {
-		return v, fmt.Errorf("the archive %s's remote copy was verified, but the result could not be recorded: %w", id, err)
+		return res, fmt.Errorf("the archive %s's remote copy was verified, but the result could not be recorded: %w", id, err)
 	}
-	return v, nil
+	return res, nil
 }
 
 // retain keeps the newest backup_keep of Go's own archives (by their status

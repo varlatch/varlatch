@@ -52,6 +52,20 @@ type Credentials struct {
 	SessionToken    string `json:"sessionToken,omitempty"`
 }
 
+// Clear drops references to credential fields.
+func (c *Credentials) Clear() {
+	if c == nil {
+		return
+	}
+	c.AccessKeyID = ""
+	c.SecretAccessKey = ""
+	c.SessionToken = ""
+}
+
+// MaxCredentialsBytes bounds a credentials JSON file so a huge file or
+// special device cannot exhaust memory.
+const MaxCredentialsBytes = 16 << 10
+
 // ReadDestination reads one destination from a destinations file, with
 // the schema's defaults (prefix "varlatch/", path-style addressing).
 func ReadDestination(path, name string) (Destination, error) {
@@ -108,17 +122,81 @@ func ReadDestination(path, name string) (Destination, error) {
 	return d, nil
 }
 
-// ReadCredentials reads a credentials file.
-func ReadCredentials(path string) (Credentials, error) {
-	raw, err := preread.ReadFile(path)
-	if err != nil {
-		return Credentials{}, err
-	}
+// ParseCredentials decodes a credentials JSON object. It never includes key
+// bytes or raw file text in any error.
+func ParseCredentials(raw []byte) (Credentials, error) {
 	var c Credentials
 	if decodeExact(raw, &c) != nil || c.AccessKeyID == "" || c.SecretAccessKey == "" {
 		return Credentials{}, &Error{"The credentials file is not valid"}
 	}
 	return c, nil
+}
+
+// ReadCredentials reads a credentials file (such as writeCredentialsFile),
+// refusing non-regular files (including FIFOs, opened non-blockingly) and
+// files larger than MaxCredentialsBytes.
+func ReadCredentials(path string) (Credentials, error) {
+	var f *os.File
+	var err error
+	if kept, kerr, ok := preread.Kept(path); ok {
+		f, err = kept, kerr
+	} else {
+		f, err = openCredentialsNoBlock(path)
+	}
+	if err != nil {
+		return Credentials{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return Credentials{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Credentials{}, &Error{fmt.Sprintf("The credentials file %s is not a regular file", path)}
+	}
+	if info.Size() > MaxCredentialsBytes {
+		return Credentials{}, &Error{fmt.Sprintf("The credentials file %s is larger than %d bytes", path, MaxCredentialsBytes)}
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, MaxCredentialsBytes+1))
+	defer clear(raw)
+	if err != nil {
+		return Credentials{}, err
+	}
+	if len(raw) > MaxCredentialsBytes {
+		return Credentials{}, &Error{fmt.Sprintf("The credentials file %s is larger than %d bytes", path, MaxCredentialsBytes)}
+	}
+	return ParseCredentials(raw)
+}
+
+// ReadPrivateCredentials reads a one-time read credentials file supplied on
+// the command line: opened non-blockingly so a FIFO cannot block, judged by
+// fstat to be a regular file not accessible to group or others on Unix, and
+// bounded to MaxCredentialsBytes.
+func ReadPrivateCredentials(path string) (Credentials, error) {
+	f, err := openCredentialsNoBlock(path)
+	if err != nil {
+		return Credentials{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return Credentials{}, err
+	}
+	if why := privateCredentialsModeProblem(path, info); why != "" {
+		return Credentials{}, &Error{why}
+	}
+	if info.Size() > MaxCredentialsBytes {
+		return Credentials{}, &Error{fmt.Sprintf("The read credentials file %s is larger than %d bytes", path, MaxCredentialsBytes)}
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, MaxCredentialsBytes+1))
+	defer clear(raw)
+	if err != nil {
+		return Credentials{}, err
+	}
+	if len(raw) > MaxCredentialsBytes {
+		return Credentials{}, &Error{fmt.Sprintf("The read credentials file %s is larger than %d bytes", path, MaxCredentialsBytes)}
+	}
+	return ParseCredentials(raw)
 }
 
 // ObjectKey is an archive's object name: the prefix, with one slash, and
@@ -255,19 +333,34 @@ func md5Of(r io.Reader) (string, error) {
 // Download writes the object at key to output, a new file (mode 0600);
 // returns the object's version.
 func (c *Client) Download(ctx context.Context, key, output string) (string, error) {
+	return c.DownloadMax(ctx, key, output, MaxBytes+1<<20)
+}
+
+// DownloadMax is Download of an object of at most max bytes: a larger object
+// is refused before or during transfer and the partial file is removed.
+func (c *Client) DownloadMax(ctx context.Context, key, output string, max int64) (string, error) {
 	got, err := c.s3.GetObject(ctx, &s3.GetObjectInput{Bucket: &c.bucket, Key: &key})
 	if err != nil {
 		return "", &Error{"Remote archive retrieval failed" + StorageErrorDetail(err)}
 	}
 	defer got.Body.Close()
+	if got.ContentLength != nil && *got.ContentLength > max {
+		return "", &Error{"Remote archive retrieval failed: the object is larger than allowed"}
+	}
 	out, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
 	}
-	if _, err := io.Copy(out, got.Body); err != nil {
+	n, err := io.Copy(out, io.LimitReader(got.Body, max+1))
+	if err != nil {
 		out.Close()
 		os.Remove(output)
 		return "", &Error{"Remote archive retrieval failed" + StorageErrorDetail(err)}
+	}
+	if n > max {
+		out.Close()
+		os.Remove(output)
+		return "", &Error{"Remote archive retrieval failed: the object is larger than allowed"}
 	}
 	if err := out.Close(); err != nil {
 		os.Remove(output)

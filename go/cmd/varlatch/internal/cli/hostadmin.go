@@ -33,7 +33,8 @@ import (
 // difference, go/README.md: the TypeScript usage is a Compose
 // installation's), and what a usage error adds.
 const adminUsage = `Usage:
-  varlatch admin backup run [--json]
+  varlatch admin backup run [--json [--verify-remote [--read-credentials-file <file>]]]
+  varlatch admin backup verify-remote [--archive <id>] [--read-credentials-file <file>] [--ask] [--json]
   varlatch admin backup status
   varlatch admin backup test-bucket [--json]
   varlatch admin backup restore --in <archive> [--backup-key-file <file>] [--check [--opens] [--json]]
@@ -56,14 +57,16 @@ const AdminHelp = adminUsage
 // adminForm is one `varlatch admin` form: its words, the options it takes
 // (with a value or not), and whether varlatchd always answers it in JSON.
 type adminForm struct {
-	words    []string
-	options  map[string]bool // option -> takes a value
-	operands int             // positional arguments after the words
-	json     bool            // varlatchd's answer is always a JSON document
+	words       []string
+	options     map[string]bool // option -> takes a value
+	operands    int             // positional arguments after the words
+	json        bool            // varlatchd's answer is always a JSON document
+	interactive bool            // attach stdin and stream stderr prompts live
 }
 
 var adminForms = []adminForm{
-	{words: []string{"backup", "run"}, options: map[string]bool{"--json": false}},
+	{words: []string{"backup", "run"}, options: map[string]bool{"--json": false, "--verify-remote": false, "--read-credentials-file": true}},
+	{words: []string{"backup", "verify-remote"}, options: map[string]bool{"--archive": true, "--read-credentials-file": true, "--ask": false, "--json": false}, interactive: true},
 	{words: []string{"backup", "status"}, json: true},
 	{words: []string{"backup", "test-bucket"}, options: map[string]bool{"--json": false}},
 	{words: []string{"backup", "restore"}, options: map[string]bool{"--in": true, "--backup-key-file": true, "--check": false, "--opens": false, "--json": false}},
@@ -353,6 +356,9 @@ func isCredentialVariable(name string) bool {
 // fail-safe (RedactValue), any other output and every line on stderr
 // through the fail-safe. Its exit status is the command's.
 func (r *Run) runVarlatchd(form adminForm, args []string, config string) error {
+	if form.interactive {
+		return r.runVarlatchdInteractive(form, args, config)
+	}
 	answer, said, code, err := r.varlatchd("varlatch admin", args, config)
 	if err != nil {
 		return err
@@ -362,6 +368,77 @@ func (r *Run) runVarlatchd(form adminForm, args []string, config string) error {
 	}
 	if err := r.warnLines(said); err != nil {
 		return err
+	}
+	if code != 0 {
+		return ExitWith(code)
+	}
+	return nil
+}
+
+// runVarlatchdInteractive runs a varlatchd host command with stdin attached
+// and stderr streamed live through the fail-safe (Run.ask), so hidden
+// terminal prompts appear before varlatchd waits on stdin.
+func (r *Run) runVarlatchdInteractive(form adminForm, args []string, config string) error {
+	const prefix = "varlatch admin"
+	path, err := r.locateVarlatchd(prefix)
+	if err != nil {
+		return err
+	}
+	if config != "" {
+		args = append(slices.Clone(args), "--config", config)
+	}
+	cmd := exec.Command(path, args...)
+	cmd.Env = hostCredentials(varlatchdEnviron(r), config, asRoot())
+	cmd.Stdin = r.Stdin
+	outPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return Fail(prefix+": could not run "+path+": "+err.Error(), ExitUnavailable)
+	}
+	errPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return Fail(prefix+": could not run "+path+": "+err.Error(), ExitUnavailable)
+	}
+	if err := cmd.Start(); err != nil {
+		return Fail(prefix+": could not run "+path+": "+err.Error(), ExitUnavailable)
+	}
+	errDone := make(chan error, 1)
+	go func() {
+		buf := make([]byte, 4096)
+		var writeErr error
+		for {
+			n, rerr := errPipe.Read(buf)
+			if n > 0 && writeErr == nil {
+				writeErr = r.ask(string(buf[:n]))
+			}
+			if rerr != nil {
+				break
+			}
+		}
+		errDone <- writeErr
+	}()
+	answer, _ := io.ReadAll(outPipe)
+	streamErr := <-errDone
+	waitErr := cmd.Wait()
+	code := 0
+	if waitErr != nil {
+		var exit *exec.ExitError
+		if !errors.As(waitErr, &exit) {
+			return Fail(prefix+": could not run "+path+": "+waitErr.Error(), ExitUnavailable)
+		}
+		if code = exit.ExitCode(); code < 0 {
+			code = ExitFailure
+		}
+	}
+	if streamErr != nil {
+		return streamErr
+	}
+	if err := r.showVarlatchd(form, args, answer); err != nil {
+		return err
+	}
+	if code == ExitConfig && runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		if err := r.warn(prefix + ": the installation's configuration, data directory and control socket are its service's; run this as root (sudo " + prefix + " ...)"); err != nil {
+			return err
+		}
 	}
 	if code != 0 {
 		return ExitWith(code)

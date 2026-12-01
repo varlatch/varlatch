@@ -7,17 +7,23 @@ package daemon
 import (
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/envelope"
+	"github.com/varlatch/varlatch/go/server/backups"
 )
 
 var archiveCreated = regexp.MustCompile(`^Archive created: (\S+) \(([0-9a-f-]{36})\)\nSnapshot \d+\.\d s, sealing \d+\.\d s, \d+\.\d MiB sealed as \d+\.\d MiB; checks: integrity true, compatibility true, Root KEK match true\.\n$`)
@@ -251,5 +257,255 @@ func TestWritingCommandsRefusedDuringMaintenance(t *testing.T) {
 	}
 	if got := files(); got != "varlatchd.lock" {
 		t.Errorf("after the lease ended the data directory holds %q", got)
+	}
+}
+
+type daemonAuthS3 struct {
+	mu       sync.Mutex
+	objects  map[string][]byte
+	writeKey string
+	readKey  string
+}
+
+func (s *daemonAuthS3) callerKey(r *http.Request) string {
+	_, rest, ok := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+	if !ok {
+		return ""
+	}
+	key, _, _ := strings.Cut(rest, "/")
+	return key
+}
+
+func (s *daemonAuthS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	key := s.callerKey(r)
+	switch r.Method {
+	case http.MethodPut:
+		if key != s.writeKey {
+			w.WriteHeader(403)
+			_, _ = io.WriteString(w, `<?xml version="1.0"?><Error><Code>AccessDenied</Code><Message>write denied</Message></Error>`)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		s.mu.Lock()
+		s.objects[r.URL.Path] = b
+		s.mu.Unlock()
+		w.Header().Set("ETag", `"etag"`)
+		w.WriteHeader(200)
+	case http.MethodGet, http.MethodHead:
+		if key == s.writeKey {
+			w.WriteHeader(403)
+			_, _ = io.WriteString(w, `<?xml version="1.0"?><Error><Code>AccessDenied</Code><Message>upload-only key</Message></Error>`)
+			return
+		}
+		if key != s.readKey {
+			w.WriteHeader(403)
+			_, _ = io.WriteString(w, `<?xml version="1.0"?><Error><Code>InvalidAccessKeyId</Code><Message>unknown key</Message></Error>`)
+			return
+		}
+		s.mu.Lock()
+		b, ok := s.objects[r.URL.Path]
+		s.mu.Unlock()
+		if !ok {
+			w.WriteHeader(404)
+			_, _ = io.WriteString(w, `<?xml version="1.0"?><Error><Code>NoSuchKey</Code><Message>missing</Message></Error>`)
+			return
+		}
+		w.Header().Set("ETag", `"etag"`)
+		w.WriteHeader(200)
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(b)
+		}
+	default:
+		w.WriteHeader(400)
+	}
+}
+
+// TestBackupVerifyRemoteCommand exercises `varlatchd admin backup verify-remote`
+// and `admin backup run --json --verify-remote --read-credentials-file` through
+// a running daemon's control socket and offline: upload-only write key fails
+// and records failure; one-time read key succeeds and clears the warning;
+// world-readable and FIFO credential files are refused; interactive prompting
+// fires for --ask or upload-only keys on a terminal; maintenance blocks it;
+// and secrets never appear in stdout, stderr, or recorded status files.
+func TestBackupVerifyRemoteCommand(t *testing.T) {
+	dir := t.TempDir()
+	bek := filepath.Join(dir, "bek")
+	if err := os.WriteFile(bek, []byte(hex.EncodeToString(envelope.GenerateKey())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeID := strings.Join([]string{"daemon", "write", "key"}, "-")
+	writeSecret := strings.Join([]string{"daemon", "write", "secret", "val"}, "-")
+	readID := strings.Join([]string{"daemon", "read", "key"}, "-")
+	readSecret := strings.Join([]string{"daemon", "read", "secret", "never", "echoed"}, "-")
+
+	fake := &daemonAuthS3{objects: map[string][]byte{}, writeKey: writeID, readKey: readID}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+
+	destFile := filepath.Join(dir, "destinations.json")
+	writeFile := filepath.Join(dir, "write.json")
+	readFile := filepath.Join(dir, "read.json")
+	if err := os.WriteFile(destFile, []byte(`{"offsite":{"endpoint":"`+srv.URL+`","region":"us-east-1","bucket":"b","writeCredentialsFile":"`+writeFile+`"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(writeFile, []byte(`{"accessKeyId":"`+writeID+`","secretAccessKey":"`+writeSecret+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(readFile, []byte(`{"accessKeyId":"`+readID+`","secretAccessKey":"`+readSecret+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	in := newInstall(t, "backup_key_file = "+bek+"\nbackup_interval = off\nbackup_destinations_file = "+destFile+"\nbackup_destination = offsite\n")
+	r := start(t, in)
+	defer r.stop(t)
+
+	noLeak := func(where, out, errOut string) {
+		t.Helper()
+		for _, secret := range []string{readSecret, writeSecret} {
+			if strings.Contains(out, secret) || strings.Contains(errOut, secret) {
+				t.Fatalf("%s leaked secret in output", where)
+			}
+		}
+	}
+
+	// Usage errors exit 64.
+	for _, args := range [][]string{
+		{"backup", "verify-remote", "--ask", "--read-credentials-file", readFile},
+		{"backup", "verify-remote", "--unknown"},
+		{"backup", "run", "--json", "--read-credentials-file", readFile},
+		{"backup", "run", "--verify-remote"},
+		{"backup", "_key-access"},
+	} {
+		if code, _, errOut := runAdmin(t, append(args, "--config", in.conf)...); code != 64 || !strings.Contains(errOut, "Usage: varlatchd admin backup") {
+			t.Errorf("%v: %d %q", args, code, errOut)
+		}
+	}
+
+	// Create and upload one archive with the upload-only key.
+	code, out, errOut := runAdmin(t, "backup", "run", "--json", "--config", in.conf)
+	noLeak("backup run", out, errOut)
+	var runRes backups.Result
+	if code != ExitOK || json.Unmarshal([]byte(out), &runRes) != nil || runRes.Delivery == nil {
+		t.Fatalf("backup run: %d %q %q", code, out, errOut)
+	}
+
+	// Status warns that no remote copy has been checked yet.
+	code, out, errOut = runAdmin(t, "backup", "status", "--config", in.conf)
+	var st backup.Status
+	if code != ExitOK || json.Unmarshal([]byte(out), &st) != nil || !slices.Contains(st.Warnings, backup.NoRemoteCheckYet) {
+		t.Fatalf("status before verify-remote: %d %q %q", code, out, errOut)
+	}
+
+	// Non-interactive verify-remote without read credentials uses write key
+	// (upload-only): fails cleanly, prints JSON result, and records failure.
+	code, out, errOut = runAdmin(t, "backup", "verify-remote", "--json", "--config", in.conf)
+	noLeak("verify-remote upload-only", out, errOut)
+	var rem backups.RemoteResult
+	if code != ExitFailure || json.Unmarshal([]byte(out), &rem) != nil || rem.ArchiveID != runRes.ArchiveID || rem.Verification.Integrity || rem.Error == "" {
+		t.Fatalf("verify-remote with upload-only key: %d %q %q", code, out, errOut)
+	}
+	code, out, _ = runAdmin(t, "backup", "status", "--config", in.conf)
+	if code != ExitOK || json.Unmarshal([]byte(out), &st) != nil || !slices.Contains(st.Warnings, "Remote copy of "+runRes.ArchiveID+" failed retrieval and verification") {
+		t.Fatalf("status after upload-only failure: %d %+v", code, st.Warnings)
+	}
+
+	// Refuse world-readable, group-readable, and FIFO credential files.
+	worldFile := filepath.Join(dir, "world.json")
+	if err := os.WriteFile(worldFile, []byte(`{"accessKeyId":"`+readID+`","secretAccessKey":"`+readSecret+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(worldFile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runAdmin(t, "backup", "verify-remote", "--read-credentials-file", worldFile, "--config", in.conf)
+	noLeak("world-readable creds", out, errOut)
+	if code != ExitFailure || !strings.Contains(errOut, "accessible to group or others") {
+		t.Errorf("world-readable creds: %d %q %q", code, out, errOut)
+	}
+
+	fifo := filepath.Join(dir, "creds.fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runAdmin(t, "backup", "verify-remote", "--read-credentials-file", fifo, "--config", in.conf)
+	noLeak("fifo creds", out, errOut)
+	if code != ExitFailure || !strings.Contains(errOut, "not a regular file") {
+		t.Errorf("fifo creds: %d %q %q", code, out, errOut)
+	}
+
+	// Valid 0600 --read-credentials-file passes over the control socket,
+	// clears the warning, and never prints or stores the secret.
+	code, out, errOut = runAdmin(t, "backup", "verify-remote", "--read-credentials-file", readFile, "--json", "--config", in.conf)
+	noLeak("verify-remote read file", out, errOut)
+	rem = backups.RemoteResult{}
+	if code != ExitOK || json.Unmarshal([]byte(out), &rem) != nil || rem.ArchiveID != runRes.ArchiveID || !rem.Verification.Integrity || !rem.Verification.Compatibility || !rem.Verification.KeyMatch {
+		t.Fatalf("verify-remote with read file: %d %q %q", code, out, errOut)
+	}
+	code, out, _ = runAdmin(t, "backup", "status", "--config", in.conf)
+	if code != ExitOK || json.Unmarshal([]byte(out), &st) != nil || len(st.Warnings) != 0 {
+		t.Fatalf("status after passing verify-remote: %d %+v", code, st.Warnings)
+	}
+	// Ensure status file on disk holds no read secret.
+	rawStatus, err := os.ReadFile(filepath.Join(in.data, backups.Dir, runRes.ArchiveID+".json"))
+	if err != nil || strings.Contains(string(rawStatus), readSecret) || strings.Contains(string(rawStatus), readID) {
+		t.Fatalf("status file leaked read credentials or missing: %v", err)
+	}
+
+	// `backup run --json --verify-remote --read-credentials-file` creates,
+	// uploads with the write key, and verifies remote with the read key.
+	code, out, errOut = runAdmin(t, "backup", "run", "--json", "--verify-remote", "--read-credentials-file", readFile, "--config", in.conf)
+	noLeak("backup run --verify-remote --read-credentials-file", out, errOut)
+	var runVerifyRes backups.Result
+	if code != ExitOK || json.Unmarshal([]byte(out), &runVerifyRes) != nil || runVerifyRes.Delivery == nil || runVerifyRes.Delivery.RemoteVerification == nil || !runVerifyRes.Delivery.RemoteVerification.Integrity {
+		t.Fatalf("backup run --verify-remote --read-credentials-file: %d %q %q", code, out, errOut)
+	}
+
+	// Interactive prompting: --ask without a terminal is refused.
+	origTTY, origPrompt := backupVerifyIsTTY, backupVerifyReadHidden
+	t.Cleanup(func() { backupVerifyIsTTY, backupVerifyReadHidden = origTTY, origPrompt })
+	backupVerifyIsTTY = func(io.Reader) bool { return false }
+	code, out, errOut = runAdmin(t, "backup", "verify-remote", "--ask", "--config", in.conf)
+	if code != ExitFailure || !strings.Contains(errOut, "not a terminal") {
+		t.Errorf("--ask non-tty: %d %q %q", code, out, errOut)
+	}
+
+	// Interactive auto-prompt when stdin is a terminal and the write key is
+	// known to be upload-only (no --ask flag needed).
+	backupVerifyIsTTY = func(io.Reader) bool { return true }
+	var prompts []string
+	backupVerifyReadHidden = func(prompt string, w io.Writer) (string, bool, error) {
+		prompts = append(prompts, prompt)
+		if strings.Contains(prompt, "ID") {
+			return readID, true, nil
+		}
+		return readSecret, true, nil
+	}
+	code, out, errOut = runAdmin(t, "backup", "verify-remote", "--config", in.conf)
+	noLeak("interactive auto-prompt", out, errOut)
+	if code != ExitOK || !strings.Contains(out, "Remote copy verified:") || len(prompts) != 2 || !strings.Contains(errOut, "upload-only") {
+		t.Fatalf("interactive auto-prompt: %d %q %q prompts=%q", code, out, errOut, prompts)
+	}
+
+	// Interactive --ask on a terminal also prompts and verifies cleanly.
+	prompts = nil
+	code, out, errOut = runAdmin(t, "backup", "verify-remote", "--ask", "--archive", runRes.ArchiveID, "--config", in.conf)
+	noLeak("interactive --ask", out, errOut)
+	if code != ExitOK || !strings.Contains(out, runRes.ArchiveID) || len(prompts) != 2 {
+		t.Fatalf("interactive --ask: %d %q %q prompts=%q", code, out, errOut, prompts)
+	}
+
+	// Maintenance gate blocks verify-remote through the running daemon.
+	backupVerifyIsTTY = func(io.Reader) bool { return false }
+	code, out, errOut = runAdmin(t, "maintenance", "begin", "--ttl", "1m", "--config", in.conf)
+	var gate backup.Gate
+	if code != ExitOK || json.Unmarshal([]byte(out), &gate) != nil {
+		t.Fatalf("maintenance begin: %d %q %q", code, out, errOut)
+	}
+	code, _, errOut = runAdmin(t, "backup", "verify-remote", "--read-credentials-file", readFile, "--config", in.conf)
+	if code != ExitFailure || !strings.Contains(errOut, "Installation maintenance is active") {
+		t.Errorf("verify-remote during maintenance: %d %q", code, errOut)
+	}
+	if code, _, errOut := runAdmin(t, "maintenance", "end", gate.ID, "--config", in.conf); code != ExitOK {
+		t.Fatalf("maintenance end: %d %q", code, errOut)
 	}
 }
