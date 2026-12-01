@@ -190,6 +190,26 @@ describe("the signal stream", () => {
     stream.stop();
   });
 
+  it("tells its ready listeners of every ready event, the first one included", () => {
+    const h = harness();
+    const stream = new SignalStream(h.deps);
+    let readies = 0;
+    const off = stream.onReady(() => readies++);
+    stream.start();
+    h.last().emit("ready", {});
+    expect(readies).toBe(1);
+    h.last().fail();
+    h.fire();
+    h.last().emit("ready", {});
+    expect(readies).toBe(2);
+    off();
+    h.last().fail();
+    h.fire();
+    h.last().emit("ready", {});
+    expect(readies).toBe(2);
+    stream.stop();
+  });
+
   it("bounds the backoff", () => {
     for (let i = 0; i < 20; i++) {
       expect(reconnectDelay(i, () => 1)).toBeLessThanOrEqual(36_000);

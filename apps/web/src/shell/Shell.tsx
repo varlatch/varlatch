@@ -23,10 +23,11 @@ import {
 } from "lucide-react";
 import { useSession } from "../lib/session";
 import { useMembershipWatcher } from "../lib/membership";
+import { useRoleView } from "./roleView";
 import { displayEmail } from "../lib/identity";
 import { applyTheme, initialTheme, type Theme } from "../lib/theme";
 import { modKey, useHotkeys } from "../lib/hotkeys";
-import { Avatar, Field, Input, Kbd, cn } from "../components/ui";
+import { Avatar, Field, Input, Kbd, Skeleton, cn } from "../components/ui";
 import { Menu } from "../components/Select";
 import { Dialog } from "../components/Dialog";
 import { Button } from "../components/ui";
@@ -87,6 +88,8 @@ export function Shell() {
   useMembershipWatcher();
   const org = useCurrentOrg();
   const { org: orgParam } = useParams();
+  // The pages of an Organization, built for the caller's role in it (roleView.ts).
+  const view = useRoleView(orgParam);
   const navigate = useNavigate();
   const location = useLocation();
   const notFound = isNotFound(useMatches());
@@ -223,12 +226,29 @@ export function Shell() {
         <div className="mx-auto w-full max-w-[1480px] px-8 pb-24 pt-3.5">
           <DeletionBanner org={orgParam} />
           <FreezeGate org={orgParam} notFound={notFound}>
-            <Outlet />
+            {view.ready ? (
+              <React.Fragment key={view.key}>
+                <Outlet />
+              </React.Fragment>
+            ) : (
+              <PagePending />
+            )}
           </FreezeGate>
         </div>
       </main>
       <CommandPalette />
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+    </div>
+  );
+}
+
+/** While the caller's role in the Organization is read: the pages wait for it. */
+function PagePending() {
+  return (
+    <div data-testid="role-view-pending" aria-busy="true" className="space-y-3 pt-6">
+      <Skeleton className="h-7 w-56" />
+      <Skeleton className="h-4 w-96 max-w-full" />
+      <Skeleton className="h-48 w-full" />
     </div>
   );
 }

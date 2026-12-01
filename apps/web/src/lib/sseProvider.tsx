@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { browserDeps, SignalStream, type InstallationNotice, type SignalDocs, type SignalStreamDeps } from "./sse";
 
 /**
@@ -43,6 +43,14 @@ export function useSseOrgDocs(orgId: string | undefined): SignalDocs {
 export function useSseMeDocs(): SignalDocs {
   const stream = useContext(SseContext);
   return useSyncExternalStore(stream?.subscribe ?? NEVER, stream ? () => stream.meDocs() : NOT_LOADED);
+}
+
+/** Runs `onReady` on every ready event of the stream, the first one included. */
+export function useSseReady(onReady: () => void): void {
+  const stream = useContext(SseContext);
+  const latest = useRef(onReady);
+  latest.current = onReady;
+  useEffect(() => stream?.onReady(() => latest.current()), [stream]);
 }
 
 /** Whether the stream is open. */

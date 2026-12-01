@@ -11,7 +11,8 @@ import { dotenvLine, type ServerItem } from "./model";
  * the caller passes the current object, not the one the dialog opened with.
  * When the environment turns tailnet-only the loaded values are dropped, and
  * a load or an export started before is discarded when it lands, so no file
- * is written from values the dashboard may no longer show.
+ * is written from values the dashboard may no longer show. The same holds
+ * once the dialog is gone from the screen.
  *
  * A tailnet-only environment exports through the tailnet endpoint while
  * this tab is connected, never through the dashboard's origin (ADR-0046);
@@ -63,6 +64,15 @@ export function useExport(
     // object with neither changed keeps what was loaded.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, org, project, key, ready, opts.exportPurpose]);
+
+  // Gone from the screen (the dialog closed, or the Organization's view was
+  // reset for another role): a disclosure still in flight writes no file.
+  useEffect(
+    () => () => {
+      generation.current += 1;
+    },
+    [],
+  );
 
   // A one-time code's seed and an OAuth connection are never exported, and never asked for.
   const secrets = (items ?? []).filter((i) => i.sensitive && !i.totp && !i.oauth);

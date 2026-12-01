@@ -13,7 +13,9 @@ import { useSession } from "./session";
  * organization list and realtime token, cancels and drops everything cached
  * for an organization it lost, revealed values included, and leaves that
  * organization's pages. A realtime token minted before the removal keeps
- * its claim for up to ten minutes; it carries change signals only.
+ * its claim for up to ten minutes; it carries change signals only. A new
+ * role in an organization still listed resets that organization's pages
+ * (shell/roleView.ts).
  */
 
 export interface OrgSummary {
