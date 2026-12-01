@@ -11,6 +11,7 @@ import { PanelSection } from "../../components/Drawer";
 import { CopyButton } from "../../components/CodeBlock";
 import { PlatformLogo } from "../../components/brand-logos";
 import { Avatar, Badge, Button, Skeleton, cn } from "../../components/ui";
+import { useOrganizationPermission } from "../access/shared";
 import { useCapability } from "../projects/hooks";
 import {
   codeLabel,
@@ -22,6 +23,7 @@ import {
   type ServerItem,
 } from "../values/model";
 import type { Disclosed } from "../values/useDisclosure";
+import type { ContractStatus } from "../values/queries";
 import { CodeValue, ConnectionValue, DraftMarker, SecretMask } from "../values/bits";
 import { OAuthPanel } from "../oauth/OAuthPanel";
 import { connectionLabel } from "../oauth/model";
@@ -52,6 +54,7 @@ export function ItemPanelBody({
   name,
   server,
   contract,
+  contractStatus = "ready",
   sensitive,
   state,
   draft,
@@ -70,6 +73,7 @@ export function ItemPanelBody({
   name: string;
   server: ServerItem | undefined;
   contract: ContractItemMeta | undefined;
+  contractStatus?: ContractStatus;
   sensitive: boolean;
   state: CellState;
   draft: Draft | undefined;
@@ -90,22 +94,39 @@ export function ItemPanelBody({
   const kind = draftKind(draft, server);
   const own = server?.source === "self";
   const entryLinks = useCapability("values.entry-links");
+  const contractKnown = contractStatus === "ready" || contractStatus === "none";
   return (
     <>
       {contract?.description ? (
         <p className="-mt-2 text-[13px] text-muted">{contract.description}</p>
+      ) : contractStatus === "denied" ? (
+        <p className="-mt-2 text-[13px] text-muted" data-testid="panel-contract-unreadable">
+          Your access does not include reading the contract.
+        </p>
+      ) : contractStatus === "error" ? (
+        <p className="-mt-2 text-[13px] text-muted" data-testid="panel-contract-error">
+          The contract could not be loaded.
+        </p>
+      ) : contractStatus === "loading" ? (
+        <p className="-mt-2 text-[13px] text-muted" data-testid="panel-contract-loading">
+          Loading contract…
+        </p>
       ) : !contract ? (
         <p className="-mt-2 text-[13px] text-muted">Not in the contract. Values outside the contract are treated as secrets.</p>
       ) : null}
 
       <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
-        <dt className="text-muted">Type</dt>
-        <dd className="font-mono text-[12.5px]">
-          {contract?.type ?? "string"}
-          {contract?.enumValues?.length ? <span className="text-muted"> · {contract.enumValues.join(", ")}</span> : null}
-        </dd>
-        <dt className="text-muted">Required</dt>
-        <dd>{requirednessLabel(contract, env)}</dd>
+        {contractKnown && (
+          <>
+            <dt className="text-muted">Type</dt>
+            <dd className="font-mono text-[12.5px]">
+              {contract?.type ?? "string"}
+              {contract?.enumValues?.length ? <span className="text-muted"> · {contract.enumValues.join(", ")}</span> : null}
+            </dd>
+            <dt className="text-muted">Required</dt>
+            <dd>{requirednessLabel(contract, env)}</dd>
+          </>
+        )}
         {contract?.defaultValue !== undefined && (
           <>
             <dt className="text-muted">Default</dt>
@@ -427,11 +448,13 @@ type AuditEvent = {
 /** Item history: only on servers that can filter the audit log by item. */
 function History({ org, env, name }: { org: string; env: Environment; name: string }) {
   const supported = useCapability("audit.filters");
+  const auditRead = useOrganizationPermission(org, "audit.read");
+  const identityRead = useOrganizationPermission(org, "identity.read");
   const { api } = useSession();
   const now = useNow(60_000);
   const events = useQuery({
     queryKey: ["audit-item", org, env.id, name],
-    enabled: supported,
+    enabled: supported && auditRead !== "denied",
     retry: false,
     queryFn: async () =>
       ((await api.listAuditEvents(org, { item: name, environmentId: env.id, limit: 25 })).items as AuditEvent[])
@@ -441,10 +464,10 @@ function History({ org, env, name }: { org: string; env: Environment; name: stri
   const identities = useQuery({
     queryKey: ["identities", org],
     queryFn: () => api.listIdentities(org),
-    enabled: supported,
+    enabled: supported && auditRead !== "denied" && identityRead !== "denied",
     retry: false,
   });
-  if (!supported) return null;
+  if (!supported || auditRead === "denied") return null;
   const who = (id: string | null | undefined) =>
     (id && identities.data?.items.find((i) => i.id === id)?.name) || (id ? shortId(id) : "Varlatch");
   return (

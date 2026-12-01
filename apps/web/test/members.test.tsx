@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Grant, MemberReview } from "@varlatch/protocol";
+import { VarlatchApiError, type OrgRole } from "@varlatch/sdk";
 
 /**
  * Removing a person, leaving, and demotion in the dashboard (ADR-0052), and
@@ -17,6 +18,7 @@ const fake = vi.hoisted(() => ({
   navigate: vi.fn(),
   accessChanged: vi.fn(),
   toasts: [] as string[],
+  sessionToasts: [] as string[],
   signal: () => {},
   back: () => {},
 }));
@@ -30,11 +32,11 @@ vi.mock("../src/lib/realtime", () => ({
   useLiveUpdatesBack: (fn: () => void) => void (fake.back = fn),
 }));
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)) }));
-vi.mock("../src/components/Toast", () => {
-  const toasts = () => ({ success: (t: string) => fake.toasts.push(t), error: (t: string) => fake.toasts.push(t) });
-  // Leaving an organization says so with a toast that outlives its view.
-  return { useToast: toasts, useSessionToast: toasts };
-});
+vi.mock("../src/components/Toast", () => ({
+  useToast: () => ({ success: (t: string) => fake.toasts.push(t), error: (t: string) => fake.toasts.push(t) }),
+  // Leaving an organization or changing one's own role uses a toast that outlives the view.
+  useSessionToast: () => ({ success: (t: string) => fake.sessionToasts.push(t), error: (t: string) => fake.sessionToasts.push(t) }),
+}));
 vi.mock("react-router-dom", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-router-dom")>()),
   useNavigate: () => fake.navigate,
@@ -52,7 +54,7 @@ vi.mock("../src/components/Dialog", () => ({
 }));
 
 import { dropLostOrganizations, lostOrganizations, mentionsOrganization, useMembershipWatcher } from "../src/lib/membership";
-import { DemoteDialog, RemoveMemberDialog, reviewCount } from "../src/features/access/MemberDialogs";
+import { ChangeRoleDialog, RemoveMemberDialog, reviewCount, type RoleRead } from "../src/features/access/MemberDialogs";
 import type { Names } from "../src/features/access/model";
 
 const names: Names = {
@@ -100,6 +102,7 @@ beforeEach(() => {
   fake.navigate.mockReset();
   fake.accessChanged.mockReset();
   fake.toasts = [];
+  fake.sessionToasts = [];
 });
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -243,19 +246,36 @@ describe("the remove dialog", () => {
     expect(fake.navigate).toHaveBeenCalledWith("/", { replace: true });
     // Revealed values and the realtime token do not wait for the signal.
     expect(fake.accessChanged).toHaveBeenCalledTimes(1);
-    expect(fake.toasts).toEqual(["You left Acme"]);
+    expect(fake.sessionToasts).toEqual(["You left Acme"]);
+    expect(fake.toasts).toEqual([]);
     expect(reviewCount(REVIEW)).toBe(3);
   });
 });
 
-describe("the demote dialog", () => {
+describe("the role-change dialog", () => {
   const grant = (id: string, subject: { subjectIdentityId?: string; subjectGroupId?: string }): Grant =>
     ({ id, organizationId: "org_a", scope: { kind: "organization" }, actions: ["audit.read"], roleId: null, createdAt: "", subjectIdentityId: null, subjectGroupId: null, ...subject }) as Grant;
 
-  it("lists the Grants that stay: direct ones, and those of groups the person is in", async () => {
-    const changeMemberRole = vi.fn(async () => ({ identityId: "idn_bob", role: "member", previousRole: "admin" }));
+  const PERSONAL_REVIEW: MemberReview = {
+    ...EMPTY,
+    personalEnvironments: [{ id: "env_pers_1", projectId: "prj_1", name: "dev-bob" }],
+  };
+
+  const pairs: [OrgRole, OrgRole, string][] = [
+    ["admin", "member", "Bob is now a member"],
+    ["admin", "viewer", "Bob is now a viewer"],
+    ["member", "viewer", "Bob is now a viewer"],
+    ["viewer", "member", "Bob is now a member"],
+    ["viewer", "admin", "Bob is now an admin"],
+    ["member", "admin", "Bob is now an admin"],
+  ];
+
+  it.each(pairs)("changes role from %s to %s", async (from, to, expectedToast) => {
+    const changeMemberRole = vi.fn(async () => ({ identityId: "idn_bob", role: to, previousRole: from }));
+    const reviewMember = vi.fn(async () => PERSONAL_REVIEW);
     fake.api = {
       listGroupMembers: vi.fn(async (_org: string, group: string) => ({ items: group === "grp_in" ? [{ identityId: "idn_bob" }] : [] })),
+      reviewMember,
       changeMemberRole,
     };
     const grants = [
@@ -265,9 +285,9 @@ describe("the demote dialog", () => {
       grant("grt_out", { subjectGroupId: "grp_out" }),
     ];
     await mount(
-      <DemoteDialog
+      <ChangeRoleDialog
         org="acme"
-        person={{ id: "idn_bob", name: "Bob" }}
+        person={{ id: "idn_bob", name: "Bob", role: from }}
         self={false}
         grants={grants}
         grantsError={null}
@@ -277,43 +297,347 @@ describe("the demote dialog", () => {
         onClose={() => {}}
       />,
     );
+    // Confirm is disabled while the current role is still selected.
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+
+    await act(async () => byTestId(`role-option-${to}`).props.onClick());
+    await settle();
+
     const staying = root.root.findAll((n) => typeof n.type === "string" && n.props["data-grant"] !== undefined).map((n) => n.props["data-grant"]);
     expect(staying).toEqual(["grt_direct", "grt_in"]);
-    expect(text(byTestId("demote-staying"))).toContain("through ops");
-    await act(async () => byTestId("confirm-demote").props.onClick());
+    expect(text(byTestId("role-change-staying"))).toContain("through ops");
+
+    if (to === "viewer") {
+      expect(reviewMember).toHaveBeenCalledWith("acme", "idn_bob");
+      expect(text(byTestId("role-change-personal-envs"))).toContain("api / dev-bob");
+      expect(text(byTestId("change-role-dialog"))).toContain("By default, a viewer sees names and structure, never values");
+    } else {
+      expect(reviewMember).not.toHaveBeenCalled();
+      expect(all("role-change-personal-envs")).toHaveLength(0);
+    }
+
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+    await act(async () => byTestId("confirm-role-change").props.onClick());
     await settle();
-    expect(changeMemberRole).toHaveBeenCalledWith("acme", "idn_bob", "member");
-    expect(fake.toasts).toEqual(["Bob is now a member"]);
+    expect(changeMemberRole).toHaveBeenCalledWith("acme", "idn_bob", to);
+    expect(fake.toasts).toEqual([expectedToast]);
+    expect(fake.sessionToasts).toEqual([]);
   });
 
-  it("says when only the member defaults remain", async () => {
-    fake.api = { listGroupMembers: vi.fn(async () => ({ items: [] })) };
+  it.each<[OrgRole, OrgRole, string]>([
+    ["admin", "viewer", "You are now a viewer"],
+    ["admin", "member", "You are now a member"],
+    ["viewer", "admin", "You are now an admin"],
+  ])("acknowledges changing your own role from %s to %s with a session toast", async (from, to, expectedToast) => {
+    const changeMemberRole = vi.fn(async () => ({ identityId: "idn_me", role: to, previousRole: from }));
+    fake.api = {
+      listGroupMembers: vi.fn(async () => ({ items: [] })),
+      reviewMember: vi.fn(async () => EMPTY),
+      changeMemberRole,
+    };
     await mount(
-      <DemoteDialog org="acme" person={{ id: "idn_me", name: "Me" }} self grants={[]} grantsError={null} names={names} nameOf={String} roleName={() => null} onClose={() => {}} />,
+      <ChangeRoleDialog
+        org="acme"
+        person={{ id: "idn_me", name: "Me", role: from }}
+        self
+        grants={[]}
+        grantsError={null}
+        names={names}
+        nameOf={String}
+        roleName={() => null}
+        onClose={() => {}}
+      />,
     );
-    expect(text(byTestId("demote-no-grants"))).toBe("No other Grants: after this, you have the member defaults only.");
-    expect(byTestId("confirm-demote").props.disabled).toBe(false);
+    await act(async () => byTestId(`role-option-${to}`).props.onClick());
+    await settle();
+    await act(async () => byTestId("confirm-role-change").props.onClick());
+    await settle();
+    expect(changeMemberRole).toHaveBeenCalledWith("acme", "idn_me", to);
+    expect(fake.sessionToasts).toEqual([expectedToast]);
+    expect(fake.toasts).toEqual([]);
   });
 
-  it("never reads a failed or missing lookup as no other Grants, and waits for a complete list", async () => {
+  it("says when only the target defaults remain on demotion", async () => {
+    fake.api = {
+      listGroupMembers: vi.fn(async () => ({ items: [] })),
+      reviewMember: vi.fn(async () => EMPTY),
+    };
+    await mount(
+      <ChangeRoleDialog
+        org="acme"
+        person={{ id: "idn_me", name: "Me", role: "admin" }}
+        initialRole="member"
+        self
+        grants={[]}
+        grantsError={null}
+        names={names}
+        nameOf={String}
+        roleName={() => null}
+        onClose={() => {}}
+      />,
+    );
+    expect(text(byTestId("role-change-no-grants"))).toBe("No other Grants: after this, you have the member defaults only.");
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+
+    await act(async () => byTestId("role-option-viewer").props.onClick());
+    await settle();
+    expect(text(byTestId("role-change-no-grants"))).toBe("No other Grants: after this, you have the viewer defaults only.");
+    expect(fake.api.reviewMember).toHaveBeenCalledWith("acme", "me");
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+  });
+
+  it("never reads a failed or missing lookup as no other Grants, and waits for personal environments when moving to viewer", async () => {
     fake.api = {
       listGroupMembers: vi.fn(async () => {
         throw new Error("group lookup failed");
       }),
+      reviewMember: vi.fn(async () => EMPTY),
     };
-    const props = { org: "acme", person: { id: "idn_bob", name: "Bob" }, self: false, names, nameOf: String, roleName: () => null, onClose: () => {} };
-    await mount(<DemoteDialog {...props} grants={[grant("grt_g", { subjectGroupId: "grp_x" })]} grantsError={null} />);
-    expect(text(byTestId("demote-lookup-failed"))).toContain("group lookup failed");
-    expect(all("demote-no-grants")).toHaveLength(0);
-    expect(byTestId("confirm-demote").props.disabled).toBe(true);
+    const props = {
+      org: "acme",
+      person: { id: "idn_bob", name: "Bob", role: "admin" as const },
+      initialRole: "member" as const,
+      self: false,
+      names,
+      nameOf: String,
+      roleName: () => null,
+      onClose: () => {},
+    };
+    await mount(<ChangeRoleDialog {...props} grants={[grant("grt_g", { subjectGroupId: "grp_x" })]} grantsError={null} />);
+    expect(text(byTestId("role-change-lookup-failed"))).toContain("group lookup failed");
+    expect(all("role-change-no-grants")).toHaveLength(0);
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
     await act(async () => root.unmount());
+
     // The organization's Grants not read yet, or not readable.
-    await mount(<DemoteDialog {...props} grants={undefined} grantsError={null} />);
-    expect(all("demote-no-grants")).toHaveLength(0);
-    expect(byTestId("confirm-demote").props.disabled).toBe(true);
+    await mount(<ChangeRoleDialog {...props} grants={undefined} grantsError={null} />);
+    expect(all("role-change-no-grants")).toHaveLength(0);
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
     await act(async () => root.unmount());
-    await mount(<DemoteDialog {...props} grants={undefined} grantsError={new Error("grants unavailable")} />);
-    expect(text(byTestId("demote-lookup-failed"))).toContain("grants unavailable");
-    expect(byTestId("confirm-demote").props.disabled).toBe(true);
+
+    await mount(<ChangeRoleDialog {...props} grants={undefined} grantsError={new Error("grants unavailable")} />);
+    expect(text(byTestId("role-change-lookup-failed"))).toContain("grants unavailable");
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+    await act(async () => root.unmount());
+
+    // Personal environments lookup fails when moving to viewer: fail closed.
+    fake.api = {
+      listGroupMembers: vi.fn(async () => ({ items: [] })),
+      reviewMember: vi.fn(async () => {
+        throw new Error("review failed");
+      }),
+    };
+    await mount(<ChangeRoleDialog {...props} initialRole="viewer" grants={[]} grantsError={null} />);
+    expect(text(byTestId("role-change-personal-envs-failed"))).toContain("review failed");
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+  });
+
+  it("shows the step-up approval outcome message when approval is not given", async () => {
+    fake.api = {
+      listGroupMembers: vi.fn(async () => ({ items: [] })),
+      changeMemberRole: vi.fn(async () => {
+        throw new VarlatchApiError(403, { code: "STEP_UP_REQUIRED", message: "Approval required", requestId: "req_1" });
+      }),
+    };
+    await mount(
+      <ChangeRoleDialog
+        org="acme"
+        person={{ id: "idn_bob", name: "Bob", role: "viewer" }}
+        initialRole="admin"
+        self={false}
+        grants={[]}
+        grantsError={null}
+        names={names}
+        nameOf={String}
+        roleName={() => null}
+        onClose={() => {}}
+      />,
+    );
+    await act(async () => byTestId("confirm-role-change").props.onClick());
+    await settle();
+    expect(text(byTestId("role-change-error"))).toContain("needs your approval with a trusted passkey");
+  });
+
+  it("re-renders the demotion review and requires reconfirmation when the target's role changes while open", async () => {
+    const changeMemberRole = vi.fn(async () => ({ identityId: "idn_bob", role: "member", previousRole: "admin" }));
+    fake.api = {
+      listGroupMembers: vi.fn(async () => ({ items: [] })),
+      changeMemberRole,
+    };
+    const grants = [grant("grt_direct", { subjectIdentityId: "idn_bob" })];
+    const renderDialog = (role: OrgRole) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ChangeRoleDialog
+            org="acme"
+            person={{ id: "idn_bob", name: "Bob", role }}
+            self={false}
+            grants={grants}
+            grantsError={null}
+            names={names}
+            nameOf={String}
+            roleName={() => null}
+            onClose={() => {}}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root = create(renderDialog("viewer"));
+    });
+    await settle();
+
+    // Open viewer -> member (promotion): confirm is enabled, no warning.
+    await act(async () => byTestId("role-option-member").props.onClick());
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+    expect(all("role-changed-notice")).toHaveLength(0);
+
+    // Another admin promotes Bob to admin while this dialog is still open.
+    await act(async () => {
+      root.update(renderDialog("admin"));
+    });
+    await settle();
+
+    // Now it is an admin -> member demotion: staying Grants and notice show, confirm is blocked until reconfirmed.
+    expect(text(byTestId("role-changed-notice"))).toContain("changed from viewer to admin");
+    expect(text(byTestId("role-change-staying"))).toContain("audit");
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+
+    // Explicitly acknowledge the updated role change, then confirm.
+    await act(async () => byTestId("reconfirm-role-change").props.onChange({ target: { checked: true } }));
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+    await act(async () => byTestId("confirm-role-change").props.onClick());
+    await settle();
+    expect(changeMemberRole).toHaveBeenCalledWith("acme", "idn_bob", "member");
+  });
+
+  it("disables confirmation until the target's current role has been read again, and while that read failed", async () => {
+    fake.api = { listGroupMembers: vi.fn(async () => ({ items: [] })) };
+    const retry = vi.fn();
+    const renderDialog = (roleRead: RoleRead) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ChangeRoleDialog
+            org="acme"
+            person={{ id: "idn_bob", name: "Bob", role: "member" }}
+            initialRole="admin"
+            self={false}
+            roleRead={roleRead}
+            grants={[]}
+            grantsError={null}
+            names={names}
+            nameOf={String}
+            roleName={() => null}
+            onClose={() => {}}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root = create(renderDialog({ state: "loading" }));
+    });
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+    expect(all("role-change-role-loading")).toHaveLength(1);
+    await act(async () => {
+      root.update(renderDialog({ state: "failed", error: new Error("boom"), retry }));
+    });
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+    expect(text(byTestId("role-change-role-failed"))).toContain("Could not check their current role: boom");
+    await act(async () => byTestId("role-change-role-retry").props.onClick());
+    expect(retry).toHaveBeenCalled();
+    await act(async () => {
+      root.update(renderDialog({ state: "fresh" }));
+    });
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+  });
+
+  it("disables confirmation while Grant, group-membership, or personal-environment refetches are in flight over cached success", async () => {
+    let resolveGroupRefetch!: (v: { items: { identityId: string }[] }) => void;
+    let groupCalls = 0;
+    let resolveReviewRefetch!: (v: MemberReview) => void;
+    let reviewCalls = 0;
+    fake.api = {
+      listGroupMembers: vi.fn(() => {
+        groupCalls += 1;
+        if (groupCalls === 1) return Promise.resolve({ items: [{ identityId: "idn_bob" }] });
+        return new Promise((resolve) => {
+          resolveGroupRefetch = resolve;
+        });
+      }),
+      reviewMember: vi.fn(() => {
+        reviewCalls += 1;
+        if (reviewCalls === 1) return Promise.resolve(PERSONAL_REVIEW);
+        return new Promise((resolve) => {
+          resolveReviewRefetch = resolve;
+        });
+      }),
+    };
+    const grants = [grant("grt_in", { subjectGroupId: "grp_in" })];
+    const renderDialog = (grantsFetching: boolean) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ChangeRoleDialog
+            org="acme"
+            person={{ id: "idn_bob", name: "Bob", role: "admin" }}
+            initialRole="viewer"
+            self={false}
+            grants={grants}
+            grantsError={null}
+            grantsFetching={grantsFetching}
+            names={names}
+            nameOf={(id) => (id === "grp_in" ? "ops" : String(id))}
+            roleName={() => null}
+            onClose={() => {}}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root = create(renderDialog(false));
+    });
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+
+    // 1. Grants refetch in flight over cached grants disables confirmation.
+    await act(async () => {
+      root.update(renderDialog(true));
+    });
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+    await act(async () => {
+      root.update(renderDialog(false));
+    });
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+
+    // 2. Group-membership refetch in flight over cached success disables confirmation until settled.
+    await act(async () => {
+      void client.invalidateQueries({ queryKey: ["group-members", "acme", "grp_in"] });
+    });
+    await settle();
+    expect(groupCalls).toBe(2);
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+    await act(async () => resolveGroupRefetch({ items: [{ identityId: "idn_bob" }] }));
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
+
+    // 3. Personal-environment review refetch in flight over cached success disables confirmation until settled.
+    await act(async () => {
+      void client.invalidateQueries({ queryKey: ["member-review", "acme", "idn_bob"] });
+    });
+    await settle();
+    expect(reviewCalls).toBe(2);
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+    await act(async () => resolveReviewRefetch(PERSONAL_REVIEW));
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(false);
   });
 });

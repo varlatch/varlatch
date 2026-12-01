@@ -7,12 +7,13 @@ import type { Project, Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { timeAgo, formatDateTime, useNow } from "../../lib/time";
-import { Avatar, Badge, Button, Callout, Count, Kbd, Menu, Skeleton, TierDot, cn } from "../../components/ui";
+import { Avatar, Badge, Button, Callout, Count, EmptyState, Kbd, Menu, Skeleton, TierDot, cn } from "../../components/ui";
 import { usePrompt } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { PageHeader } from "../../components/PageHeader";
 import { FilterInput, Highlight, isTypingTarget, matchesFilter, useListNavigation } from "../../components/FilterInput";
 import { errorMessage } from "../../shell/Shell";
+import { useOrganizationPermission } from "../access/shared";
 import { keys, useCapability, useOrgName, useProjects } from "./hooks";
 import type { EnvHealth } from "./health";
 import { useProjectSummary, useSeen } from "./projectSummary";
@@ -38,6 +39,7 @@ export function ProjectsPage() {
   ]);
   const orgName = useOrgName(org);
   const projects = useProjects(org);
+  const mayManageProjects = useOrganizationPermission(org, "project.manage") !== "denied";
   const all = useMemo(() => projects.data?.items ?? [], [projects.data]);
   const onboarding = useOnboarding(org, projects.data ? all : undefined);
   // Create from the header opens the new project; from the getting-started
@@ -45,7 +47,7 @@ export function ProjectsPage() {
   const [creating, setCreating] = useState<null | "open" | "stay">(null);
 
   const breadcrumbs = [{ label: orgName ?? org, to: `/o/${org}/projects` }, { label: "Projects" }];
-  const newButton = (
+  const newButton = mayManageProjects ? (
     <Button
       variant="primary"
       icon={<Plus size={15} />}
@@ -56,7 +58,7 @@ export function ProjectsPage() {
     >
       <span className="max-lg:sr-only">New project</span>
     </Button>
-  );
+  ) : undefined;
   const dialog = (
     <NewProjectDialog
       org={org}
@@ -82,6 +84,22 @@ export function ProjectsPage() {
         <PageHeader breadcrumbs={breadcrumbs} title="Projects" />
         <ListSkeleton />
         {dialog}
+      </>
+    );
+  }
+
+  // A read-only caller in an empty organization sees an empty state, not setup steps they cannot run.
+  if (all.length === 0 && !mayManageProjects) {
+    return (
+      <>
+        <PageHeader breadcrumbs={breadcrumbs} title="Projects" badges={<Count>0</Count>} />
+        <div className="rounded-xl border border-dashed border-bd">
+          <EmptyState
+            data-testid="projects-empty"
+            title="No projects yet"
+            description="Projects appear here once an admin creates one."
+          />
+        </div>
       </>
     );
   }
@@ -346,13 +364,26 @@ function ProjectRow({
           <EnvironmentPills summary={summary} />
         </span>
         <span className="order-1 ml-auto text-[13px] tabular-nums text-muted @min-[860px]:order-none @min-[860px]:ml-0 @min-[860px]:text-right">
-          {summary.items === undefined ? (
+          {summary.itemsLoading ? (
             <Skeleton className="inline-block h-3.5 w-14 align-middle" />
+          ) : summary.envsError ? null : summary.contract === "unreadable" ? (
+            <span
+              data-testid="project-health-unavailable"
+              title={
+                summary.contractErrorKind === "denied"
+                  ? "Your access does not include reading the contract; health and unset contract items are unavailable"
+                  : "The contract could not be loaded; health and unset contract items are unavailable"
+              }
+            >
+              {summary.items !== undefined && summary.items > 0
+                ? `${summary.items} item${summary.items === 1 ? "" : "s"} · health unavailable`
+                : "health unavailable"}
+            </span>
           ) : summary.items === 0 && summary.contract === "none" ? (
             "no contract"
-          ) : (
+          ) : summary.items !== undefined ? (
             `${summary.items} item${summary.items === 1 ? "" : "s"}`
-          )}
+          ) : null}
         </span>
         {showUpdated && (
           <span className="order-1 hidden min-w-0 items-center gap-2 text-[13px] text-muted @min-[600px]:flex @min-[860px]:order-none">
@@ -472,7 +503,9 @@ function EnvPill({ name, tier, health }: { name: string; tier: Tier; health: Env
         ? `${name}: no value for ${health.items.join(", ")}`
         : health.state === "no-contract"
           ? `${name}: no active contract yet`
-          : `${name} (${tier})`;
+          : health.state === "unknown"
+            ? `${name}: health unavailable`
+            : `${name} (${tier})`;
   return (
     <span
       title={title}

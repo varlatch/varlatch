@@ -111,7 +111,7 @@ export function EditorPage() {
   const tailnetOnly = access.blocked;
   const restricted = useMemo(() => new Set(tailnetOnly ? [envName] : []), [tailnetOnly, envName]);
   const protectedEnvs = useMemo(() => new Set(access.isProtected ? [envName] : []), [access.isProtected, envName]);
-  const contract = useContractItems(org, slug);
+  const contract = useContractItems(org, slug, project.activeContractRevisionId);
   const targets = useEnvSyncTargets(org, slug, envName);
   const connections = usePlatformConnections(org);
   const changes = useItemChanges(org, environment.id);
@@ -167,12 +167,13 @@ export function EditorPage() {
     });
   }, [contract.items, contract.byName, values.data, serverByName, drafts.drafts, envName, environment]);
 
-  const missingCount = rows.filter((r) => r.state === "missing_required").length;
+  const missingCount = contract.known ? rows.filter((r) => r.state === "missing_required").length : 0;
   const secretCount = rows.filter((r) => r.sensitive).length;
+  const activeSegment: Segment = contract.known || segment !== "missing" ? segment : "all";
   const visible = rows.filter(
     (r) =>
       matchesFilter(filter, r.name) &&
-      (segment === "all" || (segment === "missing" ? r.state === "missing_required" : r.sensitive)),
+      (activeSegment === "all" || (activeSegment === "missing" ? r.state === "missing_required" : r.sensitive)),
   );
   const authorizedSecrets = rows.filter((r) => r.sensitive && r.server && !r.server.totp && !r.server.oauth).map((r) => r.name);
 
@@ -395,6 +396,7 @@ export function EditorPage() {
           name={selectedRow.name}
           server={selectedRow.server}
           contract={selectedRow.contract}
+          contractStatus={contract.status}
           sensitive={selectedRow.sensitive}
           state={selectedRow.state}
           draft={drafts.get(envName, selectedRow.name)}
@@ -458,13 +460,15 @@ export function EditorPage() {
           }}
         />
         <Segmented
-          value={segment}
+          value={activeSegment}
           onChange={setSegment}
           aria-label="Show"
           options={[
-            { value: "all", label: "All" },
-            { value: "missing", label: "Missing", count: missingCount },
-            { value: "secrets", label: "Secrets", count: secretCount },
+            { value: "all", label: "All", "data-testid": "segment-all" },
+            ...(contract.known
+              ? [{ value: "missing" as const, label: "Missing", count: missingCount, "data-testid": "segment-missing" }]
+              : []),
+            { value: "secrets", label: "Secrets", count: secretCount, "data-testid": "segment-secrets" },
           ]}
         />
         <div className="flex-1" />
@@ -525,12 +529,18 @@ export function EditorPage() {
             {!values.isLoading && rows.length === 0 && (
               <EmptyState
                 title="No values yet"
-                description="Add an item below, paste a .env file into it, or push a contract with varlatch contract push."
+                description={
+                  contract.status === "denied"
+                    ? "Items appear here once values are set. Your access does not include reading the contract."
+                    : contract.status === "error"
+                      ? "Items appear here once values are set. The contract could not be loaded."
+                      : "Add an item below, paste a .env file into it, or push a contract with varlatch contract push."
+                }
               />
             )}
             {rows.length > 0 && visible.length === 0 && (
               <p className="px-5 py-8 text-center text-[13px] text-muted">
-                {filter ? `No item matches “${filter}”.` : segment === "missing" ? "Nothing is missing." : "No secrets."}
+                {filter ? `No item matches “${filter}”.` : activeSegment === "missing" ? "Nothing is missing." : "No secrets."}
               </p>
             )}
             {!values.isLoading && visible.map((row) => (

@@ -16,6 +16,7 @@ vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   // useNow ticks with window timers; the filter input listens for its hotkey.
   vi.stubGlobal("window", {
+    location: { origin: "https://varlatch.example" },
     setInterval: globalThis.setInterval.bind(globalThis),
     clearInterval: globalThis.clearInterval.bind(globalThis),
     addEventListener: () => {},
@@ -48,8 +49,8 @@ vi.mock("../src/components/Dialog", () => ({
   useConfirm: () => async () => true,
 }));
 
-import { VarlatchApiError } from "@varlatch/sdk";
-import { MembersTab } from "../src/features/access/MembersTab";
+import { VarlatchApiError, type OrgRole } from "@varlatch/sdk";
+import { InviteDialog, MembersTab } from "../src/features/access/MembersTab";
 import { ExposureButton } from "../src/features/access/ExposureDialog";
 
 const denied = () => new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "Not authorized for this action", requestId: "req_1" });
@@ -287,5 +288,174 @@ describe("reports from the audit log", () => {
     expect(fake.api.memberExposure).toHaveBeenCalledWith("acme", "idn_old");
     // The report names the person, whatever the event knew.
     expect(text(all("exposure-dialog")[0]!)).toContain("What Old received");
+  });
+});
+
+describe("viewer badges and inviting with each role", () => {
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  };
+
+  it("renders role badges for admin, member and viewer with the viewer help text", async () => {
+    fake.capabilities = ["members.lifecycle", "organizations.permissions"];
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({
+      organizationId: "org_a",
+      role: "admin",
+      actions: ["organization.read", "identity.read", "identity.manage", "policy.manage"],
+    }));
+    fake.api.listIdentities = vi.fn(async () => ({
+      items: [
+        { id: "idn_me", name: "Ada", kind: "human", disabled: false, orgRole: "admin", removedAt: null },
+        { id: "idn_m", name: "Bob", kind: "human", disabled: false, orgRole: "member", removedAt: null },
+        { id: "idn_v", name: "Eve", kind: "human", disabled: false, orgRole: "viewer", removedAt: null },
+      ],
+      nextCursor: null,
+    }));
+    await mount(<MembersTab org="acme" onGrant={() => {}} />);
+    expect(text(all("role-badge-idn_me")[0]!)).toBe("admin");
+    expect(text(all("role-badge-idn_m")[0]!)).toBe("member");
+    expect(text(all("role-badge-idn_v")[0]!)).toBe("viewer");
+    expect(all("role-badge-idn_v")[0]!.props.title).toContain("By default, a viewer sees names and structure, never values");
+    expect(text(root.root)).toContain("Viewer defaults");
+  });
+
+  it.each<OrgRole>(["member", "viewer", "admin"])("invites a person with the %s role", async (role) => {
+    const createInvitation = vi.fn(async () => ({ id: "inv_1", token: "invite-link-1" }));
+    const onCreated = vi.fn();
+    fake.api.createInvitation = createInvitation;
+    await mount(<InviteDialog org="acme" open onClose={() => {}} onCreated={onCreated} />);
+
+    // Default role is member.
+    expect(all("invite-role-member")[0]!.props["aria-checked"]).toBe(true);
+
+    const nameInput = all("invite-name")[0]!;
+    await act(async () => nameInput.props.onChange({ target: { value: "Sam" } }));
+    if (role !== "member") {
+      await act(async () => all(`invite-role-${role}`)[0]!.props.onClick());
+    }
+    if (role === "viewer") {
+      expect(text(all("invite-dialog")[0]!)).toContain("By default, a viewer sees names and structure, never values");
+    }
+    await act(async () => all("create-invite")[0]!.props.onClick());
+    await settle();
+
+    expect(createInvitation).toHaveBeenCalledWith("acme", { name: "Sam", role });
+    expect(onCreated).toHaveBeenCalledWith({ name: "Sam", url: "https://varlatch.example/enroll#invite-link-1" });
+  });
+
+  it("derives the role-change dialog's current role from refreshed identities and forces reconfirmation on demotion", async () => {
+    let eveRole: OrgRole = "viewer";
+    fake.capabilities = ["members.lifecycle", "organizations.permissions"];
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({
+      organizationId: "org_a",
+      role: "admin",
+      actions: ["organization.read", "identity.read", "identity.manage", "policy.read", "policy.manage"],
+    }));
+    fake.api.listIdentities = vi.fn(async () => ({
+      items: [
+        { id: "idn_me", name: "Ada", kind: "human", disabled: false, orgRole: "admin", removedAt: null },
+        { id: "idn_v", name: "Eve", kind: "human", disabled: false, orgRole: eveRole, removedAt: null },
+      ],
+      nextCursor: null,
+    }));
+    fake.api.listGrants = vi.fn(async () => ({
+      items: [
+        {
+          id: "grt_eve",
+          organizationId: "org_a",
+          scope: { kind: "organization" },
+          actions: ["audit.read"],
+          roleId: null,
+          subjectIdentityId: "idn_v",
+          subjectGroupId: null,
+          createdAt: "",
+        },
+      ],
+      nextCursor: null,
+    }));
+    const changeMemberRole = vi.fn(async () => ({ identityId: "idn_v", role: "member", previousRole: "admin" }));
+    fake.api.changeMemberRole = changeMemberRole;
+
+    await mount(<MembersTab org="acme" onGrant={() => {}} />);
+
+    // Open Change role... for Eve (currently viewer).
+    const menu = root.root.find((n) => n.props.label === "Actions for Eve");
+    const changeItem = (menu.props.items as { "data-testid"?: string; onSelect: () => void }[]).find(
+      (i) => i["data-testid"] === "change-role-idn_v",
+    )!;
+    await act(async () => changeItem.onSelect());
+    await settle();
+
+    // Pick viewer -> member (promotion).
+    await act(async () => all("role-option-member")[0]!.props.onClick());
+    await settle();
+    expect(all("confirm-role-change")[0]!.props.disabled).toBe(false);
+    expect(all("role-changed-notice")).toHaveLength(0);
+
+    // Another admin promotes Eve to admin; the identities query refreshes while the dialog is open.
+    eveRole = "admin";
+    await act(async () => void client.invalidateQueries({ queryKey: ["identities", "acme"] }));
+    await settle();
+
+    // The dialog picks up Eve's refreshed admin role, shows her staying Grant, and requires reconfirmation.
+    expect(text(all("role-changed-notice")[0]!)).toContain("changed from viewer to admin");
+    expect(text(all("role-change-staying")[0]!)).toContain("audit");
+    expect(all("confirm-role-change")[0]!.props.disabled).toBe(true);
+
+    await act(async () => all("reconfirm-role-change")[0]!.props.onChange({ target: { checked: true } }));
+    await settle();
+    expect(all("confirm-role-change")[0]!.props.disabled).toBe(false);
+    await act(async () => all("confirm-role-change")[0]!.props.onClick());
+    await settle();
+    expect(changeMemberRole).toHaveBeenCalledWith("acme", "idn_v", "member");
+  });
+
+  it("keeps Confirm disabled until the person's role is read again, and offers to retry a failed read", async () => {
+    let calls = 0;
+    fake.capabilities = ["members.lifecycle", "organizations.permissions"];
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({
+      organizationId: "org_a",
+      role: "admin",
+      actions: ["organization.read", "identity.read", "identity.manage", "policy.read", "policy.manage"],
+    }));
+    // The first read has Eve as a viewer; the refresh on opening the dialog
+    // fails (another admin has since made her an admin); the retry reads it.
+    fake.api.listIdentities = vi.fn(async () => {
+      calls += 1;
+      if (calls === 2) throw new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req_2" });
+      return {
+        items: [
+          { id: "idn_me", name: "Ada", kind: "human", disabled: false, orgRole: "admin", removedAt: null },
+          { id: "idn_v", name: "Eve", kind: "human", disabled: false, orgRole: calls === 1 ? "viewer" : "admin", removedAt: null },
+        ],
+        nextCursor: null,
+      };
+    });
+    fake.api.listGrants = vi.fn(async () => ({ items: [], nextCursor: null }));
+    const changeMemberRole = vi.fn(async () => ({ identityId: "idn_v", role: "member", previousRole: "admin" }));
+    fake.api.changeMemberRole = changeMemberRole;
+
+    await mount(<MembersTab org="acme" onGrant={() => {}} />);
+    const menu = root.root.find((n) => n.props.label === "Actions for Eve");
+    const changeItem = (menu.props.items as { "data-testid"?: string; onSelect: () => void }[]).find((i) => i["data-testid"] === "change-role-idn_v")!;
+    await act(async () => changeItem.onSelect());
+    await settle();
+
+    // The cached role says viewer, so member looks like a promotion; the failed refresh must not let it through.
+    await act(async () => all("role-option-member")[0]!.props.onClick());
+    await settle();
+    expect(all("role-change-role-failed")).toHaveLength(1);
+    expect(all("confirm-role-change")[0]!.props.disabled).toBe(true);
+
+    // Trying again reads her as an admin: the demotion review and a fresh confirmation follow.
+    await act(async () => root.root.find((n) => n.props["data-testid"] === "role-change-role-retry").props.onClick());
+    await settle();
+    expect(all("role-change-role-failed")).toHaveLength(0);
+    expect(text(all("role-changed-notice")[0]!)).toContain("changed from viewer to admin");
+    expect(all("confirm-role-change")[0]!.props.disabled).toBe(true);
+    await act(async () => all("reconfirm-role-change")[0]!.props.onChange({ target: { checked: true } }));
+    await settle();
+    expect(all("confirm-role-change")[0]!.props.disabled).toBe(false);
+    expect(changeMemberRole).not.toHaveBeenCalled();
   });
 });

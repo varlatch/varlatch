@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useQuery } from "@tanstack/react-query";
+import { RotateCw } from "lucide-react";
 import type { OrganizationPermissions, Tier } from "@varlatch/protocol";
+import { VarlatchApiError, type OrgRole } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
+import { Button, EmptyState } from "../../components/ui";
 import { useCapability } from "../projects/hooks";
 import { myPermissionsKey } from "../security-controls/keys";
 
@@ -103,6 +106,32 @@ export const ALL_ACTIONS = [
 ];
 
 /**
+ * A list that could not be loaded for a reason other than a missing
+ * permission: says so, never "none yet", and offers to try again.
+ */
+export function LoadFailed({ what, onRetry, compact = false, "data-testid": testId }: { what: string; onRetry: () => void; compact?: boolean; "data-testid"?: string }) {
+  return (
+    <EmptyState
+      data-testid={testId}
+      icon={<RotateCw size={20} />}
+      title={`${what} could not be loaded`}
+      description="Try again in a moment."
+      className={compact ? "py-6" : undefined}
+      actions={
+        <Button size="sm" variant="secondary" data-testid={testId ? `${testId}-retry` : undefined} onClick={onRetry}>
+          Try again
+        </Button>
+      }
+    />
+  );
+}
+
+/** True when an API error is a 403 permission denial. */
+export function isPermissionDeniedError(err: unknown): boolean {
+  return err instanceof VarlatchApiError && err.status === 403;
+}
+
+/**
  * Whether the caller has an organization-wide permission, as the server
  * answers it (GET .../me/permissions). Three answers: "unknown" until the
  * server has said, after a failed check, and on a server that cannot be
@@ -115,6 +144,18 @@ export function useOrganizationPermission(org: string, action: OrganizationPermi
   // isSuccess, not data: an answer kept from before a failed check is not one.
   if (!supported || !permissions.isSuccess) return "unknown";
   return permissions.data.actions.includes(action) ? "allowed" : "denied";
+}
+
+/**
+ * The caller's built-in organization role from GET .../me/permissions, or
+ * null until the server answers (or when unsupported).
+ */
+export function useOrganizationRole(org: string): OrgRole | null {
+  const { api } = useSession();
+  const supported = useCapability("organizations.permissions");
+  const permissions = useQuery({ queryKey: myPermissionsKey(org), queryFn: () => api.myOrganizationPermissions(org), enabled: supported });
+  if (!supported || !permissions.isSuccess) return null;
+  return permissions.data.role;
 }
 
 export function useIdentities(org: string | undefined) {

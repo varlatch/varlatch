@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Upload } from "lucide-react";
+import { ArrowRight, Lock, Upload } from "lucide-react";
 import type { Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { EmptyState, Skeleton, TierDot } from "../../components/ui";
+import { isPermissionDeniedError } from "../access/shared";
 import { connectionsKey } from "../sync/keys";
 import { TargetCard } from "../sync/TargetCard";
 import { keys, useProjectContext } from "./hooks";
@@ -24,9 +25,16 @@ export function ProjectIntegrations() {
   const targets = useQuery({
     queryKey: keys.orgSyncTargets(org),
     queryFn: () => api.listOrgSyncTargets(org),
+    retry: false,
     refetchInterval: (query) => refetchWhileRunning(query.state.data),
   });
-  const connections = useQuery({ queryKey: connectionsKey(org), queryFn: () => api.listPlatformConnections(org) });
+  const targetsDenied = isPermissionDeniedError(targets.error);
+  const connections = useQuery({
+    queryKey: connectionsKey(org),
+    queryFn: () => api.listPlatformConnections(org),
+    enabled: !targetsDenied,
+    retry: false,
+  });
   const byConnection = new Map((connections.data?.items ?? []).map((c) => [c.id, c]));
   const mine = (targets.data?.items ?? []).filter((t) => t.projectId === project.id);
   const refresh = () => {
@@ -41,6 +49,19 @@ export function ProjectIntegrations() {
         <Skeleton className="h-5 w-40" />
         <Skeleton className="h-20 w-full rounded-xl" />
         <Skeleton className="h-20 w-full rounded-xl" />
+      </div>
+    );
+  }
+
+  if (targetsDenied) {
+    return (
+      <div className="rounded-xl border border-bd bg-raised">
+        <EmptyState
+          data-testid="project-integrations-denied"
+          icon={<Lock size={20} />}
+          title="You do not have access to see integrations"
+          description="Integrations need the config.sync.manage permission. Ask an admin of this organization if you need it."
+        />
       </div>
     );
   }

@@ -125,14 +125,16 @@ export function ProjectLayout() {
           </>
         }
         actions={
-          <Menu
-            label={`${project.slug} actions`}
-            data-testid="project-header-menu"
-            items={menu}
-            buttonClassName="size-8 justify-center border border-bd bg-raised hover:border-bd-strong"
-          >
-            <Ellipsis size={16} />
-          </Menu>
+          menu.length > 0 ? (
+            <Menu
+              label={`${project.slug} actions`}
+              data-testid="project-header-menu"
+              items={menu}
+              buttonClassName="size-8 justify-center border border-bd bg-raised hover:border-bd-strong"
+            >
+              <Ellipsis size={16} />
+            </Menu>
+          ) : undefined
         }
         tabs={
           <Tabs

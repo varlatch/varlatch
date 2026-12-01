@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, MoreHorizontal, Plug, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { KeyRound, Lock, MoreHorizontal, Plug, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import type { OutboundRefusalReason, PlatformConnection, SyncPlatform, SyncTarget, Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
@@ -11,6 +11,7 @@ import { Button, Callout, Count, EmptyState, Field, Input, Menu, Mono, Skeleton,
 import { PageHeader } from "../../components/PageHeader";
 import { Dialog, useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
+import { isPermissionDeniedError } from "../access/shared";
 import { keys, useMeta, useOrgName } from "../projects/hooks";
 import { AccessCheckNotice } from "./AccessCheckNotice";
 import { checkPasses } from "./accessCheck";
@@ -43,10 +44,13 @@ export function ConnectionsPage() {
   const meta = useMeta();
   const syncEnabled = (meta.data?.capabilities ?? []).includes("sync.targets");
   const adapters = (meta.data?.syncAdapters ?? []) as SyncPlatform[];
-  const connections = useQuery({ queryKey: connectionsKey(org), queryFn: () => api.listPlatformConnections(org) });
+  const connections = useQuery({ queryKey: connectionsKey(org), queryFn: () => api.listPlatformConnections(org), retry: false });
+  const connectionsDenied = isPermissionDeniedError(connections.error);
   const targets = useQuery({
     queryKey: keys.orgSyncTargets(org),
     queryFn: () => api.listOrgSyncTargets(org),
+    enabled: !connectionsDenied,
+    retry: false,
     refetchInterval: (query) => refetchWhileRunning(query.state.data),
   });
   const envs = useOrgEnvironments(org);
@@ -95,7 +99,7 @@ export function ConnectionsPage() {
         badges={list.length > 0 ? <Count className="h-6 min-w-6 text-xs">{list.length}</Count> : undefined}
         subtitle="Credentials for the platforms your environments push to. Stored encrypted, never shown again."
         actions={
-          syncEnabled && !frozen && (
+          syncEnabled && !frozen && !connectionsDenied && (
             <Button variant="primary" size="lg" data-testid="new-connection" icon={<Plus size={16} />} onClick={() => setCreating("pick")}>
               New connection
             </Button>
@@ -103,7 +107,7 @@ export function ConnectionsPage() {
         }
       />
 
-      {!syncEnabled && meta.data && (
+      {!syncEnabled && meta.data && !connectionsDenied && (
         <Callout tone="warn" className="mb-4" title="Outbound sync is off on this installation">
           Connections can be listed and revoked, but no integration pushes values until an operator enables sync.
         </Callout>
@@ -115,7 +119,7 @@ export function ConnectionsPage() {
         </Callout>
       )}
 
-      {syncEnabled && !frozen && adapters.includes("github-actions") && (
+      {syncEnabled && !frozen && !connectionsDenied && adapters.includes("github-actions") && (
         <GitHubAppPanel
           org={org}
           connections={list}
@@ -133,6 +137,15 @@ export function ConnectionsPage() {
           {[0, 1, 2].map((i) => (
             <Skeleton key={i} className="h-64 rounded-xl" />
           ))}
+        </div>
+      ) : connectionsDenied ? (
+        <div className="rounded-xl border border-bd bg-raised">
+          <EmptyState
+            data-testid="connections-denied"
+            icon={<Lock size={20} />}
+            title="You do not have access to see connections"
+            description="Connections need the config.sync.manage permission. Ask an admin of this organization if you need it."
+          />
         </div>
       ) : list.length === 0 ? (
         <div className="rounded-xl border border-dashed border-bd">
