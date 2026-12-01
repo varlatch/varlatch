@@ -32,6 +32,9 @@ overrides:
   # Convex's Node transport (GHSA-37g9-w4hg-h9qr, ws below 8.23.0); the
   # dashboard uses the browser's own WebSocket.
   'ws@>=8.0.0 <8.23.0': 8.23.1
+  # Tailwind's native-binary package unpacks with it at install
+  # (GHSA-25mm-r35j-6hgm, tar 7.5.22 and later 7.x; fixed only in 8.x).
+  '@tailwindcss/oxide>tar': 8.0.4
 
 auditConfig:
   ignoreGhsas:
