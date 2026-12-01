@@ -14,7 +14,7 @@ import { CONTROL_TEXT, SecurityControlsCard, controlReportKey, securityControlsK
 import { ApprovalKeysCard, approvalKeysKey } from "./ApprovalKeysCard";
 import { CredentialsCard, credentialReviewKey } from "./CredentialsCard";
 import { RefusedDestinationsCard } from "./RefusedDestinationsCard";
-import { myPermissionsKey, refusedDestinationsKey } from "./keys";
+import { myPermissionsKey, orgProjectPermissionsKey, refusedDestinationsKey } from "./keys";
 import { CHECKLIST, SECURITY_PAGE_DOCS } from "./checklist";
 import { IncidentFreezeCard } from "./IncidentFreeze";
 import { AuditExportCard, auditExportKey } from "./AuditExportCard";
@@ -75,7 +75,7 @@ export function OrgSecurityPage() {
   useOrgRealtime(
     org,
     ["security_control", "membership", "identity", "credential", "requirement", "grant", "role", "group", "team"],
-    [securityControlsKey(org), controlReportKey(org), approvalKeysKey(org), credentialReviewKey(org), refusedDestinationsKey(org), ["requirements", org], myPermissionsKey(org)],
+    [securityControlsKey(org), controlReportKey(org), approvalKeysKey(org), credentialReviewKey(org), refusedDestinationsKey(org), ["requirements", org], myPermissionsKey(org), orgProjectPermissionsKey(org)],
   );
   const permissions = useQuery({ queryKey: myPermissionsKey(org), queryFn: () => api.myOrganizationPermissions(org), enabled: supported });
   const can = (action: OrganizationPermissions["actions"][number]) => permissions.data?.actions.includes(action) ?? false;

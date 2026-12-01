@@ -10,6 +10,7 @@ import { FilterInput, Highlight, matchesFilter } from "../../components/FilterIn
 import { Button, EmptyState, Mono, Skeleton, TierDot, cn, table } from "../../components/ui";
 import { isPermissionDeniedError } from "../access/shared";
 import { keys, useMeta, useProjectContext } from "./hooks";
+import { useProjectPermissions } from "./permissions";
 import { ContractRevisions } from "./ContractRevisions";
 import { RulesCard } from "./MoveRules";
 import { ManagedContractEditor } from "./ManagedContractEditor";
@@ -34,11 +35,14 @@ export function ContractPage() {
     retry: false,
   });
   const meta = useMeta();
+  const perms = useProjectPermissions(org, project.slug);
   const newest = newestSemanticsVersion(meta.data?.semanticsVersions);
   const managed = project.contractAuthority === "managed";
   const active = contract.data;
   const items = ((active?.contract as { items?: ContractItem[] } | undefined)?.items ?? []) as ContractItem[];
-  const contractDenied = isPermissionDeniedError(contract.error);
+  const canReadContract = perms.canProject("contract.read");
+  const canPublishContract = perms.canProject("contract.submit") && perms.canProject("contract.activate");
+  const contractDenied = isPermissionDeniedError(contract.error) || (!hasContract && perms.known && !canReadContract && !canPublishContract);
   const contractNotFound = contract.error instanceof VarlatchApiError && contract.error.status === 404;
 
   const refresh = () =>
@@ -48,7 +52,7 @@ export function ContractPage() {
       qc.invalidateQueries({ queryKey: ["audit", org] }),
     ]);
 
-  if ((hasContract && contract.isLoading) || (managed && !contractDenied && !meta.data)) {
+  if ((hasContract && contract.isLoading) || (!hasContract && perms.isLoading) || (managed && canPublishContract && !contractDenied && !meta.data)) {
     return (
       <div className="space-y-3">
         <Skeleton className="h-14 w-full rounded-xl" />
@@ -101,12 +105,33 @@ export function ContractPage() {
         active={active}
         newest={newest}
         authority={project.contractAuthority}
+        canMove={canPublishContract}
         onActivated={refresh}
       />
     </>
   );
 
   if (managed) {
+    if (!canPublishContract) {
+      if (!active) {
+        return (
+          <div className="rounded-xl border border-dashed border-bd">
+            <EmptyState
+              data-testid="contract-empty"
+              icon={<FileCode2 size={20} />}
+              title="No contract yet"
+              description="No contract revision has been published for this project yet."
+            />
+          </div>
+        );
+      }
+      return (
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+          <ContractTable items={items} />
+          <div className="space-y-4">{side}</div>
+        </div>
+      );
+    }
     // Edits keep the active revision's version; a first revision gets the newest.
     const noActiveRevision = !hasContract || contractNotFound;
     const version = active ? revisionSemanticsVersion(active) : noActiveRevision && meta.data ? newest : undefined;

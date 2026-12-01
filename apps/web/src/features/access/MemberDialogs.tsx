@@ -11,7 +11,7 @@ import { Dialog } from "../../components/Dialog";
 import { useSessionToast, useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage } from "../security-controls/approval";
-import { myPermissionsKey } from "../security-controls/keys";
+import { myPermissionsKey, orgProjectPermissionsKey } from "../security-controls/keys";
 import { permissionPhrase, scopeParts, type Names } from "./model";
 
 /**
@@ -334,6 +334,7 @@ export function ChangeRoleDialog({
       (self ? sessionToast : toast).success(`${self ? "You are" : `${person?.name ?? "They"} is`} now ${roleArticle(nextRole)}`);
       void qc.invalidateQueries({ queryKey: ["identities", org] });
       void qc.invalidateQueries({ queryKey: myPermissionsKey(org) });
+      void qc.invalidateQueries({ queryKey: orgProjectPermissionsKey(org) });
     },
   });
   useEffect(() => {
