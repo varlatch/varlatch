@@ -587,8 +587,11 @@ sudo varlatchd admin kek rotate abort
   3. Stage version N from escrow in a new file next to `root-kek-next`,
      `/etc/varlatch/root-kek-next.restore`, with the same mode and owner
      (`0600`, `root:root`), using your escrow method:
-     - Plain copy: bring your escrowed 64-hex key into the recovery
-       directory as `$dir/root-kek-vN.escrow` (mode `0600`), then
+     - Plain copy: copy your escrowed 64-hex key into the recovery
+       directory as `$dir/root-kek-vN.escrow` (mode `0600`). It is a working
+       copy: never move the original, and keep it in your escrow storage,
+       outside every recovery directory (step 8 destroys what they hold).
+       Then
        `sudo install -m 600 -o root -g root "$dir/root-kek-vN.escrow" /etc/varlatch/root-kek-next.restore`.
      - Passphrase escrow: `sudo varlatchd admin kek restore --in <blob> --out
        /etc/varlatch/root-kek-next.restore`.
@@ -630,13 +633,15 @@ sudo varlatchd admin kek rotate abort
        version N and only the copy failed (for example the install was
        interrupted, or the disk was full): keep the source, fix the cause,
        and stage it again (step 3). If the source itself is a positive
-       mismatch (exit status 3 with the line above), do not destroy it:
-       label it as not matching, set it aside, and bring another escrow copy
-       for version N. A positive mismatch cannot tell a different key from a
-       damaged canary in the database, so it is never a reason to destroy an
-       escrow copy. If it names another Root KEK version, keep it (it is
-       that version's key) and bring another escrow copy for version N. On
-       any other failure keep it, fix the cause, and check it again.
+       mismatch (exit status 3 with the line above), do not use it: note in
+       your escrow records that this escrow copy did not match, keep the
+       original in escrow, and bring another escrow copy for version N. A
+       positive mismatch cannot tell a different key from a damaged canary
+       in the database, so it is never a reason to destroy an original
+       escrow copy. If it names another Root KEK version, keep the original
+       in escrow (it is that version's key) and bring another escrow copy
+       for version N. On any other failure keep it, fix the cause, and check
+       it again.
      - Passphrase escrow or Shamir shares: `restore` and `combine` write
        the recovered key straight to the staged file, so a positive
        mismatch, or a match with another version, means that escrow holds
@@ -668,7 +673,8 @@ sudo varlatchd admin kek rotate abort
   8. Once `systemctl status varlatchd` shows it running and `rotate status`
      shows `root-kek` holding version N with `root-kek-next` absent, and you
      no longer need the changed file, remove the recovery directory. It holds
-     the changed file and the plain escrow copy from step 3, if you made one:
+     only working copies: the changed file and, for a plain copy, the copy of
+     your escrow from step 3. The originals stay in your escrow storage:
 
      ```sh
      sudo find "$dir" -type f -exec shred -u {} + && sudo rm -r "$dir"
@@ -699,7 +705,9 @@ sudo varlatchd admin kek rotate abort
   - Step 3: put the key to stage in `$dir/out/root-kek` first, and check it
     there before you install it. For a plain copy:
     `sudo install -d -m 700 -o 65532 -g 65532 "$dir/out"` and
-    `sudo install -m 400 -o 65532 -g 65532 "$dir/root-kek-vN.escrow" "$dir/out/root-kek"`.
+    `sudo install -m 400 -o 65532 -g 65532 "$dir/root-kek-vN.escrow" "$dir/out/root-kek"`
+    (`$dir/root-kek-vN.escrow` is a working copy, as in step 3 above: keep
+    the original in your escrow storage, outside every recovery directory).
     For passphrase escrow or Shamir shares, recover the key in a one-off
     container into `$dir/out/root-kek`, as in
     [Recovering a key from escrow in the image](#recovering-a-key-from-escrow-in-the-image)
