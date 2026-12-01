@@ -74,20 +74,33 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
+function toastsFor(push: (t: Omit<ToastItem, "id">) => void, scope: ViewScope | undefined): ToastApi {
+  return {
+    success: (title, opts) => push({ tone: "success", title, duration: 4000, ...opts, scope }),
+    info: (title, opts) => push({ tone: "info", title, duration: 4000, ...opts, scope }),
+    error: (title, opts) => push({ tone: "error", title, duration: null, ...opts, scope }),
+    undo: (title, onUndo, ms = 6000) =>
+      push({ tone: "info", title, duration: ms, undo: true, action: { label: "Undo", onClick: onUndo }, scope }),
+  };
+}
+
+/** Toasts of the view this component is in: they go when it ends. */
 export function useToast(): ToastApi {
   const push = useContext(ToastContext);
   if (!push) throw new Error("useToast outside ToastProvider");
   const scope = useViewScope();
-  return React.useMemo<ToastApi>(
-    () => ({
-      success: (title, opts) => push({ tone: "success", title, duration: 4000, ...opts, scope }),
-      info: (title, opts) => push({ tone: "info", title, duration: 4000, ...opts, scope }),
-      error: (title, opts) => push({ tone: "error", title, duration: null, ...opts, scope }),
-      undo: (title, onUndo, ms = 6000) =>
-        push({ tone: "info", title, duration: ms, undo: true, action: { label: "Undo", onClick: onUndo }, scope }),
-    }),
-    [push, scope],
-  );
+  return React.useMemo(() => toastsFor(push, scope), [push, scope]);
+}
+
+/**
+ * Toasts that outlive the Organization view they are shown from: the
+ * acknowledgment of leaving it or of a change to one's own role there,
+ * which ends that view. Nothing in them acts on the view.
+ */
+export function useSessionToast(): ToastApi {
+  const push = useContext(ToastContext);
+  if (!push) throw new Error("useSessionToast outside ToastProvider");
+  return React.useMemo(() => toastsFor(push, undefined), [push]);
 }
 
 function Toast({ toast, onDismiss }: { toast: ToastItem; onDismiss: () => void }) {

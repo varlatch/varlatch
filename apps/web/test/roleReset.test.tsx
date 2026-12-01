@@ -41,24 +41,27 @@ const PASTED = "pasted-plain";
 
 const downloads = vi.hoisted(() => ({ files: [] as string[] }));
 /** The window's timers, fired by the tests: retries, degraded polls. */
-const clock = vi.hoisted(() => ({ timers: [] as { id: number; fn: () => void; ms: number }[], next: 1 }));
-/** The window's key listeners, so a test can press a key through them. */
-const keyboard = vi.hoisted(() => ({ listeners: [] as { fn: (e: unknown) => void; capture: boolean }[] }));
+const clock = vi.hoisted(() => ({ timers: [] as { id: number; fn: () => void; ms: number; due: number }[], next: 1, now: 0 }));
+/** The window's listeners, so a test can press a key or send an event through them. */
+const keyboard = vi.hoisted(() => ({ listeners: [] as { type: string; fn: (e: unknown) => void; capture: boolean }[] }));
 await vi.hoisted(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const nothing = { addEventListener: () => {}, removeEventListener: () => {} };
   vi.stubGlobal("window", {
     addEventListener: (type: string, fn: (e: unknown) => void, capture?: boolean) => {
-      if (type === "keydown") keyboard.listeners.push({ fn, capture: capture === true });
+      keyboard.listeners.push({ type, fn, capture: capture === true });
     },
     removeEventListener: (type: string, fn: (e: unknown) => void, capture?: boolean) => {
-      if (type === "keydown") keyboard.listeners = keyboard.listeners.filter((l) => l.fn !== fn || l.capture !== (capture === true));
+      keyboard.listeners = keyboard.listeners.filter((l) => l.type !== type || l.fn !== fn || l.capture !== (capture === true));
     },
     scrollTo: () => {},
-    dispatchEvent: () => true,
+    dispatchEvent: (e: { type: string }) => {
+      for (const l of keyboard.listeners.filter((x) => x.type === e.type)) l.fn(e);
+      return true;
+    },
     setTimeout: (fn: () => void, ms = 0) => {
       const id = clock.next++;
-      clock.timers.push({ id, fn, ms });
+      clock.timers.push({ id, fn, ms, due: clock.now + ms });
       return id;
     },
     clearTimeout: (id: number) => void (clock.timers = clock.timers.filter((t) => t.id !== id)),
@@ -96,6 +99,9 @@ const server = vi.hoisted(() => ({
   metaFails: false,
   pushes: 0,
   changeSets: [] as string[],
+  envsCreated: [] as string[],
+  revoked: [] as string[],
+  revokeFails: false,
 }));
 const ORGS = [
   { id: "org_a", slug: "acme", name: "Acme" },
@@ -208,6 +214,23 @@ const named: Record<string, (...args: never[]) => unknown> = {
     return `{"event":"event-as-${role}"}\n`;
   },
   cancelApproval,
+  createProject: async (org: string, body: { slug: string; name: string }) => {
+    roleIn(org);
+    return { id: "prj_new", slug: body.slug, name: body.name, createdAt: "2026-12-01T00:00:00Z" };
+  },
+  createEnvironment: async (org: string, _project: string, body: { name: string }) => {
+    roleIn(org);
+    server.envsCreated.push(body.name);
+    await gate("env");
+    await gate(`env:${body.name}`);
+    return { id: `env_${body.name}`, name: body.name };
+  },
+  signOutOtherSessions: async () => undefined,
+  revokeMyCredential: async (id: string) => {
+    await gate(`revoke:${id}`);
+    if (server.revokeFails) throw refused(500);
+    server.revoked.push(id);
+  },
   applyChangeSet: async (org: string, _project: string, envName: string) => {
     roleIn(org);
     server.changeSets.push(envName);
@@ -224,15 +247,21 @@ const setStepUpHandler = (fn: ((approval: unknown, scope?: unknown) => Promise<b
  * needs a step-up approval asks for it as part of the view its request
  * started in (once the server answered, which a test may hold).
  */
-const viewApi = (scope: unknown) =>
+const viewApi = (scope: { alive: boolean }) =>
   new Proxy(named, {
-    get: (target, name: string) =>
-      name === "stepUpChange"
-        ? async () => {
-            await gate("step-up");
-            return server.stepUp!(APPROVAL, scope);
-          }
-        : (target[name] ?? (async () => ({ items: [], nextCursor: null }))),
+    get: (target, name: string) => {
+      if (name === "stepUpChange")
+        return async () => {
+          await gate("step-up");
+          return server.stepUp!(APPROVAL, scope);
+        };
+      const call = (target[name] ?? (async () => ({ items: [], nextCursor: null }))) as (...args: unknown[]) => Promise<unknown>;
+      // As the real one: a request of an ended view is aborted, never sent.
+      return async (...args: unknown[]) => {
+        if (!scope.alive) throw new DOMException("The view ended", "AbortError");
+        return call(...args);
+      };
+    },
   });
 const session = { api, accessChanged, identityId: "idn_ada", signOut: () => {}, authEpoch: 0, accessEpoch: 0, setStepUpHandler, viewApi };
 vi.mock("../src/lib/session", async () => {
@@ -263,7 +292,7 @@ vi.mock("../src/features/audit/WebhooksSection", () => ({ WebhooksSection: () =>
 vi.mock("../src/features/audit/useAuditNames", () => ({ useAuditNames: () => ({ names: {}, identities: [], identityById: new Map() }) }));
 
 import { Shell } from "../src/shell/Shell";
-import { RETRY_START_MS, URGENT_DEADLINE_MS } from "../src/shell/roleView";
+import { READ_TIME_LIMIT_MS, RETRY_START_MS, URGENT_DEADLINE_MS } from "../src/shell/roleView";
 import { useSession } from "../src/lib/session";
 import { Drawer } from "../src/components/Drawer";
 import { SseProvider } from "../src/lib/sseProvider";
@@ -279,7 +308,9 @@ import { useContractItems, useEnvValues } from "../src/features/values/queries";
 import { parseDotenv } from "../src/features/values/model";
 import { useDisclosure } from "../src/features/values/useDisclosure";
 import { useDrafts, useUnsavedGuard } from "../src/features/values/useDrafts";
-import { ToastProvider, useToast } from "../src/components/Toast";
+import { ToastProvider, useSessionToast, useToast } from "../src/components/Toast";
+import { openPaletteDialog } from "../src/components/PaletteDialogs";
+import { CreateStandardEnvironments } from "../src/features/projects/Onboarding";
 import { useReviewSave } from "../src/features/values/useReviewSave";
 import { ValueEditor } from "../src/features/values/ValueEditor";
 import { ExportDialog, ImportDialog } from "../src/features/values/TransferDialogs";
@@ -475,6 +506,40 @@ function SavePage() {
   );
 }
 
+/** "Sign out everywhere else" on the account's sessions page: the other credentials, one by one. */
+function SessionsAccountPage() {
+  const { api: client } = useSession();
+  const toast = useToast();
+  const signOutOthers = async () => {
+    try {
+      await client.signOutOtherSessions();
+      for (const id of ["crd_1", "crd_2"]) await client.revokeMyCredential(id);
+    } catch (err) {
+      toast.error("Could not sign out everywhere else", { description: String(err) });
+    }
+  };
+  return <button data-testid="sign-out-others" onClick={() => void signOutOthers()} />;
+}
+
+function OnboardingPage() {
+  useMountCount("onboarding");
+  const { org } = useParams();
+  return <CreateStandardEnvironments org={org!} project="api" existing={[]} />;
+}
+
+/** Leaving an Organization: its acknowledgment outlives the view; the view's own toast does not. */
+function AckPage() {
+  useMountCount("ack");
+  const toast = useToast();
+  const sessionToast = useSessionToast();
+  return (
+    <>
+      <button data-testid="ack-session" onClick={() => sessionToast.success("You left Acme")} />
+      <button data-testid="ack-view" onClick={() => toast.success("Saved in Acme")} />
+    </>
+  );
+}
+
 function ExportPage() {
   useMountCount("export");
   const { org } = useParams();
@@ -572,6 +637,20 @@ async function settle() {
  * the grace period, a poll), not longer ones such as re-masking revealed
  * values after five minutes.
  */
+/** Moves the window's clock on by `ms`, firing every timer due meanwhile, in order. */
+async function advance(ms: number) {
+  const until = clock.now + ms;
+  for (;;) {
+    const next = clock.timers.filter((t) => t.due <= until).sort((a, b) => a.due - b.due)[0];
+    if (!next) break;
+    clock.timers = clock.timers.filter((t) => t !== next);
+    clock.now = next.due;
+    await act(async () => next.fn());
+    await settle();
+  }
+  clock.now = until;
+}
+
 async function fireTimers(minMs: number, maxMs = 60_000) {
   const fires = (t: { ms: number }) => t.ms >= minMs && t.ms <= maxMs;
   const due = clock.timers.filter(fires);
@@ -589,7 +668,13 @@ async function open(path: string) {
       { path: "/", element: <p data-testid="home">home</p> },
       { path: "/device", element: <p data-testid="device">device</p> },
       // The account pages: the same shell, as a sibling route (app.tsx).
-      { element: <Shell />, children: [{ path: "/account", element: <p data-testid="account">account</p> }] },
+      {
+        element: <Shell />,
+        children: [
+          { path: "/account", element: <p data-testid="account">account</p> },
+          { path: "/account/sessions", element: <SessionsAccountPage /> },
+        ],
+      },
       {
         path: "/o/:org",
         element: <Shell />,
@@ -600,6 +685,8 @@ async function open(path: string) {
           { path: "reveal", element: <RevealPage /> },
           { path: "export", element: <ExportPage /> },
           { path: "save", element: <SavePage /> },
+          { path: "onboarding", element: <OnboardingPage /> },
+          { path: "ack", element: <AckPage /> },
           { path: "audit", element: <AuditPage /> },
           { path: "confirm", element: <ConfirmPage /> },
           { path: "approval", element: <ApprovalPage /> },
@@ -684,7 +771,7 @@ async function press(key: string, mods: { ctrlKey?: boolean; metaKey?: boolean }
   const event = { key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods, preventDefault() {}, stopPropagation: () => void (stopped = true) };
   await act(async () => {
     for (const phase of [true, false]) {
-      for (const l of keyboard.listeners.filter((x) => x.capture === phase)) {
+      for (const l of keyboard.listeners.filter((x) => x.type === "keydown" && x.capture === phase)) {
         if (stopped) return;
         l.fn(event);
       }
@@ -701,10 +788,14 @@ beforeEach(() => {
   server.metaFails = false;
   server.pushes = 0;
   server.changeSets = [];
+  server.envsCreated = [];
+  server.revoked = [];
+  server.revokeFails = false;
   keyboard.listeners = [];
   sources = [];
   reconnects = [];
   clock.timers = [];
+  clock.now = 0;
   for (const k of Object.keys(mounts)) delete mounts[k];
   downloads.files = [];
   vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:file");
@@ -1112,6 +1203,104 @@ describe.each(DEMOTIONS)("from $from to $to, with the page loaded", ({ from, to 
   });
 });
 
+describe("outside an Organization's view", () => {
+  it("lets the account pages finish signing out elsewhere after going to an Organization", async () => {
+    await open("values/development");
+    await ready();
+    await go("/account/sessions");
+    const land = hold("revoke:crd_1");
+    await click("sign-out-others");
+    await go("/o/acme/values/development");
+    await act(async () => land());
+    await settle();
+    expect(server.revoked).toEqual(["crd_1", "crd_2"]);
+  });
+
+  it("keeps an account page's error after going to an Organization", async () => {
+    await open("values/development");
+    await ready();
+    await go("/account/sessions");
+    server.revokeFails = true;
+    const land = hold("revoke:crd_1");
+    await click("sign-out-others");
+    await go("/o/acme/values/development");
+    await act(async () => land());
+    await settle();
+    expect(byTestId("toast-error")).toHaveLength(1);
+  });
+
+  it("keeps an acknowledgment of leaving after the view ends; drops the view's own toast", async () => {
+    await open("ack");
+    await ready();
+    await click("ack-session");
+    await click("ack-view");
+    expect(byTestId("toast-success")).toHaveLength(2);
+    server.roles.acme = "member";
+    await membershipSignal();
+    expect(mounts.ack).toBe(2);
+    const left = byTestId("toast-success").map((n) => textOf(n));
+    expect(left).toHaveLength(1);
+    expect(left[0]).toContain("You left Acme");
+  });
+});
+
+describe("Organization writes that take several requests", () => {
+  it("creates no further environment of a palette project, and does not navigate, once the view ended", async () => {
+    await open("values/development");
+    await ready();
+    await act(async () => openPaletteDialog({ kind: "project" }));
+    await settle();
+    expect(byTestId("new-project-dialog")).toHaveLength(1);
+    await act(async () => byTestId("new-project-name")[0]!.props.onChange({ target: { value: "Shop" } }));
+    // The last environment's request is sent; the view ends before it answers.
+    const land = hold("env:production");
+    await click("create-project");
+    await settle();
+    expect(server.envsCreated).toEqual(["development", "staging", "production"]);
+    server.roles.acme = "member";
+    await membershipSignal();
+    expect(mounts.values).toBe(2);
+    await act(async () => land());
+    await settle();
+    // No completion: no navigation from the ended view, no toast.
+    expect(router.state.location.pathname).toBe("/o/acme/values/development");
+    expect(byTestId("toast-success")).toHaveLength(0);
+    expect(byTestId("new-project-dialog")).toHaveLength(0);
+  });
+
+  it("creates no further palette environment once the view ended", async () => {
+    await open("values/development");
+    await ready();
+    await act(async () => openPaletteDialog({ kind: "project" }));
+    await settle();
+    await act(async () => byTestId("new-project-name")[0]!.props.onChange({ target: { value: "Shop" } }));
+    const land = hold("env:development");
+    await click("create-project");
+    await settle();
+    server.roles.acme = "member";
+    await membershipSignal();
+    await act(async () => land());
+    await settle();
+    expect(server.envsCreated).toEqual(["development"]);
+    expect(router.state.location.pathname).toBe("/o/acme/values/development");
+  });
+
+  it("creates no further onboarding environment once the view ended, and says nothing of it", async () => {
+    await open("onboarding");
+    await ready();
+    const land = hold("env");
+    await click("onboarding-create-environments");
+    expect(server.envsCreated).toEqual(["development"]);
+    server.roles.acme = "member";
+    await membershipSignal();
+    expect(mounts.onboarding).toBe(2);
+    await act(async () => land());
+    await settle();
+    expect(server.envsCreated).toEqual(["development"]);
+    expect(byTestId("toast-success")).toHaveLength(0);
+  });
+});
+
 describe("promoted from member to admin", () => {
   it("withdraws a step-up approval that a request of the old view asks for after the reset", async () => {
     server.roles.acme = "member";
@@ -1222,7 +1411,45 @@ describe("a role that stays the same", () => {
     const land = hold("permissions");
     await membershipSignal();
     expect(shown()).toBe(true);
-    await fireTimers(URGENT_DEADLINE_MS);
+    await advance(URGENT_DEADLINE_MS);
+    expect(shown()).toBe(false);
+    await act(async () => land());
+    await settle();
+    expect(shown()).toBe(true);
+    expect(mounts.values).toBe(1);
+  });
+
+  it("gives up on a stalled routine read after its time limit, so the next poll reads again", async () => {
+    await open("values/development");
+    await ready();
+    const stalled = server.permissionReads + 1;
+    const land = hold(`permissions:${stalled}`);
+    await act(async () => notifyLiveRefresh());
+    await settle();
+    // Joined while it is in flight.
+    await act(async () => notifyLiveRefresh());
+    await settle();
+    expect(server.permissionReads).toBe(stalled);
+    // Unanswered within the limit: it counts as failed (a shown view lives through one).
+    await advance(READ_TIME_LIMIT_MS);
+    expect(shown()).toBe(true);
+    await act(async () => notifyLiveRefresh());
+    await settle();
+    expect(server.permissionReads).toBe(stalled + 1);
+    expect(shown()).toBe(true);
+    await act(async () => land());
+  });
+
+  it("counts the urgent deadline from the first unanswered read, however often it is replaced", async () => {
+    await open("values/development");
+    await ready();
+    const land = hold("permissions");
+    await membershipSignal();
+    // Live updates reconnect every few seconds, each replacing the read.
+    await advance(3_000);
+    await ready();
+    expect(shown()).toBe(true);
+    await advance(3_000);
     expect(shown()).toBe(false);
     await act(async () => land());
     await settle();

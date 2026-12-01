@@ -34,6 +34,7 @@ import { Menu } from "../components/Select";
 import { Dialog } from "../components/Dialog";
 import { Button } from "../components/ui";
 import { CommandPalette } from "../components/CommandPalette";
+import { PaletteDialogs } from "../components/PaletteDialogs";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { BrandMark } from "./BrandMark";
 import { TAILNET_ONLY_GUIDANCE, isTailnetDenial } from "../lib/tailnet";
@@ -94,7 +95,7 @@ export function Shell() {
   const view = useRoleView(orgParam);
   // The pages' client: the step-up approvals their requests ask for belong to this view.
   const { viewApi } = useSession();
-  const pagesApi = useMemo(() => viewApi?.(view.scope) ?? null, [viewApi, view.scope]);
+  const pagesApi = useMemo(() => (orgParam ? (viewApi?.(view.scope) ?? null) : null), [orgParam, viewApi, view.scope]);
   const navigate = useNavigate();
   const location = useLocation();
   const notFound = isNotFound(useMatches());
@@ -231,26 +232,35 @@ export function Shell() {
         <div className="mx-auto w-full max-w-[1480px] px-8 pb-24 pt-3.5">
           <DeletionBanner org={orgParam} />
           <FreezeGate org={orgParam} notFound={notFound}>
-            <ViewScopeContext.Provider value={view.scope}>
-              <ViewApiContext.Provider value={pagesApi}>
-              <ViewTailnetClient view={view.scope}>
-              {view.mounted && (
-                // Hidden and inert, not unmounted, while the role is read
-                // again: the same role confirmed shows it as it was.
-                <div
-                  key={view.key}
-                  data-testid="org-view"
-                  style={{ display: view.visible ? "contents" : "none" }}
-                  inert={!view.visible}
-                  aria-hidden={view.visible ? undefined : true}
-                >
-                  <Outlet />
-                </div>
-              )}
-              {!view.visible && <PagePending unresolved={view.unresolved} onRetry={view.retry} />}
-              </ViewTailnetClient>
-              </ViewApiContext.Provider>
-            </ViewScopeContext.Provider>
+            {orgParam ? (
+              // An Organization's pages live in its view (lib/orgView.ts):
+              // their client, toasts, dialogs and downloads end with it.
+              <ViewScopeContext.Provider value={view.scope}>
+                <ViewApiContext.Provider value={pagesApi}>
+                  <ViewTailnetClient view={view.scope}>
+                    {view.mounted && (
+                      // Hidden and inert, not unmounted, while the role is read
+                      // again: the same role confirmed shows it as it was.
+                      <div
+                        key={view.key}
+                        data-testid="org-view"
+                        style={{ display: view.visible ? "contents" : "none" }}
+                        inert={!view.visible}
+                        aria-hidden={view.visible ? undefined : true}
+                      >
+                        <Outlet />
+                        {/* The command palette's writes (new project, new environment) belong to the view too. */}
+                        <PaletteDialogs org={orgParam} />
+                      </div>
+                    )}
+                    {!view.visible && <PagePending unresolved={view.unresolved} onRetry={view.retry} />}
+                  </ViewTailnetClient>
+                </ViewApiContext.Provider>
+              </ViewScopeContext.Provider>
+            ) : (
+              // Account and installation pages: the session's client and toasts, no view.
+              <Outlet />
+            )}
           </FreezeGate>
         </div>
       </main>

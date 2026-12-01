@@ -104,8 +104,9 @@ export function NewProjectDialog({
       return;
     }
     for (const env of envs) {
-      // The view ended (the caller's role changed): no further environment is created.
-      if (!scope.alive) break;
+      // The view ended (the caller's role changed): no further environment
+      // is created, and nothing more happens here.
+      if (!scope.alive) return;
       if (done.has(env.name)) continue;
       try {
         await api.createEnvironment(org, project.slug, { name: env.name, tier: env.tier });
@@ -124,6 +125,8 @@ export function NewProjectDialog({
       }
     }
     await qc.invalidateQueries({ queryKey: keys.environments(org, project.slug) });
+    // Ended meanwhile: no completion, and no navigation from a view that is gone.
+    if (!scope.alive) return;
     setBusy(false);
     toast.success(<>Created <span className="font-mono">{project.slug}</span></>, {
       description: done.size > 0 ? `With ${[...done].join(", ")}.` : "Add environments when you need them.",

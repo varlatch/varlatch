@@ -43,10 +43,14 @@ import { myPermissionsKey } from "../features/security-controls/keys";
  *   what was signalled before it opened; a reconnect after a gap), a retry.
  *   An urgent read always sends a new request, which decides over any read
  *   already in flight. If it fails, or has not answered within
- *   URGENT_DEADLINE_MS, the view is hidden until a read answers.
+ *   URGENT_DEADLINE_MS of the first urgent read still unanswered, the view
+ *   is hidden until a read answers.
  * - Routine: each refresh of a degraded period. It is skipped while another
  *   read is in flight, and a shown view lives through one failed routine
  *   read before it is hidden.
+ *
+ * Every read that has not answered within READ_TIME_LIMIT_MS counts as
+ * failed, so a stalled one never holds the next back.
  *
  * A hidden view keeps its pages mounted but hidden and inert, and the
  * view's dialogs, drawers, popovers, toast actions and shortcuts with them;
@@ -91,6 +95,24 @@ export const RETRY_MAX_MS = 30_000;
 export const ROUTINE_FAILURES_BEFORE_HIDING = 2;
 /** An urgent read not answered by then hides the view until it is. */
 export const URGENT_DEADLINE_MS = 5_000;
+/** A read not answered by then counts as failed, so the next one is sent (and polling recovers). */
+export const READ_TIME_LIMIT_MS = 10_000;
+
+function withTimeLimit<T>(read: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new DOMException("The role read did not answer in time", "TimeoutError")), ms);
+    read.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (err: unknown) => {
+        window.clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
 
 export function retryDelay(attempt: number): number {
   return Math.min(RETRY_START_MS * 2 ** attempt, RETRY_MAX_MS);
@@ -144,12 +166,13 @@ export function useRoleView(org: string | undefined): RoleView {
     return () => scope.end();
   }, [scope]);
   useEffect(() => {
-    if (!current.mounted) return;
+    // Only an Organization's view: pages outside one are not tied to a view.
+    if (!current.mounted || !org) return;
     setActiveViewScope(scope);
     return () => {
       if (activeViewScope() === scope) setActiveViewScope(null);
     };
-  }, [scope, current.mounted]);
+  }, [scope, current.mounted, org]);
 
   const orgNow = useRef(org);
   orgNow.current = org;
@@ -219,21 +242,24 @@ export function useRoleView(org: string | undefined): RoleView {
       // A routine read joins the one in flight; an urgent one replaces it.
       if (kind === "routine" && inFlight.current !== null) return;
       window.clearTimeout(retryTimer.current);
-      window.clearTimeout(deadlineTimer.current);
       const mine = ++seq.current;
       inFlight.current = mine;
-      if (kind === "urgent") {
+      // Counted from the first urgent read still unanswered: replacing it
+      // (live updates reconnecting every few seconds, say) does not move it.
+      if (kind === "urgent" && deadlineTimer.current === undefined) {
         deadlineTimer.current = window.setTimeout(() => {
-          if (inFlight.current === mine && orgNow.current === target) hide(target);
+          deadlineTimer.current = undefined;
+          if (inFlight.current !== null && orgNow.current === target) hide(target);
         }, URGENT_DEADLINE_MS);
       }
       const settle = (then: () => void) => {
         if (mine !== seq.current) return;
         inFlight.current = null;
         window.clearTimeout(deadlineTimer.current);
+        deadlineTimer.current = undefined;
         if (orgNow.current === target) then();
       };
-      api.myOrganizationPermissions(target).then(
+      withTimeLimit(api.myOrganizationPermissions(target), READ_TIME_LIMIT_MS).then(
         (permissions) => settle(() => handlers.current.onRead(target, permissions)),
         (err: unknown) => settle(() => handlers.current.onFailure(target, err, kind)),
       );
@@ -250,6 +276,7 @@ export function useRoleView(org: string | undefined): RoleView {
     () => () => {
       window.clearTimeout(retryTimer.current);
       window.clearTimeout(deadlineTimer.current);
+      deadlineTimer.current = undefined;
       inFlight.current = null;
     },
     [org],
