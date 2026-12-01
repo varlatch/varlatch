@@ -29,13 +29,16 @@ import { Dialog, useConfirm } from "../../components/Dialog";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
+import { approvalOutcomeMessage } from "../security-controls/approval";
 import { useCapability } from "../projects/hooks";
 import { CLI_DOWNLOAD_CAPABILITY, installLine } from "../../lib/installCli";
 import { useIdentities, useOrganizationPermission } from "./shared";
 import { permissionPhrase, scopeParts, type Names } from "./model";
 import { useAccessNames } from "./useAccessNames";
-import { DemoteDialog, RemoveMemberDialog, type MemberRef } from "./MemberDialogs";
+import { ChangeRoleDialog, ROLE_ACCESS, RemoveMemberDialog, type MemberRef, type RoleMemberRef } from "./MemberDialogs";
 import { ExposureDialog, canReadAudit } from "./ExposureDialog";
+
+export { ROLE_ACCESS };
 
 /**
  * People: every human in the organization and the invite flow. Enrollment is
@@ -44,9 +47,6 @@ import { ExposureDialog, canReadAudit } from "./ExposureDialog";
  */
 export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId: string) => void }) {
   const { api, identityId: me } = useSession();
-  const qc = useQueryClient();
-  const confirm = useConfirm();
-  const toast = useToast();
   const identities = useIdentities(org);
   const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org) });
   const orgInfo = useQuery({ queryKey: ["org", org], queryFn: () => api.getOrganization(org) });
@@ -66,11 +66,12 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
   // said this person has it: not while that is on its way, not when the
   // question failed, not on a server that cannot be asked.
   const mayInvite = useOrganizationPermission(org, "identity.manage") === "allowed";
+  const mayManagePolicy = useOrganizationPermission(org, "policy.manage") !== "denied";
   const [filter, setFilter] = useState("");
   const [inviting, setInviting] = useState(false);
   const [freshLink, setFreshLink] = useState<{ name: string; url: string } | null>(null);
   const [removing, setRemoving] = useState<MemberRef | null>(null);
-  const [demoting, setDemoting] = useState<MemberRef | null>(null);
+  const [changingRole, setChangingRole] = useState<RoleMemberRef | null>(null);
   const [exposing, setExposing] = useState<MemberRef | null>(null);
   const now = useNow();
 
@@ -80,42 +81,27 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
   const former = humans.filter((p) => p.removedAt);
   const myRole = people.find((p) => p.id === me)?.orgRole ?? null;
   const shown = people.filter((p) => matchesFilter(filter, p.name, displayEmail(p.email), p.orgRole));
-  const promote = useMutation({
-    mutationFn: (person: MemberRef) => api.changeMemberRole(org, person.id, "admin"),
-    onSuccess: (_, person) => {
-      toast.success(`${person.name} is now an admin`);
-      void qc.invalidateQueries({ queryKey: ["identities", org] });
-    },
-    onError: (err) => toast.error("Could not change the role", { description: errorMessage(err) }),
-  });
   const actionsFor = (p: (typeof people)[number]): MenuItem[] => {
     const ref = { id: p.id, name: p.name };
-    const items: MenuItem[] = [{ label: "Add a grant…", onSelect: () => onGrant(p.id) }];
-    if (!lifecycle) return items;
-    if (myRole === "admin" && p.orgRole === "member") {
-      items.push({
-        label: "Make admin…",
-        "data-testid": `promote-${p.id}`,
-        onSelect: async () => {
-          const ok = await confirm({
-            title: `Make ${p.name} an admin?`,
-            description: `${ROLE_ACCESS.admin.long} Admins can also remove members and change their roles.`,
-            confirmLabel: "Make admin",
-          });
-          if (ok) promote.mutate(ref);
-        },
-      });
+    const items: MenuItem[] = [];
+    if (mayManagePolicy) {
+      items.push({ label: "Add a grant…", onSelect: () => onGrant(p.id) });
     }
-    if (myRole === "admin" && p.orgRole === "admin") {
-      items.push({ label: "Make member…", "data-testid": `demote-${p.id}`, onSelect: () => setDemoting(ref) });
+    if (!lifecycle) return items;
+    if (myRole === "admin" && p.orgRole) {
+      items.push({
+        label: "Change role…",
+        "data-testid": `change-role-${p.id}`,
+        onSelect: () => setChangingRole({ id: p.id, name: p.name, role: p.orgRole! }),
+      });
     }
     if (reports) {
       items.push({ label: "What they received…", "data-testid": `exposure-${p.id}`, onSelect: () => setExposing(ref) });
     }
     if (p.id === me) {
-      items.push({ label: "Leave organization…", danger: true, separatorBefore: true, "data-testid": "leave-organization", onSelect: () => setRemoving(ref) });
+      items.push({ label: "Leave organization…", danger: true, separatorBefore: items.length > 0, "data-testid": "leave-organization", onSelect: () => setRemoving(ref) });
     } else if (myRole === "admin") {
-      items.push({ label: "Remove from organization…", danger: true, separatorBefore: true, "data-testid": `remove-${p.id}`, onSelect: () => setRemoving(ref) });
+      items.push({ label: "Remove from organization…", danger: true, separatorBefore: items.length > 0, "data-testid": `remove-${p.id}`, onSelect: () => setRemoving(ref) });
     }
     return items;
   };
@@ -218,6 +204,7 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
             <tbody>
               {shown.map((p) => {
                 const own = grantsBySubject.get(p.id) ?? [];
+                const actions = actionsFor(p);
                 return (
                   <tr key={p.id} data-identity={p.name} data-identity-id={p.id} className={cn(table.tr, table.trHover)}>
                     <td className={table.td}>
@@ -238,10 +225,22 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
                       </span>
                     </td>
                     <td className={table.td}>
-                      {p.orgRole ? <Badge tone={p.orgRole === "admin" ? "accent" : "mono"} className="font-mono">{p.orgRole}</Badge> : <span className="text-subtle">—</span>}
+                      {p.orgRole ? (
+                        <Badge
+                          tone={p.orgRole === "admin" ? "accent" : p.orgRole === "viewer" ? "info" : "mono"}
+                          className="font-mono"
+                          data-testid={`role-badge-${p.id}`}
+                          data-role={p.orgRole}
+                          title={ROLE_ACCESS[p.orgRole].long}
+                        >
+                          {p.orgRole}
+                        </Badge>
+                      ) : (
+                        <span className="text-subtle">—</span>
+                      )}
                     </td>
                     <td className={table.td}>
-                      <AccessSummary orgRole={p.orgRole} grants={own} names={names} roleName={roleName} onGrant={() => onGrant(p.id)} />
+                      <AccessSummary orgRole={p.orgRole} grants={own} names={names} roleName={roleName} onGrant={mayManagePolicy ? () => onGrant(p.id) : undefined} />
                     </td>
                     <td className={cn(table.td, "whitespace-nowrap text-muted")} title={p.lastSeenAt ? new Date(p.lastSeenAt).toLocaleString() : "Never signed in"}>
                       <span className="inline-flex items-center gap-2">
@@ -250,9 +249,11 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
                       </span>
                     </td>
                     <td className={cn(table.td, "text-right")}>
-                      <Menu label={`Actions for ${p.name}`} items={actionsFor(p)}>
-                        <MoreHorizontal size={16} />
-                      </Menu>
+                      {actions.length > 0 && (
+                        <Menu label={`Actions for ${p.name}`} items={actions}>
+                          <MoreHorizontal size={16} />
+                        </Menu>
+                      )}
                     </td>
                   </tr>
                 );
@@ -310,16 +311,16 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
         onClose={() => setRemoving(null)}
       />
       <ExposureDialog org={org} person={exposing} names={names} onClose={() => setExposing(null)} />
-      <DemoteDialog
+      <ChangeRoleDialog
         org={org}
-        person={demoting}
-        self={demoting?.id === me}
+        person={changingRole}
+        self={changingRole?.id === me}
         grants={grants.data?.items}
         grantsError={grants.error}
         names={names}
         nameOf={nameOf}
         roleName={roleName}
-        onClose={() => setDemoting(null)}
+        onClose={() => setChangingRole(null)}
       />
 
       <InviteDialog
@@ -337,19 +338,6 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
 
 const isDenied = (err: unknown) => err instanceof VarlatchApiError && err.status === 403;
 
-/** Built-in grants of the organization roles, in words. */
-export const ROLE_ACCESS: Record<OrgRole, { short: string; long: string }> = {
-  admin: { short: "Everything in the organization", long: "Admins can do every organization action, but network requirements still apply." },
-  member: {
-    short: "Member defaults",
-    long: "Development: read, write and reveal. Staging: read and reveal. Production: item names only; anything more needs a grant.",
-  },
-  viewer: {
-    short: "Viewer defaults",
-    long: "By default, a viewer sees names and structure, never values; anything more needs a grant.",
-  },
-};
-
 function AccessSummary({
   orgRole,
   grants,
@@ -361,7 +349,7 @@ function AccessSummary({
   grants: Grant[];
   names: Names;
   roleName: (id: string | null | undefined) => string | null;
-  onGrant: () => void;
+  onGrant: (() => void) | undefined;
 }) {
   const g = grants[0];
   const base = orgRole ? ROLE_ACCESS[orgRole] : null;
@@ -382,7 +370,7 @@ function AccessSummary({
         </span>
       )}
       {!g && !base && <span className="text-deny">No access yet</span>}
-      {!g && orgRole !== "admin" && (
+      {!g && orgRole !== "admin" && onGrant && (
         <Button size="sm" variant="ghost" onClick={onGrant}>
           Grant…
         </Button>
@@ -391,7 +379,7 @@ function AccessSummary({
   );
 }
 
-function InviteDialog({
+export function InviteDialog({
   org,
   open,
   onClose,
@@ -405,7 +393,7 @@ function InviteDialog({
   const { api } = useSession();
   const qc = useQueryClient();
   const [name, setName] = useState("");
-  const [role, setRole] = useState<"member" | "admin">("member");
+  const [role, setRole] = useState<OrgRole>("member");
   const invite = useMutation({
     mutationFn: () => api.createInvitation(org, { name: name.trim(), role }),
     onSuccess: (r) => {
@@ -415,11 +403,18 @@ function InviteDialog({
       void qc.invalidateQueries({ queryKey: ["invitations", org] });
     },
   });
+  const roleHint =
+    role === "admin"
+      ? ROLE_ACCESS.admin.long
+      : role === "viewer"
+        ? ROLE_ACCESS.viewer.long
+        : `${ROLE_ACCESS.member.long} You can add grants later.`;
   return (
     <Dialog
       open={open}
       onClose={onClose}
       size="sm"
+      data-testid="invite-dialog"
       title="Invite a person"
       description="Varlatch sends no email. You get a one-time link to share through a channel you trust; they enroll a passkey on their own device."
       footer={
@@ -443,18 +438,19 @@ function InviteDialog({
         <Field label="Name">
           <Input data-autofocus data-testid="invite-name" className="w-full" placeholder="Mia Verhoeven" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="Organization role" hint={role === "admin" ? ROLE_ACCESS.admin.long : `${ROLE_ACCESS.member.long} You can add grants later.`}>
+        <Field label="Organization role" hint={roleHint}>
           <Segmented
             value={role}
             onChange={setRole}
             aria-label="Organization role"
             options={[
-              { value: "member", label: "Member" },
-              { value: "admin", label: "Admin" },
+              { value: "viewer", label: "Viewer", "data-testid": "invite-role-viewer" },
+              { value: "member", label: "Member", "data-testid": "invite-role-member" },
+              { value: "admin", label: "Admin", "data-testid": "invite-role-admin" },
             ]}
           />
         </Field>
-        {invite.error && <p className="text-sm text-deny">{errorMessage(invite.error)}</p>}
+        {invite.error && <p className="text-sm text-deny">{approvalOutcomeMessage(invite.error) ?? errorMessage(invite.error)}</p>}
         <button type="submit" hidden />
       </form>
     </Dialog>

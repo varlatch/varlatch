@@ -9,6 +9,7 @@ import { Button, cn } from "../../components/ui";
 import { CodeBlock } from "../../components/CodeBlock";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
+import { useOrganizationPermission, useOrganizationRole } from "../access/shared";
 import { contractItems } from "./health";
 import { keys, sortEnvironments, useCapability } from "./hooks";
 import { CLI_DOWNLOAD_CAPABILITY, detectOs, installLine } from "../../lib/installCli";
@@ -42,20 +43,22 @@ export type OnboardingState = {
 
 export function useOnboarding(org: string, projects: Project[] | undefined): OnboardingState {
   const { api } = useSession();
+  const isViewer = useOrganizationRole(org) === "viewer";
+  const identityRead = useOrganizationPermission(org, "identity.read");
   // The founding project drives the steps and the git-vs-managed branch.
   const target = projects?.[0] ?? null;
   const slug = target?.slug ?? "";
   const envs = useQuery({
     queryKey: keys.environments(org, slug),
     queryFn: () => api.listEnvironments(org, slug),
-    enabled: target !== null,
+    enabled: !isViewer && target !== null,
   });
   // No active revision: nothing to fetch (the project list refreshes on contract events).
   const hasContract = target !== null && target.activeContractRevisionId !== null;
   const contract = useQuery({
     queryKey: keys.contract(org, slug),
     queryFn: () => api.getActiveContract(org, slug),
-    enabled: hasContract,
+    enabled: !isViewer && hasContract,
     retry: false,
   });
   // Access metadata may be beyond this caller's authority; a failure hides
@@ -63,6 +66,7 @@ export function useOnboarding(org: string, projects: Project[] | undefined): Onb
   const identities = useQuery({
     queryKey: ["identities", org],
     queryFn: () => api.listIdentities(org),
+    enabled: !isViewer && identityRead !== "denied",
     retry: false,
   });
   const environments = sortEnvironments(envs.data?.items ?? []);
@@ -71,14 +75,19 @@ export function useOnboarding(org: string, projects: Project[] | undefined): Onb
     queries: roots.map((env) => ({
       queryKey: keys.effectiveMeta(org, slug, env.name),
       queryFn: () => api.effectiveConfiguration(org, slug, env.name),
-      enabled: target !== null,
+      enabled: !isViewer && target !== null,
       retry: false,
     })),
   });
 
+  const last = useRef<{ org: string; state: OnboardingState } | null>(null);
+  if (isViewer) {
+    return { ...EMPTY, ready: true, visible: false };
+  }
+
   const done: Record<StepId, boolean> = {
     project: target !== null,
-    contract: hasContract && Boolean(contract.data),
+    contract: hasContract && (Boolean(contract.data) || typeof target?.activeContractRevisionId === "string"),
     environments: roots.length > 0,
     values: presence.some((q) => (q.data?.items.length ?? 0) > 0),
   };
@@ -94,7 +103,6 @@ export function useOnboarding(org: string, projects: Project[] | undefined): Onb
     : null;
   // While new checks load (a project or environment just appeared), keep
   // showing the last settled state instead of flashing unchecked steps.
-  const last = useRef<{ org: string; state: OnboardingState } | null>(null);
   if (settling) {
     return last.current?.org === org ? last.current.state : { ...EMPTY, ready: false };
   }

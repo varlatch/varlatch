@@ -3,6 +3,7 @@ import { Link, Outlet, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, KeyRound, Layers, RefreshCw, ScrollText, ShieldOff, Trash2 } from "lucide-react";
 import type { Tier } from "@varlatch/protocol";
+import { VarlatchApiError } from "@varlatch/sdk";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { EmptyState, TierChip, TierDot } from "../../components/ui";
@@ -12,6 +13,7 @@ import { useToast } from "../../components/Toast";
 import { PageHeader, Tabs } from "../../components/PageHeader";
 import { FullPageLoading } from "../../shell/AuthScreens";
 import { errorMessage } from "../../shell/Shell";
+import { useOrganizationPermission, useOrganizationRole } from "../access/shared";
 import {
   keys,
   sortEnvironments,
@@ -49,6 +51,9 @@ export function EnvironmentLayout() {
   const navigate = useNavigate();
   const { project, isLoading } = useProject(org, slug);
   const envs = useEnvironments(org, slug);
+  const mayManageProjects = useOrganizationPermission(org, "project.manage") !== "denied";
+  const isViewer = useOrganizationRole(org) === "viewer";
+  const canDeleteEnv = !isViewer || mayManageProjects;
   const targets = useQuery({
     queryKey: keys.syncTargets(org, slug, envName),
     queryFn: () => api.listSyncTargets(org, slug, envName),
@@ -62,9 +67,11 @@ export function EnvironmentLayout() {
     queryFn: () => api.effectiveConfiguration(org, slug, envName),
     retry: false,
   });
+  const hasContract = project?.activeContractRevisionId !== null;
   const contract = useQuery({
     queryKey: keys.contract(org, slug),
     queryFn: () => api.getActiveContract(org, slug),
+    enabled: Boolean(project) && hasContract,
     retry: false,
   });
 
@@ -94,6 +101,11 @@ export function EnvironmentLayout() {
 
   const items = meta.data?.items;
   const contractItems = contractItemsOf(contract.data);
+  const contractUnreadable =
+    hasContract &&
+    contract.isError &&
+    !(project.activeContractRevisionId === undefined && contract.error instanceof VarlatchApiError && contract.error.status === 404);
+  const contractLoading = hasContract && contract.isPending;
   const missing = items
     ? contractItems.filter((c) => cellStateOf(items.find((i) => i.name === c.name), c, environment) === "missing_required").length
     : 0;
@@ -216,37 +228,57 @@ export function EnvironmentLayout() {
               <>
                 <span aria-hidden="true">·</span>
                 <span>{plural(itemCount, "item")}</span>
-                <span aria-hidden="true">·</span>
-                {missing > 0 ? (
-                  <span className="text-deny" data-testid="environment-health">
-                    {missing} missing
-                  </span>
-                ) : (
-                  <span className="text-allow" data-testid="environment-health" title="Every required item has a value or a contract default">
-                    valid
-                  </span>
+                {!contractLoading && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    {contractUnreadable ? (
+                      <span
+                        className="text-muted"
+                        data-testid="environment-health"
+                        data-health="unavailable"
+                        title="Your access does not include reading the contract, so missing required items cannot be checked."
+                      >
+                        health unavailable
+                      </span>
+                    ) : missing > 0 ? (
+                      <span className="text-deny" data-testid="environment-health" data-health="missing">
+                        {missing} missing
+                      </span>
+                    ) : (
+                      <span
+                        className="text-allow"
+                        data-testid="environment-health"
+                        data-health="ok"
+                        title="Every required item has a value or a contract default"
+                      >
+                        valid
+                      </span>
+                    )}
+                  </>
                 )}
               </>
             )}
           </span>
         }
         actions={
-          <Menu
-            label={`${envName} actions`}
-            data-testid="environment-menu"
-            buttonClassName="size-8 justify-center border border-bd bg-raised hover:border-bd-strong"
-            items={[
-              {
-                label: "Delete environment…",
-                icon: <Trash2 size={14} />,
-                danger: true,
-                onSelect: () => void deleteEnvironment(),
-                "data-testid": "menu-delete-environment",
-              },
-            ]}
-          >
-            <Ellipsis size={16} />
-          </Menu>
+          canDeleteEnv ? (
+            <Menu
+              label={`${envName} actions`}
+              data-testid="environment-menu"
+              buttonClassName="size-8 justify-center border border-bd bg-raised hover:border-bd-strong"
+              items={[
+                {
+                  label: "Delete environment…",
+                  icon: <Trash2 size={14} />,
+                  danger: true,
+                  onSelect: () => void deleteEnvironment(),
+                  "data-testid": "menu-delete-environment",
+                },
+              ]}
+            >
+              <Ellipsis size={16} />
+            </Menu>
+          ) : undefined
         }
         tabs={
           <Tabs

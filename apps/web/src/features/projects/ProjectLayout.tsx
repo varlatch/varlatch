@@ -12,6 +12,7 @@ import { useToast } from "../../components/Toast";
 import { PageHeader, Tabs } from "../../components/PageHeader";
 import { FullPageLoading } from "../../shell/AuthScreens";
 import { errorMessage } from "../../shell/Shell";
+import { useOrganizationPermission, useOrganizationRole } from "../access/shared";
 import { NewEnvironmentDialog } from "./NewEnvironmentDialog";
 import { useDeleteProject } from "./deleteProject";
 import {
@@ -42,8 +43,11 @@ export function ProjectLayout() {
   const envs = useEnvironments(org, slug);
   const { api } = useSession();
   const targets = useQuery({ queryKey: keys.orgSyncTargets(org), queryFn: () => api.listOrgSyncTargets(org), retry: false });
-  const canRename = useCapability("projects.rename");
-  const canDelete = useCapability("projects.delete");
+  const mayManageProjects = useOrganizationPermission(org, "project.manage") !== "denied";
+  const isViewer = useOrganizationRole(org) === "viewer";
+  const canCreateEnv = !isViewer || mayManageProjects;
+  const canRename = useCapability("projects.rename") && mayManageProjects;
+  const canDelete = useCapability("projects.delete") && mayManageProjects;
   const deleteProject = useDeleteProject(org);
   const prompt = usePrompt();
   const toast = useToast();
@@ -84,12 +88,16 @@ export function ProjectLayout() {
     }
   };
   const menu: MenuItem[] = [
-    {
-      label: "New environment…",
-      icon: <Layers size={14} />,
-      onSelect: () => setNewEnvOpen(true),
-      "data-testid": "header-new-environment",
-    },
+    ...(canCreateEnv
+      ? [
+          {
+            label: "New environment…",
+            icon: <Layers size={14} />,
+            onSelect: () => setNewEnvOpen(true),
+            "data-testid": "header-new-environment",
+          },
+        ]
+      : []),
     ...(canRename
       ? [{ label: "Rename…", icon: <Type size={14} />, onSelect: () => void rename(), "data-testid": "header-rename-project" }]
       : []),
@@ -125,14 +133,16 @@ export function ProjectLayout() {
           </>
         }
         actions={
-          <Menu
-            label={`${project.slug} actions`}
-            data-testid="project-header-menu"
-            items={menu}
-            buttonClassName="size-8 justify-center border border-bd bg-raised hover:border-bd-strong"
-          >
-            <Ellipsis size={16} />
-          </Menu>
+          menu.length > 0 ? (
+            <Menu
+              label={`${project.slug} actions`}
+              data-testid="project-header-menu"
+              items={menu}
+              buttonClassName="size-8 justify-center border border-bd bg-raised hover:border-bd-strong"
+            >
+              <Ellipsis size={16} />
+            </Menu>
+          ) : undefined
         }
         tabs={
           <Tabs

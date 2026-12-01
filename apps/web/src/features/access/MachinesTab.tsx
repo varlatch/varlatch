@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   Gauge,
+  Lock,
   MoreHorizontal,
   Plus,
   ShieldCheck,
@@ -44,7 +45,7 @@ import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { useCapability } from "../projects/hooks";
 import { expiryText, expiryTone, machineCredentialExpiry, type CredentialExpiry } from "../sync/credentialExpiry";
-import { useIdentities } from "./shared";
+import { isPermissionDeniedError, useIdentities, useOrganizationPermission } from "./shared";
 import { KIND_AUTH, KIND_HELP, KindIcon } from "./model";
 import { MachineReachPanel, reachKey } from "./MachineReach";
 import { lifetimeError, lifetimeHint, useEnforcedLifetime } from "./credentialLifetime";
@@ -78,8 +79,17 @@ export function MachinesTab({ org, onGrant }: { org: string; onGrant: (identityI
   const toast = useToast();
   const lifecycle = useCapability("identity.lifecycle");
   const reachable = useCapability("identity.reach");
-  const identities = useIdentities(org);
-  const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org) });
+  const identityRead = useOrganizationPermission(org, "identity.read");
+  const mayManageIdentities = useOrganizationPermission(org, "identity.manage") !== "denied";
+  const mayManagePolicy = useOrganizationPermission(org, "policy.manage") !== "denied";
+  const identities = useIdentities(identityRead === "denied" ? undefined : org);
+  const machinesDenied = identityRead === "denied" || isPermissionDeniedError(identities.error);
+  const grants = useQuery({
+    queryKey: ["grants", org],
+    queryFn: () => api.listGrants(org),
+    enabled: !machinesDenied,
+    retry: false,
+  });
   const [filter, setFilter] = useState("");
   const [showRetired, setShowRetired] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -132,27 +142,33 @@ export function MachinesTab({ org, onGrant }: { org: string; onGrant: (identityI
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <FilterInput
-          className="min-w-64 flex-1"
-          value={filter}
-          onChange={setFilter}
-          placeholder="Filter machines…"
-          shown={visible.length}
-          total={all.filter((i) => showRetired || !i.disabled).length}
-          noun="machine"
-          aria-label="Filter machines"
-        />
-        {retiredCount > 0 && (
-          <label className="flex items-center gap-2 text-[13px] text-muted">
-            <Switch checked={showRetired} onChange={setShowRetired} label="Show retired machines" data-testid="show-retired" />
-            Show retired ({retiredCount})
-          </label>
-        )}
-        <Button variant="primary" icon={<Plus size={15} />} data-testid="new-machine" onClick={() => setCreating(true)}>
-          New machine
-        </Button>
-      </div>
+      {(!machinesDenied || mayManageIdentities) && (
+        <div className="flex flex-wrap items-center gap-3">
+          {!machinesDenied && (
+            <FilterInput
+              className="min-w-64 flex-1"
+              value={filter}
+              onChange={setFilter}
+              placeholder="Filter machines…"
+              shown={visible.length}
+              total={all.filter((i) => showRetired || !i.disabled).length}
+              noun="machine"
+              aria-label="Filter machines"
+            />
+          )}
+          {!machinesDenied && retiredCount > 0 && (
+            <label className="flex items-center gap-2 text-[13px] text-muted">
+              <Switch checked={showRetired} onChange={setShowRetired} label="Show retired machines" data-testid="show-retired" />
+              Show retired ({retiredCount})
+            </label>
+          )}
+          {mayManageIdentities && (
+            <Button variant="primary" icon={<Plus size={15} />} data-testid="new-machine" onClick={() => setCreating(true)}>
+              New machine
+            </Button>
+          )}
+        </div>
+      )}
 
       <SectionCard
         title="Machines"
@@ -160,14 +176,23 @@ export function MachinesTab({ org, onGrant }: { org: string; onGrant: (identityI
         data-testid="machines-section"
         bodyClassName={table.wrap}
       >
-        {all.length === 0 ? (
+        {machinesDenied ? (
+          <EmptyState
+            data-testid="machines-denied"
+            icon={<Lock size={20} />}
+            title="You do not have access to see machines"
+            description="Ask an admin of this organization if you need it."
+          />
+        ) : all.length === 0 ? (
           <EmptyState
             title="No machines yet"
             description="Create one for a CI pipeline, a server or an AI agent. Token kinds get a token shown exactly once; ci and agent kinds never hold a stored secret."
             actions={
-              <Button variant="primary" icon={<Plus size={15} />} onClick={() => setCreating(true)}>
-                New machine
-              </Button>
+              mayManageIdentities ? (
+                <Button variant="primary" icon={<Plus size={15} />} onClick={() => setCreating(true)}>
+                  New machine
+                </Button>
+              ) : undefined
             }
           />
         ) : (
@@ -228,9 +253,11 @@ export function MachinesTab({ org, onGrant }: { org: string; onGrant: (identityI
                           data-testid={`machine-menu-${i.id}`}
                           label={`Actions for ${i.name}`}
                           items={[
-                            { label: "Add a grant…", onSelect: () => onGrant(i.id), "data-testid": `machine-grant-${i.id}` },
+                            ...(mayManagePolicy
+                              ? [{ label: "Add a grant…", onSelect: () => onGrant(i.id), "data-testid": `machine-grant-${i.id}` }]
+                              : []),
                             { label: open ? "Hide details" : reachable ? "Reach, credentials and sign-in" : "Credentials and sign-in", onSelect: () => setExpanded(open ? null : i.id), "data-testid": `machine-credentials-${i.id}` },
-                            ...(lifecycle
+                            ...(lifecycle && mayManageIdentities
                               ? [
                                   { label: "Rename…", onSelect: () => void askRename(i), "data-testid": `machine-rename-${i.id}` },
                                   i.disabled

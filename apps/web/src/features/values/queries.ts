@@ -2,10 +2,11 @@
 import { useEffect, useMemo } from "react";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { EffectiveConfiguration, Environment, SyncTarget, TailnetDevice } from "@varlatch/protocol";
-import type { Page, VarlatchClient } from "@varlatch/sdk";
+import { VarlatchApiError, type Page, type VarlatchClient } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { isTailnetDenial, isTailnetOnly } from "../../lib/tailnet";
 import { TailnetUnreachableError, tailnetReadKey, useTailnetConnection, type TailnetConnection } from "../../lib/tailnetConnection";
+import { useOrganizationPermission } from "../access/shared";
 import { keys, useCapability } from "../projects/hooks";
 import { contractItemsOf, type ContractItemMeta, type ServerItem } from "./model";
 
@@ -16,17 +17,22 @@ import { contractItemsOf, type ContractItemMeta, type ServerItem } from "./model
  */
 
 /** The active contract's items by name; a project without one has none. */
-export function useContractItems(org: string, project: string) {
+export function useContractItems(org: string, project: string, hasContract = true) {
   const { api } = useSession();
   // Same key and query function as the Contract tab, so the caches agree.
   const query = useQuery({
     queryKey: keys.contract(org, project),
     queryFn: () => api.getActiveContract(org, project),
+    enabled: hasContract,
     retry: false,
   });
   const items = useMemo(() => contractItemsOf(query.data), [query.data]);
   const byName = useMemo(() => new Map(items.map((i) => [i.name, i])), [items]);
-  return { items, byName, isLoading: query.isLoading, revision: query.data };
+  const unreadable =
+    hasContract &&
+    query.isError &&
+    !(query.error instanceof VarlatchApiError && query.error.status === 404);
+  return { items, byName, isLoading: hasContract && query.isLoading, revision: query.data, unreadable };
 }
 
 export type EnvValues = {
@@ -232,9 +238,10 @@ const VALUE_CHANGES = ["value.written", "value.rotation_started"] as const;
 export function useItemChanges(org: string, environmentId: string) {
   const { api } = useSession();
   const supported = useCapability("audit.filters");
+  const auditRead = useOrganizationPermission(org, "audit.read");
   return useQuery({
     queryKey: ["item-changes", org, environmentId],
-    enabled: supported,
+    enabled: supported && auditRead !== "denied",
     retry: false,
     staleTime: 30_000,
     queryFn: async () => {

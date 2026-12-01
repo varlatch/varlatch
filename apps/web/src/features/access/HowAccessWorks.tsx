@@ -40,7 +40,7 @@ export function HowAccessWorks() {
             <Arrow />
             <Node tone="warn" title="Bundles" icons={[Users]} text="Roles, groups and teams. Fewer grants, no extra power." />
             <Arrow />
-            <Node tone="accent" title="Grants" icons={[KeyRound]} text="Who, what and where. Explicit, or built into the Admin and Member roles." highlight />
+            <Node tone="accent" title="Grants" icons={[KeyRound]} text="Who, what and where. Explicit, or built into the Admin, Member and Viewer roles." highlight />
             <Arrow />
             <Node tone="danger" title="Every request" icons={[ShieldCheck]} text="Checked fresh. Revoking takes effect on the next request." />
             <Arrow />

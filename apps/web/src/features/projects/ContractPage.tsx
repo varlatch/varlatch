@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileCode2, GitBranch, Lock } from "lucide-react";
+import { FileCode2, GitBranch, Lock, ShieldAlert } from "lucide-react";
 import type { ContractRevision, Tier } from "@varlatch/protocol";
+import { VarlatchApiError } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { InlineCommand } from "../../components/CodeBlock";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
-import { EmptyState, Mono, Skeleton, TierDot, cn, table } from "../../components/ui";
+import { Button, EmptyState, Mono, Skeleton, TierDot, cn, table } from "../../components/ui";
+import { isPermissionDeniedError, useOrganizationRole } from "../access/shared";
 import { keys, useMeta, useProjectContext } from "./hooks";
 import { ContractRevisions } from "./ContractRevisions";
 import { RulesCard } from "./MoveRules";
@@ -24,9 +26,13 @@ export function ContractPage() {
   const { org, project } = useProjectContext();
   const { api } = useSession();
   const qc = useQueryClient();
+  const role = useOrganizationRole(org);
+  const isViewer = role === "viewer";
+  const hasContract = project.activeContractRevisionId !== null;
   const contract = useQuery({
     queryKey: keys.contract(org, project.slug),
     queryFn: () => api.getActiveContract(org, project.slug),
+    enabled: hasContract,
     retry: false,
   });
   const meta = useMeta();
@@ -34,6 +40,8 @@ export function ContractPage() {
   const managed = project.contractAuthority === "managed";
   const active = contract.data;
   const items = ((active?.contract as { items?: ContractItem[] } | undefined)?.items ?? []) as ContractItem[];
+  const contractDenied = isPermissionDeniedError(contract.error);
+  const contractNotFound = contract.error instanceof VarlatchApiError && contract.error.status === 404;
 
   const refresh = () =>
     Promise.all([
@@ -42,7 +50,7 @@ export function ContractPage() {
       qc.invalidateQueries({ queryKey: ["audit", org] }),
     ]);
 
-  if (contract.isLoading || (managed && !meta.data)) {
+  if ((hasContract && contract.isLoading) || (managed && !isViewer && !contractDenied && !meta.data)) {
     return (
       <div className="space-y-3">
         <Skeleton className="h-14 w-full rounded-xl" />
@@ -51,21 +59,75 @@ export function ContractPage() {
     );
   }
 
+  if (contractDenied) {
+    return (
+      <div className="rounded-xl border border-bd bg-raised">
+        <EmptyState
+          data-testid="contract-denied"
+          icon={<Lock size={20} />}
+          title="You do not have access to read this contract"
+          description={
+            project.contractAuthority === "git"
+              ? "Reading the contract needs contract.read. In a git-managed project, the schema also lives in the repository."
+              : "Reading the contract needs contract.read. Ask an admin of this organization if you need it."
+          }
+        />
+      </div>
+    );
+  }
+
+  if (contract.isError && !contractNotFound) {
+    return (
+      <div className="rounded-xl border border-bd bg-raised">
+        <EmptyState
+          data-testid="contract-error"
+          icon={<ShieldAlert size={20} />}
+          title="Contract could not be loaded"
+          description="The server did not answer as expected. Try again in a moment."
+          actions={
+            <Button size="sm" variant="secondary" onClick={() => void contract.refetch()}>
+              Try again
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
   const side = active && (
     <>
       <ContractRevisions org={org} projectId={project.id} active={active} />
-      <RulesCard
-        org={org}
-        project={project.slug}
-        active={active}
-        newest={newest}
-        authority={project.contractAuthority}
-        onActivated={refresh}
-      />
+      {!isViewer && (
+        <RulesCard
+          org={org}
+          project={project.slug}
+          active={active}
+          newest={newest}
+          authority={project.contractAuthority}
+          onActivated={refresh}
+        />
+      )}
     </>
   );
 
   if (managed) {
+    if (isViewer) {
+      return !active ? (
+        <div className="rounded-xl border border-dashed border-bd">
+          <EmptyState
+            data-testid="contract-empty"
+            icon={<FileCode2 size={20} />}
+            title="No contract yet"
+            description="No contract has been published for this project yet."
+          />
+        </div>
+      ) : (
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+          <ContractTable items={items} />
+          <div className="space-y-4">{side}</div>
+        </div>
+      );
+    }
     // Edits keep the active revision's version; a first revision gets the newest.
     const version = active ? revisionSemanticsVersion(active) : contract.isError && meta.data ? newest : undefined;
     return (
@@ -86,14 +148,19 @@ export function ContractPage() {
 
   return (
     <div className="space-y-4">
-      <GitBanner active={active} />
+      {!isViewer && <GitBanner active={active} />}
       {!active ? (
         <div className="rounded-xl border border-dashed border-bd">
           <EmptyState
+            data-testid="contract-empty"
             icon={<FileCode2 size={20} />}
             title="No contract yet"
-            description="Describe the items this project needs in your repository's schema file, then push it."
-            actions={<InlineCommand command="varlatch contract push" />}
+            description={
+              isViewer
+                ? "No contract has been pushed for this project yet."
+                : "Describe the items this project needs in your repository's schema file, then push it."
+            }
+            actions={!isViewer ? <InlineCommand command="varlatch contract push" /> : undefined}
           />
         </div>
       ) : (

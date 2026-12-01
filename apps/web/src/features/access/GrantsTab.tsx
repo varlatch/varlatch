@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, KeyRound, Pencil, Trash2 } from "lucide-react";
+import { Check, ChevronDown, KeyRound, Lock, Pencil, Trash2 } from "lucide-react";
 import type { Grant, GrantScope, Tier } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { timeAgo, useNow } from "../../lib/time";
@@ -22,7 +22,7 @@ import { FilterInput, matchesFilter } from "../../components/FilterInput";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage } from "../security-controls/approval";
-import { ALL_ACTIONS, PRESETS, TIERS, useIdentities } from "./shared";
+import { ALL_ACTIONS, PRESETS, TIERS, isPermissionDeniedError, useIdentities, useOrganizationPermission } from "./shared";
 import {
   ACTION_GROUPS,
   ACTION_INFO,
@@ -57,11 +57,15 @@ export function GrantsTab({ org }: { org: string }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [searchParams] = useSearchParams();
-  const identities = useIdentities(org);
-  const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org) });
-  const roles = useQuery({ queryKey: ["roles", org], queryFn: () => api.listRoles(org) });
-  const groups = useQuery({ queryKey: ["groups", org], queryFn: () => api.listGroups(org) });
-  const teams = useQuery({ queryKey: ["teams", org], queryFn: () => api.listTeams(org) });
+  const policyRead = useOrganizationPermission(org, "policy.read");
+  const mayManagePolicy = useOrganizationPermission(org, "policy.manage") !== "denied";
+  const identityRead = useOrganizationPermission(org, "identity.read");
+  const identities = useIdentities(identityRead === "denied" ? undefined : org);
+  const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org), enabled: policyRead !== "denied", retry: false });
+  const roles = useQuery({ queryKey: ["roles", org], queryFn: () => api.listRoles(org), enabled: policyRead !== "denied", retry: false });
+  const groups = useQuery({ queryKey: ["groups", org], queryFn: () => api.listGroups(org), enabled: policyRead !== "denied", retry: false });
+  const teams = useQuery({ queryKey: ["teams", org], queryFn: () => api.listTeams(org), enabled: policyRead !== "denied", retry: false });
+  const grantsDenied = policyRead === "denied" || isPermissionDeniedError(grants.error);
   const { names, nameOf, roleName, projects, environments } = useAccessNames(org);
   const [filter, setFilter] = useState("");
 
@@ -139,6 +143,7 @@ export function GrantsTab({ org }: { org: string }) {
 
   return (
     <div className="space-y-6">
+      {mayManagePolicy && !grantsDenied && (
       <section className="rounded-xl border border-bd bg-raised p-5" data-testid="grants-section">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2.5 text-[15px]">
           <SubjectIcon value={subject} identities={identities.data?.items ?? []} />
@@ -268,32 +273,42 @@ export function GrantsTab({ org }: { org: string }) {
           />
         )}
       </section>
+      )}
 
       <SectionCard
         title="Active grants"
-        description="Explicit grants. People also get the built-in grants of their organization role: Admins can do everything; Members get development read, write and reveal, staging read and reveal, and production item names only."
+        description="Explicit grants. People also get the built-in grants of their organization role: Admins can do everything; Members get development read, write and reveal, staging read and reveal, and production item names only; Viewers get names and structure only."
         actions={
-          <FilterInput
-            className="w-72"
-            value={filter}
-            onChange={setFilter}
-            placeholder="Filter grants…"
-            aria-label="Filter grants"
-          />
+          !grantsDenied ? (
+            <FilterInput
+              className="w-72"
+              value={filter}
+              onChange={setFilter}
+              placeholder="Filter grants…"
+              aria-label="Filter grants"
+            />
+          ) : undefined
         }
       >
-        {all.length === 0 ? (
+        {grantsDenied ? (
+          <EmptyState
+            data-testid="grants-denied"
+            icon={<Lock size={20} />}
+            title="You do not have access to see grants"
+            description="Ask an admin of this organization if you need it."
+          />
+        ) : all.length === 0 ? (
           <EmptyState
             icon={<KeyRound size={20} />}
             title="No grants yet"
-            description="Everything is denied. Build the first sentence above to open the first door."
+            description={mayManagePolicy ? "Everything is denied. Build the first sentence above to open the first door." : "No explicit grants exist in this organization yet."}
           />
         ) : visible.length === 0 ? (
           <p className="px-5 py-6 text-center text-[13px] text-muted">No grant matches “{filter}”.</p>
         ) : (
           <div>
             {visible.map(([subjectId, list]) => (
-              <SubjectGroup key={subjectId} org={org} subjectId={subjectId} grants={list} />
+              <SubjectGroup key={subjectId} org={org} subjectId={subjectId} grants={list} canManage={mayManagePolicy} />
             ))}
           </div>
         )}
@@ -316,7 +331,7 @@ function SubjectIcon({ value, identities }: { value: string; identities: { id: s
   );
 }
 
-function SubjectGroup({ org, subjectId, grants }: { org: string; subjectId: string; grants: Grant[] }) {
+function SubjectGroup({ org, subjectId, grants, canManage }: { org: string; subjectId: string; grants: Grant[]; canManage: boolean }) {
   const identities = useIdentities(org);
   const { api } = useSession();
   const teams = useQuery({ queryKey: ["teams", org], queryFn: () => api.listTeams(org) });
@@ -344,14 +359,14 @@ function SubjectGroup({ org, subjectId, grants }: { org: string; subjectId: stri
       </div>
       <ul className="pb-2">
         {grants.map((g) => (
-          <GrantRow key={g.id} org={org} grant={g} subjectName={name} />
+          <GrantRow key={g.id} org={org} grant={g} subjectName={name} canManage={canManage} />
         ))}
       </ul>
     </div>
   );
 }
 
-function GrantRow({ org, grant: g, subjectName }: { org: string; grant: Grant; subjectName: string }) {
+function GrantRow({ org, grant: g, subjectName, canManage }: { org: string; grant: Grant; subjectName: string; canManage: boolean }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -402,29 +417,31 @@ function GrantRow({ org, grant: g, subjectName }: { org: string; grant: Grant; s
         ))}
         <span className="sr-only">{(g.actions ?? []).join(", ")}</span>
         <span className="flex-1" />
-        <span className="flex items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-          <IconButton size="sm" label="Edit grant" data-testid={`edit-grant-${g.id}`} onClick={() => setEditing((v) => !v)}>
-            <Pencil size={14} />
-          </IconButton>
-          <IconButton
-            size="sm"
-            tone="danger"
-            label="Revoke grant"
-            data-testid={`revoke-grant-${g.id}`}
-            onClick={async () => {
-              const ok = await confirm({
-                title: "Revoke this grant?",
-                description: sentence,
-                consequences: [{ text: "It stops applying on the next request. Other grants of this subject stay in place." }],
-                confirmLabel: "Revoke grant",
-                tone: "danger",
-              });
-              if (ok) revoke.mutate();
-            }}
-          >
-            <Trash2 size={14} />
-          </IconButton>
-        </span>
+        {canManage && (
+          <span className="flex items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+            <IconButton size="sm" label="Edit grant" data-testid={`edit-grant-${g.id}`} onClick={() => setEditing((v) => !v)}>
+              <Pencil size={14} />
+            </IconButton>
+            <IconButton
+              size="sm"
+              tone="danger"
+              label="Revoke grant"
+              data-testid={`revoke-grant-${g.id}`}
+              onClick={async () => {
+                const ok = await confirm({
+                  title: "Revoke this grant?",
+                  description: sentence,
+                  consequences: [{ text: "It stops applying on the next request. Other grants of this subject stay in place." }],
+                  confirmLabel: "Revoke grant",
+                  tone: "danger",
+                });
+                if (ok) revoke.mutate();
+              }}
+            >
+              <Trash2 size={14} />
+            </IconButton>
+          </span>
+        )}
       </div>
       {editing && (
         <div data-testid={`grant-editor-${g.id}`} className="mb-3 space-y-3 rounded-lg border border-bd bg-inset p-3">

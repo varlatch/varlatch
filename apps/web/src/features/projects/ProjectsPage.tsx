@@ -7,12 +7,13 @@ import type { Project, Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { timeAgo, formatDateTime, useNow } from "../../lib/time";
-import { Avatar, Badge, Button, Callout, Count, Kbd, Menu, Skeleton, TierDot, cn } from "../../components/ui";
+import { Avatar, Badge, Button, Callout, Count, EmptyState, Kbd, Menu, Skeleton, TierDot, cn } from "../../components/ui";
 import { usePrompt } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { PageHeader } from "../../components/PageHeader";
 import { FilterInput, Highlight, isTypingTarget, matchesFilter, useListNavigation } from "../../components/FilterInput";
 import { errorMessage } from "../../shell/Shell";
+import { useOrganizationPermission, useOrganizationRole } from "../access/shared";
 import { keys, useCapability, useOrgName, useProjects } from "./hooks";
 import type { EnvHealth } from "./health";
 import { useProjectSummary, useSeen } from "./projectSummary";
@@ -38,6 +39,8 @@ export function ProjectsPage() {
   ]);
   const orgName = useOrgName(org);
   const projects = useProjects(org);
+  const mayManageProjects = useOrganizationPermission(org, "project.manage") !== "denied";
+  const isViewer = useOrganizationRole(org) === "viewer";
   const all = useMemo(() => projects.data?.items ?? [], [projects.data]);
   const onboarding = useOnboarding(org, projects.data ? all : undefined);
   // Create from the header opens the new project; from the getting-started
@@ -45,7 +48,7 @@ export function ProjectsPage() {
   const [creating, setCreating] = useState<null | "open" | "stay">(null);
 
   const breadcrumbs = [{ label: orgName ?? org, to: `/o/${org}/projects` }, { label: "Projects" }];
-  const newButton = (
+  const newButton = mayManageProjects ? (
     <Button
       variant="primary"
       icon={<Plus size={15} />}
@@ -56,7 +59,7 @@ export function ProjectsPage() {
     >
       <span className="max-lg:sr-only">New project</span>
     </Button>
-  );
+  ) : undefined;
   const dialog = (
     <NewProjectDialog
       org={org}
@@ -86,6 +89,22 @@ export function ProjectsPage() {
     );
   }
 
+  // A read-only caller in an empty organization sees an empty state, not setup steps they cannot run.
+  if (all.length === 0 && !mayManageProjects) {
+    return (
+      <>
+        <PageHeader breadcrumbs={breadcrumbs} title="Projects" badges={<Count>0</Count>} />
+        <div className="rounded-xl border border-dashed border-bd">
+          <EmptyState
+            data-testid="projects-empty"
+            title="No projects yet"
+            description="Projects appear here once an admin creates one."
+          />
+        </div>
+      </>
+    );
+  }
+
   // A new organization gets the steps as its page; an established one with
   // an unfinished loop keeps its list and shows the steps above it.
   if (onboarding.visible && all.length <= 1) {
@@ -103,7 +122,7 @@ export function ProjectsPage() {
             <h2 className="mb-3 flex items-center gap-2 text-[15px] font-semibold">
               Projects <Count>{all.length}</Count>
             </h2>
-            <ProjectList org={org} projects={all} />
+            <ProjectList org={org} projects={all} mayManageProjects={mayManageProjects} isViewer={isViewer} />
           </section>
         )}
         {dialog}
@@ -122,14 +141,24 @@ export function ProjectsPage() {
       {onboarding.visible && (
         <Onboarding org={org} state={onboarding} variant="card" onNewProject={() => setCreating("stay")} />
       )}
-      <ProjectList org={org} projects={all} />
+      <ProjectList org={org} projects={all} mayManageProjects={mayManageProjects} isViewer={isViewer} />
       {dialog}
     </>
   );
 }
 
 /** The filter, the rows and the keyboard hints. */
-function ProjectList({ org, projects }: { org: string; projects: Project[] }) {
+function ProjectList({
+  org,
+  projects,
+  mayManageProjects,
+  isViewer,
+}: {
+  org: string;
+  projects: Project[];
+  mayManageProjects: boolean;
+  isViewer: boolean;
+}) {
   const navigate = useNavigate();
   const now = useNow(60_000);
   const canRename = useCapability("projects.rename");
@@ -229,7 +258,9 @@ function ProjectList({ org, projects }: { org: string; projects: Project[] }) {
                 filter={filter}
                 active={selecting && i === nav.active}
                 navProps={nav.itemProps(i)}
-                canRename={canRename}
+                canRename={canRename && mayManageProjects}
+                canDeleteProject={mayManageProjects}
+                canCreateEnv={!isViewer || mayManageProjects}
                 showUpdated={showUpdated}
                 names={names}
                 now={now}
@@ -261,6 +292,8 @@ function ProjectRow({
   active,
   navProps,
   canRename,
+  canDeleteProject,
+  canCreateEnv,
   showUpdated,
   names,
   now,
@@ -271,6 +304,8 @@ function ProjectRow({
   active: boolean;
   navProps: { "data-nav-index": number; "data-active": true | undefined; onMouseMove: () => void };
   canRename: boolean;
+  canDeleteProject: boolean;
+  canCreateEnv: boolean;
   showUpdated: boolean;
   names: Map<string, string> | null;
   now: number;
@@ -279,7 +314,7 @@ function ProjectRow({
   const summary = useProjectSummary(org, project, seen);
   const last = useProjectLastChange(org, project, seen);
   const [addingEnv, setAddingEnv] = useState(false);
-  const canDelete = useCapability("projects.delete");
+  const canDelete = useCapability("projects.delete") && canDeleteProject;
   const deleteProject = useDeleteProject(org);
   const prompt = usePrompt();
   const toast = useToast();
@@ -346,13 +381,22 @@ function ProjectRow({
           <EnvironmentPills summary={summary} />
         </span>
         <span className="order-1 ml-auto text-[13px] tabular-nums text-muted @min-[860px]:order-none @min-[860px]:ml-0 @min-[860px]:text-right">
-          {summary.items === undefined ? (
+          {summary.itemsLoading ? (
             <Skeleton className="inline-block h-3.5 w-14 align-middle" />
+          ) : summary.envsError ? null : summary.contract === "unreadable" ? (
+            <span
+              data-testid="project-health-unavailable"
+              title="Contract is not readable; health and unset contract items are unavailable"
+            >
+              {summary.items !== undefined && summary.items > 0
+                ? `${summary.items} item${summary.items === 1 ? "" : "s"} · health unavailable`
+                : "health unavailable"}
+            </span>
           ) : summary.items === 0 && summary.contract === "none" ? (
             "no contract"
-          ) : (
+          ) : summary.items !== undefined ? (
             `${summary.items} item${summary.items === 1 ? "" : "s"}`
-          )}
+          ) : null}
         </span>
         {showUpdated && (
           <span className="order-1 hidden min-w-0 items-center gap-2 text-[13px] text-muted @min-[600px]:flex @min-[860px]:order-none">
@@ -390,13 +434,17 @@ function ProjectRow({
               "data-testid": "menu-open-project",
               onSelect: () => navigate(to),
             },
-            {
-              label: "New environment…",
-              icon: <Plus size={15} />,
-              "data-testid": "menu-new-environment",
-              disabled: summary.envsLoading,
-              onSelect: () => setAddingEnv(true),
-            },
+            ...(canCreateEnv
+              ? [
+                  {
+                    label: "New environment…",
+                    icon: <Plus size={15} />,
+                    "data-testid": "menu-new-environment",
+                    disabled: summary.envsLoading,
+                    onSelect: () => setAddingEnv(true),
+                  },
+                ]
+              : []),
             ...(canRename
               ? [
                   {
@@ -472,7 +520,9 @@ function EnvPill({ name, tier, health }: { name: string; tier: Tier; health: Env
         ? `${name}: no value for ${health.items.join(", ")}`
         : health.state === "no-contract"
           ? `${name}: no active contract yet`
-          : `${name} (${tier})`;
+          : health.state === "unknown"
+            ? `${name}: health unavailable`
+            : `${name} (${tier})`;
   return (
     <span
       title={title}

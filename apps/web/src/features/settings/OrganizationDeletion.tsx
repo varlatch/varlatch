@@ -11,7 +11,7 @@ import { useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { useCapability, useMeta } from "../projects/hooks";
-import { useIdentities } from "../access/shared";
+import { useIdentities, useOrganizationPermission, useOrganizationRole } from "../access/shared";
 import { auditExportKey } from "../security-controls/AuditExportCard";
 
 /**
@@ -92,12 +92,14 @@ export function deletionState(deletion: OrganizationDeletion, name: (id: string)
 
 function useMembership(org: string) {
   const { identityId: me } = useSession();
-  const identities = useIdentities(org);
+  const identityRead = useOrganizationPermission(org, "identity.read");
+  const orgRole = useOrganizationRole(org);
+  const identities = useIdentities(identityRead === "denied" ? undefined : org);
   const people = (identities.data?.items ?? []).filter((i) => i.kind === "human" && !i.removedAt);
   const names = new Map((identities.data?.items ?? []).map((i) => [i.id, i.name] as const));
   return {
     me,
-    admin: people.find((p) => p.id === me)?.orgRole === "admin",
+    admin: orgRole === "admin" || people.find((p) => p.id === me)?.orgRole === "admin",
     admins: people.filter((p) => p.orgRole === "admin").length,
     name: (id: string) => (id === me ? "you" : (names.get(id) ?? id)),
   };

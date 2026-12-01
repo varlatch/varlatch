@@ -59,9 +59,14 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
   }));
   const readable = presenceSets.filter((p): p is Set<string> => p instanceof Set);
   const settled = presenceSets.every((p) => p !== "loading");
+  const itemsLoading = envs.isPending || !settled || contractState === "loading";
   const items =
-    envs.isSuccess && settled && (Array.isArray(contractState) || contractState === "none")
-      ? itemCount(Array.isArray(contractState) ? contractState : [], readable)
+    envs.isSuccess && settled
+      ? Array.isArray(contractState) || contractState === "none"
+        ? itemCount(Array.isArray(contractState) ? contractState : [], readable)
+        : readable.length > 0
+          ? itemCount([], readable)
+          : undefined
       : undefined;
 
   return {
@@ -70,6 +75,7 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
     derived: all.length - roots.length,
     envsLoading: envs.isPending,
     envsError: envs.isError,
+    itemsLoading,
     contract: contractState,
     health,
     items,

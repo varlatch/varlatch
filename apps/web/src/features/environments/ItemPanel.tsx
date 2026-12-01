@@ -11,6 +11,7 @@ import { PanelSection } from "../../components/Drawer";
 import { CopyButton } from "../../components/CodeBlock";
 import { PlatformLogo } from "../../components/brand-logos";
 import { Avatar, Badge, Button, Skeleton, cn } from "../../components/ui";
+import { useOrganizationPermission } from "../access/shared";
 import { useCapability } from "../projects/hooks";
 import {
   codeLabel,
@@ -52,12 +53,14 @@ export function ItemPanelBody({
   name,
   server,
   contract,
+  contractUnreadable = false,
   sensitive,
   state,
   draft,
   disclosed: revealed,
   withheld,
   tailnetOnly = false,
+  readOnly = false,
   rotationDeadline,
   targets,
   connections,
@@ -70,6 +73,7 @@ export function ItemPanelBody({
   name: string;
   server: ServerItem | undefined;
   contract: ContractItemMeta | undefined;
+  contractUnreadable?: boolean;
   sensitive: boolean;
   state: CellState;
   draft: Draft | undefined;
@@ -77,6 +81,7 @@ export function ItemPanelBody({
   withheld: boolean;
   /** A Tailnet Requirement covers the environment: values cannot be read here. */
   tailnetOnly?: boolean;
+  readOnly?: boolean;
   /** Known only when the rotation was started from this page. */
   rotationDeadline: string | undefined;
   targets: SyncTarget[];
@@ -94,18 +99,26 @@ export function ItemPanelBody({
     <>
       {contract?.description ? (
         <p className="-mt-2 text-[13px] text-muted">{contract.description}</p>
+      ) : contractUnreadable ? (
+        <p className="-mt-2 text-[13px] text-muted" data-testid="panel-contract-unreadable">
+          Your access does not include reading the contract.
+        </p>
       ) : !contract ? (
         <p className="-mt-2 text-[13px] text-muted">Not in the contract. Values outside the contract are treated as secrets.</p>
       ) : null}
 
       <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
-        <dt className="text-muted">Type</dt>
-        <dd className="font-mono text-[12.5px]">
-          {contract?.type ?? "string"}
-          {contract?.enumValues?.length ? <span className="text-muted"> · {contract.enumValues.join(", ")}</span> : null}
-        </dd>
-        <dt className="text-muted">Required</dt>
-        <dd>{requirednessLabel(contract, env)}</dd>
+        {!contractUnreadable && (
+          <>
+            <dt className="text-muted">Type</dt>
+            <dd className="font-mono text-[12.5px]">
+              {contract?.type ?? "string"}
+              {contract?.enumValues?.length ? <span className="text-muted"> · {contract.enumValues.join(", ")}</span> : null}
+            </dd>
+            <dt className="text-muted">Required</dt>
+            <dd>{requirednessLabel(contract, env)}</dd>
+          </>
+        )}
         {contract?.defaultValue !== undefined && (
           <>
             <dt className="text-muted">Default</dt>
@@ -188,30 +201,32 @@ export function ItemPanelBody({
             )}
           </p>
         )}
-        <div className="mt-3 flex flex-wrap gap-2">
-          {kind !== "deleted" && !server?.oauth && (
-            <Button size="sm" icon={<Pencil size={13} />} onClick={actions.edit} data-testid="panel-edit">
-              {server?.totp ? "Replace seed…" : sensitive && server ? "Overwrite…" : server || draft ? "Edit" : "Set value"}
-            </Button>
-          )}
-          {draft && (
-            <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={actions.revert}>
-              Revert change
-            </Button>
-          )}
-          {own && draft?.op !== "delete" && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-muted hover:text-deny"
-              icon={<Trash2 size={13} />}
-              onClick={actions.remove}
-              data-testid={`delete-${name}`}
-            >
-              {server?.oauth ? "Delete connection" : "Delete value"}
-            </Button>
-          )}
-        </div>
+        {!readOnly && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {kind !== "deleted" && !server?.oauth && (
+              <Button size="sm" icon={<Pencil size={13} />} onClick={actions.edit} data-testid="panel-edit">
+                {server?.totp ? "Replace seed…" : sensitive && server ? "Overwrite…" : server || draft ? "Edit" : "Set value"}
+              </Button>
+            )}
+            {draft && (
+              <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={actions.revert}>
+                Revert change
+              </Button>
+            )}
+            {own && draft?.op !== "delete" && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-muted hover:text-deny"
+                icon={<Trash2 size={13} />}
+                onClick={actions.remove}
+                data-testid={`delete-${name}`}
+              >
+                {server?.oauth ? "Delete connection" : "Delete value"}
+              </Button>
+            )}
+          </div>
+        )}
       </PanelSection>
 
       {server?.oauth && (
@@ -220,7 +235,7 @@ export function ItemPanelBody({
         </PanelSection>
       )}
 
-      {own && !server?.oauth && (
+      {own && !server?.oauth && (!readOnly || server?.rotating) && (
         <PanelSection title="Rotation">
           {server?.rotating ? (
             <div className="space-y-3" data-testid="panel-rotation">
@@ -246,15 +261,17 @@ export function ItemPanelBody({
                   Previous value: <span className="font-mono text-fg/90">{disclosed.retiring}</span>
                 </p>
               )}
-              <Button
-                variant="primary"
-                size="sm"
-                data-testid={`complete-rotation-${name}`}
-                loading={busy.finish}
-                onClick={actions.finishRotation}
-              >
-                Finish rotation
-              </Button>
+              {!readOnly && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  data-testid={`complete-rotation-${name}`}
+                  loading={busy.finish}
+                  onClick={actions.finishRotation}
+                >
+                  Finish rotation
+                </Button>
+              )}
             </div>
           ) : (
             <div className="flex items-center justify-between gap-3">
@@ -282,9 +299,7 @@ export function ItemPanelBody({
       )}
 
       {entryLinks && sensitive && !server?.oauth && !server?.rotating && !draft && (
-        <PanelSection title="Entry link">
-          <EntryLinksPanel org={org} project={project} env={env.name} item={name} has={server !== undefined} seed={Boolean(server?.totp)} />
-        </PanelSection>
+        <EntryLinksPanel org={org} project={project} env={env.name} item={name} has={server !== undefined} seed={Boolean(server?.totp)} canCreate={!readOnly} sectioned />
       )}
 
       <SyncedTo org={org} project={project} env={env} name={name} targets={targets} connections={connections} />
@@ -427,11 +442,13 @@ type AuditEvent = {
 /** Item history: only on servers that can filter the audit log by item. */
 function History({ org, env, name }: { org: string; env: Environment; name: string }) {
   const supported = useCapability("audit.filters");
+  const auditRead = useOrganizationPermission(org, "audit.read");
+  const identityRead = useOrganizationPermission(org, "identity.read");
   const { api } = useSession();
   const now = useNow(60_000);
   const events = useQuery({
     queryKey: ["audit-item", org, env.id, name],
-    enabled: supported,
+    enabled: supported && auditRead !== "denied",
     retry: false,
     queryFn: async () =>
       ((await api.listAuditEvents(org, { item: name, environmentId: env.id, limit: 25 })).items as AuditEvent[])
@@ -441,10 +458,10 @@ function History({ org, env, name }: { org: string; env: Environment; name: stri
   const identities = useQuery({
     queryKey: ["identities", org],
     queryFn: () => api.listIdentities(org),
-    enabled: supported,
+    enabled: supported && auditRead !== "denied" && identityRead !== "denied",
     retry: false,
   });
-  if (!supported) return null;
+  if (!supported || auditRead === "denied") return null;
   const who = (id: string | null | undefined) =>
     (id && identities.data?.items.find((i) => i.id === id)?.name) || (id ? shortId(id) : "Varlatch");
   return (

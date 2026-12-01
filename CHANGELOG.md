@@ -45,6 +45,19 @@ and it closes the window for migrating back to the TypeScript server.**
   removal accept `viewer`. The tables are rebuilt with every row, index
   and foreign key kept.
 
+### Dashboard
+
+- Access, People now has a role picker for invitations (`viewer`, `member`
+  and `admin`, defaulting to `member`), a `viewer` role badge and help text,
+  and one role-change dialog covering every pair of roles. Demotions list
+  the Grants that stay, and moving someone to `viewer` also lists their
+  personal environments.
+- Project summaries, environment headers, the values grid and the Contract
+  page show read-only states and report health as unavailable when the
+  caller cannot read the Contract, and write controls across Projects,
+  Environments, Access, Audit, Connections and Settings stay hidden for
+  callers without permission.
+
 ### Upgrading
 
 - The release is not rollback-safe: once upgraded, an older `varlatchd`

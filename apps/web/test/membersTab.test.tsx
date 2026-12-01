@@ -16,6 +16,7 @@ vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   // useNow ticks with window timers; the filter input listens for its hotkey.
   vi.stubGlobal("window", {
+    location: { origin: "https://varlatch.example" },
     setInterval: globalThis.setInterval.bind(globalThis),
     clearInterval: globalThis.clearInterval.bind(globalThis),
     addEventListener: () => {},
@@ -45,8 +46,8 @@ vi.mock("../src/components/Dialog", () => ({
   useConfirm: () => async () => true,
 }));
 
-import { VarlatchApiError } from "@varlatch/sdk";
-import { MembersTab } from "../src/features/access/MembersTab";
+import { VarlatchApiError, type OrgRole } from "@varlatch/sdk";
+import { InviteDialog, MembersTab } from "../src/features/access/MembersTab";
 import { ExposureButton } from "../src/features/access/ExposureDialog";
 
 const denied = () => new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "Not authorized for this action", requestId: "req_1" });
@@ -284,5 +285,58 @@ describe("reports from the audit log", () => {
     expect(fake.api.memberExposure).toHaveBeenCalledWith("acme", "idn_old");
     // The report names the person, whatever the event knew.
     expect(text(all("exposure-dialog")[0]!)).toContain("What Old received");
+  });
+});
+
+describe("viewer badges and inviting with each role", () => {
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  };
+
+  it("renders role badges for admin, member and viewer with the viewer help text", async () => {
+    fake.capabilities = ["members.lifecycle", "organizations.permissions"];
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({
+      organizationId: "org_a",
+      role: "admin",
+      actions: ["organization.read", "identity.read", "identity.manage", "policy.manage"],
+    }));
+    fake.api.listIdentities = vi.fn(async () => ({
+      items: [
+        { id: "idn_me", name: "Ada", kind: "human", disabled: false, orgRole: "admin", removedAt: null },
+        { id: "idn_m", name: "Bob", kind: "human", disabled: false, orgRole: "member", removedAt: null },
+        { id: "idn_v", name: "Eve", kind: "human", disabled: false, orgRole: "viewer", removedAt: null },
+      ],
+      nextCursor: null,
+    }));
+    await mount(<MembersTab org="acme" onGrant={() => {}} />);
+    expect(text(all("role-badge-idn_me")[0]!)).toBe("admin");
+    expect(text(all("role-badge-idn_m")[0]!)).toBe("member");
+    expect(text(all("role-badge-idn_v")[0]!)).toBe("viewer");
+    expect(all("role-badge-idn_v")[0]!.props.title).toContain("By default, a viewer sees names and structure, never values");
+    expect(text(root.root)).toContain("Viewer defaults");
+  });
+
+  it.each<OrgRole>(["member", "viewer", "admin"])("invites a person with the %s role", async (role) => {
+    const createInvitation = vi.fn(async () => ({ id: "inv_1", token: "invite-link-1" }));
+    const onCreated = vi.fn();
+    fake.api.createInvitation = createInvitation;
+    await mount(<InviteDialog org="acme" open onClose={() => {}} onCreated={onCreated} />);
+
+    // Default role is member.
+    expect(all("invite-role-member")[0]!.props["aria-checked"]).toBe(true);
+
+    const nameInput = all("invite-name")[0]!;
+    await act(async () => nameInput.props.onChange({ target: { value: "Sam" } }));
+    if (role !== "member") {
+      await act(async () => all(`invite-role-${role}`)[0]!.props.onClick());
+    }
+    if (role === "viewer") {
+      expect(text(all("invite-dialog")[0]!)).toContain("By default, a viewer sees names and structure, never values");
+    }
+    await act(async () => all("create-invite")[0]!.props.onClick());
+    await settle();
+
+    expect(createInvitation).toHaveBeenCalledWith("acme", { name: "Sam", role });
+    expect(onCreated).toHaveBeenCalledWith({ name: "Sam", url: "https://varlatch.example/enroll#invite-link-1" });
   });
 });

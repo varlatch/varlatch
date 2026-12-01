@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useQuery } from "@tanstack/react-query";
 import type { OrganizationPermissions, Tier } from "@varlatch/protocol";
+import { VarlatchApiError, type OrgRole } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { useCapability } from "../projects/hooks";
 import { myPermissionsKey } from "../security-controls/keys";
@@ -102,6 +103,11 @@ export const ALL_ACTIONS = [
   "config.sync.manage",
 ];
 
+/** True when an API error is a 403 permission denial. */
+export function isPermissionDeniedError(err: unknown): boolean {
+  return err instanceof VarlatchApiError && err.status === 403;
+}
+
 /**
  * Whether the caller has an organization-wide permission, as the server
  * answers it (GET .../me/permissions). Three answers: "unknown" until the
@@ -115,6 +121,18 @@ export function useOrganizationPermission(org: string, action: OrganizationPermi
   // isSuccess, not data: an answer kept from before a failed check is not one.
   if (!supported || !permissions.isSuccess) return "unknown";
   return permissions.data.actions.includes(action) ? "allowed" : "denied";
+}
+
+/**
+ * The caller's built-in organization role from GET .../me/permissions, or
+ * null until the server answers (or when unsupported).
+ */
+export function useOrganizationRole(org: string): OrgRole | null {
+  const { api } = useSession();
+  const supported = useCapability("organizations.permissions");
+  const permissions = useQuery({ queryKey: myPermissionsKey(org), queryFn: () => api.myOrganizationPermissions(org), enabled: supported });
+  if (!supported || !permissions.isSuccess) return null;
+  return permissions.data.role;
 }
 
 export function useIdentities(org: string | undefined) {
