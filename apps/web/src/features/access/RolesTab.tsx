@@ -86,7 +86,8 @@ function RolesColumn({ org, canRead, canManage }: { org: string; canRead: boolea
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["roles", org] }),
     onError: (err) => toast.error("Could not delete the role", { description: failureMessage(err) }),
   });
-  const items = roles.data?.items ?? [];
+  // A revoked policy.read leaves cached rows behind; show none of them.
+  const items = canRead ? (roles.data?.items ?? []) : [];
   const usedBy = (id: string) => (grants.data?.items ?? []).filter((g) => g.roleId === id).length;
   return (
     <Column
@@ -164,7 +165,9 @@ function RolesColumn({ org, canRead, canManage }: { org: string; canRead: boolea
           </div>
         );
       })}
-      {editing && (
+      {/* An open editor of an existing role closes with policy.read: without
+          it the role is gone from items and the drawer would turn into "New role". */}
+      {editing && (editing.id === null || canRead) && (
         <RoleDrawer
           org={org}
           role={editing.id ? (items.find((r) => r.id === editing.id) ?? null) : null}
@@ -269,7 +272,8 @@ function GroupsColumn({ org, kind, canRead, canManage }: { org: string; kind: "g
     onSuccess: invalidate,
     onError: (err) => toast.error(`Could not delete the ${kind}`, { description: failureMessage(err) }),
   });
-  const items = list.data?.items ?? [];
+  // A revoked policy.read leaves cached rows behind; show none of them.
+  const items = canRead ? (list.data?.items ?? []) : [];
   const grantsFor = (id: string) => (grants.data?.items ?? []).filter((g) => g.subjectGroupId === id).length;
 
   return (

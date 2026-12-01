@@ -65,6 +65,12 @@ export function GrantsTab({ org }: { org: string }) {
   const roles = useQuery({ queryKey: ["roles", org], queryFn: () => api.listRoles(org), enabled: policyRead !== "denied", retry: false });
   const groups = useQuery({ queryKey: ["groups", org], queryFn: () => api.listGroups(org), enabled: policyRead !== "denied", retry: false });
   const teams = useQuery({ queryKey: ["teams", org], queryFn: () => api.listTeams(org), enabled: policyRead !== "denied", retry: false });
+  // Cached lists outlive a revoked policy.read: offer their items only while
+  // the caller may still read them (creation itself needs policy.manage).
+  const policyReadable = policyRead !== "denied";
+  const roleItems = policyReadable ? (roles.data?.items ?? []) : [];
+  const groupItems = policyReadable ? (groups.data?.items ?? []) : [];
+  const teamItems = policyReadable ? (teams.data?.items ?? []) : [];
   const grantsDenied = policyRead === "denied" || isPermissionDeniedError(grants.error);
   const { names, nameOf, roleName, projects, environments } = useAccessNames(org);
   const [filter, setFilter] = useState("");
@@ -90,15 +96,15 @@ export function GrantsTab({ org }: { org: string }) {
       // Former members can be given nothing (ADR-0052).
       .filter((i) => !i.disabled && !i.removedAt)
       .map((i) => ({ value: `idn:${i.id}`, label: i.name, description: KIND_LABEL[i.kind], icon: <KindIcon kind={i.kind} size={15} /> })),
-    ...(groups.data?.items ?? []).map((g) => ({ value: `grp:${g.id}`, label: g.name, description: "group", icon: <KindIcon kind="group" size={15} /> })),
-    ...(teams.data?.items ?? []).map((t) => ({ value: `grp:${t.id}`, label: t.name, description: "team", icon: <KindIcon kind="team" size={15} /> })),
+    ...groupItems.map((g) => ({ value: `grp:${g.id}`, label: g.name, description: "group", icon: <KindIcon kind="group" size={15} /> })),
+    ...teamItems.map((t) => ({ value: `grp:${t.id}`, label: t.name, description: "team", icon: <KindIcon kind="team" size={15} /> })),
   ];
   const permValue = permission.kind === "preset" ? `preset:${permission.key}` : permission.kind === "role" ? `role:${permission.id}` : "custom";
   const effectiveActions =
     permission.kind === "preset"
       ? PRESETS.find((p) => p.key === permission.key)!.actions
       : permission.kind === "role"
-        ? (roles.data?.items.find((r) => r.id === permission.id)?.actions ?? [])
+        ? (roleItems.find((r) => r.id === permission.id)?.actions ?? [])
         : customActions;
   const projectId = scope.startsWith("project:") ? scope.slice(8) : "";
   const projectEnvs = environments.filter((e) => e.projectId === projectId);
@@ -175,7 +181,7 @@ export function GrantsTab({ org }: { org: string }) {
             }}
             options={[
               ...PRESETS.map((p) => ({ value: `preset:${p.key}`, label: p.label, description: p.hint })),
-              ...(roles.data?.items ?? []).map((r) => ({ value: `role:${r.id}`, label: r.name, description: `Role · ${r.actions.length} actions` })),
+              ...roleItems.map((r) => ({ value: `role:${r.id}`, label: r.name, description: `Role · ${r.actions.length} actions` })),
               { value: "custom", label: "Custom actions…", description: "Pick actions one by one" },
             ]}
           />
@@ -193,7 +199,7 @@ export function GrantsTab({ org }: { org: string }) {
             options={[
               { value: "org", label: "the whole organization" },
               ...projects.map((p) => (p.name !== p.slug ? { value: `project:${p.id}`, label: p.slug, description: p.name } : { value: `project:${p.id}`, label: p.slug })),
-              ...(teams.data?.items ?? []).map((t) => ({ value: `team:${t.id}`, label: `${t.name}'s projects`, description: "Every project the team owns, now and later" })),
+              ...teamItems.map((t) => ({ value: `team:${t.id}`, label: `${t.name}'s projects`, description: "Every project the team owns, now and later" })),
             ]}
           />
           {projectId && (

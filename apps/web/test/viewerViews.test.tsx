@@ -83,6 +83,18 @@ vi.mock("../src/components/Toast", () => ({
     undo: () => {},
   }),
 }));
+// Drawers portal to document.body, which react-test-renderer has none of:
+// render them in place.
+vi.mock("../src/components/Drawer", async (original) => ({
+  ...(await original<typeof import("../src/components/Drawer")>()),
+  Drawer: ({ open, children, footer, "data-testid": testId }: { open: boolean; children: React.ReactNode; footer?: React.ReactNode; "data-testid"?: string }) =>
+    open ? (
+      <div data-testid={testId}>
+        {children}
+        {footer}
+      </div>
+    ) : null,
+}));
 vi.mock("../src/components/Dialog", () => ({
   Dialog: ({ open, title, children, footer, "data-testid": id }: Record<string, React.ReactNode> & { open: boolean; "data-testid"?: string }) =>
     open ? (
@@ -131,6 +143,7 @@ import { GrantsTab } from "../src/features/access/GrantsTab";
 import { AdvancedTab } from "../src/features/access/AdvancedTab";
 import { ConnectionsPage } from "../src/features/sync/ConnectionsPage";
 import { keys, type EnvironmentContext, type ProjectContext } from "../src/features/projects/hooks";
+import { myPermissionsKey } from "../src/features/security-controls/keys";
 
 const denied = () => new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "Not authorized for this action", requestId: "req_1" });
 const denyFn = () =>
@@ -770,6 +783,52 @@ describe("review round 2", () => {
     await mount(<AdvancedTab org="acme" />);
     expect(all("add-requirement")).toHaveLength(1);
     expect(all("requirements-denied")).toHaveLength(1);
+  });
+
+  it("drops cached policy rows, editors and builder options when policy.read is revoked", async () => {
+    let actions = ["organization.read", "project.read", "identity.read", "policy.read", "policy.manage"];
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({ organizationId: "org_a", role: "member" as const, actions }));
+    fake.api.listIdentities = vi.fn(async () => ({
+      items: [{ id: "idn_eve", name: "Eve", kind: "human", disabled: false, orgRole: "member", removedAt: null }],
+      nextCursor: null,
+    }));
+    fake.api.listGrants = vi.fn(async () => ({ items: [], nextCursor: null }));
+    fake.api.listRoles = vi.fn(async () => ({ items: [{ id: "rol_deploy", name: "deployer", actions: ["project.read"] }], nextCursor: null }));
+    fake.api.listGroups = vi.fn(async () => ({ items: [{ id: "grp_ops", name: "ops" }], nextCursor: null }));
+    fake.api.listTeams = vi.fn(async () => ({ items: [{ id: "tem_web", name: "web" }], nextCursor: null }));
+    const revoke = async () => {
+      actions = ["organization.read", "project.read", "identity.read", "policy.manage"];
+      await act(async () => void client.invalidateQueries({ queryKey: myPermissionsKey("acme") }));
+      await settle();
+    };
+
+    // Roles & teams: rows and an open editor of an existing role go; New stays.
+    await mount(<RolesTab org="acme" />);
+    await settle();
+    expect(root.root.findAll((n) => n.props["data-role"] === "deployer")).toHaveLength(1);
+    await act(async () => byProp("open-role-rol_deploy").props.onClick());
+    expect(all("role-drawer")).toHaveLength(1);
+    await revoke();
+    expect(root.root.findAll((n) => n.props["data-role"] === "deployer")).toHaveLength(0);
+    expect(root.root.findAll((n) => n.props["data-group"] === "ops")).toHaveLength(0);
+    expect(root.root.findAll((n) => n.props["data-team"] === "web")).toHaveLength(0);
+    expect(all("role-drawer")).toHaveLength(0);
+    expect(all("roles-denied")).toHaveLength(1);
+    expect(all("new-role")).toHaveLength(1);
+    await act(async () => root.unmount());
+
+    // Grants builder: cached roles, groups and teams stop being offered.
+    actions = ["organization.read", "project.read", "identity.read", "policy.read", "policy.manage"];
+    await mount(<GrantsTab org="acme" />);
+    await settle();
+    const values = (id: string) => (byProp(id).props.options as { value: string }[]).map((o) => o.value);
+    expect(values("grant-subject")).toEqual(["idn:idn_eve", "grp:grp_ops", "grp:tem_web"]);
+    expect(values("grant-permission")).toContain("role:rol_deploy");
+    expect(values("grant-scope")).toContain("team:tem_web");
+    await revoke();
+    expect(values("grant-subject")).toEqual(["idn:idn_eve"]);
+    expect(values("grant-permission")).not.toContain("role:rol_deploy");
+    expect(values("grant-scope")).not.toContain("team:tem_web");
   });
 
   it("says a list failed to load, not that it is empty, and loads it again on request", async () => {
