@@ -468,6 +468,9 @@ type canaryOf struct {
 	incomplete error
 }
 
+// rootKEKVersionsSchema is the schema version that added root_kek_versions.
+const rootKEKVersionsSchema = 10
+
 // installationCanary reads the installation, its active canary, and every
 // version canary in root_kek_versions (when the table exists: a schema older
 // than ADR-0066 has none), read-only; an empty id when there is no database
@@ -496,6 +499,14 @@ func installationCanary(cfg *config.Config) (canaryOf, error) {
 		return c, nil
 	}
 	if tables == 0 {
+		// Only a schema older than 10 (ADR-0066) has no such table; on a
+		// newer one it was lost, and a retired key would look wrong.
+		var schema int
+		if err := conn.QueryRow("SELECT version FROM schema_version WHERE singleton = 1").Scan(&schema); err != nil {
+			c.incomplete = fmt.Errorf("the Root KEK versions table is missing and the schema version cannot be read: %w", err)
+		} else if schema >= rootKEKVersionsSchema {
+			c.incomplete = fmt.Errorf("the Root KEK versions table is missing from a schema %d database", schema)
+		}
 		return c, nil
 	}
 	rows, err := conn.Query("SELECT version, state, canary FROM root_kek_versions ORDER BY version")
@@ -550,6 +561,11 @@ func checkKey(key []byte, inst canaryOf) keyCheck {
 			return true
 		case !errors.Is(err, envelope.ErrDecrypt):
 			problems = append(problems, fmt.Errorf("%s cannot be checked: %w", what, err))
+		case len(envelope.NodeBase64(canary.Ciphertext)) != envelope.KeySize:
+			// A canary seals a key: a ciphertext of any other length (empty
+			// or truncated) fails authentication for every key, the right
+			// one too, so it says nothing about this key.
+			problems = append(problems, fmt.Errorf("%s cannot be checked: its ciphertext is not a key's length", what))
 		}
 		return false
 	}

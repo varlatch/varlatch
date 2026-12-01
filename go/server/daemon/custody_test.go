@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -313,6 +314,22 @@ func TestKekVerifyIncompleteIsNotAMismatch(t *testing.T) {
 	exec("UPDATE installation SET kek_canary = " + quote(instCanary))
 	mismatch("installation canary put back")
 
+	// A truncated or empty ciphertext with its nonce and tag intact fails
+	// authentication for every key: not a mismatch, and the right key is
+	// not called wrong when it is the only canary left to check.
+	for _, ct := range []string{"", "AAAA"} {
+		var env map[string]any
+		if err := json.Unmarshal([]byte(verCanary), &env); err != nil {
+			t.Fatal(err)
+		}
+		env["ciphertext"] = ct
+		b, _ := json.Marshal(env)
+		exec("UPDATE root_kek_versions SET canary = " + quote(string(b)) + " WHERE version = 1")
+		incomplete("a truncated version ciphertext", "the canary of Root KEK version 1 cannot be checked: its ciphertext is not a key's length")
+	}
+	exec("UPDATE root_kek_versions SET canary = " + quote(verCanary) + " WHERE version = 1")
+	mismatch("version canary put back after truncation")
+
 	// Rows that cannot be read: the query fails (no state column), or a
 	// row's scan does (a NULL canary).
 	exec("ALTER TABLE root_kek_versions RENAME TO saved_root_kek_versions",
@@ -323,9 +340,18 @@ func TestKekVerifyIncompleteIsNotAMismatch(t *testing.T) {
 		"CREATE TABLE root_kek_versions (version INTEGER PRIMARY KEY, state TEXT, canary TEXT)",
 		"INSERT INTO root_kek_versions VALUES (1, 'active', NULL)")
 	incomplete("a version row's scan failing", "a Root KEK version row cannot be read: ")
-	// No table at all: the installation's canary is every canary.
+	// No table at all: on schema 10 or later it was lost, so the check is
+	// incomplete; on an older schema the installation's canary is every
+	// canary.
+	var schema int
+	if err := conn.QueryRow("SELECT version FROM schema_version WHERE singleton = 1").Scan(&schema); err != nil {
+		t.Fatal(err)
+	}
 	exec("DROP TABLE root_kek_versions")
-	mismatch("no root_kek_versions table")
+	incomplete("no root_kek_versions table on a current schema", fmt.Sprintf("the Root KEK versions table is missing from a schema %d database", schema))
+	exec("UPDATE schema_version SET version = 9 WHERE singleton = 1")
+	mismatch("no root_kek_versions table on schema 9")
+	exec(fmt.Sprintf("UPDATE schema_version SET version = %d WHERE singleton = 1", schema))
 	exec("ALTER TABLE saved_root_kek_versions RENAME TO root_kek_versions")
 	mismatch("table put back")
 	if code, out, errOut := verify(in.kekFile); code != ExitOK || out != "KEK backup matches this installation.\n" {
