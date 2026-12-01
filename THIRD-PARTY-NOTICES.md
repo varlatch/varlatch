@@ -256,7 +256,8 @@ what the bundler includes.
 | vary | 1.1.2 | MIT | CLI |
 | which | 2.0.2 | ISC | CLI |
 | wrappy | 1.0.2 | ISC | CLI |
-| ws | 8.21.0 | MIT | dashboard, convex-deploy |
+| ws | 8.21.0 | MIT | convex-deploy |
+| ws | 8.23.1 | MIT | dashboard |
 | xtend | 4.0.2 | MIT | varlatchd |
 | yallist | 5.0.0 | BlueOak-1.0.0 | CLI |
 | yaml | 2.9.1 | ISC | varlatchd, CLI |
@@ -5136,7 +5137,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ````
 
-### ws@8.21.0
+### ws@8.23.1
 
 ````text
 Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com>

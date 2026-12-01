@@ -79,6 +79,18 @@ and it closes the window for migrating back to the TypeScript server.**
   instead of reporting that there are none, and a refused credential or
   capability revocation is reported.
 
+### Dependencies
+
+- Dependency updates for published advisories:
+  - `minimatch` 11.0.9 in the OpenAPI type generator's dependencies
+    (GHSA-cf2h-pxjq-68xw, quadratic compile time for long wildcard
+    patterns). It is build tooling and ships in no release artifact; the
+    generator's only use of it matches remote `$ref` header rules, which
+    the protocol configuration does not set.
+  - `ws` 8.23.1 under the Convex client (GHSA-37g9-w4hg-h9qr, ws below
+    8.23.0). Only the client's Node transport uses it; the dashboard uses
+    the browser's own WebSocket.
+
 ### Upgrading
 
 - The release is not rollback-safe: once upgraded, an older `varlatchd`
