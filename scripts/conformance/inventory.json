@@ -824,11 +824,15 @@
         "getMeta",
         "createOrganization",
         "createProject",
+        "listProjects",
+        "createEnvironment",
+        "listEnvironments",
         "createInvitation",
         "enroll-page",
         "browser-session",
         "listIdentities",
         "changeMemberRole",
+        "removeMember",
         "memberExposure"
       ]
     },
@@ -3970,6 +3974,16 @@
       "kind": "go-server",
       "title": "member role moves between viewer and member with the Go CLI, or is refused locally by older CLIs"
     },
+    "viewer-cli.member-exposure-removed-text": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member exposure (text) succeeds for a removed former viewer and shows authority at removal"
+    },
+    "viewer-cli.member-exposure-removed-json": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member exposure --json succeeds for a removed former viewer as NDJSON with viewer role provenance"
+    },
     "security-cli.controls": {
       "suite": "security-cli",
       "kind": "conformance",
@@ -4629,7 +4643,9 @@
     "viewer-cli.member-list-json": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
     "viewer-cli.member-exposure-text": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
     "viewer-cli.member-exposure-json": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
-    "viewer-cli.member-role": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships."
+    "viewer-cli.member-role": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-exposure-removed-text": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-exposure-removed-json": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships."
   },
   "externalSuites": {
     "setup": {

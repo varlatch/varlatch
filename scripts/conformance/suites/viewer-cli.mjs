@@ -81,6 +81,7 @@ try {
 
   await api("POST", "/organizations", { slug: org, name: "E2E viewer" });
   await api("POST", `/organizations/${org}/projects`, { slug: project, name: "Smoke", contractAuthority: "git" });
+  await api("POST", `/organizations/${org}/projects/${project}/environments`, { name: "development", tier: "development" });
   const init = cli(["init", "--org", org, "--project", project, "--server", origin, "--no-agent-files"]);
   if (init.code !== 0) throw new Error(`init exited ${init.code}: ${init.out.trim().slice(-400)}`);
 
@@ -181,6 +182,49 @@ try {
       `exit ${refused.code}: ${refused.out.trim().slice(-400)}`,
     );
   }
+
+  // Remove the viewer so the Organization also holds a removed former viewer
+  // with authorityAtRemoval (role: "viewer", config.metadata.read provenance).
+  await api("DELETE", `/organizations/${org}/members/${viewer.id}`);
+
+  const expRemovedText = cli(["member", "exposure", viewer.id]);
+  check(
+    "viewer-cli.member-exposure-removed-text",
+    "member exposure (text) succeeds for a removed former viewer and shows authority at removal",
+    expRemovedText.code === 0 &&
+      expRemovedText.stdout.includes("Exposure report for Viewer Person (former member, removed ") &&
+      expRemovedText.stdout.includes("Could reach when removed") &&
+      expRemovedText.stdout.includes("smoke / development: config.metadata.read"),
+    `exit ${expRemovedText.code}: ${expRemovedText.out.trim().slice(-400)}`,
+  );
+
+  const expRemovedJson = cli(["member", "exposure", viewer.id, "--json"]);
+  const expRemovedRecords = expRemovedJson.stdout.trim() ? expRemovedJson.stdout.trim().split("\n").map(json) : [];
+  const authRecords = expRemovedRecords.filter((r) => r && r.kind === "authority");
+  const hasViewerProvenance = authRecords.some(
+    (a) =>
+      Array.isArray(a.actions) &&
+      a.actions.some(
+        (act) =>
+          act.action === "config.metadata.read" &&
+          Array.isArray(act.sources) &&
+          act.sources.some((s) => s.source === "role:viewer" && s.role === "viewer"),
+      ),
+  );
+  check(
+    "viewer-cli.member-exposure-removed-json",
+    "member exposure --json succeeds for a removed former viewer as NDJSON with viewer role provenance",
+    expRemovedJson.code === 0 &&
+      expRemovedRecords.length >= 3 &&
+      expRemovedRecords.every((r) => r !== null) &&
+      expRemovedRecords[0].kind === "member" &&
+      expRemovedRecords[0].identityId === viewer.id &&
+      expRemovedRecords[0].role === null &&
+      typeof expRemovedRecords[0].removedAt === "string" &&
+      hasViewerProvenance &&
+      expRemovedRecords.at(-1).kind === "indirect",
+    `exit ${expRemovedJson.code}: ${expRemovedJson.out.trim().slice(-400)}`,
+  );
 } catch (err) {
   error(err instanceof Error ? err.message : String(err));
 } finally {
