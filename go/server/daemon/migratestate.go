@@ -28,6 +28,8 @@ import (
 	"github.com/varlatch/varlatch/go/lib/preread"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/server/config"
+	"github.com/varlatch/varlatch/go/server/db"
+	"github.com/varlatch/varlatch/go/server/migration/manifest"
 	"github.com/varlatch/varlatch/go/server/migration/migrate"
 	"github.com/varlatch/varlatch/go/server/tailnet"
 )
@@ -389,8 +391,14 @@ func runMigrateState(cfg *config.Config, a migrateArgs, b []byte, stdout io.Writ
 		// when it would not: varlatch migrate's preflight refuses it before
 		// the barrier.
 		ImportRefusal string `json:"importRefusal,omitempty"`
+		// Reversible is whether this varlatchd's data goes back to the
+		// TypeScript release by a reverse migration: false from schema 11
+		// (manifest.LastReversibleSchema), when varlatch migrate ends the
+		// rollback window as the migration opens.
+		Reversible bool `json:"reversible"`
 	}{journal, dbErr == nil, cfg.DataDir, buildinfo.Version, public, cfg.Listen, https, cfg.OutboundAllow,
-		gerr != nil || (gate != nil && gate.Kind == "migration" && gate.Phase == "transfer"), barrierPhase(gate), running, readTailnetState(cfg), importRefusal(cfg.DataDir)})
+		gerr != nil || (gate != nil && gate.Kind == "migration" && gate.Phase == "transfer"), barrierPhase(gate), running, readTailnetState(cfg), importRefusal(cfg.DataDir),
+		db.SchemaVersion <= manifest.LastReversibleSchema})
 	fmt.Fprintln(stdout, string(out))
 	return ExitOK
 }

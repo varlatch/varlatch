@@ -3311,9 +3311,9 @@ paths:
       operationId: changeMemberRole
       summary: >
         Change a member's built-in role to admin, member or viewer
-        (capability members.lifecycle, ADR-0052 Decision 3). Needs a live
-        built-in admin membership; the last admin cannot be demoted,
-        themselves included. Roles rank admin above member above viewer: a
+        (capability members.lifecycle). Needs a live built-in admin
+        membership; the last admin cannot be demoted, themselves included.
+        Roles rank admin above member above viewer: a
         change to a higher role is a promotion (member.promote, refused while
         the Organization is frozen), to a lower one a demotion (member.demote,
         allowed while frozen). A demotion removes the higher built-in bundle

@@ -27,9 +27,11 @@ The three roles rank admin above member above viewer.
   staging environments, and see only the names of production items.
 - A **viewer** sees which projects, environments and items exist in
   every tier, and each item's metadata: whether it is sensitive, where
-  its value comes from, whether one is set, and whether it is valid. A
-  viewer reads no values and no Contract, in any environment,
-  development included, and changes nothing.
+  its value comes from and whether one is set. Validation tells a viewer
+  which required items are missing, but checking a stored value needs
+  permission to read it: without a grant, those items are reported as
+  not evaluated. A viewer reads no values and no Contract, in any
+  environment, development included, and changes nothing.
 
 For anything else, add a grant in the dashboard under Access: a member
 who deploys to production, or a viewer who should read one project's

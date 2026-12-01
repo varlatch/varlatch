@@ -1318,7 +1318,7 @@ export interface paths {
         delete: operations["removeMember"];
         options?: never;
         head?: never;
-        /** Change a member's built-in role to admin, member or viewer (capability members.lifecycle, ADR-0052 Decision 3). Needs a live built-in admin membership; the last admin cannot be demoted, themselves included. Roles rank admin above member above viewer: a change to a higher role is a promotion (member.promote, refused while the Organization is frozen), to a lower one a demotion (member.demote, allowed while frozen). A demotion removes the higher built-in bundle only: explicit and group Grants stay. The same role again changes and records nothing, needs no approval and leaves one it carries unused; a change is audited as membership.role_changed. */
+        /** Change a member's built-in role to admin, member or viewer (capability members.lifecycle). Needs a live built-in admin membership; the last admin cannot be demoted, themselves included. Roles rank admin above member above viewer: a change to a higher role is a promotion (member.promote, refused while the Organization is frozen), to a lower one a demotion (member.demote, allowed while frozen). A demotion removes the higher built-in bundle only: explicit and group Grants stay. The same role again changes and records nothing, needs no approval and leaves one it carries unused; a change is audited as membership.role_changed. */
         patch: operations["changeMemberRole"];
         trace?: never;
     };

@@ -121,6 +121,9 @@ func (h *Host) Describe(ctx context.Context) (TargetInfo, TargetState, error) {
 		// ImportRefusal: why an import into the data directory would be
 		// refused now (varlatchd's own check), empty when it would not.
 		ImportRefusal string `json:"importRefusal"`
+		// Reversible: false from a varlatchd whose data a reverse does not
+		// carry back; absent (older varlatchd) is reversible.
+		Reversible *bool `json:"reversible"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(r.Answer), &s); err != nil || s.DataDir == "" {
 		return info, TargetState{}, errors.New("varlatchd admin migrate state did not answer in JSON")
@@ -131,7 +134,8 @@ func (h *Host) Describe(ctx context.Context) (TargetInfo, TargetState, error) {
 	info.DataDir, info.Release, info.PublicURL, info.Listen, info.ListenHTTPS = s.DataDir, s.Release, s.PublicURL, s.Listen, s.ListenHTTPS
 	info.Tailnet = s.Tailnet
 	info.OutboundAllow = s.Outbound
-	return info, TargetState{Journal: s.Journal, Database: s.Database, Gate: *s.Gate, Barrier: s.Barrier, Running: s.Running, ImportRefusal: s.ImportRefusal}, nil
+	return info, TargetState{Journal: s.Journal, Database: s.Database, Gate: *s.Gate, Barrier: s.Barrier, Running: s.Running, ImportRefusal: s.ImportRefusal,
+		NotReversible: s.Reversible != nil && !*s.Reversible}, nil
 }
 
 // Keys is `admin migrate keys`, the keys on its stdin as JSON, each

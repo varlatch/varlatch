@@ -23,6 +23,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/backups"
 	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/custody"
+	"github.com/varlatch/varlatch/go/server/db"
 	"github.com/varlatch/varlatch/go/server/db/query"
 	"github.com/varlatch/varlatch/go/server/doctor"
 	"github.com/varlatch/varlatch/go/server/kek"
@@ -31,7 +32,8 @@ import (
 )
 
 // TestSchema9To10UpgradeAndRelabelWindow tests ADR-0066 1e:
-//   - upgrade schema 9 -> 10 at image start (using schemastart's previousSchema helper);
+//   - upgrade from schema 9 (schemastart's previousSchemaAt helper): refused
+//     at image start since schema 11, and run by `admin schema upgrade`;
 //   - rotate v1 -> v2 through the real `admin kek rotate begin|run|finish` CLI;
 //   - simulate a pre-0.53.0 release creating an Organization wrapped under k2
 //     with column default root_kek_version = 1 (running the actual 0.52.0 binary
@@ -49,11 +51,31 @@ func TestSchema9To10UpgradeAndRelabelWindow(t *testing.T) {
 	r := start(t, in)
 	r.stop(t)
 
-	// Prove schema 10 rolls back cleanly to schema 9 and upgrades back to
-	// schema 10 at image start.
-	previousSchema(t, in)
+	// Schema 9, as 0.52.0 left it. Step 10 (root_kek_versions) is
+	// rollback-safe on its own, and 0.53.0's image ran it at start. From
+	// schema 11 (the viewer role) on, an upgrade from 9 is not
+	// rollback-safe as a whole: the image refuses it at start, changing
+	// nothing, and `admin schema upgrade` runs it, as for any such release.
+	for _, st := range db.Steps() {
+		if st.To == 10 && st.CompatibleFrom > 9 {
+			t.Fatalf("step 10 declares compatibleFrom %d: it was released rollback-safe from schema 9", st.CompatibleFrom)
+		}
+	}
+	previousSchemaAt(t, in, 9)
 	t.Setenv(keyenv.ImageMarker, "1")
+	if code, logged := serveRefused(t, in); code != ExitFailure || !strings.Contains(logged, "is not rollback-safe") {
+		t.Fatalf("the image upgraded schema 9 at start: %d %q", code, logged)
+	}
+	if got := readRecorded(t, in); got.version != 9 {
+		t.Fatalf("the refused start changed the schema: %+v", got)
+	}
+	if code, out, errOut := runAdmin(t, "schema", "upgrade", "--config", in.conf); code != ExitOK {
+		t.Fatalf("admin schema upgrade from schema 9: %d %q %q", code, out, errOut)
+	}
 	r = start(t, in)
+	if got := readRecorded(t, in); got.version != db.SchemaVersion {
+		t.Fatalf("not upgraded from schema 9: %+v", got)
+	}
 	assertReadyz(t, r.addr)
 	r.stop(t)
 

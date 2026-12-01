@@ -26,11 +26,16 @@ import (
 //   - VARLATCH_TEST_HANDOFF_UNDO_WAIT and VARLATCH_TEST_HANDOFF_DEADLINE
 //     (Go durations) shorten the tailnet handoff's undo wait and its
 //     deadline, for G5's undo cases (an undo cut short by a control plane
-//     gone, or a control plane failing on one device's rename).
+//     gone, or a control plane failing on one device's rename);
+//   - testReverseAfterWindowEnd, always: G5's reverse and the rehearsals
+//     reverse migrations into this release's varlatchd, whose data a real
+//     reverse no longer carries (schema 11, the viewer role), so a release
+//     ends the window as such a migration opens (engine.go open).
 
 var pinText = regexp.MustCompile(`^([^@\s]+)@(sha256:[0-9a-f]{64})$`)
 
 func init() {
+	testReverseAfterWindowEnd = true
 	if v := os.Getenv("VARLATCH_MIGRATE_PIN"); v != "" {
 		m := pinText.FindStringSubmatch(v)
 		if m == nil {

@@ -328,6 +328,28 @@ func ReadExposedVersion(ctx context.Context, db query.DBTX, organizationID, iden
 	return &ExposedVersion{ItemName: r.ItemName, EnvironmentID: r.EnvironmentID, ProjectID: r.ProjectID, Live: live == 1}, nil
 }
 
+// VersionScope is where versionID's value lives in the Organization, and
+// whether it is live (VersionScope's query), for the confirmation's
+// authorization: read from the version, never from identityID's exposure,
+// so a caller refused the confirmation learns nothing of what that person
+// received (ADR-0068 review). A version that is not the Organization's, or
+// unknown here, is not live. The texts are checked as ReadExposedVersion
+// checks them, first.
+func VersionScope(ctx context.Context, db query.DBTX, organizationID, identityID, versionID string) (ExposedVersion, error) {
+	if err := pgText(identityID, versionID); err != nil {
+		return ExposedVersion{}, err
+	}
+	r, err := query.New(db).VersionScope(ctx, query.VersionScopeParams{OrganizationID: organizationID, ID: versionID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return ExposedVersion{}, nil
+	}
+	if err != nil {
+		return ExposedVersion{}, err
+	}
+	live, _ := r.Live.(int64)
+	return ExposedVersion{EnvironmentID: sql.NullString{String: r.EnvironmentID, Valid: true}, ProjectID: sql.NullString{String: r.ProjectID, Valid: true}, Live: live == 1}, nil
+}
+
 // ConfirmRevocation is confirmRevocation: that an exposed version was
 // revoked or rotated at its provider, once per version, audited as
 // exposure.revocation_confirmed. The caller has checked the permission; a

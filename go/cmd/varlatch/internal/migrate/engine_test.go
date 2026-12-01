@@ -169,6 +169,9 @@ type fakeTarget struct {
 	// importRefusal is what the target's state says an import would be
 	// refused for ("" for none).
 	importRefusal string
+	// notReversible is the target's varlatchd saying its data does not go
+	// back to the TypeScript release (schema 11 and later).
+	notReversible bool
 }
 
 func (t *fakeTarget) call(name string) error {
@@ -178,7 +181,8 @@ func (t *fakeTarget) call(name string) error {
 func (t *fakeTarget) Describe(context.Context) (TargetInfo, TargetState, error) {
 	info := t.info
 	info.Config, info.DataDir = "/etc/varlatch/varlatchd.conf", t.dataDir
-	return info, TargetState{Journal: t.journal, Database: t.database, Gate: t.gate, Barrier: t.barrier, Running: t.running, ImportRefusal: t.importRefusal}, t.call("describe")
+	return info, TargetState{Journal: t.journal, Database: t.database, Gate: t.gate, Barrier: t.barrier, Running: t.running, ImportRefusal: t.importRefusal,
+		NotReversible: t.notReversible}, t.call("describe")
 }
 func (t *fakeTarget) Start(context.Context) error {
 	if err := t.call("start"); err != nil {
@@ -217,7 +221,8 @@ func (t *fakeTarget) OpenLive(_ context.Context, id string) error {
 		return errors.New("not a running target of this switched migration")
 	}
 	t.gate = false
-	t.journal = &JournalHead{ID: id, Phase: Open}
+	// varlatchd's open keeps the journal's other members.
+	t.journal = &JournalHead{ID: id, Phase: Open, WindowEnded: t.journal.WindowEnded}
 	return nil
 }
 
@@ -290,7 +295,7 @@ func (t *fakeTarget) WriteJournal(_ context.Context, j *Journal) error {
 	}
 	b, _ := j.Encode()
 	t.journals = append(t.journals, b)
-	t.journal = &JournalHead{ID: j.ID, Phase: j.Phase}
+	t.journal = &JournalHead{ID: j.ID, Phase: j.Phase, WindowEnded: j.WindowEnded}
 	switch j.Phase {
 	case Transfer:
 		t.gate = true

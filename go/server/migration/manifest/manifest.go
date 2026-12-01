@@ -29,13 +29,24 @@ import (
 // exercise_credentials and oidc_token_uses; since 5, one_time_codes_given;
 // since 6, oauth_connections and oauth_authorizations; since 7, entry_links;
 // since 8, approval_intents' installation.upgrade, which a reverse carries
-// none of; since 9, the column webhooks.url_envelope), while the bundle
+// none of; since 9, the column webhooks.url_envelope; since 11, the role
+// viewer in the four role CHECKs, which no TypeScript row holds and a
+// reverse never carries, as the release that adds it ends the window for
+// migrating back), while the bundle
 // header names
 // the manifest version, 1 in both, and every source table and column is
 // the same.
 //
 //go:embed v1.json
 var V1 []byte
+
+// LastReversibleSchema is the newest schema version whose data a reverse
+// migration carries back to the TypeScript release (go-step7 decision 17).
+// Schema 11 adds the viewer role (ADR-0068), which the TypeScript server's
+// membership CHECK refuses and this manifest copies verbatim. A varlatchd
+// of a later schema says so (admin migrate state's reversible), and
+// varlatch migrate ends the rollback window when a migration opens into it.
+const LastReversibleSchema = 10
 
 // Actions a table can take.
 const (

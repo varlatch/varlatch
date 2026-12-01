@@ -962,13 +962,31 @@ func (e *Engine) sourceAnswers(ctx context.Context) error {
 	}
 }
 
+// testReverseAfterWindowEnd keeps a migration into a target that says its
+// data does not go back reversible all the same: set in G5's and the
+// rehearsals' test builds only (testonly.go), whose reverse runs against
+// this release's varlatchd, with no row the TypeScript release refuses. A
+// release build never sets it (testonly_off_test.go).
+var testReverseAfterWindowEnd bool
+
 // open restarts the target out of the transfer's isolation: stopped, its
 // journal open (varlatchd removes the gate first), started. Interrupted
 // anywhere, --resume finishes it (finishOpen).
 func (e *Engine) open(ctx context.Context, j *Journal) error {
-	_, st, err := e.Target.Describe(ctx)
+	info, st, err := e.Target.Describe(ctx)
 	if err != nil {
 		return err
+	}
+	if st.NotReversible && !testReverseAfterWindowEnd && j.WindowEnded == nil {
+		// A target whose data does not go back to the TypeScript release
+		// (schema 11, the viewer role): the window ends as the migration
+		// opens, recorded in both journals before it does, so --rollback
+		// refuses before Go's barrier or anything else (decision 17).
+		j.WindowEnded = &WindowEndedRecord{Release: info.Release, At: e.now().UTC().Format(time.RFC3339Nano)}
+		if err := e.save(ctx, j); err != nil {
+			return err
+		}
+		e.say("varlatchd %s's data does not go back to the TypeScript release: this migration has no rollback window (varlatch migrate --rollback refuses). The TypeScript installation's data stays until varlatch migrate --finish.", info.Release)
 	}
 	if st.Running {
 		// The live open: the source's journal open, then the running

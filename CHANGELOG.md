@@ -32,6 +32,11 @@ and it closes the window for migrating back to the TypeScript server.**
   one of the Contract's allowed values", and the verdict is unchanged.
 - The TypeScript SDK exports `OrgRole` and uses it for `createInvitation`,
   `changeMemberRole` and an identity's `orgRole`.
+- `POST /v1/organizations/{org}/members/{member}/exposure/confirmations`
+  checks the caller's authority to confirm, from where the version's value
+  lives, before it reads the person's exposure. A caller who may not
+  confirm gets the same refusal whether or not the person received the
+  version.
 
 ### Server
 
@@ -48,6 +53,14 @@ and it closes the window for migrating back to the TypeScript server.**
 - Upgrading closes the window for migrating back to the TypeScript server
   (`varlatch migrate --rollback`), as soon as the upgrade starts, even if
   the upgrade then fails.
+- A migration straight from the TypeScript server into this release has no
+  rollback window: `varlatch migrate` records that as the migration opens,
+  and `varlatch migrate --rollback` refuses before it changes anything.
+  The TypeScript installation's data stays until `varlatch migrate
+  --finish`. `varlatchd admin migrate state` reports `reversible`.
+- In the container image, an older database is no longer upgraded when
+  `varlatchd` starts, because this upgrade is not rollback-safe: run
+  `varlatchd admin schema upgrade` once, as for any such release.
 
 ## 0.54.1 (2026-12-01)
 
