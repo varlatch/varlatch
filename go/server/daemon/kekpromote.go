@@ -277,7 +277,11 @@ func newKeyPromotion(cfg *config.Config, h *rotationHost, opt promoteOptions) (_
 			return nil, err
 		}
 	}
-	if opt.nextFingerprint != "" {
+	// root-kek-next gone and root-kek holding the active version is the
+	// cleanup an abort asks for, already done (a rerun of the printed
+	// command after it removed the aborted key): nothing is left for the
+	// fingerprint to protect.
+	if opt.nextFingerprint != "" && !(p.nextRaw == nil && p.primaryHolds) {
 		if got := nextFingerprint(inst.ID, p.nextRaw); got != opt.nextFingerprint {
 			what := fmt.Sprintf("%s is not the file `rotate abort` read (its fingerprint is %s, not %s)", cfg.NextRootKEKFile(), got, opt.nextFingerprint)
 			if opt.nextFingerprint == noNext {
@@ -645,7 +649,7 @@ func promoteCommandLine(cfg *config.Config, configPath string, run promoteRun) s
 }
 
 // promoteImageHint says how to fill in the printed command.
-const promoteImageHint = "The single-quoted paths are the host paths of the keys directory, the data directory and the configuration (the defaults are shown); put your deployment's inside the quotes (a host path that contains a single quote, a comma or a newline is not supported: move or link it to a plain path first). Use the image your deployment runs, by digest: `docker inspect -f '{{index .RepoDigests 0}}' \"$(docker inspect -f '{{.Image}}' <container>)\"` prints it (if `docker inspect -f '{{.Config.Image}}' <container>` already shows an @sha256: reference, use that)."
+const promoteImageHint = "The single-quoted paths are the host paths of the keys directory, the data directory and the configuration (the defaults are shown); put your deployment's inside the quotes (a host path that contains a single quote, a double quote, a comma or a newline is not supported: move or link it to a plain path first). Use the image your deployment runs, by digest: `docker inspect -f '{{index .RepoDigests 0}}' \"$(docker inspect -f '{{.Image}}' <container>)\"` prints it (if `docker inspect -f '{{.Config.Image}}' <container>` already shows an @sha256: reference, use that)."
 
 // printPromoteCommand prints the command, indented, then how to fill it in.
 func printPromoteCommand(w io.Writer, cfg *config.Config, configPath string, run promoteRun) {
@@ -711,7 +715,7 @@ func runKekPromote(cfg *config.Config, args []string, stdout, stderr io.Writer) 
 	}
 	switch {
 	case already:
-		fmt.Fprintf(stdout, "%s already holds the active Root KEK version %d and %s is gone: nothing to do.\n", cfg.RootKEKFile, p.active, cfg.NextRootKEKFile())
+		fmt.Fprintf(stdout, "%s already holds the active Root KEK version %d and %s is gone: already done, nothing to do.\n", cfg.RootKEKFile, p.active, cfg.NextRootKEKFile())
 	case copied:
 		fmt.Fprintf(stdout, "Installed the active Root KEK version %d from %s as %s, checked it, and removed %s.\n", p.active, cfg.NextRootKEKFile(), cfg.RootKEKFile, cfg.NextRootKEKFile())
 	case hadNext:

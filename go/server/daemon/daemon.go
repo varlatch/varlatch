@@ -235,6 +235,33 @@ func serve(opts Options, h *hooks) int {
 	if err != nil {
 		return fail(ExitConfig, "varlatchd does not start: "+err.Error())
 	}
+	if st, err := os.Stat(cfg.DataDir); err != nil || !st.IsDir() {
+		return fail(ExitFailure, "the data directory is not there", "dir", cfg.DataDir, "error", err)
+	}
+	// It holds the control socket and the lock: only this user may change
+	// its entries (datadir_unix.go).
+	dataDirID, err := checkServeDir(cfg.DataDir, os.Getuid())
+	if err != nil {
+		return fail(ExitConfig, "the data directory is not safe for the control socket and the lock file; fix its owner or mode and start varlatchd again", "error", err)
+	}
+	// One running owner of the data directory (feature-parity decision
+	// 11): held until serve returns, after the database closed. Taken
+	// before the key files are read: `admin kek promote` changes them only
+	// while it holds this lock, so the keys read below are the ones it
+	// left, never a mix from before and after it.
+	unlock, err := lockDataDir(cfg.DataDir)
+	if errors.Is(err, errLocked) {
+		return fail(ExitFailure, "another varlatchd, or a varlatchd admin command running offline, holds this data directory's lock; refusing to start",
+			"dir", cfg.DataDir, "lock", LockFile)
+	}
+	if err != nil {
+		return fail(ExitFailure, "cannot lock the data directory", "dir", cfg.DataDir, "error", err)
+	}
+	defer unlock()
+	if err := sameDir(cfg.DataDir, dataDirID); err != nil {
+		return fail(ExitFailure, "the data directory changed while varlatchd took its lock", "error", err)
+	}
+
 	// The key files looked at before they are read (keyfiles.go).
 	// root-kek-next is checked separately so an unusable stray or pending
 	// next-key file is carried into kek.Load as ReadErr and only refuses start
@@ -292,30 +319,6 @@ func serve(opts Options, h *hooks) int {
 	if why := keyenv.Refusal(os.Environ(), keys...); why != "" {
 		return fail(ExitConfig, why)
 	}
-	if st, err := os.Stat(cfg.DataDir); err != nil || !st.IsDir() {
-		return fail(ExitFailure, "the data directory is not there", "dir", cfg.DataDir, "error", err)
-	}
-	// It holds the control socket and the lock: only this user may change
-	// its entries (datadir_unix.go).
-	dataDirID, err := checkServeDir(cfg.DataDir, os.Getuid())
-	if err != nil {
-		return fail(ExitConfig, "the data directory is not safe for the control socket and the lock file; fix its owner or mode and start varlatchd again", "error", err)
-	}
-	// One running owner of the data directory (feature-parity decision
-	// 11): held until serve returns, after the database closed.
-	unlock, err := lockDataDir(cfg.DataDir)
-	if errors.Is(err, errLocked) {
-		return fail(ExitFailure, "another varlatchd, or a varlatchd admin command running offline, holds this data directory's lock; refusing to start",
-			"dir", cfg.DataDir, "lock", LockFile)
-	}
-	if err != nil {
-		return fail(ExitFailure, "cannot lock the data directory", "dir", cfg.DataDir, "error", err)
-	}
-	defer unlock()
-	if err := sameDir(cfg.DataDir, dataDirID); err != nil {
-		return fail(ExitFailure, "the data directory changed while varlatchd took its lock", "error", err)
-	}
-
 	// Before SQLite is first used: without a place for its temporary files
 	// the first larger write would fail, in a varlatchd that looks healthy.
 	temp, err := storage.PrepareTemp(cfg.DataDir)

@@ -557,7 +557,7 @@ func TestKekPromoteCommandQuoting(t *testing.T) {
 			t.Fatalf("lines = %q, want the keys directory read-write and the rest read-only", lines)
 		}
 	}
-	if !strings.Contains(promoteImageHint, "a single quote, a comma or a newline is not supported") || !strings.Contains(promoteImageHint, "{{index .RepoDigests 0}}") || !strings.Contains(promoteImageHint, "@sha256:") {
+	if !strings.Contains(promoteImageHint, "a single quote, a double quote, a comma or a newline is not supported") || !strings.Contains(promoteImageHint, "{{index .RepoDigests 0}}") || !strings.Contains(promoteImageHint, "@sha256:") {
 		t.Fatalf("hint = %q", promoteImageHint)
 	}
 }
@@ -906,6 +906,12 @@ func TestKekPromoteAbortBoundToAbortedKey(t *testing.T) {
 		t.Fatalf("promote --abort on the aborted key = %d err=%q", code, errOut)
 	}
 	assertAbsent(t, nextPath, "the aborted key")
+	// The printed command run again: the cleanup is already done.
+	var o, e bytes.Buffer
+	if code := runKekPromote(cfg, []string{"--abort", "--next-fingerprint", m[1]}, &o, &e); code != ExitOK || !strings.Contains(o.String(), "is gone: already done, nothing to do.") {
+		t.Fatalf("promote --abort run again after the removal = %d out=%q err=%q, want exit 0, already done", code, o.String(), e.String())
+	}
+	assertAbsent(t, nextPath, "the aborted key after the rerun")
 }
 
 // TestKekRotateImageBeginRefusesIrregularLeftover: image begin goes on past

@@ -1175,13 +1175,13 @@ func runKekRotateFinish(cfg *config.Config, configPath string, args []string, st
 		return ExitOK
 	}
 
-	// Archive check (ADR-0066 1b step 6, Owner decision #2).
-	if err := finishBackupGate(cfg, st.InstallationID, st.ActiveVersion, confirmNoOffhost, stdin, stderr); err != nil {
-		return fail(err.Error())
-	}
-	hasDest := cfg.BackupDestinationsFile != "" && cfg.BackupDestination != ""
-
 	if keyenv.InImage() {
+		// Archive check (ADR-0066 1b step 6, Owner decision #2). Here
+		// nothing changes: promote checks again, under its lock.
+		if err := finishBackupGate(cfg, st.InstallationID, st.ActiveVersion, confirmNoOffhost, stdin, stderr); err != nil {
+			return fail(err.Error())
+		}
+		hasDest := cfg.BackupDestinationsFile != "" && cfg.BackupDestination != ""
 		// /keys is read-only here: check the files as promote will, and
 		// print the one-off container that changes them.
 		p, err := newKeyPromotion(cfg, h, promoteOptions{})
@@ -1230,6 +1230,15 @@ func runKekRotateFinish(cfg *config.Config, configPath string, args []string, st
 		return fail(err.Error())
 	}
 	defer p.close()
+	// Archive check (ADR-0066 1b step 6, Owner decision #2), under the keys
+	// directory's lock and for the active version read under it, so no
+	// other promotion changes what it was checked for.
+	if p.active != st.ActiveVersion {
+		return fail(fmt.Sprintf("the active Root KEK version changed from %d to %d while this command ran; nothing was changed: run `varlatchd admin kek rotate status`", st.ActiveVersion, p.active))
+	}
+	if err := finishBackupGate(cfg, p.instID, p.active, confirmNoOffhost, stdin, stderr); err != nil {
+		return fail(err.Error())
+	}
 	copied := p.copies()
 	if err := p.installPrimary(); err != nil {
 		return fail(err.Error())

@@ -276,7 +276,7 @@ deployment:
 
    The single-quoted paths are the host paths: use your deployment's, inside
    the quotes (the shell expands nothing there). A host path that contains a
-   single quote, a comma or a newline is not supported: move or link it to a
+   single quote, a double quote, a comma or a newline is not supported: move or link it to a
    plain path first. Use the image your deployment runs, by digest:
    `docker inspect -f '{{index .RepoDigests 0}}' "$(docker inspect -f
    '{{.Image}}' <container>)"` prints it (if `docker inspect -f
@@ -423,9 +423,9 @@ install it, with `admin kek verify --file /out/root-kek` in the same kind of
 one-off container (mount `"$dir/out":/out:ro`; the recovery steps below show
 it). Only a positive mismatch says the recovered key is wrong: `kek verify`
 exits with status 3 and prints `KEK verification failed: the key does not
-match this installation (exit status 3).` when the file holds a key, the
-database was read, and the key opens none of the installation's Root KEK
-versions. Then remove it with `sudo shred -u "$dir/out/root-kek"`. Any other
+match this installation (exit status 3).` when the file holds a key, every
+Root KEK version's canary in the database was read and decoded, and the key
+fails authentication against all of them. Then remove it with `sudo shred -u "$dir/out/root-kek"`. Any other
 failure (exit status 1, or a Docker error: the database or the file could
 not be read, or the file holds no key) says nothing about the key: keep
 every file, fix the cause, and run the check again. If it prints `KEK backup
@@ -517,8 +517,9 @@ sudo varlatchd admin kek rotate abort
   `root-kek-next`) is a digest of that file salted with the installation ID,
   and `promote --abort` refuses, removing nothing, when `root-kek-next` is
   any other file. So a saved command run again later, after you made a
-  fresh key in `root-kek-next` for the next rotation, keeps that key. It
-  also checks first that the database has no rotation in flight and that
+  fresh key in `root-kek-next` for the next rotation, keeps that key; run
+  again once `root-kek-next` is gone and `root-kek` holds version N, it says
+  the cleanup is already done and exits 0. It also checks first that the database has no rotation in flight and that
   `root-kek` holds version N (read now), and refuses when `root-kek` holds a
   retired version (the rotation switched: run `finish` instead). If `root-kek-next` is
   already gone, `abort` says so and prints no command. If neither `root-kek`
@@ -527,7 +528,11 @@ sudo varlatchd admin kek rotate abort
 
   An aborted key is never registered again: a later `rotate begin` refuses a
   `/keys/root-kek-next` last changed before the abort and asks for a freshly
-  made key (step 1 of the image steps above).
+  made key (step 1 of the image steps above). That check looks only at the
+  file's modification time, so a copy of the aborted key put back later (for
+  example restored from escrow or a backup) gets a fresh time and passes it.
+  Do not reuse an aborted key: for the next rotation, always generate a new
+  one, and destroy the escrowed copies of the aborted key.
 - **If the key files were swapped by hand** while a rotation is `pending` or
   `aborting` (`root-kek-next` holds the active version N and `root-kek` does
   not), `abort` still aborts: on a host it copies version N from
@@ -603,8 +608,9 @@ sudo varlatchd admin kek rotate abort
      ```
 
      It must print `KEK backup matches this installation.` If it fails with
-     any status other than 3 (the database or the file could not be read, or
-     the file holds no key), the check said nothing about the key: keep
+     any status other than 3 (the database or the file could not be read, a
+     canary could not be decoded, or the file holds no key), the check said
+     nothing about the key: keep
      every file, fix the cause, and run it again. If it names another Root
      KEK version, or exits with status 3 and prints `KEK verification
      failed: the key does not match this installation (exit status 3).`,
@@ -706,9 +712,10 @@ sudo varlatchd admin kek rotate abort
     It prints `KEK backup matches this installation.` when the source is
     version N. Only a positive mismatch says the source is wrong: the
     command exits with status 3 and prints `KEK verification failed: the
-    key does not match this installation (exit status 3).` Then remove it
-    (and the plain copy it came from) with `sudo shred -u "$dir/out/root-kek"
-    "$dir/root-kek-vN.escrow"` and use another escrow copy. If it names
+    key does not match this installation (exit status 3).` Then remove the
+    checked copy with `sudo shred -u "$dir/out/root-kek"` and use another
+    escrow copy. For a plain copy, keep `$dir/root-kek-vN.escrow` and the
+    escrow it came from: only the staged copy was checked. If it names
     another Root KEK version, do not install it and keep both files (they
     are that version's key); use another escrow copy for version N. On any
     other failure (exit status 1, or a Docker error: the database or the

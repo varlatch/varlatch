@@ -5,6 +5,7 @@
 package daemon
 
 import (
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/envelope"
+	"github.com/varlatch/varlatch/go/server/config"
 )
 
 // The key custody host commands, as the TypeScript admin CLI runs them:
@@ -233,5 +235,100 @@ func TestAdminFindsTheKeysBesideTheConfiguration(t *testing.T) {
 	adminAsRoot = func() bool { return false }
 	if code, _, errOut := runAdmin(t, "bootstrap-status", "--config", in.conf); code != ExitConfig || !strings.Contains(errOut, byHand) {
 		t.Fatalf("not as root: %d %q", code, errOut)
+	}
+}
+
+// kek verify exits 3 only on a complete, positive mismatch: every canary
+// read and decoded, and the key failing authentication against all of
+// them. A version row that cannot be read (the query or a row's scan
+// failing), a canary that is not JSON, or a malformed envelope (as opposed
+// to one the key fails to open) leaves the check incomplete: exit 1,
+// without the mismatch line. The right key still matches past a broken
+// row. With no root_kek_versions table (a schema older than ADR-0066) the
+// installation's canary is every canary there is.
+func TestKekVerifyIncompleteIsNotAMismatch(t *testing.T) {
+	in := newInstall(t, "backup_interval = off\n")
+	r := start(t, in)
+	r.stop(t)
+	conn, err := sql.Open("sqlite", "file:"+filepath.Join(in.data, config.DatabaseFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetMaxOpenConns(1)
+	exec := func(stmts ...string) {
+		t.Helper()
+		for _, q := range stmts {
+			if _, err := conn.Exec(q); err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+		}
+	}
+	exec("PRAGMA ignore_check_constraints = ON")
+	var instCanary, verCanary string
+	if err := conn.QueryRow("SELECT kek_canary FROM installation").Scan(&instCanary); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRow("SELECT canary FROM root_kek_versions WHERE version = 1").Scan(&verCanary); err != nil {
+		t.Fatal(err)
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+	wrong := filepath.Join(in.dir, "wrong")
+	if err := os.WriteFile(wrong, []byte(hex.EncodeToString(envelope.GenerateKey())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	verify := func(file string) (int, string, string) {
+		t.Helper()
+		return runAdmin(t, "kek", "verify", "--file", file, "--config", in.conf)
+	}
+	mismatch := func(what string) {
+		t.Helper()
+		if code, out, errOut := verify(wrong); code != ExitKeyMismatch || errOut != KeyMismatchLine+"\n" {
+			t.Fatalf("%s: a wrong key = %d %q %q, want exit 3 with the mismatch line", what, code, out, errOut)
+		}
+	}
+	incomplete := func(what, want string) {
+		t.Helper()
+		code, out, errOut := verify(wrong)
+		if code != ExitFailure || strings.Contains(errOut, KeyMismatchLine) || !strings.Contains(errOut, "KEK verification incomplete: ") || !strings.Contains(errOut, want) {
+			t.Fatalf("%s: a wrong key = %d %q %q, want exit 1 naming %q, without the mismatch line", what, code, out, errOut, want)
+		}
+	}
+	mismatch("intact")
+
+	// An undecodable version canary: the right key still matches.
+	exec("UPDATE root_kek_versions SET canary = 'not json' WHERE version = 1")
+	incomplete("an undecodable version canary", "the canary of Root KEK version 1 is not an envelope")
+	if code, out, errOut := verify(in.kekFile); code != ExitOK || out != "KEK backup matches this installation.\n" {
+		t.Fatalf("the right key past an undecodable version canary = %d %q %q", code, out, errOut)
+	}
+	// A malformed envelope (no nonce, tag or ciphertext): not an
+	// authentication failure.
+	exec(`UPDATE root_kek_versions SET canary = '{"formatVersion":1}' WHERE version = 1`)
+	incomplete("a malformed version envelope", "the canary of Root KEK version 1 cannot be checked: "+envelope.ErrMalformed.Error())
+	exec("UPDATE root_kek_versions SET canary = " + quote(verCanary) + " WHERE version = 1")
+	mismatch("version canary put back")
+	exec(`UPDATE installation SET kek_canary = '{"formatVersion":1}'`)
+	incomplete("a malformed installation envelope", "the installation's canary cannot be checked: "+envelope.ErrMalformed.Error())
+	exec("UPDATE installation SET kek_canary = " + quote(instCanary))
+	mismatch("installation canary put back")
+
+	// Rows that cannot be read: the query fails (no state column), or a
+	// row's scan does (a NULL canary).
+	exec("ALTER TABLE root_kek_versions RENAME TO saved_root_kek_versions",
+		"CREATE TABLE root_kek_versions (version INTEGER PRIMARY KEY, canary TEXT)",
+		"INSERT INTO root_kek_versions SELECT version, canary FROM saved_root_kek_versions")
+	incomplete("the version query failing", "the Root KEK versions cannot be read: ")
+	exec("DROP TABLE root_kek_versions",
+		"CREATE TABLE root_kek_versions (version INTEGER PRIMARY KEY, state TEXT, canary TEXT)",
+		"INSERT INTO root_kek_versions VALUES (1, 'active', NULL)")
+	incomplete("a version row's scan failing", "a Root KEK version row cannot be read: ")
+	// No table at all: the installation's canary is every canary.
+	exec("DROP TABLE root_kek_versions")
+	mismatch("no root_kek_versions table")
+	exec("ALTER TABLE saved_root_kek_versions RENAME TO root_kek_versions")
+	mismatch("table put back")
+	if code, out, errOut := verify(in.kekFile); code != ExitOK || out != "KEK backup matches this installation.\n" {
+		t.Fatalf("the right key after the table was put back = %d %q %q", code, out, errOut)
 	}
 }

@@ -11,13 +11,27 @@ fixes.
 
 - `varlatchd admin kek verify` exits with status 3, printing `KEK
   verification failed: the key does not match this installation (exit
-  status 3).`, only when the file holds a key, the database was read, and
-  the key opens none of the installation's Root KEK versions; every other
-  failure (the file or the database could not be read, the file holds no
-  key, the installation is not initialized) still exits 1. The recovery
+  status 3).`, only when the file holds a key, every Root KEK version's
+  canary was read and decoded, and the key fails authentication against
+  all of them; every other failure (the file or the database could not be
+  read, a version row could not be read or decoded, a canary is a
+  malformed envelope, the file holds no key, the installation is not
+  initialized) exits 1. `admin kek restore` and `admin kek combine` say so
+  when they could not check a key against every version, instead of
+  calling it a mismatch. The recovery
   steps in docs/operations/key-rotation.md and docs/self-hosting/operate.md
   now remove a key file only on that positive mismatch and keep every file
-  on any other failure.
+  on any other failure, and keep the escrow a checked staged copy came
+  from.
+- `varlatchd admin kek promote --abort --next-fingerprint <fingerprint>`
+  run again after it removed the aborted key (`root-kek-next` gone,
+  `root-kek` holding the active version) reports the cleanup already done
+  and exits 0, instead of refusing.
+- `varlatchd admin kek rotate finish` on a host runs its backup check under
+  the keys directory's lock, for the active version read under it, and
+  `varlatchd` takes its data directory's lock before it reads the key
+  files, so a concurrent `admin kek promote` cannot change them in
+  between.
 - In the container image, `varlatchd admin kek rotate begin` refuses a
   leftover `root-kek.new` or staged copy that is a symlink, a directory, a
   FIFO or a device (which `admin kek promote` would refuse at the end of
@@ -38,7 +52,7 @@ fixes.
   the configuration read-only, with no network. Its only substitutions are
   the host paths, inside single quotes in `--mount
   type=bind,source='<host path>',...` arguments (a host path with a single
-  quote, a comma or a newline is not supported), and the deployed image
+  quote, a double quote, a comma or a newline is not supported), and the deployed image
   digest (`docker inspect -f '{{index .RepoDigests 0}}' "$(docker inspect -f
   '{{.Image}}' <container>)"` prints it). `promote` runs only in the image
   (on a host it refuses and points to `rotate finish` and `rotate abort`),
