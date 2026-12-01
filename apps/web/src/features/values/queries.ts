@@ -18,6 +18,27 @@ import { contractItemsOf, type ContractItemMeta, type ServerItem } from "./model
 
 export type ContractStatus = "loading" | "ready" | "none" | "denied" | "error";
 
+/**
+ * The one reading of the active Contract query every view uses (the values
+ * grid, the environment page and header, and the project list). A refused or
+ * failed refetch wins over an answer cached before it, and a project without
+ * an active revision has none, whatever is cached.
+ */
+export function contractStatusOf(
+  query: { isPending: boolean; isError: boolean; error: unknown },
+  activeContractRevisionId: string | null | undefined,
+  enabled = true,
+): ContractStatus {
+  if (!enabled) return "loading";
+  if (activeContractRevisionId === null) return "none";
+  if (query.isPending) return "loading";
+  if (!query.isError) return "ready";
+  if (isPermissionDeniedError(query.error)) return "denied";
+  // No revision although the project's answer did not say: older servers.
+  if (activeContractRevisionId === undefined && query.error instanceof VarlatchApiError && query.error.status === 404) return "none";
+  return "error";
+}
+
 /** The active contract's items by name; a project without one has none. */
 export function useContractItems(
   org: string,
@@ -34,21 +55,7 @@ export function useContractItems(
     enabled: enabled && hasContract,
     retry: false,
   });
-  // A refused or failed refetch wins over an answer cached before it, and a
-  // project without an active revision has no items, whatever is cached.
-  const status: ContractStatus = !enabled
-    ? "loading"
-    : !hasContract
-      ? "none"
-      : query.isPending
-        ? "loading"
-        : query.isError
-          ? isPermissionDeniedError(query.error)
-            ? "denied"
-            : activeContractRevisionId === undefined && query.error instanceof VarlatchApiError && query.error.status === 404
-              ? "none"
-              : "error"
-          : "ready";
+  const status = contractStatusOf(query, activeContractRevisionId, enabled);
   const revision = status === "ready" ? query.data : undefined;
   const items = useMemo(() => contractItemsOf(revision), [revision]);
   const byName = useMemo(() => new Map(items.map((i) => [i.name, i])), [items]);

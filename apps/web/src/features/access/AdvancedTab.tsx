@@ -21,7 +21,7 @@ import {
 import { useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
-import { isPermissionDeniedError, useIdentities, useOrganizationPermission } from "./shared";
+import { LoadFailed, isPermissionDeniedError, useIdentities, useOrganizationPermission } from "./shared";
 import { useAccessNames } from "./useAccessNames";
 import { matchParts, requirementSentence, targetParts, type MatchPart, type TargetPart } from "./requirements";
 import { RequirementEditor } from "./RequirementEditor";
@@ -94,7 +94,7 @@ function RequirementsSection({ org }: { org: string }) {
       description="Values a requirement covers, secrets and non-secret config alike, can only be read from verified devices on your tailnet. A device passes a requirement by matching any one of its devices, tags or users. When several requirements cover the same value, every one must pass. Restrictive only: a requirement can take access away, never add it."
       data-testid="requirements-section"
       actions={
-        !adding && mayManagePolicy && !reqsDenied && (
+        !adding && mayManagePolicy && (
           <Button size="sm" variant="secondary" icon={<Plus size={13} />} data-testid="add-requirement" onClick={() => setAdding(true)}>
             Add requirement
           </Button>
@@ -109,7 +109,9 @@ function RequirementsSection({ org }: { org: string }) {
           description="Ask an admin of this organization if you need it."
           className="py-8"
         />
-      ) : items.length === 0 && !adding ? (
+      ) : reqs.isError ? (
+        <LoadFailed data-testid="requirements-load-failed" what="Network requirements" compact onRetry={() => void reqs.refetch()} />
+      ) : items.length === 0 && !adding && reqs.isSuccess ? (
         <EmptyState
           icon={<Wifi size={20} />}
           title="No network requirements"
@@ -248,6 +250,7 @@ function CapabilitiesSection({ org }: { org: string }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const confirm = useConfirm();
+  const toast = useToast();
   const policyRead = useOrganizationPermission(org, "policy.read");
   const mayManagePolicy = useOrganizationPermission(org, "policy.manage") !== "denied";
   const identityRead = useOrganizationPermission(org, "identity.read");
@@ -273,6 +276,8 @@ function CapabilitiesSection({ org }: { org: string }) {
   const revoke = useMutation({
     mutationFn: (id: string) => api.revokeCapability(org, projectSlug, envName, id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: key }),
+    // The capability stays live when this is refused: say so.
+    onError: (err) => toast.error("Could not revoke the capability", { description: approvalOutcomeMessage(err) ?? errorMessage(err) }),
   });
   const nameOf = (id: string) => identities.data?.items.find((i) => i.id === id)?.name ?? id;
   const items = capabilities.data?.items ?? [];
@@ -328,6 +333,8 @@ function CapabilitiesSection({ org }: { org: string }) {
           description="Ask an admin of this organization if you need it."
           className="py-8"
         />
+      ) : envName !== "" && capabilities.isError ? (
+        <LoadFailed data-testid="capabilities-load-failed" what="Capabilities" compact onRetry={() => void capabilities.refetch()} />
       ) : envName === "" ? (
         <EmptyState icon={<Sparkles size={20} />} title="Pick a project and environment" description="Capabilities exist only while a broker-mediated agent run is in flight." className="py-8" />
       ) : items.length === 0 ? (

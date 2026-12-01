@@ -275,12 +275,16 @@ export function RemoveMemberDialog({
  * teams), and moving to viewer also lists their personal environments so an
  * admin can revoke or adjust access as needed.
  */
+/** How fresh the role-change target's current role is (see ChangeRoleDialog). */
+export type RoleRead = { state: "fresh" } | { state: "loading" } | { state: "failed"; error: unknown; retry?: () => void };
+const FRESH_ROLE: RoleRead = { state: "fresh" };
+
 export function ChangeRoleDialog({
   org,
   person,
   self,
   initialRole,
-  roleFetching = false,
+  roleRead = FRESH_ROLE,
   grants,
   grantsError,
   grantsFetching = false,
@@ -293,8 +297,12 @@ export function ChangeRoleDialog({
   person: RoleMemberRef | null;
   self: boolean;
   initialRole?: OrgRole;
-  /** True while the identities query is refreshing the target's current role. */
-  roleFetching?: boolean;
+  /**
+   * Whether the target's current role has been read again since the dialog
+   * opened. Confirm waits for a fresh read: a role cached from before, or
+   * kept after a failed refresh, could make a demotion look like a promotion.
+   */
+  roleRead?: RoleRead;
   /** The organization's Grants; undefined until they are read. */
   grants: Grant[] | undefined;
   grantsError: unknown;
@@ -389,7 +397,7 @@ export function ChangeRoleDialog({
   const reviewFailed = toViewer && review.error ? review.error : null;
   const reviewComplete = !toViewer || (review.isSuccess && !review.isFetching && !review.error);
   const reviewLoading = toViewer && !reviewComplete && !reviewFailed;
-  const lookupsSettled = !roleFetching && (!demotion || grantsComplete) && reviewComplete;
+  const lookupsSettled = roleRead.state === "fresh" && (!demotion || grantsComplete) && reviewComplete;
   const canConfirm = person !== null && !same && !needsReconfirm && lookupsSettled;
 
   const title = same
@@ -454,6 +462,24 @@ export function ChangeRoleDialog({
               {same ? " No change is needed for the selected role." : " Review the updated access below before confirming."}
             </p>
           </Callout>
+        )}
+
+        {roleRead.state === "loading" && (
+          <p className="text-[13px] text-muted" data-testid="role-change-role-loading">
+            Checking {self ? "your" : "their"} current role…
+          </p>
+        )}
+        {roleRead.state === "failed" && (
+          <div className="flex items-center justify-between gap-3" data-testid="role-change-role-failed">
+            <p className="text-[13px] text-deny">
+              Could not check {self ? "your" : "their"} current role: {errorMessage(roleRead.error)}. Try again before changing it.
+            </p>
+            {roleRead.retry && (
+              <Button size="sm" variant="secondary" data-testid="role-change-role-retry" onClick={roleRead.retry}>
+                Try again
+              </Button>
+            )}
+          </div>
         )}
 
         <Field label="Organization role" hint={ROLE_ACCESS[target].long}>

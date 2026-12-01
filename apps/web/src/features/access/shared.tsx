@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useQuery } from "@tanstack/react-query";
+import { RotateCw } from "lucide-react";
 import type { OrganizationPermissions, Tier } from "@varlatch/protocol";
 import { VarlatchApiError, type OrgRole } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
+import { Button, EmptyState } from "../../components/ui";
 import { useCapability } from "../projects/hooks";
 import { myPermissionsKey } from "../security-controls/keys";
 
@@ -102,6 +104,27 @@ export const ALL_ACTIONS = [
   "audit.read",
   "config.sync.manage",
 ];
+
+/**
+ * A list that could not be loaded for a reason other than a missing
+ * permission: says so, never "none yet", and offers to try again.
+ */
+export function LoadFailed({ what, onRetry, compact = false, "data-testid": testId }: { what: string; onRetry: () => void; compact?: boolean; "data-testid"?: string }) {
+  return (
+    <EmptyState
+      data-testid={testId}
+      icon={<RotateCw size={20} />}
+      title={`${what} could not be loaded`}
+      description="Try again in a moment."
+      className={compact ? "py-6" : undefined}
+      actions={
+        <Button size="sm" variant="secondary" data-testid={testId ? `${testId}-retry` : undefined} onClick={onRetry}>
+          Try again
+        </Button>
+      }
+    />
+  );
+}
 
 /** True when an API error is a 403 permission denial. */
 export function isPermissionDeniedError(err: unknown): boolean {

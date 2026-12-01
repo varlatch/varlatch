@@ -17,6 +17,7 @@ const fake = vi.hoisted(() => ({
   capabilities: [] as string[],
   toastErrors: [] as { title: string; description?: string }[],
   toastSuccesses: [] as string[],
+  confirmResult: false,
 }));
 vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -91,7 +92,7 @@ vi.mock("../src/components/Dialog", () => ({
         {footer}
       </div>
     ) : null,
-  useConfirm: () => async () => false,
+  useConfirm: () => async () => fake.confirmResult,
   usePrompt: () => async () => null,
 }));
 vi.mock("../src/features/projects/hooks", async (original) => ({
@@ -129,7 +130,7 @@ import { RolesTab } from "../src/features/access/RolesTab";
 import { GrantsTab } from "../src/features/access/GrantsTab";
 import { AdvancedTab } from "../src/features/access/AdvancedTab";
 import { ConnectionsPage } from "../src/features/sync/ConnectionsPage";
-import type { EnvironmentContext, ProjectContext } from "../src/features/projects/hooks";
+import { keys, type EnvironmentContext, type ProjectContext } from "../src/features/projects/hooks";
 
 const denied = () => new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "Not authorized for this action", requestId: "req_1" });
 const denyFn = () =>
@@ -200,6 +201,7 @@ function viewerPerms() {
 }
 
 beforeEach(() => {
+  fake.confirmResult = false;
   fake.toastErrors = [];
   fake.toastSuccesses = [];
   fake.capabilities = [
@@ -721,5 +723,157 @@ describe("hidden write actions across Settings, Audit, Access and Connections fo
     expect(all("panel-contract-unreadable")).toHaveLength(0);
     expect(all("panel-contract-error")).toHaveLength(1);
     expect(text(all("panel-contract-error")[0]!)).toBe("The contract could not be loaded.");
+  });
+});
+
+describe("review round 2", () => {
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  };
+  const byProp = (id: string) => root.root.find((n) => n.props["data-testid"] === id);
+  const failed = () => new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req_9" });
+  const adminPerms = () =>
+    vi.fn(async () => ({
+      organizationId: "org_a",
+      role: "admin" as const,
+      actions: ["organization.read", "project.read", "identity.read", "policy.read", "policy.manage"],
+    }));
+
+  it("keeps creation for a policy manager without policy.read, and gates only the lists", async () => {
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({
+      organizationId: "org_a",
+      role: "member" as const,
+      actions: ["organization.read", "project.read", "identity.read", "policy.manage"],
+    }));
+    fake.api.listIdentities = vi.fn(async () => ({
+      items: [{ id: "idn_eve", name: "Eve", kind: "human", disabled: false, orgRole: "member", removedAt: null }],
+      nextCursor: null,
+    }));
+
+    await mount(<GrantsTab org="acme" />);
+    expect(all("grants-section")).toHaveLength(1);
+    expect(all("grants-denied")).toHaveLength(1);
+    // The builder offers the people identity.read lists.
+    const subjects = (byProp("grant-subject").props.options as { value: string }[]).map((o) => o.value);
+    expect(subjects).toEqual(["idn:idn_eve"]);
+    await act(async () => root.unmount());
+
+    await mount(<RolesTab org="acme" />);
+    expect(all("new-role")).toHaveLength(1);
+    expect(all("new-group")).toHaveLength(1);
+    expect(all("new-team")).toHaveLength(1);
+    expect(all("roles-denied")).toHaveLength(1);
+    expect(all("groups-denied")).toHaveLength(1);
+    expect(all("teams-denied")).toHaveLength(1);
+    await act(async () => root.unmount());
+
+    await mount(<AdvancedTab org="acme" />);
+    expect(all("add-requirement")).toHaveLength(1);
+    expect(all("requirements-denied")).toHaveLength(1);
+  });
+
+  it("says a list failed to load, not that it is empty, and loads it again on request", async () => {
+    fake.api.myOrganizationPermissions = adminPerms();
+    fake.api.listIdentities = vi.fn(async () => ({ items: [], nextCursor: null }));
+    fake.api.listGrants = vi.fn(async () => {
+      throw failed();
+    });
+    fake.api.listRoles = vi.fn(async () => {
+      throw failed();
+    });
+    fake.api.listGroups = vi.fn(async () => ({ items: [], nextCursor: null }));
+    fake.api.listTeams = vi.fn(async () => ({ items: [], nextCursor: null }));
+
+    await mount(<GrantsTab org="acme" />);
+    expect(all("grants-load-failed")).toHaveLength(1);
+    expect(text(root.root)).not.toContain("No grants yet");
+    fake.api.listGrants = vi.fn(async () => ({ items: [], nextCursor: null }));
+    await act(async () => byProp("grants-load-failed-retry").props.onClick());
+    await settle();
+    expect(all("grants-load-failed")).toHaveLength(0);
+    expect(text(root.root)).toContain("No grants yet");
+    await act(async () => root.unmount());
+
+    await mount(<RolesTab org="acme" />);
+    expect(all("roles-load-failed")).toHaveLength(1);
+    expect(text(root.root)).not.toContain("No roles yet");
+    fake.api.listRoles = vi.fn(async () => ({ items: [], nextCursor: null }));
+    await act(async () => byProp("roles-load-failed-retry").props.onClick());
+    await settle();
+    expect(all("roles-load-failed")).toHaveLength(0);
+    expect(text(root.root)).toContain("No roles yet");
+    await act(async () => root.unmount());
+
+    fake.api.listRequirements = vi.fn(async () => {
+      throw failed();
+    });
+    await mount(<AdvancedTab org="acme" />);
+    expect(all("requirements-load-failed")).toHaveLength(1);
+    expect(text(root.root)).not.toContain("No network requirements");
+  });
+
+  it("reports a refused capability revocation", async () => {
+    fake.api.myOrganizationPermissions = adminPerms();
+    fake.api.listIdentities = vi.fn(async () => ({ items: [], nextCursor: null }));
+    fake.api.listRequirements = vi.fn(async () => ({ items: [], nextCursor: null }));
+    fake.api.listCapabilities = vi.fn(async () => ({
+      items: [
+        {
+          id: "cap_1",
+          agentIdentityId: "idn_agent",
+          brokerIdentityId: "idn_broker",
+          runId: "run_1",
+          items: ["STRIPE_KEY"],
+          destinations: [],
+          expiresAt: new Date(Date.now() + 600_000).toISOString(),
+          revokedAt: null,
+        },
+      ],
+      nextCursor: null,
+    }));
+    fake.api.revokeCapability = denyFn();
+    fake.confirmResult = true;
+
+    await mount(<AdvancedTab org="acme" />);
+    await act(async () => byProp("capability-project").props.onChange("api"));
+    await settle();
+    await act(async () => byProp("capability-environment").props.onChange("production"));
+    await settle();
+    await act(async () => byProp("revoke-capability-cap_1").props.onClick());
+    await settle();
+    expect(fake.api.revokeCapability).toHaveBeenCalledWith("acme", "api", "production", "cap_1");
+    expect(fake.toastErrors).toContainEqual({ title: "Could not revoke the capability", description: "Not authorized for this action" });
+  });
+
+  it("stops reporting project health from a cached Contract once a refresh fails", async () => {
+    fake.api.myOrganizationPermissions = adminPerms();
+    fake.api.getActiveContract = vi.fn(async () => ({
+      id: "rev_1",
+      contract: { items: [{ name: "DATABASE_URL", sensitive: true, required: { kind: "always" } }] },
+    }));
+    await mount(
+      <Routes>
+        <Route path="/o/:org/projects" element={<ProjectsPage />} />
+      </Routes>,
+      ["/o/acme/projects"],
+    );
+    expect(all("project-health-unavailable")).toHaveLength(0);
+    const pills = () => root.root.findAll((n) => typeof n.type === "string" && n.props["data-env"] !== undefined);
+    expect(pills().map((p) => p.props["data-health"])).not.toContain("unknown");
+
+    for (const [error, title] of [
+      [denied(), "Your access does not include reading the contract"],
+      [failed(), "The contract could not be loaded"],
+    ] as const) {
+      fake.api.getActiveContract = vi.fn(async () => {
+        throw error;
+      });
+      await act(async () => void client.invalidateQueries({ queryKey: keys.contract("acme", "api") }));
+      await settle();
+      const unavailable = all("project-health-unavailable");
+      expect(unavailable).toHaveLength(1);
+      expect(unavailable[0]!.props.title).toContain(title);
+      expect(pills().map((p) => p.props["data-health"])).toEqual(["unknown", "unknown"]);
+    }
   });
 });

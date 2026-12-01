@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, FolderClosed, Lock, MoreHorizontal, Plus, X } from "lucide-react";
+import { ChevronDown, FolderClosed, MoreHorizontal, Plus, X } from "lucide-react";
 import { useSession } from "../../lib/session";
-import { Avatar, Badge, Button, EmptyState, Field, IconButton, Input, Menu, SectionCard, Select, Spinner, cn } from "../../components/ui";
+import { Avatar, Badge, Button, Field, IconButton, Input, Menu, Select, Spinner, cn } from "../../components/ui";
 import { Dialog, useConfirm, usePrompt } from "../../components/Dialog";
 import { Drawer } from "../../components/Drawer";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage } from "../security-controls/approval";
-import { isPermissionDeniedError, useIdentities, useOrganizationPermission } from "./shared";
+import { LoadFailed, isPermissionDeniedError, useIdentities, useOrganizationPermission } from "./shared";
 import { ActionPicker } from "./GrantsTab";
 import { KIND_LABEL, actionLabel } from "./model";
 
@@ -28,23 +28,14 @@ const failureMessage = (err: unknown) => approvalOutcomeMessage(err) ?? errorMes
 export function RolesTab({ org }: { org: string }) {
   const policyRead = useOrganizationPermission(org, "policy.read");
   const mayManagePolicy = useOrganizationPermission(org, "policy.manage") !== "denied";
-  if (policyRead === "denied") {
-    return (
-      <SectionCard title="Roles & teams" data-testid="roles-section">
-        <EmptyState
-          data-testid="roles-denied"
-          icon={<Lock size={20} />}
-          title="You do not have access to see roles and teams"
-          description="Ask an admin of this organization if you need it."
-        />
-      </SectionCard>
-    );
-  }
+  // Listing needs policy.read; creating needs policy.manage alone, so a
+  // policy manager without policy.read still gets New in every column.
+  const canRead = policyRead !== "denied";
   return (
     <div className="grid gap-5 lg:grid-cols-3">
-      <RolesColumn org={org} canManage={mayManagePolicy} />
-      <GroupsColumn org={org} kind="group" canManage={mayManagePolicy} />
-      <GroupsColumn org={org} kind="team" canManage={mayManagePolicy} />
+      <RolesColumn org={org} canRead={canRead} canManage={mayManagePolicy} />
+      <GroupsColumn org={org} kind="group" canRead={canRead} canManage={mayManagePolicy} />
+      <GroupsColumn org={org} kind="team" canRead={canRead} canManage={mayManagePolicy} />
     </div>
   );
 }
@@ -82,13 +73,13 @@ function Column({
   );
 }
 
-function RolesColumn({ org, canManage }: { org: string; canManage: boolean }) {
+function RolesColumn({ org, canRead, canManage }: { org: string; canRead: boolean; canManage: boolean }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
-  const roles = useQuery({ queryKey: ["roles", org], queryFn: () => api.listRoles(org), retry: false });
-  const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org), retry: false });
+  const roles = useQuery({ queryKey: ["roles", org], queryFn: () => api.listRoles(org), enabled: canRead, retry: false });
+  const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org), enabled: canRead, retry: false });
   const [editing, setEditing] = useState<{ id: string | null } | null>(null);
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteRole(org, id),
@@ -106,12 +97,14 @@ function RolesColumn({ org, canManage }: { org: string; canManage: boolean }) {
       testId="roles-section"
     >
       {roles.isLoading && <Spinner />}
-      {isPermissionDeniedError(roles.error) && (
+      {!canRead || isPermissionDeniedError(roles.error) ? (
         <p className="px-1 py-2 text-[13px] text-muted" data-testid="roles-denied">
           You do not have access to see roles.
         </p>
-      )}
-      {items.length === 0 && !roles.isLoading && !isPermissionDeniedError(roles.error) && (
+      ) : roles.isError ? (
+        <LoadFailed data-testid="roles-load-failed" what="Roles" compact onRetry={() => void roles.refetch()} />
+      ) : null}
+      {items.length === 0 && roles.isSuccess && (
         <p className="px-1 py-2 text-[13px] text-muted">No roles yet. A role names a set of actions, so grants can cite it instead of listing them.</p>
       )}
       {items.map((r) => {
@@ -252,7 +245,7 @@ function RoleDrawer({
   );
 }
 
-function GroupsColumn({ org, kind, canManage }: { org: string; kind: "group" | "team"; canManage: boolean }) {
+function GroupsColumn({ org, kind, canRead, canManage }: { org: string; kind: "group" | "team"; canRead: boolean; canManage: boolean }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -260,8 +253,8 @@ function GroupsColumn({ org, kind, canManage }: { org: string; kind: "group" | "
   const toast = useToast();
   const isTeam = kind === "team";
   const key = [isTeam ? "teams" : "groups", org];
-  const list = useQuery({ queryKey: key, queryFn: () => (isTeam ? api.listTeams(org) : api.listGroups(org)), retry: false });
-  const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org), retry: false });
+  const list = useQuery({ queryKey: key, queryFn: () => (isTeam ? api.listTeams(org) : api.listGroups(org)), enabled: canRead, retry: false });
+  const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org), enabled: canRead, retry: false });
   const [creating, setCreating] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const invalidate = () => void qc.invalidateQueries({ queryKey: key });
@@ -287,12 +280,14 @@ function GroupsColumn({ org, kind, canManage }: { org: string; kind: "group" | "
       newTestId={`new-${kind}`}
       testId={isTeam ? "teams-section" : "groups-section"}
     >
-      {isPermissionDeniedError(list.error) && (
-        <p className="px-1 py-2 text-[13px] text-muted">
+      {!canRead || isPermissionDeniedError(list.error) ? (
+        <p className="px-1 py-2 text-[13px] text-muted" data-testid={`${kind}s-denied`}>
           You do not have access to see {isTeam ? "teams" : "groups"}.
         </p>
-      )}
-      {items.length === 0 && !list.isLoading && !isPermissionDeniedError(list.error) && (
+      ) : list.isError ? (
+        <LoadFailed data-testid={`${kind}s-load-failed`} what={isTeam ? "Teams" : "Groups"} compact onRetry={() => void list.refetch()} />
+      ) : null}
+      {items.length === 0 && list.isSuccess && (
         <p className="px-1 py-2 text-[13px] text-muted">
           {isTeam
             ? "No teams yet. A team owns projects, so one grant can cover everything it owns, now and later."

@@ -532,6 +532,7 @@ function CredentialsList({ org, identity }: { org: string; identity: OrgIdentity
   const { api } = useSession();
   const qc = useQueryClient();
   const confirm = useConfirm();
+  const toast = useToast();
   const now = useNow();
   // Another token for a token kind (capability identity.credentials.issue);
   // ci and agent identities never hold one, and a retired one gets none.
@@ -549,6 +550,8 @@ function CredentialsList({ org, identity }: { org: string; identity: OrgIdentity
   const revoke = useMutation({
     mutationFn: (credentialId: string) => api.revokeIdentityCredential(org, identity.id, credentialId),
     onSuccess: refresh,
+    // The credential stays live when this is refused: say so.
+    onError: (err) => toast.error("Could not revoke the credential", { description: failureMessage(err) }),
   });
   const items = (creds.data?.items ?? []) as (IdentityCredential & { client?: string | null })[];
   return (

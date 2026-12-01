@@ -22,7 +22,7 @@ import { FilterInput, matchesFilter } from "../../components/FilterInput";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage } from "../security-controls/approval";
-import { ALL_ACTIONS, PRESETS, TIERS, isPermissionDeniedError, useIdentities, useOrganizationPermission } from "./shared";
+import { ALL_ACTIONS, LoadFailed, PRESETS, TIERS, isPermissionDeniedError, useIdentities, useOrganizationPermission } from "./shared";
 import {
   ACTION_GROUPS,
   ACTION_INFO,
@@ -143,7 +143,7 @@ export function GrantsTab({ org }: { org: string }) {
 
   return (
     <div className="space-y-6">
-      {mayManagePolicy && !grantsDenied && (
+      {mayManagePolicy && (
       <section className="rounded-xl border border-bd bg-raised p-5" data-testid="grants-section">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2.5 text-[15px]">
           <SubjectIcon value={subject} identities={identities.data?.items ?? []} />
@@ -279,7 +279,7 @@ export function GrantsTab({ org }: { org: string }) {
         title="Active grants"
         description="Explicit grants. People also get the built-in grants of their organization role: Admins can do everything; Members get development read, write and reveal, staging read and reveal, and production item names only; Viewers get names and structure only."
         actions={
-          !grantsDenied ? (
+          !grantsDenied && !grants.isError ? (
             <FilterInput
               className="w-72"
               value={filter}
@@ -297,7 +297,9 @@ export function GrantsTab({ org }: { org: string }) {
             title="You do not have access to see grants"
             description="Ask an admin of this organization if you need it."
           />
-        ) : all.length === 0 ? (
+        ) : grants.isError ? (
+          <LoadFailed data-testid="grants-load-failed" what="Grants" onRetry={() => void grants.refetch()} />
+        ) : grants.isPending ? null : all.length === 0 ? (
           <EmptyState
             icon={<KeyRound size={20} />}
             title="No grants yet"

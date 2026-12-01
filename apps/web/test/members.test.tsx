@@ -51,7 +51,7 @@ vi.mock("../src/components/Dialog", () => ({
 }));
 
 import { dropLostOrganizations, lostOrganizations, mentionsOrganization, useMembershipWatcher } from "../src/lib/membership";
-import { ChangeRoleDialog, RemoveMemberDialog, reviewCount } from "../src/features/access/MemberDialogs";
+import { ChangeRoleDialog, RemoveMemberDialog, reviewCount, type RoleRead } from "../src/features/access/MemberDialogs";
 import type { Names } from "../src/features/access/model";
 
 const names: Names = {
@@ -476,9 +476,10 @@ describe("the role-change dialog", () => {
     expect(changeMemberRole).toHaveBeenCalledWith("acme", "idn_bob", "member");
   });
 
-  it("disables confirmation while the target's current role is being read again", async () => {
+  it("disables confirmation until the target's current role has been read again, and while that read failed", async () => {
     fake.api = { listGroupMembers: vi.fn(async () => ({ items: [] })) };
-    const renderDialog = (roleFetching: boolean) => (
+    const retry = vi.fn();
+    const renderDialog = (roleRead: RoleRead) => (
       <QueryClientProvider client={client}>
         <MemoryRouter>
           <ChangeRoleDialog
@@ -486,7 +487,7 @@ describe("the role-change dialog", () => {
             person={{ id: "idn_bob", name: "Bob", role: "member" }}
             initialRole="admin"
             self={false}
-            roleFetching={roleFetching}
+            roleRead={roleRead}
             grants={[]}
             grantsError={null}
             names={names}
@@ -499,12 +500,21 @@ describe("the role-change dialog", () => {
     );
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     await act(async () => {
-      root = create(renderDialog(true));
+      root = create(renderDialog({ state: "loading" }));
     });
     await settle();
     expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+    expect(all("role-change-role-loading")).toHaveLength(1);
     await act(async () => {
-      root.update(renderDialog(false));
+      root.update(renderDialog({ state: "failed", error: new Error("boom"), retry }));
+    });
+    await settle();
+    expect(byTestId("confirm-role-change").props.disabled).toBe(true);
+    expect(text(byTestId("role-change-role-failed"))).toContain("Could not check their current role: boom");
+    await act(async () => byTestId("role-change-role-retry").props.onClick());
+    expect(retry).toHaveBeenCalled();
+    await act(async () => {
+      root.update(renderDialog({ state: "fresh" }));
     });
     await settle();
     expect(byTestId("confirm-role-change").props.disabled).toBe(false);

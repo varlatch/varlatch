@@ -60,6 +60,11 @@ and it closes the window for migrating back to the TypeScript server.**
 - Controls that a Grant on one project or environment can allow stay
   visible, and the server's refusal is shown when it says no. Controls for
   organization-wide actions are hidden when the caller may not use them.
+  Creating Grants, roles, groups, teams and network requirements needs
+  only `policy.manage`; seeing the lists needs `policy.read`.
+- In Access, a list that fails to load says so and offers Try again
+  instead of reporting that there are none, and a refused credential or
+  capability revocation is reported.
 
 ### Upgrading
 

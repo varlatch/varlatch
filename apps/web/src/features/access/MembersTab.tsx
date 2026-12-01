@@ -35,7 +35,7 @@ import { CLI_DOWNLOAD_CAPABILITY, installLine } from "../../lib/installCli";
 import { useIdentities, useOrganizationPermission } from "./shared";
 import { permissionPhrase, scopeParts, type Names } from "./model";
 import { useAccessNames } from "./useAccessNames";
-import { ChangeRoleDialog, ROLE_ACCESS, RemoveMemberDialog, type MemberRef, type RoleMemberRef } from "./MemberDialogs";
+import { ChangeRoleDialog, ROLE_ACCESS, RemoveMemberDialog, type MemberRef, type RoleMemberRef, type RoleRead } from "./MemberDialogs";
 import { ExposureDialog, canReadAudit } from "./ExposureDialog";
 
 export { ROLE_ACCESS };
@@ -72,6 +72,9 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
   const [freshLink, setFreshLink] = useState<{ name: string; url: string } | null>(null);
   const [removing, setRemoving] = useState<MemberRef | null>(null);
   const [changingRoleId, setChangingRoleId] = useState<string | null>(null);
+  // When the role dialog opened: only a read of the people that finished
+  // after it counts as the target's current role.
+  const [changingRoleSince, setChangingRoleSince] = useState(0);
   const [exposing, setExposing] = useState<MemberRef | null>(null);
   const now = useNow();
 
@@ -86,6 +89,13 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
     return { id: match.id, name: match.name, role: match.orgRole };
   }, [changingRoleId, people]);
   const myRole = people.find((p) => p.id === me)?.orgRole ?? null;
+  const roleRead: RoleRead = identities.isFetching
+    ? { state: "loading" }
+    : identities.isError
+      ? { state: "failed", error: identities.error, retry: () => void identities.refetch() }
+      : identities.isSuccess && identities.dataUpdatedAt >= changingRoleSince
+        ? { state: "fresh" }
+        : { state: "loading" };
   const shown = people.filter((p) => matchesFilter(filter, p.name, displayEmail(p.email), p.orgRole));
   const actionsFor = (p: (typeof people)[number]): MenuItem[] => {
     const ref = { id: p.id, name: p.name };
@@ -100,6 +110,7 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
         "data-testid": `change-role-${p.id}`,
         onSelect: () => {
           setChangingRoleId(p.id);
+          setChangingRoleSince(Date.now());
           void identities.refetch();
           void grants.refetch();
         },
@@ -325,7 +336,7 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
         org={org}
         person={changingRole}
         self={changingRole?.id === me}
-        roleFetching={identities.isFetching}
+        roleRead={roleRead}
         grants={grants.data?.items}
         grantsError={grants.error}
         grantsFetching={grants.isFetching}
