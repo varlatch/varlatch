@@ -26,9 +26,6 @@ func TestTheOverridesDoNothingWithoutATestTag(t *testing.T) {
 		if testHandoffUndoWait != 0 || testHandoffDeadline != 0 {
 			t.Fatalf("the handoff's undo wait %v, deadline %v", testHandoffUndoWait, testHandoffDeadline)
 		}
-		if testReverseAfterWindowEnd {
-			t.Fatal("a release build keeps the reverse after its window ended")
-		}
 		e := &Engine{}
 		err := e.pinned(SourceInfo{Digest: "sha256:" + strings.Repeat("a", 64), DigestRepository: "registry.test/varlatchd"})
 		// The constants: another image than the published one is refused,

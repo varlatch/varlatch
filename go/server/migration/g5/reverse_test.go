@@ -303,7 +303,7 @@ func (rt roundTrip) stayRevoked(t *testing.T, mustBe ...string) {
 // reproduces it; the seed's browser credential, revoked when the forward
 // migration ended its session, stays revoked.
 func TestG5Reverse(t *testing.T) {
-	g := setUp(t)
+	g := setUpWith(t, buildReverse(t))
 	in := withDatabase(t, g.source.RootKEK, g.clean)
 	// The seed's rows are the TypeScript server's test fixtures: its Sync
 	// Targets and webhooks name hosts no test reaches, so a sync pass in
@@ -388,7 +388,7 @@ func holds(t *testing.T, b []byte, table, id string) bool {
 // installation, while the admin's CLI credential, never revoked, still
 // answers.
 func TestG5ReverseAfterEachKind(t *testing.T) {
-	g := &gate{bin: build(t)}
+	g := &gate{bin: buildReverse(t)}
 	w := newKindsWorld(t)
 	in := freshInstall(t, g.bin, w)
 	g.secrets = append(g.secrets, []byte(in.Admin))
@@ -449,4 +449,30 @@ func TestG5ReverseAfterEachKind(t *testing.T) {
 		t.Errorf("the admin's CLI credential after the round trip: %d", status)
 	}
 	svc2.stop(t)
+}
+
+// The release's varlatchd (built without tags, as G5's forward checks run
+// it) starts no reverse migration from schema 11 on: on an open migration,
+// it reports itself not reversible and records that the migration has no
+// rollback window as its state is read, refuses the journal going on to
+// the reverse, and refuses the reverse export, writing nothing.
+func TestG5TheReleaseRefusesTheReverse(t *testing.T) {
+	g := &gate{bin: build(t)}
+	in := newInstall(t, randomBytes(32))
+	g.journalOpen(t, in.conf)
+	code, out, errOut := g.run(t, nil, "admin", "migrate", "state", "--config", in.conf)
+	if code != 0 || !strings.Contains(out, `"reversible":false`) || !strings.Contains(out, `"windowEnded":{"release":`) {
+		t.Fatalf("state: %d %q %q", code, out, errOut)
+	}
+	rev := []byte(`{"format":1,"id":"` + migR + `","phase":"rollback","source":{"dir":"/srv/old"},"history":[]}`)
+	if code, _, errOut := g.run(t, rev, "admin", "migrate", "state", "--write", "--config", in.conf); code == 0 || !strings.Contains(errOut, "no reverse migration starts from it") {
+		t.Fatalf("the reverse's journal: %d %q", code, errOut)
+	}
+	out2 := filepath.Join(t.TempDir(), "reverse.jsonl")
+	if code, _, errOut := g.run(t, nil, "admin", "migrate", "export", "--reverse", "--out", out2, "--config", in.conf); code == 0 || !strings.Contains(errOut, "no reverse migration starts from it") {
+		t.Fatalf("the reverse export: %d %q", code, errOut)
+	}
+	if _, err := os.Stat(out2); !os.IsNotExist(err) {
+		t.Fatalf("the refused export wrote %s: %v", out2, err)
+	}
 }

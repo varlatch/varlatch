@@ -28,8 +28,6 @@ import (
 	"github.com/varlatch/varlatch/go/lib/preread"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/server/config"
-	"github.com/varlatch/varlatch/go/server/db"
-	"github.com/varlatch/varlatch/go/server/migration/manifest"
 	"github.com/varlatch/varlatch/go/server/migration/migrate"
 	"github.com/varlatch/varlatch/go/server/tailnet"
 )
@@ -314,6 +312,13 @@ func runMigrateState(cfg *config.Config, a migrateArgs, b []byte, stdout io.Writ
 		if ok && old.ID == h.ID && (old.Phase == "switched" || old.Phase == "open") && h.Phase == "released" {
 			return fail(ExitFailure, "the migration %s was switched; it is not undone here; nothing was written", h.ID)
 		}
+		// No new reverse from data that does not go back, whatever varlatch
+		// asks: one under way already goes on (to its undo).
+		if ok && old.ID == h.ID && old.Phase == "open" && slices.Contains(reversing, h.Phase) {
+			if err := reverseRefusal(); err != nil {
+				return fail(ExitFailure, "%v; nothing was written", err)
+			}
+		}
 		var compact bytes.Buffer
 		if err := json.Compact(&compact, b); err != nil {
 			return fail(ExitFailure, "%v; nothing was written", err)
@@ -343,6 +348,9 @@ func runMigrateState(cfg *config.Config, a migrateArgs, b []byte, stdout io.Writ
 		if err := writeDurably(filepath.Join(cfg.DataDir, JournalFile), append(compact.Bytes(), '\n'), owner); err != nil {
 			return fail(ExitFailure, "%v", err)
 		}
+	}
+	if err := stampIrreversibleWindow(cfg.DataDir); err != nil {
+		return fail(ExitFailure, "recording that the migration has no rollback window: %v", err)
 	}
 	b, err := os.ReadFile(filepath.Join(cfg.DataDir, JournalFile))
 	var journal json.RawMessage = []byte("null")
@@ -396,14 +404,14 @@ func runMigrateState(cfg *config.Config, a migrateArgs, b []byte, stdout io.Writ
 		// when it would not: varlatch migrate's preflight refuses it before
 		// the barrier.
 		ImportRefusal string `json:"importRefusal,omitempty"`
-		// Reversible is whether this varlatchd's data goes back to the
-		// TypeScript release by a reverse migration: false from schema 11
-		// (manifest.LastReversibleSchema), when varlatch migrate ends the
-		// rollback window as the migration opens.
+		// Reversible is whether this varlatchd starts a reverse migration:
+		// false from schema 11 (reverseRefusal; a test build that reverses
+		// on purpose says true). varlatch migrate refuses --rollback then,
+		// and copies the window's end this varlatchd records.
 		Reversible bool `json:"reversible"`
 	}{journal, dbErr == nil, cfg.DataDir, buildinfo.Version, public, cfg.Listen, https, cfg.OutboundAllow,
 		gerr != nil || (gate != nil && gate.Kind == "migration" && gate.Phase == "transfer"), barrierPhase(gate), running, readTailnetState(cfg), importRefusal(cfg.DataDir),
-		db.SchemaVersion <= manifest.LastReversibleSchema})
+		reverseRefusal() == nil})
 	fmt.Fprintln(stdout, string(out))
 	return ExitOK
 }
@@ -850,6 +858,9 @@ func runMigrateOpen(env *hostEnv, rest []string, stdout, stderr io.Writer) int {
 		if err := writeDurably(filepath.Join(dir, JournalFile), append(b, '\n'), owner); err != nil {
 			return fail(ExitFailure, "the gate is ended, but the journal could not say open: %v; varlatch migrate --resume finishes it", err)
 		}
+	}
+	if err := stampIrreversibleWindow(dir); err != nil {
+		return fail(ExitFailure, "opened, but recording that the migration has no rollback window failed: %v; varlatch migrate --resume records it", err)
 	}
 	fmt.Fprintln(stdout, `{"opened":true}`)
 	return ExitOK

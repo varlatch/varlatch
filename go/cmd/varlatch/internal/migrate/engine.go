@@ -962,64 +962,54 @@ func (e *Engine) sourceAnswers(ctx context.Context) error {
 	}
 }
 
-// testReverseAfterWindowEnd keeps a migration into a target that says its
-// data does not go back reversible all the same: set in G5's and the
-// rehearsals' test builds only (testonly.go), whose reverse runs against
-// this release's varlatchd, with no row the TypeScript release refuses. A
-// release build never sets it (testonly_off_test.go).
-var testReverseAfterWindowEnd bool
-
-// endWindowAtOpen records in both journals that the migration has no
-// rollback window: its target's data does not go back to the TypeScript
-// release.
-func (e *Engine) endWindowAtOpen(ctx context.Context, j *Journal, release string) error {
-	j.WindowEnded = &WindowEndedRecord{Release: release, At: e.now().UTC().Format(time.RFC3339Nano)}
-	if err := e.save(ctx, j); err != nil {
-		return err
+// adoptWindow makes the source's journal carry Go's record of the
+// rollback window's end exactly: Go's journal holds the record (varlatchd
+// writes it when its data does not go back, varlatch upgrade when its
+// release ends the window), and varlatchd refuses a journal of the same
+// migration with another. A source journal with none, another, or one Go
+// lacks takes Go's (nil included), written when it changes. The answer is
+// whether it changed.
+func (e *Engine) adoptWindow(j *Journal, st TargetState) (bool, error) {
+	if st.Journal == nil || st.Journal.ID != j.ID {
+		return false, nil
 	}
-	e.say("varlatchd %s's data does not go back to the TypeScript release: this migration has no rollback window (varlatch migrate --rollback refuses). The TypeScript installation's data stays until varlatch migrate --finish --delete-old-data.", release)
-	return nil
+	want := st.Journal.WindowEnded
+	if j.WindowEnded == nil && want == nil || j.WindowEnded != nil && want != nil && *j.WindowEnded == *want {
+		return false, nil
+	}
+	if want == nil {
+		j.WindowEnded = nil
+	} else {
+		w := *want
+		j.WindowEnded = &w
+	}
+	if err := writeJournal(e.Source.Dir(), j); err != nil {
+		return false, fmt.Errorf("the journal in %s: %w", e.Source.Dir(), err)
+	}
+	return true, nil
 }
 
-// endWindowIfIrreversible records the end of the window of an open
-// migration whose target's data does not go back, when its journal does
-// not yet: one an older varlatch opened, which did not read the target's
-// reversible. The source's journal only: Go's is beside its running
-// varlatchd, which reports the window closed from its schema already
-// (migrationWindowOpen), and --rollback is refused from the target's state
-// whatever either journal says.
-func (e *Engine) endWindowIfIrreversible(ctx context.Context, j *Journal) error {
-	if j.WindowEnded != nil || testReverseAfterWindowEnd {
-		return nil
-	}
+// adoptWindowNow is adoptWindow on the target's state now, saying when the
+// window ended because the target's data does not go back.
+func (e *Engine) adoptWindowNow(ctx context.Context, j *Journal) error {
 	info, st, err := e.Target.Describe(ctx)
-	if err != nil || !st.NotReversible {
+	if err != nil {
 		return err
 	}
-	j.WindowEnded = &WindowEndedRecord{Release: info.Release, At: e.now().UTC().Format(time.RFC3339Nano)}
-	if err := writeJournal(e.Source.Dir(), j); err != nil {
-		return fmt.Errorf("the journal in %s: %w", e.Source.Dir(), err)
+	changed, err := e.adoptWindow(j, st)
+	if err == nil && changed && st.NotReversible && j.WindowEnded != nil {
+		e.say("varlatchd %s's data does not go back to the TypeScript release: this migration has no rollback window (varlatch migrate --rollback refuses). The TypeScript installation's data stays until varlatch migrate --finish --delete-old-data.", info.Release)
 	}
-	e.say("varlatchd %s's data does not go back to the TypeScript release: this migration has no rollback window (varlatch migrate --rollback refuses). The TypeScript installation's data stays until varlatch migrate --finish --delete-old-data.", info.Release)
-	return nil
+	return err
 }
 
 // open restarts the target out of the transfer's isolation: stopped, its
 // journal open (varlatchd removes the gate first), started. Interrupted
 // anywhere, --resume finishes it (finishOpen).
 func (e *Engine) open(ctx context.Context, j *Journal) error {
-	info, st, err := e.Target.Describe(ctx)
+	_, st, err := e.Target.Describe(ctx)
 	if err != nil {
 		return err
-	}
-	if st.NotReversible && !testReverseAfterWindowEnd && j.WindowEnded == nil {
-		// A target whose data does not go back to the TypeScript release
-		// (schema 11, the viewer role): the window ends as the migration
-		// opens, recorded in both journals before it does, so --rollback
-		// refuses before Go's barrier or anything else (decision 17).
-		if err := e.endWindowAtOpen(ctx, j, info.Release); err != nil {
-			return err
-		}
 	}
 	if st.Running {
 		// The live open: the source's journal open, then the running
@@ -1032,9 +1022,18 @@ func (e *Engine) open(ctx context.Context, j *Journal) error {
 		if err := e.Target.OpenLive(ctx, j.ID); err != nil {
 			return fmt.Errorf("opening the target: %w; varlatch migrate --resume finishes it", err)
 		}
+		// A target whose data does not go back (schema 11) recorded, as it
+		// opened, that the migration has no rollback window: the source's
+		// journal takes that record (decision 17).
+		if err := e.adoptWindowNow(ctx, j); err != nil {
+			return err
+		}
 	} else {
 		if err := e.enter(ctx, j, Open); err != nil {
 			return fmt.Errorf("opening the target: %w; varlatch migrate --resume finishes it", err)
+		}
+		if err := e.adoptWindowNow(ctx, j); err != nil {
+			return err
 		}
 		if err := e.Target.Start(ctx); err != nil {
 			return e.waitForHuman(err, "The migration is open; start the target, then varlatch migrate --resume checks it serves.")
@@ -1324,7 +1323,7 @@ func (e *Engine) Resume(ctx context.Context) (*Journal, error) {
 		if err := e.finishOpen(ctx, j); err != nil {
 			return j, err
 		}
-		if err := e.endWindowIfIrreversible(ctx, j); err != nil {
+		if err := e.adoptWindowNow(ctx, j); err != nil {
 			return j, err
 		}
 		return j, e.finishRestore(ctx, j)
