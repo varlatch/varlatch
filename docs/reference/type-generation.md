@@ -98,9 +98,10 @@ file carries its notice.
 
 Commit the file like any other source. It contains Contract metadata (item
 names, descriptions, examples, defaults, enum values, and the environment IDs
-in conditions) and never a value. Contract defaults and examples are
-metadata that anyone with metadata access can read; never put a secret in
-them.
+in conditions) and never a value. Contract defaults and examples can be
+read by anyone who can read the Contract: members and admins, and anyone
+with a `contract.read` grant. A viewer cannot without such a grant. Never
+put a secret in them.
 
 ## Reading configuration
 

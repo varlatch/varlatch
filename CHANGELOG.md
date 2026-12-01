@@ -5,6 +5,50 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+A third built-in organization role, **viewer**, for people who need to see
+what exists but must change nothing. **This release is not rollback-safe,
+and it closes the window for migrating back to the TypeScript server.**
+
+### API
+
+- Invitations, role changes, identities, `/me/permissions`, removals and
+  the exposure report accept or report the role `viewer`. A viewer sees
+  every project, environment and item, and each item's metadata, in
+  every tier, and no values and no Contract. Grants add access as for any
+  role.
+- `PATCH /v1/organizations/{org}/members/{member}` moves between any two
+  of admin, member and viewer, ranked in that order. A change to a higher
+  role is a promotion (`member.promote`), refused while the organization
+  is frozen. A change to a lower role is a demotion (`member.demote`),
+  allowed then. The same role is a no-op: it records nothing, needs no
+  approval, and is allowed while frozen (admin to admin was refused
+  before). Step-up approval titles name both roles, for example `Change
+  "Ada" (idn_...) from admin to viewer`.
+- Validation and strict retrieval no longer list an enum item's allowed
+  values in an invalid value's reason when the caller cannot read the
+  Contract (no `contract.read`, machines included). The reason reads "not
+  one of the Contract's allowed values", and the verdict is unchanged.
+- The TypeScript SDK exports `OrgRole` and uses it for `createInvitation`,
+  `changeMemberRole` and an identity's `orgRole`.
+
+### Server
+
+- **Database schema version 11, not rollback-safe.** The role checks of
+  memberships, invitations, removals and the authority recorded at a
+  removal accept `viewer`. The tables are rebuilt with every row, index
+  and foreign key kept.
+
+### Upgrading
+
+- The release is not rollback-safe: once upgraded, an older `varlatchd`
+  refuses the database. Going back means restoring the backup taken
+  before the upgrade.
+- Upgrading closes the window for migrating back to the TypeScript server
+  (`varlatch migrate --rollback`), as soon as the upgrade starts, even if
+  the upgrade then fails.
+
 ## 0.54.1 (2026-12-01)
 
 0.54.0 was tagged but never published: advisories published after its
