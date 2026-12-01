@@ -135,6 +135,18 @@ schema version 10, so rolling back to 0.53.0 is safe.
   through one helper, `keyenv.InImage`, instead of repeating the
   environment check.
 
+### Dependencies
+
+- Dependency updates for published advisories: `react-router-dom` and
+  `react-router` 7.18.7 in the dashboard (GHSA-2rq8-3rm6-2w8f, a denial of
+  service during server-side rendering; GHSA-qhgm-jj2j-75wj, prototype
+  pollution in the deserializer of framework-mode data requests), and
+  `cross-spawn` 7.1.2 through the MCP SDK (GHSA-ghv9-86vm-4v8m, command
+  injection when spawning batch files on Windows). The dashboard renders in
+  the browser only, with no server rendering or framework-mode data
+  requests, and the MCP server never spawns a process through the SDK, so
+  no installation was exposed.
+
 ### Documentation
 
 - [Rotating the Root KEK](docs/operations/key-rotation.md): an abort whose
