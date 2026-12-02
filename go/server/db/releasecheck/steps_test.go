@@ -129,7 +129,8 @@ func TestStepsThatDoNotGiveTheSchemaFail(t *testing.T) {
 
 // The real schema history: every step of this build, from 0.50.0-rc.1's
 // schema (version 1) on, holds its own declaration and gives this build's
-// schema.
+// schema. Every step changes the schema but schema version 12's, a marker
+// that changes nothing.
 func TestTheRealStepsHoldTheirDeclarations(t *testing.T) {
 	decl := writeFile(t, "release.json", fmt.Sprintf(`{"schemaVersion": %d, "compatibleFrom": %d, "rollbackSafe": %t, "previous": {"version": "0.50.0-rc.1", "schemaVersion": 1}, "reversibleTo": "0.23.1", "endsRollbackWindow": false}`,
 		db.SchemaVersion, db.CompatibleFrom, db.CompatibleFrom <= 1))
@@ -148,7 +149,7 @@ func TestTheRealStepsHoldTheirDeclarations(t *testing.T) {
 	}
 	for i, st := range doc.Steps {
 		real := db.Steps()[i]
-		if st.To != real.To || st.CompatibleFrom != real.CompatibleFrom || len(st.Changes) == 0 {
+		if st.To != real.To || st.CompatibleFrom != real.CompatibleFrom || (len(st.Changes) == 0) != (st.To == 12) {
 			t.Errorf("step %d: %+v", i, st)
 		}
 		note := fmt.Sprintf("the step to schema %d (compatible from %d): %d schema changes", st.To, st.CompatibleFrom, len(st.Changes))

@@ -5,6 +5,41 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+Coolify application Targets can keep each variable's build-time and
+runtime exposure, so a variable Varlatch creates again after it was
+deleted in Coolify comes back as it was. This release is rollback-safe: a
+0.55.0 server still opens its database.
+
+### API
+
+- A Coolify application Target's destination takes two new options,
+  `runtimeOnly` and `buildOnly`: each a list, or a comma-separated string,
+  of variable names (at most 500 each). A variable Varlatch creates in
+  Coolify is then available at runtime only, or at build time only, and a
+  name in neither is created with Coolify's default (both), as before.
+  Existing variables keep their own flags. A name cannot be in both, the
+  options cannot be combined with `buildTime`, and a Coolify service or a
+  GitHub repository refuses them. The dashboard and the CLI do not set
+  them yet: clients set them through the API.
+- `PATCH .../sync-targets/{target}` keeps `runtimeOnly` and `buildOnly`
+  when its `destination` does not mention them. Give one to change it, or
+  an empty list to clear it. A change of destination to a Coolify service
+  drops them.
+- `sync.target_created` and `sync.target_updated` name the options in
+  their metadata when they are set, as they do `platformExpands`.
+
+### Server
+
+- **Database schema version 12, rollback-safe** (compatible from 11): a
+  marker with no table change. From it on, every path that touches a
+  Target keeps the options: a destination edit, a Connection re-point, a
+  credential replacement, pause, resume, revoke, a backup restore, and a
+  migration from the TypeScript server. A 0.55.0 server still opens the
+  database; it ignores the options, and creates a missing variable with
+  Coolify's default exposure, as it does today.
+
 ## 0.55.0 (2026-12-02)
 
 A third built-in organization role, **viewer**, for people who need to see

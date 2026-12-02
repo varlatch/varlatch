@@ -5520,20 +5520,27 @@ paths:
                     takes no options, refuses the names Coolify sets itself,
                     and its redeploy restarts the whole stack). An
                     application takes per-target options that never enter
-                    the destination identity — buildTime ("true"|"false":
+                    the destination identity: buildTime ("true"|"false":
                     mark the keys Varlatch manages as available at build
                     time; absent keeps Coolify's default for new keys and
-                    each existing key's own flag) and deployAction ("deploy"
+                    each existing key's own flag), deployAction ("deploy"
                     (default): forced rebuild, the only action that re-bakes
                     build-time values; "restart": recreate the container
-                    with the current runtime env only), and platformExpands
+                    with the current runtime env only), platformExpands
                     (a list, or a comma-separated string, of env keys whose
                     values Coolify resolves as one of its own variables:
                     stored neither literal nor multiline, so {{team.X}} and
                     $VAR are Coolify's to interpret; every other name is
                     stored literal; at most 100; ADR-0031 amendment
-                    2026-10-22). convex: no fields — the Connection's
-                    deployment URL is the destination.
+                    2026-10-22), and runtimeOnly and buildOnly (each a list, or
+                    a comma-separated string, of env keys, at most 500,
+                    never the same name in both, and neither with
+                    buildTime: a key Varlatch creates, or creates again
+                    after it was deleted in Coolify, is available at
+                    runtime only or at build time only; a name in neither
+                    gets Coolify's default, both; an existing key keeps its
+                    own flags). convex: no fields (the Connection's
+                    deployment URL is the destination).
                 mapping: { $ref: "#/components/schemas/SyncMappingInput" }
                 removeOrphans:
                   type: boolean
@@ -5607,6 +5614,12 @@ paths:
                 destination:
                   type: object
                   additionalProperties: true
+                  description: >
+                    The whole destination, as createSyncTarget takes it. A
+                    Coolify application's runtimeOnly and buildOnly that it
+                    does not mention are kept from the stored destination;
+                    give one to change it, an empty list to clear it. A
+                    service destination has neither.
                 mapping: { $ref: "#/components/schemas/SyncMappingInput" }
                 removeOrphans: { type: boolean }
                 redeploy: { type: boolean }

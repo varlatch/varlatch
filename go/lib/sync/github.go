@@ -226,6 +226,14 @@ func (githubActions) CanonicalizeDestination(raw Object) (Destination, error) {
 	if hasEnvironment && len(codeUnits(environment)) > 255 {
 		return Destination{}, &AdapterError{Message: "Invalid GitHub environment name"}
 	}
+	// A Coolify application's per-name exposure options are refused, not
+	// dropped: a client that sends them expects them kept.
+	for _, option := range []string{"runtimeOnly", "buildOnly"} {
+		v, given := raw.Get(option)
+		if list, isArray := v.([]any); given && v != nil && v != "" && !(isArray && len(list) == 0) {
+			return Destination{}, &AdapterError{Message: "A GitHub destination takes no " + option + " option: only a Coolify application's variables have a build-time flag"}
+		}
+	}
 	fields := Fields{{"repo", strings.ToLower(repo)}}
 	key := fields[0].Value
 	if hasEnvironment {

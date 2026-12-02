@@ -231,6 +231,14 @@ type Redeployer interface {
 	TriggerRedeploy(ctx context.Context, req *Request) (string, error)
 }
 
+// OptionKeeper is an adapter with destination options that a destination
+// patch keeps from the stored destination when it does not mention them.
+type OptionKeeper interface {
+	// KeptOptions is the options a patch keeps when it omits them, for
+	// the destination the patch gives; none when nothing is kept.
+	KeptOptions(patch Object) []string
+}
+
 // DestinationLister lists the destinations a credential can see; it never
 // fails.
 type DestinationLister interface {

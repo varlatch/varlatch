@@ -386,7 +386,9 @@ func (o *operations) UpdateSyncTarget(ctx context.Context, _ api.UpdateSyncTarge
 	destinationRaw, hasDestination := body.Get("destination")
 	destination := jsvalue.Object{}
 	if hasDestination {
-		destination = destinationRaw.(jsvalue.Object)
+		// Options the patch does not mention are kept (UpdateTarget does
+		// the same in its job, against the row it reads there).
+		destination = syncs.KeepOmittedOptions(c.Platform, target.Destination, destinationRaw.(jsvalue.Object))
 		patch.Destination, patch.HasDestination = destination, true
 	} else {
 		if destination, err = syncs.StoredDestination(target.Destination); err != nil {

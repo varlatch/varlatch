@@ -382,4 +382,12 @@ CREATE INDEX setup_grants_invite_org_idx
   ON setup_grants (invite_organization_id, created_at DESC, id DESC) WHERE kind = 'invite';
 CREATE INDEX org_memberships_live_identity ON org_memberships (identity_id) WHERE removed_at IS NULL;
 `},
+	// 12: a marker, with no change to the schema. From it on, varlatchd
+	// honours and keeps a Coolify application Target's runtimeOnly and
+	// buildOnly options (in sync_targets.destination, which every schema
+	// stores as given), so a later release that relies on them can raise
+	// compatible_from to 12 and refuse the binaries that would drop them.
+	// Rollback-safe: compatible_from stays 11, as a schema 11 varlatchd
+	// reads the same tables.
+	{To: 12, CompatibleFrom: 11, SQL: ""},
 }
