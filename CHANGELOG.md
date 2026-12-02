@@ -5,11 +5,16 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.55.0 (2026-12-02)
 
 A third built-in organization role, **viewer**, for people who need to see
-what exists but must change nothing. **This release is not rollback-safe,
-and it closes the window for migrating back to the TypeScript server.**
+what exists but must change nothing. A viewer sees every project,
+environment and item name, and no values and no Contract; grants add
+more. The dashboard now shows each person the controls their access on
+that project and environment allows, from a new per-project permissions
+report. **This release is not rollback-safe, and it closes the window for
+migrating back to the TypeScript server**: take a backup first, and see
+Upgrading below for the one-off schema upgrade the container image needs.
 
 ### API
 
