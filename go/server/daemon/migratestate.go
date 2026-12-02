@@ -250,8 +250,8 @@ func readLimited(stdin io.Reader, n int64, what string) ([]byte, error) {
 // journal of another migration is replaced only once that one was undone
 // (released).
 // stamp is whether the window's end may be written into the journal
-// (stampIrreversibleWindow): the caller holds the data directory's lock,
-// or a varlatchd that holds it answers beside it.
+// (stampIrreversibleWindow) after a write: only when the caller holds the
+// data directory's lock. A read never writes.
 func runMigrateState(cfg *config.Config, a migrateArgs, b []byte, stamp bool, stdout io.Writer, fail func(int, string, ...any) int) int {
 	if a.write {
 		h, err := parseJournal(b)
@@ -376,7 +376,7 @@ func runMigrateState(cfg *config.Config, a migrateArgs, b []byte, stamp bool, st
 			return fail(ExitFailure, "%v", err)
 		}
 	}
-	if stamp {
+	if stamp && a.write {
 		if err := stampIrreversibleWindow(cfg.DataDir); err != nil {
 			return fail(ExitFailure, "recording that the migration has no rollback window: %v", err)
 		}

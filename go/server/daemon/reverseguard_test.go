@@ -123,8 +123,8 @@ func TestTheReverseOverrideIsNotInARelease(t *testing.T) {
 
 // What an older varlatch does to an open migration into data that does not
 // go back, one admin migrate state --write after another: varlatchd records
-// that the migration has no rollback window as the journal is written open
-// (and as it is read), keeps that record when a journal comes without it,
+// that the migration has no rollback window as the journal is written open,
+// keeps that record when a journal comes without it,
 // refuses another, refuses the journal going on to the reverse (nothing
 // written, open still), and takes the finished journal with the same
 // record (--finish).
@@ -267,12 +267,17 @@ func TestTheReverseIsEnteredOnlyFromItsStart(t *testing.T) {
 	if code, errOut := write("rollback"); code != ExitFailure || !strings.Contains(errOut, "rollback window ended with varlatchd 0.50.1") {
 		t.Fatalf("rollback over an open journal whose window ended: %d %q", code, errOut)
 	}
+	// Over a plain open journal, the journal written carrying the record.
+	openJournal(t, in, id)
 	withRecord := []byte(`{"format":1,"id":"` + id + `","phase":"rollback",` + window + `,"source":{"dir":"/srv/old"},"history":[]}`)
 	if code, _, errOut := migrateWith(t, in.conf, withRecord, "state", "--write", "--config", in.conf); code != ExitFailure || !strings.Contains(errOut, "rollback window ended") {
 		t.Fatalf("rollback carrying the record: %d %q", code, errOut)
 	}
 	if got := phase(); got != "open" {
 		t.Fatalf("after the refused reverses: %s", got)
+	}
+	if w, err := journalWindow(mustRead(t, filepath.Join(in.data, JournalFile))); err != nil || w != nil {
+		t.Fatalf("the refused reverse wrote the record: %+v %v", w, err)
 	}
 	// The reverse started goes on, to rolled back, and stays there.
 	openJournal(t, in, id)
@@ -286,72 +291,69 @@ func TestTheReverseIsEnteredOnlyFromItsStart(t *testing.T) {
 	}
 }
 
-// An offline admin migrate state read stamps the window's end only under
-// the data directory's lock. An offline writer that holds the lock and
-// writes a newer journal meanwhile keeps it: the read waits for the lock
-// and stamps that newer journal, or, the lock still held when its wait
-// ends, reads without stamping. An offline write of the journal's word
-// alone takes the lock too, and is refused while another holds it.
-func TestTheWindowStampWaitsForAnOfflineWriter(t *testing.T) {
+// From schema 11 the reverse is refused by varlatchd itself, not by the
+// record of the window's end: an open journal without one (as an older
+// varlatch opened it) is refused the reverse's first phase, offline and
+// beside the running varlatchd, and is left byte for byte as it was.
+func TestTheReverseIsRefusedWithoutTheWindowRecord(t *testing.T) {
 	if db.SchemaVersion <= manifest.LastReversibleSchema {
 		t.Skip("this varlatchd's data goes back to the TypeScript release")
 	}
 	releaseBuild(t)
-	was := stateLockWait
-	stateLockWait = 300 * time.Millisecond
-	t.Cleanup(func() { stateLockWait = was })
 	const id = "mig_aaaaaaaaaaaaaaaaaaaaaaaaaa"
-	newer := func(at string) []byte {
-		return []byte(`{"format":1,"id":"` + id + `","phase":"open","history":[{"phase":"switched","at":"` + at + `"},{"phase":"open","at":"` + at + `"}]}` + "\n")
-	}
-	journalAt := func(in install) []byte { return mustRead(t, filepath.Join(in.data, JournalFile)) }
-	read := func(in install) {
+	in := newInstall(t, "backup_interval = off\n")
+	start(t, in).stop(t)
+	openJournal(t, in, id)
+	path := filepath.Join(in.data, JournalFile)
+	before := mustRead(t, path)
+	refused := func(where string) {
 		t.Helper()
-		if code, _, errOut := migrateWith(t, in.conf, nil, "state", "--config", in.conf); code != ExitOK {
-			t.Errorf("state: %d %q", code, errOut)
+		if code, _, errOut := migrateWith(t, in.conf, journalText(id, "rollback"), "state", "--write", "--config", in.conf); code != ExitFailure || !strings.Contains(errOut, "no reverse migration starts from it") {
+			t.Fatalf("rollback %s: %d %q", where, code, errOut)
+		}
+		if after := mustRead(t, path); string(after) != string(before) {
+			t.Fatalf("rollback %s changed the journal: %s", where, after)
 		}
 	}
-	for _, releases := range []bool{true, false} {
-		in := newInstall(t, "backup_interval = off\n")
-		start(t, in).stop(t)
-		openJournal(t, in, id)
-		unlock, err := lockDataDir(in.data)
-		if err != nil {
-			t.Fatal(err)
+	refused("offline")
+	r := start(t, in)
+	defer r.stop(t)
+	refused("beside the running varlatchd")
+}
+
+// admin migrate state reading never writes: not the window's end on an
+// open journal whose data does not go back, offline, with the data
+// directory's lock held by another command, or beside the running
+// varlatchd.
+func TestAReadNeverWritesTheJournal(t *testing.T) {
+	if db.SchemaVersion <= manifest.LastReversibleSchema {
+		t.Skip("this varlatchd's data goes back to the TypeScript release")
+	}
+	releaseBuild(t)
+	const id = "mig_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	in := newInstall(t, "backup_interval = off\n")
+	start(t, in).stop(t)
+	openJournal(t, in, id)
+	path := filepath.Join(in.data, JournalFile)
+	before := mustRead(t, path)
+	read := func(where string) {
+		t.Helper()
+		code, out, errOut := migrateWith(t, in.conf, nil, "state", "--config", in.conf)
+		if code != ExitOK || !strings.Contains(out, `"reversible":false`) {
+			t.Fatalf("state %s: %d %q %q", where, code, out, errOut)
 		}
-		// The writer's write of the journal's word alone is refused while
-		// the lock is held elsewhere.
-		if !releases {
-			if code, _, errOut := migrateWith(t, in.conf, journalText(id, "finished"), "state", "--write", "--config", in.conf); code != ExitFailure {
-				t.Fatalf("finished while the lock is held: %d %q", code, errOut)
-			}
-		}
-		// The offline writer's newer journal, written under its lock, the
-		// read under way meanwhile.
-		at := "2026-12-02T09:00:00Z"
-		if err := writeDurably(filepath.Join(in.data, JournalFile), newer(at), -1); err != nil {
-			t.Fatal(err)
-		}
-		done := make(chan struct{})
-		go func() { defer close(done); read(in) }()
-		time.Sleep(100 * time.Millisecond)
-		if releases {
-			unlock()
-		}
-		<-done
-		if !releases {
-			unlock()
-		}
-		got := journalAt(in)
-		w, err := journalWindow(got)
-		if err != nil || !strings.Contains(string(got), at) {
-			t.Fatalf("releases %v: the writer's journal was lost: %s %v", releases, got, err)
-		}
-		if releases && w == nil {
-			t.Fatalf("the read did not stamp the newer journal once the lock was free: %s", got)
-		}
-		if !releases && string(got) != string(newer(at)) {
-			t.Fatalf("the read wrote without the lock: %s", got)
+		if after := mustRead(t, path); string(after) != string(before) {
+			t.Fatalf("state %s wrote the journal: %s", where, after)
 		}
 	}
+	read("offline")
+	unlock, err := lockDataDir(in.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read("with the lock held elsewhere")
+	unlock()
+	r := start(t, in)
+	defer r.stop(t)
+	read("beside the running varlatchd")
 }

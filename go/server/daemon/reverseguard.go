@@ -46,11 +46,11 @@ func reverseRefusal() error {
 // (EndRollbackWindow): immutable once written (admin migrate state --write
 // keeps it and refuses another), and the one varlatch migrate copies into
 // the source's journal. Every varlatch reads it before it would start a
-// reverse, an older one included. Done on admin migrate state (reading or
-// writing) and admin migrate open, by a caller that holds the data
-// directory's lock or runs beside the varlatchd that holds it (never
-// unlocked beside an offline writer, which could have written a newer
-// journal since this one was read).
+// reverse, an older one included. Done by the journal's writers that hold
+// the data directory's lock: admin migrate open (in the varlatchd that
+// holds it, or offline under it) and an offline admin migrate state
+// --write. A read never writes it. The record is not what keeps the
+// reverse from such data: reverseRefusal is, whatever the journal says.
 func stampIrreversibleWindow(dataDir string) error {
 	if reverseRefusal() == nil {
 		return nil

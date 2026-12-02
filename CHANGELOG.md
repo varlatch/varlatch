@@ -21,10 +21,13 @@ fixes.
   under way, or as the reverse's first phase (`rollback`) over the same
   migration's open journal, and not once that journal records the end of
   the rollback window. Anything else is refused and nothing is written.
-- Offline, `varlatchd admin migrate state` takes the data directory's lock
-  for every journal write, including the record of the rollback window's
-  end that a read adds, so it never overwrites a journal another offline
-  command wrote meanwhile.
+- `varlatchd admin migrate state` no longer writes the end of the rollback
+  window into the migration journal when it reads it: a read never writes.
+  The end is still recorded when the migration opens, and by an offline
+  `admin migrate state --write`. A server whose database is schema 11 or
+  later still refuses every reverse migration (its journal, barrier and
+  export) whether or not the journal records that end, and `varlatch
+  migrate --rollback` still refuses before it changes anything.
 
 ### Dashboard
 

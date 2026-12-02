@@ -123,35 +123,34 @@ func rollbackRefused(t *testing.T, w *world) {
 }
 
 // --rollback on a journal an older varlatch opened is refused up front all
-// the same: the target says its data does not go back.
+// the same: the target says its data does not go back, though neither
+// journal records the end of the window (a read of Go's state writes
+// nothing), and nothing is recorded by the refusal.
 func TestARollbackOfAnOlderOpenIntoAnIrreversibleTargetIsRefused(t *testing.T) {
 	w, _ := olderOpen(t)
 	rollbackRefused(t, w)
 	if disk, _ := readJournal(w.src.dir); disk.WindowEnded != nil {
 		t.Fatal("the refusal wrote the journal")
 	}
+	if w.tgt.journal.WindowEnded != nil {
+		t.Fatal("Go's journal was given a record by a read")
+	}
 }
 
-// --resume of such a journal: varlatchd records the end in its journal as
-// the state is read, the source's journal takes that exact record, and
-// --rollback is refused after it.
-func TestResumingAnOlderOpenIntoAnIrreversibleTargetEndsTheWindow(t *testing.T) {
+// --resume of such a journal, already open and served: nothing is written
+// (a read of Go's state records nothing), and --rollback is still refused,
+// on the target's word that its data does not go back.
+func TestResumingAnOlderOpenIntoAnIrreversibleTargetStillRefusesTheReverse(t *testing.T) {
 	w, j := olderOpen(t)
 	if _, err := w.eng.Resume(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	disk, err := readJournal(w.src.dir)
-	if err != nil || disk.Phase != Open || disk.WindowEnded == nil || disk.WindowEnded.Release != "0.50.0" {
+	if err != nil || disk.Phase != Open || disk.WindowEnded != nil {
 		t.Fatalf("the source's journal: %+v %v", disk, err)
 	}
-	if w.tgt.journal == nil || w.tgt.journal.ID != j.ID || w.tgt.journal.Phase != Open || w.tgt.journal.WindowEnded == nil || *w.tgt.journal.WindowEnded != *disk.WindowEnded {
-		t.Fatalf("Go's journal %+v, the source's record %+v", w.tgt.journal, disk.WindowEnded)
-	}
-	if !strings.Contains(strings.Join(w.said, "\n"), "this migration has no rollback window") {
-		t.Fatalf("not said: %q", w.said)
-	}
-	if open, err := RollbackWindowOpen(w.src.dir, w.eng.now()); err != nil || open {
-		t.Fatalf("the window is reported open: %v %v", open, err)
+	if w.tgt.journal == nil || w.tgt.journal.ID != j.ID || w.tgt.journal.Phase != Open || w.tgt.journal.WindowEnded != nil {
+		t.Fatalf("Go's journal %+v", w.tgt.journal)
 	}
 	rollbackRefused(t, w)
 }

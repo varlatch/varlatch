@@ -181,7 +181,7 @@ func (t *fakeTarget) call(name string) error {
 
 // stamp is varlatchd's record that an open migration into data that does
 // not go back has no rollback window (stampIrreversibleWindow), made when
-// its journal is read or written.
+// its journal is written (never when it is read).
 func (t *fakeTarget) stamp() {
 	if t.notReversible && t.journal != nil && t.journal.Phase == Open && t.journal.WindowEnded == nil {
 		t.journal.WindowEnded = &WindowEndedRecord{Release: t.info.Release, At: "2026-12-01T10:00:00Z"}
@@ -189,7 +189,6 @@ func (t *fakeTarget) stamp() {
 }
 
 func (t *fakeTarget) Describe(context.Context) (TargetInfo, TargetState, error) {
-	t.stamp()
 	info := t.info
 	info.Config, info.DataDir = "/etc/varlatch/varlatchd.conf", t.dataDir
 	return info, TargetState{Journal: t.journal, Database: t.database, Gate: t.gate, Barrier: t.barrier, Running: t.running, ImportRefusal: t.importRefusal,
