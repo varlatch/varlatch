@@ -16,6 +16,14 @@ fixes.
   rename it and any link to it if you keep versioned file names. It never
   renames anything itself.
 
+### Dependencies
+
+- Tailwind CSS 4.1.18 in the dashboard's build (from 4.1.13). Its native
+  package no longer downloads and unpacks anything at install, so the
+  workspace no longer resolves `tar` at all: the override that pinned it
+  for that install step is gone, and so is the TypeScript CLI's unused
+  `tar` dependency (it calls the system `tar` command).
+
 ## 0.55.0 (2026-12-02)
 
 A third built-in organization role, **viewer**, for people who need to see
