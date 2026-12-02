@@ -15,7 +15,7 @@ import { errorMessage } from "../../shell/Shell";
 import { projectPermissionsKey } from "../security-controls/keys";
 import { NewEnvironmentDialog } from "./NewEnvironmentDialog";
 import { useDeleteProject } from "./deleteProject";
-import { useProjectPermissions } from "./permissions";
+import { environmentCreationAccess, useProjectPermissions } from "./permissions";
 import {
   keys,
   sortEnvironments,
@@ -87,11 +87,7 @@ export function ProjectLayout() {
       toast.error("Could not rename the project", { description: errorMessage(err) });
     }
   };
-  const canManageProject = perms.canProject("project.manage");
-  const manageableParentIds = new Set(
-    environments.filter((e) => !e.parentEnvironmentId && perms.canEnv(e.id, "environment.manage")).map((e) => e.id),
-  );
-  const canCreateEnv = canManageProject || manageableParentIds.size > 0;
+  const { canCreateRoot: canManageProject, manageableParentIds, canCreateEnv } = environmentCreationAccess(perms, environments);
   const menu: MenuItem[] = [
     ...(canCreateEnv
       ? [

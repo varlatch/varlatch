@@ -27,6 +27,7 @@ import { useSession } from "../lib/session";
 import { applyTheme } from "../lib/theme";
 import { modKey } from "../lib/hotkeys";
 import { keys, useCapability } from "../features/projects/hooks";
+import { environmentCreationAccess, useProjectPermissions } from "../features/projects/permissions";
 import { isTailnetOnly } from "../lib/tailnet";
 import { useTailnetConnection } from "../lib/tailnetConnection";
 import { openPaletteDialog, usePaletteHost } from "./PaletteDialogs";
@@ -195,12 +196,20 @@ export function CommandPalette() {
       enabled: open && Boolean(org),
     })),
   });
-  const routeProjectId = projectList.find((p) => p.slug === routeProject)?.id;
+  const routeEnvsQuery = useQuery({
+    queryKey: keys.environments(org ?? "", routeProject ?? ""),
+    queryFn: () => api.listEnvironments(org as string, routeProject as string),
+    enabled: open && Boolean(org) && Boolean(routeProject),
+  });
+  const routeEnvs = routeEnvsQuery.data?.items ?? [];
+  const routeEnvObj = routeEnv ? routeEnvs.find((e) => e.name === routeEnv) : undefined;
+  const routePerms = useProjectPermissions(org ?? "", routeProject ?? "", open && Boolean(org) && Boolean(routeProject));
+  const { canCreateEnv: canCreateRouteEnv } = environmentCreationAccess(routePerms, routeEnvs);
+  const canRevealRouteEnv =
+    routePerms.unsupported || (Boolean(routeEnvObj) && routePerms.canEnvOrConditional(routeEnvObj!.id, "secret.reveal"));
   const { connection } = useTailnetConnection();
   // Held back unless this tab reads it through the tailnet endpoint.
-  const routeTailnetOnly =
-    connection.status !== "connected" &&
-    isTailnetOnly(envQueries.flatMap((q) => q.data?.items ?? []).find((e) => e.projectId === routeProjectId && e.name === routeEnv));
+  const routeTailnetOnly = connection.status !== "connected" && isTailnetOnly(routeEnvObj);
   // Feature-detect rather than probe: servers without search.items keep
   // the client-side search above.
   const canSearchItems = useCapability("search.items");
@@ -278,7 +287,7 @@ export function CommandPalette() {
         : [];
     const actions: Entry[] = [
       ...(org && canCreate ? [{ id: "action:new-project", group: "actions" as const, label: "New project…", icon: <Plus size={16} />, run: () => openPaletteDialog({ kind: "project" }) }] : []),
-      ...(org && canCreate && routeProject
+      ...(org && canCreate && routeProject && canCreateRouteEnv
         ? [
             {
               id: "action:new-environment",
@@ -289,8 +298,9 @@ export function CommandPalette() {
             },
           ]
         : []),
-      // Not offered where a Tailnet Requirement keeps values out of this tab.
-      ...(org && routeProject && routeEnv && !routeTailnetOnly
+      // Not offered where a Tailnet Requirement keeps values out of this tab,
+      // or where the caller cannot reveal secrets in this environment.
+      ...(org && routeProject && routeEnv && !routeTailnetOnly && canRevealRouteEnv
         ? [
             {
               id: "action:reveal",

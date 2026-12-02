@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { EnvironmentPermissions, ProjectPermissions } from "@varlatch/protocol";
+import type { Environment, EnvironmentPermissions, ProjectPermissions } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { projectPermissionsKey } from "../security-controls/keys";
 import { useMeta } from "./hooks";
@@ -82,4 +82,22 @@ export function useProjectPermissions(org: string, project: string, enabled = tr
     }),
     [isLoading, known, unsupported, data, envById],
   );
+}
+
+/**
+ * Root and derived environment creation access for a project: creating a root
+ * requires project.manage, and deriving from a root requires environment.manage
+ * on that root.
+ */
+export function environmentCreationAccess(
+  perms: ProjectPermissionCheck,
+  environments: readonly Environment[],
+): { canCreateRoot: boolean; manageableParentIds: Set<string>; canCreateEnv: boolean } {
+  const canCreateRoot = perms.canProject("project.manage");
+  const manageableParentIds = new Set(
+    environments
+      .filter((e) => !e.parentEnvironmentId && perms.canEnv(e.id, "environment.manage"))
+      .map((e) => e.id),
+  );
+  return { canCreateRoot, manageableParentIds, canCreateEnv: canCreateRoot || manageableParentIds.size > 0 };
 }

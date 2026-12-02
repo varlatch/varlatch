@@ -16,7 +16,7 @@ import { errorMessage } from "../../shell/Shell";
 import { useOrganizationPermission } from "../access/shared";
 import { orgProjectPermissionsKey } from "../security-controls/keys";
 import { keys, useCapability, useOrgName, useProjects } from "./hooks";
-import { useProjectPermissions } from "./permissions";
+import { environmentCreationAccess, useProjectPermissions } from "./permissions";
 import type { EnvHealth } from "./health";
 import { useProjectSummary, useSeen } from "./projectSummary";
 import { useAuditFilters, useIdentityNames, useProjectLastChange } from "./lastChange";
@@ -302,11 +302,7 @@ function ProjectRow({
   const perms = useProjectPermissions(org, project.slug, seen);
   const [addingEnv, setAddingEnv] = useState(false);
   const canDelete = useCapability("projects.delete");
-  const canManageProject = perms.canProject("project.manage");
-  const manageableParentIds = new Set(
-    summary.roots.filter((e) => perms.canEnv(e.id, "environment.manage")).map((e) => e.id),
-  );
-  const canCreateEnv = canManageProject || manageableParentIds.size > 0;
+  const { canCreateRoot: canManageProject, manageableParentIds, canCreateEnv } = environmentCreationAccess(perms, summary.roots);
   const deleteProject = useDeleteProject(org);
   const prompt = usePrompt();
   const toast = useToast();

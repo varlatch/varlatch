@@ -23,7 +23,7 @@ import {
 } from "../../components/ui";
 import { errorMessage } from "../../shell/Shell";
 import { keys, useProjectContext } from "./hooks";
-import { useProjectPermissions } from "./permissions";
+import { environmentCreationAccess, useProjectPermissions } from "./permissions";
 import { NewEnvironmentDialog } from "./NewEnvironmentDialog";
 import { ValuesGridCell, type CellActions } from "./ValuesGridCell";
 import {
@@ -88,7 +88,7 @@ export function ValuesGrid() {
   const groups = useMemo(() => groupEnvironments(environments), [environments]);
   const roots = useMemo(() => groups.map((g) => g.root), [groups]);
   const perms = useProjectPermissions(org, slug);
-  const canCreateRoot = perms.canProject("project.manage");
+  const { canCreateRoot, manageableParentIds } = environmentCreationAccess(perms, environments);
   const writableRoots = useMemo(() => roots.filter((env) => perms.canEnv(env.id, "config.value.write")), [roots, perms]);
   const contract = useContractItems(org, slug, project.activeContractRevisionId);
   const columns = useManyEnvValues(org, slug, roots);
@@ -405,6 +405,7 @@ export function ValuesGrid() {
           environments={environments}
           open={newEnvOpen}
           canCreateRoot={canCreateRoot}
+          manageableParentIds={manageableParentIds}
           onClose={() => setNewEnvOpen(false)}
         />
       </>
@@ -414,6 +415,7 @@ export function ValuesGrid() {
   const revealable = roots.filter(
     (env, i) => perms.canEnvOrConditional(env.id, "secret.reveal") && (stats[i]?.secrets.length ?? 0) > 0 && !stats[i]?.tailnetOnly,
   );
+  const exportable = environments.filter((env) => perms.canEnvOrConditional(env.id, "config.value.read"));
 
   return (
     <div className="space-y-4">
@@ -474,28 +476,30 @@ export function ValuesGrid() {
           </Menu>
         )}
         <div className="flex-1" />
-        <Menu
-          label="Export .env"
-          data-testid="export-menu"
-          width="w-60"
-          header={<p className="text-xs text-muted">Non-secret values; secrets only if you choose.</p>}
-          buttonClassName="h-8 gap-2 border border-bd bg-raised px-3 text-sm hover:border-bd-strong"
-          items={environments.map((env) => ({
-            label: (
-              <span className={cn("flex items-center gap-2", env.parentEnvironmentId && "pl-4")}>
-                <TierDot tier={env.tier as Tier} />
-                <span className="truncate font-mono text-[13px]">{env.name}</span>
-              </span>
-            ),
-            ...(isTailnetOnly(env) ? { hint: "tailnet only" } : {}),
-            onSelect: () => setExportEnvId(env.id),
-            "data-testid": `export-${env.name}`,
-          }))}
-        >
-          <Download size={14} />
-          <span className="text-fg">Export .env</span>
-          <ChevronDown size={13} />
-        </Menu>
+        {exportable.length > 0 && (
+          <Menu
+            label="Export .env"
+            data-testid="export-menu"
+            width="w-60"
+            header={<p className="text-xs text-muted">Non-secret values; secrets only if you choose.</p>}
+            buttonClassName="h-8 gap-2 border border-bd bg-raised px-3 text-sm hover:border-bd-strong"
+            items={exportable.map((env) => ({
+              label: (
+                <span className={cn("flex items-center gap-2", env.parentEnvironmentId && "pl-4")}>
+                  <TierDot tier={env.tier as Tier} />
+                  <span className="truncate font-mono text-[13px]">{env.name}</span>
+                </span>
+              ),
+              ...(isTailnetOnly(env) ? { hint: "tailnet only" } : {}),
+              onSelect: () => setExportEnvId(env.id),
+              "data-testid": `export-${env.name}`,
+            }))}
+          >
+            <Download size={14} />
+            <span className="text-fg">Export .env</span>
+            <ChevronDown size={13} />
+          </Menu>
+        )}
       </div>
 
       <TailnetConnectPrompt envs={[...restricted]} />
@@ -694,7 +698,13 @@ export function ValuesGrid() {
           setImportRows(null);
         }}
       />
-      <ExportDialog org={org} project={slug} env={exportEnv} onClose={() => setExportEnvId(null)} />
+      <ExportDialog
+        org={org}
+        project={slug}
+        env={exportEnv}
+        canReveal={exportEnv ? perms.canEnvOrConditional(exportEnv.id, "secret.reveal") : false}
+        onClose={() => setExportEnvId(null)}
+      />
       {rotating && (
         <RotateDialog
           open

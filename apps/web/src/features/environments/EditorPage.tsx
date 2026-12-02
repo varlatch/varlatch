@@ -244,12 +244,14 @@ export function EditorPage() {
     [disclosure, envName, toast, tailnetOnly],
   );
 
-  // ?reveal=1: one audited reveal-all, then the flag leaves the URL. In a
-  // tailnet-only environment reveal() explains instead of disclosing.
+  // ?reveal=1: one audited reveal-all, then the flag leaves the URL. Wait for
+  // permissions so callers without secret.reveal never trigger an audited
+  // disclosure attempt; in a tailnet-only environment reveal() explains
+  // instead of disclosing.
   useEffect(() => {
-    if (!revealParam || revealedOnce.current || !values.data) return;
+    if (!revealParam || revealedOnce.current || !values.data || perms.isLoading) return;
     revealedOnce.current = true;
-    void reveal("all");
+    if (canReveal) void reveal("all");
     setParams(
       (p) => {
         const next = new URLSearchParams(p);
@@ -258,7 +260,7 @@ export function EditorPage() {
       },
       { replace: true },
     );
-  }, [revealParam, values.data, reveal, setParams]);
+  }, [revealParam, values.data, perms.isLoading, canReveal, reveal, setParams]);
 
   // Focus follows keyboard moves; the selection scrolls into view.
   useEffect(() => {

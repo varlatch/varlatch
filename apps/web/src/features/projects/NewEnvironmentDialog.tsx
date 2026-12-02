@@ -24,7 +24,7 @@ export function NewEnvironmentDialog({
   open,
   onClose,
   onCreated,
-  canCreateRoot = true,
+  canCreateRoot,
   manageableParentIds,
 }: {
   org: string;
@@ -34,16 +34,16 @@ export function NewEnvironmentDialog({
   onClose: () => void;
   onCreated?: ((env: Environment) => void) | undefined;
   /** Whether the caller holds project.manage and may create a root environment. */
-  canCreateRoot?: boolean;
-  /** Root environment IDs where the caller holds environment.manage (all roots when omitted). */
-  manageableParentIds?: ReadonlySet<string> | undefined;
+  canCreateRoot: boolean;
+  /** Root environment IDs where the caller holds environment.manage. */
+  manageableParentIds: ReadonlySet<string>;
 }) {
   const { api } = useSession();
   const scope = useViewScope();
   const qc = useQueryClient();
   const toast = useToast();
   const roots = environments.filter((e) => !e.parentEnvironmentId);
-  const derivedParents = manageableParentIds ? roots.filter((e) => manageableParentIds.has(e.id)) : roots;
+  const derivedParents = roots.filter((e) => manageableParentIds.has(e.id));
   const canCreateDerived = derivedParents.length > 0;
   const [name, setName] = useState("");
   const [tier, setTier] = useState<Tier>("development");

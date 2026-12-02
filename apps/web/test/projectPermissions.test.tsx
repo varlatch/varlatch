@@ -16,6 +16,8 @@ const fake = vi.hoisted(() => ({
   api: {} as Record<string, ReturnType<typeof vi.fn>>,
   capabilities: [] as string[],
   toastErrors: [] as { title: string; description?: string }[],
+  tailnetStatus: "disconnected" as "disconnected" | "connected",
+  events: new EventTarget(),
 }));
 
 vi.hoisted(() => {
@@ -26,8 +28,9 @@ vi.hoisted(() => {
     clearInterval: globalThis.clearInterval.bind(globalThis),
     setTimeout: globalThis.setTimeout.bind(globalThis),
     clearTimeout: globalThis.clearTimeout.bind(globalThis),
-    addEventListener: () => {},
-    removeEventListener: () => {},
+    addEventListener: fake.events.addEventListener.bind(fake.events),
+    removeEventListener: fake.events.removeEventListener.bind(fake.events),
+    dispatchEvent: fake.events.dispatchEvent.bind(fake.events),
     scrollTo: () => {},
   });
   vi.stubGlobal("matchMedia", () => ({
@@ -41,15 +44,21 @@ vi.hoisted(() => {
     removeItem: () => {},
   });
   vi.stubGlobal("document", {
+    documentElement: { dataset: { theme: "dark" } },
     getElementById: () => null,
     querySelector: () => null,
+    createElement: () => ({ click() {}, remove() {} }),
     activeElement: null,
-    body: {},
+    body: { append() {} },
   });
   vi.stubGlobal("CSS", { escape: (s: string) => s });
   vi.stubGlobal("IntersectionObserver", undefined);
 });
 
+vi.mock("react-dom", async (original) => ({
+  ...(await original<object>()),
+  createPortal: (node: React.ReactNode) => node,
+}));
 vi.mock("react-router-dom", async (original) => ({
   ...(await original<typeof import("react-router-dom")>()),
   useBlocker: () => ({ state: "unblocked", proceed: () => {}, reset: () => {} }),
@@ -67,8 +76,11 @@ vi.mock("../src/lib/realtime", () => ({
 }));
 vi.mock("../src/lib/tailnetConnection", () => ({
   TailnetUnreachableError: class extends Error {},
-  tailnetReadKey: () => "off",
-  useTailnetConnection: () => ({ connection: { status: "disconnected" }, client: null }),
+  tailnetReadKey: () => fake.tailnetStatus,
+  useTailnetConnection: () => ({
+    connection: { status: fake.tailnetStatus },
+    client: fake.tailnetStatus === "connected" ? fake.api : null,
+  }),
 }));
 vi.mock("../src/shell/Shell", () => ({
   errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)),
@@ -105,19 +117,24 @@ vi.mock("../src/features/projects/hooks", async (original) => ({
       syncAdapters: ["github-actions"],
       semanticsVersions: [1, 2, 3],
     },
+    isSuccess: true,
+    isError: false,
   }),
   useOrgName: () => "Acme",
 }));
 
 import { VarlatchApiError } from "@varlatch/sdk";
+import { CommandPalette } from "../src/components/CommandPalette";
+import { PaletteDialogs } from "../src/components/PaletteDialogs";
 import { Menu } from "../src/components/Select";
 import { ProjectsPage } from "../src/features/projects/ProjectsPage";
 import { ProjectLayout } from "../src/features/projects/ProjectLayout";
+import { CreateStandardEnvironments, Onboarding, type OnboardingState } from "../src/features/projects/Onboarding";
 import { ValuesGrid } from "../src/features/projects/ValuesGrid";
 import { ContractPage } from "../src/features/projects/ContractPage";
 import { EnvironmentLayout } from "../src/features/environments/EnvironmentLayout";
 import { EditorPage } from "../src/features/environments/EditorPage";
-import { type EnvironmentContext, type ProjectContext } from "../src/features/projects/hooks";
+import { keys, type EnvironmentContext, type ProjectContext } from "../src/features/projects/hooks";
 import { projectPermissionsKey } from "../src/features/security-controls/keys";
 import { forgetOrganizationView } from "../src/shell/roleView";
 
@@ -322,6 +339,7 @@ function WithEnv({ environment, children }: { environment: Environment; children
 
 beforeEach(() => {
   fake.toastErrors = [];
+  fake.tailnetStatus = "disconnected";
   fake.capabilities = [
     "organizations.permissions",
     "projects.permissions",
@@ -338,6 +356,16 @@ beforeEach(() => {
     listOrganizations: vi.fn(async () => ({ items: [{ id: "org_a", slug: "acme", name: "Acme" }], nextCursor: null })),
     listProjects: vi.fn(async () => ({ items: [PROJECT], nextCursor: null })),
     listEnvironments: vi.fn(async () => ({ items: ALL_ENVS, nextCursor: null })),
+    createEnvironment: vi.fn(async (_org: string, _project: string, body: { name: string; tier?: string }) => ({
+      ...DEV_ENV,
+      id: `env_new_${body.name}`,
+      name: body.name,
+      tier: body.tier ?? "development",
+    })),
+    discloseSecrets: vi.fn(async (_org: string, _project: string, _env: string, body: { items?: string[]; all?: boolean }) => ({
+      items: (body.items ?? ["DATABASE_URL"]).map((name) => ({ name, value: `revealed-${name}` })),
+      withheld: [],
+    })),
     getActiveContract: vi.fn(async () => CONTRACT_REV),
     effectiveConfiguration: vi.fn(async (_org: string, _project: string, env: string) => ({
       environmentId: ALL_ENVS.find((e) => e.name === env)?.id ?? "env_dev",
@@ -684,5 +712,335 @@ describe("loading state and role-reset cache clearing", () => {
     await forgetOrganizationView(qc, { id: "org_a", slug: "acme" });
     expect(qc.getQueryData(projectPermissionsKey("acme", "api"))).toBeUndefined();
     expect(qc.getQueryData(projectPermissionsKey("other", "web"))).toEqual(ADMIN_PERMS);
+  });
+});
+
+describe("command palette environment creation and secret reveal gating", () => {
+  const paletteEntry = (id: string) =>
+    root.root.findAll((n) => typeof n.type === "string" && n.props["data-palette-entry"] === id);
+
+  async function mountPalette(path: string) {
+    await mount(
+      <>
+        <CommandPalette />
+        <PaletteDialogs org="acme" />
+      </>,
+      [path],
+    );
+    await act(async () => void window.dispatchEvent(new Event("varlatch:open-palette")));
+    await settle();
+  }
+
+  it("hides new environment and reveal secrets for a viewer", async () => {
+    await mountPalette("/o/acme/p/api/e/development");
+    expect(paletteEntry("action:new-environment")).toHaveLength(0);
+    expect(paletteEntry("action:reveal")).toHaveLength(0);
+  });
+
+  it("gates new environment to derived development parents and hides production reveal for a member", async () => {
+    fake.api.myProjectPermissions = vi.fn(async () => MEMBER_PERMS);
+    await mountPalette("/o/acme/p/api/e/production");
+    expect(paletteEntry("action:reveal")).toHaveLength(0);
+    expect(paletteEntry("action:new-environment")).toHaveLength(1);
+
+    await act(async () => paletteEntry("action:new-environment")[0]!.props.onClick({ metaKey: false, ctrlKey: false }));
+    await settle();
+    expect(all("new-environment-dialog")).toHaveLength(1);
+    const parentSelect = root.root.find((n) => n.props["data-testid"] === "new-environment-parent");
+    expect((parentSelect.props.options as { value: string }[]).map((o) => o.value)).toEqual(["env_dev"]);
+    expect(all("new-environment-tier")).toHaveLength(0);
+    await act(async () => root.unmount());
+
+    // On development, a member keeps Reveal secrets in the palette.
+    await mountPalette("/o/acme/p/api/e/development");
+    expect(paletteEntry("action:reveal")).toHaveLength(1);
+    await act(async () => root.unmount());
+
+    // Without any manageable root (e.g. only production exists), a member sees no new-environment action.
+    fake.api.listEnvironments = vi.fn(async () => ({ items: [PROD_ENV], nextCursor: null }));
+    await mountPalette("/o/acme/p/api");
+    expect(paletteEntry("action:new-environment")).toHaveLength(0);
+  });
+
+  it("keeps full environment creation and production reveal for an admin, including conditional reveal on tailnet", async () => {
+    fake.api.myProjectPermissions = vi.fn(async () => ADMIN_PERMS);
+    await mountPalette("/o/acme/p/api/e/production");
+    expect(paletteEntry("action:reveal")).toHaveLength(1);
+    expect(paletteEntry("action:new-environment")).toHaveLength(1);
+
+    await act(async () => paletteEntry("action:new-environment")[0]!.props.onClick({ metaKey: false, ctrlKey: false }));
+    await settle();
+    expect(all("new-environment-dialog")).toHaveLength(1);
+    expect(all("new-environment-tier")).toHaveLength(1);
+    await act(async () => root.unmount());
+
+    // Conditional secret.reveal on a tailnet-only environment: hidden off tailnet, offered when connected.
+    const tailnetProd = { ...PROD_ENV, tailnetRequired: true } as Environment;
+    fake.api.listEnvironments = vi.fn(async () => ({ items: [DEV_ENV, tailnetProd], nextCursor: null }));
+    fake.api.myProjectPermissions = vi.fn(async () => ({
+      ...ADMIN_PERMS,
+      environments: [
+        { id: "env_dev", actions: ["environment.read", "environment.manage", "config.metadata.read", "config.value.read", "secret.reveal"], conditionalActions: [] },
+        { id: "env_prod", actions: ["environment.read", "environment.manage", "config.metadata.read"], conditionalActions: ["config.value.read", "secret.reveal"] },
+      ],
+    }));
+    fake.tailnetStatus = "disconnected";
+    await mountPalette("/o/acme/p/api/e/production");
+    expect(paletteEntry("action:reveal")).toHaveLength(0);
+    await act(async () => root.unmount());
+
+    fake.tailnetStatus = "connected";
+    await mountPalette("/o/acme/p/api/e/production");
+    expect(paletteEntry("action:reveal")).toHaveLength(1);
+  });
+});
+
+describe("onboarding environment creation gating and permission invalidation", () => {
+  const onboardingState = (environments: Environment[]): OnboardingState => ({
+    visible: true,
+    ready: true,
+    target: PROJECT,
+    done: { project: true, contract: true, environments: environments.some((e) => !e.parentEnvironmentId), values: false },
+    doneCount: environments.some((e) => !e.parentEnvironmentId) ? 3 : 2,
+    environments,
+    roots: environments.filter((e) => !e.parentEnvironmentId),
+    itemNames: ["LOG_LEVEL"],
+    people: null,
+  });
+
+  it("hides onboarding for a viewer on ProjectsPage", async () => {
+    fake.api.listEnvironments = vi.fn(async () => ({ items: [], nextCursor: null }));
+    await mount(
+      <Routes>
+        <Route path="/o/:org/projects" element={<ProjectsPage />} />
+      </Routes>,
+      ["/o/acme/projects"],
+    );
+    expect(all("onboarding")).toHaveLength(0);
+  });
+
+  it("hides root creation for a member and restricts Another environment to manageable parents", async () => {
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({ organizationId: "org_a", role: "member", actions: ["organization.read", "project.read"] }));
+    fake.api.myProjectPermissions = vi.fn(async () => MEMBER_PERMS);
+
+    // No environments yet: member cannot create roots and has no parent to derive from.
+    await mount(<Onboarding org="acme" state={onboardingState([])} variant="page" onNewProject={() => {}} />, ["/o/acme/projects"]);
+    expect(all("onboarding-create-environments")).toHaveLength(0);
+    expect(all("onboarding-another-environment")).toHaveLength(0);
+    await act(async () => root.unmount());
+
+    // With development and production roots: member still cannot create missing staging root,
+    // and Another environment only offers derived kinds under development.
+    await mount(<Onboarding org="acme" state={onboardingState([DEV_ENV, PROD_ENV])} variant="page" onNewProject={() => {}} />, ["/o/acme/projects"]);
+    // Expand the completed environments step.
+    const envStep = root.root.find((n) => typeof n.type === "string" && n.props["data-testid"] === "onboarding-environments");
+    const toggleBtn = envStep.findAll((n) => n.type === "button" && n.props["aria-controls"] === "onboarding-environments-body")[0]!;
+    await act(async () => toggleBtn.props.onClick());
+    expect(all("onboarding-create-environments")).toHaveLength(0);
+    expect(all("onboarding-another-environment")).toHaveLength(1);
+
+    await act(async () => all("onboarding-another-environment")[0]!.props.onClick());
+    await settle();
+    const parentSelect = root.root.find((n) => n.props["data-testid"] === "new-environment-parent");
+    expect((parentSelect.props.options as { value: string }[]).map((o) => o.value)).toEqual(["env_dev"]);
+    expect(all("new-environment-tier")).toHaveLength(0);
+  });
+
+  it("shows root and custom environment creation for an admin and invalidates projectPermissionsKey", async () => {
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({
+      organizationId: "org_a",
+      role: "admin",
+      actions: ["organization.read", "organization.manage", "project.read", "project.manage"],
+    }));
+    fake.api.myProjectPermissions = vi.fn(async () => ADMIN_PERMS);
+
+    await mount(<Onboarding org="acme" state={onboardingState([])} variant="page" onNewProject={() => {}} />, ["/o/acme/projects"]);
+    expect(all("onboarding-create-environments")).toHaveLength(1);
+    expect(all("onboarding-another-environment")).toHaveLength(1);
+    await act(async () => all("onboarding-another-environment")[0]!.props.onClick());
+    await settle();
+    expect(all("new-environment-tier")).toHaveLength(1);
+    await act(async () => root.unmount());
+
+    // CreateStandardEnvironments invalidates both environments and project permissions caches.
+    await mount(<CreateStandardEnvironments org="acme" project="api" existing={[]} />, ["/o/acme/projects"]);
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    await act(async () => all("onboarding-create-environments")[0]!.props.onClick());
+    await settle();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.environments("acme", "api") });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: projectPermissionsKey("acme", "api") });
+  });
+});
+
+describe("EditorPage ?reveal=1 gating", () => {
+  it("reveals nothing and shows no toast for a viewer", async () => {
+    await mount(
+      <WithEnv environment={DEV_ENV}>
+        <EditorPage />
+      </WithEnv>,
+      ["/o/acme/p/api/e/development?reveal=1"],
+    );
+    expect(fake.api.discloseSecrets).not.toHaveBeenCalled();
+    expect(fake.toastErrors).toEqual([]);
+  });
+
+  it("reveals nothing and shows no toast for a member on production", async () => {
+    fake.api.myProjectPermissions = vi.fn(async () => MEMBER_PERMS);
+    await mount(
+      <WithEnv environment={PROD_ENV}>
+        <EditorPage />
+      </WithEnv>,
+      ["/o/acme/p/api/e/production?reveal=1"],
+    );
+    expect(fake.api.discloseSecrets).not.toHaveBeenCalled();
+    expect(fake.toastErrors).toEqual([]);
+  });
+
+  it("waits for permissions and reveals for an admin on production", async () => {
+    let resolvePerms!: (v: ProjectPermissions) => void;
+    fake.api.myProjectPermissions = vi.fn(() => new Promise<ProjectPermissions>((resolve) => (resolvePerms = resolve)));
+
+    await mount(
+      <WithEnv environment={PROD_ENV}>
+        <EditorPage />
+      </WithEnv>,
+      ["/o/acme/p/api/e/production?reveal=1"],
+    );
+    // Values loaded before permissions settled: must wait before disclosing.
+    expect(fake.api.discloseSecrets).not.toHaveBeenCalled();
+
+    await act(async () => resolvePerms(ADMIN_PERMS));
+    await settle();
+    expect(fake.api.discloseSecrets).toHaveBeenCalledTimes(1);
+    expect(text(root.root)).toContain("revealed-DATABASE_URL");
+    expect(fake.toastErrors).toEqual([]);
+  });
+});
+
+describe("Export .env gating by config.value.read and secret.reveal", () => {
+  it("hides Export .env when no environment grants config.value.read", async () => {
+    await mount(
+      <WithProject>
+        <ValuesGrid />
+      </WithProject>,
+    );
+    expect(all("export-menu")).toHaveLength(0);
+  });
+
+  it("lists only readable environments for a member and includes secrets where reveal is allowed", async () => {
+    fake.api.myProjectPermissions = vi.fn(async () => MEMBER_PERMS);
+    await mount(
+      <WithProject>
+        <ValuesGrid />
+      </WithProject>,
+    );
+    const menu = root.root.find((n) => n.props["data-testid"] === "export-menu");
+    const ids = (menu.props.items as { "data-testid"?: string }[]).map((i) => i["data-testid"]);
+    expect(ids).toEqual(["export-development", "export-development/alex", "export-staging"]);
+
+    // Open Export for development (where member holds secret.reveal): Include secrets is offered.
+    await act(async () => (menu.props.items as { onSelect: () => void }[])[0]!.onSelect());
+    await settle();
+    expect(all("export-dialog")).toHaveLength(1);
+    expect(all("export-include-secrets")).toHaveLength(1);
+  });
+
+  it("hides Include secrets when config.value.read is granted without secret.reveal", async () => {
+    fake.api.myProjectPermissions = vi.fn(async () => ({
+      ...VIEWER_PERMS,
+      environments: [
+        { id: "env_dev", actions: ["environment.read", "config.metadata.read", "config.value.read"], conditionalActions: [] },
+        { id: "env_dev_alex", actions: ["environment.read", "config.metadata.read", "config.value.read"], conditionalActions: [] },
+        { id: "env_stg", actions: ["environment.read", "config.metadata.read"], conditionalActions: [] },
+        { id: "env_prod", actions: ["environment.read", "config.metadata.read"], conditionalActions: [] },
+      ],
+    }));
+    await mount(
+      <WithProject>
+        <ValuesGrid />
+      </WithProject>,
+    );
+    const menu = root.root.find((n) => n.props["data-testid"] === "export-menu");
+    const ids = (menu.props.items as { "data-testid"?: string }[]).map((i) => i["data-testid"]);
+    expect(ids).toEqual(["export-development", "export-development/alex"]);
+
+    await act(async () => (menu.props.items as { onSelect: () => void }[])[0]!.onSelect());
+    await settle();
+    expect(all("export-dialog")).toHaveLength(1);
+    expect(all("export-include-secrets")).toHaveLength(0);
+    expect(fake.api.discloseSecrets).not.toHaveBeenCalled();
+  });
+
+  it("lists environments whose read/reveal actions are tailnet-conditional", async () => {
+    fake.api.myProjectPermissions = vi.fn(async () => ({
+      ...VIEWER_PERMS,
+      environments: [
+        { id: "env_dev", actions: ["environment.read", "config.metadata.read"], conditionalActions: [] },
+        { id: "env_dev_alex", actions: ["environment.read", "config.metadata.read"], conditionalActions: [] },
+        { id: "env_stg", actions: ["environment.read", "config.metadata.read"], conditionalActions: [] },
+        { id: "env_prod", actions: ["environment.read", "config.metadata.read"], conditionalActions: ["config.value.read", "secret.reveal"] },
+      ],
+    }));
+    await mount(
+      <WithProject>
+        <ValuesGrid />
+      </WithProject>,
+    );
+    const menu = root.root.find((n) => n.props["data-testid"] === "export-menu");
+    const ids = (menu.props.items as { "data-testid"?: string }[]).map((i) => i["data-testid"]);
+    expect(ids).toEqual(["export-production"]);
+  });
+});
+
+describe("older-server fallback without projects.permissions", () => {
+  beforeEach(() => {
+    fake.capabilities = fake.capabilities.filter((c) => c !== "projects.permissions");
+  });
+
+  it("keeps controls shown without calling myProjectPermissions and surfaces server refusals", async () => {
+    await mount(
+      <Routes>
+        <Route path="/o/:org/p/:project" element={<ProjectLayout />}>
+          <Route index element={<div />} />
+        </Route>
+      </Routes>,
+      ["/o/acme/p/api"],
+    );
+    expect(fake.api.myProjectPermissions).not.toHaveBeenCalled();
+    const headerMenu = root.root.find((n) => n.props["data-testid"] === "project-header-menu");
+    expect((headerMenu.props.items as { "data-testid"?: string }[]).map((i) => i["data-testid"])).toEqual([
+      "header-new-environment",
+      "header-rename-project",
+      "header-delete-project",
+    ]);
+    await act(async () => root.unmount());
+
+    await mount(
+      <WithProject>
+        <ValuesGrid />
+      </WithProject>,
+    );
+    expect(fake.api.myProjectPermissions).not.toHaveBeenCalled();
+    expect(all("add-name")).toHaveLength(1);
+    expect(all("export-menu")).toHaveLength(1);
+    expect(cellMenuLabels("LOG_LEVEL", "production")).toEqual(["Edit", "Rotate…", "Delete value"]);
+    await act(async () => root.unmount());
+
+    // Server 403 refusal is still surfaced to the caller.
+    fake.api.discloseSecrets = vi.fn(async () => {
+      throw denied();
+    });
+    await mount(
+      <WithEnv environment={PROD_ENV}>
+        <EditorPage />
+      </WithEnv>,
+      ["/o/acme/p/api/e/production"],
+    );
+    expect(fake.api.myProjectPermissions).not.toHaveBeenCalled();
+    expect(all("reveal-all")).toHaveLength(1);
+    await act(async () => all("reveal-all")[0]!.props.onClick());
+    await settle();
+    expect(fake.api.discloseSecrets).toHaveBeenCalledTimes(1);
+    expect(fake.toastErrors).toEqual([{ title: "Could not reveal", description: "Not authorized for this action" }]);
   });
 });

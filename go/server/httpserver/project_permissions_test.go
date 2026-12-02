@@ -70,12 +70,12 @@ func newPermsFixture(t *testing.T) *permsFixture {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	authSvc := auth.New(store, auth.Options{PublicURL: pub, Now: func() time.Time { return now }, RootKEK: make([]byte, 32)})
 	srv, err := New(Options{
-		Version: "0.0.0-test",
+		Version:   "0.0.0-test",
 		PublicURL: pub,
-		Backend: &fakeBackend{id: "inst_test", schema: true, kek: true, installation: true},
-		Auth: authSvc,
-		Log: log,
-		Now: func() time.Time { return now },
+		Backend:   &fakeBackend{id: "inst_test", schema: true, kek: true, installation: true},
+		Auth:      authSvc,
+		Log:       log,
+		Now:       func() time.Time { return now },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -441,4 +441,62 @@ func TestMyProjectPermissions(t *testing.T) {
 			t.Fatalf("frozen viewer status=%d body=%s", w.Code, w.Body.String())
 		}
 	})
+}
+
+func TestMyProjectPermissionsRootGrantCoversDerived(t *testing.T) {
+	f := newPermsFixture(t)
+	apiPerms := "/v1/organizations/acme/projects/api/permissions"
+	f.exec(`INSERT INTO environments (id, project_id, name, kind, tier, parent_environment_id, created_at) VALUES
+		('env_prod_pr1', 'prj_api', 'production/pr-1', 'preview', 'production', 'env_prod', 7)`)
+
+	// Explicit environment-id grants on root environments cover their derived
+	// personal and preview children, without affecting unrelated roots.
+	f.addGrant("grt_root_dev", "idn_viewer", `{"kind":"environments","projectId":"prj_api","selector":{"kind":"environments","environmentIds":["env_dev"]}}`,
+		"config.value.read", "config.value.write")
+	f.addGrant("grt_root_prod", "idn_viewer", `{"kind":"environments","projectId":"prj_api","selector":{"kind":"environments","environmentIds":["env_prod"]}}`,
+		"config.value.read", "secret.reveal")
+
+	w, out := f.call("viewer", apiPerms)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	wantDev := []string{"environment.read", "config.metadata.read", "config.value.read", "config.value.write"}
+	wantProd := []string{"environment.read", "config.metadata.read", "config.value.read", "secret.reveal"}
+	wantBase := []string{"environment.read", "config.metadata.read"}
+	for id, want := range map[string][]string{
+		"env_dev":      wantDev,
+		"env_dev_alex": wantDev,
+		"env_prod":     wantProd,
+		"env_prod_pr1": wantProd,
+		"env_stg":      wantBase,
+	} {
+		got, cond := out.env(t, id)
+		if !slices.Equal(got, want) || len(cond) != 0 {
+			t.Errorf("viewer env %s: actions=%v cond=%v, want %v []", id, got, cond, want)
+		}
+	}
+
+	// A grant targeting only a derived child does not expand to its root.
+	f.addGrant("grt_child_only", "idn_viewer2", `{"kind":"environments","projectId":"prj_api","selector":{"kind":"environments","environmentIds":["env_dev_alex"]}}`,
+		"config.value.write")
+	_, childOut := f.call("viewer2", apiPerms)
+	if got, _ := childOut.env(t, "env_dev_alex"); !slices.Equal(got, []string{"environment.read", "config.metadata.read", "config.value.write"}) {
+		t.Errorf("viewer2 derived child actions=%v", got)
+	}
+	if got, _ := childOut.env(t, "env_dev"); !slices.Equal(got, wantBase) {
+		t.Errorf("viewer2 root actions=%v, want %v", got, wantBase)
+	}
+
+	// An explicit environment-id tailnet Requirement on a root also constrains
+	// its derived preview child in conditionalActions.
+	f.exec(`INSERT INTO requirements (id, organization_id, kind, target, config, version, created_at) VALUES
+		('req_prod_id', 'org_acme', 'tailnet', '{"kind":"environments","environmentIds":["env_prod"]}', '{"tailnet":"acme.ts.net","tags":["tag:prod"]}', 1, 1)`)
+	_, tnOut := f.call("viewer", apiPerms)
+	wantCond := []string{"config.value.read", "secret.reveal"}
+	for _, id := range []string{"env_prod", "env_prod_pr1"} {
+		got, cond := tnOut.env(t, id)
+		if !slices.Equal(got, wantBase) || !slices.Equal(cond, wantCond) {
+			t.Errorf("tailnet viewer env %s: actions=%v cond=%v, want %v %v", id, got, cond, wantBase, wantCond)
+		}
+	}
 }

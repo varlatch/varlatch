@@ -26,15 +26,17 @@ export function useExport(
    * Record the reads as "read for export" (capability disclosure.purpose.export,
    * ADR-0053). Nothing is read until `ready`: the capability must be known first.
    */
-  opts: { exportPurpose?: boolean; ready?: boolean } = {},
+  opts: { exportPurpose?: boolean; ready?: boolean; canReveal?: boolean } = {},
 ) {
   const ready = opts.ready ?? true;
+  const canReveal = opts.canReveal ?? true;
   const purpose = opts.exportPurpose ? ({ purpose: "export" } as const) : {};
   const { api: ordinary } = useSession();
   const { connection, client: tailnetClient } = useTailnetConnection();
   const [items, setItems] = useState<ServerItem[] | null>(null);
   const [withheld, setWithheld] = useState<Set<string>>(new Set());
-  const [includeSecrets, setIncludeSecrets] = useState(false);
+  const [includeSecretsState, setIncludeSecrets] = useState(false);
+  const includeSecrets = canReveal && includeSecretsState;
   const [error, setError] = useState<unknown>(null);
   const isProtected = isTailnetOnly(env ?? undefined);
   const api = isProtected ? tailnetClient : ordinary;
@@ -64,6 +66,11 @@ export function useExport(
     // object with neither changed keeps what was loaded.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, org, project, key, ready, opts.exportPurpose]);
+
+  // Drop any secret-inclusion selection if reveal permission goes away while open.
+  useEffect(() => {
+    if (!canReveal) setIncludeSecrets(false);
+  }, [canReveal]);
 
   // Gone from the screen (the dialog closed, or the Organization's view was
   // reset for another role): a disclosure still in flight writes no file.

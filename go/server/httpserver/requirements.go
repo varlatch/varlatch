@@ -23,10 +23,10 @@ import (
 // domain/credentialReview.ts, domain/requirementprotection.ts).
 
 const (
-	listRequirementsPattern  = "GET /v1/organizations/{org}/requirements"
-	createRequirementPattern = "POST /v1/organizations/{org}/requirements"
-	updateRequirementPattern = "PATCH /v1/organizations/{org}/requirements/{requirement}"
-	deleteRequirementPattern = "DELETE /v1/organizations/{org}/requirements/{requirement}"
+	listRequirementsPattern     = "GET /v1/organizations/{org}/requirements"
+	createRequirementPattern    = "POST /v1/organizations/{org}/requirements"
+	updateRequirementPattern    = "PATCH /v1/organizations/{org}/requirements/{requirement}"
+	deleteRequirementPattern    = "DELETE /v1/organizations/{org}/requirements/{requirement}"
 	credentialReviewPattern     = "GET /v1/organizations/{org}/security/credential-review"
 	machineReachPattern         = "GET /v1/organizations/{org}/identities/{identity}/reach"
 	myPermissionsPattern        = "GET /v1/organizations/{org}/me/permissions"
