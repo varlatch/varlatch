@@ -149,8 +149,10 @@ and, where the target records the forwarded header, from one of the probe's
 forged addresses. A suite too large for one window paces itself (a browser
 suite with `pageRequestPacer` from `suite-kit.mjs`: it counts the requests
 it sends and, before each page load, waits until its own trailing window
-holds at most 300, so that window never holds more than its own 400 plus
-the runner's start allowance of 100) or is split; the limit is never raised.
+holds at most 300, checking again after each wait, so that window never
+holds more than its own 400 plus the runner's start allowance of 100; when
+background requests keep it full for two windows, the suite fails) or is
+split; the limit is never raised.
 
 ### Shards
 

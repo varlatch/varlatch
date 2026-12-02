@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BUDGET, START_ALLOWANCE, SUITE_BUDGET, SUITE_STEP, WINDOW_MS, assess, countsInWindow, declared429, expectedRefusal, suitePacer, waitMs } from "../lib/request-log.mjs";
+import { BUDGET, START_ALLOWANCE, SUITE_BUDGET, SUITE_MAX_WAIT_MS, SUITE_STEP, WINDOW_MS, assess, countsInWindow, declared429, expectedRefusal, suitePacer, waitMs } from "../lib/request-log.mjs";
 import { requestsFromNginxLog } from "../targets/nginx-log.mjs";
 
 const line = (client, time, path, status = 200, method = "GET", forwardedFor = "-") =>
@@ -172,4 +172,51 @@ test("suite pacing: the requests the server's window counts, on its origin only"
   }
   assert.ok(!countsInWindow("http://127.0.0.1:4200/v1/meta", origin));
   assert.ok(!countsInWindow("data:text/plain,x", origin));
+});
+
+test("suite pacing: pace checks again after each wait, counting what was sent meanwhile", async () => {
+  let now = 0;
+  const pacer = suitePacer({ now: () => now });
+  for (let i = 0; i <= SUITE_BUDGET - SUITE_STEP; i++) pacer.note();
+  const waits = [];
+  // While the first wait runs, pages in the background send 350 more,
+  // spread over the wait: the window is still too full when it ends.
+  let background = true;
+  await pacer.pace(async (ms) => {
+    waits.push(ms);
+    if (background) {
+      background = false;
+      for (let i = 0; i < 350; i++) {
+        now += ms / 350;
+        pacer.note();
+      }
+      return;
+    }
+    now += ms;
+  });
+  assert.equal(waits.length, 2);
+  assert.equal(pacer.waitMs(), 0);
+  assert.ok(waits[0] + waits[1] <= SUITE_MAX_WAIT_MS);
+});
+
+test("suite pacing: sustained background requests fail the suite after a bounded wait", async () => {
+  let now = 0;
+  let waited = 0;
+  // Background traffic: 10 requests a second, forever.
+  const busy = suitePacer({ now: () => now });
+  for (let i = 0; i < SUITE_BUDGET; i++) {
+    now += 100;
+    busy.note();
+  }
+  await assert.rejects(
+    busy.pace(async (ms) => {
+      for (let t = 0; t < ms; t += 100) {
+        now += 100;
+        busy.note();
+      }
+      waited += ms;
+    }),
+    /something keeps sending, so the suite stops rather than overrun the server's window/,
+  );
+  assert.ok(waited <= SUITE_MAX_WAIT_MS, `${waited} ms waited`);
 });

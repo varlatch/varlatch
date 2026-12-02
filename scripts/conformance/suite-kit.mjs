@@ -355,7 +355,9 @@ export function tryTargetOp(operation, args = [], { input, env } = {}) {
  * (lib/request-log.mjs suitePacer): every request the browser context sends
  * to `origin` that the window counts is noted, and `note()` notes one the
  * suite sends itself. `goto(page, url)` and `reload(page)` first wait, when
- * needed, until the suite's trailing window has room for another step;
+ * needed, until the suite's trailing window has room for another step
+ * (checking again after each wait, and failing the suite when background
+ * requests keep it full);
  * `report()` prints what the suite sent (context, not a check).
  */
 export function pageRequestPacer(context, origin, { sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ...options } = {}) {
@@ -363,12 +365,8 @@ export function pageRequestPacer(context, origin, { sleep = (ms) => new Promise(
   context.on("request", (req) => {
     if (countsInWindow(req.url(), origin)) pacer.note();
   });
-  const pace = async () => {
-    const ms = pacer.waitMs();
-    if (ms <= 0) return;
-    console.log(`  [request budget] waiting ${Math.ceil(ms / 1000)} s for this suite's request window to have room`);
-    await sleep(ms);
-  };
+  const pace = () =>
+    pacer.pace(sleep, (ms) => console.log(`  [request budget] waiting ${Math.ceil(ms / 1000)} s for this suite's request window to have room`));
   return {
     note: () => pacer.note(),
     pace,

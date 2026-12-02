@@ -177,6 +177,12 @@ function timesByClient(records) {
 export const SUITE_BUDGET = 400;
 /** The most a suite expects to send between two of its pacing points. */
 export const SUITE_STEP = 100;
+/**
+ * The longest a suite waits at one pacing point: one wait is at most a
+ * window and a second, so twice that is room for background requests sent
+ * while it waited, and no more.
+ */
+export const SUITE_MAX_WAIT_MS = 2 * (WINDOW_MS + 1000);
 
 /**
  * Whether a request to `url` on the server at `origin` counts in its
@@ -202,11 +208,15 @@ export function countsInWindow(url, origin) {
  * requests). `note()` records a request when it is sent; `waitMs()` is how
  * long to wait, before the next step, until at most budget - step of the
  * suite's requests remain in the trailing window (plus a second for the
- * server's and the suite's clocks). Waiting at every step boundary keeps
+ * server's and the suite's clocks); `pace()` waits that long, checks again
+ * (requests sent while it waited count too) and waits again until there is
+ * room, at most `maxWaitMs` in all. Waiting at every step boundary keeps
  * any window to at most `budget` of the suite's requests while no step
  * sends more than `step`. The limit is never raised: the suite only waits.
+ * Times come from a monotonic clock (performance.now), so a wall clock
+ * that steps cannot shorten a wait.
  */
-export function suitePacer({ budget = SUITE_BUDGET, step = SUITE_STEP, now = Date.now } = {}) {
+export function suitePacer({ budget = SUITE_BUDGET, step = SUITE_STEP, now = () => performance.now(), maxWaitMs = SUITE_MAX_WAIT_MS } = {}) {
   const span = WINDOW_MS + 1000;
   const times = [];
   let total = 0;
@@ -215,6 +225,13 @@ export function suitePacer({ budget = SUITE_BUDGET, step = SUITE_STEP, now = Dat
     while (times.length > 0 && times[0] + span <= at) times.shift();
     return times.length;
   };
+  const keep = Math.max(budget - step, 0);
+  function waitMs() {
+    const at = now();
+    if (trailing(at) <= keep) return 0;
+    // The (n - keep)th oldest must age out of the span.
+    return times[times.length - keep - 1] + span - at;
+  }
   return {
     note() {
       const at = now();
@@ -222,12 +239,29 @@ export function suitePacer({ budget = SUITE_BUDGET, step = SUITE_STEP, now = Dat
       times.push(at);
       busiest = Math.max(busiest, trailing(at));
     },
-    waitMs() {
-      const at = now();
-      const keep = Math.max(budget - step, 0);
-      if (trailing(at) <= keep) return 0;
-      // The (n - keep)th oldest must age out of the span.
-      return times[times.length - keep - 1] + span - at;
+    waitMs,
+    /**
+     * Waits (`sleep(ms)`) until the trailing window has room for a step,
+     * checking again after every wait; `onWait(ms)` hears of each wait.
+     * Throws when there is still no room after `maxWaitMs`: something keeps
+     * sending, and the suite stops rather than overrun the server's window.
+     */
+    async pace(sleep, onWait = () => {}) {
+      const start = now();
+      for (;;) {
+        const ms = waitMs();
+        if (ms <= 0) return;
+        const waited = now() - start;
+        if (waited + ms > maxWaitMs) {
+          throw new Error(
+            `request budget: after waiting ${Math.round(waited / 1000)} s this suite still has ${trailing(now())} requests in its last ` +
+              `${span / 1000} s, more than the ${keep} it waits for: something keeps sending, so the suite stops ` +
+              `rather than overrun the server's window`,
+          );
+        }
+        onWait(ms);
+        await sleep(ms);
+      }
     },
     /** Requests noted, and the most of them in one trailing window. */
     summary: () => ({ total, busiest }),
