@@ -562,6 +562,7 @@ describe("inviting straight into groups and teams", () => {
         },
       ],
       nextCursor: null,
+      groupsReported: true,
     }));
     const createInvitation = vi.fn(async () => ({
       id: "inv_2",
@@ -603,6 +604,7 @@ describe("inviting straight into groups and teams", () => {
         },
       ],
       nextCursor: null,
+      groupsReported: true,
     }));
     // A server that ignores groups (a rollback behind a cached capability).
     fake.api.createInvitation = vi.fn(async () => ({ id: "inv_2", token: "invite-link-2" }));
@@ -720,25 +722,28 @@ describe("inviting straight into groups and teams", () => {
     await settle();
   };
 
-  it.each([
-    ["a listing from a server that does not report groups", () => (fake.capabilities = ["members.lifecycle", "invitations.manage", "organizations.permissions"])],
-    [
-      "a server that stopped reporting them since the listing (a rollback)",
-      () => {
-        const later = ["members.lifecycle", "invitations.manage", "organizations.permissions"];
-        let calls = 0;
-        fake.api.meta = vi.fn(async () => ({ apiMajor: 1, capabilities: calls++ === 0 ? fake.capabilities : later }));
-      },
-    ],
-  ])("refuses New link after %s, and leaves the invitation alone", async (_what, arrange) => {
+  it("refuses New link from a listing that does not say it reports groups, even with the capability in /v1/meta", async () => {
+    // An older server's listing (during an upgrade back from a rollback)
+    // while /v1/meta already names invitations.groups.
     pendingWithGroups();
-    arrange();
     await mount(<MembersTab org="acme" onGrant={() => {}} />);
     await settle();
     await clickNewLink();
     expect(fake.api.createInvitation).not.toHaveBeenCalled();
     expect(fake.api.revokeInvitation).not.toHaveBeenCalled();
     expect(fake.toasts).toEqual([`Could not create a new link: ${REISSUE_NEEDS_GROUPS}`]);
+  });
+
+  it("makes a New link from a listing that says it reports groups, the invitation naming none", async () => {
+    pendingWithGroups();
+    const page = await fake.api.listInvitations!();
+    fake.api.listInvitations = vi.fn(async () => ({ ...page, groupsReported: true }));
+    await mount(<MembersTab org="acme" onGrant={() => {}} />);
+    await settle();
+    await clickNewLink();
+    expect(fake.api.createInvitation).toHaveBeenCalledWith("acme", { name: "Sam", role: "member" });
+    expect(fake.api.revokeInvitation.mock.calls).toEqual([["acme", "inv_1"]]);
+    expect(fake.toasts).toEqual([]);
   });
 
   it("refreshes the pending list when a replacement's cleanup fails", async () => {
@@ -759,6 +764,7 @@ describe("inviting straight into groups and teams", () => {
         },
       ],
       nextCursor: null,
+      groupsReported: true,
     }));
     fake.api.revokeInvitation = vi.fn(async () => {
       throw new Error("Network error");

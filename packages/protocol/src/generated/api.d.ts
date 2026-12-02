@@ -7871,6 +7871,8 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["Invitation"][];
                         nextCursor: components["schemas"]["NextCursor"];
+                        /** @description true from a server that reports each invitation's groups (capability invitations.groups): an item without groups then names none. A server without them omits this member, and its items never carry groups even when the database holds some (after a rollback), so a client that would act on an invitation's groups (a replacement link, say) checks this member of the same answer first. */
+                        groupsReported?: boolean;
                     };
                 };
             };

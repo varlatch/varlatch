@@ -25,7 +25,9 @@ is rollback-safe: a 0.55.0 server still opens its database.
 - The created invitation and `GET .../invitations` report the groups
   (`groups`: each one's ID, current name, kind, whether it was deleted,
   and once accepted whether it was joined or skipped and why). An
-  invitation that names none answers as before.
+  invitation that names none answers as before. The listing says
+  `groupsReported: true`, so a client can tell "names no groups" from an
+  older server that does not report them.
 - The TypeScript SDK's `createInvitation` takes `groups` and exports
   `InvitationGroup`.
 

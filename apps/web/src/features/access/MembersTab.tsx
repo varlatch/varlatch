@@ -459,7 +459,7 @@ type InviteRequest = { name: string; role: OrgRole; groups: { id: string; name: 
 
 /** Why "New link" is refused when the invitation's groups are not known for certain. */
 export const REISSUE_NEEDS_GROUPS =
-  "This server does not report invitations' groups now, so a new link could leave out the groups this invitation names. " +
+  "The server did not report invitations' groups in this list, so a new link could leave out the groups this invitation names. " +
   "The invitation was left as it is: revoke it and invite the person again.";
 
 export function InviteDialog({
@@ -634,21 +634,15 @@ function PendingInvitations({
   const servesCli = useCapability(CLI_DOWNLOAD_CAPABILITY);
   const { nameOf } = useAccessNames(org);
   const now = useNow();
-  // Whether the listing could report each invitation's groups is read with
-  // it: a listing without groups only means "none" from a server that has
-  // them (capability invitations.groups).
-  const groupAware = async () => {
-    try {
-      return (await api.meta()).capabilities.includes(INVITATION_GROUPS_CAPABILITY);
-    } catch {
-      return false;
-    }
-  };
+  // Whether this listing reports each invitation's groups comes from the
+  // same answer as the invitations (groupsReported): an item without groups
+  // only means "none" from a server that says so. An older server, during a
+  // rollback or an upgrade back from one, omits it.
   const invitations = useQuery({
     queryKey: ["invitations", org],
     queryFn: async () => {
-      const [page, groupsKnown] = await Promise.all([api.listInvitations(org, { status: "pending" }), groupAware()]);
-      return { ...page, groupsKnown };
+      const page = await api.listInvitations(org, { status: "pending" });
+      return { ...page, groupsKnown: page.groupsReported === true };
     },
     enabled: manage,
   });
@@ -660,10 +654,9 @@ function PendingInvitations({
   });
   const reissue = useMutation({
     mutationFn: async (inv: { id: string; name: string; orgRole: OrgRole; groups?: InvitationGroup[]; groupsKnown: boolean }) => {
-      // Its groups must be known for certain: listed by a server that
-      // reports them, and that server still does (not rolled back since).
-      // Otherwise a plain replacement could drop them.
-      if (!inv.groupsKnown || !(await groupAware())) throw new Error(REISSUE_NEEDS_GROUPS);
+      // Its groups must be known for certain: listed in an answer that says
+      // it reports them. Otherwise a plain replacement could drop them.
+      if (!inv.groupsKnown) throw new Error(REISSUE_NEEDS_GROUPS);
       // The new link names the same groups, less any deleted since.
       const groups = (inv.groups ?? []).filter((g) => !g.deleted);
       const created = await api.createInvitation(

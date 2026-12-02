@@ -114,7 +114,7 @@ func TestInvitationGroupsRoute(t *testing.T) {
 	}
 
 	code, listed := do("GET", path, admin, nil)
-	if code != 200 {
+	if code != 200 || listed["groupsReported"] != true {
 		t.Fatalf("list: %d %v", code, listed)
 	}
 	withGroups := 0

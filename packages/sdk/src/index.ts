@@ -986,12 +986,14 @@ export class VarlatchClient {
   /**
    * The organization's invitations, newest first (capability
    * invitations.manage): pending only unless `status` is "all". Metadata
-   * only, never a token.
+   * only, never a token. `groupsReported` is true from a server that reports
+   * each invitation's groups (an item without `groups` then names none);
+   * an older server omits it.
    */
   listInvitations(
     org: string,
     opts: { status?: "pending" | "all"; limit?: number; cursor?: string } = {},
-  ): Promise<{ items: Invitation[]; nextCursor: string | null }> {
+  ): Promise<{ items: Invitation[]; nextCursor: string | null; groupsReported?: boolean }> {
     const params = new URLSearchParams();
     if (opts.status) params.set("status", opts.status);
     if (opts.limit) params.set("limit", String(opts.limit));

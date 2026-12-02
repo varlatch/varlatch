@@ -168,7 +168,11 @@ func (o *operations) ListInvitations(ctx context.Context, _ api.ListInvitationsR
 	if err := q.settle(ctx); err != nil {
 		return nil, err
 	}
-	return ok(jsvalue.Object{{Key: "items", Value: items}, {Key: "nextCursor", Value: next}}), nil
+	// groupsReported: this server reports each invitation's groups, so an
+	// item without groups names none. A client checks it in the same answer
+	// before it relies on that (an older server, after a rollback, omits
+	// both the groups and this member).
+	return ok(jsvalue.Object{{Key: "items", Value: items}, {Key: "nextCursor", Value: next}, {Key: "groupsReported", Value: true}}), nil
 }
 
 // invitationPage reads one page of invitations (where, its arguments then

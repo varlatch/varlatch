@@ -23544,7 +23544,9 @@ type ListInvitationsResponseObject interface {
 }
 
 type ListInvitations200JSONResponse struct {
-	Items []Invitation `json:"items"`
+	// GroupsReported true from a server that reports each invitation's groups (capability invitations.groups): an item without groups then names none. A server without them omits this member, and its items never carry groups even when the database holds some (after a rollback), so a client that would act on an invitation's groups (a replacement link, say) checks this member of the same answer first.
+	GroupsReported *bool        `json:"groupsReported,omitempty"`
+	Items          []Invitation `json:"items"`
 
 	// NextCursor Opaque; null when no further pages exist.
 	NextCursor nullable.Nullable[NextCursor] `json:"nextCursor"`
