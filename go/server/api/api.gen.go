@@ -5552,7 +5552,7 @@ type Invitation struct {
 // InvitationOrgRole The Organization Role the invitee receives on enrolling.
 type InvitationOrgRole string
 
-// InvitationGroup A group or team an invitation names, with its name as it is now. outcome is null until the invitation is accepted, then joined or skipped; skipReason says why a group was skipped: group-deleted (it was deleted before acceptance), inviter-not-authorized (the inviter could no longer add members to it), approval-required (admin-step-up was at enforce, so the join needed an approval an acceptance cannot give).
+// InvitationGroup A group or team an invitation names, with its name as it is now. outcome is null until the invitation is accepted, then joined or skipped; skipReason says why a group was skipped: group-deleted (it was deleted before acceptance), inviter-not-authorized (the inviter could no longer add members to it), approval-required (admin-step-up was at enforce, so the join needed an approval an acceptance cannot give). An invitation accepted while a server without invitation groups served the database (after a rollback to 0.55.0, say) is consumed with its groups not joined: once a server with them serves it again, its status is consumed and each group's outcome and skipReason stay null.
 type InvitationGroup struct {
 	// Deleted The group or team has been deleted since the invitation named it.
 	Deleted    bool                                         `json:"deleted"`

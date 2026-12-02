@@ -3668,7 +3668,7 @@ export interface components {
             /** @description The groups and teams the invitee joins on accepting, by name (capability invitations.groups); absent when the invitation names none. */
             groups?: components["schemas"]["InvitationGroup"][];
         };
-        /** @description A group or team an invitation names, with its name as it is now. outcome is null until the invitation is accepted, then joined or skipped; skipReason says why a group was skipped: group-deleted (it was deleted before acceptance), inviter-not-authorized (the inviter could no longer add members to it), approval-required (admin-step-up was at enforce, so the join needed an approval an acceptance cannot give). */
+        /** @description A group or team an invitation names, with its name as it is now. outcome is null until the invitation is accepted, then joined or skipped; skipReason says why a group was skipped: group-deleted (it was deleted before acceptance), inviter-not-authorized (the inviter could no longer add members to it), approval-required (admin-step-up was at enforce, so the join needed an approval an acceptance cannot give). An invitation accepted while a server without invitation groups served the database (after a rollback to 0.55.0, say) is consumed with its groups not joined: once a server with them serves it again, its status is consumed and each group's outcome and skipReason stay null. */
         InvitationGroup: {
             id: string;
             name: string;

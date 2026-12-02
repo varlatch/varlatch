@@ -34,6 +34,7 @@ import { approvalOutcomeMessage } from "../security-controls/approval";
 import { useCapability } from "../projects/hooks";
 import { CLI_DOWNLOAD_CAPABILITY, installLine } from "../../lib/installCli";
 import { useIdentities, useOrganizationPermission } from "./shared";
+import { myPermissionsKey } from "../security-controls/keys";
 import { permissionPhrase, scopeParts, type Names } from "./model";
 import { useAccessNames } from "./useAccessNames";
 import { ChangeRoleDialog, ROLE_ACCESS, RemoveMemberDialog, type MemberRef, type RoleMemberRef, type RoleRead } from "./MemberDialogs";
@@ -403,8 +404,27 @@ function AccessSummary({
   );
 }
 
-/** An invite link just made, shown once; groups names what the person joins on accepting. */
-export type FreshLink = { name: string; url: string; groups?: string[] };
+/**
+ * An invite link just made, shown once. groups names what the server
+ * confirmed the person joins on accepting; groupsMissing names what was
+ * asked for and the server did not confirm (an older server ignores groups).
+ */
+export type FreshLink = { name: string; url: string; groups?: string[]; groupsMissing?: string[] };
+
+/**
+ * What the server confirmed of the groups an invitation asked for: the
+ * names of the ones it returned, and the names of the ones it did not.
+ */
+export function confirmGroups(
+  asked: { id: string; name: string }[],
+  returned: InvitationGroup[] | undefined,
+): { names: string[]; missing: string[] } {
+  const back = new Map((returned ?? []).map((g) => [g.id, g.name]));
+  return {
+    names: asked.filter((g) => back.has(g.id)).map((g) => back.get(g.id) ?? g.name),
+    missing: asked.filter((g) => !back.has(g.id)).map((g) => g.name),
+  };
+}
 
 /** The server takes groups on an invitation (capability invitations.groups). */
 export const INVITATION_GROUPS_CAPABILITY = "invitations.groups";
@@ -416,15 +436,22 @@ export const INVITATION_GROUPS_CAPABILITY = "invitations.groups";
  * null hides the picker: an older server, no such permission, or a list that
  * could not be read.
  */
-function useInvitableGroups(org: string, open: boolean): Group[] | null {
+function useInvitableGroups(org: string, open: boolean): { groups: Group[] | null; retry: () => void } {
   const { api } = useSession();
+  const qc = useQueryClient();
   const supported = useCapability(INVITATION_GROUPS_CAPABILITY);
   const mayAdd = useOrganizationPermission(org, "policy.manage", open && supported) === "allowed";
   const enabled = open && supported && mayAdd;
   const groups = useQuery({ queryKey: ["groups", org], queryFn: () => api.listGroups(org), enabled, retry: false });
   const teams = useQuery({ queryKey: ["teams", org], queryFn: () => api.listTeams(org), enabled, retry: false });
-  if (!enabled || !groups.isSuccess || !teams.isSuccess) return null;
-  return [...groups.data.items, ...teams.data.items].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const retry = () => {
+    for (const key of [myPermissionsKey(org), ["groups", org], ["teams", org]]) void qc.invalidateQueries({ queryKey: key });
+  };
+  if (!enabled || !groups.isSuccess || !teams.isSuccess) return { groups: null, retry };
+  return {
+    groups: [...groups.data.items, ...teams.data.items].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+    retry,
+  };
 }
 
 export function InviteDialog({
@@ -443,15 +470,25 @@ export function InviteDialog({
   const [name, setName] = useState("");
   const [role, setRole] = useState<OrgRole>("member");
   const [picked, setPicked] = useState<string[]>([]);
-  const invitable = useInvitableGroups(org, open);
-  // Only what is still offered is sent: a group deleted while the dialog was open drops out.
+  const { groups: invitable, retry: retryGroups } = useInvitableGroups(org, open);
   const chosen = invitable ? invitable.filter((g) => picked.includes(g.id)) : [];
+  // A pick that can no longer be confirmed (the list or the permission
+  // failed to read again, or the group went) blocks the invitation rather
+  // than being dropped from it: nothing is created without the groups the
+  // person was shown.
+  const unverified = picked.length > chosen.length;
+  const canSubmit = Boolean(name.trim()) && !unverified;
   const invite = useMutation({
     mutationFn: () =>
       api.createInvitation(org, chosen.length > 0 ? { name: name.trim(), role, groups: chosen.map((g) => g.id) } : { name: name.trim(), role }),
     onSuccess: (r) => {
       const link: FreshLink = { name: name.trim(), url: `${window.location.origin}/enroll#${r.token}` };
-      if (chosen.length > 0) link.groups = (r.groups ?? chosen).map((g) => g.name);
+      if (chosen.length > 0) {
+        // Only what the server returned counts as confirmed.
+        const { names, missing } = confirmGroups(chosen, r.groups);
+        if (names.length > 0) link.groups = names;
+        if (missing.length > 0) link.groupsMissing = missing;
+      }
       onCreated(link);
       setName("");
       setRole("member");
@@ -478,7 +515,7 @@ export function InviteDialog({
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" data-testid="create-invite" loading={invite.isPending} disabled={!name.trim()} onClick={() => invite.mutate()}>
+          <Button variant="primary" data-testid="create-invite" loading={invite.isPending} disabled={!canSubmit} onClick={() => canSubmit && invite.mutate()}>
             Create invite link
           </Button>
         </>
@@ -488,7 +525,7 @@ export function InviteDialog({
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (name.trim()) invite.mutate();
+          if (canSubmit) invite.mutate();
         }}
       >
         <Field label="Name">
@@ -525,6 +562,31 @@ export function InviteDialog({
               ))}
             </div>
           </Field>
+        )}
+        {unverified && (
+          <Callout
+            tone="warn"
+            data-testid="invite-groups-unverified"
+            title="The groups you picked cannot be confirmed"
+            actions={
+              <>
+                <Button size="sm" variant="secondary" data-testid="invite-groups-retry" onClick={retryGroups}>
+                  Try again
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid="invite-groups-drop"
+                  onClick={() => setPicked((now) => now.filter((id) => chosen.some((g) => g.id === id)))}
+                >
+                  Remove them
+                </Button>
+              </>
+            }
+          >
+            The list of groups and teams, or your permission to add members to them, could not be read again, or a group was deleted.
+            No invitation is created until they are confirmed or removed.
+          </Callout>
         )}
         {invite.error && <p className="text-sm text-deny">{approvalOutcomeMessage(invite.error) ?? errorMessage(invite.error)}</p>}
         <button type="submit" hidden />
@@ -577,9 +639,29 @@ function PendingInvitations({
         org,
         groups.length > 0 ? { name: inv.name, role: inv.orgRole, groups: groups.map((g) => g.id) } : { name: inv.name, role: inv.orgRole },
       );
-      await api.revokeInvitation(org, inv.id);
       const link: FreshLink = { name: inv.name, url: `${window.location.origin}/enroll#${created.token}` };
-      if (groups.length > 0) link.groups = (created.groups ?? groups).map((g) => g.name);
+      if (groups.length > 0) {
+        // The original is revoked only once the new one is known to carry
+        // its groups; otherwise the new one goes and the original stays.
+        const { names, missing } = confirmGroups(groups, created.groups);
+        if (missing.length > 0) {
+          let undone = false;
+          if (created.id) {
+            try {
+              await api.revokeInvitation(org, created.id);
+              undone = true;
+            } catch {
+              undone = false;
+            }
+          }
+          throw new Error(
+            `The server did not keep the groups on the new link (${missing.join(", ")}), so the original invitation still stands.` +
+              (undone ? " The new link was revoked." : " Revoke the new link under Pending invitations."),
+          );
+        }
+        link.groups = names;
+      }
+      await api.revokeInvitation(org, inv.id);
       return link;
     },
     onSuccess: (link) => {
@@ -624,6 +706,13 @@ function PendingInvitations({
             {freshLink.groups && freshLink.groups.length > 0 && (
               <p className="mt-1.5" data-testid="invite-url-groups">
                 On accepting they join {freshLink.groups.join(", ")}.
+              </p>
+            )}
+            {freshLink.groupsMissing && freshLink.groupsMissing.length > 0 && (
+              <p className="mt-1.5 font-medium text-deny" data-testid="invite-url-groups-missing">
+                The server did not confirm {freshLink.groupsMissing.join(", ")}: they will not join{" "}
+                {freshLink.groupsMissing.length === 1 ? "it" : "them"} on accepting. Add them once they join, or revoke this link and
+                invite them again.
               </p>
             )}
             <p className="mt-1.5" data-testid="invite-next-steps">

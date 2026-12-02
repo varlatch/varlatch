@@ -358,9 +358,23 @@ func inviteCommand(r *Run) error {
 	if !ok {
 		role = "member"
 	}
-	wanted := flagValues(r.Args, "--group")
-	if n := len(r.Args); n > 0 && r.Args[n-1] == "--group" {
-		return UsageError("Provide a group or team after --group")
+	var wanted []string
+	if mentionsGroups(r.Args) {
+		// Strictly parsed whenever groups are asked for, so a form this
+		// command does not take (--group=<name>, --groups, a missing
+		// value) is refused before anything is created, never dropped.
+		parsed, err := strictOptions("invite", r.Args, inviteGroupOptions, inviteUsage)
+		if err != nil {
+			return err
+		}
+		if len(parsed.Positionals) == 0 {
+			return UsageOnly(inviteUsage)
+		}
+		name = parsed.Positionals[0]
+		if v, ok := parsed.Value("--role"); ok {
+			role = v
+		}
+		wanted = parsed.Lists["--group"]
 	}
 	ctx, lazy, err := r.repoContext()
 	if err != nil {
@@ -421,6 +435,27 @@ func inviteCommand(r *Run) error {
 		named[i] = g.label()
 	}
 	return r.println("On accepting they join " + strings.Join(named, ", ") + ".")
+}
+
+// inviteGroupOptions are invite's options when it names groups: the ones
+// it reads (--role, and the context's --server and --environment) and
+// --group, repeatable.
+var inviteGroupOptions = OptionSpec{
+	Values:      []string{"--role", "--server", "--environment"},
+	Lists:       []string{"--group"},
+	Positionals: 1,
+	Aliases:     []Alias{{"-e", "--environment"}},
+}
+
+// mentionsGroups is whether the arguments ask for groups in any form:
+// --group, --group=<value>, or a near spelling such as --groups.
+func mentionsGroups(args []string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, "--group") {
+			return true
+		}
+	}
+	return false
 }
 
 // inviteGroup is a group or team --group named, resolved.

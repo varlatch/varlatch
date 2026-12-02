@@ -49,15 +49,19 @@ is rollback-safe: a 0.55.0 server still opens its database.
 - `varlatch invite <name> [--role viewer|member|admin] [--group
   <name-or-id>]...` invites into groups and teams. Each `--group` is
   resolved by ID or exact name before anything is created: an unknown or
-  ambiguous name, or a server without `invitations.groups`, creates
-  nothing. The printed result names the groups.
+  ambiguous name, a form it does not take (`--group=<name>`), a missing
+  value, or a server without `invitations.groups`, creates nothing. The
+  printed result names the groups.
 
 ### Dashboard
 
 - Access, People: the invite dialog lists the groups and teams you may add
   members to, to pick from (hidden on an older server, without
-  `policy.manage`, or when the list cannot be read). Pending invitations
-  show their groups, and a new link keeps the ones still there.
+  `policy.manage`, or when the list cannot be read). A group picked but no
+  longer confirmable blocks the invitation until it is confirmed again or
+  removed, and a link whose groups the server did not confirm says so.
+  Pending invitations show their groups, and a new link keeps the ones
+  still there: the old link is revoked only once the new one carries them.
 - The audit log describes `invitation.group_skipped`.
 
 ## 0.55.0 (2026-12-02)

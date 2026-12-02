@@ -303,9 +303,14 @@ func CreateInvitation(ctx context.Context, w *write.Writer, approvals *auth.Serv
 			}
 		}
 		if len(groups) > 0 {
-			// Adding members to groups is policy.manage's, decided here
-			// under the pin, and the groups read again: one deleted since
-			// is refused.
+			// Both authorities, decided here under the pin, since a grouped
+			// invitation consumes no approval (whose recheck would decide
+			// identity.manage again): inviting (identity.manage) and adding
+			// members to groups (policy.manage). Then the groups read again:
+			// one deleted since is refused.
+			if err := identityManageIn(req.Principal, organizationID, req.RequestID)(ctx, tx); err != nil {
+				return err
+			}
 			if err := policyManageIn(req.Principal, organizationID, req.RequestID)(ctx, tx); err != nil {
 				return err
 			}

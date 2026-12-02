@@ -13,6 +13,8 @@ import (
 	"github.com/varlatch/varlatch/go/server/domainerr"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
 	"github.com/varlatch/varlatch/go/server/people"
+	"github.com/varlatch/varlatch/go/server/security"
+	"github.com/varlatch/varlatch/go/server/write"
 )
 
 // groupWorld is newWorld with a group and a team, and Cleo: a member whose
@@ -296,5 +298,71 @@ func TestRevokedInvitationJoinsNothing(t *testing.T) {
 	}
 	if n := wd.count(`SELECT count(*) FROM invitation_groups WHERE invitation_id = ? AND outcome IS NULL`, id); n != 1 {
 		t.Fatalf("the revoked invitation's row: %d", n)
+	}
+}
+
+// Both authorities are decided again in the job that writes a grouped
+// invitation: an inviter who loses identity.manage, or policy.manage, while
+// the invitation waits for their gate (after the route's checks) is refused,
+// the denial deferred for the route to audit, and nothing is written.
+func TestInvitationGroupsRecheckBothAuthoritiesInTheJob(t *testing.T) {
+	for _, c := range []struct{ name, left, action string }{
+		{"identity.manage lost", `["policy.manage"]`, "identity.manage"},
+		{"policy.manage lost", `["identity.manage"]`, "policy.manage"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			wd := groupWorld(t)
+			ctx := context.Background()
+			wd.exec(`INSERT INTO identities (id, kind, name) VALUES ('idn_d', 'human', 'Dan')`)
+			wd.exec(`INSERT INTO org_memberships (organization_id, identity_id, role) VALUES (?, 'idn_d', 'member')`, wd.org)
+			wd.exec(`INSERT INTO grants (id, organization_id, subject_identity_id, scope, actions) VALUES ('grt_dan', ?, 'idn_d', '{"kind":"organization"}', '["identity.manage","policy.manage"]')`, wd.org)
+			_, release, err := wd.w.Gates.Acquire(ctx, write.Person("idn_d", write.Exclusive))
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := wd.invite("idn_d", "Nina", "member", "grp_back")
+				done <- err
+			}()
+			waitingFor(wd, write.Person("idn_d", write.Shared))
+			wd.exec(`UPDATE grants SET actions = ? WHERE id = 'grt_dan'`, c.left)
+			release()
+			err = <-done
+			var deferred *security.DeferredDenial
+			if !codeIs(err, "PERMISSION_DENIED") || !errors.As(err, &deferred) || deferred.Event.Action == nil || *deferred.Event.Action != c.action {
+				t.Fatalf("refusal: %v", err)
+			}
+			if n := wd.count(`SELECT count(*) FROM setup_grants WHERE kind = 'invite'`) + wd.count(`SELECT count(*) FROM invitation_groups`); n != 0 {
+				t.Fatalf("%d rows written", n)
+			}
+		})
+	}
+}
+
+// An invitation a schema 11 varlatchd accepted after a rollback (it never
+// reads invitation_groups) lists, once schema 12 serves again, as consumed
+// with each group's outcome and skip reason null, and joins nothing later:
+// its token is spent.
+func TestInvitationAcceptedAcrossARollbackKeepsNullOutcomes(t *testing.T) {
+	wd := groupWorld(t)
+	out, err := wd.invite("idn_b", "Nina", "member", "grp_back")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := out.Get("id")
+	wd.exec(`UPDATE setup_grants SET consumed_at = 70 WHERE id = ?`, id)
+	listed, err := people.InvitationGroups(context.Background(), wd.store.Reader(), id.(string))
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("listed: %v, %v", listed, err)
+	}
+	if g := listed[0].(jsvalue.Object); field(g, "outcome") != nil || field(g, "skipReason") != nil || field(g, "deleted") != false {
+		t.Fatalf("listed: %v", g)
+	}
+	if _, err := wd.accept(out); err == nil {
+		t.Fatal("a consumed invitation was accepted again")
+	}
+	if n := wd.count(`SELECT count(*) FROM group_members WHERE group_id = 'grp_back'`); n != 0 {
+		t.Fatalf("%d group members", n)
 	}
 }

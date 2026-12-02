@@ -148,7 +148,15 @@ func (o *operations) ListInvitations(ctx context.Context, _ api.ListInvitationsR
 		where += " AND (created_at < ? OR (created_at = ? AND id < ?))"
 		args = append(args, t, t, after[1])
 	}
-	rows, err := o.s.opts.Auth.Store().Reader().QueryContext(ctx,
+	// The invitations and their groups' outcomes from one read snapshot,
+	// so an acceptance between the two reads never shows a consumed
+	// invitation with its groups still pending (or the other way round).
+	tx, err := o.s.opts.Auth.Store().Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx,
 		"SELECT id, invite_name, invite_role, created_at, expires_at, created_by, consumed_at, revoked_at FROM setup_grants WHERE "+
 			where+" ORDER BY created_at DESC, id DESC LIMIT ?", append(args, limit+1)...)
 	if err != nil {
@@ -174,7 +182,7 @@ func (o *operations) ListInvitations(ctx context.Context, _ api.ListInvitationsR
 	}
 	items := make([]any, len(page))
 	for i, inv := range page {
-		if inv.Groups, err = people.InvitationGroups(ctx, o.s.opts.Auth.Store().Reader(), inv.ID); err != nil {
+		if inv.Groups, err = people.InvitationGroups(ctx, tx, inv.ID); err != nil {
 			return nil, err
 		}
 		items[i] = inv.JS(now)

@@ -86,6 +86,28 @@ func TestVersion12AddsInvitationGroupsRollbackSafe(t *testing.T) {
 		"UPDATE groups SET revoked_at = 60 WHERE id = 'grp_t'",
 		"INSERT INTO setup_grants (id, kind, token_hash, expires_at, invite_organization_id, invite_role, invite_name, created_by) VALUES ('sg_b', 'invite', 'h2', 99, 'org_a', 'member', 'Eve', 'idn_a')",
 	)
+
+	// After a rollback, schema 11's varlatchd accepts an invitation that
+	// names groups the way it accepts any: the person and their membership,
+	// never reading invitation_groups. Served by schema 12 again, it reads
+	// consumed, its groups not joined, their outcomes null.
+	exec(t, older,
+		"INSERT INTO setup_grants (id, kind, token_hash, expires_at, invite_organization_id, invite_role, invite_name, created_by) VALUES ('sg_c', 'invite', 'h3', 99, 'org_a', 'member', 'Finn', 'idn_a')",
+		"INSERT INTO invitation_groups (invitation_id, group_id) VALUES ('sg_c', 'grp_a')",
+		"INSERT INTO identities (id, kind, name) VALUES ('idn_f', 'human', 'Finn')",
+		"INSERT INTO org_memberships (organization_id, identity_id, role) VALUES ('org_a', 'idn_f', 'member')",
+		"UPDATE setup_grants SET consumed_at = 70 WHERE id = 'sg_c'",
+	)
+	var consumed, pending, joined int
+	if err := older.Reader().QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM setup_grants WHERE id = 'sg_c' AND consumed_at IS NOT NULL),
+		(SELECT count(*) FROM invitation_groups WHERE invitation_id = 'sg_c' AND outcome IS NULL AND skip_reason IS NULL),
+		(SELECT count(*) FROM group_members WHERE identity_id = 'idn_f')`).Scan(&consumed, &pending, &joined); err != nil {
+		t.Fatal(err)
+	}
+	if consumed != 1 || pending != 1 || joined != 0 {
+		t.Fatalf("an invitation accepted by schema 11: consumed %d, outcome null %d, joined %d", consumed, pending, joined)
+	}
 	var n int
 	if err := older.Reader().QueryRowContext(ctx, "SELECT count(*) FROM pragma_foreign_key_check").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("%d foreign key violations, %v", n, err)

@@ -129,7 +129,7 @@ func TestInviteIntoGroups(t *testing.T) {
 		return code, stdout.String(), stderr.String()
 	}
 
-	code, out, errOut := run("invite", "Ada", "--role", "viewer", "--group", "Backend", "--group", "tem_1", "--group", "grp_1")
+	code, out, errOut := run("invite", "--group", "Backend", "Ada", "-e", "dev", "--role", "viewer", "--group", "tem_1", "--group", "grp_1")
 	if code != ExitOK || len(posts) != 1 {
 		t.Fatalf("exit %d, %d posts\nstdout %q\nstderr %q", code, len(posts), out, errOut)
 	}
@@ -153,7 +153,13 @@ func TestInviteIntoGroups(t *testing.T) {
 	}{
 		{[]string{"invite", "Cy", "--group", "Ops"}, ExitFailure, "Several groups and teams are named Ops; name one by its ID: group grp_2, team tem_2. Nothing was created."},
 		{[]string{"invite", "Cy", "--group", "Frontend"}, ExitFailure, "No group or team Frontend in this organization. Nothing was created."},
-		{[]string{"invite", "Cy", "--group"}, ExitUsage, "Provide a group or team after --group"},
+		{[]string{"invite", "Cy", "--group"}, ExitUsage, "varlatch invite: --group needs a value"},
+		{[]string{"invite", "Cy", "--group=Backend"}, ExitUsage, "varlatch invite: unknown option --group=[redacted]"},
+		{[]string{"invite", "Cy", "--groups", "Backend"}, ExitUsage, "varlatch invite: unknown option --groups"},
+		{[]string{"invite", "Cy", "--group", "--role", "admin"}, ExitUsage, "varlatch invite: --group needs a value"},
+		{[]string{"invite", "Cy", "Dee", "--group", "Backend"}, ExitUsage, "varlatch invite: unexpected argument Dee"},
+		{[]string{"invite", "Cy", "--role", "admin", "--role", "viewer", "--group", "Backend"}, ExitUsage, "varlatch invite: --role given twice"},
+		{[]string{"invite", "Cy", "--rol", "admin", "--group", "Backend"}, ExitUsage, "varlatch invite: unknown option --rol"},
 	} {
 		code, out, errOut := run(c.args...)
 		if code != c.code || !strings.Contains(errOut, c.msg) || out != "" {
