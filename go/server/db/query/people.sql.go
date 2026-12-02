@@ -58,6 +58,21 @@ func (q *Queries) InsertInvitation(ctx context.Context, arg InsertInvitationPara
 	return err
 }
 
+const insertInvitationGroup = `-- name: InsertInvitationGroup :exec
+INSERT INTO invitation_groups (invitation_id, group_id) VALUES (?, ?)
+`
+
+type InsertInvitationGroupParams struct {
+	InvitationID string
+	GroupID      string
+}
+
+// A group or team an invitation names (schema version 12).
+func (q *Queries) InsertInvitationGroup(ctx context.Context, arg InsertInvitationGroupParams) error {
+	_, err := q.db.ExecContext(ctx, insertInvitationGroup, arg.InvitationID, arg.GroupID)
+	return err
+}
+
 const insertMembershipRemoval = `-- name: InsertMembershipRemoval :exec
 INSERT INTO membership_removals (id, organization_id, identity_id, role, actor_identity_id, removed_at)
 VALUES (?, ?, ?, ?, ?, ?)
@@ -151,6 +166,56 @@ func (q *Queries) InsertRemovalRequirement(ctx context.Context, arg InsertRemova
 		arg.Selector,
 	)
 	return err
+}
+
+const invitationGroupsOf = `-- name: InvitationGroupsOf :many
+SELECT ig.group_id, g.name, g.kind, g.organization_id, g.revoked_at, ig.outcome, ig.skip_reason
+FROM invitation_groups ig JOIN groups g ON g.id = ig.group_id
+WHERE ig.invitation_id = ?
+ORDER BY g.name, g.id
+`
+
+type InvitationGroupsOfRow struct {
+	GroupID        string
+	Name           string
+	Kind           string
+	OrganizationID string
+	RevokedAt      sql.NullInt64
+	Outcome        sql.NullString
+	SkipReason     sql.NullString
+}
+
+// The groups and teams an invitation names, by name, with their names now
+// and whether they still exist, and what acceptance did with each.
+func (q *Queries) InvitationGroupsOf(ctx context.Context, invitationID string) ([]InvitationGroupsOfRow, error) {
+	rows, err := q.db.QueryContext(ctx, invitationGroupsOf, invitationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []InvitationGroupsOfRow
+	for rows.Next() {
+		var i InvitationGroupsOfRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.Name,
+			&i.Kind,
+			&i.OrganizationID,
+			&i.RevokedAt,
+			&i.Outcome,
+			&i.SkipReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const invitationOf = `-- name: InvitationOf :one
@@ -731,6 +796,27 @@ type SetAuthUserNameParams struct {
 // The account's display name, beside identities.name.
 func (q *Queries) SetAuthUserName(ctx context.Context, arg SetAuthUserNameParams) error {
 	_, err := q.db.ExecContext(ctx, setAuthUserName, arg.Name, arg.UpdatedAt, arg.IdentityID)
+	return err
+}
+
+const setInvitationGroupOutcome = `-- name: SetInvitationGroupOutcome :exec
+UPDATE invitation_groups SET outcome = ?, skip_reason = ? WHERE invitation_id = ? AND group_id = ?
+`
+
+type SetInvitationGroupOutcomeParams struct {
+	Outcome      sql.NullString
+	SkipReason   sql.NullString
+	InvitationID string
+	GroupID      string
+}
+
+func (q *Queries) SetInvitationGroupOutcome(ctx context.Context, arg SetInvitationGroupOutcomeParams) error {
+	_, err := q.db.ExecContext(ctx, setInvitationGroupOutcome,
+		arg.Outcome,
+		arg.SkipReason,
+		arg.InvitationID,
+		arg.GroupID,
+	)
 	return err
 }
 

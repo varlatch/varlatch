@@ -18,6 +18,41 @@ Each invitation is a one-time link: send it to that person. No email is
 involved. Opening it creates their account and passkey. What they do
 next is in [Join a team](../join-a-team.md).
 
+### Invite straight into groups and teams
+
+An invitation can name the groups and teams the person joins when they
+accept it, so you do not have to add them by hand afterwards. Any role
+can be combined with groups. In the dashboard, pick them in the invite
+dialog; with the CLI, repeat `--group` with a group or team's name or ID:
+
+```sh
+varlatch invite "Ada Lovelace" --group Backend --group Payments
+varlatch invite "Alan Turing" --role viewer --group Auditors
+```
+
+A name must match exactly one group or team of the organization: an
+unknown or ambiguous name refuses the invitation before anything is
+created (name it by its ID instead). The printed result and the pending
+invitation list which groups it names.
+
+Naming groups needs the authority to add members to them (`policy.manage`,
+which organization admins have), as well as the authority to invite. When
+the person accepts, they join the organization and the groups in one
+step. The authority is checked again at that moment: a group deleted in
+the meantime, or every group when the person who invited them may no
+longer add members to groups, is skipped. The person still joins the
+organization, the audit log records each skipped group with the reason
+(`invitation.group_skipped`), and the invitation shows which groups were
+skipped. Each group joined this way is audited like any other group join,
+attributed to the person who invited them.
+
+When the organization's `admin-step-up` security control is at enforce,
+each group join needs its own approval, which an invitation cannot carry:
+an invitation that names groups is refused, so invite without them and
+add the person once they join. This needs a server of this release or
+later; an older server does not offer the picker, and the CLI refuses
+`--group` there.
+
 ## What admins, members and viewers can do
 
 The three roles rank admin above member above viewer.

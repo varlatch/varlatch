@@ -32,6 +32,22 @@ const event = (over: Partial<AuditEventLike>): AuditEventLike => ({
 const sentence = (e: AuditEventLike, n = names) => segmentsText(describeEvent(e, n).segments);
 
 describe("describeEvent", () => {
+  it("says which group an invitation's acceptance skipped, and why", () => {
+    const groupNames: NameResolver = { ...names, group: (id) => (id === "grp_1" ? "Backend" : undefined) };
+    const skipped = (reason: string) =>
+      sentence(
+        event({
+          eventType: "invitation.group_skipped",
+          resource: { invitationId: "sgr_1", groupId: "grp_1", identityId: "idn_new" },
+          metadata: { reason, kind: "team", inviterIdentityId: "idn_admin" },
+        }),
+        groupNames,
+      );
+    expect(skipped("group-deleted")).toBe("was not added to team Backend: it was deleted");
+    expect(skipped("inviter-not-authorized")).toBe("was not added to team Backend: the inviter may no longer add members to it");
+    expect(skipped("approval-required")).toBe("was not added to team Backend: admin step-up asks an approval for each join");
+  });
+
   it("names the place as project / environment", () => {
     expect(
       sentence(event({ resource: { projectId: "prj_api", environmentId: "env_prod", itemName: "PORT", previousVersionId: "ver_1" } })),

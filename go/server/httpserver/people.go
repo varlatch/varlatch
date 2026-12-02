@@ -68,7 +68,8 @@ const (
 
 var orgRoles = zEnum{"admin", "member", "viewer"}
 
-var invitationBody = zObject{{name: "name", schema: zString{min: 1, max: 200}}, {name: "role", schema: orgRoles}}
+var invitationBody = zObject{{name: "name", schema: zString{min: 1, max: 200}}, {name: "role", schema: orgRoles},
+	{name: "groups", schema: zArray{element: zString{min: 1}, max: people.MaxInvitationGroups}, optional: true}}
 
 var memberRoleBody = zStrict{{name: "role", schema: orgRoles}}
 
@@ -173,6 +174,9 @@ func (o *operations) ListInvitations(ctx context.Context, _ api.ListInvitationsR
 	}
 	items := make([]any, len(page))
 	for i, inv := range page {
+		if inv.Groups, err = people.InvitationGroups(ctx, o.s.opts.Auth.Store().Reader(), inv.ID); err != nil {
+			return nil, err
+		}
 		items[i] = inv.JS(now)
 	}
 	var next any
@@ -208,12 +212,24 @@ func (o *operations) CreateInvitation(ctx context.Context, _ api.CreateInvitatio
 	obj := parsed.(jsvalue.Object)
 	name, _ := obj.Get("name")
 	role, _ := obj.Get("role")
+	var groups []string
+	if list, ok := obj.Get("groups"); ok {
+		for _, g := range list.([]any) {
+			groups = append(groups, g.(string))
+		}
+	}
+	if len(groups) > 0 {
+		// Naming groups needs what adding a member to one needs.
+		if err := q.authorize(ctx, "policy.manage"); err != nil {
+			return nil, err
+		}
+	}
 	type result struct {
 		out     jsvalue.Object
 		reports []auth.PendingReport
 	}
 	res, err := security.WithApproval(ctx, o.s.opts.Auth, auth.RequesterOf(q.p), func() (result, error) {
-		out, reports, err := people.CreateInvitation(ctx, o.s.opts.Writer, o.s.opts.Auth, q.peopleRequest(ctx), q.org.ID, name.(string), role.(string), o.s.opts.Now)
+		out, reports, err := people.CreateInvitation(ctx, o.s.opts.Writer, o.s.opts.Auth, q.peopleRequest(ctx), q.org.ID, name.(string), role.(string), groups, o.s.opts.Now)
 		return result{out, reports}, err
 	})
 	if refusal := (people.AdminInvitationRefused{}); errors.As(err, &refusal) {

@@ -76,6 +76,7 @@ import type {
   Grant,
   GrantScope,
   Invitation,
+  InvitationGroup,
   OrgRole,
   Group,
   Role,
@@ -331,7 +332,7 @@ export type {
 } from "@varlatch/protocol";
 export type { Approval, ApprovalChange, ApprovalOptions, CredentialLifetimeConfig, SecurityControl, SecurityControlChange, SecurityControlChangeInput, SecurityControlList, SecurityControlMode, SecurityControlName } from "@varlatch/protocol";
 export type { SecurityControlCounts, SecurityControlReport, SecurityReportEntry, SecurityReportReason } from "@varlatch/protocol";
-export type { AuditCredential, AuditEventFilters, DeviceSignInLookup, DeviceSignInStarted, ExposureConfirmation, ExposureReport, Invitation, MachineReach, OrgRole, ReachAction, MemberRemoval, MemberReview, OrganizationDeletion, IncidentFreeze, IncidentFreezeLift, IncidentFreezeState, ResumingTarget, OwnCredential, OwnPasskey, PasskeyConfirmationOptions, IssuedCliCredential, Profile, TailnetDevice, TailnetEndpoint, WhoAmI } from "@varlatch/protocol";
+export type { AuditCredential, AuditEventFilters, DeviceSignInLookup, DeviceSignInStarted, ExposureConfirmation, ExposureReport, Invitation, InvitationGroup, MachineReach, OrgRole, ReachAction, MemberRemoval, MemberReview, OrganizationDeletion, IncidentFreeze, IncidentFreezeLift, IncidentFreezeState, ResumingTarget, OwnCredential, OwnPasskey, PasskeyConfirmationOptions, IssuedCliCredential, Profile, TailnetDevice, TailnetEndpoint, WhoAmI } from "@varlatch/protocol";
 
 const AUDIT_FILTERS = [
   "decision",
@@ -966,12 +967,20 @@ export class VarlatchClient {
     );
   }
 
-  /** The token is returned once; `id` (servers with invitations.manage) is what list and revoke use. */
+  /**
+   * The token is returned once; `id` (servers with invitations.manage) is what list and revoke use.
+   * `groups` are group and team IDs the invitee joins when they accept (capability
+   * invitations.groups; naming any needs policy.manage too). An older server ignores them:
+   * check the capability before offering it. Left out when empty, so the request is the one
+   * any server accepts.
+   */
   createInvitation(
     org: string,
-    input: { name: string; role: OrgRole },
-  ): Promise<{ id?: string; token: string; expiresAt: string }> {
-    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/invitations`, input);
+    input: { name: string; role: OrgRole; groups?: string[] },
+  ): Promise<{ id?: string; token: string; expiresAt: string; groups?: InvitationGroup[] }> {
+    const { groups, ...rest } = input;
+    const body = groups && groups.length > 0 ? { ...rest, groups } : rest;
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/invitations`, body);
   }
 
   /**

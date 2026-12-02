@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, Lock, Mail, MoreHorizontal, RefreshCw, ShieldAlert, UserPlus } from "lucide-react";
-import type { Grant } from "@varlatch/protocol";
+import type { Grant, Group, InvitationGroup } from "@varlatch/protocol";
 import { VarlatchApiError, type OrgRole } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { displayEmail } from "../../lib/identity";
@@ -12,6 +12,7 @@ import {
   Badge,
   Button,
   Callout,
+  Checkbox,
   EmptyState,
   Field,
   Input,
@@ -69,7 +70,7 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
   const mayManagePolicy = useOrganizationPermission(org, "policy.manage") !== "denied";
   const [filter, setFilter] = useState("");
   const [inviting, setInviting] = useState(false);
-  const [freshLink, setFreshLink] = useState<{ name: string; url: string } | null>(null);
+  const [freshLink, setFreshLink] = useState<FreshLink | null>(null);
   const [removing, setRemoving] = useState<MemberRef | null>(null);
   const [changingRoleId, setChangingRoleId] = useState<string | null>(null);
   // When the role dialog opened: only a read of the people that finished
@@ -402,6 +403,30 @@ function AccessSummary({
   );
 }
 
+/** An invite link just made, shown once; groups names what the person joins on accepting. */
+export type FreshLink = { name: string; url: string; groups?: string[] };
+
+/** The server takes groups on an invitation (capability invitations.groups). */
+export const INVITATION_GROUPS_CAPABILITY = "invitations.groups";
+
+/**
+ * The groups and teams the caller may invite someone straight into: every
+ * live one when the server supports it and says the caller may add members
+ * to groups (policy.manage, which adding a member to any group needs).
+ * null hides the picker: an older server, no such permission, or a list that
+ * could not be read.
+ */
+function useInvitableGroups(org: string, open: boolean): Group[] | null {
+  const { api } = useSession();
+  const supported = useCapability(INVITATION_GROUPS_CAPABILITY);
+  const mayAdd = useOrganizationPermission(org, "policy.manage", open && supported) === "allowed";
+  const enabled = open && supported && mayAdd;
+  const groups = useQuery({ queryKey: ["groups", org], queryFn: () => api.listGroups(org), enabled, retry: false });
+  const teams = useQuery({ queryKey: ["teams", org], queryFn: () => api.listTeams(org), enabled, retry: false });
+  if (!enabled || !groups.isSuccess || !teams.isSuccess) return null;
+  return [...groups.data.items, ...teams.data.items].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
 export function InviteDialog({
   org,
   open,
@@ -411,18 +436,26 @@ export function InviteDialog({
   org: string;
   open: boolean;
   onClose: () => void;
-  onCreated: (link: { name: string; url: string }) => void;
+  onCreated: (link: FreshLink) => void;
 }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const [name, setName] = useState("");
   const [role, setRole] = useState<OrgRole>("member");
+  const [picked, setPicked] = useState<string[]>([]);
+  const invitable = useInvitableGroups(org, open);
+  // Only what is still offered is sent: a group deleted while the dialog was open drops out.
+  const chosen = invitable ? invitable.filter((g) => picked.includes(g.id)) : [];
   const invite = useMutation({
-    mutationFn: () => api.createInvitation(org, { name: name.trim(), role }),
+    mutationFn: () =>
+      api.createInvitation(org, chosen.length > 0 ? { name: name.trim(), role, groups: chosen.map((g) => g.id) } : { name: name.trim(), role }),
     onSuccess: (r) => {
-      onCreated({ name: name.trim(), url: `${window.location.origin}/enroll#${r.token}` });
+      const link: FreshLink = { name: name.trim(), url: `${window.location.origin}/enroll#${r.token}` };
+      if (chosen.length > 0) link.groups = (r.groups ?? chosen).map((g) => g.name);
+      onCreated(link);
       setName("");
       setRole("member");
+      setPicked([]);
       void qc.invalidateQueries({ queryKey: ["invitations", org] });
     },
   });
@@ -473,11 +506,37 @@ export function InviteDialog({
             ]}
           />
         </Field>
+        {invitable && invitable.length > 0 && (
+          <Field label="Groups and teams" hint="They join these when they accept the invitation. Optional.">
+            <div data-testid="invite-groups" className="max-h-44 space-y-2 overflow-y-auto rounded-lg border border-bd p-3">
+              {invitable.map((g) => (
+                <Checkbox
+                  key={g.id}
+                  data-testid={`invite-group-${g.id}`}
+                  checked={picked.includes(g.id)}
+                  onChange={(on) => setPicked((now) => (on ? [...now, g.id] : now.filter((id) => id !== g.id)))}
+                  label={
+                    <span>
+                      {g.name}
+                      <span className="text-muted"> · {g.kind}</span>
+                    </span>
+                  }
+                />
+              ))}
+            </div>
+          </Field>
+        )}
         {invite.error && <p className="text-sm text-deny">{approvalOutcomeMessage(invite.error) ?? errorMessage(invite.error)}</p>}
         <button type="submit" hidden />
       </form>
     </Dialog>
   );
+}
+
+/** What a pending invitation's groups read as: their names, a deleted one marked. */
+function invitationGroupsLabel(groups: InvitationGroup[] | undefined): string | null {
+  if (!groups || groups.length === 0) return null;
+  return groups.map((g) => (g.deleted ? `${g.name} (deleted)` : g.name)).join(", ");
 }
 
 function PendingInvitations({
@@ -487,9 +546,9 @@ function PendingInvitations({
   onReissued,
 }: {
   org: string;
-  freshLink: { name: string; url: string } | null;
+  freshLink: FreshLink | null;
   onDismissFresh: () => void;
-  onReissued: (link: { name: string; url: string }) => void;
+  onReissued: (link: FreshLink) => void;
 }) {
   const { api } = useSession();
   const qc = useQueryClient();
@@ -511,10 +570,17 @@ function PendingInvitations({
     onError: (err) => toast.error("Could not revoke the invitation", { description: errorMessage(err) }),
   });
   const reissue = useMutation({
-    mutationFn: async (inv: { id: string; name: string; orgRole: OrgRole }) => {
-      const created = await api.createInvitation(org, { name: inv.name, role: inv.orgRole });
+    mutationFn: async (inv: { id: string; name: string; orgRole: OrgRole; groups?: InvitationGroup[] }) => {
+      // The new link names the same groups, less any deleted since.
+      const groups = (inv.groups ?? []).filter((g) => !g.deleted);
+      const created = await api.createInvitation(
+        org,
+        groups.length > 0 ? { name: inv.name, role: inv.orgRole, groups: groups.map((g) => g.id) } : { name: inv.name, role: inv.orgRole },
+      );
       await api.revokeInvitation(org, inv.id);
-      return { name: inv.name, url: `${window.location.origin}/enroll#${created.token}` };
+      const link: FreshLink = { name: inv.name, url: `${window.location.origin}/enroll#${created.token}` };
+      if (groups.length > 0) link.groups = (created.groups ?? groups).map((g) => g.name);
+      return link;
     },
     onSuccess: (link) => {
       onReissued(link);
@@ -555,6 +621,11 @@ function PendingInvitations({
           >
             <p>Shown once. Share it over a channel you trust; it expires if unused.</p>
             <p className="mt-1.5 truncate font-mono text-[12.5px] text-fg">{freshLink.url}</p>
+            {freshLink.groups && freshLink.groups.length > 0 && (
+              <p className="mt-1.5" data-testid="invite-url-groups">
+                On accepting they join {freshLink.groups.join(", ")}.
+              </p>
+            )}
             <p className="mt-1.5" data-testid="invite-next-steps">
               {servesCli ? (
                 <>
@@ -582,6 +653,11 @@ function PendingInvitations({
                   {inv.createdByIdentityId ? `invited by ${nameOf(inv.createdByIdentityId)} · ` : ""}
                   expires {timeUntil(inv.expiresAt, now)}
                 </span>
+                {invitationGroupsLabel(inv.groups) && (
+                  <span className="block text-xs text-muted" data-testid={`invitation-groups-${inv.id}`}>
+                    joins {invitationGroupsLabel(inv.groups)}
+                  </span>
+                )}
               </span>
               <Button
                 size="sm"

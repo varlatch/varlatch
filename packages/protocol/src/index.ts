@@ -30,6 +30,8 @@ export type WhoAmI = components["schemas"]["WhoAmI"];
 export type TailnetDevice = components["schemas"]["TailnetDevice"];
 export type CreatedIdentity = components["schemas"]["CreatedIdentity"];
 export type Invitation = components["schemas"]["Invitation"];
+/** A group or team an invitation names, and what acceptance did with it (capability invitations.groups). */
+export type InvitationGroup = components["schemas"]["InvitationGroup"];
 /** A built-in Organization role: admin, member or viewer. */
 export type OrgRole = components["schemas"]["Invitation"]["orgRole"];
 export type MemberReview = components["schemas"]["MemberReview"];
