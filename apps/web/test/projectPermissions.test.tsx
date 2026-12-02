@@ -129,11 +129,13 @@ import { PaletteDialogs } from "../src/components/PaletteDialogs";
 import { Menu } from "../src/components/Select";
 import { ProjectsPage } from "../src/features/projects/ProjectsPage";
 import { ProjectLayout } from "../src/features/projects/ProjectLayout";
+import { NewEnvironmentDialog } from "../src/features/projects/NewEnvironmentDialog";
 import { CreateStandardEnvironments, Onboarding, type OnboardingState } from "../src/features/projects/Onboarding";
 import { ValuesGrid } from "../src/features/projects/ValuesGrid";
 import { ContractPage } from "../src/features/projects/ContractPage";
 import { EnvironmentLayout } from "../src/features/environments/EnvironmentLayout";
 import { EditorPage } from "../src/features/environments/EditorPage";
+import { useExport } from "../src/features/values/useExport";
 import { keys, type EnvironmentContext, type ProjectContext } from "../src/features/projects/hooks";
 import { projectPermissionsKey } from "../src/features/security-controls/keys";
 import { forgetOrganizationView } from "../src/shell/roleView";
@@ -713,6 +715,66 @@ describe("loading state and role-reset cache clearing", () => {
     expect(qc.getQueryData(projectPermissionsKey("acme", "api"))).toBeUndefined();
     expect(qc.getQueryData(projectPermissionsKey("other", "web"))).toEqual(ADMIN_PERMS);
   });
+
+  it("defaults NewEnvironmentDialog to shared for an admin when permissions resolve after ProjectLayout mounts", async () => {
+    let resolvePerms!: (v: ProjectPermissions) => void;
+    fake.api.myProjectPermissions = vi.fn(() => new Promise<ProjectPermissions>((resolve) => (resolvePerms = resolve)));
+
+    await mount(
+      <Routes>
+        <Route path="/o/:org/p/:project" element={<ProjectLayout />}>
+          <Route index element={<div />} />
+        </Route>
+      </Routes>,
+      ["/o/acme/p/api"],
+    );
+    // Header menu stays hidden while permissions load.
+    expect(all("project-header-menu")).toHaveLength(0);
+
+    await act(async () => resolvePerms(ADMIN_PERMS));
+    await settle();
+    const headerMenu = root.root.find((n) => n.props["data-testid"] === "project-header-menu");
+    await act(async () => (headerMenu.props.items as { onSelect: () => void }[])[0]!.onSelect());
+    await settle();
+
+    // Admin gets Shared root by default, not Personal derived from development.
+    expect(all("new-environment-dialog")).toHaveLength(1);
+    expect(all("new-environment-tier")).toHaveLength(1);
+    expect(all("new-environment-parent")).toHaveLength(0);
+
+    await act(async () => all("new-environment-name")[0]!.props.onChange({ target: { value: "qa" } }));
+    await act(async () => all("create-environment")[0]!.props.onClick());
+    await settle();
+    expect(fake.api.createEnvironment).toHaveBeenCalledWith("acme", "api", { name: "qa", tier: "development" });
+    await act(async () => root.unmount());
+
+    // Keeping NewEnvironmentDialog mounted across open=false -> open=true also resets kind from current canCreateRoot.
+    const allRootIds = new Set([DEV_ENV.id, STG_ENV.id, PROD_ENV.id]);
+    const renderDialog = (open: boolean, canCreateRoot: boolean) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/o/acme/p/api"]}>
+          <NewEnvironmentDialog
+            org="acme"
+            project="api"
+            environments={ALL_ENVS}
+            open={open}
+            canCreateRoot={canCreateRoot}
+            manageableParentIds={allRootIds}
+            onClose={() => {}}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root = create(renderDialog(false, false));
+    });
+    await act(async () => {
+      root.update(renderDialog(true, true));
+    });
+    expect(all("new-environment-tier")).toHaveLength(1);
+    expect(all("new-environment-parent")).toHaveLength(0);
+  });
 });
 
 describe("command palette environment creation and secret reveal gating", () => {
@@ -731,15 +793,18 @@ describe("command palette environment creation and secret reveal gating", () => 
     await settle();
   }
 
-  it("hides new environment and reveal secrets for a viewer", async () => {
+  it("hides new project, new environment, and reveal secrets for a viewer", async () => {
     await mountPalette("/o/acme/p/api/e/development");
+    expect(paletteEntry("action:new-project")).toHaveLength(0);
     expect(paletteEntry("action:new-environment")).toHaveLength(0);
     expect(paletteEntry("action:reveal")).toHaveLength(0);
   });
 
-  it("gates new environment to derived development parents and hides production reveal for a member", async () => {
+  it("gates new environment to derived development parents and hides new project and production reveal for a member", async () => {
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({ organizationId: "org_a", role: "member", actions: ["organization.read", "project.read"] }));
     fake.api.myProjectPermissions = vi.fn(async () => MEMBER_PERMS);
     await mountPalette("/o/acme/p/api/e/production");
+    expect(paletteEntry("action:new-project")).toHaveLength(0);
     expect(paletteEntry("action:reveal")).toHaveLength(0);
     expect(paletteEntry("action:new-environment")).toHaveLength(1);
 
@@ -762,9 +827,15 @@ describe("command palette environment creation and secret reveal gating", () => 
     expect(paletteEntry("action:new-environment")).toHaveLength(0);
   });
 
-  it("keeps full environment creation and production reveal for an admin, including conditional reveal on tailnet", async () => {
+  it("keeps new project, full environment creation, and production reveal for an admin, including conditional reveal on tailnet", async () => {
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({
+      organizationId: "org_a",
+      role: "admin",
+      actions: ["organization.read", "organization.manage", "project.read", "project.manage"],
+    }));
     fake.api.myProjectPermissions = vi.fn(async () => ADMIN_PERMS);
     await mountPalette("/o/acme/p/api/e/production");
+    expect(paletteEntry("action:new-project")).toHaveLength(1);
     expect(paletteEntry("action:reveal")).toHaveLength(1);
     expect(paletteEntry("action:new-environment")).toHaveLength(1);
 
@@ -989,6 +1060,20 @@ describe("Export .env gating by config.value.read and secret.reveal", () => {
     const menu = root.root.find((n) => n.props["data-testid"] === "export-menu");
     const ids = (menu.props.items as { "data-testid"?: string }[]).map((i) => i["data-testid"]);
     expect(ids).toEqual(["export-production"]);
+  });
+
+  it("defaults useExport canReveal to false so omitting it never discloses secrets", async () => {
+    let hook!: ReturnType<typeof useExport>;
+    function Probe() {
+      hook = useExport("acme", "api", DEV_ENV);
+      return null;
+    }
+    await mount(<Probe />, ["/o/acme/p/api"]);
+    await act(async () => hook.setIncludeSecrets(true));
+    expect(hook.includeSecrets).toBe(false);
+    const built = await hook.build();
+    expect(built.text).toContain("# DATABASE_URL: secret, not exported");
+    expect(fake.api.discloseSecrets).not.toHaveBeenCalled();
   });
 });
 

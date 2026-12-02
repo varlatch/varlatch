@@ -119,7 +119,7 @@ export function ExportDialog({
   org,
   project,
   env,
-  canReveal = true,
+  canReveal = false,
   onClose,
 }: {
   org: string;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Environment, Tier } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
@@ -48,6 +48,11 @@ export function NewEnvironmentDialog({
   const [name, setName] = useState("");
   const [tier, setTier] = useState<Tier>("development");
   const [kind, setKind] = useState<"shared" | "personal" | "preview">(() => (canCreateRoot ? "shared" : "personal"));
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (open && !wasOpen.current) setKind(canCreateRoot ? "shared" : "personal");
+    wasOpen.current = open;
+  }, [open, canCreateRoot]);
   const [parentId, setParentId] = useState(derivedParents[0]?.id ?? "");
   const effectiveKind: "shared" | "personal" | "preview" =
     kind === "shared" && !canCreateRoot ? "personal" : kind !== "shared" && !canCreateDerived && canCreateRoot ? "shared" : kind;

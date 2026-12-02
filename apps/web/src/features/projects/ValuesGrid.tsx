@@ -399,15 +399,17 @@ export function ValuesGrid() {
             ) : undefined
           }
         />
-        <NewEnvironmentDialog
-          org={org}
-          project={slug}
-          environments={environments}
-          open={newEnvOpen}
-          canCreateRoot={canCreateRoot}
-          manageableParentIds={manageableParentIds}
-          onClose={() => setNewEnvOpen(false)}
-        />
+        {newEnvOpen && (
+          <NewEnvironmentDialog
+            org={org}
+            project={slug}
+            environments={environments}
+            open
+            canCreateRoot={canCreateRoot}
+            manageableParentIds={manageableParentIds}
+            onClose={() => setNewEnvOpen(false)}
+          />
+        )}
       </>
     );
   }

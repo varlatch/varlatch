@@ -137,12 +137,20 @@ export function isPermissionDeniedError(err: unknown): boolean {
  * server has said, after a failed check, and on a server that cannot be
  * asked; a control that needs the permission shows on "allowed" only.
  */
-export function useOrganizationPermission(org: string, action: OrganizationPermissions["actions"][number]): "unknown" | "allowed" | "denied" {
+export function useOrganizationPermission(
+  org: string | undefined,
+  action: OrganizationPermissions["actions"][number],
+  enabled = true,
+): "unknown" | "allowed" | "denied" {
   const { api } = useSession();
   const supported = useCapability("organizations.permissions");
-  const permissions = useQuery({ queryKey: myPermissionsKey(org), queryFn: () => api.myOrganizationPermissions(org), enabled: supported });
+  const permissions = useQuery({
+    queryKey: myPermissionsKey(org ?? ""),
+    queryFn: () => api.myOrganizationPermissions(org as string),
+    enabled: enabled && Boolean(org) && supported,
+  });
   // isSuccess, not data: an answer kept from before a failed check is not one.
-  if (!supported || !permissions.isSuccess) return "unknown";
+  if (!enabled || !org || !supported || !permissions.isSuccess) return "unknown";
   return permissions.data.actions.includes(action) ? "allowed" : "denied";
 }
 

@@ -29,7 +29,7 @@ export function useExport(
   opts: { exportPurpose?: boolean; ready?: boolean; canReveal?: boolean } = {},
 ) {
   const ready = opts.ready ?? true;
-  const canReveal = opts.canReveal ?? true;
+  const canReveal = opts.canReveal ?? false;
   const purpose = opts.exportPurpose ? ({ purpose: "export" } as const) : {};
   const { api: ordinary } = useSession();
   const { connection, client: tailnetClient } = useTailnetConnection();

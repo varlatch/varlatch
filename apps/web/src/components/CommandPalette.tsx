@@ -26,6 +26,7 @@ import { useOrgRealtime } from "../lib/realtime";
 import { useSession } from "../lib/session";
 import { applyTheme } from "../lib/theme";
 import { modKey } from "../lib/hotkeys";
+import { useOrganizationPermission } from "../features/access/shared";
 import { keys, useCapability } from "../features/projects/hooks";
 import { environmentCreationAccess, useProjectPermissions } from "../features/projects/permissions";
 import { isTailnetOnly } from "../lib/tailnet";
@@ -136,6 +137,7 @@ export function CommandPalette() {
   const canCreate = usePaletteHost(org);
 
   const [open, setOpen] = useState(false);
+  const mayManageOrgProjects = useOrganizationPermission(org, "project.manage", open && canCreate) !== "denied";
   const [text, setText] = useState("");
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -286,7 +288,9 @@ export function CommandPalette() {
           })
         : [];
     const actions: Entry[] = [
-      ...(org && canCreate ? [{ id: "action:new-project", group: "actions" as const, label: "New project…", icon: <Plus size={16} />, run: () => openPaletteDialog({ kind: "project" }) }] : []),
+      ...(org && canCreate && mayManageOrgProjects
+        ? [{ id: "action:new-project", group: "actions" as const, label: "New project…", icon: <Plus size={16} />, run: () => openPaletteDialog({ kind: "project" }) }]
+        : []),
       ...(org && canCreate && routeProject && canCreateRouteEnv
         ? [
             {

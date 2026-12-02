@@ -164,16 +164,18 @@ export function ProjectLayout() {
         }
       />
       <Outlet context={context} />
-      <NewEnvironmentDialog
-        org={org}
-        project={project.slug}
-        environments={environments}
-        open={newEnvOpen}
-        canCreateRoot={canManageProject}
-        manageableParentIds={manageableParentIds}
-        onClose={() => setNewEnvOpen(false)}
-        onCreated={(env) => env.parentEnvironmentId && navigate(`/o/${org}/p/${project.slug}/e/${encodeURIComponent(env.name)}`)}
-      />
+      {newEnvOpen && (
+        <NewEnvironmentDialog
+          org={org}
+          project={project.slug}
+          environments={environments}
+          open
+          canCreateRoot={canManageProject}
+          manageableParentIds={manageableParentIds}
+          onClose={() => setNewEnvOpen(false)}
+          onCreated={(env) => env.parentEnvironmentId && navigate(`/o/${org}/p/${project.slug}/e/${encodeURIComponent(env.name)}`)}
+        />
+      )}
     </>
   );
 }
