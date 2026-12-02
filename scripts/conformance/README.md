@@ -146,8 +146,11 @@ per client, and every suite comes from one address). At the end it checks
 that the server answered no 429 other than the proxy probe's expected
 pending-cap answers: `POST /v1/auth/device`, while the proxy-probe suite ran,
 and, where the target records the forwarded header, from one of the probe's
-forged addresses. A suite too large for one window is split; the limit is
-never raised.
+forged addresses. A suite too large for one window paces itself (a browser
+suite with `pageRequestPacer` from `suite-kit.mjs`: it counts the requests
+it sends and, before each page load, waits until its own trailing window
+holds at most 300, so that window never holds more than its own 400 plus
+the runner's start allowance of 100) or is split; the limit is never raised.
 
 ### Shards
 

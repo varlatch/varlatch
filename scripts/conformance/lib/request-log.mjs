@@ -166,3 +166,70 @@ function timesByClient(records) {
   for (const times of byClient.values()) times.sort((a, b) => a - b);
   return byClient;
 }
+
+/**
+ * What one suite may send in any trailing window of its own. The runner
+ * starts a suite with at most START_ALLOWANCE requests still in the
+ * server's open window, so a suite that keeps to SUITE_BUDGET leaves that
+ * window at most START_ALLOWANCE + SUITE_BUDGET (500), a sixth of BUDGET
+ * spare for a step larger than SUITE_STEP or a clock that disagrees.
+ */
+export const SUITE_BUDGET = 400;
+/** The most a suite expects to send between two of its pacing points. */
+export const SUITE_STEP = 100;
+
+/**
+ * Whether a request to `url` on the server at `origin` counts in its
+ * request window: what varlatchd's router takes (its API, sign-in,
+ * enrollment and discovery paths, the CLI downloads and Convex's legacy
+ * paths). It errs toward counting: an uncounted request could overrun the
+ * window, a counted one only makes the suite wait longer.
+ */
+export function countsInWindow(url, origin) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.origin !== new URL(origin).origin) return false;
+  return /^\/(auth|v1|enroll|\.well-known|convex|cli\/|install\.(sh|ps1)$)/.test(u.pathname);
+}
+
+/**
+ * A suite's own pacing, for a suite that may send more than one window's
+ * share (a browser suite, whose every page load fans out into many API
+ * requests). `note()` records a request when it is sent; `waitMs()` is how
+ * long to wait, before the next step, until at most budget - step of the
+ * suite's requests remain in the trailing window (plus a second for the
+ * server's and the suite's clocks). Waiting at every step boundary keeps
+ * any window to at most `budget` of the suite's requests while no step
+ * sends more than `step`. The limit is never raised: the suite only waits.
+ */
+export function suitePacer({ budget = SUITE_BUDGET, step = SUITE_STEP, now = Date.now } = {}) {
+  const span = WINDOW_MS + 1000;
+  const times = [];
+  let total = 0;
+  let busiest = 0;
+  const trailing = (at) => {
+    while (times.length > 0 && times[0] + span <= at) times.shift();
+    return times.length;
+  };
+  return {
+    note() {
+      const at = now();
+      total++;
+      times.push(at);
+      busiest = Math.max(busiest, trailing(at));
+    },
+    waitMs() {
+      const at = now();
+      const keep = Math.max(budget - step, 0);
+      if (trailing(at) <= keep) return 0;
+      // The (n - keep)th oldest must age out of the span.
+      return times[times.length - keep - 1] + span - at;
+    },
+    /** Requests noted, and the most of them in one trailing window. */
+    summary: () => ({ total, busiest }),
+  };
+}
