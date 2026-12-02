@@ -23,10 +23,18 @@ overrides:
   # GHSA-h7mg-cq63-vhpq), css helper escaping (GHSA-3gg2-335m-rxc6); the MCP
   # SDK's copy too, though it only runs over stdio.
   'hono@>=4.0.0 <4.13.16': 4.13.16
-  # The OpenAPI generator's glob matcher (GHSA-g3hv-75wg-m249), for this Redocly
-  # release only: 11.x is not callable from CommonJS, and Redocly's only call
-  # matches remote-$ref header rules, which the protocol config does not use.
-  '@redocly/openapi-core@1.34.19>minimatch': 11.0.3
+  # The OpenAPI generator's glob matcher (GHSA-g3hv-75wg-m249, and quadratic
+  # compile time for long wildcard patterns, GHSA-cf2h-pxjq-68xw), for this
+  # Redocly release only: 11.x is not callable from CommonJS, and Redocly's
+  # only call matches remote-$ref header rules, which the protocol config does
+  # not use.
+  '@redocly/openapi-core@1.34.19>minimatch': 11.0.9
+  # Convex's Node transport (GHSA-37g9-w4hg-h9qr, ws below 8.23.0); the
+  # dashboard uses the browser's own WebSocket.
+  'ws@>=8.0.0 <8.23.0': 8.23.1
+  # Tailwind's native-binary package unpacks with it at install
+  # (GHSA-25mm-r35j-6hgm, tar 7.5.22 and later 7.x; fixed only in 8.x).
+  '@tailwindcss/oxide>tar': 8.0.4
 
 auditConfig:
   ignoreGhsas:
