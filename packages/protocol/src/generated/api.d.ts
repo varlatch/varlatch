@@ -4923,6 +4923,7 @@ export interface components {
             projectId: string;
             environmentId: string;
             connectionId: string;
+            /** @description The canonical destination. A Coolify application Target may hold runtimeOnly and buildOnly (comma-separated env keys), which only the server writes: a variable Varlatch creates, or creates again, is sent as runtime-only (is_buildtime false, is_runtime true) or build-only (the reverse); a name in neither gets Coolify's default. A Coolify instance that has only the older is_build_time flag is sent that flag alone, and still makes a build-time variable available at runtime. */
             destination: {
                 [key: string]: string;
             };
@@ -10767,7 +10768,7 @@ export interface operations {
             content: {
                 "application/json": {
                     connectionId: string;
-                    /** @description Adapter-specific canonical destination. github-actions: repo [+ environment]. coolify: exactly one of applicationUuid or serviceUuid (a service: a Compose stack whose variables reach all of its containers; it takes no options, refuses the names Coolify sets itself, and its redeploy restarts the whole stack). An application takes per-target options that never enter the destination identity: buildTime ("true"|"false": mark the keys Varlatch manages as available at build time; absent keeps Coolify's default for new keys and each existing key's own flag), deployAction ("deploy" (default): forced rebuild, the only action that re-bakes build-time values; "restart": recreate the container with the current runtime env only), platformExpands (a list, or a comma-separated string, of env keys whose values Coolify resolves as one of its own variables: stored neither literal nor multiline, so {{team.X}} and $VAR are Coolify's to interpret; every other name is stored literal; at most 100; ADR-0031 amendment 2026-10-22), and runtimeOnly and buildOnly (each a list, or a comma-separated string, of env keys, at most 500, never the same name in both, and neither with buildTime: a key Varlatch creates, or creates again after it was deleted in Coolify, is available at runtime only or at build time only; a name in neither gets Coolify's default, both; an existing key keeps its own flags). convex: no fields (the Connection's deployment URL is the destination). */
+                    /** @description Adapter-specific canonical destination. github-actions: repo [+ environment]. coolify: exactly one of applicationUuid or serviceUuid (a service: a Compose stack whose variables reach all of its containers; it takes no options, refuses the names Coolify sets itself, and its redeploy restarts the whole stack). An application takes per-target options that never enter the destination identity: buildTime ("true"|"false": mark the keys Varlatch manages as available at build time; absent keeps Coolify's default for new keys and each existing key's own flag), deployAction ("deploy" (default): forced rebuild, the only action that re-bakes build-time values; "restart": recreate the container with the current runtime env only), platformExpands (a list, or a comma-separated string, of env keys whose values Coolify resolves as one of its own variables: stored neither literal nor multiline, so {{team.X}} and $VAR are Coolify's to interpret; every other name is stored literal; at most 100; ADR-0031 amendment 2026-10-22). runtimeOnly and buildOnly are reserved: a request that gives either is refused in this release. convex: no fields (the Connection's deployment URL is the destination). */
                     destination: {
                         [key: string]: unknown;
                     };
@@ -10873,7 +10874,7 @@ export interface operations {
                 "application/json": {
                     expectedVersion: components["schemas"]["EntityVersion"];
                     connectionId?: string;
-                    /** @description The whole destination, as createSyncTarget takes it. A Coolify application's runtimeOnly and buildOnly that it does not mention are kept from the stored destination; give one to change it, an empty list to clear it. A service destination has neither. */
+                    /** @description The whole destination, as createSyncTarget takes it. runtimeOnly and buildOnly cannot be set or changed in this release: a destination that gives either is refused, unless it gives back the stored value unchanged. A stored value it does not mention is kept. */
                     destination?: {
                         [key: string]: unknown;
                     };

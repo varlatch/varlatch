@@ -127,7 +127,9 @@ func createFlags(style string, buildTime *bool, expands bool, exp exposure) Obje
 		}
 		return o
 	}
-	// The legacy vocabulary has only the build-time flag.
+	// The legacy vocabulary has only the build-time flag, and such a
+	// Coolify puts a build-time variable in the runtime environment too:
+	// build-only is build-time there. An omitted flag is false.
 	o := Object{{"is_literal", literal}}
 	switch {
 	case buildTime != nil:

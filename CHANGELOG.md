@@ -7,38 +7,32 @@ fixes.
 
 ## Unreleased
 
-Coolify application Targets can keep each variable's build-time and
-runtime exposure, so a variable Varlatch creates again after it was
-deleted in Coolify comes back as it was. This release is rollback-safe: a
-0.55.0 server still opens its database.
+Groundwork for Coolify application Targets that keep each variable's
+build-time and runtime exposure. This release is rollback-safe: a 0.55.0
+server still opens its database.
 
 ### API
 
-- A Coolify application Target's destination takes two new options,
-  `runtimeOnly` and `buildOnly`: each a list, or a comma-separated string,
-  of variable names (at most 500 each). A variable Varlatch creates in
-  Coolify is then available at runtime only, or at build time only, and a
-  name in neither is created with Coolify's default (both), as before.
-  Existing variables keep their own flags. A name cannot be in both, the
-  options cannot be combined with `buildTime`, and a Coolify service or a
-  GitHub repository refuses them. The dashboard and the CLI do not set
-  them yet: clients set them through the API.
-- `PATCH .../sync-targets/{target}` keeps `runtimeOnly` and `buildOnly`
-  when its `destination` does not mention them. Give one to change it, or
-  an empty list to clear it. A change of destination to a Coolify service
-  drops them.
-- `sync.target_created` and `sync.target_updated` name the options in
-  their metadata when they are set, as they do `platformExpands`.
+- A Coolify application Target's destination may hold two new options,
+  `runtimeOnly` and `buildOnly`, which only the server writes in this
+  release: a create or update request that gives either is refused with
+  `VALIDATION_FAILED` (an update may give back the stored value
+  unchanged). `GET` answers them when a Target holds them.
 
 ### Server
 
+- When a Target holds the options, a variable Varlatch creates in Coolify,
+  including one it creates again after it was deleted there, is sent as
+  runtime-only or build-only; a name in neither gets Coolify's default
+  (both), as before, and existing variables keep their own flags. A Coolify
+  instance that only has the older `is_build_time` flag is sent that flag
+  alone, and still makes a build-time variable available at runtime.
+- Every path that touches a Target keeps the options: an update that does
+  not mention them, a Connection re-point, a credential replacement,
+  pause, resume, revoke, a backup restore, and the migration manifest.
 - **Database schema version 12, rollback-safe** (compatible from 11): a
-  marker with no table change. From it on, every path that touches a
-  Target keeps the options: a destination edit, a Connection re-point, a
-  credential replacement, pause, resume, revoke, a backup restore, and a
-  migration from the TypeScript server. A 0.55.0 server still opens the
-  database; it ignores the options, and creates a missing variable with
-  Coolify's default exposure, as it does today.
+  marker with no table change, so a later release that relies on the
+  options can require it.
 
 ## 0.55.0 (2026-12-02)
 
