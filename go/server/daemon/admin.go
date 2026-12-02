@@ -241,12 +241,21 @@ func admin(args []string, stdout, stderr io.Writer) int {
 	}
 	// Read any one-time --read-credentials-file as root before becomeOwner
 	// drops privileges, then strip the flag so the daemon receives only the
-	// credentials over the control socket for this single call.
-	var readCreds *backup.Credentials
+	// credentials over the control socket for this single call. A command
+	// that may hold a read key (read here, or asked for on the terminal)
+	// first keeps itself out of core dumps, whoever runs it: root, the
+	// service's user, with a data directory that is root's.
+	var readCreds *backup.ReadKey
 	if sub == "backup" && len(rest) > 0 && (rest[0] == "verify-remote" || rest[0] == "run") {
 		credFile, stripped := stripBackupReadCredsFlag(rest)
+		if credFile != "" || rest[0] == "verify-remote" {
+			if err := guardSecretsHook(); err != nil {
+				fmt.Fprintf(stderr, "varlatchd admin backup %s: cannot keep the read key out of core dumps (%v); nothing was read\n", rest[0], err)
+				return ExitFailure
+			}
+		}
 		if credFile != "" {
-			c, err := backup.ReadPrivateCredentials(credFile)
+			c, err := readPrivateCredentials(credFile)
 			if err != nil {
 				fmt.Fprintf(stderr, "varlatchd admin backup %s: %s\n", rest[0], err.Error())
 				return ExitFailure
@@ -336,6 +345,13 @@ func admin(args []string, stdout, stderr io.Writer) int {
 // adminAsRoot is whether admin runs as root (never on Windows, where
 // os.Geteuid is -1); a variable so the tests can be root.
 var adminAsRoot = func() bool { return os.Geteuid() == 0 }
+
+// Replaced in tests: what keeps a read key out of core dumps, and what
+// reads a read credentials file.
+var (
+	guardSecretsHook       = guardSecrets
+	readPrivateCredentials = backup.ReadPrivateCredentials
+)
 
 func adminUsage(stderr io.Writer, msg string) int {
 	fmt.Fprintf(stderr, "varlatchd admin: %s\nUsage: varlatchd admin bootstrap [--cli-credential] [--name <name>] [--revoke-unused] | varlatchd admin bootstrap-status | "+
@@ -524,7 +540,7 @@ func runHost(ctx context.Context, env *hostEnv, args []string, stdout, stderr io
 	return runHostWith(ctx, env, args, nil, stdout, stderr)
 }
 
-func runHostWith(ctx context.Context, env *hostEnv, args []string, readCreds *backup.Credentials, stdout, stderr io.Writer) int {
+func runHostWith(ctx context.Context, env *hostEnv, args []string, readCreds *backup.ReadKey, stdout, stderr io.Writer) int {
 	sub, rest := args[0], args[1:]
 	// The node's handoff commands write no installation data, and run under
 	// the migration's gate, which they are part of.

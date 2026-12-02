@@ -1335,10 +1335,18 @@ daemon's maintenance admission and its one backup at a time.
     kept after local retention removes its archive, since the copy in the
     bucket and its Root KEK version remain. `getInstallationBackups`
     answers them, newest first, with `backupStatus`'s warnings, including
-    a warning naming `varlatch admin backup verify-remote` while delivered
-    archives have never had a remote copy checked (doctor reports it as an
+    a warning naming `varlatch admin backup verify-remote` while the live
+    database's archives delivered to the configured destination have never
+    had a remote copy checked (a check of an earlier database's archive or
+    of another destination's copy does not count; doctor reports it as an
     advisory failure in `backups.status`; `TestUpload`,
-    `TestRemoteCopyUnchecked`);
+    `TestRemoteCopyUnchecked`,
+    `TestStatusRemoteWarningIsScopedToLifecycleAndDestination`). A remote
+    check records what it found about the copy (a pass, a failed check, a
+    copy not there) in the record's existing `delivery.remoteVerification`
+    member, and nothing for a refused key, a network failure, too little
+    space or a stop, so the records keep the shape the previous release
+    reads (`TestRemoteCheckRecordsStayReadableByTheRollbackRelease`);
   - `backups/.work-<archive id>/`, a run's temporary files, and
     `backups/<archive id>.vltbak.<hex>.partial`, a sealing in progress;
     both are removed by the next run if a run was killed, as is a killed

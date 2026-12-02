@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -398,9 +399,29 @@ func (r *Run) runVarlatchdInteractive(form adminForm, args []string, config stri
 	if err != nil {
 		return Fail(prefix+": could not run "+path+": "+err.Error(), ExitUnavailable)
 	}
+	// While varlatchd asks on the terminal, an interrupt is varlatchd's to
+	// handle: it gets the terminal's own (the same process group), and any
+	// sent to this process is passed on. It restores the terminal before it
+	// ends, and this process waits for that, so the shell never gets the
+	// terminal back with echo off.
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, interruptingSignals...)
+	defer signal.Stop(sigs)
 	if err := cmd.Start(); err != nil {
 		return Fail(prefix+": could not run "+path+": "+err.Error(), ExitUnavailable)
 	}
+	forwarding := make(chan struct{})
+	defer close(forwarding)
+	go func() {
+		for {
+			select {
+			case sig := <-sigs:
+				forwardSignal(cmd.Process, sig)
+			case <-forwarding:
+				return
+			}
+		}
+	}()
 	errDone := make(chan error, 1)
 	go func() {
 		buf := make([]byte, 4096)
@@ -425,7 +446,7 @@ func (r *Run) runVarlatchdInteractive(form adminForm, args []string, config stri
 		if !errors.As(waitErr, &exit) {
 			return Fail(prefix+": could not run "+path+": "+waitErr.Error(), ExitUnavailable)
 		}
-		if code = exit.ExitCode(); code < 0 {
+		if code = exitStatus(exit.ProcessState); code < 0 {
 			code = ExitFailure
 		}
 	}

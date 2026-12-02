@@ -879,7 +879,13 @@ func backupsStatus(in Inputs) Check {
 			life.Since = t
 		}
 	}
-	st, err := backup.ReadStatusFor(cfg.DataDir, in.Now(), life)
+	// The remote check that counts is of this database's copies at the
+	// configured destination.
+	destination := ""
+	if cfg.BackupDestinationsFile != "" {
+		destination = cfg.BackupDestination
+	}
+	st, err := backup.ReadStatusAt(cfg.DataDir, in.Now(), life, destination)
 	if err != nil {
 		if errors.Is(err, fs.ErrPermission) {
 			c.Status, c.Detail, c.Remedy = Unknown, "the backups' status cannot be read by this user", "Run doctor as root: sudo varlatch doctor"

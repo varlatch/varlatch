@@ -3,11 +3,13 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -168,35 +170,135 @@ func ReadCredentials(path string) (Credentials, error) {
 	return ParseCredentials(raw)
 }
 
+// ReadKey is a bucket key given for one call only (a remote check's read
+// key, never kept on the host), held in byte slices its holder owns and
+// wipes with Clear. The guarantee is best effort: the copies the Go runtime
+// and the S3 SDK make while they sign requests (as strings) are beyond its
+// reach, and go when the garbage collector reuses their memory.
+type ReadKey struct {
+	AccessKeyID     []byte `json:"accessKeyId"`
+	SecretAccessKey []byte `json:"secretAccessKey"`
+	SessionToken    []byte `json:"sessionToken,omitempty"`
+}
+
+// Clear overwrites the key's bytes with zeros and drops them.
+func (k *ReadKey) Clear() {
+	if k == nil {
+		return
+	}
+	clear(k.AccessKeyID)
+	clear(k.SecretAccessKey)
+	clear(k.SessionToken)
+	k.AccessKeyID, k.SecretAccessKey, k.SessionToken = nil, nil, nil
+}
+
+// Valid is whether the key has an ID and a secret.
+func (k *ReadKey) Valid() bool {
+	return k != nil && len(k.AccessKeyID) > 0 && len(k.SecretAccessKey) > 0
+}
+
+// errReadKey says a read key is not valid, never what it holds.
+var errReadKey = &Error{"The read credentials are not valid: a JSON object with accessKeyId and secretAccessKey (and optionally sessionToken) is needed"}
+
+// ParseReadKey decodes a credentials JSON object (the shape of a
+// destination's write credentials) into a ReadKey whose slices the caller
+// owns. raw is not kept. No error includes raw's text.
+func ParseReadKey(raw []byte) (ReadKey, error) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return ReadKey{}, errReadKey
+	}
+	defer func() {
+		for _, v := range fields {
+			clear(v)
+		}
+	}()
+	var k ReadKey
+	for name, v := range fields {
+		var dst *[]byte
+		switch name {
+		case "accessKeyId":
+			dst = &k.AccessKeyID
+		case "secretAccessKey":
+			dst = &k.SecretAccessKey
+		case "sessionToken":
+			dst = &k.SessionToken
+		default:
+			k.Clear()
+			return ReadKey{}, errReadKey
+		}
+		b, ok := jsonStringBytes(v)
+		if !ok {
+			k.Clear()
+			return ReadKey{}, errReadKey
+		}
+		*dst = b
+	}
+	if !k.Valid() {
+		k.Clear()
+		return ReadKey{}, errReadKey
+	}
+	return k, nil
+}
+
+// jsonStringBytes is the value of the JSON string v in a new slice. One
+// without escapes (every key a store issues) is copied byte for byte;
+// one with escapes goes through encoding/json, whose string copy is beyond
+// Clear's reach.
+func jsonStringBytes(v json.RawMessage) ([]byte, bool) {
+	if len(v) < 2 || v[0] != '"' || v[len(v)-1] != '"' {
+		return nil, false
+	}
+	inner := v[1 : len(v)-1]
+	if !bytes.ContainsAny(inner, "\\\"") {
+		for _, c := range inner {
+			if c < 0x20 {
+				return nil, false
+			}
+		}
+		return bytes.Clone(inner), true
+	}
+	var s string
+	if json.Unmarshal(v, &s) != nil {
+		return nil, false
+	}
+	return []byte(s), true
+}
+
 // ReadPrivateCredentials reads a one-time read credentials file supplied on
 // the command line: opened non-blockingly so a FIFO cannot block, judged by
 // fstat to be a regular file not accessible to group or others on Unix, and
-// bounded to MaxCredentialsBytes.
-func ReadPrivateCredentials(path string) (Credentials, error) {
+// bounded to MaxCredentialsBytes. The file's bytes are wiped once parsed.
+func ReadPrivateCredentials(path string) (ReadKey, error) {
 	f, err := openCredentialsNoBlock(path)
 	if err != nil {
-		return Credentials{}, err
+		return ReadKey{}, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return Credentials{}, err
+		return ReadKey{}, err
 	}
 	if why := privateCredentialsModeProblem(path, info); why != "" {
-		return Credentials{}, &Error{why}
+		return ReadKey{}, &Error{why}
 	}
 	if info.Size() > MaxCredentialsBytes {
-		return Credentials{}, &Error{fmt.Sprintf("The read credentials file %s is larger than %d bytes", path, MaxCredentialsBytes)}
+		return ReadKey{}, &Error{fmt.Sprintf("The read credentials file %s is larger than %d bytes", path, MaxCredentialsBytes)}
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, MaxCredentialsBytes+1))
+	raw := make([]byte, MaxCredentialsBytes+1)
 	defer clear(raw)
+	n, err := io.ReadFull(f, raw)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return ReadKey{}, err
+	}
+	if n > MaxCredentialsBytes {
+		return ReadKey{}, &Error{fmt.Sprintf("The read credentials file %s is larger than %d bytes", path, MaxCredentialsBytes)}
+	}
+	k, err := ParseReadKey(raw[:n])
 	if err != nil {
-		return Credentials{}, err
+		return ReadKey{}, &Error{fmt.Sprintf("The read credentials file %s is not valid: a JSON object with accessKeyId and secretAccessKey is needed", path)}
 	}
-	if len(raw) > MaxCredentialsBytes {
-		return Credentials{}, &Error{fmt.Sprintf("The read credentials file %s is larger than %d bytes", path, MaxCredentialsBytes)}
-	}
-	return ParseCredentials(raw)
+	return k, nil
 }
 
 // ObjectKey is an archive's object name: the prefix, with one slash, and
@@ -247,6 +349,21 @@ func NewClient(d Destination, c Credentials, client *http.Client, opts ...Client
 	for _, opt := range opts {
 		opt(&o)
 	}
+	return &Client{s3: s3.New(o), bucket: d.Bucket}
+}
+
+// NewReadClient is NewClient with a read key given for one call. The
+// signer reads k each time it signs: once k is cleared, the client signs
+// with nothing.
+func NewReadClient(d Destination, k *ReadKey, client *http.Client, opts ...ClientOption) *Client {
+	c := NewClient(d, Credentials{}, client, opts...)
+	o := c.s3.Options()
+	o.Credentials = aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+		if !k.Valid() {
+			return aws.Credentials{}, &Error{"The read key was cleared"}
+		}
+		return aws.Credentials{AccessKeyID: string(k.AccessKeyID), SecretAccessKey: string(k.SecretAccessKey), SessionToken: string(k.SessionToken), Source: "varlatch-read-key"}, nil
+	})
 	return &Client{s3: s3.New(o), bucket: d.Bucket}
 }
 
@@ -333,19 +450,65 @@ func md5Of(r io.Reader) (string, error) {
 // Download writes the object at key to output, a new file (mode 0600);
 // returns the object's version.
 func (c *Client) Download(ctx context.Context, key, output string) (string, error) {
-	return c.DownloadMax(ctx, key, output, MaxBytes+1<<20)
+	return c.DownloadMax(ctx, key, output, MaxArchiveBytes)
+}
+
+// RetrievalError is a download that did not complete, with what the
+// destination's answer says of it.
+type RetrievalError struct {
+	msg string
+	// Missing: the destination answered that the object is not there (HTTP
+	// 404, NoSuchKey or NotFound, the bucket itself found).
+	Missing bool
+	// Refused: the destination refused the key (HTTP 401 or 403, or an S3
+	// code that names the key or its access).
+	Refused bool
+	// OverLimit: the object is larger than the download's limit. Size is
+	// its size when the destination said it, else -1.
+	OverLimit bool
+	Size      int64
+}
+
+func (e *RetrievalError) Error() string { return e.msg }
+
+// refusedCodes are the S3 codes of a key refused.
+var refusedCodes = map[string]bool{
+	"InvalidAccessKeyId": true, "SignatureDoesNotMatch": true, "ExpiredToken": true, "InvalidToken": true,
+	"TokenRefreshRequired": true, "Unauthorized": true, "AccessDenied": true, "AllAccessDisabled": true,
+}
+
+func retrievalError(err error) *RetrievalError {
+	e := &RetrievalError{msg: "Remote archive retrieval failed" + StorageErrorDetail(err), Size: -1}
+	code := ""
+	var api smithy.APIError
+	if errors.As(err, &api) {
+		code = api.ErrorCode()
+	}
+	status := 0
+	var re *awshttp.ResponseError
+	if errors.As(err, &re) {
+		status = re.HTTPStatusCode()
+	}
+	switch {
+	case refusedCodes[code] || status == 401 || status == 403:
+		e.Refused = true
+	case code == "NoSuchKey" || code == "NotFound" || (status == 404 && code != "NoSuchBucket"):
+		e.Missing = true
+	}
+	return e
 }
 
 // DownloadMax is Download of an object of at most max bytes: a larger object
-// is refused before or during transfer and the partial file is removed.
+// is refused before or during transfer and the partial file is removed. A
+// failed retrieval is a *RetrievalError.
 func (c *Client) DownloadMax(ctx context.Context, key, output string, max int64) (string, error) {
 	got, err := c.s3.GetObject(ctx, &s3.GetObjectInput{Bucket: &c.bucket, Key: &key})
 	if err != nil {
-		return "", &Error{"Remote archive retrieval failed" + StorageErrorDetail(err)}
+		return "", retrievalError(err)
 	}
 	defer got.Body.Close()
 	if got.ContentLength != nil && *got.ContentLength > max {
-		return "", &Error{"Remote archive retrieval failed: the object is larger than allowed"}
+		return "", &RetrievalError{msg: fmt.Sprintf("Remote archive retrieval failed: the object is %d bytes, more than the %d allowed", *got.ContentLength, max), OverLimit: true, Size: *got.ContentLength}
 	}
 	out, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -355,12 +518,15 @@ func (c *Client) DownloadMax(ctx context.Context, key, output string, max int64)
 	if err != nil {
 		out.Close()
 		os.Remove(output)
-		return "", &Error{"Remote archive retrieval failed" + StorageErrorDetail(err)}
+		if errors.Is(err, syscall.ENOSPC) {
+			return "", err
+		}
+		return "", retrievalError(err)
 	}
 	if n > max {
 		out.Close()
 		os.Remove(output)
-		return "", &Error{"Remote archive retrieval failed: the object is larger than allowed"}
+		return "", &RetrievalError{msg: fmt.Sprintf("Remote archive retrieval failed: the object is more than the %d bytes allowed", max), OverLimit: true, Size: -1}
 	}
 	if err := out.Close(); err != nil {
 		os.Remove(output)

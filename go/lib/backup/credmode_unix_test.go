@@ -21,10 +21,10 @@ func TestReadCredentialsRefusesFIFOWithoutBlocking(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name string
-		fn   func(string) (Credentials, error)
+		fn   func(string) (any, error)
 	}{
-		{"ReadPrivateCredentials", ReadPrivateCredentials},
-		{"ReadCredentials", ReadCredentials},
+		{"ReadPrivateCredentials", func(p string) (any, error) { return ReadPrivateCredentials(p) }},
+		{"ReadCredentials", func(p string) (any, error) { return ReadCredentials(p) }},
 	} {
 		done := make(chan error, 1)
 		go func() {

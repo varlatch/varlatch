@@ -36,7 +36,7 @@ says how to keep the copies.
 
 ```sh
 sudo varlatch admin backup run            # make, check and deliver a backup now
-sudo varlatch admin backup verify-remote  # download and verify a remote copy
+sudo varlatch admin backup verify-remote --ask  # check a remote copy with a read key
 sudo varlatch admin backup status         # every archive, and the warnings
 ```
 
@@ -202,56 +202,97 @@ newest archive. A bucket on the same disk is no second place.
 ### Verify the remote copy (every 30 days)
 
 Uploading an archive does not prove that the bucket kept it intact and
-readable. Check a remote copy at least every 30 days:
+readable. Check a remote copy at least every 30 days, with a read-only key
+you keep off the host (see [Creating a read-only bucket key](#creating-a-read-only-bucket-key)).
+
+On a host install (the `varlatch` and `varlatchd` binaries on the host, the
+configuration at `/etc/varlatch/varlatchd.conf`):
 
 ```sh
-sudo varlatch admin backup verify-remote
+sudo varlatch admin backup verify-remote --ask
 ```
 
-In a container deployment (Docker or Coolify), run it with an interactive
-terminal inside the container:
+Add `--config <file>` when the configuration is somewhere else, for example
+`sudo varlatch admin backup verify-remote --ask --config /srv/varlatch/varlatchd.conf`.
+
+On an image install (Docker, Compose or Coolify), run it inside the
+container, with an interactive terminal:
 
 ```sh
-docker exec -it <container> varlatchd admin backup verify-remote
+sudo docker exec -it <container> varlatchd admin backup verify-remote --ask
 ```
 
-By default, `verify-remote` checks the newest delivered archive of the live
-database. Pass `--archive <id>` to check a specific archive, and `--json` for
-structured output.
+Inside the container the command finds the container's own configuration;
+add `--config <path inside the container>` only when the container uses a
+custom path. Do not point a host `varlatch` at a container's configuration
+or data directory: the paths, the user and the control socket it names are
+the container's, and the host command would act on the host's view of them.
+Run the container's own `varlatchd admin` with `docker exec` instead.
 
-When your destination uses a write-only key (recommended), supply a separate
-read-only bucket key for that single check:
+By default, `verify-remote` checks the newest archive of the live database
+delivered to the configured destination. Pass `--archive <id>` to check a
+specific archive, and `--json` for structured output. An archive delivered to
+another destination than the configured one is refused before anything is
+asked or downloaded, naming both destinations.
 
-- **Interactive prompt (recommended on a host or container):** when standard
-  input is a terminal and you do not pass `--read-credentials-file`,
-  `verify-remote` checks with one `HEAD` whether the destination's key is
-  upload-only. If it is, or if you pass `--ask`, it prompts for the read key ID
-  and secret without echoing them. Paste them from your password manager.
+Ways to give the read key for that single check:
+
+- **Interactive prompt (recommended):** with `--ask`, on a terminal,
+  `verify-remote` asks for the read key ID and then the secret, with echo off
+  for both. Paste them from your password manager. Without `--ask` (and
+  without `--read-credentials-file`) it asks only when standard input is a
+  terminal and one `HEAD` shows that the destination's own key is
+  upload-only. Ctrl-C, a closed terminal, `SIGTERM` or a suspend (Ctrl-Z)
+  give the terminal back with echo on; after `fg` the question is asked
+  again with echo off.
 - **One-time credentials file:** pass `--read-credentials-file <file>`, using
   the same JSON format as `writeCredentialsFile`. The host command reads the
   file as root before dropping privileges, refusing non-regular files (such as
   FIFOs), files readable or writable by group or others (require `chmod 0600`),
-  and files larger than 16 KiB. Remove the temporary file once the check ends.
+  and files larger than 16 KiB. Remove the file once the check ends.
 - **Together with a fresh backup:**
-  `sudo varlatchd admin backup run --json --verify-remote --read-credentials-file <file>`
-  (or via `varlatch admin backup run`) creates a backup, uploads it with the
-  write key, and verifies the uploaded copy with the read key.
+  `sudo varlatch admin backup run --json --verify-remote --read-credentials-file <file>`
+  (or `varlatchd admin backup run ...` in a container) creates a backup,
+  uploads it with the write key, and verifies the uploaded copy with the read
+  key.
 
 The host command passes the read key to `varlatchd` over its Unix control
-socket for that one call only. `varlatchd` never writes, logs, stores, or
-echoes the read key. Without a read key (for example when the destination's
-key can also read, or non-interactively without `--read-credentials-file`),
-`verify-remote` uses the destination's configured key.
+socket for that one call only. Neither process writes, logs or prints it,
+and before either reads or asks for it the process turns off core dumps for
+itself (and, on Linux, marks itself not dumpable, which also keeps other
+processes of the same user from reading its memory). The key's bytes are
+overwritten once the check ends. This is best effort: copies that the Go
+runtime and the S3 client library make while they sign requests are not
+under Varlatch's control and stay in memory until it is reused. Without a
+read key (when the destination's key can also read, or non-interactively
+without `--read-credentials-file`), `verify-remote` uses the destination's
+configured key.
 
 Before downloading, `varlatchd` checks that the data volume has enough free
-space for the downloaded archive, its decrypted copy, and its unpacked
-database (plus a 64 MiB margin), and refuses before starting a download if not.
-Every attempted remote check is recorded in the archive's status record,
-including failed retrievals (such as 404, a rejected key, or an archive-ID
-mismatch), so `backup status`, the dashboard, and `varlatch doctor` report it.
-While archives have been delivered and no remote copy has been checked yet,
-`backup status` warns and `varlatch doctor` reports an advisory failure until a
-remote check passes.
+space for the downloaded archive, its decrypted copy and its unpacked
+database (plus a 64 MiB margin), and refuses before starting a download if
+not. The free space it found then is the check's budget: no copy larger than
+an archive can be or than half the budget is downloaded, the unpacking stops
+before it starts when the archive's own manifest lists more than the volume
+holds, and the check stops once what it wrote reaches the budget. Its
+temporary files are removed however it ends. A check runs for at most 6
+hours, and stops when the command that started it is interrupted.
+
+What the check found out about the copy is recorded in the archive's status
+record, so `backup status`, the dashboard and `varlatch doctor` report it: a
+pass, a copy that failed a check (integrity, compatibility, Root KEK match,
+or another archive under its name), or a copy that is not at the
+destination (404). What says nothing about the copy is **not** recorded, and
+the command fails with a non-zero exit and the reason: a key the destination
+refuses ("the key cannot read the bucket"), a network or destination error,
+too little free space, or an interrupted check. The archive then keeps the
+result it had (unchecked, if it was never checked).
+
+While archives of the live database have been delivered to the configured
+destination and none of their remote copies was checked, `backup status`
+warns and `varlatch doctor` reports an advisory failure (never a mandatory
+one) until a remote check passes. A check of an earlier database's archive,
+or of a copy at a destination no longer configured, does not clear it.
 
 A bucket behind a private certificate authority needs that authority among
 the [certificates the server trusts](../reference/outbound-policy.md#a-private-certificate-authority).

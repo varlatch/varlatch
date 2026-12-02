@@ -53,6 +53,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/backup"
@@ -168,7 +169,15 @@ func (s *Service) Status() (backup.Status, error) {
 	if err != nil {
 		return backup.Status{}, err
 	}
-	return backup.ReadStatusFor(s.dir, s.o.Now(), life)
+	return backup.ReadStatusAt(s.dir, s.o.Now(), life, s.destinationName())
+}
+
+// destinationName is the configured destination's name, "" when none is.
+func (s *Service) destinationName() string {
+	if !s.HasDestination() {
+		return ""
+	}
+	return s.o.Config.BackupDestination
 }
 
 // lifecycle is the live database's (backup.Lifecycle): its installation
@@ -248,13 +257,46 @@ func (e *SpaceError) Error() string {
 }
 
 // RemoteSpaceError is a data directory without room to download and unpack
-// a remote archive for verification.
+// a remote archive for verification. Stage is when it was found: before
+// the download ("download"), before the archive's components were
+// unpacked ("extract"), or while they were ("budget"). Nothing is
+// recorded: it says nothing of the remote copy.
 type RemoteSpaceError struct {
 	Need, Available int64
+	Stage           string
 }
 
 func (e *RemoteSpaceError) Error() string {
+	switch e.Stage {
+	case "extract":
+		return fmt.Sprintf("The data directory has %s free and unpacking the downloaded copy needs %s (its components, as its manifest lists them); it was not unpacked and nothing was recorded", size(e.Available), size(e.Need))
+	case "budget":
+		return fmt.Sprintf("Verifying the remote copy would write more than the %s the data directory had room for (%s so far); it was stopped and nothing was recorded", size(e.Available), size(e.Need))
+	}
 	return fmt.Sprintf("The data directory has %s free and verifying the remote copy needs %s (the download, its decrypted copy and its unpacked database); no download was started", size(e.Available), size(e.Need))
+}
+
+// RemoteRefusedError is a remote check the destination refused the key
+// for. Nothing is recorded: a key that cannot read says nothing of the
+// copy, and the archive stays unchecked.
+type RemoteRefusedError struct {
+	Err error
+}
+
+func (e *RemoteRefusedError) Error() string {
+	return "the key cannot read the bucket: " + e.Err.Error() + "; nothing was recorded and the archive stays unchecked: run the check with a key that can read the bucket"
+}
+
+func (e *RemoteRefusedError) Unwrap() error { return e.Err }
+
+// WrongDestinationError refuses a remote check of an archive delivered to
+// another destination than the configured one.
+type WrongDestinationError struct {
+	ArchiveID, Delivered, Configured string
+}
+
+func (e *WrongDestinationError) Error() string {
+	return fmt.Sprintf("the archive %s was delivered to the destination %q, but the configured destination is %q: its copy cannot be checked there; nothing was recorded", e.ArchiveID, e.Delivered, e.Configured)
 }
 
 func size(n int64) string {
@@ -745,12 +787,36 @@ func schemaOf(ctx context.Context, path string) (version, compatibleFrom int64, 
 // commits wait for. VerifyRemote's is asked for, and is the copy
 // `varlatch migrate --finish` trusts when it discards the database.
 func (s *Service) verify(ctx context.Context, id, archive string, bek backup.BEK, scratch string, keys *backup.KeyCache, writes bool) (backup.Verification, error) {
+	return s.verifyIn(ctx, id, archive, bek, scratch, keys, writes, nil)
+}
+
+// verifyIn is verify within budget, when it is not nil: the opening stops
+// before it unpacks what the data directory has no room for, and once
+// what it wrote passes the budget; either is returned as an error, never
+// judged as the archive's.
+func (s *Service) verifyIn(ctx context.Context, id, archive string, bek backup.BEK, scratch string, keys *backup.KeyCache, writes bool, budget *remoteBudget) (backup.Verification, error) {
 	v := backup.Verification{TargetRelease: buildinfo.Version}
 	// Every check of an unpaced Open, paced like the sealing, with the key
 	// the sealing derived.
-	o, err := backup.OpenWith(archive, bek, scratch, backup.OpenOptions{Keys: keys, Pace: s.pace(ctx, time.Now())})
-	if err != nil && ctx.Err() != nil {
-		return v, ctx.Err()
+	opts := backup.OpenOptions{Keys: keys, Pace: s.pace(ctx, time.Now())}
+	if budget != nil {
+		paced := opts.Pace
+		var written int64
+		opts.Pace = func(done int64) error {
+			written = done
+			if need := budget.used + done; need > budget.limit {
+				return &RemoteSpaceError{Need: need, Available: budget.limit, Stage: "budget"}
+			}
+			return paced(done)
+		}
+		opts.BeforeExtract = budget.beforeExtract(func() int64 { return written })
+	}
+	o, err := backup.OpenWith(archive, bek, scratch, opts)
+	if err != nil && (ctx.Err() != nil || localFailure(err)) {
+		if ctx.Err() != nil {
+			return v, ctx.Err()
+		}
+		return v, err
 	}
 	if err != nil {
 		s.o.Log.Warn("backup: the archive does not open", "archive", archive, "error", err)
@@ -840,18 +906,33 @@ func (s *Service) HasDestination() bool {
 	return s.o.Config.BackupDestinationsFile != "" && s.o.Config.BackupDestination != ""
 }
 
+// RemoteVerifyTimeout bounds one remote verification: the download, the
+// check and the record. It holds the backup lock and an admission slot
+// meanwhile, which a migration barrier waits for. (A variable for the
+// tests.)
+var RemoteVerifyTimeout = 6 * time.Hour
+
 // RemoteResult is what a remote verification checked and recorded.
 type RemoteResult struct {
 	ArchiveID    string              `json:"archiveId"`
 	Destination  string              `json:"destination"`
 	Verification backup.Verification `json:"verification"`
-	Error        string              `json:"error,omitempty"`
+	// Recorded: the outcome was saved as the archive's remote
+	// verification.
+	Recorded bool   `json:"recorded"`
+	Error    string `json:"error,omitempty"`
 }
 
-// clientWith makes a client for the configured destination using readCreds
+// Passed is whether the copy passed every check.
+func (r RemoteResult) Passed() bool {
+	v := r.Verification
+	return v.Integrity && v.Compatibility && v.KeyMatch
+}
+
+// clientWith makes a client for the configured destination using readKey
 // when non-nil, else the destination's write key (s.client).
-func (s *Service) clientWith(readCreds *backup.Credentials) (*backup.Client, backup.Destination, error) {
-	if readCreds == nil {
+func (s *Service) clientWith(readKey *backup.ReadKey) (*backup.Client, backup.Destination, error) {
+	if readKey == nil {
 		return s.client()
 	}
 	cfg := s.o.Config
@@ -859,13 +940,45 @@ func (s *Service) clientWith(readCreds *backup.Credentials) (*backup.Client, bac
 	if err != nil {
 		return nil, d, err
 	}
-	return backup.NewClient(d, *readCreds, s.o.HTTPClient), d, nil
+	return backup.NewReadClient(d, readKey, s.o.HTTPClient), d, nil
+}
+
+// remoteBudget is the scratch a remote verification may write in the data
+// directory: what was free when it began, less spaceMargin. used is the
+// download's size, once it is known.
+type remoteBudget struct {
+	s     *Service
+	dir   string
+	limit int64
+	used  int64
+}
+
+// beforeExtract refuses to unpack components whose total size, with
+// spaceMargin, the data directory has no room for now, or that would
+// take the verification past its budget.
+func (b *remoteBudget) beforeExtract(written func() int64) func(total int64) error {
+	return func(total int64) error {
+		avail, err := b.s.o.FreeSpace(b.dir)
+		if err != nil {
+			return fmt.Errorf("cannot read the data directory's free space: %w", err)
+		}
+		if need := total + spaceMargin; need > avail {
+			return &RemoteSpaceError{Need: need, Available: avail, Stage: "extract"}
+		}
+		if need := b.used + written() + total; need > b.limit {
+			return &RemoteSpaceError{Need: need, Available: b.limit, Stage: "budget"}
+		}
+		return nil
+	}
 }
 
 // checkRemoteSpace checks that the data volume has room for the downloaded
-// archive, its decrypted pack and its unpacked database, and returns the
-// maximum download size that fits within that headroom.
-func (s *Service) checkRemoteSpace(backupsDir, id string, record *backup.StatusRecord) (int64, error) {
+// archive, its decrypted pack and its unpacked database (as far as the
+// record and the files here tell), and returns the verification's budget.
+// An old record without capture statistics and with its local archive gone
+// is estimated from today's database: the budget and the check before
+// unpacking (remoteBudget) catch a copy larger than that.
+func (s *Service) checkRemoteSpace(backupsDir, id string, record *backup.StatusRecord) (*remoteBudget, error) {
 	var dbBytes int64
 	for _, suffix := range []string{"", "-wal"} {
 		if st, err := os.Stat(s.o.Config.DatabasePath() + suffix); err == nil {
@@ -891,14 +1004,21 @@ func (s *Service) checkRemoteSpace(backupsDir, id string, record *backup.StatusR
 	}
 	avail, err := s.o.FreeSpace(backupsDir)
 	if err != nil {
-		return 0, fmt.Errorf("cannot read the data directory's free space: %w", err)
+		return nil, fmt.Errorf("cannot read the data directory's free space: %w", err)
 	}
 	need := RequiredRemoteSpace(downloadEst, unpackedEst)
 	if avail < need {
-		return 0, &RemoteSpaceError{Need: need, Available: avail}
+		return nil, &RemoteSpaceError{Need: need, Available: avail, Stage: "download"}
 	}
-	headroom := (avail - unpackedEst - spaceMargin) / 2
-	return min(int64(backup.MaxBytes+1<<20), headroom), nil
+	return &remoteBudget{s: s, dir: backupsDir, limit: avail - spaceMargin}, nil
+}
+
+// localFailure is whether err is this host's (no room, or a budget
+// reached) rather than anything the remote copy is: such a failure is
+// never recorded as the copy's.
+func localFailure(err error) bool {
+	var space *RemoteSpaceError
+	return errors.As(err, &space) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
 }
 
 // VerifyRemote downloads the archive id's uploaded copy from the
@@ -911,13 +1031,17 @@ func (s *Service) VerifyRemote(ctx context.Context, id string) (backup.Verificat
 }
 
 // VerifyRemoteWith downloads the archive id's uploaded copy (or, when id is
-// empty, the newest delivered archive of the live database's lifecycle)
-// from the configured destination using readCreds (or the destination's
-// write key when readCreds is nil), checks it as VerifyRemote does, and
-// records every outcome -- including failed retrievals -- in the archive's
-// status record. It runs as its own admitted work under maintenance
-// admission and checks free space before downloading.
-func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readCreds *backup.Credentials) (RemoteResult, error) {
+// empty, the newest archive of the live database's lifecycle delivered to
+// the configured destination) using readKey (or the destination's write
+// key when readKey is nil), checks it as VerifyRemote does, and records
+// what the copy turned out to be: checked, wrong, or not there. What says
+// nothing of the copy is not recorded, and the archive keeps its earlier
+// remote verification: a key the destination refuses, a network or
+// destination failure, no room on this host, a stop. An archive delivered
+// to another destination is refused before anything is fetched. It runs as
+// its own admitted work under maintenance admission, holds the backup lock,
+// and ends within RemoteVerifyTimeout or when ctx ends.
+func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readKey *backup.ReadKey) (RemoteResult, error) {
 	if !s.HasDestination() {
 		return RemoteResult{}, ErrNoDestination
 	}
@@ -936,6 +1060,9 @@ func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readCreds *ba
 		}
 		defer leave()
 	}
+	ctx, cancel := context.WithTimeout(ctx, RemoteVerifyTimeout)
+	defer cancel()
+	configured := s.o.Config.BackupDestination
 	life, err := s.lifecycle(ctx)
 	if err != nil {
 		return RemoteResult{}, err
@@ -948,8 +1075,9 @@ func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readCreds *ba
 	if id == "" {
 		live := life.At(s.o.Now())
 		for i := range st.Archives { // newest first
-			if live.Holds(st.Archives[i]) && st.Archives[i].Delivery != nil {
-				record = &st.Archives[i]
+			a := &st.Archives[i]
+			if live.Holds(*a) && a.Delivery != nil && a.Delivery.Destination == configured {
+				record = a
 				id = record.ArchiveID
 				break
 			}
@@ -967,13 +1095,16 @@ func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readCreds *ba
 		if record == nil || record.Delivery == nil {
 			return RemoteResult{}, fmt.Errorf("the archive %s has no recorded upload: there is no remote copy to verify", id)
 		}
+		if record.Delivery.Destination != configured {
+			return RemoteResult{}, &WrongDestinationError{ArchiveID: id, Delivered: record.Delivery.Destination, Configured: configured}
+		}
 	}
 	bek, err := s.bek()
 	if err != nil {
 		return RemoteResult{}, err
 	}
 	defer bek.Clear()
-	client, d, err := s.clientWith(readCreds)
+	client, d, err := s.clientWith(readKey)
 	if err != nil {
 		return RemoteResult{}, err
 	}
@@ -985,7 +1116,7 @@ func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readCreds *ba
 	if err := os.MkdirAll(backupsDir, 0o700); err != nil {
 		return RemoteResult{}, err
 	}
-	maxDownload, err := s.checkRemoteSpace(backupsDir, id, record)
+	budget, err := s.checkRemoteSpace(backupsDir, id, record)
 	if err != nil {
 		return RemoteResult{}, err
 	}
@@ -996,30 +1127,60 @@ func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readCreds *ba
 	}
 	defer os.RemoveAll(work)
 	res := RemoteResult{ArchiveID: id, Destination: record.Delivery.Destination}
+	// record saves v as the copy's remote verification.
+	save := func(v backup.Verification, cause error) (RemoteResult, error) {
+		record.Delivery.RemoteVerification = &v
+		res.Verification = v
+		if cause != nil {
+			res.Error = cause.Error()
+		}
+		if err := backup.SaveStatus(s.dir, *record); err != nil {
+			if cause != nil {
+				return res, fmt.Errorf("%w (and the result could not be recorded: %v)", cause, err)
+			}
+			return res, fmt.Errorf("the archive %s's remote copy was checked, but the result could not be recorded: %w", id, err)
+		}
+		res.Recorded = true
+		return res, cause
+	}
+	// No copy is larger than the format allows; none may take more than the
+	// budget either, whose half the download and its decrypted pack share.
+	maxDownload := min(int64(backup.MaxArchiveBytes), budget.limit/2)
 	downloaded := filepath.Join(work, id+".vltbak")
 	if _, err := client.DownloadMax(ctx, key, downloaded, maxDownload); err != nil {
 		if ctx.Err() != nil {
 			return RemoteResult{}, ctx.Err()
 		}
-		v := backup.Verification{TargetRelease: buildinfo.Version, CheckedAt: iso(s.o.Now())}
-		record.Delivery.RemoteVerification = &v
-		res.Verification = v
-		res.Error = err.Error()
-		if saveErr := backup.SaveStatus(s.dir, *record); saveErr != nil {
-			return res, fmt.Errorf("%w (and the failed remote check could not be recorded: %v)", err, saveErr)
+		var rerr *backup.RetrievalError
+		if !errors.As(err, &rerr) {
+			return RemoteResult{}, err
 		}
-		return res, err
+		switch {
+		case rerr.Refused:
+			return RemoteResult{}, &RemoteRefusedError{Err: rerr}
+		case rerr.Missing:
+			return save(backup.Verification{TargetRelease: buildinfo.Version, CheckedAt: iso(s.o.Now())}, err)
+		case rerr.OverLimit && (rerr.Size > backup.MaxArchiveBytes || rerr.Size < 0 && maxDownload == backup.MaxArchiveBytes):
+			// Larger than any archive can be: no archive at all.
+			return save(backup.Verification{TargetRelease: buildinfo.Version, CheckedAt: iso(s.o.Now())}, err)
+		case rerr.OverLimit:
+			need := rerr.Size
+			if need < 0 {
+				need = maxDownload + 1
+			}
+			return RemoteResult{}, &RemoteSpaceError{Need: 2*need + spaceMargin, Available: budget.limit + spaceMargin, Stage: "download"}
+		}
+		return RemoteResult{}, err
 	}
-	v, err := s.verify(ctx, id, downloaded, bek, work, &backup.KeyCache{}, true)
+	if fi, err := os.Stat(downloaded); err == nil {
+		budget.used = fi.Size()
+	}
+	v, err := s.verifyIn(ctx, id, downloaded, bek, work, &backup.KeyCache{}, true, budget)
 	if err != nil {
 		return RemoteResult{}, err
 	}
-	record.Delivery.RemoteVerification = &v
-	res.Verification = v
-	if err := backup.SaveStatus(s.dir, *record); err != nil {
-		return res, fmt.Errorf("the archive %s's remote copy was verified, but the result could not be recorded: %w", id, err)
-	}
-	return res, nil
+	// A failed check is an answer, as VerifyRemote's: res.Passed says it.
+	return save(v, nil)
 }
 
 // retain keeps the newest backup_keep of Go's own archives (by their status

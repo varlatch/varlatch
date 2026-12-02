@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +26,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/server/backups"
+	"github.com/varlatch/varlatch/go/server/config"
 )
 
 var archiveCreated = regexp.MustCompile(`^Archive created: (\S+) \(([0-9a-f-]{36})\)\nSnapshot \d+\.\d s, sealing \d+\.\d s, \d+\.\d MiB sealed as \d+\.\d MiB; checks: integrity true, compatibility true, Root KEK match true\.\n$`)
@@ -265,6 +268,8 @@ type daemonAuthS3 struct {
 	objects  map[string][]byte
 	writeKey string
 	readKey  string
+	// onGet, when set, is called on each GET (to hold one).
+	onGet func(*http.Request)
 }
 
 func (s *daemonAuthS3) callerKey(r *http.Request) string {
@@ -304,7 +309,11 @@ func (s *daemonAuthS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Lock()
 		b, ok := s.objects[r.URL.Path]
+		hook := s.onGet
 		s.mu.Unlock()
+		if hook != nil && r.Method == http.MethodGet {
+			hook(r)
+		}
 		if !ok {
 			w.WriteHeader(404)
 			_, _ = io.WriteString(w, `<?xml version="1.0"?><Error><Code>NoSuchKey</Code><Message>missing</Message></Error>`)
@@ -396,18 +405,42 @@ func TestBackupVerifyRemoteCommand(t *testing.T) {
 		t.Fatalf("status before verify-remote: %d %q %q", code, out, errOut)
 	}
 
-	// Non-interactive verify-remote without read credentials uses write key
-	// (upload-only): fails cleanly, prints JSON result, and records failure.
+	// Non-interactive verify-remote without read credentials uses the write
+	// key (upload-only): the destination refuses it, the command fails
+	// loudly, and nothing is recorded (the archive stays unchecked).
 	code, out, errOut = runAdmin(t, "backup", "verify-remote", "--json", "--config", in.conf)
 	noLeak("verify-remote upload-only", out, errOut)
-	var rem backups.RemoteResult
-	if code != ExitFailure || json.Unmarshal([]byte(out), &rem) != nil || rem.ArchiveID != runRes.ArchiveID || rem.Verification.Integrity || rem.Error == "" {
+	if code != ExitFailure || out != "" || !strings.Contains(errOut, "the key cannot read the bucket") || !strings.Contains(errOut, "nothing was recorded") {
 		t.Fatalf("verify-remote with upload-only key: %d %q %q", code, out, errOut)
 	}
 	code, out, _ = runAdmin(t, "backup", "status", "--config", in.conf)
-	if code != ExitOK || json.Unmarshal([]byte(out), &st) != nil || !slices.Contains(st.Warnings, "Remote copy of "+runRes.ArchiveID+" failed retrieval and verification") {
-		t.Fatalf("status after upload-only failure: %d %+v", code, st.Warnings)
+	if code != ExitOK || json.Unmarshal([]byte(out), &st) != nil || !slices.Contains(st.Warnings, backup.NoRemoteCheckYet) {
+		t.Fatalf("status after upload-only refusal: %d %+v", code, st.Warnings)
 	}
+	// Root KEK rotation's gate reads the delivery as before: unchecked, so
+	// delivered.
+	gateCfg := &config.Config{DataDir: in.data, BackupDestinationsFile: destFile, BackupDestination: "offsite"}
+	keyVersion := st.Archives[0].RequiredKeyVersions[0]
+	if _, delivered, err := hasVerifiedArchiveForVersion(gateCfg, "", keyVersion); err != nil || !delivered {
+		t.Fatalf("KEK rotation gate after a refused key: %t %v", delivered, err)
+	}
+	// A copy that is not there is evidence: recorded as a failed check, and
+	// the gate then wants another delivered archive.
+	fake.mu.Lock()
+	saved := maps.Clone(fake.objects)
+	clear(fake.objects)
+	fake.mu.Unlock()
+	code, out, errOut = runAdmin(t, "backup", "verify-remote", "--read-credentials-file", readFile, "--config", in.conf)
+	noLeak("verify-remote missing copy", out, errOut)
+	if code != ExitFailure || !strings.Contains(out, "Remote copy check failed: "+runRes.ArchiveID) || !strings.Contains(out, "the failure was recorded") || !strings.Contains(errOut, "NoSuchKey") {
+		t.Fatalf("verify-remote of a missing copy: %d %q %q", code, out, errOut)
+	}
+	if _, delivered, err := hasVerifiedArchiveForVersion(gateCfg, "", keyVersion); err != nil || delivered {
+		t.Fatalf("KEK rotation gate after a recorded failed check: %t %v", delivered, err)
+	}
+	fake.mu.Lock()
+	maps.Copy(fake.objects, saved)
+	fake.mu.Unlock()
 
 	// Refuse world-readable, group-readable, and FIFO credential files.
 	worldFile := filepath.Join(dir, "world.json")
@@ -437,8 +470,8 @@ func TestBackupVerifyRemoteCommand(t *testing.T) {
 	// clears the warning, and never prints or stores the secret.
 	code, out, errOut = runAdmin(t, "backup", "verify-remote", "--read-credentials-file", readFile, "--json", "--config", in.conf)
 	noLeak("verify-remote read file", out, errOut)
-	rem = backups.RemoteResult{}
-	if code != ExitOK || json.Unmarshal([]byte(out), &rem) != nil || rem.ArchiveID != runRes.ArchiveID || !rem.Verification.Integrity || !rem.Verification.Compatibility || !rem.Verification.KeyMatch {
+	var rem backups.RemoteResult
+	if code != ExitOK || json.Unmarshal([]byte(out), &rem) != nil || rem.ArchiveID != runRes.ArchiveID || !rem.Passed() || !rem.Recorded {
 		t.Fatalf("verify-remote with read file: %d %q %q", code, out, errOut)
 	}
 	code, out, _ = runAdmin(t, "backup", "status", "--config", in.conf)
@@ -461,8 +494,8 @@ func TestBackupVerifyRemoteCommand(t *testing.T) {
 	}
 
 	// Interactive prompting: --ask without a terminal is refused.
-	origTTY, origPrompt := backupVerifyIsTTY, backupVerifyReadHidden
-	t.Cleanup(func() { backupVerifyIsTTY, backupVerifyReadHidden = origTTY, origPrompt })
+	origTTY, origPrompt := backupVerifyIsTTY, backupVerifyPrompt
+	t.Cleanup(func() { backupVerifyIsTTY, backupVerifyPrompt = origTTY, origPrompt })
 	backupVerifyIsTTY = func(io.Reader) bool { return false }
 	code, out, errOut = runAdmin(t, "backup", "verify-remote", "--ask", "--config", in.conf)
 	if code != ExitFailure || !strings.Contains(errOut, "not a terminal") {
@@ -473,12 +506,9 @@ func TestBackupVerifyRemoteCommand(t *testing.T) {
 	// known to be upload-only (no --ask flag needed).
 	backupVerifyIsTTY = func(io.Reader) bool { return true }
 	var prompts []string
-	backupVerifyReadHidden = func(prompt string, w io.Writer) (string, bool, error) {
-		prompts = append(prompts, prompt)
-		if strings.Contains(prompt, "ID") {
-			return readID, true, nil
-		}
-		return readSecret, true, nil
+	backupVerifyPrompt = func(w io.Writer, asked ...string) ([][]byte, bool, error) {
+		prompts = append(prompts, asked...)
+		return [][]byte{[]byte(readID), []byte(readSecret)}, true, nil
 	}
 	code, out, errOut = runAdmin(t, "backup", "verify-remote", "--config", in.conf)
 	noLeak("interactive auto-prompt", out, errOut)
@@ -507,5 +537,103 @@ func TestBackupVerifyRemoteCommand(t *testing.T) {
 	}
 	if code, _, errOut := runAdmin(t, "maintenance", "end", gate.ID, "--config", in.conf); code != ExitOK {
 		t.Fatalf("maintenance end: %d %q", code, errOut)
+	}
+
+	// The client hangs up mid-download: the check is stopped, records
+	// nothing, and releases the backup lock and its admission slot; the
+	// next backup runs.
+	before, err := os.ReadFile(filepath.Join(in.data, backups.Dir, runRes.ArchiveID+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inGet, getEnded := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	fake.mu.Lock()
+	fake.onGet = func(r *http.Request) {
+		once.Do(func() {
+			close(inGet)
+			<-r.Context().Done() // until the daemon gives up the download
+			close(getEnded)
+		})
+	}
+	fake.mu.Unlock()
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(in.data, ControlSocket), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := json.Marshal(controlRequest{Args: []string{"backup", "verify-remote", "--archive", runRes.ArchiveID},
+		ReadCredentials: &backup.ReadKey{AccessKeyID: []byte(readID), SecretAccessKey: []byte(readSecret)}})
+	if _, err := conn.Write(append(req, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.CloseWrite()
+	select {
+	case <-inGet:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the check never started its download")
+	}
+	_ = conn.Close()
+	select {
+	case <-getEnded:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the check went on after its client hung up")
+	}
+	fake.mu.Lock()
+	fake.onGet = nil
+	fake.mu.Unlock()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		code, out, errOut = runAdmin(t, "backup", "run", "--json", "--config", in.conf)
+		if code == ExitOK || time.Now().After(deadline) || !strings.Contains(errOut, backups.ErrRunning.Error()) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if code != ExitOK {
+		t.Fatalf("the backup after a hung-up check: %d %q %q", code, out, errOut)
+	}
+	if after, _ := os.ReadFile(filepath.Join(in.data, backups.Dir, runRes.ArchiveID+".json")); string(after) != string(before) {
+		t.Errorf("the hung-up check changed the record:\n%s\n%s", before, after)
+	}
+
+	// An archive recorded at another destination is refused before any key
+	// is asked for, and its record is left as it is.
+	var other backup.StatusRecord
+	if err := json.Unmarshal(before, &other); err != nil {
+		t.Fatal(err)
+	}
+	other.Delivery.Destination = "elsewhere"
+	if err := backup.SaveStatus(in.data, other); err != nil {
+		t.Fatal(err)
+	}
+	backupVerifyIsTTY = func(io.Reader) bool { return true }
+	prompts = nil
+	code, out, errOut = runAdmin(t, "backup", "verify-remote", "--ask", "--archive", runRes.ArchiveID, "--config", in.conf)
+	if code != ExitFailure || len(prompts) != 0 || !strings.Contains(errOut, `delivered to the destination "elsewhere"`) || !strings.Contains(errOut, `"offsite"`) {
+		t.Fatalf("another destination: %d %q %q prompts=%q", code, out, errOut, prompts)
+	}
+}
+
+// The words of a remote check's outcome: "verified" only for a copy that
+// passed every check and whose result was saved; every check's own answer
+// shown, and whether it was recorded.
+func TestRemoteResultText(t *testing.T) {
+	pass := backup.Verification{Integrity: true, Compatibility: true, KeyMatch: true}
+	for _, c := range []struct {
+		res  backups.RemoteResult
+		want string
+	}{
+		{backups.RemoteResult{ArchiveID: "a", Destination: "d", Verification: pass, Recorded: true},
+			"Remote copy verified: a from d (integrity true, compatibility true, Root KEK match true)."},
+		{backups.RemoteResult{ArchiveID: "a", Destination: "d", Verification: pass},
+			"Remote copy checked: a from d (integrity true, compatibility true, Root KEK match true), but the result was not recorded."},
+		{backups.RemoteResult{ArchiveID: "a", Destination: "d", Verification: backup.Verification{Integrity: true, KeyMatch: true}, Recorded: true},
+			"Remote copy check failed: a from d (integrity true, compatibility false, Root KEK match true); the failure was recorded."},
+		{backups.RemoteResult{ArchiveID: "a", Destination: "d", Verification: backup.Verification{Integrity: true}},
+			"Remote copy check failed: a from d (integrity true, compatibility false, Root KEK match false); the failure was not recorded."},
+	} {
+		if got := remoteResultText(c.res); got != c.want {
+			t.Errorf("%+v:\n got %q\nwant %q", c.res, got, c.want)
+		}
 	}
 }

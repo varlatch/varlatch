@@ -73,12 +73,34 @@ func TestReadPrivateCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, err := ReadPrivateCredentials(good)
-	if err != nil || c.AccessKeyID != keyID || c.SecretAccessKey != secret {
-		t.Fatalf("valid 0600 file: %+v %v", c, err)
+	if err != nil || string(c.AccessKeyID) != keyID || string(c.SecretAccessKey) != secret {
+		t.Fatalf("valid 0600 file: %v", err)
 	}
+	// Clear overwrites the very bytes the key held, not only its references.
+	held := c.SecretAccessKey
 	c.Clear()
-	if c.AccessKeyID != "" || c.SecretAccessKey != "" {
-		t.Fatalf("Clear did not wipe credentials: %+v", c)
+	if c.AccessKeyID != nil || c.SecretAccessKey != nil || strings.Trim(string(held), "\x00") != "" {
+		t.Fatal("Clear did not wipe the read key's bytes")
+	}
+
+	// Escaped JSON strings decode too; unknown members and non-strings are
+	// refused, saying nothing of the file's content.
+	escaped := filepath.Join(dir, "escaped.json")
+	if err := os.WriteFile(escaped, []byte(`{"accessKeyId":"`+keyID+`","secretAccessKey":"a\/b\u0041","sessionToken":"tok"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if k, err := ReadPrivateCredentials(escaped); err != nil || string(k.SecretAccessKey) != "a/bA" || string(k.SessionToken) != "tok" {
+		t.Errorf("escaped: %q %v", k.SecretAccessKey, err)
+	}
+	for _, body := range []string{
+		`{"accessKeyId":"` + keyID + `","secretAccessKey":"` + secret + `","extra":"x"}`,
+		`{"accessKeyId":"` + keyID + `","secretAccessKey":5}`,
+		`{"accessKeyId":"` + keyID + `"}`,
+		`[]`,
+	} {
+		if _, err := ParseReadKey([]byte(body)); err == nil || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), keyID) {
+			t.Errorf("%s: %v", body, err)
+		}
 	}
 
 	// Directory is not a regular file.

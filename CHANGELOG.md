@@ -5,6 +5,56 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Server
+
+- **Off-site backup check with a read key given for one check.**
+  `varlatch admin backup verify-remote` (and `varlatchd admin backup
+  verify-remote`, inside a container) downloads and checks the newest
+  archive of the live database delivered to the configured destination
+  (or `--archive <id>`) with a bucket read key given for that one check
+  and never stored on the host. With `--ask` it asks for the key ID and
+  the secret on the terminal, echo off for both, and gives the terminal
+  back with echo on after Ctrl-C, a closed terminal, `SIGTERM` or a
+  suspend; without `--ask` it asks on a terminal only when the
+  destination's own key is upload-only. `--read-credentials-file <file>`
+  reads the key from a file instead (as root, a regular file of mode
+  `0600` at most 16 KiB, never a FIFO), here and on `backup run --json
+  --verify-remote`. The key reaches `varlatchd` over its control socket
+  for that call only; neither process writes, logs or prints it, both
+  turn off core dumps before reading or asking for it, and its bytes are
+  overwritten after the check (best effort: copies the Go runtime and the
+  S3 client make while signing are out of reach).
+- A remote check records only what it found about the copy: a pass, a
+  failed check, or a copy not at the destination. A key the destination
+  refuses ("the key cannot read the bucket"), a network or destination
+  error, too little space or an interrupted check fail the command and
+  record nothing, so the archive keeps its earlier result and Root KEK
+  rotation's backup gate is unchanged. Status records keep the shape the
+  previous release reads, so rolling back stays possible.
+- An archive delivered to another destination than the configured one is
+  refused before any key is asked for or anything is downloaded, naming
+  both destinations.
+- A remote check checks free space before downloading, never downloads
+  more than an archive can be or than the free space allows, refuses to
+  unpack an archive whose manifest lists more than the data volume holds,
+  and stops once it would write past the space it found at the start. It
+  runs as its own admitted work under maintenance admission, for at most
+  6 hours, and stops when the command that started it is interrupted,
+  releasing the backup lock.
+- `verify-remote` prints each check's own result and whether it was
+  recorded, and says "Remote copy verified" only for a copy that passed
+  every check with its result saved.
+- **Visible warning for unchecked off-site backups.** While the live
+  database's archives delivered to the configured destination have no
+  checked remote copy, `backup status` and the dashboard warn (`No remote
+  copy has been checked yet: run varlatch admin backup verify-remote with
+  a key that can read the bucket`) instead of hiding it, and `varlatch
+  doctor` reports it as an advisory failure (`backups.status`), never a
+  mandatory one. A check of an earlier database's archive, or of a copy
+  at another destination, does not clear it.
+
 ## 0.55.0 (2026-12-02)
 
 A third built-in organization role, **viewer**, for people who need to see
@@ -56,29 +106,6 @@ Upgrading below for the one-off schema upgrade the container image needs.
   memberships, invitations, removals and the authority recorded at a
   removal accept `viewer`. The tables are rebuilt with every row, index
   and foreign key kept.
-- **Off-site backup verification with a one-time read key.**
-  `varlatch admin backup verify-remote` (and `varlatchd admin backup
-  verify-remote`) downloads and verifies the newest delivered archive of
-  the live database (or `--archive <id>`) using a bucket read key supplied
-  for that single call, without storing the key on the host. Supply it
-  interactively on a terminal (prompted with no echo when `--ask` is
-  passed or when the destination's configured key is upload-only) or with
-  `--read-credentials-file <file>` (read as root, regular file only, mode
-  `0600`, max 16 KiB, non-blocking open to refuse FIFOs). `varlatchd admin
-  backup run --json --verify-remote` and `varlatch admin backup run` also
-  accept `--read-credentials-file <file>`. `varlatchd` receives the read
-  key over its Unix control socket for that one call only and never
-  writes, logs, or echoes it. Remote verification checks free space on the
-  data volume before downloading, runs as its own admitted work under
-  maintenance admission, and records every outcome (including failed
-  retrievals such as 404, rejected keys, or archive-ID mismatches) in the
-  archive's status record.
-- **Visible warning for unchecked off-site backups.** When archives have
-  been delivered and no remote copy has been checked yet, `backup status`
-  and the dashboard now warn (`No remote copy has been checked yet: run
-  varlatch admin backup verify-remote with a key that can read the
-  bucket`) instead of hiding the warning. `varlatch doctor` reports it as
-  an advisory failure (`backups.status`), never a mandatory failure.
 
 ### CLI
 

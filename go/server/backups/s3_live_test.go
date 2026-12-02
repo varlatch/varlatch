@@ -5,6 +5,7 @@ package backups
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,6 +40,9 @@ func TestVerifyRemoteAgainstMinIO(t *testing.T) {
 	readID := os.Getenv("VARLATCH_TEST_S3_READ_KEY")
 	readSecret := os.Getenv("VARLATCH_TEST_S3_READ_SECRET")
 	if bucket == "" || uploadID == "" || uploadSecret == "" || readID == "" || readSecret == "" {
+		if os.Getenv("VARLATCH_REQUIRE_S3") == "1" {
+			t.Fatal("VARLATCH_REQUIRE_S3=1, but the bucket or a scoped key is not set (VARLATCH_TEST_S3_BUCKET, VARLATCH_TEST_S3_UPLOAD_KEY/_SECRET, VARLATCH_TEST_S3_READ_KEY/_SECRET)")
+		}
 		t.Skip("live upload-only/read-only MinIO key env vars not set")
 	}
 
@@ -88,15 +92,27 @@ func TestVerifyRemoteAgainstMinIO(t *testing.T) {
 		t.Fatalf("KeyAccess on MinIO upload-only key: %+v", ka)
 	}
 
-	// 2. Remote check with the upload-only key fails cleanly with 403 and
-	// records the failure in the archive's status record.
+	// 2. Remote check with the upload-only key: MinIO refuses it (403), the
+	// check fails loudly, and nothing is recorded: still unchecked.
 	f.add(time.Minute)
 	failRes, err := s.VerifyRemoteWith(context.Background(), "", nil)
-	if err == nil || failRes.ArchiveID != res.ArchiveID || failRes.Verification.Integrity || strings.Contains(err.Error(), uploadSecret) {
+	var refused *RemoteRefusedError
+	if !errors.As(err, &refused) || failRes.Recorded || strings.Contains(err.Error(), uploadSecret) {
 		t.Fatalf("verify-remote with upload-only key: %+v %v", failRes, err)
 	}
-	if st, _ := s.Status(); !slices.Contains(st.Warnings, "Remote copy of "+res.ArchiveID+" failed retrieval and verification") {
-		t.Fatalf("status after MinIO upload-only failure: %q", st.Warnings)
+	if st, _ := s.Status(); !slices.Contains(st.Warnings, backup.NoRemoteCheckYet) {
+		t.Fatalf("status after MinIO upload-only refusal: %q", st.Warnings)
+	}
+	// The read key cannot upload.
+	{
+		readOnly := backup.NewReadClient(mustDestination(t, f.cfg.BackupDestinationsFile), &backup.ReadKey{AccessKeyID: []byte(readID), SecretAccessKey: []byte(readSecret)}, nil)
+		probe := filepath.Join(f.dir, "probe")
+		if err := os.WriteFile(probe, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := readOnly.Upload(context.Background(), "varlatch/read-key-must-not-write", probe); err == nil {
+			t.Fatal("the read-only key uploaded")
+		}
 	}
 
 	// 3. Remote check with the separate read-only key (loaded via
@@ -109,10 +125,19 @@ func TestVerifyRemoteAgainstMinIO(t *testing.T) {
 	}
 	defer readCreds.Clear()
 	okRes, err := s.VerifyRemoteWith(context.Background(), "", &readCreds)
-	if err != nil || okRes.ArchiveID != res.ArchiveID || !okRes.Verification.Integrity || !okRes.Verification.Compatibility || !okRes.Verification.KeyMatch {
+	if err != nil || okRes.ArchiveID != res.ArchiveID || !okRes.Passed() || !okRes.Recorded {
 		t.Fatalf("verify-remote with read-only key: %+v %v", okRes, err)
 	}
 	if st, _ := s.Status(); len(st.Warnings) != 0 {
 		t.Fatalf("warnings after passing MinIO remote check: %q", st.Warnings)
 	}
+}
+
+func mustDestination(t *testing.T, file string) backup.Destination {
+	t.Helper()
+	d, err := backup.ReadDestination(file, "offsite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
 }

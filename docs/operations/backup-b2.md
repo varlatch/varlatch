@@ -108,10 +108,11 @@ sudo varlatch admin backup run
 ```
 
 Then verify the uploaded copy with your off-host read key (prompted with no
-echo and never stored on the host):
+echo and never stored on the host; in a container,
+`sudo docker exec -it <container> varlatchd admin backup verify-remote --ask`):
 
 ```sh
-sudo varlatch admin backup verify-remote
+sudo varlatch admin backup verify-remote --ask
 ```
 
 Periodically download an archive onto an isolated machine and

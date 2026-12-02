@@ -304,14 +304,23 @@ func ReadStatus(dir string, now time.Time) (Status, error) {
 	return ReadStatusFor(dir, now, Lifecycle{})
 }
 
-// ReadStatusFor reads every status record under dir and judges them as
-// backupStatus does: no archive within 48 hours, the newest one not
-// verified or not delivered, the latest remote check failed or older than
-// 30 days, and a required Root KEK version without a key check within 30
-// days. The first three count only the records life holds; every record
-// is listed, and the remote and key checks cover them all (an earlier
-// database's archives stay restorable, and need their keys).
+// ReadStatusFor is ReadStatusAt for any destination.
 func ReadStatusFor(dir string, now time.Time, life Lifecycle) (Status, error) {
+	return ReadStatusAt(dir, now, life, "")
+}
+
+// ReadStatusAt reads every status record under dir and judges them as
+// backupStatus does: no archive within 48 hours, the newest one not
+// verified or not delivered, the latest remote check failed, older than 30
+// days or never made, and a required Root KEK version without a key check
+// within 30 days. The archive and remote judgements count only the
+// records life holds, and the remote one only their deliveries to
+// destination (any, when it is ""): a check of an earlier database's copy,
+// or of a copy at a destination no longer configured, says nothing of
+// the copies a restore would now fetch. Every record is listed, and the
+// key checks cover them all (an earlier database's archives stay
+// restorable, and need their keys).
+func ReadStatusAt(dir string, now time.Time, life Lifecycle, destination string) (Status, error) {
 	life = life.At(now)
 	entries, err := os.ReadDir(filepath.Join(dir, "backups"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -360,7 +369,7 @@ func ReadStatusFor(dir string, now time.Time, life Lifecycle) (Status, error) {
 	delivered := false
 	for i := range archives {
 		a := &archives[i]
-		if a.Delivery == nil {
+		if a.Delivery == nil || !life.Holds(*a) || (destination != "" && a.Delivery.Destination != destination) {
 			continue
 		}
 		delivered = true

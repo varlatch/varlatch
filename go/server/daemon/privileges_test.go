@@ -8,7 +8,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +39,24 @@ func TestAdminChild(t *testing.T) {
 	var args []string
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
 		t.Fatal(err)
+	}
+	if os.Getenv("VL_TEST_GUARD_REPORT") != "" {
+		// Where a read key would be read or asked for: is the process kept
+		// out of core dumps by then?
+		report := func(where string) {
+			d, _ := dumpable()
+			soft, hard, _ := coreLimit()
+			fmt.Printf("\n%s dumpable %d core %d %d euid %d\n", where, d, soft, hard, os.Geteuid())
+		}
+		readPrivateCredentials = func(path string) (backup.ReadKey, error) {
+			report("at-read")
+			return backup.ReadPrivateCredentials(path)
+		}
+		backupVerifyIsTTY = func(io.Reader) bool { return true }
+		backupVerifyPrompt = func(io.Writer, ...string) ([][]byte, bool, error) {
+			report("at-prompt")
+			return nil, true, errors.New("no answer in this test")
+		}
 	}
 	status := Admin(args, os.Stdout, os.Stderr)
 	if os.Getenv("VL_TEST_ADMIN_IDS") != "" {
