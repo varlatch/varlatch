@@ -75,8 +75,8 @@ Upgrading below for the one-off schema upgrade the container image needs.
 - When your role in an organization changes, an open dashboard drops
   everything it loaded and holds for that organization under the old
   role (pages, cached data, unsaved drafts, dialogs, downloads and step-up
-  approvals), says so, and shows that organization again only after it
-  has read your new role. It reads your role again when the role-change
+  approvals), and shows that organization again only after it has read
+  your new role. It reads your role again when the role-change
   signal arrives, when live updates reconnect, and while they are down.
 - Access, People now has a role picker for invitations (`viewer`, `member`
   and `admin`, defaulting to `member`), a `viewer` role badge and help text,
