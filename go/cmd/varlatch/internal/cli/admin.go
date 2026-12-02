@@ -293,7 +293,7 @@ func (r *Run) serverClient(server string) (*apiclient.Client, error) {
 // ---------------------------------------------------------------------------
 // invite
 
-const inviteUsage = "Usage: varlatch invite <name> [--role member|admin|viewer]"
+const inviteUsage = "Usage: varlatch invite <name> [--role member|admin|viewer] [--group <name-or-id>]..."
 
 // inviteTokenFormat is an invitation token as both servers make it:
 // vlt_invite_ and 32 random bytes in base64url (go/server/auth's
@@ -339,8 +339,16 @@ func (r *Run) showableToken(format *regexp.Regexp, token string) bool {
 	return true
 }
 
-// inviteCommand is `varlatch invite <name> [--role member|admin|viewer]`: a
-// one-time enrollment link, its token printed on purpose (outShowing).
+// inviteGroupsCapability is the server's support for invitations that name
+// groups and teams the invitee joins on accepting.
+const inviteGroupsCapability = "invitations.groups"
+
+// inviteCommand is `varlatch invite <name> [--role member|admin|viewer]
+// [--group <name-or-id>]...`: a one-time enrollment link, its token printed
+// on purpose (outShowing). Each --group names a group or team by ID or by
+// name, resolved before anything is created: an unknown or ambiguous name,
+// or a server without invitations.groups (which would drop them), refuses
+// the invitation.
 func inviteCommand(r *Run) error {
 	name, ok := arg(r.Args, 0)
 	if !ok {
@@ -350,6 +358,24 @@ func inviteCommand(r *Run) error {
 	if !ok {
 		role = "member"
 	}
+	var wanted []string
+	if mentionsGroups(r.Args) {
+		// Strictly parsed whenever groups are asked for, so a form this
+		// command does not take (--group=<name>, --groups, a missing
+		// value) is refused before anything is created, never dropped.
+		parsed, err := strictOptions("invite", r.Args, inviteGroupOptions, inviteUsage)
+		if err != nil {
+			return err
+		}
+		if len(parsed.Positionals) == 0 {
+			return UsageOnly(inviteUsage)
+		}
+		name = parsed.Positionals[0]
+		if v, ok := parsed.Value("--role"); ok {
+			role = v
+		}
+		wanted = parsed.Lists["--group"]
+	}
 	ctx, lazy, err := r.repoContext()
 	if err != nil {
 		return err
@@ -358,7 +384,22 @@ func inviteCommand(r *Run) error {
 	if err != nil {
 		return err
 	}
-	invite, err := api.CreateInvitation(bg, ctx.Organization, name, role)
+	var groups []inviteGroup
+	if len(wanted) > 0 {
+		if has, version, err := r.capable(api, inviteGroupsCapability); err != nil {
+			return err
+		} else if !has {
+			return Fail("This server ("+version+") cannot invite into groups. Nothing was created: invite without --group, then add the person to each group once they join.", ExitFailure)
+		}
+		if groups, err = resolveInviteGroups(api, ctx.Organization, wanted); err != nil {
+			return err
+		}
+	}
+	ids := make([]string, len(groups))
+	for i, g := range groups {
+		ids[i] = g.id
+	}
+	invite, err := api.CreateInvitation(bg, ctx.Organization, name, role, ids)
 	if err != nil {
 		return err
 	}
@@ -383,7 +424,106 @@ func inviteCommand(r *Run) error {
 	if err != nil {
 		return err
 	}
-	return r.println("Expires: " + timeOr(expires, expiresOK, "undefined") + ". They will create a passkey — no email involved.")
+	if err := r.println("Expires: " + timeOr(expires, expiresOK, "undefined") + ". They will create a passkey — no email involved."); err != nil {
+		return err
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	named := make([]string, len(groups))
+	for i, g := range groups {
+		named[i] = g.label()
+	}
+	return r.println("On accepting they join " + strings.Join(named, ", ") + ".")
+}
+
+// inviteGroupOptions are invite's options when it names groups: the ones
+// it reads (--role, and the context's --server and --environment) and
+// --group, repeatable.
+var inviteGroupOptions = OptionSpec{
+	Values:      []string{"--role", "--server", "--environment"},
+	Lists:       []string{"--group"},
+	Positionals: 1,
+	Aliases:     []Alias{{"-e", "--environment"}},
+}
+
+// mentionsGroups is whether the arguments ask for groups in any form:
+// --group, --group=<value>, or a near spelling such as --groups.
+func mentionsGroups(args []string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, "--group") {
+			return true
+		}
+	}
+	return false
+}
+
+// inviteGroup is a group or team --group named, resolved.
+type inviteGroup struct{ id, name, kind string }
+
+func (g inviteGroup) label() string {
+	return g.kind + " " + Printable(shownValue(g.name)) + " (" + Printable(shownValue(g.id)) + ")"
+}
+
+// resolveInviteGroups resolves each --group to one live group or team of
+// the Organization: by ID first, else by its exact name among groups and
+// teams together. A name no group or several have is refused, naming the
+// candidates' IDs; a group named twice counts once.
+func resolveInviteGroups(api *apiclient.Client, org string, wanted []string) ([]inviteGroup, error) {
+	var all []inviteGroup
+	for _, kind := range []string{"group", "team"} {
+		page, err := api.ListGroups(bg, org, kind)
+		if err != nil {
+			return nil, err
+		}
+		items, err := pageItems(page, "page", "map")
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			id, _ := fld(item, "id")
+			name, _ := fld(item, "name")
+			k, _ := fld(item, "kind")
+			ids, _ := id.(string)
+			names, _ := name.(string)
+			kinds, _ := k.(string)
+			if kinds == "" {
+				kinds = kind
+			}
+			if ids != "" {
+				all = append(all, inviteGroup{id: ids, name: names, kind: kinds})
+			}
+		}
+	}
+	var out []inviteGroup
+	seen := map[string]bool{}
+	for _, w := range wanted {
+		var match []inviteGroup
+		for _, g := range all {
+			if g.id == w {
+				match = []inviteGroup{g}
+				break
+			}
+			if g.name == w {
+				match = append(match, g)
+			}
+		}
+		switch {
+		case len(match) == 0:
+			return nil, Fail("No group or team "+Printable(w)+" in this organization. Nothing was created.", ExitFailure)
+		case len(match) > 1:
+			ids := make([]string, len(match))
+			for i, g := range match {
+				ids[i] = g.kind + " " + Printable(shownValue(g.id))
+			}
+			return nil, Fail("Several groups and teams are named "+Printable(w)+"; name one by its ID: "+strings.Join(ids, ", ")+". Nothing was created.", ExitFailure)
+		}
+		if !seen[match[0].id] {
+			seen[match[0].id] = true
+			out = append(out, match[0])
+		}
+	}
+	return out, nil
 }
 
 // ---------------------------------------------------------------------------

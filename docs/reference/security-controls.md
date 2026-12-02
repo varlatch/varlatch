@@ -982,7 +982,7 @@ removing someone:
 
 | Operation | What the approval covers |
 | --- | --- |
-| `member.invite_admin` | The organization, the invitee's name and the admin role. The invitation link is created when the approved request runs, and is not part of the approval. Inviting a member never asks. |
+| `member.invite_admin` | The organization, the invitee's name and the admin role. The invitation link is created when the approved request runs, and is not part of the approval. Inviting a member never asks. An invitation that names groups or teams is refused while `admin-step-up` is at enforce, whatever the role, since each join would need its own approval: invite without them, then add the person once they join. In report mode, each named group counts as one `group.member_add` or `team.member_add`. |
 | `member.promote` | The person, the higher role (viewer to member, viewer to admin, member to admin), and the version of their membership the server read. Giving someone the role they already have needs no approval. During an incident freeze, a promotion is refused. |
 | `member.demote` | The person, the lower role (admin to member, admin to viewer, member to viewer), and the version of their membership. Demoting yourself asks too. During an incident freeze, a demotion is still allowed and still asks. |
 | `member.remove` | The person, at the version of their membership the server read: a person whose role changed since needs a new approval. During an incident freeze, removing someone is still allowed and still asks. Leaving an organization yourself never asks. |

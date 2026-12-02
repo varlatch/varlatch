@@ -251,14 +251,15 @@ var differences = map[string]transcript.Difference{
 		o.Stderr = strings.Replace(o.Stderr, cli.TypeScriptUsage, cli.Usage, 1)
 	},
 	// `varlatch help invite`, `invite --help`, `invite -h` and `invite`'s
-	// usage error include the viewer role (ADR-0068).
+	// usage error include the viewer role and --group
+	// (capability invitations.groups).
 	"invite-usage": func(o *transcript.Outcome, _ transcript.Outcome) {
 		if strings.HasPrefix(o.Stdout, "Usage:\n  varlatch invite ") {
 			o.Stdout = cli.InviteHelp + "\n"
 		}
 		o.Stderr = strings.Replace(o.Stderr,
 			"Usage: varlatch invite <name> [--role member|admin]",
-			"Usage: varlatch invite <name> [--role member|admin|viewer]",
+			"Usage: varlatch invite <name> [--role member|admin|viewer] [--group <name-or-id>]...",
 			1,
 		)
 	},

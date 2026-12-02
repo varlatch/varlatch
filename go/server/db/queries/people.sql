@@ -113,6 +113,21 @@ WHERE id = ? AND kind = 'invite' AND invite_organization_id = ?;
 -- name: RevokeInvitationRow :exec
 UPDATE setup_grants SET revoked_at = ? WHERE id = ?;
 
+-- name: InsertInvitationGroup :exec
+-- A group or team an invitation names (schema version 12).
+INSERT INTO invitation_groups (invitation_id, group_id) VALUES (?, ?);
+
+-- name: InvitationGroupsOf :many
+-- The groups and teams an invitation names, by name, with their names now
+-- and whether they still exist, and what acceptance did with each.
+SELECT ig.group_id, g.name, g.kind, g.organization_id, g.revoked_at, ig.outcome, ig.skip_reason
+FROM invitation_groups ig JOIN groups g ON g.id = ig.group_id
+WHERE ig.invitation_id = ?
+ORDER BY g.name, g.id;
+
+-- name: SetInvitationGroupOutcome :exec
+UPDATE invitation_groups SET outcome = ?, skip_reason = ? WHERE invitation_id = ? AND group_id = ?;
+
 -- name: SetAuthUserName :exec
 -- The account's display name, beside identities.name.
 UPDATE auth_users SET name = ?, updated_at = ?
