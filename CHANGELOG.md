@@ -32,6 +32,12 @@ and it closes the window for migrating back to the TypeScript server.**
   one of the Contract's allowed values", and the verdict is unchanged.
 - The TypeScript SDK exports `OrgRole` and uses it for `createInvitation`,
   `changeMemberRole` and an identity's `orgRole`.
+- `GET /v1/organizations/{org}/projects/{project}/permissions` (capability
+  `projects.permissions`) reports the caller's role, allowed project-scoped
+  actions, and for each live environment its allowed actions and
+  tailnet-conditional actions (`conditionalActions`), without grant or
+  requirement ids. The TypeScript SDK adds `myProjectPermissions` and
+  exports `ProjectPermissions` and `EnvironmentPermissions`.
 - `POST /v1/organizations/{org}/members/{member}/exposure/confirmations`
   checks the caller's authority to confirm, from where the version's value
   lives, before it reads the person's exposure. A caller who may not
@@ -70,11 +76,16 @@ and it closes the window for migrating back to the TypeScript server.**
   and the Contract page say "health unavailable" and leave out the Missing
   filter while the Contract is loading or cannot be read. A missing
   permission and a failed load are reported differently.
-- Controls that a Grant on one project or environment can allow stay
-  visible, and the server's refusal is shown when it says no. Controls for
-  organization-wide actions are hidden when the caller may not use them.
-  Creating Grants, roles, groups, teams and network requirements needs
-  only `policy.manage`; seeing the lists needs `policy.read`.
+- Project rename and delete, environment creation and deletion (including
+  derived environments by parent permission), per-environment value edit,
+  add, delete and rotate controls, and the Contract editor, publish and
+  rules controls are shown or hidden using the caller's per-project
+  permissions (`GET .../projects/{project}/permissions`), hiding write
+  controls while permissions load and keeping server-refusal handling as a
+  fallback on older servers. Controls for organization-wide actions are
+  hidden when the caller may not use them. Creating Grants, roles, groups,
+  teams and network requirements needs only `policy.manage`; seeing the
+  lists needs `policy.read`.
 - In Access, a list that fails to load says so and offers Try again
   instead of reporting that there are none, and a refused credential or
   capability revocation is reported.

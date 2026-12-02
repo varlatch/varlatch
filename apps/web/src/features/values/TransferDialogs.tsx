@@ -119,17 +119,20 @@ export function ExportDialog({
   org,
   project,
   env,
+  canReveal = false,
   onClose,
 }: {
   org: string;
   project: string;
   env: Environment | null;
+  /** Whether the caller may reveal secrets (unconditionally or on the tailnet). */
+  canReveal?: boolean;
   onClose: () => void;
 }) {
   // `env` is the environment as it is now (the grid resolves it from current
   // data), so a Requirement added while the dialog is open takes effect here.
   const { items, withheld, secrets, plain, unwritable, includeSecrets, setIncludeSecrets, error: loadError, tailnetOnly, build } =
-    useExport(org, project, env, exportOptions(useMeta()));
+    useExport(org, project, env, { ...exportOptions(useMeta()), canReveal });
   const { connection, connect } = useTailnetConnection();
   const scope = useViewScope();
   const [busy, setBusy] = useState(false);
@@ -222,7 +225,7 @@ export function ExportDialog({
             <span className="font-mono">{unwritable.join(", ")}</span>. {NOT_WRITTEN_REASON}
           </Callout>
         )}
-        {items && !notWritten && secrets.length > 0 && (
+        {items && !notWritten && canReveal && secrets.length > 0 && (
           <Checkbox
             data-testid="export-include-secrets"
             checked={includeSecrets}
@@ -231,7 +234,7 @@ export function ExportDialog({
             description="An audited disclosure, like revealing them on screen."
           />
         )}
-        {includeSecrets && !notWritten && (
+        {canReveal && includeSecrets && !notWritten && (
           <Callout tone="warn" icon={<ShieldAlert size={15} />} title="This is an audited disclosure">
             The secret values are revealed to this browser and written into the file. The disclosure is recorded in the
             audit log; deleting the file does not undo it. A secret that no .env line carries safely is still revealed,

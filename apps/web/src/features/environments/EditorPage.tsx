@@ -14,6 +14,7 @@ import { Button, Callout, EmptyState, IconButton, Kbd, Segmented, Skeleton, cn }
 import { errorMessage } from "../../shell/Shell";
 import { formatDateTime, timeAgo, useNow } from "../../lib/time";
 import { keys, useCapability, useEnvironmentContext } from "../projects/hooks";
+import { useProjectPermissions } from "../projects/permissions";
 import {
   cellStateOf,
   codeLabel,
@@ -104,6 +105,9 @@ export function EditorPage() {
   const wide = useWide();
 
   const values = useEnvValues(org, slug, environment);
+  const perms = useProjectPermissions(org, slug);
+  const canWrite = perms.canEnv(environment.id, "config.value.write");
+  const canReveal = perms.canEnvOrConditional(environment.id, "secret.reveal");
   // A Tailnet Requirement covers this environment: its values are read
   // through the tailnet endpoint once this tab has connected, and otherwise
   // not at all (`tailnetOnly`: held back here).
@@ -240,12 +244,14 @@ export function EditorPage() {
     [disclosure, envName, toast, tailnetOnly],
   );
 
-  // ?reveal=1: one audited reveal-all, then the flag leaves the URL. In a
-  // tailnet-only environment reveal() explains instead of disclosing.
+  // ?reveal=1: one audited reveal-all, then the flag leaves the URL. Wait for
+  // permissions so callers without secret.reveal never trigger an audited
+  // disclosure attempt; in a tailnet-only environment reveal() explains
+  // instead of disclosing.
   useEffect(() => {
-    if (!revealParam || revealedOnce.current || !values.data) return;
+    if (!revealParam || revealedOnce.current || !values.data || perms.isLoading) return;
     revealedOnce.current = true;
-    void reveal("all");
+    if (canReveal) void reveal("all");
     setParams(
       (p) => {
         const next = new URLSearchParams(p);
@@ -254,7 +260,7 @@ export function EditorPage() {
       },
       { replace: true },
     );
-  }, [revealParam, values.data, reveal, setParams]);
+  }, [revealParam, values.data, perms.isLoading, canReveal, reveal, setParams]);
 
   // Focus follows keyboard moves; the selection scrolls into view.
   useEffect(() => {
@@ -362,7 +368,7 @@ export function EditorPage() {
     } else if (e.key === "Enter") {
       e.preventDefault();
       select(name);
-    } else if (e.key === "e" || e.key === "E") {
+    } else if ((e.key === "e" || e.key === "E") && canWrite) {
       e.preventDefault();
       if (serverByName?.get(name)?.oauth) select(name);
       else if (serverByName?.get(name)?.totp) setSeedItem(name);
@@ -407,6 +413,8 @@ export function EditorPage() {
           targets={envTargets.filter((t) => targetCoversItem(t, selectedRow.name))}
           connections={connections.data?.items}
           busy={busy}
+          canWrite={canWrite}
+          canReveal={canReveal}
           actions={panelActions(selectedRow)}
         />
       );
@@ -472,7 +480,8 @@ export function EditorPage() {
           ]}
         />
         <div className="flex-1" />
-        {authorizedSecrets.length > 0 &&
+        {canReveal &&
+          authorizedSecrets.length > 0 &&
           !revealedHere &&
           !tailnetOnly && (
             <Button
@@ -534,7 +543,9 @@ export function EditorPage() {
                     ? "Items appear here once values are set. Your access does not include reading the contract."
                     : contract.status === "error"
                       ? "Items appear here once values are set. The contract could not be loaded."
-                      : "Add an item below, paste a .env file into it, or push a contract with varlatch contract push."
+                      : canWrite
+                        ? "Add an item below, paste a .env file into it, or push a contract with varlatch contract push."
+                        : "No values have been set in this environment yet."
                 }
               />
             )}
@@ -559,6 +570,8 @@ export function EditorPage() {
                 conflict={review.conflicts.has(`${envName}\u0000${row.name}`)}
                 changedAt={row.server?.source === "self" ? changes.data?.[row.name] : undefined}
                 now={now}
+                canWrite={canWrite}
+                canReveal={canReveal}
                 onSelect={() => select(row.name)}
                 onEdit={() => {
                   setActive(row.name);
@@ -579,30 +592,32 @@ export function EditorPage() {
               />
             ))}
           </div>
-          <div className="border-t border-bd bg-inset/30 px-5 py-3">
-            <AddItemForm
-              environments={[environment]}
-              initialEnv={envName}
-              exists={existsIn}
-              onAdd={(_env, name, value) => drafts.setDraft(envName, name, { op: "set", value })}
-              onPaste={(text) => {
-                const parsed = parseDotenv(text);
-                if (!parsed || parsed.length < 2) return false;
-                setImportRows(parsed);
-                return true;
-              }}
-            />
-            {codesSupported && (
-              <Button size="sm" variant="ghost" className="mt-2" icon={<KeyRound size={13} />} data-testid="add-code" onClick={() => setSeedItem("")}>
-                Add a one-time code…
-              </Button>
-            )}
-            {oauthSupported && (
-              <Button size="sm" variant="ghost" className="mt-2" icon={<Link2 size={13} />} data-testid="add-oauth" onClick={() => setAddingOAuth(true)}>
-                Add an OAuth connection…
-              </Button>
-            )}
-          </div>
+          {canWrite && (
+            <div className="border-t border-bd bg-inset/30 px-5 py-3">
+              <AddItemForm
+                environments={[environment]}
+                initialEnv={envName}
+                exists={existsIn}
+                onAdd={(_env, name, value) => drafts.setDraft(envName, name, { op: "set", value })}
+                onPaste={(text) => {
+                  const parsed = parseDotenv(text);
+                  if (!parsed || parsed.length < 2) return false;
+                  setImportRows(parsed);
+                  return true;
+                }}
+              />
+              {codesSupported && (
+                <Button size="sm" variant="ghost" className="mt-2" icon={<KeyRound size={13} />} data-testid="add-code" onClick={() => setSeedItem("")}>
+                  Add a one-time code…
+                </Button>
+              )}
+              {oauthSupported && (
+                <Button size="sm" variant="ghost" className="mt-2" icon={<Link2 size={13} />} data-testid="add-oauth" onClick={() => setAddingOAuth(true)}>
+                  Add an OAuth connection…
+                </Button>
+              )}
+            </div>
+          )}
         </div>
         {panel}
       </div>
@@ -709,6 +724,8 @@ function ValueRow({
   conflict,
   changedAt,
   now,
+  canWrite,
+  canReveal,
   onSelect,
   onEdit,
   onCommit,
@@ -729,6 +746,8 @@ function ValueRow({
   /** Last write, deletion or rotation here, when the audit log can say. */
   changedAt: string | undefined;
   now: number;
+  canWrite: boolean;
+  canReveal: boolean;
   onSelect: () => void;
   onEdit: () => void;
   onCommit: (value: string, how: CommitHow) => void;
@@ -824,7 +843,7 @@ function ValueRow({
       }}
       onDoubleClick={(e) => {
         if ((e.target as HTMLElement).closest("button, a, input, textarea")) return;
-        if (kind !== "deleted") onEdit();
+        if (canWrite && kind !== "deleted") onEdit();
       }}
       className={cn(
         "group relative flex min-h-14 cursor-pointer items-center gap-4 border-b border-bd px-5 py-2 outline-none transition-colors last:border-b-0",
@@ -865,7 +884,7 @@ function ValueRow({
       )}
       {!editing && (
         <span className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md border border-bd bg-raised p-0.5 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100">
-          {sensitive && server && !draft && !tailnetOnly && !server.oauth && (!server.totp || disclosed) && (
+          {canReveal && sensitive && server && !draft && !tailnetOnly && !server.oauth && (!server.totp || disclosed) && (
             <IconButton
               size="sm"
               label={disclosed ? "Hide" : isDisclosed ? "Show again" : "Reveal (audited)"}
@@ -876,17 +895,19 @@ function ValueRow({
             </IconButton>
           )}
           {copy !== undefined && copy !== null && <CopyButton value={copy} label={`Copy ${name}`} />}
-          {kind !== "deleted" && (
-            <IconButton
-              size="sm"
-              label={sensitive && server ? "Overwrite (no reveal needed)" : "Edit"}
-              data-testid={`edit-${name}`}
-              onClick={onEdit}
-            >
-              <Pencil size={13} />
-            </IconButton>
+          {canWrite && kind !== "deleted" && (
+            <>
+              <IconButton
+                size="sm"
+                label={sensitive && server ? "Overwrite (no reveal needed)" : "Edit"}
+                data-testid={`edit-${name}`}
+                onClick={onEdit}
+              >
+                <Pencil size={13} />
+              </IconButton>
+              <Kbd className="mx-1 hidden group-aria-selected:inline-flex">E</Kbd>
+            </>
           )}
-          <Kbd className="mx-1 hidden group-aria-selected:inline-flex">E</Kbd>
         </span>
       )}
     </div>

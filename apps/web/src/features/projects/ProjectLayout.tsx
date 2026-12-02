@@ -12,8 +12,10 @@ import { useToast } from "../../components/Toast";
 import { PageHeader, Tabs } from "../../components/PageHeader";
 import { FullPageLoading } from "../../shell/AuthScreens";
 import { errorMessage } from "../../shell/Shell";
+import { projectPermissionsKey } from "../security-controls/keys";
 import { NewEnvironmentDialog } from "./NewEnvironmentDialog";
 import { useDeleteProject } from "./deleteProject";
+import { environmentCreationAccess, useProjectPermissions } from "./permissions";
 import {
   keys,
   sortEnvironments,
@@ -31,15 +33,17 @@ import {
  */
 export function ProjectLayout() {
   const { org, project: slug } = useParams() as { org: string; project: string };
-  useOrgRealtime(org, ["project", "environment", "contract", "sync", "requirement"], [
+  useOrgRealtime(org, ["project", "environment", "contract", "sync", "requirement", "grant", "role", "group", "team", "membership"], [
     keys.projects(org),
     keys.environments(org, slug),
     keys.contract(org, slug),
+    projectPermissionsKey(org, slug),
     ["requirements", org],
   ]);
   const orgName = useOrgName(org);
   const { project, isLoading } = useProject(org, slug);
   const envs = useEnvironments(org, slug);
+  const perms = useProjectPermissions(org, slug, Boolean(project));
   const { api } = useSession();
   const targets = useQuery({ queryKey: keys.orgSyncTargets(org), queryFn: () => api.listOrgSyncTargets(org), retry: false });
   const canRename = useCapability("projects.rename");
@@ -83,17 +87,22 @@ export function ProjectLayout() {
       toast.error("Could not rename the project", { description: errorMessage(err) });
     }
   };
+  const { canCreateRoot: canManageProject, manageableParentIds, canCreateEnv } = environmentCreationAccess(perms, environments);
   const menu: MenuItem[] = [
-    {
-      label: "New environment…",
-      icon: <Layers size={14} />,
-      onSelect: () => setNewEnvOpen(true),
-      "data-testid": "header-new-environment",
-    },
-    ...(canRename
+    ...(canCreateEnv
+      ? [
+          {
+            label: "New environment…",
+            icon: <Layers size={14} />,
+            onSelect: () => setNewEnvOpen(true),
+            "data-testid": "header-new-environment",
+          },
+        ]
+      : []),
+    ...(canRename && canManageProject
       ? [{ label: "Rename…", icon: <Type size={14} />, onSelect: () => void rename(), "data-testid": "header-rename-project" }]
       : []),
-    ...(canDelete
+    ...(canDelete && canManageProject
       ? [
           {
             label: "Delete project…",
@@ -155,14 +164,18 @@ export function ProjectLayout() {
         }
       />
       <Outlet context={context} />
-      <NewEnvironmentDialog
-        org={org}
-        project={project.slug}
-        environments={environments}
-        open={newEnvOpen}
-        onClose={() => setNewEnvOpen(false)}
-        onCreated={(env) => env.parentEnvironmentId && navigate(`/o/${org}/p/${project.slug}/e/${encodeURIComponent(env.name)}`)}
-      />
+      {newEnvOpen && (
+        <NewEnvironmentDialog
+          org={org}
+          project={project.slug}
+          environments={environments}
+          open
+          canCreateRoot={canManageProject}
+          manageableParentIds={manageableParentIds}
+          onClose={() => setNewEnvOpen(false)}
+          onCreated={(env) => env.parentEnvironmentId && navigate(`/o/${org}/p/${project.slug}/e/${encodeURIComponent(env.name)}`)}
+        />
+      )}
     </>
   );
 }

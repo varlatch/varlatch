@@ -27,14 +27,16 @@ const UNSPECCED = new Set([
 /**
  * Operations under /v1 that only the Go varlatchd serves, behind a capability
  * this server does not list: OAuth connections (oauth.connections, ADR-0062),
- * entry links (values.entry-links, ADR-0063), and upgrade requests from the
- * web app (installation.upgrade, ADR-0065).
+ * entry links (values.entry-links, ADR-0063), upgrade requests from the
+ * web app (installation.upgrade, ADR-0065), and per-project caller
+ * permissions (projects.permissions, ADR-0068).
  */
 const GO_ONLY = [
   "/v1/organizations/:org/projects/:project/environments/:environment/oauth-connections",
   "/v1/organizations/:org/projects/:project/environments/:environment/entry-links",
   "/v1/entry-links",
   "/v1/installation/upgrade-request",
+  "/v1/organizations/:org/projects/:project/permissions",
 ];
 const goOnly = (path: string) => GO_ONLY.some((p) => path === p || path.startsWith(`${p}/`));
 

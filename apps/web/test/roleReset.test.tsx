@@ -683,7 +683,7 @@ function SelfRoleChangePage() {
 function ExportPage() {
   useMountCount("export");
   const { org } = useParams();
-  return <ExportDialog org={org!} project="api" env={env("development")} onClose={() => {}} />;
+  return <ExportDialog org={org!} project="api" env={env("development")} canReveal onClose={() => {}} />;
 }
 
 const asked: { confirm: (boolean | string)[]; approval: (boolean | string)[] } = { confirm: [], approval: [] };
@@ -1649,7 +1649,7 @@ describe("downloads check the view they were started in", () => {
       root = create(
         <QueryClientProvider client={qc}>
           <ViewScopeContext.Provider value={scope}>
-            <ExportDialog org="acme" project="api" env={env("development")} onClose={() => {}} />
+            <ExportDialog org="acme" project="api" env={env("development")} canReveal onClose={() => {}} />
           </ViewScopeContext.Provider>
         </QueryClientProvider>,
       );

@@ -65,6 +65,8 @@ export function ItemPanelBody({
   targets,
   connections,
   busy,
+  canWrite = true,
+  canReveal = true,
   actions,
 }: {
   org: string;
@@ -86,6 +88,10 @@ export function ItemPanelBody({
   targets: SyncTarget[];
   connections: PlatformConnection[] | undefined;
   busy: { reveal?: boolean; finish?: boolean };
+  /** Whether the caller holds config.value.write in this environment. */
+  canWrite?: boolean;
+  /** Whether the caller holds secret.reveal in this environment. */
+  canReveal?: boolean;
   actions: PanelActions;
 }) {
   const now = useNow(30_000);
@@ -164,7 +170,7 @@ export function ItemPanelBody({
               contract={contract}
             />
           </div>
-          {sensitive && server && !server.oauth && !draft && !tailnetOnly && (
+          {canReveal && sensitive && server && !server.oauth && !draft && !tailnetOnly && (
             <Button
               className="h-auto min-h-10 flex-col gap-0 px-3 py-1 leading-tight"
               data-testid="panel-reveal"
@@ -185,7 +191,7 @@ export function ItemPanelBody({
               <CopyButton value={copy} className="h-auto min-h-10" data-testid="panel-copy">
                 Copy
               </CopyButton>
-            ) : sensitive && !tailnetOnly ? (
+            ) : canReveal && sensitive && !tailnetOnly ? (
               <Button className="h-auto min-h-10" disabled title="Reveal first to copy a secret">
                 Copy
               </Button>
@@ -209,39 +215,41 @@ export function ItemPanelBody({
             )}
           </p>
         )}
-        <div className="mt-3 flex flex-wrap gap-2">
-          {kind !== "deleted" && !server?.oauth && (
-            <Button size="sm" icon={<Pencil size={13} />} onClick={actions.edit} data-testid="panel-edit">
-              {server?.totp ? "Replace seed…" : sensitive && server ? "Overwrite…" : server || draft ? "Edit" : "Set value"}
-            </Button>
-          )}
-          {draft && (
-            <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={actions.revert}>
-              Revert change
-            </Button>
-          )}
-          {own && draft?.op !== "delete" && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-muted hover:text-deny"
-              icon={<Trash2 size={13} />}
-              onClick={actions.remove}
-              data-testid={`delete-${name}`}
-            >
-              {server?.oauth ? "Delete connection" : "Delete value"}
-            </Button>
-          )}
-        </div>
+        {((canWrite && kind !== "deleted" && !server?.oauth) || Boolean(draft) || (canWrite && own && draft?.op !== "delete")) && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {canWrite && kind !== "deleted" && !server?.oauth && (
+              <Button size="sm" icon={<Pencil size={13} />} onClick={actions.edit} data-testid="panel-edit">
+                {server?.totp ? "Replace seed…" : sensitive && server ? "Overwrite…" : server || draft ? "Edit" : "Set value"}
+              </Button>
+            )}
+            {draft && (
+              <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={actions.revert}>
+                Revert change
+              </Button>
+            )}
+            {canWrite && own && draft?.op !== "delete" && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-muted hover:text-deny"
+                icon={<Trash2 size={13} />}
+                onClick={actions.remove}
+                data-testid={`delete-${name}`}
+              >
+                {server?.oauth ? "Delete connection" : "Delete value"}
+              </Button>
+            )}
+          </div>
+        )}
       </PanelSection>
 
       {server?.oauth && (
         <PanelSection title="OAuth connection">
-          <OAuthPanel org={org} project={project} env={env.name} item={name} own={own} onChanged={actions.changed} />
+          <OAuthPanel org={org} project={project} env={env.name} item={name} own={own} canWrite={canWrite} onChanged={actions.changed} />
         </PanelSection>
       )}
 
-      {own && !server?.oauth && (
+      {own && !server?.oauth && (server?.rotating || canWrite) && (
         <PanelSection title="Rotation">
           {server?.rotating ? (
             <div className="space-y-3" data-testid="panel-rotation">
@@ -267,15 +275,17 @@ export function ItemPanelBody({
                   Previous value: <span className="font-mono text-fg/90">{disclosed.retiring}</span>
                 </p>
               )}
-              <Button
-                variant="primary"
-                size="sm"
-                data-testid={`complete-rotation-${name}`}
-                loading={busy.finish}
-                onClick={actions.finishRotation}
-              >
-                Finish rotation
-              </Button>
+              {canWrite && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  data-testid={`complete-rotation-${name}`}
+                  loading={busy.finish}
+                  onClick={actions.finishRotation}
+                >
+                  Finish rotation
+                </Button>
+              )}
             </div>
           ) : (
             <div className="flex items-center justify-between gap-3">
@@ -304,7 +314,7 @@ export function ItemPanelBody({
 
       {entryLinks && sensitive && !server?.oauth && !server?.rotating && !draft && (
         <PanelSection title="Entry link">
-          <EntryLinksPanel org={org} project={project} env={env.name} item={name} has={server !== undefined} seed={Boolean(server?.totp)} />
+          <EntryLinksPanel org={org} project={project} env={env.name} item={name} has={server !== undefined} seed={Boolean(server?.totp)} canCreate={canWrite} />
         </PanelSection>
       )}
 

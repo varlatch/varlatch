@@ -58,10 +58,10 @@ const one = (id: string) => {
 const text = (node: ReactTestInstance): string =>
   node.children.map((c) => (typeof c === "string" ? c : text(c))).join("");
 
-async function open() {
+async function open(canReveal = true) {
   onClose = vi.fn();
   await act(async () => {
-    root = create(<ExportDialog org="acme" project="api" env={env} onClose={onClose} />);
+    root = create(<ExportDialog org="acme" project="api" env={env} canReveal={canReveal} onClose={onClose} />);
   });
 }
 async function download() {
@@ -94,7 +94,7 @@ describe("export reads made for the file (ADR-0053)", () => {
     await open();
     expect(effectiveConfiguration).not.toHaveBeenCalled();
     metaState.current = { data: { capabilities: ["disclosure.purpose.export"] }, isSuccess: true, isError: false };
-    await act(async () => root!.update(<ExportDialog org="acme" project="api" env={env} onClose={onClose} />));
+    await act(async () => root!.update(<ExportDialog org="acme" project="api" env={env} canReveal onClose={onClose} />));
     expect(effectiveConfiguration).toHaveBeenCalledTimes(1);
     expect(effectiveConfiguration).toHaveBeenCalledWith("acme", "api", "development", { includeValues: true, purpose: "export" });
   });
@@ -163,5 +163,18 @@ describe("export of values no .env line carries safely", () => {
     const file = await download();
     expect(file).toContain("NAME='two words'");
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("defaults canReveal to false so omitting it hides Include secrets", async () => {
+    effectiveConfiguration.mockResolvedValue(config([plain("API_URL", "https://api"), secret("API_KEY")]));
+    onClose = vi.fn();
+    await act(async () => {
+      root = create(<ExportDialog org="acme" project="api" env={env} onClose={onClose} />);
+    });
+    expect(all("export-include-secrets")).toHaveLength(0);
+    const file = await download();
+    expect(file).toContain("API_URL=https://api");
+    expect(file).toContain("# API_KEY: secret, not exported");
+    expect(discloseSecrets).not.toHaveBeenCalled();
   });
 });

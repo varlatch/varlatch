@@ -11,8 +11,10 @@ import { CodeBlock } from "../../components/CodeBlock";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { useOrganizationPermission, useOrganizationRole } from "../access/shared";
+import { projectPermissionsKey } from "../security-controls/keys";
 import { contractItems } from "./health";
 import { keys, sortEnvironments, useCapability } from "./hooks";
+import { environmentCreationAccess, useProjectPermissions } from "./permissions";
 import { CLI_DOWNLOAD_CAPABILITY, detectOs, installLine } from "../../lib/installCli";
 import { NewEnvironmentDialog } from "./NewEnvironmentDialog";
 
@@ -157,6 +159,9 @@ export function Onboarding({
   const toggle = (s: StepId) => setToggled((t) => ({ ...t, [s]: !isOpen(s) }));
   const [addingEnv, setAddingEnv] = useState(false);
   const navigate = useNavigate();
+  const mayManageOrgProjects = useOrganizationPermission(org, "project.manage") !== "denied";
+  const perms = useProjectPermissions(org, target?.slug ?? "", Boolean(target));
+  const { canCreateRoot, manageableParentIds, canCreateEnv } = environmentCreationAccess(perms, state.environments);
 
   const origin = window.location.origin;
   const servesCli = useCapability(CLI_DOWNLOAD_CAPABILITY);
@@ -211,11 +216,16 @@ export function Onboarding({
           <p className="text-[13px] text-muted">
             <Link className="link" to={`/o/${org}/p/${target.slug}`}>
               Open {target.slug}
-            </Link>{" "}
-            or{" "}
-            <button type="button" className="link cursor-pointer" onClick={onNewProject}>
-              create another project
-            </button>
+            </Link>
+            {mayManageOrgProjects && (
+              <>
+                {" "}
+                or{" "}
+                <button type="button" className="link cursor-pointer" onClick={onNewProject}>
+                  create another project
+                </button>
+              </>
+            )}
             .
           </p>
         ) : (
@@ -303,7 +313,7 @@ export function Onboarding({
             : "development, staging and production, in one click"
         }
         action={
-          target && !done.environments && !isOpen("environments") ? (
+          target && canCreateRoot && !done.environments && !isOpen("environments") ? (
             <CreateStandardEnvironments org={org} project={target.slug} existing={state.environments} />
           ) : undefined
         }
@@ -313,12 +323,21 @@ export function Onboarding({
             <p className="text-[13px] text-muted">
               Each environment has a tier. Production-tier saves always ask for an explicit acknowledgement.
             </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <CreateStandardEnvironments org={org} project={target.slug} existing={state.environments} />
-              <Button variant="ghost" icon={<Plus size={15} />} onClick={() => setAddingEnv(true)}>
-                Another environment…
-              </Button>
-            </div>
+            {(canCreateRoot || canCreateEnv) && (
+              <div className="flex flex-wrap items-center gap-2">
+                {canCreateRoot && <CreateStandardEnvironments org={org} project={target.slug} existing={state.environments} />}
+                {canCreateEnv && (
+                  <Button
+                    variant="ghost"
+                    icon={<Plus size={15} />}
+                    data-testid="onboarding-another-environment"
+                    onClick={() => setAddingEnv(true)}
+                  >
+                    Another environment…
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </Step>
@@ -375,12 +394,14 @@ export function Onboarding({
         </section>
       )}
       {state.people && <Recommended org={org} people={state.people} />}
-      {addingEnv && target && (
+      {addingEnv && target && canCreateEnv && (
         <NewEnvironmentDialog
           org={org}
           project={target.slug}
           environments={state.environments}
           open
+          canCreateRoot={canCreateRoot}
+          manageableParentIds={manageableParentIds}
           onClose={() => setAddingEnv(false)}
         />
       )}
@@ -507,7 +528,10 @@ export function CreateStandardEnvironments({ org, project, existing }: { org: st
     } finally {
       if (scope.alive) {
         setBusy(false);
-        await qc.invalidateQueries({ queryKey: keys.environments(org, project) });
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: keys.environments(org, project) }),
+          qc.invalidateQueries({ queryKey: projectPermissionsKey(org, project) }),
+        ]);
       }
     }
   };

@@ -23,6 +23,7 @@ import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage } from "../security-controls/approval";
 import { ALL_ACTIONS, LoadFailed, PRESETS, TIERS, isPermissionDeniedError, useIdentities, useOrganizationPermission } from "./shared";
+import { myPermissionsKey, orgProjectPermissionsKey } from "../security-controls/keys";
 import {
   ACTION_GROUPS,
   ACTION_INFO,
@@ -128,6 +129,8 @@ export function GrantsTab({ org }: { org: string }) {
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["grants", org] });
+      void qc.invalidateQueries({ queryKey: myPermissionsKey(org) });
+      void qc.invalidateQueries({ queryKey: orgProjectPermissionsKey(org) });
       toast.success("Access granted", { description: `${subjectOptions.find((o) => o.value === subject)?.label ?? "Subject"} · ${permissionPhrase(effectiveActions, permission.kind === "role" ? roleName(permission.id) : null)}` });
     },
     onError: (err) => toast.error("Could not create the grant", { description: failureMessage(err) }),
@@ -388,7 +391,11 @@ function GrantRow({ org, grant: g, subjectName, canManage }: { org: string; gran
   const parts = scopeParts(g.scope, names);
   const revoke = useMutation({
     mutationFn: () => api.deleteGrant(org, g.id),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["grants", org] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["grants", org] });
+      void qc.invalidateQueries({ queryKey: myPermissionsKey(org) });
+      void qc.invalidateQueries({ queryKey: orgProjectPermissionsKey(org) });
+    },
     onError: (err) => toast.error("Could not revoke the grant", { description: failureMessage(err) }),
   });
   const replace = useMutation({
@@ -402,6 +409,8 @@ function GrantRow({ org, grant: g, subjectName, canManage }: { org: string; gran
     onSuccess: () => {
       setEditing(false);
       void qc.invalidateQueries({ queryKey: ["grants", org] });
+      void qc.invalidateQueries({ queryKey: myPermissionsKey(org) });
+      void qc.invalidateQueries({ queryKey: orgProjectPermissionsKey(org) });
     },
   });
   const sentence = grantSentence(g, subjectName, phrase, names);

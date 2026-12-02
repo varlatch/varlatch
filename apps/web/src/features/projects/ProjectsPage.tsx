@@ -14,7 +14,9 @@ import { PageHeader } from "../../components/PageHeader";
 import { FilterInput, Highlight, isTypingTarget, matchesFilter, useListNavigation } from "../../components/FilterInput";
 import { errorMessage } from "../../shell/Shell";
 import { useOrganizationPermission } from "../access/shared";
+import { orgProjectPermissionsKey } from "../security-controls/keys";
 import { keys, useCapability, useOrgName, useProjects } from "./hooks";
+import { environmentCreationAccess, useProjectPermissions } from "./permissions";
 import type { EnvHealth } from "./health";
 import { useProjectSummary, useSeen } from "./projectSummary";
 import { useAuditFilters, useIdentityNames, useProjectLastChange } from "./lastChange";
@@ -30,12 +32,13 @@ import { Onboarding, useOnboarding } from "./Onboarding";
  */
 export function ProjectsPage() {
   const { org } = useParams() as { org: string };
-  useOrgRealtime(org, ["project", "environment", "contract", "value"], [
+  useOrgRealtime(org, ["project", "environment", "contract", "value", "grant", "role", "group", "team", "membership"], [
     keys.projects(org),
     ["environments", org],
     ["contract", org],
     ["effective-meta", org],
     ["project-last-change", org],
+    orgProjectPermissionsKey(org),
   ]);
   const orgName = useOrgName(org);
   const projects = useProjects(org);
@@ -296,8 +299,10 @@ function ProjectRow({
   const [seenRef, seen] = useSeen<HTMLLIElement>();
   const summary = useProjectSummary(org, project, seen);
   const last = useProjectLastChange(org, project, seen);
+  const perms = useProjectPermissions(org, project.slug, seen);
   const [addingEnv, setAddingEnv] = useState(false);
   const canDelete = useCapability("projects.delete");
+  const { canCreateRoot: canManageProject, manageableParentIds, canCreateEnv } = environmentCreationAccess(perms, summary.roots);
   const deleteProject = useDeleteProject(org);
   const prompt = usePrompt();
   const toast = useToast();
@@ -421,14 +426,18 @@ function ProjectRow({
               "data-testid": "menu-open-project",
               onSelect: () => navigate(to),
             },
-            {
-              label: "New environment…",
-              icon: <Plus size={15} />,
-              "data-testid": "menu-new-environment",
-              disabled: summary.envsLoading,
-              onSelect: () => setAddingEnv(true),
-            },
-            ...(canRename
+            ...(canCreateEnv
+              ? [
+                  {
+                    label: "New environment…",
+                    icon: <Plus size={15} />,
+                    "data-testid": "menu-new-environment",
+                    disabled: summary.envsLoading,
+                    onSelect: () => setAddingEnv(true),
+                  },
+                ]
+              : []),
+            ...(canRename && canManageProject
               ? [
                   {
                     label: "Rename…",
@@ -438,7 +447,7 @@ function ProjectRow({
                   },
                 ]
               : []),
-            ...(canDelete
+            ...(canDelete && canManageProject
               ? [
                   {
                     label: "Delete project…",
@@ -460,6 +469,8 @@ function ProjectRow({
           project={project.slug}
           environments={summary.environments}
           open
+          canCreateRoot={canManageProject}
+          manageableParentIds={manageableParentIds}
           onClose={() => setAddingEnv(false)}
         />
       )}

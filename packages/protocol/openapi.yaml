@@ -599,6 +599,35 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /organizations/{org}/projects/{project}/permissions:
+    get:
+      tags: [projects]
+      operationId: myProjectPermissions
+      summary: >
+        The caller's own permissions on this Project and each of its live
+        Environments (capability projects.permissions): the caller's role,
+        which project-scoped actions (project.read, project.manage,
+        contract.read, contract.submit, contract.activate, config.sync.manage)
+        their role and Grants allow, and for each live Environment which
+        environment-scoped actions are allowed unconditionally (`actions`) or
+        subject to active Tailnet Requirements (`conditionalActions`). Actions
+        constrained by a Tailnet Requirement are reported in
+        `conditionalActions` rather than evaluated as allowed or denied. The
+        authorization outcome only: no Grant ids and no Requirement ids.
+        Clients use it to show only what the caller may do. Needs
+        project.read; existence-hiding. Never cached.
+      parameters:
+        - $ref: "#/components/parameters/org"
+        - $ref: "#/components/parameters/project"
+      responses:
+        "200":
+          description: The caller's project and environment permissions
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectPermissions" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /organizations/{org}/projects/{project}/environments:
     get:
       tags: [environments]
@@ -8744,6 +8773,60 @@ components:
           items:
             type: string
             enum: [organization.read, organization.manage, project.read, project.manage, identity.read, identity.manage, policy.read, policy.manage, audit.read]
+
+    EnvironmentPermissions:
+      type: object
+      required: [id, actions, conditionalActions]
+      properties:
+        id: { type: string }
+        actions:
+          type: array
+          description: The environment-scoped actions unconditionally allowed for the caller here.
+          items:
+            type: string
+            enum:
+              - environment.read
+              - environment.manage
+              - config.metadata.read
+              - config.value.read
+              - config.value.write
+              - secret.reveal
+              - secret.use
+              - capability.issue
+              - entry-link.create
+              - entry-link.create-open
+              - config.sync.manage
+        conditionalActions:
+          type: array
+          description: >
+            Environment-scoped actions allowed by the caller's role or Grants
+            but constrained by one or more active Tailnet Requirements on this
+            Environment. Only value reads (config.value.read, secret.reveal,
+            secret.use) are constrained.
+          items:
+            type: string
+            enum: [config.value.read, secret.reveal, secret.use]
+
+    ProjectPermissions:
+      type: object
+      required: [organizationId, projectId, role, actions, environments]
+      properties:
+        organizationId: { type: string }
+        projectId: { type: string }
+        role:
+          type: [string, "null"]
+          enum: [admin, member, viewer, null]
+          description: The caller's role; null for a machine identity.
+        actions:
+          type: array
+          description: The project-scoped actions the caller is allowed on this Project.
+          items:
+            type: string
+            enum: [project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage]
+        environments:
+          type: array
+          description: Each live Environment of the Project with the caller's allowed and conditional actions.
+          items: { $ref: "#/components/schemas/EnvironmentPermissions" }
 
     ApprovalKey:
       type: object

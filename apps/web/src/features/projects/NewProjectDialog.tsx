@@ -10,6 +10,7 @@ import { Dialog } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { Button, Field, IconButton, Input, Select, TierDot, cn } from "../../components/ui";
 import { errorMessage, slugify } from "../../shell/Shell";
+import { projectPermissionsKey } from "../security-controls/keys";
 import { keys } from "./hooks";
 
 const TIERS: Tier[] = ["development", "staging", "production"];
@@ -118,7 +119,10 @@ export function NewProjectDialog({
         setCreated({ project, envs: [...done] });
       } catch (err) {
         if (!scope.alive) return;
-        await qc.invalidateQueries({ queryKey: keys.environments(org, project.slug) });
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: keys.environments(org, project.slug) }),
+          qc.invalidateQueries({ queryKey: projectPermissionsKey(org, project.slug) }),
+        ]);
         setError(
           <>
             Created <span className="font-mono">{project.slug}</span>, but <span className="font-mono">{env.name}</span>{" "}
@@ -129,7 +133,10 @@ export function NewProjectDialog({
         return;
       }
     }
-    await qc.invalidateQueries({ queryKey: keys.environments(org, project.slug) });
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: keys.environments(org, project.slug) }),
+      qc.invalidateQueries({ queryKey: projectPermissionsKey(org, project.slug) }),
+    ]);
     // Ended meanwhile: no completion, and no navigation from a view that is gone.
     if (!scope.alive) return;
     setBusy(false);

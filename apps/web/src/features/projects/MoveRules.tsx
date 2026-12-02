@@ -30,6 +30,7 @@ export function RulesCard({
   active,
   newest,
   authority,
+  canMove = true,
   onActivated,
   className,
 }: {
@@ -38,6 +39,8 @@ export function RulesCard({
   active: ContractRevision;
   newest: number;
   authority: "git" | "managed";
+  /** Whether the caller holds contract.submit and contract.activate on this project. */
+  canMove?: boolean;
   /** Resolves once the page shows the newly active revision. */
   onActivated: () => Promise<unknown>;
   className?: string;
@@ -97,10 +100,12 @@ export function RulesCard({
           </p>
           <p className="mt-0.5 text-[13px] text-muted">
             {movable
-              ? "Moving changes the version and nothing else. You review the stored revision before it becomes active."
+              ? canMove
+                ? "Moving changes the version and nothing else. You review the stored revision before it becomes active."
+                : "Newer validation rules are available for this contract."
               : `Validated with the newest rules this server supports.`}
           </p>
-          {movable && (
+          {movable && canMove && (
             <Button
               className="mt-3"
               data-testid="move-rules"

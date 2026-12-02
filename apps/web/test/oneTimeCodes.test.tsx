@@ -169,7 +169,7 @@ describe("bulk paths", () => {
     discloseSecrets.mockResolvedValue({ items: [{ name: "API_KEY", versionId: "v2", value: "k" }], withheld: [] });
     let hook!: ReturnType<typeof useExport>;
     const Probe = () => {
-      hook = useExport("acme", "api", env);
+      hook = useExport("acme", "api", env, { canReveal: true });
       return null;
     };
     await render(<Probe />);

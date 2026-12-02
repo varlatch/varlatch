@@ -22,7 +22,23 @@ const DISCONNECTED: Record<string, string> = {
 };
 
 /** An OAuth connection's place in the item panel (ADR-0062): its state, connecting, pausing and disconnecting it. */
-export function OAuthPanel({ org, project, env, item, own, onChanged }: { org: string; project: string; env: string; item: string; own: boolean; onChanged: () => void }) {
+export function OAuthPanel({
+  org,
+  project,
+  env,
+  item,
+  own,
+  canWrite = true,
+  onChanged,
+}: {
+  org: string;
+  project: string;
+  env: string;
+  item: string;
+  own: boolean;
+  canWrite?: boolean;
+  onChanged: () => void;
+}) {
   const { api } = useSession();
   const qc = useQueryClient();
   const now = useNow(30_000);
@@ -157,50 +173,52 @@ export function OAuthPanel({ org, project, env, item, own, onChanged }: { org: s
         <Callout tone="warn">The provider gave no refresh token: it has to be connected again when its access token ends.</Callout>
       )}
       <p className="text-xs text-muted">A Capability that names this item gives its Broker the access token. The client secret and the refresh token are shown to nobody, and go to the provider's hosts alone.</p>
-      <div className="flex flex-wrap gap-2">
-        {personal && (
-          <Button size="sm" variant={held ? "secondary" : "primary"} data-testid="oauth-connect" loading={connect.isPending} disabled={busy || c.paused} onClick={() => connect.mutate({ c, another: false })}>
-            {c.connectedAt ? "Connect again…" : "Connect…"}
+      {canWrite && (
+        <div className="flex flex-wrap gap-2">
+          {personal && (
+            <Button size="sm" variant={held ? "secondary" : "primary"} data-testid="oauth-connect" loading={connect.isPending} disabled={busy || c.paused} onClick={() => connect.mutate({ c, another: false })}>
+              {c.connectedAt ? "Connect again…" : "Connect…"}
+            </Button>
+          )}
+          {personal && knownAccount(c) && (
+            <Button size="sm" variant="ghost" data-testid="oauth-another" disabled={busy || c.paused} onClick={() => connect.mutate({ c, another: true })}>
+              Another account…
+            </Button>
+          )}
+          {(held || !personal) && (
+            <Button size="sm" variant="ghost" icon={<RefreshCw size={13} />} data-testid="oauth-refresh" loading={refresh.isPending} disabled={busy || c.paused} onClick={() => refresh.mutate()}>
+              {held ? "Refresh now" : "Get a token"}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" icon={c.paused ? <Play size={13} /> : <Pause size={13} />} data-testid="oauth-pause" disabled={busy} onClick={() => pause.mutate(!c.paused)}>
+            {c.paused ? "Resume" : "Pause"}
           </Button>
-        )}
-        {personal && knownAccount(c) && (
-          <Button size="sm" variant="ghost" data-testid="oauth-another" disabled={busy || c.paused} onClick={() => connect.mutate({ c, another: true })}>
-            Another account…
+          <Button size="sm" variant="ghost" icon={<Pencil size={13} />} data-testid="oauth-edit" disabled={busy} onClick={() => setEditing(true)}>
+            Change…
           </Button>
-        )}
-        {(held || !personal) && (
-          <Button size="sm" variant="ghost" icon={<RefreshCw size={13} />} data-testid="oauth-refresh" loading={refresh.isPending} disabled={busy || c.paused} onClick={() => refresh.mutate()}>
-            {held ? "Refresh now" : "Get a token"}
-          </Button>
-        )}
-        <Button size="sm" variant="ghost" icon={c.paused ? <Play size={13} /> : <Pause size={13} />} data-testid="oauth-pause" disabled={busy} onClick={() => pause.mutate(!c.paused)}>
-          {c.paused ? "Resume" : "Pause"}
-        </Button>
-        <Button size="sm" variant="ghost" icon={<Pencil size={13} />} data-testid="oauth-edit" disabled={busy} onClick={() => setEditing(true)}>
-          Change…
-        </Button>
-        {c.status !== "not_connected" && c.status !== "revoked" && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-muted hover:text-deny"
-            icon={<Unplug size={13} />}
-            data-testid="oauth-disconnect"
-            loading={disconnect.isPending}
-            disabled={busy}
-            onClick={() =>
-              void confirm({
-                title: `Disconnect ${item}`,
-                body: "Its tokens are revoked at the provider, where it can, and forgotten here. Many providers end everything this client has for this account, other connections included.",
-                confirmLabel: "Disconnect",
-                tone: "danger",
-              }).then((ok) => ok && disconnect.mutate())
-            }
-          >
-            Disconnect…
-          </Button>
-        )}
-      </div>
+          {c.status !== "not_connected" && c.status !== "revoked" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-muted hover:text-deny"
+              icon={<Unplug size={13} />}
+              data-testid="oauth-disconnect"
+              loading={disconnect.isPending}
+              disabled={busy}
+              onClick={() =>
+                void confirm({
+                  title: `Disconnect ${item}`,
+                  body: "Its tokens are revoked at the provider, where it can, and forgotten here. Many providers end everything this client has for this account, other connections included.",
+                  confirmLabel: "Disconnect",
+                  tone: "danger",
+                }).then((ok) => ok && disconnect.mutate())
+              }
+            >
+              Disconnect…
+            </Button>
+          )}
+        </div>
+      )}
       {editing && (
         <OAuthDialog
           open

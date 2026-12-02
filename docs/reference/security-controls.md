@@ -1275,6 +1275,12 @@ it expires. What the audit log records:
   `policy.read`, `policy.manage`, `audit.read`) your role and
   organization-wide grants allow here. Readable by every member; it says
   nothing else. Capability `organizations.permissions`.
+- `GET /v1/organizations/{org}/projects/{project}/permissions`: your role,
+  which project-scoped actions your role and grants allow on that project,
+  and for each live environment which environment-scoped actions are allowed
+  unconditionally (`actions`) or subject to active tailnet requirements
+  (`conditionalActions`). Needs `project.read`; exposes no grant or
+  requirement ids. Capability `projects.permissions`.
 - `GET /v1/organizations/{org}/security/credential-review`: the machine
   credential review (see [The Security page](#the-security-page)). Needs
   `identity.manage`.
@@ -1292,7 +1298,7 @@ it expires. What the audit log records:
 
 The capabilities are `security.controls`, `security.report`,
 `security.approval-keys`, `security.credential-review`,
-`security.refused-destinations` and `organizations.permissions`, and `security.enforce.<control>` for each
+`security.refused-destinations`, `organizations.permissions` and `projects.permissions`, and `security.enforce.<control>` for each
 control this server can enforce (`security.enforce.requirement-protection`,
 `security.enforce.credential-lifetime`,
 `security.enforce.passkey-verification`,
