@@ -43,7 +43,9 @@ import (
 //
 // keys, state and discard are `varlatch migrate`'s (migratestate.go):
 // the target's key files, the migration journal in the data directory, and
-// the database an undone migration leaves. --scratch builds (import) or
+// the database an undone migration leaves. state reads the journal, and
+// writes what is the journal's word alone, beside a varlatchd too, without
+// the lock (runMigrate says which writes those are). --scratch builds (import) or
 // reads (check) a database in that directory instead of the data
 // directory: the dry run's, which never touches the target's, or the
 // reverse checks' kept copy. Those two take no lock and run beside a
@@ -215,13 +217,18 @@ func runMigrate(cfg *config.Config, rest []string, stdin io.Reader, stdout, stde
 			}
 		}
 	}
+	// A read, and the journal's word alone, run without the data
+	// directory's lock (a varlatchd beside them holds it). A read writes
+	// too, though: the window's end on a journal whose data does not go
+	// back (stampIrreversibleWindow), which takes the lock for that write
+	// when nothing holds it.
 	if a.sub == "state" && (!a.write || inert) {
 		if _, err := os.Stat(cfg.DataDir); err == nil {
 			if _, _, err := checkClientDir(cfg.DataDir, os.Getuid()); err != nil {
 				return fail(ExitConfig, "%v", err)
 			}
 		}
-		return runMigrateState(cfg, a, journalIn, stdout, fail)
+		return runMigrateState(cfg, a, journalIn, false, stdout, fail)
 	}
 	// Beside a varlatchd, and without the data directory: an import into a
 	// scratch directory, and a check of one, use that directory only (the
@@ -318,7 +325,7 @@ func runMigrate(cfg *config.Config, rest []string, stdin io.Reader, stdout, stde
 	case "keys":
 		return runMigrateKeys(cfg, stdin, stdout, fail)
 	case "state":
-		return runMigrateState(cfg, a, journalIn, stdout, fail)
+		return runMigrateState(cfg, a, journalIn, true, stdout, fail)
 	case "discard":
 		return runMigrateDiscard(cfg, a, stdout, fail)
 	}

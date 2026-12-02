@@ -6,6 +6,7 @@ package migrate
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -187,5 +188,33 @@ func TestFinishTakesGosRecordOfTheWindowsEnd(t *testing.T) {
 		case !repair && err == nil:
 			t.Fatal("Go accepted a finished journal with another record of the window's end")
 		}
+	}
+}
+
+// --resume of an open the stopped target has not served yet writes Go's
+// journal open again: that journal carries Go's record of the window's end
+// (an upgrade's), never an open without it, and the source's journal takes
+// the same record.
+func TestFinishingAnOpenWritesGosRecordOfTheWindowsEnd(t *testing.T) {
+	w, j := olderOpen(t)
+	gos := WindowEndedRecord{Release: "0.56.0", At: "2026-12-02T09:00:00Z"}
+	w.tgt.notReversible, w.tgt.running = false, false
+	w.tgt.journal.WindowEnded = &gos
+	if _, err := w.eng.Resume(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.tgt.journals) == 0 {
+		t.Fatal("Go's journal was not written")
+	}
+	var written Journal
+	if err := json.Unmarshal(w.tgt.journals[len(w.tgt.journals)-1], &written); err != nil {
+		t.Fatal(err)
+	}
+	if written.ID != j.ID || written.Phase != Open || written.WindowEnded == nil || *written.WindowEnded != gos {
+		t.Fatalf("Go's journal written: %+v, window ended %+v", written, written.WindowEnded)
+	}
+	disk, err := readJournal(w.src.dir)
+	if err != nil || disk.WindowEnded == nil || *disk.WindowEnded != gos {
+		t.Fatalf("the source's journal: %+v %v", disk, err)
 	}
 }

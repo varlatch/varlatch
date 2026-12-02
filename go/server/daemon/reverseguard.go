@@ -48,24 +48,34 @@ func reverseRefusal() error {
 // the source's journal. Every varlatch reads it before it would start a
 // reverse, an older one included. Done on admin migrate state (reading or
 // writing) and admin migrate open.
-func stampIrreversibleWindow(dataDir string) error {
+//
+// lock is for a caller that does not hold the data directory's lock (admin
+// migrate state reading, or writing the journal's word alone beside a
+// varlatchd): when a stamp is to be written, the lock is taken for it and
+// the journal read again under it, so the stamp never overwrites what an
+// offline admin migrate state --write wrote meanwhile. When the lock is
+// held elsewhere (a varlatchd serves on the data directory, or another
+// admin command runs), the stamp is written without it, as varlatchd's own
+// admin migrate open writes it: a single rename, read just before.
+func stampIrreversibleWindow(dataDir string, lock bool) error {
 	if reverseRefusal() == nil {
 		return nil
 	}
-	path := filepath.Join(dataDir, JournalFile)
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	raw, err := windowToStamp(dataDir)
+	if err != nil || raw == nil {
 		return err
 	}
-	h, err := parseJournal(raw)
-	if err != nil || h.Phase != "open" {
-		return err
-	}
-	if w, err := journalWindow(raw); err != nil || w != nil {
-		return err
+	if lock {
+		unlock, err := lockDataDir(dataDir)
+		switch {
+		case err == nil:
+			defer unlock()
+			if raw, err = windowToStamp(dataDir); err != nil || raw == nil {
+				return err
+			}
+		case !errors.Is(err, errLocked):
+			return err
+		}
 	}
 	b, err := withWindow(raw, windowEnded{Release: buildinfo.Version, At: time.Now().UTC().Format(time.RFC3339Nano)})
 	if err != nil {
@@ -75,5 +85,25 @@ func stampIrreversibleWindow(dataDir string) error {
 	if st, err := os.Stat(dataDir); err == nil {
 		owner = statOwner(st)
 	}
-	return writeDurably(path, append(b, '\n'), owner)
+	return writeDurably(filepath.Join(dataDir, JournalFile), append(b, '\n'), owner)
+}
+
+// windowToStamp is dataDir's journal when it is open and records no end of
+// its window (stampIrreversibleWindow writes one), nil otherwise.
+func windowToStamp(dataDir string) ([]byte, error) {
+	raw, err := os.ReadFile(filepath.Join(dataDir, JournalFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	h, err := parseJournal(raw)
+	if err != nil || h.Phase != "open" {
+		return nil, err
+	}
+	if w, err := journalWindow(raw); err != nil || w != nil {
+		return nil, err
+	}
+	return raw, nil
 }

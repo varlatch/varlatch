@@ -249,7 +249,9 @@ func readLimited(stdin io.Reader, n int64, what string) ([]byte, error) {
 // there}); with --write, the journal on stdin written in its place. A
 // journal of another migration is replaced only once that one was undone
 // (released).
-func runMigrateState(cfg *config.Config, a migrateArgs, b []byte, stdout io.Writer, fail func(int, string, ...any) int) int {
+// locked is whether the caller holds the data directory's lock: a read,
+// and a write of the journal's word alone beside a varlatchd, do not.
+func runMigrateState(cfg *config.Config, a migrateArgs, b []byte, locked bool, stdout io.Writer, fail func(int, string, ...any) int) int {
 	if a.write {
 		h, err := parseJournal(b)
 		if err != nil {
@@ -312,9 +314,23 @@ func runMigrateState(cfg *config.Config, a migrateArgs, b []byte, stdout io.Writ
 		if ok && old.ID == h.ID && (old.Phase == "switched" || old.Phase == "open") && h.Phase == "released" {
 			return fail(ExitFailure, "the migration %s was switched; it is not undone here; nothing was written", h.ID)
 		}
+		// Into the reverse's phases or rolled back only from a reverse under
+		// way (or rolled back already), or the reverse's start: its first
+		// phase over the same migration's open journal. Nothing else enters
+		// them: not another phase, another migration, or no journal at all.
+		intoReverse := h.Phase == "rolled-back" || slices.Contains(reversing, h.Phase)
+		alreadyReversing := ok && old.ID == h.ID && (old.Phase == "rolled-back" || slices.Contains(reversing, old.Phase))
+		startsReverse := ok && old.ID == h.ID && old.Phase == "open" && h.Phase == "rollback"
+		if intoReverse && !alreadyReversing && !startsReverse {
+			prior := "nothing"
+			if ok {
+				prior = "the migration " + old.ID + " in phase " + old.Phase
+			}
+			return fail(ExitFailure, "the data directory's journal is %s; the migration %s enters %s only from a reverse under way, and a reverse starts (phase rollback) only from its open journal; nothing was written", prior, h.ID, h.Phase)
+		}
 		// No new reverse from data that does not go back, whatever varlatch
 		// asks: one under way already goes on (to its undo).
-		if ok && old.ID == h.ID && old.Phase == "open" && slices.Contains(reversing, h.Phase) {
+		if startsReverse {
 			if err := reverseRefusal(); err != nil {
 				return fail(ExitFailure, "%v; nothing was written", err)
 			}
@@ -349,7 +365,7 @@ func runMigrateState(cfg *config.Config, a migrateArgs, b []byte, stdout io.Writ
 			return fail(ExitFailure, "%v", err)
 		}
 	}
-	if err := stampIrreversibleWindow(cfg.DataDir); err != nil {
+	if err := stampIrreversibleWindow(cfg.DataDir, !locked); err != nil {
 		return fail(ExitFailure, "recording that the migration has no rollback window: %v", err)
 	}
 	b, err := os.ReadFile(filepath.Join(cfg.DataDir, JournalFile))
@@ -859,7 +875,9 @@ func runMigrateOpen(env *hostEnv, rest []string, stdout, stderr io.Writer) int {
 			return fail(ExitFailure, "the gate is ended, but the journal could not say open: %v; varlatch migrate --resume finishes it", err)
 		}
 	}
-	if err := stampIrreversibleWindow(dir); err != nil {
+	// Under the data directory's lock: the running varlatchd's, or this
+	// offline command's.
+	if err := stampIrreversibleWindow(dir, false); err != nil {
 		return fail(ExitFailure, "opened, but recording that the migration has no rollback window failed: %v; varlatch migrate --resume records it", err)
 	}
 	fmt.Fprintln(stdout, `{"opened":true}`)

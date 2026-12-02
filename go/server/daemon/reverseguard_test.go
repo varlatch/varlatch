@@ -202,3 +202,107 @@ func TestOlderCLIReverseRefused(t *testing.T) {
 		t.Fatalf("after finished: %s", phase)
 	}
 }
+
+// The reverse's phases and rolled back are entered only from a reverse
+// under way, or by the reverse's start (rollback, over the same
+// migration's open journal): never straight from open into a later
+// reverse phase or rolled back, from another phase, or without a journal.
+// A test build, so the reverse itself may start.
+func TestTheReverseIsEnteredOnlyFromItsStart(t *testing.T) {
+	const id = "mig_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	in := newInstall(t, "backup_interval = off\n")
+	start(t, in).stop(t)
+	write := func(phase string) (int, string) {
+		t.Helper()
+		code, _, errOut := migrateWith(t, in.conf, journalText(id, phase), "state", "--write", "--config", in.conf)
+		return code, errOut
+	}
+	phase := func() string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(in.data, JournalFile))
+		if os.IsNotExist(err) {
+			return ""
+		}
+		h, err := parseJournal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.Phase
+	}
+	// No journal yet.
+	for _, p := range []string{"rollback", "rollback-exported", "rolled-back"} {
+		if code, errOut := write(p); code != ExitFailure || !strings.Contains(errOut, "only from a reverse under way") {
+			t.Fatalf("%s over no journal: %d %q", p, code, errOut)
+		}
+		if got := phase(); got != "" {
+			t.Fatalf("%s over no journal wrote %s", p, got)
+		}
+	}
+	// Switched, not open yet.
+	if code, errOut := write("switched"); code != ExitOK {
+		t.Fatalf("switched: %d %q", code, errOut)
+	}
+	if code, errOut := write("rollback"); code != ExitFailure || !strings.Contains(errOut, "in phase switched") {
+		t.Fatalf("rollback over switched: %d %q", code, errOut)
+	}
+	// Open: only the reverse's first phase.
+	openJournal(t, in, id)
+	for _, p := range []string{"rollback-exported", "rollback-checked", "rollback-transfer", "rolled-back"} {
+		if code, errOut := write(p); code != ExitFailure || !strings.Contains(errOut, "only from a reverse under way") {
+			t.Fatalf("%s over open: %d %q", p, code, errOut)
+		}
+		if got := phase(); got != "open" {
+			t.Fatalf("%s over open wrote %s", p, got)
+		}
+	}
+	// The reverse started goes on, to rolled back, and stays there.
+	for _, p := range []string{"rollback", "rollback-exported", "rollback-imported", "rollback-checked", "rollback-transfer", "rolled-back", "rolled-back"} {
+		if code, errOut := write(p); code != ExitOK {
+			t.Fatalf("%s in the reverse: %d %q", p, code, errOut)
+		}
+	}
+	if got := phase(); got != "rolled-back" {
+		t.Fatalf("after the reverse: %s", got)
+	}
+}
+
+// The stamp a read writes takes the data directory's lock when nothing
+// holds it (and leaves it free after), and is written without it when the
+// lock is held (a varlatchd beside it).
+func TestTheWindowStampOnReadTakesTheLock(t *testing.T) {
+	if db.SchemaVersion <= manifest.LastReversibleSchema {
+		t.Skip("this varlatchd's data goes back to the TypeScript release")
+	}
+	releaseBuild(t)
+	const id = "mig_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	stamped := func(in install) bool {
+		t.Helper()
+		w, err := journalWindow(mustRead(t, filepath.Join(in.data, JournalFile)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w != nil
+	}
+	for _, held := range []bool{false, true} {
+		in := newInstall(t, "backup_interval = off\n")
+		start(t, in).stop(t)
+		openJournal(t, in, id)
+		if held {
+			unlock, err := lockDataDir(in.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unlock()
+		}
+		if err := stampIrreversibleWindow(in.data, true); err != nil || !stamped(in) {
+			t.Fatalf("held %v: the stamp: %v, stamped %v", held, err, stamped(in))
+		}
+		if !held {
+			unlock, err := lockDataDir(in.data)
+			if err != nil {
+				t.Fatalf("the lock after the stamp: %v", err)
+			}
+			unlock()
+		}
+	}
+}
