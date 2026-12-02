@@ -5,6 +5,34 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### API
+
+- `POST /v1/organizations/{org}/projects/{project}/moves` plans moving an
+  existing Coolify application into a new root environment of the
+  project, without changing the application. varlatchd reads the
+  application once through one of the organization's Coolify Connections
+  (GET requests only: the version, the application and its variables)
+  and stages each variable it can take over as a Secret exactly as
+  Coolify holds it; nothing else is created yet. The answer names every
+  variable, whether it can be taken over, what Coolify gave for it
+  (a value, empty, null, withheld from the token, or locked) and why not,
+  never a value. It needs `config.sync.manage` on the organization,
+  `project.manage` on the project, and `config.value.write`,
+  `secret.reveal` and `config.value.read` for an environment of the
+  chosen tier. Coolify 4.7 is supported.
+  `GET .../moves/{move}` reads a planned move back for 30 days.
+
+### Server
+
+- **Database schema version 12, rollback-safe** (compatible from 11): one
+  new table, `sync_moves`. A 0.55.0 server still opens the database and
+  ignores it.
+- Two new audit events: `sync.platform_values_read` (an app's variables
+  read from a platform with a Connection's credential, with counts and
+  never a value) and `sync.move_planned`.
+
 ## 0.55.0 (2026-12-02)
 
 A third built-in organization role, **viewer**, for people who need to see

@@ -792,6 +792,34 @@ type SyncLedger struct {
 	RepairedAt  sql.NullInt64
 }
 
+type SyncMove struct {
+	ID                   string
+	OrganizationID       string
+	ProjectID            string
+	EnvironmentID        sql.NullString
+	EnvironmentName      string
+	EnvironmentTier      string
+	ConnectionID         string
+	ConnectionVersion    int64
+	CanonicalDestination string
+	AppUuid              string
+	CoolifyVersion       string
+	AllowanceID          sql.NullString
+	State                string
+	Version              int64
+	CreatedBy            string
+	CreatedAt            int64
+	ExpiresAt            int64
+	TargetID             sql.NullString
+	InvalidReason        sql.NullString
+	Plan                 string
+	StagedCiphertext     sql.NullString
+	SafetyCiphertext     sql.NullString
+	RowFingerprints      sql.NullString
+	Binding              string
+	ImportedVersions     sql.NullString
+}
+
 type SyncRun struct {
 	TargetID   string
 	Generation int64

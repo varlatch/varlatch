@@ -1618,3 +1618,49 @@ CREATE TABLE root_kek_versions (
   CONSTRAINT root_kek_versions_retired_check CHECK ((state = 'retired') = (retired_at IS NOT NULL))
 ) STRICT;
 CREATE UNIQUE INDEX root_kek_versions_one_in_flight ON root_kek_versions (1) WHERE state IN ('pending', 'aborting');
+
+-- Moving an existing app in: Go only, schema version 12. One row per move
+-- of a Coolify application into a new root environment: the destination
+-- bound at plan time, what was read, and the move's state. plan is the
+-- outward projection (names, counts, states and reasons, never a value);
+-- staged_ciphertext the values to import and safety_ciphertext every row of
+-- both scopes as read, each sealed under the Organization KEK and bound to
+-- the Organization, the move and the destination; row_fingerprints a
+-- server-only HMAC per adopted row; binding what a later approval binds.
+-- Nothing of a staged move exists outside this row: no environment, no
+-- value, no Target.
+CREATE TABLE sync_moves (
+  id TEXT NOT NULL PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations (id),
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  environment_id TEXT REFERENCES environments (id),
+  environment_name TEXT NOT NULL CONSTRAINT sync_moves_environment_name_check CHECK (length(environment_name) BETWEEN 1 AND 63),
+  environment_tier TEXT NOT NULL
+    CONSTRAINT sync_moves_environment_tier_check CHECK (environment_tier IN ('development', 'staging', 'production')),
+  connection_id TEXT NOT NULL REFERENCES platform_connections (id),
+  connection_version INTEGER NOT NULL CONSTRAINT int4_connection_version CHECK (connection_version BETWEEN -2147483648 AND 2147483647),
+  canonical_destination TEXT NOT NULL,
+  app_uuid TEXT NOT NULL,
+  coolify_version TEXT NOT NULL,
+  allowance_id TEXT,
+  state TEXT NOT NULL DEFAULT 'staged'
+    CONSTRAINT sync_moves_state_check CHECK (state IN ('staged', 'adopted', 'invalidated', 'undone', 'discarded', 'expired')),
+  version INTEGER NOT NULL DEFAULT 1 CONSTRAINT int4_version CHECK (version BETWEEN -2147483648 AND 2147483647),
+  created_by TEXT NOT NULL REFERENCES identities (id),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  target_id TEXT REFERENCES sync_targets (id),
+  invalid_reason TEXT,
+  plan TEXT NOT NULL CHECK (json_valid(plan)),
+  staged_ciphertext TEXT CHECK (json_valid(staged_ciphertext)),
+  safety_ciphertext TEXT CHECK (json_valid(safety_ciphertext)),
+  row_fingerprints TEXT CHECK (json_valid(row_fingerprints)),
+  binding TEXT NOT NULL CHECK (json_valid(binding)),
+  imported_versions TEXT CHECK (json_valid(imported_versions)),
+  CONSTRAINT sync_moves_invalid_reason_check CHECK ((state = 'invalidated') = (invalid_reason IS NOT NULL)),
+  CONSTRAINT sync_moves_staged_check CHECK (state <> 'staged'
+    OR (environment_id IS NULL AND target_id IS NULL AND staged_ciphertext IS NOT NULL AND safety_ciphertext IS NOT NULL AND row_fingerprints IS NOT NULL)),
+  CONSTRAINT sync_moves_adopted_check CHECK (state <> 'adopted' OR (environment_id IS NOT NULL AND target_id IS NOT NULL))
+) STRICT;
+CREATE INDEX sync_moves_project_idx ON sync_moves (project_id, created_at);
+CREATE INDEX sync_moves_expires_idx ON sync_moves (expires_at);

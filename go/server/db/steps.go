@@ -382,4 +382,46 @@ CREATE INDEX setup_grants_invite_org_idx
   ON setup_grants (invite_organization_id, created_at DESC, id DESC) WHERE kind = 'invite';
 CREATE INDEX org_memberships_live_identity ON org_memberships (identity_id) WHERE removed_at IS NULL;
 `},
+	// 12: moving an existing app in (a Coolify application's variables
+	// adopted into a new root environment). One new table: purely additive,
+	// so rollback-safe (CompatibleFrom stays 11). An older varlatchd never
+	// reads it, and a staged move is inert: no environment, value or Target
+	// exists before its handover.
+	{To: 12, CompatibleFrom: 11, SQL: `
+CREATE TABLE sync_moves (
+  id TEXT NOT NULL PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations (id),
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  environment_id TEXT REFERENCES environments (id),
+  environment_name TEXT NOT NULL CONSTRAINT sync_moves_environment_name_check CHECK (length(environment_name) BETWEEN 1 AND 63),
+  environment_tier TEXT NOT NULL
+    CONSTRAINT sync_moves_environment_tier_check CHECK (environment_tier IN ('development', 'staging', 'production')),
+  connection_id TEXT NOT NULL REFERENCES platform_connections (id),
+  connection_version INTEGER NOT NULL CONSTRAINT int4_connection_version CHECK (connection_version BETWEEN -2147483648 AND 2147483647),
+  canonical_destination TEXT NOT NULL,
+  app_uuid TEXT NOT NULL,
+  coolify_version TEXT NOT NULL,
+  allowance_id TEXT,
+  state TEXT NOT NULL DEFAULT 'staged'
+    CONSTRAINT sync_moves_state_check CHECK (state IN ('staged', 'adopted', 'invalidated', 'undone', 'discarded', 'expired')),
+  version INTEGER NOT NULL DEFAULT 1 CONSTRAINT int4_version CHECK (version BETWEEN -2147483648 AND 2147483647),
+  created_by TEXT NOT NULL REFERENCES identities (id),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  target_id TEXT REFERENCES sync_targets (id),
+  invalid_reason TEXT,
+  plan TEXT NOT NULL CHECK (json_valid(plan)),
+  staged_ciphertext TEXT CHECK (json_valid(staged_ciphertext)),
+  safety_ciphertext TEXT CHECK (json_valid(safety_ciphertext)),
+  row_fingerprints TEXT CHECK (json_valid(row_fingerprints)),
+  binding TEXT NOT NULL CHECK (json_valid(binding)),
+  imported_versions TEXT CHECK (json_valid(imported_versions)),
+  CONSTRAINT sync_moves_invalid_reason_check CHECK ((state = 'invalidated') = (invalid_reason IS NOT NULL)),
+  CONSTRAINT sync_moves_staged_check CHECK (state <> 'staged'
+    OR (environment_id IS NULL AND target_id IS NULL AND staged_ciphertext IS NOT NULL AND safety_ciphertext IS NOT NULL AND row_fingerprints IS NOT NULL)),
+  CONSTRAINT sync_moves_adopted_check CHECK (state <> 'adopted' OR (environment_id IS NOT NULL AND target_id IS NOT NULL))
+) STRICT;
+CREATE INDEX sync_moves_project_idx ON sync_moves (project_id, created_at);
+CREATE INDEX sync_moves_expires_idx ON sync_moves (expires_at);
+`},
 }

@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package syncs_test
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/varlatch/varlatch/go/lib/storage"
+	"github.com/varlatch/varlatch/go/server/auth"
+	"github.com/varlatch/varlatch/go/server/daemon"
+	"github.com/varlatch/varlatch/go/server/httpserver"
+	"github.com/varlatch/varlatch/go/server/outbound"
+	"github.com/varlatch/varlatch/go/server/paritytest"
+	"github.com/varlatch/varlatch/go/server/values"
+	"github.com/varlatch/varlatch/go/server/write"
+)
+
+// The move routes, on the targets fixture's rows: POST …/moves plans
+// (201, never cached), GET …/moves/{move} reads it back; a member without
+// the plan's authority gets nothing and Coolify gets no request.
+func TestTheMoveRoutes(t *testing.T) {
+	f, err := paritytest.Read(paritytest.Path("targets-v0.22.0.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const app = "app-moved-in"
+	coolify := &fakeCoolify{app: app, version: `"4.7.10"`, envs: richEnvs, status: map[string][]int{}}
+	h, store := movesServer(t, f, coolify)
+	path := targetsPath(t, f)
+	call := func(who, method, p, body string) *httptest.ResponseRecorder {
+		var r io.Reader
+		if body != "" {
+			r = strings.NewReader(path(body))
+		}
+		req := httptest.NewRequest(method, path(p), r)
+		req.Header.Set("Authorization", "Bearer "+f.Tokens[who])
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	moves := "/v1/organizations/acme/projects/api/moves"
+	body := `{"connectionId":"{coolify}","applicationUuid":"` + app + `","environmentName":"moved","environmentTier":"production"}`
+
+	// Without the authority: refused, nothing sent, nothing staged.
+	if rec := call("bob", "POST", moves, body); rec.Code != http.StatusForbidden {
+		t.Fatalf("bob: %d %s", rec.Code, rec.Body)
+	}
+	if got := coolify.requests(); len(got) != 0 {
+		t.Fatalf("requests for bob: %v", got)
+	}
+	// A body the route does not take.
+	if rec := call("alice", "POST", moves, `{"connectionId":"{coolify}","applicationUuid":"`+app+`","environmentName":"moved","environmentTier":"qa"}`); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("bad tier: %d %s", rec.Code, rec.Body)
+	}
+
+	rec := call("alice", "POST", moves, body)
+	if rec.Code != http.StatusCreated || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("plan: %d %s", rec.Code, rec.Body)
+	}
+	if got := coolify.requests(); !slices.Equal(got, []string{"GET /api/v1/version", "GET /api/v1/applications/" + app, "GET /api/v1/applications/" + app + "/envs"}) {
+		t.Fatalf("requests %v", got)
+	}
+	onlyGETs(t, coolify)
+	var planned map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &planned); err != nil {
+		t.Fatal(err)
+	}
+	if planned["state"] != "staged" || planned["adoptable"] != 5.0 || planned["environmentName"] != "moved" {
+		t.Fatalf("plan %s", rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), secretOne) {
+		t.Fatal("a value in the answer")
+	}
+	id := planned["id"].(string)
+
+	if rec := call("alice", "GET", moves+"/"+id, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"`+id+`"`) {
+		t.Fatalf("get: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call("bob", "GET", moves+"/"+id, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("bob's get: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call("alice", "GET", moves+"/smv_none", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown move: %d %s", rec.Code, rec.Body)
+	}
+	// The plan created no environment and no Target.
+	var envs, targets int
+	if err := store.Reader().QueryRow(`SELECT (SELECT count(*) FROM environments WHERE name = 'moved'),
+		(SELECT count(*) FROM sync_targets WHERE canonical_destination LIKE '%`+app+`%')`).Scan(&envs, &targets); err != nil || envs != 0 || targets != 0 {
+		t.Fatalf("environments %d, targets %d, %v", envs, targets, err)
+	}
+	// A second plan of the same name is still possible (nothing was
+	// created), and is a move of its own.
+	if rec := call("alice", "POST", moves, body); rec.Code != http.StatusCreated {
+		t.Fatalf("second plan: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// movesServer is targetsServer with the fake Coolify as every platform.
+func movesServer(t *testing.T, f paritytest.Fixture, platform http.RoundTripper) (http.Handler, *storage.DB) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "varlatch.db")
+	if err := paritytest.Prepare(path, f.Rows, targetsTables); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(context.Background(), storage.Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootKEK, err := hex.DecodeString(f.RootKEK)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	policy := outbound.New(nil, outbound.Options{Log: log, Resolve: func(_ context.Context, name string) ([]outbound.Answer, error) {
+		if a, ok := resolved[name]; ok {
+			return []outbound.Answer{{Address: a, Family: 4}}, nil
+		}
+		return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
+	}})
+	t.Cleanup(policy.Close)
+	public, _ := url.Parse(publicURL)
+	w := &write.Writer{Store: store, Gates: write.NewGates()}
+	now := paritytest.HourClock()
+	approvals := auth.New(store, auth.Options{Log: log, RootKEK: rootKEK, PublicURL: public, PersonGate: w.Gates.PersonGate, Now: now})
+	vs := values.New(store, rootKEK, values.Options{Log: log, Approvals: approvals, Gates: w.Gates, Now: now})
+	h, err := httpserver.New(httpserver.Options{
+		Version: f.Version(), Backend: daemon.NewBackend(store, rootKEK), Log: log, PublicURL: public,
+		Auth: approvals, Values: vs, Writer: w, RootKEK: rootKEK, Now: now, Outbound: policy,
+		Sync: true, SyncClient: &http.Client{Transport: platform},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		vs.Settled()
+		_ = store.Close()
+	})
+	return h, store
+}

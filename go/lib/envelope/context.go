@@ -46,6 +46,10 @@ const (
 	// varlatchd's own, since schema version 9: a webhook's URL (org KEK),
 	// which may carry a token.
 	PurposeWebhookURL = "webhook-url"
+	// varlatchd's own: what moving an app in staged (the values it will
+	// import) and the app's rows as read when it was planned (org KEK).
+	PurposeSyncMoveStaged = "sync-move-staged"
+	PurposeSyncMoveSafety = "sync-move-safety"
 )
 
 // OrgKEKContext binds an organization's KEK, wrapped by the Root KEK.
@@ -101,6 +105,14 @@ func WebhookSecretContext(organizationID, webhookID string) Context {
 // WebhookSecretContext binds its signing secret.
 func WebhookURLContext(organizationID, webhookID string) Context {
 	return Context{"purpose": PurposeWebhookURL, "organizationId": organizationID, "webhookId": webhookID}
+}
+
+// SyncMoveContext binds a move record's staged values or its safety record
+// (purpose PurposeSyncMoveStaged or PurposeSyncMoveSafety; org KEK) to the
+// Organization, the move and the destination it was read from, so a
+// ciphertext copied to another move, Organization or app does not open.
+func SyncMoveContext(purpose, organizationID, moveID, canonicalDestination string) Context {
+	return Context{"purpose": purpose, "organizationId": organizationID, "moveId": moveID, "canonicalDestination": canonicalDestination}
 }
 
 // PlatformCredentialContext binds a platform connection's credential (org

@@ -38,6 +38,11 @@ var GoOnlyEventTypes = []string{
 	// journal id by the release it upgraded to, from root's upgrade journal
 	// (ADR-0065 Decision 7).
 	"installation.upgraded",
+	// Moving an existing app in: a plan staged (its adopted names and
+	// options), and an app's values read from a platform with a
+	// Connection's credential, before anything uses them.
+	"sync.move_planned",
+	"sync.platform_values_read",
 	// The host re-pinned the tailnet, reopened tailnet access on its pin,
 	// or adopted the tailnet an enrolled node without a pin is on
 	// (`varlatchd admin tailnet repin --yes`, step 6.2b).

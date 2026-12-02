@@ -61,7 +61,7 @@
     ]
   },
   "target": {
-    "schemaVersion": 11
+    "schemaVersion": 12
   },
   "foreignKeys": "The schema's foreign keys form cycles (identities and organization_deletions refer to each other), so no table order satisfies them all: tables are listed by name, the import defers foreign keys and checks every one before it commits.",
   "tables": [
@@ -1182,6 +1182,7 @@
       "oauth_authorizations": "OAuth authorizations in progress (ADR-0062), schema version 6: varlatchd's own, kept ten minutes. An import writes no row, and a reverse carries none.",
       "entry_links": "Links a person enters one item's value with, once (ADR-0063), schema version 7: varlatchd's own, an hour at most. An import writes no row, and a reverse carries none: the TypeScript server knows no such link. A value that was entered is a value version and is carried.",
       "root_kek_versions": "Every Root KEK version this installation has had (ADR-0066 Decision 1a), schema version 10: varlatchd's own. An import seeds the active version row from installation; a reverse carries none, and installation.kek_canary keeps the active canary.",
+      "sync_moves": "Moves of an existing Coolify application into a new root environment, schema version 12: varlatchd's own. An import writes no row, and a reverse carries none, as the window for migrating back closed with schema version 11.",
       "schema_version": "Written by the import: the target schema version above."
     },
     "columns": {

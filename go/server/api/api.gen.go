@@ -3109,6 +3109,171 @@ func (e SyncMappingInput1Kind) Valid() bool {
 	}
 }
 
+// Defines values for SyncMoveRowsExposure.
+const (
+	Both        SyncMoveRowsExposure = "both"
+	BuildOnly   SyncMoveRowsExposure = "build-only"
+	RuntimeOnly SyncMoveRowsExposure = "runtime-only"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveRowsExposure enum.
+func (e SyncMoveRowsExposure) Valid() bool {
+	switch e {
+	case Both:
+		return true
+	case BuildOnly:
+		return true
+	case RuntimeOnly:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveRowsForm.
+const (
+	Default SyncMoveRowsForm = "default"
+	Literal SyncMoveRowsForm = "literal"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveRowsForm enum.
+func (e SyncMoveRowsForm) Valid() bool {
+	switch e {
+	case Default:
+		return true
+	case Literal:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveRowsObserved.
+const (
+	SyncMoveRowsObservedEmpty    SyncMoveRowsObserved = "empty"
+	SyncMoveRowsObservedLocked   SyncMoveRowsObserved = "locked"
+	SyncMoveRowsObservedNull     SyncMoveRowsObserved = "null"
+	SyncMoveRowsObservedValue    SyncMoveRowsObserved = "value"
+	SyncMoveRowsObservedWithheld SyncMoveRowsObserved = "withheld"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveRowsObserved enum.
+func (e SyncMoveRowsObserved) Valid() bool {
+	switch e {
+	case SyncMoveRowsObservedEmpty:
+		return true
+	case SyncMoveRowsObservedLocked:
+		return true
+	case SyncMoveRowsObservedNull:
+		return true
+	case SyncMoveRowsObservedValue:
+		return true
+	case SyncMoveRowsObservedWithheld:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveRowsOutcome.
+const (
+	Adoptable SyncMoveRowsOutcome = "adoptable"
+	Excluded  SyncMoveRowsOutcome = "excluded"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveRowsOutcome enum.
+func (e SyncMoveRowsOutcome) Valid() bool {
+	switch e {
+	case Adoptable:
+		return true
+	case Excluded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveRowsReason.
+const (
+	SyncMoveRowsReasonContractPlain  SyncMoveRowsReason = "contract-plain"
+	SyncMoveRowsReasonCoolifyOwned   SyncMoveRowsReason = "coolify-owned"
+	SyncMoveRowsReasonEmpty          SyncMoveRowsReason = "empty"
+	SyncMoveRowsReasonExpandsLimit   SyncMoveRowsReason = "expands-limit"
+	SyncMoveRowsReasonInvalidName    SyncMoveRowsReason = "invalid-name"
+	SyncMoveRowsReasonInvalidValue   SyncMoveRowsReason = "invalid-value"
+	SyncMoveRowsReasonLocked         SyncMoveRowsReason = "locked"
+	SyncMoveRowsReasonMappingLimit   SyncMoveRowsReason = "mapping-limit"
+	SyncMoveRowsReasonNull           SyncMoveRowsReason = "null"
+	SyncMoveRowsReasonOtherForm      SyncMoveRowsReason = "other-form"
+	SyncMoveRowsReasonRenderMismatch SyncMoveRowsReason = "render-mismatch"
+	SyncMoveRowsReasonValueRule      SyncMoveRowsReason = "value-rule"
+	SyncMoveRowsReasonWithheld       SyncMoveRowsReason = "withheld"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveRowsReason enum.
+func (e SyncMoveRowsReason) Valid() bool {
+	switch e {
+	case SyncMoveRowsReasonContractPlain:
+		return true
+	case SyncMoveRowsReasonCoolifyOwned:
+		return true
+	case SyncMoveRowsReasonEmpty:
+		return true
+	case SyncMoveRowsReasonExpandsLimit:
+		return true
+	case SyncMoveRowsReasonInvalidName:
+		return true
+	case SyncMoveRowsReasonInvalidValue:
+		return true
+	case SyncMoveRowsReasonLocked:
+		return true
+	case SyncMoveRowsReasonMappingLimit:
+		return true
+	case SyncMoveRowsReasonNull:
+		return true
+	case SyncMoveRowsReasonOtherForm:
+		return true
+	case SyncMoveRowsReasonRenderMismatch:
+		return true
+	case SyncMoveRowsReasonValueRule:
+		return true
+	case SyncMoveRowsReasonWithheld:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveState.
+const (
+	SyncMoveStateAdopted     SyncMoveState = "adopted"
+	SyncMoveStateDiscarded   SyncMoveState = "discarded"
+	SyncMoveStateExpired     SyncMoveState = "expired"
+	SyncMoveStateInvalidated SyncMoveState = "invalidated"
+	SyncMoveStateStaged      SyncMoveState = "staged"
+	SyncMoveStateUndone      SyncMoveState = "undone"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveState enum.
+func (e SyncMoveState) Valid() bool {
+	switch e {
+	case SyncMoveStateAdopted:
+		return true
+	case SyncMoveStateDiscarded:
+		return true
+	case SyncMoveStateExpired:
+		return true
+	case SyncMoveStateInvalidated:
+		return true
+	case SyncMoveStateStaged:
+		return true
+	case SyncMoveStateUndone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SyncPlatform.
 const (
 	SyncPlatformConvex        SyncPlatform = "convex"
@@ -6802,6 +6967,66 @@ type SyncMappingInput1 struct {
 // SyncMappingInput1Kind defines model for SyncMappingInput.1.Kind.
 type SyncMappingInput1Kind string
 
+// SyncMove A move of an existing app into Varlatch: names, counts, states and reasons, never a value. observed, previewRows, options and each row's observed, reason, form and exposure are absent for a machine credential.
+type SyncMove struct {
+	Adoptable       int        `json:"adoptable"`
+	ApplicationUuid *string    `json:"applicationUuid,omitempty"`
+	ConnectionId    *string    `json:"connectionId,omitempty"`
+	CoolifyVersion  *string    `json:"coolifyVersion,omitempty"`
+	CreatedAt       *time.Time `json:"createdAt,omitempty"`
+	CreatedBy       *string    `json:"createdBy,omitempty"`
+	EnvironmentName *string    `json:"environmentName,omitempty"`
+	EnvironmentTier *Tier      `json:"environmentTier,omitempty"`
+	Excluded        int        `json:"excluded"`
+	ExpiresAt       *time.Time `json:"expiresAt,omitempty"`
+	Id              *string    `json:"id,omitempty"`
+	Observed        *struct {
+		Empty    int `json:"empty"`
+		Locked   int `json:"locked"`
+		Null     int `json:"null"`
+		Value    int `json:"value"`
+		Withheld int `json:"withheld"`
+	} `json:"observed,omitempty"`
+	Options *struct {
+		BuildOnly       []string `json:"buildOnly"`
+		PlatformExpands []string `json:"platformExpands"`
+		RuntimeOnly     []string `json:"runtimeOnly"`
+	} `json:"options,omitempty"`
+	PreviewRows *int    `json:"previewRows,omitempty"`
+	ProjectId   *string `json:"projectId,omitempty"`
+	Rows        []struct {
+		Exposure *SyncMoveRowsExposure `json:"exposure,omitempty"`
+		Form     *SyncMoveRowsForm     `json:"form,omitempty"`
+		Name     string                `json:"name"`
+		Observed *SyncMoveRowsObserved `json:"observed,omitempty"`
+		Outcome  SyncMoveRowsOutcome   `json:"outcome"`
+		Reason   *SyncMoveRowsReason   `json:"reason,omitempty"`
+	} `json:"rows"`
+	State *SyncMoveState `json:"state,omitempty"`
+
+	// UnnamedRows Excluded rows whose key is not shown
+	UnnamedRows int  `json:"unnamedRows"`
+	Version     *int `json:"version,omitempty"`
+}
+
+// SyncMoveRowsExposure defines model for SyncMove.Rows.Exposure.
+type SyncMoveRowsExposure string
+
+// SyncMoveRowsForm defines model for SyncMove.Rows.Form.
+type SyncMoveRowsForm string
+
+// SyncMoveRowsObserved defines model for SyncMove.Rows.Observed.
+type SyncMoveRowsObserved string
+
+// SyncMoveRowsOutcome defines model for SyncMove.Rows.Outcome.
+type SyncMoveRowsOutcome string
+
+// SyncMoveRowsReason defines model for SyncMove.Rows.Reason.
+type SyncMoveRowsReason string
+
+// SyncMoveState defines model for SyncMove.State.
+type SyncMoveState string
+
 // SyncPlatform Platform Adapters are a closed allowlist bundled with releases (ADR-0031); there is deliberately no generic push-to-URL adapter.
 type SyncPlatform string
 
@@ -8140,6 +8365,14 @@ type BeginRotationJSONBody struct {
 	Value   *string     `json:"value,omitempty"`
 }
 
+// PlanMoveJSONBody defines parameters for PlanMove.
+type PlanMoveJSONBody struct {
+	ApplicationUuid string `json:"applicationUuid"`
+	ConnectionId    string `json:"connectionId"`
+	EnvironmentName string `json:"environmentName"`
+	EnvironmentTier Tier   `json:"environmentTier"`
+}
+
 // ListRequirementsParams defines parameters for ListRequirements.
 type ListRequirementsParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
@@ -8516,6 +8749,9 @@ type SetValueJSONRequestBody SetValueJSONBody
 
 // BeginRotationJSONRequestBody defines body for BeginRotation for application/json ContentType.
 type BeginRotationJSONRequestBody BeginRotationJSONBody
+
+// PlanMoveJSONRequestBody defines body for PlanMove for application/json ContentType.
+type PlanMoveJSONRequestBody PlanMoveJSONBody
 
 // CreateRequirementJSONRequestBody defines body for CreateRequirement for application/json ContentType.
 type CreateRequirementJSONRequestBody CreateRequirementJSONBody
@@ -9797,6 +10033,12 @@ type ServerInterface interface {
 	// CompleteRotation Complete a rotation early (ADR-0027): drop the retiring value so the old upstream credential can be revoked. Idempotent — a no-op success when the item is not rotating (an elapsed deadline already retired it).
 	// (POST /organizations/{org}/projects/{project}/environments/{environment}/values/{item}/rotations/complete)
 	CompleteRotation(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, item Item)
+	// PlanMove Plan moving an existing Coolify application into a new root environment of this Project. varlatchd reads the application once with the Connection's stored credential (GET requests only: the version, the application, its variables) and stages every variable it can take over as a Secret without the application ever being written: nothing is created but the move's record, which expires after 30 days. Needs config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the requested tier. The answer names each variable and whether it can be taken over, with what Coolify gave for it and why not, never a value; a machine credential sees only each name adopted or excluded. When nothing qualifies, or Coolify's answer cannot be read exactly, the answer is VALIDATION_FAILED with `details.reason` (`nothing-to-adopt`, with the projection in `details.move`; `platform-read-failed` or `unsupported-version`, with `details.step` and `details.readReason`).
+	// (POST /organizations/{org}/projects/{project}/moves)
+	PlanMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter)
+	// GetMove One move of this Project while its record lives (not expired, its Project not deleted), with the permissions a plan needs. Never cached.
+	// (GET /organizations/{org}/projects/{project}/moves/{move})
+	GetMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string)
 	// MyProjectPermissions The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached.
 	// (GET /organizations/{org}/projects/{project}/permissions)
 	MyProjectPermissions(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter)
@@ -16187,6 +16429,85 @@ func (siw *ServerInterfaceWrapper) CompleteRotation(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// PlanMove operation middleware
+func (siw *ServerInterfaceWrapper) PlanMove(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org Org
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PlanMove(w, r, org, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMove operation middleware
+func (siw *ServerInterfaceWrapper) GetMove(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org Org
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "move" -------------
+	var move string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "move", r.PathValue("move"), &move, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "move", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMove(w, r, org, project, move)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // MyProjectPermissions operation middleware
 func (siw *ServerInterfaceWrapper) MyProjectPermissions(w http.ResponseWriter, r *http.Request) {
 
@@ -17803,6 +18124,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}", wrapper.GetProject)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/organizations/{org}/projects/{project}", wrapper.RenameProject)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/permissions", wrapper.MyProjectPermissions)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/moves", wrapper.PlanMove)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/moves/{move}", wrapper.GetMove)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments", wrapper.ListEnvironments)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments", wrapper.CreateEnvironment)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}", wrapper.DeleteEnvironment)
@@ -27379,6 +27702,122 @@ func (response CompleteRotationdefaultJSONResponse) VisitCompleteRotationRespons
 	return err
 }
 
+type PlanMoveRequestObject struct {
+	Org     Org              `json:"org"`
+	Project ProjectParameter `json:"project"`
+	Body    *PlanMoveJSONRequestBody
+}
+
+type PlanMoveResponseObject interface {
+	VisitPlanMoveResponse(w http.ResponseWriter) error
+}
+
+type PlanMove201JSONResponse SyncMove
+
+func (response PlanMove201JSONResponse) VisitPlanMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PlanMove429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response PlanMove429JSONResponse) VisitPlanMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PlanMovedefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response PlanMovedefaultJSONResponse) VisitPlanMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMoveRequestObject struct {
+	Org     Org              `json:"org"`
+	Project ProjectParameter `json:"project"`
+	Move    string           `json:"move"`
+}
+
+type GetMoveResponseObject interface {
+	VisitGetMoveResponse(w http.ResponseWriter) error
+}
+
+type GetMove200JSONResponse SyncMove
+
+func (response GetMove200JSONResponse) VisitGetMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMove429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response GetMove429JSONResponse) VisitGetMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMovedefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response GetMovedefaultJSONResponse) VisitGetMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type MyProjectPermissionsRequestObject struct {
 	Org     Org              `json:"org"`
 	Project ProjectParameter `json:"project"`
@@ -29921,6 +30360,12 @@ type StrictServerInterface interface {
 	// CompleteRotation Complete a rotation early (ADR-0027): drop the retiring value so the old upstream credential can be revoked. Idempotent — a no-op success when the item is not rotating (an elapsed deadline already retired it).
 	// (POST /organizations/{org}/projects/{project}/environments/{environment}/values/{item}/rotations/complete)
 	CompleteRotation(ctx context.Context, request CompleteRotationRequestObject) (CompleteRotationResponseObject, error)
+	// PlanMove Plan moving an existing Coolify application into a new root environment of this Project. varlatchd reads the application once with the Connection's stored credential (GET requests only: the version, the application, its variables) and stages every variable it can take over as a Secret without the application ever being written: nothing is created but the move's record, which expires after 30 days. Needs config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the requested tier. The answer names each variable and whether it can be taken over, with what Coolify gave for it and why not, never a value; a machine credential sees only each name adopted or excluded. When nothing qualifies, or Coolify's answer cannot be read exactly, the answer is VALIDATION_FAILED with `details.reason` (`nothing-to-adopt`, with the projection in `details.move`; `platform-read-failed` or `unsupported-version`, with `details.step` and `details.readReason`).
+	// (POST /organizations/{org}/projects/{project}/moves)
+	PlanMove(ctx context.Context, request PlanMoveRequestObject) (PlanMoveResponseObject, error)
+	// GetMove One move of this Project while its record lives (not expired, its Project not deleted), with the permissions a plan needs. Never cached.
+	// (GET /organizations/{org}/projects/{project}/moves/{move})
+	GetMove(ctx context.Context, request GetMoveRequestObject) (GetMoveResponseObject, error)
 	// MyProjectPermissions The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached.
 	// (GET /organizations/{org}/projects/{project}/permissions)
 	MyProjectPermissions(ctx context.Context, request MyProjectPermissionsRequestObject) (MyProjectPermissionsResponseObject, error)
@@ -34489,6 +34934,68 @@ func (sh *strictHandler) CompleteRotation(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CompleteRotationResponseObject); ok {
 		if err := validResponse.VisitCompleteRotationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PlanMove operation middleware
+func (sh *strictHandler) PlanMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter) {
+	var request PlanMoveRequestObject
+
+	request.Org = org
+	request.Project = project
+
+	var body PlanMoveJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PlanMove(ctx, request.(PlanMoveRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PlanMove")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PlanMoveResponseObject); ok {
+		if err := validResponse.VisitPlanMoveResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMove operation middleware
+func (sh *strictHandler) GetMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string) {
+	var request GetMoveRequestObject
+
+	request.Org = org
+	request.Project = project
+	request.Move = move
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMove(ctx, request.(GetMoveRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMove")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMoveResponseObject); ok {
+		if err := validResponse.VisitGetMoveResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

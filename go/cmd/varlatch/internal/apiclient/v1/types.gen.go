@@ -3101,6 +3101,171 @@ func (e SyncMappingInput1Kind) Valid() bool {
 	}
 }
 
+// Defines values for SyncMoveRowsExposure.
+const (
+	Both        SyncMoveRowsExposure = "both"
+	BuildOnly   SyncMoveRowsExposure = "build-only"
+	RuntimeOnly SyncMoveRowsExposure = "runtime-only"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveRowsExposure enum.
+func (e SyncMoveRowsExposure) Valid() bool {
+	switch e {
+	case Both:
+		return true
+	case BuildOnly:
+		return true
+	case RuntimeOnly:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveRowsForm.
+const (
+	Default SyncMoveRowsForm = "default"
+	Literal SyncMoveRowsForm = "literal"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveRowsForm enum.
+func (e SyncMoveRowsForm) Valid() bool {
+	switch e {
+	case Default:
+		return true
+	case Literal:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveRowsObserved.
+const (
+	SyncMoveRowsObservedEmpty    SyncMoveRowsObserved = "empty"
+	SyncMoveRowsObservedLocked   SyncMoveRowsObserved = "locked"
+	SyncMoveRowsObservedNull     SyncMoveRowsObserved = "null"
+	SyncMoveRowsObservedValue    SyncMoveRowsObserved = "value"
+	SyncMoveRowsObservedWithheld SyncMoveRowsObserved = "withheld"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveRowsObserved enum.
+func (e SyncMoveRowsObserved) Valid() bool {
+	switch e {
+	case SyncMoveRowsObservedEmpty:
+		return true
+	case SyncMoveRowsObservedLocked:
+		return true
+	case SyncMoveRowsObservedNull:
+		return true
+	case SyncMoveRowsObservedValue:
+		return true
+	case SyncMoveRowsObservedWithheld:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveRowsOutcome.
+const (
+	Adoptable SyncMoveRowsOutcome = "adoptable"
+	Excluded  SyncMoveRowsOutcome = "excluded"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveRowsOutcome enum.
+func (e SyncMoveRowsOutcome) Valid() bool {
+	switch e {
+	case Adoptable:
+		return true
+	case Excluded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveRowsReason.
+const (
+	SyncMoveRowsReasonContractPlain  SyncMoveRowsReason = "contract-plain"
+	SyncMoveRowsReasonCoolifyOwned   SyncMoveRowsReason = "coolify-owned"
+	SyncMoveRowsReasonEmpty          SyncMoveRowsReason = "empty"
+	SyncMoveRowsReasonExpandsLimit   SyncMoveRowsReason = "expands-limit"
+	SyncMoveRowsReasonInvalidName    SyncMoveRowsReason = "invalid-name"
+	SyncMoveRowsReasonInvalidValue   SyncMoveRowsReason = "invalid-value"
+	SyncMoveRowsReasonLocked         SyncMoveRowsReason = "locked"
+	SyncMoveRowsReasonMappingLimit   SyncMoveRowsReason = "mapping-limit"
+	SyncMoveRowsReasonNull           SyncMoveRowsReason = "null"
+	SyncMoveRowsReasonOtherForm      SyncMoveRowsReason = "other-form"
+	SyncMoveRowsReasonRenderMismatch SyncMoveRowsReason = "render-mismatch"
+	SyncMoveRowsReasonValueRule      SyncMoveRowsReason = "value-rule"
+	SyncMoveRowsReasonWithheld       SyncMoveRowsReason = "withheld"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveRowsReason enum.
+func (e SyncMoveRowsReason) Valid() bool {
+	switch e {
+	case SyncMoveRowsReasonContractPlain:
+		return true
+	case SyncMoveRowsReasonCoolifyOwned:
+		return true
+	case SyncMoveRowsReasonEmpty:
+		return true
+	case SyncMoveRowsReasonExpandsLimit:
+		return true
+	case SyncMoveRowsReasonInvalidName:
+		return true
+	case SyncMoveRowsReasonInvalidValue:
+		return true
+	case SyncMoveRowsReasonLocked:
+		return true
+	case SyncMoveRowsReasonMappingLimit:
+		return true
+	case SyncMoveRowsReasonNull:
+		return true
+	case SyncMoveRowsReasonOtherForm:
+		return true
+	case SyncMoveRowsReasonRenderMismatch:
+		return true
+	case SyncMoveRowsReasonValueRule:
+		return true
+	case SyncMoveRowsReasonWithheld:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveState.
+const (
+	SyncMoveStateAdopted     SyncMoveState = "adopted"
+	SyncMoveStateDiscarded   SyncMoveState = "discarded"
+	SyncMoveStateExpired     SyncMoveState = "expired"
+	SyncMoveStateInvalidated SyncMoveState = "invalidated"
+	SyncMoveStateStaged      SyncMoveState = "staged"
+	SyncMoveStateUndone      SyncMoveState = "undone"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveState enum.
+func (e SyncMoveState) Valid() bool {
+	switch e {
+	case SyncMoveStateAdopted:
+		return true
+	case SyncMoveStateDiscarded:
+		return true
+	case SyncMoveStateExpired:
+		return true
+	case SyncMoveStateInvalidated:
+		return true
+	case SyncMoveStateStaged:
+		return true
+	case SyncMoveStateUndone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SyncPlatform.
 const (
 	SyncPlatformConvex        SyncPlatform = "convex"
@@ -6794,6 +6959,66 @@ type SyncMappingInput1 struct {
 // SyncMappingInput1Kind defines model for SyncMappingInput.1.Kind.
 type SyncMappingInput1Kind string
 
+// SyncMove A move of an existing app into Varlatch: names, counts, states and reasons, never a value. observed, previewRows, options and each row's observed, reason, form and exposure are absent for a machine credential.
+type SyncMove struct {
+	Adoptable       int        `json:"adoptable"`
+	ApplicationUuid *string    `json:"applicationUuid,omitempty"`
+	ConnectionId    *string    `json:"connectionId,omitempty"`
+	CoolifyVersion  *string    `json:"coolifyVersion,omitempty"`
+	CreatedAt       *time.Time `json:"createdAt,omitempty"`
+	CreatedBy       *string    `json:"createdBy,omitempty"`
+	EnvironmentName *string    `json:"environmentName,omitempty"`
+	EnvironmentTier *Tier      `json:"environmentTier,omitempty"`
+	Excluded        int        `json:"excluded"`
+	ExpiresAt       *time.Time `json:"expiresAt,omitempty"`
+	Id              *string    `json:"id,omitempty"`
+	Observed        *struct {
+		Empty    int `json:"empty"`
+		Locked   int `json:"locked"`
+		Null     int `json:"null"`
+		Value    int `json:"value"`
+		Withheld int `json:"withheld"`
+	} `json:"observed,omitempty"`
+	Options *struct {
+		BuildOnly       []string `json:"buildOnly"`
+		PlatformExpands []string `json:"platformExpands"`
+		RuntimeOnly     []string `json:"runtimeOnly"`
+	} `json:"options,omitempty"`
+	PreviewRows *int    `json:"previewRows,omitempty"`
+	ProjectId   *string `json:"projectId,omitempty"`
+	Rows        []struct {
+		Exposure *SyncMoveRowsExposure `json:"exposure,omitempty"`
+		Form     *SyncMoveRowsForm     `json:"form,omitempty"`
+		Name     string                `json:"name"`
+		Observed *SyncMoveRowsObserved `json:"observed,omitempty"`
+		Outcome  SyncMoveRowsOutcome   `json:"outcome"`
+		Reason   *SyncMoveRowsReason   `json:"reason,omitempty"`
+	} `json:"rows"`
+	State *SyncMoveState `json:"state,omitempty"`
+
+	// UnnamedRows Excluded rows whose key is not shown
+	UnnamedRows int  `json:"unnamedRows"`
+	Version     *int `json:"version,omitempty"`
+}
+
+// SyncMoveRowsExposure defines model for SyncMove.Rows.Exposure.
+type SyncMoveRowsExposure string
+
+// SyncMoveRowsForm defines model for SyncMove.Rows.Form.
+type SyncMoveRowsForm string
+
+// SyncMoveRowsObserved defines model for SyncMove.Rows.Observed.
+type SyncMoveRowsObserved string
+
+// SyncMoveRowsOutcome defines model for SyncMove.Rows.Outcome.
+type SyncMoveRowsOutcome string
+
+// SyncMoveRowsReason defines model for SyncMove.Rows.Reason.
+type SyncMoveRowsReason string
+
+// SyncMoveState defines model for SyncMove.State.
+type SyncMoveState string
+
 // SyncPlatform Platform Adapters are a closed allowlist bundled with releases (ADR-0031); there is deliberately no generic push-to-URL adapter.
 type SyncPlatform string
 
@@ -8132,6 +8357,14 @@ type BeginRotationJSONBody struct {
 	Value   *string     `json:"value,omitempty"`
 }
 
+// PlanMoveJSONBody defines parameters for PlanMove.
+type PlanMoveJSONBody struct {
+	ApplicationUuid string `json:"applicationUuid"`
+	ConnectionId    string `json:"connectionId"`
+	EnvironmentName string `json:"environmentName"`
+	EnvironmentTier Tier   `json:"environmentTier"`
+}
+
 // ListRequirementsParams defines parameters for ListRequirements.
 type ListRequirementsParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
@@ -8508,6 +8741,9 @@ type SetValueJSONRequestBody SetValueJSONBody
 
 // BeginRotationJSONRequestBody defines body for BeginRotation for application/json ContentType.
 type BeginRotationJSONRequestBody BeginRotationJSONBody
+
+// PlanMoveJSONRequestBody defines body for PlanMove for application/json ContentType.
+type PlanMoveJSONRequestBody PlanMoveJSONBody
 
 // CreateRequirementJSONRequestBody defines body for CreateRequirement for application/json ContentType.
 type CreateRequirementJSONRequestBody CreateRequirementJSONBody
