@@ -44,6 +44,9 @@ func TestNameHint(t *testing.T) {
 		{"varlatch-0.54.1-darwin-arm64", "linux", false},
 		{"varlatch-0.54.1.exe", "linux", false},
 		{"varlatch-0.53.0", "linux", false},
+		// Multi-byte characters whose lower case is longer must not shift the cut.
+		{"\u023a\u023a\u023a\u023a\u023a-0.54.1.exe", "windows", true},
+		{"\u023a\u023a\u023a\u023a\u023a-0.54.1", "windows", true},
 	} {
 		got := selfupdate.NameHint(filepath.Join("bin", c.name), "0.54.1", "0.55.0", c.goos)
 		want := ""
@@ -56,5 +59,13 @@ func TestNameHint(t *testing.T) {
 	}
 	if got := selfupdate.NameHint("varlatch-0.50.0-rc.1", "0.50.0-rc.1", "0.50.0-rc.2", "linux"); got == "" {
 		t.Error("a prerelease's name: no hint")
+	}
+}
+
+// A name that also holds the new release as a version of its own already
+// matches the file: no hint, even when the old version is part of it.
+func TestNameHintSkipsANameOfTheNewRelease(t *testing.T) {
+	if got := selfupdate.NameHint(filepath.Join("bin", "varlatch-0.55.0-0.54.1"), "0.54.1", "0.55.0-0.54.1", "linux"); got != "" {
+		t.Errorf("hint for a name of the new release: %q", got)
 	}
 }

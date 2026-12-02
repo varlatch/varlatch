@@ -13,7 +13,7 @@ fixes.
   symbolic link to it), and says which file it replaced. When that file's
   name still holds the old version (such as `varlatch-0.54.1`), it adds a
   one-line hint that the name no longer matches the release inside, to
-  rename it and any link to it if you keep versioned file names. It never
+  rename it and update any link that points to it if you keep versioned file names. It never
   renames anything itself.
 
 ### Dependencies

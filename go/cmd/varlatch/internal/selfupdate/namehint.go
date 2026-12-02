@@ -15,7 +15,8 @@ import (
 // or changes a link to it.
 func NameHint(path, old, next, goos string) string {
 	name := filepath.Base(path)
-	if !namesVersion(name, old, goos) {
+	// A name that also holds the new version already matches what the file holds.
+	if !namesVersion(name, old, goos) || namesVersion(name, next, goos) {
 		return ""
 	}
 	return "The file name " + name + " still names " + old + "; it now holds " + next + ". Rename it if you keep versioned file names (and update any link to it)."
@@ -29,10 +30,10 @@ func namesVersion(name, version, goos string) bool {
 	if version == "" {
 		return false
 	}
-	if goos == "windows" {
-		if base, ok := strings.CutSuffix(strings.ToLower(name), ".exe"); ok {
-			name = name[:len(base)]
-		}
+	// Only the ASCII ".exe" is compared without regard to case, so the
+	// original name is cut by those four bytes whatever else it holds.
+	if goos == "windows" && len(name) >= 4 && strings.EqualFold(name[len(name)-4:], ".exe") {
+		name = name[:len(name)-4]
 	}
 	for i := 0; ; {
 		at := strings.Index(name[i:], version)
