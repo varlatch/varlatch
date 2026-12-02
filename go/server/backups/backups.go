@@ -838,8 +838,8 @@ func (s *Service) verifyIn(ctx context.Context, id, archive string, bek backup.B
 				break
 			}
 		}
-		if budget != nil && VerifyStageHook != nil {
-			VerifyStageHook(ctx, "check")
+		if budget != nil {
+			verifyStage(ctx, "check")
 		}
 		// The archive, and what a restore of it reads: the settings, and
 		// the database's installation.
@@ -854,7 +854,9 @@ func (s *Service) verifyIn(ctx context.Context, id, archive string, bek backup.B
 		if writes && v.Compatibility && v.Integrity {
 			var err error
 			if budget != nil {
-				err = budget.reconcile(ctx, scratch, func(ctx context.Context) error { return reconcile(ctx, o, verifyKey, s.o.Now()) })
+				err = budget.reconcile(ctx, scratch, func(rctx context.Context, growth int64) error {
+					return reconcileIn(rctx, o, verifyKey, s.o.Now(), &privateCopy{interrupt: rctx, maxGrowth: growth})
+				})
 				if localFailure(err) || ctx.Err() != nil {
 					_ = o.Close()
 					if ctx.Err() != nil {
@@ -882,26 +884,35 @@ func (s *Service) verifyIn(ctx context.Context, id, archive string, bek backup.B
 	return v, nil
 }
 
-// VerifyStageHook, when set, is called by a remote check at its stages
-// ("check": the copy downloaded and unpacked, before what a restore reads
-// of it is checked; "reconcile": before a restore's writes are made in the
-// unpacked copy), with the check's context. For tests only.
-var VerifyStageHook func(ctx context.Context, stage string)
-
 // reconcile runs a restore's writes (do) in the unpacked copy within the
-// budget: while they run, what the check has written under scratch (the
-// download, the unpacked copy, its write-ahead log) is measured, and once
-// it passes the budget the writes are stopped; it is measured again after
-// them. Stopped there, or ended by a full disk, they fail as this host's
-// failure (localFailure), never the copy's.
-func (b *remoteBudget) reconcile(ctx context.Context, scratch string, do func(context.Context) error) error {
+// budget. do gets a context that ends once the budget is spent and the most
+// the database file may grow by, and must make its writes interruptible by
+// that context and capped by that growth (privateCopy). While they run,
+// what the check has written under scratch (the download, the unpacked copy,
+// its write-ahead log) is measured, and so is the data directory's free
+// space: past the budget, or with less than half the margin free (temporary
+// files never show under scratch), the context ends and SQLite is
+// interrupted. It is measured again after them. Stopped there, or ended by
+// a full disk, they fail as this host's failure (localFailure), never the
+// copy's.
+func (b *remoteBudget) reconcile(ctx context.Context, scratch string, do func(ctx context.Context, maxGrowth int64) error) error {
 	rctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	over := func() error {
 		if used := treeSize(scratch); used > b.limit {
 			return &RemoteSpaceError{Need: used, Available: b.limit, Stage: "budget"}
 		}
+		if free, err := b.s.o.FreeSpace(b.dir); err == nil && free < spaceMargin/2 {
+			return &LocalError{Err: fmt.Errorf("the data directory has %s free, less than the %s kept free", size(free), size(spaceMargin/2))}
+		}
 		return nil
+	}
+	if err := over(); err != nil {
+		return err
+	}
+	growth := b.limit - treeSize(scratch)
+	if growth <= 0 {
+		return &RemoteSpaceError{Need: treeSize(scratch), Available: b.limit, Stage: "budget"}
 	}
 	done := make(chan struct{})
 	watched := make(chan struct{})
@@ -921,15 +932,14 @@ func (b *remoteBudget) reconcile(ctx context.Context, scratch string, do func(co
 			}
 		}
 	}()
-	if VerifyStageHook != nil {
-		VerifyStageHook(rctx, "reconcile")
-	}
-	err := do(rctx)
+	verifyStage(rctx, "reconcile")
+	err := do(rctx, growth)
 	close(done)
 	<-watched
 	var space *RemoteSpaceError
-	if cause := context.Cause(rctx); errors.As(cause, &space) {
-		return space
+	var local *LocalError
+	if cause := context.Cause(rctx); errors.As(cause, &space) || errors.As(cause, &local) {
+		return cause
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -962,7 +972,7 @@ func treeSize(dir string) int64 {
 
 // diskFull is whether err is a full disk or quota, or SQLite's SQLITE_FULL.
 func diskFull(err error) bool {
-	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) || storage.IsDiskFull(err) {
 		return true
 	}
 	var coded interface{ Code() int }

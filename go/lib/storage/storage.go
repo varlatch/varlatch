@@ -91,6 +91,23 @@ type Options struct {
 	// otherwise be read back, and written to the WAL, over and over. It
 	// changes nothing a commit promises.
 	WriterCacheKiB int
+	// The three below are for a private copy only (a remote backup check's
+	// unpacked archive, which is thrown away), never the live database:
+	// interrupting a statement there would fail every job of its batch.
+	//
+	// Interrupt, when set, is the context the writer's statements run
+	// under instead of none: once it ends, SQLite is interrupted in the
+	// middle of a statement, and the batch fails.
+	Interrupt context.Context
+	// MaxGrowth, when above 0, caps how far the database file may grow from
+	// its size at Open: PRAGMA max_page_count on the writer, so a write past
+	// it fails with SQLITE_FULL.
+	MaxGrowth int64
+	// TempInMemory keeps SQLite's temporary files (statement journals,
+	// sorts) in memory (PRAGMA temp_store = MEMORY), never in the process's
+	// temporary directory, which may be on the same volume and holds them
+	// unlinked, out of sight.
+	TempInMemory bool
 }
 
 func (o *Options) setDefaults() {
@@ -119,12 +136,15 @@ type DB struct {
 	opts Options
 
 	// The writer: one connection, owned by the writer goroutine.
-	wdb    *sql.DB
-	wconn  *sql.Conn // nil after a failed batch until the next one reopens it
-	ws     *writerState
-	backup *activeBackup // the snapshot reading from wconn; writer goroutine only
-	jobs   chan *job
-	ops    chan *op
+	wdb   *sql.DB
+	wconn *sql.Conn // nil after a failed batch until the next one reopens it
+	ws    *writerState
+	// maxPages is the writer's max_page_count, fixed at the first open
+	// (Options.MaxGrowth), 0 without a cap.
+	maxPages int64
+	backup   *activeBackup // the snapshot reading from wconn; writer goroutine only
+	jobs     chan *job
+	ops      chan *op
 	// exited is closed when the writer goroutine has returned (Close).
 	exited chan struct{}
 
@@ -223,7 +243,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 
 	db := &DB{
 		opts:   opts,
-		ws:     &writerState{deferFKs: opts.DeferForeignKeys},
+		ws:     &writerState{deferFKs: opts.DeferForeignKeys, stmt: statementContext(opts.Interrupt)},
 		jobs:   make(chan *job, opts.QueueSize),
 		ops:    make(chan *op, 16),
 		exited: make(chan struct{}),
@@ -312,6 +332,9 @@ func (db *DB) dsn(writer, reader bool) string {
 	}
 	if reader {
 		p = append(p, "_pragma=query_only(1)")
+	}
+	if db.opts.TempInMemory {
+		p = append(p, "_pragma=temp_store(2)")
 	}
 	return fileURI(db.opts.Path, p...)
 }

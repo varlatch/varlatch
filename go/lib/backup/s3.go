@@ -539,6 +539,9 @@ func retrievalError(err error) *RetrievalError {
 		status = re.HTTPStatusCode()
 	}
 	switch {
+	case status >= 300 && status <= 399:
+		// A redirect (never followed) says nothing of the copy or the key,
+		// whatever code its body names.
 	case refusedCodes[code] || status == 401 || status == 403:
 		e.Refused = true
 	case code == "NoSuchKey" || code == "NotFound" || (status == 404 && code != "NoSuchBucket"):

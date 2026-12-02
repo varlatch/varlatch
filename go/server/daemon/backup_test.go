@@ -549,8 +549,9 @@ func TestBackupVerifyRemoteCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { backups.VerifyStageHook = nil })
-	for _, phase := range []string{"download", "check", "reconcile"} {
+	t.Cleanup(func() { setStageHook(nil) })
+	// The later phases need a verifystages build (stages_on_test.go).
+	for _, phase := range append([]string{"download"}, stagePhases...) {
 		reached, stopped := make(chan struct{}), make(chan struct{})
 		var once sync.Once
 		hold := func(done <-chan struct{}) {
@@ -565,11 +566,11 @@ func TestBackupVerifyRemoteCommand(t *testing.T) {
 			fake.onGet = func(r *http.Request) { hold(r.Context().Done()) }
 			fake.mu.Unlock()
 		} else {
-			backups.VerifyStageHook = func(ctx context.Context, stage string) {
+			setStageHook(func(ctx context.Context, stage string) {
 				if stage == phase {
 					hold(ctx.Done())
 				}
-			}
+			})
 		}
 		conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(in.data, ControlSocket), Net: "unix"})
 		if err != nil {
@@ -606,7 +607,7 @@ func TestBackupVerifyRemoteCommand(t *testing.T) {
 		fake.mu.Lock()
 		fake.onGet = nil
 		fake.mu.Unlock()
-		backups.VerifyStageHook = nil
+		setStageHook(nil)
 		if after, _ := os.ReadFile(filepath.Join(in.data, backups.Dir, runRes.ArchiveID+".json")); string(after) != string(before) {
 			t.Errorf("%s: the hung-up check changed the record:\n%s\n%s", phase, before, after)
 		}

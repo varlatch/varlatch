@@ -267,7 +267,37 @@ func (db *DB) openWriter(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if db.opts.MaxGrowth > 0 {
+		if err := db.capGrowth(ctx, c); err != nil {
+			_ = c.Close()
+			return err
+		}
+	}
 	db.wconn = c
+	return nil
+}
+
+// capGrowth sets the writer's PRAGMA max_page_count to the database's pages
+// at the first Open plus Options.MaxGrowth's worth (at least one), the same
+// cap on every writer connection after.
+func (db *DB) capGrowth(ctx context.Context, c *sql.Conn) error {
+	if db.maxPages == 0 {
+		var size, count int64
+		if err := c.QueryRowContext(ctx, "PRAGMA page_size").Scan(&size); err != nil {
+			return err
+		}
+		if err := c.QueryRowContext(ctx, "PRAGMA page_count").Scan(&count); err != nil {
+			return err
+		}
+		db.maxPages = count + max(1, db.opts.MaxGrowth/max(size, 1))
+	}
+	var set int64
+	if err := c.QueryRowContext(ctx, fmt.Sprintf("PRAGMA max_page_count = %d", db.maxPages)).Scan(&set); err != nil {
+		return err
+	}
+	if set != db.maxPages {
+		return fmt.Errorf("storage: max_page_count is %d, not %d", set, db.maxPages)
+	}
 	return nil
 }
 
@@ -333,7 +363,7 @@ func (db *DB) runBatch(batch []*job) {
 		// The g9a build's WAL count starts at the batch (timing_on.go);
 		// elsewhere this reads nothing.
 		db.walWritten()
-		if _, err := db.wconn.ExecContext(bg, "BEGIN IMMEDIATE"); err != nil {
+		if _, err := db.wconn.ExecContext(db.ws.stmt, "BEGIN IMMEDIATE"); err != nil {
 			fail("begin", err)
 		} else {
 			ws.batchActive.Store(true)
@@ -349,7 +379,7 @@ func (db *DB) runBatch(batch []*job) {
 		ran[i] = true
 		j.timing.begin()
 		sp := "job" + strconv.Itoa(i)
-		if _, err := db.wconn.ExecContext(bg, "SAVEPOINT "+sp); err != nil {
+		if _, err := db.wconn.ExecContext(db.ws.stmt, "SAVEPOINT "+sp); err != nil {
 			fail("savepoint", err)
 			break
 		}
@@ -379,7 +409,7 @@ func (db *DB) runBatch(batch []*job) {
 			}
 			results[i] = err
 		}
-		_, rerr := db.wconn.ExecContext(bg, "RELEASE "+sp)
+		_, rerr := db.wconn.ExecContext(db.ws.stmt, "RELEASE "+sp)
 		if held {
 			j.guard.Release()
 		}
@@ -393,7 +423,7 @@ func (db *DB) runBatch(batch []*job) {
 	}
 	commitStart := time.Now()
 	if fatal == nil && !lost("commit") {
-		if _, err := db.wconn.ExecContext(bg, "COMMIT"); err != nil {
+		if _, err := db.wconn.ExecContext(db.ws.stmt, "COMMIT"); err != nil {
 			fail("commit", err)
 		}
 	}
@@ -471,7 +501,7 @@ func (t *Tx) ExecContext(_ context.Context, query string, args ...any) (sql.Resu
 	if err := t.refused(); err != nil {
 		return nil, err
 	}
-	return t.conn.ExecContext(bg, query, args...)
+	return t.conn.ExecContext(t.ws.stmt, query, args...)
 }
 
 // QueryContext runs a query in the job. The job must close the rows before
@@ -480,7 +510,7 @@ func (t *Tx) QueryContext(_ context.Context, query string, args ...any) (*sql.Ro
 	if err := t.refused(); err != nil {
 		return nil, err
 	}
-	return t.conn.QueryContext(bg, query, args...)
+	return t.conn.QueryContext(t.ws.stmt, query, args...)
 }
 
 // QueryRowContext runs a query for one row in the job.
@@ -490,7 +520,7 @@ func (t *Tx) QueryRowContext(_ context.Context, query string, args ...any) *sql.
 		// with "no such table: storage: the write batch already failed...".
 		return t.conn.QueryRowContext(bg, `SELECT 1 FROM "`+errBatchFailed.Error()+`"`)
 	}
-	return t.conn.QueryRowContext(bg, query, args...)
+	return t.conn.QueryRowContext(t.ws.stmt, query, args...)
 }
 
 // PrepareContext is refused: a prepared statement could outlive its job.

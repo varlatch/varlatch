@@ -78,51 +78,32 @@ func readKeyFile(t *testing.T, dir string) string {
 	return p
 }
 
+// readKeyPaths runs each admin path that may hold a read key (the file,
+// for verify-remote and for run --verify-remote; the terminal, for --ask)
+// and checks that the process was kept out of core dumps, as euid, where
+// it read or asked for the key.
+func readKeyPaths(t *testing.T, conf, keyFile string, env []string, euid int) {
+	t.Helper()
+	guardedAt(t, "verify-remote --read-credentials-file",
+		adminChild(t, env, "backup", "verify-remote", "--read-credentials-file", keyFile, "--config", conf), "at-read", euid)
+	guardedAt(t, "run --verify-remote --read-credentials-file",
+		adminChild(t, env, "backup", "run", "--json", "--verify-remote", "--read-credentials-file", keyFile, "--config", conf), "at-read", euid)
+	guardedAt(t, "verify-remote --ask",
+		adminChild(t, env, "backup", "verify-remote", "--ask", "--config", conf), "at-prompt", euid)
+}
+
 // Every admin path that holds a read key keeps itself out of core dumps
-// before it reads the key's file or asks for it on the terminal, and does
-// either only as the user it goes on as (root opens the file, the owner
-// reads it): run as
+// before it reads the key's file or asks for it on the terminal, run as
 // the data directory's own user (as `docker exec ... varlatchd admin` runs
-// it), and, as root, with the directory another user's (the process then
-// changes user, which makes Linux dumpable again) and with a directory
-// that is root's.
+// it). As root: TestAdminAsRootReadsTheReadKeyAsTheOwner.
 func TestReadKeyPathsAreNotDumpable(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("varlatchd runs on Linux")
 	}
-	paths := func(t *testing.T, conf, keyFile string, env []string, euid int) {
-		t.Helper()
-		guardedAt(t, "verify-remote --read-credentials-file",
-			adminChild(t, env, "backup", "verify-remote", "--read-credentials-file", keyFile, "--config", conf), "at-read", euid)
-		guardedAt(t, "run --verify-remote --read-credentials-file",
-			adminChild(t, env, "backup", "run", "--json", "--verify-remote", "--read-credentials-file", keyFile, "--config", conf), "at-read", euid)
-		guardedAt(t, "verify-remote --ask",
-			adminChild(t, env, "backup", "verify-remote", "--ask", "--config", conf), "at-prompt", euid)
+	if os.Geteuid() == 0 {
+		t.Skip("as root: TestAdminAsRootReadsTheReadKeyAsTheOwner")
 	}
-	t.Run("the data directory's own user", func(t *testing.T) {
-		in := newInstall(t, "")
-		in.write(t, destinationLines(t, in.dir))
-		paths(t, in.conf, readKeyFile(t, in.dir), nil, os.Geteuid())
-	})
-	t.Run("root, a directory that is another user's", func(t *testing.T) {
-		h := newRootHost(t)
-		raw, err := os.ReadFile(h.conf)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(h.conf, append(raw, destinationLines(t, h.private)...), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		// The file is root's alone (0600 in a 0700 directory): opened as
-		// root, it is read through that descriptor as the owner.
-		paths(t, h.conf, readKeyFile(t, h.private), []string{"TMPDIR=" + h.private}, serviceUID)
-	})
-	t.Run("root, a directory that is root's", func(t *testing.T) {
-		if os.Geteuid() != 0 {
-			t.Skip("runs varlatchd admin as root (go.yml's Go container)")
-		}
-		in := newInstall(t, "")
-		in.write(t, destinationLines(t, in.dir))
-		paths(t, in.conf, readKeyFile(t, in.dir), nil, 0)
-	})
+	in := newInstall(t, "")
+	in.write(t, destinationLines(t, in.dir))
+	readKeyPaths(t, in.conf, readKeyFile(t, in.dir), nil, os.Geteuid())
 }

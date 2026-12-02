@@ -809,3 +809,25 @@ func TestStaysRoot(t *testing.T) {
 		}
 	}
 }
+
+// As root, the read key is kept out of core dumps where it is read or asked
+// for, and read or asked for only as the user the command goes on as:
+// with the data directory another user's, root opens the key's file (root's
+// alone, 0600 in a 0700 directory) and the owner reads it through that
+// descriptor, after the change of user; with a directory that is root's,
+// as root. (TestReadKeyPathsAreNotDumpable: as the directory's own user.)
+func TestAdminAsRootReadsTheReadKeyAsTheOwner(t *testing.T) {
+	h := newRootHost(t)
+	raw, err := os.ReadFile(h.conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.conf, append(raw, destinationLines(t, h.private)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	readKeyPaths(t, h.conf, readKeyFile(t, h.private), []string{"TMPDIR=" + h.private}, serviceUID)
+
+	in := newInstall(t, "")
+	in.write(t, destinationLines(t, in.dir))
+	readKeyPaths(t, in.conf, readKeyFile(t, in.dir), nil, 0)
+}

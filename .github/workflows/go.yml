@@ -440,6 +440,7 @@ jobs:
           go vet -tags headscale ./server/tailnet/... ./server/daemon/...
           go vet -tags "headscale crashpoint" ./server/daemon/
           go vet -tags "g5 headscale" ./server/migration/g5/
+          go vet -tags verifystages ./server/backups/ ./server/daemon/
 
       # Includes go/licensing_test.go: no Apache-2.0 package (the CLI, the
       # shared libraries) may depend on an AGPL-3.0-or-later one (G12), and
@@ -462,6 +463,20 @@ jobs:
 
       - name: Every timing test runs alone
         run: scripts/check-timing-tests.sh
+
+      # A remote backup check stopped past its download (while what a
+      # restore reads is checked, or while a restore's writes are made in the
+      # unpacked copy), or whose writes grow past its budget, records
+      # nothing. The stages are reached through hooks only a build with the
+      # verifystages tag has, never a release.
+      - name: Remote check stages
+        working-directory: go
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go test -count=1 -tags verifystages -v -run '^(TestVerifyRemoteLateFailuresAreNotRecorded|TestBackupVerifyRemoteCommand)$' ./server/backups ./server/daemon | tee "$RUNNER_TEMP/remote-stages.log"
+          grep -q -- '--- PASS: TestVerifyRemoteLateFailuresAreNotRecorded' "$RUNNER_TEMP/remote-stages.log"
+          grep -q -- '--- PASS: TestBackupVerifyRemoteCommand' "$RUNNER_TEMP/remote-stages.log"
 
       # G6's static half (ADR-0059 Decision 8; internal docs/design/
       # go-step6.md decision 5): go/release/release.json, the release's

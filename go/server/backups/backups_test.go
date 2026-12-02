@@ -1523,94 +1523,33 @@ func TestVerifyRemoteStoppedReleasesLockAndAdmission(t *testing.T) {
 	}
 }
 
-// A restore's writes in the unpacked copy stay within the check's budget:
-// past it they are stopped, and a full disk (SQLITE_FULL, ENOSPC) is this
-// host's failure; and a check stopped once the copy is downloaded (while
-// what a restore reads is checked, or while its writes are made) publishes
-// nothing. In every case the previous record stays byte for byte.
-func TestVerifyRemoteLateFailuresAreNotRecorded(t *testing.T) {
-	f, s, _, up, readKey := remoteFixture(t, func(o *Options) {
-		o.FreeSpace = func(string) (int64, error) { return 256 << 20, nil }
-	})
-	if res, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readKey); err != nil || !res.Recorded || !res.Passed() {
-		t.Fatalf("the first check: %+v %v", res, err)
-	}
-	path := filepath.Join(f.dir, Dir, up.ArchiveID+".json")
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { VerifyStageHook = nil })
-	unchanged := func(what string) {
-		t.Helper()
-		if after, _ := os.ReadFile(path); string(after) != string(before) {
-			t.Errorf("%s changed the record:\n%s\n%s", what, before, after)
-		}
-		if _, err := os.Stat(filepath.Join(f.dir, Dir, ".remote-"+up.ArchiveID)); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("%s left its scratch: %v", what, err)
-		}
-	}
-
-	// The restore's writes grow past the budget (a file the size of the
-	// budget appears beside the unpacked copy, as a growing write-ahead
-	// log would): stopped, not recorded.
-	f.add(time.Minute)
-	VerifyStageHook = func(ctx context.Context, stage string) {
-		if stage != "reconcile" {
-			return
-		}
-		scratch := filepath.Join(f.dir, Dir, ".remote-"+up.ArchiveID)
-		grown, err := os.Create(filepath.Join(scratch, "grown"))
-		if err == nil {
-			_ = grown.Truncate(256 << 20) // sparse: its size, not its blocks
-			_ = grown.Close()
-		}
-		select { // the writes go on until stopped
-		case <-ctx.Done():
-		case <-time.After(10 * time.Second):
-		}
-	}
-	res, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readKey)
-	var space *RemoteSpaceError
-	if !errors.As(err, &space) || space.Stage != "budget" || res.Recorded {
-		t.Fatalf("writes past the budget: %+v %v", res, err)
-	}
-	unchanged("writes past the budget")
-
-	// Stopped while what a restore reads is checked, and while its writes
-	// are made.
-	for _, stage := range []string{"check", "reconcile"} {
-		f.add(time.Minute)
-		ctx, cancel := context.WithCancel(context.Background())
-		VerifyStageHook = func(_ context.Context, at string) {
-			if at == stage {
-				cancel()
-			}
-		}
-		res, err := s.VerifyRemoteWith(ctx, up.ArchiveID, readKey)
-		cancel()
-		if !errors.Is(err, context.Canceled) || res.Recorded {
-			t.Fatalf("stopped at %s: %+v %v", stage, res, err)
-		}
-		unchanged("a check stopped at " + stage)
-	}
-	VerifyStageHook = nil
-
-	// A full disk while the writes are made is this host's failure.
+// A full disk while a restore's writes are made in the unpacked copy
+// (SQLITE_FULL, ENOSPC) or an unreadable free space is this host's failure,
+// never the copy's; a refusal of the copy stays the copy's. (The budget's
+// own stops, driven from inside the writes, are in stages_test.go, a
+// verifystages build.)
+func TestVerifyRemoteLocalFailuresAreClassified(t *testing.T) {
+	f, s, _, _, _ := remoteFixture(t, nil)
 	full := sqliteFullError(t)
 	if !diskFull(full) {
 		t.Fatalf("SQLITE_FULL is not a full disk: %v", full)
 	}
 	b := &remoteBudget{s: s, dir: t.TempDir(), limit: 1 << 30}
 	var local *LocalError
-	if err := b.reconcile(context.Background(), b.dir, func(context.Context) error { return full }); !errors.As(err, &local) || !localFailure(err) {
+	if err := b.reconcile(context.Background(), b.dir, func(context.Context, int64) error { return full }); !errors.As(err, &local) || !localFailure(err) {
 		t.Fatalf("SQLITE_FULL in the writes: %v", err)
 	}
-	if err := b.reconcile(context.Background(), b.dir, func(context.Context) error { return &fs.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC} }); !localFailure(err) {
+	if err := b.reconcile(context.Background(), b.dir, func(context.Context, int64) error { return &fs.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC} }); !localFailure(err) {
 		t.Fatalf("ENOSPC in the writes: %v", err)
 	}
-	if err := b.reconcile(context.Background(), b.dir, func(context.Context) error { return errors.New("no installation") }); err == nil || localFailure(err) {
+	if err := b.reconcile(context.Background(), b.dir, func(context.Context, int64) error { return errors.New("no installation") }); err == nil || localFailure(err) {
 		t.Fatalf("a refusal of the copy is the copy's: %v", err)
+	}
+	// The writes may grow the file by what the budget has left, no more.
+	var growth int64
+	_ = b.reconcile(context.Background(), b.dir, func(_ context.Context, g int64) error { growth = g; return nil })
+	if growth != b.limit {
+		t.Errorf("growth %d, want the budget's %d with nothing written yet", growth, b.limit)
 	}
 	// An unreadable free space before unpacking is this host's too.
 	b.s = f.service(func(o *Options) { o.FreeSpace = func(string) (int64, error) { return 0, errors.New("statfs failed") } })
