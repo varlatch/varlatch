@@ -148,32 +148,8 @@ func (o *operations) ListInvitations(ctx context.Context, _ api.ListInvitationsR
 		where += " AND (created_at < ? OR (created_at = ? AND id < ?))"
 		args = append(args, t, t, after[1])
 	}
-	// The invitations and their groups' outcomes from one read snapshot,
-	// so an acceptance between the two reads never shows a consumed
-	// invitation with its groups still pending (or the other way round).
-	tx, err := o.s.opts.Auth.Store().Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	page, err := o.invitationPage(ctx, where, append(args, limit+1))
 	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx,
-		"SELECT id, invite_name, invite_role, created_at, expires_at, created_by, consumed_at, revoked_at FROM setup_grants WHERE "+
-			where+" ORDER BY created_at DESC, id DESC LIMIT ?", append(args, limit+1)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var page []people.Invitation
-	for rows.Next() {
-		var i people.Invitation
-		var role sql.NullString
-		if err := rows.Scan(&i.ID, &i.Name, &role, &i.CreatedAt, &i.ExpiresAt, &i.CreatedBy, &i.ConsumedAt, &i.RevokedAt); err != nil {
-			return nil, err
-		}
-		i.Role = role.String
-		page = append(page, i)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	more := len(page) > limit
@@ -182,9 +158,6 @@ func (o *operations) ListInvitations(ctx context.Context, _ api.ListInvitationsR
 	}
 	items := make([]any, len(page))
 	for i, inv := range page {
-		if inv.Groups, err = people.InvitationGroups(ctx, tx, inv.ID); err != nil {
-			return nil, err
-		}
 		items[i] = inv.JS(now)
 	}
 	var next any
@@ -196,6 +169,49 @@ func (o *operations) ListInvitations(ctx context.Context, _ api.ListInvitationsR
 		return nil, err
 	}
 	return ok(jsvalue.Object{{Key: "items", Value: items}, {Key: "nextCursor", Value: next}}), nil
+}
+
+// invitationPage reads one page of invitations (where, its arguments then
+// the limit) and their groups' outcomes from one read snapshot, so an
+// acceptance between the two reads never shows a consumed invitation with
+// its groups still pending (or the other way round). The snapshot is closed
+// before it returns: the route settles afterwards, and a reader connection
+// held across that would wait for itself in a small pool.
+func (o *operations) invitationPage(ctx context.Context, where string, args []any) ([]people.Invitation, error) {
+	tx, err := o.s.opts.Auth.Store().Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx,
+		"SELECT id, invite_name, invite_role, created_at, expires_at, created_by, consumed_at, revoked_at FROM setup_grants WHERE "+
+			where+" ORDER BY created_at DESC, id DESC LIMIT ?", args...)
+	if err != nil {
+		return nil, err
+	}
+	var page []people.Invitation
+	for rows.Next() {
+		var i people.Invitation
+		var role sql.NullString
+		if err := rows.Scan(&i.ID, &i.Name, &role, &i.CreatedAt, &i.ExpiresAt, &i.CreatedBy, &i.ConsumedAt, &i.RevokedAt); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		i.Role = role.String
+		page = append(page, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range page {
+		if page[i].Groups, err = people.InvitationGroups(ctx, tx, page[i].ID); err != nil {
+			return nil, err
+		}
+	}
+	return page, tx.Rollback()
 }
 
 // CreateInvitation is POST …/invitations: identity.manage, the body, then

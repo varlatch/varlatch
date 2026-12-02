@@ -130,4 +130,19 @@ func TestInvitationGroupsRoute(t *testing.T) {
 	if withGroups != 1 {
 		t.Fatalf("%d invitations listed with groups", withGroups)
 	}
+
+	// The listing's read snapshot is closed before the route settles, so a
+	// reader pool of one connection answers rather than waiting for itself
+	// until the request's deadline.
+	wd.store.Reader().SetMaxOpenConns(1)
+	deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req := httptest.NewRequest("GET", path+"?status=all", nil).WithContext(deadline)
+	req.Header.Set("Authorization", "Bearer "+admin)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	vs.Settled()
+	if rec.Code != 200 || deadline.Err() != nil {
+		t.Fatalf("listing with one reader connection: %d %s (%v)", rec.Code, rec.Body.String(), deadline.Err())
+	}
 }

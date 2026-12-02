@@ -454,6 +454,14 @@ function useInvitableGroups(org: string, open: boolean): { groups: Group[] | nul
   };
 }
 
+/** An invitation as submitted: the name, the role and the groups picked, with their names. */
+type InviteRequest = { name: string; role: OrgRole; groups: { id: string; name: string }[] };
+
+/** Why "New link" is refused when the invitation's groups are not known for certain. */
+export const REISSUE_NEEDS_GROUPS =
+  "This server does not report invitations' groups now, so a new link could leave out the groups this invitation names. " +
+  "The invitation was left as it is: revoke it and invite the person again.";
+
 export function InviteDialog({
   org,
   open,
@@ -478,14 +486,17 @@ export function InviteDialog({
   // person was shown.
   const unverified = picked.length > chosen.length;
   const canSubmit = Boolean(name.trim()) && !unverified;
+  // What was submitted travels with the mutation: the request and the check
+  // of the server's answer both use it, never the form as it is when the
+  // answer arrives (a group unchecked or a list refetched meanwhile).
   const invite = useMutation({
-    mutationFn: () =>
-      api.createInvitation(org, chosen.length > 0 ? { name: name.trim(), role, groups: chosen.map((g) => g.id) } : { name: name.trim(), role }),
-    onSuccess: (r) => {
-      const link: FreshLink = { name: name.trim(), url: `${window.location.origin}/enroll#${r.token}` };
-      if (chosen.length > 0) {
+    mutationFn: (v: InviteRequest) =>
+      api.createInvitation(org, v.groups.length > 0 ? { name: v.name, role: v.role, groups: v.groups.map((g) => g.id) } : { name: v.name, role: v.role }),
+    onSuccess: (r, v) => {
+      const link: FreshLink = { name: v.name, url: `${window.location.origin}/enroll#${r.token}` };
+      if (v.groups.length > 0) {
         // Only what the server returned counts as confirmed.
-        const { names, missing } = confirmGroups(chosen, r.groups);
+        const { names, missing } = confirmGroups(v.groups, r.groups);
         if (names.length > 0) link.groups = names;
         if (missing.length > 0) link.groupsMissing = missing;
       }
@@ -496,6 +507,9 @@ export function InviteDialog({
       void qc.invalidateQueries({ queryKey: ["invitations", org] });
     },
   });
+  const submit = () => {
+    if (canSubmit) invite.mutate({ name: name.trim(), role, groups: chosen.map((g) => ({ id: g.id, name: g.name })) });
+  };
   const roleHint =
     role === "admin"
       ? ROLE_ACCESS.admin.long
@@ -515,7 +529,7 @@ export function InviteDialog({
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" data-testid="create-invite" loading={invite.isPending} disabled={!canSubmit} onClick={() => canSubmit && invite.mutate()}>
+          <Button variant="primary" data-testid="create-invite" loading={invite.isPending} disabled={!canSubmit} onClick={submit}>
             Create invite link
           </Button>
         </>
@@ -525,7 +539,7 @@ export function InviteDialog({
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (canSubmit) invite.mutate();
+          submit();
         }}
       >
         <Field label="Name">
@@ -620,9 +634,22 @@ function PendingInvitations({
   const servesCli = useCapability(CLI_DOWNLOAD_CAPABILITY);
   const { nameOf } = useAccessNames(org);
   const now = useNow();
+  // Whether the listing could report each invitation's groups is read with
+  // it: a listing without groups only means "none" from a server that has
+  // them (capability invitations.groups).
+  const groupAware = async () => {
+    try {
+      return (await api.meta()).capabilities.includes(INVITATION_GROUPS_CAPABILITY);
+    } catch {
+      return false;
+    }
+  };
   const invitations = useQuery({
     queryKey: ["invitations", org],
-    queryFn: () => api.listInvitations(org, { status: "pending" }),
+    queryFn: async () => {
+      const [page, groupsKnown] = await Promise.all([api.listInvitations(org, { status: "pending" }), groupAware()]);
+      return { ...page, groupsKnown };
+    },
     enabled: manage,
   });
   const invalidate = () => qc.invalidateQueries({ queryKey: ["invitations", org] });
@@ -632,7 +659,11 @@ function PendingInvitations({
     onError: (err) => toast.error("Could not revoke the invitation", { description: errorMessage(err) }),
   });
   const reissue = useMutation({
-    mutationFn: async (inv: { id: string; name: string; orgRole: OrgRole; groups?: InvitationGroup[] }) => {
+    mutationFn: async (inv: { id: string; name: string; orgRole: OrgRole; groups?: InvitationGroup[]; groupsKnown: boolean }) => {
+      // Its groups must be known for certain: listed by a server that
+      // reports them, and that server still does (not rolled back since).
+      // Otherwise a plain replacement could drop them.
+      if (!inv.groupsKnown || !(await groupAware())) throw new Error(REISSUE_NEEDS_GROUPS);
       // The new link names the same groups, less any deleted since.
       const groups = (inv.groups ?? []).filter((g) => !g.deleted);
       const created = await api.createInvitation(
@@ -668,7 +699,11 @@ function PendingInvitations({
       onReissued(link);
       void invalidate();
     },
-    onError: (err) => toast.error("Could not create a new link", { description: errorMessage(err) }),
+    onError: (err) => {
+      toast.error("Could not create a new link", { description: errorMessage(err) });
+      // A new link may exist even so (its cleanup failed): show it.
+      void invalidate();
+    },
   });
 
   const pending = invitations.data?.items ?? [];
@@ -753,7 +788,7 @@ function PendingInvitations({
                 variant="secondary"
                 icon={<RefreshCw size={13} />}
                 loading={reissue.isPending && reissue.variables?.id === inv.id}
-                onClick={() => reissue.mutate(inv)}
+                onClick={() => reissue.mutate({ ...inv, groupsKnown: invitations.data?.groupsKnown === true })}
               >
                 New link
               </Button>

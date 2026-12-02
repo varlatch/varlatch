@@ -61,7 +61,8 @@ is rollback-safe: a 0.55.0 server still opens its database.
   longer confirmable blocks the invitation until it is confirmed again or
   removed, and a link whose groups the server did not confirm says so.
   Pending invitations show their groups, and a new link keeps the ones
-  still there: the old link is revoked only once the new one carries them.
+  still there: the old link is revoked only once the new one carries them,
+  and only while the server reports invitations' groups.
 - The audit log describes `invitation.group_skipped`.
 
 ## 0.55.0 (2026-12-02)
