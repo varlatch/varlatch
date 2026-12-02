@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { START_ALLOWANCE, WINDOW_MS, assess, declared429, expectedRefusal, waitMs } from "../lib/request-log.mjs";
+import { BUDGET, START_ALLOWANCE, SUITE_BUDGET, SUITE_MAX_WAIT_MS, SUITE_STEP, WINDOW_MS, assess, countsInWindow, declared429, expectedRefusal, suitePacer, waitMs } from "../lib/request-log.mjs";
 import { requestsFromNginxLog } from "../targets/nginx-log.mjs";
 
 const line = (client, time, path, status = 200, method = "GET", forwardedFor = "-") =>
@@ -117,4 +117,106 @@ test("a declared 429 excuses exactly one refusal of its request, in its window, 
   assert.match(declared429("device", `EXPECTED-429  [device.x] POST /v1/auth/device/token ${T0} ${T0 + 1}`).errors[0], /device may not declare/);
   assert.match(declared429("cli-handover", `EXPECTED-429  [cli-handover.x] POST /v1/auth/device ${T0} ${T0 + 1}`).errors[0], /may not declare a 429 for POST \/v1\/auth\/device$/);
   assert.match(declared429("cli-handover", "EXPECTED-429 somewhere").errors[0], /malformed/);
+});
+
+test("a suite's own budget leaves the server's window a sixth spare, after the runner's start allowance", () => {
+  assert.ok(START_ALLOWANCE + SUITE_BUDGET <= BUDGET - BUDGET / 6);
+  assert.ok(SUITE_STEP < SUITE_BUDGET);
+});
+
+test("suite pacing: no wait until the suite's trailing window lacks room for a step", () => {
+  let now = T0;
+  const pacer = suitePacer({ now: () => now });
+  for (let i = 0; i < SUITE_BUDGET - SUITE_STEP; i++) pacer.note();
+  assert.equal(pacer.waitMs(), 0);
+  pacer.note();
+  // The oldest one must leave the 61 s span.
+  assert.equal(pacer.waitMs(), WINDOW_MS + 1000);
+  now += 30_000;
+  assert.equal(pacer.waitMs(), WINDOW_MS + 1000 - 30_000);
+  now += WINDOW_MS + 1000 - 30_000;
+  assert.equal(pacer.waitMs(), 0);
+});
+
+test("suite pacing: a suite that waits at every step keeps any window within its budget", () => {
+  // Steps of SUITE_STEP requests, one every 20 ms, waiting before each as
+  // the suite does: count the busiest 60 s on the suite's own clock.
+  let now = T0;
+  const pacer = suitePacer({ now: () => now });
+  const sent = [];
+  for (let step = 0; step < 20; step++) {
+    now += pacer.waitMs();
+    for (let i = 0; i < SUITE_STEP; i++) {
+      now += 20;
+      sent.push(now);
+      pacer.note();
+    }
+  }
+  let busiest = 0;
+  for (let first = 0, last = 0; last < sent.length; last++) {
+    while (sent[last] - sent[first] >= WINDOW_MS) first++;
+    busiest = Math.max(busiest, last - first + 1);
+  }
+  assert.ok(busiest <= SUITE_BUDGET, `${busiest} in one window`);
+  assert.equal(pacer.summary().total, 20 * SUITE_STEP);
+  assert.ok(pacer.summary().busiest <= SUITE_BUDGET);
+});
+
+test("suite pacing: the requests the server's window counts, on its origin only", () => {
+  const origin = "http://127.0.0.1:4100";
+  for (const path of ["/v1/organizations/acme/audit-events", "/auth/session", "/enroll", "/.well-known/jwks.json", "/convex/version", "/cli/varlatch.cjs", "/install.sh"]) {
+    assert.ok(countsInWindow(origin + path, origin), path);
+  }
+  for (const path of ["/o/acme/p/api", "/assets/index.js", "/favicon.ico"]) {
+    assert.ok(!countsInWindow(origin + path, origin), path);
+  }
+  assert.ok(!countsInWindow("http://127.0.0.1:4200/v1/meta", origin));
+  assert.ok(!countsInWindow("data:text/plain,x", origin));
+});
+
+test("suite pacing: pace checks again after each wait, counting what was sent meanwhile", async () => {
+  let now = 0;
+  const pacer = suitePacer({ now: () => now });
+  for (let i = 0; i <= SUITE_BUDGET - SUITE_STEP; i++) pacer.note();
+  const waits = [];
+  // While the first wait runs, pages in the background send 350 more,
+  // spread over the wait: the window is still too full when it ends.
+  let background = true;
+  await pacer.pace(async (ms) => {
+    waits.push(ms);
+    if (background) {
+      background = false;
+      for (let i = 0; i < 350; i++) {
+        now += ms / 350;
+        pacer.note();
+      }
+      return;
+    }
+    now += ms;
+  });
+  assert.equal(waits.length, 2);
+  assert.equal(pacer.waitMs(), 0);
+  assert.ok(waits[0] + waits[1] <= SUITE_MAX_WAIT_MS);
+});
+
+test("suite pacing: sustained background requests fail the suite after a bounded wait", async () => {
+  let now = 0;
+  let waited = 0;
+  // Background traffic: 10 requests a second, forever.
+  const busy = suitePacer({ now: () => now });
+  for (let i = 0; i < SUITE_BUDGET; i++) {
+    now += 100;
+    busy.note();
+  }
+  await assert.rejects(
+    busy.pace(async (ms) => {
+      for (let t = 0; t < ms; t += 100) {
+        now += 100;
+        busy.note();
+      }
+      waited += ms;
+    }),
+    /something keeps sending, so the suite stops rather than overrun the server's window/,
+  );
+  assert.ok(waited <= SUITE_MAX_WAIT_MS, `${waited} ms waited`);
 });

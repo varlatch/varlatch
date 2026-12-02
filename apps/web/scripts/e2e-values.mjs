@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import "../../../scripts/redact-tokens.mjs"; // public CI logs: mask Varlatch tokens in output
-import { reporter } from "../../../scripts/conformance/suite-kit.mjs";
+import { pageRequestPacer, reporter } from "../../../scripts/conformance/suite-kit.mjs";
 /**
  * Values E2E (design R2 critical cases) on the project values grid and the
  * environment page: cell states, non-secret values shown and Secrets masked,
@@ -26,6 +26,9 @@ const base = new URL(enrollUrl).origin;
 const browser = await chromium.launch();
 const context = await browser.newContext();
 const cspViolations = watchCsp(context);
+// Every page load fans out into many API requests: the suite paces itself
+// so that no window of the server's holds more than its share.
+const pacer = pageRequestPacer(context, base);
 const page = await context.newPage();
 const cdp = await context.newCDPSession(page);
 await cdp.send("WebAuthn.enable");
@@ -70,12 +73,14 @@ const untilDisclosures = async (n, ms = 5000) => {
 };
 
 
-const apiJson = (path, method, body) =>
-  fetch(`${base}${path}`, {
+const apiJson = (path, method, body) => {
+  pacer.note();
+  return fetch(`${base}${path}`, {
     method,
     headers: { Authorization: `Bearer ${apiToken}`, "Content-Type": "application/json" },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
+};
 const API = "/v1/organizations/acme/projects/api";
 const cellSel = (name, env, state) => `[data-cell="${name}:${env}:${state}"]`;
 const cellText = async (name, env, state = "set") => (await page.textContent(cellSel(name, env, state))) ?? "";
@@ -88,14 +93,14 @@ const waitText = (selector, text, timeout = 10000) =>
   );
 
 // Enroll + land in the shell.
-await page.goto(enrollUrl);
+await pacer.goto(page, enrollUrl);
 await page.click("#enroll");
 await page.waitForFunction(
   () => /API credential|failed/.test(document.getElementById("status").textContent),
   null,
   { timeout: 20000 },
 );
-await page.goto(`${base}/o/acme/p/api`);
+await pacer.goto(page, `${base}/o/acme/p/api`);
 
 // 1. Grid states from contract + presence metadata; non-secret values shown, Secrets masked.
 await page.waitForSelector('[data-testid="matrix"]', { timeout: 20000 });
@@ -153,7 +158,7 @@ await page.waitForSelector('[data-testid="dirty-count"]', { state: "detached", t
 check("values.change-set-committed-grid", "change set committed from the grid", !(await cellText("PORT", "development")).includes("edited"));
 
 // 4. Environment page: non-sensitive visible, Secret masked.
-await page.goto(`${base}/o/acme/p/api/e/development`);
+await pacer.goto(page, `${base}/o/acme/p/api/e/development`);
 await page.waitForSelector('[data-testid="values-table"]', { timeout: 20000 });
 await page.waitForSelector('[data-row="PORT"]');
 check("values.non-sensitive-value-visible", "non-sensitive value visible", (await rowText("PORT")).includes("4000"));
@@ -208,7 +213,7 @@ const refPut = await apiJson(`${API}/environments/development/values/PUBLIC_URL`
   value: "http://localhost:${PORT}",
 });
 check("values.reference-value-written", "reference value written", refPut.ok, `status ${refPut.status}`);
-await page.reload();
+await pacer.reload(page);
 await page.waitForSelector('[data-row="PUBLIC_URL"]', { timeout: 20000 });
 check(
   "values.reference-displays-expanded-ref-chip", "reference displays expanded with ref chip",
@@ -227,7 +232,7 @@ check("values.esc-leaves-no-draft", "Esc leaves no draft", (await page.locator('
 if (kit.group("rotation")) {
   // 6c. Dual-phase rotation from the item panel: overlap the old value with the new one.
   await apiJson(`${API}/environments/development/values/API_KEY`, "PUT", { value: "key-v1" });
-  await page.reload();
+  await pacer.reload(page);
   await page.waitForSelector('[data-row="API_KEY"]', { timeout: 20000 });
   await page.click('[data-row="API_KEY"]');
   await page.waitForSelector('[data-testid="item-panel"]');
@@ -254,7 +259,7 @@ if (kit.group("rotation")) {
 }
 
 // 6d. The grid shows a reference as its stored text with a ref hint.
-await page.goto(`${base}/o/acme/p/api`);
+await pacer.goto(page, `${base}/o/acme/p/api`);
 await page.waitForSelector(cellSel("PUBLIC_URL", "development", "set"), { timeout: 20000 });
 check(
   "values.grid-shows-stored-reference-text-ref", "grid shows the stored reference text with a ref hint",
@@ -278,7 +283,7 @@ check("values.production-save-explicit-confirmation", "production save with expl
 check("values.blind-overwrite-required-no-disclosure", "blind overwrite required no disclosure", disclosures.length === 2, `${disclosures.length} disclosures total`);
 
 // 8. Reveal all (production) is a deliberate scope; so is the palette's ?reveal=1.
-await page.goto(`${base}/o/acme/p/api/e/production`);
+await pacer.goto(page, `${base}/o/acme/p/api/e/production`);
 await page.waitForSelector('[data-row="DATABASE_URL"]', { timeout: 20000 });
 await page.click('[data-testid="reveal-all"]');
 await waitText('[data-row="DATABASE_URL"]', "prod-rotated");
@@ -288,14 +293,14 @@ check(
   disclosures.length === 3 && disclosureRequests[2]?.scope === "all-authorized-secrets",
   `${disclosures.length} disclosure responses`,
 );
-await page.goto(`${base}/o/acme/p/api/e/production?reveal=1`);
+await pacer.goto(page, `${base}/o/acme/p/api/e/production?reveal=1`);
 await waitText('[data-row="DATABASE_URL"]', "prod-rotated", 20000);
 await untilDisclosures(4);
 check("values.reveal-1-reveals-once-audited", "?reveal=1 reveals once, audited", disclosures.length === 4 && disclosureRequests[3]?.scope === "all-authorized-secrets");
 check("values.reveal-1-leaves-url", "?reveal=1 leaves the URL", !page.url().includes("reveal=1"), page.url());
 
 // 9. ?item= deep link (palette) selects the item; its panel shows the item history.
-await page.goto(`${base}/o/acme/p/api/e/production?item=DATABASE_URL`);
+await pacer.goto(page, `${base}/o/acme/p/api/e/production?item=DATABASE_URL`);
 await page.waitForSelector('[data-testid="item-panel"]', { timeout: 20000 });
 check("values.item-opens-item-panel", "?item= opens the item panel", ((await page.textContent('[data-testid="item-panel"]')) ?? "").includes("DATABASE_URL"));
 if (kit.runs("values.item-history-lists-item-changes-filtered")) {
@@ -306,7 +311,7 @@ if (kit.runs("values.item-history-lists-item-changes-filtered")) {
 }
 
 // 10. Export .env: non-secret values only unless secrets are explicitly included.
-await page.goto(`${base}/o/acme/p/api`);
+await pacer.goto(page, `${base}/o/acme/p/api`);
 await page.waitForSelector(cellSel("PORT", "development", "set"), { timeout: 20000 });
 await page.click('[data-testid="export-menu"]');
 await page.click('[data-testid="export-development"]');
@@ -327,13 +332,13 @@ if (kit.group("tailnet")) {
   // revealed before the requirement appeared leaves the open page, the
   // environment says so, every Reveal path gives way to the explanation
   // (?reveal=1 included), and the page asks for no values and no disclosure.
-  await page.goto(`${base}/o/acme/p/api/e/production`);
+  await pacer.goto(page, `${base}/o/acme/p/api/e/production`);
   await page.waitForSelector('[data-row="DATABASE_URL"]', { timeout: 20000 });
   await page.click('[data-testid="reveal-all"]');
   await waitText('[data-row="DATABASE_URL"]', "prod-rotated");
   // A second tab holds production's export dialog open, values loaded.
   const exportPage = await context.newPage();
-  await exportPage.goto(`${base}/o/acme/p/api`);
+  await pacer.goto(exportPage, `${base}/o/acme/p/api`);
   await exportPage.waitForSelector(cellSel("DATABASE_URL", "production", "set"), { timeout: 20000 });
   await exportPage.click('[data-testid="export-menu"]');
   await exportPage.click('[data-testid="export-production"]');
@@ -370,7 +375,7 @@ if (kit.group("tailnet")) {
       flagged.find((e) => e.name === "development")?.tailnetRequired === false,
   );
 
-  await page.goto(`${base}/o/acme/p/api`);
+  await pacer.goto(page, `${base}/o/acme/p/api`);
   await page.waitForSelector('[data-testid="tailnet-only-production"]', { timeout: 20000 });
   await page.waitForSelector(cellSel("DATABASE_URL", "production", "set"), { timeout: 20000 });
   check("values.grid-column-has-no-reveal", "grid column has no Reveal", (await page.locator('[data-testid="reveal-column-production"]').count()) === 0);
@@ -396,7 +401,7 @@ if (kit.group("tailnet")) {
   check("values.export-explains-instead-exporting", "export explains instead of exporting", await page.locator('[data-testid="export-download"]').isDisabled());
   await page.keyboard.press("Escape");
 
-  await page.goto(`${base}/o/acme/p/api/e/production?reveal=1`);
+  await pacer.goto(page, `${base}/o/acme/p/api/e/production?reveal=1`);
   await page.waitForSelector('[data-testid="tailnet-only-notice"]', { timeout: 20000 });
   await page.waitForSelector('[data-row="DATABASE_URL"]', { timeout: 20000 });
   await page.waitForFunction(() => !location.search.includes("reveal=1"), null, { timeout: 10000 });
@@ -406,7 +411,7 @@ if (kit.group("tailnet")) {
     (await page.locator('[data-testid="reveal-all"]').count()) === 0 &&
       (await page.locator('[data-testid="eye-DATABASE_URL"]').count()) === 0,
   );
-  await page.goto(`${base}/o/acme/p/api/e/production?item=DATABASE_URL`);
+  await pacer.goto(page, `${base}/o/acme/p/api/e/production?item=DATABASE_URL`);
   await page.waitForSelector('[data-testid="item-panel"]', { timeout: 20000 });
   check("values.item-panel-has-no-reveal", "item panel has no Reveal", (await page.locator('[data-testid="panel-reveal"]').count()) === 0);
   check(
@@ -421,7 +426,7 @@ if (kit.group("tailnet")) {
 // 11. Deleting an environment: plain confirm for development tier, typed name for production.
 const scratch = await apiJson(`${API}/environments`, "POST", { name: "scratch", tier: "development" });
 check("values.scratch-environment-created", "scratch environment created", scratch.ok, `status ${scratch.status}`);
-await page.goto(`${base}/o/acme/p/api/e/scratch`);
+await pacer.goto(page, `${base}/o/acme/p/api/e/scratch`);
 await page.waitForSelector('[data-testid="environment-menu"]', { timeout: 20000 });
 await page.click('[data-testid="environment-menu"]');
 await page.click('[data-testid="menu-delete-environment"]');
@@ -431,7 +436,7 @@ await page.click('[data-testid="confirm-ok"]');
 await page.waitForURL("**/o/acme/p/api", { timeout: 10000 });
 const remaining = await (await apiJson(`${API}/environments`, "GET")).json();
 check("values.environment-deleted", "environment deleted", !remaining.items.some((e) => e.name === "scratch"));
-await page.goto(`${base}/o/acme/p/api/e/production`);
+await pacer.goto(page, `${base}/o/acme/p/api/e/production`);
 await page.waitForSelector('[data-testid="environment-menu"]', { timeout: 20000 });
 await page.click('[data-testid="environment-menu"]');
 await page.click('[data-testid="menu-delete-environment"]');
@@ -440,5 +445,6 @@ check("values.production-delete-waits-typed-name", "production delete waits for 
 await page.click('[data-testid="confirm-cancel"]');
 
 check("values.no-content-security-policy-violations", "no Content-Security-Policy violations", cspViolations.length === 0, cspViolations.slice(0, 3).join(" | "));
+pacer.report();
 await browser.close();
 finish();
