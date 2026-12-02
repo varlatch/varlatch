@@ -218,6 +218,42 @@ func TestSelfUpdateReplacesItself(t *testing.T) {
 	}
 }
 
+// A file whose name still says the old version is replaced in place, as
+// any other: the output names it and hints at the stale name, and nothing
+// is renamed.
+func TestSelfUpdateHintsAtAVersionedName(t *testing.T) {
+	s := fakerelease.New()
+	defer s.Close()
+	s.Publish(fromVersion, releaseOf(t, fromVersion))
+	s.Publish(toVersion, releaseOf(t, toVersion))
+	dir, exe := install(t, fromVersion)
+	versioned := filepath.Join(dir, "varlatch-"+fromVersion+exeSuffix())
+	if err := os.Rename(exe, versioned); err != nil {
+		t.Fatal(err)
+	}
+	resolved, _ := filepath.EvalSymlinks(versioned)
+	res := runCLI(t, s, versioned, "self-update", "--yes")
+	name := filepath.Base(versioned)
+	for _, want := range []string{
+		"Installed varlatch " + toVersion + " at " + resolved + ".\n",
+		"The file name " + name + " still names " + fromVersion + "; it now holds " + toVersion + ". Rename it if you keep versioned file names (and update any link to it).",
+	} {
+		if res.code != 0 || !strings.Contains(res.out, want) {
+			t.Fatalf("exit %d, no %q in\n%s", res.code, want, res.out)
+		}
+	}
+	if got, _ := os.ReadFile(versioned); !bytes.Equal(got, built(t, toVersion)) {
+		t.Fatal("the file is not the new build")
+	}
+
+	// A plain name gets no hint.
+	_, plain := install(t, fromVersion)
+	res = runCLI(t, s, plain, "self-update", "--yes")
+	if res.code != 0 || strings.Contains(res.out, "still names") {
+		t.Fatalf("a plain name: exit %d\n%s", res.code, res.out)
+	}
+}
+
 func TestSelfUpdateRefuses(t *testing.T) {
 	asset := selfupdate.Asset(toVersion, runtime.GOOS, runtime.GOARCH)
 	for _, c := range []struct {

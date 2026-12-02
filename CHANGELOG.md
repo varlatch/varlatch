@@ -5,6 +5,17 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### CLI
+
+- `varlatch self-update` still replaces the file it runs from (through any
+  symbolic link to it), and says which file it replaced. When that file's
+  name still holds the old version (such as `varlatch-0.54.1`), it adds a
+  one-line hint that the name no longer matches the release inside, to
+  rename it and any link to it if you keep versioned file names. It never
+  renames anything itself.
+
 ## 0.55.0 (2026-12-02)
 
 A third built-in organization role, **viewer**, for people who need to see
