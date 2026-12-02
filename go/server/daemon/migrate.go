@@ -217,18 +217,32 @@ func runMigrate(cfg *config.Config, rest []string, stdin io.Reader, stdout, stde
 			}
 		}
 	}
-	// A read, and the journal's word alone, run without the data
-	// directory's lock (a varlatchd beside them holds it). A read writes
-	// too, though: the window's end on a journal whose data does not go
-	// back (stampIrreversibleWindow), which takes the lock for that write
-	// when nothing holds it.
+	// Beside a varlatchd that answers on its control socket (it holds the
+	// data directory's lock), a read and the journal's word alone run
+	// without the lock. With none answering, a write of the journal's word
+	// alone takes the lock as every other offline write does (below), and
+	// a read waits briefly for it. A read writes too: the window's end on
+	// a journal whose data does not go back (stampIrreversibleWindow), only
+	// under the lock, or beside the varlatchd that holds it; a read that
+	// gets neither leaves the stamp to the next one.
 	if a.sub == "state" && (!a.write || inert) {
-		if _, err := os.Stat(cfg.DataDir); err == nil {
+		_, statErr := os.Stat(cfg.DataDir)
+		if statErr == nil {
 			if _, _, err := checkClientDir(cfg.DataDir, os.Getuid()); err != nil {
 				return fail(ExitConfig, "%v", err)
 			}
 		}
-		return runMigrateState(cfg, a, journalIn, false, stdout, fail)
+		live := statErr == nil && controlAnswers(cfg.DataDir, 2*time.Second)
+		if live || !a.write {
+			stamp := live
+			if !live && statErr == nil {
+				if unlock, err := lockDataDirWithin(cfg.DataDir, stateLockWait); err == nil {
+					defer unlock()
+					stamp = true
+				}
+			}
+			return runMigrateState(cfg, a, journalIn, stamp, stdout, fail)
+		}
 	}
 	// Beside a varlatchd, and without the data directory: an import into a
 	// scratch directory, and a check of one, use that directory only (the
@@ -330,6 +344,24 @@ func runMigrate(cfg *config.Config, rest []string, stdin io.Reader, stdout, stde
 		return runMigrateDiscard(cfg, a, stdout, fail)
 	}
 	return migrateWork(cfg, a, nil, stdin, stdout, fail)
+}
+
+// stateLockWait is how long an offline admin migrate state read waits for
+// the data directory's lock (another admin command holding it) before it
+// reads without stamping.
+var stateLockWait = 3 * time.Second
+
+// lockDataDirWithin is lockDataDir, tried again while another holds the
+// lock, for at most wait.
+func lockDataDirWithin(dir string, wait time.Duration) (func(), error) {
+	deadline := time.Now().Add(wait)
+	for {
+		unlock, err := lockDataDir(dir)
+		if !errors.Is(err, errLocked) || !time.Now().Before(deadline) {
+			return unlock, err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // handoffNodeFiles are what `admin tailnet enroll` leaves in a migration's

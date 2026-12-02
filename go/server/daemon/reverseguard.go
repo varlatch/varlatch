@@ -47,35 +47,17 @@ func reverseRefusal() error {
 // keeps it and refuses another), and the one varlatch migrate copies into
 // the source's journal. Every varlatch reads it before it would start a
 // reverse, an older one included. Done on admin migrate state (reading or
-// writing) and admin migrate open.
-//
-// lock is for a caller that does not hold the data directory's lock (admin
-// migrate state reading, or writing the journal's word alone beside a
-// varlatchd): when a stamp is to be written, the lock is taken for it and
-// the journal read again under it, so the stamp never overwrites what an
-// offline admin migrate state --write wrote meanwhile. When the lock is
-// held elsewhere (a varlatchd serves on the data directory, or another
-// admin command runs), the stamp is written without it, as varlatchd's own
-// admin migrate open writes it: a single rename, read just before.
-func stampIrreversibleWindow(dataDir string, lock bool) error {
+// writing) and admin migrate open, by a caller that holds the data
+// directory's lock or runs beside the varlatchd that holds it (never
+// unlocked beside an offline writer, which could have written a newer
+// journal since this one was read).
+func stampIrreversibleWindow(dataDir string) error {
 	if reverseRefusal() == nil {
 		return nil
 	}
 	raw, err := windowToStamp(dataDir)
 	if err != nil || raw == nil {
 		return err
-	}
-	if lock {
-		unlock, err := lockDataDir(dataDir)
-		switch {
-		case err == nil:
-			defer unlock()
-			if raw, err = windowToStamp(dataDir); err != nil || raw == nil {
-				return err
-			}
-		case !errors.Is(err, errLocked):
-			return err
-		}
 	}
 	b, err := withWindow(raw, windowEnded{Release: buildinfo.Version, At: time.Now().UTC().Format(time.RFC3339Nano)})
 	if err != nil {

@@ -352,9 +352,9 @@ function setAuditFilters(params: URLSearchParams, filters: AuditEventFilters): v
   }
 }
 
-/** What an aborted signal rejects with: its reason, as fetch rejects. */
+/** What an aborted signal rejects with: its reason (null included), as fetch rejects. */
 function abortReason(signal: AbortSignal): unknown {
-  return signal.reason ?? new DOMException("This operation was aborted", "AbortError");
+  return signal.reason === undefined ? new DOMException("This operation was aborted", "AbortError") : signal.reason;
 }
 
 /** Waits ms, or rejects as soon as signal aborts (abortReason). */

@@ -255,7 +255,27 @@ func TestTheReverseIsEnteredOnlyFromItsStart(t *testing.T) {
 			t.Fatalf("%s over open wrote %s", p, got)
 		}
 	}
+	// Open with the window's end recorded (an upgrade's record): no reverse
+	// starts, whether the record is Go's alone or the journal written
+	// carries it too.
+	at := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano)
+	window := `"windowEnded":{"release":"0.50.1","at":"` + at + `"}`
+	ended := `{"format":1,"id":"` + id + `","phase":"open",` + window + `,"history":[{"phase":"switched","at":"` + at + `"},{"phase":"open","at":"` + at + `"}]}` + "\n"
+	if err := os.WriteFile(filepath.Join(in.data, JournalFile), []byte(ended), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, errOut := write("rollback"); code != ExitFailure || !strings.Contains(errOut, "rollback window ended with varlatchd 0.50.1") {
+		t.Fatalf("rollback over an open journal whose window ended: %d %q", code, errOut)
+	}
+	withRecord := []byte(`{"format":1,"id":"` + id + `","phase":"rollback",` + window + `,"source":{"dir":"/srv/old"},"history":[]}`)
+	if code, _, errOut := migrateWith(t, in.conf, withRecord, "state", "--write", "--config", in.conf); code != ExitFailure || !strings.Contains(errOut, "rollback window ended") {
+		t.Fatalf("rollback carrying the record: %d %q", code, errOut)
+	}
+	if got := phase(); got != "open" {
+		t.Fatalf("after the refused reverses: %s", got)
+	}
 	// The reverse started goes on, to rolled back, and stays there.
+	openJournal(t, in, id)
 	for _, p := range []string{"rollback", "rollback-exported", "rollback-imported", "rollback-checked", "rollback-transfer", "rolled-back", "rolled-back"} {
 		if code, errOut := write(p); code != ExitOK {
 			t.Fatalf("%s in the reverse: %d %q", p, code, errOut)
@@ -266,43 +286,72 @@ func TestTheReverseIsEnteredOnlyFromItsStart(t *testing.T) {
 	}
 }
 
-// The stamp a read writes takes the data directory's lock when nothing
-// holds it (and leaves it free after), and is written without it when the
-// lock is held (a varlatchd beside it).
-func TestTheWindowStampOnReadTakesTheLock(t *testing.T) {
+// An offline admin migrate state read stamps the window's end only under
+// the data directory's lock. An offline writer that holds the lock and
+// writes a newer journal meanwhile keeps it: the read waits for the lock
+// and stamps that newer journal, or, the lock still held when its wait
+// ends, reads without stamping. An offline write of the journal's word
+// alone takes the lock too, and is refused while another holds it.
+func TestTheWindowStampWaitsForAnOfflineWriter(t *testing.T) {
 	if db.SchemaVersion <= manifest.LastReversibleSchema {
 		t.Skip("this varlatchd's data goes back to the TypeScript release")
 	}
 	releaseBuild(t)
+	was := stateLockWait
+	stateLockWait = 300 * time.Millisecond
+	t.Cleanup(func() { stateLockWait = was })
 	const id = "mig_aaaaaaaaaaaaaaaaaaaaaaaaaa"
-	stamped := func(in install) bool {
-		t.Helper()
-		w, err := journalWindow(mustRead(t, filepath.Join(in.data, JournalFile)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return w != nil
+	newer := func(at string) []byte {
+		return []byte(`{"format":1,"id":"` + id + `","phase":"open","history":[{"phase":"switched","at":"` + at + `"},{"phase":"open","at":"` + at + `"}]}` + "\n")
 	}
-	for _, held := range []bool{false, true} {
+	journalAt := func(in install) []byte { return mustRead(t, filepath.Join(in.data, JournalFile)) }
+	read := func(in install) {
+		t.Helper()
+		if code, _, errOut := migrateWith(t, in.conf, nil, "state", "--config", in.conf); code != ExitOK {
+			t.Errorf("state: %d %q", code, errOut)
+		}
+	}
+	for _, releases := range []bool{true, false} {
 		in := newInstall(t, "backup_interval = off\n")
 		start(t, in).stop(t)
 		openJournal(t, in, id)
-		if held {
-			unlock, err := lockDataDir(in.data)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer unlock()
+		unlock, err := lockDataDir(in.data)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if err := stampIrreversibleWindow(in.data, true); err != nil || !stamped(in) {
-			t.Fatalf("held %v: the stamp: %v, stamped %v", held, err, stamped(in))
-		}
-		if !held {
-			unlock, err := lockDataDir(in.data)
-			if err != nil {
-				t.Fatalf("the lock after the stamp: %v", err)
+		// The writer's write of the journal's word alone is refused while
+		// the lock is held elsewhere.
+		if !releases {
+			if code, _, errOut := migrateWith(t, in.conf, journalText(id, "finished"), "state", "--write", "--config", in.conf); code != ExitFailure {
+				t.Fatalf("finished while the lock is held: %d %q", code, errOut)
 			}
+		}
+		// The offline writer's newer journal, written under its lock, the
+		// read under way meanwhile.
+		at := "2026-12-02T09:00:00Z"
+		if err := writeDurably(filepath.Join(in.data, JournalFile), newer(at), -1); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { defer close(done); read(in) }()
+		time.Sleep(100 * time.Millisecond)
+		if releases {
 			unlock()
+		}
+		<-done
+		if !releases {
+			unlock()
+		}
+		got := journalAt(in)
+		w, err := journalWindow(got)
+		if err != nil || !strings.Contains(string(got), at) {
+			t.Fatalf("releases %v: the writer's journal was lost: %s %v", releases, got, err)
+		}
+		if releases && w == nil {
+			t.Fatalf("the read did not stamp the newer journal once the lock was free: %s", got)
+		}
+		if !releases && string(got) != string(newer(at)) {
+			t.Fatalf("the read wrote without the lock: %s", got)
 		}
 	}
 }

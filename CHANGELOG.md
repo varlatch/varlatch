@@ -19,8 +19,12 @@ fixes.
 - `varlatchd admin migrate state --write` accepts a migration journal in
   a reverse migration's phases, or rolled back, only from a reverse already
   under way, or as the reverse's first phase (`rollback`) over the same
-  migration's open journal. Anything else is refused and nothing is
-  written.
+  migration's open journal, and not once that journal records the end of
+  the rollback window. Anything else is refused and nothing is written.
+- Offline, `varlatchd admin migrate state` takes the data directory's lock
+  for every journal write, including the record of the rollback window's
+  end that a read adds, so it never overwrites a journal another offline
+  command wrote meanwhile.
 
 ### Dashboard
 

@@ -56,6 +56,13 @@ describe("maintenance retry", () => {
     });
     await expect(blocked.myOrganizationPermissions("acme", { signal: aborted.signal })).rejects.toBe(reason);
     expect(waits).toHaveLength(before);
+
+    // A null reason is the reason: rejected with null, not an AbortError.
+    const nulled = new AbortController();
+    const waiting = client.myOrganizationPermissions("acme", { signal: nulled.signal });
+    await new Promise((r) => setTimeout(r, 20));
+    nulled.abort(null);
+    await expect(waiting).rejects.toBeNull();
   });
 
   it("surfaces MAINTENANCE once the retry budget is exhausted", async () => {
