@@ -838,6 +838,9 @@ func (s *Service) verifyIn(ctx context.Context, id, archive string, bek backup.B
 				break
 			}
 		}
+		if budget != nil && VerifyStageHook != nil {
+			VerifyStageHook(ctx, "check")
+		}
 		// The archive, and what a restore of it reads: the settings, and
 		// the database's installation.
 		if _, err := contents(ctx, o, verifyKey); err != nil {
@@ -849,7 +852,20 @@ func (s *Service) verifyIn(ctx context.Context, id, archive string, bek backup.B
 		// own writes, made in the copy unpacked here, which is thrown away.
 		v.Compatibility = Compatible(ctx, o.Manifest, o.Path(backup.ComponentDatabase))
 		if writes && v.Compatibility && v.Integrity {
-			if err := reconcile(ctx, o, verifyKey, s.o.Now()); err != nil {
+			var err error
+			if budget != nil {
+				err = budget.reconcile(ctx, scratch, func(ctx context.Context) error { return reconcile(ctx, o, verifyKey, s.o.Now()) })
+				if localFailure(err) || ctx.Err() != nil {
+					_ = o.Close()
+					if ctx.Err() != nil {
+						return v, ctx.Err()
+					}
+					return v, err
+				}
+			} else {
+				err = reconcile(ctx, o, verifyKey, s.o.Now())
+			}
+			if err != nil {
 				s.o.Log.Warn("backup: the archive opens, but a restore would fail on it", "archive", archive, "error", err)
 				v.Compatibility = false
 			}
@@ -857,9 +873,105 @@ func (s *Service) verifyIn(ctx context.Context, id, archive string, bek backup.B
 		v.KeyMatch = backup.CheckKeys(o.Manifest, candidates)
 		_ = o.Close()
 	}
+	// A remote check stopped meanwhile says nothing of the copy: a check
+	// that failed because it was stopped is not a failed check.
+	if budget != nil && ctx.Err() != nil {
+		return v, ctx.Err()
+	}
 	v.CheckedAt = iso(s.o.Now())
 	return v, nil
 }
+
+// VerifyStageHook, when set, is called by a remote check at its stages
+// ("check": the copy downloaded and unpacked, before what a restore reads
+// of it is checked; "reconcile": before a restore's writes are made in the
+// unpacked copy), with the check's context. For tests only.
+var VerifyStageHook func(ctx context.Context, stage string)
+
+// reconcile runs a restore's writes (do) in the unpacked copy within the
+// budget: while they run, what the check has written under scratch (the
+// download, the unpacked copy, its write-ahead log) is measured, and once
+// it passes the budget the writes are stopped; it is measured again after
+// them. Stopped there, or ended by a full disk, they fail as this host's
+// failure (localFailure), never the copy's.
+func (b *remoteBudget) reconcile(ctx context.Context, scratch string, do func(context.Context) error) error {
+	rctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	over := func() error {
+		if used := treeSize(scratch); used > b.limit {
+			return &RemoteSpaceError{Need: used, Available: b.limit, Stage: "budget"}
+		}
+		return nil
+	}
+	done := make(chan struct{})
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		t := time.NewTicker(reconcileWatch)
+		defer t.Stop()
+		for {
+			if err := over(); err != nil {
+				stop(err)
+				return
+			}
+			select {
+			case <-done:
+				return
+			case <-t.C:
+			}
+		}
+	}()
+	if VerifyStageHook != nil {
+		VerifyStageHook(rctx, "reconcile")
+	}
+	err := do(rctx)
+	close(done)
+	<-watched
+	var space *RemoteSpaceError
+	if cause := context.Cause(rctx); errors.As(cause, &space) {
+		return space
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err := over(); err != nil {
+		return err
+	}
+	if err != nil && diskFull(err) {
+		return &LocalError{Err: err}
+	}
+	return err
+}
+
+// reconcileWatch is how often reconcile measures what the check wrote.
+const reconcileWatch = 20 * time.Millisecond
+
+// treeSize is the bytes of the files under dir.
+func treeSize(dir string) int64 {
+	var n int64
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			if info, err := d.Info(); err == nil {
+				n += info.Size()
+			}
+		}
+		return nil
+	})
+	return n
+}
+
+// diskFull is whether err is a full disk or quota, or SQLite's SQLITE_FULL.
+func diskFull(err error) bool {
+	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+		return true
+	}
+	var coded interface{ Code() int }
+	return errors.As(err, &coded) && coded.Code()&0xff == sqliteFull
+}
+
+// sqliteFull is SQLITE_FULL, the primary result code of a full database or
+// disk.
+const sqliteFull = 13
 
 // client is the configured destination's client, with its write key.
 func (s *Service) client() (*backup.Client, backup.Destination, error) {
@@ -960,7 +1072,7 @@ func (b *remoteBudget) beforeExtract(written func() int64) func(total int64) err
 	return func(total int64) error {
 		avail, err := b.s.o.FreeSpace(b.dir)
 		if err != nil {
-			return fmt.Errorf("cannot read the data directory's free space: %w", err)
+			return &LocalError{Err: fmt.Errorf("cannot read the data directory's free space: %w", err)}
 		}
 		if need := total + spaceMargin; need > avail {
 			return &RemoteSpaceError{Need: need, Available: avail, Stage: "extract"}
@@ -1018,8 +1130,22 @@ func (s *Service) checkRemoteSpace(backupsDir, id string, record *backup.StatusR
 // never recorded as the copy's.
 func localFailure(err error) bool {
 	var space *RemoteSpaceError
-	return errors.As(err, &space) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
+	var local *LocalError
+	return errors.As(err, &space) || errors.As(err, &local) || diskFull(err)
 }
+
+// LocalError is a remote check this host could not finish (its disk full,
+// its free space unreadable): nothing about the copy, so nothing is
+// recorded.
+type LocalError struct {
+	Err error
+}
+
+func (e *LocalError) Error() string {
+	return "this host could not finish the check (" + e.Err.Error() + "); nothing was recorded"
+}
+
+func (e *LocalError) Unwrap() error { return e.Err }
 
 // VerifyRemote downloads the archive id's uploaded copy from the
 // configured destination using the destination's own key, opens it and
@@ -1129,6 +1255,11 @@ func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readKey *back
 	res := RemoteResult{ArchiveID: id, Destination: record.Delivery.Destination}
 	// record saves v as the copy's remote verification.
 	save := func(v backup.Verification, cause error) (RemoteResult, error) {
+		// Nothing is published once the check was stopped: what it found
+		// by then may be the stop's doing.
+		if err := ctx.Err(); err != nil {
+			return RemoteResult{}, err
+		}
 		record.Delivery.RemoteVerification = &v
 		res.Verification = v
 		if cause != nil {

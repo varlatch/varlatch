@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1520,6 +1521,124 @@ func TestVerifyRemoteStoppedReleasesLockAndAdmission(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A restore's writes in the unpacked copy stay within the check's budget:
+// past it they are stopped, and a full disk (SQLITE_FULL, ENOSPC) is this
+// host's failure; and a check stopped once the copy is downloaded (while
+// what a restore reads is checked, or while its writes are made) publishes
+// nothing. In every case the previous record stays byte for byte.
+func TestVerifyRemoteLateFailuresAreNotRecorded(t *testing.T) {
+	f, s, _, up, readKey := remoteFixture(t, func(o *Options) {
+		o.FreeSpace = func(string) (int64, error) { return 256 << 20, nil }
+	})
+	if res, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readKey); err != nil || !res.Recorded || !res.Passed() {
+		t.Fatalf("the first check: %+v %v", res, err)
+	}
+	path := filepath.Join(f.dir, Dir, up.ArchiveID+".json")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { VerifyStageHook = nil })
+	unchanged := func(what string) {
+		t.Helper()
+		if after, _ := os.ReadFile(path); string(after) != string(before) {
+			t.Errorf("%s changed the record:\n%s\n%s", what, before, after)
+		}
+		if _, err := os.Stat(filepath.Join(f.dir, Dir, ".remote-"+up.ArchiveID)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s left its scratch: %v", what, err)
+		}
+	}
+
+	// The restore's writes grow past the budget (a file the size of the
+	// budget appears beside the unpacked copy, as a growing write-ahead
+	// log would): stopped, not recorded.
+	f.add(time.Minute)
+	VerifyStageHook = func(ctx context.Context, stage string) {
+		if stage != "reconcile" {
+			return
+		}
+		scratch := filepath.Join(f.dir, Dir, ".remote-"+up.ArchiveID)
+		grown, err := os.Create(filepath.Join(scratch, "grown"))
+		if err == nil {
+			_ = grown.Truncate(256 << 20) // sparse: its size, not its blocks
+			_ = grown.Close()
+		}
+		select { // the writes go on until stopped
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+		}
+	}
+	res, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readKey)
+	var space *RemoteSpaceError
+	if !errors.As(err, &space) || space.Stage != "budget" || res.Recorded {
+		t.Fatalf("writes past the budget: %+v %v", res, err)
+	}
+	unchanged("writes past the budget")
+
+	// Stopped while what a restore reads is checked, and while its writes
+	// are made.
+	for _, stage := range []string{"check", "reconcile"} {
+		f.add(time.Minute)
+		ctx, cancel := context.WithCancel(context.Background())
+		VerifyStageHook = func(_ context.Context, at string) {
+			if at == stage {
+				cancel()
+			}
+		}
+		res, err := s.VerifyRemoteWith(ctx, up.ArchiveID, readKey)
+		cancel()
+		if !errors.Is(err, context.Canceled) || res.Recorded {
+			t.Fatalf("stopped at %s: %+v %v", stage, res, err)
+		}
+		unchanged("a check stopped at " + stage)
+	}
+	VerifyStageHook = nil
+
+	// A full disk while the writes are made is this host's failure.
+	full := sqliteFullError(t)
+	if !diskFull(full) {
+		t.Fatalf("SQLITE_FULL is not a full disk: %v", full)
+	}
+	b := &remoteBudget{s: s, dir: t.TempDir(), limit: 1 << 30}
+	var local *LocalError
+	if err := b.reconcile(context.Background(), b.dir, func(context.Context) error { return full }); !errors.As(err, &local) || !localFailure(err) {
+		t.Fatalf("SQLITE_FULL in the writes: %v", err)
+	}
+	if err := b.reconcile(context.Background(), b.dir, func(context.Context) error { return &fs.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC} }); !localFailure(err) {
+		t.Fatalf("ENOSPC in the writes: %v", err)
+	}
+	if err := b.reconcile(context.Background(), b.dir, func(context.Context) error { return errors.New("no installation") }); err == nil || localFailure(err) {
+		t.Fatalf("a refusal of the copy is the copy's: %v", err)
+	}
+	// An unreadable free space before unpacking is this host's too.
+	b.s = f.service(func(o *Options) { o.FreeSpace = func(string) (int64, error) { return 0, errors.New("statfs failed") } })
+	if err := b.beforeExtract(func() int64 { return 0 })(1); !localFailure(err) {
+		t.Fatalf("an unreadable free space: %v", err)
+	}
+}
+
+// sqliteFullError is the error SQLite gives a write past PRAGMA
+// max_page_count: SQLITE_FULL.
+func sqliteFullError(t *testing.T) error {
+	t.Helper()
+	conn, err := sql.Open("sqlite", fileURI(filepath.Join(t.TempDir(), "full.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetMaxOpenConns(1)
+	for _, stmt := range []string{"CREATE TABLE t (b BLOB)", "PRAGMA max_page_count = 4"} {
+		if _, err := conn.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = conn.Exec("INSERT INTO t VALUES (zeroblob(1048576))")
+	if err == nil {
+		t.Fatal("no SQLITE_FULL")
+	}
+	return err
 }
 
 // rollbackRecord is a status record as 0.54.1 and 0.55.0 decode it: every member

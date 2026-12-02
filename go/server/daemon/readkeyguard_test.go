@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -20,7 +21,7 @@ var guardReport = regexp.MustCompile(`(at-read|at-prompt) dumpable (\d+) core (\
 
 // guardedAt checks that the child's output says where (at-read, at-prompt)
 // the process was not dumpable and had no core limit.
-func guardedAt(t *testing.T, what, out, where string) {
+func guardedAt(t *testing.T, what, out, where string, euid int) {
 	t.Helper()
 	for _, m := range guardReport.FindAllStringSubmatch(out, -1) {
 		if m[1] != where {
@@ -28,6 +29,11 @@ func guardedAt(t *testing.T, what, out, where string) {
 		}
 		if m[2] != "0" || m[3] != "0" || m[4] != "0" {
 			t.Errorf("%s: %s with dumpable %s, core limit %s/%s (euid %s)", what, where, m[2], m[3], m[4], m[5])
+		}
+		// The key is read, or asked for, only as the user the command goes
+		// on as: never as root over another user's data directory.
+		if m[5] != strconv.Itoa(euid) {
+			t.Errorf("%s: %s as euid %s, want %d", what, where, m[5], euid)
 		}
 		return
 	}
@@ -73,7 +79,9 @@ func readKeyFile(t *testing.T, dir string) string {
 }
 
 // Every admin path that holds a read key keeps itself out of core dumps
-// before it reads the key's file or asks for it on the terminal: run as
+// before it reads the key's file or asks for it on the terminal, and does
+// either only as the user it goes on as (root opens the file, the owner
+// reads it): run as
 // the data directory's own user (as `docker exec ... varlatchd admin` runs
 // it), and, as root, with the directory another user's (the process then
 // changes user, which makes Linux dumpable again) and with a directory
@@ -82,19 +90,19 @@ func TestReadKeyPathsAreNotDumpable(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("varlatchd runs on Linux")
 	}
-	paths := func(t *testing.T, conf, keyFile string, env []string) {
+	paths := func(t *testing.T, conf, keyFile string, env []string, euid int) {
 		t.Helper()
 		guardedAt(t, "verify-remote --read-credentials-file",
-			adminChild(t, env, "backup", "verify-remote", "--read-credentials-file", keyFile, "--config", conf), "at-read")
+			adminChild(t, env, "backup", "verify-remote", "--read-credentials-file", keyFile, "--config", conf), "at-read", euid)
 		guardedAt(t, "run --verify-remote --read-credentials-file",
-			adminChild(t, env, "backup", "run", "--json", "--verify-remote", "--read-credentials-file", keyFile, "--config", conf), "at-read")
+			adminChild(t, env, "backup", "run", "--json", "--verify-remote", "--read-credentials-file", keyFile, "--config", conf), "at-read", euid)
 		guardedAt(t, "verify-remote --ask",
-			adminChild(t, env, "backup", "verify-remote", "--ask", "--config", conf), "at-prompt")
+			adminChild(t, env, "backup", "verify-remote", "--ask", "--config", conf), "at-prompt", euid)
 	}
 	t.Run("the data directory's own user", func(t *testing.T) {
 		in := newInstall(t, "")
 		in.write(t, destinationLines(t, in.dir))
-		paths(t, in.conf, readKeyFile(t, in.dir), nil)
+		paths(t, in.conf, readKeyFile(t, in.dir), nil, os.Geteuid())
 	})
 	t.Run("root, a directory that is another user's", func(t *testing.T) {
 		h := newRootHost(t)
@@ -105,7 +113,9 @@ func TestReadKeyPathsAreNotDumpable(t *testing.T) {
 		if err := os.WriteFile(h.conf, append(raw, destinationLines(t, h.private)...), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		paths(t, h.conf, readKeyFile(t, h.private), []string{"TMPDIR=" + h.private})
+		// The file is root's alone (0600 in a 0700 directory): opened as
+		// root, it is read through that descriptor as the owner.
+		paths(t, h.conf, readKeyFile(t, h.private), []string{"TMPDIR=" + h.private}, serviceUID)
 	})
 	t.Run("root, a directory that is root's", func(t *testing.T) {
 		if os.Geteuid() != 0 {
@@ -113,6 +123,6 @@ func TestReadKeyPathsAreNotDumpable(t *testing.T) {
 		}
 		in := newInstall(t, "")
 		in.write(t, destinationLines(t, in.dir))
-		paths(t, in.conf, readKeyFile(t, in.dir), nil)
+		paths(t, in.conf, readKeyFile(t, in.dir), nil, 0)
 	})
 }

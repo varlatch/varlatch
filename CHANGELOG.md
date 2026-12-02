@@ -19,10 +19,13 @@ fixes.
   back with echo on after Ctrl-C, a closed terminal, `SIGTERM` or a
   suspend; without `--ask` it asks on a terminal only when the
   destination's own key is upload-only. `--read-credentials-file <file>`
-  reads the key from a file instead (as root, a regular file of mode
-  `0600` at most 16 KiB, never a FIFO), here and on `backup run --json
-  --verify-remote`. The key reaches `varlatchd` over its control socket
-  for that call only; neither process writes, logs or prints it, both
+  reads the key from a file instead (opened as root, a regular file of
+  mode `0600` at most 16 KiB, never a FIFO, and read only once the
+  command runs as the data directory's owner), here and on `backup run
+  --json --verify-remote`. The key reaches `varlatchd` over its control
+  socket for that call only and goes to the configured destination only
+  (a redirect is refused, never followed); neither process writes, logs
+  or prints it, both
   turn off core dumps before reading or asking for it, and its bytes are
   overwritten after the check (best effort: copies the Go runtime and the
   S3 client make while signing are out of reach).
@@ -39,7 +42,9 @@ fixes.
 - A remote check checks free space before downloading, never downloads
   more than an archive can be or than the free space allows, refuses to
   unpack an archive whose manifest lists more than the data volume holds,
-  and stops once it would write past the space it found at the start. It
+  and stops once it would write past the space it found at the start,
+  the restore's writes in the unpacked copy included; a full disk is this
+  host's failure, never recorded as the copy's. It
   runs as its own admitted work under maintenance admission, for at most
   6 hours, and stops when the command that started it is interrupted,
   releasing the backup lock.

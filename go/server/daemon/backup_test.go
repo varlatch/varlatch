@@ -5,6 +5,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -539,61 +540,76 @@ func TestBackupVerifyRemoteCommand(t *testing.T) {
 		t.Fatalf("maintenance end: %d %q", code, errOut)
 	}
 
-	// The client hangs up mid-download: the check is stopped, records
-	// nothing, and releases the backup lock and its admission slot; the
-	// next backup runs.
+	// The client hangs up mid-download, or once the copy is downloaded and
+	// unpacked (while what a restore reads is checked, or while a
+	// restore's writes are made): the check is stopped, records nothing
+	// (the record stays byte for byte), and releases the backup lock and
+	// its admission slot; the next backup runs.
 	before, err := os.ReadFile(filepath.Join(in.data, backups.Dir, runRes.ArchiveID+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	inGet, getEnded := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	fake.mu.Lock()
-	fake.onGet = func(r *http.Request) {
-		once.Do(func() {
-			close(inGet)
-			<-r.Context().Done() // until the daemon gives up the download
-			close(getEnded)
-		})
-	}
-	fake.mu.Unlock()
-	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(in.data, ControlSocket), Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	req, _ := json.Marshal(controlRequest{Args: []string{"backup", "verify-remote", "--archive", runRes.ArchiveID},
-		ReadCredentials: &backup.ReadKey{AccessKeyID: []byte(readID), SecretAccessKey: []byte(readSecret)}})
-	if _, err := conn.Write(append(req, '\n')); err != nil {
-		t.Fatal(err)
-	}
-	_ = conn.CloseWrite()
-	select {
-	case <-inGet:
-	case <-time.After(20 * time.Second):
-		t.Fatal("the check never started its download")
-	}
-	_ = conn.Close()
-	select {
-	case <-getEnded:
-	case <-time.After(20 * time.Second):
-		t.Fatal("the check went on after its client hung up")
-	}
-	fake.mu.Lock()
-	fake.onGet = nil
-	fake.mu.Unlock()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		code, out, errOut = runAdmin(t, "backup", "run", "--json", "--config", in.conf)
-		if code == ExitOK || time.Now().After(deadline) || !strings.Contains(errOut, backups.ErrRunning.Error()) {
-			break
+	t.Cleanup(func() { backups.VerifyStageHook = nil })
+	for _, phase := range []string{"download", "check", "reconcile"} {
+		reached, stopped := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		hold := func(done <-chan struct{}) {
+			once.Do(func() {
+				close(reached)
+				<-done // until the daemon gives the check up
+				close(stopped)
+			})
 		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if code != ExitOK {
-		t.Fatalf("the backup after a hung-up check: %d %q %q", code, out, errOut)
-	}
-	if after, _ := os.ReadFile(filepath.Join(in.data, backups.Dir, runRes.ArchiveID+".json")); string(after) != string(before) {
-		t.Errorf("the hung-up check changed the record:\n%s\n%s", before, after)
+		if phase == "download" {
+			fake.mu.Lock()
+			fake.onGet = func(r *http.Request) { hold(r.Context().Done()) }
+			fake.mu.Unlock()
+		} else {
+			backups.VerifyStageHook = func(ctx context.Context, stage string) {
+				if stage == phase {
+					hold(ctx.Done())
+				}
+			}
+		}
+		conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(in.data, ControlSocket), Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, _ := json.Marshal(controlRequest{Args: []string{"backup", "verify-remote", "--archive", runRes.ArchiveID},
+			ReadCredentials: &backup.ReadKey{AccessKeyID: []byte(readID), SecretAccessKey: []byte(readSecret)}})
+		if _, err := conn.Write(append(req, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.CloseWrite()
+		select {
+		case <-reached:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s: the check never got there", phase)
+		}
+		_ = conn.Close()
+		select {
+		case <-stopped:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s: the check went on after its client hung up", phase)
+		}
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			code, out, errOut = runAdmin(t, "backup", "run", "--json", "--config", in.conf)
+			if code == ExitOK || time.Now().After(deadline) || !strings.Contains(errOut, backups.ErrRunning.Error()) {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if code != ExitOK {
+			t.Fatalf("%s: the backup after a hung-up check: %d %q %q", phase, code, out, errOut)
+		}
+		fake.mu.Lock()
+		fake.onGet = nil
+		fake.mu.Unlock()
+		backups.VerifyStageHook = nil
+		if after, _ := os.ReadFile(filepath.Join(in.data, backups.Dir, runRes.ArchiveID+".json")); string(after) != string(before) {
+			t.Errorf("%s: the hung-up check changed the record:\n%s\n%s", phase, before, after)
+		}
 	}
 
 	// An archive recorded at another destination is refused before any key

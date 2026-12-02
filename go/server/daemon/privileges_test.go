@@ -48,9 +48,9 @@ func TestAdminChild(t *testing.T) {
 			soft, hard, _ := coreLimit()
 			fmt.Printf("\n%s dumpable %d core %d %d euid %d\n", where, d, soft, hard, os.Geteuid())
 		}
-		readPrivateCredentials = func(path string) (backup.ReadKey, error) {
+		readOpenedCredentials = func(f *backup.PrivateCredentialsFile) (backup.ReadKey, error) {
 			report("at-read")
-			return backup.ReadPrivateCredentials(path)
+			return f.Read()
 		}
 		backupVerifyIsTTY = func(io.Reader) bool { return true }
 		backupVerifyPrompt = func(io.Writer, ...string) ([][]byte, bool, error) {

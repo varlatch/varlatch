@@ -239,13 +239,16 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "varlatchd admin %s: %s\n", sub, err.Error())
 		return ExitFailure
 	}
-	// Read any one-time --read-credentials-file as root before becomeOwner
-	// drops privileges, then strip the flag so the daemon receives only the
-	// credentials over the control socket for this single call. A command
-	// that may hold a read key (read here, or asked for on the terminal)
-	// first keeps itself out of core dumps, whoever runs it: root, the
-	// service's user, with a data directory that is root's.
-	var readCreds *backup.ReadKey
+	// A one-time --read-credentials-file is opened, and judged, as the user
+	// that runs the command (root may open a file only root reads), and read
+	// only once the command has become the data directory's owner (a change
+	// of user makes Linux dumpable again) and kept itself out of core dumps
+	// again: the key is in memory only then. The flag is taken out, so the
+	// daemon gets only the key, over the control socket, for this one call.
+	// A command that may hold a read key (from the file, or asked for on the
+	// terminal) keeps itself out of core dumps first too, whoever runs it:
+	// root, the service's user, with a data directory that is root's.
+	var keyFile *backup.PrivateCredentialsFile
 	if sub == "backup" && len(rest) > 0 && (rest[0] == "verify-remote" || rest[0] == "run") {
 		credFile, stripped := stripBackupReadCredsFlag(rest)
 		if credFile != "" || rest[0] == "verify-remote" {
@@ -255,13 +258,13 @@ func admin(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 		if credFile != "" {
-			c, err := readPrivateCredentials(credFile)
+			f, err := backup.OpenPrivateCredentials(credFile)
 			if err != nil {
 				fmt.Fprintf(stderr, "varlatchd admin backup %s: %s\n", rest[0], err.Error())
 				return ExitFailure
 			}
-			readCreds = &c
-			defer readCreds.Clear()
+			keyFile = f
+			defer keyFile.Close()
 			rest = stripped
 		}
 	}
@@ -273,6 +276,20 @@ func admin(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "varlatchd admin %s: %v\n", sub, err)
 			return ExitConfig
 		}
+	}
+	var readCreds *backup.ReadKey
+	if keyFile != nil {
+		if err := guardSecretsHook(); err != nil {
+			fmt.Fprintf(stderr, "varlatchd admin backup %s: cannot keep the read key out of core dumps (%v); nothing was read\n", rest[0], err)
+			return ExitFailure
+		}
+		c, err := readOpenedCredentials(keyFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "varlatchd admin backup %s: %s\n", rest[0], err.Error())
+			return ExitFailure
+		}
+		readCreds = &c
+		defer readCreds.Clear()
 	}
 	// As the user the command goes on as, and before any command opens the
 	// database (storage.Open refuses, with the reason, when there is no
@@ -347,10 +364,10 @@ func admin(args []string, stdout, stderr io.Writer) int {
 var adminAsRoot = func() bool { return os.Geteuid() == 0 }
 
 // Replaced in tests: what keeps a read key out of core dumps, and what
-// reads a read credentials file.
+// reads an opened read credentials file.
 var (
-	guardSecretsHook       = guardSecrets
-	readPrivateCredentials = backup.ReadPrivateCredentials
+	guardSecretsHook      = guardSecrets
+	readOpenedCredentials = (*backup.PrivateCredentialsFile).Read
 )
 
 func adminUsage(stderr io.Writer, msg string) int {

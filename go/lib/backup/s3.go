@@ -265,40 +265,80 @@ func jsonStringBytes(v json.RawMessage) ([]byte, bool) {
 	return []byte(s), true
 }
 
-// ReadPrivateCredentials reads a one-time read credentials file supplied on
-// the command line: opened non-blockingly so a FIFO cannot block, judged by
-// fstat to be a regular file not accessible to group or others on Unix, and
-// bounded to MaxCredentialsBytes. The file's bytes are wiped once parsed.
-func ReadPrivateCredentials(path string) (ReadKey, error) {
+// PrivateCredentialsFile is a one-time read credentials file opened and
+// judged, not read yet: its descriptor is held, so it can be opened by a
+// user who may (root) and read later by the process after it changed user
+// and turned off its core dumps, the key never in memory before then.
+type PrivateCredentialsFile struct {
+	f    *os.File
+	path string
+}
+
+// OpenPrivateCredentials opens a one-time read credentials file supplied on
+// the command line without reading it: opened non-blockingly so a FIFO
+// cannot block, judged by fstat of that descriptor to be a regular file not
+// accessible to group or others on Unix, and at most MaxCredentialsBytes.
+func OpenPrivateCredentials(path string) (*PrivateCredentialsFile, error) {
 	f, err := openCredentialsNoBlock(path)
 	if err != nil {
-		return ReadKey{}, err
+		return nil, err
 	}
-	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return ReadKey{}, err
+		f.Close()
+		return nil, err
 	}
 	if why := privateCredentialsModeProblem(path, info); why != "" {
-		return ReadKey{}, &Error{why}
+		f.Close()
+		return nil, &Error{why}
 	}
 	if info.Size() > MaxCredentialsBytes {
-		return ReadKey{}, &Error{fmt.Sprintf("The read credentials file %s is larger than %d bytes", path, MaxCredentialsBytes)}
+		f.Close()
+		return nil, &Error{fmt.Sprintf("The read credentials file %s is larger than %d bytes", path, MaxCredentialsBytes)}
 	}
+	return &PrivateCredentialsFile{f: f, path: path}, nil
+}
+
+// Close closes the file without reading it.
+func (p *PrivateCredentialsFile) Close() error {
+	if p == nil || p.f == nil {
+		return nil
+	}
+	err := p.f.Close()
+	p.f = nil
+	return err
+}
+
+// Read reads the key from the opened file, at most MaxCredentialsBytes, and
+// closes it. The file's bytes are wiped once parsed.
+func (p *PrivateCredentialsFile) Read() (ReadKey, error) {
+	if p == nil || p.f == nil {
+		return ReadKey{}, &Error{"The read credentials file is not open"}
+	}
+	defer p.Close()
 	raw := make([]byte, MaxCredentialsBytes+1)
 	defer clear(raw)
-	n, err := io.ReadFull(f, raw)
+	n, err := io.ReadFull(p.f, raw)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
 		return ReadKey{}, err
 	}
 	if n > MaxCredentialsBytes {
-		return ReadKey{}, &Error{fmt.Sprintf("The read credentials file %s is larger than %d bytes", path, MaxCredentialsBytes)}
+		return ReadKey{}, &Error{fmt.Sprintf("The read credentials file %s is larger than %d bytes", p.path, MaxCredentialsBytes)}
 	}
 	k, err := ParseReadKey(raw[:n])
 	if err != nil {
-		return ReadKey{}, &Error{fmt.Sprintf("The read credentials file %s is not valid: a JSON object with accessKeyId and secretAccessKey is needed", path)}
+		return ReadKey{}, &Error{fmt.Sprintf("The read credentials file %s is not valid: a JSON object with accessKeyId and secretAccessKey is needed", p.path)}
 	}
 	return k, nil
+}
+
+// ReadPrivateCredentials is OpenPrivateCredentials, then Read.
+func ReadPrivateCredentials(path string) (ReadKey, error) {
+	p, err := OpenPrivateCredentials(path)
+	if err != nil {
+		return ReadKey{}, err
+	}
+	return p.Read()
 }
 
 // ObjectKey is an archive's object name: the prefix, with one slash, and
@@ -352,11 +392,20 @@ func NewClient(d Destination, c Credentials, client *http.Client, opts ...Client
 	return &Client{s3: s3.New(o), bucket: d.Bucket}
 }
 
-// NewReadClient is NewClient with a read key given for one call. The
-// signer reads k each time it signs: once k is cleared, the client signs
-// with nothing.
+// NewReadClient is NewClient with a read key given for one call, over an
+// HTTP client that follows no redirect. The signer reads k each time it
+// signs: once k is cleared, the client signs with nothing.
 func NewReadClient(d Destination, k *ReadKey, client *http.Client, opts ...ClientOption) *Client {
-	c := NewClient(d, Credentials{}, client, opts...)
+	// No redirect is followed: one would carry the key's session token to
+	// another host, and could have the check read an object outside the
+	// destination's bucket and prefix. A redirect is an answer, and fails.
+	hc := &http.Client{Timeout: 10 * time.Minute}
+	if client != nil {
+		copied := *client
+		hc = &copied
+	}
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	c := NewClient(d, Credentials{}, hc, opts...)
 	o := c.s3.Options()
 	o.Credentials = aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 		if !k.Valid() {

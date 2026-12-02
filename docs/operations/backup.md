@@ -246,10 +246,12 @@ Ways to give the read key for that single check:
   give the terminal back with echo on; after `fg` the question is asked
   again with echo off.
 - **One-time credentials file:** pass `--read-credentials-file <file>`, using
-  the same JSON format as `writeCredentialsFile`. The host command reads the
-  file as root before dropping privileges, refusing non-regular files (such as
-  FIFOs), files readable or writable by group or others (require `chmod 0600`),
-  and files larger than 16 KiB. Remove the file once the check ends.
+  the same JSON format as `writeCredentialsFile`. The host command opens the
+  file as root, refusing non-regular files (such as FIFOs), files readable or
+  writable by group or others (require `chmod 0600`), and files larger than
+  16 KiB, and reads it only once it runs as the data directory's owner with
+  core dumps off, so the file can stay readable by root alone. Remove the
+  file once the check ends.
 - **Together with a fresh backup:**
   `sudo varlatch admin backup run --json --verify-remote --read-credentials-file <file>`
   (or `varlatchd admin backup run ...` in a container) creates a backup,
@@ -257,7 +259,9 @@ Ways to give the read key for that single check:
   key.
 
 The host command passes the read key to `varlatchd` over its Unix control
-socket for that one call only. Neither process writes, logs or prints it,
+socket for that one call only, and the check sends it only to the
+configured destination: a redirect to anywhere else is refused, never
+followed. Neither process writes, logs or prints it,
 and before either reads or asks for it the process turns off core dumps for
 itself (and, on Linux, marks itself not dumpable, which also keeps other
 processes of the same user from reading its memory). The key's bytes are
@@ -274,7 +278,9 @@ database (plus a 64 MiB margin), and refuses before starting a download if
 not. The free space it found then is the check's budget: no copy larger than
 an archive can be or than half the budget is downloaded, the unpacking stops
 before it starts when the archive's own manifest lists more than the volume
-holds, and the check stops once what it wrote reaches the budget. Its
+holds, and the check stops once what it wrote (the restore's writes it
+makes in the unpacked copy included) reaches the budget. A full disk or
+an unreadable free space is this host's failure, never the copy's. Its
 temporary files are removed however it ends. A check runs for at most 6
 hours, and stops when the command that started it is interrupted.
 
