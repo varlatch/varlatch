@@ -5,6 +5,25 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### CLI
+
+- `varlatch self-update` still replaces the file it runs from (through any
+  symbolic link to it), and says which file it replaced. When that file's
+  name still holds the old version (such as `varlatch-0.54.1`), it adds a
+  one-line hint that the name no longer matches the release inside, to
+  rename it and update any link that points to it if you keep versioned file names. It never
+  renames anything itself.
+
+### Dependencies
+
+- Tailwind CSS 4.1.18 in the dashboard's build (from 4.1.13). Its native
+  package no longer downloads and unpacks anything at install, so the
+  workspace no longer resolves `tar` at all: the override that pinned it
+  for that install step is gone, and so is the TypeScript CLI's unused
+  `tar` dependency (it calls the system `tar` command).
+
 ## 0.55.0 (2026-12-02)
 
 A third built-in organization role, **viewer**, for people who need to see
