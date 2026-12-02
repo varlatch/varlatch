@@ -352,6 +352,31 @@ function setAuditFilters(params: URLSearchParams, filters: AuditEventFilters): v
   }
 }
 
+/** What an aborted signal rejects with: its reason, as fetch rejects. */
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException("This operation was aborted", "AbortError");
+}
+
+/** Waits ms, or rejects as soon as signal aborts (abortReason). */
+function waitUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  if (!signal) return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(abortReason(signal));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortReason(signal));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export class VarlatchClient {
   readonly server: string;
   private readonly token: string | undefined;
@@ -455,8 +480,10 @@ export class VarlatchClient {
       const base = (Number.isFinite(after) && after >= 0 ? after : 5) * 1000;
       // ±20% jitter: clients released by one window don't return in lockstep.
       const retryInMs = Math.min(Math.round(base * (0.8 + 0.4 * Math.random())), remaining);
+      if (signal?.aborted) throw abortReason(signal);
       this.onMaintenance?.({ retryInMs, remainingMs: remaining - retryInMs });
-      await new Promise((r) => setTimeout(r, retryInMs));
+      // The request's signal ends the wait too, as it would the request.
+      await waitUnlessAborted(retryInMs, signal);
     }
   }
 

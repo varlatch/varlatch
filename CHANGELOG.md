@@ -5,6 +5,29 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### API
+
+- The TypeScript SDK's wait through installation maintenance (a 503
+  `MAINTENANCE` answer and its `Retry-After`) ends as soon as the request's
+  `AbortSignal` aborts, rejecting with the signal's reason, instead of
+  sleeping out the wait first.
+
+### Server
+
+- `varlatchd admin migrate state --write` accepts a migration journal in
+  a reverse migration's phases, or rolled back, only from a reverse already
+  under way, or as the reverse's first phase (`rollback`) over the same
+  migration's open journal. Anything else is refused and nothing is
+  written.
+
+### Dashboard
+
+- On Access, Grants, a link with `?subject=` preselects that person or
+  group only when you can see them in the list. Without `identity.read`, a
+  link naming a person no longer chooses them for a new grant.
+
 ## 0.55.0 (2026-12-02)
 
 A third built-in organization role, **viewer**, for people who need to see
@@ -65,7 +88,7 @@ Upgrading below for the one-off schema upgrade the container image needs.
   role returned by the server (and the grants-stay reminder on demotions).
   `varlatch member list` and `varlatch member exposure` display `viewer` in
   text and JSON output.
-- The TypeScript CLIs 0.21.0 and 0.22.0 list viewers in `member list` and
+- The TypeScript CLIs 0.22.4 and 0.23.0 list viewers in `member list` and
   `member exposure`, and their `invite --role viewer` works against this
   server. Their `member role` cannot set `viewer`: use this release's CLI or
   the dashboard.
