@@ -27,7 +27,18 @@ fixes.
   `admin migrate state --write`. A server whose database is schema 11 or
   later still refuses every reverse migration (its journal, barrier and
   export) whether or not the journal records that end, and `varlatch
-  migrate --rollback` still refuses before it changes anything.
+  migrate --rollback` still refuses before it changes anything. For a
+  migration an older release opened, the end may then be recorded only by
+  a later locked write, so `varlatch upgrade` can ask you to confirm
+  ending a rollback window that has in fact already ended (or need
+  `--end-rollback-window` when it runs without a terminal).
+
+### CLI
+
+- Correction to the 0.55.0 notes: the conformance runs that show the
+  TypeScript CLIs listing viewers in `member list` and `member exposure`,
+  and inviting with `--role viewer`, use the TypeScript CLIs 0.22.4 and
+  0.23.0 against this server, not 0.21.0 and 0.22.0.
 
 ### Dashboard
 
@@ -95,7 +106,7 @@ Upgrading below for the one-off schema upgrade the container image needs.
   role returned by the server (and the grants-stay reminder on demotions).
   `varlatch member list` and `varlatch member exposure` display `viewer` in
   text and JSON output.
-- The TypeScript CLIs 0.22.4 and 0.23.0 list viewers in `member list` and
+- The TypeScript CLIs 0.21.0 and 0.22.0 list viewers in `member list` and
   `member exposure`, and their `invite --role viewer` works against this
   server. Their `member role` cannot set `viewer`: use this release's CLI or
   the dashboard.

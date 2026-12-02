@@ -891,7 +891,7 @@ func runMigrateOpen(env *hostEnv, rest []string, stdout, stderr io.Writer) int {
 	// Under the data directory's lock: the running varlatchd's, or this
 	// offline command's.
 	if err := stampIrreversibleWindow(dir); err != nil {
-		return fail(ExitFailure, "opened, but recording that the migration has no rollback window failed: %v; varlatch migrate --resume records it", err)
+		return fail(ExitFailure, "opened, but recording that the migration has no rollback window failed: %v; running varlatchd admin migrate open again records it", err)
 	}
 	fmt.Fprintln(stdout, `{"opened":true}`)
 	return ExitOK
