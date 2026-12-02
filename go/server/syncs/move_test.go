@@ -584,6 +584,56 @@ func TestPlanRefusesWhenTheAuthorityIsLostDuringTheRead(t *testing.T) {
 	}
 }
 
+// A key is adopted only if the plan names it: a 201-character name is
+// shown and adopted; a 257-character one (longer than any item name a
+// Contract takes) is counted unnamed and appears nowhere: not adopted, not
+// staged, not audited.
+func TestAKeyThePlanCannotNameIsNeverAdopted(t *testing.T) {
+	shown := "A" + strings.Repeat("B", 200)
+	unnamed := "C" + strings.Repeat("D", 256)
+	envs := "[" + envRow(shown, `,"value":"v-shown"`) + "," + envRow(unnamed, `,"value":"v-unnamed"`) + "," + envRow("OTHER", `,"value":"v-other"`) + "]"
+	wd, _, connectionID := newMoveWorld(t, envs)
+	out, err := wd.plan("alice", connectionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := string(jsvalue.Stringify(out))
+	if !strings.Contains(answer, `{"name":"`+shown+`","outcome":"adoptable"`) {
+		t.Fatalf("the 201-character name is not adoptable: %s", answer)
+	}
+	if a, _ := out.Get("adoptable"); a != 2 {
+		t.Errorf("adoptable %v", a)
+	}
+	if u, _ := out.Get("unnamedRows"); u != 1 {
+		t.Errorf("unnamed rows %v", u)
+	}
+	var id, canonical, staged, fps, binding, plan string
+	if err := wd.store.Reader().QueryRow(`SELECT id, canonical_destination, staged_ciphertext, row_fingerprints, binding, plan FROM sync_moves`).
+		Scan(&id, &canonical, &staged, &fps, &binding, &plan); err != nil {
+		t.Fatal(err)
+	}
+	var env envelope.Envelope
+	if err := json.Unmarshal([]byte(staged), &env); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := envelope.Open(wd.orgKEK(t), env, envelope.SyncMoveContext(envelope.PurposeSyncMoveStaged, wd.org.ID, id, canonical))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var audits string
+	if err := wd.store.Reader().QueryRow(`SELECT group_concat(coalesce(metadata, ''), ' ') FROM audit_events WHERE event_type IN ('sync.move_planned', 'sync.platform_values_read')`).Scan(&audits); err != nil {
+		t.Fatal(err)
+	}
+	for what, text := range map[string]string{"answer": answer, "staged record": string(plain), "fingerprints": fps, "binding": binding, "plan": plan, "audit": audits} {
+		if strings.Contains(text, unnamed[:200]) || strings.Contains(text, "v-unnamed") {
+			t.Errorf("the unnamed row is in the %s", what)
+		}
+	}
+	if !strings.Contains(string(plain), shown) || !strings.Contains(audits, shown) || !strings.Contains(audits, `"adoptedNames":"`+shown+`,OTHER"`) {
+		t.Errorf("the shown name is missing: %s / %s", plain, audits)
+	}
+}
+
 // One retry per GET, on a 5xx, inside the effect.
 func TestPlanRetriesAGETOnce(t *testing.T) {
 	defer func(d time.Duration) { vsync.MoveRetryDelay = d }(vsync.MoveRetryDelay)

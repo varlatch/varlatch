@@ -8,6 +8,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -374,10 +375,11 @@ func (s *Service) stage(ctx context.Context, tx *storage.Tx, organizationID, mov
 	if err != nil {
 		return query.InsertSyncMoveParams{}, err
 	}
-	fpKey, err := hkdf.Key(sha256.New, kek, nil, "varlatch-sync-move-row:"+moveID, 32)
+	fpKey, err := moveRowKey(kek, moveID)
 	if err != nil {
 		return query.InsertSyncMoveParams{}, err
 	}
+	defer clear(fpKey)
 	fingerprints := map[string]string{}
 	classification := map[string]string{}
 	mapping := []string{}
@@ -418,17 +420,70 @@ func (s *Service) stage(ctx context.Context, tx *storage.Tx, organizationID, mov
 	}, nil
 }
 
-// rowFingerprint is the move's row fingerprint: an HMAC over the row's
-// uuid, key, value bytes, the flags the plan shows and its comment, never
-// interchanged with a Target's ledger fingerprint and never shown.
+// moveRowKey is the move's row-fingerprint key, derived from the
+// Organization KEK for this move only.
+func moveRowKey(kek []byte, moveID string) ([]byte, error) {
+	return hkdf.Key(sha256.New, kek, nil, "varlatch-sync-move-row:"+moveID, 32)
+}
+
+// rowFingerprint is the move's row fingerprint, the only encoder of it:
+// HMAC-SHA256 under the move's row key over the row's uuid, key, value,
+// its six flags (is_literal, is_multiline, is_buildtime, is_runtime,
+// is_shown_once, is_preview) and its comment. Never interchanged with a
+// Target's ledger fingerprint and never shown.
+//
+// The input is a fixed encoding, never JSON: a version tag, then each
+// field in that order. A string is a presence byte (0 absent, 1 present)
+// and, when present, its length as 8 bytes big-endian and its bytes. The
+// value is folded with its state on purpose: a presence byte 0 for a value
+// Coolify did not send (withheld or locked), 1 for a stored null, 2 for a
+// string (empty included) and its length and bytes, so a row that turned
+// from a value into a withheld one, or a null into an empty string,
+// fingerprints differently. A flag is one byte: 0 absent, 1 false, 2 true.
 func rowFingerprint(key []byte, r vsync.MoveRow) string {
-	var value any
-	if r.State == vsync.MoveValue || r.State == vsync.MoveEmpty {
-		value = r.Value
-	}
-	msg, _ := json.Marshal([]any{r.UUID, r.Key, string(r.State), value, r.Literal, r.Multiline, r.BuildTime, r.Runtime, r.ShownOnce, r.Preview, r.Comment})
 	m := hmac.New(sha256.New, key)
-	m.Write(msg)
+	var n [8]byte
+	bytes := func(b []byte) {
+		binary.BigEndian.PutUint64(n[:], uint64(len(b)))
+		m.Write(n[:])
+		m.Write(b)
+	}
+	str := func(s *string) {
+		if s == nil {
+			m.Write([]byte{0})
+			return
+		}
+		m.Write([]byte{1})
+		bytes([]byte(*s))
+	}
+	flag := func(b *bool) {
+		switch {
+		case b == nil:
+			m.Write([]byte{0})
+		case *b:
+			m.Write([]byte{2})
+		default:
+			m.Write([]byte{1})
+		}
+	}
+	m.Write([]byte("varlatch-sync-move-row/1\x00"))
+	uuid, k := r.UUID, r.Key
+	str(&uuid)
+	str(&k)
+	switch r.State {
+	case vsync.MoveValue, vsync.MoveEmpty:
+		m.Write([]byte{2})
+		bytes([]byte(r.Value))
+	case vsync.MoveNull:
+		m.Write([]byte{1})
+	default:
+		m.Write([]byte{0})
+	}
+	preview := r.Preview
+	for _, f := range []*bool{r.Literal, r.Multiline, r.BuildTime, r.Runtime, r.ShownOnce, &preview} {
+		flag(f)
+	}
+	str(r.Comment)
 	return hex.EncodeToString(m.Sum(nil))
 }
 

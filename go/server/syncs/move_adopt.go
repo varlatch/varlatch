@@ -41,8 +41,10 @@ const (
 )
 
 // shownKey is a key the projection names: one that could be a variable's
-// name at all. Any other key is counted, never shown.
-var shownKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,199}$`)
+// name at all, at most as long as a Contract item's name (256). Any other
+// key is counted, never shown, and never adopted: a row the plan cannot
+// name is excluded before any other rule.
+var shownKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,255}$`)
 
 // planRow is one production row in the plan's projection.
 type planRow struct {
@@ -116,7 +118,7 @@ func adopt(read vsync.MoveRead, applicationUUID string, plain func(string) bool)
 		i := len(out.plan.Rows) - 1
 		exclude := func(reason string) { out.plan.Rows[i].Reason = reason }
 		switch {
-		case values.CheckItemName(r.Key) != nil || vsync.CoolifyAdapter.ValidateName(r.Key, nil) != "":
+		case row.Name == "" || values.CheckItemName(r.Key) != nil || vsync.CoolifyAdapter.ValidateName(r.Key, nil) != "":
 			exclude(excludedInvalidName)
 		case vsync.CoolifyOwnsName(r.Key) || strings.HasPrefix(r.Key, "SERVICE_") || strings.HasPrefix(r.Key, "COOLIFY_"):
 			exclude(excludedCoolifyOwned)
@@ -136,8 +138,6 @@ func adopt(read vsync.MoveRead, applicationUUID string, plain func(string) bool)
 		}
 	}
 
-	// The names left for Coolify to resolve, at most maxMoveExpands, in
-	// name order; then the value rule against the final destination.
 	rowOf := map[int]vsync.MoveRow{}
 	{
 		k := 0
@@ -149,24 +149,6 @@ func adopt(read vsync.MoveRead, applicationUUID string, plain func(string) bool)
 		}
 	}
 	slices.SortStableFunc(candidates, func(a, b candidate) int { return strings.Compare(rowOf[a.idx].Key, rowOf[b.idx].Key) })
-	var kept []candidate
-	expandsCount := 0
-	for _, c := range candidates {
-		if c.expands {
-			if expandsCount >= maxMoveExpands {
-				out.plan.Rows[c.idx].Reason = excludedExpandsLimit
-				continue
-			}
-			expandsCount++
-		}
-		kept = append(kept, c)
-	}
-	if len(kept) > maxMoveItems {
-		for _, c := range kept[maxMoveItems:] {
-			out.plan.Rows[c.idx].Reason = excludedMappingLimit
-		}
-		kept = kept[:maxMoveItems]
-	}
 	destination := func(cs []candidate) vsync.Fields {
 		f := vsync.Fields{{Key: "applicationUuid", Value: applicationUUID}}
 		var expands []string
@@ -181,21 +163,20 @@ func adopt(read vsync.MoveRead, applicationUUID string, plain func(string) bool)
 		}
 		return f
 	}
-	// The value rule and the renderer can each drop a row, and dropping a
-	// default-form row changes the destination the rest are checked
-	// against: repeat until nothing changes.
-	for {
-		dest := destination(kept)
+	// verify runs the value rule and the renderer over a set, against the
+	// destination that set gives, and marks and drops the rows that fail.
+	verify := func(cs []candidate) (kept []candidate, dropped bool) {
+		dest := destination(cs)
 		stored := map[string]string{}
-		for _, c := range kept {
+		for _, c := range cs {
 			r := rowOf[c.idx]
 			stored[r.Key] = escapeReferences(r.Value)
 		}
-		var next []candidate
-		for _, c := range kept {
+		for _, c := range cs {
 			r := rowOf[c.idx]
 			if vsync.CoolifyAdapter.(vsync.ValueChecker).ValueProblem(dest, r.Key, r.Value, nil) != "" {
 				out.plan.Rows[c.idx].Reason = excludedValueRule
+				dropped = true
 				continue
 			}
 			rendered, err := values.ExpandForSync(stored[r.Key], func(n string) (string, bool) {
@@ -204,15 +185,62 @@ func adopt(read vsync.MoveRead, applicationUUID string, plain func(string) bool)
 			})
 			if err != nil || rendered != r.Value {
 				out.plan.Rows[c.idx].Reason = excludedRenderMismatch
+				dropped = true
 				continue
 			}
-			next = append(next, c)
+			kept = append(kept, c)
 		}
-		if len(next) == len(kept) {
-			out.destination = dest
+		return kept, dropped
+	}
+	// The value rule and the renderer first, over every candidate; then the
+	// limits (at most maxMoveExpands names left for Coolify to resolve, at
+	// most maxMoveItems in all, in name order) on what survives, the set
+	// they pick verified again against its own destination. A row that
+	// fails then leaves room for the next candidate: repeat until the
+	// picked set verifies whole. Rows only ever leave, so it ends.
+	survivors, _ := verify(candidates)
+	var kept []candidate
+	for {
+		var overflow []candidate
+		kept = kept[:0]
+		expandsCount := 0
+		for _, c := range survivors {
+			switch {
+			case c.expands && expandsCount >= maxMoveExpands:
+				out.plan.Rows[c.idx].Reason = excludedExpandsLimit
+				overflow = append(overflow, c)
+			case len(kept) >= maxMoveItems:
+				out.plan.Rows[c.idx].Reason = excludedMappingLimit
+				overflow = append(overflow, c)
+			default:
+				out.plan.Rows[c.idx].Reason = ""
+				if c.expands {
+					expandsCount++
+				}
+				kept = append(kept, c)
+			}
+		}
+		verified, dropped := verify(kept)
+		if !dropped {
+			out.destination = destination(kept)
 			break
 		}
-		kept = next
+		// Drop the failed rows from the survivors, keep the overflow for
+		// the next pick.
+		failed := map[int]bool{}
+		for _, c := range kept {
+			failed[c.idx] = true
+		}
+		for _, c := range verified {
+			failed[c.idx] = false
+		}
+		next := survivors[:0:0]
+		for _, c := range survivors {
+			if !failed[c.idx] {
+				next = append(next, c)
+			}
+		}
+		survivors = next
 	}
 
 	for _, c := range kept {
