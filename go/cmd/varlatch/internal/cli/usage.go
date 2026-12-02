@@ -40,6 +40,8 @@ func hostUsage(text string) string {
 		"adopt":       nil,
 		"move":        nil,
 		"doctor":      nil,
+		"invite":      {InviteHelp},
+		"member":      {MemberHelp},
 		"self-update": {selfUpdateUsage},
 		"upgrade":     {upgradeUsage, migrateUsage},
 	}
@@ -77,6 +79,16 @@ func hostUsage(text string) string {
 	out[0] = strings.Replace(out[0], "varlatch \u2014 ", "varlatch: ", 1)
 	return strings.Join(out, "\n")
 }
+
+// InviteHelp is `invite`'s help: includes the viewer role (ADR-0068).
+const InviteHelp = "Usage:\n  varlatch invite <name> [--role member|admin|viewer]"
+
+// MemberHelp is `member`'s help: includes the viewer role (ADR-0068).
+const MemberHelp = `Usage:
+  varlatch member <list [--json]|remove <member> --confirm <member>|leave --confirm <organization>|role <member> admin|member|viewer>
+                                                       # people in the organization; former members are listed too
+  varlatch member exposure <member> [--json]           # what a current or former member received, and what is still
+                                                       # served; read-only, never a value (--json: NDJSON)`
 
 // tailnetRepinEntry is `tailnet repin`'s entry.
 var tailnetRepinEntry = "  " + strings.TrimPrefix(repinUsage, "Usage: ") + `
@@ -139,6 +151,10 @@ func commandHelp(command string) (string, bool) {
 		return setupUsage, true
 	case "tailnet":
 		return TailnetHelp(), true
+	case "invite":
+		return InviteHelp, true
+	case "member":
+		return MemberHelp, true
 	case "move":
 		return moveUsage, true
 	case "self-update":

@@ -11,7 +11,7 @@ import { MachinesTab } from "./MachinesTab";
 import { RolesTab } from "./RolesTab";
 import { GrantsTab } from "./GrantsTab";
 import { AdvancedTab } from "./AdvancedTab";
-import { myPermissionsKey } from "../security-controls/keys";
+import { myPermissionsKey, orgProjectPermissionsKey } from "../security-controls/keys";
 import { useIdentities } from "./shared";
 
 /**
@@ -45,6 +45,7 @@ export function AccessPage() {
       ["teams", org],
       ["invitations", org],
       myPermissionsKey(org),
+      orgProjectPermissionsKey(org),
     ],
   );
   const identities = useIdentities(org);

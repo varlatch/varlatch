@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider, useParams } from "react-router-dom"
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Approval, ContractRevision, Environment, OrganizationPermissions } from "@varlatch/protocol";
+import { VarlatchApiError } from "@varlatch/sdk";
 import type { EventSourceLike, SignalStreamDeps } from "../src/lib/sse";
 
 /**
@@ -17,24 +18,77 @@ import type { EventSourceLike, SignalStreamDeps } from "../src/lib/sse";
  * The fake server follows the real bundles: an admin reads everything; a
  * member reads the Contract and development values and reveals development
  * secrets, sees production names only, and cannot publish a Contract or
- * read the audit log. Everything it returns names the role it was read
- * under ("…-as-admin"), so a test can tell what came from before the change
- * from what was read again after it. Demotions are rows of DEMOTIONS.
+ * read the audit log; a viewer reads organization, project, environment and
+ * item metadata only, with no Contract, no values and no writes. Everything
+ * it returns names the role it was read under ("...-as-admin"), so a test
+ * can tell what came from before the change from what was read again after
+ * it. Demotions are rows of DEMOTIONS.
  */
 
 type Role = NonNullable<OrganizationPermissions["role"]>;
+type OrgAction = OrganizationPermissions["actions"][number];
 interface Access {
+  actions: OrgAction[];
   contract: boolean;
   publish: boolean;
   development: boolean;
+  staging: boolean;
   production: boolean;
+  writeDev: boolean;
+  writeNonDev: boolean;
   audit: boolean;
 }
+const ALL_ORG_ACTIONS: OrgAction[] = [
+  "organization.read",
+  "organization.manage",
+  "project.read",
+  "project.manage",
+  "identity.read",
+  "identity.manage",
+  "policy.read",
+  "policy.manage",
+  "audit.read",
+];
 const ACCESS: Record<Role, Access> = {
-  admin: { contract: true, publish: true, development: true, production: true, audit: true },
-  member: { contract: true, publish: false, development: true, production: false, audit: false },
+  admin: {
+    actions: ALL_ORG_ACTIONS,
+    contract: true,
+    publish: true,
+    development: true,
+    staging: true,
+    production: true,
+    writeDev: true,
+    writeNonDev: true,
+    audit: true,
+  },
+  member: {
+    actions: ["organization.read", "project.read"],
+    contract: true,
+    publish: false,
+    development: true,
+    staging: true,
+    production: false,
+    writeDev: true,
+    writeNonDev: false,
+    audit: false,
+  },
+  viewer: {
+    actions: ["organization.read", "project.read"],
+    contract: false,
+    publish: false,
+    development: false,
+    staging: false,
+    production: false,
+    writeDev: false,
+    writeNonDev: false,
+    audit: false,
+  },
 };
-const DEMOTIONS: { from: Role; to: Role }[] = [{ from: "admin", to: "member" }];
+const DEMOTIONS: { from: Role; to: Role }[] = [
+  { from: "admin", to: "member" },
+  { from: "admin", to: "viewer" },
+  { from: "member", to: "viewer" },
+];
 
 const UNSAVED = "unsaved-description";
 const PASTED = "pasted-plain";
@@ -113,7 +167,8 @@ const ORGS = [
   { id: "org_a", slug: "acme", name: "Acme" },
   { id: "org_b", slug: "beta", name: "Beta" },
 ];
-const refused = (status = 403) => Object.assign(new Error("Not allowed with your access"), { status, code: "PERMISSION_DENIED" });
+const refused = (status = 403) =>
+  new VarlatchApiError(status, { code: "PERMISSION_DENIED", message: "Not allowed with your access", requestId: "req_test" });
 const roleIn = (org: string): Role => {
   const role = server.roles[org];
   if (!role) throw refused(404);
@@ -204,7 +259,7 @@ const named: Record<string, (...args: never[]) => unknown> = {
       opts.signal,
     );
     if (failure) throw refused(failure.status);
-    return { organizationId: ORGS.find((o) => o.slug === org)!.id, role, actions: ["organization.read"] } as OrganizationPermissions;
+    return { organizationId: ORGS.find((o) => o.slug === org)!.id, role, actions: ACCESS[role!].actions } as OrganizationPermissions;
   },
   getActiveContract: async (org: string) => {
     if (!can(org, "contract")) throw refused();
@@ -213,8 +268,8 @@ const named: Record<string, (...args: never[]) => unknown> = {
   pushContractRevision: async (org: string) => {
     server.pushes += 1;
     const role = roleIn(org);
-    if (!ACCESS[role].publish) throw refused();
     await gate("push");
+    if (!ACCESS[role].publish) throw refused();
     return revision(role, "rev_2");
   },
   activateContractRevision: async (org: string) => {
@@ -222,7 +277,7 @@ const named: Record<string, (...args: never[]) => unknown> = {
   },
   effectiveConfiguration: async (org: string, _project: string, envName: string) => {
     const role = roleIn(org);
-    const tier = envName as "development" | "production";
+    const tier = envName as "development" | "staging" | "production";
     await gate("values");
     const readable = ACCESS[role][tier];
     const items = [
@@ -233,7 +288,7 @@ const named: Record<string, (...args: never[]) => unknown> = {
   },
   discloseSecrets: async (org: string, _project: string, envName: string) => {
     const role = roleIn(org);
-    if (!ACCESS[role][envName as "development"]) throw refused();
+    if (!ACCESS[role][envName as "development" | "staging" | "production"]) throw refused();
     await gate("disclose");
     return { items: [{ name: "TOKEN", value: `secret-as-${role}` }], withheld: [] };
   },
@@ -245,12 +300,15 @@ const named: Record<string, (...args: never[]) => unknown> = {
   },
   cancelApproval,
   createProject: async (org: string, body: { slug: string; name: string }) => {
-    roleIn(org);
+    const role = roleIn(org);
+    if (!ACCESS[role].actions.includes("project.manage")) throw refused();
     await gate("project");
     return { id: "prj_new", slug: body.slug, name: body.name, createdAt: "2026-12-01T00:00:00Z" };
   },
-  createEnvironment: async (org: string, _project: string, body: { name: string }) => {
-    roleIn(org);
+  createEnvironment: async (org: string, _project: string, body: { name: string; tier?: string }) => {
+    const role = roleIn(org);
+    const tier = body.tier ?? body.name;
+    if (tier === "development" ? !ACCESS[role].writeDev : !ACCESS[role].writeNonDev) throw refused();
     server.envsCreated.push(body.name);
     await gate("env");
     await gate(`env:${body.name}`);
@@ -270,10 +328,21 @@ const named: Record<string, (...args: never[]) => unknown> = {
     server.revoked.push(id);
   },
   applyChangeSet: async (org: string, _project: string, envName: string) => {
-    roleIn(org);
+    const role = roleIn(org);
+    if (envName === "development" ? !ACCESS[role].writeDev : !ACCESS[role].writeNonDev) throw refused();
     server.changeSets.push(envName);
     await gate("save");
     return { items: [] };
+  },
+  reviewMember: async (org: string) => {
+    roleIn(org);
+    return { syncTargets: [], connections: [], webhooks: [], oidcBindings: [], credentials: [], personalEnvironments: [] };
+  },
+  changeMemberRole: async (org: string, identityId: string, nextRole: Role) => {
+    const prev = roleIn(org);
+    if (prev !== "admin") throw refused();
+    server.roles[org] = nextRole;
+    return { identityId, role: nextRole, previousRole: prev };
   },
 };
 // Any other read (lists on the pages around): empty.
@@ -339,6 +408,7 @@ import { DialogProvider, useConfirm } from "../src/components/Dialog";
 import { Checkbox } from "../src/components/ui";
 import { ApprovalDialogProvider } from "../src/features/security-controls/approval";
 import { AuditPage } from "../src/features/audit/AuditPage";
+import { ChangeRoleDialog } from "../src/features/access/MemberDialogs";
 import { ManagedContractEditor } from "../src/features/projects/ManagedContractEditor";
 import type { ContractItem } from "../src/features/projects/contractDraft";
 import { keys } from "../src/features/projects/hooks";
@@ -483,19 +553,21 @@ function ContractPage() {
   const { org } = useParams();
   const qc = useQueryClient();
   const contract = useContractItems(org!, "api");
-  return contract.revision ? (
-    <ManagedContractEditor
-      org={org!}
-      project="api"
-      active={contract.revision}
-      items={contract.items as unknown as ContractItem[]}
-      version={1}
-      newest={1}
-      onPublished={() => qc.invalidateQueries({ queryKey: keys.contract(org!, "api") })}
-    />
-  ) : (
-    <p data-testid="contract-loading">loading</p>
-  );
+  if (contract.revision) {
+    return (
+      <ManagedContractEditor
+        org={org!}
+        project="api"
+        active={contract.revision}
+        items={contract.items as unknown as ContractItem[]}
+        version={1}
+        newest={1}
+        onPublished={() => qc.invalidateQueries({ queryKey: keys.contract(org!, "api") })}
+      />
+    );
+  }
+  if (contract.status === "denied") return <p data-testid="contract-denied">denied</p>;
+  return <p data-testid="contract-loading">loading</p>;
 }
 
 function RevealPage() {
@@ -583,10 +655,35 @@ function AckPage() {
   );
 }
 
+/** Changing one's own role via the real dialog: its acknowledgment outlives the view reset. */
+function SelfRoleChangePage() {
+  useMountCount("selfRole");
+  const { org } = useParams();
+  const [open, setOpen] = useState(true);
+  const toast = useToast();
+  const names = { project: () => undefined, environment: () => undefined, team: () => undefined };
+  return (
+    <>
+      <button data-testid="view-toast" onClick={() => toast.success("View-scoped notice")} />
+      <ChangeRoleDialog
+        org={org!}
+        person={open ? { id: "idn_ada", name: "Ada", role: "admin" } : null}
+        self
+        grants={[]}
+        grantsError={null}
+        names={names}
+        nameOf={String}
+        roleName={() => null}
+        onClose={() => setOpen(false)}
+      />
+    </>
+  );
+}
+
 function ExportPage() {
   useMountCount("export");
   const { org } = useParams();
-  return <ExportDialog org={org!} project="api" env={env("development")} onClose={() => {}} />;
+  return <ExportDialog org={org!} project="api" env={env("development")} canReveal onClose={() => {}} />;
 }
 
 const asked: { confirm: (boolean | string)[]; approval: (boolean | string)[] } = { confirm: [], approval: [] };
@@ -730,6 +827,7 @@ async function open(path: string) {
           { path: "save", element: <SavePage /> },
           { path: "onboarding", element: <OnboardingPage /> },
           { path: "ack", element: <AckPage /> },
+          { path: "self-role", element: <SelfRoleChangePage /> },
           { path: "audit", element: <AuditPage /> },
           { path: "confirm", element: <ConfirmPage /> },
           { path: "approval", element: <ApprovalPage /> },
@@ -877,16 +975,27 @@ describe.each(DEMOTIONS)("from $from to $to, with the page loaded", ({ from, to 
     expect(mounts.values).toBe(2);
     expect(rendered()).not.toContain(before);
     expect(cached()).not.toContain(before);
-    // What the new role reads (the real member bundle keeps these) is read again.
-    expect(rendered()).toContain(`development${after}`);
-    expect(rendered()).toContain(`default${after}`);
+    // What the new role reads is read again; what it loses is withheld or refused.
+    if (ACCESS[to].development) {
+      expect(rendered()).toContain(`development${after}`);
+    } else {
+      expect(rendered()).not.toContain(`development${after}`);
+      const values = byTestId("value").map((n) => textOf(n));
+      expect(values.some((v) => v.includes("API_URL") && v.includes("(withheld)"))).toBe(true);
+    }
+    if (ACCESS[to].contract) {
+      expect(rendered()).toContain(`default${after}`);
+    } else {
+      expect(byTestId("contract-item")).toHaveLength(0);
+    }
     expect(accessChanged).toHaveBeenCalled();
   });
 
   it("on the production route, drops values only the old role could read and keeps the names", async () => {
     await open("values/production");
     await ready();
-    expect(rendered()).toContain(`production${before}`);
+    if (ACCESS[from].production) expect(rendered()).toContain(`production${before}`);
+    expect(rendered()).toContain(`default${before}`);
 
     await demote(to, { signal: true });
     expect(mounts.values).toBe(2);
@@ -894,6 +1003,7 @@ describe.each(DEMOTIONS)("from $from to $to, with the page loaded", ({ from, to 
     expect(cached()).not.toContain(before);
     const values = byTestId("value").map((n) => textOf(n));
     expect(values.some((v) => v.includes("API_URL") && v.includes(ACCESS[to].production ? `production${after}` : "(withheld)"))).toBe(true);
+    if (!ACCESS[to].contract) expect(byTestId("contract-item")).toHaveLength(0);
   });
 
   it("drops the managed Contract editor's unsaved edit and loaded default, and a publish still pending", async () => {
@@ -903,7 +1013,7 @@ describe.each(DEMOTIONS)("from $from to $to, with the page loaded", ({ from, to 
     await act(async () => description()[0]!.props.onChange({ target: { value: UNSAVED } }));
     expect(rendered()).toContain(UNSAVED);
     expect(rendered()).toContain(`default${before}`);
-    // Publish, allowed under the old role; its answer is held.
+    // Publish, its answer held while the demotion happens.
     const land = hold("push");
     await click("contract-publish");
     await settle();
@@ -921,7 +1031,13 @@ describe.each(DEMOTIONS)("from $from to $to, with the page loaded", ({ from, to 
     expect(rendered()).not.toContain(before);
     expect(cached()).not.toContain(before);
     expect(cached()).not.toContain("rev_2");
-    expect(rendered()).toContain(`default${after}`);
+    if (ACCESS[to].contract) {
+      expect(rendered()).toContain(`default${after}`);
+    } else {
+      expect(byTestId("contract-denied")).toHaveLength(1);
+      expect(rendered()).not.toContain(`default${after}`);
+      expect(byTestId("toast-error")).toHaveLength(0);
+    }
   });
 
   it("drops a draft holding an inherited plaintext value, and the open value editor", async () => {
@@ -1017,6 +1133,14 @@ describe.each(DEMOTIONS)("from $from to $to, with the page loaded", ({ from, to 
   it("writes no audit export that lands in the same moment the change is noticed", async () => {
     await open("audit");
     await ready();
+    if (!ACCESS[from].audit) {
+      // Without audit.read, Export NDJSON is hidden both before and after the change.
+      expect(byTestId("audit-export")).toHaveLength(0);
+      await demote(to, { signal: true });
+      expect(byTestId("audit-export")).toHaveLength(0);
+      expect(downloads.files).toEqual([]);
+      return;
+    }
     const landExport = hold("audit");
     await click("audit-export");
     server.roles.acme = to;
@@ -1029,15 +1153,14 @@ describe.each(DEMOTIONS)("from $from to $to, with the page loaded", ({ from, to 
     });
     await settle();
     expect(downloads.files).toEqual([]);
+    if (!ACCESS[to].audit) expect(byTestId("audit-export")).toHaveLength(0);
 
     // Unchanged otherwise: an export the view lives through is written.
     server.roles.acme = from;
     await membershipSignal();
-    if (ACCESS[from].audit) {
-      await click("audit-export");
-      await settle();
-      expect(downloads.files).toEqual(["varlatch-audit-acme.ndjson"]);
-    }
+    await click("audit-export");
+    await settle();
+    expect(downloads.files).toEqual(["varlatch-audit-acme.ndjson"]);
   });
 
   it("drops an open import preview and the paste buffer, which cannot recreate drafts", async () => {
@@ -1125,7 +1248,8 @@ describe.each(DEMOTIONS)("from $from to $to, with the page loaded", ({ from, to 
   it("checks again before showing an Organization it was demoted in while the tab was elsewhere", async () => {
     await open("values/production");
     await ready();
-    expect(rendered()).toContain(`production${before}`);
+    if (ACCESS[from].production) expect(rendered()).toContain(`production${before}`);
+    expect(rendered()).toContain(`default${before}`);
     await go("/o/beta/values/production");
     // Demoted in acme while on beta: beta's role is unchanged.
     await demote(to, { signal: true });
@@ -1145,6 +1269,7 @@ describe.each(DEMOTIONS)("from $from to $to, with the page loaded", ({ from, to 
     await act(async () => landValues());
     await settle();
     expect(rendered()).not.toContain(before);
+    if (!ACCESS[to].contract) expect(byTestId("contract-item")).toHaveLength(0);
     // Beta's own data was read as admin; nothing of acme's is left from before.
     expect(cached("acme")).not.toContain(before);
     expect(mounts.values).toBe(3);
@@ -1188,16 +1313,27 @@ describe.each(DEMOTIONS)("from $from to $to, with the page loaded", ({ from, to 
     // The first ready reads again; that answer lands first.
     await ready();
     expect(mounts.values).toBe(1);
-    expect(rendered()).toContain(after);
+    const expectNewRoleLoaded = () => {
+      expect(rendered()).not.toContain(before);
+      expect(qc.getQueryData<OrganizationPermissions>(["org-permissions", "acme"])?.role).toBe(to);
+      if (ACCESS[to].development) {
+        expect(rendered()).toContain(after);
+      } else {
+        expect(byTestId("contract-item")).toHaveLength(0);
+        const values = byTestId("value").map((n) => textOf(n));
+        expect(values.some((v) => v.includes("API_URL") && v.includes("(withheld)"))).toBe(true);
+      }
+    };
+    expectNewRoleLoaded();
     // The old answer lands last, and decides nothing.
     await act(async () => landOld());
     await settle();
     expect(mounts.values).toBe(1);
-    expect(rendered()).toContain(after);
+    expectNewRoleLoaded();
     // The view was built for the new role: another read keeps it.
     await ready();
     expect(mounts.values).toBe(1);
-    expect(rendered()).not.toContain(before);
+    expectNewRoleLoaded();
   });
 
   it("catches a demotion on a degraded-mode poll", async () => {
@@ -1288,6 +1424,25 @@ describe("outside an Organization's view", () => {
     const left = byTestId("toast-success").map((n) => textOf(n));
     expect(left).toHaveLength(1);
     expect(left[0]).toContain("You left Acme");
+  });
+
+  it.each([
+    ["viewer", "You are now a viewer"],
+    ["member", "You are now a member"],
+  ] as const)("keeps the self role-change acknowledgment (%s) after the view resets; drops the view's own toast", async (target, expected) => {
+    await open("self-role");
+    await ready();
+    await click("view-toast");
+    await click(`role-option-${target}`);
+    await settle();
+    await click("confirm-role-change");
+    await settle();
+    expect(byTestId("toast-success")).toHaveLength(2);
+    await membershipSignal();
+    expect(mounts.selfRole).toBe(2);
+    const left = byTestId("toast-success").map((n) => textOf(n));
+    expect(left).toHaveLength(1);
+    expect(left[0]).toContain(expected);
   });
 });
 
@@ -1494,7 +1649,7 @@ describe("downloads check the view they were started in", () => {
       root = create(
         <QueryClientProvider client={qc}>
           <ViewScopeContext.Provider value={scope}>
-            <ExportDialog org="acme" project="api" env={env("development")} onClose={() => {}} />
+            <ExportDialog org="acme" project="api" env={env("development")} canReveal onClose={() => {}} />
           </ViewScopeContext.Provider>
         </QueryClientProvider>,
       );

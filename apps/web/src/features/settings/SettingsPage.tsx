@@ -13,6 +13,7 @@ import { CopyButton } from "../../components/CodeBlock";
 import { PageHeader } from "../../components/PageHeader";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
+import { useOrganizationPermission } from "../access/shared";
 import { useCapability, useMeta, useOrgName } from "../projects/hooks";
 import { backupHealth } from "../installation/backupHealth";
 import { NewerReleaseDot, RELEASE_TAB_PATH, useInstallationRelease } from "../installation/releaseNotice";
@@ -49,6 +50,7 @@ export function SettingsPage() {
 
   // Highlight the section in view.
   useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
     const els = SECTIONS.map((s) => document.getElementById(`settings-${s.id}`)).filter(Boolean) as HTMLElement[];
     const io = new IntersectionObserver(
       (entries) => {
@@ -122,7 +124,8 @@ function OrganizationCard({ org, name, slug, id }: { org: string; name: string |
   const { api } = useSession();
   const qc = useQueryClient();
   const toast = useToast();
-  const canRename = useCapability("organizations.rename");
+  const mayManageOrg = useOrganizationPermission(org, "organization.manage") !== "denied";
+  const canRename = useCapability("organizations.rename") && mayManageOrg;
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? name ?? "";
   const rename = useMutation({

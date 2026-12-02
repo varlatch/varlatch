@@ -451,3 +451,98 @@ func MyPermissions(ctx context.Context, db query.DBTX, organizationID, identityI
 	}
 	return jsvalue.Object{{Key: "organizationId", Value: organizationID}, {Key: "role", Value: orNull(role)}, {Key: "actions", Value: actions}}, nil
 }
+
+// projectPermissionActions are the Project-scoped actions reported by
+// GET …/projects/{project}/permissions.
+var projectPermissionActions = []string{
+	"project.read", "project.manage", "contract.read", "contract.submit", "contract.activate", "config.sync.manage",
+}
+
+// environmentPermissionActions are the Environment-scoped actions reported by
+// GET …/projects/{project}/permissions.
+var environmentPermissionActions = []string{
+	"environment.read", "environment.manage", "config.metadata.read", "config.value.read", "config.value.write",
+	"secret.reveal", "secret.use", authz.CapabilityIssue, authz.EntryLinkCreate, authz.EntryLinkCreateOpen, "config.sync.manage",
+}
+
+// MyProjectPermissions is GET …/projects/{project}/permissions (ADR-0068):
+// which Project-scoped and Environment-scoped actions the caller's built-in
+// role (a person's) and Grants allow on one Project and each of its live
+// Environments. Actions constrained by an active tailnet Requirement are
+// reported in conditionalActions rather than actions. The outcome only: no
+// Grant ids and no Requirement ids.
+func MyProjectPermissions(ctx context.Context, db query.DBTX, organizationID, projectID, identityID, identityKind string) (jsvalue.Object, error) {
+	var role string
+	if identityKind == "human" {
+		var err error
+		if role, err = authz.OrgRole(ctx, db, organizationID, identityID); err != nil {
+			return nil, err
+		}
+	}
+	grants, err := authz.LoadGrants(ctx, db, organizationID, identityID)
+	if err != nil {
+		return nil, err
+	}
+	requirements, err := authz.LoadRequirements(ctx, db, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	envs, err := query.New(db).ListLiveEnvironments(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	projectResource := authz.Resource{OrganizationID: organizationID, ProjectID: projectID}
+	actions := []any{}
+	for _, action := range projectPermissionActions {
+		if authz.Evaluate(authz.Input{Action: action, Resource: projectResource, OrgRole: role, Grants: grants}).Allowed {
+			actions = append(actions, action)
+		}
+	}
+	mayIssue := authz.MayIssueCapabilities(identityKind)
+	outEnvs := make([]any, 0, len(envs))
+	for _, e := range envs {
+		root := e.ID
+		if e.ParentEnvironmentID.Valid {
+			root = e.ParentEnvironmentID.String
+		}
+		envResource := authz.Resource{
+			OrganizationID: organizationID,
+			ProjectID:      projectID,
+			Environment:    &authz.Environment{ID: e.ID, RootID: root, Tier: e.Tier},
+		}
+		envActions := []any{}
+		condActions := []any{}
+		for _, action := range environmentPermissionActions {
+			if (action == authz.CapabilityIssue || action == authz.EntryLinkCreate || action == authz.EntryLinkCreateOpen) && !mayIssue {
+				continue
+			}
+			// Pass no TailnetContext so any action constrained by an active
+			// Requirement evaluates to RequirementFailed and is marked conditional.
+			ev := authz.Evaluate(authz.Input{
+				Action:       action,
+				Resource:     envResource,
+				OrgRole:      role,
+				Grants:       grants,
+				Requirements: requirements,
+			})
+			switch {
+			case ev.Allowed:
+				envActions = append(envActions, action)
+			case ev.Denial == authz.RequirementFailed:
+				condActions = append(condActions, action)
+			}
+		}
+		outEnvs = append(outEnvs, jsvalue.Object{
+			{Key: "id", Value: e.ID},
+			{Key: "actions", Value: envActions},
+			{Key: "conditionalActions", Value: condActions},
+		})
+	}
+	return jsvalue.Object{
+		{Key: "organizationId", Value: organizationID},
+		{Key: "projectId", Value: projectID},
+		{Key: "role", Value: orNull(role)},
+		{Key: "actions", Value: actions},
+		{Key: "environments", Value: outEnvs},
+	}, nil
+}

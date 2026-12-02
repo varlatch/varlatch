@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileCode2, GitBranch, Lock } from "lucide-react";
+import { FileCode2, GitBranch, Lock, ShieldAlert } from "lucide-react";
 import type { ContractRevision, Tier } from "@varlatch/protocol";
+import { VarlatchApiError } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { InlineCommand } from "../../components/CodeBlock";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
-import { EmptyState, Mono, Skeleton, TierDot, cn, table } from "../../components/ui";
+import { Button, EmptyState, Mono, Skeleton, TierDot, cn, table } from "../../components/ui";
+import { isPermissionDeniedError } from "../access/shared";
 import { keys, useMeta, useProjectContext } from "./hooks";
+import { useProjectPermissions } from "./permissions";
 import { ContractRevisions } from "./ContractRevisions";
 import { RulesCard } from "./MoveRules";
 import { ManagedContractEditor } from "./ManagedContractEditor";
@@ -24,16 +27,23 @@ export function ContractPage() {
   const { org, project } = useProjectContext();
   const { api } = useSession();
   const qc = useQueryClient();
+  const hasContract = project.activeContractRevisionId !== null;
   const contract = useQuery({
     queryKey: keys.contract(org, project.slug),
     queryFn: () => api.getActiveContract(org, project.slug),
+    enabled: hasContract,
     retry: false,
   });
   const meta = useMeta();
+  const perms = useProjectPermissions(org, project.slug);
   const newest = newestSemanticsVersion(meta.data?.semanticsVersions);
   const managed = project.contractAuthority === "managed";
   const active = contract.data;
   const items = ((active?.contract as { items?: ContractItem[] } | undefined)?.items ?? []) as ContractItem[];
+  const canReadContract = perms.canProject("contract.read");
+  const canPublishContract = perms.canProject("contract.submit") && perms.canProject("contract.activate");
+  const contractDenied = isPermissionDeniedError(contract.error) || (!hasContract && perms.known && !canReadContract && !canPublishContract);
+  const contractNotFound = contract.error instanceof VarlatchApiError && contract.error.status === 404;
 
   const refresh = () =>
     Promise.all([
@@ -42,11 +52,46 @@ export function ContractPage() {
       qc.invalidateQueries({ queryKey: ["audit", org] }),
     ]);
 
-  if (contract.isLoading || (managed && !meta.data)) {
+  if ((hasContract && contract.isLoading) || (!hasContract && perms.isLoading) || (managed && canPublishContract && !contractDenied && !meta.data)) {
     return (
       <div className="space-y-3">
         <Skeleton className="h-14 w-full rounded-xl" />
         <Skeleton className="h-72 w-full rounded-xl" />
+      </div>
+    );
+  }
+
+  if (contractDenied) {
+    return (
+      <div className="rounded-xl border border-bd bg-raised">
+        <EmptyState
+          data-testid="contract-denied"
+          icon={<Lock size={20} />}
+          title="You do not have access to read this contract"
+          description={
+            project.contractAuthority === "git"
+              ? "Reading the contract needs contract.read. In a git-managed project, the schema also lives in the repository."
+              : "Reading the contract needs contract.read. Ask an admin of this organization if you need it."
+          }
+        />
+      </div>
+    );
+  }
+
+  if (contract.isError && !contractNotFound) {
+    return (
+      <div className="rounded-xl border border-bd bg-raised">
+        <EmptyState
+          data-testid="contract-error"
+          icon={<ShieldAlert size={20} />}
+          title="Contract could not be loaded"
+          description="The server did not answer as expected. Try again in a moment."
+          actions={
+            <Button size="sm" variant="secondary" onClick={() => void contract.refetch()}>
+              Try again
+            </Button>
+          }
+        />
       </div>
     );
   }
@@ -60,14 +105,36 @@ export function ContractPage() {
         active={active}
         newest={newest}
         authority={project.contractAuthority}
+        canMove={canPublishContract}
         onActivated={refresh}
       />
     </>
   );
 
   if (managed) {
+    if (!canPublishContract) {
+      if (!active) {
+        return (
+          <div className="rounded-xl border border-dashed border-bd">
+            <EmptyState
+              data-testid="contract-empty"
+              icon={<FileCode2 size={20} />}
+              title="No contract yet"
+              description="No contract revision has been published for this project yet."
+            />
+          </div>
+        );
+      }
+      return (
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+          <ContractTable items={items} />
+          <div className="space-y-4">{side}</div>
+        </div>
+      );
+    }
     // Edits keep the active revision's version; a first revision gets the newest.
-    const version = active ? revisionSemanticsVersion(active) : contract.isError && meta.data ? newest : undefined;
+    const noActiveRevision = !hasContract || contractNotFound;
+    const version = active ? revisionSemanticsVersion(active) : noActiveRevision && meta.data ? newest : undefined;
     return (
       <div className="space-y-4 pb-24">
         <ManagedContractEditor
@@ -90,6 +157,7 @@ export function ContractPage() {
       {!active ? (
         <div className="rounded-xl border border-dashed border-bd">
           <EmptyState
+            data-testid="contract-empty"
             icon={<FileCode2 size={20} />}
             title="No contract yet"
             description="Describe the items this project needs in your repository's schema file, then push it."

@@ -1585,6 +1585,9 @@
         "help",
         "invite"
       ],
+      "differences": [
+        "invite-usage"
+      ],
       "expect": {
         "status": 0,
         "stdout": "Usage:\n  varlatch invite <name> [--role member|admin]\n",
@@ -1605,6 +1608,9 @@
         "invite",
         "--help"
       ],
+      "differences": [
+        "invite-usage"
+      ],
       "expect": {
         "status": 0,
         "stdout": "Usage:\n  varlatch invite <name> [--role member|admin]\n",
@@ -1624,6 +1630,9 @@
       "args": [
         "invite",
         "-h"
+      ],
+      "differences": [
+        "invite-usage"
       ],
       "expect": {
         "status": 0,
@@ -1825,6 +1834,9 @@
         "help",
         "member"
       ],
+      "differences": [
+        "member-usage"
+      ],
       "expect": {
         "status": 0,
         "stdout": "Usage:\n  varlatch member <list [--json]|remove <member> --confirm <member>|leave --confirm <organization>|role <member> admin|member>\n                                                       # people in the organization; former members are listed too\n  varlatch member exposure <member> [--json]           # what a current or former member received, and what is still\n                                                       # served; read-only, never a value (--json: NDJSON)\n",
@@ -1845,6 +1857,9 @@
         "member",
         "--help"
       ],
+      "differences": [
+        "member-usage"
+      ],
       "expect": {
         "status": 0,
         "stdout": "Usage:\n  varlatch member <list [--json]|remove <member> --confirm <member>|leave --confirm <organization>|role <member> admin|member>\n                                                       # people in the organization; former members are listed too\n  varlatch member exposure <member> [--json]           # what a current or former member received, and what is still\n                                                       # served; read-only, never a value (--json: NDJSON)\n",
@@ -1864,6 +1879,9 @@
       "args": [
         "member",
         "-h"
+      ],
+      "differences": [
+        "member-usage"
       ],
       "expect": {
         "status": 0,

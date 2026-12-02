@@ -12,6 +12,8 @@ import { useToast } from "../../components/Toast";
 import { PageHeader, Tabs } from "../../components/PageHeader";
 import { FullPageLoading } from "../../shell/AuthScreens";
 import { errorMessage } from "../../shell/Shell";
+import { projectPermissionsKey } from "../security-controls/keys";
+import { useProjectPermissions } from "../projects/permissions";
 import {
   keys,
   sortEnvironments,
@@ -20,8 +22,8 @@ import {
   useProject,
   type EnvironmentContext,
 } from "../projects/hooks";
-import { cellStateOf, contractItemsOf, envPath, listNames, plural } from "../values/model";
-import { usePlatformConnections } from "../values/queries";
+import { cellStateOf, envPath, listNames, plural } from "../values/model";
+import { useContractItems, usePlatformConnections } from "../values/queries";
 import { TailnetOnlyBadge } from "../values/TailnetOnly";
 import { isTailnetOnly } from "../../lib/tailnet";
 import { targetLabel } from "../sync/syncStatus";
@@ -38,8 +40,14 @@ export function EnvironmentLayout() {
   useOrgRealtime(
     org,
     // "requirement": a Tailnet Requirement changes environments' tailnetRequired.
-    ["environment", "sync", "value", "contract", "requirement"],
-    [keys.environments(org, slug), keys.syncTargets(org, slug, envName), ["effective-meta", org, slug], ["requirements", org]],
+    ["environment", "sync", "value", "contract", "requirement", "grant", "role", "group", "team", "membership"],
+    [
+      keys.environments(org, slug),
+      keys.syncTargets(org, slug, envName),
+      ["effective-meta", org, slug],
+      ["requirements", org],
+      projectPermissionsKey(org, slug),
+    ],
   );
   const orgName = useOrgName(org);
   const { api } = useSession();
@@ -49,6 +57,7 @@ export function EnvironmentLayout() {
   const navigate = useNavigate();
   const { project, isLoading } = useProject(org, slug);
   const envs = useEnvironments(org, slug);
+  const perms = useProjectPermissions(org, slug, Boolean(project));
   const targets = useQuery({
     queryKey: keys.syncTargets(org, slug, envName),
     queryFn: () => api.listSyncTargets(org, slug, envName),
@@ -62,11 +71,7 @@ export function EnvironmentLayout() {
     queryFn: () => api.effectiveConfiguration(org, slug, envName),
     retry: false,
   });
-  const contract = useQuery({
-    queryKey: keys.contract(org, slug),
-    queryFn: () => api.getActiveContract(org, slug),
-    retry: false,
-  });
+  const contract = useContractItems(org, slug, project?.activeContractRevisionId, Boolean(project));
 
   if (isLoading || envs.isLoading) return <FullPageLoading />;
   const environment = envs.data?.items.find((e) => e.name === envName);
@@ -93,11 +98,17 @@ export function EnvironmentLayout() {
   };
 
   const items = meta.data?.items;
-  const contractItems = contractItemsOf(contract.data);
-  const missing = items
+  const contractItems = contract.items;
+  const missing = items && contract.known
     ? contractItems.filter((c) => cellStateOf(items.find((i) => i.name === c.name), c, environment) === "missing_required").length
     : 0;
   const itemCount = items ? new Set([...items.map((i) => i.name), ...contractItems.map((c) => c.name)]).size : undefined;
+  const unavailableTitle =
+    contract.status === "denied"
+      ? "Your access does not include reading the contract, so missing required items cannot be checked."
+      : contract.status === "error"
+        ? "The contract could not be loaded, so missing required items cannot be checked."
+        : "Waiting for the contract to load; missing required items cannot be checked yet.";
 
   const deleteEnvironment = async () => {
     if (children.length > 0) {
@@ -164,6 +175,7 @@ export function EnvironmentLayout() {
     try {
       await api.deleteEnvironment(org, slug, envName);
       await qc.invalidateQueries({ queryKey: keys.environments(org, slug) });
+      void qc.invalidateQueries({ queryKey: projectPermissionsKey(org, slug) });
       void qc.invalidateQueries({ queryKey: keys.projects(org) });
       void qc.invalidateQueries({ queryKey: keys.orgSyncTargets(org) });
       toast.success(`Deleted ${envName}`, { description: slug });
@@ -172,6 +184,10 @@ export function EnvironmentLayout() {
       toast.error(`Could not delete ${envName}`, { description: errorMessage(err) });
     }
   };
+
+  const canDeleteEnv = environment.parentEnvironmentId
+    ? perms.canEnv(environment.id, "environment.manage")
+    : perms.canProject("project.manage");
 
   return (
     <>
@@ -217,12 +233,26 @@ export function EnvironmentLayout() {
                 <span aria-hidden="true">·</span>
                 <span>{plural(itemCount, "item")}</span>
                 <span aria-hidden="true">·</span>
-                {missing > 0 ? (
-                  <span className="text-deny" data-testid="environment-health">
+                {!contract.known ? (
+                  <span
+                    className="text-muted"
+                    data-testid="environment-health"
+                    data-health="unavailable"
+                    title={unavailableTitle}
+                  >
+                    health unavailable
+                  </span>
+                ) : missing > 0 ? (
+                  <span className="text-deny" data-testid="environment-health" data-health="missing">
                     {missing} missing
                   </span>
                 ) : (
-                  <span className="text-allow" data-testid="environment-health" title="Every required item has a value or a contract default">
+                  <span
+                    className="text-allow"
+                    data-testid="environment-health"
+                    data-health="ok"
+                    title="Every required item has a value or a contract default"
+                  >
                     valid
                   </span>
                 )}
@@ -231,22 +261,24 @@ export function EnvironmentLayout() {
           </span>
         }
         actions={
-          <Menu
-            label={`${envName} actions`}
-            data-testid="environment-menu"
-            buttonClassName="size-8 justify-center border border-bd bg-raised hover:border-bd-strong"
-            items={[
-              {
-                label: "Delete environment…",
-                icon: <Trash2 size={14} />,
-                danger: true,
-                onSelect: () => void deleteEnvironment(),
-                "data-testid": "menu-delete-environment",
-              },
-            ]}
-          >
-            <Ellipsis size={16} />
-          </Menu>
+          canDeleteEnv ? (
+            <Menu
+              label={`${envName} actions`}
+              data-testid="environment-menu"
+              buttonClassName="size-8 justify-center border border-bd bg-raised hover:border-bd-strong"
+              items={[
+                {
+                  label: "Delete environment…",
+                  icon: <Trash2 size={14} />,
+                  danger: true,
+                  onSelect: () => void deleteEnvironment(),
+                  "data-testid": "menu-delete-environment",
+                },
+              ]}
+            >
+              <Ellipsis size={16} />
+            </Menu>
+          ) : undefined
         }
         tabs={
           <Tabs

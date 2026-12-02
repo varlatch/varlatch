@@ -9,6 +9,7 @@ import { downloadIn, useViewScope } from "../../lib/orgView";
 import { Button, Status } from "../../components/ui";
 import { PageHeader } from "../../components/PageHeader";
 import { useToast } from "../../components/Toast";
+import { useOrganizationPermission } from "../access/shared";
 import { useOrgName } from "../projects/hooks";
 import { AuditTimeline, NO_FILTERS, rangeStart, serverFilters, useServerFiltering, type AuditFilterState } from "./AuditTimeline";
 import { WebhooksSection } from "./WebhooksSection";
@@ -24,6 +25,8 @@ export function AuditPage() {
   const { api } = useSession();
   const toast = useToast();
   const orgName = useOrgName(org);
+  const mayReadAudit = useOrganizationPermission(org, "audit.read") !== "denied";
+  const mayManageOrg = useOrganizationPermission(org, "organization.manage") !== "denied";
   const orgQuery = useQuery({ queryKey: ["org", org], queryFn: () => api.getOrganization(org) });
   // Not a plain invalidation: a refused read is an audit event too (liveRefresh.ts).
   useAuditLiveRefresh(orgQuery.data?.id, org);
@@ -70,19 +73,21 @@ export function AuditPage() {
             >
               {live ? <Status tone="live">Live</Status> : <Status tone="muted">Not live</Status>}
             </span>
-            <Button
-              data-testid="audit-export"
-              icon={<Download size={14} />}
-              loading={exporting}
-              onClick={() => void exportNdjson()}
-              title={
-                server
-                  ? "Downloads every event matching the actor, project, decision and time filters."
-                  : "Downloads every event; this server does not filter exports."
-              }
-            >
-              Export NDJSON
-            </Button>
+            {mayReadAudit && (
+              <Button
+                data-testid="audit-export"
+                icon={<Download size={14} />}
+                loading={exporting}
+                onClick={() => void exportNdjson()}
+                title={
+                  server
+                    ? "Downloads every event matching the actor, project, decision and time filters."
+                    : "Downloads every event; this server does not filter exports."
+                }
+              >
+                Export NDJSON
+              </Button>
+            )}
           </>
         }
       />
@@ -92,7 +97,7 @@ export function AuditPage() {
         onFiltersChange={setFilters}
         emptyHint="Every sign-in, change, disclosure and denial in this organization is recorded here."
       />
-      <WebhooksSection org={org} orgId={orgQuery.data?.id} className="mt-8" />
+      {mayManageOrg && <WebhooksSection org={org} orgId={orgQuery.data?.id} className="mt-8" />}
     </>
   );
 }

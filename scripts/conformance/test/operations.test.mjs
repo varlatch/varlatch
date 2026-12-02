@@ -232,6 +232,8 @@ test("expect/go-binary.json lacks every operation but the ones the Go server has
     "listEntryLinks", "createEntryLink", "getEntryLink", "cancelEntryLink", "lookupEntryLink", "submitEntryLink",
     // ADR-0065 phase 2: upgrades asked for in the web app, which only the Go server has.
     "getInstallationUpgradeRequest", "requestInstallationUpgrade", "cancelInstallationUpgradeRequest",
+    // ADR-0068: per-project caller permissions, which only the Go server has.
+    "myProjectPermissions",
   ];
   for (const id of openapi.keys()) assert.equal(lacks.has(id), !built.includes(id), id);
   // No named operation is lacking: serving the CLI is built (step 6.8; the
@@ -281,7 +283,7 @@ test("expect/go-binary.json lacks every operation but the ones the Go server has
   // installation's doctor's (step 6.5).
   assert.deepEqual(
     Object.entries(inventory.checks).filter(([id, c]) => c.kind === "go-server" && !lacking.has(id)).map(([id]) => id).sort(),
-    Object.keys(inventory.checks).filter((id) => id.startsWith("realtime-events.") || id.startsWith("go-doctor.")).sort(),
+    Object.keys(inventory.checks).filter((id) => id.startsWith("realtime-events.") || id.startsWith("go-doctor.") || id.startsWith("viewer-cli.")).sort(),
   );
   const notYet = {
     dashboard: [], values: [], p4: [], onboarding: [], webhooks: [],

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useCallback, useEffect, useRef, useState, type RefCallback } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { VarlatchApiError } from "@varlatch/sdk";
 import type { Environment, Project } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
+import { contractStatusOf } from "../values/queries";
 import { contractItems, environmentHealth, itemCount, type ContractItemMeta, type EnvHealth } from "./health";
 import { keys, sortEnvironments } from "./hooks";
 
@@ -39,15 +39,15 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
     })),
   });
 
-  const contractState: "loading" | "none" | "unreadable" | ContractItemMeta[] = !hasContract
-    ? "none"
-    : contract.isPending
-      ? "loading"
-      : contract.data
-        ? contractItems(contract.data.contract)
-        : // No revision although the project names one: the caller may not read it.
-          project.activeContractRevisionId === undefined && isNotFound(contract.error)
-          ? "none"
+  // Not yet enabled (a row out of view): its disabled query reads as loading.
+  const status = contractStatusOf(contract, project.activeContractRevisionId);
+  const contractState: "loading" | "none" | "unreadable" | ContractItemMeta[] =
+    status === "ready" && contract.data
+      ? contractItems(contract.data.contract)
+      : status === "none"
+        ? "none"
+        : status === "loading"
+          ? "loading"
           : "unreadable";
 
   const presenceSets = presence.map((q) =>
@@ -59,10 +59,17 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
   }));
   const readable = presenceSets.filter((p): p is Set<string> => p instanceof Set);
   const settled = presenceSets.every((p) => p !== "loading");
+  const itemsLoading = envs.isPending || !settled || contractState === "loading";
   const items =
-    envs.isSuccess && settled && (Array.isArray(contractState) || contractState === "none")
-      ? itemCount(Array.isArray(contractState) ? contractState : [], readable)
+    envs.isSuccess && settled
+      ? Array.isArray(contractState) || contractState === "none"
+        ? itemCount(Array.isArray(contractState) ? contractState : [], readable)
+        : readable.length > 0
+          ? itemCount([], readable)
+          : undefined
       : undefined;
+
+  const contractErrorKind: "denied" | "error" | null = status === "denied" || status === "error" ? status : null;
 
   return {
     environments: all,
@@ -70,14 +77,12 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
     derived: all.length - roots.length,
     envsLoading: envs.isPending,
     envsError: envs.isError,
+    itemsLoading,
     contract: contractState,
+    contractErrorKind,
     health,
     items,
   };
-}
-
-function isNotFound(err: unknown): boolean {
-  return err instanceof VarlatchApiError && err.status === 404;
 }
 
 /** True once the element has come near the viewport; stays true. */

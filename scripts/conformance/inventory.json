@@ -813,6 +813,29 @@
         "listAuditEvents"
       ]
     },
+    "viewer-cli": {
+      "title": "The viewer Organization role with the CLI under test (ADR-0068): invite --role viewer, member list and member exposure (text and JSON) against an Organization with a viewer, and member role across Go and older TypeScript CLIs",
+      "script": "scripts/conformance/suites/viewer-cli.mjs",
+      "needs": [
+        "go-server"
+      ],
+      "operations": [
+        "admin-recover",
+        "getMeta",
+        "createOrganization",
+        "createProject",
+        "listProjects",
+        "createEnvironment",
+        "listEnvironments",
+        "createInvitation",
+        "enroll-page",
+        "browser-session",
+        "listIdentities",
+        "changeMemberRole",
+        "removeMember",
+        "memberExposure"
+      ]
+    },
     "security-cli": {
       "title": "The security commands with the CLI under test (slice 5.7b): one check per command, exit 0 and --json parsing, a loosening that waits for its approval, in an Organization of its own",
       "script": "scripts/conformance/suites/security-cli.mjs",
@@ -3921,6 +3944,46 @@
       "kind": "conformance",
       "title": "audit list --json lists the organization's events"
     },
+    "viewer-cli.invite-viewer": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "invite --role viewer prints a one-time enrollment link for a viewer"
+    },
+    "viewer-cli.member-list-text": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member list (text) succeeds against an Organization with a viewer and shows viewer"
+    },
+    "viewer-cli.member-list-json": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member list --json succeeds against an Organization with a viewer and reports role viewer"
+    },
+    "viewer-cli.member-exposure-text": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member exposure (text) succeeds for a viewer and shows viewer"
+    },
+    "viewer-cli.member-exposure-json": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member exposure --json succeeds for a viewer as NDJSON with role viewer"
+    },
+    "viewer-cli.member-role": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member role moves between viewer and member with the Go CLI, or is refused locally by older CLIs"
+    },
+    "viewer-cli.member-exposure-removed-text": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member exposure (text) succeeds for a removed former viewer and shows authority at removal"
+    },
+    "viewer-cli.member-exposure-removed-json": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member exposure --json succeeds for a removed former viewer as NDJSON with viewer role provenance"
+    },
     "security-cli.controls": {
       "suite": "security-cli",
       "kind": "conformance",
@@ -4574,7 +4637,15 @@
     "go-doctor.secret-plane-ready": "It runs the Go installation's own host command (varlatchd admin doctor) on its host; the TypeScript installation's doctor is the TypeScript CLI's over Compose (the ts-stack doctor checks it replaces).",
     "go-doctor.config-public-url": "It runs the Go installation's own host command (varlatchd admin doctor) on its host; the TypeScript installation's doctor is the TypeScript CLI's over Compose (the ts-stack doctor checks it replaces).",
     "go-doctor.browser-reachability-unknown": "It runs the Go installation's own host command (varlatchd admin doctor) on its host; the TypeScript installation's doctor is the TypeScript CLI's over Compose (the ts-stack doctor checks it replaces).",
-    "go-doctor.no-audit-events": "It runs the Go installation's own host command (varlatchd admin doctor) on its host; the TypeScript installation's doctor is the TypeScript CLI's over Compose (the ts-stack doctor checks it replaces)."
+    "go-doctor.no-audit-events": "It runs the Go installation's own host command (varlatchd admin doctor) on its host; the TypeScript installation's doctor is the TypeScript CLI's over Compose (the ts-stack doctor checks it replaces).",
+    "viewer-cli.invite-viewer": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-list-text": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-list-json": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-exposure-text": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-exposure-json": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-role": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-exposure-removed-text": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-exposure-removed-json": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships."
   },
   "externalSuites": {
     "setup": {

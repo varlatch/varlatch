@@ -272,6 +272,23 @@ export interface paths {
         patch: operations["renameProject"];
         trace?: never;
     };
+    "/organizations/{org}/projects/{project}/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached. */
+        get: operations["myProjectPermissions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organizations/{org}/projects/{project}/environments": {
         parameters: {
             query?: never;
@@ -4165,6 +4182,26 @@ export interface components {
             /** @description The organization-scoped actions the caller is allowed here. */
             actions: ("organization.read" | "organization.manage" | "project.read" | "project.manage" | "identity.read" | "identity.manage" | "policy.read" | "policy.manage" | "audit.read")[];
         };
+        EnvironmentPermissions: {
+            id: string;
+            /** @description The environment-scoped actions unconditionally allowed for the caller here. */
+            actions: ("environment.read" | "environment.manage" | "config.metadata.read" | "config.value.read" | "config.value.write" | "secret.reveal" | "secret.use" | "capability.issue" | "entry-link.create" | "entry-link.create-open" | "config.sync.manage")[];
+            /** @description Environment-scoped actions allowed by the caller's role or Grants but constrained by one or more active Tailnet Requirements on this Environment. Only value reads (config.value.read, secret.reveal, secret.use) are constrained. */
+            conditionalActions: ("config.value.read" | "secret.reveal" | "secret.use")[];
+        };
+        ProjectPermissions: {
+            organizationId: string;
+            projectId: string;
+            /**
+             * @description The caller's role; null for a machine identity.
+             * @enum {string|null}
+             */
+            role: "admin" | "member" | "viewer" | null;
+            /** @description The project-scoped actions the caller is allowed on this Project. */
+            actions: ("project.read" | "project.manage" | "contract.read" | "contract.submit" | "contract.activate" | "config.sync.manage")[];
+            /** @description Each live Environment of the Project with the caller's allowed and conditional actions. */
+            environments: components["schemas"]["EnvironmentPermissions"][];
+        };
         /** @description One passkey of an admin, as metadata only. */
         ApprovalKey: {
             name: string | null;
@@ -5682,6 +5719,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Project"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    myProjectPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's project and environment permissions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectPermissions"];
                 };
             };
             429: components["responses"]["RequestWindow"];

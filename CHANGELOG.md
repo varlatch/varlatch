@@ -5,11 +5,17 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.55.0 (2026-12-02)
 
 A third built-in organization role, **viewer**, for people who need to see
-what exists but must change nothing. **This release is not rollback-safe,
-and it closes the window for migrating back to the TypeScript server.**
+what exists but must change nothing. A viewer sees which projects,
+environments and items exist, and each item's metadata, in every tier,
+and no values and no Contract; grants add more. The dashboard now shows
+each person the controls their access on that project and environment
+allows, from a new per-project permissions report, and an open dashboard
+starts over when the person's role in an organization changes. **This release is not rollback-safe, and it closes the window for
+migrating back to the TypeScript server**: take a backup first, and see
+Upgrading below for the one-off schema upgrade the container image needs.
 
 ### API
 
@@ -32,6 +38,12 @@ and it closes the window for migrating back to the TypeScript server.**
   one of the Contract's allowed values", and the verdict is unchanged.
 - The TypeScript SDK exports `OrgRole` and uses it for `createInvitation`,
   `changeMemberRole` and an identity's `orgRole`.
+- `GET /v1/organizations/{org}/projects/{project}/permissions` (capability
+  `projects.permissions`) reports the caller's role, allowed project-scoped
+  actions, and for each live environment its allowed actions and
+  tailnet-conditional actions (`conditionalActions`), without grant or
+  requirement ids. The TypeScript SDK adds `myProjectPermissions` and
+  exports `ProjectPermissions` and `EnvironmentPermissions`.
 - `POST /v1/organizations/{org}/members/{member}/exposure/confirmations`
   checks the caller's authority to confirm, from where the version's value
   lives, before it reads the person's exposure. A caller who may not
@@ -67,6 +79,68 @@ and it closes the window for migrating back to the TypeScript server.**
   varlatch admin backup verify-remote with a key that can read the
   bucket`) instead of hiding the warning. `varlatch doctor` reports it as
   an advisory failure (`backups.status`), never a mandatory failure.
+
+### CLI
+
+- `varlatch invite <name> --role viewer` invites a viewer (the default stays
+  `member`), and `varlatch member role <member> admin|member|viewer` moves a
+  member between any two roles, printing both the new role and the previous
+  role returned by the server (and the grants-stay reminder on demotions).
+  `varlatch member list` and `varlatch member exposure` display `viewer` in
+  text and JSON output.
+- The TypeScript CLIs 0.21.0 and 0.22.0 list viewers in `member list` and
+  `member exposure`, and their `invite --role viewer` works against this
+  server. Their `member role` cannot set `viewer`: use this release's CLI or
+  the dashboard.
+
+### Dashboard
+
+- When your role in an organization changes, an open dashboard drops
+  everything it loaded and holds for that organization under the old
+  role (pages, cached data, unsaved drafts, dialogs, downloads and step-up
+  approvals), and shows that organization again only after it has read
+  your new role. It reads your role again when the role-change
+  signal arrives, when live updates reconnect, and while they are down.
+- Access, People now has a role picker for invitations (`viewer`, `member`
+  and `admin`, defaulting to `member`), a `viewer` role badge and help text,
+  and one role-change dialog covering every pair of roles. Demotions list
+  the Grants that stay (waiting for in-flight lookups and requiring
+  reconfirmation if the person's role changes while the dialog is open),
+  and moving someone to `viewer` also lists their personal environments.
+- Project summaries, environment headers, the values grid, the item panel
+  and the Contract page say "health unavailable" and leave out the Missing
+  filter while the Contract is loading or cannot be read. A missing
+  permission and a failed load are reported differently.
+- Project rename and delete, environment creation and deletion (including
+  derived environments by parent permission), per-environment value edit,
+  add, delete and rotate controls, and the Contract editor, publish and
+  rules controls are shown or hidden using the caller's per-project
+  permissions (`GET .../projects/{project}/permissions`), hiding write
+  controls while permissions load and keeping server-refusal handling as a
+  fallback on older servers. Controls for organization-wide actions are
+  hidden when the caller may not use them. Creating Grants, roles, groups,
+  teams and network requirements needs only `policy.manage`; seeing the
+  lists needs `policy.read`.
+- In Access, a list that fails to load says so and offers Try again
+  instead of reporting that there are none, and a refused credential or
+  capability revocation is reported.
+
+### Dependencies
+
+- Dependency updates for published advisories:
+  - `minimatch` 11.0.9 in the OpenAPI type generator's dependencies
+    (GHSA-cf2h-pxjq-68xw, quadratic compile time for long wildcard
+    patterns). It is build tooling and ships in no release artifact; the
+    generator's only use of it matches remote `$ref` header rules, which
+    the protocol configuration does not set.
+  - `ws` 8.23.1 under the Convex client (GHSA-37g9-w4hg-h9qr, ws below
+    8.23.0). Only the client's Node transport uses it; the dashboard uses
+    the browser's own WebSocket.
+  - `tar` 8.0.4 (GHSA-25mm-r35j-6hgm, tar 7.5.22 and later 7.x releases;
+    fixed only in 8.x), for the Tailwind CSS native package's install step
+    and as the TypeScript CLI's declared dependency. Neither reaches a
+    Varlatch release: the dashboard ships as built files, and the
+    TypeScript CLI calls the system `tar` command, not the library.
 
 ### Upgrading
 

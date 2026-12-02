@@ -94,8 +94,10 @@ var Capabilities = []string{
 // capabilities.destination-kinds (web: and app: destinations, a page or an
 // application in an exercise) and capabilities.target-kinds (pipe: and field:
 // targets). And ADR-0065's installation.upgrade, on a systemd host: the
-// web upgrade's request route. The TypeScript server lists none of them.
-var GoCapabilities = []string{"installation.upgrade", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "auth.session", "realtime.sse"}
+// web upgrade's request route. And ADR-0068's projects.permissions: the
+// caller's own permissions on one Project and each of its live Environments.
+// The TypeScript server lists none of them.
+var GoCapabilities = []string{"installation.upgrade", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "auth.session", "realtime.sse"}
 
 // SemanticsVersions are the Contract Semantics versions the server
 // evaluates (packages/contract/src/semantics.ts SEMANTICS_VERSIONS).
@@ -133,7 +135,7 @@ func (o *operations) GetMeta(ctx context.Context, _ api.GetMetaRequestObject) (a
 		hidden["auth.device"] = true
 	}
 	caps := slices.DeleteFunc(slices.Clone(Capabilities), func(c string) bool { return hidden[c] })
-	caps = append(caps, "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds")
+	caps = append(caps, "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions")
 	if s.opts.UpgradeRequests != nil {
 		caps = append(caps, "installation.upgrade")
 	}

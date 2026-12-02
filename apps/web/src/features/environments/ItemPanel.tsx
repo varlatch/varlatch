@@ -11,6 +11,7 @@ import { PanelSection } from "../../components/Drawer";
 import { CopyButton } from "../../components/CodeBlock";
 import { PlatformLogo } from "../../components/brand-logos";
 import { Avatar, Badge, Button, Skeleton, cn } from "../../components/ui";
+import { useOrganizationPermission } from "../access/shared";
 import { useCapability } from "../projects/hooks";
 import {
   codeLabel,
@@ -22,6 +23,7 @@ import {
   type ServerItem,
 } from "../values/model";
 import type { Disclosed } from "../values/useDisclosure";
+import type { ContractStatus } from "../values/queries";
 import { CodeValue, ConnectionValue, DraftMarker, SecretMask } from "../values/bits";
 import { OAuthPanel } from "../oauth/OAuthPanel";
 import { connectionLabel } from "../oauth/model";
@@ -52,6 +54,7 @@ export function ItemPanelBody({
   name,
   server,
   contract,
+  contractStatus = "ready",
   sensitive,
   state,
   draft,
@@ -62,6 +65,8 @@ export function ItemPanelBody({
   targets,
   connections,
   busy,
+  canWrite = true,
+  canReveal = true,
   actions,
 }: {
   org: string;
@@ -70,6 +75,7 @@ export function ItemPanelBody({
   name: string;
   server: ServerItem | undefined;
   contract: ContractItemMeta | undefined;
+  contractStatus?: ContractStatus;
   sensitive: boolean;
   state: CellState;
   draft: Draft | undefined;
@@ -82,6 +88,10 @@ export function ItemPanelBody({
   targets: SyncTarget[];
   connections: PlatformConnection[] | undefined;
   busy: { reveal?: boolean; finish?: boolean };
+  /** Whether the caller holds config.value.write in this environment. */
+  canWrite?: boolean;
+  /** Whether the caller holds secret.reveal in this environment. */
+  canReveal?: boolean;
   actions: PanelActions;
 }) {
   const now = useNow(30_000);
@@ -90,22 +100,39 @@ export function ItemPanelBody({
   const kind = draftKind(draft, server);
   const own = server?.source === "self";
   const entryLinks = useCapability("values.entry-links");
+  const contractKnown = contractStatus === "ready" || contractStatus === "none";
   return (
     <>
       {contract?.description ? (
         <p className="-mt-2 text-[13px] text-muted">{contract.description}</p>
+      ) : contractStatus === "denied" ? (
+        <p className="-mt-2 text-[13px] text-muted" data-testid="panel-contract-unreadable">
+          Your access does not include reading the contract.
+        </p>
+      ) : contractStatus === "error" ? (
+        <p className="-mt-2 text-[13px] text-muted" data-testid="panel-contract-error">
+          The contract could not be loaded.
+        </p>
+      ) : contractStatus === "loading" ? (
+        <p className="-mt-2 text-[13px] text-muted" data-testid="panel-contract-loading">
+          Loading contract…
+        </p>
       ) : !contract ? (
         <p className="-mt-2 text-[13px] text-muted">Not in the contract. Values outside the contract are treated as secrets.</p>
       ) : null}
 
       <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
-        <dt className="text-muted">Type</dt>
-        <dd className="font-mono text-[12.5px]">
-          {contract?.type ?? "string"}
-          {contract?.enumValues?.length ? <span className="text-muted"> · {contract.enumValues.join(", ")}</span> : null}
-        </dd>
-        <dt className="text-muted">Required</dt>
-        <dd>{requirednessLabel(contract, env)}</dd>
+        {contractKnown && (
+          <>
+            <dt className="text-muted">Type</dt>
+            <dd className="font-mono text-[12.5px]">
+              {contract?.type ?? "string"}
+              {contract?.enumValues?.length ? <span className="text-muted"> · {contract.enumValues.join(", ")}</span> : null}
+            </dd>
+            <dt className="text-muted">Required</dt>
+            <dd>{requirednessLabel(contract, env)}</dd>
+          </>
+        )}
         {contract?.defaultValue !== undefined && (
           <>
             <dt className="text-muted">Default</dt>
@@ -143,7 +170,7 @@ export function ItemPanelBody({
               contract={contract}
             />
           </div>
-          {sensitive && server && !server.oauth && !draft && !tailnetOnly && (
+          {canReveal && sensitive && server && !server.oauth && !draft && !tailnetOnly && (
             <Button
               className="h-auto min-h-10 flex-col gap-0 px-3 py-1 leading-tight"
               data-testid="panel-reveal"
@@ -164,7 +191,7 @@ export function ItemPanelBody({
               <CopyButton value={copy} className="h-auto min-h-10" data-testid="panel-copy">
                 Copy
               </CopyButton>
-            ) : sensitive && !tailnetOnly ? (
+            ) : canReveal && sensitive && !tailnetOnly ? (
               <Button className="h-auto min-h-10" disabled title="Reveal first to copy a secret">
                 Copy
               </Button>
@@ -188,39 +215,41 @@ export function ItemPanelBody({
             )}
           </p>
         )}
-        <div className="mt-3 flex flex-wrap gap-2">
-          {kind !== "deleted" && !server?.oauth && (
-            <Button size="sm" icon={<Pencil size={13} />} onClick={actions.edit} data-testid="panel-edit">
-              {server?.totp ? "Replace seed…" : sensitive && server ? "Overwrite…" : server || draft ? "Edit" : "Set value"}
-            </Button>
-          )}
-          {draft && (
-            <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={actions.revert}>
-              Revert change
-            </Button>
-          )}
-          {own && draft?.op !== "delete" && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-muted hover:text-deny"
-              icon={<Trash2 size={13} />}
-              onClick={actions.remove}
-              data-testid={`delete-${name}`}
-            >
-              {server?.oauth ? "Delete connection" : "Delete value"}
-            </Button>
-          )}
-        </div>
+        {((canWrite && kind !== "deleted" && !server?.oauth) || Boolean(draft) || (canWrite && own && draft?.op !== "delete")) && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {canWrite && kind !== "deleted" && !server?.oauth && (
+              <Button size="sm" icon={<Pencil size={13} />} onClick={actions.edit} data-testid="panel-edit">
+                {server?.totp ? "Replace seed…" : sensitive && server ? "Overwrite…" : server || draft ? "Edit" : "Set value"}
+              </Button>
+            )}
+            {draft && (
+              <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={actions.revert}>
+                Revert change
+              </Button>
+            )}
+            {canWrite && own && draft?.op !== "delete" && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-muted hover:text-deny"
+                icon={<Trash2 size={13} />}
+                onClick={actions.remove}
+                data-testid={`delete-${name}`}
+              >
+                {server?.oauth ? "Delete connection" : "Delete value"}
+              </Button>
+            )}
+          </div>
+        )}
       </PanelSection>
 
       {server?.oauth && (
         <PanelSection title="OAuth connection">
-          <OAuthPanel org={org} project={project} env={env.name} item={name} own={own} onChanged={actions.changed} />
+          <OAuthPanel org={org} project={project} env={env.name} item={name} own={own} canWrite={canWrite} onChanged={actions.changed} />
         </PanelSection>
       )}
 
-      {own && !server?.oauth && (
+      {own && !server?.oauth && (server?.rotating || canWrite) && (
         <PanelSection title="Rotation">
           {server?.rotating ? (
             <div className="space-y-3" data-testid="panel-rotation">
@@ -246,15 +275,17 @@ export function ItemPanelBody({
                   Previous value: <span className="font-mono text-fg/90">{disclosed.retiring}</span>
                 </p>
               )}
-              <Button
-                variant="primary"
-                size="sm"
-                data-testid={`complete-rotation-${name}`}
-                loading={busy.finish}
-                onClick={actions.finishRotation}
-              >
-                Finish rotation
-              </Button>
+              {canWrite && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  data-testid={`complete-rotation-${name}`}
+                  loading={busy.finish}
+                  onClick={actions.finishRotation}
+                >
+                  Finish rotation
+                </Button>
+              )}
             </div>
           ) : (
             <div className="flex items-center justify-between gap-3">
@@ -283,7 +314,7 @@ export function ItemPanelBody({
 
       {entryLinks && sensitive && !server?.oauth && !server?.rotating && !draft && (
         <PanelSection title="Entry link">
-          <EntryLinksPanel org={org} project={project} env={env.name} item={name} has={server !== undefined} seed={Boolean(server?.totp)} />
+          <EntryLinksPanel org={org} project={project} env={env.name} item={name} has={server !== undefined} seed={Boolean(server?.totp)} canCreate={canWrite} />
         </PanelSection>
       )}
 
@@ -427,11 +458,13 @@ type AuditEvent = {
 /** Item history: only on servers that can filter the audit log by item. */
 function History({ org, env, name }: { org: string; env: Environment; name: string }) {
   const supported = useCapability("audit.filters");
+  const auditRead = useOrganizationPermission(org, "audit.read");
+  const identityRead = useOrganizationPermission(org, "identity.read");
   const { api } = useSession();
   const now = useNow(60_000);
   const events = useQuery({
     queryKey: ["audit-item", org, env.id, name],
-    enabled: supported,
+    enabled: supported && auditRead !== "denied",
     retry: false,
     queryFn: async () =>
       ((await api.listAuditEvents(org, { item: name, environmentId: env.id, limit: 25 })).items as AuditEvent[])
@@ -441,10 +474,10 @@ function History({ org, env, name }: { org: string; env: Environment; name: stri
   const identities = useQuery({
     queryKey: ["identities", org],
     queryFn: () => api.listIdentities(org),
-    enabled: supported,
+    enabled: supported && auditRead !== "denied" && identityRead !== "denied",
     retry: false,
   });
-  if (!supported) return null;
+  if (!supported || auditRead === "denied") return null;
   const who = (id: string | null | undefined) =>
     (id && identities.data?.items.find((i) => i.id === id)?.name) || (id ? shortId(id) : "Varlatch");
   return (

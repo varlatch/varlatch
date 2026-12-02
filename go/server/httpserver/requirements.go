@@ -23,19 +23,20 @@ import (
 // domain/credentialReview.ts, domain/requirementprotection.ts).
 
 const (
-	listRequirementsPattern  = "GET /v1/organizations/{org}/requirements"
-	createRequirementPattern = "POST /v1/organizations/{org}/requirements"
-	updateRequirementPattern = "PATCH /v1/organizations/{org}/requirements/{requirement}"
-	deleteRequirementPattern = "DELETE /v1/organizations/{org}/requirements/{requirement}"
-	credentialReviewPattern  = "GET /v1/organizations/{org}/security/credential-review"
-	machineReachPattern      = "GET /v1/organizations/{org}/identities/{identity}/reach"
-	myPermissionsPattern     = "GET /v1/organizations/{org}/me/permissions"
+	listRequirementsPattern     = "GET /v1/organizations/{org}/requirements"
+	createRequirementPattern    = "POST /v1/organizations/{org}/requirements"
+	updateRequirementPattern    = "PATCH /v1/organizations/{org}/requirements/{requirement}"
+	deleteRequirementPattern    = "DELETE /v1/organizations/{org}/requirements/{requirement}"
+	credentialReviewPattern     = "GET /v1/organizations/{org}/security/credential-review"
+	machineReachPattern         = "GET /v1/organizations/{org}/identities/{identity}/reach"
+	myPermissionsPattern        = "GET /v1/organizations/{org}/me/permissions"
+	myProjectPermissionsPattern = "GET /v1/organizations/{org}/projects/{project}/permissions"
 )
 
 func init() {
 	for _, p := range []string{
 		listRequirementsPattern, createRequirementPattern, updateRequirementPattern, deleteRequirementPattern,
-		credentialReviewPattern, machineReachPattern, myPermissionsPattern,
+		credentialReviewPattern, machineReachPattern, myPermissionsPattern, myProjectPermissionsPattern,
 	} {
 		readsItself[p] = true
 	}
@@ -48,6 +49,9 @@ func (r reply) VisitDeleteRequirementResponse(w http.ResponseWriter) error { ret
 func (r reply) VisitCredentialReviewResponse(w http.ResponseWriter) error  { return r.visit(w) }
 func (r reply) VisitMachineReachResponse(w http.ResponseWriter) error      { return r.visit(w) }
 func (r reply) VisitMyOrganizationPermissionsResponse(w http.ResponseWriter) error {
+	return r.visit(w)
+}
+func (r reply) VisitMyProjectPermissionsResponse(w http.ResponseWriter) error {
 	return r.visit(w)
 }
 
@@ -258,5 +262,20 @@ func (o *operations) MyOrganizationPermissions(ctx context.Context, _ api.MyOrga
 	}
 	return o.readReport(ctx, q, func(db *snapshotTx) (jsvalue.Object, error) {
 		return access.MyPermissions(ctx, db, q.org.ID, q.p.Identity.ID, q.p.Identity.Kind == "human")
+	})
+}
+
+// MyProjectPermissions is GET …/projects/{project}/permissions (ADR-0068):
+// inspection while frozen, project.read on the Project.
+func (o *operations) MyProjectPermissions(ctx context.Context, _ api.MyProjectPermissionsRequestObject) (api.MyProjectPermissionsResponseObject, error) {
+	p, err := o.enterProject(ctx, "/v1/organizations/:org/projects/:project/permissions", authz.DuringFreezeInspection)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.authorizeOn(ctx, "project.read", p.resource()); err != nil {
+		return nil, err
+	}
+	return o.readReport(ctx, p.orgRequest, func(db *snapshotTx) (jsvalue.Object, error) {
+		return access.MyProjectPermissions(ctx, db, p.org.ID, p.project.ID, p.p.Identity.ID, p.p.Identity.Kind)
 	})
 }

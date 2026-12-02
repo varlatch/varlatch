@@ -23,6 +23,7 @@ import {
 } from "../../components/ui";
 import { errorMessage } from "../../shell/Shell";
 import { keys, useProjectContext } from "./hooks";
+import { environmentCreationAccess, useProjectPermissions } from "./permissions";
 import { NewEnvironmentDialog } from "./NewEnvironmentDialog";
 import { ValuesGridCell, type CellActions } from "./ValuesGridCell";
 import {
@@ -35,7 +36,15 @@ import {
   storedText,
   type ContractItemMeta,
 } from "../values/model";
-import { markTailnetOnly, tailnetAccess, useContractItems, useManyEnvValues, usePlatformConnections, useProjectSyncTargets } from "../values/queries";
+import {
+  markTailnetOnly,
+  tailnetAccess,
+  useContractItems,
+  useManyEnvValues,
+  usePlatformConnections,
+  useProjectSyncTargets,
+  type ContractStatus,
+} from "../values/queries";
 import { useDisclosure } from "../values/useDisclosure";
 import { useDrafts, useUnsavedGuard } from "../values/useDrafts";
 import { useReviewSave } from "../values/useReviewSave";
@@ -78,7 +87,10 @@ export function ValuesGrid() {
 
   const groups = useMemo(() => groupEnvironments(environments), [environments]);
   const roots = useMemo(() => groups.map((g) => g.root), [groups]);
-  const contract = useContractItems(org, slug);
+  const perms = useProjectPermissions(org, slug);
+  const { canCreateRoot, manageableParentIds } = environmentCreationAccess(perms, environments);
+  const writableRoots = useMemo(() => roots.filter((env) => perms.canEnv(env.id, "config.value.write")), [roots, perms]);
+  const contract = useContractItems(org, slug, project.activeContractRevisionId);
   const columns = useManyEnvValues(org, slug, roots);
   const targetsByEnv = useProjectSyncTargets(org, project.id);
   const connections = usePlatformConnections(org);
@@ -162,14 +174,17 @@ export function ValuesGrid() {
     [roots, columns, rows, restricted],
   );
 
-  const missingRows = rows.filter((r) =>
-    roots.some((env, i) => columns[i]?.data && cellStateOf(columns[i]!.data!.byName.get(r.name), r.contract, env) === "missing_required"),
-  );
+  const missingRows = contract.known
+    ? rows.filter((r) =>
+        roots.some((env, i) => columns[i]?.data && cellStateOf(columns[i]!.data!.byName.get(r.name), r.contract, env) === "missing_required"),
+      )
+    : [];
   const secretRows = rows.filter((r) => r.sensitive);
+  const activeSegment: Segment = contract.known || segment !== "missing" ? segment : "all";
   const visible = rows.filter(
     (r) =>
       matchesFilter(filter, r.name) &&
-      (segment === "all" || (segment === "missing" ? missingRows.includes(r) : r.sensitive)),
+      (activeSegment === "all" || (activeSegment === "missing" ? missingRows.includes(r) : r.sensitive)),
   );
 
   // Keep the active cell on screen and focused after keyboard moves.
@@ -330,9 +345,10 @@ export function ValuesGrid() {
     }
     if (e.key === "Enter" || e.key === "e" || e.key === "E") {
       e.preventDefault();
+      const env = roots[active.col];
       const col = columns[active.col];
       const held = col?.data?.byName.get(active.row);
-      if (col?.data && !held?.totp && !held?.oauth) setEditing(active);
+      if (env && perms.canEnv(env.id, "config.value.write") && col?.data && !held?.totp && !held?.oauth) setEditing(active);
     } else if (e.key === "Home") {
       e.preventDefault();
       focusCell({ ...active, col: 0 });
@@ -370,25 +386,38 @@ export function ValuesGrid() {
           className="rounded-xl border border-dashed border-bd"
           icon={<Layers size={20} />}
           title="No environments yet"
-          description={`Create development, staging and production for ${slug}: each holds its own values against the shared contract.`}
+          description={
+            canCreateRoot
+              ? `Create development, staging and production for ${slug}: each holds its own values against the shared contract.`
+              : `Environments for ${slug} appear here once created.`
+          }
           actions={
-            <Button variant="primary" icon={<Plus size={14} />} onClick={() => setNewEnvOpen(true)}>
-              New environment
-            </Button>
+            canCreateRoot ? (
+              <Button variant="primary" icon={<Plus size={14} />} data-testid="empty-new-environment" onClick={() => setNewEnvOpen(true)}>
+                New environment
+              </Button>
+            ) : undefined
           }
         />
-        <NewEnvironmentDialog
-          org={org}
-          project={slug}
-          environments={environments}
-          open={newEnvOpen}
-          onClose={() => setNewEnvOpen(false)}
-        />
+        {newEnvOpen && (
+          <NewEnvironmentDialog
+            org={org}
+            project={slug}
+            environments={environments}
+            open
+            canCreateRoot={canCreateRoot}
+            manageableParentIds={manageableParentIds}
+            onClose={() => setNewEnvOpen(false)}
+          />
+        )}
       </>
     );
   }
 
-  const revealable = roots.filter((_, i) => (stats[i]?.secrets.length ?? 0) > 0 && !stats[i]?.tailnetOnly);
+  const revealable = roots.filter(
+    (env, i) => perms.canEnvOrConditional(env.id, "secret.reveal") && (stats[i]?.secrets.length ?? 0) > 0 && !stats[i]?.tailnetOnly,
+  );
+  const exportable = environments.filter((env) => perms.canEnvOrConditional(env.id, "config.value.read"));
 
   return (
     <div className="space-y-4">
@@ -409,12 +438,14 @@ export function ValuesGrid() {
           }}
         />
         <Segmented
-          value={segment}
+          value={activeSegment}
           onChange={setSegment}
           aria-label="Show"
           options={[
             { value: "all", label: "All", "data-testid": "segment-all" },
-            { value: "missing", label: "Missing", count: missingRows.length, "data-testid": "segment-missing" },
+            ...(contract.known
+              ? [{ value: "missing" as const, label: "Missing", count: missingRows.length, "data-testid": "segment-missing" }]
+              : []),
             { value: "secrets", label: "Secrets", count: secretRows.length, "data-testid": "segment-secrets" },
           ]}
         />
@@ -447,28 +478,30 @@ export function ValuesGrid() {
           </Menu>
         )}
         <div className="flex-1" />
-        <Menu
-          label="Export .env"
-          data-testid="export-menu"
-          width="w-60"
-          header={<p className="text-xs text-muted">Non-secret values; secrets only if you choose.</p>}
-          buttonClassName="h-8 gap-2 border border-bd bg-raised px-3 text-sm hover:border-bd-strong"
-          items={environments.map((env) => ({
-            label: (
-              <span className={cn("flex items-center gap-2", env.parentEnvironmentId && "pl-4")}>
-                <TierDot tier={env.tier as Tier} />
-                <span className="truncate font-mono text-[13px]">{env.name}</span>
-              </span>
-            ),
-            ...(isTailnetOnly(env) ? { hint: "tailnet only" } : {}),
-            onSelect: () => setExportEnvId(env.id),
-            "data-testid": `export-${env.name}`,
-          }))}
-        >
-          <Download size={14} />
-          <span className="text-fg">Export .env</span>
-          <ChevronDown size={13} />
-        </Menu>
+        {exportable.length > 0 && (
+          <Menu
+            label="Export .env"
+            data-testid="export-menu"
+            width="w-60"
+            header={<p className="text-xs text-muted">Non-secret values; secrets only if you choose.</p>}
+            buttonClassName="h-8 gap-2 border border-bd bg-raised px-3 text-sm hover:border-bd-strong"
+            items={exportable.map((env) => ({
+              label: (
+                <span className={cn("flex items-center gap-2", env.parentEnvironmentId && "pl-4")}>
+                  <TierDot tier={env.tier as Tier} />
+                  <span className="truncate font-mono text-[13px]">{env.name}</span>
+                </span>
+              ),
+              ...(isTailnetOnly(env) ? { hint: "tailnet only" } : {}),
+              onSelect: () => setExportEnvId(env.id),
+              "data-testid": `export-${env.name}`,
+            }))}
+          >
+            <Download size={14} />
+            <span className="text-fg">Export .env</span>
+            <ChevronDown size={13} />
+          </Menu>
+        )}
       </div>
 
       <TailnetConnectPrompt envs={[...restricted]} />
@@ -517,12 +550,14 @@ export function ValuesGrid() {
                   env={root}
                   derived={derived}
                   stat={stats[i]!}
+                  contractStatus={contract.status}
                   tailnetBadge={
                     protectedEnvs.has(root.name) && (
                       <TailnetOnlyBadge org={org} project={project} env={root} environments={environments} compact />
                     )
                   }
                   revealed={stats[i]!.secrets.length > 0 && stats[i]!.secrets.every((s) => disclosure.isDisclosed(root.name, s))}
+                  canReveal={perms.canEnvOrConditional(root.id, "secret.reveal")}
                   onReveal={() => void reveal(root, stats[i]!.secrets)}
                   onMask={() => disclosure.maskEnv(root.name)}
                   onOpenDerived={(e) => navigate(envPath(org, slug, e.name))}
@@ -548,8 +583,16 @@ export function ValuesGrid() {
               <tr>
                 <td colSpan={roots.length + 1} className="border-b border-bd">
                   <EmptyState
-                    title="No configuration yet"
-                    description="Add an item below, paste a .env file into it, or push a contract with varlatch contract push."
+                    title={!contract.known ? "No values set yet" : "No configuration yet"}
+                    description={
+                      contract.status === "denied"
+                        ? "Items appear here once values are set. Your access does not include reading the contract."
+                        : contract.status === "error"
+                          ? "Items appear here once values are set. The contract could not be loaded."
+                          : writableRoots.length > 0
+                            ? "Add an item below, paste a .env file into it, or push a contract with varlatch contract push."
+                            : "No values have been set in this project yet."
+                    }
                   />
                 </td>
               </tr>
@@ -557,7 +600,7 @@ export function ValuesGrid() {
             {rows.length > 0 && visible.length === 0 && (
               <tr>
                 <td colSpan={roots.length + 1} className="border-b border-bd px-4 py-8 text-center text-[13px] text-muted">
-                  {filter ? `No item matches “${filter}”.` : segment === "missing" ? "Nothing is missing." : "No secrets."}
+                  {filter ? `No item matches “${filter}”.` : activeSegment === "missing" ? "Nothing is missing." : "No secrets."}
                 </td>
               </tr>
             )}
@@ -601,6 +644,8 @@ export function ValuesGrid() {
                       tabbable={isActive || (!active && col === 0 && row === visible[0])}
                       editing={editing?.row === row.name && editing.col === col}
                       historyHref={envPath(org, slug, env.name, row.name)}
+                      canWrite={perms.canEnv(env.id, "config.value.write")}
+                      canReveal={perms.canEnvOrConditional(env.id, "secret.reveal")}
                       actions={actionsFor(row, env, col)}
                     />
                   );
@@ -608,19 +653,21 @@ export function ValuesGrid() {
               </tr>
             ))}
           </tbody>
-          <tfoot>
-            <tr>
-              <td colSpan={roots.length + 1} className="bg-inset/30 px-4 py-3">
-                <AddItemForm
-                  environments={roots}
-                  initialEnv={roots[0]!.name}
-                  exists={existsIn}
-                  onAdd={(env, name, value) => drafts.setDraft(env, name, { op: "set", value })}
-                  onPaste={handlePaste}
-                />
-              </td>
-            </tr>
-          </tfoot>
+          {writableRoots.length > 0 && (
+            <tfoot>
+              <tr>
+                <td colSpan={roots.length + 1} className="bg-inset/30 px-4 py-3">
+                  <AddItemForm
+                    environments={writableRoots}
+                    initialEnv={writableRoots[0]!.name}
+                    exists={existsIn}
+                    onAdd={(env, name, value) => drafts.setDraft(env, name, { op: "set", value })}
+                    onPaste={handlePaste}
+                  />
+                </td>
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
 
@@ -635,8 +682,8 @@ export function ValuesGrid() {
       />
       <ImportDialog
         rows={importRows?.rows ?? null}
-        environments={roots}
-        initialEnv={importRows?.env ?? roots[0]!.name}
+        environments={writableRoots.length > 0 ? writableRoots : roots}
+        initialEnv={importRows?.env ?? writableRoots[0]?.name ?? roots[0]!.name}
         isSensitive={(env, name) => isSensitive(serverOf(env)?.get(name), contract.byName.get(name))}
         existing={existsIn}
         onClose={() => setImportRows(null)}
@@ -653,7 +700,13 @@ export function ValuesGrid() {
           setImportRows(null);
         }}
       />
-      <ExportDialog org={org} project={slug} env={exportEnv} onClose={() => setExportEnvId(null)} />
+      <ExportDialog
+        org={org}
+        project={slug}
+        env={exportEnv}
+        canReveal={exportEnv ? perms.canEnvOrConditional(exportEnv.id, "secret.reveal") : false}
+        onClose={() => setExportEnvId(null)}
+      />
       {rotating && (
         <RotateDialog
           open
@@ -686,8 +739,10 @@ function ColumnHeader({
   env,
   derived,
   stat,
+  contractStatus,
   tailnetBadge,
   revealed,
+  canReveal,
   onReveal,
   onMask,
   onOpenDerived,
@@ -697,12 +752,21 @@ function ColumnHeader({
   env: Environment;
   derived: Environment[];
   stat: { missing: number; secrets: string[]; loading: boolean; error: boolean; tailnetOnly: boolean };
+  contractStatus: ContractStatus;
   tailnetBadge: React.ReactNode;
   revealed: boolean;
+  canReveal: boolean;
   onReveal: () => void;
   onMask: () => void;
   onOpenDerived: (env: Environment) => void;
 }) {
+  const contractKnown = contractStatus === "ready" || contractStatus === "none";
+  const unavailableTitle =
+    contractStatus === "denied"
+      ? "Your access does not include reading the contract; missing required items cannot be checked"
+      : contractStatus === "error"
+        ? "The contract could not be loaded; missing required items cannot be checked"
+        : "Waiting for the contract to load; missing required items cannot be checked yet";
   return (
     <th className="h-12 border-b border-l border-bd pl-4 pr-3 text-left font-normal" data-column={env.name}>
       <div className="flex min-w-0 items-center gap-1.5">
@@ -717,6 +781,15 @@ function ColumnHeader({
         {!stat.loading &&
           (stat.error ? (
             <Badge tone="neutral">unavailable</Badge>
+          ) : !contractKnown ? (
+            <Badge
+              tone="neutral"
+              data-testid={`column-status-${env.name}`}
+              data-health="unavailable"
+              title={unavailableTitle}
+            >
+              health unavailable
+            </Badge>
           ) : stat.missing > 0 ? (
             <Badge tone="danger" data-testid={`column-status-${env.name}`}>
               {stat.missing} missing
@@ -748,7 +821,7 @@ function ColumnHeader({
             +{derived.length} derived
           </Menu>
         )}
-        {stat.secrets.length > 0 && !stat.tailnetOnly && (
+        {canReveal && stat.secrets.length > 0 && !stat.tailnetOnly && (
           <IconButton
             size="sm"
             label={revealed ? `Mask secrets in ${env.name}` : `Reveal ${plural(stat.secrets.length, "secret")} in ${env.name} (audited)`}

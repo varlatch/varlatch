@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Environment, Tier } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
@@ -8,6 +8,7 @@ import { Dialog } from "../../components/Dialog";
 import { Button, Field, Input, Segmented, Select, TierDot } from "../../components/ui";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
+import { projectPermissionsKey } from "../security-controls/keys";
 import { keys } from "./hooks";
 
 const TIERS: Tier[] = ["development", "staging", "production"];
@@ -23,6 +24,8 @@ export function NewEnvironmentDialog({
   open,
   onClose,
   onCreated,
+  canCreateRoot,
+  manageableParentIds,
 }: {
   org: string;
   project: string;
@@ -30,31 +33,49 @@ export function NewEnvironmentDialog({
   open: boolean;
   onClose: () => void;
   onCreated?: ((env: Environment) => void) | undefined;
+  /** Whether the caller holds project.manage and may create a root environment. */
+  canCreateRoot: boolean;
+  /** Root environment IDs where the caller holds environment.manage. */
+  manageableParentIds: ReadonlySet<string>;
 }) {
   const { api } = useSession();
   const scope = useViewScope();
   const qc = useQueryClient();
   const toast = useToast();
   const roots = environments.filter((e) => !e.parentEnvironmentId);
+  const derivedParents = roots.filter((e) => manageableParentIds.has(e.id));
+  const canCreateDerived = derivedParents.length > 0;
   const [name, setName] = useState("");
   const [tier, setTier] = useState<Tier>("development");
-  const [kind, setKind] = useState<"shared" | "personal" | "preview">("shared");
-  const [parentId, setParentId] = useState(roots[0]?.id ?? "");
-  const derived = kind !== "shared";
-  const parent = roots.find((e) => e.id === parentId);
+  const [kind, setKind] = useState<"shared" | "personal" | "preview">(() => (canCreateRoot ? "shared" : "personal"));
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (open && !wasOpen.current) setKind(canCreateRoot ? "shared" : "personal");
+    wasOpen.current = open;
+  }, [open, canCreateRoot]);
+  const [parentId, setParentId] = useState(derivedParents[0]?.id ?? "");
+  const effectiveKind: "shared" | "personal" | "preview" =
+    kind === "shared" && !canCreateRoot ? "personal" : kind !== "shared" && !canCreateDerived && canCreateRoot ? "shared" : kind;
+  const derived = effectiveKind !== "shared";
+  const effectiveParentId = derivedParents.some((e) => e.id === parentId) ? parentId : (derivedParents[0]?.id ?? "");
+  const parent = derivedParents.find((e) => e.id === effectiveParentId);
   // Derived environments are named parent/suffix (e.g. development/alex).
   const fullName = derived && parent ? `${parent.name}/${name}` : name;
   const validName = /^[a-z0-9][a-z0-9._-]{0,62}$/.test(name);
+  const canSubmit = validName && (derived ? Boolean(effectiveParentId) : canCreateRoot);
   const create = useMutation({
     mutationFn: () =>
       api.createEnvironment(org, project, {
         name: fullName,
-        ...(derived ? { kind, parentEnvironmentId: parentId } : { tier }),
+        ...(derived ? { kind: effectiveKind, parentEnvironmentId: effectiveParentId } : { tier }),
       }),
     onSuccess: async (env) => {
       // The view ended (the caller's role changed) while it was created: nothing more here.
       if (!scope.alive) return;
-      await qc.invalidateQueries({ queryKey: keys.environments(org, project) });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: keys.environments(org, project) }),
+        qc.invalidateQueries({ queryKey: projectPermissionsKey(org, project) }),
+      ]);
       if (!scope.alive) return;
       toast.success(`Created ${env.name}`, { description: `${project} / ${env.name}` });
       setName("");
@@ -62,6 +83,15 @@ export function NewEnvironmentDialog({
       onClose();
     },
   });
+  const kindOptions: { value: "shared" | "personal" | "preview"; label: string }[] = [
+    ...(canCreateRoot ? [{ value: "shared" as const, label: "Shared" }] : []),
+    ...(canCreateDerived
+      ? [
+          { value: "personal" as const, label: "Personal" },
+          { value: "preview" as const, label: "Preview" },
+        ]
+      : []),
+  ];
   return (
     <Dialog
       open={open}
@@ -79,7 +109,7 @@ export function NewEnvironmentDialog({
             variant="primary"
             data-testid="create-environment"
             loading={create.isPending}
-            disabled={!validName || (derived && !parentId)}
+            disabled={!canSubmit}
             onClick={() => create.mutate()}
           >
             Create environment
@@ -91,7 +121,7 @@ export function NewEnvironmentDialog({
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (validName && (!derived || parentId)) create.mutate();
+          if (canSubmit) create.mutate();
         }}
       >
         <Field
@@ -119,26 +149,25 @@ export function NewEnvironmentDialog({
             />
           </div>
         </Field>
-        <Field label="Kind">
-          <Segmented
-            value={kind}
-            onChange={setKind}
-            aria-label="Environment kind"
-            options={[
-              { value: "shared", label: "Shared" },
-              { value: "personal", label: "Personal" },
-              { value: "preview", label: "Preview" },
-            ]}
-          />
-        </Field>
+        {kindOptions.length > 1 && (
+          <Field label="Kind">
+            <Segmented
+              value={effectiveKind}
+              onChange={setKind}
+              aria-label="Environment kind"
+              options={kindOptions}
+            />
+          </Field>
+        )}
         {derived ? (
           <Field label="Derived from" hint="Inherits the parent's values and tier; its own values override them.">
             <Select
               className="w-full"
-              value={parentId}
+              data-testid="new-environment-parent"
+              value={effectiveParentId}
               onChange={setParentId}
               aria-label="Parent environment"
-              options={roots.map((e) => ({
+              options={derivedParents.map((e) => ({
                 value: e.id,
                 label: e.name,
                 icon: <TierDot tier={e.tier as Tier} />,

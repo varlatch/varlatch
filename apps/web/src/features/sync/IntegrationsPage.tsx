@@ -2,11 +2,12 @@
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Info, Plus, Upload } from "lucide-react";
+import { Info, Lock, Plus, Upload } from "lucide-react";
 import type { SyncPlatform, SyncTarget } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { Button, Callout, EmptyState, Mono, Skeleton, cn } from "../../components/ui";
+import { isPermissionDeniedError } from "../access/shared";
 import { keys, useEnvironmentContext, useMeta } from "../projects/hooks";
 import { connectionsKey } from "./keys";
 import { AddIntegrationDialog } from "./AddIntegrationDialog";
@@ -80,8 +81,15 @@ export function IntegrationsPage() {
   const targets = useQuery({
     queryKey: keys.syncTargets(org, project.slug, envName),
     queryFn: () => api.listSyncTargets(org, project.slug, envName),
+    retry: false,
   });
-  const connections = useQuery({ queryKey: connectionsKey(org), queryFn: () => api.listPlatformConnections(org) });
+  const targetsDenied = isPermissionDeniedError(targets.error);
+  const connections = useQuery({
+    queryKey: connectionsKey(org),
+    queryFn: () => api.listPlatformConnections(org),
+    enabled: !targetsDenied,
+    retry: false,
+  });
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: keys.syncTargets(org, project.slug, envName) });
     void qc.invalidateQueries({ queryKey: keys.orgSyncTargets(org) });
@@ -97,14 +105,14 @@ export function IntegrationsPage() {
         <Callout tone="neutral" icon={<Info size={16} />} className="min-w-0 flex-1 py-2.5">
           Each integration is a standing, audited disclosure of this environment's values to one destination.
         </Callout>
-        {syncEnabled && (
+        {syncEnabled && !targetsDenied && (
           <Button variant="primary" size="lg" data-testid="add-integration" icon={<Plus size={16} />} onClick={() => setAdding(true)}>
             Add integration
           </Button>
         )}
       </div>
 
-      {!syncEnabled && meta.data && (
+      {!syncEnabled && meta.data && !targetsDenied && (
         <Callout tone="warn" data-testid="sync-disabled-notice" title="Outbound sync is off on this installation">
           Values can still reach other platforms from your own CI with <Mono className="text-fg">varlatch sync push</Mono>.
         </Callout>
@@ -114,6 +122,15 @@ export function IntegrationsPage() {
         <div className="space-y-3">
           <Skeleton className="h-28 w-full rounded-xl" />
           <Skeleton className="h-28 w-full rounded-xl" />
+        </div>
+      ) : targetsDenied ? (
+        <div className="rounded-xl border border-bd bg-raised">
+          <EmptyState
+            data-testid="integrations-denied"
+            icon={<Lock size={20} />}
+            title="You do not have access to see integrations"
+            description="Integrations need the config.sync.manage permission. Ask an admin of this organization if you need it."
+          />
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-xl border border-dashed border-bd">

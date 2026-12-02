@@ -398,7 +398,7 @@ describe("elsewhere", () => {
     const env = { id: "env_1", projectId: "prj_1", name: "production", kind: "shared", tier: "production", createdAt: "2026-10-01T00:00:00Z" } as Environment;
     let got: ReturnType<typeof useExport> | undefined;
     const Probe = () => {
-      got = useExport("acme", "api", env);
+      got = useExport("acme", "api", env, { canReveal: true });
       return null;
     };
     await render(<Probe />);

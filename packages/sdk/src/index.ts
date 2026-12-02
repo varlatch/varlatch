@@ -18,6 +18,7 @@ import type {
   ApprovalKeys,
   RefusedDestinations,
   OrganizationPermissions,
+  ProjectPermissions,
   AuditCredential,
   AuditEventFilters,
   InstallationBackups,
@@ -257,6 +258,8 @@ export type { CredentialExpiryReview, CredentialReview, ExpiringCredential, Revi
 export type { AdminApprovalKeys, ApprovalKey, ApprovalKeys } from "@varlatch/protocol";
 /** The caller's own organization-level permissions (capability organizations.permissions). */
 export type { OrganizationPermissions } from "@varlatch/protocol";
+/** The caller's own permissions on a Project and each of its live Environments (capability projects.permissions). */
+export type { EnvironmentPermissions, ProjectPermissions } from "@varlatch/protocol";
 /** Refused outbound destinations (capabilities security.refused-destinations and installation.outbound, ADR-0057 Decision 8). */
 export type {
   InstallationOutbound,
@@ -1272,6 +1275,22 @@ export class VarlatchClient {
    */
   myOrganizationPermissions(org: string, options: { signal?: AbortSignal } = {}): Promise<OrganizationPermissions> {
     return this.request("GET", `/v1/organizations/${encodeURIComponent(org)}/me/permissions`, undefined, {}, options.signal);
+  }
+
+  /**
+   * The caller's own role, project-scoped actions, and per-environment
+   * actions on `project` in `org` (project.read; capability
+   * projects.permissions). Actions constrained by an active Tailnet
+   * Requirement appear in `conditionalActions`.
+   */
+  myProjectPermissions(org: string, project: string, options: { signal?: AbortSignal } = {}): Promise<ProjectPermissions> {
+    return this.request(
+      "GET",
+      `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/permissions`,
+      undefined,
+      {},
+      options.signal,
+    );
   }
 
   /**

@@ -26,9 +26,13 @@ vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api }) }))
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)) }));
 vi.mock("../src/components/Toast", () => ({ useToast: () => ({ success: () => {}, error: () => {} }) }));
 vi.mock("../src/features/projects/hooks", () => ({ useCapability: (c: string) => fake.capabilities.includes(c) }));
-vi.mock("../src/features/access/shared", async () => {
+vi.mock("../src/features/access/shared", async (original) => {
   const { useQuery } = await import("@tanstack/react-query");
-  return { useIdentities: (org: string) => useQuery({ queryKey: ["identities", org], queryFn: () => fake.api.listIdentities!(org) }) };
+  return {
+    ...(await original<typeof import("../src/features/access/shared")>()),
+    useIdentities: (org: string | undefined) =>
+      useQuery({ queryKey: ["identities", org], queryFn: () => fake.api.listIdentities!(org), enabled: Boolean(org) }),
+  };
 });
 vi.mock("../src/components/Dialog", () => ({
   Dialog: ({ open, title, children, footer, "data-testid": id }: Record<string, React.ReactNode> & { open: boolean; "data-testid"?: string }) =>
