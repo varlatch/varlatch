@@ -66,6 +66,12 @@ Shows old and new versions, verifies the signature, and asks before replacing
 the binary (pass `--yes` in scripts). If you installed via Homebrew or winget,
 update through them instead.
 
+`self-update` replaces the file it runs from, following any symbolic link to
+it. If you keep versioned file names (for example `~/.local/bin/varlatch`
+pointing to `varlatch-0.54.1`), it replaces that file in place and prints a
+hint that its name still says the old version: rename it and update the
+link yourself.
+
 ## Verify manually without running an install script
 
 To check the Sigstore signature with `cosign` before executing any downloaded

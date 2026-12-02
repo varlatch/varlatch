@@ -159,7 +159,15 @@ func (r *Run) selfUpdate() error {
 	if err := selfupdate.Install(ctx, d, target.Path); err != nil {
 		return selfUpdateError(err)
 	}
-	return r.println("Installed varlatch " + plan.Latest + " at " + target.Path + ".")
+	if err := r.println("Installed varlatch " + plan.Latest + " at " + target.Path + "."); err != nil {
+		return err
+	}
+	// The file replaced is the real one (links resolved); a name that still
+	// says the old version gets a hint, and nothing more.
+	if hint := selfupdate.NameHint(target.Path, plan.Current, plan.Latest, runtime.GOOS); hint != "" {
+		return r.println(hint)
+	}
+	return nil
 }
 
 // selfUpdateError is an update's failure with its exit status: 69 when a

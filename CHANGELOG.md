@@ -54,6 +54,12 @@ is rollback-safe: a 0.55.0 server still opens its database.
   ambiguous name, a form it does not take (`--group=<name>`), a missing
   value, or a server without `invitations.groups`, creates nothing. The
   printed result names the groups.
+- `varlatch self-update` still replaces the file it runs from (through any
+  symbolic link to it), and says which file it replaced. When that file's
+  name still holds the old version (such as `varlatch-0.54.1`), it adds a
+  one-line hint that the name no longer matches the release inside, to
+  rename it and update any link that points to it if you keep versioned file names. It never
+  renames anything itself.
 
 ### Dashboard
 
@@ -66,6 +72,14 @@ is rollback-safe: a 0.55.0 server still opens its database.
   still there: the old link is revoked only once the new one carries them,
   and only while the server reports invitations' groups.
 - The audit log describes `invitation.group_skipped`.
+
+### Dependencies
+
+- Tailwind CSS 4.1.18 in the dashboard's build (from 4.1.13). Its native
+  package no longer downloads and unpacks anything at install, so the
+  workspace no longer resolves `tar` at all: the override that pinned it
+  for that install step is gone, and so is the TypeScript CLI's unused
+  `tar` dependency (it calls the system `tar` command).
 
 ## 0.55.0 (2026-12-02)
 
