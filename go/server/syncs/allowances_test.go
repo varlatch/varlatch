@@ -6,12 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/storage"
+	vsync "github.com/varlatch/varlatch/go/lib/sync"
 	"github.com/varlatch/varlatch/go/server/auth"
 	"github.com/varlatch/varlatch/go/server/authz"
 	"github.com/varlatch/varlatch/go/server/domainerr"
@@ -109,6 +111,15 @@ func (wd *world) allow(t *testing.T, in syncs.AllowanceInput) (jsvalue.Object, s
 		t.Fatalf("approval for %v", operation)
 	}
 	id := approval.(string)
+	// The admin reads that the move leaves a standing Sync Target pushing
+	// to the application.
+	var summary string
+	if err := wd.store.Reader().QueryRow(`SELECT summary FROM approval_intents WHERE id = ?`, id).Scan(&summary); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(summary, `"standing Sync Target"`) || !strings.Contains(summary, "pushes this environment's values to "+in.ApplicationUUID) {
+		t.Fatalf("summary %s", summary)
+	}
 	wd.exec(`UPDATE approval_intents SET approved_at = ?, approved_with_passkey_id = 'pk_1', approval_user_verified = 1 WHERE id = ?`, time.Now().UnixMicro(), id)
 	req.Approval = &id
 	out, _, err := wd.s.CreateAllowance(ctx, req, wd.org, in)
@@ -194,6 +205,55 @@ func TestAnAllowanceIsADashboardApprovalAlways(t *testing.T) {
 	ctxReq.Approval = &second
 	if _, _, err := wd.s.CreateAllowance(ctx, ctxReq, wd.org, allowanceInput(connectionID, "again", "production")); code(err) != "APPROVAL_INVALID" {
 		t.Fatalf("a wider audience with the approval of a narrower one: %v", err)
+	}
+}
+
+// Only a live admin creates one: a member holding every action of the
+// admin's plan is refused before any approval is asked, and an admin
+// demoted while the approval is pending is refused when it is used, the
+// approval left unused.
+func TestOnlyALiveAdminCreatesAnAllowance(t *testing.T) {
+	wd, _, connectionID := newAllowanceWorld(t)
+	ctx := context.Background()
+	in := allowanceInput(connectionID, "moved", "production")
+	wd.grant("grt_all", "idn_c", `{"kind":"organization"}`,
+		`["config.sync.manage","project.manage","config.value.write","secret.reveal","config.value.read","config.sync.import"]`)
+	_, err := security.WithApproval(ctx, wd.approvals, auth.RequesterOf(carolBrowser), func() (jsvalue.Object, error) {
+		out, _, err := wd.s.CreateAllowance(ctx, syncs.Request{Principal: carolBrowser, RequestID: "r"}, wd.org, in)
+		return out, err
+	})
+	if code(err) != "PERMISSION_DENIED" || detail(err, "reason") != "admin-only" {
+		t.Fatalf("a member with the actions: %v", err)
+	}
+	if n := wd.count(`SELECT count(*) FROM approval_intents`); n != 0 {
+		t.Fatalf("%d intents", n)
+	}
+
+	req := syncs.Request{Principal: aliceBrowser, RequestID: "r"}
+	_, err = security.WithApproval(ctx, wd.approvals, auth.RequesterOf(aliceBrowser), func() (jsvalue.Object, error) {
+		out, _, err := wd.s.CreateAllowance(ctx, req, wd.org, in)
+		return out, err
+	})
+	view, _ := anyDetail(err, "approval").(jsvalue.Object)
+	approval, _ := view.Get("id")
+	id, _ := approval.(string)
+	if id == "" {
+		t.Fatalf("no approval asked: %v", err)
+	}
+	wd.exec(`UPDATE approval_intents SET approved_at = ?, approved_with_passkey_id = 'pk_1', approval_user_verified = 1 WHERE id = ?`, time.Now().UnixMicro(), id)
+	// Alice keeps every action through a Grant, but is no longer an admin.
+	wd.grant("grt_alice", "idn_a", `{"kind":"organization"}`,
+		`["config.sync.manage","project.manage","config.value.write","secret.reveal","config.value.read"]`)
+	wd.exec(`UPDATE org_memberships SET role = 'member' WHERE identity_id = 'idn_a'`)
+	req.Approval = &id
+	if _, _, err := wd.s.CreateAllowance(ctx, req, wd.org, in); code(err) != "PERMISSION_DENIED" || detail(err, "reason") != "admin-only" {
+		t.Fatalf("demoted: %v", err)
+	}
+	if n := wd.count(`SELECT count(*) FROM approval_intents WHERE consumed_at IS NOT NULL`); n != 0 {
+		t.Fatal("the approval was used")
+	}
+	if n := wd.count(`SELECT count(*) FROM sync_import_allowances`); n != 0 {
+		t.Fatalf("%d allowances", n)
 	}
 }
 
@@ -383,6 +443,12 @@ func TestATailnetConditionRemovedWidensTheAudience(t *testing.T) {
 	if _, err := wd.planBy(carol, id); err != nil {
 		t.Fatalf("the approved audience: %v", err)
 	}
+	// One more Requirement on the same tier conditions the same access
+	// further: narrower, accepted.
+	wd.exec(`INSERT INTO requirements (id, organization_id, kind, target, config) VALUES ('req_more', ?, 'tailnet', '{"kind":"tier","tier":"production"}', '{"tailnet":"example.ts.net","tags":["tag:ops"]}')`, wd.org.ID)
+	if _, err := wd.planBy(carol, id); err != nil {
+		t.Fatalf("a condition added: %v", err)
+	}
 	// The Requirement removed: the same identities now reach the values
 	// without the condition.
 	wd.exec(`UPDATE requirements SET revoked_at = 1 WHERE id = 'req_prod'`)
@@ -425,6 +491,38 @@ func runBlocked(t *testing.T, f *fakeCoolify, plan func() error, change func()) 
 		t.Fatal("the plan never ended")
 	}
 	return nil
+}
+
+// The allowance is checked again before each request of the read and its
+// retry: revoked while GET /version is in flight, nothing more is sent.
+func TestTheAllowanceIsCheckedBeforeEachRequest(t *testing.T) {
+	defer func(d time.Duration) { vsync.MoveRetryDelay = d }(vsync.MoveRetryDelay)
+	vsync.MoveRetryDelay = time.Millisecond
+	for name, status := range map[string]int{"the next request": 200, "the retry": 503} {
+		t.Run(name, func(t *testing.T) {
+			wd, f, connectionID := newAllowanceWorld(t)
+			wd.importer()
+			_, id := wd.allow(t, allowanceInput(connectionID, "moved", "production"))
+			f.mu.Lock()
+			f.blockOn = "/version"
+			f.status["/api/v1/version"] = []int{status}
+			f.mu.Unlock()
+			err := runBlocked(t, f, func() error { _, err := wd.planBy(carol, id); return err }, func() {
+				if _, _, err := wd.s.RevokeAllowance(context.Background(), syncs.Request{Principal: alice, RequestID: "r"}, wd.org, moveProject, id); err != nil {
+					t.Error(err)
+				}
+			})
+			if code(err) != "EXPIRED" || detail(err, "reason") != "allowance-revoked" {
+				t.Fatalf("%v", err)
+			}
+			if got := f.requests(); !slices.Equal(got, []string{"GET /api/v1/version"}) {
+				t.Fatalf("requests %v", got)
+			}
+			if n := wd.count(`SELECT count(*) FROM sync_moves`); n != 0 {
+				t.Fatalf("%d moves staged", n)
+			}
+		})
+	}
 }
 
 // The final job checks the allowance and the audience again: a change

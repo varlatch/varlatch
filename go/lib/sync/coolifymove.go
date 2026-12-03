@@ -127,6 +127,7 @@ var moveFlags = []string{"is_literal", "is_multiline", "is_buildtime", "is_runti
 // /applications/{uuid}/envs. Each GET is retried once, after
 // MoveRetryDelay, on a network error or a 5xx answer, never on a 4xx; the
 // retry is skipped when ctx has ended. Any other request is never sent.
+// req.BeforeRead is checked before each request and each retry.
 func ReadCoolifyMove(ctx context.Context, req *Request, application bool) (MoveRead, error) {
 	r := resourceOf(req.Destination)
 	if r.kind != "application" || !coolifyUUIDPattern.MatchString(r.uuid) {
@@ -171,6 +172,9 @@ func ReadCoolifyMove(ctx context.Context, req *Request, application bool) (MoveR
 // moveGet is one GET with the move's retry rule; an answer other than 2xx
 // is a *MoveReadError.
 func moveGet(ctx context.Context, req *Request, step, path string) (*response, error) {
+	if err := req.beforeRead(ctx); err != nil {
+		return nil, err
+	}
 	res, err := coolifyRequest(ctx, req, "GET", path, nil)
 	if retryable(res, err) && ctx.Err() == nil {
 		timer := time.NewTimer(MoveRetryDelay)
@@ -178,6 +182,9 @@ func moveGet(ctx context.Context, req *Request, step, path string) (*response, e
 		case <-ctx.Done():
 			timer.Stop()
 		case <-timer.C:
+			if err := req.beforeRead(ctx); err != nil {
+				return nil, err
+			}
 			res, err = coolifyRequest(ctx, req, "GET", path, nil)
 		}
 	}
@@ -192,6 +199,13 @@ func moveGet(ctx context.Context, req *Request, step, path string) (*response, e
 		return res, nil
 	}
 	return nil, &MoveReadError{Step: step, Reason: moveStatusReason(res), HTTPStatus: res.status}
+}
+
+func (r *Request) beforeRead(ctx context.Context) error {
+	if r.BeforeRead == nil {
+		return nil
+	}
+	return r.BeforeRead(ctx)
 }
 
 func retryable(res *response, err error) bool {

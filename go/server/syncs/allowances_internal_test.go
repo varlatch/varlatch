@@ -29,6 +29,8 @@ func TestAudienceWidening(t *testing.T) {
 		"none":              {audienceOf(), 0},
 		"a mode fewer":      {audienceOf(alice, audienceIdentity{ID: "idn_b", Kind: "human"}), 0},
 		"condition added":   {audienceOf(audienceIdentity{ID: "idn_a", Kind: "human", Reveal: "tailnet:req_1@1", Use: always, Sync: always}, bob), 0},
+		"another condition": {audienceOf(alice, audienceIdentity{ID: "idn_b", Kind: "human", Reveal: "tailnet:req_0@3,req_1@1"}), 0},
+		"one of two gone":   {audienceOf(alice, audienceIdentity{ID: "idn_b", Kind: "human", Reveal: "tailnet:req_2@1"}), 1},
 		"someone new":       {audienceOf(alice, bob, audienceIdentity{ID: "idn_c", Kind: "service", Use: always}), 1},
 		"a new mode":        {audienceOf(alice, audienceIdentity{ID: "idn_b", Kind: "human", Reveal: "tailnet:req_1@1", Sync: "tailnet:req_1@1"}), 1},
 		"condition removed": {audienceOf(alice, audienceIdentity{ID: "idn_b", Kind: "human", Reveal: always}), 1},
@@ -42,6 +44,15 @@ func TestAudienceWidening(t *testing.T) {
 		if same := c.now.Digest() == approved.Digest(); same != (name == "same") {
 			t.Errorf("%s: digest equal %v", name, same)
 		}
+	}
+	// Approved under two Requirements, conditioned now on one of them only:
+	// wider.
+	two := audienceOf(audienceIdentity{ID: "idn_b", Kind: "human", Reveal: "tailnet:req_1@1,req_2@1"})
+	if got := widenedBy(two, audienceOf(audienceIdentity{ID: "idn_b", Kind: "human", Reveal: "tailnet:req_1@1"})); got != 1 {
+		t.Errorf("one of two approved conditions left: %d", got)
+	}
+	if got := widenedBy(two, audienceOf(audienceIdentity{ID: "idn_b", Kind: "human", Reveal: "tailnet:req_1@1,req_2@1,req_3@4"})); got != 0 {
+		t.Errorf("a third condition: %d", got)
 	}
 	// The encoding is length-prefixed: moving bytes between fields changes it.
 	a := audienceOf(audienceIdentity{ID: "idn_ab", Kind: "human"})

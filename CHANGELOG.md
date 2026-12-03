@@ -26,8 +26,10 @@ fixes.
 - Import allowances let an admin approve one move for a member:
   `POST /v1/organizations/{org}/projects/{project}/import-allowances`
   names the connection, the application, and the new environment's name
-  and tier, from a dashboard session with a passkey approval every time,
-  and records who would be able to read the new environment's values.
+  and tier. Only an organization admin creates one, from a dashboard
+  session with a passkey approval every time; the approval records who
+  would be able to read the new environment's values and that the move
+  leaves an integration pushing to the application.
   A member holding the new action `config.sync.import` on the project
   plans that move with `{"allowanceId": "..."}` alone. The allowance is
   checked before the read and before the plan is staged; the plan is
@@ -40,7 +42,8 @@ fixes.
   [Integrations](docs/reference/integrations.md#letting-a-member-move-an-application-in).
 - `config.sync.import` is in the admin role, implies nothing else, and is
   granted on an organization or a project only: a grant of it scoped to
-  environments is refused. It is listed in a project's permissions
+  environments or a team is refused, and a team-scoped grant never
+  carries it through its role. It is listed in a project's permissions
   (`GET .../projects/{project}/permissions`).
 
 ### Server
@@ -53,8 +56,13 @@ fixes.
   never a value) and `sync.move_planned`.
 - **Database schema version 13, rollback-safe** (compatible from 11): one
   new table, `sync_import_allowances`, and the approval tables accept the
-  approval of creating an import allowance. A 0.55.0 server still opens
-  the database; it never writes either.
+  approval of creating an import allowance, only for an organization and
+  from a dashboard session. A 0.55.0 server still opens the database; it
+  never writes either.
+- The release schema check classifies a new table constraint
+  `CHECK (x <> 'v' OR ...)` as a review item rather than a breaking change
+  when the same change adds `'v'` to `x`'s allowed values: it can refuse
+  only rows the previous release never writes.
 - Three new audit events: `sync.import_allowance_created`,
   `sync.import_allowance_revoked` and `sync.import_allowance_consumed`.
 

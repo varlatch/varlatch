@@ -89,6 +89,9 @@ type mapping struct {
 		Columns  map[string]string `json:"columns"`
 		Indexes  map[string]string `json:"indexes"`
 		Triggers map[string]string `json:"triggers"`
+		// Checks are named CHECK constraints, by table.name, on a table
+		// PostgreSQL has, that only Go's operations need.
+		Checks map[string]string `json:"checks"`
 	} `json:"added"`
 }
 
@@ -785,8 +788,9 @@ func TestMapping(t *testing.T) {
 			}
 		}
 		for c := range lt.checks {
-			if !usedChecks[name+"."+c] {
-				t.Errorf("CHECK %s on %s: no PostgreSQL constraint maps to it", c, name)
+			_, added := m.Added.Checks[name+"."+c]
+			if added == usedChecks[name+"."+c] {
+				t.Errorf("CHECK %s on %s: must be either mapped from a PostgreSQL constraint or listed as added, not both or neither", c, name)
 			}
 		}
 	}
@@ -833,6 +837,12 @@ func TestMapping(t *testing.T) {
 		_, added := m.Added.Triggers[name]
 		if added == usedTriggers[name] {
 			t.Errorf("trigger %s: must be either mapped from PostgreSQL or listed as added, not both or neither", name)
+		}
+	}
+	for name := range m.Added.Checks {
+		table, check, _ := strings.Cut(name, ".")
+		if lt := lite.tables[table]; lt == nil || lt.checks[check] == "" {
+			t.Errorf("CHECK %s: listed as added, but schema.sql has no such constraint", name)
 		}
 	}
 	for name := range m.Added.Triggers {

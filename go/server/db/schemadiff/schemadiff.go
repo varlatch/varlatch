@@ -15,7 +15,10 @@
 //   - review: a column's CHECK (x IN (...)) that only gains values, a new
 //     value in an existing enumeration, which is rollback-safe only if the
 //     previous release rejects the value or handles it safely (G6's writes
-//     of every new kind and the release checklist decide); a new column
+//     of every new kind and the release checklist decide); a new table
+//     constraint CHECK (x <> 'v' OR ...) where x's CHECK gains 'v' in the
+//     same change, which can refuse only rows holding the new value (the
+//     previous release cannot write one); a new column
 //     with REFERENCES on an existing table, which SQLite enforces for the
 //     previous release's deletes and updates too;
 //   - breaking: anything else removed, renamed or changed (a unique index
@@ -177,6 +180,7 @@ type schema struct {
 }
 
 func diffTable(a, b *table, add func(Class, string, string)) {
+	gained := map[string][]string{} // column -> values its CHECK (x IN (...)) gains
 	if a.options != b.options {
 		add(Breaking, "table "+a.name, fmt.Sprintf("its options changed from %q to %q", a.options, b.options))
 	}
@@ -188,6 +192,8 @@ func diffTable(a, b *table, add func(Class, string, string)) {
 			add(Breaking, "column "+a.name+"."+ca.name, "removed (or renamed)")
 		case ca.def != cb.def:
 			if widened(ca.toks, cb.toks) {
+				x, values := gainedValues(ca.toks, cb.toks)
+				gained[x] = append(gained[x], values...)
 				add(Review, "column "+a.name+"."+ca.name, "its CHECK (... IN (...)) gains values: the previous release must reject them or handle them safely")
 			} else {
 				add(Breaking, "column "+a.name+"."+ca.name, fmt.Sprintf("changed from %q to %q", ca.def, cb.def))
@@ -219,10 +225,69 @@ func diffTable(a, b *table, add func(Class, string, string)) {
 		}
 	}
 	for _, k := range keys(b.constraints) {
-		if !a.constraints[k] {
-			add(Breaking, "table "+a.name, "a new table constraint: "+k)
+		if a.constraints[k] {
+			continue
+		}
+		if x, v, ok := guardedByValue(k); ok && slices.Contains(gained[x], v) {
+			add(Review, "table "+a.name, "a new table constraint that can refuse only rows whose "+x+" is "+v+
+				", a value this change adds and the previous release never writes: "+k)
+			continue
+		}
+		add(Breaking, "table "+a.name, "a new table constraint: "+k)
+	}
+}
+
+// gainedValues is the column and the values a widened CHECK (x IN (...))
+// gains (widened has said it only gains).
+func gainedValues(older, newer []string) (string, []string) {
+	_, ca := checks(older)
+	_, cb := checks(newer)
+	x, out := "", []string{}
+	for i := range ca {
+		_, la, oka := inList(ca[i])
+		xb, lb, okb := inList(cb[i])
+		if !oka || !okb {
+			continue
+		}
+		x = xb
+		for _, v := range lb {
+			if !slices.Contains(la, v) {
+				out = append(out, v)
+			}
 		}
 	}
+	return x, out
+}
+
+// guardedByValue reads a table constraint [CONSTRAINT n] CHECK (x <> 'v' OR
+// ...): OR binds loosest, so the CHECK is true (or NULL) for every row
+// whose x is not 'v'. The OR must be the CHECK's own, and its parenthesis
+// the one that closes the constraint.
+func guardedByValue(constraint string) (string, string, bool) {
+	toks, err := tokenize(constraint)
+	if err != nil {
+		return "", "", false
+	}
+	if len(toks) > 2 && toks[0] == "constraint" {
+		toks = toks[2:]
+	}
+	if len(toks) < 8 || toks[0] != "check" || toks[1] != "(" || (toks[3] != "<>" && toks[3] != "!=") ||
+		!strings.HasPrefix(toks[4], "'") || toks[5] != "or" || toks[len(toks)-1] != ")" {
+		return "", "", false
+	}
+	depth := 0
+	for i, t := range toks[1:] {
+		switch t {
+		case "(":
+			depth++
+		case ")":
+			depth--
+			if depth == 0 && i != len(toks)-2 {
+				return "", "", false
+			}
+		}
+	}
+	return toks[2], toks[4], depth == 0
 }
 
 func load(ctx context.Context, ddl string) (*schema, error) {

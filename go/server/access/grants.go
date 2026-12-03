@@ -214,19 +214,24 @@ func requireOwnReferences(ctx context.Context, tx query.DBTX, organizationID str
 }
 
 // ScopedImportRefused is the refusal of a Grant of config.sync.import on
-// environments: the action is granted on an Organization or a Project,
-// since moving an app in creates its environment.
+// environments or a team: the action is granted on an Organization or a
+// Project, since moving an app in creates its environment, and a team's
+// Projects change without the Grant changing.
 func ScopedImportRefused() error {
 	return &domainerr.Error{Code: "VALIDATION_FAILED",
-		Message: authz.SyncImport + " is granted on an Organization or a Project, never on environments: moving an app in creates its environment",
+		Message: authz.SyncImport + " is granted on an Organization or a Project, never on environments or a team",
 		Details: jsvalue.Object{{Key: "reason", Value: "import-scope"}}}
 }
 
+// importScopeRefused is whether a Grant of the scope kind cannot hold
+// config.sync.import: any kind but organization and project.
+func importScopeRefused(kind string) bool { return kind != "organization" && kind != "project" }
+
 // CheckImportScope refuses a declaration that grants config.sync.import
-// with an environments scope, by its actions; refuseScopedImport also
-// looks at its role's.
+// with an environments or a team scope, by its actions; refuseScopedImport
+// also looks at its role's.
 func CheckImportScope(d Declaration) error {
-	if str(d.Scope, "kind") == "environments" && slices.Contains(d.Actions, authz.SyncImport) {
+	if importScopeRefused(str(d.Scope, "kind")) && slices.Contains(d.Actions, authz.SyncImport) {
 		return ScopedImportRefused()
 	}
 	return nil
@@ -234,10 +239,11 @@ func CheckImportScope(d Declaration) error {
 
 // refuseScopedImport is CheckImportScope, and the same for a live role of
 // the Organization that holds config.sync.import. Such a Grant would match
-// nothing (the evaluator decides the action on a Project only); it is
-// refused so that nobody believes otherwise.
+// nothing (the evaluator decides the action on an Organization or a
+// Project only, and leaves it out of a team's expansion); it is refused so
+// that nobody believes otherwise.
 func refuseScopedImport(ctx context.Context, tx query.DBTX, organizationID string, d Declaration) error {
-	if err := CheckImportScope(d); err != nil || str(d.Scope, "kind") != "environments" || !truthy(d.RoleID) {
+	if err := CheckImportScope(d); err != nil || !importScopeRefused(str(d.Scope, "kind")) || !truthy(d.RoleID) {
 		return err
 	}
 	role, err := query.New(tx).LiveRole(ctx, query.LiveRoleParams{ID: *d.RoleID, OrganizationID: organizationID})

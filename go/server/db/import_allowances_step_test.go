@@ -7,6 +7,7 @@ package db
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/varlatch/varlatch/go/server/db/schemadiff"
@@ -53,8 +54,18 @@ func TestVersion13AddsImportAllowancesRollbackSafe(t *testing.T) {
 	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
 		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
 	}
-	if changes, err := schemadiff.Diff(ctx, schemaBefore(t, v12Marker), schemaSQL); err != nil || schemadiff.Breaks(changes) {
+	changes, err := schemadiff.Diff(ctx, schemaBefore(t, v12Marker), schemaSQL)
+	if err != nil || schemadiff.Breaks(changes) {
 		t.Fatalf("version 13's change: %v, %v", changes, err)
+	}
+	guarded := 0
+	for _, c := range changes {
+		if c.Class == schemadiff.Review && strings.Contains(c.What, "can refuse only rows whose operation is 'sync.import_allowance.create'") {
+			guarded++
+		}
+	}
+	if guarded != 2 {
+		t.Fatalf("the operation's constraints: %v", changes)
 	}
 	count := func(q string) int {
 		t.Helper()
@@ -73,6 +84,20 @@ func TestVersion13AddsImportAllowancesRollbackSafe(t *testing.T) {
 	if count("SELECT compatible_from FROM schema_version") > 11 {
 		t.Fatal("schema 11's varlatchd would refuse it")
 	}
+	// The new operation is an Organization's, asked from a dashboard
+	// session; the other operations are as they were.
+	for _, bad := range []string{
+		"INSERT INTO approval_intents (id, credential_id, identity_id, auth_session_id, organization_id, operation, target, body_hash, query_hash, summary, origin, created_at, expires_at, poll_interval) " +
+			"VALUES ('apr_bad1', 'crd_a', 'idn_a', 'ses_a', NULL, 'sync.import_allowance.create', '{}', 'b', 'q', '{}', 'dashboard', 1, 2, 5)",
+		"INSERT INTO approval_intents (id, credential_id, identity_id, auth_session_id, organization_id, operation, target, body_hash, query_hash, summary, origin, created_at, expires_at, poll_interval) " +
+			"VALUES ('apr_bad2', 'crd_a', 'idn_a', NULL, 'org_a', 'sync.import_allowance.create', '{}', 'b', 'q', '{}', 'cli', 1, 2, 5)",
+	} {
+		if err := tryExec(older, bad); err == nil {
+			t.Errorf("accepted: %s", bad)
+		}
+	}
+	exec(t, older, "INSERT INTO approval_intents (id, credential_id, identity_id, auth_session_id, organization_id, operation, target, body_hash, query_hash, summary, origin, created_at, expires_at, poll_interval) "+
+		"VALUES ('apr_cli', 'crd_a', 'idn_a', NULL, 'org_a', 'connection.create', '{}', 'b', 'q', '{}', 'cli', 1, 2, 5)")
 	exec(t, older, intent("apr_new", "sync.import_allowance.create"), "DELETE FROM approval_intents WHERE id = 'apr_one'")
 	if count("SELECT count(*) FROM approval_intent_challenges") != 0 {
 		t.Fatal("the challenge does not go with its intent")

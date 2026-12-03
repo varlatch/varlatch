@@ -137,6 +137,10 @@ type Request struct {
 	// means the caller lost its authority to send, and the adapter stops,
 	// returning the outcomes it has. An error stops the call with it.
 	ShouldAbort func(context.Context) (bool, error)
+	// BeforeRead is checked before each request of a move read
+	// (ReadCoolifyMove), its retry included: an error stops the read with
+	// it, and nothing more is sent. Nil checks nothing.
+	BeforeRead func(context.Context) error
 	// OnCredentialExpiry is called when the platform says when the
 	// credential expires (GitHub, for personal access tokens), as an ISO
 	// 8601 instant.

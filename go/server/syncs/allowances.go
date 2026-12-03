@@ -66,6 +66,10 @@ type AllowanceInput struct {
 // "tailnet:" and the Requirements (id@version, sorted) that condition it.
 const always = "always"
 
+// tailnetMode prefixes a mode conditioned on Tailnet Requirements: their
+// ids and versions, sorted, comma-separated ("tailnet:req_1@2,req_3@1").
+const tailnetMode = "tailnet:"
+
 // audienceIdentity is one identity's access to a new environment of the
 // allowance's Project and tier: reveal (secret.reveal), use (secret.use,
 // through runs or a broker) and sync (config.sync.manage, a standing
@@ -125,7 +129,7 @@ func ComputeAudience(ctx context.Context, db query.DBTX, organizationID, project
 					conditions = append(conditions, fmt.Sprintf("%s@%d", o.RequirementID, v))
 				}
 				slices.Sort(conditions)
-				return "tailnet:" + strings.Join(conditions, ",")
+				return tailnetMode + strings.Join(conditions, ",")
 			}
 			return ""
 		}
@@ -165,8 +169,26 @@ func (a Audience) Digest() string {
 }
 
 // covers is whether an approved access mode covers the mode now: none now,
-// or approved unconditionally, or under exactly the same Requirements.
-func covers(approved, now string) bool { return now == "" || approved == always || approved == now }
+// or approved unconditionally, or conditioned now on every Requirement it
+// was approved under, at the same version (more conditions only narrow
+// it). An approved Requirement gone or at another version does not.
+func covers(approved, now string) bool {
+	if now == "" || approved == always || approved == now {
+		return true
+	}
+	a, aok := strings.CutPrefix(approved, tailnetMode)
+	n, nok := strings.CutPrefix(now, tailnetMode)
+	if !aok || !nok {
+		return false
+	}
+	held := strings.Split(n, ",")
+	for _, condition := range strings.Split(a, ",") {
+		if !slices.Contains(held, condition) {
+			return false
+		}
+	}
+	return true
+}
 
 // widenedBy is how many identities the audience now reaches beyond the
 // approved one: an identity it did not have, a new access mode for one, or
@@ -337,10 +359,26 @@ func DashboardOnly(p *auth.Principal, what string) error {
 		Details: jsvalue.Object{{Key: "reason", Value: "dashboard-only"}}}
 }
 
-// CreateAllowance creates an import allowance: an Organization admin's
-// (the plan's authority on the admin path), from a dashboard session only,
-// always with a step-up approval bound to the Connection, the application,
-// the Project, the environment's name and tier and the audience the admin
+// adminOnly refuses anyone without a live admin membership of the
+// Organization: an allowance is an admin's, whatever Grants give someone
+// the plan's actions.
+func adminOnly(ctx context.Context, db query.DBTX, organizationID, identityID string) error {
+	role, err := authz.OrgRole(ctx, db, organizationID, identityID)
+	if err != nil {
+		return err
+	}
+	if role == authz.Admin {
+		return nil
+	}
+	return &domainerr.Error{Code: "PERMISSION_DENIED",
+		Message: "Only an Organization admin can create an import allowance",
+		Details: jsvalue.Object{{Key: "reason", Value: "admin-only"}}}
+}
+
+// CreateAllowance creates an import allowance: a live Organization
+// admin's, with the plan's authority on the admin path, from a dashboard
+// session only, always with a step-up approval bound to the Connection,
+// the application, the Project, the environment's name and tier and the audience the admin
 // is shown. Without an approval it answers *auth.ApprovalNeeded (the
 // routes then ask for one); with one, it consumes it and creates the
 // allowance in the same job. Nothing is asked of Coolify.
@@ -389,6 +427,11 @@ func (s *Service) CreateAllowance(ctx context.Context, req Request, org authz.Or
 			return err
 		}
 		if err := decideAll(ctx, tx, req, authority); err != nil {
+			return err
+		}
+		// A live admin membership, in the job that asks for the approval
+		// and again in the one that consumes it.
+		if err := adminOnly(ctx, tx, org.ID, actor); err != nil {
 			return err
 		}
 		conn, err := usableConnection(ctx, tx, org.ID, c.connectionID)
@@ -471,7 +514,8 @@ func (s *Service) CreateAllowance(ctx context.Context, req Request, org authz.Or
 }
 
 // allowanceSummary is what the admin reads before approving: the
-// application, where it moves, who could reveal, use or sync what it
+// application, where it moves, the standing Sync Target the move leaves
+// pushing to the application, who could reveal, use or sync what it
 // moves, and that the allowance is one move within 30 days.
 func allowanceSummary(connection, app, project string, in AllowanceInput, a Audience) auth.ApprovalSummary {
 	to := func(s string) *string { return &s }
@@ -502,6 +546,8 @@ func allowanceSummary(connection, app, project string, in AllowanceInput, a Audi
 			{Field: "connection", To: to(connection)},
 			{Field: "application", To: to(app)},
 			{Field: "environment", To: to(in.EnvironmentName + " (" + in.EnvironmentTier + ", new)")},
+			{Field: "standing Sync Target", To: to("after the move, a Sync Target that stays and pushes this environment's values to " +
+				app + " through " + connection + ", writing over its variables, until someone removes it"), Loosens: true},
 			{Field: "may reveal the moved Secrets", To: who(func(i audienceIdentity) string { return i.Reveal }), Loosens: true},
 			{Field: "may use them in runs or through a broker", To: who(func(i audienceIdentity) string { return i.Use }), Loosens: true},
 			{Field: "may manage its Sync Target", To: who(func(i audienceIdentity) string { return i.Sync }), Loosens: true},

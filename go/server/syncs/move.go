@@ -171,18 +171,13 @@ func (s *Service) PlanMove(ctx context.Context, req Request, org authz.Organizat
 	if allowanceID != "" {
 		authority, action = ImportAuthority(org.ID, in.ProjectID), authz.SyncImport
 	}
-	// The checks the snapshot and the final job make alike: the Project
-	// live, the requester's authority, on a member's path the allowance
-	// check and its audience, the Connection usable, the name free, the
-	// application not claimed by a Target.
-	checks := func(ctx context.Context, db query.DBTX) error {
-		if err := write.CheckLive(ctx, db, write.Scope{OrganizationID: org.ID, ProjectID: in.ProjectID}); err != nil {
-			return err
-		}
-		if err := decideAll(ctx, db, req, authority); err != nil {
-			return err
-		}
-		if allowanceID != "" {
+	// On a member's path, the allowance: open, this Project's, for this
+	// destination, its audience no wider than approved. Checked in the
+	// snapshot, before each request of the read and its retry, and in the
+	// final job.
+	var allowanceOpen func(ctx context.Context, db query.DBTX) error
+	if allowanceID != "" {
+		allowanceOpen = func(ctx context.Context, db query.DBTX) error {
 			a, err := CheckAllowance(ctx, db, org.ID, allowanceID, in.ProjectID, s.now().UnixMicro())
 			if err != nil {
 				return err
@@ -190,7 +185,22 @@ func (s *Service) PlanMove(ctx context.Context, req Request, org authz.Organizat
 			if a.CanonicalDestination != canonical {
 				return moveRefused("connection-changed")
 			}
-			if err := CheckAllowanceAudience(ctx, db, a); err != nil {
+			return CheckAllowanceAudience(ctx, db, a)
+		}
+	}
+	// The checks the snapshot and the final job make alike: the Project
+	// live, the requester's authority, on a member's path the allowance,
+	// the Connection usable, the name free, the application not claimed by
+	// a Target.
+	checks := func(ctx context.Context, db query.DBTX) error {
+		if err := write.CheckLive(ctx, db, write.Scope{OrganizationID: org.ID, ProjectID: in.ProjectID}); err != nil {
+			return err
+		}
+		if err := decideAll(ctx, db, req, authority); err != nil {
+			return err
+		}
+		if allowanceOpen != nil {
+			if err := allowanceOpen(ctx, db); err != nil {
 				return err
 			}
 		}
@@ -214,9 +224,13 @@ func (s *Service) PlanMove(ctx context.Context, req Request, org authz.Organizat
 		},
 		Call: func(ctx context.Context) (moveRead, error) {
 			client := s.clientFor(org.ID, c.connectionID, outbound.SyncCheck)
-			read, err := vsync.ReadCoolifyMove(ctx, &vsync.Request{
+			read := &vsync.Request{
 				BaseIdentity: c.baseIdentity, Destination: dest.Fields, Credential: r.credential, CredentialKind: vsync.Token, Client: client,
-			}, true)
+			}
+			if allowanceOpen != nil {
+				read.BeforeRead = func(ctx context.Context) error { return allowanceOpen(ctx, s.store().Reader()) }
+			}
+			got, err := vsync.ReadCoolifyMove(ctx, read, true)
 			var failed *vsync.MoveReadError
 			if errors.As(err, &failed) {
 				return moveRead{failed: failed, r: r}, nil
@@ -224,7 +238,7 @@ func (s *Service) PlanMove(ctx context.Context, req Request, org authz.Organizat
 			if err != nil {
 				return moveRead{}, err
 			}
-			return moveRead{read: read, r: r}, nil
+			return moveRead{read: got, r: r}, nil
 		},
 		Final: func(ctx context.Context, tx *storage.Tx, got moveRead) (moveOutcome, error) {
 			if err := checks(ctx, tx); err != nil {
