@@ -229,6 +229,8 @@ export function targetOptions(t: SyncTarget): string[] {
   if (t.destination.buildTime === "true") out.push("build-time keys");
   if (t.destination.buildTime === "false") out.push("runtime-only keys");
   if (t.destination.platformExpands) out.push(`Coolify resolves ${t.destination.platformExpands.split(",").join(", ")}`);
+  if (t.destination.runtimeOnly) out.push(`runtime only: ${t.destination.runtimeOnly.split(",").join(", ")}`);
+  if (t.destination.buildOnly) out.push(`build only: ${t.destination.buildOnly.split(",").join(", ")}`);
   return out;
 }
 
