@@ -32,6 +32,7 @@ import {
   actionLabel,
   grantSentence,
   permissionPhrase,
+  refusesImportScope,
   scopeParts,
   type SubjectKind,
 } from "./model";
@@ -139,7 +140,8 @@ export function GrantsTab({ org }: { org: string }) {
     },
     onError: (err) => toast.error("Could not create the grant", { description: failureMessage(err) }),
   });
-  const ready = chosenSubject !== "" && grantScope !== null && effectiveActions.length > 0;
+  const importScopeRefused = refusesImportScope(effectiveActions, grantScope);
+  const ready = chosenSubject !== "" && grantScope !== null && effectiveActions.length > 0 && !importScopeRefused;
 
   const all = (grants.data?.items ?? []) as Grant[];
   const grouped = useMemo(() => {
@@ -257,6 +259,12 @@ export function GrantsTab({ org }: { org: string }) {
             })}
             {projectEnvs.length === 0 && <span className="text-[13px] text-muted">This project has no environments yet.</span>}
           </div>
+        )}
+        {importScopeRefused && (
+          <p className="mt-3 text-[13px] text-warn" data-testid="grant-import-scope">
+            Move apps in is granted on the whole organization or on all environments of a project, since a move creates its environment.
+            Choose one of those, or leave Move apps in out.
+          </p>
         )}
         <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-muted">
           <span>

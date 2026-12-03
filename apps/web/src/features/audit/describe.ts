@@ -132,6 +132,7 @@ export const ACTION_LABELS: Record<string, string> = {
   "policy.manage": "Manage access",
   "audit.read": "Read the audit log",
   "config.sync.manage": "Manage integrations",
+  "config.sync.import": "Move apps in",
 };
 
 const PLATFORM_LABELS: Record<string, string> = {
@@ -733,6 +734,58 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
                 : []),
         ],
       };
+    case "sync.platform_values_read": {
+      // Moving an app in: Coolify's variables read with a Connection's
+      // credential. Counts only, never a value.
+      const rows = typeof m.rows === "number" ? m.rows : null;
+      const failed = str(m.outcome) === "failed";
+      return {
+        icon: "eye",
+        title: "Platform values read",
+        segments: [
+          failed ? "tried to read the variables of " : `read ${rows === null ? "the" : plural(rows, "variable")} of `,
+          { kind: "mono", text: str(m.destination) ?? "an application" },
+          " in Coolify",
+          ...(names.connection(str(r.connectionId)) ? [" through ", { kind: "name" as const, text: names.connection(str(r.connectionId))! }] : []),
+          ...inPlace(r, names, "to move into"),
+          ...(failed && str(m.reason) ? [`: ${str(m.reason)!.replace(/-/g, " ")}`] : []),
+        ],
+      };
+    }
+    case "sync.move_planned": {
+      const adopted = typeof m.adopted === "number" ? m.adopted : 0;
+      const excluded = typeof m.excluded === "number" ? m.excluded : 0;
+      return {
+        icon: "layers",
+        title: "Move planned",
+        segments: [
+          "planned moving ",
+          { kind: "mono", text: str(m.destination) ?? "a Coolify application" },
+          " into ",
+          ...(str(m.environmentName) ? [{ kind: "mono" as const, text: str(m.environmentName)! }, " of "] : []),
+          names.project(str(r.projectId)) ? { kind: "place", text: names.project(str(r.projectId))! } : "a project",
+          `: ${adopted} to take over, ${excluded} left in Coolify`,
+          ...(str(r.allowanceId) ? [", through an import allowance"] : []),
+        ],
+      };
+    }
+    case "sync.import_allowance_created":
+      return {
+        icon: "shield",
+        title: "Import allowance created",
+        segments: [
+          "allowed moving ",
+          { kind: "mono", text: str(m.applicationUuid) ?? "a Coolify application" },
+          " into ",
+          ...(str(m.environmentName) ? [{ kind: "mono" as const, text: str(m.environmentName)! }, " of "] : []),
+          names.project(str(r.projectId)) ? { kind: "place", text: names.project(str(r.projectId))! } : "a project",
+          " once",
+        ],
+      };
+    case "sync.import_allowance_revoked":
+      return { icon: "trash", title: "Import allowance revoked", segments: ["revoked an import allowance", ...inPlace(r, names, "for")] };
+    case "sync.import_allowance_consumed":
+      return { icon: "check", title: "Import allowance used", segments: ["used an import allowance", ...inPlace(r, names, "for")] };
     case "sync.target_created":
       return { icon: "upload", title: "Integration added", segments: ["added an integration", ...inPlace(r, names, "from"), ...(str(m.destination) ? [" to ", { kind: "mono" as const, text: str(m.destination)! }] : [])] };
     case "sync.target_updated":

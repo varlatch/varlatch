@@ -32,6 +32,57 @@ const event = (over: Partial<AuditEventLike>): AuditEventLike => ({
 const sentence = (e: AuditEventLike, n = names) => segmentsText(describeEvent(e, n).segments);
 
 describe("describeEvent", () => {
+  it("describes moving an app in: the read, the plan and import allowances, with counts and never a value", () => {
+    const moveNames: NameResolver = { ...names, connection: (id) => (id === "pcn_c" ? "prod coolify" : undefined) };
+    const resource = { connectionId: "pcn_c", projectId: "prj_api", moveId: "smv_1" };
+    expect(
+      sentence(
+        event({
+          eventType: "sync.platform_values_read",
+          resource,
+          metadata: { purpose: "move-plan", platform: "coolify", destination: "k4s8w0c0o4kw", outcome: "read", rows: 12, previewRows: 2 },
+        }),
+        moveNames,
+      ),
+    ).toBe("read 12 variables of k4s8w0c0o4kw in Coolify through prod coolify to move into api");
+    expect(
+      sentence(
+        event({
+          eventType: "sync.platform_values_read",
+          resource,
+          metadata: { destination: "k4s8w0c0o4kw", outcome: "failed", step: "envs", reason: "token-rejected" },
+        }),
+        moveNames,
+      ),
+    ).toBe("tried to read the variables of k4s8w0c0o4kw in Coolify through prod coolify to move into api: token rejected");
+    expect(
+      sentence(
+        event({
+          eventType: "sync.move_planned",
+          resource: { ...resource, allowanceId: "sia_1" },
+          metadata: { destination: "k4s8w0c0o4kw", environmentName: "production", adopted: 9, excluded: 3 },
+        }),
+        moveNames,
+      ),
+    ).toBe("planned moving k4s8w0c0o4kw into production of api: 9 to take over, 3 left in Coolify, through an import allowance");
+    expect(
+      sentence(
+        event({
+          eventType: "sync.import_allowance_created",
+          resource: { allowanceId: "sia_1", connectionId: "pcn_c", projectId: "prj_api" },
+          metadata: { applicationUuid: "k4s8w0c0o4kw", environmentName: "production", environmentTier: "production" },
+        }),
+        moveNames,
+      ),
+    ).toBe("allowed moving k4s8w0c0o4kw into production of api once");
+    expect(sentence(event({ eventType: "sync.import_allowance_revoked", resource: { allowanceId: "sia_1", projectId: "prj_api" } }))).toBe(
+      "revoked an import allowance for api",
+    );
+    expect(sentence(event({ eventType: "sync.import_allowance_consumed", resource: { allowanceId: "sia_1", projectId: "prj_api" } }))).toBe(
+      "used an import allowance for api",
+    );
+  });
+
   it("says which group an invitation's acceptance skipped, and why", () => {
     const groupNames: NameResolver = { ...names, group: (id) => (id === "grp_1" ? "Backend" : undefined) };
     const skipped = (reason: string) =>

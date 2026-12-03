@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { useMemo, useState } from "react";
+import { useQueries } from "@tanstack/react-query";
+import { ShieldCheck } from "lucide-react";
+import type { ImportAllowance, PlatformConnection } from "@varlatch/protocol";
+import { useSession } from "../../lib/session";
+import { Drawer } from "../../components/Drawer";
+import { Button } from "../../components/ui";
+import { useIdentities } from "../access/shared";
+import { useProjects } from "../projects/hooks";
+import { AllowanceList } from "./AllowanceList";
+import { ImportAllowanceDialog } from "./MoveDialogs";
+import { moveKeys } from "./model";
+
+/**
+ * The import allowances of each Coolify Connection, by Connection ID. A
+ * Connection whose list did not load (an older server, no permission) has
+ * no entry, so its card shows nothing about allowances.
+ */
+export function useConnectionAllowances(org: string, connections: PlatformConnection[], enabled: boolean): Map<string, ImportAllowance[]> {
+  const { api } = useSession();
+  const coolify = connections.filter((c) => c.platform === "coolify");
+  const queries = useQueries({
+    queries: coolify.map((c) => ({
+      queryKey: moveKeys.connectionAllowances(org, c.id),
+      queryFn: ({ signal }: { signal: AbortSignal }) => api.listConnectionImportAllowances(org, c.id, { signal }),
+      enabled,
+      retry: false,
+    })),
+  });
+  const stamp = queries.map((q) => `${q.status}:${q.dataUpdatedAt}`).join(",");
+  return useMemo(() => {
+    const map = new Map<string, ImportAllowance[]>();
+    coolify.forEach((c, i) => {
+      const q = queries[i];
+      if (q?.isSuccess) map.set(c.id, q.data.items);
+    });
+    return map;
+    // `queries` is a fresh array each render; `stamp` says when one changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stamp, coolify.map((c) => c.id).join(",")]);
+}
+
+/** One line on a Coolify Connection's card: its open import allowances. */
+export function ConnectionAllowancesLine({ items, onOpen, connectionId }: { items: ImportAllowance[]; onOpen: () => void; connectionId: string }) {
+  const open = items.filter((a) => a.state === "open").length;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      data-testid={`connection-allowances-${connectionId}`}
+      className="flex w-full cursor-pointer items-center gap-2 border-t border-bd px-5 py-2.5 text-left text-[13px] text-muted hover:bg-hover hover:text-fg"
+    >
+      <ShieldCheck size={14} />
+      <span className="flex-1">
+        {open === 0 ? "No open import allowance" : `${open} open import allowance${open === 1 ? "" : "s"}`}
+        {items.length > open ? `, ${items.length - open} past` : ""}
+      </span>
+      <span className="text-xs">View</span>
+    </button>
+  );
+}
+
+/**
+ * A Coolify Connection's import allowances, in a drawer: every state,
+ * revocable while open, and an Organization admin creates one here for
+ * any project.
+ */
+export function ConnectionAllowancesDrawer({
+  org,
+  connection,
+  items,
+  environmentNamesOf,
+  canCreate,
+  onClose,
+}: {
+  org: string;
+  connection: PlatformConnection;
+  items: ImportAllowance[];
+  environmentNamesOf: (slug: string) => readonly string[];
+  /** An Organization admin, not frozen. */
+  canCreate: boolean;
+  onClose: () => void;
+}) {
+  const [creating, setCreating] = useState(false);
+  const identities = useIdentities(org);
+  const projects = useProjects(org).data?.items ?? [];
+  const projectById = new Map(projects.map((p) => [p.id, p]));
+  return (
+    <>
+      <Drawer
+        open={!creating}
+        onClose={onClose}
+        width="w-[640px]"
+        title="Import allowances"
+        subtitle={`Moves members may make from ${connection.name}, once each, within 30 days.`}
+        data-testid="connection-allowances-drawer"
+        footer={
+          canCreate ? (
+            <Button variant="primary" icon={<ShieldCheck size={15} />} data-testid="connection-new-allowance" onClick={() => setCreating(true)}>
+              Allow a member to move an app in…
+            </Button>
+          ) : undefined
+        }
+      >
+        {items.length === 0 ? (
+          <p className="text-[13px] text-muted" data-testid="connection-allowances-empty">
+            None yet. An allowance lets a member who holds Move apps in on a project move one application from this connection into it.
+          </p>
+        ) : (
+          <AllowanceList
+            org={org}
+            data-testid="connection-allowances-list"
+            items={items}
+            projectOf={(id) => projectById.get(id)}
+            showProject
+            identityName={(id) => identities.data?.items.find((i) => i.id === id)?.name}
+            canRevoke
+          />
+        )}
+      </Drawer>
+      {creating && (
+        <ImportAllowanceDialog
+          org={org}
+          projects={projects}
+          connections={[connection]}
+          fixedConnectionId={connection.id}
+          environmentNamesOf={environmentNamesOf}
+          onClose={() => setCreating(false)}
+        />
+      )}
+    </>
+  );
+}

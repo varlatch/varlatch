@@ -49,6 +49,10 @@ fixes.
   `operation` enum gains `sync.import_allowance.create`: both were closed
   enums, so a client generated from the earlier document that rejects
   unknown values needs regenerating.
+- The TypeScript SDK adds `planMove`, `getMove`,
+  `listProjectImportAllowances`, `listConnectionImportAllowances`,
+  `createImportAllowance` and `revokeImportAllowance`, and exports
+  `SyncMove`, `SyncMoveRow` and `ImportAllowance`.
 
 ### Server
 
@@ -86,6 +90,41 @@ fixes.
   host name is printed in its ASCII (Punycode) form, the form the proxy
   matches, and `varlatch migrate`'s checks of the address ask for that same
   host.
+
+### Dashboard
+
+- A project's Integrations tab has "Move an app in": someone with
+  `config.sync.manage` on the organization and `project.manage` on the
+  project picks a Coolify connection, the application (from the list the
+  connection's token can see, or typed) and the new environment's name
+  and tier, and plans the move. The plan opens on its own page, readable
+  for 30 days: what will be taken over as Secrets (with each one's build
+  and runtime exposure, and whether Coolify resolves it), and what stays
+  in Coolify and why (empty, null, withheld from the token, locked, set by
+  Coolify, and the other reasons), never a value. Variables withheld from
+  the token come with how to make them readable: give the token Coolify's
+  Read sensitive permission and replace the connection's credential. When
+  nothing qualifies, or Coolify cannot be read or is not 4.7, the dialog
+  says so in words. Reviewing and handing a move over are not in the
+  dashboard yet.
+- Import allowances: an organization admin allows a member to move one
+  application into a project, from the project's Integrations tab or a
+  Coolify connection's card on Connections, approving with a passkey (the
+  approval names who could reveal, use or sync the moved Secrets). Both
+  places list allowances in every state (open, used, revoked, expired)
+  with their expiry and the approved audience, by identity for an admin,
+  and an admin revokes an open one. A member holding "Move apps in" on the
+  project sees its allowances and plans with one; a refusal because more
+  people could now reach the values than were approved, or because the
+  allowance was used, revoked or expired, is explained.
+- Access: the new action `config.sync.import` reads "Move apps in" (group
+  Sync), with a "Move apps in" preset (`project.read`, `environment.read`,
+  `config.metadata.read`, `config.sync.import`). Chosen, or through a
+  role holding it, on environments or a team's projects, the grant form
+  says the server refuses that scope and does not send it.
+- The audit log describes `sync.platform_values_read`,
+  `sync.move_planned`, `sync.import_allowance_created`,
+  `sync.import_allowance_revoked` and `sync.import_allowance_consumed`.
 
 ## 0.56.0 (2026-12-03)
 

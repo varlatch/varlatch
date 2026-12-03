@@ -77,6 +77,12 @@ export const PRESETS: { key: string; label: string; hint: string; actions: strin
       "secret.reveal",
     ],
   },
+  {
+    key: "move-apps-in",
+    label: "Move apps in",
+    hint: "Move an application an admin allowed into a project; item names only, no values",
+    actions: ["project.read", "environment.read", "config.metadata.read", "config.sync.import"],
+  },
 ];
 
 export const ALL_ACTIONS = [
@@ -103,6 +109,7 @@ export const ALL_ACTIONS = [
   "policy.manage",
   "audit.read",
   "config.sync.manage",
+  "config.sync.import",
 ];
 
 /**

@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, Undo2 } from "lucide-react";
+import type { ImportAllowance, Project, Tier } from "@varlatch/protocol";
+import { useSession } from "../../lib/session";
+import { formatDate, timeAgo, timeUntil, useNow } from "../../lib/time";
+import { Badge, Button, Mono, Status, TierChip, cn } from "../../components/ui";
+import { useConfirm } from "../../components/Dialog";
+import { useToast } from "../../components/Toast";
+import { errorMessage } from "../../shell/Shell";
+import { KIND_LABEL } from "../access/model";
+import { ALLOWANCE_STATE, audienceSummary, moveKeys, sortAllowances } from "./model";
+
+type Access = "always" | "tailnet" | null;
+
+function accessWord(mode: Access): string | null {
+  if (mode === "always") return "yes";
+  if (mode === "tailnet") return "on the tailnet";
+  return null;
+}
+
+/**
+ * Import allowances in every state, open ones first. An admin revokes an
+ * open one; a member who holds Move apps in plans the move it allows. The
+ * audience is the one the admin approved: by identity for an admin,
+ * counts only for a member.
+ */
+export function AllowanceList({
+  org,
+  items,
+  projectOf,
+  connectionName,
+  showProject = false,
+  showConnection = false,
+  identityName,
+  canRevoke,
+  onPlan,
+  planningId,
+  "data-testid": testId,
+}: {
+  org: string;
+  items: ImportAllowance[];
+  projectOf: (id: string) => Project | undefined;
+  connectionName?: ((id: string) => string | undefined) | undefined;
+  showProject?: boolean;
+  showConnection?: boolean;
+  identityName?: ((id: string) => string | undefined) | undefined;
+  canRevoke: boolean;
+  /** Plan the move an open allowance allows (a member's path). */
+  onPlan?: ((allowance: ImportAllowance) => void) | undefined;
+  planningId?: string | null | undefined;
+  "data-testid"?: string;
+}) {
+  const now = useNow();
+  const sorted = sortAllowances(items);
+  return (
+    <ul className="divide-y divide-bd rounded-lg border border-bd" data-testid={testId}>
+      {sorted.map((a) => (
+        <AllowanceRow
+          key={a.id}
+          org={org}
+          allowance={a}
+          project={projectOf(a.projectId)}
+          connection={connectionName?.(a.connectionId)}
+          showProject={showProject}
+          showConnection={showConnection}
+          creator={identityName?.(a.createdBy)}
+          canRevoke={canRevoke}
+          onPlan={onPlan}
+          planning={planningId === a.id}
+          now={now}
+        />
+      ))}
+    </ul>
+  );
+}
+
+function AllowanceRow({
+  org,
+  allowance: a,
+  project,
+  connection,
+  showProject,
+  showConnection,
+  creator,
+  canRevoke,
+  onPlan,
+  planning,
+  now,
+}: {
+  org: string;
+  allowance: ImportAllowance;
+  project: Project | undefined;
+  connection: string | undefined;
+  showProject: boolean;
+  showConnection: boolean;
+  creator: string | undefined;
+  canRevoke: boolean;
+  onPlan: ((allowance: ImportAllowance) => void) | undefined;
+  planning: boolean;
+  now: number;
+}) {
+  const { api } = useSession();
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const [showAudience, setShowAudience] = useState(false);
+  const state = ALLOWANCE_STATE[a.state] ?? { label: a.state, tone: "muted" as const };
+  const open = a.state === "open";
+  const revoke = useMutation({
+    mutationFn: () => api.revokeImportAllowance(org, project?.slug ?? a.projectId, a.id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: moveKeys.all(org) });
+      toast.success("Import allowance revoked", { description: `${project?.slug ?? "the project"} / ${a.environmentName}` });
+    },
+    onError: (err) => {
+      void qc.invalidateQueries({ queryKey: moveKeys.all(org) });
+      toast.error("Could not revoke the import allowance", { description: errorMessage(err) });
+    },
+  });
+  const askRevoke = async () => {
+    const ok = await confirm({
+      title: "Revoke this import allowance?",
+      tone: "danger",
+      confirmLabel: "Revoke",
+      description: "Nobody can plan this move with it any more. A move needs a new allowance afterwards.",
+    });
+    if (ok) revoke.mutate();
+  };
+  const identities = a.audience.identities ?? [];
+  const when =
+    a.state === "open"
+      ? `expires ${timeUntil(a.expiresAt, now)} (${formatDate(a.expiresAt)})`
+      : a.state === "consumed"
+        ? `used ${timeAgo(a.consumedAt, now)}`
+        : a.state === "revoked"
+          ? `revoked ${timeAgo(a.revokedAt, now)}`
+          : `expired ${formatDate(a.expiresAt)}`;
+  return (
+    <li className="px-4 py-3" data-allowance={a.id} data-state={a.state}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Status tone={state.tone}>{state.label}</Status>
+        <span className="inline-flex min-w-0 items-center gap-1.5 text-[13px]">
+          {showProject && <Mono className="text-fg">{project?.slug ?? "a project"} /</Mono>}
+          <Mono className="text-fg">{a.environmentName}</Mono>
+          <TierChip tier={a.environmentTier as Tier} />
+        </span>
+        <span className="min-w-0 truncate text-xs text-muted" title={a.applicationUuid}>
+          from <Mono>{a.applicationUuid}</Mono>
+          {showConnection && connection && <> through {connection}</>}
+        </span>
+        <span className="flex-1" />
+        <span className={cn("text-xs", open ? "text-fg" : "text-muted")}>{when}</span>
+        {open && onPlan && (
+          <Button size="sm" variant="primary" data-testid={`plan-with-${a.id}`} loading={planning} onClick={() => onPlan(a)}>
+            Plan this move
+          </Button>
+        )}
+        {open && canRevoke && (
+          <Button size="sm" variant="danger" icon={<Undo2 size={13} />} data-testid={`revoke-allowance-${a.id}`} loading={revoke.isPending} onClick={() => void askRevoke()}>
+            Revoke
+          </Button>
+        )}
+      </div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+        <span data-testid={`allowance-audience-${a.id}`}>Approved audience: {audienceSummary(a.audience)}</span>
+        {identities.length > 0 && (
+          <button
+            type="button"
+            className="inline-flex cursor-pointer items-center gap-1 text-fg hover:text-accent"
+            aria-expanded={showAudience}
+            onClick={() => setShowAudience((v) => !v)}
+          >
+            {showAudience ? "Hide who" : "Show who"}
+            <ChevronDown size={12} className={cn("transition-transform", showAudience && "rotate-180")} />
+          </button>
+        )}
+        <span>
+          created {timeAgo(a.createdAt, now)}
+          {creator ? ` by ${creator}` : ""}
+        </span>
+      </div>
+      {showAudience && identities.length > 0 && (
+        <table className="mt-2 w-full text-xs" data-testid={`allowance-identities-${a.id}`}>
+          <thead>
+            <tr className="text-left text-muted">
+              <th className="py-1 font-medium">Who</th>
+              <th className="py-1 font-medium">Reveal</th>
+              <th className="py-1 font-medium">Use</th>
+              <th className="py-1 font-medium">Manage the integration</th>
+            </tr>
+          </thead>
+          <tbody>
+            {identities.map((i) => (
+              <tr key={i.id} className="border-t border-bd">
+                <td className="py-1 pr-2 text-fg">
+                  {i.name} {i.kind !== "human" && <Badge>{KIND_LABEL[i.kind] ?? i.kind}</Badge>}
+                </td>
+                <td className="py-1 pr-2">{accessWord(i.reveal as Access) ?? "no"}</td>
+                <td className="py-1 pr-2">{accessWord(i.use as Access) ?? "no"}</td>
+                <td className="py-1">{accessWord(i.sync as Access) ?? "no"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </li>
+  );
+}

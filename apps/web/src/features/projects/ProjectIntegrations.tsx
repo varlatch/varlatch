@@ -11,6 +11,8 @@ import { connectionsKey } from "../sync/keys";
 import { TargetCard } from "../sync/TargetCard";
 import { keys, useProjectContext } from "./hooks";
 import { refetchWhileRunning } from "../sync/status";
+import { ProjectMoves } from "../moves/ProjectMoves";
+import { moveKeys } from "../moves/model";
 
 /**
  * Project Integrations: every sync target of the project, grouped by
@@ -21,7 +23,7 @@ export function ProjectIntegrations() {
   const { org, project, environments } = useProjectContext();
   const { api } = useSession();
   const qc = useQueryClient();
-  useOrgRealtime(org, ["sync"], [keys.orgSyncTargets(org), connectionsKey(org)]);
+  useOrgRealtime(org, ["sync"], [keys.orgSyncTargets(org), connectionsKey(org), moveKeys.all(org)]);
   const targets = useQuery({
     queryKey: keys.orgSyncTargets(org),
     queryFn: () => api.listOrgSyncTargets(org),
@@ -53,15 +55,23 @@ export function ProjectIntegrations() {
     );
   }
 
+  // Moving an app in: shown above the integrations once the server lists
+  // the project's import allowances to the caller (a member holding "Move
+  // apps in" sees it even without access to the integrations).
+  const moves = <ProjectMoves org={org} project={project} environments={environments} connections={connections.data?.items} />;
+
   if (targetsDenied) {
     return (
-      <div className="rounded-xl border border-bd bg-raised">
-        <EmptyState
-          data-testid="project-integrations-denied"
-          icon={<Lock size={20} />}
-          title="You do not have access to see integrations"
-          description="Integrations need the config.sync.manage permission. Ask an admin of this organization if you need it."
-        />
+      <div className="space-y-6">
+        {moves}
+        <div className="rounded-xl border border-bd bg-raised">
+          <EmptyState
+            data-testid="project-integrations-denied"
+            icon={<Lock size={20} />}
+            title="You do not have access to see integrations"
+            description="Integrations need the config.sync.manage permission. Ask an admin of this organization if you need it."
+          />
+        </div>
       </div>
     );
   }
@@ -69,28 +79,32 @@ export function ProjectIntegrations() {
   if (mine.length === 0) {
     const first = environments.find((e) => e.tier === "production") ?? environments[0];
     return (
-      <div className="rounded-xl border border-dashed border-bd" data-testid="project-integrations-empty">
-        <EmptyState
-          icon={<Upload size={20} />}
-          title="No integrations in this project"
-          description="Integrations push one environment's values to GitHub Actions, Coolify or Convex. Add one from that environment's Integrations tab."
-          actions={
-            first ? (
-              <Link
-                to={`${base}/${encodeURIComponent(first.name)}/integrations`}
-                className="inline-flex h-8 items-center gap-2 rounded-md border border-bd bg-raised px-3 text-sm text-fg hover:border-bd-strong hover:bg-hover"
-              >
-                Open <span className="font-mono">{first.name}</span> integrations <ArrowRight size={14} />
-              </Link>
-            ) : undefined
-          }
-        />
+      <div className="space-y-6">
+        {moves}
+        <div className="rounded-xl border border-dashed border-bd" data-testid="project-integrations-empty">
+          <EmptyState
+            icon={<Upload size={20} />}
+            title="No integrations in this project"
+            description="Integrations push one environment's values to GitHub Actions, Coolify or Convex. Add one from that environment's Integrations tab."
+            actions={
+              first ? (
+                <Link
+                  to={`${base}/${encodeURIComponent(first.name)}/integrations`}
+                  className="inline-flex h-8 items-center gap-2 rounded-md border border-bd bg-raised px-3 text-sm text-fg hover:border-bd-strong hover:bg-hover"
+                >
+                  Open <span className="font-mono">{first.name}</span> integrations <ArrowRight size={14} />
+                </Link>
+              ) : undefined
+            }
+          />
+        </div>
       </div>
     );
   }
 
   return (
     <div className="space-y-7" data-testid="project-integrations">
+      {moves}
       {environments
         .filter((env) => mine.some((t) => t.environmentId === env.id))
         .map((env) => (
