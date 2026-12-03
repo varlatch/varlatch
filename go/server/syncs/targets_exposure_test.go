@@ -82,6 +82,16 @@ func TestCoolifyExposureOptionsAreSetAndKept(t *testing.T) {
 		}
 	}
 
+	// The fixture records a run of this Target in progress (its row's
+	// deadline far ahead): a change of the lists waits for it, and nothing
+	// changes. Once it is gone, they can be set.
+	if rec := patch(`"destination":{"applicationUuid":"app-uuid-1","runtimeOnly":["API_KEY"]}`); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), `"reason":"push-in-progress"`) {
+		t.Fatalf("during the fixture's run: %d %s", rec.Code, rec.Body.String())
+	}
+	expect("refused during a run", `{"applicationUuid":"app-uuid-1"}`)
+	exec(`DELETE FROM sync_runs WHERE target_id = ?`, target)
+
 	// Set by a destination patch: a list or a comma-separated string,
 	// stored sorted and deduplicated, answered and audited.
 	if rec := patch(`"destination":{"applicationUuid":"app-uuid-1","runtimeOnly":["DB_URL","API_KEY","DB_URL"],"buildOnly":"ASSET_TOKEN"}`); rec.Code != http.StatusOK ||

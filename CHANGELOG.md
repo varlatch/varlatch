@@ -58,12 +58,15 @@ fixes.
   whether a Coolify application's runtime-only or build-only names
   changed, in the write that stores it, against the Target as it is then,
   never as the request read it before: a change made in between is
-  neither overwritten nor missed. A change of those names stops a push in
-  progress before its next request to Coolify, and the Target is pushed
-  again with the new setting. One request that push had already started
-  may still land with the old setting: a variable it creates keeps it, as
-  every existing variable keeps its own, so check that variable in
-  Coolify if you change the names while a push runs.
+  neither overwritten nor missed. A change of those names is refused
+  while a push of the Target is running, including the last requests of a
+  push that was just paused, so no variable is created with the old
+  setting after the change: `409 STATE_CHANGED` with `details.reason`
+  `push-in-progress`, and nothing is written. Try again once the push has
+  finished; a crashed push stops blocking 15 seconds after its deadline.
+  An update that keeps the lists as they are, or changes other fields, is
+  not affected. Once the change is written, the Target is pushed again
+  with the new setting.
 
 ### CLI
 

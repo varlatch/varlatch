@@ -225,13 +225,14 @@ func targetsServer(t *testing.T, f paritytest.Fixture, syncOn bool) (http.Handle
 	var mu sync.Mutex
 	var sent []string
 	w := &write.Writer{Store: store, Gates: write.NewGates()}
-	h, vs, now := targetsHandler(t, f.Version(), store, rootKEK, w, syncOn, platforms(&sent, &mu))
+	h, vs, now := targetsHandler(t, f.Version(), store, rootKEK, w, syncOn, platforms(&sent, &mu), nil)
 	return h, store, vs, now, &sent, &mu
 }
 
 // targetsHandler is the API over store, writing with w; client is the
-// platforms' (none of the Target routes calls one but the checks).
-func targetsHandler(t *testing.T, version string, store *storage.DB, rootKEK []byte, w *write.Writer, syncOn bool, client *http.Client) (http.Handler, *values.Service, func() time.Time) {
+// platforms' (none of the Target routes calls one but the checks); now is
+// its clock (nil: paritytest.HourClock).
+func targetsHandler(t *testing.T, version string, store *storage.DB, rootKEK []byte, w *write.Writer, syncOn bool, client *http.Client, now func() time.Time) (http.Handler, *values.Service, func() time.Time) {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	policy := outbound.New(nil, outbound.Options{Log: log, Resolve: func(_ context.Context, name string) ([]outbound.Answer, error) {
@@ -242,7 +243,9 @@ func targetsHandler(t *testing.T, version string, store *storage.DB, rootKEK []b
 	}})
 	t.Cleanup(policy.Close)
 	public, _ := url.Parse(publicURL)
-	now := paritytest.HourClock()
+	if now == nil {
+		now = paritytest.HourClock()
+	}
 	approvals := auth.New(store, auth.Options{Log: log, RootKEK: rootKEK, PublicURL: public, PersonGate: w.Gates.PersonGate, Now: now})
 	vs := values.New(store, rootKEK, values.Options{Log: log, Approvals: approvals, Gates: w.Gates, Now: now})
 	h, err := httpserver.New(httpserver.Options{
