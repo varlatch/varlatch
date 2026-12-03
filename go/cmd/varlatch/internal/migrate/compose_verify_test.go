@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1565,9 +1566,11 @@ func TestTheProbesFollowTheirOriginSpelledInUnicode(t *testing.T) {
 	addr := srv.Listener.Addr().String()
 	_, port, _ := net.SplitHostPort(addr)
 	var dialer net.Dialer
-	prober := HTTPProber{Client: &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+	var dials atomic.Int32
+	dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
+		dials.Add(1)
 		return dialer.DialContext(ctx, network, addr) // whatever the host, the test's server
-	}}}}
+	}
 	const ascii = "vault.xn--exmple-cua.test"
 	for _, c := range []struct {
 		name, origin, location string
@@ -1583,6 +1586,10 @@ func TestTheProbesFollowTheirOriginSpelledInUnicode(t *testing.T) {
 		mu.Lock()
 		asked, to = nil, c.location
 		mu.Unlock()
+		// A transport of its own each time, nothing kept alive: each
+		// connection the probe makes is a dial.
+		dials.Store(0)
+		prober := HTTPProber{Client: &http.Client{Transport: &http.Transport{DialContext: dial, DisableKeepAlives: true}}}
 		id, _, err := prober.Probe(t.Context(), c.origin)
 		mu.Lock()
 		got := slices.Clone(asked)
@@ -1593,6 +1600,11 @@ func TestTheProbesFollowTheirOriginSpelledInUnicode(t *testing.T) {
 		}
 		if !slices.Equal(got, want) || (err == nil) != c.followed || c.followed && id != "ins_x" {
 			t.Errorf("%s: asked %q (want %q), %q %v", c.name, got, want, id, err)
+		}
+		// Not followed: the redirect itself is the answer, with no second
+		// connection tried (one to another scheme would fail on its own).
+		if !c.followed && (err == nil || err.Error() != "GET /v1/meta answered 302" || dials.Load() != 1) {
+			t.Errorf("%s: %v after %d connections, not the redirect itself", c.name, err, dials.Load())
 		}
 	}
 }
