@@ -334,6 +334,12 @@ var OperationsDuringFreeze = map[string]bool{
 	"connection.delete":       true,
 }
 
+// dashboardOrganizationOperations are the operations an intent is created
+// for only bound to an Organization and from a dashboard session (Go
+// only; the schema's CHECKs leave this to createApproval): creating an
+// import allowance.
+var dashboardOrganizationOperations = map[string]bool{"sync.import_allowance.create": true}
+
 // createApproval stores a pending intent for the binding, requested by this
 // credential, within the bounds (createApproval). Only a person's
 // dashboard or CLI credential can be approved.
@@ -357,6 +363,15 @@ func (s *Service) createApproval(ctx context.Context, req Requester, b Binding) 
 		if req.AuthSessionID == nil {
 			return nil, &domainerr.Error{Code: "PERMISSION_DENIED", Message: "This dashboard sign-in has no session to bind an approval to; reload the page and sign in again",
 				Details: jsvalue.Object{{Key: "reason", Value: "no-session"}}}
+		}
+	}
+	if dashboardOrganizationOperations[b.Operation] {
+		if b.OrganizationID == nil || *b.OrganizationID == "" {
+			return nil, fmt.Errorf("auth: an approval for %s is always bound to an Organization", b.Operation)
+		}
+		if origin != "dashboard" {
+			return nil, &domainerr.Error{Code: "PERMISSION_DENIED", Message: "This needs a person's approval with a passkey in a dashboard session; no other credential can ask for it",
+				Details: jsvalue.Object{{Key: "reason", Value: "dashboard-only"}}}
 		}
 	}
 	lifetime := approvalCLILifetime

@@ -115,46 +115,6 @@ func TestChangesAreClassified(t *testing.T) {
 	}
 }
 
-// A table rebuilt with a CHECK that gains a value and a new table
-// constraint that can refuse only rows holding that value: review, not
-// breaking. Any other new constraint stays breaking.
-func TestAConstraintOnANewValue(t *testing.T) {
-	table := func(states, extra string) string {
-		return `CREATE TABLE jobs (
-  id TEXT NOT NULL PRIMARY KEY,
-  owner TEXT,
-  origin TEXT NOT NULL,
-  state TEXT NOT NULL CONSTRAINT jobs_state_check CHECK (state IN (` + states + `))` + extra + `
-) STRICT;`
-	}
-	older := table("'queued', 'done'", "")
-	for _, c := range []struct {
-		name, newer string
-		breaks      bool
-	}{
-		{"guarded by the new value", table("'queued', 'done', 'held'", `,
-  CONSTRAINT jobs_held_owner CHECK (state <> 'held' OR owner IS NOT NULL),
-  CONSTRAINT jobs_held_origin CHECK (state != 'held' OR (origin = 'web' AND owner IS NOT NULL))`), false},
-		{"an old value", table("'queued', 'done', 'held'", `,
-  CONSTRAINT jobs_done_owner CHECK (state <> 'done' OR owner IS NOT NULL)`), true},
-		{"no value gained", table("'queued', 'done'", `,
-  CONSTRAINT jobs_held_owner CHECK (state <> 'held' OR owner IS NOT NULL)`), true},
-		{"another column", table("'queued', 'done', 'held'", `,
-  CONSTRAINT jobs_held_owner CHECK (origin <> 'held' OR owner IS NOT NULL)`), true},
-		{"not the CHECK's own OR", table("'queued', 'done', 'held'", `,
-  CONSTRAINT jobs_held_owner CHECK ((state <> 'held' OR owner IS NULL) AND origin = 'web')`), true},
-		{"AND", table("'queued', 'done', 'held'", `,
-  CONSTRAINT jobs_held_owner CHECK (state <> 'held' AND owner IS NOT NULL)`), true},
-		{"equality", table("'queued', 'done', 'held'", `,
-  CONSTRAINT jobs_held_owner CHECK (state = 'held' OR owner IS NOT NULL)`), true},
-	} {
-		changes := diff(t, older, c.newer)
-		if Breaks(changes) != c.breaks {
-			t.Errorf("%s: %v", c.name, changes)
-		}
-	}
-}
-
 // Changes SQLite makes only by rebuilding a table: the newer schema is
 // written out as a whole.
 func TestRebuiltTables(t *testing.T) {

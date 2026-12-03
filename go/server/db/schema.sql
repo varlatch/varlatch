@@ -1012,13 +1012,7 @@ CREATE TABLE approval_intents (
     'github_app.register', 'github_app.import', 'github_app.replace_key', 'github_app.remove',
     'project.delete', 'organization.delete', 'secret.export') OR organization_id IS NOT NULL),
   CONSTRAINT approval_intents_audit_export_organization
-    CHECK (operation NOT IN ('audit_export.change', 'audit_export.remove') OR organization_id IS NOT NULL),
-  -- An import allowance is an Organization's, approved from a dashboard
-  -- session (Go only, schema version 13).
-  CONSTRAINT approval_intents_import_allowance_organization
-    CHECK (operation <> 'sync.import_allowance.create' OR organization_id IS NOT NULL),
-  CONSTRAINT approval_intents_import_allowance_dashboard
-    CHECK (operation <> 'sync.import_allowance.create' OR origin = 'dashboard')
+    CHECK (operation NOT IN ('audit_export.change', 'audit_export.remove') OR organization_id IS NOT NULL)
 ) STRICT;
 CREATE INDEX approval_intents_open_by_credential ON approval_intents (credential_id)
   WHERE consumed_at IS NULL AND closed_at IS NULL;

@@ -426,16 +426,15 @@ CREATE INDEX sync_moves_expires_idx ON sync_moves (expires_at);
 `},
 	// 13: import allowances (moving an app in, a member's path):
 	// sync_import_allowances, and approval_intents' operation CHECK gains
-	// sync.import_allowance.create, with two constraints of that operation
-	// alone: an Organization's, from a dashboard session. SQLite cannot
+	// sync.import_allowance.create (always Organization-bound: only an
+	// Organization's allowance asks for it). SQLite cannot
 	// change a CHECK in place, so both approval tables are made again with
 	// their rows and indexes, as schema version 8 did (the old ones renamed
 	// first, then dropped once copied, the challenges before their intents).
 	// Rollback-safe (CompatibleFrom stays 11): an older varlatchd never reads
-	// the new table, reads and writes the same approval columns, never
-	// writes the new operation (so the new constraints never refuse its
-	// rows), and shows an intent of it without ever consuming it; a Grant
-	// of config.sync.import is a string it never decides.
+	// the new table, reads and writes the same approval columns, and shows an
+	// intent of the new operation without ever consuming it; a Grant of
+	// config.sync.import is a string it never decides.
 	{To: 13, CompatibleFrom: 11, SQL: `
 ALTER TABLE approval_intent_challenges RENAME TO approval_intent_challenges_v12;
 ALTER TABLE approval_intents RENAME TO approval_intents_v12;
@@ -505,13 +504,7 @@ CREATE TABLE approval_intents (
     'github_app.register', 'github_app.import', 'github_app.replace_key', 'github_app.remove',
     'project.delete', 'organization.delete', 'secret.export') OR organization_id IS NOT NULL),
   CONSTRAINT approval_intents_audit_export_organization
-    CHECK (operation NOT IN ('audit_export.change', 'audit_export.remove') OR organization_id IS NOT NULL),
-  -- An import allowance is an Organization's, approved from a dashboard
-  -- session (Go only, schema version 13).
-  CONSTRAINT approval_intents_import_allowance_organization
-    CHECK (operation <> 'sync.import_allowance.create' OR organization_id IS NOT NULL),
-  CONSTRAINT approval_intents_import_allowance_dashboard
-    CHECK (operation <> 'sync.import_allowance.create' OR origin = 'dashboard')
+    CHECK (operation NOT IN ('audit_export.change', 'audit_export.remove') OR organization_id IS NOT NULL)
 ) STRICT;
 CREATE TABLE approval_intent_challenges (
   id TEXT NOT NULL PRIMARY KEY,

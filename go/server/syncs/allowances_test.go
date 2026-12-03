@@ -257,6 +257,36 @@ func TestOnlyALiveAdminCreatesAnAllowance(t *testing.T) {
 	}
 }
 
+// The one place an intent is created holds the operation to an
+// Organization and a dashboard session: asked for from the CLI, or with
+// no Organization, it is refused and nothing is stored.
+func TestTheAllowanceApprovalIsAnOrganizationsFromTheDashboard(t *testing.T) {
+	wd, _, _ := newAllowanceWorld(t)
+	ctx := context.Background()
+	org := wd.org.ID
+	binding := func(org *string) auth.Binding {
+		return auth.Binding{Operation: syncs.AllowanceOperation, OrganizationID: org,
+			Target: map[string]string{"projectId": moveProject}, Body: jsvalue.Object{}, Query: map[string]string{},
+			Summary: auth.ApprovalSummary{Title: "Allow moving an application in"}}
+	}
+	if err := wd.approvals.StepUpRequired(ctx, auth.RequesterOf(alice), binding(&org)); code(err) != "PERMISSION_DENIED" || detail(err, "reason") != "dashboard-only" {
+		t.Fatalf("from the CLI: %v", err)
+	}
+	if err := wd.approvals.StepUpRequired(ctx, auth.RequesterOf(aliceBrowser), binding(nil)); err == nil || code(err) == "STEP_UP_REQUIRED" {
+		t.Fatalf("with no Organization: %v", err)
+	}
+	if n := wd.count(`SELECT count(*) FROM approval_intents`); n != 0 {
+		t.Fatalf("%d intents", n)
+	}
+	// From the dashboard, for the Organization: asked for.
+	if err := wd.approvals.StepUpRequired(ctx, auth.RequesterOf(aliceBrowser), binding(&org)); code(err) != "STEP_UP_REQUIRED" {
+		t.Fatalf("from the dashboard: %v", err)
+	}
+	if n := wd.count(`SELECT count(*) FROM approval_intents WHERE origin = 'dashboard' AND organization_id IS NOT NULL`); n != 1 {
+		t.Fatalf("%d intents", n)
+	}
+}
+
 func TestAMemberPlansOnlyThroughAnAllowance(t *testing.T) {
 	wd, f, connectionID := newAllowanceWorld(t)
 	_, id := wd.allow(t, allowanceInput(connectionID, "moved", "production"))

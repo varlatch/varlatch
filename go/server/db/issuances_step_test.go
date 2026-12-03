@@ -52,15 +52,6 @@ const (
 	approvalOpsV7  = "'audit_export.change', 'audit_export.remove')),"
 	approvalOpsV8  = "'audit_export.change', 'audit_export.remove', 'installation.upgrade')),"
 	approvalOpsV13 = "'audit_export.change', 'audit_export.remove', 'installation.upgrade', 'sync.import_allowance.create')),"
-	// The import allowance operation's own constraints, from version 13.
-	approvalChecksV13 = `,
-  -- An import allowance is an Organization's, approved from a dashboard
-  -- session (Go only, schema version 13).
-  CONSTRAINT approval_intents_import_allowance_organization
-    CHECK (operation <> 'sync.import_allowance.create' OR organization_id IS NOT NULL),
-  CONSTRAINT approval_intents_import_allowance_dashboard
-    CHECK (operation <> 'sync.import_allowance.create' OR origin = 'dashboard')
-) STRICT;`
 )
 
 // The role CHECKs' list before schema version 11 and from it.
@@ -75,8 +66,8 @@ const (
 // version 11 for every version before 11.
 func schemaBefore(t *testing.T, marker string) string {
 	t.Helper()
-	if !strings.Contains(schemaSQL, approvalOpsV13) || strings.Count(schemaSQL, approvalChecksV13) != 1 {
-		t.Fatal("schema.sql has no sync.import_allowance.create in approval_intents' operation CHECK, or not its two constraints")
+	if !strings.Contains(schemaSQL, approvalOpsV13) {
+		t.Fatal("schema.sql has no sync.import_allowance.create in approval_intents' operation CHECK")
 	}
 	if n := strings.Count(schemaSQL, rolesV11); n != 4 {
 		t.Fatalf("schema.sql has %d role CHECKs with viewer; want 4", n)
@@ -94,7 +85,6 @@ func schemaBefore(t *testing.T, marker string) string {
 	}
 	s := schemaSQL[:i] + "\n"
 	s = strings.Replace(s, approvalOpsV13, approvalOpsV8, 1)
-	s = strings.Replace(s, approvalChecksV13, "\n) STRICT;", 1)
 	if marker == v11Marker || marker == v12Marker {
 		return s
 	}

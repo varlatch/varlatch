@@ -56,13 +56,8 @@ fixes.
   never a value) and `sync.move_planned`.
 - **Database schema version 13, rollback-safe** (compatible from 11): one
   new table, `sync_import_allowances`, and the approval tables accept the
-  approval of creating an import allowance, only for an organization and
-  from a dashboard session. A 0.55.0 server still opens the database; it
-  never writes either.
-- The release schema check classifies a new table constraint
-  `CHECK (x <> 'v' OR ...)` as a review item rather than a breaking change
-  when the same change adds `'v'` to `x`'s allowed values: it can refuse
-  only rows the previous release never writes.
+  approval of creating an import allowance. A 0.55.0 server still opens
+  the database; it never writes either.
 - Three new audit events: `sync.import_allowance_created`,
   `sync.import_allowance_revoked` and `sync.import_allowance_consumed`.
 
