@@ -41,9 +41,11 @@ const (
 	// schema 11 is everything before it.
 	v11Marker = "\n-- Invitation groups: Go only, schema version 12"
 	// v12Marker is no section of its own: schema version 13 is a marker
-	// that changes nothing in schema.sql, so schema 12 is all of it as it
-	// is.
+	// that changes nothing in schema.sql, so schema 12 is schema 13.
 	v12Marker = "\x00v12"
+	// v13Marker starts schema version 14's section (moving an app in):
+	// schema 13 is everything before it.
+	v13Marker = "\n-- Moving an existing app in: Go only, schema version 14"
 )
 
 // The operation CHECK's end before schema version 8 and from it.
@@ -65,7 +67,7 @@ const (
 func schemaBefore(t *testing.T, marker string) string {
 	t.Helper()
 	if marker == v12Marker {
-		return schemaSQL
+		marker = v13Marker
 	}
 	if !strings.Contains(schemaSQL, approvalOpsV8) {
 		t.Fatal("schema.sql has no installation.upgrade in approval_intents' operation CHECK")
@@ -85,7 +87,7 @@ func schemaBefore(t *testing.T, marker string) string {
 		t.Fatalf("schema.sql has no section %q", cut)
 	}
 	s := schemaSQL[:i] + "\n"
-	if marker == v11Marker {
+	if marker == v11Marker || marker == v13Marker {
 		return s
 	}
 	s = strings.ReplaceAll(s, rolesV11, rolesV10)
@@ -174,7 +176,7 @@ func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 // adds is a step of its own, never more of that one.
 func TestEveryEarlierVersionUpgrades(t *testing.T) {
 	ctx := context.Background()
-	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker}
+	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker, v13Marker}
 	if len(markers) != SchemaVersion-1 {
 		t.Fatalf("%d markers for schema version %d", len(markers), SchemaVersion)
 	}

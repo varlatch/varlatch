@@ -63,6 +63,8 @@ const (
 	PlatformConnection = "pcn"
 	// Step 4.9c: Sync Targets.
 	SyncTarget = "snt"
+	// SyncMove is a move of an existing app into Varlatch.
+	SyncMove = "smv"
 )
 
 const alphabet = "abcdefghijklmnopqrstuvwxyz234567"

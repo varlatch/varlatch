@@ -590,6 +590,61 @@ func (q *Queries) InsertSyncCursor(ctx context.Context, occurredAt int64) error 
 	return err
 }
 
+const insertSyncMove = `-- name: InsertSyncMove :exec
+INSERT INTO sync_moves (id, organization_id, project_id, environment_name, environment_tier, connection_id, connection_version,
+  canonical_destination, app_uuid, coolify_version, created_by, created_at, expires_at, plan, staged_ciphertext,
+  safety_ciphertext, row_fingerprints, binding)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+  ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+  ?16, ?17, ?18)
+`
+
+type InsertSyncMoveParams struct {
+	ID                   string
+	OrganizationID       string
+	ProjectID            string
+	EnvironmentName      string
+	EnvironmentTier      string
+	ConnectionID         string
+	ConnectionVersion    int64
+	CanonicalDestination string
+	AppUuid              string
+	CoolifyVersion       string
+	CreatedBy            string
+	CreatedAt            int64
+	ExpiresAt            int64
+	Plan                 string
+	StagedCiphertext     sql.NullString
+	SafetyCiphertext     sql.NullString
+	RowFingerprints      sql.NullString
+	Binding              string
+}
+
+// A staged move (moving an app in): its record, sealed, at plan time.
+func (q *Queries) InsertSyncMove(ctx context.Context, arg InsertSyncMoveParams) error {
+	_, err := q.db.ExecContext(ctx, insertSyncMove,
+		arg.ID,
+		arg.OrganizationID,
+		arg.ProjectID,
+		arg.EnvironmentName,
+		arg.EnvironmentTier,
+		arg.ConnectionID,
+		arg.ConnectionVersion,
+		arg.CanonicalDestination,
+		arg.AppUuid,
+		arg.CoolifyVersion,
+		arg.CreatedBy,
+		arg.CreatedAt,
+		arg.ExpiresAt,
+		arg.Plan,
+		arg.StagedCiphertext,
+		arg.SafetyCiphertext,
+		arg.RowFingerprints,
+		arg.Binding,
+	)
+	return err
+}
+
 const insertSyncRun = `-- name: InsertSyncRun :exec
 INSERT INTO sync_runs (target_id, generation, started_at, deadline) VALUES (?, ?, ?, ?)
 `
@@ -1662,6 +1717,72 @@ func (q *Queries) SyncEnvironment(ctx context.Context, id string) (SyncEnvironme
 	row := q.db.QueryRowContext(ctx, syncEnvironment, id)
 	var i SyncEnvironmentRow
 	err := row.Scan(&i.ID, &i.ParentEnvironmentID, &i.ExpiresAt)
+	return i, err
+}
+
+const syncMove = `-- name: SyncMove :one
+SELECT id, organization_id, project_id, environment_id, environment_name, environment_tier, connection_id, connection_version,
+  canonical_destination, app_uuid, coolify_version, allowance_id, state, version, created_by, created_at, expires_at,
+  target_id, invalid_reason, plan
+FROM sync_moves
+WHERE organization_id = ?1 AND project_id = ?2 AND id = ?3
+`
+
+type SyncMoveParams struct {
+	OrganizationID string
+	ProjectID      string
+	ID             string
+}
+
+type SyncMoveRow struct {
+	ID                   string
+	OrganizationID       string
+	ProjectID            string
+	EnvironmentID        sql.NullString
+	EnvironmentName      string
+	EnvironmentTier      string
+	ConnectionID         string
+	ConnectionVersion    int64
+	CanonicalDestination string
+	AppUuid              string
+	CoolifyVersion       string
+	AllowanceID          sql.NullString
+	State                string
+	Version              int64
+	CreatedBy            string
+	CreatedAt            int64
+	ExpiresAt            int64
+	TargetID             sql.NullString
+	InvalidReason        sql.NullString
+	Plan                 string
+}
+
+// One move of a Project, as its API shows it: never its sealed records.
+func (q *Queries) SyncMove(ctx context.Context, arg SyncMoveParams) (SyncMoveRow, error) {
+	row := q.db.QueryRowContext(ctx, syncMove, arg.OrganizationID, arg.ProjectID, arg.ID)
+	var i SyncMoveRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.ProjectID,
+		&i.EnvironmentID,
+		&i.EnvironmentName,
+		&i.EnvironmentTier,
+		&i.ConnectionID,
+		&i.ConnectionVersion,
+		&i.CanonicalDestination,
+		&i.AppUuid,
+		&i.CoolifyVersion,
+		&i.AllowanceID,
+		&i.State,
+		&i.Version,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.TargetID,
+		&i.InvalidReason,
+		&i.Plan,
+	)
 	return i, err
 }
 

@@ -27,15 +27,18 @@ var ClassNames = []string{
 }
 
 // TargetOnlyClassNames are the encryption classes only varlatchd's schema
-// has (since schema version 9, webhook-url): no bundle holds their digests,
-// since no source keeps them. Each item of the target is opened and held
-// against the plaintext its row keeps beside it, which the rows check holds
-// against the bundle.
-var TargetOnlyClassNames = []string{envelope.PurposeWebhookURL}
+// has (since schema version 9, webhook-url; since 14, a move's staged and
+// safety records): no bundle holds their digests, since no source keeps
+// them. Each webhook-url item of the target is opened and held against the
+// plaintext its row keeps beside it, which the rows check holds against the
+// bundle; each move record is opened with its context and counted.
+var TargetOnlyClassNames = []string{envelope.PurposeWebhookURL, envelope.PurposeSyncMoveStaged, envelope.PurposeSyncMoveSafety}
 
 // classTables are the table each class is read from, for the report.
 var classTables = map[string]string{
 	envelope.PurposeWebhookURL:            "webhooks",
+	envelope.PurposeSyncMoveStaged:        "sync_moves",
+	envelope.PurposeSyncMoveSafety:        "sync_moves",
 	envelope.PurposeKEKCanary:             "installation",
 	envelope.PurposeOrgKEK:                "organizations",
 	envelope.PurposeDEK:                   "value_versions",
@@ -282,6 +285,39 @@ func (c *checker) targetDigests(ctx context.Context) ([]bundle.Digest, error) {
 			c.fail(Classes, "webhooks", envelope.PurposeWebhookURL, "%s: does not hold the row's url", what)
 		}
 		clear(p)
+	}
+	// A move's sealed records: no source has them, so they are not
+	// digested; each must open under its Organization's KEK with its
+	// context (the move and its destination), counted as checked.
+	rows, err = q("SELECT organization_id, id, canonical_destination, staged_ciphertext, safety_ciphertext FROM sync_moves WHERE staged_ciphertext IS NOT NULL OR safety_ciphertext IS NOT NULL", 5)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		org, id, canonical := str(r[0]), str(r[1]), str(r[2])
+		for i, class := range []string{envelope.PurposeSyncMoveStaged, envelope.PurposeSyncMoveSafety} {
+			sealed := r[3+i]
+			if sealed == nil {
+				continue
+			}
+			k, ok := under(class, org)
+			if !ok {
+				continue
+			}
+			c.checked(Classes, 1)
+			what := idsName(bundle.Digest{IDs: map[string]string{"organizationId": org, "moveId": id}})
+			var env envelope.Envelope
+			if json.Unmarshal([]byte(str(sealed)), &env) != nil {
+				c.fail(Classes, "sync_moves", class, "%s: not an envelope", what)
+				continue
+			}
+			p, err := envelope.Open(k, env, envelope.SyncMoveContext(class, org, id, canonical))
+			if err != nil {
+				c.fail(Classes, "sync_moves", class, "%s: does not open", what)
+				continue
+			}
+			clear(p)
+		}
 	}
 	rows, err = q("SELECT organization_id, id, credential_envelope FROM audit_exports WHERE credential_envelope IS NOT NULL AND state = 'draining'", 3)
 	if err != nil {

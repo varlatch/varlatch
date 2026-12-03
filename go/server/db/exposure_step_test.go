@@ -15,15 +15,15 @@ import (
 // Schema version 13 is a marker: from it on, varlatchd honours and keeps a
 // Coolify application Target's runtimeOnly and buildOnly options. It
 // changes nothing in the schema, so a schema 12 database upgrades to it
-// even as a rollback-safe upgrade (varlatchd serve's at start), records
+// even as a rollback-safe upgrade (0.56.0's varlatchd serve at start), records
 // compatible_from 11, which a schema 11 or 12 varlatchd still opens, and
 // keeps a Target's stored destination, options and all, byte for byte.
 func TestVersion13IsAMarkerThatKeepsTheDestination(t *testing.T) {
 	ctx := context.Background()
-	if changes, err := schemadiff.Diff(ctx, schemaBefore(t, v12Marker), schemaSQL); err != nil || len(changes) != 0 {
+	if changes, err := schemadiff.Diff(ctx, schemaBefore(t, v12Marker), schemaBefore(t, v13Marker)); err != nil || len(changes) != 0 {
 		t.Fatalf("version 13's change: %v, %v", changes, err)
 	}
-	last := releaseSteps[len(releaseSteps)-1]
+	last := releaseSteps[11]
 	if last.To != 13 || last.CompatibleFrom != 11 || last.SQL != "" {
 		t.Fatalf("the step to 13: %+v", last)
 	}
@@ -40,7 +40,7 @@ func TestVersion13IsAMarkerThatKeepsTheDestination(t *testing.T) {
 		`INSERT INTO sync_targets (id, organization_id, project_id, environment_id, connection_id, destination, canonical_destination, mapping, created_by)
 		   VALUES ('snt_a', 'org_a', 'prj_a', 'env_a', 'pcn_a', '`+destination+`', '["coolify","https://coolify.example","app-1"]', '{"kind":"wildcard"}', 'idn_a')`,
 	)
-	up, err := UpgradeIfRollbackSafe(ctx, older, testRelease)
+	up, err := upgradeAsReleased(ctx, older, 13)
 	if err != nil || !up.Changed || up.From != 12 || up.To != 13 || up.CompatibleFrom != 11 {
 		t.Fatalf("the upgrade: %+v, %v", up, err)
 	}

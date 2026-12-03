@@ -1,6 +1,6 @@
 {
-  "schemaVersion": 13,
-  "compatibleFrom": 11,
+  "schemaVersion": 14,
+  "compatibleFrom": 13,
   "rollbackSafe": true,
   "previous": {
     "version": "0.56.0",

@@ -816,6 +816,78 @@
       "direction": "go-to-ts",
       "level": "not-applicable",
       "reason": "varlatchd's own (schema version 9): the TypeScript line keeps the plaintext URL and seals none. An import leaves the envelope empty and varlatchd seals it at start; the reverse export carries the plaintext url, never the envelope (server/migration/check TargetOnlyClassNames)."
+    },
+    {
+      "purpose": "sync-move-staged",
+      "class": "Values staged by a move (sync_moves.staged_ciphertext)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    },
+    {
+      "purpose": "sync-move-staged",
+      "class": "Values staged by a move (sync_moves.staged_ciphertext)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    },
+    {
+      "purpose": "sync-move-staged",
+      "class": "Values staged by a move (sync_moves.staged_ciphertext)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    },
+    {
+      "purpose": "sync-move-staged",
+      "class": "Values staged by a move (sync_moves.staged_ciphertext)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    },
+    {
+      "purpose": "sync-move-safety",
+      "class": "A move's safety copy of the application's values (sync_moves.safety_ciphertext)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    },
+    {
+      "purpose": "sync-move-safety",
+      "class": "A move's safety copy of the application's values (sync_moves.safety_ciphertext)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    },
+    {
+      "purpose": "sync-move-safety",
+      "class": "A move's safety copy of the application's values (sync_moves.safety_ciphertext)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    },
+    {
+      "purpose": "sync-move-safety",
+      "class": "A move's safety copy of the application's values (sync_moves.safety_ciphertext)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
     }
   ]
 }

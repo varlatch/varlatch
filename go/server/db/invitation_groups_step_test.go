@@ -14,16 +14,15 @@ import (
 
 // Schema version 12 adds invitation_groups, the groups and teams an
 // invitation names: one new table, so the step is rollback-safe. On a
-// version 11 database holding invitations and groups, the image's start
-// (UpgradeIfRollbackSafe) applies it, every row is still there, the
-// database stays compatible from 11, so a varlatchd of schema 11 (0.55.0)
-// still opens it, and what schema 11 writes to setup_grants and groups
-// still works beside the new rows.
+// version 11 database holding invitations and groups, 0.56.0's start
+// (its steps, up to schema 13, as a rollback-safe upgrade) applies it,
+// every row is still there, the database stays compatible from 11, so a
+// varlatchd of schema 11 (0.55.0) still opens it, and what schema 11
+// writes to setup_grants and groups still works beside the new rows.
+// (Schema 14 raises compatible_from to 13: this build's own start no
+// longer upgrades a version 11 database, TestVersion14AddsSyncMovesRollbackSafe.)
 func TestVersion12AddsInvitationGroupsRollbackSafe(t *testing.T) {
 	ctx := context.Background()
-	if !RollbackSafeFrom(11) {
-		t.Fatalf("schema %d (compatible from %d) is not rollback-safe from 11", SchemaVersion, CompatibleFrom)
-	}
 	older := openFile(t, filepath.Join(t.TempDir(), "v11.db"))
 	defer older.Close()
 	exec(t, older, schemaBefore(t, v11Marker),
@@ -38,14 +37,14 @@ func TestVersion12AddsInvitationGroupsRollbackSafe(t *testing.T) {
 		t.Fatal("version 11 has invitation_groups")
 	}
 
-	up, err := UpgradeIfRollbackSafe(ctx, older, testRelease)
-	if err != nil || !up.Changed || up.From != 11 || up.To != SchemaVersion || up.CompatibleFrom != 11 {
-		t.Fatalf("UpgradeIfRollbackSafe = %+v, %v", up, err)
+	up, err := upgradeAsReleased(ctx, older, 13)
+	if err != nil || !up.Changed || up.From != 11 || up.To != 13 || up.CompatibleFrom != 11 {
+		t.Fatalf("0.56.0's rollback-safe upgrade = %+v, %v", up, err)
 	}
-	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
+	if changes, err := schemadiff.Diff(ctx, schemaOf(t, newAt(t, v13Marker)), schemaOf(t, older)); err != nil || len(changes) != 0 {
 		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
 	}
-	changes, err := schemadiff.Diff(ctx, schemaBefore(t, v11Marker), schemaSQL)
+	changes, err := schemadiff.Diff(ctx, schemaBefore(t, v11Marker), schemaBefore(t, v12Marker))
 	if err != nil || schemadiff.Breaks(changes) || len(changes) != 1 {
 		t.Fatalf("version 12's change: %v, %v", changes, err)
 	}
@@ -56,7 +55,7 @@ func TestVersion12AddsInvitationGroupsRollbackSafe(t *testing.T) {
 	// A varlatchd of schema 11 opens a database when its version is its own
 	// or newer with compatible_from at most 11 (Init).
 	// (The upgrade goes on through schema 13, a marker.)
-	if version != SchemaVersion || compatible > 11 {
+	if version != 13 || compatible > 11 {
 		t.Fatalf("schema_version = %d, compatible from %d: schema 11's varlatchd would refuse it", version, compatible)
 	}
 

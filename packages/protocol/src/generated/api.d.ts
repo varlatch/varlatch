@@ -289,6 +289,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organizations/{org}/projects/{project}/moves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Plan moving an existing Coolify application into a new root environment of this Project. varlatchd reads the application once with the Connection's stored credential (GET requests only: the version, the application, its variables) and stages every variable it can take over as a Secret without the application ever being written: nothing is created but the move's record, which expires after 30 days. Needs config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the requested tier. The answer names each variable and whether it can be taken over, with what Coolify gave for it and why not, never a value; a machine credential sees only each name adopted or excluded. When nothing qualifies, or Coolify's answer cannot be read exactly, the answer is VALIDATION_FAILED with `details.reason` (`nothing-to-adopt`, with the projection in `details.move`; `platform-read-failed` or `unsupported-version`, with `details.step` and `details.readReason`). */
+        post: operations["planMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/moves/{move}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One move of this Project while its record lives (not expired, its Project not deleted), with the permissions a plan needs. Never cached. */
+        get: operations["getMove"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organizations/{org}/projects/{project}/environments": {
         parameters: {
             query?: never;
@@ -4204,6 +4238,54 @@ export interface components {
             /** @description Environment-scoped actions allowed by the caller's role or Grants but constrained by one or more active Tailnet Requirements on this Environment. Only value reads (config.value.read, secret.reveal, secret.use) are constrained. */
             conditionalActions: ("config.value.read" | "secret.reveal" | "secret.use")[];
         };
+        /** @description A move of an existing app into Varlatch: names, counts, states and reasons, never a value. observed, previewRows, options and each row's observed, reason, form and exposure are absent for a machine credential. */
+        SyncMove: {
+            id?: string;
+            /** @enum {string} */
+            state?: "staged" | "adopted" | "invalidated" | "undone" | "discarded" | "expired";
+            version?: number;
+            projectId?: string;
+            environmentName?: string;
+            environmentTier?: components["schemas"]["Tier"];
+            connectionId?: string;
+            applicationUuid?: string;
+            coolifyVersion?: string;
+            createdBy?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            rows: {
+                name: string;
+                /** @enum {string} */
+                outcome: "adoptable" | "excluded";
+                /** @enum {string} */
+                observed?: "value" | "empty" | "null" | "withheld" | "locked";
+                /** @enum {string} */
+                reason?: "invalid-name" | "coolify-owned" | "empty" | "null" | "withheld" | "locked" | "contract-plain" | "other-form" | "value-rule" | "invalid-value" | "render-mismatch" | "expands-limit" | "mapping-limit";
+                /** @enum {string} */
+                form?: "literal" | "default";
+                /** @enum {string} */
+                exposure?: "both" | "runtime-only" | "build-only";
+            }[];
+            adoptable: number;
+            excluded: number;
+            /** @description Excluded rows whose key is not shown */
+            unnamedRows: number;
+            observed?: {
+                value: number;
+                empty: number;
+                null: number;
+                withheld: number;
+                locked: number;
+            };
+            previewRows?: number;
+            options?: {
+                platformExpands: string[];
+                runtimeOnly: string[];
+                buildOnly: string[];
+            };
+        };
         ProjectPermissions: {
             organizationId: string;
             projectId: string;
@@ -5762,6 +5844,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectPermissions"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    planMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    connectionId: string;
+                    applicationUuid: string;
+                    environmentName: string;
+                    environmentTier: components["schemas"]["Tier"];
+                };
+            };
+        };
+        responses: {
+            /** @description The staged move */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncMove"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                move: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The move */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncMove"];
                 };
             };
             429: components["responses"]["RequestWindow"];

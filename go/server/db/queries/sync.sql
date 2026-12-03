@@ -397,3 +397,20 @@ WHERE id = ? AND organization_id = ? AND revoked_at IS NULL RETURNING id;
 INSERT INTO platform_connections (id, organization_id, platform, base_identity, name, credential_envelope, created_by, created_at,
   credential_kind, github_app_id, github_installation_id)
 VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 'github-app', ?, ?);
+
+-- name: InsertSyncMove :exec
+-- A staged move (moving an app in): its record, sealed, at plan time.
+INSERT INTO sync_moves (id, organization_id, project_id, environment_name, environment_tier, connection_id, connection_version,
+  canonical_destination, app_uuid, coolify_version, created_by, created_at, expires_at, plan, staged_ciphertext,
+  safety_ciphertext, row_fingerprints, binding)
+VALUES (@id, @organization_id, @project_id, @environment_name, @environment_tier, @connection_id, @connection_version,
+  @canonical_destination, @app_uuid, @coolify_version, @created_by, @created_at, @expires_at, @plan, @staged_ciphertext,
+  @safety_ciphertext, @row_fingerprints, @binding);
+
+-- name: SyncMove :one
+-- One move of a Project, as its API shows it: never its sealed records.
+SELECT id, organization_id, project_id, environment_id, environment_name, environment_tier, connection_id, connection_version,
+  canonical_destination, app_uuid, coolify_version, allowance_id, state, version, created_by, created_at, expires_at,
+  target_id, invalid_reason, plan
+FROM sync_moves
+WHERE organization_id = @organization_id AND project_id = @project_id AND id = @id;

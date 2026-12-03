@@ -42,6 +42,11 @@ var GoOnlyEventTypes = []string{
 	// deleted since, an inviter who may no longer add members to it, or
 	// admin-step-up at enforce (schema version 12).
 	"invitation.group_skipped",
+	// Moving an existing app in: a plan staged (its adopted names and
+	// options), and an app's values read from a platform with a
+	// Connection's credential, before anything uses them.
+	"sync.move_planned",
+	"sync.platform_values_read",
 	// The host re-pinned the tailnet, reopened tailnet access on its pin,
 	// or adopted the tailnet an enrolled node without a pin is on
 	// (`varlatchd admin tailnet repin --yes`, step 6.2b).

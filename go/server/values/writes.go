@@ -56,6 +56,10 @@ func checkItemName(name string) error {
 	return nil
 }
 
+// CheckItemName is assertItemName, for a name read from elsewhere (an app
+// moved in): a Config Item name Varlatch can store.
+func CheckItemName(name string) error { return checkItemName(name) }
+
 // checkNotExpired is assertNotExpired (ADR-0020): an expired environment
 // takes no writes.
 func checkNotExpired(env query.LiveEnvironmentRow, now int64) error {

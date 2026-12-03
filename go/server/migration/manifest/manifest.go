@@ -33,7 +33,7 @@ import (
 // viewer in the four role CHECKs, which no TypeScript row holds and a
 // reverse never carries, as the release that adds it ends the window for
 // migrating back; since 12, invitation_groups; since 13, nothing new: a
-// marker), while the bundle
+// marker; since 14, sync_moves), while the bundle
 // header names
 // the manifest version, 1 in both, and every source table and column is
 // the same.

@@ -7,8 +7,36 @@ fixes.
 
 ## Unreleased
 
+### API
+
+- `POST /v1/organizations/{org}/projects/{project}/moves` plans moving an
+  existing Coolify application into a new root environment of the
+  project, without changing the application. varlatchd reads the
+  application once through one of the organization's Coolify Connections
+  (GET requests only: the version, the application and its variables)
+  and stages each variable it can take over as a Secret exactly as
+  Coolify holds it; nothing else is created yet. The answer names every
+  variable, whether it can be taken over, what Coolify gave for it
+  (a value, empty, null, withheld from the token, or locked) and why not,
+  never a value. It needs `config.sync.manage` on the organization,
+  `project.manage` on the project, and `config.value.write`,
+  `secret.reveal` and `config.value.read` for an environment of the
+  chosen tier. Coolify 4.7 is supported.
+  `GET .../moves/{move}` reads a planned move back for 30 days.
+
 ### Server
 
+- **Database schema version 14, rollback-safe** (compatible from 13): one
+  new table, `sync_moves`. A 0.56.0 server still opens the database and
+  ignores it. A server older than 0.56.0 can no longer open the
+  database, since it would drop the Coolify options moved apps rely on:
+  from 0.55.0 or older the upgrade is not rollback-safe. In the
+  single-container image, deploy and start the 0.56.0 image first, then
+  this release; a database older than schema 11 needs the earlier manual
+  schema upgrade before 0.56.0 can start.
+- Two new audit events: `sync.platform_values_read` (an app's variables
+  read from a platform with a Connection's credential, with counts and
+  never a value) and `sync.move_planned`.
 - Creating an invitation decides again, in the write that stores it,
   that the inviter may still invite (`identity.manage`). Before, an
   invitation that named no groups and needed no approval relied on the

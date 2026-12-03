@@ -628,6 +628,73 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /organizations/{org}/projects/{project}/moves:
+    post:
+      tags: [sync]
+      operationId: planMove
+      summary: >
+        Plan moving an existing Coolify application into a new root
+        environment of this Project. varlatchd reads the application once
+        with the Connection's stored credential (GET requests only: the
+        version, the application, its variables) and stages every variable
+        it can take over as a Secret without the application ever being
+        written: nothing is created but the move's record, which expires
+        after 30 days. Needs config.sync.manage on the Organization,
+        project.manage on the Project, and config.value.write, secret.reveal
+        and config.value.read on an environment of the requested tier. The
+        answer names each variable and whether it can be taken over, with
+        what Coolify gave for it and why not, never a value; a machine
+        credential sees only each name adopted or excluded. When nothing
+        qualifies, or Coolify's answer cannot be read exactly, the answer is
+        VALIDATION_FAILED with `details.reason` (`nothing-to-adopt`, with the
+        projection in `details.move`; `platform-read-failed` or
+        `unsupported-version`, with `details.step` and `details.readReason`).
+      parameters:
+        - $ref: "#/components/parameters/org"
+        - $ref: "#/components/parameters/project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [connectionId, applicationUuid, environmentName, environmentTier]
+              properties:
+                connectionId: { type: string, minLength: 1 }
+                applicationUuid: { type: string, minLength: 1, maxLength: 64 }
+                environmentName: { type: string, minLength: 1, maxLength: 63 }
+                environmentTier: { $ref: "#/components/schemas/Tier" }
+      responses:
+        "201":
+          description: The staged move
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncMove" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /organizations/{org}/projects/{project}/moves/{move}:
+    get:
+      tags: [sync]
+      operationId: getMove
+      summary: >
+        One move of this Project while its record lives (not expired, its
+        Project not deleted), with the permissions a plan needs. Never
+        cached.
+      parameters:
+        - $ref: "#/components/parameters/org"
+        - $ref: "#/components/parameters/project"
+        - { name: move, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The move
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncMove" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /organizations/{org}/projects/{project}/environments:
     get:
       tags: [environments]
@@ -8887,6 +8954,62 @@ components:
           items:
             type: string
             enum: [config.value.read, secret.reveal, secret.use]
+
+    SyncMove:
+      type: object
+      description: >
+        A move of an existing app into Varlatch: names, counts, states and
+        reasons, never a value. observed, previewRows, options and each row's
+        observed, reason, form and exposure are absent for a machine
+        credential.
+      required: [rows, adoptable, excluded, unnamedRows]
+      properties:
+        id: { type: string }
+        state: { type: string, enum: [staged, adopted, invalidated, undone, discarded, expired] }
+        version: { type: integer }
+        projectId: { type: string }
+        environmentName: { type: string }
+        environmentTier: { $ref: "#/components/schemas/Tier" }
+        connectionId: { type: string }
+        applicationUuid: { type: string }
+        coolifyVersion: { type: string }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        rows:
+          type: array
+          items:
+            type: object
+            required: [name, outcome]
+            properties:
+              name: { type: string }
+              outcome: { type: string, enum: [adoptable, excluded] }
+              observed: { type: string, enum: [value, empty, "null", withheld, locked] }
+              reason:
+                type: string
+                enum: [invalid-name, coolify-owned, empty, "null", withheld, locked, contract-plain, other-form, value-rule, invalid-value, render-mismatch, expands-limit, mapping-limit]
+              form: { type: string, enum: [literal, default] }
+              exposure: { type: string, enum: [both, runtime-only, build-only] }
+        adoptable: { type: integer }
+        excluded: { type: integer }
+        unnamedRows: { type: integer, description: Excluded rows whose key is not shown }
+        observed:
+          type: object
+          required: [value, empty, "null", withheld, locked]
+          properties:
+            value: { type: integer }
+            empty: { type: integer }
+            "null": { type: integer }
+            withheld: { type: integer }
+            locked: { type: integer }
+        previewRows: { type: integer }
+        options:
+          type: object
+          required: [platformExpands, runtimeOnly, buildOnly]
+          properties:
+            platformExpands: { type: array, items: { type: string } }
+            runtimeOnly: { type: array, items: { type: string } }
+            buildOnly: { type: array, items: { type: string } }
 
     ProjectPermissions:
       type: object

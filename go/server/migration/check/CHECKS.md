@@ -60,15 +60,21 @@ cleared once digested.
 | `audit-export-drain` | `audit_exports.credential_envelope`, state `draining` | Root KEK | `organizationId`, `exportId` |
 | `jwt-signing-key` | `signing_keys.private_key_wrapped` | Root KEK | `keyId` |
 
-One class is varlatchd's own (schema version 9), so no bundle has its
-digests: each item is opened and held against the plaintext its row keeps
-beside it, which the rows check holds against the bundle. An import writes
-none (varlatchd seals them from `url` when it starts), so they are met in
-the reverse checks, whose target is Go's copy.
+Three classes are varlatchd's own, so no bundle has their digests. A
+`webhook-url` item (schema version 9) is opened and held against the
+plaintext its row keeps beside it, which the rows check holds against the
+bundle. An import writes none (varlatchd seals them from `url` when it
+starts), so they are met in the reverse checks, whose target is Go's copy.
+A move's sealed records (schema version 14) have no plaintext beside them:
+each is opened under its Organization's KEK with its context, and counted.
+An import writes no move, and no reverse starts from schema version 11 on,
+so a target holds none unless it was damaged.
 
 | Class | Read from | Key | ids | Held against |
 |---|---|---|---|---|
 | `webhook-url` | `webhooks.url_envelope` | org KEK | `organizationId`, `webhookId` | the row's `url` |
+| `sync-move-staged` | `sync_moves.staged_ciphertext` | org KEK | `organizationId`, `moveId`, `canonicalDestination` | (opens) |
+| `sync-move-safety` | `sync_moves.safety_ciphertext` | org KEK | `organizationId`, `moveId`, `canonicalDestination` | (opens) |
 
 The ids are the item's envelope context without its `purpose`. A null
 envelope column is no item; an erased value version is none. An item

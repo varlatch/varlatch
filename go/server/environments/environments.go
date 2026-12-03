@@ -39,6 +39,9 @@ var (
 	derivedName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}/[a-z0-9][a-z0-9._-]{0,62}$`)
 )
 
+// ValidRootName reports whether name is a root environment's name.
+func ValidRootName(name string) bool { return rootName.MatchString(name) }
+
 // RootID is rootIdOf: the root environment's ID, its own for a root.
 func RootID(e Environment) string {
 	if e.ParentEnvironmentID.Valid {
