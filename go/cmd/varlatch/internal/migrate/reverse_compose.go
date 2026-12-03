@@ -679,11 +679,16 @@ func (c *Compose) RouteFile(ctx context.Context, origin, id string) (string, str
 		"  services:\n    varlatch-rollback:\n      loadBalancer:\n        servers:\n          - url: \"http://" + names[0] + ":80\"\n", nil
 }
 
-// What RouteFile writes into the proxy's file: a host name or IPv4
-// address (DNS labels), a name in Docker's container name charset, and a
-// migration id.
+// What RouteFile writes into the proxy's file. The host is any host an
+// origin can hold (as earlier releases recorded it too): a name, with an
+// underscore or a trailing dot (Traefik's Host matches either way), an
+// IPv4 address, or an IPv6 address. None of these characters
+// can end the YAML string or the rule's backquotes; a quote, a backslash,
+// a backquote, a control character or any non-ASCII one (which Traefik's
+// Host refuses) is refused. Then a name in Docker's container name
+// charset, and a migration id.
 var (
-	routeHost      = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
+	routeHost      = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
 	routeContainer = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 	routeID        = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 )

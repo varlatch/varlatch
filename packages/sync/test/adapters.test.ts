@@ -1825,10 +1825,30 @@ describe("Coolify's {{…}} in a value", () => {
       for (let k = next(14); k >= 0; k--) value += pieces[next(pieces.length)];
       expect(doubleBraced(value), JSON.stringify(value)).toEqual(former(value));
     }
-    for (const value of ["{{".repeat(100_000), "{{{{a".repeat(50_000), "{{a\n".repeat(50_000) + "}}"]) {
-      const start = performance.now();
-      expect(doubleBraced(value)).toEqual([]);
-      expect(performance.now() - start).toBeLessThan(1000);
+    const long: ((n: number) => string)[] = [(n) => "{{".repeat(n / 2), (n) => "{{{{a".repeat(n / 5), (n) => "{{a\n".repeat(n / 4) + "}}"];
+    for (const make of long) {
+      expect(doubleBraced(make(200_000))).toEqual([]);
+      expect(growsLinearly((n) => doubleBraced(make(n)), 50_000), make(10)).toBe(true);
     }
+    expect(doubleBraced("{{a.b}}".repeat(50_000))).toEqual(Array(50_000).fill("a.b"));
   });
 });
+
+/**
+ * Whether run's time grows about linearly with n: the best of five runs on
+ * an input four times as long takes at most ten times as long (a quadratic
+ * one takes sixteen), times under a millisecond counted as one.
+ */
+function growsLinearly(run: (n: number) => void, n: number): boolean {
+  const best = (size: number): number => {
+    let min = Infinity;
+    for (let k = 0; k < 5; k++) {
+      const start = performance.now();
+      run(size);
+      min = Math.min(min, performance.now() - start);
+    }
+    return min;
+  };
+  run(n);
+  return best(4 * n) <= 10 * Math.max(best(n), 1);
+}

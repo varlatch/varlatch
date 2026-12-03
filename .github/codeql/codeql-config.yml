@@ -1,22 +1,31 @@
-# CodeQL configuration (codeql.yml): what code scanning analyses. Code that
-# ships stays in scope: packages/*, apps/*/src, services/*, convex, infra, go
-# and the workflows. The docs site's pages (apps/docs/src, with the script
-# every page carries) stay too. Tests, their fixtures, and the CI,
-# conformance, end-to-end, load and spike tooling that never leaves this
-# repository are out.
+# CodeQL configuration (codeql.yml): what code scanning analyses. What
+# ships stays in scope: packages/*, apps/*/src, services/*, convex, infra,
+# go and the workflows, and the docs site's pages (apps/docs/src, with the
+# script every page carries). Out of scope are tests, their fixtures, and
+# the CI, conformance, end-to-end and spike tooling, but only where none of
+# it reaches an image or a package. services/varlatchd stays whole: its
+# image takes the service's directory as it is (pnpm deploy, no files
+# list), tests and scripts included.
 #
 # paths-ignore applies to the languages analysed without a build
-# (javascript-typescript and actions). Go is analysed from what
-# `go build ./...` compiles, which takes no _test.go file and no testdata,
-# so Go's tests are out of scope already.
+# (javascript-typescript and actions). Go is analysed from what the
+# workflow's build compiles, which takes no _test.go file and no testdata,
+# and leaves out the load tests (go/bench).
 name: Varlatch CodeQL config
 
 paths-ignore:
-  # Tests and their fixtures, wherever they are.
-  - "**/test/**"
-  - "**/tests/**"
-  - "**/*.test.*"
-  - "**/testdata/**"
+  # Tests and their fixtures. Each of these packages ships only its build
+  # output (a files list, a bundle or a built site), never these.
+  - apps/cli/test
+  - apps/docs/test
+  - apps/web/test
+  - convex/test
+  - packages/*/test
+  - packages/accessor-python/tests
+  - packages/accessor-python/scripts/test.mjs
+  - "apps/**/*.test.*"
+  - "packages/**/*.test.*"
+  - "go/**/testdata/**"
   # CI, conformance, rehearsal and spike tooling, and the dashboard's
   # browser end-to-end runs.
   - scripts
@@ -24,5 +33,5 @@ paths-ignore:
   # The docs site's build-time tooling (content sync, link check) over this
   # repository's own files.
   - apps/docs/scripts
-  # Load tests.
+  # The load tests' k6 script (their Go code is left out of the build).
   - go/bench

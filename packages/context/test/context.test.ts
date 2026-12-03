@@ -210,10 +210,9 @@ describe("the stored form of a server", () => {
     expect(storedServerKey("https://h.example/a/")).toBe("https://h.example/a");
     expect(storedServerKey("///")).toBe("");
     const text = "/".repeat(200_000) + "x";
-    const start = performance.now();
     expect(storedServerKey(text)).toBe(text);
     expect(storedServerKey(text + "/".repeat(200_000))).toBe(text);
-    expect(performance.now() - start).toBeLessThan(1000);
+    expect(growsLinearly((n) => storedServerKey("/".repeat(n) + "x"), 50_000)).toBe(true);
   });
 });
 
@@ -352,3 +351,22 @@ describe("an empty configuration or home variable counts as unset", () => {
     expect(homeDirectory()).toBe(homedir());
   });
 });
+
+/**
+ * Whether run's time grows about linearly with n: the best of five runs on
+ * an input four times as long takes at most ten times as long (a quadratic
+ * one takes sixteen), times under a millisecond counted as one.
+ */
+function growsLinearly(run: (n: number) => void, n: number): boolean {
+  const best = (size: number): number => {
+    let min = Infinity;
+    for (let k = 0; k < 5; k++) {
+      const start = performance.now();
+      run(size);
+      min = Math.min(min, performance.now() - start);
+    }
+    return min;
+  };
+  run(n);
+  return best(4 * n) <= 10 * Math.max(best(n), 1);
+}

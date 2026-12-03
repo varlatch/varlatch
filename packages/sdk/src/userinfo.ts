@@ -84,12 +84,33 @@ const USERINFO_STOP = /[/?#\s"']/;
 const SCHEME_CHAR = /[A-Za-z0-9+.-]/;
 const WORD_CHAR = /\w/;
 
-/** For each position, where the run of characters matching `test` that starts there ends. */
-function runEnds(text: string, test: (c: string) => boolean): Int32Array {
-  const end = new Int32Array(text.length + 1);
-  end[text.length] = text.length;
-  for (let i = text.length - 1; i >= 0; i--) end[i] = test(text[i] as string) ? (end[i + 1] as number) : i;
-  return end;
+/**
+ * The last "@" in the run of user name and password characters from a
+ * position (up to the next character that ends them), or -1. It keeps the
+ * last run it read: asked for positions in increasing order, as
+ * maskUserinfoInText asks each of its two, it reads each character once.
+ */
+class LastAtFrom {
+  private from = -1;
+  private to = -1;
+  private at = -1;
+
+  constructor(private readonly text: string) {}
+
+  get(e: number): number {
+    if (e < this.from || e > this.to) {
+      this.from = e;
+      this.at = -1;
+      let i = e;
+      for (; i < this.text.length; i++) {
+        const c = this.text[i] as string;
+        if (USERINFO_STOP.test(c)) break;
+        if (c === "@") this.at = i;
+      }
+      this.to = i;
+    }
+    return this.at >= e ? this.at : -1;
+  }
 }
 
 /** Whether text holds keyword at i, ASCII letters in any case. */
@@ -107,51 +128,66 @@ function hasKeyword(text: string, i: number, keyword: string): boolean {
  * other words (a quoted line of varlatch.toml): a URL's scheme and
  * authority up to its last "@", where the scheme is a special one (at a
  * word's start) followed by any run of "/", "\" and tabs, or any scheme
- * followed by "/", tabs and "/". The text is read once, left to right, as
- * the global regular expression
+ * followed by "/", tabs and "/". The text is read left to right, as the
+ * global regular expression
  * /(\b(?:https?|wss?|ftp|file):[/\\\t]*|[A-Za-z][A-Za-z0-9+.-]*:\/\t*\/)[^/?#\s"']*@/gi
- * would match it, without its backtracking on long runs.
+ * would match it, without its backtracking on long runs, and with a few
+ * positions of state rather than any per character.
  */
 export function maskUserinfoInText(text: string): string {
+  if (!text.includes("@")) return text;
   const n = text.length;
-  // The last "@" in the run of user name and password characters from each
-  // position, or -1 when the run has none.
-  const lastAt = new Int32Array(n + 1).fill(-1);
-  for (let i = n - 1; i >= 0; i--) {
-    const c = text[i] as string;
-    if (!USERINFO_STOP.test(c)) lastAt[i] = (lastAt[i + 1] as number) >= 0 ? (lastAt[i + 1] as number) : c === "@" ? i : -1;
-  }
-  const schemeEnd = runEnds(text, (c) => SCHEME_CHAR.test(c));
-  const slashEnd = runEnds(text, (c) => c === "/" || c === "\\" || c === "\t");
-  const tabEnd = runEnds(text, (c) => c === "\t");
+  // After a special scheme, and after any scheme: each asked in increasing order.
+  const afterSpecial = new LastAtFrom(text);
+  const afterAny = new LastAtFrom(text);
+  // The last run of scheme characters read, [schemeFrom, schemeTo), and
+  // the last "scheme:/\t*/" looked at: its colon, and where it ends (-1: it is not one).
+  let schemeFrom = -1;
+  let schemeTo = -1;
+  let anyColon = -1;
+  let anyEnd = -1;
   let out = "";
   let from = 0;
   let s = 0;
   while (s < n) {
     let prefixEnd = -1;
+    let at = -1;
     // A special scheme at a word's start.
     if (s === 0 || !WORD_CHAR.test(text[s - 1] as string)) {
       for (const scheme of TEXT_SCHEMES) {
         if (hasKeyword(text, s, scheme) && text[s + scheme.length] === ":") {
-          const e = slashEnd[s + scheme.length + 1] as number;
-          if ((lastAt[e] as number) >= 0) prefixEnd = e;
+          let e = s + scheme.length + 1;
+          while (e < n && (text[e] === "/" || text[e] === "\\" || text[e] === "\t")) e++;
+          at = afterSpecial.get(e);
+          if (at >= 0) prefixEnd = e;
           break;
         }
       }
     }
     // Any scheme, then "/", tabs and "/".
-    if (prefixEnd < 0 && /[A-Za-z]/.test(text[s] as string)) {
-      const colon = schemeEnd[s + 1] as number;
-      if (text[colon] === ":" && text[colon + 1] === "/") {
-        const slash = tabEnd[colon + 2] as number;
-        if (text[slash] === "/" && (lastAt[slash + 1] as number) >= 0) prefixEnd = slash + 1;
+    if (prefixEnd < 0 && isAlpha(text[s] as string)) {
+      if (s + 1 < schemeFrom || s + 1 > schemeTo) {
+        schemeFrom = schemeTo = s + 1;
+        while (schemeTo < n && SCHEME_CHAR.test(text[schemeTo] as string)) schemeTo++;
+      }
+      if (schemeTo !== anyColon) {
+        anyColon = schemeTo;
+        anyEnd = -1;
+        if (text[anyColon] === ":" && text[anyColon + 1] === "/") {
+          let slash = anyColon + 2;
+          while (slash < n && text[slash] === "\t") slash++;
+          if (text[slash] === "/") anyEnd = slash + 1;
+        }
+      }
+      if (anyEnd >= 0) {
+        at = afterAny.get(anyEnd);
+        if (at >= 0) prefixEnd = anyEnd;
       }
     }
     if (prefixEnd < 0) {
       s++;
       continue;
     }
-    const at = lastAt[prefixEnd] as number;
     out += text.slice(from, prefixEnd) + "[redacted]@";
     from = s = at + 1;
   }

@@ -56,9 +56,13 @@ jobs:
 
       # The Go module lives in go/, not the repository root. The embedded
       # dashboard falls back to its placeholder, so no go generate is needed.
+      # The load tests (bench/) never ship, so they are not built or analysed.
       - if: matrix.language == 'go'
         working-directory: go
-        run: go build ./...
+        run: |
+          set -o pipefail
+          packages=$(go list -f '{{if .GoFiles}}{{.ImportPath}}{{end}}' ./... | grep -v '/go/bench/')
+          go build $packages
 
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:

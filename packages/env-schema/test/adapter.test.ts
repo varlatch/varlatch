@@ -256,13 +256,12 @@ describe("rotation decorators (ADR-0053)", () => {
   it("trims only the ordinary spaces around a hint, in one pass over a long run", () => {
     expect(parseEnvSchema(schema('# @rotationHint=   "Rotate it."   ')).items[0]?.rotationHint).toBe("Rotate it.");
     expect(parseEnvSchema(schema("# @rotationHint=  Rotate it  ")).items[0]?.rotationHint).toBe("Rotate it");
-    const start = performance.now();
-    try {
-      parseEnvSchema(schema("# @rotationHint=" + " ".repeat(100_000) + "x" + " ".repeat(100_000) + "y"));
-    } catch (err) {
-      expect(err).toBeInstanceOf(EnvSchemaParseError);
-    }
-    expect(performance.now() - start).toBeLessThan(1000);
+    // Long runs of spaces around the hint go; long runs inside it stay, and
+    // make it too long.
+    const padded = (n: number): string => schema("# @rotationHint=" + " ".repeat(n) + "Rotate it." + " ".repeat(n));
+    expect(parseEnvSchema(padded(100_000)).items[0]?.rotationHint).toBe("Rotate it.");
+    expect(() => parseEnvSchema(schema("# @rotationHint=" + " ".repeat(100_000) + "x" + " ".repeat(100_000) + "y"))).toThrow(/@rotationHint: a rotation hint holds at most/);
+    expect(growsLinearly((n) => parseEnvSchema(padded(n)), 20_000)).toBe(true);
   });
 
   it("refuses a repeated decorator", () => {
@@ -299,3 +298,22 @@ describe("rotation decorators (ADR-0053)", () => {
     expect(parseEnvSchema("# @rotationHint=Rotate it.\r\nADMIN_KEY=\r\n").items[0]?.rotationHint).toBe("Rotate it.");
   });
 });
+
+/**
+ * Whether run's time grows about linearly with n: the best of five runs on
+ * an input four times as long takes at most ten times as long (a quadratic
+ * one takes sixteen), times under a millisecond counted as one.
+ */
+function growsLinearly(run: (n: number) => void, n: number): boolean {
+  const best = (size: number): number => {
+    let min = Infinity;
+    for (let k = 0; k < 5; k++) {
+      const start = performance.now();
+      run(size);
+      min = Math.min(min, performance.now() - start);
+    }
+    return min;
+  };
+  run(n);
+  return best(4 * n) <= 10 * Math.max(best(n), 1);
+}

@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1424,8 +1425,7 @@ func TestRouteFileRefusesWhatItCannotQuote(t *testing.T) {
 	}{
 		{"a quote in the host", "https://vault\"example.test", "", "mig_x", "cannot name"},
 		{"a single quote in the host", "https://vault'example.test", "", "mig_x", "cannot name"},
-		{"an underscore in the host", "https://vault_x.example.test", "", "mig_x", "cannot name"},
-		{"an IPv6 host", "https://[::1]", "", "mig_x", "cannot name"},
+		{"a non-ASCII host", "https://vault.exämple.test", "", "mig_x", "cannot name"},
 		{"a quote in the container's name", "https://vault.example.test", "x\"\n  evil: \"1", "mig_x", "not one Docker gives"},
 		{"a backquote in the container's name", "https://vault.example.test", "x`)", "mig_x", "not one Docker gives"},
 		{"a quote in the id", "https://vault.example.test", "", "mig_\"x", "not one migrate gives"},
@@ -1446,6 +1446,42 @@ func TestRouteFileRefusesWhatItCannotQuote(t *testing.T) {
 		path, text, err := cmp.RouteFile(t.Context(), c.origin, c.id)
 		if err == nil || !strings.Contains(err.Error(), c.refused) || path != "" || text != "" {
 			t.Errorf("%s: %q %v\n%s", c.name, path, err, text)
+		}
+	}
+}
+
+// A journal as earlier releases wrote it keeps the origin as origin()
+// gives it: a trailing dot, an underscore, an IPv4 or IPv6 address there still
+// gets its route.
+func TestRouteFileTakesTheOriginsEarlierReleasesRecorded(t *testing.T) {
+	dir := coolifyDir(t)
+	file := filepath.Join(dir, "docker-compose.coolify-tailscale.yml")
+	web := ctr(appID, dashboardService, file, dir, "False")
+	web.name = "varlatch-web-" + appID + "-1"
+	for _, c := range []struct{ publicURL, rule string }{
+		{"https://Vault.Example.Test./", "Host(`vault.example.test.`)"},
+		{"https://vault_x.example.test", "Host(`vault_x.example.test`)"},
+		{"http://[fd00::7]:8080", "Host(`fd00::7`)"},
+		{"https://10.0.0.7", "Host(`10.0.0.7`)"},
+	} {
+		o, _, err := origin(c.publicURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := t.TempDir()
+		recorded := `{"format":1,"id":"mig_abcdefghijklmnopqrstuvwxyz","phase":"rollback-transfer","ingress":"coolify","transfer":{"origin":` + strconv.Quote(o) + `,"asked":true}}`
+		if err := os.WriteFile(filepath.Join(state, JournalFile), []byte(recorded), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		j, err := readJournal(state)
+		if err != nil || j == nil {
+			t.Fatalf("%s: %v", recorded, err)
+		}
+		cmp := &Compose{Directory: dir, Run: &scripted{t: t, host: &labelled{containers: []composeContainer{web}}, answers: map[string]Ran{"docker compose config ": {Answer: []byte(`{"name":"p","services":{}}`)}}}}
+		cmp.KeepProject(&ComposeProject{Name: appID, Dir: dir, Files: []string{file}}, false)
+		_, text, err := cmp.RouteFile(t.Context(), originOf(j), j.ID)
+		if err != nil || !strings.Contains(text, "rule: \""+c.rule+"\"") || !strings.Contains(text, "X-Varlatch-Rollback: \"mig_abcdefghijklmnopqrstuvwxyz\"") {
+			t.Errorf("%s (recorded as %s): %v\n%s", c.publicURL, o, err, text)
 		}
 	}
 }
