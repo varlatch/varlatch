@@ -136,15 +136,17 @@ func (d Downloader) Get(ctx context.Context, rawURL string, limit int64) ([]byte
 		// and the answer is not taken (an empty body would otherwise read
 		// as a complete download, or a redirect be followed).
 		if !timer.Stop() {
-			_ = res.Body.Close()
 			done()
+			_ = res.Body.Close()
 			return nil, &UnreachableError{fmt.Errorf("release: %s did not answer within %s", strip(u), answerStall)}
 		}
 		switch res.StatusCode {
 		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 			location := res.Header.Get("Location")
-			_ = res.Body.Close()
+			// Cancel the hop first: with its bound stopped, a body whose
+			// Close waits for the request to end would otherwise hang.
 			done()
+			_ = res.Body.Close()
 			if location == "" {
 				return nil, fmt.Errorf("release: %s answered %d without a location", strip(u), res.StatusCode)
 			}

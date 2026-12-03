@@ -185,6 +185,29 @@ func TestDownloaderStall(t *testing.T) {
 		}
 	})
 
+	// A timely redirect is followed even when its body's Close waits for
+	// the request to end: the hop is cancelled before the body is closed.
+	t.Run("redirect body closes on cancel", func(t *testing.T) {
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == "/next" {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok")), ContentLength: 2, Header: http.Header{}, Request: req}, nil
+			}
+			h := http.Header{}
+			h.Set("Location", "/next")
+			return &http.Response{StatusCode: http.StatusFound, Body: closeOnCancel{req.Context()}, Header: h, Request: req}, nil
+		})
+		d := Downloader{Hosts: []string{host}, Transport: transport, Stall: 10 * time.Second}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		start := time.Now()
+		if b, err := d.Get(ctx, srv.URL+"/first", 1<<10); err != nil || string(b) != "ok" {
+			t.Fatalf("redirect: %q, %v", b, err)
+		}
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("redirect took %s", took)
+		}
+	})
+
 	// After headers and initial body bytes arrive: answerStall keeps a slow
 	// TLS handshake on a busy runner from racing the short body stall bound.
 	t.Run("stalls", func(t *testing.T) {
@@ -230,3 +253,9 @@ func TestDownloaderStall(t *testing.T) {
 		}
 	})
 }
+
+// closeOnCancel is a body whose Close returns only once its request ends.
+type closeOnCancel struct{ ctx context.Context }
+
+func (closeOnCancel) Read([]byte) (int, error) { return 0, io.EOF }
+func (c closeOnCancel) Close() error           { <-c.ctx.Done(); return nil }
