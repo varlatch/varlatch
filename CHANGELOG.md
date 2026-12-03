@@ -7,11 +7,26 @@ fixes.
 
 ## Unreleased
 
+### CLI
+
+- `varlatch migrate --rollback` on Coolify prints the proxy route back to
+  the source's dashboard, for you to put in the proxy, only when the
+  recorded address's host, the dashboard's container name and the
+  migration ID hold no character that could end a quoted string in it (a
+  quote, a backslash, a backquote, a control or non-ASCII character).
+  Otherwise it stops before the reverse begins and says which value it
+  cannot use. Host names with an underscore or a trailing dot, and IPv4
+  and IPv6 addresses, are printed as before.
+
+## 0.56.0 (2026-12-03)
+
 Invite someone straight into groups and teams: they join them when they
-accept the invitation, in the same step as their membership. Groundwork
-for Coolify application Targets that keep each variable's build-time and
-runtime exposure. This release is rollback-safe: a 0.55.0 server still
-opens its database.
+accept the invitation, in the same step as their membership. Check an
+off-site backup copy with a bucket read key given for that one check and
+never stored on the host, and see a warning while no copy has been
+checked. Groundwork for Coolify application Targets that keep each
+variable's build-time and runtime exposure. This release is
+rollback-safe: a 0.55.0 server still opens its database.
 
 ### API
 
@@ -37,7 +52,6 @@ opens its database.
   release: a create or update request that gives either is refused with
   `VALIDATION_FAILED` (an update may give back the stored value
   unchanged). `GET` answers them when a Target holds them.
-
 - The TypeScript SDK's wait through installation maintenance (a 503
   `MAINTENANCE` answer and its `Retry-After`) ends as soon as the request's
   `AbortSignal` aborts, rejecting with the signal's reason, instead of
@@ -45,9 +59,11 @@ opens its database.
 
 ### Server
 
-- **Database schema version 12, rollback-safe** (compatible from 11): one
-  new table, `invitation_groups`. A 0.55.0 server still opens the
-  database, and accepts such an invitation without its groups.
+- **Database schema version 13, rollback-safe** (compatible from 11).
+  Version 12 adds one table, `invitation_groups`; version 13 is a marker
+  with no table change, so a later release that relies on the Coolify
+  options can require it. A 0.55.0 server still opens the database, and
+  accepts such an invitation without its groups.
 - Accepting an invitation adds the person to its groups and teams in the
   same transaction as their membership, each join audited as
   `group.member_added` or `team.member_added` attributed to the inviter,
@@ -67,9 +83,6 @@ opens its database.
 - Every path that touches a Target keeps the options: an update that does
   not mention them, a Connection re-point, a credential replacement,
   pause, resume, revoke, a backup restore, and the migration manifest.
-- **Database schema version 13, rollback-safe** (compatible from 11): a
-  marker with no table change, so a later release that relies on the
-  Coolify options can require it.
 - **Off-site backup check with a read key given for one check.**
   `varlatch admin backup verify-remote` (and `varlatchd admin backup
   verify-remote`, inside a container) downloads and checks the newest
@@ -86,8 +99,8 @@ opens its database.
   --json --verify-remote`. The key reaches `varlatchd` over its control
   socket for that call only and goes to the configured destination only
   (a redirect is refused, never followed); neither process writes, logs
-  or prints it, both
-  turn off core dumps before reading or asking for it, and its bytes are
+  or prints it, both turn off core dumps before reading or asking for
+  it, and its bytes are
   overwritten after the check (best effort: copies the Go runtime and the
   S3 client make while signing are out of reach).
 - A remote check records only what it found about the copy: a pass, a
@@ -105,8 +118,8 @@ opens its database.
   unpack an archive whose manifest lists more than the data volume holds,
   and stops once it would write past the space it found at the start,
   the restore's writes in the unpacked copy included; a full disk is this
-  host's failure, never recorded as the copy's. It
-  runs as its own admitted work under maintenance admission, for at most
+  host's failure, never recorded as the copy's. It runs as its own
+  admitted work under maintenance admission, for at most
   6 hours, and stops when the command that started it is interrupted,
   releasing the backup lock.
 - `verify-remote` prints each check's own result and whether it was
@@ -124,7 +137,6 @@ opens its database.
   whose host answered just as the stall bound cancelled the request
   could be taken as a complete, empty file; it now fails as the host
   not answering in time.
-
 - `varlatchd admin migrate state --write` accepts a migration journal in
   a reverse migration's phases, or rolled back, only from a reverse already
   under way, or as the reverse's first phase (`rollback`) over the same
@@ -150,7 +162,6 @@ opens its database.
   ambiguous name, a form it does not take (`--group=<name>`), a missing
   value, or a server without `invitations.groups`, creates nothing. The
   printed result names the groups.
-
 - Correction to the 0.55.0 notes: the conformance runs that show the
   TypeScript CLIs listing viewers in `member list` and `member exposure`,
   and inviting with `--role viewer`, use the TypeScript CLIs 0.22.4 and
@@ -159,16 +170,8 @@ opens its database.
   symbolic link to it), and says which file it replaced. When that file's
   name still holds the old version (such as `varlatch-0.54.1`), it adds a
   one-line hint that the name no longer matches the release inside, to
-  rename it and update any link that points to it if you keep versioned file names. It never
-  renames anything itself.
-- `varlatch migrate --rollback` on Coolify prints the proxy route back to
-  the source's dashboard, for you to put in the proxy, only when the
-  recorded address's host, the dashboard's container name and the
-  migration ID hold no character that could end a quoted string in it (a
-  quote, a backslash, a backquote, a control or non-ASCII character).
-  Otherwise it stops before the reverse begins and says which value it
-  cannot use. Host names with an underscore or a trailing dot, and IPv4
-  and IPv6 addresses, are printed as before.
+  rename it and update any link that points to it if you keep versioned
+  file names. It never renames anything itself.
 
 ### Dashboard
 
@@ -184,6 +187,8 @@ opens its database.
 - On Access, Grants, a link with `?subject=` preselects that person or
   group only when you can see them in the list. Without `identity.read`, a
   link naming a person no longer chooses them for a new grant.
+- Tab bars under a page header no longer show a stray vertical
+  scrollbar; they still scroll sideways on narrow screens.
 
 ### Dependencies
 
