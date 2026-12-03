@@ -37,6 +37,11 @@ fixes.
 - Two new audit events: `sync.platform_values_read` (an app's variables
   read from a platform with a Connection's credential, with counts and
   never a value) and `sync.move_planned`.
+- Creating an invitation decides again, in the write that stores it,
+  that the inviter may still invite (`identity.manage`). Before, an
+  invitation that named no groups and needed no approval relied on the
+  check made when the request arrived, so an inviter who lost that
+  permission while the request waited could still create one.
 
 ## 0.56.0 (2026-12-03)
 
