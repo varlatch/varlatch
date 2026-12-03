@@ -77,8 +77,9 @@ fixes.
   push. A Coolify that has only the older `is_build_time` flag resets it
   when an update leaves it out, so there the push still sends the flag it
   read when it started: on such a Coolify, pause the integration, wait
-  until it shows Paused, change the variable's flags in Coolify, then
-  resume it.
+  until it shows Paused and then about 15 seconds more (a request sent
+  just before the pause can still land, within its 10-second timeout),
+  change the variable's flags in Coolify, then resume it.
 
 ### CLI
 
@@ -108,8 +109,9 @@ fixes.
   lists). Every other name gets Coolify's default for a new variable, and
   a variable that already exists in Coolify keeps its own setting: change
   it there (on an older Coolify with a single build-time setting, pause
-  the integration first, wait until it shows Paused, then resume it after
-  the change). The
+  the integration first, wait until it shows Paused and then about 15
+  seconds more, since a request sent just before the pause can still
+  land, then resume it after the change). The
   card lists both among the integration's options. Shown only by a server
   that takes them.
 

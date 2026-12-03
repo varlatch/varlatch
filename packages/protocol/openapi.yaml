@@ -5753,8 +5753,10 @@ paths:
                     when an update omits it, so there an update sends the
                     flag the push read when it started: to change a
                     variable's flags in such a Coolify, pause the
-                    integration, wait until it shows Paused, change the flag
-                    in Coolify, then resume it.
+                    integration, wait until it shows Paused and then about
+                    15 seconds more (a request sent just before the pause can
+                    still land, within its 10-second timeout), change the
+                    flag in Coolify, then resume it.
                 mapping: { $ref: "#/components/schemas/SyncMappingInput" }
                 removeOrphans: { type: boolean }
                 redeploy: { type: boolean }
