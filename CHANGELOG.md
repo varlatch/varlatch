@@ -45,6 +45,10 @@ fixes.
   environments or a team is refused, and a team-scoped grant never
   carries it through its role. It is listed in a project's permissions
   (`GET .../projects/{project}/permissions`).
+  The `Action` enum gains `config.sync.import` and the approval's
+  `operation` enum gains `sync.import_allowance.create`: both were closed
+  enums, so a client generated from the earlier document that rejects
+  unknown values needs regenerating.
 
 ### Server
 
