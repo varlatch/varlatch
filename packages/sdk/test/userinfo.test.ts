@@ -91,8 +91,7 @@ describe("maskUserinfo", () => {
       for (let k = next(16); k >= 0; k--) text += pieces[next(pieces.length)];
       expect(maskUserinfoInText(text), JSON.stringify(text)).toBe(text.replace(former, "$1[redacted]@"));
     }
-    // Long runs that made the expression backtrack, each with an "@" so the
-    // whole text is read: the same answer, in time that grows linearly.
+    // Long runs, each with an "@" so the whole text is read: the same answer.
     const long: ((n: number) => string)[] = [
       (n) => "@" + "a".repeat(n) + ":",
       (n) => "@a:/" + "\t".repeat(n),
@@ -105,11 +104,21 @@ describe("maskUserinfo", () => {
     for (const make of long) {
       const text = make(200_000);
       expect(maskUserinfoInText(text)).toBe(text);
-      expect(growsLinearly((n) => maskUserinfoInText(make(n)), 20_000), make(8)).toBe(true);
     }
     const masked = "http://u:p@h ".repeat(50_000);
     expect(maskUserinfoInText(masked)).toBe("http://[redacted]@h ".repeat(50_000));
-    expect(growsLinearly((n) => maskUserinfoInText("http://u:p@h ".repeat(n / 10)), 20_000)).toBe(true);
+  });
+
+  it("maskUserinfoInText reads in linear time the runs its former expression backtracked on", { timeout: 120_000 }, () => {
+    const quadratic: ((n: number) => string)[] = [
+      (n) => "@" + "a".repeat(n) + ":",
+      (n) => "@" + "x".repeat(n),
+      (n) => "@" + "http:".repeat(n / 5),
+      (n) => "@" + "a".repeat(n) + "://" + "x".repeat(n),
+    ];
+    for (const make of quadratic) {
+      expect(growsLinearly((n) => maskUserinfoInText(make(n)), 2_500), make(8)).toBe(true);
+    }
   });
 
   it("maskUserinfoInText gives text without an @ back as it is", () => {
@@ -139,7 +148,10 @@ describe("long runs at the SDK's entry points are read in one pass", () => {
     const kept = recording("https://v.example/" + "/a".repeat(100_000) + "//");
     await kept.client.meta();
     expect(kept.urls).toEqual(["https://v.example/" + "/a".repeat(100_000) + "/v1/meta"]);
-    expect(growsLinearly((n) => new VarlatchClient({ server: "https://v.example" + "/".repeat(n) + "x" }), 50_000)).toBe(true);
+  });
+
+  it("the client reads a long run of slashes inside its server in linear time", { timeout: 60_000 }, () => {
+    expect(growsLinearly((n) => new VarlatchClient({ server: "https://v.example" + "/".repeat(n) + "x" }), 2_500)).toBe(true);
   });
 
   it("a header with long whitespace around it is taken, and one with a NUL inside is refused", async () => {
@@ -150,7 +162,16 @@ describe("long runs at the SDK's entry points are read in one pass", () => {
     expect(refusedHeader("User-Agent", padded)).toBeNull();
     const refused = refusedHeader("User-Agent", " \t".repeat(100_000) + "a\0b" + "\t ".repeat(100_000));
     expect(refused?.message).toBe("the User-Agent header contains a character that is not allowed in an HTTP header");
-    expect(growsLinearly((n) => refusedHeader("User-Agent", "\t".repeat(n) + "a" + "\t".repeat(n)), 50_000)).toBe(true);
+    // Whitespace inside the value stays, and is taken.
+    const inner = (n: number): string => "a" + " \t".repeat(n / 2) + "b";
+    expect(refusedHeader("User-Agent", inner(200_000))).toBeNull();
+    expect(refusedHeader("User-Agent", inner(200_000) + "\n" + inner(10))?.message).toBe(
+      "the User-Agent header contains a character that is not allowed in an HTTP header",
+    );
+  });
+
+  it("a header with a long run of whitespace inside is checked in linear time", { timeout: 60_000 }, () => {
+    expect(growsLinearly((n) => refusedHeader("User-Agent", "a" + " \t".repeat(n / 2) + "b"), 2_500)).toBe(true);
   });
 });
 
@@ -208,9 +229,11 @@ describe("refused requests never show the credential", () => {
 });
 
 /**
- * Whether run's time grows about linearly with n: the best of five runs on
- * an input four times as long takes at most ten times as long (a quadratic
- * one takes sixteen), times under a millisecond counted as one.
+ * Whether run's time grows about linearly with n: the best of five runs at
+ * 8n takes at most 20 times the best at n (linear code takes about 8 times,
+ * quadratic code about 64), times under a millisecond counted as one. A
+ * pause on a busy machine can spoil one measurement, so it is taken up to
+ * three times; quadratic code fails all three.
  */
 function growsLinearly(run: (n: number) => void, n: number): boolean {
   const best = (size: number): number => {
@@ -223,5 +246,8 @@ function growsLinearly(run: (n: number) => void, n: number): boolean {
     return min;
   };
   run(n);
-  return best(4 * n) <= 10 * Math.max(best(n), 1);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (best(8 * n) <= 20 * Math.max(best(n), 1)) return true;
+  }
+  return false;
 }

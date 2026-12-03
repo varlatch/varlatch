@@ -303,35 +303,38 @@ function undeliverableValue(value: string, copied: CopyRisk, expands = false): s
 /**
  * What each {{…}} in value holds, on one line, as the global regular
  * expression /\{\{(.*?)\}\}/g matches them, read once from left to right
- * (the expression backtracks over a long run of "{{" with no "}}").
+ * (the expression backtracks over a long run of "{{" with no "}}"). Each is
+ * given as soon as it is found, so a caller that stops at the first one
+ * reads no further.
  */
-export function doubleBraced(value: string): string[] {
-  const found: string[] = [];
+export function* doubleBraced(value: string): Generator<string, void, undefined> {
   let close = -1; // the first "}}" at or after the position last asked for
-  let lineEnd = -1; // the first line terminator at or after it
+  let lineEnd = -1; // the first line terminator at or after the current "{{" once seen, else -1
+  let scanned = 0; // where the search for line terminators goes on from
   let i = value.indexOf("{{");
   while (i >= 0) {
     const from = i + 2;
     if (close < from) close = value.indexOf("}}", from);
-    if (close < 0) break; // no "}}" after this one, nor after any later one
+    if (close < 0) return; // no "}}" after this one, nor after any later one
+    // A line terminator between the braces? Read only up to the "}}".
     if (lineEnd < from) {
-      lineEnd = value.length;
-      for (let k = from; k < value.length; k++) {
+      lineEnd = -1;
+      for (let k = Math.max(from, scanned); k < close; k++) {
         const c = value.charCodeAt(k);
         if (c === 0x0a || c === 0x0d || c === 0x2028 || c === 0x2029) {
           lineEnd = k;
           break;
         }
       }
+      scanned = lineEnd >= 0 ? lineEnd + 1 : Math.max(scanned, close);
     }
-    if (close <= lineEnd) {
-      found.push(value.slice(from, close));
+    if (lineEnd < 0 || lineEnd > close) {
+      yield value.slice(from, close);
       i = value.indexOf("{{", close + 2);
     } else {
       i = value.indexOf("{{", i + 1);
     }
   }
-  return found;
 }
 
 /**

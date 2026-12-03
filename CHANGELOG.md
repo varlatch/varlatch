@@ -9,14 +9,16 @@ fixes.
 
 ### CLI
 
-- `varlatch migrate --rollback` on Coolify prints the proxy route back to
-  the source's dashboard, for you to put in the proxy, only when the
-  recorded address's host, the dashboard's container name and the
-  migration ID hold no character that could end a quoted string in it (a
-  quote, a backslash, a backquote, a control or non-ASCII character).
-  Otherwise it stops before the reverse begins and says which value it
-  cannot use. Host names with an underscore or a trailing dot, and IPv4
-  and IPv6 addresses, are printed as before.
+- `varlatch migrate --rollback` on Coolify prints the proxy configuration
+  for a route to the source's dashboard, for you to install in the proxy,
+  only when the recorded address's host, the dashboard's container name
+  and the migration ID hold no character that could end a quoted string
+  in that configuration (a quote, a backslash, a backquote or a control
+  character). Otherwise it stops before the reverse begins and says which
+  value it cannot use. Host names with an underscore or a trailing dot,
+  and IPv4 and IPv6 addresses, are printed as before; an internationalised
+  host name is printed in its ASCII (Punycode) form, the form the proxy
+  matches.
 
 ## 0.56.0 (2026-12-03)
 

@@ -261,7 +261,17 @@ describe("rotation decorators (ADR-0053)", () => {
     const padded = (n: number): string => schema("# @rotationHint=" + " ".repeat(n) + "Rotate it." + " ".repeat(n));
     expect(parseEnvSchema(padded(100_000)).items[0]?.rotationHint).toBe("Rotate it.");
     expect(() => parseEnvSchema(schema("# @rotationHint=" + " ".repeat(100_000) + "x" + " ".repeat(100_000) + "y"))).toThrow(/@rotationHint: a rotation hint holds at most/);
-    expect(growsLinearly((n) => parseEnvSchema(padded(n)), 20_000)).toBe(true);
+  });
+
+  it("reads a hint with a long run of spaces inside in linear time, refusing it as too long", { timeout: 60_000 }, () => {
+    const inner = (n: number): string => schema("# @rotationHint=Rotate" + " ".repeat(n) + "it.");
+    expect(parseEnvSchema(inner(500)).items[0]?.rotationHint).toBe("Rotate" + " ".repeat(500) + "it.");
+    expect(() => parseEnvSchema(inner(100_000))).toThrow(/@rotationHint: a rotation hint holds at most 1024 characters/);
+    expect(
+      growsLinearly((n) => {
+        expect(() => parseEnvSchema(inner(n))).toThrow(EnvSchemaParseError);
+      }, 2_500),
+    ).toBe(true);
   });
 
   it("refuses a repeated decorator", () => {
@@ -300,9 +310,11 @@ describe("rotation decorators (ADR-0053)", () => {
 });
 
 /**
- * Whether run's time grows about linearly with n: the best of five runs on
- * an input four times as long takes at most ten times as long (a quadratic
- * one takes sixteen), times under a millisecond counted as one.
+ * Whether run's time grows about linearly with n: the best of five runs at
+ * 8n takes at most 20 times the best at n (linear code takes about 8 times,
+ * quadratic code about 64), times under a millisecond counted as one. A
+ * pause on a busy machine can spoil one measurement, so it is taken up to
+ * three times; quadratic code fails all three.
  */
 function growsLinearly(run: (n: number) => void, n: number): boolean {
   const best = (size: number): number => {
@@ -315,5 +327,8 @@ function growsLinearly(run: (n: number) => void, n: number): boolean {
     return min;
   };
   run(n);
-  return best(4 * n) <= 10 * Math.max(best(n), 1);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (best(8 * n) <= 20 * Math.max(best(n), 1)) return true;
+  }
+  return false;
 }

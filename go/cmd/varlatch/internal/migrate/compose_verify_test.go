@@ -1425,7 +1425,8 @@ func TestRouteFileRefusesWhatItCannotQuote(t *testing.T) {
 	}{
 		{"a quote in the host", "https://vault\"example.test", "", "mig_x", "cannot name"},
 		{"a single quote in the host", "https://vault'example.test", "", "mig_x", "cannot name"},
-		{"a non-ASCII host", "https://vault.exämple.test", "", "mig_x", "cannot name"},
+		{"an internationalised host with no ASCII form", "https://xn--ä.test", "", "mig_x", "cannot name"},
+		{"a replacement character in the host", "https://a\uFFFDb.test", "", "mig_x", "cannot name"},
 		{"a quote in the container's name", "https://vault.example.test", "x\"\n  evil: \"1", "mig_x", "not one Docker gives"},
 		{"a backquote in the container's name", "https://vault.example.test", "x`)", "mig_x", "not one Docker gives"},
 		{"a quote in the id", "https://vault.example.test", "", "mig_\"x", "not one migrate gives"},
@@ -1452,7 +1453,7 @@ func TestRouteFileRefusesWhatItCannotQuote(t *testing.T) {
 
 // A journal as earlier releases wrote it keeps the origin as origin()
 // gives it: a trailing dot, an underscore, an IPv4 or IPv6 address there still
-// gets its route.
+// gets its route, and an internationalised name gets it in its ASCII form.
 func TestRouteFileTakesTheOriginsEarlierReleasesRecorded(t *testing.T) {
 	dir := coolifyDir(t)
 	file := filepath.Join(dir, "docker-compose.coolify-tailscale.yml")
@@ -1463,6 +1464,8 @@ func TestRouteFileTakesTheOriginsEarlierReleasesRecorded(t *testing.T) {
 		{"https://vault_x.example.test", "Host(`vault_x.example.test`)"},
 		{"http://[fd00::7]:8080", "Host(`fd00::7`)"},
 		{"https://10.0.0.7", "Host(`10.0.0.7`)"},
+		{"https://Vault.Exämple.test", "Host(`vault.xn--exmple-cua.test`)"},
+		{"https://vault.exämple.test.", "Host(`vault.xn--exmple-cua.test.`)"},
 	} {
 		o, _, err := origin(c.publicURL)
 		if err != nil {

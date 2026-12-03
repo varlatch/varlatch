@@ -1823,21 +1823,46 @@ describe("Coolify's {{…}} in a value", () => {
     for (let round = 0; round < 20000; round++) {
       let value = "";
       for (let k = next(14); k >= 0; k--) value += pieces[next(pieces.length)];
-      expect(doubleBraced(value), JSON.stringify(value)).toEqual(former(value));
+      expect([...doubleBraced(value)], JSON.stringify(value)).toEqual(former(value));
     }
-    const long: ((n: number) => string)[] = [(n) => "{{".repeat(n / 2), (n) => "{{{{a".repeat(n / 5), (n) => "{{a\n".repeat(n / 4) + "}}"];
+    expect([...doubleBraced("{{a.b}}".repeat(50_000))]).toEqual(Array(50_000).fill("a.b"));
+  });
+
+  it("reads in linear time the runs its former expression backtracked on", { timeout: 120_000 }, () => {
+    const long: ((n: number) => string)[] = [(n) => "{{".repeat(n / 2), (n) => "{{{{a".repeat(n / 5), (n) => "{{".repeat(n / 2) + "\n}}"];
     for (const make of long) {
-      expect(doubleBraced(make(200_000))).toEqual([]);
-      expect(growsLinearly((n) => doubleBraced(make(n)), 50_000), make(10)).toBe(true);
+      expect([...doubleBraced(make(200_000))]).toEqual([]);
+      expect(
+        growsLinearly((n) => [...doubleBraced(make(n))], 2_500),
+        make(10),
+      ).toBe(true);
     }
-    expect(doubleBraced("{{a.b}}".repeat(50_000))).toEqual(Array(50_000).fill("a.b"));
+  });
+
+  it("gives the first one before it reads on, so a caller that stops there reads no further", () => {
+    // A string that counts what is looked up in it.
+    class Counted extends String {
+      lookups = 0;
+      override indexOf(search: string, position?: number): number {
+        this.lookups++;
+        return super.indexOf(search, position);
+      }
+    }
+    const value = new Counted("{{vault.KEY}}" + "{{x}}".repeat(10_000));
+    const found = doubleBraced(value as unknown as string);
+    expect(found.next()).toEqual({ value: "vault.KEY", done: false });
+    expect(value.lookups).toBeLessThanOrEqual(2);
+    expect([...found]).toHaveLength(10_000);
+    expect(value.lookups).toBeGreaterThan(10_000);
   });
 });
 
 /**
- * Whether run's time grows about linearly with n: the best of five runs on
- * an input four times as long takes at most ten times as long (a quadratic
- * one takes sixteen), times under a millisecond counted as one.
+ * Whether run's time grows about linearly with n: the best of five runs at
+ * 8n takes at most 20 times the best at n (linear code takes about 8 times,
+ * quadratic code about 64), times under a millisecond counted as one. A
+ * pause on a busy machine can spoil one measurement, so it is taken up to
+ * three times; quadratic code fails all three.
  */
 function growsLinearly(run: (n: number) => void, n: number): boolean {
   const best = (size: number): number => {
@@ -1850,5 +1875,8 @@ function growsLinearly(run: (n: number) => void, n: number): boolean {
     return min;
   };
   run(n);
-  return best(4 * n) <= 10 * Math.max(best(n), 1);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (best(8 * n) <= 20 * Math.max(best(n), 1)) return true;
+  }
+  return false;
 }

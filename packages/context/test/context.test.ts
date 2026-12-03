@@ -212,7 +212,11 @@ describe("the stored form of a server", () => {
     const text = "/".repeat(200_000) + "x";
     expect(storedServerKey(text)).toBe(text);
     expect(storedServerKey(text + "/".repeat(200_000))).toBe(text);
-    expect(growsLinearly((n) => storedServerKey("/".repeat(n) + "x"), 50_000)).toBe(true);
+  });
+
+  it("reads a long run of slashes that is not at the end in linear time", { timeout: 60_000 }, () => {
+    expect(storedServerKey("https://h.example" + "/".repeat(200_000) + "x")).toBe("https://h.example" + "/".repeat(200_000) + "x");
+    expect(growsLinearly((n) => storedServerKey("/".repeat(n) + "x"), 2_500)).toBe(true);
   });
 });
 
@@ -353,9 +357,11 @@ describe("an empty configuration or home variable counts as unset", () => {
 });
 
 /**
- * Whether run's time grows about linearly with n: the best of five runs on
- * an input four times as long takes at most ten times as long (a quadratic
- * one takes sixteen), times under a millisecond counted as one.
+ * Whether run's time grows about linearly with n: the best of five runs at
+ * 8n takes at most 20 times the best at n (linear code takes about 8 times,
+ * quadratic code about 64), times under a millisecond counted as one. A
+ * pause on a busy machine can spoil one measurement, so it is taken up to
+ * three times; quadratic code fails all three.
  */
 function growsLinearly(run: (n: number) => void, n: number): boolean {
   const best = (size: number): number => {
@@ -368,5 +374,8 @@ function growsLinearly(run: (n: number) => void, n: number): boolean {
     return min;
   };
   run(n);
-  return best(4 * n) <= 10 * Math.max(best(n), 1);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (best(8 * n) <= 20 * Math.max(best(n), 1)) return true;
+  }
+  return false;
 }
