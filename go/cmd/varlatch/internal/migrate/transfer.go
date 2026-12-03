@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/varlatch/varlatch/go/lib/whatwg"
 )
 
 // The address transfer (go-step7 decision 12, slice 7.4b). What stays the
@@ -371,6 +373,48 @@ func (p HTTPProber) Probe(ctx context.Context, origin string) (string, string, e
 	return meta.InstallationID, meta.ServerVersion, nil
 }
 
+// asciiHost is host as a browser sends it: an internationalised name in
+// its ASCII (Punycode) form, by the URL Standard's domain to ASCII (as Node
+// read the address for the TypeScript release), "" when it has none; any
+// other host as it is. The rollback route names it, the only form
+// Traefik's Host takes, and the probes ask for it, so both mean the same
+// host (net/http's own conversion differs, for one on label separators
+// such as U+3002).
+func asciiHost(host string) string {
+	if isASCII(host) {
+		return host
+	}
+	return whatwg.DomainToASCII(host)
+}
+
+// asciiURL puts u's host in its ASCII form (asciiHost), its port kept;
+// false when it has none.
+func asciiURL(u *url.URL) bool {
+	host := u.Hostname()
+	if isASCII(host) {
+		return true
+	}
+	ascii := asciiHost(host)
+	if ascii == "" {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		ascii = net.JoinHostPort(ascii, port)
+	}
+	u.Host = ascii
+	return true
+}
+
+// isASCII is whether s holds ASCII characters only.
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
 func (p HTTPProber) get(ctx context.Context, url string) (int, http.Header, []byte, error) {
 	c := p.Client
 	if c == nil {
@@ -380,6 +424,13 @@ func (p HTTPProber) get(ctx context.Context, url string) (int, http.Header, []by
 	// answer, never followed to another's.
 	own, followed := *c, c.CheckRedirect
 	own.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		// The redirect's host as the first request asked for it: a Unicode
+		// spelling of the same host is the same origin, asked for in ASCII
+		// too; one with no ASCII form is not followed.
+		if !asciiURL(next.URL) {
+			return http.ErrUseLastResponse
+		}
+		next.Host = next.URL.Host
 		if next.URL.Scheme != via[0].URL.Scheme || next.URL.Host != via[0].URL.Host {
 			return http.ErrUseLastResponse
 		}
@@ -396,6 +447,12 @@ func (p HTTPProber) get(ctx context.Context, url string) (int, http.Header, []by
 	if err != nil {
 		return 0, nil, nil, err
 	}
+	// The host as the route names it and browsers send it, never as
+	// net/http's own conversion would make it of an internationalised one.
+	if host := req.URL.Hostname(); !asciiURL(req.URL) {
+		return 0, nil, nil, fmt.Errorf("the address's host %q has no ASCII form", host)
+	}
+	req.Host = req.URL.Host
 	// An operator's proxy or CDN must not answer from a cached one: the
 	// pre-migration answer has the same installation id.
 	req.Header.Set("Cache-Control", "no-cache")

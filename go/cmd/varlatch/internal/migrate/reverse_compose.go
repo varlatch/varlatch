@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -658,14 +659,42 @@ func (c *Compose) RouteFile(ctx context.Context, origin, id string) (string, str
 	if err != nil || u.Hostname() == "" {
 		return "", "", fmt.Errorf("the journal's address %q has no host", origin)
 	}
+	// An internationalised name goes in its ASCII form (asciiHost), the one
+	// the probes ask for too. A name that has none is refused below.
+	host := asciiHost(u.Hostname())
+	// Each value goes between quotes in YAML (and backquotes in the rule):
+	// only what cannot end them is written.
+	if !routeHost.MatchString(host) {
+		return "", "", fmt.Errorf("the journal's address %q has a host the proxy's rule cannot name", origin)
+	}
+	if !routeContainer.MatchString(names[0]) {
+		return "", "", fmt.Errorf("the %s container's name %q is not one Docker gives", dashboardService, names[0])
+	}
+	if !routeID.MatchString(id) {
+		return "", "", fmt.Errorf("the migration id %q is not one migrate gives", id)
+	}
 	entry, tls := "http", ""
 	if u.Scheme == "https" {
 		entry, tls = "https", "      tls:\n        certResolver: letsencrypt\n"
 	}
-	return routePath, "http:\n  routers:\n    varlatch-rollback:\n      rule: \"Host(`" + u.Hostname() + "`)\"\n      entryPoints: [" + entry + "]\n      priority: 100000\n      service: varlatch-rollback\n      middlewares: [varlatch-rollback]\n" + tls +
+	return routePath, "http:\n  routers:\n    varlatch-rollback:\n      rule: \"Host(`" + host + "`)\"\n      entryPoints: [" + entry + "]\n      priority: 100000\n      service: varlatch-rollback\n      middlewares: [varlatch-rollback]\n" + tls +
 		"  middlewares:\n    varlatch-rollback:\n      headers:\n        customResponseHeaders:\n          " + routeHeader + ": \"" + id + "\"\n" +
 		"  services:\n    varlatch-rollback:\n      loadBalancer:\n        servers:\n          - url: \"http://" + names[0] + ":80\"\n", nil
 }
+
+// What RouteFile writes into the proxy's file. The host is any host an
+// origin can hold (as earlier releases recorded it too): a name, with an
+// underscore or a trailing dot (Traefik's Host matches either way), an
+// IPv4 address, or an IPv6 address; an internationalised name in its
+// ASCII form. None of these characters can end the YAML string or the
+// rule's backquotes; a quote, a backslash, a backquote or a control
+// character is refused. Then a name in Docker's container name charset,
+// and a migration id.
+var (
+	routeHost      = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
+	routeContainer = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+	routeID        = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
 
 // dashboardService is the source's dashboard in its Compose file.
 const dashboardService = "varlatch-web"

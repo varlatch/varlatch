@@ -253,6 +253,27 @@ describe("rotation decorators (ADR-0053)", () => {
     expect(contract.items[0]).toMatchObject({ rotationGraceSeconds: 86400, rotationHint: "Change the instance secret, restart, then set the new key here." });
   });
 
+  it("trims only the ordinary spaces around a hint, in one pass over a long run", () => {
+    expect(parseEnvSchema(schema('# @rotationHint=   "Rotate it."   ')).items[0]?.rotationHint).toBe("Rotate it.");
+    expect(parseEnvSchema(schema("# @rotationHint=  Rotate it  ")).items[0]?.rotationHint).toBe("Rotate it");
+    // Long runs of spaces around the hint go; long runs inside it stay, and
+    // make it too long.
+    const padded = (n: number): string => schema("# @rotationHint=" + " ".repeat(n) + "Rotate it." + " ".repeat(n));
+    expect(parseEnvSchema(padded(100_000)).items[0]?.rotationHint).toBe("Rotate it.");
+    expect(() => parseEnvSchema(schema("# @rotationHint=" + " ".repeat(100_000) + "x" + " ".repeat(10_000) + "y"))).toThrow(/@rotationHint: a rotation hint holds at most/);
+  });
+
+  it("reads a hint with a long run of spaces inside in linear time, refusing it as too long", { timeout: 60_000 }, () => {
+    const inner = (n: number): string => schema("# @rotationHint=Rotate" + " ".repeat(n) + "it.");
+    expect(
+      growsLinearly((n) => {
+        expect(() => parseEnvSchema(inner(n))).toThrow(EnvSchemaParseError);
+      }, 2_500),
+    ).toBe(true);
+    expect(parseEnvSchema(inner(500)).items[0]?.rotationHint).toBe("Rotate" + " ".repeat(500) + "it.");
+    expect(() => parseEnvSchema(inner(100_000))).toThrow(/@rotationHint: a rotation hint holds at most 1024 characters/);
+  });
+
   it("refuses a repeated decorator", () => {
     expect(() => parseEnvSchema(schema("# @rotationHint=one\n# @rotationHint=two"))).toThrow(/@rotationHint appears twice/);
     expect(() => parseEnvSchema(schema("# @rotationGrace=60\n# @rotationGrace=120"))).toThrow(/@rotationGrace appears twice/);
@@ -287,3 +308,27 @@ describe("rotation decorators (ADR-0053)", () => {
     expect(parseEnvSchema("# @rotationHint=Rotate it.\r\nADMIN_KEY=\r\n").items[0]?.rotationHint).toBe("Rotate it.");
   });
 });
+
+/**
+ * Whether run's time grows about linearly with n: the best of five runs at
+ * 8n takes at most 20 times the best at n (linear code takes about 8 times,
+ * quadratic code about 64), times under a millisecond counted as one. A
+ * pause on a busy machine can spoil one measurement, so it is taken up to
+ * three times; quadratic code fails all three.
+ */
+function growsLinearly(run: (n: number) => void, n: number): boolean {
+  const best = (size: number): number => {
+    let min = Infinity;
+    for (let k = 0; k < 5; k++) {
+      const start = performance.now();
+      run(size);
+      min = Math.min(min, performance.now() - start);
+    }
+    return min;
+  };
+  run(n);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (best(8 * n) <= 20 * Math.max(best(n), 1)) return true;
+  }
+  return false;
+}

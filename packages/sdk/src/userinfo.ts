@@ -77,12 +77,131 @@ export function maskServer<T>(value: T): T {
   return value;
 }
 
-/** A URL's scheme and authority up to its last "@", inside longer text: a special scheme followed by any run of "/" and "\", or any scheme followed by "//". */
-const URL_IN_TEXT = /(\b(?:https?|wss?|ftp|file):[/\\\t]*|[A-Za-z][A-Za-z0-9+.-]*:\/\t*\/)[^/?#\s"']*@/gi;
+/** Special schemes as maskUserinfoInText finds them, in any case: followed by ":" and any run of "/", "\" and tabs. */
+const TEXT_SCHEMES = ["https", "http", "wss", "ws", "ftp", "file"];
+/** What ends a user name and password in text (JavaScript's \s is the whitespace). */
+const USERINFO_STOP = /[/?#\s"']/;
+const SCHEME_CHAR = /[A-Za-z0-9+.-]/;
+const WORD_CHAR = /\w/;
 
-/** Every URL's user name and password masked, in text that holds URLs among other words (a quoted line of varlatch.toml). */
+/**
+ * The last "@" in the run of user name and password characters from a
+ * position (up to the next character that ends them), or -1. It keeps the
+ * last run it read: asked for positions in increasing order, as
+ * maskUserinfoInText asks each of its two, it reads each character once.
+ */
+class LastAtFrom {
+  private from = -1;
+  private to = -1;
+  private at = -1;
+
+  constructor(private readonly text: string) {}
+
+  get(e: number): number {
+    if (e < this.from || e > this.to) {
+      this.from = e;
+      this.at = -1;
+      let i = e;
+      for (; i < this.text.length; i++) {
+        const c = this.text[i] as string;
+        if (USERINFO_STOP.test(c)) break;
+        if (c === "@") this.at = i;
+      }
+      this.to = i;
+    }
+    return this.at >= e ? this.at : -1;
+  }
+}
+
+/** Whether text holds keyword at i, ASCII letters in any case. */
+function hasKeyword(text: string, i: number, keyword: string): boolean {
+  if (i + keyword.length > text.length) return false;
+  for (let k = 0; k < keyword.length; k++) {
+    const c = text.charCodeAt(i + k);
+    if ((c >= 0x41 && c <= 0x5a ? c + 0x20 : c) !== keyword.charCodeAt(k)) return false;
+  }
+  return true;
+}
+
+/**
+ * Every URL's user name and password masked, in text that holds URLs among
+ * other words (a quoted line of varlatch.toml): a URL's scheme and
+ * authority up to its last "@", where the scheme is a special one (at a
+ * word's start) followed by any run of "/", "\" and tabs, or any scheme
+ * followed by "/", tabs and "/". The text is read left to right, as the
+ * global regular expression
+ * /(\b(?:https?|wss?|ftp|file):[/\\\t]*|[A-Za-z][A-Za-z0-9+.-]*:\/\t*\/)[^/?#\s"']*@/gi
+ * would match it, without its backtracking on long runs, and with a few
+ * positions of state rather than any per character.
+ */
 export function maskUserinfoInText(text: string): string {
-  return text.replace(URL_IN_TEXT, "$1[redacted]@");
+  if (!text.includes("@")) return text;
+  const n = text.length;
+  // After a special scheme, and after any scheme: each asked in increasing order.
+  const afterSpecial = new LastAtFrom(text);
+  const afterAny = new LastAtFrom(text);
+  // The last run of scheme characters read, [schemeFrom, schemeTo), and
+  // the last "scheme:/\t*/" looked at: its colon, and where it ends (-1: it is not one).
+  let schemeFrom = -1;
+  let schemeTo = -1;
+  let anyColon = -1;
+  let anyEnd = -1;
+  let out = "";
+  let from = 0;
+  let s = 0;
+  while (s < n) {
+    let prefixEnd = -1;
+    let at = -1;
+    // A special scheme at a word's start.
+    if (s === 0 || !WORD_CHAR.test(text[s - 1] as string)) {
+      for (const scheme of TEXT_SCHEMES) {
+        if (hasKeyword(text, s, scheme) && text[s + scheme.length] === ":") {
+          let e = s + scheme.length + 1;
+          while (e < n && (text[e] === "/" || text[e] === "\\" || text[e] === "\t")) e++;
+          at = afterSpecial.get(e);
+          if (at >= 0) prefixEnd = e;
+          break;
+        }
+      }
+    }
+    // Any scheme, then "/", tabs and "/".
+    if (prefixEnd < 0 && isAlpha(text[s] as string)) {
+      if (s + 1 < schemeFrom || s + 1 > schemeTo) {
+        schemeFrom = schemeTo = s + 1;
+        while (schemeTo < n && SCHEME_CHAR.test(text[schemeTo] as string)) schemeTo++;
+      }
+      if (schemeTo !== anyColon) {
+        anyColon = schemeTo;
+        anyEnd = -1;
+        if (text[anyColon] === ":" && text[anyColon + 1] === "/") {
+          let slash = anyColon + 2;
+          while (slash < n && text[slash] === "\t") slash++;
+          if (text[slash] === "/") anyEnd = slash + 1;
+        }
+      }
+      if (anyEnd >= 0) {
+        at = afterAny.get(anyEnd);
+        if (at >= 0) prefixEnd = anyEnd;
+      }
+    }
+    if (prefixEnd < 0) {
+      s++;
+      continue;
+    }
+    out += text.slice(from, prefixEnd) + "[redacted]@";
+    from = s = at + 1;
+  }
+  return out + text.slice(from);
+}
+
+/** value without the HTTP whitespace (space, tab, CR, LF) at either end, in one pass. */
+function trimHttpWhitespace(value: string): string {
+  const http = (c: number): boolean => c === 0x20 || c === 0x09 || c === 0x0d || c === 0x0a;
+  let start = 0;
+  let end = value.length;
+  while (start < end && http(value.charCodeAt(start))) start++;
+  while (end > start && http(value.charCodeAt(end - 1))) end--;
+  return value.slice(start, end);
 }
 
 /**
@@ -99,7 +218,7 @@ export function refusedHeader(name: string, value: string): TypeError | null {
       break;
     }
   }
-  if (ok && /[\0\r\n]/.test(value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ""))) ok = false;
+  if (ok && /[\0\r\n]/.test(trimHttpWhitespace(value))) ok = false;
   if (ok) return null;
   return new TypeError(
     name.toLowerCase() === "authorization"

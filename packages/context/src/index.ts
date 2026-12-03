@@ -445,7 +445,14 @@ export function settingsPath(env: NodeJS.ProcessEnv = process.env): string {
 
 /** The form servers are stored under, in credentials.json and here: the URL without trailing slashes. */
 export function storedServerKey(server: string): string {
-  return server.replace(/\/+$/, "");
+  return withoutTrailingSlashes(server);
+}
+
+/** s without the slashes at its end, in one pass (a regular expression for it backtracks on a long run of them). */
+function withoutTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 0x2f) end--;
+  return s.slice(0, end);
 }
 
 function readSettings(env: NodeJS.ProcessEnv): Record<string, unknown> {
@@ -510,7 +517,7 @@ export function pendingSignInsPath(env: NodeJS.ProcessEnv = process.env): string
 /** The key a server's entries are stored under: scheme, host, port (default ports dropped), path without trailing slashes. */
 export function serverKey(server: string): string {
   const url = new URL(server);
-  return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, "")}`;
+  return `${url.protocol}//${url.host}${withoutTrailingSlashes(url.pathname)}`;
 }
 
 export interface PendingSignIn {

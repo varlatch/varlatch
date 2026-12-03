@@ -6,15 +6,20 @@ package migrate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1407,6 +1412,199 @@ func TestRouteFile(t *testing.T) {
 		}
 		if err == nil && strings.Contains(text, "tls:") != strings.HasPrefix(c.origin, "https") {
 			t.Errorf("%s: %s", c.name, text)
+		}
+	}
+}
+
+// What goes into the proxy's file cannot end its quotes: a host, a
+// container name or an id that could is refused, and nothing is written.
+func TestRouteFileRefusesWhatItCannotQuote(t *testing.T) {
+	dir := coolifyDir(t)
+	file := filepath.Join(dir, "docker-compose.coolify-tailscale.yml")
+	web := ctr(appID, dashboardService, file, dir, "False")
+	web.name = "varlatch-web-" + appID + "-1"
+	for _, c := range []struct {
+		name, origin, container, id, refused string
+	}{
+		{"a quote in the host", "https://vault\"example.test", "", "mig_x", "cannot name"},
+		{"a single quote in the host", "https://vault'example.test", "", "mig_x", "cannot name"},
+		{"an internationalised host with no ASCII form", "https://xn--ä.test", "", "mig_x", "cannot name"},
+		{"a replacement character in the host", "https://a\uFFFDb.test", "", "mig_x", "cannot name"},
+		{"a quote in the container's name", "https://vault.example.test", "x\"\n  evil: \"1", "mig_x", "not one Docker gives"},
+		{"a backquote in the container's name", "https://vault.example.test", "x`)", "mig_x", "not one Docker gives"},
+		{"a quote in the id", "https://vault.example.test", "", "mig_\"x", "not one migrate gives"},
+		{"a line end in the id", "https://vault.example.test", "", "mig_x\n", "not one migrate gives"},
+	} {
+		containers := []composeContainer{web}
+		answer := `{"name":"p","services":{}}`
+		if c.container != "" {
+			containers = nil
+			named, err := json.Marshal(map[string]any{"name": "p", "services": map[string]any{dashboardService: map[string]string{"container_name": c.container}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer = string(named)
+		}
+		cmp := &Compose{Directory: dir, Run: &scripted{t: t, host: &labelled{containers: containers}, answers: map[string]Ran{"docker compose config ": {Answer: []byte(answer)}}}}
+		cmp.KeepProject(&ComposeProject{Name: appID, Dir: dir, Files: []string{file}}, false)
+		path, text, err := cmp.RouteFile(t.Context(), c.origin, c.id)
+		if err == nil || !strings.Contains(err.Error(), c.refused) || path != "" || text != "" {
+			t.Errorf("%s: %q %v\n%s", c.name, path, err, text)
+		}
+	}
+}
+
+// A journal as earlier releases wrote it keeps the origin as origin()
+// gives it: a trailing dot, an underscore, an IPv4 or IPv6 address there still
+// gets its route, and an internationalised name gets it in its ASCII form.
+func TestRouteFileTakesTheOriginsEarlierReleasesRecorded(t *testing.T) {
+	dir := coolifyDir(t)
+	file := filepath.Join(dir, "docker-compose.coolify-tailscale.yml")
+	web := ctr(appID, dashboardService, file, dir, "False")
+	web.name = "varlatch-web-" + appID + "-1"
+	for _, c := range []struct{ publicURL, rule string }{
+		{"https://Vault.Example.Test./", "Host(`vault.example.test.`)"},
+		{"https://vault_x.example.test", "Host(`vault_x.example.test`)"},
+		{"http://[fd00::7]:8080", "Host(`fd00::7`)"},
+		{"https://10.0.0.7", "Host(`10.0.0.7`)"},
+		{"https://Vault.Exämple.test", "Host(`vault.xn--exmple-cua.test`)"},
+		{"https://vault.exämple.test.", "Host(`vault.xn--exmple-cua.test.`)"},
+	} {
+		o, _, err := origin(c.publicURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := t.TempDir()
+		recorded := `{"format":1,"id":"mig_abcdefghijklmnopqrstuvwxyz","phase":"rollback-transfer","ingress":"coolify","transfer":{"origin":` + strconv.Quote(o) + `,"asked":true}}`
+		if err := os.WriteFile(filepath.Join(state, JournalFile), []byte(recorded), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		j, err := readJournal(state)
+		if err != nil || j == nil {
+			t.Fatalf("%s: %v", recorded, err)
+		}
+		cmp := &Compose{Directory: dir, Run: &scripted{t: t, host: &labelled{containers: []composeContainer{web}}, answers: map[string]Ran{"docker compose config ": {Answer: []byte(`{"name":"p","services":{}}`)}}}}
+		cmp.KeepProject(&ComposeProject{Name: appID, Dir: dir, Files: []string{file}}, false)
+		_, text, err := cmp.RouteFile(t.Context(), originOf(j), j.ID)
+		if err != nil || !strings.Contains(text, "rule: \""+c.rule+"\"") || !strings.Contains(text, "X-Varlatch-Rollback: \"mig_abcdefghijklmnopqrstuvwxyz\"") {
+			t.Errorf("%s (recorded as %s): %v\n%s", c.publicURL, o, err, text)
+		}
+	}
+}
+
+// The route and the probes mean the same host. A name with a label
+// separator other than "." (U+3002 here) is asked for as the route names
+// it, never as net/http's own conversion would make it; one with no ASCII
+// form is not asked for at all.
+func TestTheProbesAskForTheRoutesHost(t *testing.T) {
+	var hosts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hosts = append(hosts, r.Host)
+		w.Header().Set(routeHeader, "mig_x")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"ready":false,"state":"migrated-out"}`))
+	}))
+	defer srv.Close()
+	addr := srv.Listener.Addr().String()
+	_, port, _ := net.SplitHostPort(addr)
+	var dialer net.Dialer
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, network, addr) // whatever the host, the test's server
+	}}}
+	o, _, err := origin("http://Vault\u3002Ex\u00e4mple.test:" + port)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := coolifyDir(t)
+	file := filepath.Join(dir, "docker-compose.coolify-tailscale.yml")
+	web := ctr(appID, dashboardService, file, dir, "False")
+	web.name = "varlatch-web-" + appID + "-1"
+	cmp := &Compose{Directory: dir, Run: &scripted{t: t, host: &labelled{containers: []composeContainer{web}}, answers: map[string]Ran{"docker compose config ": {Answer: []byte(`{"name":"p","services":{}}`)}}}}
+	cmp.KeepProject(&ComposeProject{Name: appID, Dir: dir, Files: []string{file}}, false)
+	_, text, err := cmp.RouteFile(t.Context(), o, "mig_x")
+	const routed = "vault.xn--exmple-cua.test"
+	if err != nil || !strings.Contains(text, "rule: \"Host(`"+routed+"`)\"") {
+		t.Fatalf("route for %s: %v\n%s", o, err, text)
+	}
+
+	prober := HTTPProber{Client: client}
+	if got, err := prober.ProbeGate(t.Context(), o); err != nil || !got.migratedOut() || got.Route != "mig_x" {
+		t.Errorf("gate through %s: %+v %v", o, got, err)
+	}
+	_, _, _ = prober.Probe(t.Context(), o) // 503: only the host it asked for counts here
+	if want := []string{routed + ":" + port, routed + ":" + port}; !slices.Equal(hosts, want) {
+		t.Errorf("the probes asked for %q, the route names %q", hosts, want)
+	}
+
+	hosts = nil
+	if _, err := prober.ProbeGate(t.Context(), "http://xn--\u00e4.test:"+port); err == nil || !strings.Contains(err.Error(), "no ASCII form") || len(hosts) != 0 {
+		t.Errorf("a host with no ASCII form: %v, asked %q", err, hosts)
+	}
+}
+
+// A redirect to the same origin spelled in Unicode is followed, and asked
+// for in ASCII like the first request; one to another origin, or to a host
+// with no ASCII form, is the probe's answer, not followed.
+func TestTheProbesFollowTheirOriginSpelledInUnicode(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string // each request's Host and path
+	var to string      // where /v1/meta sends the probe
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.Host+r.URL.Path)
+		location := to
+		mu.Unlock()
+		if r.URL.Path == "/v1/meta" {
+			w.Header().Set("Location", location)
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"installationId":"ins_x","serverVersion":"0.23.1"}`))
+	}))
+	defer srv.Close()
+	addr := srv.Listener.Addr().String()
+	_, port, _ := net.SplitHostPort(addr)
+	var dialer net.Dialer
+	var dials atomic.Int32
+	dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
+		dials.Add(1)
+		return dialer.DialContext(ctx, network, addr) // whatever the host, the test's server
+	}
+	const ascii = "vault.xn--exmple-cua.test"
+	for _, c := range []struct {
+		name, origin, location string
+		followed               bool
+	}{
+		{"the same origin in Unicode, asked for in ASCII", "http://" + ascii + ":" + port, "http://Vault.Ex\u00e4mple.test:" + port + "/meta", true},
+		{"from a Unicode origin, to its Unicode spelling", "http://vault\u3002ex\u00e4mple.test:" + port, "http://vault.ex\u00e4mple.test:" + port + "/meta", true},
+		{"another host", "http://" + ascii + ":" + port, "http://other.ex\u00e4mple.test:" + port + "/meta", false},
+		{"another port", "http://" + ascii + ":" + port, "http://vault.ex\u00e4mple.test:1/meta", false},
+		{"another scheme", "http://" + ascii + ":" + port, "https://vault.ex\u00e4mple.test:" + port + "/meta", false},
+		{"a host with no ASCII form", "http://" + ascii + ":" + port, "http://xn--\u00e4.test:" + port + "/meta", false},
+	} {
+		mu.Lock()
+		asked, to = nil, c.location
+		mu.Unlock()
+		// A transport of its own each time, nothing kept alive: each
+		// connection the probe makes is a dial.
+		dials.Store(0)
+		prober := HTTPProber{Client: &http.Client{Transport: &http.Transport{DialContext: dial, DisableKeepAlives: true}}}
+		id, _, err := prober.Probe(t.Context(), c.origin)
+		mu.Lock()
+		got := slices.Clone(asked)
+		mu.Unlock()
+		want := []string{ascii + ":" + port + "/v1/meta"}
+		if c.followed {
+			want = append(want, ascii+":"+port+"/meta")
+		}
+		if !slices.Equal(got, want) || (err == nil) != c.followed || c.followed && id != "ins_x" {
+			t.Errorf("%s: asked %q (want %q), %q %v", c.name, got, want, id, err)
+		}
+		// Not followed: the redirect itself is the answer, with no second
+		// connection tried (one to another scheme would fail on its own).
+		if !c.followed && (err == nil || err.Error() != "GET /v1/meta answered 302" || dials.Load() != 1) {
+			t.Errorf("%s: %v after %d connections, not the redirect itself", c.name, err, dials.Load())
 		}
 	}
 }

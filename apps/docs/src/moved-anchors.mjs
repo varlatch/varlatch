@@ -55,6 +55,9 @@ export const MOVED = {
 
 /** The inline script every page carries: on an old page with a moved fragment, go to the new place. */
 export function movedAnchorsScript(moved = MOVED) {
+  // Inside a script element, "<" (as in "</script>"), ">", "&" and the
+  // line separators go as JSON escapes: no value can end the element.
+  const all = JSON.stringify(moved).replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
   // Own properties only: a fragment such as #constructor or #__proto__ must not reach Object.prototype.
-  return `(()=>{const all=${JSON.stringify(moved)};if(!Object.hasOwn(all,location.pathname))return;const m=all[location.pathname];let id;try{id=decodeURIComponent(location.hash.slice(1))}catch{return}if(Object.hasOwn(m,id))location.replace(m[id]);})();`;
+  return `(()=>{const all=${all};if(!Object.hasOwn(all,location.pathname))return;const m=all[location.pathname];let id;try{id=decodeURIComponent(location.hash.slice(1))}catch{return}if(Object.hasOwn(m,id))location.replace(m[id]);})();`;
 }
