@@ -116,12 +116,21 @@ func replay(t *testing.T, f paritytest.Fixture, tables []string) {
 	// An intended difference: an issued invitation's answer, which carries
 	// its token, is Cache-Control: no-store here; the TypeScript route sets
 	// none.
+	// Another: a listing of invitations says it reports their groups
+	// (groupsReported, after nextCursor); the TypeScript server has none.
 	for i, c := range f.Requests {
 		if c.Method == http.MethodPost && strings.HasSuffix(c.Path, "/invitations") && c.Expect.Status == http.StatusCreated {
 			if f.Requests[i].Expect.Headers == nil {
 				f.Requests[i].Expect.Headers = map[string]string{}
 			}
 			f.Requests[i].Expect.Headers["Cache-Control"] = "no-store"
+		}
+		if path, _, _ := strings.Cut(c.Path, "?"); c.Method == http.MethodGet && strings.HasSuffix(path, "/invitations") && c.Expect.Status == http.StatusOK {
+			body := strings.TrimSuffix(c.Expect.Body, "}")
+			if body == c.Expect.Body {
+				t.Fatalf("%s: a listing's body that is no object: %q", c.ID, c.Expect.Body)
+			}
+			f.Requests[i].Expect.Body = body + `,"groupsReported":true}`
 		}
 	}
 	path := filepath.Join(t.TempDir(), "varlatch.db")

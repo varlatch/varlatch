@@ -508,6 +508,22 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       return { icon: "trash", title: "Invitation revoked", segments: ["revoked the invitation for ", { kind: "name", text: str(m.inviteeName) ?? "someone" }] };
     case "invitation.accepted":
       return { icon: "user-plus", title: "Invitation accepted", segments: ["joined through an invitation"] };
+    case "invitation.group_skipped": {
+      const why =
+        m.reason === "group-deleted"
+          ? "it was deleted"
+          : m.reason === "inviter-not-authorized"
+            ? "the inviter may no longer add members to it"
+            : m.reason === "approval-required"
+              ? "admin step-up asks an approval for each join"
+              : null;
+      const kind = str(m.kind) ?? "group";
+      return {
+        icon: "user",
+        title: "Invited into a group, not added",
+        segments: [`was not added to ${kind} `, { kind: "name", text: names.group(str(r.groupId)) ?? kind }, ...(why ? [`: ${why}`] : [])],
+      };
+    }
     case "oidc_binding.created":
       return { icon: "key", title: "OIDC sign-in added", segments: ["let ", who(r.identityId, names), m.exerciseOnly === true ? " use capabilities, and nothing else, with OIDC" : " sign in with OIDC", ...(str(m.issuer) ? [" from ", { kind: "mono" as const, text: str(m.issuer)! }] : [])] };
     case "oidc_binding.revoked":

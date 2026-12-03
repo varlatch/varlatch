@@ -68,7 +68,8 @@ const (
 
 var orgRoles = zEnum{"admin", "member", "viewer"}
 
-var invitationBody = zObject{{name: "name", schema: zString{min: 1, max: 200}}, {name: "role", schema: orgRoles}}
+var invitationBody = zObject{{name: "name", schema: zString{min: 1, max: 200}}, {name: "role", schema: orgRoles},
+	{name: "groups", schema: zArray{element: zString{min: 1}, max: people.MaxInvitationGroups}, optional: true}}
 
 var memberRoleBody = zStrict{{name: "role", schema: orgRoles}}
 
@@ -147,24 +148,8 @@ func (o *operations) ListInvitations(ctx context.Context, _ api.ListInvitationsR
 		where += " AND (created_at < ? OR (created_at = ? AND id < ?))"
 		args = append(args, t, t, after[1])
 	}
-	rows, err := o.s.opts.Auth.Store().Reader().QueryContext(ctx,
-		"SELECT id, invite_name, invite_role, created_at, expires_at, created_by, consumed_at, revoked_at FROM setup_grants WHERE "+
-			where+" ORDER BY created_at DESC, id DESC LIMIT ?", append(args, limit+1)...)
+	page, err := o.invitationPage(ctx, where, append(args, limit+1))
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var page []people.Invitation
-	for rows.Next() {
-		var i people.Invitation
-		var role sql.NullString
-		if err := rows.Scan(&i.ID, &i.Name, &role, &i.CreatedAt, &i.ExpiresAt, &i.CreatedBy, &i.ConsumedAt, &i.RevokedAt); err != nil {
-			return nil, err
-		}
-		i.Role = role.String
-		page = append(page, i)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	more := len(page) > limit
@@ -183,7 +168,54 @@ func (o *operations) ListInvitations(ctx context.Context, _ api.ListInvitationsR
 	if err := q.settle(ctx); err != nil {
 		return nil, err
 	}
-	return ok(jsvalue.Object{{Key: "items", Value: items}, {Key: "nextCursor", Value: next}}), nil
+	// groupsReported: this server reports each invitation's groups, so an
+	// item without groups names none. A client checks it in the same answer
+	// before it relies on that (an older server, after a rollback, omits
+	// both the groups and this member).
+	return ok(jsvalue.Object{{Key: "items", Value: items}, {Key: "nextCursor", Value: next}, {Key: "groupsReported", Value: true}}), nil
+}
+
+// invitationPage reads one page of invitations (where, its arguments then
+// the limit) and their groups' outcomes from one read snapshot, so an
+// acceptance between the two reads never shows a consumed invitation with
+// its groups still pending (or the other way round). The snapshot is closed
+// before it returns: the route settles afterwards, and a reader connection
+// held across that would wait for itself in a small pool.
+func (o *operations) invitationPage(ctx context.Context, where string, args []any) ([]people.Invitation, error) {
+	tx, err := o.s.opts.Auth.Store().Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx,
+		"SELECT id, invite_name, invite_role, created_at, expires_at, created_by, consumed_at, revoked_at FROM setup_grants WHERE "+
+			where+" ORDER BY created_at DESC, id DESC LIMIT ?", args...)
+	if err != nil {
+		return nil, err
+	}
+	var page []people.Invitation
+	for rows.Next() {
+		var i people.Invitation
+		var role sql.NullString
+		if err := rows.Scan(&i.ID, &i.Name, &role, &i.CreatedAt, &i.ExpiresAt, &i.CreatedBy, &i.ConsumedAt, &i.RevokedAt); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		i.Role = role.String
+		page = append(page, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range page {
+		if page[i].Groups, err = people.InvitationGroups(ctx, tx, page[i].ID); err != nil {
+			return nil, err
+		}
+	}
+	return page, tx.Rollback()
 }
 
 // CreateInvitation is POST …/invitations: identity.manage, the body, then
@@ -208,12 +240,24 @@ func (o *operations) CreateInvitation(ctx context.Context, _ api.CreateInvitatio
 	obj := parsed.(jsvalue.Object)
 	name, _ := obj.Get("name")
 	role, _ := obj.Get("role")
+	var groups []string
+	if list, ok := obj.Get("groups"); ok {
+		for _, g := range list.([]any) {
+			groups = append(groups, g.(string))
+		}
+	}
+	if len(groups) > 0 {
+		// Naming groups needs what adding a member to one needs.
+		if err := q.authorize(ctx, "policy.manage"); err != nil {
+			return nil, err
+		}
+	}
 	type result struct {
 		out     jsvalue.Object
 		reports []auth.PendingReport
 	}
 	res, err := security.WithApproval(ctx, o.s.opts.Auth, auth.RequesterOf(q.p), func() (result, error) {
-		out, reports, err := people.CreateInvitation(ctx, o.s.opts.Writer, o.s.opts.Auth, q.peopleRequest(ctx), q.org.ID, name.(string), role.(string), o.s.opts.Now)
+		out, reports, err := people.CreateInvitation(ctx, o.s.opts.Writer, o.s.opts.Auth, q.peopleRequest(ctx), q.org.ID, name.(string), role.(string), groups, o.s.opts.Now)
 		return result{out, reports}, err
 	})
 	if refusal := (people.AdminInvitationRefused{}); errors.As(err, &refusal) {

@@ -87,7 +87,10 @@ func previousSchemaAt(t *testing.T, in install, version int64) {
 			drop = append(drop, name)
 		}
 	}
-	if len(drop)+len(rebuild)+len(recreate) == 0 {
+	// A marker step (no SQL: schema version 13) has nothing to undo but
+	// the recorded version; any other step changes something.
+	markers := !slices.ContainsFunc(steps[version-1:], func(st db.Step) bool { return st.SQL != "" })
+	if len(drop)+len(rebuild)+len(recreate) == 0 && !markers {
 		t.Fatalf("schema %d's step changes nothing previousSchema can see\n%s", last.To, last.SQL)
 	}
 	// A table made again loses its indexes and triggers with the table set
@@ -353,8 +356,11 @@ func TestServeInTheImageUpgradesARollbackSafeSchema(t *testing.T) {
 	current := readRecorded(t, in)
 	previousSchema(t, in)
 	// Changed by what the last step does: a step that makes a table again
-	// (schema 8) keeps every name, so the statements are compared.
-	if got := readRecorded(t, in); got.version != db.SchemaVersion-1 || len(schemaChanges(t, got.definitions, current.definitions)) == 0 {
+	// (schema 8) keeps every name, so the statements are compared. A
+	// marker step (schema 13) changes the recorded version only.
+	steps := db.Steps()
+	marker := steps[len(steps)-1].SQL == ""
+	if got := readRecorded(t, in); got.version != db.SchemaVersion-1 || (len(schemaChanges(t, got.definitions, current.definitions)) == 0) != marker {
 		t.Fatalf("the previous schema: %+v", got)
 	}
 	// admin schema status says what start will do.

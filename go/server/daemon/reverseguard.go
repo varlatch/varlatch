@@ -46,25 +46,17 @@ func reverseRefusal() error {
 // (EndRollbackWindow): immutable once written (admin migrate state --write
 // keeps it and refuses another), and the one varlatch migrate copies into
 // the source's journal. Every varlatch reads it before it would start a
-// reverse, an older one included. Done on admin migrate state (reading or
-// writing) and admin migrate open.
+// reverse, an older one included. Done by the journal's writers that hold
+// the data directory's lock: admin migrate open (in the varlatchd that
+// holds it, or offline under it) and an offline admin migrate state
+// --write. A read never writes it. The record is not what keeps the
+// reverse from such data: reverseRefusal is, whatever the journal says.
 func stampIrreversibleWindow(dataDir string) error {
 	if reverseRefusal() == nil {
 		return nil
 	}
-	path := filepath.Join(dataDir, JournalFile)
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	h, err := parseJournal(raw)
-	if err != nil || h.Phase != "open" {
-		return err
-	}
-	if w, err := journalWindow(raw); err != nil || w != nil {
+	raw, err := windowToStamp(dataDir)
+	if err != nil || raw == nil {
 		return err
 	}
 	b, err := withWindow(raw, windowEnded{Release: buildinfo.Version, At: time.Now().UTC().Format(time.RFC3339Nano)})
@@ -75,5 +67,25 @@ func stampIrreversibleWindow(dataDir string) error {
 	if st, err := os.Stat(dataDir); err == nil {
 		owner = statOwner(st)
 	}
-	return writeDurably(path, append(b, '\n'), owner)
+	return writeDurably(filepath.Join(dataDir, JournalFile), append(b, '\n'), owner)
+}
+
+// windowToStamp is dataDir's journal when it is open and records no end of
+// its window (stampIrreversibleWindow writes one), nil otherwise.
+func windowToStamp(dataDir string) ([]byte, error) {
+	raw, err := os.ReadFile(filepath.Join(dataDir, JournalFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	h, err := parseJournal(raw)
+	if err != nil || h.Phase != "open" {
+		return nil, err
+	}
+	if w, err := journalWindow(raw); err != nil || w != nil {
+		return nil, err
+	}
+	return raw, nil
 }

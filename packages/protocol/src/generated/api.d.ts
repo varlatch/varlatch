@@ -3699,6 +3699,21 @@ export interface components {
             consumedAt: string | null;
             /** Format: date-time */
             revokedAt: string | null;
+            /** @description The groups and teams the invitee joins on accepting, by name (capability invitations.groups); absent when the invitation names none. */
+            groups?: components["schemas"]["InvitationGroup"][];
+        };
+        /** @description A group or team an invitation names, with its name as it is now. outcome is null until the invitation is accepted, then joined or skipped; skipReason says why a group was skipped: group-deleted (it was deleted before acceptance), inviter-not-authorized (the inviter could no longer add members to it), approval-required (admin-step-up was at enforce, so the join needed an approval an acceptance cannot give). An invitation accepted while a server without invitation groups served the database (after a rollback to 0.55.0, say) is consumed with its groups not joined: once a server with them serves it again, its status is consumed and each group's outcome and skipReason stay null. */
+        InvitationGroup: {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "group" | "team";
+            /** @description The group or team has been deleted since the invitation named it. */
+            deleted: boolean;
+            /** @enum {string|null} */
+            outcome: "joined" | "skipped" | null;
+            /** @enum {string|null} */
+            skipReason: "group-deleted" | "inviter-not-authorized" | "approval-required" | null;
         };
         Capability: {
             id: string;
@@ -5005,6 +5020,7 @@ export interface components {
             projectId: string;
             environmentId: string;
             connectionId: string;
+            /** @description The canonical destination. A Coolify application Target may hold runtimeOnly and buildOnly (comma-separated env keys), which only the server writes: a variable Varlatch creates, or creates again, is sent as runtime-only (is_buildtime false, is_runtime true) or build-only (the reverse); a name in neither gets Coolify's default. A Coolify instance that has only the older is_build_time flag is sent that flag alone, and still makes a build-time variable available at runtime. */
             destination: {
                 [key: string]: string;
             };
@@ -8002,6 +8018,8 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["Invitation"][];
                         nextCursor: components["schemas"]["NextCursor"];
+                        /** @description true from a server that reports each invitation's groups (capability invitations.groups): an item without groups then names none. A server without them omits this member, and its items never carry groups even when the database holds some (after a rollback), so a client that would act on an invitation's groups (a replacement link, say) checks this member of the same answer first. */
+                        groupsReported?: boolean;
                     };
                 };
             };
@@ -8028,6 +8046,8 @@ export interface operations {
                     name: string;
                     /** @enum {string} */
                     role: "admin" | "member" | "viewer";
+                    /** @description Group and team IDs the invitee joins when they accept, in the same step as their membership (capability invitations.groups; a server without it ignores the member). Repeated IDs count once; empty or absent names none. Naming any needs policy.manage as well, the authority adding a member to a group needs, and every ID must be a live group or team of the organization. Under admin-step-up at enforce, an invitation that names groups is refused: add the person to each group after they join. The inviter's authority is checked again at acceptance: a group deleted since, or one the inviter may no longer add members to, is skipped, the membership still succeeds, and the skip is audited as invitation.group_skipped and listed on the invitation. */
+                    groups?: string[];
                 };
             };
         };
@@ -8044,6 +8064,8 @@ export interface operations {
                         token: string;
                         /** Format: date-time */
                         expiresAt: string;
+                        /** @description The groups and teams the invitation names, by name (capability invitations.groups); absent when it names none. */
+                        groups?: components["schemas"]["InvitationGroup"][];
                     };
                 };
             };
@@ -10913,7 +10935,7 @@ export interface operations {
             content: {
                 "application/json": {
                     connectionId: string;
-                    /** @description Adapter-specific canonical destination. github-actions: repo [+ environment]. coolify: exactly one of applicationUuid or serviceUuid (a service: a Compose stack whose variables reach all of its containers; it takes no options, refuses the names Coolify sets itself, and its redeploy restarts the whole stack). An application takes per-target options that never enter the destination identity — buildTime ("true"|"false": mark the keys Varlatch manages as available at build time; absent keeps Coolify's default for new keys and each existing key's own flag) and deployAction ("deploy" (default): forced rebuild, the only action that re-bakes build-time values; "restart": recreate the container with the current runtime env only), and platformExpands (a list, or a comma-separated string, of env keys whose values Coolify resolves as one of its own variables: stored neither literal nor multiline, so {{team.X}} and $VAR are Coolify's to interpret; every other name is stored literal; at most 100; ADR-0031 amendment 2026-10-22). convex: no fields — the Connection's deployment URL is the destination. */
+                    /** @description Adapter-specific canonical destination. github-actions: repo [+ environment]. coolify: exactly one of applicationUuid or serviceUuid (a service: a Compose stack whose variables reach all of its containers; it takes no options, refuses the names Coolify sets itself, and its redeploy restarts the whole stack). An application takes per-target options that never enter the destination identity: buildTime ("true"|"false": mark the keys Varlatch manages as available at build time; absent keeps Coolify's default for new keys and each existing key's own flag), deployAction ("deploy" (default): forced rebuild, the only action that re-bakes build-time values; "restart": recreate the container with the current runtime env only), platformExpands (a list, or a comma-separated string, of env keys whose values Coolify resolves as one of its own variables: stored neither literal nor multiline, so {{team.X}} and $VAR are Coolify's to interpret; every other name is stored literal; at most 100; ADR-0031 amendment 2026-10-22). runtimeOnly and buildOnly are reserved: a request that gives either is refused in this release. convex: no fields (the Connection's deployment URL is the destination). */
                     destination: {
                         [key: string]: unknown;
                     };
@@ -11019,6 +11041,7 @@ export interface operations {
                 "application/json": {
                     expectedVersion: components["schemas"]["EntityVersion"];
                     connectionId?: string;
+                    /** @description The whole destination, as createSyncTarget takes it. runtimeOnly and buildOnly cannot be set or changed in this release: a destination that gives either is refused, unless it gives back the stored value unchanged. A stored value it does not mention is kept. */
                     destination?: {
                         [key: string]: unknown;
                     };

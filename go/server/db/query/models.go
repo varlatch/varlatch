@@ -433,6 +433,13 @@ type Installation struct {
 	PublicUrl        sql.NullString
 }
 
+type InvitationGroup struct {
+	InvitationID string
+	GroupID      string
+	Outcome      sql.NullString
+	SkipReason   sql.NullString
+}
+
 type MemberExposure struct {
 	OrganizationID string
 	IdentityID     string

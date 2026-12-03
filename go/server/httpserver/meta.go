@@ -96,8 +96,10 @@ var Capabilities = []string{
 // targets). And ADR-0065's installation.upgrade, on a systemd host: the
 // web upgrade's request route. And ADR-0068's projects.permissions: the
 // caller's own permissions on one Project and each of its live Environments.
+// And invitations.groups: an invitation names groups and teams the invitee
+// joins on accepting (schema version 12).
 // The TypeScript server lists none of them.
-var GoCapabilities = []string{"installation.upgrade", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "auth.session", "realtime.sse"}
+var GoCapabilities = []string{"installation.upgrade", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "auth.session", "realtime.sse"}
 
 // SemanticsVersions are the Contract Semantics versions the server
 // evaluates (packages/contract/src/semantics.ts SEMANTICS_VERSIONS).
@@ -135,7 +137,7 @@ func (o *operations) GetMeta(ctx context.Context, _ api.GetMetaRequestObject) (a
 		hidden["auth.device"] = true
 	}
 	caps := slices.DeleteFunc(slices.Clone(Capabilities), func(c string) bool { return hidden[c] })
-	caps = append(caps, "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions")
+	caps = append(caps, "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups")
 	if s.opts.UpgradeRequests != nil {
 		caps = append(caps, "installation.upgrade")
 	}

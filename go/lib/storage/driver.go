@@ -41,6 +41,18 @@ type writerState struct {
 	fatal       atomic.Pointer[error]
 	// deferFKs is Options.DeferForeignKeys, fixed at Open.
 	deferFKs bool
+	// stmt is the context the writer's statements run under: none
+	// (Background), or Options.Interrupt for a private copy.
+	stmt context.Context
+}
+
+// statementContext is the writer's statement context: interrupt when set,
+// else Background, which nothing interrupts.
+func statementContext(interrupt context.Context) context.Context {
+	if interrupt != nil {
+		return interrupt
+	}
+	return bg
 }
 
 func (s *writerState) noteFatal(err error) {

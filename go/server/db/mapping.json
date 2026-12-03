@@ -1698,7 +1698,8 @@
       "oauth_authorizations": "OAuth authorizations in progress (ADR-0062), ten minutes at most: Go only, schema version 6.",
       "entry_links": "Links a person enters one item's value with, once (ADR-0063), an hour at most: Go only, schema version 7. The value entered is a value version.",
       "root_kek_versions": "Every Root KEK version this installation has had, with its canary and rotation state (ADR-0066 Decision 1a): Go only, schema version 10.",
-      "sync_moves": "Moves of an existing Coolify application into a new root environment, with what was read and staged (sealed under the Organization KEK): Go only, schema version 12."
+      "invitation_groups": "The groups and teams an invitation names, joined when the invitee accepts it, with what acceptance did with each: Go only, schema version 12.",
+      "sync_moves": "Moves of an existing Coolify application into a new root environment, with what was read and staged (sealed under the Organization KEK): Go only, schema version 14."
     },
     "columns": {
       "webhooks.url_envelope": "The webhook's URL sealed under the Organization KEK (envelope purpose webhook-url): Go only, schema version 9. url keeps the plaintext in this release, and PostgreSQL's url is what goes back."

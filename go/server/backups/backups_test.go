@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -453,7 +455,7 @@ func TestUpload(t *testing.T) {
 		t.Errorf("%+v", res)
 	}
 	st, _ := s.Status()
-	if d := st.Archives[0].Delivery; d == nil || d.UploadedAt != res.Delivery.UploadedAt || len(st.Warnings) != 0 || !st.RemoteUnchecked() {
+	if d := st.Archives[0].Delivery; d == nil || d.UploadedAt != res.Delivery.UploadedAt || !slices.Equal(st.Warnings, []string{backup.NoRemoteCheckYet}) {
 		t.Errorf("%+v %q", d, st.Warnings)
 	}
 
@@ -942,6 +944,711 @@ func TestVerifyRemote(t *testing.T) {
 			}
 		}
 	}
+}
+
+// authS3 enforces separate upload-only and read-only keys (matching SigV4
+// Credential=<keyID>/...), counts GET requests, and optionally pauses a GET
+// so tests can inspect maintenance admission while a download is in flight.
+type authS3 struct {
+	mu       sync.Mutex
+	objects  map[string][]byte
+	writeKey string
+	readKey  string
+	gets     int
+	onGet    func()
+}
+
+func (s *authS3) callerKey(r *http.Request) string {
+	auth := r.Header.Get("Authorization")
+	_, rest, ok := strings.Cut(auth, "Credential=")
+	if !ok {
+		return ""
+	}
+	key, _, _ := strings.Cut(rest, "/")
+	return key
+}
+
+func (s *authS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	key := s.callerKey(r)
+	switch r.Method {
+	case http.MethodPut:
+		if key != s.writeKey {
+			w.WriteHeader(403)
+			io.WriteString(w, `<?xml version="1.0"?><Error><Code>AccessDenied</Code><Message>write denied</Message></Error>`)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		s.mu.Lock()
+		s.objects[r.URL.Path] = b
+		s.mu.Unlock()
+		w.Header().Set("ETag", `"etag"`)
+		w.WriteHeader(200)
+	case http.MethodGet, http.MethodHead:
+		s.mu.Lock()
+		s.gets++
+		hook := s.onGet
+		s.mu.Unlock()
+		if hook != nil && r.Method == http.MethodGet {
+			hook()
+		}
+		if key == s.writeKey {
+			w.WriteHeader(403)
+			io.WriteString(w, `<?xml version="1.0"?><Error><Code>AccessDenied</Code><Message>upload-only key</Message></Error>`)
+			return
+		}
+		if key != s.readKey {
+			w.WriteHeader(403)
+			io.WriteString(w, `<?xml version="1.0"?><Error><Code>InvalidAccessKeyId</Code><Message>unknown key</Message></Error>`)
+			return
+		}
+		s.mu.Lock()
+		b, ok := s.objects[r.URL.Path]
+		s.mu.Unlock()
+		if !ok {
+			w.WriteHeader(404)
+			io.WriteString(w, `<?xml version="1.0"?><Error><Code>NoSuchKey</Code><Message>missing</Message></Error>`)
+			return
+		}
+		w.Header().Set("ETag", `"etag"`)
+		w.WriteHeader(200)
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(b)
+		}
+	default:
+		w.WriteHeader(400)
+	}
+}
+
+// VerifyRemoteWith: separate upload-only and read-only keys, default archive
+// selection (newest delivered of the live database's lifecycle), recording
+// every failed retrieval (403, 404, rejected key), free-space refusal before
+// download, and maintenance admission (gate refusal + Busy while running).
+func TestVerifyRemoteWithReadKeyAndGuards(t *testing.T) {
+	f := newFixture(t)
+	writeID := strings.Join([]string{"upload", "only", "key"}, "-")
+	writeSecret := strings.Join([]string{"upload", "secret", "val"}, "-")
+	readID := strings.Join([]string{"read", "only", "key"}, "-")
+	readSecret := strings.Join([]string{"read", "secret", "never", "echoed"}, "-")
+
+	fake := &authS3{objects: map[string][]byte{}, writeKey: writeID, readKey: readID}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+
+	conf := filepath.Join(f.dir, "conf")
+	if err := os.Mkdir(conf, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conf, "destinations.json"), []byte(`{"offsite":{"endpoint":"`+srv.URL+`","region":"us-east-1","bucket":"b","writeCredentialsFile":"write.json"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conf, "write.json"), []byte(`{"accessKeyId":"`+writeID+`","secretAccessKey":"`+writeSecret+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.cfg.BackupDestinationsFile = filepath.Join(conf, "destinations.json")
+	admission := maintenance.Open(f.dir, nil)
+	s := f.service(func(o *Options) { o.Admission = admission })
+
+	// No delivered archive yet -> ErrNoDeliveredArchive.
+	if _, err := s.VerifyRemoteWith(context.Background(), "", nil); !errors.Is(err, ErrNoDeliveredArchive) {
+		t.Fatalf("no delivered archive: %v", err)
+	}
+
+	// Upload one archive with the upload-only key.
+	up, err := s.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// KeyAccess detects the write key is upload-only.
+	if ka := s.KeyAccess(context.Background()); ka.Reads == nil || *ka.Reads {
+		t.Fatalf("KeyAccess on upload-only key: %+v", ka)
+	}
+	// Status immediately warns that no remote copy has been checked yet.
+	if st, err := s.Status(); err != nil || !slices.Contains(st.Warnings, backup.NoRemoteCheckYet) {
+		t.Fatalf("status before remote check: %+v %v", st.Warnings, err)
+	}
+
+	// Verify with the upload-only key (nil readKey): the destination
+	// refuses the key, which says nothing of the copy. It fails loudly and
+	// records nothing: the archive stays unchecked, the warning stays.
+	f.add(time.Minute)
+	rres, err := s.VerifyRemoteWith(context.Background(), "", nil)
+	var refused *RemoteRefusedError
+	if !errors.As(err, &refused) || rres.Recorded || !strings.Contains(err.Error(), "the key cannot read the bucket") {
+		t.Fatalf("upload-only key verify: %+v %v", rres, err)
+	}
+	if st, _ := s.Status(); !slices.Contains(st.Warnings, backup.NoRemoteCheckYet) || remoteVerificationOf(t, f, up.ArchiveID) != nil {
+		t.Errorf("status after upload-only refusal: %q", st.Warnings)
+	}
+
+	// Verify with the read-only key succeeds, records passing verification,
+	// clears the warning, and never puts the secret in output.
+	f.add(time.Minute)
+	readCreds := &backup.ReadKey{AccessKeyID: []byte(readID), SecretAccessKey: []byte(readSecret)}
+	rres, err = s.VerifyRemoteWith(context.Background(), "", readCreds)
+	if err != nil || rres.ArchiveID != up.ArchiveID || !rres.Passed() || !rres.Recorded {
+		t.Fatalf("read-only key verify: %+v %v", rres, err)
+	}
+	if st, _ := s.Status(); len(st.Warnings) != 0 {
+		t.Errorf("warnings after passing remote check: %q", st.Warnings)
+	}
+	passed := remoteVerificationOf(t, f, up.ArchiveID)
+
+	// A rejected key is refused, never recorded (the earlier pass stands),
+	// and its secret is never in the error.
+	f.add(time.Minute)
+	badSecret := strings.Join([]string{"bad", "secret", "must", "not", "leak"}, "-")
+	badCreds := &backup.ReadKey{AccessKeyID: []byte("unknown-key"), SecretAccessKey: []byte(badSecret)}
+	if _, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, badCreds); !errors.As(err, &refused) || strings.Contains(err.Error(), badSecret) {
+		t.Fatalf("rejected key: %v", err)
+	}
+	if got := remoteVerificationOf(t, f, up.ArchiveID); got == nil || *got != *passed {
+		t.Errorf("a rejected key changed the recorded check: %+v, was %+v", got, passed)
+	}
+	if st, _ := s.Status(); len(st.Warnings) != 0 {
+		t.Errorf("status after rejected key: %q", st.Warnings)
+	}
+	// A key cleared before the check signs nothing.
+	cleared := &backup.ReadKey{AccessKeyID: []byte(readID), SecretAccessKey: []byte(readSecret)}
+	cleared.Clear()
+	if _, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, cleared); err == nil {
+		t.Fatal("a cleared key verified")
+	}
+
+	// Restore passing state, then delete the remote object (404 NoSuchKey)
+	// and verify the 404 is recorded as a failed remote check.
+	f.add(time.Minute)
+	if _, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readCreds); err != nil {
+		t.Fatal(err)
+	}
+	f.add(time.Minute)
+	keyPath := "/b/varlatch/" + up.ArchiveID + ".vltbak"
+	fake.mu.Lock()
+	savedObj := fake.objects[keyPath]
+	delete(fake.objects, keyPath)
+	fake.mu.Unlock()
+	if rres, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readCreds); err == nil || !strings.Contains(err.Error(), "NoSuchKey") || !rres.Recorded || rres.Passed() {
+		t.Fatalf("404 retrieval: %+v %v", rres, err)
+	}
+	if st, _ := s.Status(); !slices.Contains(st.Warnings, "Remote copy of "+up.ArchiveID+" failed retrieval and verification") {
+		t.Errorf("status after 404: %q", st.Warnings)
+	}
+	fake.mu.Lock()
+	fake.objects[keyPath] = savedObj
+	fake.mu.Unlock()
+
+	// Free-space refusal happens before any S3 GET and does not overwrite
+	// the recorded remote verification.
+	f.add(time.Minute)
+	if _, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readCreds); err != nil {
+		t.Fatal(err)
+	}
+	getsBefore := fake.gets
+	lowSpace := f.service(func(o *Options) {
+		o.Admission = admission
+		o.FreeSpace = func(string) (int64, error) { return 1 << 20, nil }
+	})
+	var rse *RemoteSpaceError
+	if _, err := lowSpace.VerifyRemoteWith(context.Background(), up.ArchiveID, readCreds); !errors.As(err, &rse) {
+		t.Fatalf("free-space refusal: %v", err)
+	}
+	if fake.gets != getsBefore {
+		t.Errorf("download attempted despite low free space: gets %d -> %d", getsBefore, fake.gets)
+	}
+	if st, _ := s.Status(); len(st.Warnings) != 0 {
+		t.Errorf("free-space refusal overwrote passing status: %q", st.Warnings)
+	}
+
+	// Maintenance admission: refused while a gate is open.
+	gate, err := admission.Begin(time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readCreds); !errors.Is(err, ErrMaintenanceRemote) {
+		t.Fatalf("during maintenance gate: %v", err)
+	}
+	if err := admission.End(gate.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Maintenance admission: counted in admission.Busy() while running.
+	inGet := make(chan struct{})
+	releaseGet := make(chan struct{})
+	fake.mu.Lock()
+	fake.onGet = func() {
+		close(inGet)
+		<-releaseGet
+	}
+	fake.mu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readCreds)
+		done <- err
+	}()
+	<-inGet
+	if busy := admission.Busy(); busy != 1 {
+		t.Errorf("admission.Busy() during remote verify = %d, want 1", busy)
+	}
+	close(releaseGet)
+	if err := <-done; err != nil {
+		t.Fatalf("admitted remote verify: %v", err)
+	}
+	if busy := admission.Busy(); busy != 0 {
+		t.Errorf("admission.Busy() after remote verify = %d, want 0", busy)
+	}
+	fake.mu.Lock()
+	fake.onGet = nil
+	fake.mu.Unlock()
+
+	// Default archive picks the newest delivered archive of the live
+	// database's lifecycle, ignoring an earlier lifecycle's archive.
+	f.add(time.Minute)
+	earlierID := "00000000-0000-4000-8000-000000000099"
+	if err := backup.SaveStatus(f.dir, backup.StatusRecord{
+		ArchiveID: earlierID, InstallationID: "inst_other", CreatedAt: f.now.Add(time.Hour).UTC().Format("2006-01-02T15:04:05.000Z"),
+		Release: "0.54.1", RequiredKeyVersions: []int{1},
+		Verification: up.Verification, Delivery: &backup.Delivery{Destination: "offsite", UploadedAt: up.CreatedAt},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rres, err = s.VerifyRemoteWith(context.Background(), "", readCreds)
+	if err != nil || rres.ArchiveID != up.ArchiveID {
+		t.Fatalf("default archive picked wrong lifecycle: %+v %v", rres, err)
+	}
+}
+
+// remoteVerificationOf is the archive id's recorded remote verification.
+func remoteVerificationOf(t *testing.T, f *fixture, id string) *backup.Verification {
+	t.Helper()
+	st, err := backup.ReadStatus(f.dir, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range st.Archives {
+		if a.ArchiveID == id && a.Delivery != nil {
+			return a.Delivery.RemoteVerification
+		}
+	}
+	t.Fatalf("no delivered record %s", id)
+	return nil
+}
+
+// remoteFixture is a fixture with one archive delivered to "offsite" at a
+// fake S3 that has an upload-only and a read-only key.
+func remoteFixture(t *testing.T, mod func(*Options)) (*fixture, *Service, *authS3, Result, *backup.ReadKey) {
+	t.Helper()
+	f := newFixture(t)
+	writeID := strings.Join([]string{"upload", "only", "key"}, "-")
+	readID := strings.Join([]string{"read", "only", "key"}, "-")
+	fake := &authS3{objects: map[string][]byte{}, writeKey: writeID, readKey: readID}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	conf := filepath.Join(f.dir, "conf")
+	if err := os.Mkdir(conf, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conf, "destinations.json"), []byte(`{"offsite":{"endpoint":"`+srv.URL+`","region":"us-east-1","bucket":"b","writeCredentialsFile":"write.json"},"elsewhere":{"endpoint":"`+srv.URL+`","region":"us-east-1","bucket":"c","writeCredentialsFile":"write.json"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conf, "write.json"), []byte(`{"accessKeyId":"`+writeID+`","secretAccessKey":"s"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.cfg.BackupDestinationsFile = filepath.Join(conf, "destinations.json")
+	s := f.service(mod)
+	up, err := s.Run(context.Background())
+	if err != nil || up.Delivery == nil {
+		t.Fatalf("run: %+v %v", up, err)
+	}
+	f.add(time.Minute)
+	return f, s, fake, up, &backup.ReadKey{AccessKeyID: []byte(readID), SecretAccessKey: []byte("r")}
+}
+
+// An archive delivered to another destination than the configured one is
+// refused before anything is asked of a destination, and its record is
+// left as it is; the default archive is the newest delivered to the
+// configured destination.
+func TestVerifyRemoteRefusesAnotherDestination(t *testing.T) {
+	f, s, fake, up, readKey := remoteFixture(t, nil)
+	// Record the archive as delivered elsewhere.
+	rec := recordOf(t, f, up.ArchiveID)
+	rec.Delivery.Destination = "elsewhere"
+	if err := backup.SaveStatus(f.dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(filepath.Join(f.dir, Dir, up.ArchiveID+".json"))
+	gets := fake.gets
+	var wrong *WrongDestinationError
+	if _, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readKey); !errors.As(err, &wrong) ||
+		!strings.Contains(err.Error(), `"elsewhere"`) || !strings.Contains(err.Error(), `"offsite"`) {
+		t.Fatalf("another destination: %v", err)
+	}
+	if err := s.CheckRemoteTarget(up.ArchiveID); !errors.As(err, &wrong) {
+		t.Fatalf("CheckRemoteTarget: %v", err)
+	}
+	if ka := s.KeyAccessFor(context.Background(), up.ArchiveID); ka.Reads != nil || !strings.Contains(ka.Detail, "elsewhere") {
+		t.Fatalf("KeyAccessFor probed another destination's archive: %+v", ka)
+	}
+	if fake.gets != gets {
+		t.Errorf("the destination was asked: %d -> %d", gets, fake.gets)
+	}
+	if after, _ := os.ReadFile(filepath.Join(f.dir, Dir, up.ArchiveID+".json")); string(after) != string(before) {
+		t.Errorf("the record changed:\n%s\n%s", before, after)
+	}
+	// With no archive delivered to the configured destination, the default
+	// has none to check.
+	if _, err := s.VerifyRemoteWith(context.Background(), "", readKey); !errors.Is(err, ErrNoDeliveredArchive) {
+		t.Fatalf("default with none at the configured destination: %v", err)
+	}
+	// A pass recorded for the copy elsewhere does not clear the configured
+	// destination's warning, nor does an earlier lifecycle's.
+	rec.Delivery.RemoteVerification = &backup.Verification{Integrity: true, Compatibility: true, KeyMatch: true, TargetRelease: "x", CheckedAt: iso(f.now)}
+	if err := backup.SaveStatus(f.dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	f.add(time.Minute)
+	if _, err := s.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := s.Status(); err != nil || !slices.Contains(st.Warnings, backup.NoRemoteCheckYet) {
+		t.Fatalf("a check elsewhere hid the warning: %q %v", st.Warnings, err)
+	}
+}
+
+// recordOf is the archive id's status record.
+func recordOf(t *testing.T, f *fixture, id string) backup.StatusRecord {
+	t.Helper()
+	st, err := backup.ReadStatus(f.dir, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range st.Archives {
+		if a.ArchiveID == id {
+			return a
+		}
+	}
+	t.Fatalf("no record %s", id)
+	return backup.StatusRecord{}
+}
+
+// A copy larger than the data directory can unpack is refused before its
+// components are written, even when its record (an old one, without
+// capture statistics, its local archive gone) let today's small database
+// stand for it; and the budget stops an unpacking that would grow past
+// what was free when the check began, and a decryption that does. None is
+// recorded, and the scratch is gone.
+func TestVerifyRemoteSpaceBeforeAndDuringExtraction(t *testing.T) {
+	var calls int
+	free := func(int) int64 { return 1 << 40 }
+	f, s, fake, up, readKey := remoteFixture(t, func(o *Options) {
+		o.FreeSpace = func(string) (int64, error) { calls++; return free(calls), nil }
+	})
+	bek, err := backup.KeyBEK(f.bek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := filepath.Join(f.dir, Dir, up.ArchiveID+".vltbak")
+	// The copy at the destination: the same archive, its database 24 MiB
+	// larger (zeros: the download stays small).
+	opened, err := backup.Open(local, bek, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := filepath.Join(t.TempDir(), backup.ComponentDatabase)
+	db, _ := os.ReadFile(opened.Path(backup.ComponentDatabase))
+	if err := os.WriteFile(big, append(db, make([]byte, 24<<20)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := opened.Manifest
+	m.Components = slices.Clone(m.Components)
+	for i, c := range m.Components {
+		if c.Name == backup.ComponentDatabase {
+			if m.Components[i], err = backup.Describe(c.Name, big); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	manifest, _ := json.Marshal(m)
+	sealed := filepath.Join(t.TempDir(), "big.vltbak")
+	if err := backup.Seal(sealed, manifest, []string{big, opened.Path(backup.ComponentConfiguration)}, bek, backup.SealOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = opened.Close()
+	raw, _ := os.ReadFile(sealed)
+	fake.mu.Lock()
+	fake.objects["/b/varlatch/"+up.ArchiveID+".vltbak"] = raw
+	fake.mu.Unlock()
+	// An old record: no capture statistics, the local archive gone.
+	rec := recordOf(t, f, up.ArchiveID)
+	rec.Capture = nil
+	recRaw, _ := json.Marshal(rec)
+	if err := os.WriteFile(filepath.Join(f.dir, Dir, up.ArchiveID+".json"), recRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(local); err != nil {
+		t.Fatal(err)
+	}
+	var dbBytes int64
+	for _, suffix := range []string{"", "-wal"} {
+		if st, err := os.Stat(f.cfg.DatabasePath() + suffix); err == nil {
+			dbBytes += st.Size()
+		}
+	}
+	if 3*dbBytes+(2<<20) >= 24<<20 {
+		t.Fatalf("the test database (%d bytes) is too large for this test", dbBytes)
+	}
+	// Room for what today's database says, not for the copy's components.
+	enough := RequiredRemoteSpace(dbBytes, dbBytes) + (2 << 20)
+	scratch := filepath.Join(f.dir, Dir, ".remote-"+up.ArchiveID)
+	check := func(what, stage string) {
+		t.Helper()
+		res, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readKey)
+		var space *RemoteSpaceError
+		if !errors.As(err, &space) || space.Stage != stage || res.Recorded {
+			t.Fatalf("%s: %+v %v", what, res, err)
+		}
+		if remoteVerificationOf(t, f, up.ArchiveID) != nil {
+			t.Errorf("%s: recorded", what)
+		}
+		if _, err := os.Stat(scratch); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: the scratch stayed: %v", what, err)
+		}
+	}
+	// Free space stays what it was: refused once the manifest says how
+	// much the components take, before any is written.
+	calls = 0
+	free = func(int) int64 { return enough }
+	check("before extraction", "extract")
+	// More free space shows up after the start: the budget, what was free
+	// at the start, still stops it.
+	calls = 0
+	free = func(call int) int64 {
+		if call == 1 {
+			return enough
+		}
+		return 1 << 40
+	}
+	check("the budget", "budget")
+	// The budget also stops the decryption itself.
+	work := t.TempDir()
+	keyed := &remoteBudget{s: s, dir: work, limit: 64 << 10}
+	_, err = s.verifyIn(context.Background(), up.ArchiveID, sealed, bek, work, &backup.KeyCache{}, true, keyed)
+	var over *RemoteSpaceError
+	if !errors.As(err, &over) || over.Stage != "budget" {
+		t.Fatalf("decryption past the budget: %v", err)
+	}
+	if left, _ := os.ReadDir(work); len(left) != 0 {
+		t.Errorf("the decryption left %d entries", len(left))
+	}
+	// With room for it, the same copy is checked (and recorded: it fails,
+	// its database being another one's than its manifest's canaries say,
+	// or passes; either is evidence about the copy).
+	free = func(int) int64 { return 1 << 40 }
+	if res, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readKey); !res.Recorded {
+		t.Fatalf("with room: %+v %v", res, err)
+	}
+}
+
+// A verification stopped mid-download (its client gone), or past its own
+// deadline, records nothing and releases the backup lock and its admission
+// slot: the next backup runs, and a barrier's drain sees nothing busy.
+func TestVerifyRemoteStoppedReleasesLockAndAdmission(t *testing.T) {
+	var admission *maintenance.Admission
+	f, s, fake, up, readKey := remoteFixture(t, func(o *Options) {
+		admission = maintenance.Open(o.Config.DataDir, nil)
+		o.Admission = admission
+	})
+	stall := func() (chan struct{}, chan struct{}) {
+		inGet, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		fake.mu.Lock()
+		fake.onGet = func() {
+			once.Do(func() { close(inGet) })
+			<-release
+		}
+		fake.mu.Unlock()
+		return inGet, release
+	}
+	for _, c := range []struct {
+		name string
+		stop func(cancel context.CancelFunc)
+		want error
+	}{
+		{"cancelled", func(cancel context.CancelFunc) { cancel() }, context.Canceled},
+		{"deadline", func(context.CancelFunc) {}, context.DeadlineExceeded},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.want == context.DeadlineExceeded {
+				saved := RemoteVerifyTimeout
+				RemoteVerifyTimeout = 300 * time.Millisecond
+				t.Cleanup(func() { RemoteVerifyTimeout = saved })
+			}
+			inGet, release := stall()
+			defer close(release)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				res, err := s.VerifyRemoteWith(ctx, up.ArchiveID, readKey)
+				if res.Recorded {
+					err = errors.New("recorded")
+				}
+				done <- err
+			}()
+			<-inGet
+			if busy := admission.Busy(); busy != 1 {
+				t.Errorf("busy during the check: %d", busy)
+			}
+			c.stop(cancel)
+			select {
+			case err := <-done:
+				if !errors.Is(err, c.want) {
+					t.Fatalf("stopped check: %v", err)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("the check did not stop")
+			}
+			if busy := admission.Busy(); busy != 0 {
+				t.Errorf("busy after the check: %d", busy)
+			}
+			if remoteVerificationOf(t, f, up.ArchiveID) != nil {
+				t.Error("a stopped check was recorded")
+			}
+			fake.mu.Lock()
+			fake.onGet = nil
+			fake.mu.Unlock()
+			f.add(time.Minute)
+			if _, err := s.Run(context.Background()); err != nil {
+				t.Fatalf("the backup after a stopped check: %v", err)
+			}
+		})
+	}
+}
+
+// A full disk while a restore's writes are made in the unpacked copy
+// (SQLITE_FULL, ENOSPC) or an unreadable free space is this host's failure,
+// never the copy's; a refusal of the copy stays the copy's. (The budget's
+// own stops, driven from inside the writes, are in stages_test.go, a
+// verifystages build.)
+func TestVerifyRemoteLocalFailuresAreClassified(t *testing.T) {
+	f, s, _, _, _ := remoteFixture(t, nil)
+	full := sqliteFullError(t)
+	if !diskFull(full) {
+		t.Fatalf("SQLITE_FULL is not a full disk: %v", full)
+	}
+	b := &remoteBudget{s: s, dir: t.TempDir(), limit: 1 << 30}
+	var local *LocalError
+	if err := b.reconcile(context.Background(), b.dir, func(context.Context, int64) error { return full }); !errors.As(err, &local) || !localFailure(err) {
+		t.Fatalf("SQLITE_FULL in the writes: %v", err)
+	}
+	if err := b.reconcile(context.Background(), b.dir, func(context.Context, int64) error { return &fs.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC} }); !localFailure(err) {
+		t.Fatalf("ENOSPC in the writes: %v", err)
+	}
+	if err := b.reconcile(context.Background(), b.dir, func(context.Context, int64) error { return errors.New("no installation") }); err == nil || localFailure(err) {
+		t.Fatalf("a refusal of the copy is the copy's: %v", err)
+	}
+	// The writes may grow the file by what the budget has left, no more.
+	var growth int64
+	_ = b.reconcile(context.Background(), b.dir, func(_ context.Context, g int64) error { growth = g; return nil })
+	if growth != b.limit {
+		t.Errorf("growth %d, want the budget's %d with nothing written yet", growth, b.limit)
+	}
+	// An unreadable free space before unpacking is this host's too.
+	b.s = f.service(func(o *Options) { o.FreeSpace = func(string) (int64, error) { return 0, errors.New("statfs failed") } })
+	if err := b.beforeExtract(func() int64 { return 0 })(1); !localFailure(err) {
+		t.Fatalf("an unreadable free space: %v", err)
+	}
+}
+
+// sqliteFullError is the error SQLite gives a write past PRAGMA
+// max_page_count: SQLITE_FULL.
+func sqliteFullError(t *testing.T) error {
+	t.Helper()
+	conn, err := sql.Open("sqlite", fileURI(filepath.Join(t.TempDir(), "full.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetMaxOpenConns(1)
+	for _, stmt := range []string{"CREATE TABLE t (b BLOB)", "PRAGMA max_page_count = 4"} {
+		if _, err := conn.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = conn.Exec("INSERT INTO t VALUES (zeroblob(1048576))")
+	if err == nil {
+		t.Fatal("no SQLITE_FULL")
+	}
+	return err
+}
+
+// rollbackRecord is a status record as 0.54.1 and 0.55.0 decode it: every member
+// it knows, and no other (it refuses unknown members). Kept as it was:
+// a record this release writes must still decode with it.
+type rollbackRecord struct {
+	ArchiveID           string `json:"archiveId"`
+	InstallationID      string `json:"installationId"`
+	CreatedAt           string `json:"createdAt"`
+	Release             string `json:"release"`
+	RequiredKeyVersions []int  `json:"requiredKeyVersions"`
+	Verification        *struct {
+		Integrity     bool   `json:"integrity"`
+		Compatibility bool   `json:"compatibility"`
+		KeyMatch      bool   `json:"keyMatch"`
+		TargetRelease string `json:"targetRelease"`
+		CheckedAt     string `json:"checkedAt"`
+	} `json:"verification,omitempty"`
+	Delivery *struct {
+		Destination        string `json:"destination"`
+		UploadedAt         string `json:"uploadedAt"`
+		RemoteVerification *struct {
+			Integrity     bool   `json:"integrity"`
+			Compatibility bool   `json:"compatibility"`
+			KeyMatch      bool   `json:"keyMatch"`
+			TargetRelease string `json:"targetRelease"`
+			CheckedAt     string `json:"checkedAt"`
+		} `json:"remoteVerification,omitempty"`
+	} `json:"delivery,omitempty"`
+	Capture *struct {
+		Mode           string `json:"mode"`
+		SnapshotHeldMs int64  `json:"snapshotHeldMs"`
+		DumpMs         int64  `json:"dumpMs"`
+		DumpBytes      int64  `json:"dumpBytes"`
+	} `json:"capture,omitempty"`
+	RetainUntil string `json:"retainUntil,omitempty"`
+}
+
+// Every record a remote check writes (a pass, a failed check, a copy not
+// there) has the members 0.54.1 and 0.55.0 know and no other, so a rollback to either
+// reads this release's records.
+func TestRemoteCheckRecordsStayReadableByTheRollbackRelease(t *testing.T) {
+	f, s, fake, up, readKey := remoteFixture(t, nil)
+	path := filepath.Join(f.dir, Dir, up.ArchiveID+".json")
+	strict := func(what string) {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.DisallowUnknownFields()
+		var r rollbackRecord
+		if err := d.Decode(&r); err != nil || d.More() || r.Delivery == nil || r.Delivery.RemoteVerification == nil {
+			t.Fatalf("%s: the previous release would not read %s: %v", what, raw, err)
+		}
+	}
+	if res, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readKey); err != nil || !res.Recorded {
+		t.Fatalf("pass: %+v %v", res, err)
+	}
+	strict("a pass")
+	f.add(time.Minute)
+	fake.mu.Lock()
+	for k := range fake.objects {
+		delete(fake.objects, k)
+	}
+	fake.mu.Unlock()
+	if res, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readKey); err == nil || !res.Recorded {
+		t.Fatalf("missing: %+v %v", res, err)
+	}
+	strict("a copy not there")
 }
 
 // While a restore's hold stands, a backup is made and nothing is removed

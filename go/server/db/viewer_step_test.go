@@ -20,7 +20,8 @@ import (
 // upgrade, every foreign key still holds and is still enforced, the schema is
 // the one a new database gets, and the new role is accepted where the old
 // one refused it. The step is not rollback-safe: the database records
-// compatible_from 11.
+// compatible_from 11, or a later step's own when that is higher (13 from
+// schema 14 on).
 func TestVersion11KeepsEveryRowAndAcceptsViewer(t *testing.T) {
 	ctx := context.Background()
 	older := openFile(t, filepath.Join(t.TempDir(), "v10.db"))
@@ -95,7 +96,7 @@ func TestVersion11KeepsEveryRowAndAcceptsViewer(t *testing.T) {
 	}
 
 	up, err := Upgrade(ctx, older, testRelease)
-	if err != nil || !up.Changed || up.From != 10 || up.To != SchemaVersion || up.CompatibleFrom != 11 {
+	if err != nil || !up.Changed || up.From != 10 || up.To != SchemaVersion || up.CompatibleFrom < 11 || up.CompatibleFrom != CompatibleFrom {
 		t.Fatalf("%+v %v", up, err)
 	}
 	for name, q := range tables {

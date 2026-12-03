@@ -7,7 +7,7 @@ Varlatch server runs (shown in the dashboard under **Settings → Server**).
 ## On Linux and macOS
 
 ```sh
-V=0.55.0  # match the release your server runs
+V=0.56.0  # match the release your server runs
 curl -fsSL -o install.sh https://github.com/varlatch/varlatch/releases/download/v$V/install.sh
 sh install.sh
 ```
@@ -66,6 +66,12 @@ Shows old and new versions, verifies the signature, and asks before replacing
 the binary (pass `--yes` in scripts). If you installed via Homebrew or winget,
 update through them instead.
 
+`self-update` replaces the file it runs from, following any symbolic link to
+it. If you keep versioned file names (for example `~/.local/bin/varlatch`
+pointing to `varlatch-0.54.1`), it replaces that file in place and prints a
+hint that its name still says the old version: rename it and update the
+link yourself.
+
 ## Verify manually without running an install script
 
 To check the Sigstore signature with `cosign` before executing any downloaded
@@ -73,7 +79,7 @@ file, download the binary, `SHA256SUMS`, and `SHA256SUMS.sigstore.json`
 directly. Example for Linux amd64:
 
 ```sh
-V=0.55.0
+V=0.56.0
 B=https://github.com/varlatch/varlatch/releases/download/v$V
 curl -fLO "$B/varlatch-$V-linux-amd64"
 curl -fLO "$B/SHA256SUMS"

@@ -37,9 +37,15 @@ const (
 	// the four role CHECKs in place (the viewer role, ADR-0068), so schema
 	// 10 is all of schema.sql with those CHECKs as they were.
 	v10Marker = "\x00v10"
-	// v11Marker starts schema version 12's section (moving an app in):
+	// v11Marker starts schema version 12's section (invitation groups):
 	// schema 11 is everything before it.
-	v11Marker = "\n-- Moving an existing app in: Go only, schema version 12"
+	v11Marker = "\n-- Invitation groups: Go only, schema version 12"
+	// v12Marker is no section of its own: schema version 13 is a marker
+	// that changes nothing in schema.sql, so schema 12 is schema 13.
+	v12Marker = "\x00v12"
+	// v13Marker starts schema version 14's section (moving an app in):
+	// schema 13 is everything before it.
+	v13Marker = "\n-- Moving an existing app in: Go only, schema version 14"
 )
 
 // The operation CHECK's end before schema version 8 and from it.
@@ -60,6 +66,9 @@ const (
 // version 11 for every version before 11.
 func schemaBefore(t *testing.T, marker string) string {
 	t.Helper()
+	if marker == v12Marker {
+		marker = v13Marker
+	}
 	if !strings.Contains(schemaSQL, approvalOpsV8) {
 		t.Fatal("schema.sql has no installation.upgrade in approval_intents' operation CHECK")
 	}
@@ -78,7 +87,7 @@ func schemaBefore(t *testing.T, marker string) string {
 		t.Fatalf("schema.sql has no section %q", cut)
 	}
 	s := schemaSQL[:i] + "\n"
-	if marker == v11Marker {
+	if marker == v11Marker || marker == v13Marker {
 		return s
 	}
 	s = strings.ReplaceAll(s, rolesV11, rolesV10)
@@ -167,7 +176,7 @@ func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 // adds is a step of its own, never more of that one.
 func TestEveryEarlierVersionUpgrades(t *testing.T) {
 	ctx := context.Background()
-	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker}
+	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker, v13Marker}
 	if len(markers) != SchemaVersion-1 {
 		t.Fatalf("%d markers for schema version %d", len(markers), SchemaVersion)
 	}
@@ -176,7 +185,8 @@ func TestEveryEarlierVersionUpgrades(t *testing.T) {
 		if i+1 < len(markers) {
 			next = schemaBefore(t, markers[i+1])
 		}
-		if changes, err := schemadiff.Diff(ctx, before, next); err != nil || schemadiff.Breaks(changes) || len(changes) == 0 {
+		// Every step changes the schema, but the marker (schema version 13).
+		if changes, err := schemadiff.Diff(ctx, before, next); err != nil || schemadiff.Breaks(changes) || (len(changes) == 0) != (marker == v12Marker) {
 			t.Fatalf("version %d's change: %v, %v", from+1, changes, err)
 		}
 		older := openFile(t, filepath.Join(t.TempDir(), "older.db"))

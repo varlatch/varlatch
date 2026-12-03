@@ -57,3 +57,14 @@ func isInteractiveTerminal(r io.Reader, w io.Writer) bool {
 	}
 	return true
 }
+
+// isStdinTerminal reports whether r is connected to a terminal device so a
+// hidden prompt can disable echo even when stdout is redirected (e.g. --json).
+func isStdinTerminal(r io.Reader) bool {
+	rf, ok := r.(*os.File)
+	if !ok {
+		return false
+	}
+	_, err := unix.IoctlGetTermios(int(rf.Fd()), ioctlGetTermios)
+	return err == nil
+}

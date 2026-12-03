@@ -181,3 +181,104 @@ func TestStatusCountsOnlyTheLiveDatabasesArchives(t *testing.T) {
 		t.Fatal("Holds by installation")
 	}
 }
+
+func TestStatusRemoteVerificationWarnings(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	iso := func(d time.Duration) string { return now.Add(d).Format("2006-01-02T15:04:05.000Z") }
+	checked := &Verification{Integrity: true, Compatibility: true, KeyMatch: true, CheckedAt: iso(-time.Hour), TargetRelease: "0.54.1"}
+	id := "00000000-0000-4000-8000-000000000010"
+
+	// Delivered with no remote check yet: visible warning naming the command.
+	rec := StatusRecord{
+		ArchiveID: id, InstallationID: "inst_a", CreatedAt: iso(-time.Hour), Release: "0.54.1",
+		RequiredKeyVersions: []int{1}, Verification: checked,
+		Delivery: &Delivery{Destination: "offsite", UploadedAt: iso(-time.Hour)},
+	}
+	if err := SaveStatus(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	st, err := ReadStatus(dir, now)
+	if err != nil || !slices.Contains(st.Warnings, NoRemoteCheckYet) || !strings.Contains(NoRemoteCheckYet, "varlatch admin backup verify-remote") {
+		t.Fatalf("unchecked remote warning missing: %+v %v", st.Warnings, err)
+	}
+
+	// Passing check within 30 days clears the warning.
+	rec.Delivery.RemoteVerification = checked
+	if err := SaveStatus(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	st, err = ReadStatus(dir, now)
+	if err != nil || len(st.Warnings) != 0 {
+		t.Fatalf("passing remote check kept warnings: %+v %v", st.Warnings, err)
+	}
+
+	// Passing check 31 days ago warns with NoRemoteCheck.
+	rec.Delivery.RemoteVerification = &Verification{Integrity: true, Compatibility: true, KeyMatch: true, CheckedAt: iso(-31 * 24 * time.Hour), TargetRelease: "0.54.1"}
+	if err := SaveStatus(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	st, err = ReadStatus(dir, now)
+	if err != nil || !slices.Contains(st.Warnings, NoRemoteCheck) {
+		t.Fatalf("stale remote check warning missing: %+v %v", st.Warnings, err)
+	}
+
+	// Failed remote check warns of the failed retrieval and verification.
+	rec.Delivery.RemoteVerification = &Verification{TargetRelease: "0.54.1", CheckedAt: iso(-10 * time.Minute)}
+	if err := SaveStatus(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	st, err = ReadStatus(dir, now)
+	if err != nil || !slices.Contains(st.Warnings, "Remote copy of "+id+" failed retrieval and verification") {
+		t.Fatalf("failed remote check warning missing: %+v %v", st.Warnings, err)
+	}
+}
+
+// The remote check that clears the warnings is of the live database's
+// copies at the configured destination: one of an earlier database's, or
+// of a copy at another destination, does not hide that none of these was
+// checked.
+func TestStatusRemoteWarningIsScopedToLifecycleAndDestination(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	iso := func(d time.Duration) string { return now.Add(d).Format("2006-01-02T15:04:05.000Z") }
+	checked := &Verification{Integrity: true, Compatibility: true, KeyMatch: true, CheckedAt: iso(-time.Minute), TargetRelease: "0.55.0"}
+	save := func(id, inst string, created time.Duration, dest string, remote *Verification) {
+		t.Helper()
+		if err := SaveStatus(dir, StatusRecord{
+			ArchiveID: id, InstallationID: inst, CreatedAt: iso(created), Release: "0.55.0",
+			RequiredKeyVersions: []int{1}, Verification: checked,
+			Delivery: &Delivery{Destination: dest, UploadedAt: iso(created), RemoteVerification: remote},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live := Lifecycle{InstallationID: "inst_live", Since: now.Add(-2 * time.Hour)}
+	// The live database's newest copy, at offsite, never checked.
+	save("00000000-0000-4000-8000-000000000020", "inst_live", -time.Hour, "offsite", nil)
+	// Checked and passed: an earlier database's copy, and a copy elsewhere.
+	save("00000000-0000-4000-8000-000000000021", "inst_old", -3*time.Hour, "offsite", checked)
+	save("00000000-0000-4000-8000-000000000022", "inst_live", -90*time.Minute, "elsewhere", checked)
+	st, err := ReadStatusAt(dir, now, live, "offsite")
+	if err != nil || !slices.Contains(st.Warnings, NoRemoteCheckYet) {
+		t.Fatalf("scoped: %q %v", st.Warnings, err)
+	}
+	// Unscoped (no lifecycle, any destination), as before.
+	if st, err := ReadStatus(dir, now); err != nil || slices.Contains(st.Warnings, NoRemoteCheckYet) {
+		t.Fatalf("unscoped: %q %v", st.Warnings, err)
+	}
+	// Without a configured destination, the lifecycle still scopes it.
+	if st, err := ReadStatusAt(dir, now, live, ""); err != nil || slices.Contains(st.Warnings, NoRemoteCheckYet) {
+		t.Fatalf("live, any destination: %q %v", st.Warnings, err)
+	}
+	// A failed check elsewhere is not this destination's failure either.
+	save("00000000-0000-4000-8000-000000000022", "inst_live", -90*time.Minute, "elsewhere", &Verification{TargetRelease: "0.55.0", CheckedAt: iso(0)})
+	if st, err := ReadStatusAt(dir, now, live, "offsite"); err != nil || !slices.Contains(st.Warnings, NoRemoteCheckYet) || len(st.Warnings) != 1 {
+		t.Fatalf("a failure elsewhere: %q %v", st.Warnings, err)
+	}
+	// The live copy at offsite checked: no remote warning.
+	save("00000000-0000-4000-8000-000000000020", "inst_live", -time.Hour, "offsite", checked)
+	if st, err := ReadStatusAt(dir, now, live, "offsite"); err != nil || len(st.Warnings) != 0 {
+		t.Fatalf("checked: %q %v", st.Warnings, err)
+	}
+}

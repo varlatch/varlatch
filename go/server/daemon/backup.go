@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,6 +49,9 @@ func commandTimeout(args []string) time.Duration {
 	if len(args) >= 4 && args[0] == "kek" && args[1] == "rotate" && args[2] == "_db" && (args[3] == "run" || args[3] == "abort") {
 		return time.Hour
 	}
+	if len(args) >= 2 && args[0] == "backup" && args[1] == "verify-remote" {
+		return backups.RemoteVerifyTimeout + time.Minute
+	}
 	if len(args) >= 2 && args[0] == "backup" && args[1] == "run" {
 		return backupRunTimeout
 	}
@@ -69,9 +73,240 @@ func commandTimeout(args []string) time.Duration {
 }
 
 const (
-	backupUsage      = "Usage: varlatchd admin backup run [--json [--verify-remote]] | varlatchd admin backup status | varlatchd admin backup restore --in <archive> [--backup-key-file <file>] [--check [--opens] [--json]] | varlatchd admin backup test-bucket [--json]"
+	backupUsage      = "Usage: varlatchd admin backup run [--json [--verify-remote [--read-credentials-file <file>]]] | varlatchd admin backup verify-remote [--archive <id>] [--read-credentials-file <file>] [--ask] [--json] | varlatchd admin backup status | varlatchd admin backup restore --in <archive> [--backup-key-file <file>] [--check [--opens] [--json]] | varlatchd admin backup test-bucket [--json]"
 	maintenanceUsage = "Usage: varlatchd admin maintenance begin --ttl <duration> | varlatchd admin maintenance end <lease id> | varlatchd admin maintenance status"
 )
+
+type backupRunOpts struct {
+	asJSON              bool
+	verifyRemote        bool
+	readCredentialsFile string
+}
+
+func backupRunArgs(rest []string) (backupRunOpts, bool) {
+	var o backupRunOpts
+	for i := 0; i < len(rest); i++ {
+		switch rest[i] {
+		case "--json":
+			if o.asJSON {
+				return o, false
+			}
+			o.asJSON = true
+		case "--verify-remote":
+			if o.verifyRemote {
+				return o, false
+			}
+			o.verifyRemote = true
+		case "--read-credentials-file":
+			if i+1 >= len(rest) || rest[i+1] == "" || o.readCredentialsFile != "" {
+				return o, false
+			}
+			o.readCredentialsFile = rest[i+1]
+			i++
+		default:
+			return o, false
+		}
+	}
+	if o.verifyRemote && !o.asJSON {
+		return o, false
+	}
+	if o.readCredentialsFile != "" && !o.verifyRemote {
+		return o, false
+	}
+	return o, true
+}
+
+type verifyRemoteOpts struct {
+	archive             string
+	readCredentialsFile string
+	ask                 bool
+	asJSON              bool
+}
+
+func verifyRemoteArgs(rest []string) (verifyRemoteOpts, bool) {
+	var o verifyRemoteOpts
+	for i := 0; i < len(rest); i++ {
+		switch rest[i] {
+		case "--archive":
+			if i+1 >= len(rest) || rest[i+1] == "" || o.archive != "" {
+				return o, false
+			}
+			o.archive = rest[i+1]
+			i++
+		case "--read-credentials-file":
+			if i+1 >= len(rest) || rest[i+1] == "" || o.readCredentialsFile != "" {
+				return o, false
+			}
+			o.readCredentialsFile = rest[i+1]
+			i++
+		case "--ask":
+			if o.ask {
+				return o, false
+			}
+			o.ask = true
+		case "--json":
+			if o.asJSON {
+				return o, false
+			}
+			o.asJSON = true
+		default:
+			return o, false
+		}
+	}
+	if o.ask && o.readCredentialsFile != "" {
+		return o, false
+	}
+	return o, true
+}
+
+// stripBackupReadCredsFlag removes --read-credentials-file <file> from rest
+// and returns the file path and remaining arguments.
+func stripBackupReadCredsFlag(rest []string) (credFile string, out []string) {
+	out = make([]string, 0, len(rest))
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == "--read-credentials-file" && i+1 < len(rest) {
+			credFile = rest[i+1]
+			i++
+			continue
+		}
+		out = append(out, rest[i])
+	}
+	return credFile, out
+}
+
+func stripAskFlag(rest []string) []string {
+	out := make([]string, 0, len(rest))
+	for _, a := range rest {
+		if a == "--ask" {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// Hooks replaced in tests for interactive read-key prompts.
+var (
+	backupVerifyIsTTY  = isStdinTerminal
+	backupVerifyPrompt = readSecretLines
+)
+
+// promptReadCredentials asks for the read key's ID and secret on the
+// terminal, echo off for both (one terminal session), after keeping the
+// process out of core dumps again (a change of user since the first time
+// may have undone it). The key's bytes are the caller's to clear.
+func promptReadCredentials(stderr io.Writer) (*backup.ReadKey, error) {
+	if err := guardSecretsHook(); err != nil {
+		return nil, fmt.Errorf("cannot keep the read key out of core dumps (%v); nothing was asked", err)
+	}
+	answers, ok, err := backupVerifyPrompt(stderr, "Bucket read key ID: ", "Bucket read key secret: ")
+	if err != nil {
+		return nil, fmt.Errorf("the read key was not read from the terminal: %w", err)
+	}
+	if !ok {
+		return nil, errors.New("cannot prompt for read credentials: standard input is not a terminal; pass --read-credentials-file <file>")
+	}
+	k := &backup.ReadKey{AccessKeyID: bytes.TrimSpace(answers[0]), SecretAccessKey: bytes.TrimSpace(answers[1])}
+	if len(k.AccessKeyID) == 0 || len(k.SecretAccessKey) == 0 {
+		for _, a := range answers {
+			clear(a)
+		}
+		return nil, errors.New("read credentials prompt cancelled: the key ID or the secret is empty")
+	}
+	return k, nil
+}
+
+// probeUploadOnly asks whether the configured destination's write key is known
+// to be upload-only (one HEAD, no content downloaded): through the running
+// daemon's control socket when one answers, else offline.
+func probeUploadOnly(cfg *config.Config, archiveID string) bool {
+	if cfg.BackupDestinationsFile == "" || cfg.BackupDestination == "" {
+		return false
+	}
+	var ka backups.KeyAccess
+	if owner, _, err := checkClientDir(cfg.DataDir, os.Getuid()); err == nil {
+		var discard bytes.Buffer
+		if uc, status := daemonConn(cfg, owner, "varlatchd admin backup", &discard); status == ExitOK && uc != nil {
+			var out, errBuf bytes.Buffer
+			probeArgs := []string{"backup", "_key-access"}
+			if archiveID != "" {
+				probeArgs = append(probeArgs, archiveID)
+			}
+			if viaSocket(uc, "varlatchd admin backup", probeArgs, &out, &errBuf) == ExitOK && json.Unmarshal(out.Bytes(), &ka) == nil {
+				return ka.Reads != nil && !*ka.Reads
+			}
+			return false
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), bucketKeyWait)
+	defer cancel()
+	ka = backups.New(backups.Options{Config: cfg}).KeyAccessFor(ctx, archiveID)
+	return ka.Reads != nil && !*ka.Reads
+}
+
+// runBackupVerifyRemote runs `varlatchd admin backup verify-remote`.
+// Interactive rule: when stdin is a terminal and no --read-credentials-file
+// was given, prompt with no echo for key ID and secret if --ask was passed
+// or the destination's write key is known to be upload-only. Otherwise use
+// the destination's write key.
+func runBackupVerifyRemote(cfg *config.Config, configDir string, rest []string, readCreds *backup.ReadKey, stdout, stderr io.Writer) int {
+	opts, _ := verifyRemoteArgs(rest[1:])
+	if cfg.BackupDestinationsFile == "" || cfg.BackupDestination == "" {
+		fmt.Fprintf(stderr, "varlatchd admin backup verify-remote: %s\n", backups.ErrNoDestination.Error())
+		return ExitFailure
+	}
+	// An archive delivered elsewhere is refused before any key is asked for
+	// or any destination asked about it.
+	var wrong *backups.WrongDestinationError
+	if err := backups.New(backups.Options{Config: cfg}).CheckRemoteTarget(opts.archive); errors.As(err, &wrong) {
+		fmt.Fprintf(stderr, "varlatchd admin backup verify-remote: %s\n", err.Error())
+		return ExitFailure
+	}
+	if readCreds == nil {
+		switch {
+		case opts.ask:
+			if !backupVerifyIsTTY(os.Stdin) {
+				fmt.Fprintln(stderr, "varlatchd admin backup verify-remote: cannot prompt for read credentials: standard input is not a terminal; pass --read-credentials-file <file>")
+				return ExitFailure
+			}
+			c, err := promptReadCredentials(stderr)
+			if err != nil {
+				fmt.Fprintf(stderr, "varlatchd admin backup verify-remote: %s\n", err.Error())
+				return ExitFailure
+			}
+			readCreds = c
+			defer readCreds.Clear()
+			rest = stripAskFlag(rest)
+		case backupVerifyIsTTY(os.Stdin) && probeUploadOnly(cfg, opts.archive):
+			fmt.Fprintln(stderr, "The configured destination key is upload-only. Enter a read key for this check (never stored):")
+			c, err := promptReadCredentials(stderr)
+			if err != nil {
+				fmt.Fprintf(stderr, "varlatchd admin backup verify-remote: %s\n", err.Error())
+				return ExitFailure
+			}
+			readCreds = c
+			defer readCreds.Clear()
+		}
+	}
+	return routeWith(cfg, configDir, append([]string{"backup"}, rest...), readCreds, stdout, stderr)
+}
+
+// remoteResultText is a remote check's outcome in words: what each check
+// found, and whether it was recorded. "verified" only for a copy that
+// passed every check, with the result saved.
+func remoteResultText(res backups.RemoteResult) string {
+	v := res.Verification
+	checks := fmt.Sprintf("integrity %t, compatibility %t, Root KEK match %t", v.Integrity, v.Compatibility, v.KeyMatch)
+	switch {
+	case res.Passed() && res.Recorded:
+		return fmt.Sprintf("Remote copy verified: %s from %s (%s).", res.ArchiveID, res.Destination, checks)
+	case res.Passed():
+		return fmt.Sprintf("Remote copy checked: %s from %s (%s), but the result was not recorded.", res.ArchiveID, res.Destination, checks)
+	case res.Recorded:
+		return fmt.Sprintf("Remote copy check failed: %s from %s (%s); the failure was recorded.", res.ArchiveID, res.Destination, checks)
+	}
+	return fmt.Sprintf("Remote copy check failed: %s from %s (%s); the failure was not recorded.", res.ArchiveID, res.Destination, checks)
+}
 
 // backupArgs checks `admin backup` and `admin maintenance`'s arguments
 // (--config already taken out): "" when they are well formed, else the
@@ -79,8 +314,15 @@ const (
 func backupArgs(sub string, rest []string) (ttl time.Duration, msg string) {
 	if sub == "backup" {
 		switch {
-		case len(rest) == 1 && rest[0] == "run", len(rest) == 2 && rest[0] == "run" && rest[1] == "--json",
-			len(rest) == 3 && rest[0] == "run" && rest[1] == "--json" && rest[2] == "--verify-remote", len(rest) == 1 && rest[0] == "status",
+		case len(rest) > 0 && rest[0] == "run":
+			if _, ok := backupRunArgs(rest[1:]); ok {
+				return 0, ""
+			}
+		case len(rest) > 0 && rest[0] == "verify-remote":
+			if _, ok := verifyRemoteArgs(rest[1:]); ok {
+				return 0, ""
+			}
+		case len(rest) == 1 && rest[0] == "status",
 			len(rest) == 1 && rest[0] == "test-bucket", len(rest) == 2 && rest[0] == "test-bucket" && rest[1] == "--json":
 			return 0, ""
 		case len(rest) > 0 && rest[0] == "restore":
@@ -103,7 +345,22 @@ func backupArgs(sub string, rest []string) (ttl time.Duration, msg string) {
 	return 0, maintenanceUsage
 }
 
-func runBackupCommand(ctx context.Context, env *hostEnv, sub string, rest []string, stdout, stderr io.Writer) int {
+func runBackupCommand(ctx context.Context, env *hostEnv, sub string, rest []string, readCreds *backup.ReadKey, stdout, stderr io.Writer) int {
+	if sub == "backup" && len(rest) >= 1 && rest[0] == "_key-access" {
+		archiveID := ""
+		if len(rest) == 2 {
+			archiveID = rest[1]
+		}
+		bctx, cancel := context.WithTimeout(ctx, bucketKeyWait)
+		ka := env.backups.KeyAccessFor(bctx, archiveID)
+		cancel()
+		b, err := json.Marshal(ka)
+		if err != nil {
+			return ExitFailure
+		}
+		fmt.Fprintln(stdout, string(b))
+		return ExitOK
+	}
 	ttl, msg := backupArgs(sub, rest)
 	if msg != "" {
 		fmt.Fprintln(stderr, msg)
@@ -174,27 +431,57 @@ func runBackupCommand(ctx context.Context, env *hostEnv, sub string, rest []stri
 		}
 		return printJSON(st)
 	}
-	if len(rest) == 3 && !env.backups.HasDestination() {
+	if rest[0] == "verify-remote" {
+		opts, _ := verifyRemoteArgs(rest[1:])
+		vctx, stop := remoteCheckContext(ctx)
+		res, err := env.backups.VerifyRemoteWith(vctx, opts.archive, readCreds)
+		stop()
+		if err == nil && !res.Passed() {
+			v := res.Verification
+			err = fmt.Errorf("the archive %s's remote copy failed its check (integrity %t, compatibility %t, Root KEK match %t)", res.ArchiveID, v.Integrity, v.Compatibility, v.KeyMatch)
+		}
+		if opts.asJSON {
+			if res.ArchiveID != "" {
+				printJSON(res)
+			}
+			if err != nil {
+				return fail(err)
+			}
+			return ExitOK
+		}
+		if res.ArchiveID != "" {
+			fmt.Fprintln(stdout, remoteResultText(res))
+		}
+		if err != nil {
+			return fail(err)
+		}
+		return ExitOK
+	}
+	runOpts, _ := backupRunArgs(rest[1:])
+	if runOpts.verifyRemote && !env.backups.HasDestination() {
 		// Refused before an archive is made: only its remote copy counts.
 		return fail(backups.ErrNoDestination)
 	}
 	res, err := env.backups.Run(ctx)
-	if len(rest) == 3 && err == nil {
+	if runOpts.verifyRemote && err == nil {
 		// --verify-remote: the uploaded copy downloaded back and checked
 		// (varlatch migrate --finish's final archive, which it trusts only
 		// once its remote copy opens).
-		v, verr := env.backups.VerifyRemote(ctx, res.ArchiveID)
+		vctx, stop := remoteCheckContext(ctx)
+		rres, verr := env.backups.VerifyRemoteWith(vctx, res.ArchiveID, readCreds)
+		stop()
+		if rres.Recorded && res.Delivery != nil {
+			v := rres.Verification
+			res.Delivery.RemoteVerification = &v
+		}
 		switch {
 		case verr != nil:
 			err = fmt.Errorf("the archive %s's remote copy could not be verified: %w", res.ArchiveID, verr)
-		case res.Delivery != nil:
-			res.Delivery.RemoteVerification = &v
-		}
-		if verr == nil && (!v.Integrity || !v.Compatibility || !v.KeyMatch) {
-			err = fmt.Errorf("the archive %s's remote copy failed its check (integrity %t, compatibility %t, Root KEK match %t)", res.ArchiveID, v.Integrity, v.Compatibility, v.KeyMatch)
+		case !rres.Passed():
+			err = fmt.Errorf("the archive %s's remote copy failed its check (integrity %t, compatibility %t, Root KEK match %t)", res.ArchiveID, rres.Verification.Integrity, rres.Verification.Compatibility, rres.Verification.KeyMatch)
 		}
 	}
-	if len(rest) >= 2 {
+	if runOpts.asJSON {
 		if res.ArchiveID != "" {
 			printJSON(res)
 		}

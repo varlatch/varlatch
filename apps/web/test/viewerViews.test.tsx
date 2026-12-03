@@ -831,6 +831,33 @@ describe("review round 2", () => {
     expect(values("grant-scope")).not.toContain("team:tem_web");
   });
 
+  it("preselects a ?subject= only when the caller can see it", async () => {
+    let actions = ["organization.read", "project.read", "policy.read", "policy.manage"];
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({ organizationId: "org_a", role: "member" as const, actions }));
+    fake.api.listIdentities = vi.fn(async () => ({
+      items: [{ id: "idn_eve", name: "Eve", kind: "human", disabled: false, orgRole: "member", removedAt: null }],
+      nextCursor: null,
+    }));
+    fake.api.listGrants = vi.fn(async () => ({ items: [], nextCursor: null }));
+    fake.api.createGrant = vi.fn();
+    const url = ["/o/acme/access?tab=grants&subject=idn_eve"];
+
+    // identity.read denied: the people are not listed, and Eve is not chosen.
+    await mount(<GrantsTab org="acme" />, url);
+    await settle();
+    expect((byProp("grant-subject").props.options as { value: string }[]).map((o) => o.value)).toEqual([]);
+    expect(byProp("grant-subject").props.value).toBe("");
+    expect(byProp("create-grant").props.disabled).toBe(true);
+    await act(async () => root.unmount());
+
+    // With identity.read, the same link chooses her.
+    actions = ["organization.read", "project.read", "identity.read", "policy.read", "policy.manage"];
+    await mount(<GrantsTab org="acme" />, url);
+    await settle();
+    expect(byProp("grant-subject").props.value).toBe("idn:idn_eve");
+    expect(byProp("create-grant").props.disabled).toBe(false);
+  });
+
   it("says a list failed to load, not that it is empty, and loads it again on request", async () => {
     fake.api.myOrganizationPermissions = adminPerms();
     fake.api.listIdentities = vi.fn(async () => ({ items: [], nextCursor: null }));

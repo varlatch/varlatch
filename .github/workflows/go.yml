@@ -440,6 +440,7 @@ jobs:
           go vet -tags headscale ./server/tailnet/... ./server/daemon/...
           go vet -tags "headscale crashpoint" ./server/daemon/
           go vet -tags "g5 headscale" ./server/migration/g5/
+          go vet -tags verifystages ./server/backups/ ./server/daemon/
 
       # Includes go/licensing_test.go: no Apache-2.0 package (the CLI, the
       # shared libraries) may depend on an AGPL-3.0-or-later one (G12), and
@@ -462,6 +463,20 @@ jobs:
 
       - name: Every timing test runs alone
         run: scripts/check-timing-tests.sh
+
+      # A remote backup check stopped past its download (while what a
+      # restore reads is checked, or while a restore's writes are made in the
+      # unpacked copy), or whose writes grow past its budget, records
+      # nothing. The stages are reached through hooks only a build with the
+      # verifystages tag has, never a release.
+      - name: Remote check stages
+        working-directory: go
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go test -count=1 -tags verifystages -v -run '^(TestVerifyRemoteLateFailuresAreNotRecorded|TestBackupVerifyRemoteCommand)$' ./server/backups ./server/daemon | tee "$RUNNER_TEMP/remote-stages.log"
+          grep -q -- '--- PASS: TestVerifyRemoteLateFailuresAreNotRecorded' "$RUNNER_TEMP/remote-stages.log"
+          grep -q -- '--- PASS: TestBackupVerifyRemoteCommand' "$RUNNER_TEMP/remote-stages.log"
 
       # G6's static half (ADR-0059 Decision 8; internal docs/design/
       # go-step6.md decision 5): go/release/release.json, the release's
@@ -624,6 +639,50 @@ jobs:
           for _ in $(seq 1 100); do curl -fsS "$endpoint/minio/health/ready" > /dev/null 2>&1 && break; sleep 0.2; done
           VARLATCH_TEST_S3_ENDPOINT="$endpoint" VARLATCH_TEST_S3_ACCESS_KEY=vlts3test VARLATCH_TEST_S3_SECRET_KEY="$secret" VARLATCH_REQUIRE_S3=1 \
             go test -count=1 -v -run '^(TestS3UploadDownload|TestS3MultipartAbortAndRetry|TestBucketTest)$' ./lib/backup
+      # The remote check with a read key given for one call: a bucket with
+      # two scoped keys, one that only uploads and one that only reads. The
+      # upload-only key's check is refused and records nothing; the read key
+      # cannot upload; the read key's check passes and is recorded. Required
+      # mode: a missing endpoint, bucket or key fails the test, never skips.
+      - name: Remote check with an upload-only and a read-only key against a local S3
+        working-directory: go
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          name="vlt-s3-keys-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          secret=$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')
+          up_secret=$(od -An -tx1 -N20 /dev/urandom | tr -d ' \n')
+          rd_secret=$(od -An -tx1 -N20 /dev/urandom | tr -d ' \n')
+          echo "::add-mask::$secret"
+          echo "::add-mask::$up_secret"
+          echo "::add-mask::$rd_secret"
+          image=cgr.dev/chainguard/minio@sha256:6a1d0b45c8669726bba580ced0bfa4cb9fdeed1ed636dfabd81d1577beb6937b
+          image=$(../scripts/ci-pull-image.sh "$image")
+          MINIO_ROOT_PASSWORD="$secret" docker run -d --rm --name "$name" -p 127.0.0.1::9000 \
+            -e MINIO_ROOT_USER=vlts3test -e MINIO_ROOT_PASSWORD \
+            "$image" server /data > /dev/null
+          trap 'docker rm -fv "$name" > /dev/null 2>&1 || true' EXIT
+          endpoint="http://$(docker port "$name" 9000/tcp | head -n 1)"
+          for _ in $(seq 1 100); do curl -fsS "$endpoint/minio/health/ready" > /dev/null 2>&1 && break; sleep 0.2; done
+          # The image's own mc, inside the container, with the root key.
+          mcx() { docker exec -i -e MC_HOST_local="http://vlts3test:$secret@127.0.0.1:9000" "$name" mc "$@"; }
+          bucket=vlt-remote up_key=vltupload rd_key=vltread
+          mcx mb -q "local/$bucket" > /dev/null
+          printf '%s' '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject","s3:AbortMultipartUpload","s3:ListMultipartUploadParts"],"Resource":["arn:aws:s3:::'"$bucket"'/varlatch/*"]}]}' \
+            | docker exec -i "$name" sh -c 'cat > /tmp/vlt-upload.json'
+          printf '%s' '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:GetObjectVersion"],"Resource":["arn:aws:s3:::'"$bucket"'/varlatch/*"]},{"Effect":"Allow","Action":["s3:ListBucket"],"Resource":["arn:aws:s3:::'"$bucket"'"]}]}' \
+            | docker exec -i "$name" sh -c 'cat > /tmp/vlt-read.json'
+          mcx admin policy create local vlt-upload /tmp/vlt-upload.json > /dev/null
+          mcx admin policy create local vlt-read /tmp/vlt-read.json > /dev/null
+          mcx admin user add local "$up_key" "$up_secret" > /dev/null
+          mcx admin user add local "$rd_key" "$rd_secret" > /dev/null
+          mcx admin policy attach local vlt-upload --user "$up_key" > /dev/null
+          mcx admin policy attach local vlt-read --user "$rd_key" > /dev/null
+          VARLATCH_TEST_S3_ENDPOINT="$endpoint" VARLATCH_TEST_S3_BUCKET="$bucket" \
+            VARLATCH_TEST_S3_UPLOAD_KEY="$up_key" VARLATCH_TEST_S3_UPLOAD_SECRET="$up_secret" \
+            VARLATCH_TEST_S3_READ_KEY="$rd_key" VARLATCH_TEST_S3_READ_SECRET="$rd_secret" VARLATCH_REQUIRE_S3=1 \
+            go test -count=1 -v -run '^TestVerifyRemoteAgainstMinIO$' ./server/backups | tee "$RUNNER_TEMP/remote-keys.log"
+          grep -q -- '--- PASS: TestVerifyRemoteAgainstMinIO' "$RUNNER_TEMP/remote-keys.log"
 
       # Public HTTPS (ADR-0059 step 6, slice 6.3a) against Pebble, Let's
       # Encrypt's test CA, in containers on the runner's network, pinned by
