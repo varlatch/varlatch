@@ -120,6 +120,10 @@ opens its database.
   doctor` reports it as an advisory failure (`backups.status`), never a
   mandatory one. A check of an earlier database's archive, or of a copy
   at another destination, does not clear it.
+- A release download (the CLI and installers an installation serves)
+  whose host answered just as the stall bound cancelled the request
+  could be taken as a complete, empty file; it now fails as the host
+  not answering in time.
 
 - `varlatchd admin migrate state --write` accepts a migration journal in
   a reverse migration's phases, or rolled back, only from a reverse already
