@@ -334,11 +334,12 @@ var OperationsDuringFreeze = map[string]bool{
 	"connection.delete":       true,
 }
 
-// dashboardOrganizationOperations are the operations an intent is created
-// for only bound to an Organization and from a dashboard session (Go
-// only; the schema's CHECKs leave this to createApproval): creating an
-// import allowance.
-var dashboardOrganizationOperations = map[string]bool{"sync.import_allowance.create": true}
+// dashboardAdminOperations are the operations an intent is created for
+// only bound to an Organization, from a dashboard session, by a live admin
+// of the Organization (checked in the job that inserts the intent): creating
+// an import allowance. Go only; the schema's CHECKs leave this to
+// createApproval.
+var dashboardAdminOperations = map[string]bool{"sync.import_allowance.create": true}
 
 // createApproval stores a pending intent for the binding, requested by this
 // credential, within the bounds (createApproval). Only a person's
@@ -365,7 +366,7 @@ func (s *Service) createApproval(ctx context.Context, req Requester, b Binding) 
 				Details: jsvalue.Object{{Key: "reason", Value: "no-session"}}}
 		}
 	}
-	if dashboardOrganizationOperations[b.Operation] {
+	if dashboardAdminOperations[b.Operation] {
 		if b.OrganizationID == nil || *b.OrganizationID == "" {
 			return nil, fmt.Errorf("auth: an approval for %s is always bound to an Organization", b.Operation)
 		}
@@ -464,6 +465,16 @@ func intentOrganization(ctx context.Context, tx query.DBTX, req Requester, b Bin
 	}
 	if reason, ok := out.Blocked[*b.OrganizationID]; ok {
 		return PasskeyVerificationRequired(*b.OrganizationID, reason)
+	}
+	if dashboardAdminOperations[b.Operation] {
+		role, err := authz.OrgRole(ctx, tx, *b.OrganizationID, req.IdentityID)
+		if err != nil {
+			return err
+		}
+		if role != authz.Admin {
+			return &domainerr.Error{Code: "PERMISSION_DENIED", Message: "Only an Organization admin can ask for this approval",
+				Details: jsvalue.Object{{Key: "reason", Value: "admin-only"}}}
+		}
 	}
 	return nil
 }

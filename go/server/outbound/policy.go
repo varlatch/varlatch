@@ -104,10 +104,13 @@ type Policy struct {
 	lookupTimeout  time.Duration
 	dial           func(ctx context.Context, network, address string) (net.Conn, error)
 
-	// mu guards the transports, made on first use.
-	mu    sync.Mutex
-	https *http.Transport
-	http  *http.Transport
+	// mu guards the transports, made on first use: pooled ones, and
+	// single-request ones (SingleRequestClient).
+	mu          sync.Mutex
+	https       *http.Transport
+	http        *http.Transport
+	singleHTTPS *http.Transport
+	singleHTTP  *http.Transport
 
 	lookups lookups
 	scans   scans
@@ -271,6 +274,38 @@ func (p *Policy) Client(purpose Purpose) *http.Client {
 	}
 }
 
+// SingleRequestClient is Client for requests that must each reach the
+// server at most once per send, with nothing between a caller's check and
+// the request: every request on a new HTTP/1.1 connection (no keep-alive,
+// no HTTP/2), closed after its answer. net/http replays an idempotent
+// request only on a reused connection (or an HTTP/2 one), so it never
+// sends one of these twice. The dialer, its checks and the TLS
+// configuration are the policy's, as for Client.
+func (p *Policy) SingleRequestClient(purpose Purpose) *http.Client {
+	p.transports()
+	return &http.Client{
+		Transport:     roundTripper{p: p, purpose: purpose, single: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return errRedirect },
+	}
+}
+
+// SingleRequestTransport reports whether rt is a single-request client's
+// transport whose underlying transports reuse no connection and never
+// speak HTTP/2.
+func SingleRequestTransport(rt http.RoundTripper) bool {
+	r, ok := rt.(roundTripper)
+	if !ok || !r.single {
+		return false
+	}
+	secure, plain := r.p.singleTransports()
+	for _, t := range []*http.Transport{secure, plain} {
+		if !t.DisableKeepAlives || t.ForceAttemptHTTP2 || t.TLSNextProto == nil || len(t.TLSNextProto) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // Transport is the round tripper for a purpose: for clients that take a
 // transport rather than a client (the audit export's S3 client, 4.11). It
 // refuses a redirect itself (a request the client made from a redirect
@@ -306,11 +341,28 @@ func (p *Policy) build() {
 		return t
 	}
 	p.https, p.http = mk("https:"), mk("http:")
+	single := func(scheme string) *http.Transport {
+		t := mk(scheme)
+		t.DisableKeepAlives = true
+		t.ForceAttemptHTTP2 = false
+		// A non-nil empty map: HTTP/1.1 only, even over TLS.
+		t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+		return t
+	}
+	p.singleHTTPS, p.singleHTTP = single("https:"), single("http:")
+}
+
+func (p *Policy) singleTransports() (*http.Transport, *http.Transport) {
+	p.transports()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.singleHTTPS, p.singleHTTP
 }
 
 type roundTripper struct {
 	p       *Policy
 	purpose Purpose
+	single  bool // SingleRequestClient's: no connection reused
 }
 
 func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -324,6 +376,9 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	https, http := rt.p.transports()
+	if rt.single {
+		https, http = rt.p.singleTransports()
+	}
 	switch req.URL.Scheme {
 	case "https":
 		return https.RoundTrip(req)
@@ -600,5 +655,7 @@ func (p *Policy) Close() {
 	if p.https != nil {
 		p.https.CloseIdleConnections()
 		p.http.CloseIdleConnections()
+		p.singleHTTPS.CloseIdleConnections()
+		p.singleHTTP.CloseIdleConnections()
 	}
 }

@@ -258,8 +258,9 @@ func TestOnlyALiveAdminCreatesAnAllowance(t *testing.T) {
 }
 
 // The one place an intent is created holds the operation to an
-// Organization and a dashboard session: asked for from the CLI, or with
-// no Organization, it is refused and nothing is stored.
+// Organization, a dashboard session and a live admin: asked for from the
+// CLI, with no Organization, or by a member, it is refused and nothing is
+// stored.
 func TestTheAllowanceApprovalIsAnOrganizationsFromTheDashboard(t *testing.T) {
 	wd, _, _ := newAllowanceWorld(t)
 	ctx := context.Background()
@@ -278,7 +279,15 @@ func TestTheAllowanceApprovalIsAnOrganizationsFromTheDashboard(t *testing.T) {
 	if n := wd.count(`SELECT count(*) FROM approval_intents`); n != 0 {
 		t.Fatalf("%d intents", n)
 	}
-	// From the dashboard, for the Organization: asked for.
+	// A member is refused in the job that would insert the intent, however
+	// the operation's own checks went before it.
+	if err := wd.approvals.StepUpRequired(ctx, auth.RequesterOf(carolBrowser), binding(&org)); code(err) != "PERMISSION_DENIED" || detail(err, "reason") != "admin-only" {
+		t.Fatalf("a member: %v", err)
+	}
+	if n := wd.count(`SELECT count(*) FROM approval_intents`); n != 0 {
+		t.Fatalf("%d intents", n)
+	}
+	// From the dashboard, by an admin, for the Organization: asked for.
 	if err := wd.approvals.StepUpRequired(ctx, auth.RequesterOf(aliceBrowser), binding(&org)); code(err) != "STEP_UP_REQUIRED" {
 		t.Fatalf("from the dashboard: %v", err)
 	}
@@ -552,6 +561,35 @@ func TestTheAllowanceIsCheckedBeforeEachRequest(t *testing.T) {
 				t.Fatalf("%d moves staged", n)
 			}
 		})
+	}
+}
+
+// Before a request the allowance is read again after the audience scan:
+// a revocation committed during the scan sends nothing.
+func TestARevocationDuringTheAudienceScanSendsNothing(t *testing.T) {
+	wd, f, connectionID := newAllowanceWorld(t)
+	wd.importer()
+	_, id := wd.allow(t, allowanceInput(connectionID, "moved", "production"))
+	calls := 0
+	// The first check is the snapshot's; the second the one before GET
+	// /version.
+	defer syncs.SetAfterAllowanceAudience(func() {
+		if calls++; calls == 2 {
+			wd.exec(`UPDATE sync_import_allowances SET revoked_at = ?, revoked_by = 'idn_a' WHERE id = ?`, time.Now().UnixMicro(), id)
+		}
+	})()
+	_, err := wd.planBy(carol, id)
+	if code(err) != "EXPIRED" || detail(err, "reason") != "allowance-revoked" {
+		t.Fatalf("%v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("%d checks", calls)
+	}
+	if got := f.requests(); len(got) != 0 {
+		t.Fatalf("requests %v", got)
+	}
+	if n := wd.count(`SELECT count(*) FROM sync_moves`); n != 0 {
+		t.Fatalf("%d moves staged", n)
 	}
 }
 

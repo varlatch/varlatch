@@ -122,6 +122,10 @@ func moveRefused(reason string, details ...jsvalue.Member) error {
 		Details: append(jsvalue.Object{{Key: "reason", Value: reason}}, details...)}
 }
 
+// afterAllowanceAudience, when set (tests only), runs between an
+// allowance check's audience scan and its second read of the allowance.
+var afterAllowanceAudience func()
+
 // PlanMove plans a move: one protected effect that reads the application
 // (three GETs) and stages its record. On the Organization admin's path the
 // request names the Connection, the application and the destination; on a
@@ -174,18 +178,34 @@ func (s *Service) PlanMove(ctx context.Context, req Request, org authz.Organizat
 	// On a member's path, the allowance: open, this Project's, for this
 	// destination, its audience no wider than approved. Checked in the
 	// snapshot, before each request of the read and its retry, and in the
-	// final job.
+	// final job. Before a request the reads are not one snapshot, so the
+	// allowance is read again after the audience scan, last before the
+	// request: a revocation committed during the scan is seen.
 	var allowanceOpen func(ctx context.Context, db query.DBTX) error
 	if allowanceID != "" {
-		allowanceOpen = func(ctx context.Context, db query.DBTX) error {
+		open := func(ctx context.Context, db query.DBTX) (query.SyncImportAllowance, error) {
 			a, err := CheckAllowance(ctx, db, org.ID, allowanceID, in.ProjectID, s.now().UnixMicro())
+			if err != nil {
+				return a, err
+			}
+			if a.CanonicalDestination != canonical {
+				return a, moveRefused("connection-changed")
+			}
+			return a, nil
+		}
+		allowanceOpen = func(ctx context.Context, db query.DBTX) error {
+			a, err := open(ctx, db)
 			if err != nil {
 				return err
 			}
-			if a.CanonicalDestination != canonical {
-				return moveRefused("connection-changed")
+			if err := CheckAllowanceAudience(ctx, db, a); err != nil {
+				return err
 			}
-			return CheckAllowanceAudience(ctx, db, a)
+			if afterAllowanceAudience != nil {
+				afterAllowanceAudience()
+			}
+			_, err = open(ctx, db)
+			return err
 		}
 	}
 	// The checks the snapshot and the final job make alike: the Project
@@ -223,7 +243,9 @@ func (s *Service) PlanMove(ctx context.Context, req Request, org authz.Organizat
 			return err
 		},
 		Call: func(ctx context.Context) (moveRead, error) {
-			client := s.clientFor(org.ID, c.connectionID, outbound.SyncCheck)
+			// A new connection for each request: net/http never replays one
+			// past the allowance check made before it.
+			client := s.singleRequestClientFor(org.ID, c.connectionID, outbound.SyncCheck)
 			read := &vsync.Request{
 				BaseIdentity: c.baseIdentity, Destination: dest.Fields, Credential: r.credential, CredentialKind: vsync.Token, Client: client,
 			}

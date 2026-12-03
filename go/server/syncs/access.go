@@ -169,6 +169,23 @@ func (s *Service) clientFor(organizationID, connectionID string, purpose outboun
 	if base == nil {
 		base = s.Policy.Client(purpose)
 	}
+	return s.governed(base, organizationID, connectionID, purpose)
+}
+
+// singleRequestClientFor is clientFor with the outbound policy's
+// single-request client: each request on a new connection, so a request
+// is never replayed past a check made before it (a move's read).
+func (s *Service) singleRequestClientFor(organizationID, connectionID string, purpose outbound.Purpose) *http.Client {
+	base := s.client
+	if base == nil {
+		base = s.Policy.SingleRequestClient(purpose)
+	}
+	return s.governed(base, organizationID, connectionID, purpose)
+}
+
+// governed wraps base's transport with the effect deadline and the
+// refusal records.
+func (s *Service) governed(base *http.Client, organizationID, connectionID string, purpose outbound.Purpose) *http.Client {
 	next := base.Transport
 	if next == nil {
 		// Never the default transport: a client without one is used as it is.
