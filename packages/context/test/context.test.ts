@@ -215,8 +215,8 @@ describe("the stored form of a server", () => {
   });
 
   it("reads a long run of slashes that is not at the end in linear time", { timeout: 60_000 }, () => {
-    expect(storedServerKey("https://h.example" + "/".repeat(200_000) + "x")).toBe("https://h.example" + "/".repeat(200_000) + "x");
     expect(growsLinearly((n) => storedServerKey("/".repeat(n) + "x"), 2_500)).toBe(true);
+    expect(storedServerKey("https://h.example" + "/".repeat(200_000) + "x")).toBe("https://h.example" + "/".repeat(200_000) + "x");
   });
 });
 

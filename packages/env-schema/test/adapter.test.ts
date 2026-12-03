@@ -265,13 +265,13 @@ describe("rotation decorators (ADR-0053)", () => {
 
   it("reads a hint with a long run of spaces inside in linear time, refusing it as too long", { timeout: 60_000 }, () => {
     const inner = (n: number): string => schema("# @rotationHint=Rotate" + " ".repeat(n) + "it.");
-    expect(parseEnvSchema(inner(500)).items[0]?.rotationHint).toBe("Rotate" + " ".repeat(500) + "it.");
-    expect(() => parseEnvSchema(inner(100_000))).toThrow(/@rotationHint: a rotation hint holds at most 1024 characters/);
     expect(
       growsLinearly((n) => {
         expect(() => parseEnvSchema(inner(n))).toThrow(EnvSchemaParseError);
       }, 2_500),
     ).toBe(true);
+    expect(parseEnvSchema(inner(500)).items[0]?.rotationHint).toBe("Rotate" + " ".repeat(500) + "it.");
+    expect(() => parseEnvSchema(inner(100_000))).toThrow(/@rotationHint: a rotation hint holds at most 1024 characters/);
   });
 
   it("refuses a repeated decorator", () => {
