@@ -192,6 +192,9 @@ func grantInput(ctx context.Context) (access.Input, error) {
 	if hasActions+truthy(d.RoleID) != 1 {
 		return access.Input{}, domainerr.New("VALIDATION_FAILED", "Provide exactly one of actions or roleId")
 	}
+	if err := access.CheckImportScope(d); err != nil {
+		return access.Input{}, err
+	}
 	return access.Input{Declaration: d, Body: obj}, nil
 }
 

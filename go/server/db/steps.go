@@ -450,4 +450,140 @@ CREATE TABLE sync_moves (
 CREATE INDEX sync_moves_project_idx ON sync_moves (project_id, created_at);
 CREATE INDEX sync_moves_expires_idx ON sync_moves (expires_at);
 `},
+	// 15: import allowances (moving an app in, a member's path):
+	// sync_import_allowances, and approval_intents' operation CHECK gains
+	// sync.import_allowance.create (always Organization-bound: only an
+	// Organization's allowance asks for it). SQLite cannot
+	// change a CHECK in place, so both approval tables are made again with
+	// their rows and indexes, as schema version 8 did (the old ones renamed
+	// first, then dropped once copied, the challenges before their intents).
+	// Rollback-safe (CompatibleFrom stays 13): a schema 13 or 14 varlatchd
+	// never reads the new table, reads and writes the same approval columns,
+	// and shows an intent of the new operation without ever consuming it; a
+	// Grant of config.sync.import is a string it never decides.
+	{To: 15, CompatibleFrom: 13, SQL: `
+ALTER TABLE approval_intent_challenges RENAME TO approval_intent_challenges_v14;
+ALTER TABLE approval_intents RENAME TO approval_intents_v14;
+CREATE TABLE approval_intents (
+  id TEXT NOT NULL PRIMARY KEY,
+  credential_id TEXT NOT NULL REFERENCES credentials (id),
+  identity_id TEXT NOT NULL REFERENCES identities (id),
+  auth_session_id TEXT CONSTRAINT approval_intents_auth_session_id_check
+    CHECK (auth_session_id IS NULL OR length(auth_session_id) BETWEEN 1 AND 200),
+  organization_id TEXT REFERENCES organizations (id),
+  operation TEXT NOT NULL CONSTRAINT approval_intents_operation_check CHECK (operation IN (
+    'security_control.change', 'passkey.remove', 'organization.unfreeze',
+    'requirement.update', 'requirement.revoke',
+    'identity.create', 'credential.issue', 'identity.reactivate',
+    'oidc_binding.create', 'oidc_binding.delete',
+    'grant.create', 'grant.replace', 'grant.revoke',
+    'role.create', 'role.update', 'role.delete',
+    'group.create', 'group.update', 'group.delete', 'group.member_add', 'group.member_remove',
+    'team.create', 'team.update', 'team.delete', 'team.member_add', 'team.member_remove',
+    'team.project_add', 'team.project_remove',
+    'member.invite_admin', 'member.promote', 'member.demote', 'member.remove',
+    'webhook.create', 'webhook.update', 'webhook.delete',
+    'connection.create', 'connection.replace_credential', 'connection.delete',
+    'github_app.register', 'github_app.import', 'github_app.replace_key', 'github_app.remove',
+    'project.delete', 'organization.delete', 'secret.export',
+    'audit_export.change', 'audit_export.remove', 'installation.upgrade', 'sync.import_allowance.create')),
+  target TEXT NOT NULL CONSTRAINT approval_intents_target_check CHECK (json_valid(target) AND json_type(target) = 'object'),
+  body_hash TEXT NOT NULL,
+  query_hash TEXT NOT NULL,
+  expected_version INTEGER CONSTRAINT int4_expected_version CHECK (expected_version BETWEEN -2147483648 AND 2147483647),
+  summary TEXT NOT NULL CHECK (json_valid(summary)),
+  origin TEXT NOT NULL CONSTRAINT approval_intents_origin_check CHECK (origin IN ('dashboard', 'cli')),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  approved_at INTEGER,
+  approved_with_passkey_id TEXT,
+  approval_user_verified INTEGER CHECK (approval_user_verified IN (0, 1)),
+  consumed_at INTEGER,
+  closed_at INTEGER,
+  close_reason TEXT CONSTRAINT approval_intents_close_reason_check
+    CHECK (close_reason IN ('cancelled', 'reset', 'organization-deleted', 'frozen')),
+  poll_interval INTEGER NOT NULL CONSTRAINT approval_intents_poll_interval_check CHECK (poll_interval > 0) CONSTRAINT int4_poll_interval CHECK (poll_interval <= 2147483647),
+  last_polled_at INTEGER,
+  CONSTRAINT approval_intents_check CHECK (expires_at > created_at),
+  CONSTRAINT approval_intents_check1 CHECK ((origin = 'dashboard') = (auth_session_id IS NOT NULL)),
+  CONSTRAINT approval_intents_check2 CHECK ((approved_at IS NULL) = (approved_with_passkey_id IS NULL)),
+  CONSTRAINT approval_intents_check3 CHECK ((approved_at IS NULL) = (approval_user_verified IS NULL)),
+  CONSTRAINT approval_intents_check4 CHECK (consumed_at IS NULL OR approved_at IS NOT NULL),
+  CONSTRAINT approval_intents_check5 CHECK ((closed_at IS NULL) = (close_reason IS NULL)),
+  CONSTRAINT approval_intents_check6 CHECK (consumed_at IS NULL OR closed_at IS NULL),
+  CONSTRAINT approval_intents_check7 CHECK (operation <> 'passkey.remove' OR organization_id IS NULL),
+  CONSTRAINT approval_intents_check8 CHECK (operation <> 'security_control.change' OR organization_id IS NOT NULL),
+  CONSTRAINT approval_intents_unfreeze_organization CHECK (operation <> 'organization.unfreeze' OR organization_id IS NOT NULL),
+  CONSTRAINT approval_intents_requirement_organization
+    CHECK (operation NOT IN ('requirement.update', 'requirement.revoke') OR organization_id IS NOT NULL),
+  CONSTRAINT approval_intents_admin_step_up_organization CHECK (operation NOT IN (
+    'identity.create', 'credential.issue', 'identity.reactivate',
+    'oidc_binding.create', 'oidc_binding.delete',
+    'grant.create', 'grant.replace', 'grant.revoke',
+    'role.create', 'role.update', 'role.delete',
+    'group.create', 'group.update', 'group.delete', 'group.member_add', 'group.member_remove',
+    'team.create', 'team.update', 'team.delete', 'team.member_add', 'team.member_remove',
+    'team.project_add', 'team.project_remove',
+    'member.invite_admin', 'member.promote', 'member.demote', 'member.remove',
+    'webhook.create', 'webhook.update', 'webhook.delete',
+    'connection.create', 'connection.replace_credential', 'connection.delete',
+    'github_app.register', 'github_app.import', 'github_app.replace_key', 'github_app.remove',
+    'project.delete', 'organization.delete', 'secret.export') OR organization_id IS NOT NULL),
+  CONSTRAINT approval_intents_audit_export_organization
+    CHECK (operation NOT IN ('audit_export.change', 'audit_export.remove') OR organization_id IS NOT NULL)
+) STRICT;
+CREATE TABLE approval_intent_challenges (
+  id TEXT NOT NULL PRIMARY KEY,
+  intent_id TEXT NOT NULL REFERENCES approval_intents (id) ON DELETE CASCADE,
+  identity_id TEXT NOT NULL REFERENCES identities (id),
+  auth_session_id TEXT NOT NULL
+    CONSTRAINT approval_intent_challenges_auth_session_id_check CHECK (length(auth_session_id) BETWEEN 1 AND 200),
+  challenge TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  consumed_at INTEGER,
+  CONSTRAINT approval_intent_challenges_check CHECK (expires_at > created_at)
+) STRICT;
+INSERT INTO approval_intents SELECT * FROM approval_intents_v14;
+INSERT INTO approval_intent_challenges SELECT * FROM approval_intent_challenges_v14;
+DROP TABLE approval_intent_challenges_v14;
+DROP TABLE approval_intents_v14;
+CREATE INDEX approval_intents_open_by_credential ON approval_intents (credential_id)
+  WHERE consumed_at IS NULL AND closed_at IS NULL;
+CREATE INDEX approval_intents_open_by_organization ON approval_intents (organization_id)
+  WHERE consumed_at IS NULL AND closed_at IS NULL;
+CREATE INDEX approval_intents_identity_created ON approval_intents (identity_id, created_at);
+CREATE INDEX approval_intents_expires ON approval_intents (expires_at);
+CREATE INDEX approval_intent_challenges_identity ON approval_intent_challenges (identity_id, created_at);
+CREATE INDEX approval_intent_challenges_intent ON approval_intent_challenges (intent_id);
+CREATE TABLE sync_import_allowances (
+  id TEXT NOT NULL PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations (id),
+  connection_id TEXT NOT NULL REFERENCES platform_connections (id),
+  app_uuid TEXT NOT NULL CONSTRAINT sync_import_allowances_app_uuid_check CHECK (length(app_uuid) BETWEEN 1 AND 64),
+  canonical_destination TEXT NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  environment_name TEXT NOT NULL CONSTRAINT sync_import_allowances_environment_name_check CHECK (length(environment_name) BETWEEN 1 AND 63),
+  environment_tier TEXT NOT NULL
+    CONSTRAINT sync_import_allowances_environment_tier_check CHECK (environment_tier IN ('development', 'staging', 'production')),
+  audience TEXT NOT NULL CHECK (json_valid(audience)),
+  audience_digest TEXT NOT NULL,
+  approval_id TEXT NOT NULL,
+  created_by TEXT NOT NULL REFERENCES identities (id),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  consumed_by_move TEXT REFERENCES sync_moves (id),
+  consumed_at INTEGER,
+  revoked_at INTEGER,
+  revoked_by TEXT REFERENCES identities (id),
+  CONSTRAINT sync_import_allowances_expires_check CHECK (expires_at > created_at),
+  CONSTRAINT sync_import_allowances_consumed_check CHECK ((consumed_by_move IS NULL) = (consumed_at IS NULL)),
+  CONSTRAINT sync_import_allowances_revoked_check CHECK ((revoked_at IS NULL) = (revoked_by IS NULL)),
+  CONSTRAINT sync_import_allowances_once_check CHECK (consumed_at IS NULL OR revoked_at IS NULL)
+) STRICT;
+CREATE UNIQUE INDEX sync_import_allowances_consumed_by_move ON sync_import_allowances (consumed_by_move) WHERE consumed_by_move IS NOT NULL;
+CREATE INDEX sync_import_allowances_project_idx ON sync_import_allowances (project_id, created_at);
+CREATE INDEX sync_import_allowances_connection_idx ON sync_import_allowances (connection_id, created_at);
+CREATE INDEX sync_import_allowances_expires_idx ON sync_import_allowances (expires_at);
+`},
 }

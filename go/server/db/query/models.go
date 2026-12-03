@@ -788,6 +788,27 @@ type SyncCursor struct {
 	CursorOrder int64
 }
 
+type SyncImportAllowance struct {
+	ID                   string
+	OrganizationID       string
+	ConnectionID         string
+	AppUuid              string
+	CanonicalDestination string
+	ProjectID            string
+	EnvironmentName      string
+	EnvironmentTier      string
+	Audience             string
+	AudienceDigest       string
+	ApprovalID           string
+	CreatedBy            string
+	CreatedAt            int64
+	ExpiresAt            int64
+	ConsumedByMove       sql.NullString
+	ConsumedAt           sql.NullInt64
+	RevokedAt            sql.NullInt64
+	RevokedBy            sql.NullString
+}
+
 type SyncLedger struct {
 	TargetID    string
 	DestName    string

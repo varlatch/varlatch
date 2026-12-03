@@ -65,6 +65,8 @@ const (
 	SyncTarget = "snt"
 	// SyncMove is a move of an existing app into Varlatch.
 	SyncMove = "smv"
+	// SyncImportAllowance is an admin's allowance for one move by a member.
+	SyncImportAllowance = "sia"
 )
 
 const alphabet = "abcdefghijklmnopqrstuvwxyz234567"

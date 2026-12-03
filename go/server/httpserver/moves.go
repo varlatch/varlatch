@@ -8,15 +8,19 @@ import (
 
 	"github.com/varlatch/varlatch/go/server/api"
 	"github.com/varlatch/varlatch/go/server/authz"
+	"github.com/varlatch/varlatch/go/server/domainerr"
+	"github.com/varlatch/varlatch/go/server/jsvalue"
 	"github.com/varlatch/varlatch/go/server/syncs"
 	"github.com/varlatch/varlatch/go/server/write"
 )
 
 // Moving an existing app in (server/syncs move.go): planning a move of a
 // Coolify application into a new root environment of a Project, and
-// reading a move back. Both need what the plan needs on the Organization
-// admin's path (syncs.MoveAuthority), each authorized here, recorded when
-// denied, and checked again by the plan's effect.
+// reading a move back. On the Organization admin's path both need what the
+// plan needs there (syncs.MoveAuthority); on a member's path, a request
+// that names an import allowance, config.sync.import on the Project
+// (syncs.ImportAuthority). Each is authorized here, recorded when denied,
+// and checked again by the plan's effect.
 
 const (
 	planMovePattern = "POST /v1/organizations/{org}/projects/{project}/moves"
@@ -33,11 +37,50 @@ func init() {
 func (r reply) VisitPlanMoveResponse(w http.ResponseWriter) error { return r.visit(w) }
 func (r reply) VisitGetMoveResponse(w http.ResponseWriter) error  { return r.visit(w) }
 
-var planMoveBody = zObject{
-	{name: "connectionId", schema: zString{min: 1}},
-	{name: "applicationUuid", schema: zString{min: 1, max: 64}},
-	{name: "environmentName", schema: zString{min: 1, max: 63}},
-	{name: "environmentTier", schema: tiers},
+var (
+	planMoveBody = zObject{
+		{name: "connectionId", schema: zString{min: 1}},
+		{name: "applicationUuid", schema: zString{min: 1, max: 64}},
+		{name: "environmentName", schema: zString{min: 1, max: 63}},
+		{name: "environmentTier", schema: tiers},
+	}
+	// planImportBody is a member's plan: the allowance only; any other
+	// member is dropped, so the record decides everything else.
+	planImportBody = zObject{{name: "allowanceId", schema: zString{min: 1, max: 100}}}
+)
+
+// namesAllowance is whether a plan's body names an import allowance.
+func namesAllowance(ctx context.Context) (bool, error) {
+	raw, err := jsonBody(ctx)
+	if err != nil {
+		return false, err
+	}
+	obj, isObject := raw.(jsvalue.Object)
+	if !isObject {
+		return false, nil
+	}
+	_, has := obj.Get("allowanceId")
+	return has, nil
+}
+
+// mayMoveAsAdmin is whether the caller holds the Organization admin's
+// path's Organization and Project authority, decided without recording a
+// denial.
+func (p *projectRequest) mayMoveAsAdmin(ctx context.Context) (bool, error) {
+	for _, m := range syncs.MoveAuthority(p.org.ID, p.project.ID, "") {
+		if m.Resource.Environment != nil {
+			continue
+		}
+		d, err := authz.Decide(ctx, p.o.s.opts.Auth.Store().Reader(), authzPrincipal(p.p), m.Action, m.Resource,
+			authz.Options{HideExistence: true, RequestID: requestIDOf(p.r)})
+		if err != nil {
+			return false, err
+		}
+		if !d.Allowed {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // authorizeMove authorizes what a plan needs, in order: on the
@@ -66,6 +109,13 @@ func (o *operations) PlanMove(ctx context.Context, _ api.PlanMoveRequestObject) 
 	if err != nil {
 		return nil, err
 	}
+	member, err := namesAllowance(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if member {
+		return o.planImport(ctx, p)
+	}
 	if err := p.authorizeMove(ctx, "", false); err != nil {
 		return nil, err
 	}
@@ -88,23 +138,57 @@ func (o *operations) PlanMove(ctx context.Context, _ api.PlanMoveRequestObject) 
 	return p.written(ctx, write.Response{Status: http.StatusCreated, Payload: out}, reports)
 }
 
+// planImport is a member's plan through an import allowance:
+// config.sync.import on the Project, then the plan with everything but the
+// Project read from the allowance.
+func (o *operations) planImport(ctx context.Context, p *projectRequest) (api.PlanMoveResponseObject, error) {
+	if err := p.authorizeOn(ctx, authz.SyncImport, p.resource()); err != nil {
+		return nil, err
+	}
+	body, err := parsedBody(ctx, planImportBody)
+	if err != nil {
+		return nil, err
+	}
+	out, reports, err := o.syncService().PlanMove(ctx, p.syncRequest(ctx), p.org, syncs.MoveInput{
+		ProjectID: p.project.ID, AllowanceID: str(body, "allowanceId"),
+	})
+	if err != nil {
+		return nil, p.refused(ctx, err)
+	}
+	writerOf(ctx).Header().Set("Cache-Control", "no-store")
+	return p.written(ctx, write.Response{Status: http.StatusCreated, Payload: out}, reports)
+}
+
 // GetMove is GET …/projects/{project}/moves/{move}: inspection while
-// frozen, never cached.
+// frozen, never cached. A move planned through an import allowance is
+// also its planner's, while they hold config.sync.import on the Project.
 func (o *operations) GetMove(ctx context.Context, _ api.GetMoveRequestObject) (api.GetMoveResponseObject, error) {
 	p, err := o.enterProject(ctx, movesRoute+"/:move", authz.DuringFreezeInspection)
 	if err != nil {
 		return nil, err
 	}
-	// The Organization's and the Project's authority before the move is
-	// looked up, so a caller without it learns nothing of it.
-	if err := p.authorizeMove(ctx, "", false); err != nil {
+	// The Organization's and the Project's authority (or a member's) before
+	// the move is looked up, so a caller without it learns nothing of it.
+	admin, err := p.mayMoveAsAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !admin {
+		if err := p.authorizeOn(ctx, authz.SyncImport, p.resource()); err != nil {
+			return nil, err
+		}
+	} else if err := p.authorizeMove(ctx, "", false); err != nil {
 		return nil, err
 	}
 	m, err := syncs.GetMove(ctx, o.s.opts.Auth.Store().Reader(), p.org.ID, p.project.ID, tryDecodeURIComponent(p.segs[6]), o.s.opts.Now().UnixMicro())
 	if err != nil {
 		return nil, p.refused(ctx, err)
 	}
-	if err := p.authorizeMove(ctx, m.Row.EnvironmentTier, true); err != nil {
+	if !admin {
+		if !m.Row.AllowanceID.Valid || m.Row.CreatedBy != p.p.Identity.ID {
+			return nil, domainerr.NotFound("Move")
+		}
+	} else if err := p.authorizeMove(ctx, m.Row.EnvironmentTier, true); err != nil {
 		return nil, err
 	}
 	if err := p.settle(ctx); err != nil {

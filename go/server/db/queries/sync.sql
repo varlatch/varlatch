@@ -399,12 +399,13 @@ INSERT INTO platform_connections (id, organization_id, platform, base_identity, 
 VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 'github-app', ?, ?);
 
 -- name: InsertSyncMove :exec
--- A staged move (moving an app in): its record, sealed, at plan time.
+-- A staged move (moving an app in): its record, sealed, at plan time;
+-- allowance_id is the import allowance a member planned it through.
 INSERT INTO sync_moves (id, organization_id, project_id, environment_name, environment_tier, connection_id, connection_version,
-  canonical_destination, app_uuid, coolify_version, created_by, created_at, expires_at, plan, staged_ciphertext,
+  canonical_destination, app_uuid, coolify_version, allowance_id, created_by, created_at, expires_at, plan, staged_ciphertext,
   safety_ciphertext, row_fingerprints, binding)
 VALUES (@id, @organization_id, @project_id, @environment_name, @environment_tier, @connection_id, @connection_version,
-  @canonical_destination, @app_uuid, @coolify_version, @created_by, @created_at, @expires_at, @plan, @staged_ciphertext,
+  @canonical_destination, @app_uuid, @coolify_version, @allowance_id, @created_by, @created_at, @expires_at, @plan, @staged_ciphertext,
   @safety_ciphertext, @row_fingerprints, @binding);
 
 -- name: SyncMove :one
@@ -414,3 +415,56 @@ SELECT id, organization_id, project_id, environment_id, environment_name, enviro
   target_id, invalid_reason, plan
 FROM sync_moves
 WHERE organization_id = @organization_id AND project_id = @project_id AND id = @id;
+
+-- name: InsertImportAllowance :exec
+-- An import allowance, as its admin approved it.
+INSERT INTO sync_import_allowances (id, organization_id, connection_id, app_uuid, canonical_destination, project_id, environment_name,
+  environment_tier, audience, audience_digest, approval_id, created_by, created_at, expires_at)
+VALUES (@id, @organization_id, @connection_id, @app_uuid, @canonical_destination, @project_id, @environment_name,
+  @environment_tier, @audience, @audience_digest, @approval_id, @created_by, @created_at, @expires_at);
+
+-- name: ImportAllowance :one
+-- One import allowance of the Organization, in whatever state.
+SELECT id, organization_id, connection_id, app_uuid, canonical_destination, project_id, environment_name, environment_tier,
+  audience, audience_digest, approval_id, created_by, created_at, expires_at, consumed_by_move, consumed_at, revoked_at, revoked_by
+FROM sync_import_allowances WHERE organization_id = @organization_id AND id = @id;
+
+-- name: ProjectImportAllowances :many
+-- A Project's import allowances, newest first.
+SELECT id, organization_id, connection_id, app_uuid, canonical_destination, project_id, environment_name, environment_tier,
+  audience, audience_digest, approval_id, created_by, created_at, expires_at, consumed_by_move, consumed_at, revoked_at, revoked_by
+FROM sync_import_allowances WHERE organization_id = @organization_id AND project_id = @project_id
+ORDER BY created_at DESC, id DESC;
+
+-- name: ConnectionImportAllowances :many
+-- A Connection's import allowances, newest first.
+SELECT id, organization_id, connection_id, app_uuid, canonical_destination, project_id, environment_name, environment_tier,
+  audience, audience_digest, approval_id, created_by, created_at, expires_at, consumed_by_move, consumed_at, revoked_at, revoked_by
+FROM sync_import_allowances WHERE organization_id = @organization_id AND connection_id = @connection_id
+ORDER BY created_at DESC, id DESC;
+
+-- name: RevokeImportAllowance :execrows
+-- An admin revokes an allowance nobody used yet.
+UPDATE sync_import_allowances SET revoked_at = @now, revoked_by = @revoked_by
+WHERE organization_id = @organization_id AND project_id = @project_id AND id = @id
+  AND revoked_at IS NULL AND consumed_by_move IS NULL;
+
+-- name: ConsumeImportAllowance :execrows
+-- The conditional consume: one move uses the allowance, only while it is
+-- unrevoked, unexpired, unconsumed and the move's Project's.
+UPDATE sync_import_allowances SET consumed_by_move = @move_id, consumed_at = @now
+WHERE organization_id = @organization_id AND project_id = @project_id AND id = @id
+  AND consumed_by_move IS NULL AND revoked_at IS NULL AND expires_at > @now;
+
+-- name: ImportAudienceCandidates :many
+-- Who could hold access to a new environment of the Organization: its
+-- people with a live membership (their role), and its machine identities.
+-- Disabled or suspended identities hold none now; enabling one again
+-- widens the audience.
+SELECT i.id, i.kind, i.name, m.role FROM identities i
+JOIN org_memberships m ON m.identity_id = i.id AND m.organization_id = @organization_id AND m.removed_at IS NULL
+WHERE i.kind = 'human' AND i.disabled = 0
+UNION ALL
+SELECT i.id, i.kind, i.name, '' AS role FROM identities i
+WHERE i.organization_id = @organization_id AND i.kind <> 'human' AND i.disabled = 0 AND i.suspended_by_deletion IS NULL
+ORDER BY 1;

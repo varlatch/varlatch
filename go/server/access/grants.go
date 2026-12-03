@@ -13,6 +13,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/envelope"
@@ -212,10 +213,63 @@ func requireOwnReferences(ctx context.Context, tx query.DBTX, organizationID str
 	return check(d.RoleID, q.RoleOrganization)
 }
 
+// ScopedImportRefused is the refusal of a Grant of config.sync.import on
+// environments or a team: the action is granted on an Organization or a
+// Project, since moving an app in creates its environment, and a team's
+// Projects change without the Grant changing.
+func ScopedImportRefused() error {
+	return &domainerr.Error{Code: "VALIDATION_FAILED",
+		Message: authz.SyncImport + " is granted on an Organization or a Project, never on environments or a team",
+		Details: jsvalue.Object{{Key: "reason", Value: "import-scope"}}}
+}
+
+// importScopeRefused is whether a Grant of the scope kind cannot hold
+// config.sync.import: any kind but organization and project.
+func importScopeRefused(kind string) bool { return kind != "organization" && kind != "project" }
+
+// CheckImportScope refuses a declaration that grants config.sync.import
+// with an environments or a team scope, by its actions; refuseScopedImport
+// also looks at its role's.
+func CheckImportScope(d Declaration) error {
+	if importScopeRefused(str(d.Scope, "kind")) && slices.Contains(d.Actions, authz.SyncImport) {
+		return ScopedImportRefused()
+	}
+	return nil
+}
+
+// refuseScopedImport is CheckImportScope, and the same for a live role of
+// the Organization that holds config.sync.import. Such a Grant would match
+// nothing (the evaluator decides the action on an Organization or a
+// Project only, and leaves it out of a team's expansion); it is refused so
+// that nobody believes otherwise.
+func refuseScopedImport(ctx context.Context, tx query.DBTX, organizationID string, d Declaration) error {
+	if err := CheckImportScope(d); err != nil || !importScopeRefused(str(d.Scope, "kind")) || !truthy(d.RoleID) {
+		return err
+	}
+	role, err := query.New(tx).LiveRole(ctx, query.LiveRoleParams{ID: *d.RoleID, OrganizationID: organizationID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	actions, err := jsvalue.Parse([]byte(role.Actions))
+	if err != nil {
+		return err
+	}
+	if slices.Contains(stringList(actions), authz.SyncImport) {
+		return ScopedImportRefused()
+	}
+	return nil
+}
+
 // insertGrant writes the declaration as a new Grant, naming only the
 // Organization's own groups and roles.
 func insertGrant(ctx context.Context, tx query.DBTX, id, organizationID, actor string, d Declaration, at int64) error {
 	if err := requireOwnReferences(ctx, tx, organizationID, d); err != nil {
+		return err
+	}
+	if err := refuseScopedImport(ctx, tx, organizationID, d); err != nil {
 		return err
 	}
 	// The scope is jsonb: U+0000 or a lone surrogate in it fails the insert.

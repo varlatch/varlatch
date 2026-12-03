@@ -75,6 +75,7 @@ const (
 	ActionAuditRead           Action = "audit.read"
 	ActionCapabilityIssue     Action = "capability.issue"
 	ActionConfigMetadataRead  Action = "config.metadata.read"
+	ActionConfigSyncImport    Action = "config.sync.import"
 	ActionConfigSyncManage    Action = "config.sync.manage"
 	ActionConfigValueRead     Action = "config.value.read"
 	ActionConfigValueWrite    Action = "config.value.write"
@@ -105,6 +106,8 @@ func (e Action) Valid() bool {
 	case ActionCapabilityIssue:
 		return true
 	case ActionConfigMetadataRead:
+		return true
+	case ActionConfigSyncImport:
 		return true
 	case ActionConfigSyncManage:
 		return true
@@ -217,6 +220,7 @@ const (
 	ApprovalOperationRoleUpdate                  ApprovalOperation = "role.update"
 	ApprovalOperationSecretExport                ApprovalOperation = "secret.export"
 	ApprovalOperationSecurityControlChange       ApprovalOperation = "security_control.change"
+	ApprovalOperationSyncImportAllowanceCreate   ApprovalOperation = "sync.import_allowance.create"
 	ApprovalOperationTeamCreate                  ApprovalOperation = "team.create"
 	ApprovalOperationTeamDelete                  ApprovalOperation = "team.delete"
 	ApprovalOperationTeamMemberAdd               ApprovalOperation = "team.member_add"
@@ -305,6 +309,8 @@ func (e ApprovalOperation) Valid() bool {
 	case ApprovalOperationSecretExport:
 		return true
 	case ApprovalOperationSecurityControlChange:
+		return true
+	case ApprovalOperationSyncImportAllowanceCreate:
 		return true
 	case ApprovalOperationTeamCreate:
 		return true
@@ -1771,6 +1777,123 @@ func (e IdentityOrgRole) Valid() bool {
 	}
 }
 
+// Defines values for ImportAllowanceAudienceIdentitiesKind.
+const (
+	ImportAllowanceAudienceIdentitiesKindAgent    ImportAllowanceAudienceIdentitiesKind = "agent"
+	ImportAllowanceAudienceIdentitiesKindBroker   ImportAllowanceAudienceIdentitiesKind = "broker"
+	ImportAllowanceAudienceIdentitiesKindCi       ImportAllowanceAudienceIdentitiesKind = "ci"
+	ImportAllowanceAudienceIdentitiesKindHuman    ImportAllowanceAudienceIdentitiesKind = "human"
+	ImportAllowanceAudienceIdentitiesKindService  ImportAllowanceAudienceIdentitiesKind = "service"
+	ImportAllowanceAudienceIdentitiesKindWorkload ImportAllowanceAudienceIdentitiesKind = "workload"
+)
+
+// Valid indicates whether the value is a known member of the ImportAllowanceAudienceIdentitiesKind enum.
+func (e ImportAllowanceAudienceIdentitiesKind) Valid() bool {
+	switch e {
+	case ImportAllowanceAudienceIdentitiesKindAgent:
+		return true
+	case ImportAllowanceAudienceIdentitiesKindBroker:
+		return true
+	case ImportAllowanceAudienceIdentitiesKindCi:
+		return true
+	case ImportAllowanceAudienceIdentitiesKindHuman:
+		return true
+	case ImportAllowanceAudienceIdentitiesKindService:
+		return true
+	case ImportAllowanceAudienceIdentitiesKindWorkload:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImportAllowanceAudienceIdentitiesReveal.
+const (
+	ImportAllowanceAudienceIdentitiesRevealAlways      ImportAllowanceAudienceIdentitiesReveal = "always"
+	ImportAllowanceAudienceIdentitiesRevealLessThannil ImportAllowanceAudienceIdentitiesReveal = "<nil>"
+	ImportAllowanceAudienceIdentitiesRevealTailnet     ImportAllowanceAudienceIdentitiesReveal = "tailnet"
+)
+
+// Valid indicates whether the value is a known member of the ImportAllowanceAudienceIdentitiesReveal enum.
+func (e ImportAllowanceAudienceIdentitiesReveal) Valid() bool {
+	switch e {
+	case ImportAllowanceAudienceIdentitiesRevealAlways:
+		return true
+	case ImportAllowanceAudienceIdentitiesRevealLessThannil:
+		return true
+	case ImportAllowanceAudienceIdentitiesRevealTailnet:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImportAllowanceAudienceIdentitiesSync.
+const (
+	ImportAllowanceAudienceIdentitiesSyncAlways      ImportAllowanceAudienceIdentitiesSync = "always"
+	ImportAllowanceAudienceIdentitiesSyncLessThannil ImportAllowanceAudienceIdentitiesSync = "<nil>"
+	ImportAllowanceAudienceIdentitiesSyncTailnet     ImportAllowanceAudienceIdentitiesSync = "tailnet"
+)
+
+// Valid indicates whether the value is a known member of the ImportAllowanceAudienceIdentitiesSync enum.
+func (e ImportAllowanceAudienceIdentitiesSync) Valid() bool {
+	switch e {
+	case ImportAllowanceAudienceIdentitiesSyncAlways:
+		return true
+	case ImportAllowanceAudienceIdentitiesSyncLessThannil:
+		return true
+	case ImportAllowanceAudienceIdentitiesSyncTailnet:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImportAllowanceAudienceIdentitiesUse.
+const (
+	ImportAllowanceAudienceIdentitiesUseAlways      ImportAllowanceAudienceIdentitiesUse = "always"
+	ImportAllowanceAudienceIdentitiesUseLessThannil ImportAllowanceAudienceIdentitiesUse = "<nil>"
+	ImportAllowanceAudienceIdentitiesUseTailnet     ImportAllowanceAudienceIdentitiesUse = "tailnet"
+)
+
+// Valid indicates whether the value is a known member of the ImportAllowanceAudienceIdentitiesUse enum.
+func (e ImportAllowanceAudienceIdentitiesUse) Valid() bool {
+	switch e {
+	case ImportAllowanceAudienceIdentitiesUseAlways:
+		return true
+	case ImportAllowanceAudienceIdentitiesUseLessThannil:
+		return true
+	case ImportAllowanceAudienceIdentitiesUseTailnet:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImportAllowanceState.
+const (
+	ImportAllowanceStateConsumed ImportAllowanceState = "consumed"
+	ImportAllowanceStateExpired  ImportAllowanceState = "expired"
+	ImportAllowanceStateOpen     ImportAllowanceState = "open"
+	ImportAllowanceStateRevoked  ImportAllowanceState = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the ImportAllowanceState enum.
+func (e ImportAllowanceState) Valid() bool {
+	switch e {
+	case ImportAllowanceStateConsumed:
+		return true
+	case ImportAllowanceStateExpired:
+		return true
+	case ImportAllowanceStateOpen:
+		return true
+	case ImportAllowanceStateRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IncidentFreezeLiftMethod.
 const (
 	IncidentFreezeLiftMethodApproval    IncidentFreezeLiftMethod = "approval"
@@ -2640,6 +2763,7 @@ func (e PlatformConnectionCredentialKind) Valid() bool {
 
 // Defines values for ProjectPermissionsActions.
 const (
+	ProjectPermissionsActionsConfigSyncImport ProjectPermissionsActions = "config.sync.import"
 	ProjectPermissionsActionsConfigSyncManage ProjectPermissionsActions = "config.sync.manage"
 	ProjectPermissionsActionsContractActivate ProjectPermissionsActions = "contract.activate"
 	ProjectPermissionsActionsContractRead     ProjectPermissionsActions = "contract.read"
@@ -2651,6 +2775,8 @@ const (
 // Valid indicates whether the value is a known member of the ProjectPermissionsActions enum.
 func (e ProjectPermissionsActions) Valid() bool {
 	switch e {
+	case ProjectPermissionsActionsConfigSyncImport:
+		return true
 	case ProjectPermissionsActionsConfigSyncManage:
 		return true
 	case ProjectPermissionsActionsContractActivate:
@@ -5551,6 +5677,57 @@ type IdentityKind string
 // IdentityOrgRole In an Organization's identity listing, a live member's built-in role; null for machines and former members.
 type IdentityOrgRole string
 
+// ImportAllowance An admin's allowance for a member to move one Coolify application into a new root environment of one Project, once, within 30 days. Never a value, a digest or a Requirement.
+type ImportAllowance struct {
+	ApplicationUuid string `json:"applicationUuid"`
+
+	// Audience Who could reveal, use (in runs or through a broker) or sync (manage a Sync Target of) the moved Secrets, as the admin approved it. identities is absent for a reader who is not an Organization admin.
+	Audience struct {
+		Identities *[]struct {
+			Id     string                                                     `json:"id"`
+			Kind   ImportAllowanceAudienceIdentitiesKind                      `json:"kind"`
+			Name   string                                                     `json:"name"`
+			Reveal nullable.Nullable[ImportAllowanceAudienceIdentitiesReveal] `json:"reveal"`
+			Sync   nullable.Nullable[ImportAllowanceAudienceIdentitiesSync]   `json:"sync"`
+			Use    nullable.Nullable[ImportAllowanceAudienceIdentitiesUse]    `json:"use"`
+		} `json:"identities,omitempty"`
+		Reveal int `json:"reveal"`
+		Sync   int `json:"sync"`
+
+		// TailnetConditioned Identities with an access mode a Tailnet Requirement conditions
+		TailnetConditioned int `json:"tailnetConditioned"`
+		Use                int `json:"use"`
+	} `json:"audience"`
+	ConnectionId    string                       `json:"connectionId"`
+	ConsumedAt      nullable.Nullable[time.Time] `json:"consumedAt"`
+	ConsumedByMove  nullable.Nullable[string]    `json:"consumedByMove"`
+	CreatedAt       time.Time                    `json:"createdAt"`
+	CreatedBy       string                       `json:"createdBy"`
+	EnvironmentName string                       `json:"environmentName"`
+	EnvironmentTier Tier                         `json:"environmentTier"`
+	ExpiresAt       time.Time                    `json:"expiresAt"`
+	Id              string                       `json:"id"`
+	ProjectId       string                       `json:"projectId"`
+	RevokedAt       nullable.Nullable[time.Time] `json:"revokedAt"`
+	RevokedBy       nullable.Nullable[string]    `json:"revokedBy"`
+	State           ImportAllowanceState         `json:"state"`
+}
+
+// ImportAllowanceAudienceIdentitiesKind defines model for ImportAllowance.Audience.Identities.Kind.
+type ImportAllowanceAudienceIdentitiesKind string
+
+// ImportAllowanceAudienceIdentitiesReveal defines model for ImportAllowance.Audience.Identities.Reveal.
+type ImportAllowanceAudienceIdentitiesReveal string
+
+// ImportAllowanceAudienceIdentitiesSync defines model for ImportAllowance.Audience.Identities.Sync.
+type ImportAllowanceAudienceIdentitiesSync string
+
+// ImportAllowanceAudienceIdentitiesUse defines model for ImportAllowance.Audience.Identities.Use.
+type ImportAllowanceAudienceIdentitiesUse string
+
+// ImportAllowanceState defines model for ImportAllowance.State.
+type ImportAllowanceState string
+
 // IncidentFreeze An incident freeze of the Organization (ADR-0055).
 type IncidentFreeze struct {
 	FrozenAt time.Time `json:"frozenAt"`
@@ -7055,17 +7232,20 @@ type SyncMappingInput1Kind string
 
 // SyncMove A move of an existing app into Varlatch: names, counts, states and reasons, never a value. observed, previewRows, options and each row's observed, reason, form and exposure are absent for a machine credential.
 type SyncMove struct {
-	Adoptable       int        `json:"adoptable"`
-	ApplicationUuid *string    `json:"applicationUuid,omitempty"`
-	ConnectionId    *string    `json:"connectionId,omitempty"`
-	CoolifyVersion  *string    `json:"coolifyVersion,omitempty"`
-	CreatedAt       *time.Time `json:"createdAt,omitempty"`
-	CreatedBy       *string    `json:"createdBy,omitempty"`
-	EnvironmentName *string    `json:"environmentName,omitempty"`
-	EnvironmentTier *Tier      `json:"environmentTier,omitempty"`
-	Excluded        int        `json:"excluded"`
-	ExpiresAt       *time.Time `json:"expiresAt,omitempty"`
-	Id              *string    `json:"id,omitempty"`
+	Adoptable int `json:"adoptable"`
+
+	// AllowanceId The import allowance a member planned the move through; null on an admin's move
+	AllowanceId     nullable.Nullable[string] `json:"allowanceId,omitempty"`
+	ApplicationUuid *string                   `json:"applicationUuid,omitempty"`
+	ConnectionId    *string                   `json:"connectionId,omitempty"`
+	CoolifyVersion  *string                   `json:"coolifyVersion,omitempty"`
+	CreatedAt       *time.Time                `json:"createdAt,omitempty"`
+	CreatedBy       *string                   `json:"createdBy,omitempty"`
+	EnvironmentName *string                   `json:"environmentName,omitempty"`
+	EnvironmentTier *Tier                     `json:"environmentTier,omitempty"`
+	Excluded        int                       `json:"excluded"`
+	ExpiresAt       *time.Time                `json:"expiresAt,omitempty"`
+	Id              *string                   `json:"id,omitempty"`
 	Observed        *struct {
 		Empty    int `json:"empty"`
 		Locked   int `json:"locked"`
@@ -8457,12 +8637,36 @@ type BeginRotationJSONBody struct {
 	Value   *string     `json:"value,omitempty"`
 }
 
-// PlanMoveJSONBody defines parameters for PlanMove.
-type PlanMoveJSONBody struct {
+// CreateImportAllowanceJSONBody defines parameters for CreateImportAllowance.
+type CreateImportAllowanceJSONBody struct {
 	ApplicationUuid string `json:"applicationUuid"`
 	ConnectionId    string `json:"connectionId"`
 	EnvironmentName string `json:"environmentName"`
 	EnvironmentTier Tier   `json:"environmentTier"`
+}
+
+// CreateImportAllowanceParams defines parameters for CreateImportAllowance.
+type CreateImportAllowanceParams struct {
+	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
+}
+
+// PlanMoveJSONBody defines parameters for PlanMove.
+type PlanMoveJSONBody struct {
+	union json.RawMessage
+}
+
+// PlanMoveJSONBody0 defines parameters for PlanMove.
+type PlanMoveJSONBody0 struct {
+	ApplicationUuid string `json:"applicationUuid"`
+	ConnectionId    string `json:"connectionId"`
+	EnvironmentName string `json:"environmentName"`
+	EnvironmentTier Tier   `json:"environmentTier"`
+}
+
+// PlanMoveJSONBody1 defines parameters for PlanMove.
+type PlanMoveJSONBody1 struct {
+	AllowanceId string `json:"allowanceId"`
 }
 
 // ListRequirementsParams defines parameters for ListRequirements.
@@ -8841,6 +9045,9 @@ type SetValueJSONRequestBody SetValueJSONBody
 
 // BeginRotationJSONRequestBody defines body for BeginRotation for application/json ContentType.
 type BeginRotationJSONRequestBody BeginRotationJSONBody
+
+// CreateImportAllowanceJSONRequestBody defines body for CreateImportAllowance for application/json ContentType.
+type CreateImportAllowanceJSONRequestBody CreateImportAllowanceJSONBody
 
 // PlanMoveJSONRequestBody defines body for PlanMove for application/json ContentType.
 type PlanMoveJSONRequestBody PlanMoveJSONBody
@@ -9674,6 +9881,68 @@ func (t *DiscloseSecretsJSONBody) UnmarshalJSON(b []byte) error {
 	return err
 }
 
+// AsPlanMoveJSONBody0 returns the union data inside the PlanMoveJSONBody as a PlanMoveJSONBody0
+func (t PlanMoveJSONBody) AsPlanMoveJSONBody0() (PlanMoveJSONBody0, error) {
+	var body PlanMoveJSONBody0
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromPlanMoveJSONBody0 overwrites any union data inside the PlanMoveJSONBody as the provided PlanMoveJSONBody0
+func (t *PlanMoveJSONBody) FromPlanMoveJSONBody0(v PlanMoveJSONBody0) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergePlanMoveJSONBody0 performs a merge with any union data inside the PlanMoveJSONBody, using the provided PlanMoveJSONBody0
+func (t *PlanMoveJSONBody) MergePlanMoveJSONBody0(v PlanMoveJSONBody0) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsPlanMoveJSONBody1 returns the union data inside the PlanMoveJSONBody as a PlanMoveJSONBody1
+func (t PlanMoveJSONBody) AsPlanMoveJSONBody1() (PlanMoveJSONBody1, error) {
+	var body PlanMoveJSONBody1
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromPlanMoveJSONBody1 overwrites any union data inside the PlanMoveJSONBody as the provided PlanMoveJSONBody1
+func (t *PlanMoveJSONBody) FromPlanMoveJSONBody1(v PlanMoveJSONBody1) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergePlanMoveJSONBody1 performs a merge with any union data inside the PlanMoveJSONBody, using the provided PlanMoveJSONBody1
+func (t *PlanMoveJSONBody) MergePlanMoveJSONBody1(v PlanMoveJSONBody1) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t PlanMoveJSONBody) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *PlanMoveJSONBody) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// StartDeviceSignIn Start a device-authorization sign-in (capability auth.device; RFC 8628 adapted): a pending sign-in a person approves in the dashboard at verificationUri by typing userCode. The deviceCode is the CLI's bearer for collecting the credential: keep it private, never show it. Pending sign-ins expire after expiresIn seconds and are capped per client and in total (RATE_LIMITED with details.cap pending-per-client or pending-total). Served only when the server's public URL is HTTPS, or a loopback address (RESOURCE_NOT_FOUND otherwise). Cache-Control no-store.
@@ -9983,6 +10252,9 @@ type ServerInterface interface {
 	// ReplacePlatformCredential Replace the Platform Credential (ADR-0031): a new disclosure grant for every non-revoked referencing Sync Target at once. The actor must pass each Target's write-time disclosure gate at this moment; otherwise the whole replacement is refused — never a partial split across old and new credentials.
 	// (POST /organizations/{org}/platform-connections/{connection}/credential)
 	ReplacePlatformCredential(w http.ResponseWriter, r *http.Request, org Org, connection string, params ReplacePlatformCredentialParams)
+	// ListConnectionImportAllowances The import allowances for applications behind this Connection, newest first, in every state, each audience by identity (config.sync.manage on the Organization). Inspection while frozen. Never cached.
+	// (GET /organizations/{org}/platform-connections/{connection}/import-allowances)
+	ListConnectionImportAllowances(w http.ResponseWriter, r *http.Request, org Org, connection string)
 
 	// (GET /organizations/{org}/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request, org Org, params ListProjectsParams)
@@ -10125,13 +10397,22 @@ type ServerInterface interface {
 	// CompleteRotation Complete a rotation early (ADR-0027): drop the retiring value so the old upstream credential can be revoked. Idempotent — a no-op success when the item is not rotating (an elapsed deadline already retired it).
 	// (POST /organizations/{org}/projects/{project}/environments/{environment}/values/{item}/rotations/complete)
 	CompleteRotation(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, item Item)
-	// PlanMove Plan moving an existing Coolify application into a new root environment of this Project. varlatchd reads the application once with the Connection's stored credential (GET requests only: the version, the application, its variables) and stages every variable it can take over as a Secret without the application ever being written: nothing is created but the move's record, which expires after 30 days. Needs config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the requested tier. The answer names each variable and whether it can be taken over, with what Coolify gave for it and why not, never a value; a machine credential sees only each name adopted or excluded. When nothing qualifies, or Coolify's answer cannot be read exactly, the answer is VALIDATION_FAILED with `details.reason` (`nothing-to-adopt`, with the projection in `details.move`; `platform-read-failed` or `unsupported-version`, with `details.step` and `details.readReason`).
+	// ListProjectImportAllowances This Project's import allowances, newest first, in every state. An Organization admin (config.sync.manage on the Organization) sees each allowance's audience by identity; a member who holds config.sync.import on the Project sees its counts only. Inspection while frozen. Never cached.
+	// (GET /organizations/{org}/projects/{project}/import-allowances)
+	ListProjectImportAllowances(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter)
+	// CreateImportAllowance Allow a member who holds config.sync.import on this Project to move one Coolify application in, once: the Connection, the application, and the name and tier of the new root environment the move will create are fixed here, and the member's request names only the allowance. Needs a live Organization admin membership (any other role is refused with PERMISSION_DENIED, `details.reason` `admin-only`, whatever its Grants), what an admin's move needs (config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the tier), a dashboard session (any other credential is refused, whatever the security controls), and always a step-up approval with a passkey (operation sync.import_allowance.create), whose summary names who could reveal, use or sync the moved Secrets in that environment and that the move leaves a standing Sync Target pushing to the application. The allowance binds that audience: a move through it is refused when it is wider. It expires 30 days after it is created and is never extended. Nothing is asked of Coolify.
+	// (POST /organizations/{org}/projects/{project}/import-allowances)
+	CreateImportAllowance(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, params CreateImportAllowanceParams)
+	// RevokeImportAllowance Revoke an import allowance nobody used yet (config.sync.manage on the Organization; no approval, as it narrows; allowed while frozen). A consumed allowance is CONSUMED; a revoked one STATE_CHANGED.
+	// (POST /organizations/{org}/projects/{project}/import-allowances/{allowance}/revoke)
+	RevokeImportAllowance(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, allowance string)
+	// PlanMove Plan moving an existing Coolify application into a new root environment of this Project. varlatchd reads the application once with the Connection's stored credential (GET requests only: the version, the application, its variables) and stages every variable it can take over as a Secret without the application ever being written: nothing is created but the move's record, which expires after 30 days. An Organization admin names the Connection, the application and the new environment's name and tier, and needs config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the requested tier. A member who holds config.sync.import on the Project names an import allowance of this Project instead (`allowanceId`): the Connection, the application and the environment's name and tier are the allowance's, and any other field of the request is ignored. The allowance must be open (not consumed, revoked or expired: CONSUMED or EXPIRED with `details.reason`), checked before the read and again before the record is staged, and the people and machines that could reveal, use or sync the moved Secrets must be no more than its admin approved (ALLOWANCE_AUDIENCE_CHANGED otherwise). The answer names each variable and whether it can be taken over, with what Coolify gave for it and why not, never a value; a machine credential sees only each name adopted or excluded. When nothing qualifies, or Coolify's answer cannot be read exactly, the answer is VALIDATION_FAILED with `details.reason` (`nothing-to-adopt`, with the projection in `details.move`; `platform-read-failed` or `unsupported-version`, with `details.step` and `details.readReason`).
 	// (POST /organizations/{org}/projects/{project}/moves)
 	PlanMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter)
-	// GetMove One move of this Project while its record lives (not expired, its Project not deleted), with the permissions a plan needs. Never cached.
+	// GetMove One move of this Project while its record lives (not expired, its Project not deleted), with the permissions a plan needs, or, for a move planned through an import allowance, to the member who planned it while they hold config.sync.import on the Project. Never cached.
 	// (GET /organizations/{org}/projects/{project}/moves/{move})
 	GetMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string)
-	// MyProjectPermissions The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached.
+	// MyProjectPermissions The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage, config.sync.import) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached.
 	// (GET /organizations/{org}/projects/{project}/permissions)
 	MyProjectPermissions(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter)
 	// ListRequirements List the organization's active Requirements
@@ -14173,6 +14454,41 @@ func (siw *ServerInterfaceWrapper) ReplacePlatformCredential(w http.ResponseWrit
 	handler.ServeHTTP(w, r)
 }
 
+// ListConnectionImportAllowances operation middleware
+func (siw *ServerInterfaceWrapper) ListConnectionImportAllowances(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org Org
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "connection" -------------
+	var connection string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "connection", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListConnectionImportAllowances(w, r, org, connection)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListProjects operation middleware
 func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.Request) {
 
@@ -16521,6 +16837,144 @@ func (siw *ServerInterfaceWrapper) CompleteRotation(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListProjectImportAllowances operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectImportAllowances(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org Org
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectImportAllowances(w, r, org, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateImportAllowance operation middleware
+func (siw *ServerInterfaceWrapper) CreateImportAllowance(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org Org
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateImportAllowanceParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Approval" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Approval")]; found {
+		var VarlatchApproval ApprovalHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Approval", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Approval", valueList[0], &VarlatchApproval, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Approval", Err: err})
+			return
+		}
+
+		params.VarlatchApproval = &VarlatchApproval
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateImportAllowance(w, r, org, project, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeImportAllowance operation middleware
+func (siw *ServerInterfaceWrapper) RevokeImportAllowance(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org Org
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "allowance" -------------
+	var allowance string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "allowance", r.PathValue("allowance"), &allowance, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "allowance", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeImportAllowance(w, r, org, project, allowance)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PlanMove operation middleware
 func (siw *ServerInterfaceWrapper) PlanMove(w http.ResponseWriter, r *http.Request) {
 
@@ -18218,6 +18672,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/permissions", wrapper.MyProjectPermissions)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/moves", wrapper.PlanMove)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/moves/{move}", wrapper.GetMove)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/import-allowances", wrapper.ListProjectImportAllowances)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/import-allowances", wrapper.CreateImportAllowance)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/import-allowances/{allowance}/revoke", wrapper.RevokeImportAllowance)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments", wrapper.ListEnvironments)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments", wrapper.CreateEnvironment)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}", wrapper.DeleteEnvironment)
@@ -18357,6 +18814,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/platform-connections", wrapper.CreatePlatformConnection)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/platform-connections/check", wrapper.CheckPlatformAccess)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/platform-connections/destinations", wrapper.ListPlatformDestinations)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/platform-connections/{connection}/import-allowances", wrapper.ListConnectionImportAllowances)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/organizations/{org}/platform-connections/{connection}", wrapper.RevokePlatformConnection)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/platform-connections/{connection}", wrapper.GetPlatformConnection)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/platform-connections/{connection}/credential", wrapper.ReplacePlatformCredential)
@@ -24922,6 +25380,68 @@ func (response ReplacePlatformCredentialdefaultJSONResponse) VisitReplacePlatfor
 	return err
 }
 
+type ListConnectionImportAllowancesRequestObject struct {
+	Org        Org    `json:"org"`
+	Connection string `json:"connection"`
+}
+
+type ListConnectionImportAllowancesResponseObject interface {
+	VisitListConnectionImportAllowancesResponse(w http.ResponseWriter) error
+}
+
+type ListConnectionImportAllowances200JSONResponse struct {
+	Items []ImportAllowance `json:"items"`
+
+	// NextCursor Opaque; null when no further pages exist.
+	NextCursor nullable.Nullable[NextCursor] `json:"nextCursor"`
+}
+
+func (response ListConnectionImportAllowances200JSONResponse) VisitListConnectionImportAllowancesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListConnectionImportAllowances429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ListConnectionImportAllowances429JSONResponse) VisitListConnectionImportAllowancesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListConnectionImportAllowancesdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ListConnectionImportAllowancesdefaultJSONResponse) VisitListConnectionImportAllowancesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListProjectsRequestObject struct {
 	Org    Org `json:"org"`
 	Params ListProjectsParams
@@ -27801,6 +28321,199 @@ func (response CompleteRotationdefaultJSONResponse) VisitCompleteRotationRespons
 	return err
 }
 
+type ListProjectImportAllowancesRequestObject struct {
+	Org     Org              `json:"org"`
+	Project ProjectParameter `json:"project"`
+}
+
+type ListProjectImportAllowancesResponseObject interface {
+	VisitListProjectImportAllowancesResponse(w http.ResponseWriter) error
+}
+
+type ListProjectImportAllowances200JSONResponse struct {
+	Items []ImportAllowance `json:"items"`
+
+	// NextCursor Opaque; null when no further pages exist.
+	NextCursor nullable.Nullable[NextCursor] `json:"nextCursor"`
+}
+
+func (response ListProjectImportAllowances200JSONResponse) VisitListProjectImportAllowancesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectImportAllowances429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ListProjectImportAllowances429JSONResponse) VisitListProjectImportAllowancesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectImportAllowancesdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ListProjectImportAllowancesdefaultJSONResponse) VisitListProjectImportAllowancesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateImportAllowanceRequestObject struct {
+	Org     Org              `json:"org"`
+	Project ProjectParameter `json:"project"`
+	Params  CreateImportAllowanceParams
+	Body    *CreateImportAllowanceJSONRequestBody
+}
+
+type CreateImportAllowanceResponseObject interface {
+	VisitCreateImportAllowanceResponse(w http.ResponseWriter) error
+}
+
+type CreateImportAllowance201JSONResponse ImportAllowance
+
+func (response CreateImportAllowance201JSONResponse) VisitCreateImportAllowanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateImportAllowance403JSONResponse struct{ StepUpRequiredJSONResponse }
+
+func (response CreateImportAllowance403JSONResponse) VisitCreateImportAllowanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateImportAllowance429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response CreateImportAllowance429JSONResponse) VisitCreateImportAllowanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateImportAllowancedefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response CreateImportAllowancedefaultJSONResponse) VisitCreateImportAllowanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeImportAllowanceRequestObject struct {
+	Org       Org              `json:"org"`
+	Project   ProjectParameter `json:"project"`
+	Allowance string           `json:"allowance"`
+}
+
+type RevokeImportAllowanceResponseObject interface {
+	VisitRevokeImportAllowanceResponse(w http.ResponseWriter) error
+}
+
+type RevokeImportAllowance200JSONResponse ImportAllowance
+
+func (response RevokeImportAllowance200JSONResponse) VisitRevokeImportAllowanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeImportAllowance429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response RevokeImportAllowance429JSONResponse) VisitRevokeImportAllowanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeImportAllowancedefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response RevokeImportAllowancedefaultJSONResponse) VisitRevokeImportAllowanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PlanMoveRequestObject struct {
 	Org     Org              `json:"org"`
 	Project ProjectParameter `json:"project"`
@@ -30317,6 +31030,9 @@ type StrictServerInterface interface {
 	// ReplacePlatformCredential Replace the Platform Credential (ADR-0031): a new disclosure grant for every non-revoked referencing Sync Target at once. The actor must pass each Target's write-time disclosure gate at this moment; otherwise the whole replacement is refused — never a partial split across old and new credentials.
 	// (POST /organizations/{org}/platform-connections/{connection}/credential)
 	ReplacePlatformCredential(ctx context.Context, request ReplacePlatformCredentialRequestObject) (ReplacePlatformCredentialResponseObject, error)
+	// ListConnectionImportAllowances The import allowances for applications behind this Connection, newest first, in every state, each audience by identity (config.sync.manage on the Organization). Inspection while frozen. Never cached.
+	// (GET /organizations/{org}/platform-connections/{connection}/import-allowances)
+	ListConnectionImportAllowances(ctx context.Context, request ListConnectionImportAllowancesRequestObject) (ListConnectionImportAllowancesResponseObject, error)
 
 	// (GET /organizations/{org}/projects)
 	ListProjects(ctx context.Context, request ListProjectsRequestObject) (ListProjectsResponseObject, error)
@@ -30459,13 +31175,22 @@ type StrictServerInterface interface {
 	// CompleteRotation Complete a rotation early (ADR-0027): drop the retiring value so the old upstream credential can be revoked. Idempotent — a no-op success when the item is not rotating (an elapsed deadline already retired it).
 	// (POST /organizations/{org}/projects/{project}/environments/{environment}/values/{item}/rotations/complete)
 	CompleteRotation(ctx context.Context, request CompleteRotationRequestObject) (CompleteRotationResponseObject, error)
-	// PlanMove Plan moving an existing Coolify application into a new root environment of this Project. varlatchd reads the application once with the Connection's stored credential (GET requests only: the version, the application, its variables) and stages every variable it can take over as a Secret without the application ever being written: nothing is created but the move's record, which expires after 30 days. Needs config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the requested tier. The answer names each variable and whether it can be taken over, with what Coolify gave for it and why not, never a value; a machine credential sees only each name adopted or excluded. When nothing qualifies, or Coolify's answer cannot be read exactly, the answer is VALIDATION_FAILED with `details.reason` (`nothing-to-adopt`, with the projection in `details.move`; `platform-read-failed` or `unsupported-version`, with `details.step` and `details.readReason`).
+	// ListProjectImportAllowances This Project's import allowances, newest first, in every state. An Organization admin (config.sync.manage on the Organization) sees each allowance's audience by identity; a member who holds config.sync.import on the Project sees its counts only. Inspection while frozen. Never cached.
+	// (GET /organizations/{org}/projects/{project}/import-allowances)
+	ListProjectImportAllowances(ctx context.Context, request ListProjectImportAllowancesRequestObject) (ListProjectImportAllowancesResponseObject, error)
+	// CreateImportAllowance Allow a member who holds config.sync.import on this Project to move one Coolify application in, once: the Connection, the application, and the name and tier of the new root environment the move will create are fixed here, and the member's request names only the allowance. Needs a live Organization admin membership (any other role is refused with PERMISSION_DENIED, `details.reason` `admin-only`, whatever its Grants), what an admin's move needs (config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the tier), a dashboard session (any other credential is refused, whatever the security controls), and always a step-up approval with a passkey (operation sync.import_allowance.create), whose summary names who could reveal, use or sync the moved Secrets in that environment and that the move leaves a standing Sync Target pushing to the application. The allowance binds that audience: a move through it is refused when it is wider. It expires 30 days after it is created and is never extended. Nothing is asked of Coolify.
+	// (POST /organizations/{org}/projects/{project}/import-allowances)
+	CreateImportAllowance(ctx context.Context, request CreateImportAllowanceRequestObject) (CreateImportAllowanceResponseObject, error)
+	// RevokeImportAllowance Revoke an import allowance nobody used yet (config.sync.manage on the Organization; no approval, as it narrows; allowed while frozen). A consumed allowance is CONSUMED; a revoked one STATE_CHANGED.
+	// (POST /organizations/{org}/projects/{project}/import-allowances/{allowance}/revoke)
+	RevokeImportAllowance(ctx context.Context, request RevokeImportAllowanceRequestObject) (RevokeImportAllowanceResponseObject, error)
+	// PlanMove Plan moving an existing Coolify application into a new root environment of this Project. varlatchd reads the application once with the Connection's stored credential (GET requests only: the version, the application, its variables) and stages every variable it can take over as a Secret without the application ever being written: nothing is created but the move's record, which expires after 30 days. An Organization admin names the Connection, the application and the new environment's name and tier, and needs config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the requested tier. A member who holds config.sync.import on the Project names an import allowance of this Project instead (`allowanceId`): the Connection, the application and the environment's name and tier are the allowance's, and any other field of the request is ignored. The allowance must be open (not consumed, revoked or expired: CONSUMED or EXPIRED with `details.reason`), checked before the read and again before the record is staged, and the people and machines that could reveal, use or sync the moved Secrets must be no more than its admin approved (ALLOWANCE_AUDIENCE_CHANGED otherwise). The answer names each variable and whether it can be taken over, with what Coolify gave for it and why not, never a value; a machine credential sees only each name adopted or excluded. When nothing qualifies, or Coolify's answer cannot be read exactly, the answer is VALIDATION_FAILED with `details.reason` (`nothing-to-adopt`, with the projection in `details.move`; `platform-read-failed` or `unsupported-version`, with `details.step` and `details.readReason`).
 	// (POST /organizations/{org}/projects/{project}/moves)
 	PlanMove(ctx context.Context, request PlanMoveRequestObject) (PlanMoveResponseObject, error)
-	// GetMove One move of this Project while its record lives (not expired, its Project not deleted), with the permissions a plan needs. Never cached.
+	// GetMove One move of this Project while its record lives (not expired, its Project not deleted), with the permissions a plan needs, or, for a move planned through an import allowance, to the member who planned it while they hold config.sync.import on the Project. Never cached.
 	// (GET /organizations/{org}/projects/{project}/moves/{move})
 	GetMove(ctx context.Context, request GetMoveRequestObject) (GetMoveResponseObject, error)
-	// MyProjectPermissions The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached.
+	// MyProjectPermissions The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage, config.sync.import) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached.
 	// (GET /organizations/{org}/projects/{project}/permissions)
 	MyProjectPermissions(ctx context.Context, request MyProjectPermissionsRequestObject) (MyProjectPermissionsResponseObject, error)
 	// ListRequirements List the organization's active Requirements
@@ -33567,6 +34292,33 @@ func (sh *strictHandler) ReplacePlatformCredential(w http.ResponseWriter, r *htt
 	}
 }
 
+// ListConnectionImportAllowances operation middleware
+func (sh *strictHandler) ListConnectionImportAllowances(w http.ResponseWriter, r *http.Request, org Org, connection string) {
+	var request ListConnectionImportAllowancesRequestObject
+
+	request.Org = org
+	request.Connection = connection
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListConnectionImportAllowances(ctx, request.(ListConnectionImportAllowancesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListConnectionImportAllowances")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListConnectionImportAllowancesResponseObject); ok {
+		if err := validResponse.VisitListConnectionImportAllowancesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListProjects operation middleware
 func (sh *strictHandler) ListProjects(w http.ResponseWriter, r *http.Request, org Org, params ListProjectsParams) {
 	var request ListProjectsRequestObject
@@ -35033,6 +35785,96 @@ func (sh *strictHandler) CompleteRotation(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CompleteRotationResponseObject); ok {
 		if err := validResponse.VisitCompleteRotationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListProjectImportAllowances operation middleware
+func (sh *strictHandler) ListProjectImportAllowances(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter) {
+	var request ListProjectImportAllowancesRequestObject
+
+	request.Org = org
+	request.Project = project
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListProjectImportAllowances(ctx, request.(ListProjectImportAllowancesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListProjectImportAllowances")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListProjectImportAllowancesResponseObject); ok {
+		if err := validResponse.VisitListProjectImportAllowancesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateImportAllowance operation middleware
+func (sh *strictHandler) CreateImportAllowance(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, params CreateImportAllowanceParams) {
+	var request CreateImportAllowanceRequestObject
+
+	request.Org = org
+	request.Project = project
+	request.Params = params
+
+	var body CreateImportAllowanceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateImportAllowance(ctx, request.(CreateImportAllowanceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateImportAllowance")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateImportAllowanceResponseObject); ok {
+		if err := validResponse.VisitCreateImportAllowanceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeImportAllowance operation middleware
+func (sh *strictHandler) RevokeImportAllowance(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, allowance string) {
+	var request RevokeImportAllowanceRequestObject
+
+	request.Org = org
+	request.Project = project
+	request.Allowance = allowance
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeImportAllowance(ctx, request.(RevokeImportAllowanceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeImportAllowance")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeImportAllowanceResponseObject); ok {
+		if err := validResponse.VisitRevokeImportAllowanceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

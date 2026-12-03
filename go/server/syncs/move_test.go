@@ -49,6 +49,7 @@ type fakeCoolify struct {
 	seen    []string
 	block   chan struct{}
 	reached chan struct{}
+	blockOn string // the path suffix that blocks; "/envs" when empty
 }
 
 func (f *fakeCoolify) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -60,12 +61,15 @@ func (f *fakeCoolify) RoundTrip(r *http.Request) (*http.Response, error) {
 	if list := f.status[path]; len(list) > 0 {
 		status, f.status[path] = list[0], list[1:]
 	}
-	version, envs, app := f.version, f.envs, f.app
+	version, envs, app, blockOn := f.version, f.envs, f.app, f.blockOn
 	f.mu.Unlock()
 	if app == "" {
 		app = moveApp
 	}
-	if block != nil && strings.HasSuffix(path, "/envs") {
+	if blockOn == "" {
+		blockOn = "/envs"
+	}
+	if block != nil && strings.HasSuffix(path, blockOn) {
 		select {
 		case reached <- struct{}{}:
 		default:

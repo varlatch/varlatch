@@ -334,6 +334,13 @@ var OperationsDuringFreeze = map[string]bool{
 	"connection.delete":       true,
 }
 
+// dashboardAdminOperations are the operations an intent is created for
+// only bound to an Organization, from a dashboard session, by a live admin
+// of the Organization (checked in the job that inserts the intent): creating
+// an import allowance. Go only; the schema's CHECKs leave this to
+// createApproval.
+var dashboardAdminOperations = map[string]bool{"sync.import_allowance.create": true}
+
 // createApproval stores a pending intent for the binding, requested by this
 // credential, within the bounds (createApproval). Only a person's
 // dashboard or CLI credential can be approved.
@@ -357,6 +364,15 @@ func (s *Service) createApproval(ctx context.Context, req Requester, b Binding) 
 		if req.AuthSessionID == nil {
 			return nil, &domainerr.Error{Code: "PERMISSION_DENIED", Message: "This dashboard sign-in has no session to bind an approval to; reload the page and sign in again",
 				Details: jsvalue.Object{{Key: "reason", Value: "no-session"}}}
+		}
+	}
+	if dashboardAdminOperations[b.Operation] {
+		if b.OrganizationID == nil || *b.OrganizationID == "" {
+			return nil, fmt.Errorf("auth: an approval for %s is always bound to an Organization", b.Operation)
+		}
+		if origin != "dashboard" {
+			return nil, &domainerr.Error{Code: "PERMISSION_DENIED", Message: "This needs a person's approval with a passkey in a dashboard session; no other credential can ask for it",
+				Details: jsvalue.Object{{Key: "reason", Value: "dashboard-only"}}}
 		}
 	}
 	lifetime := approvalCLILifetime
@@ -449,6 +465,16 @@ func intentOrganization(ctx context.Context, tx query.DBTX, req Requester, b Bin
 	}
 	if reason, ok := out.Blocked[*b.OrganizationID]; ok {
 		return PasskeyVerificationRequired(*b.OrganizationID, reason)
+	}
+	if dashboardAdminOperations[b.Operation] {
+		role, err := authz.OrgRole(ctx, tx, *b.OrganizationID, req.IdentityID)
+		if err != nil {
+			return err
+		}
+		if role != authz.Admin {
+			return &domainerr.Error{Code: "PERMISSION_DENIED", Message: "Only an Organization admin can ask for this approval",
+				Details: jsvalue.Object{{Key: "reason", Value: "admin-only"}}}
+		}
 	}
 	return nil
 }
@@ -861,6 +887,7 @@ var ApprovalOperations = []string{
 	"github_app.register", "github_app.import", "github_app.replace_key", "github_app.remove",
 	"project.delete", "organization.delete", "secret.export",
 	"audit_export.change", "audit_export.remove",
+	"sync.import_allowance.create",
 }
 
 // ControlApprovalOperations is CONTROL_APPROVAL_OPERATIONS: the operations

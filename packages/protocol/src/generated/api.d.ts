@@ -279,7 +279,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached. */
+        /** The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage, config.sync.import) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached. */
         get: operations["myProjectPermissions"];
         put?: never;
         post?: never;
@@ -298,7 +298,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Plan moving an existing Coolify application into a new root environment of this Project. varlatchd reads the application once with the Connection's stored credential (GET requests only: the version, the application, its variables) and stages every variable it can take over as a Secret without the application ever being written: nothing is created but the move's record, which expires after 30 days. Needs config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the requested tier. The answer names each variable and whether it can be taken over, with what Coolify gave for it and why not, never a value; a machine credential sees only each name adopted or excluded. When nothing qualifies, or Coolify's answer cannot be read exactly, the answer is VALIDATION_FAILED with `details.reason` (`nothing-to-adopt`, with the projection in `details.move`; `platform-read-failed` or `unsupported-version`, with `details.step` and `details.readReason`). */
+        /** Plan moving an existing Coolify application into a new root environment of this Project. varlatchd reads the application once with the Connection's stored credential (GET requests only: the version, the application, its variables) and stages every variable it can take over as a Secret without the application ever being written: nothing is created but the move's record, which expires after 30 days. An Organization admin names the Connection, the application and the new environment's name and tier, and needs config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the requested tier. A member who holds config.sync.import on the Project names an import allowance of this Project instead (`allowanceId`): the Connection, the application and the environment's name and tier are the allowance's, and any other field of the request is ignored. The allowance must be open (not consumed, revoked or expired: CONSUMED or EXPIRED with `details.reason`), checked before the read and again before the record is staged, and the people and machines that could reveal, use or sync the moved Secrets must be no more than its admin approved (ALLOWANCE_AUDIENCE_CHANGED otherwise). The answer names each variable and whether it can be taken over, with what Coolify gave for it and why not, never a value; a machine credential sees only each name adopted or excluded. When nothing qualifies, or Coolify's answer cannot be read exactly, the answer is VALIDATION_FAILED with `details.reason` (`nothing-to-adopt`, with the projection in `details.move`; `platform-read-failed` or `unsupported-version`, with `details.step` and `details.readReason`). */
         post: operations["planMove"];
         delete?: never;
         options?: never;
@@ -313,10 +313,45 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One move of this Project while its record lives (not expired, its Project not deleted), with the permissions a plan needs. Never cached. */
+        /** One move of this Project while its record lives (not expired, its Project not deleted), with the permissions a plan needs, or, for a move planned through an import allowance, to the member who planned it while they hold config.sync.import on the Project. Never cached. */
         get: operations["getMove"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/import-allowances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** This Project's import allowances, newest first, in every state. An Organization admin (config.sync.manage on the Organization) sees each allowance's audience by identity; a member who holds config.sync.import on the Project sees its counts only. Inspection while frozen. Never cached. */
+        get: operations["listProjectImportAllowances"];
+        put?: never;
+        /** Allow a member who holds config.sync.import on this Project to move one Coolify application in, once: the Connection, the application, and the name and tier of the new root environment the move will create are fixed here, and the member's request names only the allowance. Needs a live Organization admin membership (any other role is refused with PERMISSION_DENIED, `details.reason` `admin-only`, whatever its Grants), what an admin's move needs (config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the tier), a dashboard session (any other credential is refused, whatever the security controls), and always a step-up approval with a passkey (operation sync.import_allowance.create), whose summary names who could reveal, use or sync the moved Secrets in that environment and that the move leaves a standing Sync Target pushing to the application. The allowance binds that audience: a move through it is refused when it is wider. It expires 30 days after it is created and is never extended. Nothing is asked of Coolify. */
+        post: operations["createImportAllowance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/import-allowances/{allowance}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke an import allowance nobody used yet (config.sync.manage on the Organization; no approval, as it narrows; allowed while frozen). A consumed allowance is CONSUMED; a revoked one STATE_CHANGED. */
+        post: operations["revokeImportAllowance"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2133,6 +2168,23 @@ export interface paths {
         put?: never;
         /** The destinations a credential can see on its base identity, for the dashboard's pickers (ADR-0031, amendment 2026-10-09): GitHub repositories in the owner, or the applications and services of a Coolify token's team. Read-only, under the access check's rules: a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate. Seeing a destination is not permission to write it. Convex, whose base identity is the destination, has nothing to list (422). A listing that could not run still answers 200, with the reason in check. */
         post: operations["listPlatformDestinations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/platform-connections/{connection}/import-allowances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The import allowances for applications behind this Connection, newest first, in every state, each audience by identity (config.sync.manage on the Organization). Inspection while frozen. Never cached. */
+        get: operations["listConnectionImportAllowances"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4061,7 +4113,7 @@ export interface components {
             expiresInSeconds?: number;
         };
         /** @enum {string} */
-        Action: "organization.read" | "organization.manage" | "project.read" | "project.manage" | "environment.read" | "environment.manage" | "config.metadata.read" | "config.value.read" | "config.value.write" | "secret.reveal" | "secret.use" | "capability.issue" | "entry-link.create" | "entry-link.create-open" | "contract.read" | "contract.submit" | "contract.activate" | "identity.read" | "identity.manage" | "policy.read" | "policy.manage" | "audit.read" | "config.sync.manage";
+        Action: "organization.read" | "organization.manage" | "project.read" | "project.manage" | "environment.read" | "environment.manage" | "config.metadata.read" | "config.value.read" | "config.value.write" | "secret.reveal" | "secret.use" | "capability.issue" | "entry-link.create" | "entry-link.create-open" | "contract.read" | "contract.submit" | "contract.activate" | "identity.read" | "identity.manage" | "policy.read" | "policy.manage" | "audit.read" | "config.sync.manage" | "config.sync.import";
         GrantScope: {
             /** @enum {string} */
             kind: "organization";
@@ -4250,6 +4302,8 @@ export interface components {
             connectionId?: string;
             applicationUuid?: string;
             coolifyVersion?: string;
+            /** @description The import allowance a member planned the move through; null on an admin's move */
+            allowanceId?: string | null;
             createdBy?: string;
             /** Format: date-time */
             createdAt?: string;
@@ -4286,6 +4340,48 @@ export interface components {
                 buildOnly: string[];
             };
         };
+        /** @description An admin's allowance for a member to move one Coolify application into a new root environment of one Project, once, within 30 days. Never a value, a digest or a Requirement. */
+        ImportAllowance: {
+            id: string;
+            /** @enum {string} */
+            state: "open" | "consumed" | "revoked" | "expired";
+            connectionId: string;
+            applicationUuid: string;
+            projectId: string;
+            environmentName: string;
+            environmentTier: components["schemas"]["Tier"];
+            createdBy: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            consumedByMove: string | null;
+            /** Format: date-time */
+            consumedAt: string | null;
+            /** Format: date-time */
+            revokedAt: string | null;
+            revokedBy: string | null;
+            /** @description Who could reveal, use (in runs or through a broker) or sync (manage a Sync Target of) the moved Secrets, as the admin approved it. identities is absent for a reader who is not an Organization admin. */
+            audience: {
+                reveal: number;
+                use: number;
+                sync: number;
+                /** @description Identities with an access mode a Tailnet Requirement conditions */
+                tailnetConditioned: number;
+                identities?: {
+                    id: string;
+                    /** @enum {string} */
+                    kind: "human" | "service" | "workload" | "ci" | "broker" | "agent";
+                    name: string;
+                    /** @enum {string|null} */
+                    reveal: "always" | "tailnet" | null;
+                    /** @enum {string|null} */
+                    use: "always" | "tailnet" | null;
+                    /** @enum {string|null} */
+                    sync: "always" | "tailnet" | null;
+                }[];
+            };
+        };
         ProjectPermissions: {
             organizationId: string;
             projectId: string;
@@ -4295,7 +4391,7 @@ export interface components {
              */
             role: "admin" | "member" | "viewer" | null;
             /** @description The project-scoped actions the caller is allowed on this Project. */
-            actions: ("project.read" | "project.manage" | "contract.read" | "contract.submit" | "contract.activate" | "config.sync.manage")[];
+            actions: ("project.read" | "project.manage" | "contract.read" | "contract.submit" | "contract.activate" | "config.sync.manage" | "config.sync.import")[];
             /** @description Each live Environment of the Project with the caller's allowed and conditional actions. */
             environments: components["schemas"]["EnvironmentPermissions"][];
         };
@@ -4674,7 +4770,7 @@ export interface components {
              * @description The semantic operation, not the HTTP route.
              * @enum {string}
              */
-            operation: "security_control.change" | "passkey.remove" | "organization.unfreeze" | "requirement.update" | "requirement.revoke" | "identity.create" | "credential.issue" | "identity.reactivate" | "oidc_binding.create" | "oidc_binding.delete" | "grant.create" | "grant.replace" | "grant.revoke" | "role.create" | "role.update" | "role.delete" | "group.create" | "group.update" | "group.delete" | "group.member_add" | "group.member_remove" | "team.create" | "team.update" | "team.delete" | "team.member_add" | "team.member_remove" | "team.project_add" | "team.project_remove" | "member.invite_admin" | "member.promote" | "member.demote" | "member.remove" | "webhook.create" | "webhook.update" | "webhook.delete" | "connection.create" | "connection.replace_credential" | "connection.delete" | "github_app.register" | "github_app.import" | "github_app.replace_key" | "github_app.remove" | "project.delete" | "organization.delete" | "secret.export" | "audit_export.change" | "audit_export.remove";
+            operation: "security_control.change" | "passkey.remove" | "organization.unfreeze" | "requirement.update" | "requirement.revoke" | "identity.create" | "credential.issue" | "identity.reactivate" | "oidc_binding.create" | "oidc_binding.delete" | "grant.create" | "grant.replace" | "grant.revoke" | "role.create" | "role.update" | "role.delete" | "group.create" | "group.update" | "group.delete" | "group.member_add" | "group.member_remove" | "team.create" | "team.update" | "team.delete" | "team.member_add" | "team.member_remove" | "team.project_add" | "team.project_remove" | "member.invite_admin" | "member.promote" | "member.demote" | "member.remove" | "webhook.create" | "webhook.update" | "webhook.delete" | "connection.create" | "connection.replace_credential" | "connection.delete" | "github_app.register" | "github_app.import" | "github_app.replace_key" | "github_app.remove" | "project.delete" | "organization.delete" | "secret.export" | "audit_export.change" | "audit_export.remove" | "sync.import_allowance.create";
             /** @description The Organization it acts in; null for an account operation such as passkey.remove. */
             organization: {
                 id: string;
@@ -5869,6 +5965,8 @@ export interface operations {
                     applicationUuid: string;
                     environmentName: string;
                     environmentTier: components["schemas"]["Tier"];
+                } | {
+                    allowanceId: string;
                 };
             };
         };
@@ -5908,6 +6006,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SyncMove"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectImportAllowances: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Project's import allowances */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ImportAllowance"][];
+                        nextCursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createImportAllowance: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    connectionId: string;
+                    applicationUuid: string;
+                    environmentName: string;
+                    environmentTier: components["schemas"]["Tier"];
+                };
+            };
+        };
+        responses: {
+            /** @description The import allowance */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportAllowance"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeImportAllowance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                allowance: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The revoked allowance */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportAllowance"];
                 };
             };
             429: components["responses"]["RequestWindow"];
@@ -10434,6 +10630,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DestinationListing"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listConnectionImportAllowances: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                connection: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Connection's import allowances */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ImportAllowance"][];
+                        nextCursor: components["schemas"]["NextCursor"];
+                    };
                 };
             };
             429: components["responses"]["RequestWindow"];

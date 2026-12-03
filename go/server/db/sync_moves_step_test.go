@@ -64,13 +64,13 @@ func TestVersion14AddsSyncMovesRollbackSafe(t *testing.T) {
 	}
 
 	up, err := UpgradeIfRollbackSafe(ctx, older, testRelease)
-	if err != nil || !up.Changed || up.From != 13 || up.To != 14 || up.CompatibleFrom != 13 {
+	if err != nil || !up.Changed || up.From != 13 || up.To != SchemaVersion || up.CompatibleFrom != 13 {
 		t.Fatalf("UpgradeIfRollbackSafe = %+v, %v", up, err)
 	}
 	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
 		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
 	}
-	changes, err := schemadiff.Diff(ctx, schemaBefore(t, v13Marker), schemaSQL)
+	changes, err := schemadiff.Diff(ctx, schemaBefore(t, v13Marker), schemaBefore(t, v14Marker))
 	if err != nil || schemadiff.Breaks(changes) || len(changes) != 3 {
 		t.Fatalf("version 14's change: %v, %v", changes, err)
 	}
@@ -78,8 +78,22 @@ func TestVersion14AddsSyncMovesRollbackSafe(t *testing.T) {
 	if err := older.Reader().QueryRowContext(ctx, "SELECT version, compatible_from FROM schema_version").Scan(&version, &compatible); err != nil {
 		t.Fatal(err)
 	}
-	if version != 14 || compatible != 13 {
-		t.Fatalf("schema_version = %d, compatible from %d: want 14, compatible from 13", version, compatible)
+	if version != SchemaVersion || compatible != 13 {
+		t.Fatalf("schema_version = %d, compatible from %d: want %d, compatible from 13", version, compatible, SchemaVersion)
+	}
+	// Step 14 itself raises compatibleFrom to 13, whatever later steps
+	// record: a later step cannot hide a change here.
+	pinned := false
+	for _, st := range releaseSteps {
+		if st.To == 14 {
+			if st.CompatibleFrom != 13 {
+				t.Fatalf("step 14 is compatible from %d, want 13", st.CompatibleFrom)
+			}
+			pinned = true
+		}
+	}
+	if !pinned {
+		t.Fatal("no step 14")
 	}
 
 	// The table takes a staged move, and refuses what varlatchd never writes.
