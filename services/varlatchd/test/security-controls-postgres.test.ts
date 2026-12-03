@@ -483,6 +483,11 @@ describe.skipIf(!url)("Security Controls on real PostgreSQL", () => {
       },
       reset: async () => domain("reset", () => resetControls(ctx, { organization: "acme", controls: ["admin-step-up"] })),
     };
+    // Start with the control tightened and one pending approval, so the run always has approval work to
+    // check, whatever mix the random picks make.
+    expect((await call("PATCH", PATH, otherCli, { mode: "report", expectedVersion: 0 })).status).toBe(200);
+    expect((await call("PATCH", PATH, clis[0]!.token, { mode: "off", expectedVersion: 1 })).body.error.details.approval.id)
+      .toEqual(expect.any(String));
     const names = Object.keys(ops);
     let ran = 0;
     for (let round = 0; round < 50; round++) {
