@@ -2341,7 +2341,9 @@ the host as root:
    `varlatchd.service` and waits for `/readyz` and, on the public ingress,
    for the new name's certificate;
 4. removes the old address's passkeys once (`varlatchd admin
-   public-url-changed --from <old>`: every passkey, every browser session
+   public-url-changed --from <old> --to <new> --ingress <ingress>`, plus
+   `--listen-https` on the public ingress, which varlatchd checks against
+   its running configuration: every passkey, every browser session
    and the dashboard credentials minted from them; CLI, agent and machine
    credentials keep working), and records it;
 5. prints one re-enrollment link per person (`admin reenroll --all`), and
@@ -2351,7 +2353,9 @@ the host as root:
 A rerun continues where it stopped (no second archive, no second removal,
 no second set of links, no restart when varlatchd already serves the new
 address); `--abandon` puts the old configuration back and restarts
-varlatchd, naming the archive when the old passkeys were already removed.
+varlatchd, always naming the archive and its restore command (worded
+conditionally unless the journal records that the old passkeys were
+removed).
 The tailnet node is never touched: a move to the tailnet ingress is
 refused (the node keeps its own name and state), and its settings, pin and
 state stay as they were. `varlatch admin reenroll (--all | --identity
@@ -2379,7 +2383,29 @@ only, through the fail-safe's one exception for them
 (`showReenrollLinks`, beside `invite`'s link): never to the journal, a log,
 an audit event or `--json`. Assisted mode refuses `move` and `admin
 reenroll` (78): a coding agent reads the output, and a link adds a passkey
-to a person's identity. In the container (`VARLATCH_IMAGE`), `move` is
+to a person's identity. Before it removes the old address's passkeys,
+`move` waits (on the public ingress) for a certificate for the new name
+that verifies as a browser's would on this host: the system roots plus
+`acme_ca_root`'s (`certificateFor`, no `InsecureSkipVerify`); one served
+but untrusted at the deadline (a staging authority's) ends the move with
+its issuer and reason, the journal kept. The certificate check and the
+removal are bound to the journal: the CLI checks the running varlatchd
+(`move-facts`: its `publicUrl`, `ingress` and `listenHttps`) for a clear
+message, and the guard itself is varlatchd's: `public-url-changed --to
+--ingress [--listen-https]` (the listener whose certificate was trusted)
+is checked against the running configuration holding every person's
+gate, right before the removal, and refused offline. `config check` and
+`move-facts` report `publicUrlChangedGuard`, which a new move requires of
+the program and the running daemon before it changes anything. A
+journal without `passkeysRetiredAt` cannot tell that the passkeys were
+kept (varlatchd removes them before the journal records it), so the
+messages say "this run removed no passkeys" and `--abandon` always names
+the archive and its restore command. A lock beside the journal
+(`move.json.lock`, flock) keeps to one `move` or `--abandon` at a time.
+The Pebble test hands the CLI Pebble's issuing root only through
+`SSL_CERT_FILE` (`acme_ca_root` is the root of Pebble's API, not of what
+it issues), so varlatchd has to serve the intermediate. In the container
+(`VARLATCH_IMAGE`), `move` is
 refused with the manual steps (an archive, the new `public_url` in the
 mounted configuration and the container recreated, then `varlatchd admin
 public-url-changed` and `varlatch admin reenroll --all` in it). The
@@ -2387,7 +2413,8 @@ replacement of the `move` external suite: `daemon`'s
 `TestPublicHTTPSMoveAgainstPebble` (go.yml's Pebble step) and
 `TestMoveKeepsTheTailnetNode`, `TestMoveCommands`, `httpserver`'s
 `TestMoveReenrollsAtTheNewRelyingParty`, and the CLI's `TestMoveRefusals`,
-`TestMovedConfig` and `TestAdminReenroll`.
+`TestMovedConfig`, `TestAdminReenroll`, `TestCertificateFor` and
+`TestMoveWaitsForATrustedCertificate`.
 
 ### The tailnet listeners (step 4.13a)
 

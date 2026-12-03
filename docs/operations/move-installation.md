@@ -65,7 +65,18 @@ localhost installation needs one of them. The command:
    an ordinary archive, which later backups push out
    ([`backup_keep`](../self-hosting/configuration.md#backup_keep)).
 3. Writes the new address to `/etc/varlatch/varlatchd.conf`, and restarts
-   `varlatchd` with it.
+   `varlatchd` with it. With public HTTPS, it waits up to five minutes for
+   `varlatchd`'s own HTTPS listener (`listen_https`, on this host) to serve
+   a certificate for the new address that this host trusts: one that
+   chains to the host's system roots, or to the roots in
+   [`acme_ca_root`](../self-hosting/configuration.md#acme_ca_root) when
+   that is set (a private authority's, which the browsers that open the
+   installation trust as well). It checks only that listener: anything in
+   front of it, such as another public port forwarded to it, a CDN or a
+   proxy, is yours to check before the move goes on. With your own proxy
+   (the external ingress) there is no certificate check at all: make sure
+   the proxy serves the new address with a certificate browsers trust
+   before you move.
 4. Removes the passkeys of the old address, and ends every browser session.
 5. Prints one link per person, Installation Admins first, and waits until an
    Installation Admin has enrolled a passkey. With `--no-wait` it exits 75
@@ -89,7 +100,22 @@ A new link for a person revokes the unused one before it.
 Run `sudo varlatch move` again, without `--public-url`. The host records
 how far the move got, so a rerun takes no second archive, issues no new
 links, and never removes passkeys people already enrolled at the new
-address.
+address. Only one `varlatch move` (or `--abandon`) runs at a time: another
+one stops at once and changes nothing.
+
+A certificate this host does not trust stops the move before any passkey
+is removed: for example, one from Let's Encrypt's staging directory
+([`acme_ca`](../self-hosting/configuration.md#acme_ca)) for a trial run,
+which no browser trusts. The command names the certificate's issuer and
+why, and prints the command that starts the same move again. To move for
+real, give the move up (`sudo varlatch move --abandon`, below), set `acme_ca` to an authority browsers trust (or `acme_ca_root` for
+a private one), restart `varlatchd`, and run that command. An expired
+certificate may still be renewed: rerunning `sudo varlatch move` waits
+again.
+
+Before it removes the passkeys, the move also checks that the running
+`varlatchd` serves the new address on the ingress the move is for. If the
+configuration was changed in between, it stops and removes nothing.
 
 ## Going back
 
@@ -100,8 +126,12 @@ sudo varlatch move --abandon
 ```
 
 It puts the old address back in `varlatchd.conf`, restarts `varlatchd`, and
-says whether the old passkeys were already removed. If they were, restore
-the archive the move took. It prints the archive's path.
+prints the archive the move took and the command that restores it. When
+the move recorded that it removed the old passkeys, it says so; otherwise
+it says "if they were removed", since a move that stopped right after
+removing them has no record of it (you can tell by whether a passkey
+still signs in at the old address). If they were removed, restore that
+archive.
 [Close every way in](backup.md#keep-clients-away) first:
 
 ```sh

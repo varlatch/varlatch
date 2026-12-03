@@ -111,6 +111,13 @@ fixes.
   changed in Coolify can be set back by a push. Varlatch cannot make that
   safe: upgrade Coolify to v4.0.0 or later before changing exposure flags
   in Coolify.
+- `varlatchd admin public-url-changed` takes `--to`, `--ingress` and, on
+  the public ingress, `--listen-https`: with them it removes the old
+  passkeys only while the running `varlatchd` serves exactly that address,
+  ingress and HTTPS listener, and never offline. `varlatch move` always
+  passes them. `varlatchd admin move-facts` also reports the running
+  ingress and HTTPS listener, and it and `varlatchd admin config check`
+  report `publicUrlChangedGuard`.
 
 ### CLI
 
@@ -125,6 +132,23 @@ fixes.
   host name is printed in its ASCII (Punycode) form, the form the proxy
   matches, and `varlatch migrate`'s checks of the address ask for that same
   host.
+- `varlatch move` to the public ingress now waits until `varlatchd`'s own
+  HTTPS listener serves a certificate for the new address that this host
+  trusts (its system roots, plus `acme_ca_root` when set) before it
+  removes the old address's passkeys. Before, any certificate naming the
+  new address counted, so with a certificate browsers refuse (a staging
+  authority's, an expired or a self-signed one) the move removed the
+  passkeys and printed links that would not open. A certificate still
+  untrusted after five minutes now stops the move with its issuer, what to
+  fix and the command that starts the same move again, and the old
+  passkeys stay. What sits in front of the listener (a CDN, a proxy, the
+  external ingress) is not checked. The move also stops, removing
+  nothing, when the running `varlatchd` does not serve the move's address
+  on its ingress; a `varlatchd` too old to check that as it removes the
+  passkeys, or an `acme_ca_root` it cannot use, is refused before anything
+  changes. `varlatch move --abandon` always names the archive and its
+  restore command. Only one `varlatch move` or `--abandon` runs at a time,
+  and a rerun keeps the move's `--reenroll-hours`.
 
 ### Dashboard
 

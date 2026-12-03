@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"net"
@@ -82,6 +83,9 @@ type moveState struct {
 	// Config after it.
 	PreviousConfig string `json:"previousConfig"`
 	Config         string `json:"config"`
+	// ReenrollHours is the move's --reenroll-hours (0: the default), for
+	// a rerun's links and the command that starts the move again.
+	ReenrollHours int `json:"reenrollHours,omitempty"`
 }
 
 // confFacts are `varlatchd admin config check`'s answer.
@@ -91,10 +95,17 @@ type confFacts struct {
 	Listen      string  `json:"listen"`
 	ListenHTTPS *string `json:"listenHttps"`
 	Tailnet     bool    `json:"tailnet"`
+	// Guarded: this varlatchd's public-url-changed takes --to, --ingress
+	// and --listen-https, and refuses unless it runs with them.
+	Guarded bool `json:"publicUrlChangedGuard"`
 }
 
 type moveFacts struct {
-	PublicURL          *string `json:"publicUrl"`
+	PublicURL *string `json:"publicUrl"`
+	// Ingress, ListenHTTPS and Guarded are the running varlatchd's.
+	Ingress            string  `json:"ingress"`
+	ListenHTTPS        *string `json:"listenHttps"`
+	Guarded            bool    `json:"publicUrlChangedGuard"`
 	People             int     `json:"people"`
 	InstallationAdmins int     `json:"installationAdmins"`
 	AdminsWithPasskey  int     `json:"adminsWithPasskey"`
@@ -265,6 +276,15 @@ func moveCommand(r *Run) error {
 		}
 	}
 	m := &mover{r: r, config: config, journal: filepath.Join(filepath.Dir(config), moveJournal), hours: hours, wait: !parsed.Has("--no-wait")}
+	// One `varlatch move` at a time, --abandon included, for its whole run.
+	release, held, err := moveLock(m.journal + ".lock")
+	if err != nil {
+		return moveFail("cannot lock "+m.journal+".lock: "+err.Error()+"; run this as root (sudo varlatch move ...)", ExitConfig)
+	}
+	if !held {
+		return moveFail("another `varlatch move` is running for "+m.config+" (it holds "+m.journal+".lock): let it end, then run this again. Nothing changed.", ExitTempfail)
+	}
+	defer release()
 	state, err := m.readState()
 	if err != nil {
 		return err
@@ -296,6 +316,9 @@ type mover struct {
 	journal string
 	hours   int
 	wait    bool
+	// probed is the HTTPS listener whose certificate for the destination
+	// was trusted, which public-url-changed is told to expect.
+	probed string
 }
 
 func (m *mover) say(line string) error { return m.r.out(line + "\n") }
@@ -479,9 +502,17 @@ func (m *mover) start(parsed *ParsedOptions) (*moveState, error) {
 	if cur.PublicURL == nil {
 		return nil, moveFail(m.config+" sets no public_url yet: finish `varlatch setup` first.", ExitUsage)
 	}
+	// The varlatchd program, and the running daemon below, must check what
+	// they run with as they remove passkeys: before anything changes.
+	if !cur.Guarded {
+		return nil, moveFail("this varlatchd is older than this varlatch: it cannot check, as it removes the old passkeys, that it serves the new address. Install the same release of varlatch and varlatchd and restart varlatchd, then run this again. Nothing changed.", ExitFailure)
+	}
 	var facts moveFacts
 	if err := m.r.varlatchdJSON("varlatch move", []string{"admin", "move-facts"}, m.config, &facts); err != nil {
 		return nil, err
+	}
+	if !facts.Guarded {
+		return nil, moveFail("the running varlatchd is older than this varlatch: it cannot check, as it removes the old passkeys, that it serves the new address. Restart varlatchd (systemctl restart varlatchd.service) so it runs the installed release, then run this again. Nothing changed.", ExitFailure)
 	}
 	if facts.PublicURL == nil || *facts.PublicURL != *cur.PublicURL {
 		return nil, moveFail(m.config+" names "+*cur.PublicURL+", but varlatchd runs with another address: restart varlatchd before moving. Nothing changed.", ExitUsage)
@@ -502,6 +533,11 @@ func (m *mover) start(parsed *ParsedOptions) (*moveState, error) {
 	}
 	if next.PublicURL == nil || *next.PublicURL != to || next.Ingress != toIngress {
 		return nil, moveFail("the new configuration would not serve "+to+" on the "+toIngress+" ingress; nothing changed", ExitFailure)
+	}
+	if toIngress == "public" {
+		if _, err := trustedRoots(candidate); err != nil {
+			return nil, moveFail(err.Error()+". Nothing changed.", ExitConfig)
+		}
 	}
 
 	for _, line := range movePlan(*cur.PublicURL, cur.Ingress, to, toIngress, facts) {
@@ -540,7 +576,7 @@ func (m *mover) start(parsed *ParsedOptions) (*moveState, error) {
 	}
 	state := &moveState{
 		From: *cur.PublicURL, FromIngress: cur.Ingress, To: to, ToIngress: toIngress, Archive: archive.Path,
-		StartedAt: time.Now().UTC().Format(time.RFC3339), PreviousConfig: string(text), Config: candidate,
+		StartedAt: time.Now().UTC().Format(time.RFC3339), PreviousConfig: string(text), Config: candidate, ReenrollHours: m.hours,
 	}
 	if err := m.writeState(state); err != nil {
 		return nil, err
@@ -551,7 +587,7 @@ func (m *mover) start(parsed *ParsedOptions) (*moveState, error) {
 	if err := m.say("  ✓ " + m.config + " names " + to); err != nil {
 		return nil, err
 	}
-	return state, m.restart()
+	return state, m.restart(state)
 }
 
 // movePlan is what the operator reads before confirming.
@@ -598,6 +634,9 @@ func (m *mover) resume(s *moveState, parsed *ParsedOptions) error {
 	if i := parsed.Values["--ingress"]; i != "" && i != s.ToIngress {
 		return moveFail("the move in progress goes to the "+s.ToIngress+" ingress, not "+i+".", ExitUsage)
 	}
+	if m.hours == 0 {
+		m.hours = s.ReenrollHours
+	}
 	text, err := os.ReadFile(m.config)
 	if err != nil {
 		return moveFail("cannot read "+m.config+": "+err.Error()+"; run this as root (sudo varlatch move ...)", ExitConfig)
@@ -605,11 +644,16 @@ func (m *mover) resume(s *moveState, parsed *ParsedOptions) error {
 	if err := m.say("Resuming the move from " + s.From + " to " + s.To + " (archive " + Printable(s.Archive) + ")."); err != nil {
 		return err
 	}
+	if s.ToIngress == "public" {
+		if _, err := trustedRoots(s.Config); err != nil {
+			return m.rootsFail(err)
+		}
+	}
 	switch string(text) {
 	case s.Config:
 		// varlatchd already runs with it: no second restart.
 		if m.servesNewAddress(s.To) {
-			return m.awaitServing()
+			return m.awaitServing(s)
 		}
 	case s.PreviousConfig:
 		// Stopped between the journal and the configuration.
@@ -619,12 +663,13 @@ func (m *mover) resume(s *moveState, parsed *ParsedOptions) error {
 	default:
 		return moveFail(m.config+" changed since the move began. Put back what the move wrote (in "+m.journal+", \"config\"), or give the move up with `varlatch move --abandon`.", ExitUsage)
 	}
-	return m.restart()
+	return m.restart(s)
 }
 
 // restart restarts varlatchd.service and waits for it to answer on its
-// plain listener with the new configuration's address.
-func (m *mover) restart() error {
+// plain listener with the new configuration's address (awaitServing; s
+// is nil when the move is being given up).
+func (m *mover) restart(s *moveState) error {
 	if err := m.say("Restarting varlatchd ..."); err != nil {
 		return err
 	}
@@ -645,7 +690,7 @@ func (m *mover) restart() error {
 		}
 		return moveFail("systemctl restart varlatchd.service failed; fix it, then rerun `varlatch move` (the move is recorded in "+m.journal+")", ExitFailure)
 	}
-	return m.awaitServing()
+	return m.awaitServing(s)
 }
 
 // servesNewAddress is whether a varlatchd answers on the plain listener
@@ -663,8 +708,15 @@ func (m *mover) servesNewAddress(to string) bool {
 }
 
 // awaitServing waits for varlatchd to answer on its plain listener and,
-// on the public ingress, to serve a certificate for the new name.
-func (m *mover) awaitServing() error {
+// on the public ingress, to serve a certificate for the new name that this
+// host trusts (trustedRoots): the old address's passkeys are removed only
+// after that. s is the open move: the running varlatchd must serve its
+// destination on its ingress (bound), and the certificate checked is for
+// the journal's host, on the running varlatchd's HTTPS listener. s is nil
+// when the move is being given up: nothing follows, so the configuration
+// file says what to look at, and a certificate this host does not trust is
+// reported and accepted.
+func (m *mover) awaitServing(s *moveState) error {
 	f, err := m.facts(m.config)
 	if err != nil {
 		return err
@@ -675,20 +727,119 @@ func (m *mover) awaitServing() error {
 	if err := m.say("  ✓ varlatchd answers"); err != nil {
 		return err
 	}
-	if f.Ingress == "public" && f.ListenHTTPS != nil {
-		host := strings.TrimPrefix(*f.PublicURL, "https://")
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		var issuer string
-		if err := waitFor(moveCertTimeout, func() bool { issuer = certificateFor(*f.ListenHTTPS, host); return issuer != "" }); err != nil {
-			return moveFail("no HTTPS certificate for "+host+" within "+moveCertTimeout.String()+": check that the name points at this host and that ports 80 and 443 reach it, then rerun `varlatch move`", ExitUnavailable)
-		}
-		if err := m.say("  ✓ HTTPS certificate for " + host + " (issued by " + Printable(issuer) + ")"); err != nil {
+	publicURL, ingress, listenHTTPS, config := f.PublicURL, f.Ingress, f.ListenHTTPS, ""
+	if s != nil {
+		running, err := m.bound(s)
+		if err != nil {
 			return err
 		}
+		publicURL, ingress, listenHTTPS, config = &s.To, s.ToIngress, running.ListenHTTPS, s.Config
+	} else if raw, err := os.ReadFile(m.config); err == nil {
+		config = string(raw)
 	}
-	return nil
+	if ingress != "public" || listenHTTPS == nil || publicURL == nil {
+		return nil
+	}
+	host := strings.TrimPrefix(*publicURL, "https://")
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	roots, err := trustedRoots(config)
+	if err != nil {
+		if s != nil {
+			return m.rootsFail(err)
+		}
+		roots = nil // given up: the system's roots, only for what is reported
+	}
+	// Polled until the deadline even while an untrusted certificate is
+	// served: a renewal can replace an expired one.
+	var seen certificate
+	done := func() bool {
+		seen = certificateFor(*listenHTTPS, host, roots)
+		return seen.state == certTrusted || s == nil && seen.state == certUntrusted
+	}
+	if err := waitFor(moveCertTimeout, done); err != nil {
+		if seen.state != certUntrusted {
+			return moveFail("no HTTPS certificate for "+host+" within "+moveCertTimeout.String()+": check that the name points at this host and that ports 80 and 443 reach it, then rerun `varlatch move`", ExitUnavailable)
+		}
+		untrusted := "the HTTPS certificate for " + host + " is issued by " + Printable(seen.issuer) + ", which this host does not trust (" + Printable(seen.reason) + "), so browsers would refuse it"
+		if s.PasskeysRetiredAt != "" {
+			return moveFail(untrusted+". The move had already removed the old address's passkeys, so the re-enrollment links open only once browsers trust the certificate: rerun `varlatch move` to wait again.", ExitUnavailable)
+		}
+		return moveFail(untrusted+"; this run removed no passkeys. "+
+			"With a staging certificate authority (a trial run) that is expected. To move for real, give this move up with `varlatch move --abandon"+m.configFlag()+"` (back to the old address), "+
+			"set acme_ca in "+m.config+" to an authority browsers trust (or acme_ca_root to a private authority's roots), restart varlatchd, and run `"+m.moveAgain(s)+"` again. "+
+			"A certificate that is only expired may still be renewed: rerun `varlatch move` to wait again.", ExitUnavailable)
+	}
+	if s != nil {
+		m.probed = *listenHTTPS
+	}
+	if seen.state == certUntrusted {
+		return m.say("  ! HTTPS certificate for " + host + " issued by " + Printable(seen.issuer) + ", which this host does not trust (" + Printable(seen.reason) + "): browsers will refuse it")
+	}
+	return m.say("  ✓ HTTPS certificate for " + host + " (issued by " + Printable(seen.issuer) + ")")
+}
+
+// bound is the running varlatchd's move-facts, refused unless it serves
+// the move's destination on the move's ingress: what the journal says,
+// not what the configuration file says now. Checked before the
+// certificate and again before the old passkeys are removed, for a clear
+// message; the guard itself is varlatchd's (public-url-changed --to).
+func (m *mover) bound(s *moveState) (moveFacts, error) {
+	var f moveFacts
+	if err := m.r.varlatchdJSON("varlatch move", []string{"admin", "move-facts"}, m.config, &f); err != nil {
+		return f, err
+	}
+	if !f.Guarded || f.Ingress == "" {
+		return f, moveFail("the running varlatchd is older than this varlatch: restart varlatchd (systemctl restart varlatchd.service) so it runs the installed release, then rerun `varlatch move`.", ExitFailure)
+	}
+	if f.PublicURL == nil || *f.PublicURL != s.To || f.Ingress != s.ToIngress || s.ToIngress == "public" && f.ListenHTTPS == nil {
+		runs := "no public_url"
+		if f.PublicURL != nil {
+			runs = Printable(*f.PublicURL)
+		}
+		removed := "this run removed no passkeys"
+		if s.PasskeysRetiredAt != "" {
+			removed = "the move had already removed the old address's passkeys"
+		}
+		return f, moveFail("varlatchd runs with "+runs+" ("+Printable(f.Ingress)+" ingress), not the move's destination, "+s.To+" ("+s.ToIngress+" ingress); "+removed+". "+
+			"Put back the configuration the move wrote (in "+m.journal+", \"config\") and restart varlatchd, then rerun `varlatch move`; or give the move up with `varlatch move --abandon"+m.configFlag()+"`.", ExitUsage)
+	}
+	return f, nil
+}
+
+// configFlag is " --config <file>" when the configuration is not the
+// default one, for a command to suggest.
+func (m *mover) configFlag() string {
+	if m.config == defaultConfig {
+		return ""
+	}
+	return " --config " + shellWord(m.config)
+}
+
+// moveAgain is the command that starts the move s again from the old
+// address: its destination, its ingress, on the public ingress its HTTPS
+// listener, its links' lifetime, and the configuration file (--yes and
+// --no-wait are left to whoever runs it).
+func (m *mover) moveAgain(s *moveState) string {
+	cmd := "varlatch move --public-url " + shellWord(s.To) + " --ingress " + s.ToIngress
+	if s.ToIngress == "public" {
+		lines := strings.Split(s.Config, "\n")
+		if i := confLine(lines, "listen_https"); i >= 0 {
+			if _, v, _ := strings.Cut(lines[i], "="); strings.TrimSpace(v) != "" {
+				cmd += " --listen-https " + shellWord(strings.TrimSpace(v))
+			}
+		}
+	}
+	if s.ReenrollHours > 0 {
+		cmd += " --reenroll-hours " + strconv.Itoa(s.ReenrollHours)
+	}
+	return cmd + m.configFlag()
+}
+
+// rootsFail ends an open move whose acme_ca_root is unusable.
+func (m *mover) rootsFail(err error) error {
+	return moveFail(err.Error()+"; fix it, then rerun `varlatch move` (the move is recorded in "+m.journal+")", ExitConfig)
 }
 
 // finish removes the old address's passkeys (once), prints the
@@ -696,11 +847,24 @@ func (m *mover) awaitServing() error {
 // and closes the move.
 func (m *mover) finish(s *moveState) error {
 	if s.PasskeysRetiredAt == "" {
+		if _, err := m.bound(s); err != nil {
+			return err
+		}
 		var done struct {
 			PasskeysRemoved int `json:"passkeysRemoved"`
 			SessionsEnded   int `json:"sessionsEnded"`
 		}
-		answer, said, code, err := m.r.varlatchd("varlatch move", []string{"admin", "public-url-changed", "--from", s.From}, m.config)
+		// varlatchd removes them only while it runs with what was checked:
+		// the destination, its ingress, and the HTTPS listener whose
+		// certificate was trusted.
+		args := []string{"admin", "public-url-changed", "--from", s.From, "--to", s.To, "--ingress", s.ToIngress}
+		if s.ToIngress == "public" {
+			if m.probed == "" {
+				return moveFail("no certificate was checked for "+s.To+"; rerun `varlatch move`", ExitFailure)
+			}
+			args = append(args, "--listen-https", m.probed)
+		}
+		answer, said, code, err := m.r.varlatchd("varlatch move", args, m.config)
 		if err != nil {
 			return err
 		}
@@ -794,13 +958,19 @@ func (m *mover) abandon(s *moveState) error {
 	if err := m.say("The move to " + s.To + " is given up: " + m.config + " names " + s.From + " again."); err != nil {
 		return err
 	}
-	if s.PasskeysRetiredAt != "" {
-		if err := m.say("The passkeys of " + s.From + " were removed at " + s.PasskeysRetiredAt + ". To get them back, restore the archive the move took, " +
-			Printable(s.Archive) + ": `varlatch admin backup restore --in " + Printable(s.Archive) + "` with varlatchd stopped (docs/operations/backup.md)."); err != nil {
+	// varlatchd removes the passkeys before the journal can record it, so
+	// a journal without the record cannot tell they were kept.
+	if s.Archive != "" {
+		restore := "the archive the move took, " + Printable(s.Archive) + ": `" + Printable("varlatch admin backup restore --in "+shellWord(s.Archive)+m.configFlag()) + "` with varlatchd stopped (docs/operations/backup.md)."
+		said := "If the passkeys of " + s.From + " were removed (a move that stopped right after removing them leaves no record), restore " + restore
+		if s.PasskeysRetiredAt != "" {
+			said = "The passkeys of " + s.From + " were removed at " + s.PasskeysRetiredAt + ". To get them back, restore " + restore
+		}
+		if err := m.say(said); err != nil {
 			return err
 		}
 	}
-	return m.restart()
+	return m.restart(nil)
 }
 
 // waitFor polls ok every movePoll until it holds or timeout passes.
@@ -842,25 +1012,100 @@ func readyz(listen string) bool {
 	return res.StatusCode == http.StatusOK
 }
 
-// certificateFor is the issuer of the certificate varlatchd's HTTPS
-// listener serves for host, "" while it serves none. Whether a browser
-// trusts it is the CA's: only that it names host is checked here.
-func certificateFor(listenHTTPS, host string) string {
-	d := &net.Dialer{Timeout: 3 * time.Second}
-	conn, err := tls.DialWithDialer(d, "tcp", local(listenHTTPS), &tls.Config{ServerName: host, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12})
+// What varlatchd's HTTPS listener serves for a host.
+const (
+	certNone      = iota // no certificate for the host (yet)
+	certTrusted          // one for the host that verifies as a browser's would
+	certUntrusted        // one for the host that does not verify
+)
+
+type certificate struct {
+	state  int
+	issuer string // the certificate's issuer, when one for the host is served
+	reason string // why it does not verify (certUntrusted)
+}
+
+// moveSystemRoots is the host's trusted roots; a variable for the tests,
+// which never use the real system store.
+var moveSystemRoots = x509.SystemCertPool
+
+// trustedRoots are the roots a certificate for the new name has to chain
+// to: the host's system roots, plus acme_ca_root's when the configuration
+// text sets it. A private authority's root counts because an operator who
+// runs one has set up the browsers that open the installation to trust
+// it. The path is read as varlatchd reads it (trimmed, cleaned, absolute).
+// An acme_ca_root that cannot be read, or holds no certificate, is an
+// error, never the system roots alone.
+func trustedRoots(config string) (*x509.CertPool, error) {
+	roots, err := moveSystemRoots()
+	if err != nil || roots == nil {
+		roots = x509.NewCertPool()
+	}
+	lines := strings.Split(config, "\n")
+	i := confLine(lines, "acme_ca_root")
+	if i < 0 {
+		return roots, nil
+	}
+	_, path, _ := strings.Cut(lines[i], "=")
+	if path = strings.TrimSpace(path); path == "" {
+		return roots, nil
+	}
+	if !filepath.IsAbs(path) {
+		return nil, errors.New("acme_ca_root " + Printable(path) + " is not an absolute path")
+	}
+	path = filepath.Clean(path)
+	pem, err := os.ReadFile(path)
 	if err != nil {
-		return ""
+		return nil, errors.New("cannot read acme_ca_root " + Printable(path) + " (the private authority's roots the new certificate may chain to): " + Printable(err.Error()))
 	}
-	defer conn.Close()
-	certs := conn.ConnectionState().PeerCertificates
-	if len(certs) == 0 || certs[0].VerifyHostname(host) != nil {
-		return ""
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, errors.New("acme_ca_root " + Printable(path) + " holds no PEM certificate")
 	}
-	issuer := certs[0].Issuer.CommonName
-	if issuer == "" {
-		issuer = certs[0].Issuer.String()
+	return roots, nil
+}
+
+// certificateFor is what varlatchd's HTTPS listener serves for host:
+// nothing yet, or a certificate naming host that verifies against roots
+// now (as a browser on this host would check it), or one naming host that
+// does not, with its issuer and why. A certificate for another name is
+// nothing.
+func certificateFor(listenHTTPS, host string, roots *x509.CertPool) certificate {
+	d := &net.Dialer{Timeout: 3 * time.Second}
+	conn, err := tls.DialWithDialer(d, "tcp", local(listenHTTPS), &tls.Config{ServerName: host, RootCAs: roots, MinVersion: tls.VersionTLS12})
+	if err == nil {
+		defer conn.Close()
+		certs := conn.ConnectionState().PeerCertificates
+		if len(certs) == 0 {
+			return certificate{state: certNone}
+		}
+		return certificate{state: certTrusted, issuer: issuerOf(certs[0])}
 	}
-	return issuer
+	var failed *tls.CertificateVerificationError
+	if !errors.As(err, &failed) || len(failed.UnverifiedCertificates) == 0 {
+		return certificate{state: certNone}
+	}
+	leaf := failed.UnverifiedCertificates[0]
+	if leaf.VerifyHostname(host) != nil {
+		return certificate{state: certNone}
+	}
+	reason := failed.Err.Error()
+	var unknown x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	switch {
+	case errors.As(failed.Err, &unknown):
+		reason = "unknown authority"
+	case errors.As(failed.Err, &invalid) && invalid.Reason == x509.Expired:
+		reason = "expired or not yet valid"
+	}
+	return certificate{state: certUntrusted, issuer: issuerOf(leaf), reason: reason}
+}
+
+// issuerOf is a certificate's issuer, by its common name when it has one.
+func issuerOf(c *x509.Certificate) string {
+	if c.Issuer.CommonName != "" {
+		return c.Issuer.CommonName
+	}
+	return c.Issuer.String()
 }
 
 // locateProgram is a program on PATH; as root, one only root can change

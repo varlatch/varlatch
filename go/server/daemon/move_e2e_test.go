@@ -77,8 +77,14 @@ func moveBinaries(t *testing.T) string {
 // time the CLI's systemctl asks: its exit status and output.
 func runMoveCLI(t *testing.T, bin string, restart func(), args ...string) (int, string) {
 	t.Helper()
+	return runMoveCLIWith(t, bin, nil, restart, args...)
+}
+
+// runMoveCLIWith is runMoveCLI with env added to the CLI's environment.
+func runMoveCLIWith(t *testing.T, bin string, env []string, restart func(), args ...string) (int, string) {
+	t.Helper()
 	cmd := exec.Command(filepath.Join(bin, "varlatch"), append([]string{"move"}, args...)...)
-	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "VARLATCH_ASSISTED=0"}
+	cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "VARLATCH_ASSISTED=0"}, env...)
 	out := &syncBuffer{}
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
@@ -240,7 +246,17 @@ func TestPublicHTTPSMoveAgainstPebble(t *testing.T) {
 	admin := old.enroll(t, m[1], authtest.New(t))
 	restart := func() { r.stop(t); r = startWith(t, in, h) }
 
-	code, out = runMoveCLI(t, bin, restart, "--public-url", "https://"+newHost+":5001", "--yes", "--no-wait", "--config", in.conf)
+	// The CLI waits for a certificate this host trusts: Pebble's issuing
+	// root is not acme_ca_root (that is the root of Pebble's own API), so
+	// the CLI gets it as a system root would be added, through
+	// SSL_CERT_FILE. The root only: varlatchd has to serve the
+	// intermediate, as browsers need it.
+	issuing := filepath.Join(t.TempDir(), "pebble-roots.pem")
+	if err := os.WriteFile(issuing, pebbleRootsPEM(t, rootFile, "/roots/0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trust := []string{"SSL_CERT_FILE=" + issuing}
+	code, out = runMoveCLIWith(t, bin, trust, restart, "--public-url", "https://"+newHost+":5001", "--yes", "--no-wait", "--config", in.conf)
 	for _, want := range []string{
 		"Move https://" + oldHost + ":5001 (public ingress) to https://" + newHost + ":5001 (public ingress).",
 		"  ✓ archive ", "made and verified",
@@ -278,7 +294,7 @@ func TestPublicHTTPSMoveAgainstPebble(t *testing.T) {
 	if id := newHTTPSBrowser(roots, newHost).enroll(t, links[0][1], authtest.New(t)); id != admin {
 		t.Fatalf("re-enrolled as %s, not %s", id, admin)
 	}
-	code, out = runMoveCLI(t, bin, restart, "--config", in.conf)
+	code, out = runMoveCLIWith(t, bin, trust, restart, "--config", in.conf)
 	if code != 0 || !strings.Contains(out, "Moved: https://"+oldHost+":5001 → https://"+newHost+":5001.") || strings.Contains(out, "vlt_reenroll_") {
 		t.Fatalf("the rerun: %d\n%s", code, out)
 	}
