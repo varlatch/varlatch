@@ -2378,7 +2378,15 @@ only, through the fail-safe's one exception for them
 (`showReenrollLinks`, beside `invite`'s link): never to the journal, a log,
 an audit event or `--json`. Assisted mode refuses `move` and `admin
 reenroll` (78): a coding agent reads the output, and a link adds a passkey
-to a person's identity. In the container (`VARLATCH_IMAGE`), `move` is
+to a person's identity. Before it removes the old address's passkeys,
+`move` waits (on the public ingress) for a certificate for the new name
+that verifies as a browser's would on this host: the system roots plus
+`acme_ca_root`'s (`certificateFor`, no `InsecureSkipVerify`); one served
+but untrusted at the deadline (a staging authority's) ends the move with
+its issuer and reason, the journal kept. The Pebble test hands the CLI
+Pebble's issuing roots through `SSL_CERT_FILE` (`acme_ca_root` is the
+root of Pebble's API, not of what it issues). In the container
+(`VARLATCH_IMAGE`), `move` is
 refused with the manual steps (an archive, the new `public_url` in the
 mounted configuration and the container recreated, then `varlatchd admin
 public-url-changed` and `varlatch admin reenroll --all` in it). The
@@ -2386,7 +2394,8 @@ replacement of the `move` external suite: `daemon`'s
 `TestPublicHTTPSMoveAgainstPebble` (go.yml's Pebble step) and
 `TestMoveKeepsTheTailnetNode`, `TestMoveCommands`, `httpserver`'s
 `TestMoveReenrollsAtTheNewRelyingParty`, and the CLI's `TestMoveRefusals`,
-`TestMovedConfig` and `TestAdminReenroll`.
+`TestMovedConfig`, `TestAdminReenroll`, `TestCertificateFor` and
+`TestMoveWaitsForATrustedCertificate`.
 
 ### The tailnet listeners (step 4.13a)
 

@@ -138,12 +138,14 @@ notices to.
 With `listen_https`: the ACME directory. The default is Let's Encrypt,
 `https://acme-v02.api.letsencrypt.org/directory`. For a trial run, use its
 staging directory, `https://acme-staging-v02.api.letsencrypt.org/directory`,
-whose certificates no browser trusts.
+whose certificates no browser trusts: `varlatch move` stops at such a
+certificate, before it removes any passkey.
 
 ### `acme_ca_root`
 
 With `listen_https`: an absolute path to a PEM file of roots trusted for a
-private authority's own API.
+private authority's own API. `varlatch move` also accepts a certificate
+for the new address that chains to these roots.
 
 ## Data
 

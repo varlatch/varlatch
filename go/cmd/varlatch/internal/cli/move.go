@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"net"
@@ -551,7 +552,7 @@ func (m *mover) start(parsed *ParsedOptions) (*moveState, error) {
 	if err := m.say("  ✓ " + m.config + " names " + to); err != nil {
 		return nil, err
 	}
-	return state, m.restart()
+	return state, m.restart(state)
 }
 
 // movePlan is what the operator reads before confirming.
@@ -609,7 +610,7 @@ func (m *mover) resume(s *moveState, parsed *ParsedOptions) error {
 	case s.Config:
 		// varlatchd already runs with it: no second restart.
 		if m.servesNewAddress(s.To) {
-			return m.awaitServing()
+			return m.awaitServing(s)
 		}
 	case s.PreviousConfig:
 		// Stopped between the journal and the configuration.
@@ -619,12 +620,13 @@ func (m *mover) resume(s *moveState, parsed *ParsedOptions) error {
 	default:
 		return moveFail(m.config+" changed since the move began. Put back what the move wrote (in "+m.journal+", \"config\"), or give the move up with `varlatch move --abandon`.", ExitUsage)
 	}
-	return m.restart()
+	return m.restart(s)
 }
 
 // restart restarts varlatchd.service and waits for it to answer on its
-// plain listener with the new configuration's address.
-func (m *mover) restart() error {
+// plain listener with the new configuration's address (awaitServing; s
+// is nil when the move is being given up).
+func (m *mover) restart(s *moveState) error {
 	if err := m.say("Restarting varlatchd ..."); err != nil {
 		return err
 	}
@@ -645,7 +647,7 @@ func (m *mover) restart() error {
 		}
 		return moveFail("systemctl restart varlatchd.service failed; fix it, then rerun `varlatch move` (the move is recorded in "+m.journal+")", ExitFailure)
 	}
-	return m.awaitServing()
+	return m.awaitServing(s)
 }
 
 // servesNewAddress is whether a varlatchd answers on the plain listener
@@ -663,8 +665,12 @@ func (m *mover) servesNewAddress(to string) bool {
 }
 
 // awaitServing waits for varlatchd to answer on its plain listener and,
-// on the public ingress, to serve a certificate for the new name.
-func (m *mover) awaitServing() error {
+// on the public ingress, to serve a certificate for the new name that this
+// host trusts (trustedRoots): the old address's passkeys are removed only
+// after that. s is the open move; nil when the move is being given up,
+// where nothing follows, so a certificate this host does not trust is
+// reported and accepted.
+func (m *mover) awaitServing(s *moveState) error {
 	f, err := m.facts(m.config)
 	if err != nil {
 		return err
@@ -675,20 +681,44 @@ func (m *mover) awaitServing() error {
 	if err := m.say("  ✓ varlatchd answers"); err != nil {
 		return err
 	}
-	if f.Ingress == "public" && f.ListenHTTPS != nil {
-		host := strings.TrimPrefix(*f.PublicURL, "https://")
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		var issuer string
-		if err := waitFor(moveCertTimeout, func() bool { issuer = certificateFor(*f.ListenHTTPS, host); return issuer != "" }); err != nil {
-			return moveFail("no HTTPS certificate for "+host+" within "+moveCertTimeout.String()+": check that the name points at this host and that ports 80 and 443 reach it, then rerun `varlatch move`", ExitUnavailable)
-		}
-		if err := m.say("  ✓ HTTPS certificate for " + host + " (issued by " + Printable(issuer) + ")"); err != nil {
+	if f.Ingress != "public" || f.ListenHTTPS == nil {
+		return nil
+	}
+	host := strings.TrimPrefix(*f.PublicURL, "https://")
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	roots, err := m.trustedRoots()
+	if err != nil {
+		if s != nil {
 			return err
 		}
+		roots = nil // given up: the system's roots, only for what is reported
 	}
-	return nil
+	// Polled until the deadline even while an untrusted certificate is
+	// served: a renewal can replace an expired one.
+	var seen certificate
+	done := func() bool {
+		seen = certificateFor(*f.ListenHTTPS, host, roots)
+		return seen.state == certTrusted || s == nil && seen.state == certUntrusted
+	}
+	if err := waitFor(moveCertTimeout, done); err != nil {
+		if seen.state != certUntrusted {
+			return moveFail("no HTTPS certificate for "+host+" within "+moveCertTimeout.String()+": check that the name points at this host and that ports 80 and 443 reach it, then rerun `varlatch move`", ExitUnavailable)
+		}
+		untrusted := "the HTTPS certificate for " + host + " is issued by " + Printable(seen.issuer) + ", which this host does not trust (" + Printable(seen.reason) + "), so browsers would refuse it"
+		if s.PasskeysRetiredAt != "" {
+			return moveFail(untrusted+". The move had already removed the old address's passkeys, so the re-enrollment links open only once browsers trust the certificate: rerun `varlatch move` to wait again.", ExitUnavailable)
+		}
+		return moveFail(untrusted+"; the passkeys of the old address were NOT removed. "+
+			"With a staging certificate authority (a trial run) that is expected. To move for real, give this move up with `varlatch move --abandon` (back to the old address, nothing lost), "+
+			"set acme_ca in "+m.config+" to an authority browsers trust (or acme_ca_root to a private authority's roots), restart varlatchd, and run `varlatch move --public-url "+s.To+"` again. "+
+			"A certificate that is only expired may still be renewed: rerun `varlatch move` to wait again.", ExitUnavailable)
+	}
+	if seen.state == certUntrusted {
+		return m.say("  ! HTTPS certificate for " + host + " issued by " + Printable(seen.issuer) + ", which this host does not trust (" + Printable(seen.reason) + "): browsers will refuse it")
+	}
+	return m.say("  ✓ HTTPS certificate for " + host + " (issued by " + Printable(seen.issuer) + ")")
 }
 
 // finish removes the old address's passkeys (once), prints the
@@ -800,7 +830,7 @@ func (m *mover) abandon(s *moveState) error {
 			return err
 		}
 	}
-	return m.restart()
+	return m.restart(nil)
 }
 
 // waitFor polls ok every movePoll until it holds or timeout passes.
@@ -842,25 +872,99 @@ func readyz(listen string) bool {
 	return res.StatusCode == http.StatusOK
 }
 
-// certificateFor is the issuer of the certificate varlatchd's HTTPS
-// listener serves for host, "" while it serves none. Whether a browser
-// trusts it is the CA's: only that it names host is checked here.
-func certificateFor(listenHTTPS, host string) string {
-	d := &net.Dialer{Timeout: 3 * time.Second}
-	conn, err := tls.DialWithDialer(d, "tcp", local(listenHTTPS), &tls.Config{ServerName: host, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12})
+// What varlatchd's HTTPS listener serves for a host.
+const (
+	certNone      = iota // no certificate for the host (yet)
+	certTrusted          // one for the host that verifies as a browser's would
+	certUntrusted        // one for the host that does not verify
+)
+
+type certificate struct {
+	state  int
+	issuer string // the certificate's issuer, when one for the host is served
+	reason string // why it does not verify (certUntrusted)
+}
+
+// moveSystemRoots is the host's trusted roots; a variable for the tests,
+// which never use the real system store.
+var moveSystemRoots = x509.SystemCertPool
+
+// trustedRoots are the roots a certificate for the new name has to chain
+// to: the host's system roots, plus acme_ca_root's when the configuration
+// sets it. A private authority's root counts because an operator who runs
+// one has set up the browsers that open the installation to trust it. An
+// acme_ca_root that cannot be read, or holds no certificate, is an error,
+// never the system roots alone.
+func (m *mover) trustedRoots() (*x509.CertPool, error) {
+	roots, err := moveSystemRoots()
+	if err != nil || roots == nil {
+		roots = x509.NewCertPool()
+	}
+	text, err := os.ReadFile(m.config)
 	if err != nil {
-		return ""
+		return nil, moveFail("cannot read "+m.config+": "+err.Error()+"; run this as root (sudo varlatch move ...)", ExitConfig)
 	}
-	defer conn.Close()
-	certs := conn.ConnectionState().PeerCertificates
-	if len(certs) == 0 || certs[0].VerifyHostname(host) != nil {
-		return ""
+	lines := strings.Split(string(text), "\n")
+	i := confLine(lines, "acme_ca_root")
+	if i < 0 {
+		return roots, nil
 	}
-	issuer := certs[0].Issuer.CommonName
-	if issuer == "" {
-		issuer = certs[0].Issuer.String()
+	_, path, _ := strings.Cut(lines[i], "=")
+	if path = strings.TrimSpace(path); path == "" {
+		return roots, nil
 	}
-	return issuer
+	pem, err := os.ReadFile(path)
+	if err != nil {
+		return nil, moveFail("cannot read acme_ca_root "+Printable(path)+" (the private authority's roots the new certificate may chain to): "+Printable(err.Error())+"; fix it, then rerun `varlatch move` (the move is recorded in "+m.journal+")", ExitConfig)
+	}
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, moveFail("acme_ca_root "+Printable(path)+" holds no PEM certificate; fix it, then rerun `varlatch move` (the move is recorded in "+m.journal+")", ExitConfig)
+	}
+	return roots, nil
+}
+
+// certificateFor is what varlatchd's HTTPS listener serves for host:
+// nothing yet, or a certificate naming host that verifies against roots
+// now (as a browser on this host would check it), or one naming host that
+// does not, with its issuer and why. A certificate for another name is
+// nothing.
+func certificateFor(listenHTTPS, host string, roots *x509.CertPool) certificate {
+	d := &net.Dialer{Timeout: 3 * time.Second}
+	conn, err := tls.DialWithDialer(d, "tcp", local(listenHTTPS), &tls.Config{ServerName: host, RootCAs: roots, MinVersion: tls.VersionTLS12})
+	if err == nil {
+		defer conn.Close()
+		certs := conn.ConnectionState().PeerCertificates
+		if len(certs) == 0 {
+			return certificate{state: certNone}
+		}
+		return certificate{state: certTrusted, issuer: issuerOf(certs[0])}
+	}
+	var failed *tls.CertificateVerificationError
+	if !errors.As(err, &failed) || len(failed.UnverifiedCertificates) == 0 {
+		return certificate{state: certNone}
+	}
+	leaf := failed.UnverifiedCertificates[0]
+	if leaf.VerifyHostname(host) != nil {
+		return certificate{state: certNone}
+	}
+	reason := failed.Err.Error()
+	var unknown x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	switch {
+	case errors.As(failed.Err, &unknown):
+		reason = "unknown authority"
+	case errors.As(failed.Err, &invalid) && invalid.Reason == x509.Expired:
+		reason = "expired or not yet valid"
+	}
+	return certificate{state: certUntrusted, issuer: issuerOf(leaf), reason: reason}
+}
+
+// issuerOf is a certificate's issuer, by its common name when it has one.
+func issuerOf(c *x509.Certificate) string {
+	if c.Issuer.CommonName != "" {
+		return c.Issuer.CommonName
+	}
+	return c.Issuer.String()
 }
 
 // locateProgram is a program on PATH; as root, one only root can change

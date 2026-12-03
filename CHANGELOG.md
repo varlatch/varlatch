@@ -86,6 +86,15 @@ fixes.
   host name is printed in its ASCII (Punycode) form, the form the proxy
   matches, and `varlatch migrate`'s checks of the address ask for that same
   host.
+- `varlatch move` on the public ingress now waits for a certificate for
+  the new address that this host trusts (its system roots, plus
+  `acme_ca_root` when set) before it removes the old address's passkeys.
+  Before, any certificate naming the new address counted, so with a
+  certificate browsers refuse (a staging authority's, an expired or a
+  self-signed one) the move removed the passkeys and printed links that
+  would not open. A certificate still untrusted after five minutes now
+  stops the move with its issuer and what to fix, and the old passkeys
+  stay.
 
 ## 0.56.0 (2026-12-03)
 

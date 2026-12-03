@@ -67,6 +67,15 @@ func pebbleDaemon(t *testing.T, host, redirect, extra string) (*running, install
 // (trusted through rootFile, its API's own root).
 func pebbleRoots(t *testing.T, rootFile string) *x509.CertPool {
 	t.Helper()
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(pebbleRootsPEM(t, rootFile))
+	return roots
+}
+
+// pebbleRootsPEM is Pebble's issuing root and intermediate, as PEM, from
+// its management API (rootFile is the root of Pebble's own API).
+func pebbleRootsPEM(t *testing.T, rootFile string) []byte {
+	t.Helper()
 	apiPEM, err := os.ReadFile(rootFile)
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +83,7 @@ func pebbleRoots(t *testing.T, rootFile string) *x509.CertPool {
 	api := x509.NewCertPool()
 	api.AppendCertsFromPEM(apiPEM)
 	mgmt := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: api}}}
-	roots := x509.NewCertPool()
+	var all []byte
 	for _, path := range []string{"/roots/0", "/intermediates/0"} {
 		res, err := mgmt.Get("https://localhost:15000" + path)
 		if err != nil {
@@ -82,9 +91,9 @@ func pebbleRoots(t *testing.T, rootFile string) *x509.CertPool {
 		}
 		b, _ := io.ReadAll(res.Body)
 		res.Body.Close()
-		roots.AppendCertsFromPEM(b)
+		all = append(append(all, b...), '\n')
 	}
-	return roots
+	return all
 }
 
 // waitHTTPS is GET https://host:5001/readyz through client once varlatchd
