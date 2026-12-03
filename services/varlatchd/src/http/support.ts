@@ -43,6 +43,7 @@ export const STATUS_BY_CODE: Record<ErrorCode, number> = {
   CREDENTIAL_LIFETIME_EXCEEDED: 422,
   ORGANIZATION_FROZEN: 409,
   PASSKEY_VERIFICATION_REQUIRED: 403,
+  ALLOWANCE_AUDIENCE_CHANGED: 409,
 };
 
 export function requestId(): string {
