@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1486,6 +1487,57 @@ func TestRouteFileTakesTheOriginsEarlierReleasesRecorded(t *testing.T) {
 		if err != nil || !strings.Contains(text, "rule: \""+c.rule+"\"") || !strings.Contains(text, "X-Varlatch-Rollback: \"mig_abcdefghijklmnopqrstuvwxyz\"") {
 			t.Errorf("%s (recorded as %s): %v\n%s", c.publicURL, o, err, text)
 		}
+	}
+}
+
+// The route and the probes mean the same host. A name with a label
+// separator other than "." (U+3002 here) is asked for as the route names
+// it, never as net/http's own conversion would make it; one with no ASCII
+// form is not asked for at all.
+func TestTheProbesAskForTheRoutesHost(t *testing.T) {
+	var hosts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hosts = append(hosts, r.Host)
+		w.Header().Set(routeHeader, "mig_x")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"ready":false,"state":"migrated-out"}`))
+	}))
+	defer srv.Close()
+	addr := srv.Listener.Addr().String()
+	_, port, _ := net.SplitHostPort(addr)
+	var dialer net.Dialer
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, network, addr) // whatever the host, the test's server
+	}}}
+	o, _, err := origin("http://Vault\u3002Ex\u00e4mple.test:" + port)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := coolifyDir(t)
+	file := filepath.Join(dir, "docker-compose.coolify-tailscale.yml")
+	web := ctr(appID, dashboardService, file, dir, "False")
+	web.name = "varlatch-web-" + appID + "-1"
+	cmp := &Compose{Directory: dir, Run: &scripted{t: t, host: &labelled{containers: []composeContainer{web}}, answers: map[string]Ran{"docker compose config ": {Answer: []byte(`{"name":"p","services":{}}`)}}}}
+	cmp.KeepProject(&ComposeProject{Name: appID, Dir: dir, Files: []string{file}}, false)
+	_, text, err := cmp.RouteFile(t.Context(), o, "mig_x")
+	const routed = "vault.xn--exmple-cua.test"
+	if err != nil || !strings.Contains(text, "rule: \"Host(`"+routed+"`)\"") {
+		t.Fatalf("route for %s: %v\n%s", o, err, text)
+	}
+
+	prober := HTTPProber{Client: client}
+	if got, err := prober.ProbeGate(t.Context(), o); err != nil || !got.migratedOut() || got.Route != "mig_x" {
+		t.Errorf("gate through %s: %+v %v", o, got, err)
+	}
+	_, _, _ = prober.Probe(t.Context(), o) // 503: only the host it asked for counts here
+	if want := []string{routed + ":" + port, routed + ":" + port}; !slices.Equal(hosts, want) {
+		t.Errorf("the probes asked for %q, the route names %q", hosts, want)
+	}
+
+	hosts = nil
+	if _, err := prober.ProbeGate(t.Context(), "http://xn--\u00e4.test:"+port); err == nil || !strings.Contains(err.Error(), "no ASCII form") || len(hosts) != 0 {
+		t.Errorf("a host with no ASCII form: %v, asked %q", err, hosts)
 	}
 }
 

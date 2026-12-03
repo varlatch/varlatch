@@ -353,7 +353,6 @@ function setAuditFilters(params: URLSearchParams, filters: AuditEventFilters): v
   }
 }
 
-/** What an aborted signal rejects with: its reason (null included), as fetch rejects. */
 /** s without the slashes at its end, in one pass (a regular expression for it backtracks on a long run of them). */
 function withoutTrailingSlashes(s: string): string {
   let end = s.length;
@@ -361,6 +360,7 @@ function withoutTrailingSlashes(s: string): string {
   return s.slice(0, end);
 }
 
+/** What an aborted signal rejects with: its reason (null included), as fetch rejects. */
 function abortReason(signal: AbortSignal): unknown {
   return signal.reason === undefined ? new DOMException("This operation was aborted", "AbortError") : signal.reason;
 }

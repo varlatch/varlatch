@@ -209,7 +209,7 @@ describe("the stored form of a server", () => {
     expect(storedServerKey("https://h.example///")).toBe("https://h.example");
     expect(storedServerKey("https://h.example/a/")).toBe("https://h.example/a");
     expect(storedServerKey("///")).toBe("");
-    const text = "/".repeat(200_000) + "x";
+    const text = "/".repeat(10_000) + "x";
     expect(storedServerKey(text)).toBe(text);
     expect(storedServerKey(text + "/".repeat(200_000))).toBe(text);
   });

@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/varlatch/varlatch/go/lib/whatwg"
 )
 
 // The address transfer (go-step7 decision 12, slice 7.4b). What stays the
@@ -371,6 +373,30 @@ func (p HTTPProber) Probe(ctx context.Context, origin string) (string, string, e
 	return meta.InstallationID, meta.ServerVersion, nil
 }
 
+// asciiHost is host as a browser sends it: an internationalised name in
+// its ASCII (Punycode) form, by the URL Standard's domain to ASCII (as Node
+// read the address for the TypeScript release), "" when it has none; any
+// other host as it is. The rollback route names it, the only form
+// Traefik's Host takes, and the probes ask for it, so both mean the same
+// host (net/http's own conversion differs, for one on label separators
+// such as U+3002).
+func asciiHost(host string) string {
+	if isASCII(host) {
+		return host
+	}
+	return whatwg.DomainToASCII(host)
+}
+
+// isASCII is whether s holds ASCII characters only.
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
 func (p HTTPProber) get(ctx context.Context, url string) (int, http.Header, []byte, error) {
 	c := p.Client
 	if c == nil {
@@ -395,6 +421,18 @@ func (p HTTPProber) get(ctx context.Context, url string) (int, http.Header, []by
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return 0, nil, nil, err
+	}
+	// The host as the route names it and browsers send it, never as
+	// net/http's own conversion would make it of an internationalised one.
+	if host := req.URL.Hostname(); !isASCII(host) {
+		ascii := asciiHost(host)
+		if ascii == "" {
+			return 0, nil, nil, fmt.Errorf("the address's host %q has no ASCII form", host)
+		}
+		if port := req.URL.Port(); port != "" {
+			ascii = net.JoinHostPort(ascii, port)
+		}
+		req.URL.Host, req.Host = ascii, ascii
 	}
 	// An operator's proxy or CDN must not answer from a cached one: the
 	// pre-migration answer has the same installation id.

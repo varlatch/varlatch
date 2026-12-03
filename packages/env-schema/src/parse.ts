@@ -80,11 +80,6 @@ const FOR_ENV_REMOVED =
   "forEnv(...) is not supported. Name this project's Varlatch environments instead, " +
   "for example @required=env(production, staging), or name a tier: @required=tier(production)";
 
-/**
- * Split an item's right-hand side into its value and an optional trailing
- * comment. A comment starts at `#` preceded by whitespace, outside quotes. A
- * trailing decorator is an error: decorators go on their own line.
- */
 /** v without the ordinary spaces at either end (no other whitespace), in one pass. */
 function trimSpaces(v: string): string {
   let start = 0;
@@ -94,6 +89,11 @@ function trimSpaces(v: string): string {
   return v.slice(start, end);
 }
 
+/**
+ * Split an item's right-hand side into its value and an optional trailing
+ * comment. A comment starts at `#` preceded by whitespace, outside quotes. A
+ * trailing decorator is an error: decorators go on their own line.
+ */
 function valueOf(rhs: string, line: number): string {
   const start = rhs.length - rhs.trimStart().length;
   const t = rhs.trimStart();

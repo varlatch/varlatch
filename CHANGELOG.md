@@ -18,7 +18,8 @@ fixes.
   value it cannot use. Host names with an underscore or a trailing dot,
   and IPv4 and IPv6 addresses, are printed as before; an internationalised
   host name is printed in its ASCII (Punycode) form, the form the proxy
-  matches.
+  matches, and `varlatch migrate`'s checks of the address ask for that same
+  host.
 
 ## 0.56.0 (2026-12-03)
 

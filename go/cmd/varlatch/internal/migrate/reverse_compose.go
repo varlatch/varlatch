@@ -18,8 +18,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/varlatch/varlatch/go/lib/whatwg"
 )
 
 // The reverse's TypeScript side, through Compose (go-step7 decision 16,
@@ -661,14 +659,9 @@ func (c *Compose) RouteFile(ctx context.Context, origin, id string) (string, str
 	if err != nil || u.Hostname() == "" {
 		return "", "", fmt.Errorf("the journal's address %q has no host", origin)
 	}
-	// An internationalised name goes in its ASCII (Punycode) form: the
-	// Host a browser sends for it, by the URL Standard's domain to ASCII
-	// (as Node read the address for the TypeScript release), and the only
-	// form Traefik's Host takes. A name that has none is refused below.
-	host := u.Hostname()
-	if !isASCII(host) {
-		host = whatwg.DomainToASCII(host)
-	}
+	// An internationalised name goes in its ASCII form (asciiHost), the one
+	// the probes ask for too. A name that has none is refused below.
+	host := asciiHost(u.Hostname())
 	// Each value goes between quotes in YAML (and backquotes in the rule):
 	// only what cannot end them is written.
 	if !routeHost.MatchString(host) {
@@ -702,16 +695,6 @@ var (
 	routeContainer = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 	routeID        = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 )
-
-// isASCII is whether s holds ASCII characters only.
-func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
-}
 
 // dashboardService is the source's dashboard in its Compose file.
 const dashboardService = "varlatch-web"

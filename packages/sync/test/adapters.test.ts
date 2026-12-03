@@ -1815,28 +1815,37 @@ describe("Coolify's {{…}} in a value", () => {
   it("reads them as its former regular expression did, in one pass", () => {
     const former = (value: string): string[] => [...value.matchAll(/\{\{(.*?)\}\}/g)].map((m) => m[1] ?? "");
     const pieces = ["{", "}", "{{", "}}", "a", ".", " ", "\n", "\r", "\u2028", "\u2029", "vault", "x"];
-    let seed = 11;
-    const next = (n: number): number => {
-      seed = (seed * 1103515245 + 12345) % 2147483648;
-      return seed % n;
-    };
+    const next = seeded(11);
+    const seen = new Set<string>();
+    let matched = 0;
+    let crossed = 0; // a "{{" whose next "}}" is on a later line
     for (let round = 0; round < 20000; round++) {
       let value = "";
-      for (let k = next(14); k >= 0; k--) value += pieces[next(pieces.length)];
-      expect([...doubleBraced(value)], JSON.stringify(value)).toEqual(former(value));
+      for (let k = next(20); k >= 0; k--) value += pieces[next(pieces.length)];
+      seen.add(value);
+      const want = former(value);
+      expect([...doubleBraced(value)], JSON.stringify(value)).toEqual(want);
+      if (want.length > 0) matched++;
+      if (/\{\{[^}]*[\n\r\u2028\u2029][^]*\}\}/.test(value)) crossed++;
     }
+    // The corpus cannot quietly shrink to a few easy cases.
+    expect(seen.size).toBeGreaterThan(15_000);
+    expect(matched).toBeGreaterThan(1_000);
+    expect(crossed).toBeGreaterThan(1_000);
     expect([...doubleBraced("{{a.b}}".repeat(50_000))]).toEqual(Array(50_000).fill("a.b"));
   });
 
   it("reads in linear time the runs its former expression backtracked on", { timeout: 120_000 }, () => {
     const long: ((n: number) => string)[] = [(n) => "{{".repeat(n / 2), (n) => "{{{{a".repeat(n / 5), (n) => "{{".repeat(n / 2) + "\n}}"];
+    // The bounded scaling check first: code that backtracks fails it
+    // instead of hanging on the long inputs after it.
     for (const make of long) {
-      expect([...doubleBraced(make(200_000))]).toEqual([]);
       expect(
         growsLinearly((n) => [...doubleBraced(make(n))], 2_500),
         make(10),
       ).toBe(true);
     }
+    for (const make of long) expect([...doubleBraced(make(200_000))]).toEqual([]);
   });
 
   it("gives the first one before it reads on, so a caller that stops there reads no further", () => {
@@ -1879,4 +1888,16 @@ function growsLinearly(run: (n: number) => void, n: number): boolean {
     if (best(8 * n) <= 20 * Math.max(best(n), 1)) return true;
   }
   return false;
+}
+
+/** mulberry32: a seeded 32-bit generator (the same sequence on every run), giving a whole number below n. */
+function seeded(seed: number): (n: number) => number {
+  let a = seed >>> 0;
+  return (n) => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
 }

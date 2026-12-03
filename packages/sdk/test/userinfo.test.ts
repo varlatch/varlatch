@@ -80,18 +80,39 @@ describe("maskUserinfo", () => {
 
   it("maskUserinfoInText reads text as its former regular expression did, in one pass", () => {
     const former = /(\b(?:https?|wss?|ftp|file):[/\\\t]*|[A-Za-z][A-Za-z0-9+.-]*:\/\t*\/)[^/?#\s"']*@/gi;
-    const pieces = ["http", "HTTPS", "ws", "wSs", "ftp", "File", "x", "a1", "+", ".", "-", "_", ":", "/", "\\", "\t", "@", "?", "#", " ", '"', "'", "\n", "\u00a0", "\u2028", "u:p", "é", "K"];
-    let seed = 7;
-    const next = (n: number): number => {
-      seed = (seed * 1103515245 + 12345) % 2147483648;
-      return seed % n;
-    };
+    const pieces = [
+      "http", "HTTPS", "ws", "wSs", "ftp", "File", "x", "a1", "+", ".", "-", "_", ":", "/", "\\", "\t", "@", "?", "#", " ", '"', "'", "\n",
+      "\u00a0", "\u2028", "u:p", "é", "K", "http:", "Ws:\\", "file:\\\t", "x:/", "a+b://", ":/\t/", "//", "u@", "@h", "u:p@",
+    ];
+    const next = seeded(7);
+    const seen = new Set<string>();
+    const count = { changed: 0, special: 0, any: 0, tab: 0, backslash: 0 };
     for (let round = 0; round < 20000; round++) {
       let text = "";
-      for (let k = next(16); k >= 0; k--) text += pieces[next(pieces.length)];
-      expect(maskUserinfoInText(text), JSON.stringify(text)).toBe(text.replace(former, "$1[redacted]@"));
+      for (let k = next(20); k >= 0; k--) text += pieces[next(pieces.length)];
+      seen.add(text);
+      const want = text.replace(former, "$1[redacted]@");
+      expect(maskUserinfoInText(text), JSON.stringify(text)).toBe(want);
+      if (want === text) continue;
+      count.changed++;
+      for (const [, prefix = ""] of text.matchAll(former)) {
+        if (/^(?:https?|wss?|ftp|file):/i.test(prefix)) count.special++;
+        else count.any++;
+        if (prefix.includes("\t")) count.tab++;
+        if (prefix.includes("\\")) count.backslash++;
+      }
     }
+    // The corpus cannot quietly shrink to a few easy cases: both kinds of
+    // scheme, tabs and backslashes among the replacements.
+    expect(seen.size).toBeGreaterThan(15_000);
+    expect(count.changed).toBeGreaterThan(1_500);
+    expect(count.special).toBeGreaterThan(1_000);
+    expect(count.any).toBeGreaterThan(500);
+    expect(count.tab).toBeGreaterThan(500);
+    expect(count.backslash).toBeGreaterThan(500);
     // Long runs, each with an "@" so the whole text is read: the same answer.
+    // (Long enough to show it, short enough that code which backtracks
+    // fails the scaling test below rather than hanging here.)
     const long: ((n: number) => string)[] = [
       (n) => "@" + "a".repeat(n) + ":",
       (n) => "@a:/" + "\t".repeat(n),
@@ -102,7 +123,7 @@ describe("maskUserinfo", () => {
       (n) => "@" + "a".repeat(n) + "://" + "x".repeat(n),
     ];
     for (const make of long) {
-      const text = make(200_000);
+      const text = make(10_000);
       expect(maskUserinfoInText(text)).toBe(text);
     }
     const masked = "http://u:p@h ".repeat(50_000);
@@ -164,8 +185,8 @@ describe("long runs at the SDK's entry points are read in one pass", () => {
     expect(refused?.message).toBe("the User-Agent header contains a character that is not allowed in an HTTP header");
     // Whitespace inside the value stays, and is taken.
     const inner = (n: number): string => "a" + " \t".repeat(n / 2) + "b";
-    expect(refusedHeader("User-Agent", inner(200_000))).toBeNull();
-    expect(refusedHeader("User-Agent", inner(200_000) + "\n" + inner(10))?.message).toBe(
+    expect(refusedHeader("User-Agent", inner(10_000))).toBeNull();
+    expect(refusedHeader("User-Agent", inner(10_000) + "\n" + inner(10))?.message).toBe(
       "the User-Agent header contains a character that is not allowed in an HTTP header",
     );
   });
@@ -250,4 +271,16 @@ function growsLinearly(run: (n: number) => void, n: number): boolean {
     if (best(8 * n) <= 20 * Math.max(best(n), 1)) return true;
   }
   return false;
+}
+
+/** mulberry32: a seeded 32-bit generator (the same sequence on every run), giving a whole number below n. */
+function seeded(seed: number): (n: number) => number {
+  let a = seed >>> 0;
+  return (n) => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
 }
