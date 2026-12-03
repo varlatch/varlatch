@@ -79,16 +79,20 @@ export function ConnectionAllowancesDrawer({
   connection: PlatformConnection;
   items: ImportAllowance[];
   environmentNamesOf: (slug: string) => readonly string[];
-  /** An Organization admin, not frozen. */
-  canCreate: boolean;
+  /**
+   * An Organization admin, not frozen, with sync to Coolify on; null while
+   * the role is asked again after a failed check (an open form stays, held).
+   */
+  canCreate: boolean | null;
   onClose: () => void;
 }) {
   const [creating, setCreating] = useState(false);
-  // A form left open when creating stops being allowed (a freeze, sync
-  // turned off, a role change) closes, back to the list, and stays closed.
-  const showForm = creating && canCreate;
+  // A form left open when creating is confirmed not allowed any more (a
+  // freeze, sync turned off, a role change) closes, back to the list, and
+  // stays closed; while the role is not known, it stays with its draft, held.
+  const showForm = creating && canCreate !== false;
   useEffect(() => {
-    if (!canCreate) setCreating(false);
+    if (canCreate === false) setCreating(false);
   }, [canCreate]);
   const identities = useIdentities(org);
   const projects = useProjects(org).data?.items ?? [];
@@ -103,7 +107,7 @@ export function ConnectionAllowancesDrawer({
         subtitle={`Moves members may make from ${connection.name}, once each, within 30 days.`}
         data-testid="connection-allowances-drawer"
         footer={
-          canCreate ? (
+          canCreate === true ? (
             <Button variant="primary" icon={<ShieldCheck size={15} />} data-testid="connection-new-allowance" onClick={() => setCreating(true)}>
               Allow a member to move an app in…
             </Button>
@@ -132,6 +136,7 @@ export function ConnectionAllowancesDrawer({
           projects={projects}
           connections={[connection]}
           fixedConnectionId={connection.id}
+          held={canCreate === null}
           environmentNamesOf={environmentNamesOf}
           onClose={() => setCreating(false)}
         />

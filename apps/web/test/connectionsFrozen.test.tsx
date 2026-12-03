@@ -49,7 +49,9 @@ vi.mock("../src/features/projects/hooks", () => ({
 vi.mock("../src/features/sync/useOrgEnvironments", () => ({ useOrgEnvironments: () => ({ byId: new Map() }) }));
 vi.mock("../src/features/sync/GitHubApp", () => ({ GitHubAppPanel: () => <div data-testid="github-app-panel" /> }));
 
+import { VarlatchApiError } from "@varlatch/sdk";
 import { ConnectionsPage } from "../src/features/sync/ConnectionsPage";
+import { connectionsKey } from "../src/features/sync/keys";
 
 const FREEZE: IncidentFreeze = {
   id: "ofz_1",
@@ -73,8 +75,9 @@ const CONNECTION = {
 };
 
 let root: ReactTestRenderer;
+let client: QueryClient;
 async function mount() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root = create(
       <QueryClientProvider client={client}>
@@ -154,4 +157,44 @@ describe("import allowances on a Coolify connection", () => {
       expect(all("connection-new-allowance")).toEqual([]);
     });
   }
+});
+
+describe("a Coolify connection's allowances when access to Connections changes", () => {
+  beforeEach(() => {
+    fake.capabilities = [...fake.capabilities, "organizations.permissions"];
+    fake.api.myOrganizationPermissions = async () => ({ organizationId: "org_a", role: "admin", actions: [] });
+    fake.api.listIdentities = async () => ({ items: [], nextCursor: null });
+    fake.api.listConnectionImportAllowances = async () => ({ items: [], nextCursor: null });
+  });
+  const refreshConnections = async (answer: () => Promise<unknown>) => {
+    fake.api.listPlatformConnections = answer;
+    await act(async () => void client.invalidateQueries({ queryKey: connectionsKey("acme") }));
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  };
+  const listed = async () => ({ items: [CONNECTION], nextCursor: null });
+  const refused = async () => {
+    throw new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "Permission denied", requestId: "req" });
+  };
+  const failed = async () => {
+    throw new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req" });
+  };
+
+  it("closes the open drawer when the list is refused, and keeps it closed when access returns", async () => {
+    await mount();
+    await act(async () => (all(`connection-allowances-${CONNECTION.id}`)[0]!.props.onClick as () => void)());
+    expect(all("connection-allowances-drawer").length).toBeGreaterThan(0);
+    await refreshConnections(refused);
+    expect(all("connection-allowances-drawer")).toEqual([]);
+    await refreshConnections(failed);
+    expect(all("connection-allowances-drawer")).toEqual([]);
+    await refreshConnections(listed);
+    expect(all("connection-allowances-drawer")).toEqual([]);
+  });
+
+  it("keeps it open through a refresh that failed for another reason", async () => {
+    await mount();
+    await act(async () => (all(`connection-allowances-${CONNECTION.id}`)[0]!.props.onClick as () => void)());
+    await refreshConnections(failed);
+    expect(all("connection-allowances-drawer").length).toBeGreaterThan(0);
+  });
 });

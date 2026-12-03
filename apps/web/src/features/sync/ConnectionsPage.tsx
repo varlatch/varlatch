@@ -11,7 +11,7 @@ import { Button, Callout, Count, EmptyState, Field, Input, Menu, Mono, Skeleton,
 import { PageHeader } from "../../components/PageHeader";
 import { Dialog, useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
-import { isPermissionDeniedError, useOrganizationRole } from "../access/shared";
+import { isPermissionDeniedError, useDefinitiveAnswer, useOrganizationRoleState } from "../access/shared";
 import { keys, useMeta, useOrgName } from "../projects/hooks";
 import { AccessCheckNotice } from "./AccessCheckNotice";
 import { checkPasses } from "./accessCheck";
@@ -42,7 +42,13 @@ export function ConnectionsPage() {
   const { api } = useSession();
   const qc = useQueryClient();
   const orgName = useOrgName(org);
-  useOrgRealtime(org, ["sync"], [connectionsKey(org), keys.orgSyncTargets(org), refusedDestinationsKey(org), moveKeys.all(org)]);
+  // Access changes too: a lost organization-wide grant shows here at once.
+  useOrgRealtime(org, ["sync", "grant", "role", "group", "team", "membership"], [
+    connectionsKey(org),
+    keys.orgSyncTargets(org),
+    refusedDestinationsKey(org),
+    moveKeys.all(org),
+  ]);
   const meta = useMeta();
   const syncEnabled = (meta.data?.capabilities ?? []).includes("sync.targets");
   const adapters = (meta.data?.syncAdapters ?? []) as SyncPlatform[];
@@ -95,9 +101,21 @@ export function ConnectionsPage() {
   // Import allowances, per Coolify connection: listed while frozen too;
   // created by an Organization admin only, and not while frozen.
   const allowances = useConnectionAllowances(org, list, connections.isSuccess);
-  const isOrgAdmin = useOrganizationRole(org) === "admin";
+  const role = useOrganizationRoleState(org);
+  const createBlocked = !syncEnabled || !adapters.includes("coolify") || frozen;
+  // Creating one is refused with sync off, the Coolify adapter disabled or
+  // while frozen; listing and revoking are not. Unknown (null) while the
+  // role is asked again after a failed check.
+  const canCreateAllowance = createBlocked ? false : role.settled ? role.role === "admin" : null;
   const [allowancesOf, setAllowancesOf] = useState<string | null>(null);
-  const allowancesConnection = list.find((c) => c.id === allowancesOf);
+  // The drawer shows the Connections as the server last answered them
+  // definitively: a refused refresh closes it although the list stays
+  // cached, and it does not reopen when access comes back.
+  const connectionsAnswer = useDefinitiveAnswer(connections);
+  useEffect(() => {
+    if (connectionsAnswer === "denied") setAllowancesOf(null);
+  }, [connectionsAnswer]);
+  const allowancesConnection = connectionsAnswer === "granted" ? list.find((c) => c.id === allowancesOf) : undefined;
 
   return (
     <>
@@ -239,8 +257,7 @@ export function ConnectionsPage() {
           connection={allowancesConnection}
           items={allowances.get(allowancesConnection.id) ?? []}
           environmentNamesOf={(slug) => [...envs.byId.values()].filter((r) => r.project.slug === slug).map((r) => r.environment.name)}
-          // Creating one is refused with sync off or the Coolify adapter disabled; listing and revoking are not.
-          canCreate={isOrgAdmin && syncEnabled && adapters.includes("coolify") && !frozen}
+          canCreate={canCreateAllowance}
           onClose={() => setAllowancesOf(null)}
         />
       )}

@@ -19,6 +19,8 @@ const fake = vi.hoisted(() => ({
   adapters: [] as string[],
   confirm: true,
   projectContext: undefined as unknown,
+  // What each mounted view asked to refetch, by realtime domain.
+  subscriptions: new Map<string, { domains: "*" | string[]; keys: unknown[][] }>(),
 }));
 
 vi.hoisted(() => {
@@ -39,7 +41,11 @@ vi.mock("react-dom", async (original) => ({
   createPortal: (node: React.ReactNode) => node,
 }));
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api, identityId: "idn_caller" }) }));
-vi.mock("../src/lib/realtime", () => ({ useOrgRealtime: () => {} }));
+vi.mock("../src/lib/realtime", () => ({
+  useOrgRealtime: (_org: string, domains: "*" | string[], keys: unknown[][]) => {
+    fake.subscriptions.set(JSON.stringify([domains, keys]), { domains, keys });
+  },
+}));
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)) }));
 vi.mock("../src/components/Toast", () => ({ useToast: () => ({ success: () => {}, error: () => {}, info: () => {}, undo: () => {} }) }));
 vi.mock("../src/components/Dialog", () => ({
@@ -81,6 +87,7 @@ import { ProjectIntegrations } from "../src/features/projects/ProjectIntegration
 import { FreezeGate } from "../src/features/security-controls/IncidentFreeze";
 import { connectionsKey } from "../src/features/sync/keys";
 import { keys } from "../src/features/projects/hooks";
+import { projectPermissionsKey } from "../src/features/security-controls/keys";
 import { ACTION_INFO, permissionPhrase, refusesImportScope } from "../src/features/access/model";
 import { ALL_ACTIONS, PRESETS } from "../src/features/access/shared";
 
@@ -232,6 +239,7 @@ function moves(connections: PlatformConnection[] | null = [COOLIFY]) {
 }
 
 beforeEach(() => {
+  fake.subscriptions.clear();
   fake.capabilities = ["projects.permissions", "organizations.incident-freeze", "organizations.permissions", "sync.targets"];
   fake.adapters = ["coolify"];
   fake.confirm = true;
@@ -556,6 +564,15 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+/** A realtime signal for `domain`: what every mounted view subscribed to it refetches. */
+const signal = async (domain: string) => {
+  await act(async () => {
+    for (const { domains, keys: queryKeys } of fake.subscriptions.values()) {
+      if (domains === "*" || domains.includes(domain)) for (const queryKey of queryKeys) void client.invalidateQueries({ queryKey });
+    }
+  });
+  await flush();
+};
 const buttonNamed = (name: string) => root.root.findAll((n) => n.type === "button" && text(n) === name)[0]!;
 
 describe("whose authority a move uses", () => {
@@ -912,6 +929,53 @@ describe("authority a refresh withdraws", () => {
     memberControls();
   });
 
+  it("stays withdrawn through a refused refresh and then a failed one, until a success", async () => {
+    await mount(<ProjectIntegrations />);
+    adminControls();
+    fake.api.listPlatformConnections = vi.fn(async () => {
+      throw denied();
+    });
+    await refresh(connectionsKey("acme"));
+    memberControls();
+    fake.api.listPlatformConnections = vi.fn(async () => {
+      throw new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req" });
+    });
+    await refresh(connectionsKey("acme"));
+    memberControls();
+    fake.api.listPlatformConnections = vi.fn(async () => ({ items: [COOLIFY], nextCursor: null }));
+    await refresh(connectionsKey("acme"));
+    adminControls();
+  });
+
+  it("stays withdrawn when the sync targets are refused and then fail otherwise", async () => {
+    await mount(<ProjectIntegrations />);
+    fake.api.listOrgSyncTargets = vi.fn(async () => {
+      throw denied();
+    });
+    await refresh(keys.orgSyncTargets("acme"));
+    memberControls();
+    fake.api.listOrgSyncTargets = vi.fn(async () => {
+      throw new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req" });
+    });
+    await refresh(keys.orgSyncTargets("acme"));
+    memberControls();
+    fake.api.listOrgSyncTargets = vi.fn(async () => ({ items: [], nextCursor: null }));
+    await refresh(keys.orgSyncTargets("acme"));
+    adminControls();
+  });
+
+  for (const domain of ["grant", "role", "membership"]) {
+    it(`asks again on a ${domain} change, without waiting for a sync event`, async () => {
+      await mount(<ProjectIntegrations />);
+      adminControls();
+      fake.api.listPlatformConnections = vi.fn(async () => {
+        throw denied();
+      });
+      await signal(domain);
+      memberControls();
+    });
+  }
+
   it("keeps it through a refresh that failed for another reason", async () => {
     await mount(<ProjectIntegrations />);
     fake.api.listPlatformConnections = vi.fn(async () => {
@@ -1024,9 +1088,9 @@ describe("an open form whose permission goes away", () => {
   });
 
   it("returns a Connection's drawer to its list when creating stops being allowed", async () => {
-    let setCanCreate!: (v: boolean) => void;
+    let setCanCreate!: (v: boolean | null) => void;
     function Drawer() {
-      const [canCreate, set] = React.useState(true);
+      const [canCreate, set] = React.useState<boolean | null>(true);
       setCanCreate = set;
       return <ConnectionAllowancesDrawer org="acme" connection={COOLIFY} items={[allowance()]} environmentNamesOf={() => []} canCreate={canCreate} onClose={() => {}} />;
     }
@@ -1034,6 +1098,14 @@ describe("an open form whose permission goes away", () => {
     await click("connection-new-allowance");
     expect(all("import-allowance-dialog")).toHaveLength(1);
     expect(all("connection-allowances-drawer")).toEqual([]);
+    // Not known for a moment (a failed role check): the form and its draft stay, held.
+    await type("move-application", "k4s8w0c0o4kw");
+    await act(async () => setCanCreate(null));
+    await flush();
+    expect(all("import-allowance-dialog")).toHaveLength(1);
+    expect(all("move-form-held")).toHaveLength(1);
+    expect(one("move-application").props.value).toBe("k4s8w0c0o4kw");
+    expect(one("import-allowance-submit").props.disabled).toBe(true);
     await act(async () => setCanCreate(false));
     await flush();
     expect(all("import-allowance-dialog")).toEqual([]);
@@ -1043,5 +1115,48 @@ describe("an open form whose permission goes away", () => {
     await flush();
     expect(all("import-allowance-dialog")).toEqual([]);
     expect(all("connection-new-allowance")).toHaveLength(1);
+  });
+});
+
+describe("a failed permissions check while a form is open", () => {
+  const permissionsAre = async (answer: () => Promise<ProjectPermissions>) => {
+    fake.api.myProjectPermissions = vi.fn(answer);
+    await act(async () => void client.invalidateQueries({ queryKey: projectPermissionsKey("acme", "api") }));
+    await flush();
+  };
+  const boom = async (): Promise<ProjectPermissions> => {
+    throw new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req" });
+  };
+
+  it("keeps the plan form and its draft, held, and closes it only on a confirmed loss", async () => {
+    await mount(moves());
+    await click("move-app-in");
+    await type("move-application", "k4s8w0c0o4kw");
+    await type("move-environment-name", "production");
+    await permissionsAre(boom);
+    expect(all("move-in-dialog")).toHaveLength(1);
+    expect(all("move-form-held")).toHaveLength(1);
+    expect(one("move-application").props.value).toBe("k4s8w0c0o4kw");
+    expect(one("move-plan-submit").props.disabled).toBe(true);
+
+    await permissionsAre(async () => perms("admin", ADMIN_ACTIONS));
+    expect(all("move-form-held")).toEqual([]);
+    expect(one("move-plan-submit").props.disabled).toBe(false);
+    expect(one("move-environment-name").props.value).toBe("production");
+
+    await permissionsAre(async () => perms("admin", ["project.read", "config.sync.manage"]));
+    expect(all("move-in-dialog")).toEqual([]);
+  });
+
+  it("keeps the allowance form and its draft, held, the same way", async () => {
+    await mount(moves());
+    await click("new-import-allowance");
+    await type("move-application", "k4s8w0c0o4kw");
+    await permissionsAre(boom);
+    expect(all("import-allowance-dialog")).toHaveLength(1);
+    expect(all("move-form-held")).toHaveLength(1);
+    expect(one("import-allowance-submit").props.disabled).toBe(true);
+    await permissionsAre(async () => perms("member", ADMIN_ACTIONS));
+    expect(all("import-allowance-dialog")).toEqual([]);
   });
 });

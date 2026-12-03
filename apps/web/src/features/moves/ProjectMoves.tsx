@@ -109,15 +109,21 @@ export function ProjectMoves({
   const current = useRef(project.slug);
   current.current = project.slug;
   const stillHere = (sentFor: string) => scope.alive && mounted.current && current.current === sentFor;
-  // An open form whose permission went away (a refresh, a freeze, sync
-  // turned off) closes, and does not come back when it returns.
+  // An open form whose permission is confirmed gone (a permissions answer
+  // without it, a freeze, sync turned off) closes, and does not come back
+  // when it returns. While the permissions are not known (a refresh that
+  // failed for another reason), the form and its draft stay, held.
   const mayPlan = adminPath && hasCoolify && writable;
+  const blocked = frozen || (installation.known && !installation.writable);
+  const permsUnknown = !perms.known && !perms.unsupported;
+  const planForm = formState(blocked, permsUnknown, mayPlan);
+  const allowanceForm = formState(blocked, permsUnknown, canCreateAllowance);
   useEffect(() => {
-    if (!mayPlan) setPlanning(false);
-  }, [mayPlan]);
+    if (planForm === "closed") setPlanning(false);
+  }, [planForm]);
   useEffect(() => {
-    if (!canCreateAllowance) setAllowing(false);
-  }, [canCreateAllowance]);
+    if (allowanceForm === "closed") setAllowing(false);
+  }, [allowanceForm]);
 
   const open = (sentFor: string, moveId: string, applicationLabel?: string) =>
     navigate(movePath(org, sentFor, moveId), { state: applicationLabel ? { applicationLabel } : null });
@@ -230,8 +236,9 @@ export function ProjectMoves({
         )}
       </div>
 
-      {planning && mayPlan && (
+      {planning && planForm !== "closed" && (
         <MoveInDialog
+          held={planForm === "held"}
           org={org}
           project={project.slug}
           environmentNames={environments.map((e) => e.name)}
@@ -244,8 +251,9 @@ export function ProjectMoves({
           }}
         />
       )}
-      {allowing && canCreateAllowance && (
+      {allowing && allowanceForm !== "closed" && (
         <ImportAllowanceDialog
+          held={allowanceForm === "held"}
           org={org}
           projects={[project]}
           fixedProject={project}
@@ -256,4 +264,11 @@ export function ProjectMoves({
       )}
     </section>
   );
+}
+
+/** An open form: stays, closes for good, or stays held while the permissions are asked again. */
+export function formState(blocked: boolean, unknown: boolean, allowed: boolean): "open" | "held" | "closed" {
+  if (blocked) return "closed";
+  if (unknown) return "held";
+  return allowed ? "open" : "closed";
 }

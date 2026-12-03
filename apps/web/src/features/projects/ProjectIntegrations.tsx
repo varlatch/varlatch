@@ -6,7 +6,7 @@ import type { Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { EmptyState, Skeleton, TierDot } from "../../components/ui";
-import { isPermissionDeniedError } from "../access/shared";
+import { isPermissionDeniedError, useDefinitiveAnswer } from "../access/shared";
 import { connectionsKey } from "../sync/keys";
 import { TargetCard } from "../sync/TargetCard";
 import { keys, useProjectContext } from "./hooks";
@@ -24,7 +24,13 @@ export function ProjectIntegrations() {
   const { org, project, environments } = useProjectContext();
   const { api } = useSession();
   const qc = useQueryClient();
-  useOrgRealtime(org, ["sync"], [keys.orgSyncTargets(org), connectionsKey(org), moveKeys.all(org)]);
+  // Access changes too: a grant, role or membership change can give or
+  // take organization-wide config.sync.manage, which these lists answer.
+  useOrgRealtime(org, ["sync", "grant", "role", "group", "team", "membership"], [
+    keys.orgSyncTargets(org),
+    connectionsKey(org),
+    moveKeys.all(org),
+  ]);
   const targets = useQuery({
     queryKey: keys.orgSyncTargets(org),
     queryFn: () => api.listOrgSyncTargets(org),
@@ -38,10 +44,15 @@ export function ProjectIntegrations() {
     enabled: !targetsDenied,
     retry: false,
   });
-  // Organization-wide config.sync.manage, as the server last answered it.
-  // A refused refresh (of this list, or of the sync targets that gate it)
-  // withdraws it, although the query keeps the earlier list cached.
-  const orgConnections = targetsDenied || isPermissionDeniedError(connections.error) ? undefined : connections.data?.items;
+  // Organization-wide config.sync.manage, as the server last answered it
+  // definitively: a refused refresh (of this list, or of the sync targets
+  // that gate it) withdraws it although the earlier list stays cached, a
+  // failure of another kind changes nothing, and only a new success after
+  // a refusal gives it back.
+  const targetsAnswer = useDefinitiveAnswer(targets);
+  const connectionsAnswer = useDefinitiveAnswer(connections);
+  const orgSync = targetsAnswer !== "denied" && connectionsAnswer === "granted";
+  const orgConnections = orgSync ? connections.data?.items : undefined;
   const byConnection = new Map((connections.data?.items ?? []).map((c) => [c.id, c]));
   const mine = (targets.data?.items ?? []).filter((t) => t.projectId === project.id);
   const refresh = () => {
@@ -76,7 +87,7 @@ export function ProjectIntegrations() {
       project={project}
       environments={environments}
       connections={orgConnections}
-      authorityKnown={targetsDenied || connections.isSuccess || connections.isError}
+      authorityKnown={targetsDenied || targetsAnswer === "denied" || connections.isSuccess || connections.isError}
     />
   );
 

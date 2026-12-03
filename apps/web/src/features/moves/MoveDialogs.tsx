@@ -26,11 +26,14 @@ export function MoveInDialog({
   project,
   environmentNames,
   connections,
+  held = false,
   onClose,
   onPlanned,
 }: {
   org: string;
   project: string;
+  /** The permissions are being asked again: the draft stays, and is not sent. */
+  held?: boolean;
   environmentNames: readonly string[];
   connections: PlatformConnection[];
   onClose: () => void;
@@ -55,7 +58,7 @@ export function MoveInDialog({
     },
   });
   const submit = () => {
-    if (state.valid && !plan.isPending) plan.mutate({ project, destination: state.value, label: appLabel });
+    if (state.valid && !held && !plan.isPending) plan.mutate({ project, destination: state.value, label: appLabel });
   };
   const failure = plan.error ? planFailure(plan.error, { tier: plan.variables?.destination.environmentTier }) : null;
   const failedLabel = plan.variables?.label;
@@ -72,7 +75,7 @@ export function MoveInDialog({
           <Button variant="secondary" onClick={onClose}>
             {failure?.move ? "Close" : "Cancel"}
           </Button>
-          <Button variant="primary" data-testid="move-plan-submit" loading={plan.isPending} disabled={!state.valid} onClick={submit}>
+          <Button variant="primary" data-testid="move-plan-submit" loading={plan.isPending} disabled={!state.valid || held} onClick={submit}>
             {failure ? "Plan again" : "Plan the move"}
           </Button>
         </>
@@ -92,6 +95,11 @@ export function MoveInDialog({
           onApplicationLabel={setAppLabel}
           tierHint="Decides who can read the values. You need config.value.write, secret.reveal and config.value.read on an environment of this tier in this project; the server checks it when you plan, since the environment does not exist yet."
         />
+        {held && (
+          <p className="text-[13px] text-muted" data-testid="move-form-held">
+            Checking your permissions again. Your entries are kept; you can continue once the server confirms them.
+          </p>
+        )}
         {failure && (
           <Callout tone={failure.move ? "warn" : "danger"} title={failure.title} data-testid="move-plan-error">
             {failure.body}
@@ -117,6 +125,7 @@ export function ImportAllowanceDialog({
   connections,
   fixedConnectionId,
   environmentNamesOf,
+  held = false,
   onClose,
   onCreated,
 }: {
@@ -128,6 +137,8 @@ export function ImportAllowanceDialog({
   fixedConnectionId?: string | undefined;
   /** A project's environment names (by slug), when known, to say early that a name is taken. */
   environmentNamesOf?: ((slug: string) => readonly string[]) | undefined;
+  /** Whether the caller may create one is being asked again: the draft stays, and is not sent. */
+  held?: boolean | undefined;
   onClose: () => void;
   onCreated?: ((allowance: ImportAllowance) => void) | undefined;
 }) {
@@ -153,7 +164,7 @@ export function ImportAllowanceDialog({
       onClose();
     },
   });
-  const ready = Boolean(project) && state.valid;
+  const ready = Boolean(project) && state.valid && !held;
   const submit = () => {
     if (ready && !create.isPending) create.mutate({ project: project!.slug, destination: state.value });
   };
@@ -222,6 +233,11 @@ export function ImportAllowanceDialog({
           integration the move leaves pushing to the application, as the project's grants stand now. If more people could reach them by the
           time the member plans, the move is refused and needs a new allowance. The allowance expires after 30 days.
         </Callout>
+        {held && (
+          <p className="text-[13px] text-muted" data-testid="move-form-held">
+            Checking your permissions again. Your entries are kept; you can continue once the server confirms them.
+          </p>
+        )}
         {create.error && (
           <p className="text-sm text-deny" data-testid="import-allowance-error">
             {approvalOutcomeMessage(create.error) ?? allowanceFailure(create.error, create.variables?.destination.environmentTier)}
