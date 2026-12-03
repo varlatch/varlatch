@@ -302,15 +302,17 @@ func CreateInvitation(ctx context.Context, w *write.Writer, approvals *auth.Serv
 				return adminInvitationRefused()
 			}
 		}
+		// Inviting (identity.manage) is decided again here, under the pin,
+		// for every invitation: the route decided it before this job waited
+		// for its gate, and only an approval's consumption rechecks it in
+		// Prepare. An inviter who lost it since is refused.
+		if err := identityManageIn(req.Principal, organizationID, req.RequestID)(ctx, tx); err != nil {
+			return err
+		}
 		if len(groups) > 0 {
-			// Both authorities, decided here under the pin, since a grouped
-			// invitation consumes no approval (whose recheck would decide
-			// identity.manage again): inviting (identity.manage) and adding
-			// members to groups (policy.manage). Then the groups read again:
-			// one deleted since is refused.
-			if err := identityManageIn(req.Principal, organizationID, req.RequestID)(ctx, tx); err != nil {
-				return err
-			}
+			// Adding members to groups (policy.manage), decided here too,
+			// since a grouped invitation consumes no approval. Then the
+			// groups read again: one deleted since is refused.
 			if err := policyManageIn(req.Principal, organizationID, req.RequestID)(ctx, tx); err != nil {
 				return err
 			}

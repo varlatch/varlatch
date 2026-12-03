@@ -7,6 +7,14 @@ fixes.
 
 ## Unreleased
 
+### Server
+
+- Creating an invitation decides again, in the write that stores it,
+  that the inviter may still invite (`identity.manage`). Before, an
+  invitation that named no groups and needed no approval relied on the
+  check made when the request arrived, so an inviter who lost that
+  permission while the request waited could still create one.
+
 ### CLI
 
 - `varlatch migrate --rollback` on Coolify prints the proxy configuration
