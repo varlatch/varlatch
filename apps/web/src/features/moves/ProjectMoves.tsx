@@ -131,10 +131,13 @@ export function ProjectMoves({
   // when it returns. While the permissions are not known (a refresh that
   // failed for another reason), the form and its draft stay, held.
   const mayPlan = adminPath && hasCoolify && writable;
-  const blocked = frozen || (installation.known && !installation.writable);
+  // A refused allowance list hides the section: its forms close for good,
+  // and a later answer does not reopen them.
+  const blocked = frozen || (installation.known && !installation.writable) || allowancesAnswer === "denied";
   // Unknown: a permissions check, or the allowance list, failed for a
   // reason other than a refusal; a refusal (401, 403, 404) is a loss.
-  const unknown = (!perms.known && !perms.unsupported && !perms.denied) || listHeld;
+  // A refused permissions check wins over a failed list refresh.
+  const unknown = !perms.denied && ((!perms.known && !perms.unsupported) || listHeld);
   const planForm = formState(blocked, unknown, mayPlan);
   const allowanceForm = formState(blocked, unknown, canCreateAllowance);
   useEffect(() => {

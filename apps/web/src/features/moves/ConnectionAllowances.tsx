@@ -37,7 +37,9 @@ export function useConnectionAllowances(org: string, connections: PlatformConnec
       retry: false,
     })),
   });
-  const stamp = queries.map((q) => `${q.status}:${q.dataUpdatedAt}`).join(",");
+  // Each answer, a failure included: a refusal after a failed refresh
+  // leaves status and data as they were, and only the error says so.
+  const stamp = queries.map((q) => `${q.status}:${q.dataUpdatedAt}:${q.errorUpdatedAt}`).join(",");
   return useMemo(() => {
     const map = new Map<string, ConnectionAllowanceList>();
     coolify.forEach((c, i) => {

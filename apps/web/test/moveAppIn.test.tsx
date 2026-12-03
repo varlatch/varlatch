@@ -1184,6 +1184,35 @@ describe("a failed permissions check while a form is open", () => {
     expect(all("move-in-dialog")).toEqual([]);
   });
 
+  const listIs = async (answer: () => Promise<unknown>) => {
+    fake.api.listProjectImportAllowances = vi.fn(answer);
+    await act(async () => void client.invalidateQueries({ queryKey: moveKeys.projectAllowances("acme", "api") }));
+    await flush();
+  };
+
+  it("does not reopen a form closed by a refused allowance list when the list comes back", async () => {
+    await mount(moves());
+    await click("move-app-in");
+    await listIs(async () => {
+      throw denied();
+    });
+    expect(all("project-moves")).toEqual([]);
+    await listIs(async () => ({ items: [allowance()], nextCursor: null }));
+    expect(all("project-moves")).toHaveLength(1);
+    expect(all("move-in-dialog")).toEqual([]);
+  });
+
+  it("closes a form held by a failed list refresh when the permissions check is then refused", async () => {
+    await mount(moves());
+    await click("move-app-in");
+    await listIs(boom);
+    expect(all("move-form-held")).toHaveLength(1);
+    await permissionsAre(async () => {
+      throw denied();
+    });
+    expect(all("move-in-dialog")).toEqual([]);
+  });
+
   it("keeps the allowance form and its draft, held, the same way", async () => {
     await mount(moves());
     await click("new-import-allowance");

@@ -228,6 +228,23 @@ describe("an open allowance form when the Connection's allowance list fails to r
   };
   const field = () => root.root.find((n) => n.type === "input" && n.props["data-testid"] === "move-application");
 
+  it("drops the list and closes the held form on a refusal right after a failure", async () => {
+    await mount();
+    await act(async () => (all(`connection-allowances-${CONNECTION.id}`)[0]!.props.onClick as () => void)());
+    await act(async () => (all("connection-new-allowance")[0]!.props.onClick as () => void)());
+    await settle();
+    await listIs(async () => {
+      throw new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req" });
+    });
+    expect(all("move-form-held").length).toBeGreaterThan(0);
+    await listIs(async () => {
+      throw new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "Permission denied", requestId: "req" });
+    });
+    expect(all("import-allowance-dialog")).toEqual([]);
+    expect(all("connection-allowances-drawer")).toEqual([]);
+    expect(all(`connection-allowances-${CONNECTION.id}`)).toEqual([]);
+  });
+
   it("keeps it and its draft, held, through a failure, and closes it on a refusal", async () => {
     await mount();
     await act(async () => (all(`connection-allowances-${CONNECTION.id}`)[0]!.props.onClick as () => void)());
