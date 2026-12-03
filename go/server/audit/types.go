@@ -38,6 +38,10 @@ var GoOnlyEventTypes = []string{
 	// journal id by the release it upgraded to, from root's upgrade journal
 	// (ADR-0065 Decision 7).
 	"installation.upgraded",
+	// A group or team an invitation named, which its acceptance skipped:
+	// deleted since, an inviter who may no longer add members to it, or
+	// admin-step-up at enforce (schema version 12).
+	"invitation.group_skipped",
 	// The host re-pinned the tailnet, reopened tailnet access on its pin,
 	// or adopted the tailnet an enrolled node without a pin is on
 	// (`varlatchd admin tailnet repin --yes`, step 6.2b).

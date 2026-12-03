@@ -37,6 +37,9 @@ const (
 	// the four role CHECKs in place (the viewer role, ADR-0068), so schema
 	// 10 is all of schema.sql with those CHECKs as they were.
 	v10Marker = "\x00v10"
+	// v11Marker starts schema version 12's section (invitation groups):
+	// schema 11 is everything before it.
+	v11Marker = "\n-- Invitation groups: Go only, schema version 12"
 )
 
 // The operation CHECK's end before schema version 8 and from it.
@@ -63,17 +66,20 @@ func schemaBefore(t *testing.T, marker string) string {
 	if n := strings.Count(schemaSQL, rolesV11); n != 4 {
 		t.Fatalf("schema.sql has %d role CHECKs with viewer; want 4", n)
 	}
-	s := schemaSQL
-	if marker != v10Marker {
-		cut := marker
-		if marker == v7Marker {
-			cut = v8Marker
-		}
-		i := strings.Index(schemaSQL, cut)
-		if i < 0 {
-			t.Fatalf("schema.sql has no section %q", cut)
-		}
-		s = schemaSQL[:i] + "\n"
+	cut := marker
+	switch marker {
+	case v7Marker:
+		cut = v8Marker
+	case v10Marker:
+		cut = v11Marker
+	}
+	i := strings.Index(schemaSQL, cut)
+	if i < 0 {
+		t.Fatalf("schema.sql has no section %q", cut)
+	}
+	s := schemaSQL[:i] + "\n"
+	if marker == v11Marker {
+		return s
 	}
 	s = strings.ReplaceAll(s, rolesV11, rolesV10)
 	if marker == v8Marker || marker == v9Marker || marker == v10Marker {
@@ -161,7 +167,7 @@ func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 // adds is a step of its own, never more of that one.
 func TestEveryEarlierVersionUpgrades(t *testing.T) {
 	ctx := context.Background()
-	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker}
+	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker}
 	if len(markers) != SchemaVersion-1 {
 		t.Fatalf("%d markers for schema version %d", len(markers), SchemaVersion)
 	}

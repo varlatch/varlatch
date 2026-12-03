@@ -103,7 +103,7 @@ func TestInvitationWaitsForTheIssuersRemoval(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := people.CreateInvitation(ctx, wd.w, wd.approvals, people.Request{Principal: person("idn_b")}, wd.org, "Nina", "member", time.Now)
+		_, _, err := people.CreateInvitation(ctx, wd.w, wd.approvals, people.Request{Principal: person("idn_b")}, wd.org, "Nina", "member", nil, time.Now)
 		done <- err
 	}()
 	waitingFor(wd, write.Person("idn_b", write.Shared))
@@ -182,7 +182,7 @@ func TestOnlyAnAdminInvitesAnAdmin(t *testing.T) {
 	wd := newWorld(t)
 	ctx := context.Background()
 	invite := func(p *auth.Principal) error {
-		_, _, err := people.CreateInvitation(ctx, wd.w, wd.approvals, people.Request{Principal: p}, wd.org, "Omar", "admin", time.Now)
+		_, _, err := people.CreateInvitation(ctx, wd.w, wd.approvals, people.Request{Principal: p}, wd.org, "Omar", "admin", nil, time.Now)
 		return err
 	}
 	refused := func(what string, err error) {

@@ -131,7 +131,7 @@ func TestVersion11KeepsEveryRowAndAcceptsViewer(t *testing.T) {
 	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
 		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
 	}
-	changes, err := schemadiff.Diff(ctx, schemaBefore(t, v10Marker), schemaSQL)
+	changes, err := schemadiff.Diff(ctx, schemaBefore(t, v10Marker), schemaBefore(t, v11Marker))
 	if err != nil || schemadiff.Breaks(changes) || len(changes) != 4 {
 		t.Fatalf("version 11's change: %v, %v", changes, err)
 	}

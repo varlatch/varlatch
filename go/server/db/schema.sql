@@ -1618,3 +1618,22 @@ CREATE TABLE root_kek_versions (
   CONSTRAINT root_kek_versions_retired_check CHECK ((state = 'retired') = (retired_at IS NOT NULL))
 ) STRICT;
 CREATE UNIQUE INDEX root_kek_versions_one_in_flight ON root_kek_versions (1) WHERE state IN ('pending', 'aborting');
+
+-- Invitation groups: Go only, schema version 12. The groups and teams an
+-- invitation names, which the invitee joins in the job that accepts it. A
+-- row stays after the invitation is accepted, revoked or expired, as its
+-- record: outcome is NULL until acceptance, then joined, or skipped with
+-- the reason (the group was deleted, the inviter may no longer add members
+-- to it, or admin-step-up asks an approval for each join). Groups are never
+-- deleted, only revoked, so a row's group stays readable. Additive, so
+-- rollback-safe: an older varlatchd never reads the table, and accepts the
+-- invitation without its groups.
+CREATE TABLE invitation_groups (
+  invitation_id TEXT NOT NULL REFERENCES setup_grants (id),
+  group_id TEXT NOT NULL REFERENCES groups (id),
+  outcome TEXT CONSTRAINT invitation_groups_outcome_check CHECK (outcome IN ('joined', 'skipped')),
+  skip_reason TEXT CONSTRAINT invitation_groups_skip_reason_check
+    CHECK (skip_reason IN ('group-deleted', 'inviter-not-authorized', 'approval-required')),
+  CONSTRAINT invitation_groups_skipped_check CHECK ((coalesce(outcome, '') = 'skipped') = (skip_reason IS NOT NULL)),
+  PRIMARY KEY (invitation_id, group_id)
+) STRICT;

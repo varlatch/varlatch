@@ -240,6 +240,7 @@ TypeScript server its keys back. Whether it goes is step 7's decision.
 | table `entry_links` | Links a person enters one item's value with, once (ADR-0063, schema version 7): an hour at most, and nothing on a server without them. The value entered is a value version like any other. |
 | column `webhooks.url_envelope` | The webhook's URL sealed under the Organization KEK (envelope purpose `webhook-url`, schema version 9). In this release `url` keeps the plaintext as well, which is what goes back to PostgreSQL; an import leaves the envelope empty, and varlatchd seals it when it starts. |
 | table `root_kek_versions` | Every Root KEK version this installation has had, with its canary and state (ADR-0066 Decision 1a, schema version 10). Seeded with the active version on install, upgrade, and import; the active canary also stays in `installation.kek_canary`. |
+| table `invitation_groups` | The groups and teams an invitation names, joined when the invitee accepts it, with what acceptance did with each (schema version 12). An invitation the TypeScript server made names none. |
 | triggers `audit_events_no_update`, `audit_events_no_delete` | Audit events are append-only. PostgreSQL withheld `UPDATE` and `DELETE` on `audit_events` from the runtime role (migration 0003); SQLite has no roles. |
 | triggers `*_no_replace_insert`, `*_no_replace_update` | REPLACE guards (above). |
 | triggers `*_text_arrays_insert`, `*_text_arrays_update` | Array elements (above). |
