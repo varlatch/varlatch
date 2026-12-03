@@ -34,7 +34,11 @@ fixes.
   even empty or null, replaces it. `/v1/meta` lists the capability
   `sync.coolify-exposure`: check it before sending either option. A
   0.56.0 server refuses both with `VALIDATION_FAILED`, but the TypeScript
-  server accepts and drops them.
+  server accepts and drops them. The lists work with Coolify v4.0.0 and
+  later, and with a Coolify old enough to have only the `is_build_time`
+  flag. Some v4.0.0 betas in between take no env flag through their API:
+  there, a push fails each variable it would create or update with a
+  message to upgrade Coolify.
 
 ### Server
 
@@ -72,9 +76,9 @@ fixes.
   make in Coolify while a push is running is no longer set back by that
   push. A Coolify that has only the older `is_build_time` flag resets it
   when an update leaves it out, so there the push still sends the flag it
-  read when it started: on such a Coolify, change a variable's flags only
-  when no push of that Target is running (the integration card shows the
-  last push).
+  read when it started: on such a Coolify, pause the integration, wait
+  until it shows Paused, change the variable's flags in Coolify, then
+  resume it.
 
 ### CLI
 
@@ -103,8 +107,9 @@ fixes.
   saved (a push already under way may still create one with the previous
   lists). Every other name gets Coolify's default for a new variable, and
   a variable that already exists in Coolify keeps its own setting: change
-  it there (on an older Coolify with a single build-time setting, only
-  while no push of the integration is running). The
+  it there (on an older Coolify with a single build-time setting, pause
+  the integration first, wait until it shows Paused, then resume it after
+  the change). The
   card lists both among the integration's options. Shown only by a server
   that takes them.
 

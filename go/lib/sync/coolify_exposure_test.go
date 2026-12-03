@@ -100,6 +100,8 @@ func TestCoolifyExposureOptions(t *testing.T) {
 type coolifyExchange struct {
 	rows    string
 	answers []int
+	// refusal, when set, is the body of every answer that is not 2xx.
+	refusal string
 	writes  []string
 }
 
@@ -117,6 +119,9 @@ func (c *coolifyExchange) request(destination Fields) *Request {
 		status := 201
 		if len(c.answers) > 0 {
 			status, c.answers = c.answers[0], c.answers[1:]
+		}
+		if status >= 300 && c.refusal != "" {
+			return answer(status, c.refusal)
 		}
 		return answer(status, `{"uuid":"x"}`)
 	})}
@@ -270,5 +275,52 @@ func TestCoolifyUpdateLeavesTheExposureFlagsAlone(t *testing.T) {
 	}
 	if want := []string{`PATCH {"key":"SECRET","value":"new","is_preview":false,"is_literal":true,"is_build_time":true}`}; !slices.Equal(c.writes, want) {
 		t.Errorf("legacy: sent %v, want %v", c.writes, want)
+	}
+}
+
+// Some v4.0.0 betas take only key, value, is_preview and is_literal on an
+// env create or update, and refuse every other field with a 422 naming
+// it. For a Target with runtimeOnly or buildOnly, such a refusal says the
+// Coolify cannot set the exposure and to upgrade it; any other 422, or
+// one for a Target without the lists, is reported as before.
+func TestCoolifyRefusedFlagsSayToUpgrade(t *testing.T) {
+	const refused = `{"message":"Validation failed.","errors":{"is_multiline":["This field is not allowed."],"is_buildtime":["This field is not allowed."]}}`
+	const refusedLegacy = `{"message":"Validation failed.","errors":{"is_build_time":["This field is not allowed."]}}`
+	const otherwise = `{"message":"Validation failed.","errors":{"value":["The value field is required."]}}`
+	currentRow := `[{"uuid":"r1","key":"API_KEY","value":"old","is_literal":true,"is_buildtime":true,"is_runtime":true,"is_preview":false}]`
+	lists := Object{{"applicationUuid", "app-1"}, {"runtimeOnly", []any{"API_KEY"}}}
+	for _, tc := range []struct {
+		name        string
+		destination Object
+		rows        string
+		answers     []int
+		refusal     string
+		want        string
+		writes      int
+	}{
+		// A create is tried in the current vocabulary, then the legacy one:
+		// the beta refuses both.
+		{"create", lists, `[]`, []int{422, 422}, refused, coolifyExposureUnsupported, 2},
+		{"create, legacy refusal", lists, `[]`, []int{422, 422}, refusedLegacy, coolifyExposureUnsupported, 2},
+		{"update", lists, currentRow, []int{422}, refused, coolifyExposureUnsupported, 1},
+		{"another field refused", lists, currentRow, []int{422}, otherwise, "HTTP 422", 1},
+		{"no lists", Object{{"applicationUuid", "app-1"}}, currentRow, []int{422}, refused, "HTTP 422", 1},
+		{"buildOnly alone", Object{{"applicationUuid", "app-1"}, {"buildOnly", "API_KEY"}}, currentRow, []int{422}, refused, coolifyExposureUnsupported, 1},
+	} {
+		d, err := CoolifyAdapter.CanonicalizeDestination(tc.destination)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		c := &coolifyExchange{rows: tc.rows, answers: tc.answers, refusal: tc.refusal}
+		outcomes, err := CoolifyAdapter.WriteValues(context.Background(), c.request(d.Fields), []SyncItem{{Name: "API_KEY", Value: "a"}})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if len(outcomes) != 1 || outcomes[0].OK || outcomes[0].Error != tc.want {
+			t.Errorf("%s: %+v, want %q", tc.name, outcomes, tc.want)
+		}
+		if len(c.writes) != tc.writes {
+			t.Errorf("%s: sent %v", tc.name, c.writes)
+		}
 	}
 }

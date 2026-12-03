@@ -40,7 +40,32 @@ const (
 	// runtimeOnly, and in buildOnly.
 	coolifyMaxExposure         = 500
 	coolifyServiceEnvForbidden = "Coolify lets only team admins and owners manage a service's variables. Create the token as one."
+	// coolifyExposureUnsupported is a write's failure, for a Target with
+	// runtimeOnly or buildOnly, when Coolify refuses the env flags
+	// themselves: some v4.0.0 betas take none of them through the API.
+	coolifyExposureUnsupported = "This Coolify version cannot set runtime-only or build-only variables through its API. Upgrade Coolify to v4.0.0 or later."
 )
+
+// coolifyEnvFlags are the env flags a Coolify that predates v4.0.0 but
+// already has the newer vocabulary refuses as not allowed.
+var coolifyEnvFlags = []string{"is_buildtime", "is_runtime", "is_build_time", "is_multiline", "is_shown_once"}
+
+// refusesEnvFlags is whether a 422 names one of coolifyEnvFlags among its
+// validation errors.
+func refusesEnvFlags(res *response) bool {
+	if res.status != 422 {
+		return false
+	}
+	v, _ := res.jsonBody()
+	body, _ := v.(Object)
+	errs, _ := body.Value("errors").(Object)
+	for _, f := range coolifyEnvFlags {
+		if _, ok := errs.Get(f); ok {
+			return true
+		}
+	}
+	return false
+}
 
 type coolify struct{}
 
@@ -664,6 +689,7 @@ func (coolify) WriteValues(ctx context.Context, req *Request, items []SyncItem) 
 	}
 	buildTime := buildTimeOption(req.Destination)
 	exposures := exposureOf(req.Destination)
+	hasExposure := len(exposures) > 0
 	// The instance's flag vocabulary, from any row it returned.
 	style := ""
 	for _, row := range rows {
@@ -728,6 +754,10 @@ func (coolify) WriteValues(ctx context.Context, req *Request, items []SyncItem) 
 		}
 		if err != nil {
 			return nil, err
+		}
+		if res.kind != "service" && hasExposure && refusesEnvFlags(answer) {
+			outcomes = append(outcomes, NameOutcome{Name: item.Name, Error: coolifyExposureUnsupported})
+			continue
 		}
 		outcomes = append(outcomes, outcome(item.Name, answer, false))
 	}
