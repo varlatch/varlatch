@@ -251,7 +251,7 @@ what the bundler includes.
 | vary | 1.1.2 | MIT | CLI |
 | which | 2.0.2 | ISC | CLI |
 | wrappy | 1.0.2 | ISC | CLI |
-| ws | 8.21.0 | MIT | convex-deploy |
+| ws | 8.23.0 | MIT | convex-deploy |
 | ws | 8.23.1 | MIT | dashboard |
 | xtend | 4.0.2 | MIT | varlatchd |
 | yaml | 2.9.1 | ISC | varlatchd, CLI |
