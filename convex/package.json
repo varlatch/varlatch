@@ -17,5 +17,8 @@
     "@types/node": "26.5.0",
     "typescript": "5.9.2",
     "vitest": "4.1.12"
+  },
+  "overrides": {
+    "ws": "8.23.0"
   }
 }
