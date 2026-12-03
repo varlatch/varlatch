@@ -217,10 +217,22 @@ func targetsServer(t *testing.T, f paritytest.Fixture, syncOn bool) (http.Handle
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() }) // after the values service settles
 	rootKEK, err := hex.DecodeString(f.RootKEK)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var mu sync.Mutex
+	var sent []string
+	w := &write.Writer{Store: store, Gates: write.NewGates()}
+	h, vs, now := targetsHandler(t, f.Version(), store, rootKEK, w, syncOn, platforms(&sent, &mu))
+	return h, store, vs, now, &sent, &mu
+}
+
+// targetsHandler is the API over store, writing with w; client is the
+// platforms' (none of the Target routes calls one but the checks).
+func targetsHandler(t *testing.T, version string, store *storage.DB, rootKEK []byte, w *write.Writer, syncOn bool, client *http.Client) (http.Handler, *values.Service, func() time.Time) {
+	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	policy := outbound.New(nil, outbound.Options{Log: log, Resolve: func(_ context.Context, name string) ([]outbound.Answer, error) {
 		if a, ok := resolved[name]; ok {
@@ -229,26 +241,20 @@ func targetsServer(t *testing.T, f paritytest.Fixture, syncOn bool) (http.Handle
 		return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
 	}})
 	t.Cleanup(policy.Close)
-	var mu sync.Mutex
-	var sent []string
 	public, _ := url.Parse(publicURL)
-	w := &write.Writer{Store: store, Gates: write.NewGates()}
 	now := paritytest.HourClock()
 	approvals := auth.New(store, auth.Options{Log: log, RootKEK: rootKEK, PublicURL: public, PersonGate: w.Gates.PersonGate, Now: now})
 	vs := values.New(store, rootKEK, values.Options{Log: log, Approvals: approvals, Gates: w.Gates, Now: now})
 	h, err := httpserver.New(httpserver.Options{
-		Version: f.Version(), Backend: daemon.NewBackend(store, rootKEK), Log: log, PublicURL: public,
+		Version: version, Backend: daemon.NewBackend(store, rootKEK), Log: log, PublicURL: public,
 		Auth: approvals, Values: vs, Writer: w, RootKEK: rootKEK, Now: now, Outbound: policy,
-		Sync: syncOn, SyncClient: platforms(&sent, &mu),
+		Sync: syncOn, SyncClient: client,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		vs.Settled()
-		_ = store.Close()
-	})
-	return h, store, vs, now, &sent, &mu
+	t.Cleanup(vs.Settled)
+	return h, vs, now
 }
 
 // A Target whose stored mapping or destination this server cannot read

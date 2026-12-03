@@ -14,16 +14,15 @@ import (
 	"github.com/varlatch/varlatch/go/server/paritytest"
 )
 
-// A Coolify application Target's runtimeOnly and buildOnly options cannot
-// be set through the API in this release: a create or a patch that gives
-// either is refused (a patch may send back the stored value unchanged).
-// Held in storage, as varlatchd itself writes them, they are answered and
-// kept by every path that touches the Target: a destination patch that
-// changes other fields, a patch without a destination, a Connection
-// re-point, a credential replacement, pause, resume and revoke. A patch
-// that would keep them where they cannot be (with the Target-wide
-// buildTime) is refused.
-func TestCoolifyExposureOptionsAreKept(t *testing.T) {
+// A Coolify application Target's runtimeOnly and buildOnly options are set
+// on a create and by a destination patch (a list or a comma-separated
+// string, stored canonical), refused where they cannot be (a name in both,
+// with the Target-wide buildTime, an invalid name, too many names, a
+// service, another platform), cleared when given empty or null, and kept by
+// every path that does not give them: a destination patch that changes
+// other fields, a patch without a destination, a Connection re-point, a
+// credential replacement, pause, resume and revoke.
+func TestCoolifyExposureOptionsAreSetAndKept(t *testing.T) {
 	f, err := paritytest.Read(paritytest.Path("targets-v0.22.0.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -76,49 +75,68 @@ func TestCoolifyExposureOptionsAreKept(t *testing.T) {
 		}
 	}
 	const both = `{"buildOnly":"ASSET_TOKEN","runtimeOnly":"API_KEY,DB_URL","applicationUuid":"app-uuid-1"}`
-	refused := func(step string, rec *httptest.ResponseRecorder, option string) {
+	refused := func(step string, rec *httptest.ResponseRecorder, want string) {
 		t.Helper()
-		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "destination."+option+" is not available yet") {
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), want) {
 			t.Fatalf("%s: %d %s", step, rec.Code, rec.Body.String())
 		}
 	}
 
-	// The API cannot set them: a patch that gives either, even empty or
-	// null, is refused, and nothing changes.
-	for _, given := range []string{`"runtimeOnly":["API_KEY"]`, `"runtimeOnly":"API_KEY"`, `"runtimeOnly":[]`, `"runtimeOnly":""`, `"runtimeOnly":null`} {
-		refused("a patch with "+given, patch(`"destination":{"applicationUuid":"app-uuid-1",`+given+`}`), "runtimeOnly")
+	// Set by a destination patch: a list or a comma-separated string,
+	// stored sorted and deduplicated, answered and audited.
+	if rec := patch(`"destination":{"applicationUuid":"app-uuid-1","runtimeOnly":["DB_URL","API_KEY","DB_URL"],"buildOnly":"ASSET_TOKEN"}`); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"runtimeOnly":"API_KEY,DB_URL"`) {
+		t.Fatalf("set: %d %s", rec.Code, rec.Body.String())
 	}
-	for _, given := range []string{`"buildOnly":["ASSET_TOKEN"]`, `"buildOnly":[]`} {
-		refused("a patch with "+given, patch(`"destination":{"applicationUuid":"app-uuid-1",`+given+`}`), "buildOnly")
-	}
-	expect("refused", `{"applicationUuid":"app-uuid-1"}`)
-
-	// Seeded into storage, as varlatchd itself writes them: answered, and
-	// a patch that changes other fields keeps them.
-	exec(`UPDATE sync_targets SET destination = ? WHERE id = ?`, both, target)
-	if rec := do("GET", route, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"runtimeOnly":"API_KEY,DB_URL"`) {
-		t.Fatalf("the Target as read: %d %s", rec.Code, rec.Body.String())
-	}
-	if rec := patch(`"destination":{"applicationUuid":"app-uuid-1","deployAction":"restart","platformExpands":["HOST"]}`); rec.Code != http.StatusOK {
-		t.Fatalf("a patch without them: %d %s", rec.Code, rec.Body.String())
-	}
-	expect("a patch without them", `{"buildOnly":"ASSET_TOKEN","runtimeOnly":"API_KEY,DB_URL","deployAction":"restart","applicationUuid":"app-uuid-1","platformExpands":"HOST"}`)
+	expect("set", both)
 	metadata, _ := read(`SELECT metadata, 0 FROM audit_events WHERE event_type = 'sync.target_updated' ORDER BY event_order DESC LIMIT 1`)
 	if !strings.Contains(metadata, `"runtimeOnly":"API_KEY,DB_URL"`) || !strings.Contains(metadata, `"buildOnly":"ASSET_TOKEN"`) {
 		t.Errorf("audited %s", metadata)
 	}
-	// A client that sends back the whole destination it read, the options
-	// as they are stored, changes nothing of them.
+	// Refused where they cannot be, and nothing changes.
+	many := make([]string, 501)
+	for i := range many {
+		many[i] = fmt.Sprintf(`"N%d"`, i)
+	}
+	for _, tc := range []struct{ given, want string }{
+		{`"runtimeOnly":["A"],"buildOnly":"A"`, "runtimeOnly and buildOnly both list"},
+		{`"buildTime":"false","runtimeOnly":["A"]`, "runtimeOnly cannot be combined with buildTime"},
+		{`"runtimeOnly":["1A"]`, "is not an env key"},
+		{`"buildOnly":[` + strings.Join(many, ",") + `]`, "Coolify buildOnly lists at most 500 names"},
+		{`"buildOnly":true`, "Coolify buildOnly must be a list of env keys"},
+	} {
+		refused(tc.given, patch(`"destination":{"applicationUuid":"app-uuid-1",`+tc.given+`}`), tc.want)
+	}
+	expect("refused", both)
+
+	// A patch that changes other fields keeps them.
+	if rec := patch(`"destination":{"applicationUuid":"app-uuid-1","deployAction":"restart","platformExpands":["HOST"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("a patch without them: %d %s", rec.Code, rec.Body.String())
+	}
+	expect("a patch without them", `{"buildOnly":"ASSET_TOKEN","runtimeOnly":"API_KEY,DB_URL","deployAction":"restart","applicationUuid":"app-uuid-1","platformExpands":"HOST"}`)
+	// A client that sends back the whole destination it read changes
+	// nothing of them; another order or form is the same options.
 	if rec := patch(`"destination":{"applicationUuid":"app-uuid-1","runtimeOnly":"API_KEY,DB_URL","buildOnly":"ASSET_TOKEN"}`); rec.Code != http.StatusOK {
 		t.Fatalf("the destination sent back: %d %s", rec.Code, rec.Body.String())
 	}
 	expect("sent back", both)
-	// But not in another order or form, nor changed, nor cleared.
-	refused("reordered", patch(`"destination":{"applicationUuid":"app-uuid-1","runtimeOnly":"DB_URL,API_KEY"}`), "runtimeOnly")
-	refused("as a list", patch(`"destination":{"applicationUuid":"app-uuid-1","runtimeOnly":["API_KEY","DB_URL"]}`), "runtimeOnly")
-	refused("cleared", patch(`"destination":{"applicationUuid":"app-uuid-1","buildOnly":[]}`), "buildOnly")
-	refused("changed", patch(`"destination":{"applicationUuid":"app-uuid-1","buildOnly":"OTHER"}`), "buildOnly")
-	expect("refused changes", both)
+	if rec := patch(`"destination":{"applicationUuid":"app-uuid-1","runtimeOnly":["DB_URL","API_KEY"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("reordered: %d %s", rec.Code, rec.Body.String())
+	}
+	expect("reordered", both)
+	// Given empty or null, an option is cleared; then set again.
+	if rec := patch(`"destination":{"applicationUuid":"app-uuid-1","buildOnly":[]}`); rec.Code != http.StatusOK {
+		t.Fatalf("cleared: %d %s", rec.Code, rec.Body.String())
+	}
+	expect("buildOnly cleared", `{"runtimeOnly":"API_KEY,DB_URL","applicationUuid":"app-uuid-1"}`)
+	if rec := patch(`"destination":{"applicationUuid":"app-uuid-1","runtimeOnly":null}`); rec.Code != http.StatusOK {
+		t.Fatalf("cleared: %d %s", rec.Code, rec.Body.String())
+	}
+	expect("runtimeOnly cleared", `{"applicationUuid":"app-uuid-1"}`)
+	if rec := patch(`"destination":{"applicationUuid":"app-uuid-1","runtimeOnly":"API_KEY,DB_URL","buildOnly":["ASSET_TOKEN"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("set again: %d %s", rec.Code, rec.Body.String())
+	}
+	expect("set again", both)
 	// Patches without a destination: other fields and the mapping.
 	if rec := patch(`"removeOrphans":true`); rec.Code != http.StatusOK {
 		t.Fatalf("a patch without a destination: %d %s", rec.Code, rec.Body.String())
@@ -168,15 +186,26 @@ func TestCoolifyExposureOptionsAreKept(t *testing.T) {
 		t.Fatal("the Target was not revoked")
 	}
 
-	// A create cannot set them either, on any platform, empty included;
-	// nothing is created.
+	// A create sets them.
 	targets := "/v1/organizations/acme/projects/api/environments/dev/sync-targets"
-	for _, given := range []string{`"runtimeOnly":["A"]`, `"runtimeOnly":[]`, `"buildOnly":"C"`, `"buildOnly":null`} {
-		option := strings.Split(given, `"`)[1]
-		refused("a create with "+given, do("POST", targets, `{"connectionId":"`+coolify+`","destination":{"applicationUuid":"app-uuid-2",`+given+`},"mapping":{"kind":"wildcard"}}`), option)
+	if rec := do("POST", targets, `{"connectionId":"`+coolify+`","destination":{"applicationUuid":"app-uuid-2","runtimeOnly":"B,A","buildOnly":["C"]},"mapping":{"kind":"wildcard"}}`); rec.Code != http.StatusCreated ||
+		!strings.Contains(rec.Body.String(), `"runtimeOnly":"A,B"`) || !strings.Contains(rec.Body.String(), `"buildOnly":"C"`) {
+		t.Fatalf("a create: %d %s", rec.Code, rec.Body.String())
 	}
-	refused("a GitHub create", do("POST", targets, `{"connectionId":"`+path("{gh}")+`","destination":{"repo":"options","runtimeOnly":["A"]},"mapping":{"kind":"wildcard"}}`), "runtimeOnly")
-	if created, _ := read(`SELECT count(*), 0 FROM sync_targets WHERE canonical_destination LIKE '%app-uuid-2%' OR canonical_destination LIKE '%options%'`); created != "0" {
+	if d, _ := read(`SELECT destination, 0 FROM sync_targets WHERE canonical_destination LIKE '%app-uuid-2%'`); d != `{"buildOnly":"C","runtimeOnly":"A,B","applicationUuid":"app-uuid-2"}` {
+		t.Fatalf("created %s", d)
+	}
+	// A service, another platform, or options that cannot be: refused,
+	// and nothing is created.
+	for _, tc := range []struct{ connection, destination, want string }{
+		{coolify, `{"serviceUuid":"svc-uuid-2","runtimeOnly":["A"]}`, "A Coolify service takes no runtimeOnly option"},
+		{coolify, `{"applicationUuid":"app-uuid-3","runtimeOnly":["A"],"buildOnly":"A"}`, "runtimeOnly and buildOnly both list"},
+		{coolify, `{"applicationUuid":"app-uuid-3","buildTime":"true","buildOnly":["A"]}`, "buildOnly cannot be combined with buildTime"},
+		{path("{gh}"), `{"repo":"options","runtimeOnly":["A"]}`, "A GitHub destination takes no runtimeOnly option"},
+	} {
+		refused("a create with "+tc.destination, do("POST", targets, `{"connectionId":"`+tc.connection+`","destination":`+tc.destination+`,"mapping":{"kind":"wildcard"}}`), tc.want)
+	}
+	if created, _ := read(`SELECT count(*), 0 FROM sync_targets WHERE canonical_destination LIKE '%app-uuid-3%' OR canonical_destination LIKE '%svc-uuid-2%' OR canonical_destination LIKE '%options%'`); created != "0" {
 		t.Fatalf("%s Targets created", created)
 	}
 

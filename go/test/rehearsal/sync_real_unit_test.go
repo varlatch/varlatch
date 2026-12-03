@@ -157,8 +157,10 @@ func TestSyncReal(t *testing.T) {
 		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/applications/k8s0abc123/envs":
 			var b map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&b)
-			written = append(written, fmt.Sprintf("PATCH %v=%v preview %v literal %v multiline %v buildtime %v runtime %v shown-once %v",
-				b["key"], b["value"], b["is_preview"], b["is_literal"], b["is_multiline"], b["is_buildtime"], b["is_runtime"], b["is_shown_once"]))
+			_, buildtime := b["is_buildtime"]
+			_, runtime := b["is_runtime"]
+			written = append(written, fmt.Sprintf("PATCH %v=%v preview %v literal %v multiline %v shown-once %v exposure-flags-sent %v",
+				b["key"], b["value"], b["is_preview"], b["is_literal"], b["is_multiline"], b["is_shown_once"], buildtime || runtime))
 			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodDelete && r.URL.Path == secrets+"/VLRH_AB_DEBUG":
 			deleted = append(deleted, r.URL.Path)
@@ -210,9 +212,10 @@ func TestSyncReal(t *testing.T) {
 		defer mu.Unlock()
 		// A sealed box: the ephemeral key (32), the box (16 + the value's 5).
 		// The PATCH carries the flags the adapter's updateFlags sends for the
-		// row (its current style): the value literal, the row's others kept.
+		// row (its current style): the value literal, is_shown_once kept, and
+		// no exposure flag, which Coolify keeps as the row has it.
 		want := []string{"PUT /repos/acme/vl-rh-sync/actions/secrets/VLRH_AB_DEBUG key k1 sealed 53",
-			"PATCH VLRH_AB_PORT=8081 preview false literal true multiline true buildtime false runtime true shown-once false"}
+			"PATCH VLRH_AB_PORT=8081 preview false literal true multiline true shown-once false exposure-flags-sent false"}
 		if !slices.Equal(written, want) {
 			t.Errorf("written %v, want %v", written, want)
 		}
@@ -240,9 +243,9 @@ func TestSyncReal(t *testing.T) {
 			want map[string]any
 		}{
 			"current": {map[string]any{"is_buildtime": true, "is_shown_once": "yes"},
-				map[string]any{"is_literal": true, "is_multiline": true, "is_shown_once": true, "is_buildtime": true, "is_runtime": true}},
+				map[string]any{"is_literal": true, "is_multiline": true, "is_shown_once": true}},
 			"current, runtime off": {map[string]any{"is_runtime": false},
-				map[string]any{"is_literal": true, "is_multiline": true, "is_shown_once": false, "is_buildtime": false, "is_runtime": false}},
+				map[string]any{"is_literal": true, "is_multiline": true, "is_shown_once": false}},
 			"legacy": {map[string]any{"is_build_time": float64(1)}, map[string]any{"is_literal": true, "is_build_time": true}},
 			"none":   {map[string]any{}, map[string]any{"is_literal": true}},
 		} {
