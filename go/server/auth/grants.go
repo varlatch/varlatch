@@ -260,7 +260,8 @@ type Consumed struct {
 // consumeSetupGrant consumes a setup grant in the caller's write job
 // (consumeSetupGrant). For a bootstrap, and a recovery naming no identity,
 // it creates the Installation Admin; for an invitation, an ordinary person
-// with their membership. A grant that cannot be consumed returns
+// with their membership, and the groups and teams the invitation names
+// (joinInvitationGroups). A grant that cannot be consumed returns
 // ok == false and changes nothing: the caller rejects it after the job.
 // Single use holds because the single writer runs the check and the
 // consumption with nothing between.
@@ -342,6 +343,13 @@ func consumeSetupGrant(ctx context.Context, tx query.DBTX, now int64, token, adm
 		OrganizationID: ptrStr(g.InviteOrganizationID), Resource: resource,
 	}); err != nil {
 		return Consumed{}, false, err
+	}
+	if g.Kind == GrantInvite && !g.SubjectIdentityID.Valid {
+		// The groups and teams the invitation names, in the same job as the
+		// membership.
+		if err := joinInvitationGroups(ctx, tx, now, g, identityID); err != nil {
+			return Consumed{}, false, err
+		}
 	}
 	return Consumed{IdentityID: identityID, Kind: g.Kind, GrantID: g.ID}, true, nil
 }
