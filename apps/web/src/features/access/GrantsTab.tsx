@@ -100,6 +100,10 @@ export function GrantsTab({ org }: { org: string }) {
     ...groupItems.map((g) => ({ value: `grp:${g.id}`, label: g.name, description: "group", icon: <KindIcon kind="group" size={15} /> })),
     ...teamItems.map((t) => ({ value: `grp:${t.id}`, label: t.name, description: "team", icon: <KindIcon kind="team" size={15} /> })),
   ];
+  // A subject is chosen only among those offered: a ?subject= the caller
+  // cannot see (identity.read denied, a former member, a list not loaded
+  // yet) preselects nothing, and nothing is granted to it.
+  const chosenSubject = subjectOptions.some((o) => o.value === subject) ? subject : "";
   const permValue = permission.kind === "preset" ? `preset:${permission.key}` : permission.kind === "role" ? `role:${permission.id}` : "custom";
   const effectiveActions =
     permission.kind === "preset"
@@ -122,8 +126,8 @@ export function GrantsTab({ org }: { org: string }) {
 
   const create = useMutation({
     mutationFn: () => {
-      const id = subject.slice(4);
-      const subj = subject.startsWith("grp:") ? { subjectGroupId: id } : { subjectIdentityId: id };
+      const id = chosenSubject.slice(4);
+      const subj = chosenSubject.startsWith("grp:") ? { subjectGroupId: id } : { subjectIdentityId: id };
       const perm = permission.kind === "role" ? { roleId: permission.id } : { actions: effectiveActions };
       return api.createGrant(org, { ...subj, scope: grantScope!, ...perm });
     },
@@ -131,11 +135,11 @@ export function GrantsTab({ org }: { org: string }) {
       void qc.invalidateQueries({ queryKey: ["grants", org] });
       void qc.invalidateQueries({ queryKey: myPermissionsKey(org) });
       void qc.invalidateQueries({ queryKey: orgProjectPermissionsKey(org) });
-      toast.success("Access granted", { description: `${subjectOptions.find((o) => o.value === subject)?.label ?? "Subject"} · ${permissionPhrase(effectiveActions, permission.kind === "role" ? roleName(permission.id) : null)}` });
+      toast.success("Access granted", { description: `${subjectOptions.find((o) => o.value === chosenSubject)?.label ?? "Subject"} · ${permissionPhrase(effectiveActions, permission.kind === "role" ? roleName(permission.id) : null)}` });
     },
     onError: (err) => toast.error("Could not create the grant", { description: failureMessage(err) }),
   });
-  const ready = subject !== "" && grantScope !== null && effectiveActions.length > 0;
+  const ready = chosenSubject !== "" && grantScope !== null && effectiveActions.length > 0;
 
   const all = (grants.data?.items ?? []) as Grant[];
   const grouped = useMemo(() => {
@@ -155,12 +159,12 @@ export function GrantsTab({ org }: { org: string }) {
       {mayManagePolicy && (
       <section className="rounded-xl border border-bd bg-raised p-5" data-testid="grants-section">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2.5 text-[15px]">
-          <SubjectIcon value={subject} identities={identities.data?.items ?? []} />
+          <SubjectIcon value={chosenSubject} identities={identities.data?.items ?? []} />
           <Select
             data-testid="grant-subject"
             aria-label="Who"
             className="min-w-52"
-            value={subject}
+            value={chosenSubject}
             onChange={setSubject}
             placeholder="Choose who…"
             options={subjectOptions}

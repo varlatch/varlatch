@@ -3,9 +3,12 @@
 import "../../redact-tokens.mjs"; // public CI logs: mask Varlatch tokens in output
 /**
  * The viewer Organization role with the CLI under test (ADR-0068):
- * against the Go server (`needs: ["go-server"]`), checks that the Go CLI
- * and older released TypeScript CLIs (0.21.0, 0.22.0, 0.22.4, 0.23.0,
- * source) all work against an Organization that has a viewer:
+ * against the Go server (`needs: ["go-server"]`), checks that the CLI
+ * under test works against an Organization that has a viewer. CI runs it
+ * in the go-binary cells: the CLI built from source, the released
+ * TypeScript CLIs 0.22.4 and 0.23.0, and (go.yml) the Go CLI. The
+ * TypeScript CLIs 0.21.0 and 0.22.0 run only against the TypeScript
+ * targets, so this suite does not cover them:
  *
  *   - `invite <name> --role viewer` prints a real one-time enrollment link
  *     (older CLIs forward `--role` to the server);

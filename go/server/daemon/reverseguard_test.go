@@ -123,8 +123,8 @@ func TestTheReverseOverrideIsNotInARelease(t *testing.T) {
 
 // What an older varlatch does to an open migration into data that does not
 // go back, one admin migrate state --write after another: varlatchd records
-// that the migration has no rollback window as the journal is written open
-// (and as it is read), keeps that record when a journal comes without it,
+// that the migration has no rollback window as the journal is written open,
+// keeps that record when a journal comes without it,
 // refuses another, refuses the journal going on to the reverse (nothing
 // written, open still), and takes the finished journal with the same
 // record (--finish).
@@ -201,4 +201,159 @@ func TestOlderCLIReverseRefused(t *testing.T) {
 	if phase, _ := state(); phase != "finished" {
 		t.Fatalf("after finished: %s", phase)
 	}
+}
+
+// The reverse's phases and rolled back are entered only from a reverse
+// under way, or by the reverse's start (rollback, over the same
+// migration's open journal): never straight from open into a later
+// reverse phase or rolled back, from another phase, or without a journal.
+// A test build, so the reverse itself may start.
+func TestTheReverseIsEnteredOnlyFromItsStart(t *testing.T) {
+	const id = "mig_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	in := newInstall(t, "backup_interval = off\n")
+	start(t, in).stop(t)
+	write := func(phase string) (int, string) {
+		t.Helper()
+		code, _, errOut := migrateWith(t, in.conf, journalText(id, phase), "state", "--write", "--config", in.conf)
+		return code, errOut
+	}
+	phase := func() string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(in.data, JournalFile))
+		if os.IsNotExist(err) {
+			return ""
+		}
+		h, err := parseJournal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.Phase
+	}
+	// No journal yet.
+	for _, p := range []string{"rollback", "rollback-exported", "rolled-back"} {
+		if code, errOut := write(p); code != ExitFailure || !strings.Contains(errOut, "only from a reverse under way") {
+			t.Fatalf("%s over no journal: %d %q", p, code, errOut)
+		}
+		if got := phase(); got != "" {
+			t.Fatalf("%s over no journal wrote %s", p, got)
+		}
+	}
+	// Switched, not open yet.
+	if code, errOut := write("switched"); code != ExitOK {
+		t.Fatalf("switched: %d %q", code, errOut)
+	}
+	if code, errOut := write("rollback"); code != ExitFailure || !strings.Contains(errOut, "in phase switched") {
+		t.Fatalf("rollback over switched: %d %q", code, errOut)
+	}
+	// Open: only the reverse's first phase.
+	openJournal(t, in, id)
+	for _, p := range []string{"rollback-exported", "rollback-checked", "rollback-transfer", "rolled-back"} {
+		if code, errOut := write(p); code != ExitFailure || !strings.Contains(errOut, "only from a reverse under way") {
+			t.Fatalf("%s over open: %d %q", p, code, errOut)
+		}
+		if got := phase(); got != "open" {
+			t.Fatalf("%s over open wrote %s", p, got)
+		}
+	}
+	// Open with the window's end recorded (an upgrade's record): no reverse
+	// starts, whether the record is Go's alone or the journal written
+	// carries it too.
+	at := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano)
+	window := `"windowEnded":{"release":"0.50.1","at":"` + at + `"}`
+	ended := `{"format":1,"id":"` + id + `","phase":"open",` + window + `,"history":[{"phase":"switched","at":"` + at + `"},{"phase":"open","at":"` + at + `"}]}` + "\n"
+	if err := os.WriteFile(filepath.Join(in.data, JournalFile), []byte(ended), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, errOut := write("rollback"); code != ExitFailure || !strings.Contains(errOut, "rollback window ended with varlatchd 0.50.1") {
+		t.Fatalf("rollback over an open journal whose window ended: %d %q", code, errOut)
+	}
+	// Over a plain open journal, the journal written carrying the record.
+	openJournal(t, in, id)
+	withRecord := []byte(`{"format":1,"id":"` + id + `","phase":"rollback",` + window + `,"source":{"dir":"/srv/old"},"history":[]}`)
+	if code, _, errOut := migrateWith(t, in.conf, withRecord, "state", "--write", "--config", in.conf); code != ExitFailure || !strings.Contains(errOut, "rollback window ended") {
+		t.Fatalf("rollback carrying the record: %d %q", code, errOut)
+	}
+	if got := phase(); got != "open" {
+		t.Fatalf("after the refused reverses: %s", got)
+	}
+	if w, err := journalWindow(mustRead(t, filepath.Join(in.data, JournalFile))); err != nil || w != nil {
+		t.Fatalf("the refused reverse wrote the record: %+v %v", w, err)
+	}
+	// The reverse started goes on, to rolled back, and stays there.
+	openJournal(t, in, id)
+	for _, p := range []string{"rollback", "rollback-exported", "rollback-imported", "rollback-checked", "rollback-transfer", "rolled-back", "rolled-back"} {
+		if code, errOut := write(p); code != ExitOK {
+			t.Fatalf("%s in the reverse: %d %q", p, code, errOut)
+		}
+	}
+	if got := phase(); got != "rolled-back" {
+		t.Fatalf("after the reverse: %s", got)
+	}
+}
+
+// From schema 11 the reverse is refused by varlatchd itself, not by the
+// record of the window's end: an open journal without one (as an older
+// varlatch opened it) is refused the reverse's first phase, offline and
+// beside the running varlatchd, and is left byte for byte as it was.
+func TestTheReverseIsRefusedWithoutTheWindowRecord(t *testing.T) {
+	if db.SchemaVersion <= manifest.LastReversibleSchema {
+		t.Skip("this varlatchd's data goes back to the TypeScript release")
+	}
+	releaseBuild(t)
+	const id = "mig_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	in := newInstall(t, "backup_interval = off\n")
+	start(t, in).stop(t)
+	openJournal(t, in, id)
+	path := filepath.Join(in.data, JournalFile)
+	before := mustRead(t, path)
+	refused := func(where string) {
+		t.Helper()
+		if code, _, errOut := migrateWith(t, in.conf, journalText(id, "rollback"), "state", "--write", "--config", in.conf); code != ExitFailure || !strings.Contains(errOut, "no reverse migration starts from it") {
+			t.Fatalf("rollback %s: %d %q", where, code, errOut)
+		}
+		if after := mustRead(t, path); string(after) != string(before) {
+			t.Fatalf("rollback %s changed the journal: %s", where, after)
+		}
+	}
+	refused("offline")
+	r := start(t, in)
+	defer r.stop(t)
+	refused("beside the running varlatchd")
+}
+
+// admin migrate state reading never writes: not the window's end on an
+// open journal whose data does not go back, offline, with the data
+// directory's lock held by another command, or beside the running
+// varlatchd.
+func TestAReadNeverWritesTheJournal(t *testing.T) {
+	if db.SchemaVersion <= manifest.LastReversibleSchema {
+		t.Skip("this varlatchd's data goes back to the TypeScript release")
+	}
+	releaseBuild(t)
+	const id = "mig_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	in := newInstall(t, "backup_interval = off\n")
+	start(t, in).stop(t)
+	openJournal(t, in, id)
+	path := filepath.Join(in.data, JournalFile)
+	before := mustRead(t, path)
+	read := func(where string) {
+		t.Helper()
+		code, out, errOut := migrateWith(t, in.conf, nil, "state", "--config", in.conf)
+		if code != ExitOK || !strings.Contains(out, `"reversible":false`) {
+			t.Fatalf("state %s: %d %q %q", where, code, out, errOut)
+		}
+		if after := mustRead(t, path); string(after) != string(before) {
+			t.Fatalf("state %s wrote the journal: %s", where, after)
+		}
+	}
+	read("offline")
+	unlock, err := lockDataDir(in.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read("with the lock held elsewhere")
+	unlock()
+	r := start(t, in)
+	defer r.stop(t)
+	read("beside the running varlatchd")
 }

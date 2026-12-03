@@ -38,6 +38,11 @@ opens its database.
   `VALIDATION_FAILED` (an update may give back the stored value
   unchanged). `GET` answers them when a Target holds them.
 
+- The TypeScript SDK's wait through installation maintenance (a 503
+  `MAINTENANCE` answer and its `Retry-After`) ends as soon as the request's
+  `AbortSignal` aborts, rejecting with the signal's reason, instead of
+  sleeping out the wait first.
+
 ### Server
 
 - **Database schema version 12, rollback-safe** (compatible from 11): one
@@ -116,6 +121,23 @@ opens its database.
   mandatory one. A check of an earlier database's archive, or of a copy
   at another destination, does not clear it.
 
+- `varlatchd admin migrate state --write` accepts a migration journal in
+  a reverse migration's phases, or rolled back, only from a reverse already
+  under way, or as the reverse's first phase (`rollback`) over the same
+  migration's open journal, and not once that journal records the end of
+  the rollback window. Anything else is refused and nothing is written.
+- `varlatchd admin migrate state` no longer writes the end of the rollback
+  window into the migration journal when it reads it: a read never writes.
+  The end is still recorded when the migration opens, and by an offline
+  `admin migrate state --write`. A server whose database is schema 11 or
+  later still refuses every reverse migration (its journal, barrier and
+  export) whether or not the journal records that end, and `varlatch
+  migrate --rollback` still refuses before it changes anything. For a
+  migration an older release opened, the end may then be recorded only by
+  a later locked write, so `varlatch upgrade` can ask you to confirm
+  ending a rollback window that has in fact already ended (or need
+  `--end-rollback-window` when it runs without a terminal).
+
 ### CLI
 
 - `varlatch invite <name> [--role viewer|member|admin] [--group
@@ -124,6 +146,11 @@ opens its database.
   ambiguous name, a form it does not take (`--group=<name>`), a missing
   value, or a server without `invitations.groups`, creates nothing. The
   printed result names the groups.
+
+- Correction to the 0.55.0 notes: the conformance runs that show the
+  TypeScript CLIs listing viewers in `member list` and `member exposure`,
+  and inviting with `--role viewer`, use the TypeScript CLIs 0.22.4 and
+  0.23.0 against this server, not 0.21.0 and 0.22.0.
 - `varlatch self-update` still replaces the file it runs from (through any
   symbolic link to it), and says which file it replaced. When that file's
   name still holds the old version (such as `varlatch-0.54.1`), it adds a
@@ -142,6 +169,9 @@ opens its database.
   still there: the old link is revoked only once the new one carries them,
   and only while the server reports invitations' groups.
 - The audit log describes `invitation.group_skipped`.
+- On Access, Grants, a link with `?subject=` preselects that person or
+  group only when you can see them in the list. Without `identity.read`, a
+  link naming a person no longer chooses them for a new grant.
 
 ### Dependencies
 

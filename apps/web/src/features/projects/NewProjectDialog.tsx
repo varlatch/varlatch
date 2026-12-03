@@ -123,6 +123,7 @@ export function NewProjectDialog({
           qc.invalidateQueries({ queryKey: keys.environments(org, project.slug) }),
           qc.invalidateQueries({ queryKey: projectPermissionsKey(org, project.slug) }),
         ]);
+        if (!scope.alive) return;
         setError(
           <>
             Created <span className="font-mono">{project.slug}</span>, but <span className="font-mono">{env.name}</span>{" "}
@@ -133,6 +134,7 @@ export function NewProjectDialog({
         return;
       }
     }
+    if (!scope.alive) return;
     await Promise.all([
       qc.invalidateQueries({ queryKey: keys.environments(org, project.slug) }),
       qc.invalidateQueries({ queryKey: projectPermissionsKey(org, project.slug) }),

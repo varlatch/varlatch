@@ -1376,6 +1376,12 @@ func (e *Engine) finishOpen(ctx context.Context, j *Journal) error {
 	if st.Running {
 		return e.Target.OpenLive(ctx, j.ID)
 	}
+	// The journal written carries Go's record of the window's end, as Go's
+	// journal holds it: an open is never written without it (varlatchd
+	// keeps its record either way, and refuses another).
+	if _, err := e.adoptWindow(j, st); err != nil {
+		return err
+	}
 	if err := e.Target.WriteJournal(ctx, j); err != nil {
 		return err
 	}
