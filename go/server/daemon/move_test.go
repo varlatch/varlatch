@@ -7,6 +7,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/auth"
+	"github.com/varlatch/varlatch/go/server/config"
 )
 
 // seedPeople gives the installation's admin and a second person a passkey,
@@ -93,16 +95,18 @@ func TestMoveCommands(t *testing.T) {
 	if conf.Ingress != "external" || conf.PublicURL == nil || *conf.PublicURL != "https://vault.example.com" || conf.Tailnet || conf.ListenHTTPS != nil {
 		t.Fatalf("config check: %+v", conf)
 	}
+	if !conf.Guarded {
+		t.Fatalf("config check does not say public-url-changed is guarded: %+v", conf)
+	}
 	var facts struct {
-		PublicURL         *string `json:"publicUrl"`
-		Ingress           string  `json:"ingress"`
-		ListenHTTPS       *string `json:"listenHttps"`
-		RecordedPublicURL *string `json:"recordedPublicUrl"`
+		PublicURL   *string `json:"publicUrl"`
+		Ingress     string  `json:"ingress"`
+		ListenHTTPS *string `json:"listenHttps"`
+		Guarded     bool    `json:"publicUrlChangedGuard"`
 		auth.MoveFacts
 	}
 	adminJSON(t, &facts, "move-facts", "--config", in.conf)
-	if *facts.PublicURL != "https://vault.example.com" || facts.Ingress != "external" || facts.ListenHTTPS != nil ||
-		facts.RecordedPublicURL != nil && *facts.RecordedPublicURL == "https://vault2.example.com" || facts.People != 2 || facts.InstallationAdmins != 1 || facts.AdminsWithPasskey != 1 || facts.Passkeys != 2 || facts.Sessions != 2 {
+	if *facts.PublicURL != "https://vault.example.com" || facts.Ingress != "external" || facts.ListenHTTPS != nil || !facts.Guarded || facts.People != 2 || facts.InstallationAdmins != 1 || facts.AdminsWithPasskey != 1 || facts.Passkeys != 2 || facts.Sessions != 2 {
 		t.Fatalf("move-facts before: %+v", facts)
 	}
 	// The address it already answers at is no move.
@@ -112,9 +116,24 @@ func TestMoveCommands(t *testing.T) {
 
 	// The new address, served: the commands go through the socket.
 	in.write(t, "public_url = https://vault2.example.com\n")
+	// With expectations, only the running varlatchd answers for them.
+	if code, _, errOut := runAdmin(t, "public-url-changed", "--from", "https://vault.example.com", "--to", "https://vault2.example.com", "--ingress", "external", "--config", in.conf); code != ExitFailure ||
+		!strings.Contains(errOut, "needs the running varlatchd") || !strings.Contains(errOut, "nothing was removed") {
+		t.Fatalf("offline with --to: %d %q", code, errOut)
+	}
 	r := start(t, in)
+	// Expectations the running configuration does not meet remove nothing.
+	for _, args := range [][]string{
+		{"--to", "https://elsewhere.example.com", "--ingress", "external"},
+		{"--to", "https://vault2.example.com", "--ingress", "public", "--listen-https", "127.0.0.1:8443"},
+	} {
+		code, _, errOut := runAdmin(t, append(append([]string{"public-url-changed", "--from", "https://vault.example.com"}, args...), "--config", in.conf)...)
+		if code != ExitConfig || !strings.Contains(errOut, "varlatchd runs with https://vault2.example.com (external ingress)") || !strings.Contains(errOut, "nothing was removed") {
+			t.Fatalf("%v: %d %q", args, code, errOut)
+		}
+	}
 	var changed map[string]any
-	adminJSON(t, &changed, "public-url-changed", "--from", "https://vault.example.com", "--config", in.conf)
+	adminJSON(t, &changed, "public-url-changed", "--from", "https://vault.example.com", "--to", "https://VAULT2.example.com:443", "--ingress", "external", "--config", in.conf)
 	if changed["from"] != "https://vault.example.com" || changed["to"] != "https://vault2.example.com" ||
 		changed["passkeysRemoved"] != 2.0 || changed["sessionsEnded"] != 2.0 || changed["browserCredentialsRevoked"] != 2.0 {
 		t.Fatalf("public-url-changed: %v", changed)
@@ -147,7 +166,10 @@ func TestMoveCommands(t *testing.T) {
 	latest := out[strings.Index(out, "#")+1 : strings.Index(out, "\nExpire")]
 	for _, args := range [][]string{
 		{"reenroll"}, {"reenroll", "--all", "--identity", member}, {"reenroll", "--all", "--hours", "0"}, {"reenroll", "--all", "--hours", "169"},
-		{"public-url-changed"}, {"public-url-changed", "--from", "vault.example.com"}, {"move-facts", "--json"}, {"config"}, {"config", "check", "--json"},
+		{"public-url-changed"}, {"public-url-changed", "--from", "vault.example.com"}, {"public-url-changed", "--from", "https://vault.example.com", "--to", "https://vault2.example.com"},
+		{"public-url-changed", "--from", "https://vault.example.com", "--to", "https://vault2.example.com", "--ingress", "public"},
+		{"public-url-changed", "--from", "https://vault.example.com", "--to", "https://vault2.example.com", "--ingress", "external", "--listen-https", ":443"},
+		{"public-url-changed", "--from", "https://vault.example.com", "--from", "https://vault.example.com"}, {"move-facts", "--json"}, {"config"}, {"config", "check", "--json"},
 	} {
 		if code, _, _ := runAdmin(t, append(args, "--config", in.conf)...); code != 64 {
 			t.Errorf("%v: %d, not a usage error", args, code)
@@ -173,9 +195,8 @@ func TestMoveCommands(t *testing.T) {
 	if len(offline.Links) != 1 || offline.Links[0].IdentityID != adminID {
 		t.Fatalf("offline: %+v", offline.Links)
 	}
-	facts.RecordedPublicURL = nil
 	adminJSON(t, &facts, "move-facts", "--config", in.conf)
-	if *facts.PublicURL != "https://vault2.example.com" || facts.RecordedPublicURL == nil || *facts.RecordedPublicURL != "https://vault2.example.com" || facts.Passkeys != 0 || facts.Sessions != 0 || facts.People != 2 {
+	if *facts.PublicURL != "https://vault2.example.com" || facts.Passkeys != 0 || facts.Sessions != 0 || facts.People != 2 {
 		t.Fatalf("move-facts after: %+v", facts)
 	}
 
@@ -256,5 +277,31 @@ func TestConfigCheck(t *testing.T) {
 	// What setup asks before it starts the unit: no other word.
 	if code, _, errOut := runAdmin(t, "config", "check", "extra", "--config", in.conf); code != 64 || !strings.Contains(errOut, "Usage: varlatchd admin config check") {
 		t.Fatalf("usage: %d %q", code, errOut)
+	}
+}
+
+// runningMismatch: public-url-changed's expectations against the running
+// configuration, on the public ingress too: the address (any case, the
+// default port or none), the ingress and the HTTPS listener must all match.
+func TestPublicURLChangedExpectations(t *testing.T) {
+	u, _ := url.Parse("https://vault2.example.com")
+	public := &config.Config{PublicURL: u, PublicHTTPS: &config.PublicHTTPS{Listen: ":443"}}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--to", "https://VAULT2.example.com:443", "--ingress", "public", "--listen-https", ":443"}, ""},
+		{[]string{"--to", "https://vault2.example.com", "--ingress", "public", "--listen-https", "127.0.0.1:8443"}, "not listen_https 127.0.0.1:8443"},
+		{[]string{"--to", "https://vault2.example.com", "--ingress", "external"}, "not the external ingress"},
+		{[]string{"--to", "https://vault3.example.com", "--ingress", "public", "--listen-https", ":443"}, "not https://vault3.example.com"},
+	} {
+		a, msg := parsePublicURLChanged(append([]string{"--from", "https://vault.example.com"}, c.args...))
+		if msg != "" || !a.expect {
+			t.Fatalf("%v: %q", c.args, msg)
+		}
+		got := runningMismatch(public, a)
+		if c.want == "" && got != "" || c.want != "" && (!strings.Contains(got, c.want) || !strings.Contains(got, "varlatchd runs with https://vault2.example.com (public ingress, listen_https :443)")) {
+			t.Errorf("%v: %q", c.args, got)
+		}
 	}
 }

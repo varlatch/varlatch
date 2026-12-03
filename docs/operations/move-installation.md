@@ -100,15 +100,15 @@ A new link for a person revokes the unused one before it.
 Run `sudo varlatch move` again, without `--public-url`. The host records
 how far the move got, so a rerun takes no second archive, issues no new
 links, and never removes passkeys people already enrolled at the new
-address.
+address. Only one `varlatch move` (or `--abandon`) runs at a time: another
+one stops at once and changes nothing.
 
 A certificate this host does not trust stops the move before any passkey
 is removed: for example, one from Let's Encrypt's staging directory
 ([`acme_ca`](../self-hosting/configuration.md#acme_ca)) for a trial run,
 which no browser trusts. The command names the certificate's issuer and
 why, and prints the command that starts the same move again. To move for
-real, give the move up (`sudo varlatch move --abandon`, below; nothing is
-lost), set `acme_ca` to an authority browsers trust (or `acme_ca_root` for
+real, give the move up (`sudo varlatch move --abandon`, below), set `acme_ca` to an authority browsers trust (or `acme_ca_root` for
 a private one), restart `varlatchd`, and run that command. An expired
 certificate may still be renewed: rerunning `sudo varlatch move` waits
 again.
@@ -126,8 +126,12 @@ sudo varlatch move --abandon
 ```
 
 It puts the old address back in `varlatchd.conf`, restarts `varlatchd`, and
-says whether the old passkeys were already removed. If they were, restore
-the archive the move took. It prints the archive's path.
+prints the archive the move took and the command that restores it. When
+the move recorded that it removed the old passkeys, it says so; otherwise
+it says "if they were removed", since a move that stopped right after
+removing them has no record of it (you can tell by whether a passkey
+still signs in at the old address). If they were removed, restore that
+archive.
 [Close every way in](backup.md#keep-clients-away) first:
 
 ```sh

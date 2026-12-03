@@ -72,9 +72,13 @@ fixes.
   invitation that named no groups and needed no approval relied on the
   check made when the request arrived, so an inviter who lost that
   permission while the request waited could still create one.
-- `varlatchd admin move-facts` also reports the running ingress, its HTTPS
-  listener, and `recordedPublicUrl`, the address the last
-  `public-url-changed` moved the installation to.
+- `varlatchd admin public-url-changed` takes `--to`, `--ingress` and, on
+  the public ingress, `--listen-https`: with them it removes the old
+  passkeys only while the running `varlatchd` serves exactly that address,
+  ingress and HTTPS listener, and never offline. `varlatch move` always
+  passes them. `varlatchd admin move-facts` also reports the running
+  ingress and HTTPS listener, and it and `varlatchd admin config check`
+  report `publicUrlChangedGuard`.
 
 ### CLI
 
@@ -101,9 +105,11 @@ fixes.
   passkeys stay. What sits in front of the listener (a CDN, a proxy, the
   external ingress) is not checked. The move also stops, removing
   nothing, when the running `varlatchd` does not serve the move's address
-  on its ingress, and an `acme_ca_root` it cannot use is refused before
-  `varlatchd` restarts. `varlatch move --abandon` names the archive to
-  restore unless `varlatchd` says the passkeys were not removed.
+  on its ingress; a `varlatchd` too old to check that as it removes the
+  passkeys, or an `acme_ca_root` it cannot use, is refused before anything
+  changes. `varlatch move --abandon` always names the archive and its
+  restore command. Only one `varlatch move` or `--abandon` runs at a time,
+  and a rerun keeps the move's `--reenroll-hours`.
 
 ## 0.56.0 (2026-12-03)
 

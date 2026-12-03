@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +23,7 @@ import (
 // reenroll` run:
 //
 //	varlatchd admin reenroll (--all | --identity <id>...) [--hours <1-168>] [--json]
-//	varlatchd admin public-url-changed --from <the previous public URL>
+//	varlatchd admin public-url-changed --from <the previous public URL> [--to <url> --ingress <ingress> [--listen-https <address>]]
 //	varlatchd admin move-facts
 //	varlatchd admin config check
 //
@@ -34,7 +35,7 @@ import (
 
 const (
 	reenrollUsage         = "Usage: varlatchd admin reenroll (--all | --identity <id> ...) [--hours <1-168>] [--json]"
-	publicURLChangedUsage = "Usage: varlatchd admin public-url-changed --from <the previous public URL>"
+	publicURLChangedUsage = "Usage: varlatchd admin public-url-changed --from <the previous public URL> [--to <the new public URL> --ingress <public|external|local> [--listen-https <address>]]"
 	moveFactsUsage        = "Usage: varlatchd admin move-facts"
 	configCheckUsage      = "Usage: varlatchd admin config check"
 )
@@ -81,16 +82,92 @@ func parseReenroll(rest []string) (reenrollArgs, string) {
 	return a, ""
 }
 
+// publicURLChangedArgs are public-url-changed's arguments. With expect
+// (--to and --ingress given), the running varlatchd must serve to on
+// ingress, on the public ingress with listenHTTPS as its HTTPS listener,
+// or nothing is removed: `varlatch move` passes what it checked.
+type publicURLChangedArgs struct {
+	from, to, ingress, listenHTTPS string
+	expect                         bool
+}
+
 // parsePublicURLChanged checks public-url-changed's arguments.
-func parsePublicURLChanged(rest []string) (string, string) {
-	if len(rest) != 2 || rest[0] != "--from" {
-		return "", publicURLChangedUsage
+func parsePublicURLChanged(rest []string) (publicURLChangedArgs, string) {
+	var a publicURLChangedArgs
+	seen := map[string]bool{}
+	for i := 0; i < len(rest); i += 2 {
+		f := rest[i]
+		if i+1 >= len(rest) || seen[f] || rest[i+1] == "" {
+			return a, publicURLChangedUsage
+		}
+		seen[f] = true
+		v := rest[i+1]
+		switch f {
+		case "--from":
+			a.from = v
+		case "--to":
+			a.to = v
+		case "--ingress":
+			a.ingress = v
+		case "--listen-https":
+			a.listenHTTPS = v
+		default:
+			return a, publicURLChangedUsage
+		}
 	}
-	u, err := parseHTTPURL(rest[1])
-	if err != nil {
-		return "", publicURLChangedUsage
+	if _, err := parseHTTPURL(a.from); err != nil {
+		return a, publicURLChangedUsage
 	}
-	return u, ""
+	a.expect = a.to != "" || a.ingress != "" || a.listenHTTPS != ""
+	if !a.expect {
+		return a, ""
+	}
+	if _, err := parseHTTPURL(a.to); err != nil || (a.ingress == "public") != (a.listenHTTPS != "") ||
+		a.ingress != "public" && a.ingress != "external" && a.ingress != "local" {
+		return a, publicURLChangedUsage
+	}
+	return a, ""
+}
+
+// runningMismatch is why the running configuration does not serve what a
+// public-url-changed with expectations names, "" when it does.
+func runningMismatch(cfg *config.Config, a publicURLChangedArgs) string {
+	publicURL, ingress, listenHTTPS := ingressOf(cfg)
+	runs := "no public_url"
+	if publicURL != nil {
+		runs = *publicURL
+	}
+	runs += " (" + ingress + " ingress"
+	if listenHTTPS != nil {
+		runs += ", listen_https " + *listenHTTPS
+	}
+	runs += ")"
+	switch {
+	case publicURL == nil || !sameOrigin(*publicURL, a.to):
+		return "varlatchd runs with " + runs + ", not " + a.to
+	case ingress != a.ingress:
+		return "varlatchd runs with " + runs + ", not the " + a.ingress + " ingress"
+	case a.ingress == "public" && (listenHTTPS == nil || *listenHTTPS != a.listenHTTPS):
+		return "varlatchd runs with " + runs + ", not listen_https " + a.listenHTTPS
+	}
+	return ""
+}
+
+// sameOrigin is whether two URLs name the same origin (scheme, host in
+// any case, the scheme's default port or none).
+func sameOrigin(a, b string) bool {
+	origin := func(raw string) string {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return raw
+		}
+		host := strings.ToLower(u.Host)
+		if p := u.Port(); u.Scheme == "https" && p == "443" || u.Scheme == "http" && p == "80" {
+			host = strings.TrimSuffix(host, ":"+p)
+		}
+		return u.Scheme + "://" + host
+	}
+	return origin(a) == origin(b)
 }
 
 func parseHTTPURL(raw string) (string, error) {
@@ -141,26 +218,27 @@ func runMoveCommand(ctx context.Context, env *hostEnv, sub string, rest []string
 		if err != nil {
 			return fail(err)
 		}
-		recorded, err := svc.RecordedPublicURL(ctx)
-		if err != nil {
-			return fail(err)
-		}
 		publicURL, ingress, listenHTTPS := ingressOf(env.cfg)
-		// The running configuration's address and ingress (through the
-		// socket, the daemon's own), and recordedPublicUrl, the address the
-		// last public-url-changed moved to (null before any): `varlatch
-		// move` checks that varlatchd runs with the move's destination
-		// before it removes passkeys, and knows whether it already did.
+		// The running configuration's address, ingress and HTTPS listener
+		// (through the socket, the daemon's own): `varlatch move` checks
+		// them before it asks public-url-changed to remove passkeys with
+		// the same expectations, which this varlatchd checks (guarded).
 		return printJSON(stdout, stderr, what, struct {
-			PublicURL         *string `json:"publicUrl"`
-			Ingress           string  `json:"ingress"`
-			ListenHTTPS       *string `json:"listenHttps"`
-			RecordedPublicURL *string `json:"recordedPublicUrl"`
+			PublicURL   *string `json:"publicUrl"`
+			Ingress     string  `json:"ingress"`
+			ListenHTTPS *string `json:"listenHttps"`
+			Guarded     bool    `json:"publicUrlChangedGuard"`
 			auth.MoveFacts
-		}{publicURL, ingress, listenHTTPS, recorded, facts})
+		}{publicURL, ingress, listenHTTPS, true, facts})
 
 	case "public-url-changed":
-		from, _ := parsePublicURLChanged(rest)
+		a, _ := parsePublicURLChanged(rest)
+		if a.expect && env.serving == nil {
+			// The expectations are the running varlatchd's to meet: offline,
+			// only the configuration file would answer for it.
+			fmt.Fprintf(stderr, "%s: --to needs the running varlatchd, and it is not running: start it, then run this again; nothing was removed\n", what)
+			return ExitFailure
+		}
 		if env.cfg.PublicURL == nil {
 			fmt.Fprintf(stderr, "%s: varlatchd.conf sets no public_url; set the new public URL and restart varlatchd first\n", what)
 			return ExitConfig
@@ -180,7 +258,17 @@ func runMoveCommand(ctx context.Context, env *hostEnv, sub string, rest []string
 			return fail(err)
 		}
 		defer release()
-		done, err := svc.CompletePublicURLChange(ctx, from, env.cfg.PublicURL.String())
+		// Checked here, holding every person's gate, right before the
+		// removal: the running configuration is this process's, and stays
+		// as it is for as long as the process runs, so nothing can change
+		// between this check and the removal.
+		if a.expect {
+			if why := runningMismatch(env.cfg, a); why != "" {
+				fmt.Fprintf(stderr, "%s: %s; nothing was removed\n", what, why)
+				return ExitConfig
+			}
+		}
+		done, err := svc.CompletePublicURLChange(ctx, a.from, env.cfg.PublicURL.String())
 		if err != nil {
 			return fail(err)
 		}
@@ -259,6 +347,10 @@ type configFacts struct {
 	ListenHTTPS *string `json:"listenHttps"`
 	Tailnet     bool    `json:"tailnet"`
 	DataDir     string  `json:"dataDir"`
+	// Guarded is that this varlatchd's public-url-changed takes --to,
+	// --ingress and --listen-https (`varlatch move` checks it before a
+	// move changes anything).
+	Guarded bool `json:"publicUrlChangedGuard"`
 	// ActsAsOwner is actsAsOwner (privileges.go).
 	ActsAsOwner bool `json:"actsAsOwner"`
 }
@@ -287,7 +379,7 @@ func ingressOf(cfg *config.Config) (publicURL *string, ingress string, listenHTT
 // runConfigCheck is `admin config check`: the configuration file parsed
 // (an invalid one already refused with 78), and its facts as JSON.
 func runConfigCheck(cfg *config.Config, stdout, stderr io.Writer) int {
-	f := configFacts{Listen: cfg.Listen, Tailnet: cfg.Tailnet != nil, DataDir: cfg.DataDir, ActsAsOwner: actsAsOwner}
+	f := configFacts{Listen: cfg.Listen, Tailnet: cfg.Tailnet != nil, DataDir: cfg.DataDir, ActsAsOwner: actsAsOwner, Guarded: true}
 	f.PublicURL, f.Ingress, f.ListenHTTPS = ingressOf(cfg)
 	b, err := json.Marshal(f)
 	if err != nil {

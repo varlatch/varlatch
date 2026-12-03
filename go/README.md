@@ -2383,13 +2383,20 @@ to a person's identity. Before it removes the old address's passkeys,
 that verifies as a browser's would on this host: the system roots plus
 `acme_ca_root`'s (`certificateFor`, no `InsecureSkipVerify`); one served
 but untrusted at the deadline (a staging authority's) ends the move with
-its issuer and reason, the journal kept. Both the certificate check and,
-right before it, `public-url-changed` are bound to the journal: the
-running varlatchd (`move-facts`: its `publicUrl`, `ingress` and
-`listenHttps`) must serve the journal's destination on its ingress, and
-`move-facts`' `recordedPublicUrl` tells whether the move already removed
-the passkeys when the journal stopped short of saying so (what the
-untrusted-certificate message and `--abandon`'s archive hint rely on).
+its issuer and reason, the journal kept. The certificate check and the
+removal are bound to the journal: the CLI checks the running varlatchd
+(`move-facts`: its `publicUrl`, `ingress` and `listenHttps`) for a clear
+message, and the guard itself is varlatchd's: `public-url-changed --to
+--ingress [--listen-https]` (the listener whose certificate was trusted)
+is checked against the running configuration holding every person's
+gate, right before the removal, and refused offline. `config check` and
+`move-facts` report `publicUrlChangedGuard`, which a new move requires of
+the program and the running daemon before it changes anything. A
+journal without `passkeysRetiredAt` cannot tell that the passkeys were
+kept (varlatchd removes them before the journal records it), so the
+messages say "this run removed no passkeys" and `--abandon` always names
+the archive and its restore command. A lock beside the journal
+(`move.json.lock`, flock) keeps to one `move` or `--abandon` at a time.
 The Pebble test hands the CLI Pebble's issuing root only through
 `SSL_CERT_FILE` (`acme_ca_root` is the root of Pebble's API, not of what
 it issues), so varlatchd has to serve the intermediate. In the container

@@ -182,15 +182,18 @@ func TestCertificateFor(t *testing.T) {
 
 // TestMoveWaitsForATrustedCertificate: a move to the public ingress goes
 // on to remove the old address's passkeys only once the running varlatchd
-// serves the journal's destination on the journal's ingress, and the
-// destination's certificate verifies. An untrusted one, still served at
-// the deadline, ends the move (exit 69, the journal kept, public-url-
-// changed never run) with whether the passkeys were removed, as varlatchd
-// records it when the journal does not, and the command that starts the
-// same move again; --abandon accepts it and says whether to restore the
-// archive. acme_ca_root's roots count, read as varlatchd reads the path;
-// one that is missing or holds no certificate is refused before varlatchd
-// restarts.
+// serves the journal's destination on the journal's ingress and the
+// destination's certificate verifies, and then asks varlatchd to remove
+// them only while it runs with exactly that (public-url-changed --to
+// --ingress --listen-https). An untrusted certificate, still served at the
+// deadline, ends the move (exit 69, the journal kept, public-url-changed
+// never run) saying this run removed no passkeys, with the command that
+// starts the same move again; --abandon accepts it and names the archive
+// to restore, conditionally unless the journal records the removal.
+// acme_ca_root's roots count, read as varlatchd reads the path; one that is
+// missing or holds no certificate is refused before varlatchd restarts. A
+// varlatchd too old to guard the removal is refused before anything
+// changes; one move at a time holds the journal's lock.
 func TestMoveWaitsForATrustedCertificate(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("a Go installation's move runs on Linux")
@@ -201,6 +204,7 @@ func TestMoveWaitsForATrustedCertificate(t *testing.T) {
 	t.Cleanup(func() { moveCertTimeout, movePoll = savedCert, savedPoll })
 
 	const from, to = "https://vault.example.com", "https://vault2.example.com"
+	const archive = "/var/lib/varlatch/backups/before move.vlbackup"
 	ca := newTestCA(t, "Test Move CA")
 	tlsAddr := serveTLS(t, ca.leaf(t, "vault2.example.com", time.Now().Add(-time.Minute), time.Now().Add(time.Hour)))
 	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
@@ -211,43 +215,48 @@ func TestMoveWaitsForATrustedCertificate(t *testing.T) {
 		t.Fatal(err)
 	}
 	// One answer serves config check and move-facts alike: varlatchd runs
-	// with address on ingress, extra (JSON members) added.
-	factsOf := func(address, ingress, extra string) string {
+	// with address on ingress.
+	factsOf := func(address, ingress string) string {
 		https := "null"
 		if ingress == "public" {
 			https = `"` + tlsAddr + `"`
 		}
-		return `{"publicUrl":"` + address + `","ingress":"` + ingress + `","listen":"` + plainAddr + `","listenHttps":` + https + `,"tailnet":false,"installationAdmins":1` + extra + `}`
+		return `{"publicUrl":"` + address + `","ingress":"` + ingress + `","listen":"` + plainAddr + `","listenHttps":` + https + `,"tailnet":false,"installationAdmins":1,"publicUrlChangedGuard":true}`
 	}
-	facts := factsOf(to, "public", "")
+	facts := factsOf(to, "public")
 
-	// open is an open move from the external ingress to the public one,
-	// stopped after the configuration was written.
+	// open is an open move from the external ingress to the public one
+	// (links for 6 hours), stopped after the configuration was written, in
+	// a directory whose name holds a space.
 	open := func(t *testing.T, extra, retiredAt string) (string, string) {
 		t.Helper()
-		confDir := t.TempDir()
+		confDir := filepath.Join(t.TempDir(), "my installation")
+		if err := os.Mkdir(confDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
 		conf := filepath.Join(confDir, "varlatchd.conf")
 		moved := "public_url = " + to + "\nlisten_https = " + tlsAddr + "\n" + extra
 		if err := os.WriteFile(conf, []byte(moved), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		state, _ := json.Marshal(moveState{From: from, FromIngress: "external", To: to, ToIngress: "public", Archive: "/var/lib/varlatch/backups/a.vlbackup",
-			StartedAt: "2026-12-03T00:00:00Z", PreviousConfig: "public_url = " + from + "\n", Config: moved, PasskeysRetiredAt: retiredAt})
+		state, _ := json.Marshal(moveState{From: from, FromIngress: "external", To: to, ToIngress: "public", Archive: archive,
+			StartedAt: "2026-12-03T00:00:00Z", PreviousConfig: "public_url = " + from + "\n", Config: moved, PasskeysRetiredAt: retiredAt, ReenrollHours: 6})
 		journal := filepath.Join(confDir, moveJournal)
 		if err := os.WriteFile(journal, state, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return conf, journal
 	}
-	ran := func(t *testing.T, sub string) bool {
+	callOf := func(t *testing.T, sub string) []string {
 		t.Helper()
 		for _, c := range calls(t, dir) {
 			if len(c) > 1 && c[1] == sub {
-				return true
+				return c
 			}
 		}
-		return false
+		return nil
 	}
+	ran := func(t *testing.T, sub string) bool { t.Helper(); return callOf(t, sub) != nil }
 	rootFile := func(t *testing.T) string {
 		t.Helper()
 		d := t.TempDir()
@@ -262,11 +271,13 @@ func TestMoveWaitsForATrustedCertificate(t *testing.T) {
 		before, _ := os.ReadFile(journal)
 		answer(t, dir, facts, "", 0)
 		code, out, errText := runMove(t, MapEnv{"PATH": dir}, "--no-wait", "--config", conf)
-		again := "varlatch move --public-url " + to + " --ingress public --listen-https " + tlsAddr + " --config " + shellWord(conf)
+		quoted := "'" + conf + "'"
+		again := "varlatch move --public-url " + to + " --ingress public --listen-https " + tlsAddr + " --reenroll-hours 6 --config " + quoted
 		if code != ExitUnavailable || !strings.Contains(out, "  ✓ varlatchd answers") ||
 			!strings.Contains(errText, "the HTTPS certificate for vault2.example.com is issued by Test Move CA, which this host does not trust (unknown authority)") ||
-			!strings.Contains(errText, "were NOT removed") || !strings.Contains(errText, "`varlatch move --abandon --config "+shellWord(conf)+"`") ||
-			!strings.Contains(errText, "run `"+again+"` again") || strings.Contains(out, "HTTPS certificate for vault2.example.com (issued by") {
+			!strings.Contains(errText, "; this run removed no passkeys.") || strings.Contains(errText, "NOT removed") ||
+			!strings.Contains(errText, "`varlatch move --abandon --config "+quoted+"`") ||
+			!strings.Contains(errText, "run `"+again+"`") || strings.Contains(out, "HTTPS certificate for vault2.example.com (issued by") {
 			t.Fatalf("%d %q %q", code, out, errText)
 		}
 		if ran(t, "public-url-changed") || ran(t, "reenroll") {
@@ -277,41 +288,34 @@ func TestMoveWaitsForATrustedCertificate(t *testing.T) {
 		}
 	})
 
-	// The journal records the removal, or varlatchd does (the move stopped
-	// between removing the passkeys and writing the journal).
-	for name, c := range map[string]struct{ retiredAt, facts string }{
-		"untrusted after the passkeys were removed":                 {"2026-12-03T00:01:00Z", facts},
-		"untrusted after the passkeys were removed, journal behind": {"", factsOf(to, "public", `,"recordedPublicUrl":"`+to+`"`)},
-	} {
-		t.Run(name, func(t *testing.T) {
-			conf, _ := open(t, "", c.retiredAt)
-			answer(t, dir, c.facts, "", 0)
-			code, out, errText := runMove(t, MapEnv{"PATH": dir}, "--no-wait", "--config", conf)
-			if code != ExitUnavailable || !strings.Contains(errText, "which this host does not trust (unknown authority)") ||
-				!strings.Contains(errText, "had already removed the old address's passkeys") || strings.Contains(errText, "NOT removed") || strings.Contains(errText, "--abandon") ||
-				ran(t, "public-url-changed") || ran(t, "reenroll") {
-				t.Fatalf("%d %q %q", code, out, errText)
-			}
-		})
-	}
+	t.Run("untrusted after the passkeys were removed", func(t *testing.T) {
+		conf, _ := open(t, "", "2026-12-03T00:01:00Z")
+		answer(t, dir, facts, "", 0)
+		code, out, errText := runMove(t, MapEnv{"PATH": dir}, "--no-wait", "--config", conf)
+		if code != ExitUnavailable || !strings.Contains(errText, "which this host does not trust (unknown authority)") ||
+			!strings.Contains(errText, "had already removed the old address's passkeys") || strings.Contains(errText, "removed no passkeys") || strings.Contains(errText, "--abandon") ||
+			ran(t, "public-url-changed") || ran(t, "reenroll") {
+			t.Fatalf("%d %q %q", code, out, errText)
+		}
+	})
 
 	// Giving the move up waits for no trusted certificate: nothing follows
 	// it, so an untrusted one is reported and the command ends. The archive
-	// is named unless varlatchd says the passkeys were not removed.
-	for name, c := range map[string]struct{ facts, says string }{
-		"abandon":                   {facts, ""},
-		"abandon, journal behind":   {factsOf(to, "public", `,"recordedPublicUrl":"`+to+`"`), "The passkeys of " + from + " were removed (the move stopped before recording it). To get them back, restore the archive the move took, /var/lib/varlatch/backups/a.vlbackup"},
-		"abandon, varlatchd silent": {`{"publicUrl":"` + to + `","listen":"` + plainAddr + `"}`, "Whether the passkeys of " + from + " were removed is unknown (varlatchd did not say). If they were, to get them back, restore the archive the move took, /var/lib/varlatch/backups/a.vlbackup"},
+	// is always named, and its restore command carries --config, quoted;
+	// definitely when the journal records the removal, conditionally when
+	// it does not (the removal can precede the record).
+	restore := "`varlatch admin backup restore --in '" + archive + "' --config '"
+	for name, c := range map[string]struct{ retiredAt, says string }{
+		"abandon":                         {"", "If the passkeys of " + from + " were removed (a move that stopped right after removing them leaves no record), restore the archive the move took, " + archive + ": " + restore},
+		"abandon after the passkeys went": {"2026-12-03T00:01:00Z", "The passkeys of " + from + " were removed at 2026-12-03T00:01:00Z. To get them back, restore the archive the move took, " + archive + ": " + restore},
 	} {
 		t.Run(name, func(t *testing.T) {
-			conf, journal := open(t, "", "")
-			answer(t, dir, c.facts, "", 0)
+			conf, journal := open(t, "", c.retiredAt)
+			answer(t, dir, facts, "", 0)
 			code, out, errText := runMove(t, MapEnv{"PATH": dir}, "--abandon", "--config", conf)
-			if code != 0 || c.says == "" && strings.Contains(out, "restore") || c.says != "" && !strings.Contains(out, c.says) {
+			if code != 0 || !strings.Contains(out, c.says+conf+"'` with varlatchd stopped") ||
+				!strings.Contains(out, "  ! HTTPS certificate for vault2.example.com issued by Test Move CA, which this host does not trust (unknown authority)") {
 				t.Fatalf("%d %q %q", code, out, errText)
-			}
-			if strings.Contains(c.facts, `"ingress":"public"`) && !strings.Contains(out, "  ! HTTPS certificate for vault2.example.com issued by Test Move CA, which this host does not trust (unknown authority)") {
-				t.Fatalf("the certificate: %q", out)
 			}
 			if _, err := os.Stat(journal); !os.IsNotExist(err) {
 				t.Fatal("the journal is still there")
@@ -320,16 +324,14 @@ func TestMoveWaitsForATrustedCertificate(t *testing.T) {
 	}
 
 	// The running varlatchd must serve the journal's destination on the
-	// journal's ingress, whatever the configuration file says now: before
-	// the certificate is checked, and again right before the passkeys go.
-	for name, c := range map[string]struct{ running, says string }{
-		"running on the external ingress": {factsOf(to, "external", ""), "nothing was removed"},
-		"running at another address":      {factsOf("https://elsewhere.example.com", "public", ""), "nothing was removed"},
-		"running elsewhere, journal behind": {factsOf("https://elsewhere.example.com", "public", `,"recordedPublicUrl":"`+to+`"`),
-			"the move had already removed the old address's passkeys"},
+	// journal's ingress, whatever the configuration file says now.
+	for name, c := range map[string]struct{ running, retiredAt, says string }{
+		"running on the external ingress":  {factsOf(to, "external"), "", "this run removed no passkeys"},
+		"running at another address":       {factsOf("https://elsewhere.example.com", "public"), "", "this run removed no passkeys"},
+		"running elsewhere, passkeys gone": {factsOf("https://elsewhere.example.com", "public"), "2026-12-03T00:01:00Z", "the move had already removed the old address's passkeys"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			conf, journal := open(t, "", "")
+			conf, journal := open(t, "", c.retiredAt)
 			before, _ := os.ReadFile(journal)
 			answer(t, dir, c.running, "", 0)
 			code, out, errText := runMove(t, MapEnv{"PATH": dir}, "--no-wait", "--config", conf)
@@ -342,16 +344,22 @@ func TestMoveWaitsForATrustedCertificate(t *testing.T) {
 			}
 		})
 	}
-	t.Run("ingress changed before the removal", func(t *testing.T) {
-		conf, _ := open(t, "acme_ca_root = "+rootFile(t)+"/ca.pem\n", "")
+
+	// varlatchd itself refuses when it no longer runs with what was checked
+	// (here: it says so, as a varlatchd restarted on another listener
+	// would); the move stops with its answer and records nothing.
+	t.Run("varlatchd refuses the removal", func(t *testing.T) {
+		conf, journal := open(t, "acme_ca_root = "+rootFile(t)+"/ca.pem\n", "")
 		answer(t, dir, facts, "", 0)
 		// config check, move-facts (servesNewAddress), config check,
-		// move-facts (awaitServing), then move-facts right before the removal.
-		answerNth(t, dir, 5, factsOf(to, "external", ""), "", 0)
+		// move-facts (awaitServing), move-facts (finish), then the removal.
+		answerNth(t, dir, 6, "", "varlatchd admin public-url-changed: varlatchd runs with "+to+" (public ingress, listen_https 127.0.0.1:1), not listen_https "+tlsAddr+"; nothing was removed\n", 78)
 		code, out, errText := runMove(t, MapEnv{"PATH": dir}, "--no-wait", "--config", conf)
-		if code != ExitUsage || !strings.Contains(out, "  ✓ HTTPS certificate for vault2.example.com (issued by Test Move CA)") ||
-			!strings.Contains(errText, "varlatchd runs with "+to+" (external ingress), not the move's destination") || ran(t, "public-url-changed") {
+		if code != ExitConfig || !strings.Contains(errText, "nothing was removed") || ran(t, "reenroll") {
 			t.Fatalf("%d %q %q", code, out, errText)
+		}
+		if raw, _ := os.ReadFile(journal); strings.Contains(string(raw), "passkeysRetiredAt") {
+			t.Fatalf("the journal records a removal: %s", raw)
 		}
 	})
 
@@ -376,36 +384,75 @@ func TestMoveWaitsForATrustedCertificate(t *testing.T) {
 		}
 	})
 
-	// A new move to the public ingress checks acme_ca_root before it takes
-	// the archive or changes anything.
-	t.Run("acme_ca_root unusable, new move", func(t *testing.T) {
-		confDir := t.TempDir()
-		conf := filepath.Join(confDir, "varlatchd.conf")
-		text := "public_url = " + from + "\nacme_ca_root = " + filepath.Join(confDir, "absent.pem") + "\n"
-		if err := os.WriteFile(conf, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
+	// A new move checks, before it takes the archive or changes anything,
+	// that the varlatchd program and the running daemon guard the removal,
+	// and that acme_ca_root is usable.
+	for name, c := range map[string]struct {
+		first, second, third, extra, says string
+	}{
+		"old varlatchd program": {strings.Replace(factsOf(from, "external"), `,"publicUrlChangedGuard":true`, "", 1), factsOf(from, "external"), facts, "", "this varlatchd is older than this varlatch"},
+		"old running varlatchd": {factsOf(from, "external"), strings.Replace(factsOf(from, "external"), `,"publicUrlChangedGuard":true`, "", 1), facts, "", "the running varlatchd is older than this varlatch"},
+		"acme_ca_root unusable": {factsOf(from, "external"), factsOf(from, "external"), facts, "acme_ca_root = /nonexistent/ca.pem\n", "cannot read acme_ca_root /nonexistent/ca.pem"},
+	} {
+		t.Run("new move, "+name, func(t *testing.T) {
+			confDir := t.TempDir()
+			conf := filepath.Join(confDir, "varlatchd.conf")
+			text := "public_url = " + from + "\n" + c.extra
+			if err := os.WriteFile(conf, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			answer(t, dir, c.first, "", 0)
+			answerNth(t, dir, 2, c.second, "", 0)
+			answerNth(t, dir, 3, c.third, "", 0) // the candidate configuration's check
+			code, out, errText := runMove(t, MapEnv{"PATH": dir}, "--public-url", to, "--ingress", "public", "--yes", "--config", conf)
+			if code == 0 || !strings.Contains(errText, c.says) || !strings.Contains(errText, "Nothing changed.") || ran(t, "backup") {
+				t.Fatalf("%d %q %q %q", code, out, errText, calls(t, dir))
+			}
+			if raw, _ := os.ReadFile(conf); string(raw) != text {
+				t.Fatalf("the configuration changed: %q", raw)
+			}
+			if _, err := os.Stat(filepath.Join(confDir, moveJournal)); !os.IsNotExist(err) {
+				t.Fatal("a journal was written")
+			}
+		})
+	}
+
+	// One move at a time: a second `varlatch move`, or --abandon, while one
+	// runs ends at once and changes nothing.
+	t.Run("another move is running", func(t *testing.T) {
+		conf, journal := open(t, "", "")
+		release, held, err := moveLock(journal + ".lock")
+		if err != nil || !held {
+			t.Fatal(held, err)
 		}
-		answer(t, dir, factsOf(from, "external", ""), "", 0)
-		answerNth(t, dir, 3, facts, "", 0) // the candidate configuration's check
-		code, out, errText := runMove(t, MapEnv{"PATH": dir}, "--public-url", to, "--ingress", "public", "--yes", "--config", conf)
-		if code != ExitConfig || !strings.Contains(errText, "cannot read acme_ca_root") || !strings.Contains(errText, "Nothing changed.") || ran(t, "backup") {
-			t.Fatalf("%d %q %q %q", code, out, errText, calls(t, dir))
-		}
-		if raw, _ := os.ReadFile(conf); string(raw) != text {
-			t.Fatalf("the configuration changed: %q", raw)
-		}
-		if _, err := os.Stat(filepath.Join(confDir, moveJournal)); !os.IsNotExist(err) {
-			t.Fatal("a journal was written")
+		defer release()
+		answer(t, dir, facts, "", 0)
+		for _, args := range [][]string{{"--no-wait"}, {"--abandon"}} {
+			code, out, errText := runMove(t, MapEnv{"PATH": dir}, append(args, "--config", conf)...)
+			if code != ExitTempfail || !strings.Contains(errText, "another `varlatch move` is running") || calls(t, dir) != nil {
+				t.Fatalf("%v: %d %q %q", args, code, out, errText)
+			}
+			if _, err := os.Stat(journal); err != nil {
+				t.Fatalf("%v: the journal: %v", args, err)
+			}
 		}
 	})
 
 	// The path is read as varlatchd reads it: "dir/x/../ca.pem" is dir/ca.pem.
+	// varlatchd is told what was checked, and the move's links last 6 hours.
 	t.Run("acme_ca_root trusted", func(t *testing.T) {
 		conf, _ := open(t, "acme_ca_root =  "+rootFile(t)+"/x/../ca.pem  \n", "")
 		answer(t, dir, facts, "", 0)
 		code, out, errText := runMove(t, MapEnv{"PATH": dir}, "--no-wait", "--config", conf)
-		if code != ExitTempfail || !strings.Contains(out, "  ✓ HTTPS certificate for vault2.example.com (issued by Test Move CA)") || !ran(t, "public-url-changed") {
+		if code != ExitTempfail || !strings.Contains(out, "  ✓ HTTPS certificate for vault2.example.com (issued by Test Move CA)") {
 			t.Fatalf("%d %q %q", code, out, errText)
+		}
+		want := "admin public-url-changed --from " + from + " --to " + to + " --ingress public --listen-https " + tlsAddr + " --config " + conf
+		if got := strings.Join(callOf(t, "public-url-changed"), " "); got != want {
+			t.Fatalf("varlatchd ran %q, not %q", got, want)
+		}
+		if got := strings.Join(callOf(t, "reenroll"), " "); !strings.Contains(got, "--hours 6") {
+			t.Fatalf("reenroll: %q", got)
 		}
 	})
 }
