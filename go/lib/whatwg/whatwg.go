@@ -11,6 +11,7 @@ package whatwg
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -243,6 +244,10 @@ func parseIPv4(s string) (uint32, bool) {
 	v := last
 	for i, n := range nums[:len(nums)-1] {
 		v += n << (8 * (3 - i))
+	}
+	// The bounds above keep v in 32 bits; checked again where it narrows.
+	if v > math.MaxUint32 {
+		return 0, false
 	}
 	return uint32(v), true
 }

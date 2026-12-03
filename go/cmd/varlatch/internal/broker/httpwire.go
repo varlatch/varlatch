@@ -252,7 +252,10 @@ func readHead(r *bufio.Reader) (*head, error) {
 		if err != nil {
 			return nil, errBadRequest
 		}
-		h.length = int64(min(n, math.MaxInt64))
+		if n > math.MaxInt64 {
+			n = math.MaxInt64
+		}
+		h.length = int64(n)
 		h.framing = "length"
 	}
 	if !host && !h.http10() && h.method != "CONNECT" {

@@ -69,6 +69,20 @@ fixes.
   check made when the request arrived, so an inviter who lost that
   permission while the request waited could still create one.
 
+### CLI
+
+- `varlatch migrate --rollback` on Coolify prints the proxy configuration
+  for a route to the source's dashboard, for you to install in the proxy,
+  only when the recorded address's host, the dashboard's container name
+  and the migration ID hold no character that could end a quoted string
+  in that configuration (a quote, a backslash, a backquote or a control
+  character). Otherwise it stops before the reverse begins and says which
+  value it cannot use. Host names with an underscore or a trailing dot,
+  and IPv4 and IPv6 addresses, are printed as before; an internationalised
+  host name is printed in its ASCII (Punycode) form, the form the proxy
+  matches, and `varlatch migrate`'s checks of the address ask for that same
+  host.
+
 ## 0.56.0 (2026-12-03)
 
 Invite someone straight into groups and teams: they join them when they

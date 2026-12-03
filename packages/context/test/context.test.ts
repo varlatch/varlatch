@@ -23,6 +23,7 @@ import {
   saveToken,
   setDefaultServer,
   settingsPath,
+  storedServerKey,
 } from "../src/index.js";
 
 // Never the developer's real configuration directory: the missing-server
@@ -202,6 +203,23 @@ describe("credential store", () => {
   });
 });
 
+describe("the stored form of a server", () => {
+  it("drops every trailing slash and nothing else, in one pass over a long run", () => {
+    expect(storedServerKey("https://h.example")).toBe("https://h.example");
+    expect(storedServerKey("https://h.example///")).toBe("https://h.example");
+    expect(storedServerKey("https://h.example/a/")).toBe("https://h.example/a");
+    expect(storedServerKey("///")).toBe("");
+    const text = "/".repeat(10_000) + "x";
+    expect(storedServerKey(text)).toBe(text);
+    expect(storedServerKey(text + "/".repeat(200_000))).toBe(text);
+  });
+
+  it("reads a long run of slashes that is not at the end in linear time", { timeout: 60_000 }, () => {
+    expect(growsLinearly((n) => storedServerKey("/".repeat(n) + "x"), 2_500)).toBe(true);
+    expect(storedServerKey("https://h.example" + "/".repeat(200_000) + "x")).toBe("https://h.example" + "/".repeat(200_000) + "x");
+  });
+});
+
 describe("the remembered default server (ADR-0058 Decision 1)", () => {
   const config = () => ({ VARLATCH_CONFIG_DIR: mkdtempSync(join(tmpdir(), "varlatch-settings-")) });
   const outside = () => mkdtempSync(join(tmpdir(), "varlatch-outside-"));
@@ -337,3 +355,27 @@ describe("an empty configuration or home variable counts as unset", () => {
     expect(homeDirectory()).toBe(homedir());
   });
 });
+
+/**
+ * Whether run's time grows about linearly with n: the best of five runs at
+ * 8n takes at most 20 times the best at n (linear code takes about 8 times,
+ * quadratic code about 64), times under a millisecond counted as one. A
+ * pause on a busy machine can spoil one measurement, so it is taken up to
+ * three times; quadratic code fails all three.
+ */
+function growsLinearly(run: (n: number) => void, n: number): boolean {
+  const best = (size: number): number => {
+    let min = Infinity;
+    for (let k = 0; k < 5; k++) {
+      const start = performance.now();
+      run(size);
+      min = Math.min(min, performance.now() - start);
+    }
+    return min;
+  };
+  run(n);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (best(8 * n) <= 20 * Math.max(best(n), 1)) return true;
+  }
+  return false;
+}
