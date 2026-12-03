@@ -44,6 +44,6 @@ export const BUILD_ONLY_CAVEAT = "An older Coolify with a single build-time sett
 export const BUILD_ONLY_HINT = `Optional. New variables with these names are available while Coolify builds, not to the running app. ${BUILD_ONLY_CAVEAT}`;
 /** What the lists leave alone: shown wherever they are set. */
 export const EXPOSURE_EXISTING =
-  "Every other name gets Coolify's default for a new variable. A variable that already exists in Coolify keeps its own setting: check and change it in Coolify itself. On an older Coolify with a single build-time setting, pause this integration first, wait until it shows Paused and then about 15 seconds more (a request sent just before the pause can still land), and resume it after the change.";
+  "Every other name gets Coolify's default for a new variable. A variable that already exists in Coolify keeps its own setting: check and change it in Coolify itself. On an older Coolify with a single build-time setting (before v4.0.0), a push can set such a change back: upgrade Coolify first.";
 /** An integration's lists, changed: they apply from the save on. */
 export const EXPOSURE_NOTE = `These apply to variables Varlatch creates from the moment you save; a push already under way may still create one with the previous setting. ${EXPOSURE_EXISTING}`;

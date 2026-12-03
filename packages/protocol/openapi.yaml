@@ -5648,8 +5648,8 @@ paths:
                     available at runtime); supported on Coolify v4.0.0 and
                     later, and on a Coolify that has only is_build_time
                     (some v4.0.0 betas in between take no env flag through
-                    the API: a push there fails each such variable with a
-                    message to upgrade Coolify); a name in neither gets Coolify's
+                    the API: a write Coolify rejects for an env flag fails
+                    with a message to upgrade Coolify); a name in neither gets Coolify's
                     default for a new variable, which depends on its
                     version, and an existing variable keeps its own flags; a
                     name in both lists is refused, and so is either list
@@ -5749,14 +5749,13 @@ paths:
                     Coolify itself. Varlatch's updates of an existing
                     variable send no build-time or runtime flag (unless
                     buildTime is set), so a change made in Coolify stays.
-                    An older Coolify with only is_build_time resets that flag
-                    when an update omits it, so there an update sends the
-                    flag the push read when it started: to change a
-                    variable's flags in such a Coolify, pause the
-                    integration, wait until it shows Paused and then about
-                    15 seconds more (a request sent just before the pause can
-                    still land, within its 10-second timeout), change the
-                    flag in Coolify, then resume it.
+                    The older Coolify API with a single build-time setting
+                    (before v4.0.0) resets that flag when an update omits
+                    it, so a push sends each variable's build-time flag on
+                    every update, and a flag changed in Coolify can be set
+                    back by a push. Varlatch cannot make that safe: upgrade
+                    Coolify to v4.0.0 or later before changing exposure
+                    flags in Coolify.
                 mapping: { $ref: "#/components/schemas/SyncMappingInput" }
                 removeOrphans: { type: boolean }
                 redeploy: { type: boolean }

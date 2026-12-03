@@ -37,8 +37,9 @@ fixes.
   server accepts and drops them. The lists work with Coolify v4.0.0 and
   later, and with a Coolify old enough to have only the `is_build_time`
   flag. Some v4.0.0 betas in between take no env flag through their API:
-  there, a push fails each variable it would create or update with a
-  message to upgrade Coolify.
+  there, when Coolify rejects a variable's write because of an env flag,
+  the push reports a message to upgrade Coolify for that variable (a
+  variable in neither list can still be written).
 
 ### Server
 
@@ -74,12 +75,12 @@ fixes.
   sends its build-time and runtime flags back, unless the Target sets
   `buildTime`: Coolify keeps a flag an update leaves out, so a change you
   make in Coolify while a push is running is no longer set back by that
-  push. A Coolify that has only the older `is_build_time` flag resets it
-  when an update leaves it out, so there the push still sends the flag it
-  read when it started: on such a Coolify, pause the integration, wait
-  until it shows Paused and then about 15 seconds more (a request sent
-  just before the pause can still land, within its 10-second timeout),
-  change the variable's flags in Coolify, then resume it.
+  push. The older Coolify API with a single build-time setting (before
+  v4.0.0) resets that flag when an update leaves it out, so a push still
+  sends each variable's build-time flag on every update, and a flag
+  changed in Coolify can be set back by a push. Varlatch cannot make that
+  safe: upgrade Coolify to v4.0.0 or later before changing exposure flags
+  in Coolify.
 
 ### CLI
 
@@ -108,10 +109,8 @@ fixes.
   saved (a push already under way may still create one with the previous
   lists). Every other name gets Coolify's default for a new variable, and
   a variable that already exists in Coolify keeps its own setting: change
-  it there (on an older Coolify with a single build-time setting, pause
-  the integration first, wait until it shows Paused and then about 15
-  seconds more, since a request sent just before the pause can still
-  land, then resume it after the change). The
+  it there. On an older Coolify with a single build-time setting (before
+  v4.0.0), a push can set such a change back: upgrade Coolify first. The
   card lists both among the integration's options. Shown only by a server
   that takes them.
 
