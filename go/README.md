@@ -2340,7 +2340,9 @@ the host as root:
    `varlatchd.service` and waits for `/readyz` and, on the public ingress,
    for the new name's certificate;
 4. removes the old address's passkeys once (`varlatchd admin
-   public-url-changed --from <old>`: every passkey, every browser session
+   public-url-changed --from <old> --to <new> --ingress <ingress>`, plus
+   `--listen-https` on the public ingress, which varlatchd checks against
+   its running configuration: every passkey, every browser session
    and the dashboard credentials minted from them; CLI, agent and machine
    credentials keep working), and records it;
 5. prints one re-enrollment link per person (`admin reenroll --all`), and
@@ -2350,7 +2352,9 @@ the host as root:
 A rerun continues where it stopped (no second archive, no second removal,
 no second set of links, no restart when varlatchd already serves the new
 address); `--abandon` puts the old configuration back and restarts
-varlatchd, naming the archive when the old passkeys were already removed.
+varlatchd, always naming the archive and its restore command (worded
+conditionally unless the journal records that the old passkeys were
+removed).
 The tailnet node is never touched: a move to the tailnet ingress is
 refused (the node keeps its own name and state), and its settings, pin and
 state stay as they were. `varlatch admin reenroll (--all | --identity
