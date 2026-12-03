@@ -161,6 +161,11 @@ opens its database.
   one-line hint that the name no longer matches the release inside, to
   rename it and update any link that points to it if you keep versioned file names. It never
   renames anything itself.
+- `varlatch migrate --rollback` on Coolify writes the proxy route back to
+  the source's dashboard only for a host name or IPv4 address, a container
+  name in Docker's own character set, and a migration ID of its own form.
+  Anything else (a host with a quote in it, for instance) is refused before
+  the route file is written, so no value can end a quoted string in it.
 
 ### Dashboard
 

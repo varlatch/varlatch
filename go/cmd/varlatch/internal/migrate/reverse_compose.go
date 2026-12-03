@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -658,6 +659,17 @@ func (c *Compose) RouteFile(ctx context.Context, origin, id string) (string, str
 	if err != nil || u.Hostname() == "" {
 		return "", "", fmt.Errorf("the journal's address %q has no host", origin)
 	}
+	// Each value goes between quotes in YAML (and backquotes in the rule):
+	// only what cannot end them is written.
+	if !routeHost.MatchString(u.Hostname()) {
+		return "", "", fmt.Errorf("the journal's address %q has a host the proxy's rule cannot name", origin)
+	}
+	if !routeContainer.MatchString(names[0]) {
+		return "", "", fmt.Errorf("the %s container's name %q is not one Docker gives", dashboardService, names[0])
+	}
+	if !routeID.MatchString(id) {
+		return "", "", fmt.Errorf("the migration id %q is not one migrate gives", id)
+	}
 	entry, tls := "http", ""
 	if u.Scheme == "https" {
 		entry, tls = "https", "      tls:\n        certResolver: letsencrypt\n"
@@ -666,6 +678,15 @@ func (c *Compose) RouteFile(ctx context.Context, origin, id string) (string, str
 		"  middlewares:\n    varlatch-rollback:\n      headers:\n        customResponseHeaders:\n          " + routeHeader + ": \"" + id + "\"\n" +
 		"  services:\n    varlatch-rollback:\n      loadBalancer:\n        servers:\n          - url: \"http://" + names[0] + ":80\"\n", nil
 }
+
+// What RouteFile writes into the proxy's file: a host name or IPv4
+// address (DNS labels), a name in Docker's container name charset, and a
+// migration id.
+var (
+	routeHost      = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
+	routeContainer = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+	routeID        = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
 
 // dashboardService is the source's dashboard in its Compose file.
 const dashboardService = "varlatch-web"

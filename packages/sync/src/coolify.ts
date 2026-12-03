@@ -282,8 +282,8 @@ function undeliverableValue(value: string, copied: CopyRisk, expands = false): s
   if (/(?:^|[^\\])(?:\\\\)*\\$/.test(value)) {
     return "Coolify writes values in single quotes, so a value ending in a backslash breaks the .env it deploys";
   }
-  for (const [, inner] of value.matchAll(/\{\{(.*?)\}\}/g)) {
-    const type = /^([^.]*)\./.exec((inner ?? "").trim())?.[1];
+  for (const inner of doubleBraced(value)) {
+    const type = /^([^.]*)\./.exec(inner.trim())?.[1];
     if (type !== undefined && SHARED_TYPES.has(type)) {
       return "Coolify replaces {{" + type + ".…}} with one of its shared variables, so it would deliver a different value";
     }
@@ -298,6 +298,40 @@ function undeliverableValue(value: string, copied: CopyRisk, expands = false): s
     return "Varlatch could not check whether the service's compose file copies this value where Docker Compose expands $ (reading it takes Coolify's read:sensitive permission), so a value with $ is not pushed";
   }
   return null;
+}
+
+/**
+ * What each {{…}} in value holds, on one line, as the global regular
+ * expression /\{\{(.*?)\}\}/g matches them, read once from left to right
+ * (the expression backtracks over a long run of "{{" with no "}}").
+ */
+export function doubleBraced(value: string): string[] {
+  const found: string[] = [];
+  let close = -1; // the first "}}" at or after the position last asked for
+  let lineEnd = -1; // the first line terminator at or after it
+  let i = value.indexOf("{{");
+  while (i >= 0) {
+    const from = i + 2;
+    if (close < from) close = value.indexOf("}}", from);
+    if (close < 0) break; // no "}}" after this one, nor after any later one
+    if (lineEnd < from) {
+      lineEnd = value.length;
+      for (let k = from; k < value.length; k++) {
+        const c = value.charCodeAt(k);
+        if (c === 0x0a || c === 0x0d || c === 0x2028 || c === 0x2029) {
+          lineEnd = k;
+          break;
+        }
+      }
+    }
+    if (close <= lineEnd) {
+      found.push(value.slice(from, close));
+      i = value.indexOf("{{", close + 2);
+    } else {
+      i = value.indexOf("{{", i + 1);
+    }
+  }
+  return found;
 }
 
 /**
@@ -323,8 +357,8 @@ function unresolvableValue(value: string): string | null {
   if ((value.startsWith("{") || value.startsWith("[")) && isJson(value)) {
     return "Coolify writes JSON values as they are, so a JSON value cannot be one Coolify resolves";
   }
-  for (const [, inner] of value.matchAll(/\{\{(.*?)\}\}/g)) {
-    if (/^([^.]*)\./.exec((inner ?? "").trim())?.[1] === "vault") {
+  for (const inner of doubleBraced(value)) {
+    if (/^([^.]*)\./.exec(inner.trim())?.[1] === "vault") {
       return "Coolify resolves {{vault.…}} through a linked secret manager, which Varlatch does not cover";
     }
   }

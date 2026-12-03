@@ -6,6 +6,7 @@ package migrate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"net/http"
@@ -1407,6 +1408,44 @@ func TestRouteFile(t *testing.T) {
 		}
 		if err == nil && strings.Contains(text, "tls:") != strings.HasPrefix(c.origin, "https") {
 			t.Errorf("%s: %s", c.name, text)
+		}
+	}
+}
+
+// What goes into the proxy's file cannot end its quotes: a host, a
+// container name or an id that could is refused, and nothing is written.
+func TestRouteFileRefusesWhatItCannotQuote(t *testing.T) {
+	dir := coolifyDir(t)
+	file := filepath.Join(dir, "docker-compose.coolify-tailscale.yml")
+	web := ctr(appID, dashboardService, file, dir, "False")
+	web.name = "varlatch-web-" + appID + "-1"
+	for _, c := range []struct {
+		name, origin, container, id, refused string
+	}{
+		{"a quote in the host", "https://vault\"example.test", "", "mig_x", "cannot name"},
+		{"a single quote in the host", "https://vault'example.test", "", "mig_x", "cannot name"},
+		{"an underscore in the host", "https://vault_x.example.test", "", "mig_x", "cannot name"},
+		{"an IPv6 host", "https://[::1]", "", "mig_x", "cannot name"},
+		{"a quote in the container's name", "https://vault.example.test", "x\"\n  evil: \"1", "mig_x", "not one Docker gives"},
+		{"a backquote in the container's name", "https://vault.example.test", "x`)", "mig_x", "not one Docker gives"},
+		{"a quote in the id", "https://vault.example.test", "", "mig_\"x", "not one migrate gives"},
+		{"a line end in the id", "https://vault.example.test", "", "mig_x\n", "not one migrate gives"},
+	} {
+		containers := []composeContainer{web}
+		answer := `{"name":"p","services":{}}`
+		if c.container != "" {
+			containers = nil
+			named, err := json.Marshal(map[string]any{"name": "p", "services": map[string]any{dashboardService: map[string]string{"container_name": c.container}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer = string(named)
+		}
+		cmp := &Compose{Directory: dir, Run: &scripted{t: t, host: &labelled{containers: containers}, answers: map[string]Ran{"docker compose config ": {Answer: []byte(answer)}}}}
+		cmp.KeepProject(&ComposeProject{Name: appID, Dir: dir, Files: []string{file}}, false)
+		path, text, err := cmp.RouteFile(t.Context(), c.origin, c.id)
+		if err == nil || !strings.Contains(err.Error(), c.refused) || path != "" || text != "" {
+			t.Errorf("%s: %q %v\n%s", c.name, path, err, text)
 		}
 	}
 }

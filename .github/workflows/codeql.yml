@@ -51,6 +51,8 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+          # Tests and tooling that never ship are out of scope (see the file).
+          config-file: ./.github/codeql/codeql-config.yml
 
       # The Go module lives in go/, not the repository root. The embedded
       # dashboard falls back to its placeholder, so no go generate is needed.

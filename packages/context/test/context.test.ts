@@ -23,6 +23,7 @@ import {
   saveToken,
   setDefaultServer,
   settingsPath,
+  storedServerKey,
 } from "../src/index.js";
 
 // Never the developer's real configuration directory: the missing-server
@@ -199,6 +200,20 @@ describe("credential store", () => {
     expect(deleteCredential("https://a.example/", env)).toBe(true);
     expect(loadToken("https://a.example", env)).toBeNull();
     expect(loadToken("https://b.example", env)).toBe("vlt_b");
+  });
+});
+
+describe("the stored form of a server", () => {
+  it("drops every trailing slash and nothing else, in one pass over a long run", () => {
+    expect(storedServerKey("https://h.example")).toBe("https://h.example");
+    expect(storedServerKey("https://h.example///")).toBe("https://h.example");
+    expect(storedServerKey("https://h.example/a/")).toBe("https://h.example/a");
+    expect(storedServerKey("///")).toBe("");
+    const text = "/".repeat(200_000) + "x";
+    const start = performance.now();
+    expect(storedServerKey(text)).toBe(text);
+    expect(storedServerKey(text + "/".repeat(200_000))).toBe(text);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
 

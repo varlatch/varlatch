@@ -82,4 +82,15 @@ describe("movedAnchorsScript", () => {
     expect(run("/constructor", "#a-b")).toBeUndefined();
     expect(run("/__proto__", "#a-b")).toBeUndefined();
   });
+
+  it("writes no value that could end its script element", () => {
+    const moved = { "/old/": { "</script><script>alert(1)</script>": "/new/#a&b>\u2028" } };
+    const script = movedAnchorsScript(moved);
+    const data = script.slice(script.indexOf("const all="), script.indexOf(";if("));
+    expect(data).toContain("alert(1)");
+    expect(data).not.toMatch(/[<>&\u2028\u2029]/);
+    const location = { pathname: "/old/", hash: `#${encodeURIComponent("</script><script>alert(1)</script>")}`, replace: target => { location.to = target; } };
+    new Function("location", script)(location);
+    expect(location.to).toBe("/new/#a&b>\u2028");
+  });
 });

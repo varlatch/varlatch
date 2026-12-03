@@ -363,7 +363,7 @@ func (p *jsonParser) hex4() (rune, bool) {
 	if p.i+4 > len(p.s) {
 		return 0, false
 	}
-	n, err := strconv.ParseUint(string(p.s[p.i:p.i+4]), 16, 32)
+	n, err := strconv.ParseUint(string(p.s[p.i:p.i+4]), 16, 16)
 	if err != nil {
 		return 0, false
 	}

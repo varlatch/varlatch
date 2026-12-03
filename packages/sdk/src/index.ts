@@ -354,6 +354,13 @@ function setAuditFilters(params: URLSearchParams, filters: AuditEventFilters): v
 }
 
 /** What an aborted signal rejects with: its reason (null included), as fetch rejects. */
+/** s without the slashes at its end, in one pass (a regular expression for it backtracks on a long run of them). */
+function withoutTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 0x2f) end--;
+  return s.slice(0, end);
+}
+
 function abortReason(signal: AbortSignal): unknown {
   return signal.reason === undefined ? new DOMException("This operation was aborted", "AbortError") : signal.reason;
 }
@@ -392,7 +399,7 @@ export class VarlatchClient {
   private maintenanceDeadline: number | null = null;
 
   constructor(options: VarlatchClientOptions) {
-    this.server = options.server.replace(/\/+$/, "");
+    this.server = withoutTrailingSlashes(options.server);
     this.token = options.token;
     this.maintenanceRetryMs = options.maintenanceRetryMs ?? 180_000;
     this.onMaintenance = options.onMaintenance;

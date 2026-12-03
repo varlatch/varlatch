@@ -78,6 +78,27 @@ describe("maskUserinfo", () => {
     expect(maskUserinfoInText(plain)).toBe(plain);
   });
 
+  it("maskUserinfoInText reads text as its former regular expression did, in one pass", () => {
+    const former = /(\b(?:https?|wss?|ftp|file):[/\\\t]*|[A-Za-z][A-Za-z0-9+.-]*:\/\t*\/)[^/?#\s"']*@/gi;
+    const pieces = ["http", "HTTPS", "ws", "wSs", "ftp", "File", "x", "a1", "+", ".", "-", "_", ":", "/", "\\", "\t", "@", "?", "#", " ", '"', "'", "\n", "\u00a0", "\u2028", "u:p", "é", "K"];
+    let seed = 7;
+    const next = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    for (let round = 0; round < 20000; round++) {
+      let text = "";
+      for (let k = next(16); k >= 0; k--) text += pieces[next(pieces.length)];
+      expect(maskUserinfoInText(text), JSON.stringify(text)).toBe(text.replace(former, "$1[redacted]@"));
+    }
+    // Long runs that made the expression backtrack: each is read in one pass.
+    for (const text of ["a".repeat(200_000) + ":", "a:/" + "\t".repeat(200_000), "http:" + "/".repeat(200_000) + "x", "x".repeat(200_000) + "@", "a:/" + "/x".repeat(100_000)]) {
+      const start = performance.now();
+      expect(maskUserinfoInText(text)).toBe(text);
+      expect(performance.now() - start).toBeLessThan(1000);
+    }
+  });
+
   it("maskServer masks every string in a JSON value", () => {
     expect(maskServer({ a: ["http://u:p@h", 1, null], b: "https://h" })).toEqual({ a: ["http://[redacted]@h", 1, null], b: "https://h" });
   });

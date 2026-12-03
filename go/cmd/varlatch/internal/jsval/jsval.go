@@ -53,7 +53,8 @@ func index(key string) (int, bool) {
 		return 0, false
 	}
 	n, err := strconv.ParseUint(key, 10, 32)
-	if err != nil || n == math.MaxUint32 {
+	// Past int's range (a 32-bit build) is no index into anything held.
+	if err != nil || n == math.MaxUint32 || n > math.MaxInt {
 		return 0, false
 	}
 	return int(n), true

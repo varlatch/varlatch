@@ -85,6 +85,15 @@ const FOR_ENV_REMOVED =
  * comment. A comment starts at `#` preceded by whitespace, outside quotes. A
  * trailing decorator is an error: decorators go on their own line.
  */
+/** v without the ordinary spaces at either end (no other whitespace), in one pass. */
+function trimSpaces(v: string): string {
+  let start = 0;
+  let end = v.length;
+  while (start < end && v.charCodeAt(start) === 0x20) start++;
+  while (end > start && v.charCodeAt(end - 1) === 0x20) end--;
+  return v.slice(start, end);
+}
+
 function valueOf(rhs: string, line: number): string {
   const start = rhs.length - rhs.trimStart().length;
   const t = rhs.trimStart();
@@ -310,7 +319,7 @@ function buildItem(
         if (d.value === undefined || at < 0) {
           throw new EnvSchemaParseError(d.line, "@rotationHint needs a value: @rotationHint=How to rotate it");
         }
-        const payload = raw.slice(at + "@rotationHint=".length).replace(/^ +| +$/g, "");
+        const payload = trimSpaces(raw.slice(at + "@rotationHint=".length));
         const hint =
           payload.length >= 2 && (payload[0] === '"' || payload[0] === "'") && payload.at(-1) === payload[0]
             ? payload.slice(1, -1)

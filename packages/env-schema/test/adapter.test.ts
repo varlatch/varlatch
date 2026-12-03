@@ -253,6 +253,18 @@ describe("rotation decorators (ADR-0053)", () => {
     expect(contract.items[0]).toMatchObject({ rotationGraceSeconds: 86400, rotationHint: "Change the instance secret, restart, then set the new key here." });
   });
 
+  it("trims only the ordinary spaces around a hint, in one pass over a long run", () => {
+    expect(parseEnvSchema(schema('# @rotationHint=   "Rotate it."   ')).items[0]?.rotationHint).toBe("Rotate it.");
+    expect(parseEnvSchema(schema("# @rotationHint=  Rotate it  ")).items[0]?.rotationHint).toBe("Rotate it");
+    const start = performance.now();
+    try {
+      parseEnvSchema(schema("# @rotationHint=" + " ".repeat(100_000) + "x" + " ".repeat(100_000) + "y"));
+    } catch (err) {
+      expect(err).toBeInstanceOf(EnvSchemaParseError);
+    }
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   it("refuses a repeated decorator", () => {
     expect(() => parseEnvSchema(schema("# @rotationHint=one\n# @rotationHint=two"))).toThrow(/@rotationHint appears twice/);
     expect(() => parseEnvSchema(schema("# @rotationGrace=60\n# @rotationGrace=120"))).toThrow(/@rotationGrace appears twice/);

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import nacl from "tweetnacl";
 import { convexAdapter } from "../src/convex.js";
-import { coolifyAdapter } from "../src/coolify.js";
+import { coolifyAdapter, doubleBraced } from "../src/coolify.js";
 import { classifyComposeUsage } from "../src/coolifyCompose.js";
 import { githubActionsAdapter, parseTokenExpiration } from "../src/github.js";
 import { getAdapter, canonicalDestinationIdentity, OUTBOUND_REFUSED_CODE, policyRefusal } from "../src/index.js";
@@ -1808,5 +1808,27 @@ describe("GitHub App connections (ADR-0047 Decision 4)", () => {
       [{ name: "PORT", value: "8080" }],
     );
     expect(seen).toEqual([]);
+  });
+});
+
+describe("Coolify's {{…}} in a value", () => {
+  it("reads them as its former regular expression did, in one pass", () => {
+    const former = (value: string): string[] => [...value.matchAll(/\{\{(.*?)\}\}/g)].map((m) => m[1] ?? "");
+    const pieces = ["{", "}", "{{", "}}", "a", ".", " ", "\n", "\r", "\u2028", "\u2029", "vault", "x"];
+    let seed = 11;
+    const next = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    for (let round = 0; round < 20000; round++) {
+      let value = "";
+      for (let k = next(14); k >= 0; k--) value += pieces[next(pieces.length)];
+      expect(doubleBraced(value), JSON.stringify(value)).toEqual(former(value));
+    }
+    for (const value of ["{{".repeat(100_000), "{{{{a".repeat(50_000), "{{a\n".repeat(50_000) + "}}"]) {
+      const start = performance.now();
+      expect(doubleBraced(value)).toEqual([]);
+      expect(performance.now() - start).toBeLessThan(1000);
+    }
   });
 });

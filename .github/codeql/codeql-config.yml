@@ -1,0 +1,28 @@
+# CodeQL configuration (codeql.yml): what code scanning analyses. Code that
+# ships stays in scope: packages/*, apps/*/src, services/*, convex, infra, go
+# and the workflows. The docs site's pages (apps/docs/src, with the script
+# every page carries) stay too. Tests, their fixtures, and the CI,
+# conformance, end-to-end, load and spike tooling that never leaves this
+# repository are out.
+#
+# paths-ignore applies to the languages analysed without a build
+# (javascript-typescript and actions). Go is analysed from what
+# `go build ./...` compiles, which takes no _test.go file and no testdata,
+# so Go's tests are out of scope already.
+name: Varlatch CodeQL config
+
+paths-ignore:
+  # Tests and their fixtures, wherever they are.
+  - "**/test/**"
+  - "**/tests/**"
+  - "**/*.test.*"
+  - "**/testdata/**"
+  # CI, conformance, rehearsal and spike tooling, and the dashboard's
+  # browser end-to-end runs.
+  - scripts
+  - apps/web/scripts
+  # The docs site's build-time tooling (content sync, link check) over this
+  # repository's own files.
+  - apps/docs/scripts
+  # Load tests.
+  - go/bench
