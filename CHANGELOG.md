@@ -30,8 +30,10 @@ fixes.
   new table, `sync_moves`. A 0.56.0 server still opens the database and
   ignores it. A server older than 0.56.0 can no longer open the
   database, since it would drop the Coolify options moved apps rely on:
-  from 0.55.0 or older the upgrade is not rollback-safe, and in the
-  single-container image it goes through 0.56.0 first.
+  from 0.55.0 or older the upgrade is not rollback-safe. In the
+  single-container image, deploy and start the 0.56.0 image first, then
+  this release; a database older than schema 11 needs the earlier manual
+  schema upgrade before 0.56.0 can start.
 - Two new audit events: `sync.platform_values_read` (an app's variables
   read from a platform with a Connection's credential, with counts and
   never a value) and `sync.move_planned`.
