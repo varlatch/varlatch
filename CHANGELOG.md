@@ -32,8 +32,9 @@ fixes.
   service Target and every other platform still refuse them. An update
   that does not mention them keeps the stored ones; one that gives either,
   even empty or null, replaces it. `/v1/meta` lists the capability
-  `sync.coolify-exposure`; an older server refuses both options with
-  `VALIDATION_FAILED`.
+  `sync.coolify-exposure`: check it before sending either option. A
+  0.56.0 server refuses both with `VALIDATION_FAILED`, but the TypeScript
+  server accepts and drops them.
 
 ### Server
 
@@ -58,8 +59,11 @@ fixes.
   changed, in the write that stores it, against the Target as it is then,
   never as the request read it before: a change made in between is
   neither overwritten nor missed. A change of those names stops a push in
-  progress before its next request to Coolify, so no variable is created
-  with the old setting, and the Target is pushed again with the new one.
+  progress before its next request to Coolify, and the Target is pushed
+  again with the new setting. One request that push had already started
+  may still land with the old setting: a variable it creates keeps it, as
+  every existing variable keeps its own, so check that variable in
+  Coolify if you change the names while a push runs.
 
 ### CLI
 
@@ -82,7 +86,9 @@ fixes.
   and from the integration's menu ("Runtime-only and build-only names").
   A runtime-only variable Varlatch creates is not available while Coolify
   builds, so a secret never ends up in an image layer; a build-only one is
-  not available to the running app. Every other name keeps Coolify's
+  not available to the running app (except on an older Coolify with a
+  single build-time setting, which gives it to the running app too).
+  Every other name keeps Coolify's
   default, and a variable that already exists keeps its own setting. The
   card lists both among the integration's options. Shown only by a server
   that takes them.

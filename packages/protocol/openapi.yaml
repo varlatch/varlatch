@@ -5637,11 +5637,15 @@ paths:
                     $VAR are Coolify's to interpret; every other name is
                     stored literal; at most 100; ADR-0031 amendment
                     2026-10-22), and runtimeOnly and buildOnly (capability
-                    sync.coolify-exposure: each a list, or a comma-separated
+                    sync.coolify-exposure, which a client checks before it
+                    sends either: a server without it may refuse them, or
+                    accept and drop them; each a list, or a comma-separated
                     string, of env keys, at most 500, stored sorted and
                     deduplicated; a variable Varlatch creates, or creates
                     again, is made available at runtime only, or at build
-                    time only; a name in neither gets Coolify's default,
+                    time only (a Coolify that has only the older
+                    is_build_time flag also makes a build-only variable
+                    available at runtime); a name in neither gets Coolify's default,
                     both, and an existing variable keeps its own flags; a
                     name in both lists is refused, and so is either list
                     with buildTime, which sets every name's build-time flag;
@@ -5730,7 +5734,10 @@ paths:
                     replaces the stored one (capability
                     sync.coolify-exposure). A change of either stops a push
                     in progress before its next request, and the Target is
-                    pushed again with the new exposure.
+                    pushed again with the new exposure. A request that push
+                    had already started may still land with the old
+                    exposure: a variable it creates keeps those flags, as
+                    every existing variable keeps its own.
                 mapping: { $ref: "#/components/schemas/SyncMappingInput" }
                 removeOrphans: { type: boolean }
                 redeploy: { type: boolean }

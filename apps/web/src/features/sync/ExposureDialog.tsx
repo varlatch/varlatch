@@ -34,8 +34,12 @@ export function ExposureDialog({
 }) {
   const { api } = useSession();
   const toast = useToast();
-  const [runtimeText, setRuntimeText] = useState(nameList(target.destination.runtimeOnly).join(", "));
-  const [buildText, setBuildText] = useState(nameList(target.destination.buildOnly).join(", "));
+  // The Target as the dialog opened on it: its destination and its version
+  // together, so a refresh while it is open never pairs the lists shown here
+  // with a newer version (the server then answers a conflict instead).
+  const [opened] = useState(() => ({ version: target.version, destination: target.destination }));
+  const [runtimeText, setRuntimeText] = useState(nameList(opened.destination.runtimeOnly).join(", "));
+  const [buildText, setBuildText] = useState(nameList(opened.destination.buildOnly).join(", "));
   const runtimeOnly = nameList(runtimeText);
   const buildOnly = nameList(buildText);
   const errors = exposureErrors(runtimeOnly, buildOnly);
@@ -43,8 +47,8 @@ export function ExposureDialog({
   const save = useMutation({
     mutationFn: () =>
       api.updateSyncTarget(org, project, envName, target.id, {
-        expectedVersion: target.version,
-        destination: { ...target.destination, runtimeOnly, buildOnly },
+        expectedVersion: opened.version,
+        destination: { ...opened.destination, runtimeOnly, buildOnly },
       }),
     onSuccess: () => {
       onChanged();

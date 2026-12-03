@@ -39,6 +39,8 @@ export function exposureErrors(runtimeOnly: string[], buildOnly: string[]): { ru
 
 export const RUNTIME_ONLY_HINT =
   "Optional. New variables with these names are not available while Coolify builds, so a secret never ends up in an image layer.";
-export const BUILD_ONLY_HINT = "Optional. New variables with these names are available while Coolify builds, not to the running app.";
+/** An older Coolify has a single build-time setting, and gives such a variable to the running app too. */
+export const BUILD_ONLY_CAVEAT = "An older Coolify with a single build-time setting makes them available to the running app too.";
+export const BUILD_ONLY_HINT = `Optional. New variables with these names are available while Coolify builds, not to the running app. ${BUILD_ONLY_CAVEAT}`;
 export const EXPOSURE_NOTE =
   "Every other name gets Coolify's default (build time and runtime), and a variable that exists in Coolify already keeps its own setting.";

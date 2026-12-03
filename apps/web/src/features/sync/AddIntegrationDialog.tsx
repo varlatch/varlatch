@@ -17,7 +17,7 @@ import { connectionLabel, platformMeta } from "./platform-meta";
 import { hostOf } from "./status";
 import { PlatformTile } from "./TargetCard";
 import { approvalOutcomeMessage } from "../security-controls/approval";
-import { BUILD_ONLY_HINT, COOLIFY_EXPOSURE_CAPABILITY, EXPOSURE_NOTE, RUNTIME_ONLY_HINT, exposureErrors, nameList } from "./exposure";
+import { BUILD_ONLY_CAVEAT, BUILD_ONLY_HINT, COOLIFY_EXPOSURE_CAPABILITY, EXPOSURE_NOTE, RUNTIME_ONLY_HINT, exposureErrors, nameList } from "./exposure";
 
 /**
  * Add an integration in four steps: connection, destination, items, and a
@@ -778,7 +778,10 @@ export function AddIntegrationDialog({
                     <> New variables {namesInline(runtimeOnlyList)} are available at runtime only.</>
                   )}
                   {effectivePlatform === "coolify" && coolifyKind === "application" && buildOnlyList.length > 0 && (
-                    <> New variables {namesInline(buildOnlyList)} are available at build time only.</>
+                    <>
+                      {" "}
+                      New variables {namesInline(buildOnlyList)} are available at build time only. {BUILD_ONLY_CAVEAT}
+                    </>
                   )}
                 </p>
                 <AccessCheckNotice

@@ -141,9 +141,11 @@ func TestExposureIsComparedInTheWriteJob(t *testing.T) {
 }
 
 // A change of a Coolify application's exposure fences the run in
-// progress: a run leased before the change commits sends nothing more, so
-// nothing is created with the exposure it read; the next run creates each
-// name as the new options say.
+// progress: a run leased before the change commits starts no further
+// request (here the change commits while its first request, a read, is in
+// flight, so it creates nothing); the next run creates each name as the
+// new options say. A request already past the run's last check may still
+// land with the old exposure: the documented one-request window.
 func TestAnExposureChangeFencesARunInProgress(t *testing.T) {
 	w := newEngineWorld(t)
 	const app = "/applications/app-uuid-1"

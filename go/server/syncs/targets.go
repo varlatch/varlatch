@@ -686,8 +686,9 @@ func (s *Service) UpdateTarget(ctx context.Context, req Request, org authz.Organ
 		// A run leased before this change acts on the destination it read
 		// then: turning redeploys off, or changing how a Coolify
 		// application exposes the names it creates (runtimeOnly,
-		// buildOnly), fences it, so it sends nothing more with the old
-		// options; the Target is due again (needs_sync) with the new ones.
+		// buildOnly), fences it, so it starts no further request with the
+		// old options (one it had already started may still land); the
+		// Target is due again (needs_sync) with the new ones.
 		// The exposure is compared here, against the row this job writes.
 		turnsRedeployOff := current.Redeploy && patch.Redeploy != nil && !*patch.Redeploy
 		if !changed && (turnsRedeployOff || exposureChanged(current.Destination, dest.Fields)) {

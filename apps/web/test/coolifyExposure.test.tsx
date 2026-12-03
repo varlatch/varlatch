@@ -159,7 +159,9 @@ describe("Add integration: runtime-only and build-only names", () => {
     await act(async () => byTestId("wizard-next").props.onClick());
     const review = text(byTestId("integration-review"));
     expect(review).toContain("New variables DATABASE_URL, API_KEY are available at runtime only.");
-    expect(review).toContain("New variables NPM_TOKEN are available at build time only.");
+    expect(review).toContain(
+      "New variables NPM_TOKEN are available at build time only. An older Coolify with a single build-time setting makes them available to the running app too.",
+    );
     await act(async () => byTestId("confirm-integration").props.onClick());
     expect(created).toEqual([
       expect.objectContaining({ destination: { applicationUuid: "web123", runtimeOnly: ["DATABASE_URL", "API_KEY"], buildOnly: ["NPM_TOKEN"] } }),
@@ -221,6 +223,27 @@ describe("Integration card: editing the names", () => {
           destination: { applicationUuid: "app1", deployAction: "restart", runtimeOnly: ["DATABASE_URL", "SESSION_SECRET"], buildOnly: [] },
         },
       ],
+    ]);
+  });
+
+  it("saves against the Target it opened on, even after a refresh while open", async () => {
+    let refresh: (t: SyncTarget) => void = () => {};
+    function Refreshing({ initial }: { initial: SyncTarget }) {
+      const [t, setT] = React.useState(initial);
+      refresh = setT;
+      return <TargetCard org="acme" project="api" envName="production" target={t} connection={coolify} onChanged={() => {}} />;
+    }
+    await mount(<Refreshing initial={target({ destination: { applicationUuid: "app1", runtimeOnly: "API_KEY" } })} />);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    await act(async () => menuItems("snt_1").find((i) => i.label === "Runtime-only and build-only names")!.onSelect());
+    await type("edit-build-only", "NPM_TOKEN");
+    // Someone else changed the Target meanwhile; the card gets it live.
+    await act(async () => refresh(target({ version: 5, destination: { applicationUuid: "app1", runtimeOnly: "OTHER", deployAction: "restart" } })));
+    expect(byTestId("edit-runtime-only").props.value).toBe("API_KEY");
+    await act(async () => byTestId("save-exposure-snt_1").props.onClick());
+    // The version the lists were read at: the server answers a conflict.
+    expect(updates).toEqual([
+      ["acme", "api", "production", "snt_1", { expectedVersion: 4, destination: { applicationUuid: "app1", runtimeOnly: ["API_KEY"], buildOnly: ["NPM_TOKEN"] } }],
     ]);
   });
 
