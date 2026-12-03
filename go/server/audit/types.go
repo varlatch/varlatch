@@ -38,6 +38,11 @@ var GoOnlyEventTypes = []string{
 	// journal id by the release it upgraded to, from root's upgrade journal
 	// (ADR-0065 Decision 7).
 	"installation.upgraded",
+	// Import allowances: an admin allowed a member to move one app in
+	// (approved with a passkey), a move used it, or an admin revoked it.
+	"sync.import_allowance_consumed",
+	"sync.import_allowance_created",
+	"sync.import_allowance_revoked",
 	// Moving an existing app in: a plan staged (its adopted names and
 	// options), and an app's values read from a platform with a
 	// Connection's credential, before anything uses them.

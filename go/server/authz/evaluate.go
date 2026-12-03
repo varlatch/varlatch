@@ -61,6 +61,19 @@ var Actions = []string{
 	"config.sync.manage",
 }
 
+// GoOnlyActions are the actions the Organization Admin bundle holds that
+// the TypeScript server does not know.
+var GoOnlyActions = []string{SyncImport}
+
+// SyncImport is the action that lets a project member move an existing
+// app into the Project, only through an import allowance an admin made for
+// that app and Project. It is granted on an Organization or a Project,
+// never on environments (the move creates its environment), and it implies
+// no other action. Only the move decides it, always on a Project with no
+// environment, so a Grant of it with an environments scope matches
+// nothing; a varlatchd that does not know it never decides it.
+const SyncImport = "config.sync.import"
+
 // tailnetConstrained are the retrieval and reveal actions Requirements
 // constrain.
 var tailnetConstrained = []string{"config.value.read", "secret.reveal", "secret.use"}
@@ -354,6 +367,9 @@ func grantApplies(g Grant, action string, r Resource) bool {
 	if !hasAction(g.Actions, action) {
 		return false
 	}
+	if action == SyncImport && g.Scope.Kind != "organization" && g.Scope.Kind != "project" {
+		return false
+	}
 	switch g.Scope.Kind {
 	case "organization":
 		return true
@@ -456,7 +472,7 @@ func Evaluate(in Input) Evaluation {
 			GrantID: g.ID, Actions: g.Actions, ViaGroupID: g.ViaGroupID, RoleID: g.RoleID, RoleVersion: g.RoleVersion,
 		})
 	}
-	roleAllows := (in.OrgRole == Admin && slices.Contains(Actions, in.Action)) ||
+	roleAllows := (in.OrgRole == Admin && (slices.Contains(Actions, in.Action) || slices.Contains(GoOnlyActions, in.Action))) ||
 		(in.OrgRole == Member && memberAllows(in.Action, in.Resource)) ||
 		(in.OrgRole == Viewer && viewerAllows(in.Action, in.Resource))
 	if roleAllows {

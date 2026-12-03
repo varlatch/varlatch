@@ -23,6 +23,25 @@ fixes.
   `secret.reveal` and `config.value.read` for an environment of the
   chosen tier. Coolify 4.7 is supported.
   `GET .../moves/{move}` reads a planned move back for 30 days.
+- Import allowances let an admin approve one move for a member:
+  `POST /v1/organizations/{org}/projects/{project}/import-allowances`
+  names the connection, the application, and the new environment's name
+  and tier, from a dashboard session with a passkey approval every time,
+  and records who would be able to read the new environment's values.
+  A member holding the new action `config.sync.import` on the project
+  plans that move with `{"allowanceId": "..."}` alone. The allowance is
+  checked before the read and before the plan is staged; the plan is
+  refused with the new error code `ALLOWANCE_AUDIENCE_CHANGED` (409) when
+  more people or machines could read the values than were approved.
+  `GET` on the same path and on
+  `/v1/organizations/{org}/platform-connections/{connection}/import-allowances`
+  lists them, and `POST .../import-allowances/{allowance}/revoke` revokes
+  one. Allowances expire after 30 days. See
+  [Integrations](docs/reference/integrations.md#letting-a-member-move-an-application-in).
+- `config.sync.import` is in the admin role, implies nothing else, and is
+  granted on an organization or a project only: a grant of it scoped to
+  environments is refused. It is listed in a project's permissions
+  (`GET .../projects/{project}/permissions`).
 
 ### Server
 
@@ -32,6 +51,12 @@ fixes.
 - Two new audit events: `sync.platform_values_read` (an app's variables
   read from a platform with a Connection's credential, with counts and
   never a value) and `sync.move_planned`.
+- **Database schema version 13, rollback-safe** (compatible from 11): one
+  new table, `sync_import_allowances`, and the approval tables accept the
+  approval of creating an import allowance. A 0.55.0 server still opens
+  the database; it never writes either.
+- Three new audit events: `sync.import_allowance_created`,
+  `sync.import_allowance_revoked` and `sync.import_allowance_consumed`.
 
 ## 0.55.0 (2026-12-02)
 

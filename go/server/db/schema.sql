@@ -968,7 +968,7 @@ CREATE TABLE approval_intents (
     'connection.create', 'connection.replace_credential', 'connection.delete',
     'github_app.register', 'github_app.import', 'github_app.replace_key', 'github_app.remove',
     'project.delete', 'organization.delete', 'secret.export',
-    'audit_export.change', 'audit_export.remove', 'installation.upgrade')),
+    'audit_export.change', 'audit_export.remove', 'installation.upgrade', 'sync.import_allowance.create')),
   target TEXT NOT NULL CONSTRAINT approval_intents_target_check CHECK (json_valid(target) AND json_type(target) = 'object'),
   body_hash TEXT NOT NULL,
   query_hash TEXT NOT NULL,
@@ -1664,3 +1664,42 @@ CREATE TABLE sync_moves (
 ) STRICT;
 CREATE INDEX sync_moves_project_idx ON sync_moves (project_id, created_at);
 CREATE INDEX sync_moves_expires_idx ON sync_moves (expires_at);
+
+-- Import allowances: Go only, schema version 13. One row per allowance an
+-- Organization admin approved with a passkey, in a dashboard session, for
+-- moving one Coolify application (connection_id, app_uuid) into a new root
+-- environment of one Project (environment_name, environment_tier), by a
+-- member who holds config.sync.import there. audience is who could reveal,
+-- use or sync the imported Secrets in such an environment when the admin
+-- approved it, and audience_digest its digest: a move refuses a wider one.
+-- An allowance moves one app once (consumed_by_move), is revocable and
+-- expires 30 days after it was made; it is never extended.
+CREATE TABLE sync_import_allowances (
+  id TEXT NOT NULL PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations (id),
+  connection_id TEXT NOT NULL REFERENCES platform_connections (id),
+  app_uuid TEXT NOT NULL CONSTRAINT sync_import_allowances_app_uuid_check CHECK (length(app_uuid) BETWEEN 1 AND 64),
+  canonical_destination TEXT NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  environment_name TEXT NOT NULL CONSTRAINT sync_import_allowances_environment_name_check CHECK (length(environment_name) BETWEEN 1 AND 63),
+  environment_tier TEXT NOT NULL
+    CONSTRAINT sync_import_allowances_environment_tier_check CHECK (environment_tier IN ('development', 'staging', 'production')),
+  audience TEXT NOT NULL CHECK (json_valid(audience)),
+  audience_digest TEXT NOT NULL,
+  approval_id TEXT NOT NULL,
+  created_by TEXT NOT NULL REFERENCES identities (id),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  consumed_by_move TEXT REFERENCES sync_moves (id),
+  consumed_at INTEGER,
+  revoked_at INTEGER,
+  revoked_by TEXT REFERENCES identities (id),
+  CONSTRAINT sync_import_allowances_expires_check CHECK (expires_at > created_at),
+  CONSTRAINT sync_import_allowances_consumed_check CHECK ((consumed_by_move IS NULL) = (consumed_at IS NULL)),
+  CONSTRAINT sync_import_allowances_revoked_check CHECK ((revoked_at IS NULL) = (revoked_by IS NULL)),
+  CONSTRAINT sync_import_allowances_once_check CHECK (consumed_at IS NULL OR revoked_at IS NULL)
+) STRICT;
+CREATE UNIQUE INDEX sync_import_allowances_consumed_by_move ON sync_import_allowances (consumed_by_move) WHERE consumed_by_move IS NOT NULL;
+CREATE INDEX sync_import_allowances_project_idx ON sync_import_allowances (project_id, created_at);
+CREATE INDEX sync_import_allowances_connection_idx ON sync_import_allowances (connection_id, created_at);
+CREATE INDEX sync_import_allowances_expires_idx ON sync_import_allowances (expires_at);

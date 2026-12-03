@@ -40,12 +40,18 @@ const (
 	// v11Marker starts schema version 12's section (moving an app in):
 	// schema 11 is everything before it.
 	v11Marker = "\n-- Moving an existing app in: Go only, schema version 12"
+	// v12Marker starts schema version 13's section (import allowances),
+	// which also widened approval_intents' operation CHECK in place: schema
+	// 12 is everything before it with that CHECK as it was.
+	v12Marker = "\n-- Import allowances: Go only, schema version 13"
 )
 
-// The operation CHECK's end before schema version 8 and from it.
+// The operation CHECK's end before schema version 8, from it, and from
+// schema version 13.
 const (
-	approvalOpsV7 = "'audit_export.change', 'audit_export.remove')),"
-	approvalOpsV8 = "'audit_export.change', 'audit_export.remove', 'installation.upgrade')),"
+	approvalOpsV7  = "'audit_export.change', 'audit_export.remove')),"
+	approvalOpsV8  = "'audit_export.change', 'audit_export.remove', 'installation.upgrade')),"
+	approvalOpsV13 = "'audit_export.change', 'audit_export.remove', 'installation.upgrade', 'sync.import_allowance.create')),"
 )
 
 // The role CHECKs' list before schema version 11 and from it.
@@ -60,8 +66,8 @@ const (
 // version 11 for every version before 11.
 func schemaBefore(t *testing.T, marker string) string {
 	t.Helper()
-	if !strings.Contains(schemaSQL, approvalOpsV8) {
-		t.Fatal("schema.sql has no installation.upgrade in approval_intents' operation CHECK")
+	if !strings.Contains(schemaSQL, approvalOpsV13) {
+		t.Fatal("schema.sql has no sync.import_allowance.create in approval_intents' operation CHECK")
 	}
 	if n := strings.Count(schemaSQL, rolesV11); n != 4 {
 		t.Fatalf("schema.sql has %d role CHECKs with viewer; want 4", n)
@@ -78,7 +84,8 @@ func schemaBefore(t *testing.T, marker string) string {
 		t.Fatalf("schema.sql has no section %q", cut)
 	}
 	s := schemaSQL[:i] + "\n"
-	if marker == v11Marker {
+	s = strings.Replace(s, approvalOpsV13, approvalOpsV8, 1)
+	if marker == v11Marker || marker == v12Marker {
 		return s
 	}
 	s = strings.ReplaceAll(s, rolesV11, rolesV10)
@@ -167,7 +174,7 @@ func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 // adds is a step of its own, never more of that one.
 func TestEveryEarlierVersionUpgrades(t *testing.T) {
 	ctx := context.Background()
-	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker}
+	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker}
 	if len(markers) != SchemaVersion-1 {
 		t.Fatalf("%d markers for schema version %d", len(markers), SchemaVersion)
 	}

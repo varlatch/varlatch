@@ -37,13 +37,13 @@ func TestVersion12AddsSyncMovesRollbackSafe(t *testing.T) {
 	}
 
 	up, err := UpgradeIfRollbackSafe(ctx, older, testRelease)
-	if err != nil || !up.Changed || up.From != 11 || up.To != 12 || up.CompatibleFrom != 11 {
+	if err != nil || !up.Changed || up.From != 11 || up.To != SchemaVersion || up.CompatibleFrom != 11 {
 		t.Fatalf("UpgradeIfRollbackSafe = %+v, %v", up, err)
 	}
 	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
 		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
 	}
-	changes, err := schemadiff.Diff(ctx, schemaBefore(t, v11Marker), schemaSQL)
+	changes, err := schemadiff.Diff(ctx, schemaBefore(t, v11Marker), schemaBefore(t, v12Marker))
 	if err != nil || schemadiff.Breaks(changes) || len(changes) != 3 {
 		t.Fatalf("version 12's change: %v, %v", changes, err)
 	}
@@ -51,7 +51,7 @@ func TestVersion12AddsSyncMovesRollbackSafe(t *testing.T) {
 	if err := older.Reader().QueryRowContext(ctx, "SELECT version, compatible_from FROM schema_version").Scan(&version, &compatible); err != nil {
 		t.Fatal(err)
 	}
-	if version != 12 || compatible > 11 {
+	if version != SchemaVersion || compatible > 11 {
 		t.Fatalf("schema_version = %d, compatible from %d: schema 11's varlatchd would refuse it", version, compatible)
 	}
 

@@ -320,8 +320,10 @@ var BuiltOperations = []string{
 	// Step 4.9b: Platform Connections (connections.go).
 	listConnectionsPattern, createConnectionPattern, checkPlatformPattern, listDestinationsPattern,
 	getConnectionPattern, replaceCredentialPattern, revokeConnectionPattern,
-	// Moving an existing app in (moves.go).
+	// Moving an existing app in (moves.go), and its import allowances
+	// (importallowances.go).
 	planMovePattern, getMovePattern,
+	listProjectAllowancesPattern, createAllowancePattern, revokeAllowancePattern, listConnectionAllowancesPattern,
 	// Step 4.9c: Sync Targets (targets.go).
 	listOrgSyncTargetsPattern, listSyncTargetsPattern, createSyncTargetPattern, getSyncTargetPattern,
 	updateSyncTargetPattern, revokeSyncTargetPattern, pauseSyncTargetPattern, resumeSyncTargetPattern,

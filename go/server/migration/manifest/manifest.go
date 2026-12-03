@@ -32,7 +32,7 @@ import (
 // none of; since 9, the column webhooks.url_envelope; since 11, the role
 // viewer in the four role CHECKs, which no TypeScript row holds and a
 // reverse never carries, as the release that adds it ends the window for
-// migrating back; since 12, sync_moves), while the bundle
+// migrating back; since 12, sync_moves; since 13, sync_import_allowances), while the bundle
 // header names
 // the manifest version, 1 in both, and every source table and column is
 // the same.

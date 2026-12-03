@@ -25,7 +25,6 @@ import (
 	"github.com/varlatch/varlatch/go/server/contracts"
 	"github.com/varlatch/varlatch/go/server/db/query"
 	"github.com/varlatch/varlatch/go/server/domainerr"
-	"github.com/varlatch/varlatch/go/server/environments"
 	"github.com/varlatch/varlatch/go/server/ids"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
 	"github.com/varlatch/varlatch/go/server/outbound"
@@ -45,13 +44,24 @@ import (
 // MoveLifetime is how long a move record lives.
 const MoveLifetime = 30 * 24 * time.Hour
 
-// MoveInput is a plan's input.
+// MoveInput is a plan's input. On a member's path it names an import
+// allowance (AllowanceID), and every other field but ProjectID is read
+// from the allowance's record, whatever the request said.
 type MoveInput struct {
 	ProjectID       string
 	ConnectionID    string
 	ApplicationUUID string
 	EnvironmentName string
 	EnvironmentTier string
+	AllowanceID     string
+}
+
+// ImportAuthority is what a move needs on a member's path, with an import
+// allowance for the Project: config.sync.import on the Project. The
+// allowance stands in for the rest (the Connection's authority, the
+// disclosure gate, and creating the one root environment it names).
+func ImportAuthority(organizationID, projectID string) []MoveCheck {
+	return []MoveCheck{{authz.SyncImport, authz.Resource{OrganizationID: organizationID, ProjectID: projectID}}}
 }
 
 // MoveAuthority is what a move needs on the Organization admin's path:
@@ -112,24 +122,31 @@ func moveRefused(reason string, details ...jsvalue.Member) error {
 		Details: append(jsvalue.Object{{Key: "reason", Value: reason}}, details...)}
 }
 
-// PlanMove plans a move on the Organization admin's path: one protected
-// effect that reads the application (three GETs) and stages its record. A
-// machine identity's answer shows each name adopted or excluded, nothing
-// more.
+// PlanMove plans a move: one protected effect that reads the application
+// (three GETs) and stages its record. On the Organization admin's path the
+// request names the Connection, the application and the destination; on a
+// member's path (in.AllowanceID) an import allowance does, and the
+// allowance check and its audience run before the read and again in the
+// final job. A machine identity's answer shows each name adopted or
+// excluded, nothing more.
 func (s *Service) PlanMove(ctx context.Context, req Request, org authz.Organization, in MoveInput) (jsvalue.Object, []auth.PendingReport, error) {
 	actor := req.Principal.Identity.ID
 	if err := write.RefuseIfDeleting(ctx, s.store().Reader(), org.ID); err != nil {
 		return nil, nil, err
 	}
-	if !environments.ValidRootName(in.EnvironmentName) {
-		return nil, nil, invalid("Invalid environment name")
+	allowanceID := in.AllowanceID
+	if allowanceID != "" {
+		// Everything but the Project comes from the record. Checked again,
+		// with the audience, before the read and in the final job.
+		a, err := CheckAllowance(ctx, s.store().Reader(), org.ID, allowanceID, in.ProjectID, s.now().UnixMicro())
+		if err != nil {
+			return nil, nil, err
+		}
+		in = MoveInput{ProjectID: a.ProjectID, ConnectionID: a.ConnectionID, ApplicationUUID: a.AppUuid,
+			EnvironmentName: a.EnvironmentName, EnvironmentTier: a.EnvironmentTier, AllowanceID: a.ID}
 	}
-	tierOK := false
-	for _, t := range contract.Tiers {
-		tierOK = tierOK || t == in.EnvironmentTier
-	}
-	if !tierOK {
-		return nil, nil, invalid("Invalid environment tier")
+	if err := checkDestination(in.EnvironmentName, in.EnvironmentTier); err != nil {
+		return nil, nil, err
 	}
 	c, err := s.checkInput(ctx, org.ID, CredentialInput{ConnectionID: in.ConnectionID})
 	if err != nil {
@@ -150,42 +167,37 @@ func (s *Service) PlanMove(ctx context.Context, req Request, org authz.Organizat
 	if refusal != nil {
 		return nil, nil, refused(refusal)
 	}
-	authority := MoveAuthority(org.ID, in.ProjectID, in.EnvironmentTier)
+	authority, action := MoveAuthority(org.ID, in.ProjectID, in.EnvironmentTier), "config.sync.manage"
+	if allowanceID != "" {
+		authority, action = ImportAuthority(org.ID, in.ProjectID), authz.SyncImport
+	}
 	// The checks the snapshot and the final job make alike: the Project
-	// live, the requester's authority, the Connection usable, the name
-	// free, the application not claimed by a Target.
+	// live, the requester's authority, on a member's path the allowance
+	// check and its audience, the Connection usable, the name free, the
+	// application not claimed by a Target.
 	checks := func(ctx context.Context, db query.DBTX) error {
 		if err := write.CheckLive(ctx, db, write.Scope{OrganizationID: org.ID, ProjectID: in.ProjectID}); err != nil {
 			return err
 		}
-		for _, m := range authority {
-			d, err := authz.Decide(ctx, db, authzPrincipal(req.Principal), m.Action, m.Resource, authz.Options{HideExistence: true, RequestID: req.RequestID})
+		if err := decideAll(ctx, db, req, authority); err != nil {
+			return err
+		}
+		if allowanceID != "" {
+			a, err := CheckAllowance(ctx, db, org.ID, allowanceID, in.ProjectID, s.now().UnixMicro())
 			if err != nil {
 				return err
 			}
-			if !d.Allowed {
-				return d.Err
+			if a.CanonicalDestination != canonical {
+				return moveRefused("connection-changed")
+			}
+			if err := CheckAllowanceAudience(ctx, db, a); err != nil {
+				return err
 			}
 		}
 		if _, err := usableConnection(ctx, db, org.ID, c.connectionID); err != nil {
 			return err
 		}
-		q := query.New(db)
-		taken, err := q.LiveEnvironmentNameTaken(ctx, query.LiveEnvironmentNameTakenParams{ProjectID: in.ProjectID, Name: in.EnvironmentName})
-		if err != nil {
-			return err
-		}
-		if taken > 0 {
-			return moveRefused("environment-name-taken")
-		}
-		n, err := q.DestinationClaimed(ctx, query.DestinationClaimedParams{Canonical: canonical, ID: ""})
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			return moveRefused("destination-claimed")
-		}
-		return nil
+		return destinationFree(ctx, db, in.ProjectID, in.EnvironmentName, canonical)
 	}
 	var r resolved
 	out, reports, err := write.RunEffect(ctx, s.Writer, write.Effect[moveRead, moveOutcome]{
@@ -226,7 +238,7 @@ func (s *Service) PlanMove(ctx context.Context, req Request, org authz.Organizat
 			if stored.Version != got.r.storedVersion {
 				return moveOutcome{}, moveRefused("connection-changed")
 			}
-			ev := moveEvents{req: req, org: org.ID, in: in, connectionID: c.connectionID, destination: "coolify:" + dest.Key}
+			ev := moveEvents{req: req, org: org.ID, in: in, connectionID: c.connectionID, destination: "coolify:" + dest.Key, action: action}
 			if got.failed != nil {
 				_, err := ev.read(ctx, tx, "", got.read, got.failed)
 				return moveOutcome{failed: got.failed}, err
@@ -252,6 +264,7 @@ func (s *Service) PlanMove(ctx context.Context, req Request, org authz.Organizat
 			}
 			row.ProjectID, row.EnvironmentName, row.EnvironmentTier = in.ProjectID, in.EnvironmentName, in.EnvironmentTier
 			row.ConnectionID, row.ConnectionVersion, row.AppUuid = c.connectionID, stored.Version, dest.Key
+			row.AllowanceID = sql.NullString{String: allowanceID, Valid: allowanceID != ""}
 			row.CreatedBy, row.CreatedAt, row.ExpiresAt = actor, at, at+MoveLifetime.Microseconds()
 			if err := q.InsertSyncMove(ctx, row); err != nil {
 				return moveOutcome{}, err
@@ -501,18 +514,19 @@ func sealJSON(kek []byte, v any, ctx envelope.Context) (string, error) {
 	return string(b), err
 }
 
-// moveEvents writes a plan's audit events.
+// moveEvents writes a plan's audit events, under the action of the
+// requester's path.
 type moveEvents struct {
-	req                            Request
-	org, connectionID, destination string
-	in                             MoveInput
+	req                                    Request
+	org, connectionID, destination, action string
+	in                                     MoveInput
 }
 
 // read is sync.platform_values_read: Coolify's values were read with the
 // Connection's credential, before anything uses them. Counts and enums
 // only.
 func (e moveEvents) read(ctx context.Context, tx *storage.Tx, moveID string, read vsync.MoveRead, failed *vsync.MoveReadError) ([]audit.Recorded, error) {
-	actor, action := e.req.Principal.Identity.ID, "config.sync.manage"
+	actor, action := e.req.Principal.Identity.ID, e.action
 	production, preview := 0, 0
 	for _, r := range read.Rows {
 		if r.Preview {
@@ -534,18 +548,18 @@ func (e moveEvents) read(ctx context.Context, tx *storage.Tx, moveID string, rea
 	}
 	return audit.Record(ctx, tx, audit.Event{
 		Type: "sync.platform_values_read", Decision: audit.Info, ActorIdentityID: &actor, OrganizationID: &e.org, Action: &action,
-		Resource: moveResource(e.connectionID, e.in.ProjectID, moveID), Metadata: md, RequestID: &e.req.RequestID,
+		Resource: e.resource(moveID), Metadata: md, RequestID: &e.req.RequestID,
 	})
 }
 
 // planned is sync.move_planned: the staged move, its adopted names and
 // options and the number of rows it leaves in Coolify.
 func (e moveEvents) planned(ctx context.Context, tx *storage.Tx, moveID, version string, plan movePlan) error {
-	actor, action := e.req.Principal.Identity.ID, "config.sync.manage"
+	actor, action := e.req.Principal.Identity.ID, e.action
 	adopted := plan.adoptedNames()
 	_, err := audit.Record(ctx, tx, audit.Event{
 		Type: "sync.move_planned", Decision: audit.Info, ActorIdentityID: &actor, OrganizationID: &e.org, Action: &action,
-		Resource: moveResource(e.connectionID, e.in.ProjectID, moveID),
+		Resource: e.resource(moveID),
 		Metadata: jsvalue.Object{
 			{Key: "destination", Value: e.destination}, {Key: "environmentName", Value: e.in.EnvironmentName},
 			{Key: "environmentTier", Value: e.in.EnvironmentTier}, {Key: "coolifyVersion", Value: version},
@@ -560,10 +574,15 @@ func (e moveEvents) planned(ctx context.Context, tx *storage.Tx, moveID, version
 	return err
 }
 
-func moveResource(connectionID, projectID, moveID string) jsvalue.Object {
-	o := jsvalue.Object{{Key: "connectionId", Value: connectionID}, {Key: "projectId", Value: projectID}}
+// resource is the events' resource: the Connection, the Project, the move
+// once it exists, and the import allowance on a member's path.
+func (e moveEvents) resource(moveID string) jsvalue.Object {
+	o := jsvalue.Object{{Key: "connectionId", Value: e.connectionID}, {Key: "projectId", Value: e.in.ProjectID}}
 	if moveID != "" {
 		o = append(o, jsvalue.Member{Key: "moveId", Value: moveID})
+	}
+	if e.in.AllowanceID != "" {
+		o = append(o, jsvalue.Member{Key: "allowanceId", Value: e.in.AllowanceID})
 	}
 	return o
 }
@@ -613,10 +632,18 @@ func MoveJS(m Move, machine bool) jsvalue.Object {
 		{Key: "projectId", Value: r.ProjectID}, {Key: "environmentName", Value: r.EnvironmentName},
 		{Key: "environmentTier", Value: r.EnvironmentTier}, {Key: "connectionId", Value: r.ConnectionID},
 		{Key: "applicationUuid", Value: r.AppUuid}, {Key: "coolifyVersion", Value: r.CoolifyVersion},
+		{Key: "allowanceId", Value: allowanceOf(r)},
 		{Key: "createdBy", Value: r.CreatedBy}, {Key: "createdAt", Value: audit.ISOTime(r.CreatedAt)},
 		{Key: "expiresAt", Value: audit.ISOTime(r.ExpiresAt)},
 	}
 	return append(o, planJS(m.Plan, machine)...)
+}
+
+func allowanceOf(r query.SyncMoveRow) any {
+	if r.AllowanceID.Valid {
+		return r.AllowanceID.String
+	}
+	return nil
 }
 
 // planJS is a plan's rows, counts and options: names, states and reasons,

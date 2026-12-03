@@ -67,6 +67,7 @@ const (
 	ActionAuditRead           Action = "audit.read"
 	ActionCapabilityIssue     Action = "capability.issue"
 	ActionConfigMetadataRead  Action = "config.metadata.read"
+	ActionConfigSyncImport    Action = "config.sync.import"
 	ActionConfigSyncManage    Action = "config.sync.manage"
 	ActionConfigValueRead     Action = "config.value.read"
 	ActionConfigValueWrite    Action = "config.value.write"
@@ -97,6 +98,8 @@ func (e Action) Valid() bool {
 	case ActionCapabilityIssue:
 		return true
 	case ActionConfigMetadataRead:
+		return true
+	case ActionConfigSyncImport:
 		return true
 	case ActionConfigSyncManage:
 		return true
@@ -209,6 +212,7 @@ const (
 	ApprovalOperationRoleUpdate                  ApprovalOperation = "role.update"
 	ApprovalOperationSecretExport                ApprovalOperation = "secret.export"
 	ApprovalOperationSecurityControlChange       ApprovalOperation = "security_control.change"
+	ApprovalOperationSyncImportAllowanceCreate   ApprovalOperation = "sync.import_allowance.create"
 	ApprovalOperationTeamCreate                  ApprovalOperation = "team.create"
 	ApprovalOperationTeamDelete                  ApprovalOperation = "team.delete"
 	ApprovalOperationTeamMemberAdd               ApprovalOperation = "team.member_add"
@@ -297,6 +301,8 @@ func (e ApprovalOperation) Valid() bool {
 	case ApprovalOperationSecretExport:
 		return true
 	case ApprovalOperationSecurityControlChange:
+		return true
+	case ApprovalOperationSyncImportAllowanceCreate:
 		return true
 	case ApprovalOperationTeamCreate:
 		return true
@@ -1763,6 +1769,123 @@ func (e IdentityOrgRole) Valid() bool {
 	}
 }
 
+// Defines values for ImportAllowanceAudienceIdentitiesKind.
+const (
+	ImportAllowanceAudienceIdentitiesKindAgent    ImportAllowanceAudienceIdentitiesKind = "agent"
+	ImportAllowanceAudienceIdentitiesKindBroker   ImportAllowanceAudienceIdentitiesKind = "broker"
+	ImportAllowanceAudienceIdentitiesKindCi       ImportAllowanceAudienceIdentitiesKind = "ci"
+	ImportAllowanceAudienceIdentitiesKindHuman    ImportAllowanceAudienceIdentitiesKind = "human"
+	ImportAllowanceAudienceIdentitiesKindService  ImportAllowanceAudienceIdentitiesKind = "service"
+	ImportAllowanceAudienceIdentitiesKindWorkload ImportAllowanceAudienceIdentitiesKind = "workload"
+)
+
+// Valid indicates whether the value is a known member of the ImportAllowanceAudienceIdentitiesKind enum.
+func (e ImportAllowanceAudienceIdentitiesKind) Valid() bool {
+	switch e {
+	case ImportAllowanceAudienceIdentitiesKindAgent:
+		return true
+	case ImportAllowanceAudienceIdentitiesKindBroker:
+		return true
+	case ImportAllowanceAudienceIdentitiesKindCi:
+		return true
+	case ImportAllowanceAudienceIdentitiesKindHuman:
+		return true
+	case ImportAllowanceAudienceIdentitiesKindService:
+		return true
+	case ImportAllowanceAudienceIdentitiesKindWorkload:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImportAllowanceAudienceIdentitiesReveal.
+const (
+	ImportAllowanceAudienceIdentitiesRevealAlways      ImportAllowanceAudienceIdentitiesReveal = "always"
+	ImportAllowanceAudienceIdentitiesRevealLessThannil ImportAllowanceAudienceIdentitiesReveal = "<nil>"
+	ImportAllowanceAudienceIdentitiesRevealTailnet     ImportAllowanceAudienceIdentitiesReveal = "tailnet"
+)
+
+// Valid indicates whether the value is a known member of the ImportAllowanceAudienceIdentitiesReveal enum.
+func (e ImportAllowanceAudienceIdentitiesReveal) Valid() bool {
+	switch e {
+	case ImportAllowanceAudienceIdentitiesRevealAlways:
+		return true
+	case ImportAllowanceAudienceIdentitiesRevealLessThannil:
+		return true
+	case ImportAllowanceAudienceIdentitiesRevealTailnet:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImportAllowanceAudienceIdentitiesSync.
+const (
+	ImportAllowanceAudienceIdentitiesSyncAlways      ImportAllowanceAudienceIdentitiesSync = "always"
+	ImportAllowanceAudienceIdentitiesSyncLessThannil ImportAllowanceAudienceIdentitiesSync = "<nil>"
+	ImportAllowanceAudienceIdentitiesSyncTailnet     ImportAllowanceAudienceIdentitiesSync = "tailnet"
+)
+
+// Valid indicates whether the value is a known member of the ImportAllowanceAudienceIdentitiesSync enum.
+func (e ImportAllowanceAudienceIdentitiesSync) Valid() bool {
+	switch e {
+	case ImportAllowanceAudienceIdentitiesSyncAlways:
+		return true
+	case ImportAllowanceAudienceIdentitiesSyncLessThannil:
+		return true
+	case ImportAllowanceAudienceIdentitiesSyncTailnet:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImportAllowanceAudienceIdentitiesUse.
+const (
+	ImportAllowanceAudienceIdentitiesUseAlways      ImportAllowanceAudienceIdentitiesUse = "always"
+	ImportAllowanceAudienceIdentitiesUseLessThannil ImportAllowanceAudienceIdentitiesUse = "<nil>"
+	ImportAllowanceAudienceIdentitiesUseTailnet     ImportAllowanceAudienceIdentitiesUse = "tailnet"
+)
+
+// Valid indicates whether the value is a known member of the ImportAllowanceAudienceIdentitiesUse enum.
+func (e ImportAllowanceAudienceIdentitiesUse) Valid() bool {
+	switch e {
+	case ImportAllowanceAudienceIdentitiesUseAlways:
+		return true
+	case ImportAllowanceAudienceIdentitiesUseLessThannil:
+		return true
+	case ImportAllowanceAudienceIdentitiesUseTailnet:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImportAllowanceState.
+const (
+	ImportAllowanceStateConsumed ImportAllowanceState = "consumed"
+	ImportAllowanceStateExpired  ImportAllowanceState = "expired"
+	ImportAllowanceStateOpen     ImportAllowanceState = "open"
+	ImportAllowanceStateRevoked  ImportAllowanceState = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the ImportAllowanceState enum.
+func (e ImportAllowanceState) Valid() bool {
+	switch e {
+	case ImportAllowanceStateConsumed:
+		return true
+	case ImportAllowanceStateExpired:
+		return true
+	case ImportAllowanceStateOpen:
+		return true
+	case ImportAllowanceStateRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IncidentFreezeLiftMethod.
 const (
 	IncidentFreezeLiftMethodApproval    IncidentFreezeLiftMethod = "approval"
@@ -2569,6 +2692,7 @@ func (e PlatformConnectionCredentialKind) Valid() bool {
 
 // Defines values for ProjectPermissionsActions.
 const (
+	ProjectPermissionsActionsConfigSyncImport ProjectPermissionsActions = "config.sync.import"
 	ProjectPermissionsActionsConfigSyncManage ProjectPermissionsActions = "config.sync.manage"
 	ProjectPermissionsActionsContractActivate ProjectPermissionsActions = "contract.activate"
 	ProjectPermissionsActionsContractRead     ProjectPermissionsActions = "contract.read"
@@ -2580,6 +2704,8 @@ const (
 // Valid indicates whether the value is a known member of the ProjectPermissionsActions enum.
 func (e ProjectPermissionsActions) Valid() bool {
 	switch e {
+	case ProjectPermissionsActionsConfigSyncImport:
+		return true
 	case ProjectPermissionsActionsConfigSyncManage:
 		return true
 	case ProjectPermissionsActionsContractActivate:
@@ -5480,6 +5606,57 @@ type IdentityKind string
 // IdentityOrgRole In an Organization's identity listing, a live member's built-in role; null for machines and former members.
 type IdentityOrgRole string
 
+// ImportAllowance An admin's allowance for a member to move one Coolify application into a new root environment of one Project, once, within 30 days. Never a value, a digest or a Requirement.
+type ImportAllowance struct {
+	ApplicationUuid string `json:"applicationUuid"`
+
+	// Audience Who could reveal, use (in runs or through a broker) or sync (manage a Sync Target of) the moved Secrets, as the admin approved it. identities is absent for a reader who is not an Organization admin.
+	Audience struct {
+		Identities *[]struct {
+			Id     string                                                     `json:"id"`
+			Kind   ImportAllowanceAudienceIdentitiesKind                      `json:"kind"`
+			Name   string                                                     `json:"name"`
+			Reveal nullable.Nullable[ImportAllowanceAudienceIdentitiesReveal] `json:"reveal"`
+			Sync   nullable.Nullable[ImportAllowanceAudienceIdentitiesSync]   `json:"sync"`
+			Use    nullable.Nullable[ImportAllowanceAudienceIdentitiesUse]    `json:"use"`
+		} `json:"identities,omitempty"`
+		Reveal int `json:"reveal"`
+		Sync   int `json:"sync"`
+
+		// TailnetConditioned Identities with an access mode a Tailnet Requirement conditions
+		TailnetConditioned int `json:"tailnetConditioned"`
+		Use                int `json:"use"`
+	} `json:"audience"`
+	ConnectionId    string                       `json:"connectionId"`
+	ConsumedAt      nullable.Nullable[time.Time] `json:"consumedAt"`
+	ConsumedByMove  nullable.Nullable[string]    `json:"consumedByMove"`
+	CreatedAt       time.Time                    `json:"createdAt"`
+	CreatedBy       string                       `json:"createdBy"`
+	EnvironmentName string                       `json:"environmentName"`
+	EnvironmentTier Tier                         `json:"environmentTier"`
+	ExpiresAt       time.Time                    `json:"expiresAt"`
+	Id              string                       `json:"id"`
+	ProjectId       string                       `json:"projectId"`
+	RevokedAt       nullable.Nullable[time.Time] `json:"revokedAt"`
+	RevokedBy       nullable.Nullable[string]    `json:"revokedBy"`
+	State           ImportAllowanceState         `json:"state"`
+}
+
+// ImportAllowanceAudienceIdentitiesKind defines model for ImportAllowance.Audience.Identities.Kind.
+type ImportAllowanceAudienceIdentitiesKind string
+
+// ImportAllowanceAudienceIdentitiesReveal defines model for ImportAllowance.Audience.Identities.Reveal.
+type ImportAllowanceAudienceIdentitiesReveal string
+
+// ImportAllowanceAudienceIdentitiesSync defines model for ImportAllowance.Audience.Identities.Sync.
+type ImportAllowanceAudienceIdentitiesSync string
+
+// ImportAllowanceAudienceIdentitiesUse defines model for ImportAllowance.Audience.Identities.Use.
+type ImportAllowanceAudienceIdentitiesUse string
+
+// ImportAllowanceState defines model for ImportAllowance.State.
+type ImportAllowanceState string
+
 // IncidentFreeze An incident freeze of the Organization (ADR-0055).
 type IncidentFreeze struct {
 	FrozenAt time.Time `json:"frozenAt"`
@@ -6961,17 +7138,20 @@ type SyncMappingInput1Kind string
 
 // SyncMove A move of an existing app into Varlatch: names, counts, states and reasons, never a value. observed, previewRows, options and each row's observed, reason, form and exposure are absent for a machine credential.
 type SyncMove struct {
-	Adoptable       int        `json:"adoptable"`
-	ApplicationUuid *string    `json:"applicationUuid,omitempty"`
-	ConnectionId    *string    `json:"connectionId,omitempty"`
-	CoolifyVersion  *string    `json:"coolifyVersion,omitempty"`
-	CreatedAt       *time.Time `json:"createdAt,omitempty"`
-	CreatedBy       *string    `json:"createdBy,omitempty"`
-	EnvironmentName *string    `json:"environmentName,omitempty"`
-	EnvironmentTier *Tier      `json:"environmentTier,omitempty"`
-	Excluded        int        `json:"excluded"`
-	ExpiresAt       *time.Time `json:"expiresAt,omitempty"`
-	Id              *string    `json:"id,omitempty"`
+	Adoptable int `json:"adoptable"`
+
+	// AllowanceId The import allowance a member planned the move through; null on an admin's move
+	AllowanceId     nullable.Nullable[string] `json:"allowanceId,omitempty"`
+	ApplicationUuid *string                   `json:"applicationUuid,omitempty"`
+	ConnectionId    *string                   `json:"connectionId,omitempty"`
+	CoolifyVersion  *string                   `json:"coolifyVersion,omitempty"`
+	CreatedAt       *time.Time                `json:"createdAt,omitempty"`
+	CreatedBy       *string                   `json:"createdBy,omitempty"`
+	EnvironmentName *string                   `json:"environmentName,omitempty"`
+	EnvironmentTier *Tier                     `json:"environmentTier,omitempty"`
+	Excluded        int                       `json:"excluded"`
+	ExpiresAt       *time.Time                `json:"expiresAt,omitempty"`
+	Id              *string                   `json:"id,omitempty"`
 	Observed        *struct {
 		Empty    int `json:"empty"`
 		Locked   int `json:"locked"`
@@ -8357,12 +8537,36 @@ type BeginRotationJSONBody struct {
 	Value   *string     `json:"value,omitempty"`
 }
 
-// PlanMoveJSONBody defines parameters for PlanMove.
-type PlanMoveJSONBody struct {
+// CreateImportAllowanceJSONBody defines parameters for CreateImportAllowance.
+type CreateImportAllowanceJSONBody struct {
 	ApplicationUuid string `json:"applicationUuid"`
 	ConnectionId    string `json:"connectionId"`
 	EnvironmentName string `json:"environmentName"`
 	EnvironmentTier Tier   `json:"environmentTier"`
+}
+
+// CreateImportAllowanceParams defines parameters for CreateImportAllowance.
+type CreateImportAllowanceParams struct {
+	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
+}
+
+// PlanMoveJSONBody defines parameters for PlanMove.
+type PlanMoveJSONBody struct {
+	union json.RawMessage
+}
+
+// PlanMoveJSONBody0 defines parameters for PlanMove.
+type PlanMoveJSONBody0 struct {
+	ApplicationUuid string `json:"applicationUuid"`
+	ConnectionId    string `json:"connectionId"`
+	EnvironmentName string `json:"environmentName"`
+	EnvironmentTier Tier   `json:"environmentTier"`
+}
+
+// PlanMoveJSONBody1 defines parameters for PlanMove.
+type PlanMoveJSONBody1 struct {
+	AllowanceId string `json:"allowanceId"`
 }
 
 // ListRequirementsParams defines parameters for ListRequirements.
@@ -8741,6 +8945,9 @@ type SetValueJSONRequestBody SetValueJSONBody
 
 // BeginRotationJSONRequestBody defines body for BeginRotation for application/json ContentType.
 type BeginRotationJSONRequestBody BeginRotationJSONBody
+
+// CreateImportAllowanceJSONRequestBody defines body for CreateImportAllowance for application/json ContentType.
+type CreateImportAllowanceJSONRequestBody CreateImportAllowanceJSONBody
 
 // PlanMoveJSONRequestBody defines body for PlanMove for application/json ContentType.
 type PlanMoveJSONRequestBody PlanMoveJSONBody
@@ -9570,6 +9777,68 @@ func (t DiscloseSecretsJSONBody) MarshalJSON() ([]byte, error) {
 }
 
 func (t *DiscloseSecretsJSONBody) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
+// AsPlanMoveJSONBody0 returns the union data inside the PlanMoveJSONBody as a PlanMoveJSONBody0
+func (t PlanMoveJSONBody) AsPlanMoveJSONBody0() (PlanMoveJSONBody0, error) {
+	var body PlanMoveJSONBody0
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromPlanMoveJSONBody0 overwrites any union data inside the PlanMoveJSONBody as the provided PlanMoveJSONBody0
+func (t *PlanMoveJSONBody) FromPlanMoveJSONBody0(v PlanMoveJSONBody0) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergePlanMoveJSONBody0 performs a merge with any union data inside the PlanMoveJSONBody, using the provided PlanMoveJSONBody0
+func (t *PlanMoveJSONBody) MergePlanMoveJSONBody0(v PlanMoveJSONBody0) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsPlanMoveJSONBody1 returns the union data inside the PlanMoveJSONBody as a PlanMoveJSONBody1
+func (t PlanMoveJSONBody) AsPlanMoveJSONBody1() (PlanMoveJSONBody1, error) {
+	var body PlanMoveJSONBody1
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromPlanMoveJSONBody1 overwrites any union data inside the PlanMoveJSONBody as the provided PlanMoveJSONBody1
+func (t *PlanMoveJSONBody) FromPlanMoveJSONBody1(v PlanMoveJSONBody1) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergePlanMoveJSONBody1 performs a merge with any union data inside the PlanMoveJSONBody, using the provided PlanMoveJSONBody1
+func (t *PlanMoveJSONBody) MergePlanMoveJSONBody1(v PlanMoveJSONBody1) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t PlanMoveJSONBody) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *PlanMoveJSONBody) UnmarshalJSON(b []byte) error {
 	err := t.union.UnmarshalJSON(b)
 	return err
 }

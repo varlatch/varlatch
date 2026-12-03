@@ -202,7 +202,7 @@ func TestMyProjectPermissions(t *testing.T) {
 		if out.OrganizationID != "org_acme" || out.ProjectID != "prj_api" || out.Role == nil || *out.Role != "admin" {
 			t.Fatalf("header fields: %+v", out)
 		}
-		wantProject := []string{"project.read", "project.manage", "contract.read", "contract.submit", "contract.activate", "config.sync.manage"}
+		wantProject := []string{"project.read", "project.manage", "contract.read", "contract.submit", "contract.activate", "config.sync.manage", "config.sync.import"}
 		if !slices.Equal(out.Actions, wantProject) {
 			t.Errorf("project actions = %v, want %v", out.Actions, wantProject)
 		}

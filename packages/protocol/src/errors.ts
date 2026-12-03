@@ -52,6 +52,10 @@ export const ERROR_CODES = [
   // sign-in by a trusted passkey that verified the person (details:
   // control, reason). Sign in again; retrying the same credential will not help.
   "PASSKEY_VERIFICATION_REQUIRED",
+  // Moving an app in through an import allowance: more people or machines
+  // could reach the moved Secrets than the allowance's admin approved
+  // (details: reason, widened). Ask an admin for a new allowance.
+  "ALLOWANCE_AUDIENCE_CHANGED",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

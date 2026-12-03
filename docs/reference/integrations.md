@@ -294,6 +294,48 @@ Varlatch's own references are expanded first, so to hand Coolify
 it is; one stored as literal text is changed to Coolify's form at the next
 periodic repair (within six hours). Services do not take this option.
 
+### Letting a member move an application in
+
+Moving an existing Coolify application into a new environment reads its
+variables with the connection's credential and makes the people who can
+read that environment able to read them. An admin can plan a move
+directly. A member can plan one only through an **import allowance**: an
+admin's approval of one exact move, used once.
+
+An import allowance names the connection, the application, the project,
+and the new environment's name and tier. Creating one needs an admin's
+move authority, from a dashboard session, approved with a passkey every
+time; it cannot be created from the CLI or with a machine credential.
+When it is created, Varlatch records who would be able to read the new
+environment's values: each person and machine identity that could reveal
+them, use them, or manage the environment's integrations, and whether a
+Tailnet requirement conditions that. The approval covers that list.
+
+A member who holds `config.sync.import` on the project then plans the
+move with only the allowance's id
+(`POST /v1/organizations/{org}/projects/{project}/moves` with
+`{"allowanceId": "..."}`); everything else comes from the allowance.
+Before the application is read, and again before the plan is staged,
+Varlatch checks that the allowance exists in this project, is not
+revoked, expired or used, and that the list of who could read the values
+is not wider than the one approved. A grant, a role or a member added
+since, a new kind of access for someone already on the list, or a
+Tailnet requirement removed or changed makes it wider: the plan is
+refused with `ALLOWANCE_AUDIENCE_CHANGED`, and an admin creates a new
+allowance. A narrower list is accepted.
+
+An allowance expires 30 days after it is created. Admins list a
+project's allowances (with each identity on the list) and a connection's,
+and revoke one that is not used yet; a member holding `config.sync.import`
+lists the project's, with counts only. A member can read back the moves
+they planned through an allowance.
+
+`config.sync.import` is in the admin role and implies nothing else: it
+does not let anyone manage connections or integrations, read values, or
+create environments outside such a move. It is granted on an
+organization or a project, never on environments (a grant scoped to
+environments is refused), since the move creates the environment.
+
 ## Convex
 
 | Field | What to enter |

@@ -861,6 +861,7 @@ var ApprovalOperations = []string{
 	"github_app.register", "github_app.import", "github_app.replace_key", "github_app.remove",
 	"project.delete", "organization.delete", "secret.export",
 	"audit_export.change", "audit_export.remove",
+	"sync.import_allowance.create",
 }
 
 // ControlApprovalOperations is CONTROL_APPROVAL_OPERATIONS: the operations

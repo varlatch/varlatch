@@ -133,6 +133,61 @@ func (q *Queries) ConnectionCredential(ctx context.Context, id string) (Connecti
 	return i, err
 }
 
+const connectionImportAllowances = `-- name: ConnectionImportAllowances :many
+SELECT id, organization_id, connection_id, app_uuid, canonical_destination, project_id, environment_name, environment_tier,
+  audience, audience_digest, approval_id, created_by, created_at, expires_at, consumed_by_move, consumed_at, revoked_at, revoked_by
+FROM sync_import_allowances WHERE organization_id = ?1 AND connection_id = ?2
+ORDER BY created_at DESC, id DESC
+`
+
+type ConnectionImportAllowancesParams struct {
+	OrganizationID string
+	ConnectionID   string
+}
+
+// A Connection's import allowances, newest first.
+func (q *Queries) ConnectionImportAllowances(ctx context.Context, arg ConnectionImportAllowancesParams) ([]SyncImportAllowance, error) {
+	rows, err := q.db.QueryContext(ctx, connectionImportAllowances, arg.OrganizationID, arg.ConnectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SyncImportAllowance
+	for rows.Next() {
+		var i SyncImportAllowance
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrganizationID,
+			&i.ConnectionID,
+			&i.AppUuid,
+			&i.CanonicalDestination,
+			&i.ProjectID,
+			&i.EnvironmentName,
+			&i.EnvironmentTier,
+			&i.Audience,
+			&i.AudienceDigest,
+			&i.ApprovalID,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ConsumedByMove,
+			&i.ConsumedAt,
+			&i.RevokedAt,
+			&i.RevokedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const connectionTargets = `-- name: ConnectionTargets :many
 SELECT id, organization_id, project_id, environment_id, connection_id, destination, canonical_destination, mapping,
        remove_orphans, redeploy, state, disabled_reason, failure_count, needs_sync, next_attempt_at, last_attempt_at,
@@ -236,6 +291,36 @@ func (q *Queries) ConnectionVersion(ctx context.Context, id string) (int64, erro
 	var version int64
 	err := row.Scan(&version)
 	return version, err
+}
+
+const consumeImportAllowance = `-- name: ConsumeImportAllowance :execrows
+UPDATE sync_import_allowances SET consumed_by_move = ?1, consumed_at = ?2
+WHERE organization_id = ?3 AND project_id = ?4 AND id = ?5
+  AND consumed_by_move IS NULL AND revoked_at IS NULL AND expires_at > ?2
+`
+
+type ConsumeImportAllowanceParams struct {
+	MoveID         sql.NullString
+	Now            sql.NullInt64
+	OrganizationID string
+	ProjectID      string
+	ID             string
+}
+
+// The conditional consume: one move uses the allowance, only while it is
+// unrevoked, unexpired, unconsumed and the move's Project's.
+func (q *Queries) ConsumeImportAllowance(ctx context.Context, arg ConsumeImportAllowanceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, consumeImportAllowance,
+		arg.MoveID,
+		arg.Now,
+		arg.OrganizationID,
+		arg.ProjectID,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const countConnectionTargets = `-- name: CountConnectionTargets :one
@@ -516,6 +601,93 @@ func (q *Queries) GuardedFailureCount(ctx context.Context, arg GuardedFailureCou
 	return failure_count, err
 }
 
+const importAllowance = `-- name: ImportAllowance :one
+SELECT id, organization_id, connection_id, app_uuid, canonical_destination, project_id, environment_name, environment_tier,
+  audience, audience_digest, approval_id, created_by, created_at, expires_at, consumed_by_move, consumed_at, revoked_at, revoked_by
+FROM sync_import_allowances WHERE organization_id = ?1 AND id = ?2
+`
+
+type ImportAllowanceParams struct {
+	OrganizationID string
+	ID             string
+}
+
+// One import allowance of the Organization, in whatever state.
+func (q *Queries) ImportAllowance(ctx context.Context, arg ImportAllowanceParams) (SyncImportAllowance, error) {
+	row := q.db.QueryRowContext(ctx, importAllowance, arg.OrganizationID, arg.ID)
+	var i SyncImportAllowance
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.ConnectionID,
+		&i.AppUuid,
+		&i.CanonicalDestination,
+		&i.ProjectID,
+		&i.EnvironmentName,
+		&i.EnvironmentTier,
+		&i.Audience,
+		&i.AudienceDigest,
+		&i.ApprovalID,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.ConsumedByMove,
+		&i.ConsumedAt,
+		&i.RevokedAt,
+		&i.RevokedBy,
+	)
+	return i, err
+}
+
+const importAudienceCandidates = `-- name: ImportAudienceCandidates :many
+SELECT i.id, i.kind, i.name, m.role FROM identities i
+JOIN org_memberships m ON m.identity_id = i.id AND m.organization_id = ?1 AND m.removed_at IS NULL
+WHERE i.kind = 'human' AND i.disabled = 0
+UNION ALL
+SELECT i.id, i.kind, i.name, '' AS role FROM identities i
+WHERE i.organization_id = ?1 AND i.kind <> 'human' AND i.disabled = 0 AND i.suspended_by_deletion IS NULL
+ORDER BY 1
+`
+
+type ImportAudienceCandidatesRow struct {
+	ID   string
+	Kind string
+	Name string
+	Role string
+}
+
+// Who could hold access to a new environment of the Organization: its
+// people with a live membership (their role), and its machine identities.
+// Disabled or suspended identities hold none now; enabling one again
+// widens the audience.
+func (q *Queries) ImportAudienceCandidates(ctx context.Context, organizationID string) ([]ImportAudienceCandidatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, importAudienceCandidates, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ImportAudienceCandidatesRow
+	for rows.Next() {
+		var i ImportAudienceCandidatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Name,
+			&i.Role,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertAppConnection = `-- name: InsertAppConnection :exec
 INSERT INTO platform_connections (id, organization_id, platform, base_identity, name, credential_envelope, created_by, created_at,
   credential_kind, github_app_id, github_installation_id)
@@ -580,6 +752,51 @@ func (q *Queries) InsertConnection(ctx context.Context, arg InsertConnectionPara
 	return err
 }
 
+const insertImportAllowance = `-- name: InsertImportAllowance :exec
+INSERT INTO sync_import_allowances (id, organization_id, connection_id, app_uuid, canonical_destination, project_id, environment_name,
+  environment_tier, audience, audience_digest, approval_id, created_by, created_at, expires_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+  ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+`
+
+type InsertImportAllowanceParams struct {
+	ID                   string
+	OrganizationID       string
+	ConnectionID         string
+	AppUuid              string
+	CanonicalDestination string
+	ProjectID            string
+	EnvironmentName      string
+	EnvironmentTier      string
+	Audience             string
+	AudienceDigest       string
+	ApprovalID           string
+	CreatedBy            string
+	CreatedAt            int64
+	ExpiresAt            int64
+}
+
+// An import allowance, as its admin approved it.
+func (q *Queries) InsertImportAllowance(ctx context.Context, arg InsertImportAllowanceParams) error {
+	_, err := q.db.ExecContext(ctx, insertImportAllowance,
+		arg.ID,
+		arg.OrganizationID,
+		arg.ConnectionID,
+		arg.AppUuid,
+		arg.CanonicalDestination,
+		arg.ProjectID,
+		arg.EnvironmentName,
+		arg.EnvironmentTier,
+		arg.Audience,
+		arg.AudienceDigest,
+		arg.ApprovalID,
+		arg.CreatedBy,
+		arg.CreatedAt,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
 const insertSyncCursor = `-- name: InsertSyncCursor :exec
 INSERT INTO sync_cursor (singleton, occurred_at, event_id) VALUES (1, ?, '') ON CONFLICT (singleton) DO NOTHING
 `
@@ -592,11 +809,11 @@ func (q *Queries) InsertSyncCursor(ctx context.Context, occurredAt int64) error 
 
 const insertSyncMove = `-- name: InsertSyncMove :exec
 INSERT INTO sync_moves (id, organization_id, project_id, environment_name, environment_tier, connection_id, connection_version,
-  canonical_destination, app_uuid, coolify_version, created_by, created_at, expires_at, plan, staged_ciphertext,
+  canonical_destination, app_uuid, coolify_version, allowance_id, created_by, created_at, expires_at, plan, staged_ciphertext,
   safety_ciphertext, row_fingerprints, binding)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
-  ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-  ?16, ?17, ?18)
+  ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+  ?17, ?18, ?19)
 `
 
 type InsertSyncMoveParams struct {
@@ -610,6 +827,7 @@ type InsertSyncMoveParams struct {
 	CanonicalDestination string
 	AppUuid              string
 	CoolifyVersion       string
+	AllowanceID          sql.NullString
 	CreatedBy            string
 	CreatedAt            int64
 	ExpiresAt            int64
@@ -620,7 +838,8 @@ type InsertSyncMoveParams struct {
 	Binding              string
 }
 
-// A staged move (moving an app in): its record, sealed, at plan time.
+// A staged move (moving an app in): its record, sealed, at plan time;
+// allowance_id is the import allowance a member planned it through.
 func (q *Queries) InsertSyncMove(ctx context.Context, arg InsertSyncMoveParams) error {
 	_, err := q.db.ExecContext(ctx, insertSyncMove,
 		arg.ID,
@@ -633,6 +852,7 @@ func (q *Queries) InsertSyncMove(ctx context.Context, arg InsertSyncMoveParams) 
 		arg.CanonicalDestination,
 		arg.AppUuid,
 		arg.CoolifyVersion,
+		arg.AllowanceID,
 		arg.CreatedBy,
 		arg.CreatedAt,
 		arg.ExpiresAt,
@@ -1283,6 +1503,61 @@ func (q *Queries) PauseTarget(ctx context.Context, arg PauseTargetParams) error 
 	return err
 }
 
+const projectImportAllowances = `-- name: ProjectImportAllowances :many
+SELECT id, organization_id, connection_id, app_uuid, canonical_destination, project_id, environment_name, environment_tier,
+  audience, audience_digest, approval_id, created_by, created_at, expires_at, consumed_by_move, consumed_at, revoked_at, revoked_by
+FROM sync_import_allowances WHERE organization_id = ?1 AND project_id = ?2
+ORDER BY created_at DESC, id DESC
+`
+
+type ProjectImportAllowancesParams struct {
+	OrganizationID string
+	ProjectID      string
+}
+
+// A Project's import allowances, newest first.
+func (q *Queries) ProjectImportAllowances(ctx context.Context, arg ProjectImportAllowancesParams) ([]SyncImportAllowance, error) {
+	rows, err := q.db.QueryContext(ctx, projectImportAllowances, arg.OrganizationID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SyncImportAllowance
+	for rows.Next() {
+		var i SyncImportAllowance
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrganizationID,
+			&i.ConnectionID,
+			&i.AppUuid,
+			&i.CanonicalDestination,
+			&i.ProjectID,
+			&i.EnvironmentName,
+			&i.EnvironmentTier,
+			&i.Audience,
+			&i.AudienceDigest,
+			&i.ApprovalID,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ConsumedByMove,
+			&i.ConsumedAt,
+			&i.RevokedAt,
+			&i.RevokedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const queueConnectionTargets = `-- name: QueueConnectionTargets :exec
 UPDATE sync_targets SET needs_sync = 1, next_attempt_at = NULL WHERE connection_id = ? AND revoked_at IS NULL
 `
@@ -1505,6 +1780,35 @@ func (q *Queries) RevokeConnection(ctx context.Context, arg RevokeConnectionPara
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const revokeImportAllowance = `-- name: RevokeImportAllowance :execrows
+UPDATE sync_import_allowances SET revoked_at = ?1, revoked_by = ?2
+WHERE organization_id = ?3 AND project_id = ?4 AND id = ?5
+  AND revoked_at IS NULL AND consumed_by_move IS NULL
+`
+
+type RevokeImportAllowanceParams struct {
+	Now            sql.NullInt64
+	RevokedBy      sql.NullString
+	OrganizationID string
+	ProjectID      string
+	ID             string
+}
+
+// An admin revokes an allowance nobody used yet.
+func (q *Queries) RevokeImportAllowance(ctx context.Context, arg RevokeImportAllowanceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, revokeImportAllowance,
+		arg.Now,
+		arg.RevokedBy,
+		arg.OrganizationID,
+		arg.ProjectID,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const revokeTarget = `-- name: RevokeTarget :exec
