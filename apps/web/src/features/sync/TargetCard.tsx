@@ -16,6 +16,7 @@ import {
   Play,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import type { PlatformConnection, SyncTarget } from "@varlatch/protocol";
@@ -28,6 +29,8 @@ import { useToast } from "../../components/Toast";
 import { useCapability } from "../projects/hooks";
 import { credentialExpiry, expiryText } from "./credentialExpiry";
 import { connectionLabel, platformMeta } from "./platform-meta";
+import { COOLIFY_EXPOSURE_CAPABILITY } from "./exposure";
+import { ExposureDialog } from "./ExposureDialog";
 import { mappingSummary, noteText, noteWarns, targetDestination, targetOptions, targetStatus, type TargetStatus } from "./status";
 
 /** Square logo tile used on integration and connection cards. */
@@ -116,6 +119,10 @@ export function TargetCard({
   // A server that can wait for a run in progress to stop sending (ADR-0050).
   const pauseWaits = useCapability("sync.pause-wait");
   const [open, setOpen] = useState(false);
+  // A Coolify application's runtime-only and build-only names, where the
+  // server takes them; not with buildTime, which sets every name's.
+  const exposureSettable = useCapability(COOLIFY_EXPOSURE_CAPABILITY);
+  const [editingExposure, setEditingExposure] = useState(false);
   const detail = useQuery({
     queryKey: ["sync-target", org, project, envName, target.id, target.version, target.lastAttemptAt],
     queryFn: () => api.getSyncTarget(org, project, envName, target.id),
@@ -316,6 +323,16 @@ export function TargetCard({
                 icon: <FileText size={14} />,
                 onSelect: () => setOpen((v) => !v),
               },
+              ...(exposureSettable && target.destination.applicationUuid && !target.destination.buildTime
+                ? [
+                    {
+                      label: "Runtime-only and build-only names",
+                      icon: <SlidersHorizontal size={14} />,
+                      "data-testid": `edit-exposure-${target.id}`,
+                      onSelect: () => setEditingExposure(true),
+                    },
+                  ]
+                : []),
               {
                 label: "Revoke integration",
                 danger: true,
@@ -429,6 +446,17 @@ export function TargetCard({
             </ul>
           )}
         </div>
+      )}
+      {editingExposure && (
+        <ExposureDialog
+          org={org}
+          project={project}
+          envName={envName}
+          target={target}
+          label={dest.primary}
+          onClose={() => setEditingExposure(false)}
+          onChanged={onChanged}
+        />
       )}
     </article>
   );

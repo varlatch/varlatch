@@ -49,6 +49,23 @@ fixes.
   `operation` enum gains `sync.import_allowance.create`: both were closed
   enums, so a client generated from the earlier document that rejects
   unknown values needs regenerating.
+- A Coolify application Target's `runtimeOnly` and `buildOnly`
+  destination options can now be set: on `createSyncTarget` and by a
+  destination update (`updateSyncTarget`), each a list, or a
+  comma-separated string, of env keys (at most 500 each, stored sorted and
+  deduplicated). A name in both lists is refused, and so is either list
+  together with `buildTime`, which sets every name's build-time flag; a
+  service Target and every other platform still refuse them. An update
+  that does not mention them keeps the stored ones; one that gives either,
+  even empty or null, replaces it. `/v1/meta` lists the capability
+  `sync.coolify-exposure`: check it before sending either option. A
+  0.56.0 server refuses both with `VALIDATION_FAILED`, but the TypeScript
+  server accepts and drops them. The lists work with Coolify v4.0.0 and
+  later, and with a Coolify old enough to have only the `is_build_time`
+  flag. Some v4.0.0 betas in between take no env flag through their API:
+  there, when Coolify rejects a variable's write because of an env flag,
+  the push reports a message to upgrade Coolify for that variable (a
+  variable in neither list can still be written).
 
 ### Server
 
@@ -72,6 +89,28 @@ fixes.
   invitation that named no groups and needed no approval relied on the
   check made when the request arrived, so an inviter who lost that
   permission while the request waited could still create one.
+- A destination update decides which Coolify options it keeps, and
+  whether a Coolify application's runtime-only or build-only names
+  changed, in the write that stores it, against the Target as it is then,
+  never as the request read it before: a change made in between is
+  neither overwritten nor missed. The lists apply to variables Varlatch
+  creates from the moment the change is saved. A push already under way
+  stops at its next check, made before each request that writes to or
+  deletes from Coolify, and the Target is pushed again; a read it has
+  started still completes, and a write that passed its check before the
+  save may still create one variable with the previous lists. A variable
+  that already exists in Coolify keeps its own setting, so check and
+  change an existing variable in Coolify itself.
+- An update of an existing variable of a Coolify application no longer
+  sends its build-time and runtime flags back, unless the Target sets
+  `buildTime`: Coolify keeps a flag an update leaves out, so a change you
+  make in Coolify while a push is running is no longer set back by that
+  push. The older Coolify API with a single build-time setting (before
+  v4.0.0) resets that flag when an update leaves it out, so a push still
+  sends each variable's build-time flag on every update, and a flag
+  changed in Coolify can be set back by a push. Varlatch cannot make that
+  safe: upgrade Coolify to v4.0.0 or later before changing exposure flags
+  in Coolify.
 
 ### CLI
 
@@ -86,6 +125,24 @@ fixes.
   host name is printed in its ASCII (Punycode) form, the form the proxy
   matches, and `varlatch migrate`'s checks of the address ask for that same
   host.
+
+### Dashboard
+
+- A Coolify application integration can name runtime-only and build-only
+  variables: when you add it (unless it sets build time for every name),
+  and from the integration's menu ("Runtime-only and build-only names").
+  A runtime-only variable Varlatch creates is not available while Coolify
+  builds, so a secret never ends up in an image layer; a build-only one is
+  not available to the running app (except on an older Coolify with a
+  single build-time setting, which gives it to the running app too). The
+  lists apply to variables Varlatch creates from the moment they are
+  saved (a push already under way may still create one with the previous
+  lists). Every other name gets Coolify's default for a new variable, and
+  a variable that already exists in Coolify keeps its own setting: change
+  it there. On an older Coolify with a single build-time setting (before
+  v4.0.0), a push can set such a change back: upgrade Coolify first. The
+  card lists both among the integration's options. Shown only by a server
+  that takes them.
 
 ## 0.56.0 (2026-12-03)
 

@@ -362,10 +362,10 @@ func (p *realPlatforms) env(key string) (e coolifyEnv, ok bool, err error) {
 }
 
 // patchEnv writes one of the run's variables as Varlatch's adapter does
-// (the calibration's write): a PATCH with the row's flags as
-// lib/sync's updateFlags sends them for a Target with no buildTime and no
-// expanded names, so a Coolify that resets an omitted flag (and so moves
-// updated_at) sees the same request as from Varlatch.
+// (the calibration's write): a PATCH with the flags lib/sync's updateFlags
+// sends for a Target with no buildTime and no expanded names (in the
+// current vocabulary no is_buildtime or is_runtime, which Coolify keeps),
+// so Coolify sees the same request as from Varlatch.
 func (p *realPlatforms) patchEnv(key, value string) error {
 	var rows []map[string]any
 	if err := p.call(http.MethodGet, p.coolURL+"/api/v1/applications/"+p.app+"/envs", p.coolToken, &rows); err != nil {
@@ -391,19 +391,16 @@ func (p *realPlatforms) patchEnv(key, value string) error {
 
 // coolifyUpdateFlags are lib/sync's updateFlags(row, nil, false): the
 // row's flag style ("current" when it has is_buildtime or is_runtime,
-// "legacy" when it has is_build_time), the value literal.
+// "legacy" when it has is_build_time), the value literal. The current
+// style sends neither exposure flag, so the row keeps its own; the legacy
+// one sends the row's is_build_time back, as an omitted one is reset.
 func coolifyUpdateFlags(row map[string]any) map[string]any {
 	_, build := row["is_buildtime"]
 	_, runtime := row["is_runtime"]
 	_, legacy := row["is_build_time"]
 	switch {
 	case build || runtime:
-		var rt any = true
-		if v, ok := row["is_runtime"]; ok && v != nil {
-			rt = v
-		}
-		return map[string]any{"is_literal": true, "is_multiline": true, "is_shown_once": jsTruthy(row["is_shown_once"]),
-			"is_buildtime": jsTruthy(row["is_buildtime"]), "is_runtime": rt}
+		return map[string]any{"is_literal": true, "is_multiline": true, "is_shown_once": jsTruthy(row["is_shown_once"])}
 	case legacy:
 		return map[string]any{"is_literal": true, "is_build_time": jsTruthy(row["is_build_time"])}
 	}

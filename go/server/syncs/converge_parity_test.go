@@ -3,10 +3,12 @@
 package syncs_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -14,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -68,7 +71,10 @@ type fakePlatforms struct {
 	// onRequest, when set, sees each request's number (from 1) before it
 	// is answered: the fence tests.
 	onRequest func(n int)
-	sent      atomic.Int64
+	// beforeSend, when set, sees each request before it is answered, as
+	// onRequest does.
+	beforeSend func(r *http.Request)
+	sent       atomic.Int64
 	// The G7 tests' additions, unused by the fixture: activated is what a
 	// Coolify application or service runs, its stored values as of its
 	// last deploy or restart; refuse names hosts refused as the outbound
@@ -151,6 +157,9 @@ func (f *fakePlatforms) client() *http.Client {
 		n := int(f.sent.Add(1))
 		if f.onRequest != nil {
 			f.onRequest(n)
+		}
+		if f.beforeSend != nil {
+			f.beforeSend(r)
 		}
 		if f.refuse[r.URL.Host] {
 			return nil, &outbound.RefusedError{Reason: outbound.PrivateAddress, Destination: outbound.Destination{Scheme: "https", Host: r.URL.Host, Port: 443}, Addresses: []string{"10.1.2.3"}}
@@ -355,6 +364,63 @@ func itoa(n int) string {
 	return string(b)
 }
 
+// coolifyAppUpdate is a logged update of a Coolify application's variable:
+// the request line, then its JSON body.
+var coolifyAppUpdate = regexp.MustCompile(`^(PATCH https://coolify\.public\.example/api/v1/applications/[^/ ]+/envs [^{]*)(\{.*\})$`)
+
+// withoutEchoedFlags is the fixture's engine ticks as varlatchd sends a
+// Coolify application update: with no is_buildtime or is_runtime, as no
+// Target here sets buildTime (Coolify keeps a flag an update omits, so one
+// changed in Coolify during a push stays as it was set; go/README.md,
+// coolify-update-flags). Only those logged PATCH lines change; every other
+// exchange, and every other byte of these, is compared as recorded.
+func withoutEchoedFlags(t *testing.T, f *paritytest.Fixture) {
+	t.Helper()
+	raw, err := os.ReadFile(paritytest.Path("converge-v0.22.0.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte("buildTime")) {
+		t.Fatal("a Target of the fixture sets buildTime: its updates send both flags, so compare them as recorded")
+	}
+	changed := 0
+	for i := range f.Requests {
+		r := &f.Requests[i]
+		if !strings.HasPrefix(r.Path, "/__test/sync-tick") {
+			continue
+		}
+		v, err := jsvalue.Parse([]byte(r.Expect.Body))
+		if err != nil {
+			t.Fatalf("%s: %v", r.Name, err)
+		}
+		body, _ := v.(jsvalue.Object)
+		exchanges, _ := body.Get("exchanges")
+		list, _ := exchanges.([]any)
+		for j, x := range list {
+			m := coolifyAppUpdate.FindStringSubmatch(fmt.Sprint(x))
+			if m == nil {
+				continue
+			}
+			sent, err := jsvalue.Parse([]byte(m[2]))
+			if err != nil {
+				t.Fatalf("%s: %v", r.Name, err)
+			}
+			kept := jsvalue.Object{}
+			for _, member := range sent.(jsvalue.Object) {
+				if member.Key != "is_buildtime" && member.Key != "is_runtime" {
+					kept = append(kept, member)
+				}
+			}
+			list[j] = m[1] + string(jsvalue.Stringify(kept))
+			changed++
+		}
+		r.Expect.Body = string(jsvalue.Stringify(body))
+	}
+	if changed == 0 {
+		t.Fatal("no Coolify application update in the fixture's ticks")
+	}
+}
+
 // withTicks is the fixture's withTicks: the test's own paths, the engine's
 // tick and the drift, in front of the server.
 func withTicks(h http.Handler, engine *syncs.Service, fake *fakePlatforms) http.Handler {
@@ -423,6 +489,7 @@ func TestConvergeFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	withoutEchoedFlags(t, &f)
 	if len(f.Requests) < 25 {
 		t.Fatalf("%d requests: the fixture is incomplete", len(f.Requests))
 	}
