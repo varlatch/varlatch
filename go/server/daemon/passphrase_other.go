@@ -11,3 +11,5 @@ import "io"
 func readHidden(string, io.Writer) (string, bool, error) { return "", false, nil }
 
 func isInteractiveTerminal(io.Reader, io.Writer) bool { return false }
+
+func isStdinTerminal(io.Reader) bool { return false }

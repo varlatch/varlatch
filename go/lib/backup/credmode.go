@@ -33,3 +33,19 @@ func CredentialsModeProblem(path string, info fs.FileInfo, serviceGID int) strin
 	}
 	return ""
 }
+
+// privateCredentialsModeProblem is what is wrong with a one-time read
+// credentials file's mode, "" when nothing is: it must be a regular file
+// and, on Unix, accessible to its owner alone (no group or other bits).
+func privateCredentialsModeProblem(path string, info fs.FileInfo) string {
+	if !info.Mode().IsRegular() {
+		return fmt.Sprintf("the read credentials file %s is not a regular file", path)
+	}
+	if _, ok := FileGID(info); !ok {
+		return ""
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		return fmt.Sprintf("the read credentials file %s has mode %04o (accessible to group or others): tighten it to 0600", path, perm)
+	}
+	return ""
+}

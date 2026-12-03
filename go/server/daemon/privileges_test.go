@@ -8,7 +8,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +39,24 @@ func TestAdminChild(t *testing.T) {
 	var args []string
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
 		t.Fatal(err)
+	}
+	if os.Getenv("VL_TEST_GUARD_REPORT") != "" {
+		// Where a read key would be read or asked for: is the process kept
+		// out of core dumps by then?
+		report := func(where string) {
+			d, _ := dumpable()
+			soft, hard, _ := coreLimit()
+			fmt.Printf("\n%s dumpable %d core %d %d euid %d\n", where, d, soft, hard, os.Geteuid())
+		}
+		readOpenedCredentials = func(f *backup.PrivateCredentialsFile) (backup.ReadKey, error) {
+			report("at-read")
+			return f.Read()
+		}
+		backupVerifyIsTTY = func(io.Reader) bool { return true }
+		backupVerifyPrompt = func(io.Writer, ...string) ([][]byte, bool, error) {
+			report("at-prompt")
+			return nil, true, errors.New("no answer in this test")
+		}
 	}
 	status := Admin(args, os.Stdout, os.Stderr)
 	if os.Getenv("VL_TEST_ADMIN_IDS") != "" {
@@ -788,4 +808,26 @@ func TestStaysRoot(t *testing.T) {
 			t.Errorf("%q", args)
 		}
 	}
+}
+
+// As root, the read key is kept out of core dumps where it is read or asked
+// for, and read or asked for only as the user the command goes on as:
+// with the data directory another user's, root opens the key's file (root's
+// alone, 0600 in a 0700 directory) and the owner reads it through that
+// descriptor, after the change of user; with a directory that is root's,
+// as root. (TestReadKeyPathsAreNotDumpable: as the directory's own user.)
+func TestAdminAsRootReadsTheReadKeyAsTheOwner(t *testing.T) {
+	h := newRootHost(t)
+	raw, err := os.ReadFile(h.conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.conf, append(raw, destinationLines(t, h.private)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	readKeyPaths(t, h.conf, readKeyFile(t, h.private), []string{"TMPDIR=" + h.private}, serviceUID)
+
+	in := newInstall(t, "")
+	in.write(t, destinationLines(t, in.dir))
+	readKeyPaths(t, in.conf, readKeyFile(t, in.dir), nil, 0)
 }

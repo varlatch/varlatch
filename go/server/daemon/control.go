@@ -13,10 +13,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/backups"
@@ -104,7 +106,8 @@ type hostEnv struct {
 }
 
 type controlRequest struct {
-	Args []string `json:"args"`
+	Args            []string        `json:"args"`
+	ReadCredentials *backup.ReadKey `json:"readCredentials,omitempty"`
 }
 
 type controlResponse struct {
@@ -189,14 +192,81 @@ func (c *controlServer) handle(ctx context.Context, conn *net.UnixConn) {
 		return
 	}
 	_ = conn.SetDeadline(time.Now().Add(controlTimeout))
-	var req controlRequest
-	if err := json.NewDecoder(io.LimitReader(conn, 2<<20)).Decode(&req); err != nil || len(req.Args) == 0 {
+	req, ok := readControlRequest(conn)
+	if !ok {
 		return
 	}
+	if req.ReadCredentials != nil {
+		defer req.ReadCredentials.Clear()
+	}
 	_ = conn.SetDeadline(time.Now().Add(commandTimeout(req.Args)))
+	if checksRemote(req.Args) {
+		// A remote check ends when its client hangs up (stopped, or gone):
+		// nobody waits for it, and it holds the backup lock and an
+		// admission slot a migration barrier waits for.
+		gone, hungUp := context.WithCancel(ctx)
+		defer hungUp()
+		defer watchHangUp(conn, hungUp)()
+		ctx = context.WithValue(ctx, clientGoneKey{}, gone)
+	}
 	var stdout, stderr bytes.Buffer
-	status := runHost(ctx, c.env, req.Args, &stdout, &stderr)
+	status := runHostWith(ctx, c.env, req.Args, req.ReadCredentials, &stdout, &stderr)
 	_ = json.NewEncoder(conn).Encode(controlResponse{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), Status: status})
+}
+
+// maxControlRequest bounds a request on the control socket.
+const maxControlRequest = 2 << 20
+
+// readControlRequest reads one request (a JSON document and a newline, the
+// client then shuts its side) into a buffer it wipes once decoded: a read
+// key in it is then only in the request's own slices, which the handler
+// clears.
+func readControlRequest(conn io.Reader) (controlRequest, bool) {
+	buf := make([]byte, 0, 4096)
+	defer func() { clear(buf[:cap(buf)]) }()
+	chunk := make([]byte, 4096)
+	defer clear(chunk)
+	for len(buf) <= maxControlRequest {
+		n, err := conn.Read(chunk)
+		if len(buf)+n > cap(buf) {
+			grown := make([]byte, len(buf), max(2*cap(buf), len(buf)+n))
+			copy(grown, buf)
+			clear(buf[:cap(buf)])
+			buf = grown
+		}
+		buf = append(buf, chunk[:n]...)
+		if bytes.IndexByte(chunk[:n], '\n') >= 0 || err != nil {
+			break
+		}
+	}
+	var req controlRequest
+	if len(buf) > maxControlRequest || json.Unmarshal(bytes.TrimSpace(buf), &req) != nil || len(req.Args) == 0 {
+		req.ReadCredentials.Clear()
+		return controlRequest{}, false
+	}
+	return req, true
+}
+
+// clientGoneKey is the context value of a command whose client may hang up:
+// a context cancelled when it does.
+type clientGoneKey struct{}
+
+// checksRemote is whether args check a remote copy: verify-remote, and run
+// --verify-remote, whose check ends when the client hangs up.
+func checksRemote(args []string) bool {
+	return len(args) >= 2 && args[0] == "backup" &&
+		(args[1] == "verify-remote" || args[1] == "run" && slices.Contains(args[2:], "--verify-remote"))
+}
+
+// remoteCheckContext is ctx for a remote check: ended also when the
+// command's client hangs up, when it is one that may (clientGoneKey).
+func remoteCheckContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	if gone, ok := ctx.Value(clientGoneKey{}).(context.Context); ok {
+		stop := context.AfterFunc(gone, cancel)
+		return ctx, func() { stop(); cancel() }
+	}
+	return ctx, cancel
 }
 
 // controlAnswers is whether a varlatchd answers on the data directory dir's
@@ -215,6 +285,12 @@ func controlAnswers(dir string, timeout time.Duration) bool {
 // under the lock, else not at all. args[0] is the command, configDir the
 // configuration file's directory.
 func route(cfg *config.Config, configDir string, args []string, stdout, stderr io.Writer) int {
+	return routeWith(cfg, configDir, args, nil, stdout, stderr)
+}
+
+// routeWith is route carrying optional one-time credentials for this call
+// alone (sent over the control socket, never written or logged).
+func routeWith(cfg *config.Config, configDir string, args []string, creds *backup.ReadKey, stdout, stderr io.Writer) int {
 	what := "varlatchd admin " + args[0]
 	owner, id, err := checkClientDir(cfg.DataDir, os.Getuid())
 	if err != nil {
@@ -224,7 +300,7 @@ func route(cfg *config.Config, configDir string, args []string, stdout, stderr i
 	if uc, status := daemonConn(cfg, owner, what, stderr); status != ExitOK {
 		return status
 	} else if uc != nil {
-		return viaSocket(uc, what, args, stdout, stderr)
+		return viaSocketWith(uc, what, args, creds, stdout, stderr)
 	}
 	// The lock comes first, as the TypeScript admin CLI takes its operator
 	// lease before it reads the gate: flock needs varlatchd.lock to exist
@@ -256,7 +332,7 @@ func route(cfg *config.Config, configDir string, args []string, stdout, stderr i
 	if fileOnly(args) {
 		env := &hostEnv{cfg: cfg, admission: maintenance.Open(cfg.DataDir, nil), log: slog.New(slog.NewTextHandler(stderr, nil))}
 		env.backups = newBackups(env)
-		return runHost(context.Background(), env, args, stdout, stderr)
+		return runHostWith(context.Background(), env, args, creds, stdout, stderr)
 	}
 	// Mid-upgrade the database may be away, or one an undo discards.
 	if err := upgradeOver(configDir); err != nil {
@@ -269,7 +345,11 @@ func route(cfg *config.Config, configDir string, args []string, stdout, stderr i
 			fmt.Fprintf(stderr, "%s: %s\n", what, MaintenanceRefusal)
 			return ExitFailure
 		case args[0] == "backup":
-			fmt.Fprintf(stderr, "%s %s: %s\n", what, args[1], backups.ErrMaintenance.Error())
+			if len(args) > 1 && args[1] == "verify-remote" {
+				fmt.Fprintf(stderr, "%s %s: %s\n", what, args[1], backups.ErrMaintenanceRemote.Error())
+			} else {
+				fmt.Fprintf(stderr, "%s %s: %s\n", what, args[1], backups.ErrMaintenance.Error())
+			}
 			return ExitFailure
 		}
 	}
@@ -283,7 +363,7 @@ func route(cfg *config.Config, configDir string, args []string, stdout, stderr i
 		return status
 	}
 	defer env.store.Close()
-	return runHost(context.Background(), env, args, stdout, stderr)
+	return runHostWith(context.Background(), env, args, creds, stdout, stderr)
 }
 
 // daemonConn is a connection to the varlatchd answering on the data
@@ -318,9 +398,21 @@ func fileOnly(args []string) bool {
 }
 
 func viaSocket(conn *net.UnixConn, what string, args []string, stdout, stderr io.Writer) int {
+	return viaSocketWith(conn, what, args, nil, stdout, stderr)
+}
+
+func viaSocketWith(conn *net.UnixConn, what string, args []string, creds *backup.ReadKey, stdout, stderr io.Writer) int {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(commandTimeout(args)))
-	if err := json.NewEncoder(conn).Encode(controlRequest{Args: args}); err != nil {
+	// One encoding of the request, wiped once sent: a read key in it is
+	// copied nowhere else this process controls.
+	raw, err := json.Marshal(controlRequest{Args: args, ReadCredentials: creds})
+	if err == nil {
+		raw = append(raw, '\n')
+		_, err = conn.Write(raw)
+	}
+	clear(raw)
+	if err != nil {
 		fmt.Fprintf(stderr, "%s: the control socket: %v\n", what, err)
 		return ExitFailure
 	}
