@@ -5,7 +5,6 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlatformConnection, SyncTarget } from "@varlatch/protocol";
-import { VarlatchApiError } from "@varlatch/sdk";
 
 /**
  * A Coolify application integration's runtime-only and build-only names
@@ -246,35 +245,6 @@ describe("Integration card: editing the names", () => {
     expect(updates).toEqual([
       ["acme", "api", "production", "snt_1", { expectedVersion: 4, destination: { applicationUuid: "app1", runtimeOnly: ["API_KEY"], buildOnly: ["NPM_TOKEN"] } }],
     ]);
-  });
-
-  it("says a push is running when the server refuses for that, keeping the dialog and what was typed", async () => {
-    let running = true;
-    fake.api.updateSyncTarget = (async (...args: unknown[]) => {
-      updates.push(args);
-      if (running) {
-        throw new VarlatchApiError(409, {
-          code: "STATE_CHANGED",
-          message: "A push to this Sync Target is running",
-          requestId: "req_1",
-          details: { retryable: true, reason: "push-in-progress" },
-        });
-      }
-      return {};
-    }) as never;
-    await card(target({}));
-    await act(async () => menuItems("snt_1").find((i) => i.label === "Runtime-only and build-only names")!.onSelect());
-    expect(all("exposure-busy-snt_1")).toHaveLength(0);
-    await type("edit-runtime-only", "DATABASE_URL");
-    await act(async () => byTestId("save-exposure-snt_1").props.onClick());
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 0))); // the refusal settled
-    expect(text(byTestId("exposure-busy-snt_1"))).toContain("A push to app1 is running. Nothing was changed: try again in a moment");
-    expect(byTestId("edit-runtime-only").props.value).toBe("DATABASE_URL");
-    // Retried once the push has finished: saved, the dialog closes.
-    running = false;
-    await act(async () => byTestId("save-exposure-snt_1").props.onClick());
-    expect(updates).toHaveLength(2);
-    expect(all("edit-runtime-only")).toHaveLength(0);
   });
 
   it("is offered only for a Coolify application without buildTime, by a server that takes them", async () => {

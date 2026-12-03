@@ -2,10 +2,9 @@
 import React, { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import type { SyncTarget } from "@varlatch/protocol";
-import { VarlatchApiError } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { Dialog } from "../../components/Dialog";
-import { Button, Callout, Field, Input } from "../../components/ui";
+import { Button, Field, Input } from "../../components/ui";
 import { useToast } from "../../components/Toast";
 import { BUILD_ONLY_HINT, EXPOSURE_NOTE, RUNTIME_ONLY_HINT, exposureErrors, nameList } from "./exposure";
 
@@ -56,13 +55,8 @@ export function ExposureDialog({
       onClose();
       toast.success("Saved", { description: `${label}: Varlatch creates new variables with this setting from the next push.` });
     },
-    onError: (err) => {
-      // Shown in the dialog, which keeps what was typed.
-      if (pushRunning(err)) return;
-      toast.error("That did not work", { description: err instanceof Error ? err.message : String(err) });
-    },
+    onError: (err) => toast.error("That did not work", { description: err instanceof Error ? err.message : String(err) }),
   });
-  const busy = save.isError && pushRunning(save.error);
 
   return (
     <Dialog
@@ -90,11 +84,6 @@ export function ExposureDialog({
       }
     >
       <div className="space-y-4">
-        {busy && (
-          <Callout tone="warn" data-testid={`exposure-busy-${target.id}`}>
-            A push to {label} is running. Nothing was changed: try again in a moment, once it has finished.
-          </Callout>
-        )}
         <Field label="Runtime-only names" error={errors.runtime} hint={RUNTIME_ONLY_HINT}>
           <Input
             data-testid="edit-runtime-only"
@@ -120,9 +109,4 @@ export function ExposureDialog({
       </div>
     </Dialog>
   );
-}
-
-/** The server refused the change because a push of the Target is running. */
-function pushRunning(err: unknown): boolean {
-  return err instanceof VarlatchApiError && err.details?.["reason"] === "push-in-progress";
 }

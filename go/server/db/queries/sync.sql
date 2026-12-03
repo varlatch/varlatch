@@ -67,14 +67,6 @@ SELECT target_id, CAST(min(started_at) AS INTEGER) AS started_at FROM sync_runs
 WHERE target_id IN (SELECT value FROM json_each(sqlc.arg(target_ids))) AND deadline > sqlc.arg(now)
 GROUP BY target_id;
 
--- name: PushInProgress :one
--- A run of the Target may still send, or a request it sent may still land:
--- its lease is live, or one of its run rows is within its deadline plus
--- settle (the longest a request sent before the deadline can take, and a
--- margin). A fence clears the lease, never the run row.
-SELECT CAST(EXISTS (SELECT 1 FROM sync_targets t WHERE t.id = sqlc.arg(id) AND t.lease_expires_at > sqlc.arg(now))
-         OR EXISTS (SELECT 1 FROM sync_runs r WHERE r.target_id = sqlc.arg(id) AND r.deadline + sqlc.arg(settle) > sqlc.arg(now)) AS INTEGER) AS busy;
-
 -- name: ResumeTarget :exec
 -- A Target the old credential stopped resumes with the new one.
 UPDATE sync_targets SET state = 'active', disabled_reason = NULL, version = version + 1, updated_at = sqlc.arg(at)

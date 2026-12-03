@@ -42,5 +42,8 @@ export const RUNTIME_ONLY_HINT =
 /** An older Coolify has a single build-time setting, and gives such a variable to the running app too. */
 export const BUILD_ONLY_CAVEAT = "An older Coolify with a single build-time setting makes them available to the running app too.";
 export const BUILD_ONLY_HINT = `Optional. New variables with these names are available while Coolify builds, not to the running app. ${BUILD_ONLY_CAVEAT}`;
-export const EXPOSURE_NOTE =
-  "Every other name gets Coolify's default (build time and runtime), and a variable that exists in Coolify already keeps its own setting.";
+/** What the lists leave alone: shown wherever they are set. */
+export const EXPOSURE_EXISTING =
+  "Every other name gets Coolify's default (build time and runtime). A variable that already exists in Coolify keeps its own setting: check and change it in Coolify itself.";
+/** An integration's lists, changed: they apply from the save on. */
+export const EXPOSURE_NOTE = `These apply to variables Varlatch creates from the moment you save; a push already under way may still create one with the previous setting. ${EXPOSURE_EXISTING}`;

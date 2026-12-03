@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/varlatch/varlatch/go/lib/storage"
 	vsync "github.com/varlatch/varlatch/go/lib/sync"
@@ -585,26 +584,6 @@ type TargetPatch struct {
 	Redeploy        *bool
 }
 
-// pushSettle is how long after a run's deadline a request it sent may
-// still land: the adapters' request timeout, and a margin. A run row past
-// its deadline and this no longer counts as a push in progress, so a
-// crashed run's row stops blocking without waiting for a sweep.
-const pushSettle = vsync.DefaultTimeout + pushSettleMargin
-
-// pushSettleMargin covers the time between a request's timeout and the
-// run noticing it.
-const pushSettleMargin = 5 * time.Second
-
-// pushInProgress refuses a change of a Coolify application's runtimeOnly
-// or buildOnly while a run of the Target may still send.
-func pushInProgress() error {
-	return &domainerr.Error{
-		Code:    "STATE_CHANGED",
-		Message: "A push to this Sync Target is running; its runtime-only and build-only names can change once it has finished. Nothing was changed: try again in a moment",
-		Details: jsvalue.Object{{Key: "retryable", Value: true}, {Key: "reason", Value: "push-in-progress"}},
-	}
-}
-
 func targetConflict() error {
 	return domainerr.New("VERSION_CONFLICT", "Sync Target was modified concurrently; reload and retry")
 }
@@ -664,23 +643,6 @@ func (s *Service) UpdateTarget(ctx context.Context, req Request, org authz.Organ
 		}
 		canonical := vsync.CanonicalDestinationIdentity(adapter.Platform(), c.BaseIdentity, dest.Key)
 		changed := canonical != current.CanonicalDestination
-		exposure := !changed && exposureChanged(current.Destination, dest.Fields)
-		if exposure {
-			// Existing variables keep their own flags, so a variable a run
-			// created with the old lists would keep them: a change waits
-			// until no run of the Target can still send, judged against
-			// the lease and run rows as this job reads them (a lease is
-			// taken through the same single writer).
-			busy, err := q.PushInProgress(ctx, query.PushInProgressParams{
-				ID: current.ID, Now: sql.NullInt64{Int64: s.now().UnixMicro(), Valid: true}, Settle: pushSettle.Microseconds(),
-			})
-			if err != nil {
-				return err
-			}
-			if busy != 0 {
-				return pushInProgress()
-			}
-		}
 		if changed {
 			if err := claim(ctx, tx, canonical, current.ID); err != nil {
 				return err
@@ -726,11 +688,12 @@ func (s *Service) UpdateTarget(ctx context.Context, req Request, org authz.Organ
 		// application exposes the names it creates (runtimeOnly,
 		// buildOnly), fences it, so it starts no further request with the
 		// old options; the Target is due again (needs_sync) with the new
-		// ones. (An exposure change is refused while a run may still send:
-		// the fence is a second line.)
+		// ones. A request it had already started may still create one
+		// variable with the old lists: the lists govern only variables
+		// created after the change, and existing ones keep their flags.
 		// The exposure is compared here, against the row this job writes.
 		turnsRedeployOff := current.Redeploy && patch.Redeploy != nil && !*patch.Redeploy
-		if !changed && (turnsRedeployOff || exposure) {
+		if !changed && (turnsRedeployOff || exposureChanged(current.Destination, dest.Fields)) {
 			if err := q.FenceTarget(ctx, current.ID); err != nil {
 				return err
 			}

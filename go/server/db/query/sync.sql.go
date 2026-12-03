@@ -1283,28 +1283,6 @@ func (q *Queries) PauseTarget(ctx context.Context, arg PauseTargetParams) error 
 	return err
 }
 
-const pushInProgress = `-- name: PushInProgress :one
-SELECT CAST(EXISTS (SELECT 1 FROM sync_targets t WHERE t.id = ?1 AND t.lease_expires_at > ?2)
-         OR EXISTS (SELECT 1 FROM sync_runs r WHERE r.target_id = ?1 AND r.deadline + ?3 > ?2) AS INTEGER) AS busy
-`
-
-type PushInProgressParams struct {
-	ID     string
-	Now    sql.NullInt64
-	Settle int64
-}
-
-// A run of the Target may still send, or a request it sent may still land:
-// its lease is live, or one of its run rows is within its deadline plus
-// settle (the longest a request sent before the deadline can take, and a
-// margin). A fence clears the lease, never the run row.
-func (q *Queries) PushInProgress(ctx context.Context, arg PushInProgressParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, pushInProgress, arg.ID, arg.Now, arg.Settle)
-	var busy int64
-	err := row.Scan(&busy)
-	return busy, err
-}
-
 const queueConnectionTargets = `-- name: QueueConnectionTargets :exec
 UPDATE sync_targets SET needs_sync = 1, next_attempt_at = NULL WHERE connection_id = ? AND revoked_at IS NULL
 `

@@ -17,7 +17,7 @@ import { connectionLabel, platformMeta } from "./platform-meta";
 import { hostOf } from "./status";
 import { PlatformTile } from "./TargetCard";
 import { approvalOutcomeMessage } from "../security-controls/approval";
-import { BUILD_ONLY_CAVEAT, BUILD_ONLY_HINT, COOLIFY_EXPOSURE_CAPABILITY, EXPOSURE_NOTE, RUNTIME_ONLY_HINT, exposureErrors, nameList } from "./exposure";
+import { BUILD_ONLY_CAVEAT, BUILD_ONLY_HINT, COOLIFY_EXPOSURE_CAPABILITY, EXPOSURE_EXISTING, RUNTIME_ONLY_HINT, exposureErrors, nameList } from "./exposure";
 
 /**
  * Add an integration in four steps: connection, destination, items, and a
@@ -617,7 +617,7 @@ export function AddIntegrationDialog({
                           />
                         </Field>
                         {(runtimeOnlyList.length > 0 || buildOnlyList.length > 0) && (
-                          <p className="text-[13px] text-muted sm:col-span-2">{EXPOSURE_NOTE}</p>
+                          <p className="text-[13px] text-muted sm:col-span-2">{EXPOSURE_EXISTING}</p>
                         )}
                       </>
                     )}
