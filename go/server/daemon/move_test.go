@@ -94,11 +94,15 @@ func TestMoveCommands(t *testing.T) {
 		t.Fatalf("config check: %+v", conf)
 	}
 	var facts struct {
-		PublicURL *string `json:"publicUrl"`
+		PublicURL         *string `json:"publicUrl"`
+		Ingress           string  `json:"ingress"`
+		ListenHTTPS       *string `json:"listenHttps"`
+		RecordedPublicURL *string `json:"recordedPublicUrl"`
 		auth.MoveFacts
 	}
 	adminJSON(t, &facts, "move-facts", "--config", in.conf)
-	if *facts.PublicURL != "https://vault.example.com" || facts.People != 2 || facts.InstallationAdmins != 1 || facts.AdminsWithPasskey != 1 || facts.Passkeys != 2 || facts.Sessions != 2 {
+	if *facts.PublicURL != "https://vault.example.com" || facts.Ingress != "external" || facts.ListenHTTPS != nil ||
+		facts.RecordedPublicURL != nil && *facts.RecordedPublicURL == "https://vault2.example.com" || facts.People != 2 || facts.InstallationAdmins != 1 || facts.AdminsWithPasskey != 1 || facts.Passkeys != 2 || facts.Sessions != 2 {
 		t.Fatalf("move-facts before: %+v", facts)
 	}
 	// The address it already answers at is no move.
@@ -169,8 +173,9 @@ func TestMoveCommands(t *testing.T) {
 	if len(offline.Links) != 1 || offline.Links[0].IdentityID != adminID {
 		t.Fatalf("offline: %+v", offline.Links)
 	}
+	facts.RecordedPublicURL = nil
 	adminJSON(t, &facts, "move-facts", "--config", in.conf)
-	if *facts.PublicURL != "https://vault2.example.com" || facts.Passkeys != 0 || facts.Sessions != 0 || facts.People != 2 {
+	if *facts.PublicURL != "https://vault2.example.com" || facts.RecordedPublicURL == nil || *facts.RecordedPublicURL != "https://vault2.example.com" || facts.Passkeys != 0 || facts.Sessions != 0 || facts.People != 2 {
 		t.Fatalf("move-facts after: %+v", facts)
 	}
 

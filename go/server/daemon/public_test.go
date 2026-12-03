@@ -68,13 +68,14 @@ func pebbleDaemon(t *testing.T, host, redirect, extra string) (*running, install
 func pebbleRoots(t *testing.T, rootFile string) *x509.CertPool {
 	t.Helper()
 	roots := x509.NewCertPool()
-	roots.AppendCertsFromPEM(pebbleRootsPEM(t, rootFile))
+	roots.AppendCertsFromPEM(pebbleRootsPEM(t, rootFile, "/roots/0", "/intermediates/0"))
 	return roots
 }
 
-// pebbleRootsPEM is Pebble's issuing root and intermediate, as PEM, from
-// its management API (rootFile is the root of Pebble's own API).
-func pebbleRootsPEM(t *testing.T, rootFile string) []byte {
+// pebbleRootsPEM is the certificates at paths of Pebble's management API
+// (its issuing root, /roots/0, and intermediate, /intermediates/0), as PEM;
+// rootFile is the root of Pebble's own API.
+func pebbleRootsPEM(t *testing.T, rootFile string, paths ...string) []byte {
 	t.Helper()
 	apiPEM, err := os.ReadFile(rootFile)
 	if err != nil {
@@ -84,7 +85,7 @@ func pebbleRootsPEM(t *testing.T, rootFile string) []byte {
 	api.AppendCertsFromPEM(apiPEM)
 	mgmt := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: api}}}
 	var all []byte
-	for _, path := range []string{"/roots/0", "/intermediates/0"} {
+	for _, path := range paths {
 		res, err := mgmt.Get("https://localhost:15000" + path)
 		if err != nil {
 			t.Fatal(err)

@@ -275,6 +275,20 @@ type MoveFacts struct {
 	PendingInvitations int64 `json:"pendingInvitations"`
 }
 
+// RecordedPublicURL is the address CompletePublicURLChange last moved the
+// installation to, nil before any: once it is a move's destination, that
+// move's passkeys are removed.
+func (s *Service) RecordedPublicURL(ctx context.Context) (*string, error) {
+	recorded, err := query.New(s.store.Reader()).InstallationPublicURL(ctx)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !recorded.Valid {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &recorded.String, nil
+}
+
 // MoveFacts reads what a move affects (moveFacts).
 func (s *Service) MoveFacts(ctx context.Context) (MoveFacts, error) {
 	r, err := query.New(s.store.Reader()).MoveFacts(ctx, s.micros())

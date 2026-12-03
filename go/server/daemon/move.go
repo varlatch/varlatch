@@ -141,15 +141,23 @@ func runMoveCommand(ctx context.Context, env *hostEnv, sub string, rest []string
 		if err != nil {
 			return fail(err)
 		}
-		var publicURL *string
-		if env.cfg.PublicURL != nil {
-			s := strings.TrimSuffix(env.cfg.PublicURL.String(), "/")
-			publicURL = &s
+		recorded, err := svc.RecordedPublicURL(ctx)
+		if err != nil {
+			return fail(err)
 		}
+		publicURL, ingress, listenHTTPS := ingressOf(env.cfg)
+		// The running configuration's address and ingress (through the
+		// socket, the daemon's own), and recordedPublicUrl, the address the
+		// last public-url-changed moved to (null before any): `varlatch
+		// move` checks that varlatchd runs with the move's destination
+		// before it removes passkeys, and knows whether it already did.
 		return printJSON(stdout, stderr, what, struct {
-			PublicURL *string `json:"publicUrl"`
+			PublicURL         *string `json:"publicUrl"`
+			Ingress           string  `json:"ingress"`
+			ListenHTTPS       *string `json:"listenHttps"`
+			RecordedPublicURL *string `json:"recordedPublicUrl"`
 			auth.MoveFacts
-		}{publicURL, facts})
+		}{publicURL, ingress, listenHTTPS, recorded, facts})
 
 	case "public-url-changed":
 		from, _ := parsePublicURLChanged(rest)
@@ -255,24 +263,32 @@ type configFacts struct {
 	ActsAsOwner bool `json:"actsAsOwner"`
 }
 
-// runConfigCheck is `admin config check`: the configuration file parsed
-// (an invalid one already refused with 78), and its facts as JSON.
-func runConfigCheck(cfg *config.Config, stdout, stderr io.Writer) int {
-	f := configFacts{Listen: cfg.Listen, Tailnet: cfg.Tailnet != nil, DataDir: cfg.DataDir, Ingress: "local", ActsAsOwner: actsAsOwner}
+// ingressOf is a configuration's public URL (no trailing slash), its
+// ingress and, on the public ingress, its HTTPS listener.
+func ingressOf(cfg *config.Config) (publicURL *string, ingress string, listenHTTPS *string) {
+	ingress = "local"
 	if cfg.PublicURL != nil {
 		s := strings.TrimSuffix(cfg.PublicURL.String(), "/")
-		f.PublicURL = &s
+		publicURL = &s
 		host := cfg.PublicURL.Hostname()
 		ip := net.ParseIP(host)
 		if host != "localhost" && !strings.HasSuffix(host, ".localhost") && (ip == nil || !ip.IsLoopback()) {
-			f.Ingress = "external"
+			ingress = "external"
 		}
 	}
 	if cfg.PublicHTTPS != nil {
-		f.Ingress = "public"
+		ingress = "public"
 		l := cfg.PublicHTTPS.Listen
-		f.ListenHTTPS = &l
+		listenHTTPS = &l
 	}
+	return publicURL, ingress, listenHTTPS
+}
+
+// runConfigCheck is `admin config check`: the configuration file parsed
+// (an invalid one already refused with 78), and its facts as JSON.
+func runConfigCheck(cfg *config.Config, stdout, stderr io.Writer) int {
+	f := configFacts{Listen: cfg.Listen, Tailnet: cfg.Tailnet != nil, DataDir: cfg.DataDir, ActsAsOwner: actsAsOwner}
+	f.PublicURL, f.Ingress, f.ListenHTTPS = ingressOf(cfg)
 	b, err := json.Marshal(f)
 	if err != nil {
 		fmt.Fprintf(stderr, "varlatchd admin config check: %v\n", err)

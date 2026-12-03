@@ -66,11 +66,17 @@ localhost installation needs one of them. The command:
    ([`backup_keep`](../self-hosting/configuration.md#backup_keep)).
 3. Writes the new address to `/etc/varlatch/varlatchd.conf`, and restarts
    `varlatchd` with it. With public HTTPS, it waits up to five minutes for
+   `varlatchd`'s own HTTPS listener (`listen_https`, on this host) to serve
    a certificate for the new address that this host trusts: one that
    chains to the host's system roots, or to the roots in
    [`acme_ca_root`](../self-hosting/configuration.md#acme_ca_root) when
    that is set (a private authority's, which the browsers that open the
-   installation trust as well).
+   installation trust as well). It checks only that listener: anything in
+   front of it, such as another public port forwarded to it, a CDN or a
+   proxy, is yours to check before the move goes on. With your own proxy
+   (the external ingress) there is no certificate check at all: make sure
+   the proxy serves the new address with a certificate browsers trust
+   before you move.
 4. Removes the passkeys of the old address, and ends every browser session.
 5. Prints one link per person, Installation Admins first, and waits until an
    Installation Admin has enrolled a passkey. With `--no-wait` it exits 75
@@ -100,11 +106,16 @@ A certificate this host does not trust stops the move before any passkey
 is removed: for example, one from Let's Encrypt's staging directory
 ([`acme_ca`](../self-hosting/configuration.md#acme_ca)) for a trial run,
 which no browser trusts. The command names the certificate's issuer and
-why. To move for real, give the move up (`sudo varlatch move --abandon`,
-below; nothing is lost), set `acme_ca` to an authority browsers trust (or
-`acme_ca_root` for a private one), restart `varlatchd`, and run
-`sudo varlatch move --public-url ...` again. An expired certificate may
-still be renewed: rerunning `sudo varlatch move` waits again.
+why, and prints the command that starts the same move again. To move for
+real, give the move up (`sudo varlatch move --abandon`, below; nothing is
+lost), set `acme_ca` to an authority browsers trust (or `acme_ca_root` for
+a private one), restart `varlatchd`, and run that command. An expired
+certificate may still be renewed: rerunning `sudo varlatch move` waits
+again.
+
+Before it removes the passkeys, the move also checks that the running
+`varlatchd` serves the new address on the ingress the move is for. If the
+configuration was changed in between, it stops and removes nothing.
 
 ## Going back
 

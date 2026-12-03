@@ -249,9 +249,10 @@ func TestPublicHTTPSMoveAgainstPebble(t *testing.T) {
 	// The CLI waits for a certificate this host trusts: Pebble's issuing
 	// root is not acme_ca_root (that is the root of Pebble's own API), so
 	// the CLI gets it as a system root would be added, through
-	// SSL_CERT_FILE.
+	// SSL_CERT_FILE. The root only: varlatchd has to serve the
+	// intermediate, as browsers need it.
 	issuing := filepath.Join(t.TempDir(), "pebble-roots.pem")
-	if err := os.WriteFile(issuing, pebbleRootsPEM(t, rootFile), 0o644); err != nil {
+	if err := os.WriteFile(issuing, pebbleRootsPEM(t, rootFile, "/roots/0"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	trust := []string{"SSL_CERT_FILE=" + issuing}

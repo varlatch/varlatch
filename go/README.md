@@ -2383,9 +2383,16 @@ to a person's identity. Before it removes the old address's passkeys,
 that verifies as a browser's would on this host: the system roots plus
 `acme_ca_root`'s (`certificateFor`, no `InsecureSkipVerify`); one served
 but untrusted at the deadline (a staging authority's) ends the move with
-its issuer and reason, the journal kept. The Pebble test hands the CLI
-Pebble's issuing roots through `SSL_CERT_FILE` (`acme_ca_root` is the
-root of Pebble's API, not of what it issues). In the container
+its issuer and reason, the journal kept. Both the certificate check and,
+right before it, `public-url-changed` are bound to the journal: the
+running varlatchd (`move-facts`: its `publicUrl`, `ingress` and
+`listenHttps`) must serve the journal's destination on its ingress, and
+`move-facts`' `recordedPublicUrl` tells whether the move already removed
+the passkeys when the journal stopped short of saying so (what the
+untrusted-certificate message and `--abandon`'s archive hint rely on).
+The Pebble test hands the CLI Pebble's issuing root only through
+`SSL_CERT_FILE` (`acme_ca_root` is the root of Pebble's API, not of what
+it issues), so varlatchd has to serve the intermediate. In the container
 (`VARLATCH_IMAGE`), `move` is
 refused with the manual steps (an archive, the new `public_url` in the
 mounted configuration and the container recreated, then `varlatchd admin
