@@ -38,10 +38,12 @@ confirms that `writeFiles` covers uploads and multipart completion/abort;
 deletion requires the separate `deleteFiles` permission. This uploader addresses
 a known bucket and object, so it does not need bucket/object listing rights.
 Upload-only credentials are not immutable storage: turn on Object Lock with a
-default retention too, after validating your retention needs. The server uses
-one key for everything, so with a write-only key it cannot check what it
-uploaded: [Scoping destination credentials](backup.md#scoping-destination-credentials-per-provider)
-explains the choice.
+default retention too, after validating your retention needs. The server keeps
+only the upload key on disk, and `sudo varlatch admin backup verify-remote`
+takes `varlatch-backup-verify` once at check time without storing it:
+[Verify the remote copy](backup.md#verify-the-remote-copy-every-30-days) and
+[Scoping destination credentials](backup.md#scoping-destination-credentials-per-provider)
+explain how.
 
 <a id="store-credential-files-on-the-operator-host"></a>
 
@@ -105,9 +107,18 @@ sudo varlatch admin backup test-bucket
 sudo varlatch admin backup run
 ```
 
-Download that archive with your off-host read key onto an isolated machine and
-[rehearse a restore](backup.md#rehearse-a-restore) there: a successful upload is
-not a restore test. For more options and other S3 providers, see
+Then verify the uploaded copy with your off-host read key (prompted with no
+echo and never stored on the host; in a container,
+`sudo docker exec -it <container> varlatchd admin backup verify-remote --ask`):
+
+```sh
+sudo varlatch admin backup verify-remote --ask
+```
+
+Periodically download an archive onto an isolated machine and
+[rehearse a restore](backup.md#rehearse-a-restore) there: a remote check proves
+the copy is intact and opens with your keys, not a full restore drill. For more
+options and other S3 providers, see
 [Backup and recovery](backup.md#s3-compatible-destinations).
 
 Then choose the bucket's retention. Include an

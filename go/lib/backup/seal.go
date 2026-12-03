@@ -68,6 +68,10 @@ const (
 	// maxGrowth is more than compressing MaxBytes that do not compress
 	// makes them grow (three bytes to a block of 64 KiB or more).
 	maxGrowth = 64 << 20
+	// MaxArchiveBytes bounds an archive file: the largest encoding of
+	// MaxBytes (compressed or not), with its header and tag. A remote copy
+	// larger than this is no archive.
+	MaxArchiveBytes = MaxBytes + maxGrowth + header2Bytes + gcmTagSize
 	// MaxManifestBytes bounds the manifest.
 	MaxManifestBytes = 1 << 20
 	chunk            = 1 << 20
@@ -472,6 +476,12 @@ type OpenOptions struct {
 	// SealOptions.Pace. An error from it ends the opening: OpenWith
 	// returns it. It changes only the timing: every check is made.
 	Pace func(done int64) error
+	// BeforeExtract, when set, is called once the archive is authenticated
+	// and its manifest read, before any component is written, with the
+	// components' total size; an error from it ends the opening (OpenWith
+	// returns it), so a caller can refuse an extraction its disk cannot
+	// hold.
+	BeforeExtract func(total int64) error
 }
 
 // OpenWith is Open with options.
@@ -486,7 +496,7 @@ func OpenWith(path string, bek BEK, scratch string, o OpenOptions) (_ *Opened, e
 		return nil, err
 	}
 	size := st.Size()
-	if size < headerBytes+20 || size > MaxBytes+maxGrowth+header2Bytes+gcmTagSize {
+	if size < headerBytes+20 || size > MaxArchiveBytes {
 		return nil, ErrSize
 	}
 	header := make([]byte, headerBytes)
@@ -603,6 +613,11 @@ func OpenWith(path string, bek BEK, scratch string, o OpenOptions) (_ *Opened, e
 	for _, c := range m.Components {
 		if sum += c.Bytes; c.Bytes > MaxBytes || sum > MaxBytes {
 			return nil, &Error{"Component sizes do not match archive"}
+		}
+	}
+	if o.BeforeExtract != nil {
+		if err := o.BeforeExtract(sum); err != nil {
+			return nil, err
 		}
 	}
 	var unpacked io.Reader = packed

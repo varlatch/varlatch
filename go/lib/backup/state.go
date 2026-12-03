@@ -304,14 +304,23 @@ func ReadStatus(dir string, now time.Time) (Status, error) {
 	return ReadStatusFor(dir, now, Lifecycle{})
 }
 
-// ReadStatusFor reads every status record under dir and judges them as
-// backupStatus does: no archive within 48 hours, the newest one not
-// verified or not delivered, the latest remote check failed or older than
-// 30 days, and a required Root KEK version without a key check within 30
-// days. The first three count only the records life holds; every record
-// is listed, and the remote and key checks cover them all (an earlier
-// database's archives stay restorable, and need their keys).
+// ReadStatusFor is ReadStatusAt for any destination.
 func ReadStatusFor(dir string, now time.Time, life Lifecycle) (Status, error) {
+	return ReadStatusAt(dir, now, life, "")
+}
+
+// ReadStatusAt reads every status record under dir and judges them as
+// backupStatus does: no archive within 48 hours, the newest one not
+// verified or not delivered, the latest remote check failed, older than 30
+// days or never made, and a required Root KEK version without a key check
+// within 30 days. The archive and remote judgements count only the
+// records life holds, and the remote one only their deliveries to
+// destination (any, when it is ""): a check of an earlier database's copy,
+// or of a copy at a destination no longer configured, says nothing of
+// the copies a restore would now fetch. Every record is listed, and the
+// key checks cover them all (an earlier database's archives stay
+// restorable, and need their keys).
+func ReadStatusAt(dir string, now time.Time, life Lifecycle, destination string) (Status, error) {
 	life = life.At(now)
 	entries, err := os.ReadDir(filepath.Join(dir, "backups"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -360,7 +369,7 @@ func ReadStatusFor(dir string, now time.Time, life Lifecycle) (Status, error) {
 	delivered := false
 	for i := range archives {
 		a := &archives[i]
-		if a.Delivery == nil {
+		if a.Delivery == nil || !life.Holds(*a) || (destination != "" && a.Delivery.Destination != destination) {
 			continue
 		}
 		delivered = true
@@ -370,8 +379,10 @@ func ReadStatusFor(dir string, now time.Time, life Lifecycle) (Status, error) {
 	}
 	if remote != nil && !remote.Delivery.RemoteVerification.passed() {
 		warnings = append(warnings, fmt.Sprintf("Remote copy of %s failed retrieval and verification", remote.ArchiveID))
-	} else if delivered && !(remote != nil && now.Sub(at(remote.Delivery.RemoteVerification.CheckedAt)) < remoteVerificationMaxAge) {
-		warnings = append(warnings, noRemoteCheck)
+	} else if delivered && remote == nil {
+		warnings = append(warnings, NoRemoteCheckYet)
+	} else if delivered && now.Sub(at(remote.Delivery.RemoteVerification.CheckedAt)) >= remoteVerificationMaxAge {
+		warnings = append(warnings, NoRemoteCheck)
 	}
 	// The Root KEK versions every archive needs, TypeScript-format ones
 	// included: converting one still needs its key.
@@ -397,35 +408,15 @@ func ReadStatusFor(dir string, now time.Time, life Lifecycle) (Status, error) {
 	return Status{Archives: archives, TypeScriptArchives: typescript, Warnings: warnings}, nil
 }
 
-// noRemoteCheck is the warning of a delivered archive none of whose remote
-// copies passed a check within 30 days.
-const noRemoteCheck = "No remote copy has passed retrieval and verification within the last 30 days"
-
-// RemoteUnchecked is whether archives were delivered and no remote copy was
-// ever checked.
-func (s Status) RemoteUnchecked() bool {
-	delivered := false
-	for _, a := range s.Archives {
-		if a.Delivery != nil {
-			delivered = true
-			if a.Delivery.RemoteVerification != nil {
-				return false
-			}
-		}
-	}
-	return delivered
-}
-
-// WithoutRemoteCheck is s without the warning that no remote copy passed a
-// check, when none was ever made: the destination's key may be one that
-// only uploads, and then this host can make none and the warning would
-// never clear. Once a check was made here, the warning stays.
-func (s Status) WithoutRemoteCheck() Status {
-	if s.RemoteUnchecked() {
-		s.Warnings = slices.DeleteFunc(slices.Clone(s.Warnings), func(w string) bool { return w == noRemoteCheck })
-	}
-	return s
-}
+// Warnings emitted when delivered archives lack a recent passing remote check.
+const (
+	// NoRemoteCheckYet warns when archives were delivered and no remote copy
+	// has ever been checked.
+	NoRemoteCheckYet = "No remote copy has been checked yet: run `varlatch admin backup verify-remote` with a key that can read the bucket"
+	// NoRemoteCheck warns when a remote check passed before, but none passed
+	// within the last 30 days.
+	NoRemoteCheck = "No remote copy has passed retrieval and verification within the last 30 days"
+)
 
 // Gate is the maintenance gate (maintenance.ts Gate): while one is open,
 // the server admits no work. A capture gate is a lease (ExpiresAt, in Unix

@@ -328,8 +328,26 @@ func openRestoreGate(dir, archiveID string, now func() time.Time) (backup.Gate, 
 // place; a check asked for (restore --check, the remote copy's) makes the
 // same writes, to know that a restore can, and throws the copy away.
 func reconcile(ctx context.Context, opened *backup.Opened, rootKEK []byte, now time.Time) error {
+	return reconcileIn(ctx, opened, rootKEK, now, nil)
+}
+
+// privateCopy bounds a remote check's reconcile, in the unpacked copy it
+// throws away: its statements are interrupted once interrupt ends, the
+// database file grows by maxGrowth at most (SQLITE_FULL past it), and
+// SQLite's temporary files stay in memory.
+type privateCopy struct {
+	interrupt context.Context
+	maxGrowth int64
+}
+
+// reconcileIn is reconcile, bounded by private when it is not nil.
+func reconcileIn(ctx context.Context, opened *backup.Opened, rootKEK []byte, now time.Time, private *privateCopy) error {
 	path, m := opened.Path(backup.ComponentDatabase), opened.Manifest
-	store, err := storage.Open(ctx, storage.Options{Path: path, ReadConns: 1})
+	opts := storage.Options{Path: path, ReadConns: 1}
+	if private != nil {
+		opts.Interrupt, opts.MaxGrowth, opts.TempInMemory = private.interrupt, private.maxGrowth, true
+	}
+	store, err := storage.Open(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("the archive's database does not open: %w", err)
 	}
@@ -352,10 +370,16 @@ func reconcile(ctx context.Context, opened *backup.Opened, rootKEK []byte, now t
 		if row.ID != m.InstallationID || json.Unmarshal([]byte(row.KekCanary), &canary) != nil || !envelope.VerifyCanary(rootKEK, canary, row.ID) {
 			return errors.New("the archive's installation, or its canary, did not verify")
 		}
-		return auditexport.RecordRestore(ctx, tx, audit.Event{
+		if err := auditexport.RecordRestore(ctx, tx, audit.Event{
 			Type: "installation.restored", Decision: audit.Info,
 			Metadata: jsvalue.Object{{Key: "archiveId", Value: m.ArchiveID}, {Key: "manifestIdentity", Value: hex.EncodeToString(sum[:])}, {Key: "installationId", Value: row.ID}},
-		}, now)
+		}, now); err != nil {
+			return err
+		}
+		if private != nil {
+			return reconcileStage(ctx, tx)
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
