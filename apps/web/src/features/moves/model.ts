@@ -135,6 +135,9 @@ const READ_REASON_TEXT: Record<string, string> = {
   "ambiguous-key": "Two production variables in Coolify share a name, so Varlatch cannot tell which one to take over. Remove the duplicate in Coolify first.",
 };
 
+/** Read failures a member cannot fix: the Connection's credential or Coolify's settings. */
+const ADMIN_FIXES = new Set(["token-rejected", "ability-denied", "scope-denied", "resource-policy-denied", "api-disabled", "address-not-allowed", "forbidden"]);
+
 const STEP_TEXT: Record<string, string> = {
   version: "reading Coolify's version",
   application: "reading the application",
@@ -154,7 +157,20 @@ export interface PlanFailure {
  * A refused plan in words. Unknown errors keep the server's message, which
  * never holds a value.
  */
-export function planFailure(err: unknown): PlanFailure {
+export interface PlanContext {
+  /** A member planning through an import allowance: what needs an admin says so. */
+  member?: boolean | undefined;
+  /** The tier asked for, to say which permissions an admin's plan needs. */
+  tier?: Tier | undefined;
+}
+
+/** What an admin's plan needs, in words, for a refusal of permission. */
+export function adminPlanNeeds(tier: Tier | undefined): string {
+  const where = tier ? `an environment of the ${tier} tier` : "an environment of the chosen tier";
+  return `Planning a move needs config.sync.manage on the whole organization, project.manage on this project, and config.value.write, secret.reveal and config.value.read on ${where} in this project (through grants on the organization, the project, or that tier). The new environment does not exist yet, so only the server can check the tier.`;
+}
+
+export function planFailure(err: unknown, ctx: PlanContext = {}): PlanFailure {
   if (!(err instanceof VarlatchApiError)) {
     return { title: "The move could not be planned", body: err instanceof Error ? err.message : String(err) };
   }
@@ -166,8 +182,13 @@ export function planFailure(err: unknown): PlanFailure {
         case "nothing-to-adopt":
           return {
             title: "Nothing in this application can be moved in",
-            body:
-              "No variable qualifies, so nothing was staged. If variables show as withheld, Coolify did not give their values to the Connection's token: Coolify shows values only to a token with the Read sensitive (or root) permission, of a team admin or owner. Give the token that permission, replace the Connection's credential, and plan again.",
+            body: [
+              ctx.member ? "No variable qualifies, so no plan was staged and the allowance is still open." : "No variable qualifies, so no plan was staged.",
+              "If variables show as withheld, Coolify did not give their values to the Connection's token: Coolify shows values only to a token with the Read sensitive (or root) permission, of a team admin or owner.",
+              ctx.member
+                ? "Ask an admin to give the token that permission and replace the Connection's credential, then plan again."
+                : "Give the token that permission, replace the Connection's credential, and plan again.",
+            ].join(" "),
             ...(isMove(d.move) ? { move: d.move } : {}),
           };
         case "unsupported-version":
@@ -178,8 +199,9 @@ export function planFailure(err: unknown): PlanFailure {
         case "platform-read-failed": {
           const step = typeof d.step === "string" ? STEP_TEXT[d.step] : undefined;
           const read = typeof d.readReason === "string" ? READ_REASON_TEXT[d.readReason] : undefined;
-          const why = read ?? `${err.message}.`;
-          return { title: "Coolify did not answer the read", body: `${step ? `It stopped while ${step}. ` : ""}${why} Nothing was staged.` };
+          const why = read ?? `${err.message.replace(/\.$/, "")}.`;
+          const admin = ctx.member && typeof d.readReason === "string" && ADMIN_FIXES.has(d.readReason) ? " An admin of this organization can fix it." : "";
+          return { title: "Coolify did not answer the read", body: `${step ? `It stopped while ${step}. ` : ""}${why} Nothing was staged.${admin}` };
         }
         case "environment-name-taken":
           return { title: "That environment exists already", body: "The move creates a new environment. Choose a name this project does not use yet." };
@@ -198,7 +220,7 @@ export function planFailure(err: unknown): PlanFailure {
       const widened = typeof d.widened === "number" ? d.widened : null;
       return {
         title: "More people could reach these values than the admin approved",
-        body: `Since the allowance was approved, access to this project changed${widened ? ` (${widened} more ${widened === 1 ? "identity" : "identities"}, or wider access for some)` : ""}: more people or machines could reveal, use or sync the moved Secrets than the admin agreed to. Nothing was read. Ask an admin for a new allowance, so they approve who can reach them now.`,
+        body: `Since the allowance was approved, access to this project changed${widened ? ` (${widened} more ${widened === 1 ? "identity" : "identities"}, or wider access for some)` : ""}: more people or machines could reveal, use or sync the moved Secrets than the admin agreed to. No plan was staged. Ask an admin for a new allowance, so they approve who can reach them now.`,
         needsAdmin: true,
       };
     }
@@ -209,7 +231,12 @@ export function planFailure(err: unknown): PlanFailure {
         ? { title: "This allowance was revoked", body: "An admin revoked it. Ask an admin for a new one.", needsAdmin: true }
         : { title: "This allowance expired", body: "Allowances last 30 days. Ask an admin for a new one.", needsAdmin: true };
     case "PERMISSION_DENIED":
-      return { title: "You cannot plan this move", body: err.message };
+      return ctx.member
+        ? {
+            title: "You cannot plan this move",
+            body: `${err.message.replace(/\.$/, "")}. Planning with an allowance needs Move apps in (config.sync.import) on this project, granted on the project or the whole organization.`,
+          }
+        : { title: "You cannot plan this move", body: adminPlanNeeds(ctx.tier) };
     case "RESOURCE_NOT_FOUND":
       return { title: "Not found", body: err.message };
   }
@@ -222,6 +249,16 @@ function isMove(v: unknown): v is SyncMove {
 
 export type AllowanceState = ImportAllowance["state"];
 
+/**
+ * An allowance's state as of `now`: one the server listed open but whose
+ * expiry has passed since is expired, as the server would say on the next
+ * read. Every view derives it here, so the status, the counts and the
+ * actions agree.
+ */
+export function allowanceState(a: ImportAllowance, now: number): AllowanceState {
+  return a.state === "open" && Date.parse(a.expiresAt) <= now ? "expired" : a.state;
+}
+
 export const ALLOWANCE_STATE: Record<AllowanceState, { label: string; tone: "ok" | "muted" | "warn" | "error" }> = {
   open: { label: "Open", tone: "ok" },
   consumed: { label: "Used", tone: "muted" },
@@ -230,9 +267,15 @@ export const ALLOWANCE_STATE: Record<AllowanceState, { label: string; tone: "ok"
 };
 
 /** Open allowances first (soonest to expire first), then the rest newest first, as the server lists them. */
-export function sortAllowances(items: ImportAllowance[]): ImportAllowance[] {
-  const open = items.filter((a) => a.state === "open").sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt));
-  return [...open, ...items.filter((a) => a.state !== "open")];
+export function sortAllowances(items: ImportAllowance[], now: number = Date.now()): ImportAllowance[] {
+  const isOpen = (a: ImportAllowance) => allowanceState(a, now) === "open";
+  const open = items.filter(isOpen).sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt));
+  return [...open, ...items.filter((a) => !isOpen(a))];
+}
+
+/** How many allowances are open as of `now`. */
+export function openCount(items: ImportAllowance[], now: number): number {
+  return items.filter((a) => allowanceState(a, now) === "open").length;
 }
 
 /** "3 could reveal, 5 could use, 2 could manage its integration". */

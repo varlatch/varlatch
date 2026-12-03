@@ -105,8 +105,10 @@ fixes.
   the token come with how to make them readable: give the token Coolify's
   Read sensitive permission and replace the connection's credential. When
   nothing qualifies, or Coolify cannot be read or is not 4.7, the dialog
-  says so in words. Reviewing and handing a move over are not in the
-  dashboard yet.
+  says so in words, and a refused tier names the permissions needed on an
+  environment of that tier. Planning and new allowances need outbound
+  sync with Coolify on the installation. Reviewing and handing a move
+  over are not in the dashboard yet.
 - Import allowances: an organization admin allows a member to move one
   application into a project, from the project's Integrations tab or a
   Coolify connection's card on Connections, approving with a passkey (the
@@ -116,12 +118,19 @@ fixes.
   and an admin revokes an open one. A member holding "Move apps in" on the
   project sees its allowances and plans with one; a refusal because more
   people could now reach the values than were approved, or because the
-  allowance was used, revoked or expired, is explained.
+  allowance was used, revoked or expired, is explained; when nothing
+  qualifies, the member sees what was read. Sync permissions granted on
+  the project alone count as a member's: they plan through an allowance.
+- While the organization is frozen for an incident, a project's
+  Integrations tab and a planned move's page stay open: allowances are
+  listed and revoked, planning and new allowances wait for the freeze to
+  be lifted, and the integrations point to Connections.
 - Access: the new action `config.sync.import` reads "Move apps in" (group
   Sync), with a "Move apps in" preset (`project.read`, `environment.read`,
   `config.metadata.read`, `config.sync.import`). Chosen, or through a
   role holding it, on environments or a team's projects, the grant form
-  says the server refuses that scope and does not send it.
+  and the grant editor say the server refuses that scope and do not send
+  it.
 - The audit log describes `sync.platform_values_read`,
   `sync.move_planned`, `sync.import_allowance_created`,
   `sync.import_allowance_revoked` and `sync.import_allowance_consumed`.

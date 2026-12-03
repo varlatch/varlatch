@@ -1,98 +1,128 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownToLine, ShieldCheck } from "lucide-react";
 import type { Environment, ImportAllowance, PlatformConnection, Project } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { useViewScope } from "../../lib/orgView";
+import { useNow } from "../../lib/time";
 import { Button, Callout } from "../../components/ui";
 import { useIdentities } from "../access/shared";
+import { useMeta } from "../projects/hooks";
 import { useProjectPermissions } from "../projects/permissions";
 import { useFrozen } from "../security-controls/IncidentFreeze";
 import { AllowanceList } from "./AllowanceList";
 import { ImportAllowanceDialog, MoveInDialog } from "./MoveDialogs";
-import { moveKeys, planFailure } from "./model";
+import { MovePlanView } from "./MovePlanView";
+import { moveKeys, openCount, planFailure } from "./model";
 
 /** Where a planned move opens. */
 export function movePath(org: string, project: string, moveId: string): string {
   return `/o/${org}/p/${project}/moves/${encodeURIComponent(moveId)}`;
 }
 
+/** Whether this installation lets a move or an allowance be made now: outbound sync on, with Coolify. */
+export function useMovesWritable(): { known: boolean; writable: boolean } {
+  const meta = useMeta();
+  const capabilities = meta.data?.capabilities ?? [];
+  const adapters = (meta.data?.syncAdapters ?? []) as string[];
+  return { known: Boolean(meta.data), writable: capabilities.includes("sync.targets") && adapters.includes("coolify") };
+}
+
 /**
  * Moving an existing Coolify application into this project, on its
  * Integrations tab. Two ways in:
  *
- * - an admin (config.sync.manage on the organization and project.manage)
- *   plans a move of any application its Coolify Connections reach, and an
- *   Organization admin creates import allowances for members;
- * - a member holding config.sync.import plans the move an open allowance
- *   names, with the allowance alone.
+ * - someone with config.sync.manage on the whole organization (the server
+ *   lets them list its Connections; a grant on this project alone does not)
+ *   and project.manage plans a move of any application its Coolify
+ *   Connections reach, and an Organization admin creates import allowances
+ *   for members;
+ * - anyone else holding config.sync.import on the project plans the move
+ *   an open allowance names, with the allowance alone.
  *
  * Shown only once the server lists the project's allowances: that answer
- * says the server supports moves and the caller may see them.
+ * says the server supports moves and the caller may see them. Listing and
+ * revoking work while frozen and with sync off; planning and creating do
+ * not, so they are not offered then.
  */
 export function ProjectMoves({
   org,
   project,
   environments,
   connections,
+  authorityKnown = true,
 }: {
   org: string;
   project: Project;
   environments: Environment[];
-  /** The organization's connections, when the caller may list them. */
+  /**
+   * The organization's connections once the server listed them, which it
+   * does only for config.sync.manage on the whole organization; undefined
+   * otherwise (not allowed, not loaded, or failed).
+   */
   connections: PlatformConnection[] | undefined;
+  /** False while the connections list is still out: no path is offered until it settles. */
+  authorityKnown?: boolean;
 }) {
   const { api } = useSession();
   const scope = useViewScope();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const now = useNow(15_000);
   const perms = useProjectPermissions(org, project.slug);
   const frozen = useFrozen(org);
-  const mayManage = perms.canProject("config.sync.manage");
+  const installation = useMovesWritable();
+  // Organization-wide authority over Connections, as the server showed it.
+  const orgSync = connections !== undefined;
   const mayImport = perms.canProject("config.sync.import");
   const allowances = useQuery({
     queryKey: moveKeys.projectAllowances(org, project.slug),
     queryFn: ({ signal }) => api.listProjectImportAllowances(org, project.slug, { signal }),
-    enabled: !perms.isLoading && (mayManage || mayImport),
+    enabled: !perms.isLoading && (orgSync || mayImport),
     retry: false,
   });
   const coolify = (connections ?? []).filter((c) => c.platform === "coolify");
-  // An admin's path needs config.sync.manage on the organization (the
-  // server checks that scope) and project.manage; the environment's value
-  // permissions are checked by the server for the chosen tier.
-  const adminPath = mayManage && perms.canProject("project.manage");
+  const adminPath = orgSync && perms.canProject("project.manage");
   const hasCoolify = coolify.length > 0;
   const isOrgAdmin = perms.data?.role === "admin";
-  const canCreateAllowance = adminPath && hasCoolify && isOrgAdmin && !frozen;
+  const writable = installation.writable && !frozen;
+  const canCreateAllowance = adminPath && hasCoolify && isOrgAdmin && writable;
+  // Revoking needs config.sync.manage on the organization: the same authority.
+  const canRevoke = orgSync;
+  // An import holder without the admin's authority plans through an allowance.
   const memberPath = mayImport && !adminPath;
   const identities = useIdentities(isOrgAdmin ? org : undefined);
   const identityName = (id: string) => identities.data?.items.find((i) => i.id === id)?.name;
   const connectionName = (id: string) => connections?.find((c) => c.id === id)?.name;
   const [planning, setPlanning] = useState(false);
   const [allowing, setAllowing] = useState(false);
-  const [planFor, setPlanFor] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const open = (moveId: string, applicationLabel?: string) =>
     navigate(movePath(org, project.slug, moveId), { state: applicationLabel ? { applicationLabel } : null });
   const planWith = useMutation({
     mutationFn: (allowance: ImportAllowance) => api.planMove(org, project.slug, { allowanceId: allowance.id }),
-    onMutate: (allowance) => setPlanFor(allowance.id),
     onSuccess: (move) => {
-      if (!scope.alive) return;
-      if (move.id) {
-        qc.setQueryData(moveKeys.move(org, project.slug, move.id), move);
-        open(move.id);
-      }
+      if (move.id) qc.setQueryData(moveKeys.move(org, project.slug, move.id), move);
+      // Left the tab, or the view ended, while it was out: the plan stays on the server; nothing opens.
+      if (!scope.alive || !mounted.current || !move.id) return;
+      open(move.id);
     },
     onError: () => void qc.invalidateQueries({ queryKey: moveKeys.projectAllowances(org, project.slug) }),
   });
-  const memberFailure = planWith.error ? planFailure(planWith.error) : null;
+  const memberFailure = planWith.error ? planFailure(planWith.error, { member: true }) : null;
 
-  if (!allowances.isSuccess) return null;
+  if (!allowances.isSuccess || !authorityKnown) return null;
   const items = allowances.data.items;
-  const openItems = items.filter((a) => a.state === "open");
+  const openItems = openCount(items, now);
 
   return (
     <section className="rounded-xl border border-bd bg-raised p-5" aria-label="Move an app in" data-testid="project-moves">
@@ -106,7 +136,7 @@ export function ProjectMoves({
             reads the application once and changes nothing.
           </p>
         </div>
-        {!frozen && (
+        {writable && (
           <div className="flex shrink-0 items-center gap-2">
             {canCreateAllowance && (
               <Button variant="secondary" icon={<ShieldCheck size={15} />} data-testid="new-import-allowance" onClick={() => setAllowing(true)}>
@@ -122,7 +152,7 @@ export function ProjectMoves({
         )}
       </div>
 
-      {adminPath && !hasCoolify && connections !== undefined && (
+      {adminPath && !hasCoolify && (
         <p className="mt-3 text-[13px] text-muted" data-testid="moves-no-coolify">
           Moving an app in reads it through a Coolify connection.{" "}
           <Link to={`/o/${org}/connections`} className="font-medium text-fg underline-offset-2 hover:underline">
@@ -132,21 +162,32 @@ export function ProjectMoves({
         </p>
       )}
 
-      {frozen && (
+      {frozen ? (
         <Callout tone="warn" className="mt-4" data-testid="moves-frozen">
-          Frozen for an incident: moves and new allowances wait until the freeze is lifted. Allowances can still be revoked.
+          Frozen for an incident: moves and new allowances wait until the freeze is lifted. Allowances can still be listed and revoked.
         </Callout>
+      ) : (
+        installation.known &&
+        !installation.writable && (
+          <Callout tone="warn" className="mt-4" data-testid="moves-sync-off">
+            Outbound sync with Coolify is off on this installation: moves and new allowances wait until an operator turns it on. Allowances can
+            still be listed and revoked.
+          </Callout>
+        )
       )}
 
       {memberFailure && (
-        <Callout tone="danger" className="mt-4" title={memberFailure.title} data-testid="member-plan-error">
-          {memberFailure.body}
-        </Callout>
+        <div className="mt-4 space-y-4">
+          <Callout tone={memberFailure.move ? "warn" : "danger"} title={memberFailure.title} data-testid="member-plan-error">
+            {memberFailure.body}
+          </Callout>
+          {memberFailure.move && <MovePlanView move={memberFailure.move} org={org} staged={false} />}
+        </div>
       )}
 
       <div className="mt-4">
         <h3 className="mb-2 text-[13px] font-semibold text-fg">
-          Import allowances{openItems.length > 0 ? ` (${openItems.length} open)` : ""}
+          Import allowances{openItems > 0 ? ` (${openItems} open)` : ""}
         </h3>
         {items.length === 0 ? (
           <p className="text-[13px] text-muted" data-testid="allowances-empty">
@@ -163,19 +204,19 @@ export function ProjectMoves({
             connectionName={connectionName}
             showConnection
             identityName={identityName}
-            canRevoke={mayManage}
-            onPlan={memberPath && !frozen ? (a) => planWith.mutate(a) : undefined}
-            planningId={planWith.isPending ? planFor : null}
+            canRevoke={canRevoke}
+            onPlan={memberPath && writable ? (a) => planWith.mutate(a) : undefined}
+            planningId={planWith.isPending ? (planWith.variables?.id ?? null) : null}
           />
         )}
-        {memberPath && openItems.length > 0 && (
+        {memberPath && openItems > 0 && (
           <p className="mt-2 text-xs text-muted">
             Planning reads the application with the allowance's Connection and shows what can be taken over. It does not use the allowance up.
           </p>
         )}
       </div>
 
-      {planning && (
+      {planning && writable && (
         <MoveInDialog
           org={org}
           project={project.slug}
@@ -188,7 +229,7 @@ export function ProjectMoves({
           }}
         />
       )}
-      {allowing && (
+      {allowing && writable && (
         <ImportAllowanceDialog
           org={org}
           projects={[project]}

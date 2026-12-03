@@ -239,7 +239,8 @@ export function ConnectionsPage() {
           connection={allowancesConnection}
           items={allowances.get(allowancesConnection.id) ?? []}
           environmentNamesOf={(slug) => [...envs.byId.values()].filter((r) => r.project.slug === slug).map((r) => r.environment.name)}
-          canCreate={isOrgAdmin && syncEnabled && !frozen}
+          // Creating one is refused with sync off or the Coolify adapter disabled; listing and revoking are not.
+          canCreate={isOrgAdmin && syncEnabled && adapters.includes("coolify") && !frozen}
           onClose={() => setAllowancesOf(null)}
         />
       )}

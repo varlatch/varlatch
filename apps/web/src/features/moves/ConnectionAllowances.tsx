@@ -10,7 +10,8 @@ import { useIdentities } from "../access/shared";
 import { useProjects } from "../projects/hooks";
 import { AllowanceList } from "./AllowanceList";
 import { ImportAllowanceDialog } from "./MoveDialogs";
-import { moveKeys } from "./model";
+import { moveKeys, openCount } from "./model";
+import { useNow } from "../../lib/time";
 
 /**
  * The import allowances of each Coolify Connection, by Connection ID. A
@@ -43,7 +44,7 @@ export function useConnectionAllowances(org: string, connections: PlatformConnec
 
 /** One line on a Coolify Connection's card: its open import allowances. */
 export function ConnectionAllowancesLine({ items, onOpen, connectionId }: { items: ImportAllowance[]; onOpen: () => void; connectionId: string }) {
-  const open = items.filter((a) => a.state === "open").length;
+  const open = openCount(items, useNow(15_000));
   return (
     <button
       type="button"

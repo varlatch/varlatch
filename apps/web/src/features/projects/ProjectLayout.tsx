@@ -13,6 +13,7 @@ import { PageHeader, Tabs } from "../../components/PageHeader";
 import { FullPageLoading } from "../../shell/AuthScreens";
 import { errorMessage } from "../../shell/Shell";
 import { projectPermissionsKey } from "../security-controls/keys";
+import { useFrozen } from "../security-controls/IncidentFreeze";
 import { NewEnvironmentDialog } from "./NewEnvironmentDialog";
 import { useDeleteProject } from "./deleteProject";
 import { environmentCreationAccess, useProjectPermissions } from "./permissions";
@@ -54,6 +55,9 @@ export function ProjectLayout() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [newEnvOpen, setNewEnvOpen] = useState(false);
+  // Frozen: only the Integrations tab and planned moves open (for import
+  // allowances); the header's changes are refused, so none is offered.
+  const frozen = useFrozen(org);
 
   if (isLoading || envs.isLoading) return <FullPageLoading />;
   if (!project) {
@@ -88,7 +92,7 @@ export function ProjectLayout() {
     }
   };
   const { canCreateRoot: canManageProject, manageableParentIds, canCreateEnv } = environmentCreationAccess(perms, environments);
-  const menu: MenuItem[] = [
+  const menu: MenuItem[] = frozen ? [] : [
     ...(canCreateEnv
       ? [
           {

@@ -10,7 +10,7 @@ import { useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { KIND_LABEL } from "../access/model";
-import { ALLOWANCE_STATE, audienceSummary, moveKeys, sortAllowances } from "./model";
+import { ALLOWANCE_STATE, allowanceState, audienceSummary, moveKeys, sortAllowances } from "./model";
 
 type Access = "always" | "tailnet" | null;
 
@@ -49,11 +49,13 @@ export function AllowanceList({
   canRevoke: boolean;
   /** Plan the move an open allowance allows (a member's path). */
   onPlan?: ((allowance: ImportAllowance) => void) | undefined;
+  /** The allowance a plan is out for: every plan button waits for it. */
   planningId?: string | null | undefined;
   "data-testid"?: string;
 }) {
-  const now = useNow();
-  const sorted = sortAllowances(items);
+  // Ticks, so an allowance whose expiry passes while the page is open stops looking open.
+  const now = useNow(15_000);
+  const sorted = sortAllowances(items, now);
   return (
     <ul className="divide-y divide-bd rounded-lg border border-bd" data-testid={testId}>
       {sorted.map((a) => (
@@ -69,6 +71,7 @@ export function AllowanceList({
           canRevoke={canRevoke}
           onPlan={onPlan}
           planning={planningId === a.id}
+          busy={Boolean(planningId)}
           now={now}
         />
       ))}
@@ -87,6 +90,7 @@ function AllowanceRow({
   canRevoke,
   onPlan,
   planning,
+  busy,
   now,
 }: {
   org: string;
@@ -99,6 +103,7 @@ function AllowanceRow({
   canRevoke: boolean;
   onPlan: ((allowance: ImportAllowance) => void) | undefined;
   planning: boolean;
+  busy: boolean;
   now: number;
 }) {
   const { api } = useSession();
@@ -106,8 +111,9 @@ function AllowanceRow({
   const confirm = useConfirm();
   const toast = useToast();
   const [showAudience, setShowAudience] = useState(false);
-  const state = ALLOWANCE_STATE[a.state] ?? { label: a.state, tone: "muted" as const };
-  const open = a.state === "open";
+  const current = allowanceState(a, now);
+  const state = ALLOWANCE_STATE[current] ?? { label: current, tone: "muted" as const };
+  const open = current === "open";
   const revoke = useMutation({
     mutationFn: () => api.revokeImportAllowance(org, project?.slug ?? a.projectId, a.id),
     onSuccess: () => {
@@ -130,15 +136,15 @@ function AllowanceRow({
   };
   const identities = a.audience.identities ?? [];
   const when =
-    a.state === "open"
+    current === "open"
       ? `expires ${timeUntil(a.expiresAt, now)} (${formatDate(a.expiresAt)})`
-      : a.state === "consumed"
+      : current === "consumed"
         ? `used ${timeAgo(a.consumedAt, now)}`
-        : a.state === "revoked"
+        : current === "revoked"
           ? `revoked ${timeAgo(a.revokedAt, now)}`
           : `expired ${formatDate(a.expiresAt)}`;
   return (
-    <li className="px-4 py-3" data-allowance={a.id} data-state={a.state}>
+    <li className="px-4 py-3" data-allowance={a.id} data-state={current}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Status tone={state.tone}>{state.label}</Status>
         <span className="inline-flex min-w-0 items-center gap-1.5 text-[13px]">
@@ -153,7 +159,7 @@ function AllowanceRow({
         <span className="flex-1" />
         <span className={cn("text-xs", open ? "text-fg" : "text-muted")}>{when}</span>
         {open && onPlan && (
-          <Button size="sm" variant="primary" data-testid={`plan-with-${a.id}`} loading={planning} onClick={() => onPlan(a)}>
+          <Button size="sm" variant="primary" data-testid={`plan-with-${a.id}`} loading={planning} disabled={busy && !planning} onClick={() => onPlan(a)}>
             Plan this move
           </Button>
         )}

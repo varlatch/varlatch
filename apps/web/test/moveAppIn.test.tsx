@@ -15,7 +15,8 @@ import type { Environment, ImportAllowance, PlatformConnection, Project, Project
 
 const fake = vi.hoisted(() => ({
   api: {} as Record<string, ReturnType<typeof vi.fn>>,
-  capabilities: ["projects.permissions", "organizations.incident-freeze", "organizations.permissions"] as string[],
+  capabilities: [] as string[],
+  adapters: [] as string[],
   confirm: true,
   projectContext: undefined as unknown,
 }));
@@ -64,7 +65,7 @@ vi.mock("../src/components/Drawer", () => ({
 vi.mock("../src/features/projects/hooks", async (original) => ({
   ...(await original<typeof import("../src/features/projects/hooks")>()),
   useCapability: (c: string) => fake.capabilities.includes(c),
-  useMeta: () => ({ data: { capabilities: fake.capabilities, syncAdapters: ["coolify"] }, isSuccess: true, isError: false }),
+  useMeta: () => ({ data: { capabilities: fake.capabilities, syncAdapters: fake.adapters }, isSuccess: true, isError: false }),
   useProjectContext: () => fake.projectContext,
 }));
 
@@ -73,7 +74,11 @@ import { ProjectMoves } from "../src/features/moves/ProjectMoves";
 import { MovePlanView } from "../src/features/moves/MovePlanView";
 import { MovePage } from "../src/features/moves/MovePage";
 import { ConnectionAllowancesDrawer, ConnectionAllowancesLine } from "../src/features/moves/ConnectionAllowances";
-import { audienceSummary, observedSummary, planFailure, splitRows, sortAllowances } from "../src/features/moves/model";
+import { allowanceState, audienceSummary, observedSummary, openCount, planFailure, splitRows, sortAllowances } from "../src/features/moves/model";
+import { allowanceFailure } from "../src/features/moves/MoveDialogs";
+import { useMoveDestination, type MoveDestinationState } from "../src/features/moves/MoveFields";
+import { ProjectIntegrations } from "../src/features/projects/ProjectIntegrations";
+import { FreezeGate } from "../src/features/security-controls/IncidentFreeze";
 import { ACTION_INFO, permissionPhrase, refusesImportScope } from "../src/features/access/model";
 import { ALL_ACTIONS, PRESETS } from "../src/features/access/shared";
 
@@ -120,6 +125,7 @@ const perms = (role: ProjectPermissions["role"], actions: ProjectPermissions["ac
   environments: [],
 });
 
+const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
 const audience = (identities?: NonNullable<ImportAllowance["audience"]["identities"]>): ImportAllowance["audience"] => ({
   reveal: 2,
   use: 3,
@@ -137,7 +143,8 @@ const allowance = (over: Partial<ImportAllowance> = {}): ImportAllowance => ({
   environmentTier: "production",
   createdBy: "idn_admin",
   createdAt: "2026-12-01T00:00:00.000Z",
-  expiresAt: "2026-12-31T00:00:00.000Z",
+  // Relative to the clock: an allowance past its expiry reads as expired.
+  expiresAt: inDays(20),
   consumedByMove: null,
   consumedAt: null,
   revokedAt: null,
@@ -216,11 +223,14 @@ const type = async (id: string, value: string) => {
   await flush();
 };
 
-function moves(connections: PlatformConnection[] | undefined = [COOLIFY]) {
-  return <ProjectMoves org="acme" project={PROJECT} environments={ENVS} connections={connections} />;
+/** `null`: the organization's connections did not list (no org-wide config.sync.manage). */
+function moves(connections: PlatformConnection[] | null = [COOLIFY]) {
+  return <ProjectMoves org="acme" project={PROJECT} environments={ENVS} connections={connections ?? undefined} />;
 }
 
 beforeEach(() => {
+  fake.capabilities = ["projects.permissions", "organizations.incident-freeze", "organizations.permissions", "sync.targets"];
+  fake.adapters = ["coolify"];
   fake.confirm = true;
   fake.projectContext = { org: "acme", project: PROJECT, environments: ENVS };
   fake.api = {
@@ -300,8 +310,8 @@ describe("the move model", () => {
   it("lists open allowances first, soonest to expire first, and summarizes an approved audience", () => {
     const items = [
       allowance({ id: "a", state: "consumed" }),
-      allowance({ id: "b", expiresAt: "2026-12-30T00:00:00.000Z" }),
-      allowance({ id: "c", expiresAt: "2026-12-10T00:00:00.000Z" }),
+      allowance({ id: "b", expiresAt: inDays(25) }),
+      allowance({ id: "c", expiresAt: inDays(5) }),
     ];
     expect(sortAllowances(items).map((a) => a.id)).toEqual(["c", "b", "a"]);
     expect(audienceSummary(audience())).toBe("2 could reveal, 3 could use, 1 could manage its integration, 1 of them only while a tailnet requirement holds");
@@ -362,7 +372,7 @@ describe("Move an app in, on the project", () => {
       items: [allowance(), allowance({ id: "sia_old", state: "consumed", consumedAt: "2026-12-02T00:00:00.000Z" })],
       nextCursor: null,
     }));
-    await mount(moves(undefined));
+    await mount(moves(null));
     expect(all("move-app-in")).toEqual([]);
     expect(all("new-import-allowance")).toEqual([]);
     expect(all("revoke-allowance-sia_1")).toEqual([]);
@@ -377,7 +387,7 @@ describe("Move an app in, on the project", () => {
     fake.api.planMove = vi.fn(async () => {
       throw new VarlatchApiError(409, { code: "ALLOWANCE_AUDIENCE_CHANGED", message: "x", requestId: "req", details: { reason: "audience-wider", widened: 1 } });
     });
-    await mount(moves(undefined));
+    await mount(moves(null));
     await click("plan-with-sia_1");
     expect(text(one("member-plan-error"))).toMatch(/more people or machines could reveal, use or sync/);
     expect(text(one("member-plan-error"))).toMatch(/Ask an admin for a new allowance/);
@@ -386,13 +396,13 @@ describe("Move an app in, on the project", () => {
   it("tells a member without allowances to ask an admin", async () => {
     fake.api.myProjectPermissions = vi.fn(async () => perms("member", ["project.read", "config.sync.import"]));
     fake.api.listProjectImportAllowances = vi.fn(async () => ({ items: [], nextCursor: null }));
-    await mount(moves(undefined));
+    await mount(moves(null));
     expect(text(one("allowances-empty"))).toMatch(/An admin creates one/);
   });
 
   it("is not shown, and not asked for, without either permission", async () => {
     fake.api.myProjectPermissions = vi.fn(async () => perms("member", ["project.read"]));
-    await mount(moves(undefined));
+    await mount(moves(null));
     expect(all("project-moves")).toEqual([]);
     expect(fake.api.listProjectImportAllowances).not.toHaveBeenCalled();
   });
@@ -530,5 +540,316 @@ describe("a planned move's page", () => {
     });
     await mount(<div />, "/o/acme/p/api/moves/smv_gone", <MovePage />);
     expect(text(one("move-not-found"))).toMatch(/kept for 30 days/);
+  });
+});
+
+const MEMBER_ACTIONS: ProjectPermissions["actions"] = ["project.read", "config.sync.import"];
+const denied = (details?: Record<string, unknown>) =>
+  new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "Permission denied", requestId: "req", ...(details ? { details } : {}) });
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+const buttonNamed = (name: string) => root.root.findAll((n) => n.type === "button" && text(n) === name)[0]!;
+
+describe("whose authority a move uses", () => {
+  it("treats sync permissions granted on this project alone as a member's: an allowance's plan, no admin path, no revoke", async () => {
+    fake.api.myProjectPermissions = vi.fn(async () => perms("member", ADMIN_ACTIONS));
+    // The organization's connections did not list: no org-wide config.sync.manage.
+    await mount(moves(null));
+    expect(all("move-app-in")).toEqual([]);
+    expect(all("new-import-allowance")).toEqual([]);
+    expect(all("moves-no-coolify")).toEqual([]);
+    expect(all("revoke-allowance-sia_1")).toEqual([]);
+    expect(all("plan-with-sia_1")).toHaveLength(1);
+  });
+
+  it("offers no path until the organization's connections answered", async () => {
+    await mount(<ProjectMoves org="acme" project={PROJECT} environments={ENVS} connections={undefined} authorityKnown={false} />);
+    expect(all("project-moves")).toEqual([]);
+  });
+
+  it("names what a plan needs on an environment of the requested tier, and what an allowance needs", () => {
+    expect(planFailure(denied(), { tier: "staging" }).body).toMatch(/config\.sync\.manage on the whole organization.*an environment of the staging tier/);
+    expect(planFailure(denied(), { member: true }).body).toMatch(/Move apps in \(config\.sync\.import\) on this project/);
+    expect(allowanceFailure(denied(), "production")).toMatch(/an environment of the production tier/);
+    expect(allowanceFailure(denied({ reason: "admin-only" }), "production")).toMatch(/Only an organization admin/);
+    expect(allowanceFailure(denied({ reason: "dashboard-only" }), "production")).toMatch(/dashboard session/);
+  });
+
+  it("explains an admin's refused tier in the dialog, for the tier the request named", async () => {
+    fake.api.planMove = vi.fn(async () => {
+      throw denied();
+    });
+    await mount(moves());
+    await click("move-app-in");
+    await type("move-application", "k4s8w0c0o4kw");
+    await type("move-environment-name", "production");
+    await click("move-plan-submit");
+    expect(text(one("move-plan-error"))).toMatch(/an environment of the production tier in this project/);
+  });
+});
+
+describe("with outbound sync off, or no Coolify adapter", () => {
+  const cases: [string, () => void][] = [
+    ["sync off", () => void (fake.capabilities = fake.capabilities.filter((c) => c !== "sync.targets"))],
+    ["no Coolify adapter", () => void (fake.adapters = ["github-actions"])],
+  ];
+  for (const [what, setup] of cases) {
+    it(`${what}: offers an admin neither a plan nor an allowance, and still lists and revokes`, async () => {
+      setup();
+      await mount(moves());
+      expect(all("moves-sync-off")).toHaveLength(1);
+      expect(all("move-app-in")).toEqual([]);
+      expect(all("new-import-allowance")).toEqual([]);
+      expect(all("revoke-allowance-sia_1")).toHaveLength(1);
+    });
+
+    it(`${what}: shows a member the allowance without a plan button`, async () => {
+      setup();
+      fake.api.myProjectPermissions = vi.fn(async () => perms("member", MEMBER_ACTIONS));
+      await mount(moves(null));
+      expect(all("moves-sync-off")).toHaveLength(1);
+      expect(root.root.findAll((n) => n.props["data-allowance"] === "sia_1" && typeof n.type === "string")).toHaveLength(1);
+      expect(all("plan-with-sia_1")).toEqual([]);
+    });
+  }
+});
+
+describe("a member's refused plan", () => {
+  beforeEach(() => {
+    fake.api.myProjectPermissions = vi.fn(async () => perms("member", MEMBER_ACTIONS));
+  });
+
+  it("shows what was read when nothing qualifies, says nothing was staged, and who can fix the credential", async () => {
+    fake.api.planMove = vi.fn(async () => {
+      throw new VarlatchApiError(422, {
+        code: "VALIDATION_FAILED",
+        message: "Nothing in this application can be moved in",
+        requestId: "req",
+        details: { reason: "nothing-to-adopt", move: { ...MOVE, id: undefined, adoptable: 0, rows: MOVE.rows.filter((r) => r.outcome === "excluded") } },
+      });
+    });
+    await mount(moves(null));
+    await click("plan-with-sia_1");
+    const callout = text(one("member-plan-error"));
+    expect(callout).toMatch(/no plan was staged and the allowance is still open/);
+    expect(callout).toMatch(/Ask an admin to give the token that permission/);
+    expect(text(one("move-excluded"))).toContain("STRIPE_KEY");
+    expect(text(one("move-withheld"))).toMatch(/ask an admin to replace/);
+    expect(all("move-next-step")).toEqual([]);
+    expect(all("landed-on-move")).toEqual([]);
+  });
+
+  it("says a wider audience staged no plan", () => {
+    const wider = planFailure(
+      new VarlatchApiError(409, { code: "ALLOWANCE_AUDIENCE_CHANGED", message: "x", requestId: "req", details: { reason: "audience-wider", widened: 1 } }),
+      { member: true },
+    );
+    expect(wider.body).toMatch(/No plan was staged/);
+    expect(wider.body).not.toMatch(/Nothing was read/);
+  });
+
+  it("says an admin can fix a credential the platform refused", () => {
+    const read = planFailure(
+      new VarlatchApiError(422, {
+        code: "VALIDATION_FAILED",
+        message: "Coolify refused the token.",
+        requestId: "req",
+        details: { reason: "platform-read-failed", step: "envs", readReason: "token-rejected" },
+      }),
+      { member: true },
+    );
+    expect(read.body).toMatch(/An admin of this organization can fix it\.$/);
+  });
+});
+
+describe("a plan that is out", () => {
+  it("holds the other allowances' plan buttons until it answers", async () => {
+    fake.api.myProjectPermissions = vi.fn(async () => perms("member", MEMBER_ACTIONS));
+    fake.api.listProjectImportAllowances = vi.fn(async () => ({ items: [allowance(), allowance({ id: "sia_2", expiresAt: inDays(10) })], nextCursor: null }));
+    const pending = deferred<SyncMove>();
+    fake.api.planMove = vi.fn(() => pending.promise);
+    await mount(moves(null));
+    await click("plan-with-sia_1");
+    expect(one("plan-with-sia_1").props.loading).toBe(true);
+    expect(one("plan-with-sia_2").props.disabled).toBe(true);
+    await act(async () => pending.resolve(MOVE));
+    await flush();
+    expect(all("landed-on-move")).toHaveLength(1);
+  });
+
+  it("opens nothing once a member left the tab before it answered", async () => {
+    fake.api.myProjectPermissions = vi.fn(async () => perms("member", MEMBER_ACTIONS));
+    const pending = deferred<SyncMove>();
+    fake.api.planMove = vi.fn(() => pending.promise);
+    let leave!: () => void;
+    function Tab({ children }: { children: React.ReactNode }) {
+      const [shown, setShown] = React.useState(true);
+      leave = () => setShown(false);
+      return shown ? <>{children}</> : <p data-testid="elsewhere" />;
+    }
+    await mount(<Tab>{moves(null)}</Tab>);
+    await click("plan-with-sia_1");
+    await act(async () => leave());
+    await act(async () => pending.resolve(MOVE));
+    await flush();
+    expect(all("elsewhere")).toHaveLength(1);
+    expect(all("landed-on-move")).toEqual([]);
+  });
+
+  it("holds an admin's fields while it is out, and opens nothing once the dialog closed", async () => {
+    const pending = deferred<SyncMove>();
+    fake.api.planMove = vi.fn(() => pending.promise);
+    await mount(moves());
+    await click("move-app-in");
+    await type("move-application", "k4s8w0c0o4kw");
+    await type("move-environment-name", "production");
+    await click("move-plan-submit");
+    expect(all("move-fields")[0]!.props.disabled).toBe(true);
+    await act(async () => buttonNamed("Cancel").props.onClick());
+    expect(all("move-in-dialog")).toEqual([]);
+    await act(async () => pending.resolve(MOVE));
+    await flush();
+    expect(all("landed-on-move")).toEqual([]);
+    expect(fake.api.planMove).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the application when a refresh drops the connection it was picked on", async () => {
+    const OTHER = { ...COOLIFY, id: "pcn_d", name: "staging coolify" } as PlatformConnection;
+    let state!: MoveDestinationState;
+    let setConnections!: (c: PlatformConnection[]) => void;
+    function Harness() {
+      const [connections, set] = React.useState<PlatformConnection[]>([COOLIFY, OTHER]);
+      setConnections = set;
+      state = useMoveDestination(connections);
+      return null;
+    }
+    await mount(<Harness />);
+    await act(async () => state.setConnectionId("pcn_d"));
+    await act(async () => state.setApplicationUuid("k4s8w0c0o4kw"));
+    await act(async () => state.setEnvironmentName("production"));
+    expect(state.value).toMatchObject({ connectionId: "pcn_d", applicationUuid: "k4s8w0c0o4kw" });
+    expect(state.valid).toBe(true);
+    await act(async () => setConnections([COOLIFY]));
+    expect(state.value).toMatchObject({ connectionId: "pcn_c", applicationUuid: "" });
+    expect(state.applicationInput).toBe("");
+    expect(state.valid).toBe(false);
+  });
+});
+
+describe("an allowance past its expiry", () => {
+  const stale = () => allowance({ expiresAt: inDays(-1) });
+
+  it("reads as expired everywhere, whatever state the list gave", async () => {
+    expect(allowanceState(stale(), Date.now())).toBe("expired");
+    expect(openCount([stale(), allowance({ id: "sia_2" })], Date.now())).toBe(1);
+    expect(sortAllowances([stale(), allowance({ id: "sia_2" })]).map((a) => a.id)).toEqual(["sia_2", "sia_1"]);
+
+    fake.api.myProjectPermissions = vi.fn(async () => perms("member", MEMBER_ACTIONS));
+    fake.api.listProjectImportAllowances = vi.fn(async () => ({ items: [stale()], nextCursor: null }));
+    await mount(moves(null));
+    const row = root.root.find((n) => n.props["data-allowance"] === "sia_1" && typeof n.type === "string");
+    expect(row.props["data-state"]).toBe("expired");
+    expect(text(row)).toContain("Expired");
+    expect(all("plan-with-sia_1")).toEqual([]);
+    expect(text(one("project-moves"))).not.toMatch(/open\)/);
+  });
+
+  it("offers an admin no revoke, and the Connection's card counts it as past", async () => {
+    fake.api.listProjectImportAllowances = vi.fn(async () => ({ items: [stale()], nextCursor: null }));
+    await mount(moves());
+    expect(all("revoke-allowance-sia_1")).toEqual([]);
+    await act(async () => root.unmount());
+    await mount(<ConnectionAllowancesLine connectionId="pcn_c" items={[stale()]} onOpen={() => {}} />);
+    expect(text(one("connection-allowances-pcn_c"))).toMatch(/No open import allowance, 1 past/);
+  });
+});
+
+describe("the move fields' labels", () => {
+  it("tie each label and its help or error text to its control", async () => {
+    await mount(moves());
+    await click("move-app-in");
+    const control = (testId: string) => root.root.find((n) => typeof n.type === "string" && n.props["data-testid"] === testId);
+    const labelFor = (id: string) => root.root.find((n) => n.type === "label" && n.props.htmlFor === id);
+    const describedBy = (id: string) => root.root.find((n) => n.type === "p" && n.props.id === id);
+
+    const app = control("move-application");
+    expect(text(labelFor(app.props.id))).toBe("Application");
+    expect(text(describedBy(app.props["aria-describedby"]))).toMatch(/paste its UUID/);
+    const env = control("move-environment-name");
+    expect(text(labelFor(env.props.id))).toBe("New environment");
+    expect(text(describedBy(env.props["aria-describedby"]))).toMatch(/creates this root environment/);
+    const tier = control("move-environment-tier-trigger");
+    expect(text(labelFor(tier.props.id))).toBe("Tier");
+    expect(text(describedBy(tier.props["aria-describedby"]))).toMatch(/Decides who can read the values/);
+
+    await type("move-application", "not a uuid!");
+    expect(text(describedBy(control("move-application").props["aria-describedby"]))).toMatch(/does not look like a Coolify application UUID/);
+  });
+});
+
+describe("while frozen, through the freeze gate", () => {
+  beforeEach(() => {
+    fake.api.incidentFreeze = vi.fn(async () => ({
+      freeze: {
+        id: "ofz_1",
+        frozenAt: "2026-12-03T10:00:00.000Z",
+        frozenBy: { id: "idn_admin", name: "Ada" },
+        reason: "A token leaked",
+        liftedAt: null,
+        liftedBy: null,
+        liftMethod: null,
+      },
+      resumingTargets: null,
+      history: [],
+    }));
+    fake.api.listOrgSyncTargets = vi.fn(async () => ({ items: [], nextCursor: null }));
+    fake.api.listPlatformConnections = vi.fn(async () => ({ items: [COOLIFY], nextCursor: null }));
+    fake.api.getMove = vi.fn(async () => MOVE);
+  });
+
+  it("opens the project's Integrations tab with its allowances, and offers no plan or new allowance", async () => {
+    await mount(
+      <FreezeGate org="acme">
+        <ProjectIntegrations />
+      </FreezeGate>,
+    );
+    expect(text(one("incident-freeze-banner"))).not.toContain("This page is not available");
+    expect(all("project-moves")).toHaveLength(1);
+    expect(all("moves-frozen")).toHaveLength(1);
+    expect(all("project-integrations-frozen")).toHaveLength(1);
+    expect(all("move-app-in")).toEqual([]);
+    expect(all("new-import-allowance")).toEqual([]);
+    expect(all("revoke-allowance-sia_1")).toHaveLength(1);
+  });
+
+  it("opens a member's tab without a plan button", async () => {
+    fake.api.myProjectPermissions = vi.fn(async () => perms("member", MEMBER_ACTIONS));
+    fake.api.listOrgSyncTargets = vi.fn(async () => {
+      throw denied();
+    });
+    await mount(
+      <FreezeGate org="acme">
+        <ProjectIntegrations />
+      </FreezeGate>,
+    );
+    expect(all("project-moves")).toHaveLength(1);
+    expect(all("plan-with-sia_1")).toEqual([]);
+  });
+
+  it("opens a saved move's page", async () => {
+    await mount(
+      <div />,
+      "/o/acme/p/api/moves/smv_1",
+      <FreezeGate org="acme">
+        <MovePage />
+      </FreezeGate>,
+    );
+    expect(all("incident-freeze-banner")).toHaveLength(1);
+    expect(text(one("move-adoptable"))).toContain("GITHUB_TOKEN");
   });
 });

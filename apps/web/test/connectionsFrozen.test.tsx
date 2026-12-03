@@ -13,7 +13,11 @@ import type { IncidentFreeze } from "@varlatch/sdk";
  * credential changes.
  */
 
-const fake = vi.hoisted(() => ({ api: {} as Record<string, (...args: never[]) => unknown> }));
+const fake = vi.hoisted(() => ({
+  api: {} as Record<string, (...args: never[]) => unknown>,
+  capabilities: [] as string[],
+  adapters: [] as string[],
+}));
 vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("window", { setInterval: globalThis.setInterval.bind(globalThis), clearInterval: globalThis.clearInterval.bind(globalThis) });
@@ -23,12 +27,22 @@ vi.mock("../src/lib/realtime", () => ({ useOrgRealtime: () => undefined }));
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => String(err) }));
 vi.mock("../src/components/Toast", () => ({ useToast: () => ({ success: () => {}, error: () => {} }) }));
 vi.mock("../src/components/Dialog", () => ({ Dialog: () => null, useConfirm: () => async () => false }));
+vi.mock("../src/components/Drawer", () => ({
+  Drawer: ({ open, children, footer, "data-testid": id }: { open: boolean; children: React.ReactNode; footer?: React.ReactNode; "data-testid"?: string }) =>
+    open ? (
+      <div data-testid={id}>
+        {children}
+        {footer}
+      </div>
+    ) : null,
+}));
 vi.mock("../src/components/PageHeader", () => ({
   PageHeader: ({ actions }: { actions?: React.ReactNode }) => <header data-testid="page-header">{actions}</header>,
 }));
 vi.mock("../src/features/projects/hooks", () => ({
   useOrgName: () => "Acme",
-  useMeta: () => ({ data: { capabilities: ["sync.targets", "organizations.incident-freeze"], syncAdapters: ["github-actions", "coolify"] } }),
+  useMeta: () => ({ data: { capabilities: fake.capabilities, syncAdapters: fake.adapters } }),
+  useProjects: () => ({ data: { items: [] } }),
   useCapability: () => true,
   keys: { orgSyncTargets: (org: string) => ["org-sync-targets", org] },
 }));
@@ -80,6 +94,8 @@ const menuItems = () => (all(`connection-menu-${CONNECTION.id}`)[0]!.props.items
 let open: IncidentFreeze | null;
 beforeEach(() => {
   open = null;
+  fake.capabilities = ["sync.targets", "organizations.incident-freeze"];
+  fake.adapters = ["github-actions", "coolify"];
   fake.api = {
     incidentFreeze: async () => ({ freeze: open, resumingTargets: null, history: [] }),
     listPlatformConnections: async () => ({ items: [CONNECTION], nextCursor: null }),
@@ -104,4 +120,38 @@ describe("the Connections page", () => {
     expect(all("new-connection")).toEqual([]);
     expect(menuItems()).toEqual([`revoke-connection-${CONNECTION.id}`]);
   });
+});
+
+describe("import allowances on a Coolify connection", () => {
+  beforeEach(() => {
+    fake.capabilities = [...fake.capabilities, "organizations.permissions"];
+    fake.api.myOrganizationPermissions = async () => ({ organizationId: "org_a", role: "admin", actions: [] });
+    fake.api.listIdentities = async () => ({ items: [], nextCursor: null });
+    fake.api.listConnectionImportAllowances = async () => ({ items: [], nextCursor: null });
+  });
+  const openDrawer = async () => {
+    await act(async () => (all(`connection-allowances-${CONNECTION.id}`)[0]!.props.onClick as () => void)());
+  };
+
+  it("lets an Organization admin create one with outbound sync to Coolify on", async () => {
+    await mount();
+    await openDrawer();
+    expect(all("connection-allowances-drawer").length).toBeGreaterThan(0);
+    expect(all("connection-new-allowance").length).toBeGreaterThan(0);
+  });
+
+  const off: [string, () => void][] = [
+    ["sync off", () => void (fake.capabilities = fake.capabilities.filter((c) => c !== "sync.targets"))],
+    ["no Coolify adapter", () => void (fake.adapters = ["github-actions"])],
+    ["frozen", () => void (open = FREEZE)],
+  ];
+  for (const [what, setup] of off) {
+    it(`${what}: still lists them, and offers no new one`, async () => {
+      setup();
+      await mount();
+      await openDrawer();
+      expect(all("connection-allowances-empty").length).toBeGreaterThan(0);
+      expect(all("connection-new-allowance")).toEqual([]);
+    });
+  }
 });

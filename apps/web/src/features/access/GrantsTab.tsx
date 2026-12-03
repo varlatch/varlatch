@@ -260,12 +260,7 @@ export function GrantsTab({ org }: { org: string }) {
             {projectEnvs.length === 0 && <span className="text-[13px] text-muted">This project has no environments yet.</span>}
           </div>
         )}
-        {importScopeRefused && (
-          <p className="mt-3 text-[13px] text-warn" data-testid="grant-import-scope">
-            Move apps in is granted on the whole organization or on all environments of a project, since a move creates its environment.
-            Choose one of those, or leave Move apps in out.
-          </p>
-        )}
+        {importScopeRefused && <ImportScopeNote className="mt-3" data-testid="grant-import-scope" />}
         <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-muted">
           <span>
             Compiles to {effectiveActions.length} action{effectiveActions.length === 1 ? "" : "s"}
@@ -426,6 +421,11 @@ function GrantRow({ org, grant: g, subjectName, canManage }: { org: string; gran
     },
   });
   const sentence = grantSentence(g, subjectName, phrase, names);
+  // The same scope rule as creation: replacing keeps the scope, so Move
+  // apps in (directly or through a role) cannot be added on environments
+  // or a team's projects.
+  const editEffectiveActions = editRoleId ? ((roles.data?.items ?? []).find((r) => r.id === editRoleId)?.actions ?? []) : editActions;
+  const editImportRefused = refusesImportScope(editEffectiveActions, g.scope);
   return (
     <li className="group px-5">
       <div className="flex flex-wrap items-center gap-2 rounded-lg px-2 py-2 -mx-2 hover:bg-hover/60" title={sentence}>
@@ -496,18 +496,29 @@ function GrantRow({ org, grant: g, subjectName, canManage }: { org: string; gran
               variant="primary"
               data-testid={`save-grant-${g.id}`}
               loading={replace.isPending}
-              disabled={!editRoleId && editActions.length === 0}
+              disabled={(!editRoleId && editActions.length === 0) || editImportRefused}
               onClick={() => replace.mutate()}
             >
               Replace grant
             </Button>
           </div>
           {!editRoleId && <ActionPicker dataAttr="edit-grant-action" value={editActions} onChange={setEditActions} />}
+          {editImportRefused && <ImportScopeNote data-testid={`edit-grant-import-scope-${g.id}`} />}
           <p className="text-xs text-muted">Replacing is atomic: the old grant is revoked and the new one created in one step, linked in the audit log.</p>
           {replace.error && <p className="text-sm text-deny">{failureMessage(replace.error)}</p>}
         </div>
       )}
     </li>
+  );
+}
+
+/** Why a grant holding Move apps in cannot have this scope; the server refuses it. */
+export function ImportScopeNote({ className, "data-testid": testId }: { className?: string; "data-testid"?: string }) {
+  return (
+    <p className={cn("text-[13px] text-warn", className)} data-testid={testId}>
+      Move apps in is granted on the whole organization or on all environments of a project, since a move creates its environment. Choose one
+      of those, or leave Move apps in out (a role holding it counts too).
+    </p>
   );
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Lock, Upload } from "lucide-react";
+import { ArrowRight, Lock, Snowflake, Upload } from "lucide-react";
 import type { Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
@@ -13,6 +13,7 @@ import { keys, useProjectContext } from "./hooks";
 import { refetchWhileRunning } from "../sync/status";
 import { ProjectMoves } from "../moves/ProjectMoves";
 import { moveKeys } from "../moves/model";
+import { useFrozen } from "../security-controls/IncidentFreeze";
 
 /**
  * Project Integrations: every sync target of the project, grouped by
@@ -44,6 +45,10 @@ export function ProjectIntegrations() {
     void qc.invalidateQueries({ queryKey: ["sync-targets", org, project.slug] });
   };
   const base = `/o/${org}/p/${project.slug}/e`;
+  // Frozen for an incident: this tab stays for import allowances (listed
+  // and revocable); the integrations' actions are refused, so they are
+  // shown on Connections, which has a frozen view of its own.
+  const frozen = useFrozen(org);
 
   if (targets.isLoading) {
     return (
@@ -58,7 +63,40 @@ export function ProjectIntegrations() {
   // Moving an app in: shown above the integrations once the server lists
   // the project's import allowances to the caller (a member holding "Move
   // apps in" sees it even without access to the integrations).
-  const moves = <ProjectMoves org={org} project={project} environments={environments} connections={connections.data?.items} />;
+  const moves = (
+    <ProjectMoves
+      org={org}
+      project={project}
+      environments={environments}
+      connections={connections.data?.items}
+      authorityKnown={targetsDenied || connections.isSuccess || connections.isError}
+    />
+  );
+
+  if (frozen) {
+    return (
+      <div className="space-y-6">
+        {moves}
+        <div className="rounded-xl border border-bd bg-raised" data-testid="project-integrations-frozen">
+          <EmptyState
+            icon={<Snowflake size={20} />}
+            title="Integrations wait while the organization is frozen"
+            description={`They stop pushing until the freeze is lifted.${targetsDenied ? "" : " The Connections page lists them and lets you revoke them."}`}
+            actions={
+              targetsDenied ? undefined : (
+                <Link
+                  to={`/o/${org}/connections`}
+                  className="inline-flex h-8 items-center gap-2 rounded-md border border-bd bg-raised px-3 text-sm text-fg hover:border-bd-strong hover:bg-hover"
+                >
+                  Open Connections <ArrowRight size={14} />
+                </Link>
+              )
+            }
+          />
+        </div>
+      </div>
+    );
+  }
 
   if (targetsDenied) {
     return (
