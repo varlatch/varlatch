@@ -94,9 +94,24 @@ func (c *Client) RevokeIdentityCredential(ctx context.Context, org, identityID, 
 	return c.Request(ctx, "DELETE", identityPath(org, identityID)+"/credentials/"+EncodeURIComponent(credentialID), NoBody, nil)
 }
 
-// CreateInvitation is POST /v1/organizations/<org>/invitations with {name, role}.
-func (c *Client) CreateInvitation(ctx context.Context, org, name string, role any) (any, error) {
-	return c.Request(ctx, "POST", orgPath(org)+"/invitations", jsjson.Object{{Key: "name", Value: name}, {Key: "role", Value: role}}, nil)
+// CreateInvitation is POST /v1/organizations/<org>/invitations with {name,
+// role}, and groups (group and team IDs, capability invitations.groups)
+// when there are any.
+func (c *Client) CreateInvitation(ctx context.Context, org, name string, role any, groups []string) (any, error) {
+	body := jsjson.Object{{Key: "name", Value: name}, {Key: "role", Value: role}}
+	if len(groups) > 0 {
+		list := make([]any, len(groups))
+		for i, g := range groups {
+			list[i] = g
+		}
+		body = append(body, jsjson.Member{Key: "groups", Value: list})
+	}
+	return c.Request(ctx, "POST", orgPath(org)+"/invitations", body, nil)
+}
+
+// ListGroups is GET .../groups, or .../teams for kind "team".
+func (c *Client) ListGroups(ctx context.Context, org, kind string) (any, error) {
+	return c.Request(ctx, "GET", orgPath(org)+"/"+kind+"s", NoBody, nil)
 }
 
 // MemberExposure is GET .../members/<member>/exposure (ADR-0052 Decision 8).

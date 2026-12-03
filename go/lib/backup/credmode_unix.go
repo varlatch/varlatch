@@ -6,6 +6,7 @@ package backup
 
 import (
 	"io/fs"
+	"os"
 	"syscall"
 )
 
@@ -16,4 +17,9 @@ func FileGID(info fs.FileInfo) (int, bool) {
 		return 0, false
 	}
 	return int(st.Gid), true
+}
+
+// openCredentialsNoBlock opens path read-only without blocking on a FIFO.
+func openCredentialsNoBlock(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 }

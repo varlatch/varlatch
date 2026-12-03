@@ -197,6 +197,12 @@ func TestAdminFrontsRunVarlatchd(t *testing.T) {
 	}{
 		{[]string{"backup", "run", "--json", "--config", "/etc/x.conf"}, `{"archiveId":"arc_1","bytes":3,"removed":[]}`, "", 0,
 			[]string{"admin", "backup", "run", "--json", "--config", "/etc/x.conf"}, "{\n  \"archiveId\": \"arc_1\",\n  \"bytes\": 3,\n  \"removed\": []\n}\n", ""},
+		{[]string{"backup", "run", "--json", "--verify-remote", "--read-credentials-file", "/root/read.json"}, `{"archiveId":"arc_1","bytes":3,"removed":[]}`, "", 0,
+			[]string{"admin", "backup", "run", "--json", "--verify-remote", "--read-credentials-file", "/root/read.json"}, "{\n  \"archiveId\": \"arc_1\",\n  \"bytes\": 3,\n  \"removed\": []\n}\n", ""},
+		{[]string{"backup", "verify-remote", "--archive", "arc_1", "--read-credentials-file", "/root/read.json", "--json"}, `{"archiveId":"arc_1","destination":"offsite"}`, "", 0,
+			[]string{"admin", "backup", "verify-remote", "--archive", "arc_1", "--read-credentials-file", "/root/read.json", "--json"}, "{\n  \"archiveId\": \"arc_1\",\n  \"destination\": \"offsite\"\n}\n", ""},
+		{[]string{"backup", "verify-remote", "--ask", "--config", "/etc/x.conf"}, "Remote copy verified: arc_1 from offsite (integrity true, compatibility true, Root KEK match true).\n", "Bucket read key ID: ", 0,
+			[]string{"admin", "backup", "verify-remote", "--ask", "--config", "/etc/x.conf"}, "Remote copy verified: arc_1 from offsite (integrity true, compatibility true, Root KEK match true).\n", "Bucket read key ID: "},
 		{[]string{"backup", "run"}, "Archive created: /var/lib/varlatch/backups/a (arc_1)\n", "", 0,
 			[]string{"admin", "backup", "run"}, "Archive created: /var/lib/varlatch/backups/a (arc_1)\n", ""},
 		{[]string{"backup", "status"}, `{"archives":[],"warnings":[]}` + "\n", "", 0,
@@ -260,8 +266,8 @@ func TestAdminRefusals(t *testing.T) {
 		code int
 		has  string
 	}{
-		{nil, 64, "Usage:\n  varlatch admin backup run [--json]\n"},
-		{[]string{"backup"}, 64, "  varlatch admin backup run [--json]\n"},
+		{nil, 64, "Usage:\n  varlatch admin backup run [--json [--verify-remote [--read-credentials-file <file>]]]\n"},
+		{[]string{"backup"}, 64, "  varlatch admin backup verify-remote [--archive <id>] [--read-credentials-file <file>] [--ask] [--json]\n"},
 		{[]string{"backup", "run", "--dir", "/srv/varlatch"}, 64, "--dir names a Compose installation"},
 		{[]string{"security", "reset", "--org", "acme", "--all", "--dir", "."}, 64, "varlatch-ts"},
 		{[]string{"backup", "create"}, 64, "`varlatch admin backup run`"},

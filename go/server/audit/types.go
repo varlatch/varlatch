@@ -38,6 +38,10 @@ var GoOnlyEventTypes = []string{
 	// journal id by the release it upgraded to, from root's upgrade journal
 	// (ADR-0065 Decision 7).
 	"installation.upgraded",
+	// A group or team an invitation named, which its acceptance skipped:
+	// deleted since, an inviter who may no longer add members to it, or
+	// admin-step-up at enforce (schema version 12).
+	"invitation.group_skipped",
 	// Import allowances: an admin allowed a member to move one app in
 	// (approved with a passkey), a move used it, or an admin revoked it.
 	"sync.import_allowance_consumed",

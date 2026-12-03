@@ -65,7 +65,7 @@ Three classes are varlatchd's own, so no bundle has their digests. A
 plaintext its row keeps beside it, which the rows check holds against the
 bundle. An import writes none (varlatchd seals them from `url` when it
 starts), so they are met in the reverse checks, whose target is Go's copy.
-A move's sealed records (schema version 12) have no plaintext beside them:
+A move's sealed records (schema version 14) have no plaintext beside them:
 each is opened under its Organization's KEK with its context, and counted.
 An import writes no move, and no reverse starts from schema version 11 on,
 so a target holds none unless it was damaged.

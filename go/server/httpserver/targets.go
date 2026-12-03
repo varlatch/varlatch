@@ -192,6 +192,32 @@ func (t *targetRequest) disclosureGate(ctx context.Context, m syncs.Mapping, sen
 	return decisions, nil
 }
 
+// reservedOptions are destination options a client cannot set yet: a
+// Coolify application's runtimeOnly and buildOnly. varlatchd honours and
+// keeps them when its storage holds them, but only varlatchd itself writes
+// them, so a release that does not know them can still run every Target.
+var reservedOptions = []string{"runtimeOnly", "buildOnly"}
+
+// refuseReservedOptions refuses a destination that sets a reserved option:
+// any mention on a create; on an update, any but the stored value given
+// back unchanged (a client that sends the whole destination it read).
+// stored is nil on a create.
+func refuseReservedOptions(destination, stored jsvalue.Object) error {
+	for _, key := range reservedOptions {
+		v, given := destination.Get(key)
+		if !given {
+			continue
+		}
+		if s, ok := v.(string); ok && s != "" && stored != nil {
+			if was, _ := stored.Get(key); was == s {
+				continue
+			}
+		}
+		return domainerr.New("VALIDATION_FAILED", "destination."+key+" is not available yet: it cannot be set or changed through the API in this release")
+	}
+	return nil
+}
+
 // canonicalDestination is canonicalDestinationOf.
 func canonicalDestination(platform string, raw jsvalue.Object) (vsync.Fields, error) {
 	adapter, err := vsync.GetAdapter(platform)
@@ -283,6 +309,9 @@ func (o *operations) CreateSyncTarget(ctx context.Context, _ api.CreateSyncTarge
 	connectionID, _ := body.Get("connectionId")
 	destination, _ := body.Get("destination")
 	mappingRaw, _ := body.Get("mapping")
+	if err := refuseReservedOptions(destination.(jsvalue.Object), nil); err != nil {
+		return nil, err
+	}
 	reader := o.s.opts.Auth.Store().Reader()
 	c, err := syncs.Get(ctx, reader, t.org.ID, connectionID.(string))
 	if err != nil {
@@ -386,7 +415,13 @@ func (o *operations) UpdateSyncTarget(ctx context.Context, _ api.UpdateSyncTarge
 	destinationRaw, hasDestination := body.Get("destination")
 	destination := jsvalue.Object{}
 	if hasDestination {
-		destination = destinationRaw.(jsvalue.Object)
+		stored, _ := syncs.StoredDestination(target.Destination) // unreadable: nothing to give back
+		if err := refuseReservedOptions(destinationRaw.(jsvalue.Object), stored); err != nil {
+			return nil, err
+		}
+		// Options the patch does not mention are kept (UpdateTarget does
+		// the same in its job, against the row it reads there).
+		destination = syncs.KeepOmittedOptions(c.Platform, target.Destination, destinationRaw.(jsvalue.Object))
 		patch.Destination, patch.HasDestination = destination, true
 	} else {
 		if destination, err = syncs.StoredDestination(target.Destination); err != nil {

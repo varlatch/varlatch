@@ -37,21 +37,27 @@ const (
 	// the four role CHECKs in place (the viewer role, ADR-0068), so schema
 	// 10 is all of schema.sql with those CHECKs as they were.
 	v10Marker = "\x00v10"
-	// v11Marker starts schema version 12's section (moving an app in):
+	// v11Marker starts schema version 12's section (invitation groups):
 	// schema 11 is everything before it.
-	v11Marker = "\n-- Moving an existing app in: Go only, schema version 12"
-	// v12Marker starts schema version 13's section (import allowances),
+	v11Marker = "\n-- Invitation groups: Go only, schema version 12"
+	// v12Marker is no section of its own: schema version 13 is a marker
+	// that changes nothing in schema.sql, so schema 12 is schema 13.
+	v12Marker = "\x00v12"
+	// v13Marker starts schema version 14's section (moving an app in):
+	// schema 13 is everything before it.
+	v13Marker = "\n-- Moving an existing app in: Go only, schema version 14"
+	// v14Marker starts schema version 15's section (import allowances),
 	// which also widened approval_intents' operation CHECK in place: schema
-	// 12 is everything before it with that CHECK as it was.
-	v12Marker = "\n-- Import allowances: Go only, schema version 13"
+	// 14 is everything before it with that CHECK as it was.
+	v14Marker = "\n-- Import allowances: Go only, schema version 15"
 )
 
 // The operation CHECK's end before schema version 8, from it, and from
-// schema version 13.
+// schema version 15.
 const (
 	approvalOpsV7  = "'audit_export.change', 'audit_export.remove')),"
 	approvalOpsV8  = "'audit_export.change', 'audit_export.remove', 'installation.upgrade')),"
-	approvalOpsV13 = "'audit_export.change', 'audit_export.remove', 'installation.upgrade', 'sync.import_allowance.create')),"
+	approvalOpsV15 = "'audit_export.change', 'audit_export.remove', 'installation.upgrade', 'sync.import_allowance.create')),"
 )
 
 // The role CHECKs' list before schema version 11 and from it.
@@ -66,7 +72,10 @@ const (
 // version 11 for every version before 11.
 func schemaBefore(t *testing.T, marker string) string {
 	t.Helper()
-	if !strings.Contains(schemaSQL, approvalOpsV13) {
+	if marker == v12Marker {
+		marker = v13Marker
+	}
+	if !strings.Contains(schemaSQL, approvalOpsV15) {
 		t.Fatal("schema.sql has no sync.import_allowance.create in approval_intents' operation CHECK")
 	}
 	if n := strings.Count(schemaSQL, rolesV11); n != 4 {
@@ -84,8 +93,8 @@ func schemaBefore(t *testing.T, marker string) string {
 		t.Fatalf("schema.sql has no section %q", cut)
 	}
 	s := schemaSQL[:i] + "\n"
-	s = strings.Replace(s, approvalOpsV13, approvalOpsV8, 1)
-	if marker == v11Marker || marker == v12Marker {
+	s = strings.Replace(s, approvalOpsV15, approvalOpsV8, 1)
+	if marker == v11Marker || marker == v13Marker || marker == v14Marker {
 		return s
 	}
 	s = strings.ReplaceAll(s, rolesV11, rolesV10)
@@ -174,7 +183,7 @@ func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 // adds is a step of its own, never more of that one.
 func TestEveryEarlierVersionUpgrades(t *testing.T) {
 	ctx := context.Background()
-	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker}
+	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker, v13Marker, v14Marker}
 	if len(markers) != SchemaVersion-1 {
 		t.Fatalf("%d markers for schema version %d", len(markers), SchemaVersion)
 	}
@@ -183,7 +192,8 @@ func TestEveryEarlierVersionUpgrades(t *testing.T) {
 		if i+1 < len(markers) {
 			next = schemaBefore(t, markers[i+1])
 		}
-		if changes, err := schemadiff.Diff(ctx, before, next); err != nil || schemadiff.Breaks(changes) || len(changes) == 0 {
+		// Every step changes the schema, but the marker (schema version 13).
+		if changes, err := schemadiff.Diff(ctx, before, next); err != nil || schemadiff.Breaks(changes) || (len(changes) == 0) != (marker == v12Marker) {
 			t.Fatalf("version %d's change: %v, %v", from+1, changes, err)
 		}
 		older := openFile(t, filepath.Join(t.TempDir(), "older.db"))

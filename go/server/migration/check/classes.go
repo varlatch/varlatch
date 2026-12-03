@@ -27,7 +27,7 @@ var ClassNames = []string{
 }
 
 // TargetOnlyClassNames are the encryption classes only varlatchd's schema
-// has (since schema version 9, webhook-url; since 12, a move's staged and
+// has (since schema version 9, webhook-url; since 14, a move's staged and
 // safety records): no bundle holds their digests, since no source keeps
 // them. Each webhook-url item of the target is opened and held against the
 // plaintext its row keeps beside it, which the rows check holds against the

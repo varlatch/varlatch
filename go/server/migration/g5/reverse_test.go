@@ -454,8 +454,9 @@ func TestG5ReverseAfterEachKind(t *testing.T) {
 // The release's varlatchd (built without tags, as G5's forward checks run
 // it) starts no reverse migration from schema 11 on: on an open migration,
 // it reports itself not reversible and records that the migration has no
-// rollback window as its state is read, refuses the journal going on to
-// the reverse, and refuses the reverse export, writing nothing.
+// rollback window as its journal is written open, refuses the journal
+// going on to the reverse, and refuses the reverse export, writing
+// nothing.
 func TestG5TheReleaseRefusesTheReverse(t *testing.T) {
 	g := &gate{bin: build(t)}
 	in := newInstall(t, randomBytes(32))

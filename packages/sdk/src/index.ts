@@ -76,6 +76,7 @@ import type {
   Grant,
   GrantScope,
   Invitation,
+  InvitationGroup,
   OrgRole,
   Group,
   Role,
@@ -331,7 +332,7 @@ export type {
 } from "@varlatch/protocol";
 export type { Approval, ApprovalChange, ApprovalOptions, CredentialLifetimeConfig, SecurityControl, SecurityControlChange, SecurityControlChangeInput, SecurityControlList, SecurityControlMode, SecurityControlName } from "@varlatch/protocol";
 export type { SecurityControlCounts, SecurityControlReport, SecurityReportEntry, SecurityReportReason } from "@varlatch/protocol";
-export type { AuditCredential, AuditEventFilters, DeviceSignInLookup, DeviceSignInStarted, ExposureConfirmation, ExposureReport, Invitation, MachineReach, OrgRole, ReachAction, MemberRemoval, MemberReview, OrganizationDeletion, IncidentFreeze, IncidentFreezeLift, IncidentFreezeState, ResumingTarget, OwnCredential, OwnPasskey, PasskeyConfirmationOptions, IssuedCliCredential, Profile, TailnetDevice, TailnetEndpoint, WhoAmI } from "@varlatch/protocol";
+export type { AuditCredential, AuditEventFilters, DeviceSignInLookup, DeviceSignInStarted, ExposureConfirmation, ExposureReport, Invitation, InvitationGroup, MachineReach, OrgRole, ReachAction, MemberRemoval, MemberReview, OrganizationDeletion, IncidentFreeze, IncidentFreezeLift, IncidentFreezeState, ResumingTarget, OwnCredential, OwnPasskey, PasskeyConfirmationOptions, IssuedCliCredential, Profile, TailnetDevice, TailnetEndpoint, WhoAmI } from "@varlatch/protocol";
 
 const AUDIT_FILTERS = [
   "decision",
@@ -350,6 +351,31 @@ function setAuditFilters(params: URLSearchParams, filters: AuditEventFilters): v
     const value = filters[name];
     if (value) params.set(name, value);
   }
+}
+
+/** What an aborted signal rejects with: its reason (null included), as fetch rejects. */
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason === undefined ? new DOMException("This operation was aborted", "AbortError") : signal.reason;
+}
+
+/** Waits ms, or rejects as soon as signal aborts (abortReason). */
+function waitUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  if (!signal) return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(abortReason(signal));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortReason(signal));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export class VarlatchClient {
@@ -455,8 +481,10 @@ export class VarlatchClient {
       const base = (Number.isFinite(after) && after >= 0 ? after : 5) * 1000;
       // ±20% jitter: clients released by one window don't return in lockstep.
       const retryInMs = Math.min(Math.round(base * (0.8 + 0.4 * Math.random())), remaining);
+      if (signal?.aborted) throw abortReason(signal);
       this.onMaintenance?.({ retryInMs, remainingMs: remaining - retryInMs });
-      await new Promise((r) => setTimeout(r, retryInMs));
+      // The request's signal ends the wait too, as it would the request.
+      await waitUnlessAborted(retryInMs, signal);
     }
   }
 
@@ -966,23 +994,33 @@ export class VarlatchClient {
     );
   }
 
-  /** The token is returned once; `id` (servers with invitations.manage) is what list and revoke use. */
+  /**
+   * The token is returned once; `id` (servers with invitations.manage) is what list and revoke use.
+   * `groups` are group and team IDs the invitee joins when they accept (capability
+   * invitations.groups; naming any needs policy.manage too). An older server ignores them:
+   * check the capability before offering it. Left out when empty, so the request is the one
+   * any server accepts.
+   */
   createInvitation(
     org: string,
-    input: { name: string; role: OrgRole },
-  ): Promise<{ id?: string; token: string; expiresAt: string }> {
-    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/invitations`, input);
+    input: { name: string; role: OrgRole; groups?: string[] },
+  ): Promise<{ id?: string; token: string; expiresAt: string; groups?: InvitationGroup[] }> {
+    const { groups, ...rest } = input;
+    const body = groups && groups.length > 0 ? { ...rest, groups } : rest;
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/invitations`, body);
   }
 
   /**
    * The organization's invitations, newest first (capability
    * invitations.manage): pending only unless `status` is "all". Metadata
-   * only, never a token.
+   * only, never a token. `groupsReported` is true from a server that reports
+   * each invitation's groups (an item without `groups` then names none);
+   * an older server omits it.
    */
   listInvitations(
     org: string,
     opts: { status?: "pending" | "all"; limit?: number; cursor?: string } = {},
-  ): Promise<{ items: Invitation[]; nextCursor: string | null }> {
+  ): Promise<{ items: Invitation[]; nextCursor: string | null; groupsReported?: boolean }> {
     const params = new URLSearchParams();
     if (opts.status) params.set("status", opts.status);
     if (opts.limit) params.set("limit", String(opts.limit));

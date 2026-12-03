@@ -421,11 +421,51 @@ func claim(ctx context.Context, db query.DBTX, canonical, targetID string) error
 	return err
 }
 
-func expandsMetadata(destination vsync.Fields) jsvalue.Object {
-	if v := destination.Get("platformExpands"); v != "" {
-		return jsvalue.Object{{Key: "platformExpands", Value: v}}
+// optionsMetadata is the per-name options an audit event names:
+// platformExpands, runtimeOnly and buildOnly, each when set.
+func optionsMetadata(destination vsync.Fields) jsvalue.Object {
+	var o jsvalue.Object
+	for _, key := range []string{"platformExpands", "runtimeOnly", "buildOnly"} {
+		if v := destination.Get(key); v != "" {
+			o = append(o, jsvalue.Member{Key: key, Value: v})
+		}
 	}
-	return nil
+	return o
+}
+
+// KeepOmittedOptions is a destination patch with the options the stored
+// destination has and the patch does not mention (an adapter's
+// KeptOptions: a Coolify application's runtimeOnly and buildOnly), so an
+// edit made without them never drops them. A patch that gives one, even
+// empty, decides it. A stored destination this server cannot read keeps
+// nothing: the patch replaces it.
+func KeepOmittedOptions(platform, stored string, patch jsvalue.Object) jsvalue.Object {
+	adapter, err := vsync.GetAdapter(platform)
+	if err != nil {
+		return patch
+	}
+	keeper, ok := adapter.(vsync.OptionKeeper)
+	if !ok {
+		return patch
+	}
+	keys := keeper.KeptOptions(SyncObject(patch))
+	if len(keys) == 0 {
+		return patch
+	}
+	previous, err := StoredDestination(stored)
+	if err != nil {
+		return patch
+	}
+	out := slices.Clone(patch)
+	for _, key := range keys {
+		if _, given := patch.Get(key); given {
+			continue
+		}
+		if v, has := previous.Get(key); has && v != nil && v != "" {
+			out = append(out, jsvalue.Member{Key: key, Value: v})
+		}
+	}
+	return out
 }
 
 func fieldsJS(f vsync.Fields) jsvalue.Object {
@@ -499,7 +539,7 @@ func (s *Service) CreateTarget(ctx context.Context, req Request, org authz.Organ
 		if _, err := audit.Record(ctx, tx, audit.Event{
 			Type: "sync.target_created", Decision: audit.Info, ActorIdentityID: &actor, OrganizationID: &org.ID, Action: &action,
 			Resource: jsvalue.Object{{Key: "targetId", Value: id}, {Key: "environmentId", Value: environmentID}, {Key: "connectionId", Value: c.ID}},
-			Authz:    decisions, Metadata: append(md, expandsMetadata(dest.Fields)...),
+			Authz:    decisions, Metadata: append(md, optionsMetadata(dest.Fields)...),
 		}); err != nil {
 			return err
 		}
@@ -568,10 +608,10 @@ func (s *Service) UpdateTarget(ctx context.Context, req Request, org authz.Organ
 			return validation(err)
 		}
 		raw := patch.Destination
-		if !patch.HasDestination {
-			if raw, err = StoredDestination(current.Destination); err != nil {
-				return err
-			}
+		if patch.HasDestination {
+			raw = KeepOmittedOptions(c.Platform, current.Destination, raw)
+		} else if raw, err = StoredDestination(current.Destination); err != nil {
+			return err
 		}
 		dest, err := adapter.CanonicalizeDestination(SyncObject(raw))
 		if err != nil {
@@ -653,7 +693,7 @@ func (s *Service) UpdateTarget(ctx context.Context, req Request, org authz.Organ
 		e := audit.Event{
 			Type: "sync.target_updated", Decision: audit.Info, ActorIdentityID: &actor, OrganizationID: &org.ID, Action: &action,
 			Resource: jsvalue.Object{{Key: "targetId", Value: current.ID}, {Key: "environmentId", Value: current.EnvironmentID}, {Key: "connectionId", Value: c.ID}},
-			Metadata: append(md, expandsMetadata(dest.Fields)...),
+			Metadata: append(md, optionsMetadata(dest.Fields)...),
 		}
 		if decisions != nil {
 			e.Authz = decisions

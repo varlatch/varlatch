@@ -166,3 +166,104 @@ function timesByClient(records) {
   for (const times of byClient.values()) times.sort((a, b) => a - b);
   return byClient;
 }
+
+/**
+ * What one suite may send in any trailing window of its own. The runner
+ * starts a suite with at most START_ALLOWANCE requests still in the
+ * server's open window, so a suite that keeps to SUITE_BUDGET leaves that
+ * window at most START_ALLOWANCE + SUITE_BUDGET (500), a sixth of BUDGET
+ * spare for a step larger than SUITE_STEP or a clock that disagrees.
+ */
+export const SUITE_BUDGET = 400;
+/** The most a suite expects to send between two of its pacing points. */
+export const SUITE_STEP = 100;
+/**
+ * The longest a suite waits at one pacing point: one wait is at most a
+ * window and a second, so twice that is room for background requests sent
+ * while it waited, and no more.
+ */
+export const SUITE_MAX_WAIT_MS = 2 * (WINDOW_MS + 1000);
+
+/**
+ * Whether a request to `url` on the server at `origin` counts in its
+ * request window: what varlatchd's router takes (its API, sign-in,
+ * enrollment and discovery paths, the CLI downloads and Convex's legacy
+ * paths). It errs toward counting: an uncounted request could overrun the
+ * window, a counted one only makes the suite wait longer.
+ */
+export function countsInWindow(url, origin) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.origin !== new URL(origin).origin) return false;
+  return /^\/(auth|v1|enroll|\.well-known|convex|cli\/|install\.(sh|ps1)$)/.test(u.pathname);
+}
+
+/**
+ * A suite's own pacing, for a suite that may send more than one window's
+ * share (a browser suite, whose every page load fans out into many API
+ * requests). `note()` records a request when it is sent; `waitMs()` is how
+ * long to wait, before the next step, until at most budget - step of the
+ * suite's requests remain in the trailing window (plus a second for the
+ * server's and the suite's clocks); `pace()` waits that long, checks again
+ * (requests sent while it waited count too) and waits again until there is
+ * room, at most `maxWaitMs` in all. Waiting at every step boundary keeps
+ * any window to at most `budget` of the suite's requests while no step
+ * sends more than `step`. The limit is never raised: the suite only waits.
+ * Times come from a monotonic clock (performance.now), so a wall clock
+ * that steps cannot shorten a wait.
+ */
+export function suitePacer({ budget = SUITE_BUDGET, step = SUITE_STEP, now = () => performance.now(), maxWaitMs = SUITE_MAX_WAIT_MS } = {}) {
+  const span = WINDOW_MS + 1000;
+  const times = [];
+  let total = 0;
+  let busiest = 0;
+  const trailing = (at) => {
+    while (times.length > 0 && times[0] + span <= at) times.shift();
+    return times.length;
+  };
+  const keep = Math.max(budget - step, 0);
+  function waitMs() {
+    const at = now();
+    if (trailing(at) <= keep) return 0;
+    // The (n - keep)th oldest must age out of the span.
+    return times[times.length - keep - 1] + span - at;
+  }
+  return {
+    note() {
+      const at = now();
+      total++;
+      times.push(at);
+      busiest = Math.max(busiest, trailing(at));
+    },
+    waitMs,
+    /**
+     * Waits (`sleep(ms)`) until the trailing window has room for a step,
+     * checking again after every wait; `onWait(ms)` hears of each wait.
+     * Throws when there is still no room after `maxWaitMs`: something keeps
+     * sending, and the suite stops rather than overrun the server's window.
+     */
+    async pace(sleep, onWait = () => {}) {
+      const start = now();
+      for (;;) {
+        const ms = waitMs();
+        if (ms <= 0) return;
+        const waited = now() - start;
+        if (waited + ms > maxWaitMs) {
+          throw new Error(
+            `request budget: after waiting ${Math.round(waited / 1000)} s this suite still has ${trailing(now())} requests in its last ` +
+              `${span / 1000} s, more than the ${keep} it waits for: something keeps sending, so the suite stops ` +
+              `rather than overrun the server's window`,
+          );
+        }
+        onWait(ms);
+        await sleep(ms);
+      }
+    },
+    /** Requests noted, and the most of them in one trailing window. */
+    summary: () => ({ total, busiest }),
+  };
+}

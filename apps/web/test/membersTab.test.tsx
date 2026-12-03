@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * role, and a failed check is said, with a way to try again.
  */
 
-const fake = vi.hoisted(() => ({ api: {} as Record<string, ReturnType<typeof vi.fn>>, capabilities: [] as string[] }));
+const fake = vi.hoisted(() => ({ api: {} as Record<string, ReturnType<typeof vi.fn>>, capabilities: [] as string[], toasts: [] as string[] }));
 vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   // useNow ticks with window timers; the filter input listens for its hotkey.
@@ -19,6 +19,9 @@ vi.hoisted(() => {
     location: { origin: "https://varlatch.example" },
     setInterval: globalThis.setInterval.bind(globalThis),
     clearInterval: globalThis.clearInterval.bind(globalThis),
+    // A fresh invite link's Copy button clears its timer when it goes.
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
     addEventListener: () => {},
     removeEventListener: () => {},
   });
@@ -26,7 +29,10 @@ vi.hoisted(() => {
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api, identityId: "idn_me", accessChanged: () => {} }) }));
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)) }));
 vi.mock("../src/components/Toast", () => ({
-  useToast: () => ({ success: () => {}, error: () => {} }),
+  useToast: () => ({
+    success: () => {},
+    error: (title: string, o?: { description?: string }) => void fake.toasts.push(`${title}: ${o?.description ?? ""}`),
+  }),
   useSessionToast: () => ({ success: () => {}, error: () => {} }),
 }));
 vi.mock("../src/features/projects/hooks", () => ({ useCapability: (c: string) => fake.capabilities.includes(c), useMeta: () => ({ data: { capabilities: fake.capabilities } }) }));
@@ -50,7 +56,7 @@ vi.mock("../src/components/Dialog", () => ({
 }));
 
 import { VarlatchApiError, type OrgRole } from "@varlatch/sdk";
-import { InviteDialog, MembersTab } from "../src/features/access/MembersTab";
+import { InviteDialog, MembersTab, REISSUE_NEEDS_GROUPS } from "../src/features/access/MembersTab";
 import { ExposureButton } from "../src/features/access/ExposureDialog";
 
 const denied = () => new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "Not authorized for this action", requestId: "req_1" });
@@ -457,5 +463,318 @@ describe("viewer badges and inviting with each role", () => {
     await settle();
     expect(all("confirm-role-change")[0]!.props.disabled).toBe(false);
     expect(changeMemberRole).not.toHaveBeenCalled();
+  });
+});
+
+describe("inviting straight into groups and teams", () => {
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  };
+  const permissions = (...actions: string[]) => vi.fn(async () => ({ organizationId: "org_a", role: "admin", actions }));
+  const group = (id: string, name: string, kind: "group" | "team") => ({ id, name, kind, version: 1, updatedAt: null });
+  beforeEach(() => {
+    fake.capabilities = ["members.lifecycle", "invitations.manage", "organizations.permissions", "invitations.groups"];
+    fake.api.myOrganizationPermissions = permissions("organization.read", "identity.manage", "policy.manage");
+    fake.api.listGroups = vi.fn(async () => ({ items: [group("grp_2", "Ops", "group"), group("grp_1", "Backend", "group")], nextCursor: null }));
+    fake.api.listTeams = vi.fn(async () => ({ items: [group("tem_1", "Payments", "team")], nextCursor: null }));
+    fake.api.meta = vi.fn(async () => ({ apiMajor: 1, capabilities: fake.capabilities }));
+    fake.toasts = [];
+  });
+  const fillName = async (name: string) => {
+    const nameInput = all("invite-name")[0]!;
+    await act(async () => nameInput.props.onChange({ target: { value: name } }));
+  };
+
+  it("lists the groups and teams by name and sends the ones picked, any role", async () => {
+    const createInvitation = vi.fn(async () => ({
+      id: "inv_1",
+      token: "invite-link-1",
+      expiresAt: "2026-12-09T00:00:00.000Z",
+      groups: [
+        { id: "grp_1", name: "Backend", kind: "group", deleted: false, outcome: null, skipReason: null },
+        { id: "tem_1", name: "Payments", kind: "team", deleted: false, outcome: null, skipReason: null },
+      ],
+    }));
+    fake.api.createInvitation = createInvitation;
+    const onCreated = vi.fn();
+    await mount(<InviteDialog org="acme" open onClose={() => {}} onCreated={onCreated} />);
+    await settle();
+    const boxes = all("invite-groups")[0]!.findAll((n) => typeof n.type === "string" && typeof n.props["data-testid"] === "string" && n.props["data-testid"].startsWith("invite-group-"));
+    expect(boxes.map((b) => b.props["data-testid"])).toEqual(["invite-group-grp_1", "invite-group-grp_2", "invite-group-tem_1"]);
+    await fillName("Sam");
+    await act(async () => all("invite-role-viewer")[0]!.props.onClick());
+    await act(async () => all("invite-group-tem_1")[0]!.props.onChange({ target: { checked: true } }));
+    await act(async () => all("invite-group-grp_1")[0]!.props.onChange({ target: { checked: true } }));
+    await act(async () => all("invite-group-grp_2")[0]!.props.onChange({ target: { checked: true } }));
+    await act(async () => all("invite-group-grp_2")[0]!.props.onChange({ target: { checked: false } }));
+    await act(async () => all("create-invite")[0]!.props.onClick());
+    await settle();
+    expect(createInvitation).toHaveBeenCalledWith("acme", { name: "Sam", role: "viewer", groups: ["grp_1", "tem_1"] });
+    expect(onCreated).toHaveBeenCalledWith({ name: "Sam", url: "https://varlatch.example/enroll#invite-link-1", groups: ["Backend", "Payments"] });
+  });
+
+  it.each([
+    ["an older server without the capability", () => (fake.capabilities = fake.capabilities.filter((c) => c !== "invitations.groups"))],
+    ["someone who may not add members to groups", () => (fake.api.myOrganizationPermissions = permissions("organization.read", "identity.manage"))],
+    [
+      "a group list that cannot be read",
+      () =>
+        (fake.api.listTeams = vi.fn(async () => {
+          throw denied();
+        })),
+    ],
+  ])("hides the picker for %s, and still invites", async (_what, arrange) => {
+    arrange();
+    const createInvitation = vi.fn(async () => ({ id: "inv_1", token: "invite-link-1" }));
+    fake.api.createInvitation = createInvitation;
+    const onCreated = vi.fn();
+    await mount(<InviteDialog org="acme" open onClose={() => {}} onCreated={onCreated} />);
+    await settle();
+    expect(all("invite-groups")).toHaveLength(0);
+    await fillName("Sam");
+    await act(async () => all("create-invite")[0]!.props.onClick());
+    await settle();
+    expect(createInvitation).toHaveBeenCalledWith("acme", { name: "Sam", role: "member" });
+    expect(onCreated).toHaveBeenCalledWith({ name: "Sam", url: "https://varlatch.example/enroll#invite-link-1" });
+  });
+
+  it("shows a pending invitation's groups, and a new link keeps the live ones", async () => {
+    fake.api.listIdentities = vi.fn(async () => ({
+      items: [{ id: "idn_me", name: "Ada", kind: "human", disabled: false, orgRole: "admin", removedAt: null }],
+      nextCursor: null,
+    }));
+    fake.api.listInvitations = vi.fn(async () => ({
+      items: [
+        {
+          id: "inv_1",
+          name: "Sam",
+          orgRole: "member",
+          status: "pending",
+          createdAt: "2026-12-02T00:00:00.000Z",
+          expiresAt: "2026-12-09T00:00:00.000Z",
+          createdByIdentityId: "idn_me",
+          consumedAt: null,
+          revokedAt: null,
+          groups: [
+            { id: "grp_1", name: "Backend", kind: "group", deleted: false, outcome: null, skipReason: null },
+            { id: "grp_9", name: "Old", kind: "group", deleted: true, outcome: null, skipReason: null },
+          ],
+        },
+      ],
+      nextCursor: null,
+      groupsReported: true,
+    }));
+    const createInvitation = vi.fn(async () => ({
+      id: "inv_2",
+      token: "invite-link-2",
+      groups: [{ id: "grp_1", name: "Backend", kind: "group", deleted: false, outcome: null, skipReason: null }],
+    }));
+    fake.api.createInvitation = createInvitation;
+    const revokeInvitation = vi.fn(async () => undefined);
+    fake.api.revokeInvitation = revokeInvitation;
+    await mount(<MembersTab org="acme" onGrant={() => {}} />);
+    await settle();
+    expect(text(all("invitation-groups-inv_1")[0]!)).toBe("joins Backend, Old (deleted)");
+    const newLink = root.root.find((n) => typeof n.props.onClick === "function" && text(n).includes("New link") && n.props.variant === "secondary");
+    await act(async () => newLink.props.onClick());
+    await settle();
+    expect(createInvitation).toHaveBeenCalledWith("acme", { name: "Sam", role: "member", groups: ["grp_1"] });
+    expect(revokeInvitation.mock.calls).toEqual([["acme", "inv_1"]]);
+    expect(text(all("invite-url-groups")[0]!)).toBe("On accepting they join Backend.");
+  });
+
+  it("keeps the original invitation when the new link comes back without its groups", async () => {
+    fake.api.listIdentities = vi.fn(async () => ({
+      items: [{ id: "idn_me", name: "Ada", kind: "human", disabled: false, orgRole: "admin", removedAt: null }],
+      nextCursor: null,
+    }));
+    fake.api.listInvitations = vi.fn(async () => ({
+      items: [
+        {
+          id: "inv_1",
+          name: "Sam",
+          orgRole: "member",
+          status: "pending",
+          createdAt: "2026-12-02T00:00:00.000Z",
+          expiresAt: "2026-12-09T00:00:00.000Z",
+          createdByIdentityId: "idn_me",
+          consumedAt: null,
+          revokedAt: null,
+          groups: [{ id: "grp_1", name: "Backend", kind: "group", deleted: false, outcome: null, skipReason: null }],
+        },
+      ],
+      nextCursor: null,
+      groupsReported: true,
+    }));
+    // A server that ignores groups (a rollback behind a cached capability).
+    fake.api.createInvitation = vi.fn(async () => ({ id: "inv_2", token: "invite-link-2" }));
+    const revokeInvitation = vi.fn(async () => undefined);
+    fake.api.revokeInvitation = revokeInvitation;
+    await mount(<MembersTab org="acme" onGrant={() => {}} />);
+    await settle();
+    const newLink = root.root.find((n) => typeof n.props.onClick === "function" && text(n).includes("New link") && n.props.variant === "secondary");
+    await act(async () => newLink.props.onClick());
+    await settle();
+    expect(revokeInvitation.mock.calls).toEqual([["acme", "inv_2"]]);
+    expect(all("invite-url")).toHaveLength(0);
+  });
+
+  it("says so when the server does not confirm the groups asked for", async () => {
+    fake.api.createInvitation = vi.fn(async () => ({ id: "inv_1", token: "invite-link-1", expiresAt: "2026-12-09T00:00:00.000Z" }));
+    const onCreated = vi.fn();
+    await mount(<InviteDialog org="acme" open onClose={() => {}} onCreated={onCreated} />);
+    await settle();
+    await fillName("Sam");
+    await act(async () => all("invite-group-grp_1")[0]!.props.onChange({ target: { checked: true } }));
+    await act(async () => all("create-invite")[0]!.props.onClick());
+    await settle();
+    expect(onCreated).toHaveBeenCalledWith({ name: "Sam", url: "https://varlatch.example/enroll#invite-link-1", groupsMissing: ["Backend"] });
+  });
+
+  it("blocks the invitation when a picked group can no longer be confirmed, until retried or removed", async () => {
+    const createInvitation = vi.fn(async () => ({ id: "inv_1", token: "invite-link-1" }));
+    fake.api.createInvitation = createInvitation;
+    const onCreated = vi.fn();
+    await mount(<InviteDialog org="acme" open onClose={() => {}} onCreated={onCreated} />);
+    await settle();
+    await fillName("Sam");
+    await act(async () => all("invite-group-tem_1")[0]!.props.onChange({ target: { checked: true } }));
+    expect(all("create-invite")[0]!.props.disabled).toBe(false);
+
+    // The team list fails on its next read: the pick cannot be confirmed.
+    fake.api.listTeams = vi.fn(async () => {
+      throw new Error("Network error");
+    });
+    await act(async () => void client.invalidateQueries({ queryKey: ["teams", "acme"] }));
+    await settle();
+    expect(all("invite-groups")).toHaveLength(0);
+    expect(all("invite-groups-unverified")).toHaveLength(1);
+    expect(all("create-invite")[0]!.props.disabled).toBe(true);
+    await act(async () => all("create-invite")[0]!.props.onClick());
+    await settle();
+    expect(createInvitation).not.toHaveBeenCalled();
+
+    // Trying again reads it: the pick is confirmed and sent.
+    fake.api.listTeams = vi.fn(async () => ({ items: [group("tem_1", "Payments", "team")], nextCursor: null }));
+    await act(async () => all("invite-groups-retry")[0]!.props.onClick());
+    await settle();
+    expect(all("invite-groups-unverified")).toHaveLength(0);
+    expect(all("create-invite")[0]!.props.disabled).toBe(false);
+
+    // Deleted meanwhile: blocked again, and removing it lets a plain invitation through.
+    fake.api.listTeams = vi.fn(async () => ({ items: [], nextCursor: null }));
+    await act(async () => void client.invalidateQueries({ queryKey: ["teams", "acme"] }));
+    await settle();
+    expect(all("create-invite")[0]!.props.disabled).toBe(true);
+    await act(async () => all("invite-groups-drop")[0]!.props.onClick());
+    await settle();
+    expect(all("create-invite")[0]!.props.disabled).toBe(false);
+    await act(async () => all("create-invite")[0]!.props.onClick());
+    await settle();
+    expect(createInvitation).toHaveBeenCalledWith("acme", { name: "Sam", role: "member" });
+  });
+
+  it("checks the answer against what was submitted, whatever the form shows meanwhile", async () => {
+    let answer: (v: unknown) => void = () => {};
+    fake.api.createInvitation = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+    const onCreated = vi.fn();
+    await mount(<InviteDialog org="acme" open onClose={() => {}} onCreated={onCreated} />);
+    await settle();
+    await fillName("Sam");
+    await act(async () => all("invite-group-grp_1")[0]!.props.onChange({ target: { checked: true } }));
+    await act(async () => all("create-invite")[0]!.props.onClick());
+    // Unchecked and renamed while the request is on its way.
+    await act(async () => all("invite-group-grp_1")[0]!.props.onChange({ target: { checked: false } }));
+    await fillName("Someone else");
+    await act(async () => answer({ id: "inv_1", token: "invite-link-1" }));
+    await settle();
+    expect(fake.api.createInvitation).toHaveBeenCalledWith("acme", { name: "Sam", role: "member", groups: ["grp_1"] });
+    expect(onCreated).toHaveBeenCalledWith({ name: "Sam", url: "https://varlatch.example/enroll#invite-link-1", groupsMissing: ["Backend"] });
+  });
+
+  const pendingWithGroups = () => {
+    fake.api.listIdentities = vi.fn(async () => ({
+      items: [{ id: "idn_me", name: "Ada", kind: "human", disabled: false, orgRole: "admin", removedAt: null }],
+      nextCursor: null,
+    }));
+    fake.api.listInvitations = vi.fn(async () => ({
+      items: [
+        {
+          id: "inv_1",
+          name: "Sam",
+          orgRole: "member",
+          status: "pending",
+          createdAt: "2026-12-02T00:00:00.000Z",
+          expiresAt: "2026-12-09T00:00:00.000Z",
+          createdByIdentityId: "idn_me",
+          consumedAt: null,
+          revokedAt: null,
+        },
+      ],
+      nextCursor: null,
+    }));
+    fake.api.createInvitation = vi.fn(async () => ({ id: "inv_2", token: "invite-link-2" }));
+    fake.api.revokeInvitation = vi.fn(async () => undefined);
+  };
+  const clickNewLink = async () => {
+    const newLink = root.root.find((n) => typeof n.props.onClick === "function" && text(n).includes("New link") && n.props.variant === "secondary");
+    await act(async () => newLink.props.onClick());
+    await settle();
+  };
+
+  it("refuses New link from a listing that does not say it reports groups, even with the capability in /v1/meta", async () => {
+    // An older server's listing (during an upgrade back from a rollback)
+    // while /v1/meta already names invitations.groups.
+    pendingWithGroups();
+    await mount(<MembersTab org="acme" onGrant={() => {}} />);
+    await settle();
+    await clickNewLink();
+    expect(fake.api.createInvitation).not.toHaveBeenCalled();
+    expect(fake.api.revokeInvitation).not.toHaveBeenCalled();
+    expect(fake.toasts).toEqual([`Could not create a new link: ${REISSUE_NEEDS_GROUPS}`]);
+  });
+
+  it("makes a New link from a listing that says it reports groups, the invitation naming none", async () => {
+    pendingWithGroups();
+    const page = await fake.api.listInvitations!();
+    fake.api.listInvitations = vi.fn(async () => ({ ...page, groupsReported: true }));
+    await mount(<MembersTab org="acme" onGrant={() => {}} />);
+    await settle();
+    await clickNewLink();
+    expect(fake.api.createInvitation).toHaveBeenCalledWith("acme", { name: "Sam", role: "member" });
+    expect(fake.api.revokeInvitation.mock.calls).toEqual([["acme", "inv_1"]]);
+    expect(fake.toasts).toEqual([]);
+  });
+
+  it("refreshes the pending list when a replacement's cleanup fails", async () => {
+    pendingWithGroups();
+    fake.api.listInvitations = vi.fn(async () => ({
+      items: [
+        {
+          id: "inv_1",
+          name: "Sam",
+          orgRole: "member",
+          status: "pending",
+          createdAt: "2026-12-02T00:00:00.000Z",
+          expiresAt: "2026-12-09T00:00:00.000Z",
+          createdByIdentityId: "idn_me",
+          consumedAt: null,
+          revokedAt: null,
+          groups: [{ id: "grp_1", name: "Backend", kind: "group", deleted: false, outcome: null, skipReason: null }],
+        },
+      ],
+      nextCursor: null,
+      groupsReported: true,
+    }));
+    fake.api.revokeInvitation = vi.fn(async () => {
+      throw new Error("Network error");
+    });
+    await mount(<MembersTab org="acme" onGrant={() => {}} />);
+    await settle();
+    const listed = fake.api.listInvitations.mock.calls.length;
+    await clickNewLink();
+    expect(fake.api.revokeInvitation.mock.calls).toEqual([["acme", "inv_2"]]);
+    expect(fake.toasts[0]).toContain("Revoke the new link under Pending invitations.");
+    expect(fake.api.listInvitations.mock.calls.length).toBeGreaterThan(listed);
   });
 });

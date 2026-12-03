@@ -107,12 +107,12 @@ export function Tabs({
   "aria-label"?: string | undefined;
 }) {
   const base =
-    "relative -mb-px inline-flex h-10 cursor-pointer items-center gap-2 border-b-2 px-1 text-sm font-medium transition-colors";
+    "relative inline-flex h-10 cursor-pointer items-center gap-2 border-b-2 px-1 text-sm font-medium transition-colors";
   const on = "border-accent text-fg";
   const off = "border-transparent text-muted hover:text-fg";
   return (
     <div className={cn("flex items-end justify-between gap-4 border-b border-bd", className)}>
-      <div role="tablist" aria-label={ariaLabel} className="flex min-w-0 items-end gap-6 overflow-x-auto">
+      <div role="tablist" aria-label={ariaLabel} className="-mb-px flex min-w-0 items-end gap-6 overflow-x-auto overflow-y-hidden">
         {items.map((t) => {
           const inner = (
             <>

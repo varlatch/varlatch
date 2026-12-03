@@ -48,18 +48,200 @@ fixes.
 
 ### Server
 
-- **Database schema version 12, rollback-safe** (compatible from 11): one
-  new table, `sync_moves`. A 0.55.0 server still opens the database and
-  ignores it.
+- **Database schema version 15, rollback-safe** (compatible from 13).
+  Version 14 adds one table, `sync_moves`; version 15 adds
+  `sync_import_allowances`, and the approval tables accept the approval of
+  creating an import allowance. A 0.56.0 server still opens the database;
+  it never reads the new tables or writes the new approval. A server older
+  than 0.56.0 can no longer open the database, since it would drop the
+  Coolify options moved apps rely on: from 0.55.0 or older the upgrade is
+  not rollback-safe, and in the single-container image it goes through
+  0.56.0 first.
 - Two new audit events: `sync.platform_values_read` (an app's variables
   read from a platform with a Connection's credential, with counts and
   never a value) and `sync.move_planned`.
-- **Database schema version 13, rollback-safe** (compatible from 11): one
-  new table, `sync_import_allowances`, and the approval tables accept the
-  approval of creating an import allowance. A 0.55.0 server still opens
-  the database; it never writes either.
 - Three new audit events: `sync.import_allowance_created`,
   `sync.import_allowance_revoked` and `sync.import_allowance_consumed`.
+
+## 0.56.0 (2026-12-03)
+
+Invite someone straight into groups and teams: they join them when they
+accept the invitation, in the same step as their membership. Check an
+off-site backup copy with a bucket read key given for that one check and
+never stored on the host, and see a warning while no copy has been
+checked. Groundwork for Coolify application Targets that keep each
+variable's build-time and runtime exposure. This release is
+rollback-safe: a 0.55.0 server still opens its database.
+
+### API
+
+- `POST /v1/organizations/{org}/invitations` takes an optional `groups`
+  list of group and team IDs (at most 20, each counted once; capability
+  `invitations.groups`). Naming any needs `policy.manage`, the authority
+  adding a member to a group needs, besides `identity.manage`, and each
+  must be a live group or team of the organization. Any role can be
+  combined with groups. While `admin-step-up` is at enforce, an invitation
+  that names groups is refused, since each join would need its own
+  approval; in report mode each named group counts as `group.member_add`
+  or `team.member_add`.
+- The created invitation and `GET .../invitations` report the groups
+  (`groups`: each one's ID, current name, kind, whether it was deleted,
+  and once accepted whether it was joined or skipped and why). An
+  invitation that names none answers as before. The listing says
+  `groupsReported: true`, so a client can tell "names no groups" from an
+  older server that does not report them.
+- The TypeScript SDK's `createInvitation` takes `groups` and exports
+  `InvitationGroup`.
+- A Coolify application Target's destination may hold two new options,
+  `runtimeOnly` and `buildOnly`, which only the server writes in this
+  release: a create or update request that gives either is refused with
+  `VALIDATION_FAILED` (an update may give back the stored value
+  unchanged). `GET` answers them when a Target holds them.
+- The TypeScript SDK's wait through installation maintenance (a 503
+  `MAINTENANCE` answer and its `Retry-After`) ends as soon as the request's
+  `AbortSignal` aborts, rejecting with the signal's reason, instead of
+  sleeping out the wait first.
+
+### Server
+
+- **Database schema version 13, rollback-safe** (compatible from 11).
+  Version 12 adds one table, `invitation_groups`; version 13 is a marker
+  with no table change, so a later release that relies on the Coolify
+  options can require it. A 0.55.0 server still opens the database, and
+  accepts such an invitation without its groups.
+- Accepting an invitation adds the person to its groups and teams in the
+  same transaction as their membership, each join audited as
+  `group.member_added` or `team.member_added` attributed to the inviter,
+  with the invitation's ID. The inviter's authority is checked again at
+  that moment: a group deleted since, every group when the inviter may no
+  longer add members to groups, and every group while `admin-step-up` is
+  at enforce are skipped. The membership still succeeds; each skip is
+  audited as `invitation.group_skipped` with its reason and recorded on
+  the invitation.
+- When a Coolify application Target holds `runtimeOnly` or `buildOnly`, a
+  variable Varlatch creates in Coolify, including one it creates again
+  after it was deleted there, is sent as runtime-only or build-only; a
+  name in neither gets Coolify's default (both), as before, and existing
+  variables keep their own flags. A Coolify instance that only has the
+  older `is_build_time` flag is sent that flag alone, and still makes a
+  build-time variable available at runtime.
+- Every path that touches a Target keeps the options: an update that does
+  not mention them, a Connection re-point, a credential replacement,
+  pause, resume, revoke, a backup restore, and the migration manifest.
+- **Off-site backup check with a read key given for one check.**
+  `varlatch admin backup verify-remote` (and `varlatchd admin backup
+  verify-remote`, inside a container) downloads and checks the newest
+  archive of the live database delivered to the configured destination
+  (or `--archive <id>`) with a bucket read key given for that one check
+  and never stored on the host. With `--ask` it asks for the key ID and
+  the secret on the terminal, echo off for both, and gives the terminal
+  back with echo on after Ctrl-C, a closed terminal, `SIGTERM` or a
+  suspend; without `--ask` it asks on a terminal only when the
+  destination's own key is upload-only. `--read-credentials-file <file>`
+  reads the key from a file instead (opened as root, a regular file of
+  mode `0600` at most 16 KiB, never a FIFO, and read only once the
+  command runs as the data directory's owner), here and on `backup run
+  --json --verify-remote`. The key reaches `varlatchd` over its control
+  socket for that call only and goes to the configured destination only
+  (a redirect is refused, never followed); neither process writes, logs
+  or prints it, both turn off core dumps before reading or asking for
+  it, and its bytes are
+  overwritten after the check (best effort: copies the Go runtime and the
+  S3 client make while signing are out of reach).
+- A remote check records only what it found about the copy: a pass, a
+  failed check, or a copy not at the destination. A key the destination
+  refuses ("the key cannot read the bucket"), a network or destination
+  error, too little space or an interrupted check fail the command and
+  record nothing, so the archive keeps its earlier result and Root KEK
+  rotation's backup gate is unchanged. Status records keep the shape the
+  previous release reads, so rolling back stays possible.
+- An archive delivered to another destination than the configured one is
+  refused before any key is asked for or anything is downloaded, naming
+  both destinations.
+- A remote check checks free space before downloading, never downloads
+  more than an archive can be or than the free space allows, refuses to
+  unpack an archive whose manifest lists more than the data volume holds,
+  and stops once it would write past the space it found at the start,
+  the restore's writes in the unpacked copy included; a full disk is this
+  host's failure, never recorded as the copy's. It runs as its own
+  admitted work under maintenance admission, for at most
+  6 hours, and stops when the command that started it is interrupted,
+  releasing the backup lock.
+- `verify-remote` prints each check's own result and whether it was
+  recorded, and says "Remote copy verified" only for a copy that passed
+  every check with its result saved.
+- **Visible warning for unchecked off-site backups.** While the live
+  database's archives delivered to the configured destination have no
+  checked remote copy, `backup status` and the dashboard warn (`No remote
+  copy has been checked yet: run varlatch admin backup verify-remote with
+  a key that can read the bucket`) instead of hiding it, and `varlatch
+  doctor` reports it as an advisory failure (`backups.status`), never a
+  mandatory one. A check of an earlier database's archive, or of a copy
+  at another destination, does not clear it.
+- A release download (the CLI and installers an installation serves)
+  whose host answered just as the stall bound cancelled the request
+  could be taken as a complete, empty file; it now fails as the host
+  not answering in time.
+- `varlatchd admin migrate state --write` accepts a migration journal in
+  a reverse migration's phases, or rolled back, only from a reverse already
+  under way, or as the reverse's first phase (`rollback`) over the same
+  migration's open journal, and not once that journal records the end of
+  the rollback window. Anything else is refused and nothing is written.
+- `varlatchd admin migrate state` no longer writes the end of the rollback
+  window into the migration journal when it reads it: a read never writes.
+  The end is still recorded when the migration opens, and by an offline
+  `admin migrate state --write`. A server whose database is schema 11 or
+  later still refuses every reverse migration (its journal, barrier and
+  export) whether or not the journal records that end, and `varlatch
+  migrate --rollback` still refuses before it changes anything. For a
+  migration an older release opened, the end may then be recorded only by
+  a later locked write, so `varlatch upgrade` can ask you to confirm
+  ending a rollback window that has in fact already ended (or need
+  `--end-rollback-window` when it runs without a terminal).
+
+### CLI
+
+- `varlatch invite <name> [--role viewer|member|admin] [--group
+  <name-or-id>]...` invites into groups and teams. Each `--group` is
+  resolved by ID or exact name before anything is created: an unknown or
+  ambiguous name, a form it does not take (`--group=<name>`), a missing
+  value, or a server without `invitations.groups`, creates nothing. The
+  printed result names the groups.
+- Correction to the 0.55.0 notes: the conformance runs that show the
+  TypeScript CLIs listing viewers in `member list` and `member exposure`,
+  and inviting with `--role viewer`, use the TypeScript CLIs 0.22.4 and
+  0.23.0 against this server, not 0.21.0 and 0.22.0.
+- `varlatch self-update` still replaces the file it runs from (through any
+  symbolic link to it), and says which file it replaced. When that file's
+  name still holds the old version (such as `varlatch-0.54.1`), it adds a
+  one-line hint that the name no longer matches the release inside, to
+  rename it and update any link that points to it if you keep versioned
+  file names. It never renames anything itself.
+
+### Dashboard
+
+- Access, People: the invite dialog lists the groups and teams you may add
+  members to, to pick from (hidden on an older server, without
+  `policy.manage`, or when the list cannot be read). A group picked but no
+  longer confirmable blocks the invitation until it is confirmed again or
+  removed, and a link whose groups the server did not confirm says so.
+  Pending invitations show their groups, and a new link keeps the ones
+  still there: the old link is revoked only once the new one carries them,
+  and only while the server reports invitations' groups.
+- The audit log describes `invitation.group_skipped`.
+- On Access, Grants, a link with `?subject=` preselects that person or
+  group only when you can see them in the list. Without `identity.read`, a
+  link naming a person no longer chooses them for a new grant.
+- Tab bars under a page header no longer show a stray vertical
+  scrollbar; they still scroll sideways on narrow screens.
+
+### Dependencies
+
+- Tailwind CSS 4.1.18 in the dashboard's build (from 4.1.13). Its native
+  package no longer downloads and unpacks anything at install, so the
+  workspace no longer resolves `tar` at all: the override that pinned it
+  for that install step is gone, and so is the TypeScript CLI's unused
+  `tar` dependency (it calls the system `tar` command).
 
 ## 0.55.0 (2026-12-02)
 

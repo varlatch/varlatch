@@ -153,7 +153,7 @@ const server = vi.hoisted(() => ({
   metaFails: false,
   pushes: 0,
   changeSets: [] as string[],
-  envsCreated: [] as string[],
+  envsRequested: [] as string[],
   envFails: false,
   frozen: false,
   /** Role reads answer this many (virtual) milliseconds late, when set. */
@@ -305,11 +305,17 @@ const named: Record<string, (...args: never[]) => unknown> = {
     await gate("project");
     return { id: "prj_new", slug: body.slug, name: body.name, createdAt: "2026-12-01T00:00:00Z" };
   },
-  createEnvironment: async (org: string, _project: string, body: { name: string; tier?: string }) => {
+  createEnvironment: async (org: string, _project: string, body: { name: string; tier?: string; parentEnvironmentId?: string }) => {
     const role = roleIn(org);
     const tier = body.tier ?? body.name;
-    if (tier === "development" ? !ACCESS[role].writeDev : !ACCESS[role].writeNonDev) throw refused();
-    server.envsCreated.push(body.name);
+    // Every request is recorded, refused or not: the tests check what the
+    // dashboard sends, not only what the server lets through.
+    server.envsRequested.push(body.name);
+    // A root environment is the project's structure, as on the real server:
+    // project.manage (an admin). A child follows its tier's write access.
+    if (!body.parentEnvironmentId) {
+      if (!ACCESS[role].actions.includes("project.manage")) throw refused();
+    } else if (tier === "development" ? !ACCESS[role].writeDev : !ACCESS[role].writeNonDev) throw refused();
     await gate("env");
     await gate(`env:${body.name}`);
     if (server.envFails) throw refused(500);
@@ -929,7 +935,7 @@ beforeEach(() => {
   server.metaFails = false;
   server.pushes = 0;
   server.changeSets = [];
-  server.envsCreated = [];
+  server.envsRequested = [];
   server.envFails = false;
   server.frozen = false;
   server.permissionsDelayMs = 0;
@@ -1530,7 +1536,7 @@ describe("Organization writes that take several requests", () => {
     await act(async () => land());
     await settle();
     expect(touched.filter((k) => Array.isArray(k) && k[1] === "acme")).toEqual([]);
-    expect(server.envsCreated).toEqual([]);
+    expect(server.envsRequested).toEqual([]);
     expect(router.state.location.pathname).toBe("/o/acme/values/development");
   });
 
@@ -1575,7 +1581,7 @@ describe("Organization writes that take several requests", () => {
     const land = hold("env:production");
     await click("create-project");
     await settle();
-    expect(server.envsCreated).toEqual(["development", "staging", "production"]);
+    expect(server.envsRequested).toEqual(["development", "staging", "production"]);
     server.roles.acme = "member";
     await membershipSignal();
     expect(mounts.values).toBe(2);
@@ -1600,7 +1606,7 @@ describe("Organization writes that take several requests", () => {
     await membershipSignal();
     await act(async () => land());
     await settle();
-    expect(server.envsCreated).toEqual(["development"]);
+    expect(server.envsRequested).toEqual(["development"]);
     expect(router.state.location.pathname).toBe("/o/acme/values/development");
   });
 
@@ -1609,13 +1615,13 @@ describe("Organization writes that take several requests", () => {
     await ready();
     const land = hold("env");
     await click("onboarding-create-environments");
-    expect(server.envsCreated).toEqual(["development"]);
+    expect(server.envsRequested).toEqual(["development"]);
     server.roles.acme = "member";
     await membershipSignal();
     expect(mounts.onboarding).toBe(2);
     await act(async () => land());
     await settle();
-    expect(server.envsCreated).toEqual(["development"]);
+    expect(server.envsRequested).toEqual(["development"]);
     expect(byTestId("toast-success")).toHaveLength(0);
   });
 });

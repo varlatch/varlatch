@@ -382,12 +382,38 @@ CREATE INDEX setup_grants_invite_org_idx
   ON setup_grants (invite_organization_id, created_at DESC, id DESC) WHERE kind = 'invite';
 CREATE INDEX org_memberships_live_identity ON org_memberships (identity_id) WHERE removed_at IS NULL;
 `},
-	// 12: moving an existing app in (a Coolify application's variables
-	// adopted into a new root environment). One new table: purely additive,
-	// so rollback-safe (CompatibleFrom stays 11). An older varlatchd never
-	// reads it, and a staged move is inert: no environment, value or Target
-	// exists before its handover.
+	// 12: invitation groups (an invitation names groups and teams the
+	// invitee joins on acceptance). One new table: purely additive, so
+	// rollback-safe (CompatibleFrom stays 11, schema 11's own). An older
+	// varlatchd never reads it and accepts such an invitation without its
+	// groups.
 	{To: 12, CompatibleFrom: 11, SQL: `
+CREATE TABLE invitation_groups (
+  invitation_id TEXT NOT NULL REFERENCES setup_grants (id),
+  group_id TEXT NOT NULL REFERENCES groups (id),
+  outcome TEXT CONSTRAINT invitation_groups_outcome_check CHECK (outcome IN ('joined', 'skipped')),
+  skip_reason TEXT CONSTRAINT invitation_groups_skip_reason_check
+    CHECK (skip_reason IN ('group-deleted', 'inviter-not-authorized', 'approval-required')),
+  CONSTRAINT invitation_groups_skipped_check CHECK ((coalesce(outcome, '') = 'skipped') = (skip_reason IS NOT NULL)),
+  PRIMARY KEY (invitation_id, group_id)
+) STRICT;
+`},
+	// 13: a marker, with no change to the schema. From it on, varlatchd
+	// honours and keeps a Coolify application Target's runtimeOnly and
+	// buildOnly options (in sync_targets.destination, which every schema
+	// stores as given), so a later release that relies on them can raise
+	// compatible_from to 13 and refuse the binaries that would drop them.
+	// Rollback-safe: compatible_from stays 11, as a schema 11 or 12 varlatchd
+	// reads the same tables.
+	{To: 13, CompatibleFrom: 11, SQL: ""},
+	// 14: moving an existing app in (a Coolify application's variables
+	// adopted into a new root environment). One new table: purely additive,
+	// so rollback-safe, but CompatibleFrom rises to 13, the marker: a moved
+	// app's Target relies on the runtimeOnly and buildOnly options, which a
+	// varlatchd before schema 13 drops. A schema 13 varlatchd never reads
+	// the table, and a staged move is inert: no environment, value or
+	// Target exists before its handover.
+	{To: 14, CompatibleFrom: 13, SQL: `
 CREATE TABLE sync_moves (
   id TEXT NOT NULL PRIMARY KEY,
   organization_id TEXT NOT NULL REFERENCES organizations (id),
@@ -424,20 +450,20 @@ CREATE TABLE sync_moves (
 CREATE INDEX sync_moves_project_idx ON sync_moves (project_id, created_at);
 CREATE INDEX sync_moves_expires_idx ON sync_moves (expires_at);
 `},
-	// 13: import allowances (moving an app in, a member's path):
+	// 15: import allowances (moving an app in, a member's path):
 	// sync_import_allowances, and approval_intents' operation CHECK gains
 	// sync.import_allowance.create (always Organization-bound: only an
 	// Organization's allowance asks for it). SQLite cannot
 	// change a CHECK in place, so both approval tables are made again with
 	// their rows and indexes, as schema version 8 did (the old ones renamed
 	// first, then dropped once copied, the challenges before their intents).
-	// Rollback-safe (CompatibleFrom stays 11): an older varlatchd never reads
-	// the new table, reads and writes the same approval columns, and shows an
-	// intent of the new operation without ever consuming it; a Grant of
-	// config.sync.import is a string it never decides.
-	{To: 13, CompatibleFrom: 11, SQL: `
-ALTER TABLE approval_intent_challenges RENAME TO approval_intent_challenges_v12;
-ALTER TABLE approval_intents RENAME TO approval_intents_v12;
+	// Rollback-safe (CompatibleFrom stays 13): a schema 13 or 14 varlatchd
+	// never reads the new table, reads and writes the same approval columns,
+	// and shows an intent of the new operation without ever consuming it; a
+	// Grant of config.sync.import is a string it never decides.
+	{To: 15, CompatibleFrom: 13, SQL: `
+ALTER TABLE approval_intent_challenges RENAME TO approval_intent_challenges_v14;
+ALTER TABLE approval_intents RENAME TO approval_intents_v14;
 CREATE TABLE approval_intents (
   id TEXT NOT NULL PRIMARY KEY,
   credential_id TEXT NOT NULL REFERENCES credentials (id),
@@ -518,10 +544,10 @@ CREATE TABLE approval_intent_challenges (
   consumed_at INTEGER,
   CONSTRAINT approval_intent_challenges_check CHECK (expires_at > created_at)
 ) STRICT;
-INSERT INTO approval_intents SELECT * FROM approval_intents_v12;
-INSERT INTO approval_intent_challenges SELECT * FROM approval_intent_challenges_v12;
-DROP TABLE approval_intent_challenges_v12;
-DROP TABLE approval_intents_v12;
+INSERT INTO approval_intents SELECT * FROM approval_intents_v14;
+INSERT INTO approval_intent_challenges SELECT * FROM approval_intent_challenges_v14;
+DROP TABLE approval_intent_challenges_v14;
+DROP TABLE approval_intents_v14;
 CREATE INDEX approval_intents_open_by_credential ON approval_intents (credential_id)
   WHERE consumed_at IS NULL AND closed_at IS NULL;
 CREATE INDEX approval_intents_open_by_organization ON approval_intents (organization_id)
