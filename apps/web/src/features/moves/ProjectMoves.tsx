@@ -105,18 +105,32 @@ export function ProjectMoves({
       mounted.current = false;
     };
   }, []);
+  // The project on screen now: an answer for another one opens nothing.
+  const current = useRef(project.slug);
+  current.current = project.slug;
+  const stillHere = (sentFor: string) => scope.alive && mounted.current && current.current === sentFor;
+  // An open form whose permission went away (a refresh, a freeze, sync
+  // turned off) closes, and does not come back when it returns.
+  const mayPlan = adminPath && hasCoolify && writable;
+  useEffect(() => {
+    if (!mayPlan) setPlanning(false);
+  }, [mayPlan]);
+  useEffect(() => {
+    if (!canCreateAllowance) setAllowing(false);
+  }, [canCreateAllowance]);
 
-  const open = (moveId: string, applicationLabel?: string) =>
-    navigate(movePath(org, project.slug, moveId), { state: applicationLabel ? { applicationLabel } : null });
+  const open = (sentFor: string, moveId: string, applicationLabel?: string) =>
+    navigate(movePath(org, sentFor, moveId), { state: applicationLabel ? { applicationLabel } : null });
   const planWith = useMutation({
-    mutationFn: (allowance: ImportAllowance) => api.planMove(org, project.slug, { allowanceId: allowance.id }),
-    onSuccess: (move) => {
-      if (move.id) qc.setQueryData(moveKeys.move(org, project.slug, move.id), move);
-      // Left the tab, or the view ended, while it was out: the plan stays on the server; nothing opens.
-      if (!scope.alive || !mounted.current || !move.id) return;
-      open(move.id);
+    mutationFn: (sent: { project: string; allowance: ImportAllowance }) => api.planMove(org, sent.project, { allowanceId: sent.allowance.id }),
+    onSuccess: (move, sent) => {
+      if (move.id) qc.setQueryData(moveKeys.move(org, sent.project, move.id), move);
+      // Left the tab or the project, or the view ended, while it was out:
+      // the plan stays on the server; nothing opens.
+      if (!stillHere(sent.project) || !move.id) return;
+      open(sent.project, move.id);
     },
-    onError: () => void qc.invalidateQueries({ queryKey: moveKeys.projectAllowances(org, project.slug) }),
+    onError: (_err, sent) => void qc.invalidateQueries({ queryKey: moveKeys.projectAllowances(org, sent.project) }),
   });
   const memberFailure = planWith.error ? planFailure(planWith.error, { member: true }) : null;
 
@@ -143,7 +157,7 @@ export function ProjectMoves({
                 Allow a member…
               </Button>
             )}
-            {adminPath && hasCoolify && (
+            {mayPlan && (
               <Button variant="primary" icon={<ArrowDownToLine size={15} />} data-testid="move-app-in" onClick={() => setPlanning(true)}>
                 Move an app in…
               </Button>
@@ -205,8 +219,8 @@ export function ProjectMoves({
             showConnection
             identityName={identityName}
             canRevoke={canRevoke}
-            onPlan={memberPath && writable ? (a) => planWith.mutate(a) : undefined}
-            planningId={planWith.isPending ? (planWith.variables?.id ?? null) : null}
+            onPlan={memberPath && writable ? (a) => planWith.mutate({ project: project.slug, allowance: a }) : undefined}
+            planningId={planWith.isPending ? (planWith.variables?.allowance.id ?? null) : null}
           />
         )}
         {memberPath && openItems > 0 && (
@@ -216,20 +230,21 @@ export function ProjectMoves({
         )}
       </div>
 
-      {planning && writable && (
+      {planning && mayPlan && (
         <MoveInDialog
           org={org}
           project={project.slug}
           environmentNames={environments.map((e) => e.name)}
           connections={coolify}
           onClose={() => setPlanning(false)}
-          onPlanned={(move, label) => {
+          onPlanned={(move, label, sentFor) => {
+            if (!stillHere(sentFor)) return;
             setPlanning(false);
-            if (move.id) open(move.id, label);
+            if (move.id) open(sentFor, move.id, label);
           }}
         />
       )}
-      {allowing && writable && (
+      {allowing && canCreateAllowance && (
         <ImportAllowanceDialog
           org={org}
           projects={[project]}

@@ -32,6 +32,13 @@ export function useMoveDestination(
   // The first connection once the list arrives, or when the chosen one is gone.
   const effectiveConnectionId = fixedConnectionId ?? (coolify.some((c) => c.id === connectionId) ? connectionId : (coolify[0]?.id ?? ""));
   const applicationUuid = application.connectionId === effectiveConnectionId ? application.uuid : "";
+  // Once the effective connection changed, the old choice is gone for good:
+  // a connection that comes back after a refresh does not bring back the
+  // application picked on it, nor take over from the one now shown.
+  useEffect(() => {
+    if (!fixedConnectionId) setConnectionId((chosen) => (chosen === effectiveConnectionId ? chosen : effectiveConnectionId));
+    setApplication((a) => (a.connectionId && a.connectionId !== effectiveConnectionId ? { connectionId: "", uuid: "" } : a));
+  }, [effectiveConnectionId, fixedConnectionId]);
   const value: MoveDestination = {
     connectionId: effectiveConnectionId,
     applicationUuid: applicationUuid.trim(),

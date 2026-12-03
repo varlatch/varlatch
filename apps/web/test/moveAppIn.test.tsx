@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Environment, ImportAllowance, PlatformConnection, Project, ProjectPermissions, SyncMove } from "@varlatch/protocol";
@@ -79,6 +79,8 @@ import { allowanceFailure } from "../src/features/moves/MoveDialogs";
 import { useMoveDestination, type MoveDestinationState } from "../src/features/moves/MoveFields";
 import { ProjectIntegrations } from "../src/features/projects/ProjectIntegrations";
 import { FreezeGate } from "../src/features/security-controls/IncidentFreeze";
+import { connectionsKey } from "../src/features/sync/keys";
+import { keys } from "../src/features/projects/hooks";
 import { ACTION_INFO, permissionPhrase, refusesImportScope } from "../src/features/access/model";
 import { ALL_ACTIONS, PRESETS } from "../src/features/access/shared";
 
@@ -184,11 +186,12 @@ const MOVE: SyncMove = {
 };
 
 let root: ReactTestRenderer;
+let client: QueryClient;
 const flush = async () => {
   for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
 };
 async function mount(node: React.ReactElement, path = "/o/acme/p/api/integrations", page?: React.ReactElement) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root = create(
       <QueryClientProvider client={client}>
@@ -738,6 +741,19 @@ describe("a plan that is out", () => {
     expect(state.value).toMatchObject({ connectionId: "pcn_c", applicationUuid: "" });
     expect(state.applicationInput).toBe("");
     expect(state.valid).toBe(false);
+
+    // The connection comes back: neither it nor the application picked on it returns.
+    await act(async () => setConnections([COOLIFY, OTHER]));
+    expect(state.value).toMatchObject({ connectionId: "pcn_c", applicationUuid: "" });
+    expect(state.valid).toBe(false);
+
+    // A fresh choice on it counts, and switching connections drops it again.
+    await act(async () => state.setConnectionId("pcn_d"));
+    await act(async () => state.setApplicationUuid("k4s8w0c0o4kw"));
+    expect(state.valid).toBe(true);
+    await act(async () => state.setConnectionId("pcn_c"));
+    await act(async () => state.setConnectionId("pcn_d"));
+    expect(state.value).toMatchObject({ connectionId: "pcn_d", applicationUuid: "" });
   });
 });
 
@@ -851,5 +867,181 @@ describe("while frozen, through the freeze gate", () => {
     );
     expect(all("incident-freeze-banner")).toHaveLength(1);
     expect(text(one("move-adoptable"))).toContain("GITHUB_TOKEN");
+  });
+});
+
+describe("authority a refresh withdraws", () => {
+  beforeEach(() => {
+    // Sync permissions on the organization, and Move apps in.
+    fake.api.myProjectPermissions = vi.fn(async () => perms("member", ADMIN_ACTIONS));
+    fake.api.listOrgSyncTargets = vi.fn(async () => ({ items: [], nextCursor: null }));
+    fake.api.listPlatformConnections = vi.fn(async () => ({ items: [COOLIFY], nextCursor: null }));
+  });
+  const refresh = async (queryKey: readonly unknown[]) => {
+    await act(async () => void client.invalidateQueries({ queryKey }));
+    await flush();
+  };
+  const adminControls = () => {
+    expect(all("move-app-in")).toHaveLength(1);
+    expect(all("revoke-allowance-sia_1")).toHaveLength(1);
+    expect(all("plan-with-sia_1")).toEqual([]);
+  };
+  const memberControls = () => {
+    expect(all("move-app-in")).toEqual([]);
+    expect(all("revoke-allowance-sia_1")).toEqual([]);
+    expect(all("plan-with-sia_1")).toHaveLength(1);
+  };
+
+  it("drops the admin path when the connections list is refused on refresh, and leaves the allowance's", async () => {
+    await mount(<ProjectIntegrations />);
+    adminControls();
+    fake.api.listPlatformConnections = vi.fn(async () => {
+      throw denied();
+    });
+    await refresh(connectionsKey("acme"));
+    memberControls();
+  });
+
+  it("drops it when the sync targets are refused on refresh", async () => {
+    await mount(<ProjectIntegrations />);
+    adminControls();
+    fake.api.listOrgSyncTargets = vi.fn(async () => {
+      throw denied();
+    });
+    await refresh(keys.orgSyncTargets("acme"));
+    memberControls();
+  });
+
+  it("keeps it through a refresh that failed for another reason", async () => {
+    await mount(<ProjectIntegrations />);
+    fake.api.listPlatformConnections = vi.fn(async () => {
+      throw new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req" });
+    });
+    await refresh(connectionsKey("acme"));
+    adminControls();
+  });
+});
+
+describe("another project's tab while a plan is out", () => {
+  const PROJECT_B: Project = { ...PROJECT, id: "prj_2", slug: "web", name: "Web" };
+  let go!: (path: string) => void;
+  const projectOf = (slug: string | undefined) => (slug === "web" ? PROJECT_B : PROJECT);
+  // The Integrations route stays; only :project changes.
+  function Tab() {
+    const { project } = useParams();
+    go = useNavigate();
+    fake.projectContext = { org: "acme", project: projectOf(project), environments: ENVS };
+    return <ProjectIntegrations />;
+  }
+  function BareMoves() {
+    const { project } = useParams();
+    go = useNavigate();
+    return <ProjectMoves org="acme" project={projectOf(project)} environments={ENVS} connections={undefined} />;
+  }
+  const leaveForWeb = async () => {
+    await act(async () => go("/o/acme/p/web/integrations"));
+    await flush();
+  };
+
+  beforeEach(() => {
+    fake.api.listOrgSyncTargets = vi.fn(async () => ({ items: [], nextCursor: null }));
+    fake.api.listPlatformConnections = vi.fn(async () => ({ items: [COOLIFY], nextCursor: null }));
+  });
+
+  it("opens nothing for a member's plan sent from the project left", async () => {
+    fake.api.myProjectPermissions = vi.fn(async () => perms("member", MEMBER_ACTIONS));
+    fake.api.listOrgSyncTargets = vi.fn(async () => {
+      throw denied();
+    });
+    const pending = deferred<SyncMove>();
+    fake.api.planMove = vi.fn(() => pending.promise);
+    await mount(<Tab />);
+    await click("plan-with-sia_1");
+    await leaveForWeb();
+    // The other project starts afresh: nothing is out there.
+    expect(one("plan-with-sia_1").props.loading).toBe(false);
+    await act(async () => pending.resolve(MOVE));
+    await flush();
+    expect(fake.api.planMove).toHaveBeenCalledWith("acme", "api", { allowanceId: "sia_1" });
+    expect(all("landed-on-move")).toEqual([]);
+    expect(all("project-moves")).toHaveLength(1);
+  });
+
+  it("opens nothing for an admin's plan sent from the project left", async () => {
+    const pending = deferred<SyncMove>();
+    fake.api.planMove = vi.fn(() => pending.promise);
+    await mount(<Tab />);
+    await click("move-app-in");
+    await type("move-application", "k4s8w0c0o4kw");
+    await type("move-environment-name", "production");
+    await click("move-plan-submit");
+    await leaveForWeb();
+    expect(all("move-in-dialog")).toEqual([]);
+    await act(async () => pending.resolve(MOVE));
+    await flush();
+    expect(fake.api.planMove).toHaveBeenCalledWith("acme", "api", expect.objectContaining({ environmentName: "production" }));
+    expect(all("landed-on-move")).toEqual([]);
+  });
+
+  it("checks the project an answer was sent for, even where the section is not remounted", async () => {
+    fake.api.myProjectPermissions = vi.fn(async () => perms("member", MEMBER_ACTIONS));
+    const pending = deferred<SyncMove>();
+    fake.api.planMove = vi.fn(() => pending.promise);
+    await mount(<BareMoves />);
+    await click("plan-with-sia_1");
+    await leaveForWeb();
+    await act(async () => pending.resolve(MOVE));
+    await flush();
+    expect(all("landed-on-move")).toEqual([]);
+  });
+});
+
+describe("an open form whose permission goes away", () => {
+  it("closes the project's allowance form when the organization is frozen, and keeps it closed", async () => {
+    await mount(moves());
+    await click("new-import-allowance");
+    expect(all("import-allowance-dialog")).toHaveLength(1);
+    fake.api.incidentFreeze = vi.fn(async () => ({ freeze: { id: "ofz_1" }, resumingTargets: null, history: [] }));
+    await act(async () => void client.invalidateQueries());
+    await flush();
+    expect(all("import-allowance-dialog")).toEqual([]);
+    expect(all("moves-frozen")).toHaveLength(1);
+    fake.api.incidentFreeze = vi.fn(async () => ({ freeze: null, resumingTargets: null, history: [] }));
+    await act(async () => void client.invalidateQueries());
+    await flush();
+    expect(all("new-import-allowance")).toHaveLength(1);
+    expect(all("import-allowance-dialog")).toEqual([]);
+  });
+
+  it("closes the plan form the same way", async () => {
+    await mount(moves());
+    await click("move-app-in");
+    expect(all("move-in-dialog")).toHaveLength(1);
+    fake.api.incidentFreeze = vi.fn(async () => ({ freeze: { id: "ofz_1" }, resumingTargets: null, history: [] }));
+    await act(async () => void client.invalidateQueries());
+    await flush();
+    expect(all("move-in-dialog")).toEqual([]);
+  });
+
+  it("returns a Connection's drawer to its list when creating stops being allowed", async () => {
+    let setCanCreate!: (v: boolean) => void;
+    function Drawer() {
+      const [canCreate, set] = React.useState(true);
+      setCanCreate = set;
+      return <ConnectionAllowancesDrawer org="acme" connection={COOLIFY} items={[allowance()]} environmentNamesOf={() => []} canCreate={canCreate} onClose={() => {}} />;
+    }
+    await mount(<Drawer />);
+    await click("connection-new-allowance");
+    expect(all("import-allowance-dialog")).toHaveLength(1);
+    expect(all("connection-allowances-drawer")).toEqual([]);
+    await act(async () => setCanCreate(false));
+    await flush();
+    expect(all("import-allowance-dialog")).toEqual([]);
+    expect(all("connection-allowances-list")).toHaveLength(1);
+    expect(all("connection-new-allowance")).toEqual([]);
+    await act(async () => setCanCreate(true));
+    await flush();
+    expect(all("import-allowance-dialog")).toEqual([]);
+    expect(all("connection-new-allowance")).toHaveLength(1);
   });
 });

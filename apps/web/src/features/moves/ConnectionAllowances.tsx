@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { ShieldCheck } from "lucide-react";
 import type { ImportAllowance, PlatformConnection } from "@varlatch/protocol";
@@ -84,13 +84,19 @@ export function ConnectionAllowancesDrawer({
   onClose: () => void;
 }) {
   const [creating, setCreating] = useState(false);
+  // A form left open when creating stops being allowed (a freeze, sync
+  // turned off, a role change) closes, back to the list, and stays closed.
+  const showForm = creating && canCreate;
+  useEffect(() => {
+    if (!canCreate) setCreating(false);
+  }, [canCreate]);
   const identities = useIdentities(org);
   const projects = useProjects(org).data?.items ?? [];
   const projectById = new Map(projects.map((p) => [p.id, p]));
   return (
     <>
       <Drawer
-        open={!creating}
+        open={!showForm}
         onClose={onClose}
         width="w-[640px]"
         title="Import allowances"
@@ -120,7 +126,7 @@ export function ConnectionAllowancesDrawer({
           />
         )}
       </Drawer>
-      {creating && (
+      {showForm && (
         <ImportAllowanceDialog
           org={org}
           projects={projects}

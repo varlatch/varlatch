@@ -38,6 +38,10 @@ export function ProjectIntegrations() {
     enabled: !targetsDenied,
     retry: false,
   });
+  // Organization-wide config.sync.manage, as the server last answered it.
+  // A refused refresh (of this list, or of the sync targets that gate it)
+  // withdraws it, although the query keeps the earlier list cached.
+  const orgConnections = targetsDenied || isPermissionDeniedError(connections.error) ? undefined : connections.data?.items;
   const byConnection = new Map((connections.data?.items ?? []).map((c) => [c.id, c]));
   const mine = (targets.data?.items ?? []).filter((t) => t.projectId === project.id);
   const refresh = () => {
@@ -62,13 +66,16 @@ export function ProjectIntegrations() {
 
   // Moving an app in: shown above the integrations once the server lists
   // the project's import allowances to the caller (a member holding "Move
-  // apps in" sees it even without access to the integrations).
+  // apps in" sees it even without access to the integrations). Keyed by
+  // project: another project's tab is the same route with another
+  // :project, and starts afresh; an answer for the one left opens nothing.
   const moves = (
     <ProjectMoves
+      key={project.id}
       org={org}
       project={project}
       environments={environments}
-      connections={connections.data?.items}
+      connections={orgConnections}
       authorityKnown={targetsDenied || connections.isSuccess || connections.isError}
     />
   );

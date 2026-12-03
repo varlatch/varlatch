@@ -34,7 +34,8 @@ export function MoveInDialog({
   environmentNames: readonly string[];
   connections: PlatformConnection[];
   onClose: () => void;
-  onPlanned: (move: SyncMove, applicationLabel: string | undefined) => void;
+  /** With the project the plan was sent for, which the caller checks is still on screen. */
+  onPlanned: (move: SyncMove, applicationLabel: string | undefined, project: string) => void;
 }) {
   const { api } = useSession();
   const scope = useViewScope();
@@ -45,16 +46,16 @@ export function MoveInDialog({
   // The request carries what it was made with: the answer is read against
   // that, never against what the fields hold by the time it arrives.
   const plan = useMutation({
-    mutationFn: (sent: { destination: MoveDestination; label: string | undefined }) => api.planMove(org, project, sent.destination),
+    mutationFn: (sent: { project: string; destination: MoveDestination; label: string | undefined }) => api.planMove(org, sent.project, sent.destination),
     onSuccess: (move, sent) => {
-      if (move.id) qc.setQueryData(moveKeys.move(org, project, move.id), move);
+      if (move.id) qc.setQueryData(moveKeys.move(org, sent.project, move.id), move);
       // Closed, or the view ended, while it was out: the plan stays on the server; nothing opens.
       if (!scope.alive || !mounted.current) return;
-      onPlanned(move, sent.label);
+      onPlanned(move, sent.label, sent.project);
     },
   });
   const submit = () => {
-    if (state.valid && !plan.isPending) plan.mutate({ destination: state.value, label: appLabel });
+    if (state.valid && !plan.isPending) plan.mutate({ project, destination: state.value, label: appLabel });
   };
   const failure = plan.error ? planFailure(plan.error, { tier: plan.variables?.destination.environmentTier }) : null;
   const failedLabel = plan.variables?.label;
