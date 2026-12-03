@@ -776,7 +776,12 @@ describe("the catalogue's 40 operations", () => {
 
   it("are the protocol's: the OpenAPI Approval.operation enum, and every route declares the approval header and STEP_UP_REQUIRED", () => {
     const spec = parseYaml(readFileSync(fileURLToPath(new URL("../../../packages/protocol/openapi.yaml", import.meta.url)), "utf8")) as any;
-    expect([...spec.components.schemas.Approval.properties.operation.enum].sort()).toEqual([...APPROVAL_OPERATIONS].sort());
+    // Creating an import allowance is approved on the Go server only; this
+    // server never serves import allowances.
+    const goOnly = new Set(["sync.import_allowance.create"]);
+    const specOperations = spec.components.schemas.Approval.properties.operation.enum as string[];
+    for (const op of goOnly) expect(specOperations).toContain(op);
+    expect(specOperations.filter((op) => !goOnly.has(op)).sort()).toEqual([...APPROVAL_OPERATIONS].sort());
     expect(spec.components.responses.StepUpRequired.description).toContain("Varlatch-Approval");
     const missing: string[] = [];
     const routes = [...new Set([...CATALOGUE.flatMap((c) => c.routes), ...Object.keys(OTHER_PROTECTED)])];

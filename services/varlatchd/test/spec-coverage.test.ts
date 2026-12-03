@@ -30,7 +30,8 @@ const UNSPECCED = new Set([
  * entry links (values.entry-links, ADR-0063), upgrade requests from the
  * web app (installation.upgrade, ADR-0065), and per-project caller
  * permissions (projects.permissions, ADR-0068). Moving an existing app in
- * (moves) is the Go server's alone too; no client asks this server for it.
+ * (moves, and the import allowances that let a member start one) is the Go
+ * server's alone too; no client asks this server for it.
  */
 const GO_ONLY = [
   "/v1/organizations/:org/projects/:project/environments/:environment/oauth-connections",
@@ -39,6 +40,8 @@ const GO_ONLY = [
   "/v1/installation/upgrade-request",
   "/v1/organizations/:org/projects/:project/permissions",
   "/v1/organizations/:org/projects/:project/moves",
+  "/v1/organizations/:org/projects/:project/import-allowances",
+  "/v1/organizations/:org/platform-connections/:connection/import-allowances",
 ];
 const goOnly = (path: string) => GO_ONLY.some((p) => path === p || path.startsWith(`${p}/`));
 

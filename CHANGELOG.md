@@ -23,6 +23,32 @@ fixes.
   `secret.reveal` and `config.value.read` for an environment of the
   chosen tier. Coolify 4.7 is supported.
   `GET .../moves/{move}` reads a planned move back for 30 days.
+- Import allowances let an admin approve one move for a member:
+  `POST /v1/organizations/{org}/projects/{project}/import-allowances`
+  names the connection, the application, and the new environment's name
+  and tier. Only an organization admin creates one, from a dashboard
+  session with a passkey approval every time; the approval records who
+  would be able to read the new environment's values and that the move
+  leaves an integration pushing to the application.
+  A member holding the new action `config.sync.import` on the project
+  plans that move with `{"allowanceId": "..."}` alone. The allowance is
+  checked before the read and before the plan is staged; the plan is
+  refused with the new error code `ALLOWANCE_AUDIENCE_CHANGED` (409) when
+  more people or machines could read the values than were approved.
+  `GET` on the same path and on
+  `/v1/organizations/{org}/platform-connections/{connection}/import-allowances`
+  lists them, and `POST .../import-allowances/{allowance}/revoke` revokes
+  one. Allowances expire after 30 days. See
+  [Integrations](docs/reference/integrations.md#letting-a-member-move-an-application-in).
+- `config.sync.import` is in the admin role, implies nothing else, and is
+  granted on an organization or a project only: a grant of it scoped to
+  environments or a team is refused, and a team-scoped grant never
+  carries it through its role. It is listed in a project's permissions
+  (`GET .../projects/{project}/permissions`).
+  The `Action` enum gains `config.sync.import` and the approval's
+  `operation` enum gains `sync.import_allowance.create`: both were closed
+  enums, so a client generated from the earlier document that rejects
+  unknown values needs regenerating.
 - A Coolify application Target's `runtimeOnly` and `buildOnly`
   destination options can now be set: on `createSyncTarget` and by a
   destination update (`updateSyncTarget`), each a list, or a
@@ -43,17 +69,21 @@ fixes.
 
 ### Server
 
-- **Database schema version 14, rollback-safe** (compatible from 13): one
-  new table, `sync_moves`. A 0.56.0 server still opens the database and
-  ignores it. A server older than 0.56.0 can no longer open the
-  database, since it would drop the Coolify options moved apps rely on:
-  from 0.55.0 or older the upgrade is not rollback-safe. In the
-  single-container image, deploy and start the 0.56.0 image first, then
-  this release; a database older than schema 11 needs the earlier manual
-  schema upgrade before 0.56.0 can start.
+- **Database schema version 15, rollback-safe** (compatible from 13).
+  Version 14 adds one table, `sync_moves`; version 15 adds
+  `sync_import_allowances`, and the approval tables accept the approval of
+  creating an import allowance. A 0.56.0 server still opens the database;
+  it never reads the new tables or writes the new approval. A server older
+  than 0.56.0 can no longer open the database, since it would drop the
+  Coolify options moved apps rely on: from 0.55.0 or older the upgrade is
+  not rollback-safe. In the single-container image, deploy and start the
+  0.56.0 image first, then this release; a database older than schema 11
+  needs the earlier manual schema upgrade before 0.56.0 can start.
 - Two new audit events: `sync.platform_values_read` (an app's variables
   read from a platform with a Connection's credential, with counts and
   never a value) and `sync.move_planned`.
+- Three new audit events: `sync.import_allowance_created`,
+  `sync.import_allowance_revoked` and `sync.import_allowance_consumed`.
 - Creating an invitation decides again, in the write that stores it,
   that the inviter may still invite (`identity.manage`). Before, an
   invitation that named no groups and needed no approval relied on the

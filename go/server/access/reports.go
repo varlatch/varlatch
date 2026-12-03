@@ -28,11 +28,11 @@ import (
 // a whole (no Project).
 var reachOrganizationActions = []string{
 	"organization.read", "organization.manage", "project.manage", "identity.read", "identity.manage",
-	"policy.read", "policy.manage", "audit.read", "config.sync.manage",
+	"policy.read", "policy.manage", "audit.read", "config.sync.manage", authz.SyncImport,
 }
 
 // reachProjectActions are decided for one Project.
-var reachProjectActions = []string{"project.read", "project.manage", "contract.read", "contract.submit", "contract.activate"}
+var reachProjectActions = []string{"project.read", "project.manage", "contract.read", "contract.submit", "contract.activate", authz.SyncImport}
 
 // reachEnvironmentActions are decided for one Environment.
 var reachEnvironmentActions = []string{
@@ -455,7 +455,7 @@ func MyPermissions(ctx context.Context, db query.DBTX, organizationID, identityI
 // projectPermissionActions are the Project-scoped actions reported by
 // GET …/projects/{project}/permissions.
 var projectPermissionActions = []string{
-	"project.read", "project.manage", "contract.read", "contract.submit", "contract.activate", "config.sync.manage",
+	"project.read", "project.manage", "contract.read", "contract.submit", "contract.activate", "config.sync.manage", authz.SyncImport,
 }
 
 // environmentPermissionActions are the Environment-scoped actions reported by

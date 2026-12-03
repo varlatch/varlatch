@@ -42,6 +42,11 @@ var GoOnlyEventTypes = []string{
 	// deleted since, an inviter who may no longer add members to it, or
 	// admin-step-up at enforce (schema version 12).
 	"invitation.group_skipped",
+	// Import allowances: an admin allowed a member to move one app in
+	// (approved with a passkey), a move used it, or an admin revoked it.
+	"sync.import_allowance_consumed",
+	"sync.import_allowance_created",
+	"sync.import_allowance_revoked",
 	// Moving an existing app in: a plan staged (its adopted names and
 	// options), and an app's values read from a platform with a
 	// Connection's credential, before anything uses them.

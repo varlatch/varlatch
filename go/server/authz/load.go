@@ -40,7 +40,8 @@ func parseActions(text string) ([]*string, error) {
 //   - a Grant's Role expanded to the Role's current actions (none for a
 //     revoked Role, or one of another Organization: default deny holds);
 //   - a team-scoped Grant expanded to one project-scoped Grant per Project
-//     the team owns.
+//     the team owns, without config.sync.import (granted on an
+//     Organization or a Project only).
 //
 // A person without a live membership has no Grants at all, whatever rows
 // still name them (ADR-0052 Decision 1); a machine's are unaffected. A
@@ -104,6 +105,12 @@ func LoadGrants(ctx context.Context, db query.DBTX, organizationID, subjectIdent
 			}
 		}
 		if scopes[i].Kind == "team" {
+			// config.sync.import is never granted through a team: a role a
+			// team-scoped Grant names may gain it later, and it is left out.
+			g.Actions = slices.DeleteFunc(slices.Clone(g.Actions), func(a *string) bool { return a != nil && *a == SyncImport })
+			if len(g.Actions) == 0 {
+				continue
+			}
 			for _, p := range teamProjects[scopes[i].TeamID] {
 				tg := g
 				tg.Scope = Scope{Kind: "project", ProjectID: p}

@@ -117,8 +117,17 @@ func TestApprovalVectors(t *testing.T) {
 		}
 	}
 
-	// The operation catalogues.
-	if g, w := strings.Join(auth.ApprovalOperations, ","), strings.Join(strs(v, "operations"), ","); g != w {
+	// The operation catalogues. The Go catalogue also holds the operations
+	// only varlatchd asks approvals for, which the TypeScript one never had;
+	// they stay in it.
+	goOnly := []string{"sync.import_allowance.create"}
+	for _, op := range goOnly {
+		if !slices.Contains(auth.ApprovalOperations, op) {
+			t.Errorf("the Go-only approval operation %s is not in the catalogue", op)
+		}
+	}
+	shared := slices.DeleteFunc(slices.Clone(auth.ApprovalOperations), func(op string) bool { return slices.Contains(goOnly, op) })
+	if g, w := strings.Join(shared, ","), strings.Join(strs(v, "operations"), ","); g != w {
 		t.Errorf("approval operations\n  %s\n want %s", g, w)
 	}
 	for _, m := range get(v, "controlOperations").(jsvalue.Object) {
