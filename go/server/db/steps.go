@@ -398,4 +398,12 @@ CREATE TABLE invitation_groups (
   PRIMARY KEY (invitation_id, group_id)
 ) STRICT;
 `},
+	// 13: a marker, with no change to the schema. From it on, varlatchd
+	// honours and keeps a Coolify application Target's runtimeOnly and
+	// buildOnly options (in sync_targets.destination, which every schema
+	// stores as given), so a later release that relies on them can raise
+	// compatible_from to 13 and refuse the binaries that would drop them.
+	// Rollback-safe: compatible_from stays 11, as a schema 11 or 12 varlatchd
+	// reads the same tables.
+	{To: 13, CompatibleFrom: 11, SQL: ""},
 }

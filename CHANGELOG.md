@@ -8,8 +8,10 @@ fixes.
 ## Unreleased
 
 Invite someone straight into groups and teams: they join them when they
-accept the invitation, in the same step as their membership. This release
-is rollback-safe: a 0.55.0 server still opens its database.
+accept the invitation, in the same step as their membership. Groundwork
+for Coolify application Targets that keep each variable's build-time and
+runtime exposure. This release is rollback-safe: a 0.55.0 server still
+opens its database.
 
 ### API
 
@@ -30,6 +32,11 @@ is rollback-safe: a 0.55.0 server still opens its database.
   older server that does not report them.
 - The TypeScript SDK's `createInvitation` takes `groups` and exports
   `InvitationGroup`.
+- A Coolify application Target's destination may hold two new options,
+  `runtimeOnly` and `buildOnly`, which only the server writes in this
+  release: a create or update request that gives either is refused with
+  `VALIDATION_FAILED` (an update may give back the stored value
+  unchanged). `GET` answers them when a Target holds them.
 
 ### Server
 
@@ -45,6 +52,19 @@ is rollback-safe: a 0.55.0 server still opens its database.
   at enforce are skipped. The membership still succeeds; each skip is
   audited as `invitation.group_skipped` with its reason and recorded on
   the invitation.
+- When a Coolify application Target holds `runtimeOnly` or `buildOnly`, a
+  variable Varlatch creates in Coolify, including one it creates again
+  after it was deleted there, is sent as runtime-only or build-only; a
+  name in neither gets Coolify's default (both), as before, and existing
+  variables keep their own flags. A Coolify instance that only has the
+  older `is_build_time` flag is sent that flag alone, and still makes a
+  build-time variable available at runtime.
+- Every path that touches a Target keeps the options: an update that does
+  not mention them, a Connection re-point, a credential replacement,
+  pause, resume, revoke, a backup restore, and the migration manifest.
+- **Database schema version 13, rollback-safe** (compatible from 11): a
+  marker with no table change, so a later release that relies on the
+  Coolify options can require it.
 - **Off-site backup check with a read key given for one check.**
   `varlatch admin backup verify-remote` (and `varlatchd admin backup
   verify-remote`, inside a container) downloads and checks the newest

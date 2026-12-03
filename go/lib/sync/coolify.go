@@ -20,8 +20,8 @@ import (
 // application) or serviceUuid (a service: a Compose stack whose variables
 // every container shares) is the destination's identity; the rest are an
 // application's per-target options (buildTime, deployAction,
-// platformExpands). See packages/sync/src/coolify.ts for the Coolify API
-// facts each rule follows.
+// platformExpands, runtimeOnly, buildOnly). See packages/sync/src/coolify.ts
+// for the Coolify API facts each rule follows.
 
 var (
 	coolifyTokenRejected = AccessCheck{Status: StatusCredentialRejected, Where: WhereConnection, HTTPStatus: 401,
@@ -35,7 +35,10 @@ var (
 const (
 	// coolifyMaxPlatformExpands is the most names one application may list
 	// for Coolify to resolve.
-	coolifyMaxPlatformExpands  = 100
+	coolifyMaxPlatformExpands = 100
+	// coolifyMaxExposure is the most names one application may list in
+	// runtimeOnly, and in buildOnly.
+	coolifyMaxExposure         = 500
 	coolifyServiceEnvForbidden = "Coolify lets only team admins and owners manage a service's variables. Create the token as one."
 )
 
@@ -77,19 +80,64 @@ func buildTimeOption(destination Fields) *bool {
 	return nil
 }
 
-// createFlags is a new key's flags.
-func createFlags(style string, buildTime *bool, expands bool) Object {
+// exposure is where a new key of a Coolify application is available: at
+// build time, at runtime, or both (exposureBoth, Coolify's default).
+type exposure int
+
+const (
+	exposureBoth exposure = iota
+	exposureRuntime
+	exposureBuild
+)
+
+// exposureOf is the destination's runtimeOnly and buildOnly, by name: a
+// name in neither is both. A name in both (a stored destination no
+// canonicalization wrote) is runtime-only, which bakes nothing into a
+// build.
+func exposureOf(destination Fields) map[string]exposure {
+	out := map[string]exposure{}
+	for _, o := range []struct {
+		key string
+		e   exposure
+	}{{"buildOnly", exposureBuild}, {"runtimeOnly", exposureRuntime}} {
+		for _, n := range strings.Split(destination.Get(o.key), ",") {
+			if n != "" {
+				out[n] = o.e
+			}
+		}
+	}
+	return out
+}
+
+// createFlags is a new key's flags. The Target-wide buildTime option
+// decides the build-time flag when set; otherwise the name's own exposure
+// (runtimeOnly, buildOnly) does, and a name in neither sends no flag, so
+// Coolify's default (both) applies.
+func createFlags(style string, buildTime *bool, expands bool, exp exposure) Object {
 	literal := !expands
 	if style == "current" {
 		o := Object{{"is_literal", literal}, {"is_multiline", literal}}
-		if buildTime != nil {
+		switch {
+		case buildTime != nil:
 			o = append(o, Member{"is_buildtime", *buildTime}, Member{"is_runtime", true})
+		case exp == exposureRuntime:
+			o = append(o, Member{"is_buildtime", false}, Member{"is_runtime", true})
+		case exp == exposureBuild:
+			o = append(o, Member{"is_buildtime", true}, Member{"is_runtime", false})
 		}
 		return o
 	}
+	// The legacy vocabulary has only the build-time flag, and such a
+	// Coolify puts a build-time variable in the runtime environment too:
+	// build-only is build-time there. An omitted flag is false.
 	o := Object{{"is_literal", literal}}
-	if buildTime != nil {
+	switch {
+	case buildTime != nil:
 		o = append(o, Member{"is_build_time", *buildTime})
+	case exp == exposureRuntime:
+		o = append(o, Member{"is_build_time", false})
+	case exp == exposureBuild:
+		o = append(o, Member{"is_build_time", true})
 	}
 	return o
 }
@@ -408,6 +456,13 @@ func compareUnits(a, b string) int {
 // canonicalExpands is platformExpands in canonical form: deduplicated,
 // sorted, comma-separated; "" when none.
 func canonicalExpands(raw any, present bool) (string, error) {
+	return canonicalNames("platformExpands", coolifyMaxPlatformExpands, raw, present)
+}
+
+// canonicalNames is a per-name option (platformExpands, runtimeOnly,
+// buildOnly) in canonical form: a list, or a comma-separated string, of
+// env keys, deduplicated, sorted, comma-separated; "" when none.
+func canonicalNames(option string, most int, raw any, present bool) (string, error) {
 	if !present || raw == nil || raw == "" {
 		return "", nil
 	}
@@ -420,14 +475,14 @@ func canonicalExpands(raw any, present bool) (string, error) {
 			list = append(list, s)
 		}
 	default:
-		return "", &AdapterError{Message: "Coolify platformExpands must be a list of env keys"}
+		return "", &AdapterError{Message: "Coolify " + option + " must be a list of env keys"}
 	}
 	seen := map[string]bool{}
 	var names []string
 	for _, n := range list {
 		s, ok := n.(string)
 		if !ok {
-			return "", &AdapterError{Message: "Coolify platformExpands must be a list of env keys"}
+			return "", &AdapterError{Message: "Coolify " + option + " must be a list of env keys"}
 		}
 		if s = whatwg.Trim(s); s != "" && !seen[s] {
 			seen[s] = true
@@ -441,11 +496,11 @@ func canonicalExpands(raw any, present bool) (string, error) {
 			if shown == "" {
 				shown = "?"
 			}
-			return "", &AdapterError{Message: `Coolify platformExpands: "` + shown + `" is not an env key (letters, digits and _, not starting with a digit)`}
+			return "", &AdapterError{Message: "Coolify " + option + `: "` + shown + `" is not an env key (letters, digits and _, not starting with a digit)`}
 		}
 	}
-	if len(names) > coolifyMaxPlatformExpands {
-		return "", &AdapterError{Message: "Coolify platformExpands lists at most " + strconv.Itoa(coolifyMaxPlatformExpands) + " names"}
+	if len(names) > most {
+		return "", &AdapterError{Message: "Coolify " + option + " lists at most " + strconv.Itoa(most) + " names"}
 	}
 	return strings.Join(names, ","), nil
 }
@@ -505,6 +560,11 @@ func (coolify) CanonicalizeDestination(raw Object) (Destination, error) {
 		if list, isArray := raw.Value("platformExpands").([]any); given("platformExpands") && !(isArray && len(list) == 0) {
 			return fail("A Coolify service takes no platformExpands option: only an application's values can be left for Coolify to resolve")
 		}
+		for _, option := range []string{"runtimeOnly", "buildOnly"} {
+			if list, isArray := raw.Value(option).([]any); given(option) && !(isArray && len(list) == 0) {
+				return fail("A Coolify service takes no " + option + " option: its variables have no build-time flag")
+			}
+		}
 		return Destination{Fields: Fields{{"serviceUuid", service}}, Key: "service:" + service}, nil
 	}
 	uuid, _ := raw.Value("applicationUuid").(string)
@@ -537,8 +597,40 @@ func (coolify) CanonicalizeDestination(raw Object) (Destination, error) {
 	if expands != "" {
 		fields = append(fields, Field{"platformExpands", expands})
 	}
+	exposed := map[string]string{}
+	for _, option := range []string{"runtimeOnly", "buildOnly"} {
+		v, present := raw.Get(option)
+		names, err := canonicalNames(option, coolifyMaxExposure, v, present)
+		if err != nil {
+			return Destination{}, err
+		}
+		if names == "" {
+			continue
+		}
+		if fields.Has("buildTime") {
+			return fail("Coolify " + option + " cannot be combined with buildTime, which sets every name's build-time flag")
+		}
+		for _, n := range strings.Split(names, ",") {
+			if other, both := exposed[n]; both {
+				return fail(`Coolify ` + other + ` and ` + option + ` both list "` + n + `": a name is runtime-only or build-only, not both`)
+			}
+			exposed[n] = option
+		}
+		fields = append(fields, Field{option, names})
+	}
 	// Options never enter the identity.
 	return Destination{Fields: fields, Key: uuid}, nil
+}
+
+// KeptOptions: an application's runtimeOnly and buildOnly describe how
+// Coolify exposes each name, which a destination patch that does not
+// mention them must not lose (a repair would then recreate a runtime-only
+// row as build-time too). A service has neither.
+func (coolify) KeptOptions(patch Object) []string {
+	if v, ok := patch.Get("serviceUuid"); ok && v != nil && v != "" {
+		return nil
+	}
+	return []string{"runtimeOnly", "buildOnly"}
 }
 
 func (coolify) ValidateName(name string, destination Fields) string {
@@ -567,6 +659,7 @@ func (coolify) WriteValues(ctx context.Context, req *Request, items []SyncItem) 
 		}
 	}
 	buildTime := buildTimeOption(req.Destination)
+	exposures := exposureOf(req.Destination)
 	// The instance's flag vocabulary, from any row it returned.
 	style := ""
 	for _, row := range rows {
@@ -607,7 +700,7 @@ func (coolify) WriteValues(ctx context.Context, req *Request, items []SyncItem) 
 		default:
 			create := func(s string) (*response, error) {
 				body := Object{{"key", item.Name}, {"value", item.Value}, {"is_preview", false}}
-				return coolifyRequest(ctx, req, "POST", path, stringify(append(body, createFlags(s, buildTime, expands)...)))
+				return coolifyRequest(ctx, req, "POST", path, stringify(append(body, createFlags(s, buildTime, expands, exposures[item.Name])...)))
 			}
 			first := style
 			if first == "" {

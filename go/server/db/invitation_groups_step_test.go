@@ -39,7 +39,7 @@ func TestVersion12AddsInvitationGroupsRollbackSafe(t *testing.T) {
 	}
 
 	up, err := UpgradeIfRollbackSafe(ctx, older, testRelease)
-	if err != nil || !up.Changed || up.From != 11 || up.To != 12 || up.CompatibleFrom != 11 {
+	if err != nil || !up.Changed || up.From != 11 || up.To != SchemaVersion || up.CompatibleFrom != 11 {
 		t.Fatalf("UpgradeIfRollbackSafe = %+v, %v", up, err)
 	}
 	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
@@ -55,7 +55,8 @@ func TestVersion12AddsInvitationGroupsRollbackSafe(t *testing.T) {
 	}
 	// A varlatchd of schema 11 opens a database when its version is its own
 	// or newer with compatible_from at most 11 (Init).
-	if version != 12 || compatible > 11 {
+	// (The upgrade goes on through schema 13, a marker.)
+	if version != SchemaVersion || compatible > 11 {
 		t.Fatalf("schema_version = %d, compatible from %d: schema 11's varlatchd would refuse it", version, compatible)
 	}
 
