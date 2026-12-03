@@ -7,7 +7,7 @@ import { useSession } from "../../lib/session";
 import { Dialog } from "../../components/Dialog";
 import { Button, Callout, Checkbox, Field, Input, Mono, Segmented, Select, cn } from "../../components/ui";
 import { useToast } from "../../components/Toast";
-import { keys } from "../projects/hooks";
+import { keys, useCapability } from "../projects/hooks";
 import { AccessCheckNotice } from "./AccessCheckNotice";
 import { DestinationPicker } from "./DestinationPicker";
 import { useBoundCheck } from "./useBoundCheck";
@@ -17,6 +17,7 @@ import { connectionLabel, platformMeta } from "./platform-meta";
 import { hostOf } from "./status";
 import { PlatformTile } from "./TargetCard";
 import { approvalOutcomeMessage } from "../security-controls/approval";
+import { BUILD_ONLY_HINT, COOLIFY_EXPOSURE_CAPABILITY, EXPOSURE_NOTE, RUNTIME_ONLY_HINT, exposureErrors, nameList } from "./exposure";
 
 /**
  * Add an integration in four steps: connection, destination, items, and a
@@ -32,6 +33,16 @@ const COOLIFY_UUID = /^[A-Za-z0-9][A-Za-z0-9-]{2,63}$/;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 type Item = { name: string; sensitive: boolean };
+
+/** Names in running text: monospace, comma-separated. */
+function namesInline(names: string[]): React.ReactNode {
+  return names.map((n, i) => (
+    <span key={n}>
+      {i > 0 && ", "}
+      <Mono>{n}</Mono>
+    </span>
+  ));
+}
 
 function excluded(patterns: string[], name: string): boolean {
   return patterns.some((p) => (p.endsWith("*") ? name.startsWith(p.slice(0, -1)) : name === p));
@@ -78,6 +89,11 @@ export function AddIntegrationDialog({
   // Names Coolify resolves itself ({{team.X}}, $VAR), stored as its own
   // variables instead of literal text (ADR-0031 amendment 2026-10-22).
   const [expandsText, setExpandsText] = useState("");
+  // Names Varlatch creates as runtime-only or build-only variables, where
+  // the server takes them; not with buildTime, which sets every name's.
+  const exposureSettable = useCapability(COOLIFY_EXPOSURE_CAPABILITY);
+  const [runtimeOnlyText, setRuntimeOnlyText] = useState("");
+  const [buildOnlyText, setBuildOnlyText] = useState("");
   const [redeploy, setRedeploy] = useState(false);
   const [mappingMode, setMappingMode] = useState<"wildcard" | "explicit">("wildcard");
   const [excludeText, setExcludeText] = useState("");
@@ -136,6 +152,10 @@ export function AddIntegrationDialog({
     : expandsList.length > 100
       ? "At most 100 names."
       : null;
+  const exposureShown = exposureSettable && buildTime === "";
+  const runtimeOnlyList = exposureShown ? nameList(runtimeOnlyText) : [];
+  const buildOnlyList = exposureShown ? nameList(buildOnlyText) : [];
+  const exposureError = exposureErrors(runtimeOnlyList, buildOnlyList);
 
   const destination =
     effectivePlatform === "github-actions"
@@ -149,6 +169,8 @@ export function AddIntegrationDialog({
               ...(buildTime ? { buildTime } : {}),
               ...(redeploy && deployAction === "restart" ? { deployAction } : {}),
               ...(expandsList.length > 0 ? { platformExpands: expandsList } : {}),
+              ...(runtimeOnlyList.length > 0 ? { runtimeOnly: runtimeOnlyList } : {}),
+              ...(buildOnlyList.length > 0 ? { buildOnly: buildOnlyList } : {}),
             }
         : // Convex: the connection's deployment is the destination.
           {};
@@ -165,7 +187,7 @@ export function AddIntegrationDialog({
       : effectivePlatform === "coolify"
         ? coolifyKind === "service"
           ? Boolean(serviceUuid.trim()) && !serviceError
-          : Boolean(appUuid.trim()) && !appError && !expandsError
+          : Boolean(appUuid.trim()) && !appError && !expandsError && !exposureError.runtime && !exposureError.build
         : effectivePlatform !== null,
     mappingMode === "wildcard" || explicitItems.length > 0,
     true,
@@ -570,6 +592,35 @@ export function AddIntegrationDialog({
                         onChange={(e) => setExpandsText(e.target.value)}
                       />
                     </Field>
+                    {exposureShown && (
+                      <>
+                        <Field label="Runtime-only names" error={exposureError.runtime} hint={RUNTIME_ONLY_HINT}>
+                          <Input
+                            data-testid="dest-runtime-only"
+                            mono
+                            className="w-full"
+                            placeholder="DATABASE_URL, API_KEY"
+                            value={runtimeOnlyText}
+                            invalid={Boolean(exposureError.runtime)}
+                            onChange={(e) => setRuntimeOnlyText(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="Build-only names" error={exposureError.build} hint={BUILD_ONLY_HINT}>
+                          <Input
+                            data-testid="dest-build-only"
+                            mono
+                            className="w-full"
+                            placeholder="NPM_TOKEN"
+                            value={buildOnlyText}
+                            invalid={Boolean(exposureError.build)}
+                            onChange={(e) => setBuildOnlyText(e.target.value)}
+                          />
+                        </Field>
+                        {(runtimeOnlyList.length > 0 || buildOnlyList.length > 0) && (
+                          <p className="text-[13px] text-muted sm:col-span-2">{EXPOSURE_NOTE}</p>
+                        )}
+                      </>
+                    )}
                   </div>
                 )}
                 {effectivePlatform === "coolify" && (
@@ -722,6 +773,12 @@ export function AddIntegrationDialog({
                       ))}{" "}
                       itself; every other value is stored as text.
                     </>
+                  )}
+                  {effectivePlatform === "coolify" && coolifyKind === "application" && runtimeOnlyList.length > 0 && (
+                    <> New variables {namesInline(runtimeOnlyList)} are available at runtime only.</>
+                  )}
+                  {effectivePlatform === "coolify" && coolifyKind === "application" && buildOnlyList.length > 0 && (
+                    <> New variables {namesInline(buildOnlyList)} are available at build time only.</>
                   )}
                 </p>
                 <AccessCheckNotice

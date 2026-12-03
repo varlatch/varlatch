@@ -23,6 +23,17 @@ fixes.
   `secret.reveal` and `config.value.read` for an environment of the
   chosen tier. Coolify 4.7 is supported.
   `GET .../moves/{move}` reads a planned move back for 30 days.
+- A Coolify application Target's `runtimeOnly` and `buildOnly`
+  destination options can now be set: on `createSyncTarget` and by a
+  destination update (`updateSyncTarget`), each a list, or a
+  comma-separated string, of env keys (at most 500 each, stored sorted and
+  deduplicated). A name in both lists is refused, and so is either list
+  together with `buildTime`, which sets every name's build-time flag; a
+  service Target and every other platform still refuse them. An update
+  that does not mention them keeps the stored ones; one that gives either,
+  even empty or null, replaces it. `/v1/meta` lists the capability
+  `sync.coolify-exposure`; an older server refuses both options with
+  `VALIDATION_FAILED`.
 
 ### Server
 
@@ -42,6 +53,13 @@ fixes.
   invitation that named no groups and needed no approval relied on the
   check made when the request arrived, so an inviter who lost that
   permission while the request waited could still create one.
+- A destination update decides which Coolify options it keeps, and
+  whether a Coolify application's runtime-only or build-only names
+  changed, in the write that stores it, against the Target as it is then,
+  never as the request read it before: a change made in between is
+  neither overwritten nor missed. A change of those names stops a push in
+  progress before its next request to Coolify, so no variable is created
+  with the old setting, and the Target is pushed again with the new one.
 
 ### CLI
 
@@ -56,6 +74,18 @@ fixes.
   host name is printed in its ASCII (Punycode) form, the form the proxy
   matches, and `varlatch migrate`'s checks of the address ask for that same
   host.
+
+### Dashboard
+
+- A Coolify application integration can name runtime-only and build-only
+  variables: when you add it (unless it sets build time for every name),
+  and from the integration's menu ("Runtime-only and build-only names").
+  A runtime-only variable Varlatch creates is not available while Coolify
+  builds, so a secret never ends up in an image layer; a build-only one is
+  not available to the running app. Every other name keeps Coolify's
+  default, and a variable that already exists keeps its own setting. The
+  card lists both among the integration's options. Shown only by a server
+  that takes them.
 
 ## 0.56.0 (2026-12-03)
 

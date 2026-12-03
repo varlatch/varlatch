@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import React, { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import type { SyncTarget } from "@varlatch/protocol";
+import { useSession } from "../../lib/session";
+import { Dialog } from "../../components/Dialog";
+import { Button, Field, Input } from "../../components/ui";
+import { useToast } from "../../components/Toast";
+import { BUILD_ONLY_HINT, EXPOSURE_NOTE, RUNTIME_ONLY_HINT, exposureErrors, nameList } from "./exposure";
+
+/**
+ * A Coolify application integration's runtime-only and build-only names,
+ * edited in place. The whole destination is sent with the two lists (empty
+ * clears one); the server keeps everything else as it is, and a push in
+ * progress stops so the next one creates variables with the new setting.
+ */
+export function ExposureDialog({
+  org,
+  project,
+  envName,
+  target,
+  label,
+  onClose,
+  onChanged,
+}: {
+  org: string;
+  project: string;
+  envName: string;
+  target: SyncTarget;
+  /** The destination as the card names it. */
+  label: string;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const { api } = useSession();
+  const toast = useToast();
+  const [runtimeText, setRuntimeText] = useState(nameList(target.destination.runtimeOnly).join(", "));
+  const [buildText, setBuildText] = useState(nameList(target.destination.buildOnly).join(", "));
+  const runtimeOnly = nameList(runtimeText);
+  const buildOnly = nameList(buildText);
+  const errors = exposureErrors(runtimeOnly, buildOnly);
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.updateSyncTarget(org, project, envName, target.id, {
+        expectedVersion: target.version,
+        destination: { ...target.destination, runtimeOnly, buildOnly },
+      }),
+    onSuccess: () => {
+      onChanged();
+      onClose();
+      toast.success("Saved", { description: `${label}: Varlatch creates new variables with this setting from the next push.` });
+    },
+    onError: (err) => toast.error("That did not work", { description: err instanceof Error ? err.message : String(err) }),
+  });
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Runtime-only and build-only names"
+      description={EXPOSURE_NOTE}
+      size="md"
+      data-testid={`exposure-dialog-${target.id}`}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            data-testid={`save-exposure-${target.id}`}
+            disabled={Boolean(errors.runtime || errors.build)}
+            loading={save.isPending}
+            onClick={() => save.mutate()}
+          >
+            Save
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Runtime-only names" error={errors.runtime} hint={RUNTIME_ONLY_HINT}>
+          <Input
+            data-testid="edit-runtime-only"
+            mono
+            className="w-full"
+            placeholder="DATABASE_URL, API_KEY"
+            value={runtimeText}
+            invalid={Boolean(errors.runtime)}
+            onChange={(e) => setRuntimeText(e.target.value)}
+          />
+        </Field>
+        <Field label="Build-only names" error={errors.build} hint={BUILD_ONLY_HINT}>
+          <Input
+            data-testid="edit-build-only"
+            mono
+            className="w-full"
+            placeholder="NPM_TOKEN"
+            value={buildText}
+            invalid={Boolean(errors.build)}
+            onChange={(e) => setBuildText(e.target.value)}
+          />
+        </Field>
+      </div>
+    </Dialog>
+  );
+}

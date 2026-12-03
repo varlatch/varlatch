@@ -433,6 +433,30 @@ func optionsMetadata(destination vsync.Fields) jsvalue.Object {
 	return o
 }
 
+// exposureOptions are a Coolify application's per-name exposure options:
+// how a variable Varlatch creates is made available (runtime only, build
+// only).
+var exposureOptions = []string{"runtimeOnly", "buildOnly"}
+
+// exposureChanged reports whether next, a canonical destination, exposes
+// names differently from the stored destination: either option's
+// canonical list differs. A stored destination this server cannot read
+// counts as changed.
+func exposureChanged(stored string, next vsync.Fields) bool {
+	previous, err := StoredDestination(stored)
+	if err != nil {
+		return true
+	}
+	for _, key := range exposureOptions {
+		was, _ := previous.Get(key)
+		s, _ := was.(string)
+		if s != next.Get(key) {
+			return true
+		}
+	}
+	return false
+}
+
 // KeepOmittedOptions is a destination patch with the options the stored
 // destination has and the patch does not mention (an adapter's
 // KeptOptions: a Coolify application's runtimeOnly and buildOnly), so an
@@ -659,7 +683,14 @@ func (s *Service) UpdateTarget(ctx context.Context, req Request, org authz.Organ
 		}); err != nil {
 			return err
 		}
-		if current.Redeploy && patch.Redeploy != nil && !*patch.Redeploy && !changed {
+		// A run leased before this change acts on the destination it read
+		// then: turning redeploys off, or changing how a Coolify
+		// application exposes the names it creates (runtimeOnly,
+		// buildOnly), fences it, so it sends nothing more with the old
+		// options; the Target is due again (needs_sync) with the new ones.
+		// The exposure is compared here, against the row this job writes.
+		turnsRedeployOff := current.Redeploy && patch.Redeploy != nil && !*patch.Redeploy
+		if !changed && (turnsRedeployOff || exposureChanged(current.Destination, dest.Fields)) {
 			if err := q.FenceTarget(ctx, current.ID); err != nil {
 				return err
 			}

@@ -68,7 +68,10 @@ type fakePlatforms struct {
 	// onRequest, when set, sees each request's number (from 1) before it
 	// is answered: the fence tests.
 	onRequest func(n int)
-	sent      atomic.Int64
+	// beforeSend, when set, sees each request before it is answered, as
+	// onRequest does.
+	beforeSend func(r *http.Request)
+	sent       atomic.Int64
 	// The G7 tests' additions, unused by the fixture: activated is what a
 	// Coolify application or service runs, its stored values as of its
 	// last deploy or restart; refuse names hosts refused as the outbound
@@ -151,6 +154,9 @@ func (f *fakePlatforms) client() *http.Client {
 		n := int(f.sent.Add(1))
 		if f.onRequest != nil {
 			f.onRequest(n)
+		}
+		if f.beforeSend != nil {
+			f.beforeSend(r)
 		}
 		if f.refuse[r.URL.Host] {
 			return nil, &outbound.RefusedError{Reason: outbound.PrivateAddress, Destination: outbound.Destination{Scheme: "https", Host: r.URL.Host, Port: 443}, Addresses: []string{"10.1.2.3"}}
