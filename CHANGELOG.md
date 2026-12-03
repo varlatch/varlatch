@@ -7,12 +7,31 @@ fixes.
 
 ## Unreleased
 
-Groundwork for Coolify application Targets that keep each variable's
-build-time and runtime exposure. This release is rollback-safe: a 0.55.0
-server still opens its database.
+Invite someone straight into groups and teams: they join them when they
+accept the invitation, in the same step as their membership. Groundwork
+for Coolify application Targets that keep each variable's build-time and
+runtime exposure. This release is rollback-safe: a 0.55.0 server still
+opens its database.
 
 ### API
 
+- `POST /v1/organizations/{org}/invitations` takes an optional `groups`
+  list of group and team IDs (at most 20, each counted once; capability
+  `invitations.groups`). Naming any needs `policy.manage`, the authority
+  adding a member to a group needs, besides `identity.manage`, and each
+  must be a live group or team of the organization. Any role can be
+  combined with groups. While `admin-step-up` is at enforce, an invitation
+  that names groups is refused, since each join would need its own
+  approval; in report mode each named group counts as `group.member_add`
+  or `team.member_add`.
+- The created invitation and `GET .../invitations` report the groups
+  (`groups`: each one's ID, current name, kind, whether it was deleted,
+  and once accepted whether it was joined or skipped and why). An
+  invitation that names none answers as before. The listing says
+  `groupsReported: true`, so a client can tell "names no groups" from an
+  older server that does not report them.
+- The TypeScript SDK's `createInvitation` takes `groups` and exports
+  `InvitationGroup`.
 - A Coolify application Target's destination may hold two new options,
   `runtimeOnly` and `buildOnly`, which only the server writes in this
   release: a create or update request that gives either is refused with
@@ -21,18 +40,66 @@ server still opens its database.
 
 ### Server
 
-- When a Target holds the options, a variable Varlatch creates in Coolify,
-  including one it creates again after it was deleted there, is sent as
-  runtime-only or build-only; a name in neither gets Coolify's default
-  (both), as before, and existing variables keep their own flags. A Coolify
-  instance that only has the older `is_build_time` flag is sent that flag
-  alone, and still makes a build-time variable available at runtime.
+- **Database schema version 12, rollback-safe** (compatible from 11): one
+  new table, `invitation_groups`. A 0.55.0 server still opens the
+  database, and accepts such an invitation without its groups.
+- Accepting an invitation adds the person to its groups and teams in the
+  same transaction as their membership, each join audited as
+  `group.member_added` or `team.member_added` attributed to the inviter,
+  with the invitation's ID. The inviter's authority is checked again at
+  that moment: a group deleted since, every group when the inviter may no
+  longer add members to groups, and every group while `admin-step-up` is
+  at enforce are skipped. The membership still succeeds; each skip is
+  audited as `invitation.group_skipped` with its reason and recorded on
+  the invitation.
+- When a Coolify application Target holds `runtimeOnly` or `buildOnly`, a
+  variable Varlatch creates in Coolify, including one it creates again
+  after it was deleted there, is sent as runtime-only or build-only; a
+  name in neither gets Coolify's default (both), as before, and existing
+  variables keep their own flags. A Coolify instance that only has the
+  older `is_build_time` flag is sent that flag alone, and still makes a
+  build-time variable available at runtime.
 - Every path that touches a Target keeps the options: an update that does
   not mention them, a Connection re-point, a credential replacement,
   pause, resume, revoke, a backup restore, and the migration manifest.
-- **Database schema version 12, rollback-safe** (compatible from 11): a
+- **Database schema version 13, rollback-safe** (compatible from 11): a
   marker with no table change, so a later release that relies on the
-  options can require it.
+  Coolify options can require it.
+
+### CLI
+
+- `varlatch invite <name> [--role viewer|member|admin] [--group
+  <name-or-id>]...` invites into groups and teams. Each `--group` is
+  resolved by ID or exact name before anything is created: an unknown or
+  ambiguous name, a form it does not take (`--group=<name>`), a missing
+  value, or a server without `invitations.groups`, creates nothing. The
+  printed result names the groups.
+- `varlatch self-update` still replaces the file it runs from (through any
+  symbolic link to it), and says which file it replaced. When that file's
+  name still holds the old version (such as `varlatch-0.54.1`), it adds a
+  one-line hint that the name no longer matches the release inside, to
+  rename it and update any link that points to it if you keep versioned file names. It never
+  renames anything itself.
+
+### Dashboard
+
+- Access, People: the invite dialog lists the groups and teams you may add
+  members to, to pick from (hidden on an older server, without
+  `policy.manage`, or when the list cannot be read). A group picked but no
+  longer confirmable blocks the invitation until it is confirmed again or
+  removed, and a link whose groups the server did not confirm says so.
+  Pending invitations show their groups, and a new link keeps the ones
+  still there: the old link is revoked only once the new one carries them,
+  and only while the server reports invitations' groups.
+- The audit log describes `invitation.group_skipped`.
+
+### Dependencies
+
+- Tailwind CSS 4.1.18 in the dashboard's build (from 4.1.13). Its native
+  package no longer downloads and unpacks anything at install, so the
+  workspace no longer resolves `tar` at all: the override that pinned it
+  for that install step is gone, and so is the TypeScript CLI's unused
+  `tar` dependency (it calls the system `tar` command).
 
 ## 0.55.0 (2026-12-02)
 

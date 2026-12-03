@@ -80,8 +80,12 @@ func hostUsage(text string) string {
 	return strings.Join(out, "\n")
 }
 
-// InviteHelp is `invite`'s help: includes the viewer role (ADR-0068).
-const InviteHelp = "Usage:\n  varlatch invite <name> [--role member|admin|viewer]"
+// InviteHelp is `invite`'s help: includes the viewer role and
+// --group (capability invitations.groups).
+const InviteHelp = `Usage:
+  varlatch invite <name> [--role member|admin|viewer] [--group <name-or-id>]...
+                                                       # a one-time enrollment link; each --group (repeatable) is a group
+                                                       # or team, by name or ID, the person joins on accepting`
 
 // MemberHelp is `member`'s help: includes the viewer role (ADR-0068).
 const MemberHelp = `Usage:

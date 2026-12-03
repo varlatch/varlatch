@@ -85,8 +85,93 @@ func TestInviteViewerRole(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	code = Main([]string{"invite"}, env, IO{Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr})
-	if code != ExitUsage || stderr.String() != "Usage: varlatch invite <name> [--role member|admin|viewer]\n" {
+	if code != ExitUsage || stderr.String() != "Usage: varlatch invite <name> [--role member|admin|viewer] [--group <name-or-id>]...\n" {
 		t.Fatalf("invite usage: exit %d, stderr %q", code, stderr.String())
+	}
+}
+
+// invite --group resolves each group or team by ID or exact name before
+// anything is created, sends their IDs once each, and names them in the
+// printed result; an unknown or ambiguous name, a missing value, or a
+// server without invitations.groups creates nothing.
+func TestInviteIntoGroups(t *testing.T) {
+	inviteTok := "vlt_invite_" + strings.Repeat("g", 43)
+	caps := `["invitations.manage","invitations.groups"]`
+	var posts []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case req.Method == "GET" && req.URL.Path == "/v1/meta":
+			_, _ = io.WriteString(w, `{"apiMajor":1,"serverVersion":"0.56.0","capabilities":`+caps+`}`)
+		case req.Method == "GET" && req.URL.Path == "/v1/organizations/acme/groups":
+			_, _ = io.WriteString(w, `{"items":[{"id":"grp_1","name":"Backend","kind":"group","version":1,"updatedAt":null},`+
+				`{"id":"grp_2","name":"Ops","kind":"group","version":1,"updatedAt":null}],"nextCursor":null}`)
+		case req.Method == "GET" && req.URL.Path == "/v1/organizations/acme/teams":
+			_, _ = io.WriteString(w, `{"items":[{"id":"tem_1","name":"Payments","kind":"team","version":1,"updatedAt":null},`+
+				`{"id":"tem_2","name":"Ops","kind":"team","version":1,"updatedAt":null}],"nextCursor":null}`)
+		case req.Method == "POST" && req.URL.Path == "/v1/organizations/acme/invitations":
+			raw, _ := io.ReadAll(req.Body)
+			body := map[string]any{}
+			_ = json.Unmarshal(raw, &body)
+			posts = append(posts, body)
+			w.WriteHeader(201)
+			_, _ = io.WriteString(w, `{"id":"sgr_1","token":"`+inviteTok+`","expiresAt":"2026-12-09T10:00:00.000Z"}`)
+		default:
+			w.WriteHeader(404)
+			_, _ = io.WriteString(w, `{"error":{"code":"NOT_FOUND","message":"no"}}`)
+		}
+	}))
+	defer srv.Close()
+	_, env := setupMemberTestRepo(t, srv.URL)
+	run := func(args ...string) (int, string, string) {
+		var stdout, stderr bytes.Buffer
+		code := Main(args, env, IO{Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr})
+		return code, stdout.String(), stderr.String()
+	}
+
+	code, out, errOut := run("invite", "--group", "Backend", "Ada", "-e", "dev", "--role", "viewer", "--group", "tem_1", "--group", "grp_1")
+	if code != ExitOK || len(posts) != 1 {
+		t.Fatalf("exit %d, %d posts\nstdout %q\nstderr %q", code, len(posts), out, errOut)
+	}
+	groups, _ := posts[0]["groups"].([]any)
+	if posts[0]["role"] != "viewer" || len(groups) != 2 || groups[0] != "grp_1" || groups[1] != "tem_1" {
+		t.Fatalf("body %v", posts[0])
+	}
+	if !strings.Contains(out, "/enroll#"+inviteTok+"\n") || !strings.HasSuffix(out, "On accepting they join group Backend (grp_1), team Payments (tem_1).\n") {
+		t.Fatalf("stdout %q", out)
+	}
+
+	// Without --group: no groups member, no group listing needed.
+	if code, out, errOut := run("invite", "Bo"); code != ExitOK || len(posts) != 2 || posts[1]["groups"] != nil || strings.Contains(out, "join") {
+		t.Fatalf("plain invite: exit %d body %v\nstdout %q\nstderr %q", code, posts[1], out, errOut)
+	}
+
+	for _, c := range []struct {
+		args []string
+		code int
+		msg  string
+	}{
+		{[]string{"invite", "Cy", "--group", "Ops"}, ExitFailure, "Several groups and teams are named Ops; name one by its ID: group grp_2, team tem_2. Nothing was created."},
+		{[]string{"invite", "Cy", "--group", "Frontend"}, ExitFailure, "No group or team Frontend in this organization. Nothing was created."},
+		{[]string{"invite", "Cy", "--group"}, ExitUsage, "varlatch invite: --group needs a value"},
+		{[]string{"invite", "Cy", "--group=Backend"}, ExitUsage, "varlatch invite: unknown option --group=[redacted]"},
+		{[]string{"invite", "Cy", "--groups", "Backend"}, ExitUsage, "varlatch invite: unknown option --groups"},
+		{[]string{"invite", "Cy", "--group", "--role", "admin"}, ExitUsage, "varlatch invite: --group needs a value"},
+		{[]string{"invite", "Cy", "Dee", "--group", "Backend"}, ExitUsage, "varlatch invite: unexpected argument Dee"},
+		{[]string{"invite", "Cy", "--role", "admin", "--role", "viewer", "--group", "Backend"}, ExitUsage, "varlatch invite: --role given twice"},
+		{[]string{"invite", "Cy", "--rol", "admin", "--group", "Backend"}, ExitUsage, "varlatch invite: unknown option --rol"},
+	} {
+		code, out, errOut := run(c.args...)
+		if code != c.code || !strings.Contains(errOut, c.msg) || out != "" {
+			t.Errorf("%v: exit %d\nstdout %q\nstderr %q", c.args, code, out, errOut)
+		}
+	}
+	caps = `["invitations.manage"]`
+	if code, _, errOut := run("invite", "Cy", "--group", "grp_1"); code != ExitFailure || !strings.Contains(errOut, "This server (0.56.0) cannot invite into groups. Nothing was created") {
+		t.Errorf("an older server: exit %d stderr %q", code, errOut)
+	}
+	if len(posts) != 2 {
+		t.Fatalf("%d invitations created, want 2", len(posts))
 	}
 }
 

@@ -325,14 +325,14 @@ func TestViewerInvitationNeedsNoStepUp(t *testing.T) {
 	wd := roleWorld(t, "member")
 	wd.enforceStepUp()
 	ctx := context.Background()
-	if _, _, err := people.CreateInvitation(ctx, wd.w, wd.approvals, people.Request{Principal: person("idn_a")}, wd.org, "Wren", "viewer", time.Now); err != nil {
+	if _, _, err := people.CreateInvitation(ctx, wd.w, wd.approvals, people.Request{Principal: person("idn_a")}, wd.org, "Wren", "viewer", nil, time.Now); err != nil {
 		t.Fatalf("a viewer invitation: %v", err)
 	}
 	if n := wd.count(`SELECT count(*) FROM setup_grants WHERE kind = 'invite' AND invite_role = 'viewer'`); n != 1 {
 		t.Fatalf("%d viewer invitations", n)
 	}
 	var needed *auth.ApprovalNeeded
-	if _, _, err := people.CreateInvitation(ctx, wd.w, wd.approvals, people.Request{Principal: person("idn_a")}, wd.org, "Ada", "admin", time.Now); !errors.As(err, &needed) {
+	if _, _, err := people.CreateInvitation(ctx, wd.w, wd.approvals, people.Request{Principal: person("idn_a")}, wd.org, "Ada", "admin", nil, time.Now); !errors.As(err, &needed) {
 		t.Fatalf("an admin invitation: %v", err)
 	}
 }

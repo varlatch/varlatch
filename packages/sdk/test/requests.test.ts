@@ -34,6 +34,21 @@ describe("invitations", () => {
   });
 });
 
+describe("invitations into groups", () => {
+  it("sends groups only when it names some", async () => {
+    const created = { id: "sgr_1", token: "t", expiresAt: "2026-12-09T00:00:00.000Z" };
+    const { requests, client } = recorder(() => new Response(JSON.stringify(created), { status: 201 }));
+    await client.createInvitation("acme", { name: "Ada", role: "viewer", groups: ["grp_1", "grp_2"] });
+    await client.createInvitation("acme", { name: "Bo", role: "member", groups: [] });
+    await client.createInvitation("acme", { name: "Cy", role: "admin" });
+    expect(requests.map((r) => [r.method, r.url, r.body])).toEqual([
+      ["POST", "https://v.example/v1/organizations/acme/invitations", { name: "Ada", role: "viewer", groups: ["grp_1", "grp_2"] }],
+      ["POST", "https://v.example/v1/organizations/acme/invitations", { name: "Bo", role: "member" }],
+      ["POST", "https://v.example/v1/organizations/acme/invitations", { name: "Cy", role: "admin" }],
+    ]);
+  });
+});
+
 describe("organization rename", () => {
   it("patches the organization with its new name", async () => {
     const { requests, client } = recorder(() => new Response(JSON.stringify({ id: "org_1", slug: "acme", name: "Acme" })));

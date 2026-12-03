@@ -59,6 +59,7 @@ import { fileURLToPath } from "node:url";
 import { DEADLINE_ENV, GRACE_MS } from "./lib/deadline.mjs";
 import { endNonce } from "./lib/end-channel.mjs";
 import { predates } from "./lib/inventory.mjs";
+import { countsInWindow, SUITE_BUDGET, suitePacer } from "./lib/request-log.mjs";
 
 const TARGET_OP = fileURLToPath(new URL("./target-op.mjs", import.meta.url));
 
@@ -347,4 +348,39 @@ export function tryTargetOp(operation, args = [], { input, env } = {}) {
     maxBuffer: 256 * 1024 * 1024,
   });
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+}
+
+/**
+ * Paces a browser suite against the server's request window
+ * (lib/request-log.mjs suitePacer): every request the browser context sends
+ * to `origin` that the window counts is noted, and `note()` notes one the
+ * suite sends itself. `goto(page, url)` and `reload(page)` first wait, when
+ * needed, until the suite's trailing window has room for another step
+ * (checking again after each wait, and failing the suite when background
+ * requests keep it full);
+ * `report()` prints what the suite sent (context, not a check).
+ */
+export function pageRequestPacer(context, origin, { sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ...options } = {}) {
+  const pacer = suitePacer(options);
+  context.on("request", (req) => {
+    if (countsInWindow(req.url(), origin)) pacer.note();
+  });
+  const pace = () =>
+    pacer.pace(sleep, (ms) => console.log(`  [request budget] waiting ${Math.ceil(ms / 1000)} s for this suite's request window to have room`));
+  return {
+    note: () => pacer.note(),
+    pace,
+    goto: async (page, url, opts) => {
+      await pace();
+      return page.goto(url, opts);
+    },
+    reload: async (page, opts) => {
+      await pace();
+      return page.reload(opts);
+    },
+    report: () => {
+      const { total, busiest } = pacer.summary();
+      console.log(`  [request budget] this suite sent ${total} counted requests, at most ${busiest} in one window (its own budget ${options.budget ?? SUITE_BUDGET})`);
+    },
+  };
 }

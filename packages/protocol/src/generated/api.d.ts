@@ -3665,6 +3665,21 @@ export interface components {
             consumedAt: string | null;
             /** Format: date-time */
             revokedAt: string | null;
+            /** @description The groups and teams the invitee joins on accepting, by name (capability invitations.groups); absent when the invitation names none. */
+            groups?: components["schemas"]["InvitationGroup"][];
+        };
+        /** @description A group or team an invitation names, with its name as it is now. outcome is null until the invitation is accepted, then joined or skipped; skipReason says why a group was skipped: group-deleted (it was deleted before acceptance), inviter-not-authorized (the inviter could no longer add members to it), approval-required (admin-step-up was at enforce, so the join needed an approval an acceptance cannot give). An invitation accepted while a server without invitation groups served the database (after a rollback to 0.55.0, say) is consumed with its groups not joined: once a server with them serves it again, its status is consumed and each group's outcome and skipReason stay null. */
+        InvitationGroup: {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "group" | "team";
+            /** @description The group or team has been deleted since the invitation named it. */
+            deleted: boolean;
+            /** @enum {string|null} */
+            outcome: "joined" | "skipped" | null;
+            /** @enum {string|null} */
+            skipReason: "group-deleted" | "inviter-not-authorized" | "approval-required" | null;
         };
         Capability: {
             id: string;
@@ -7857,6 +7872,8 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["Invitation"][];
                         nextCursor: components["schemas"]["NextCursor"];
+                        /** @description true from a server that reports each invitation's groups (capability invitations.groups): an item without groups then names none. A server without them omits this member, and its items never carry groups even when the database holds some (after a rollback), so a client that would act on an invitation's groups (a replacement link, say) checks this member of the same answer first. */
+                        groupsReported?: boolean;
                     };
                 };
             };
@@ -7883,6 +7900,8 @@ export interface operations {
                     name: string;
                     /** @enum {string} */
                     role: "admin" | "member" | "viewer";
+                    /** @description Group and team IDs the invitee joins when they accept, in the same step as their membership (capability invitations.groups; a server without it ignores the member). Repeated IDs count once; empty or absent names none. Naming any needs policy.manage as well, the authority adding a member to a group needs, and every ID must be a live group or team of the organization. Under admin-step-up at enforce, an invitation that names groups is refused: add the person to each group after they join. The inviter's authority is checked again at acceptance: a group deleted since, or one the inviter may no longer add members to, is skipped, the membership still succeeds, and the skip is audited as invitation.group_skipped and listed on the invitation. */
+                    groups?: string[];
                 };
             };
         };
@@ -7899,6 +7918,8 @@ export interface operations {
                         token: string;
                         /** Format: date-time */
                         expiresAt: string;
+                        /** @description The groups and teams the invitation names, by name (capability invitations.groups); absent when it names none. */
+                        groups?: components["schemas"]["InvitationGroup"][];
                     };
                 };
             };

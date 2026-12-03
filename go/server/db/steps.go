@@ -382,12 +382,28 @@ CREATE INDEX setup_grants_invite_org_idx
   ON setup_grants (invite_organization_id, created_at DESC, id DESC) WHERE kind = 'invite';
 CREATE INDEX org_memberships_live_identity ON org_memberships (identity_id) WHERE removed_at IS NULL;
 `},
-	// 12: a marker, with no change to the schema. From it on, varlatchd
+	// 12: invitation groups (an invitation names groups and teams the
+	// invitee joins on acceptance). One new table: purely additive, so
+	// rollback-safe (CompatibleFrom stays 11, schema 11's own). An older
+	// varlatchd never reads it and accepts such an invitation without its
+	// groups.
+	{To: 12, CompatibleFrom: 11, SQL: `
+CREATE TABLE invitation_groups (
+  invitation_id TEXT NOT NULL REFERENCES setup_grants (id),
+  group_id TEXT NOT NULL REFERENCES groups (id),
+  outcome TEXT CONSTRAINT invitation_groups_outcome_check CHECK (outcome IN ('joined', 'skipped')),
+  skip_reason TEXT CONSTRAINT invitation_groups_skip_reason_check
+    CHECK (skip_reason IN ('group-deleted', 'inviter-not-authorized', 'approval-required')),
+  CONSTRAINT invitation_groups_skipped_check CHECK ((coalesce(outcome, '') = 'skipped') = (skip_reason IS NOT NULL)),
+  PRIMARY KEY (invitation_id, group_id)
+) STRICT;
+`},
+	// 13: a marker, with no change to the schema. From it on, varlatchd
 	// honours and keeps a Coolify application Target's runtimeOnly and
 	// buildOnly options (in sync_targets.destination, which every schema
 	// stores as given), so a later release that relies on them can raise
-	// compatible_from to 12 and refuse the binaries that would drop them.
-	// Rollback-safe: compatible_from stays 11, as a schema 11 varlatchd
+	// compatible_from to 13 and refuse the binaries that would drop them.
+	// Rollback-safe: compatible_from stays 11, as a schema 11 or 12 varlatchd
 	// reads the same tables.
-	{To: 12, CompatibleFrom: 11, SQL: ""},
+	{To: 13, CompatibleFrom: 11, SQL: ""},
 }
