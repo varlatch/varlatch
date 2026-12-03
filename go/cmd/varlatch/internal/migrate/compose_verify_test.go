@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1538,6 +1539,61 @@ func TestTheProbesAskForTheRoutesHost(t *testing.T) {
 	hosts = nil
 	if _, err := prober.ProbeGate(t.Context(), "http://xn--\u00e4.test:"+port); err == nil || !strings.Contains(err.Error(), "no ASCII form") || len(hosts) != 0 {
 		t.Errorf("a host with no ASCII form: %v, asked %q", err, hosts)
+	}
+}
+
+// A redirect to the same origin spelled in Unicode is followed, and asked
+// for in ASCII like the first request; one to another origin, or to a host
+// with no ASCII form, is the probe's answer, not followed.
+func TestTheProbesFollowTheirOriginSpelledInUnicode(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string // each request's Host and path
+	var to string      // where /v1/meta sends the probe
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.Host+r.URL.Path)
+		location := to
+		mu.Unlock()
+		if r.URL.Path == "/v1/meta" {
+			w.Header().Set("Location", location)
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"installationId":"ins_x","serverVersion":"0.23.1"}`))
+	}))
+	defer srv.Close()
+	addr := srv.Listener.Addr().String()
+	_, port, _ := net.SplitHostPort(addr)
+	var dialer net.Dialer
+	prober := HTTPProber{Client: &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, network, addr) // whatever the host, the test's server
+	}}}}
+	const ascii = "vault.xn--exmple-cua.test"
+	for _, c := range []struct {
+		name, origin, location string
+		followed               bool
+	}{
+		{"the same origin in Unicode, asked for in ASCII", "http://" + ascii + ":" + port, "http://Vault.Ex\u00e4mple.test:" + port + "/meta", true},
+		{"from a Unicode origin, to its Unicode spelling", "http://vault\u3002ex\u00e4mple.test:" + port, "http://vault.ex\u00e4mple.test:" + port + "/meta", true},
+		{"another host", "http://" + ascii + ":" + port, "http://other.ex\u00e4mple.test:" + port + "/meta", false},
+		{"another port", "http://" + ascii + ":" + port, "http://vault.ex\u00e4mple.test:1/meta", false},
+		{"another scheme", "http://" + ascii + ":" + port, "https://vault.ex\u00e4mple.test:" + port + "/meta", false},
+		{"a host with no ASCII form", "http://" + ascii + ":" + port, "http://xn--\u00e4.test:" + port + "/meta", false},
+	} {
+		mu.Lock()
+		asked, to = nil, c.location
+		mu.Unlock()
+		id, _, err := prober.Probe(t.Context(), c.origin)
+		mu.Lock()
+		got := slices.Clone(asked)
+		mu.Unlock()
+		want := []string{ascii + ":" + port + "/v1/meta"}
+		if c.followed {
+			want = append(want, ascii+":"+port+"/meta")
+		}
+		if !slices.Equal(got, want) || (err == nil) != c.followed || c.followed && id != "ins_x" {
+			t.Errorf("%s: asked %q (want %q), %q %v", c.name, got, want, id, err)
+		}
 	}
 }
 

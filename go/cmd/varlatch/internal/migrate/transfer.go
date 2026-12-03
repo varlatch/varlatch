@@ -387,6 +387,24 @@ func asciiHost(host string) string {
 	return whatwg.DomainToASCII(host)
 }
 
+// asciiURL puts u's host in its ASCII form (asciiHost), its port kept;
+// false when it has none.
+func asciiURL(u *url.URL) bool {
+	host := u.Hostname()
+	if isASCII(host) {
+		return true
+	}
+	ascii := asciiHost(host)
+	if ascii == "" {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		ascii = net.JoinHostPort(ascii, port)
+	}
+	u.Host = ascii
+	return true
+}
+
 // isASCII is whether s holds ASCII characters only.
 func isASCII(s string) bool {
 	for i := 0; i < len(s); i++ {
@@ -406,6 +424,13 @@ func (p HTTPProber) get(ctx context.Context, url string) (int, http.Header, []by
 	// answer, never followed to another's.
 	own, followed := *c, c.CheckRedirect
 	own.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		// The redirect's host as the first request asked for it: a Unicode
+		// spelling of the same host is the same origin, asked for in ASCII
+		// too; one with no ASCII form is not followed.
+		if !asciiURL(next.URL) {
+			return http.ErrUseLastResponse
+		}
+		next.Host = next.URL.Host
 		if next.URL.Scheme != via[0].URL.Scheme || next.URL.Host != via[0].URL.Host {
 			return http.ErrUseLastResponse
 		}
@@ -424,16 +449,10 @@ func (p HTTPProber) get(ctx context.Context, url string) (int, http.Header, []by
 	}
 	// The host as the route names it and browsers send it, never as
 	// net/http's own conversion would make it of an internationalised one.
-	if host := req.URL.Hostname(); !isASCII(host) {
-		ascii := asciiHost(host)
-		if ascii == "" {
-			return 0, nil, nil, fmt.Errorf("the address's host %q has no ASCII form", host)
-		}
-		if port := req.URL.Port(); port != "" {
-			ascii = net.JoinHostPort(ascii, port)
-		}
-		req.URL.Host, req.Host = ascii, ascii
+	if host := req.URL.Hostname(); !asciiURL(req.URL) {
+		return 0, nil, nil, fmt.Errorf("the address's host %q has no ASCII form", host)
 	}
+	req.Host = req.URL.Host
 	// An operator's proxy or CDN must not answer from a cached one: the
 	// pre-migration answer has the same installation id.
 	req.Header.Set("Cache-Control", "no-cache")
