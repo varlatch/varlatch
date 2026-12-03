@@ -6,19 +6,27 @@ import type { ImportAllowance, PlatformConnection } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { Drawer } from "../../components/Drawer";
 import { Button } from "../../components/ui";
-import { useIdentities } from "../access/shared";
+import { isDefinitiveDenial, useIdentities } from "../access/shared";
 import { useProjects } from "../projects/hooks";
 import { AllowanceList } from "./AllowanceList";
 import { ImportAllowanceDialog } from "./MoveDialogs";
 import { moveKeys, openCount } from "./model";
 import { useNow } from "../../lib/time";
 
+/** A Connection's import allowances, and whether its latest refresh answered (false after a failure of another kind). */
+export interface ConnectionAllowanceList {
+  items: ImportAllowance[];
+  current: boolean;
+}
+
 /**
  * The import allowances of each Coolify Connection, by Connection ID. A
- * Connection whose list did not load (an older server, no permission) has
- * no entry, so its card shows nothing about allowances.
+ * Connection whose list did not load, or was refused (an older server, no
+ * permission), has no entry, so its card shows nothing about allowances.
+ * A refresh that failed for another reason keeps the earlier list, marked
+ * not current, so an open form is held rather than lost.
  */
-export function useConnectionAllowances(org: string, connections: PlatformConnection[], enabled: boolean): Map<string, ImportAllowance[]> {
+export function useConnectionAllowances(org: string, connections: PlatformConnection[], enabled: boolean): Map<string, ConnectionAllowanceList> {
   const { api } = useSession();
   const coolify = connections.filter((c) => c.platform === "coolify");
   const queries = useQueries({
@@ -31,10 +39,11 @@ export function useConnectionAllowances(org: string, connections: PlatformConnec
   });
   const stamp = queries.map((q) => `${q.status}:${q.dataUpdatedAt}`).join(",");
   return useMemo(() => {
-    const map = new Map<string, ImportAllowance[]>();
+    const map = new Map<string, ConnectionAllowanceList>();
     coolify.forEach((c, i) => {
       const q = queries[i];
-      if (q?.isSuccess) map.set(c.id, q.data.items);
+      if (!q?.data || (q.isError && isDefinitiveDenial(q.error))) return;
+      map.set(c.id, { items: q.data.items, current: q.isSuccess });
     });
     return map;
     // `queries` is a fresh array each render; `stamp` says when one changed.
@@ -127,6 +136,8 @@ export function ConnectionAllowancesDrawer({
             showProject
             identityName={(id) => identities.data?.items.find((i) => i.id === id)?.name}
             canRevoke
+            // Shown only while the Connections list answers (the page closes the drawer otherwise).
+            showIdentities
           />
         )}
       </Drawer>

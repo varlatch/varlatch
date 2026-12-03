@@ -113,9 +113,14 @@ export function ConnectionsPage() {
   // cached, and it does not reopen when access comes back.
   const connectionsAnswer = useDefinitiveAnswer(connections);
   useEffect(() => {
-    if (connectionsAnswer === "denied") setAllowancesOf(null);
-  }, [connectionsAnswer]);
+    if (connectionsAnswer !== "denied") return;
+    setAllowancesOf(null);
+    // Allowance lists read with that access name who could reach the
+    // values: none of them stays cached to render again.
+    void qc.resetQueries({ queryKey: moveKeys.all(org) });
+  }, [connectionsAnswer, qc, org]);
   const allowancesConnection = connectionsAnswer === "granted" ? list.find((c) => c.id === allowancesOf) : undefined;
+  const allowancesEntry = allowancesConnection ? allowances.get(allowancesConnection.id) : undefined;
 
   return (
     <>
@@ -217,7 +222,7 @@ export function ConnectionsPage() {
               onReplace={() => replaceOrRotate(c)}
               onChanged={refresh}
               frozen={frozen}
-              allowances={allowances.get(c.id)}
+              allowances={allowances.get(c.id)?.items}
               onShowAllowances={() => setAllowancesOf(c.id)}
             />
           ))}
@@ -251,13 +256,14 @@ export function ConnectionsPage() {
           }}
         />
       )}
-      {allowancesConnection && allowances.has(allowancesConnection.id) && (
+      {allowancesConnection && allowancesEntry && (
         <ConnectionAllowancesDrawer
           org={org}
           connection={allowancesConnection}
-          items={allowances.get(allowancesConnection.id) ?? []}
+          items={allowancesEntry.items}
           environmentNamesOf={(slug) => [...envs.byId.values()].filter((r) => r.project.slug === slug).map((r) => r.environment.name)}
-          canCreate={canCreateAllowance}
+          // A list refresh that failed (not refused) holds an open form too.
+          canCreate={allowancesEntry.current || canCreateAllowance === false ? canCreateAllowance : null}
           onClose={() => setAllowancesOf(null)}
         />
       )}

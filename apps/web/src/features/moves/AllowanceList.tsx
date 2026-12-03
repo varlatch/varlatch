@@ -35,6 +35,7 @@ export function AllowanceList({
   showConnection = false,
   identityName,
   canRevoke,
+  showIdentities,
   onPlan,
   planningId,
   "data-testid": testId,
@@ -47,6 +48,11 @@ export function AllowanceList({
   showConnection?: boolean;
   identityName?: ((id: string) => string | undefined) | undefined;
   canRevoke: boolean;
+  /**
+   * Whether the audience may be shown by identity: only with confirmed
+   * organization-wide sync access, whatever a cached list holds.
+   */
+  showIdentities: boolean;
   /** Plan the move an open allowance allows (a member's path). */
   onPlan?: ((allowance: ImportAllowance) => void) | undefined;
   /** The allowance a plan is out for: every plan button waits for it. */
@@ -69,6 +75,7 @@ export function AllowanceList({
           showConnection={showConnection}
           creator={identityName?.(a.createdBy)}
           canRevoke={canRevoke}
+          showIdentities={showIdentities}
           onPlan={onPlan}
           planning={planningId === a.id}
           busy={Boolean(planningId)}
@@ -88,6 +95,7 @@ function AllowanceRow({
   showConnection,
   creator,
   canRevoke,
+  showIdentities,
   onPlan,
   planning,
   busy,
@@ -101,6 +109,7 @@ function AllowanceRow({
   showConnection: boolean;
   creator: string | undefined;
   canRevoke: boolean;
+  showIdentities: boolean;
   onPlan: ((allowance: ImportAllowance) => void) | undefined;
   planning: boolean;
   busy: boolean;
@@ -134,7 +143,7 @@ function AllowanceRow({
     });
     if (ok) revoke.mutate();
   };
-  const identities = a.audience.identities ?? [];
+  const identities = showIdentities ? (a.audience.identities ?? []) : [];
   const when =
     current === "open"
       ? `expires ${timeUntil(a.expiresAt, now)} (${formatDate(a.expiresAt)})`

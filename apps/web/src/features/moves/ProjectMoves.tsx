@@ -8,7 +8,7 @@ import { useSession } from "../../lib/session";
 import { useViewScope } from "../../lib/orgView";
 import { useNow } from "../../lib/time";
 import { Button, Callout } from "../../components/ui";
-import { useIdentities } from "../access/shared";
+import { useDefinitiveAnswer, useIdentities } from "../access/shared";
 import { useMeta } from "../projects/hooks";
 import { useProjectPermissions } from "../projects/permissions";
 import { useFrozen } from "../security-controls/IncidentFreeze";
@@ -52,6 +52,7 @@ export function ProjectMoves({
   project,
   environments,
   connections,
+  orgAccess = connections !== undefined ? "granted" : undefined,
   authorityKnown = true,
 }: {
   org: string;
@@ -63,6 +64,14 @@ export function ProjectMoves({
    * otherwise (not allowed, not loaded, or failed).
    */
   connections: PlatformConnection[] | undefined;
+  /**
+   * Organization-wide config.sync.manage as the server last answered it
+   * definitively. Who could reach the values (an allowance's audience by
+   * identity) shows only while it is "granted"; on "denied" every cached
+   * allowance list is dropped, so none read with the earlier access renders
+   * again.
+   */
+  orgAccess?: "granted" | "denied" | undefined;
   /** False while the connections list is still out: no path is offered until it settles. */
   authorityKnown?: boolean;
 }) {
@@ -83,6 +92,14 @@ export function ProjectMoves({
     enabled: !perms.isLoading && (orgSync || mayImport),
     retry: false,
   });
+  const allowancesAnswer = useDefinitiveAnswer(allowances);
+  // A refresh that failed for another reason keeps the list on screen and
+  // holds the forms; a refused one hides the section.
+  const listHeld = allowances.isError;
+  const showIdentities = orgAccess === "granted";
+  useEffect(() => {
+    if (orgAccess === "denied") void qc.resetQueries({ queryKey: moveKeys.all(org) });
+  }, [orgAccess, qc, org]);
   const coolify = (connections ?? []).filter((c) => c.platform === "coolify");
   const adminPath = orgSync && perms.canProject("project.manage");
   const hasCoolify = coolify.length > 0;
@@ -115,9 +132,11 @@ export function ProjectMoves({
   // failed for another reason), the form and its draft stay, held.
   const mayPlan = adminPath && hasCoolify && writable;
   const blocked = frozen || (installation.known && !installation.writable);
-  const permsUnknown = !perms.known && !perms.unsupported;
-  const planForm = formState(blocked, permsUnknown, mayPlan);
-  const allowanceForm = formState(blocked, permsUnknown, canCreateAllowance);
+  // Unknown: a permissions check, or the allowance list, failed for a
+  // reason other than a refusal; a refusal (401, 403, 404) is a loss.
+  const unknown = (!perms.known && !perms.unsupported && !perms.denied) || listHeld;
+  const planForm = formState(blocked, unknown, mayPlan);
+  const allowanceForm = formState(blocked, unknown, canCreateAllowance);
   useEffect(() => {
     if (planForm === "closed") setPlanning(false);
   }, [planForm]);
@@ -140,7 +159,7 @@ export function ProjectMoves({
   });
   const memberFailure = planWith.error ? planFailure(planWith.error, { member: true }) : null;
 
-  if (!allowances.isSuccess || !authorityKnown) return null;
+  if (!allowances.data || allowancesAnswer === "denied" || !authorityKnown) return null;
   const items = allowances.data.items;
   const openItems = openCount(items, now);
 
@@ -225,6 +244,7 @@ export function ProjectMoves({
             showConnection
             identityName={identityName}
             canRevoke={canRevoke}
+            showIdentities={showIdentities}
             onPlan={memberPath && writable ? (a) => planWith.mutate({ project: project.slug, allowance: a }) : undefined}
             planningId={planWith.isPending ? (planWith.variables?.allowance.id ?? null) : null}
           />

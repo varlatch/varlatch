@@ -26,7 +26,16 @@ vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api }) }))
 vi.mock("../src/lib/realtime", () => ({ useOrgRealtime: () => undefined }));
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => String(err) }));
 vi.mock("../src/components/Toast", () => ({ useToast: () => ({ success: () => {}, error: () => {} }) }));
-vi.mock("../src/components/Dialog", () => ({ Dialog: () => null, useConfirm: () => async () => false }));
+vi.mock("../src/components/Dialog", () => ({
+  Dialog: ({ open, children, footer, "data-testid": id }: { open: boolean; children: React.ReactNode; footer?: React.ReactNode; "data-testid"?: string }) =>
+    open ? (
+      <div data-testid={id}>
+        {children}
+        {footer}
+      </div>
+    ) : null,
+  useConfirm: () => async () => false,
+}));
 vi.mock("../src/components/Drawer", () => ({
   Drawer: ({ open, children, footer, "data-testid": id }: { open: boolean; children: React.ReactNode; footer?: React.ReactNode; "data-testid"?: string }) =>
     open ? (
@@ -52,6 +61,7 @@ vi.mock("../src/features/sync/GitHubApp", () => ({ GitHubAppPanel: () => <div da
 import { VarlatchApiError } from "@varlatch/sdk";
 import { ConnectionsPage } from "../src/features/sync/ConnectionsPage";
 import { connectionsKey } from "../src/features/sync/keys";
+import { moveKeys } from "../src/features/moves/model";
 
 const FREEZE: IncidentFreeze = {
   id: "ofz_1",
@@ -196,5 +206,51 @@ describe("a Coolify connection's allowances when access to Connections changes",
     await act(async () => (all(`connection-allowances-${CONNECTION.id}`)[0]!.props.onClick as () => void)());
     await refreshConnections(failed);
     expect(all("connection-allowances-drawer").length).toBeGreaterThan(0);
+  });
+});
+
+describe("an open allowance form when the Connection's allowance list fails to refresh", () => {
+  beforeEach(() => {
+    fake.capabilities = [...fake.capabilities, "organizations.permissions"];
+    fake.api.myOrganizationPermissions = async () => ({ organizationId: "org_a", role: "admin", actions: [] });
+    fake.api.listIdentities = async () => ({ items: [], nextCursor: null });
+    fake.api.listProjects = async () => ({ items: [], nextCursor: null });
+    fake.api.listPlatformDestinations = async () => ({ check: { status: "ok" }, items: [], truncated: false });
+    fake.api.listConnectionImportAllowances = async () => ({ items: [], nextCursor: null });
+  });
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  };
+  const listIs = async (answer: () => Promise<unknown>) => {
+    fake.api.listConnectionImportAllowances = answer;
+    await act(async () => void client.invalidateQueries({ queryKey: moveKeys.connectionAllowances("acme", CONNECTION.id) }));
+    await settle();
+  };
+  const field = () => root.root.find((n) => n.type === "input" && n.props["data-testid"] === "move-application");
+
+  it("keeps it and its draft, held, through a failure, and closes it on a refusal", async () => {
+    await mount();
+    await act(async () => (all(`connection-allowances-${CONNECTION.id}`)[0]!.props.onClick as () => void)());
+    await act(async () => (all("connection-new-allowance")[0]!.props.onClick as () => void)());
+    await settle();
+    await act(async () => (field().props.onChange as (e: { target: { value: string } }) => void)({ target: { value: "k4s8w0c0o4kw" } }));
+    expect(all("import-allowance-dialog").length).toBeGreaterThan(0);
+
+    await listIs(async () => {
+      throw new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req" });
+    });
+    expect(all("import-allowance-dialog").length).toBeGreaterThan(0);
+    expect(all("move-form-held").length).toBeGreaterThan(0);
+    expect(field().props.value).toBe("k4s8w0c0o4kw");
+    expect(all("import-allowance-submit")[0]!.props.disabled).toBe(true);
+
+    await listIs(async () => ({ items: [], nextCursor: null }));
+    expect(all("move-form-held")).toEqual([]);
+    expect(field().props.value).toBe("k4s8w0c0o4kw");
+
+    await listIs(async () => {
+      throw new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "Permission denied", requestId: "req" });
+    });
+    expect(all("import-allowance-dialog")).toEqual([]);
   });
 });

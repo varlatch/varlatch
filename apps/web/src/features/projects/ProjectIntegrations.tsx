@@ -87,6 +87,7 @@ export function ProjectIntegrations() {
       project={project}
       environments={environments}
       connections={orgConnections}
+      orgAccess={targetsAnswer === "denied" || connectionsAnswer === "denied" ? "denied" : connectionsAnswer}
       authorityKnown={targetsDenied || targetsAnswer === "denied" || connections.isSuccess || connections.isError}
     />
   );

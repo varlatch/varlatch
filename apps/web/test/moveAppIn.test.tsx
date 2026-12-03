@@ -80,7 +80,7 @@ import { ProjectMoves } from "../src/features/moves/ProjectMoves";
 import { MovePlanView } from "../src/features/moves/MovePlanView";
 import { MovePage } from "../src/features/moves/MovePage";
 import { ConnectionAllowancesDrawer, ConnectionAllowancesLine } from "../src/features/moves/ConnectionAllowances";
-import { allowanceState, audienceSummary, observedSummary, openCount, planFailure, splitRows, sortAllowances } from "../src/features/moves/model";
+import { allowanceState, audienceSummary, moveKeys, observedSummary, openCount, planFailure, splitRows, sortAllowances } from "../src/features/moves/model";
 import { allowanceFailure } from "../src/features/moves/MoveDialogs";
 import { useMoveDestination, type MoveDestinationState } from "../src/features/moves/MoveFields";
 import { ProjectIntegrations } from "../src/features/projects/ProjectIntegrations";
@@ -1148,6 +1148,42 @@ describe("a failed permissions check while a form is open", () => {
     expect(all("move-in-dialog")).toEqual([]);
   });
 
+  it("closes the plan form when the permissions check is refused", async () => {
+    await mount(moves());
+    await click("move-app-in");
+    await type("move-application", "k4s8w0c0o4kw");
+    await permissionsAre(async () => {
+      throw denied();
+    });
+    expect(all("move-in-dialog")).toEqual([]);
+    expect(all("move-form-held")).toEqual([]);
+  });
+
+  it("keeps the plan form and its draft, held, through a failed allowance-list refresh, and drops it on a refusal", async () => {
+    await mount(moves());
+    await click("move-app-in");
+    await type("move-application", "k4s8w0c0o4kw");
+    const listIs = async (answer: () => Promise<unknown>) => {
+      fake.api.listProjectImportAllowances = vi.fn(answer);
+      await act(async () => void client.invalidateQueries({ queryKey: moveKeys.projectAllowances("acme", "api") }));
+      await flush();
+    };
+    await listIs(boom);
+    expect(all("project-moves")).toHaveLength(1);
+    expect(all("move-in-dialog")).toHaveLength(1);
+    expect(all("move-form-held")).toHaveLength(1);
+    expect(one("move-application").props.value).toBe("k4s8w0c0o4kw");
+    expect(one("move-plan-submit").props.disabled).toBe(true);
+    await listIs(async () => ({ items: [allowance()], nextCursor: null }));
+    expect(all("move-form-held")).toEqual([]);
+    expect(one("move-application").props.value).toBe("k4s8w0c0o4kw");
+    await listIs(async () => {
+      throw denied();
+    });
+    expect(all("project-moves")).toEqual([]);
+    expect(all("move-in-dialog")).toEqual([]);
+  });
+
   it("keeps the allowance form and its draft, held, the same way", async () => {
     await mount(moves());
     await click("new-import-allowance");
@@ -1158,5 +1194,65 @@ describe("a failed permissions check while a form is open", () => {
     expect(one("import-allowance-submit").props.disabled).toBe(true);
     await permissionsAre(async () => perms("member", ADMIN_ACTIONS));
     expect(all("import-allowance-dialog")).toEqual([]);
+  });
+});
+
+describe("who could reach the values, by identity", () => {
+  const BO = [{ id: "idn_bo", kind: "human" as const, name: "Bo", reveal: "always" as const, use: null, sync: null }];
+  const detailed = () => ({ items: [allowance({ audience: audience(BO) })], nextCursor: null });
+  const showWho = () => root.root.findAll((n) => n.type === "button" && text(n) === "Show who");
+
+  it("shows only with confirmed organization-wide access, whatever a list holds", async () => {
+    fake.api.myProjectPermissions = vi.fn(async () => perms("member", MEMBER_ACTIONS));
+    fake.api.listProjectImportAllowances = vi.fn(async () => detailed());
+    await mount(moves(null));
+    expect(all("project-moves")).toHaveLength(1);
+    expect(showWho()).toEqual([]);
+    await act(async () => root.unmount());
+    await mount(<ProjectMoves org="acme" project={PROJECT} environments={ENVS} connections={undefined} orgAccess="denied" />);
+    expect(showWho()).toEqual([]);
+    await act(async () => root.unmount());
+    await mount(moves());
+    expect(showWho()).toHaveLength(1);
+  });
+
+  it("drops every cached allowance list once access is refused, so none renders on return", async () => {
+    fake.api.myProjectPermissions = vi.fn(async () => perms("member", ADMIN_ACTIONS));
+    fake.api.listOrgSyncTargets = vi.fn(async () => ({ items: [], nextCursor: null }));
+    fake.api.listPlatformConnections = vi.fn(async () => ({ items: [COOLIFY], nextCursor: null }));
+    fake.api.listProjectImportAllowances = vi.fn(async () => detailed());
+    let setShown!: (v: boolean) => void;
+    function Tab() {
+      const [shown, set] = React.useState(true);
+      setShown = set;
+      return shown ? <ProjectIntegrations /> : <p data-testid="elsewhere" />;
+    }
+    await mount(<Tab />);
+    client.setQueryData(moveKeys.connectionAllowances("acme", "pcn_c"), detailed());
+    expect(showWho()).toHaveLength(1);
+
+    // Access withdrawn; the counts-only answer is still out.
+    const pending = deferred<unknown>();
+    fake.api.listProjectImportAllowances = vi.fn(() => pending.promise);
+    fake.api.listPlatformConnections = vi.fn(async () => {
+      throw denied();
+    });
+    await act(async () => void client.invalidateQueries({ queryKey: connectionsKey("acme") }));
+    await flush();
+    expect(showWho()).toEqual([]);
+    expect(client.getQueryData(moveKeys.projectAllowances("acme", "api"))).toBeUndefined();
+    expect(client.getQueryData(moveKeys.connectionAllowances("acme", "pcn_c"))).toBeUndefined();
+
+    // Away and back before it answers: nothing from before renders.
+    await act(async () => setShown(false));
+    await act(async () => setShown(true));
+    await flush();
+    expect(showWho()).toEqual([]);
+    expect(all("allowance-identities-sia_1")).toEqual([]);
+
+    await act(async () => pending.resolve({ items: [allowance()], nextCursor: null }));
+    await flush();
+    expect(all("project-moves")).toHaveLength(1);
+    expect(showWho()).toEqual([]);
   });
 });
