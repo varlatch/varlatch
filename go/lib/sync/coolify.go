@@ -91,9 +91,9 @@ const (
 )
 
 // exposureOf is the destination's runtimeOnly and buildOnly, by name: a
-// name in neither is both. A name in both (a stored destination no
-// canonicalization wrote) is runtime-only, which bakes nothing into a
-// build.
+// name in neither gets Coolify's default. A name in both (a stored
+// destination no canonicalization wrote) is runtime-only, which bakes
+// nothing into a build.
 func exposureOf(destination Fields) map[string]exposure {
 	out := map[string]exposure{}
 	for _, o := range []struct {
@@ -112,7 +112,7 @@ func exposureOf(destination Fields) map[string]exposure {
 // createFlags is a new key's flags. The Target-wide buildTime option
 // decides the build-time flag when set; otherwise the name's own exposure
 // (runtimeOnly, buildOnly) does, and a name in neither sends no flag, so
-// Coolify's default (both) applies.
+// Coolify's default for a new variable applies.
 func createFlags(style string, buildTime *bool, expands bool, exp exposure) Object {
 	literal := !expands
 	if style == "current" {
@@ -142,24 +142,28 @@ func createFlags(style string, buildTime *bool, expands bool, exp exposure) Obje
 	return o
 }
 
-// updateFlags is an existing key's flags: what the row has, mirrored, the
-// build-time option on top.
+// updateFlags is an existing key's flags. In the current vocabulary an
+// update sends no build-time or runtime flag unless the Target-wide
+// buildTime option is set: Coolify keeps a flag the PATCH omits, so a
+// change made in Coolify while a push is under way stays as it was made
+// (echoing the row read at the start of the push would set it back). The
+// legacy vocabulary resets an omitted flag, so there the row's flag is
+// sent back, the build-time option on top.
 func updateFlags(row Object, buildTime *bool, expands bool) Object {
 	literal := !expands
 	switch flagStyle(row) {
 	case "current":
-		build := truthy(row.Value("is_buildtime"))
-		if buildTime != nil {
-			build = *buildTime
+		o := Object{{"is_literal", literal}, {"is_multiline", literal}, {"is_shown_once", truthy(row.Value("is_shown_once"))}}
+		if buildTime == nil {
+			return o
 		}
 		var runtime any = true
-		if buildTime == nil || *buildTime {
+		if *buildTime {
 			if v := row.Value("is_runtime"); v != nil {
 				runtime = v // row.is_runtime ?? true
 			}
 		}
-		return Object{{"is_literal", literal}, {"is_multiline", literal},
-			{"is_shown_once", truthy(row.Value("is_shown_once"))}, {"is_buildtime", build}, {"is_runtime", runtime}}
+		return append(o, Member{"is_buildtime", *buildTime}, Member{"is_runtime", runtime})
 	case "legacy":
 		build := truthy(row.Value("is_build_time"))
 		if buildTime != nil {

@@ -167,13 +167,30 @@ func ViewerRole(b []byte) []byte {
 	return promoteTitle.ReplaceAll(b, []byte(`Change $1 ($2) from member to admin`))
 }
 
+// coolifyUpdateFlags is a logged Coolify application update's two exposure
+// flags, after is_shown_once, at any JSON escaping depth.
+var coolifyUpdateFlags = regexp.MustCompile(`(\\*"is_shown_once\\*":(?:true|false)),\\*"is_buildtime\\*":(?:true|false),\\*"is_runtime\\*":(?:true|false)\}`)
+
+// CoolifyUpdates is recorded TypeScript text as varlatchd sends a Coolify
+// application update: with no is_buildtime or is_runtime unless the Target
+// sets buildTime (Coolify keeps a flag a PATCH omits, so one changed in
+// Coolify during a push stays as it was set; go/README.md). A fixture that
+// names buildTime anywhere is left as recorded, so a Target with the
+// option is compared in full and fails loudly rather than being rewritten.
+func CoolifyUpdates(b []byte) []byte {
+	if bytes.Contains(b, []byte("buildTime")) {
+		return b
+	}
+	return coolifyUpdateFlags.ReplaceAll(b, []byte(`$1}`))
+}
+
 // Read reads a fixture file.
 func Read(path string) (Fixture, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return Fixture{}, err
 	}
-	b = ViewerRole(GoSettings(b))
+	b = CoolifyUpdates(ViewerRole(GoSettings(b)))
 	var f Fixture
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()

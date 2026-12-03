@@ -685,6 +685,46 @@ func same(a, b any) bool { return bytes.Equal(stringify(a), stringify(b)) }
 // with why. Every other case must match.
 var knownDifferences = map[string]string{}
 
+// withoutEchoedExposure is a case's recorded exchanges with the one
+// deliberate difference in Coolify updates applied: in the current
+// vocabulary and with no buildTime option, Go sends no is_buildtime or
+// is_runtime on a PATCH (Coolify keeps a flag the PATCH omits, so a flag
+// changed in Coolify during a push stays as it was set), where TypeScript
+// sends the row's own back. Every other byte must still match.
+func withoutEchoedExposure(c Object, exchanges []any) []any {
+	if jsString(c.Value("platform")) != "coolify" {
+		return exchanges
+	}
+	request, _ := c.Value("request").(Object)
+	if decodeFields(request.Value("destination")).Get("buildTime") != "" {
+		return exchanges
+	}
+	for _, e := range exchanges {
+		w := e.(Object).Value("request").(Object)
+		body, ok := w.Value("body").(string)
+		if w.Value("method") != "PATCH" || !ok {
+			continue
+		}
+		v, err := parseJSON([]byte(body))
+		o, isObject := v.(Object)
+		if err != nil || !isObject {
+			continue
+		}
+		kept := Object{}
+		for _, m := range o {
+			if m.Key != "is_buildtime" && m.Key != "is_runtime" {
+				kept = append(kept, m)
+			}
+		}
+		for i := range w {
+			if w[i].Key == "body" {
+				w[i].Value = string(stringify(kept))
+			}
+		}
+	}
+	return exchanges
+}
+
 func TestTypeScriptExchanges(t *testing.T) {
 	v := loadVectors(t)
 	if len(v.cases) < 600 {
@@ -709,7 +749,7 @@ func TestTypeScriptExchanges(t *testing.T) {
 		}
 		problems := []string{}
 		if _, has := c.Get("request"); has {
-			if want := recordedExchanges(c); !same(got.exchanges, want) {
+			if want := withoutEchoedExposure(c, recordedExchanges(c)); !same(got.exchanges, want) {
 				problems = append(problems, "exchanges:\n   got  "+string(stringify(got.exchanges))+"\n   want "+string(stringify(want)))
 			}
 			if want := c.Value("aborts"); !same(got.aborts, want) {

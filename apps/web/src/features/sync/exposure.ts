@@ -3,8 +3,8 @@
 /**
  * A Coolify application integration's per-name exposure: names Varlatch
  * creates as runtime-only or build-only variables (runtimeOnly, buildOnly).
- * A name in neither gets Coolify's default, both; a variable that exists
- * already keeps its own flags.
+ * A name in neither gets Coolify's default for a new variable; a variable
+ * that exists already keeps its own flags (Varlatch's updates send none).
  */
 
 /** The server takes runtimeOnly and buildOnly on a create and an update. */
@@ -44,6 +44,6 @@ export const BUILD_ONLY_CAVEAT = "An older Coolify with a single build-time sett
 export const BUILD_ONLY_HINT = `Optional. New variables with these names are available while Coolify builds, not to the running app. ${BUILD_ONLY_CAVEAT}`;
 /** What the lists leave alone: shown wherever they are set. */
 export const EXPOSURE_EXISTING =
-  "Every other name gets Coolify's default (build time and runtime). A variable that already exists in Coolify keeps its own setting: check and change it in Coolify itself.";
+  "Every other name gets Coolify's default for a new variable. A variable that already exists in Coolify keeps its own setting: check and change it in Coolify itself (on an older Coolify with a single build-time setting, only while no push is running, or that push may set it back).";
 /** An integration's lists, changed: they apply from the save on. */
 export const EXPOSURE_NOTE = `These apply to variables Varlatch creates from the moment you save; a push already under way may still create one with the previous setting. ${EXPOSURE_EXISTING}`;

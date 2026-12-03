@@ -126,8 +126,9 @@ func (c *coolifyExchange) request(destination Fields) *Request {
 // A key Coolify does not have yet is created with the flags its exposure
 // gives: runtime-only (is_buildtime false, is_runtime true), build-only
 // (the reverse), and a name in neither with no flag at all, as before, so
-// Coolify's default (both) applies. An existing key keeps mirroring its own
-// flags, whatever the options say.
+// Coolify's default applies. An existing key keeps its own flags, whatever
+// the options say: the update sends none (see
+// TestCoolifyUpdateLeavesTheExposureFlagsAlone).
 func TestCoolifyCreateSendsTheNamesExposure(t *testing.T) {
 	d, err := CoolifyAdapter.CanonicalizeDestination(Object{{"applicationUuid", "app-1"},
 		{"runtimeOnly", []any{"API_KEY", "KEPT"}}, {"buildOnly", []any{"ASSET_TOKEN"}}})
@@ -149,7 +150,7 @@ func TestCoolifyCreateSendsTheNamesExposure(t *testing.T) {
 		`POST {"key":"API_KEY","value":"a","is_preview":false,"is_literal":true,"is_multiline":true,"is_buildtime":false,"is_runtime":true}`,
 		`POST {"key":"ASSET_TOKEN","value":"b","is_preview":false,"is_literal":true,"is_multiline":true,"is_buildtime":true,"is_runtime":false}`,
 		`POST {"key":"PLAIN","value":"c","is_preview":false,"is_literal":true,"is_multiline":true}`,
-		`PATCH {"key":"KEPT","value":"d","is_preview":false,"is_literal":true,"is_multiline":true,"is_shown_once":false,"is_buildtime":true,"is_runtime":true}`,
+		`PATCH {"key":"KEPT","value":"d","is_preview":false,"is_literal":true,"is_multiline":true,"is_shown_once":false}`,
 	}
 	if !slices.Equal(c.writes, want) {
 		t.Fatalf("sent\n%s\nwant\n%s", strings.Join(c.writes, "\n"), strings.Join(want, "\n"))
@@ -220,5 +221,54 @@ func TestCoolifyRecreatedRowKeepsItsExposure(t *testing.T) {
 		if got := exposureOf(both)["API_KEY"]; got != exposureRuntime {
 			t.Fatalf("a name in both: %v", got)
 		}
+	}
+}
+
+// An update of an existing key in the current vocabulary sends no
+// build-time or runtime flag: every Coolify that speaks it keeps a flag a
+// PATCH omits, so a flag changed in Coolify during a push stays as it was
+// set. The Target-wide buildTime option still sends both, as it decides
+// them. The legacy vocabulary resets an omitted flag, so there the row's
+// is_build_time is sent back.
+func TestCoolifyUpdateLeavesTheExposureFlagsAlone(t *testing.T) {
+	rows := `[{"uuid":"r1","key":"SECRET","value":"old","is_literal":true,"is_multiline":true,"is_shown_once":true,"is_buildtime":false,"is_runtime":true,"is_preview":false}]`
+	for _, tc := range []struct {
+		name        string
+		destination Object
+		want        string
+	}{
+		{"no option", Object{{"applicationUuid", "app-1"}},
+			`PATCH {"key":"SECRET","value":"new","is_preview":false,"is_literal":true,"is_multiline":true,"is_shown_once":true}`},
+		{"listed in an exposure list", Object{{"applicationUuid", "app-1"}, {"buildOnly", []any{"SECRET"}}},
+			`PATCH {"key":"SECRET","value":"new","is_preview":false,"is_literal":true,"is_multiline":true,"is_shown_once":true}`},
+		{"buildTime true", Object{{"applicationUuid", "app-1"}, {"buildTime", true}},
+			`PATCH {"key":"SECRET","value":"new","is_preview":false,"is_literal":true,"is_multiline":true,"is_shown_once":true,"is_buildtime":true,"is_runtime":true}`},
+		{"buildTime false", Object{{"applicationUuid", "app-1"}, {"buildTime", false}},
+			`PATCH {"key":"SECRET","value":"new","is_preview":false,"is_literal":true,"is_multiline":true,"is_shown_once":true,"is_buildtime":false,"is_runtime":true}`},
+	} {
+		d, err := CoolifyAdapter.CanonicalizeDestination(tc.destination)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		c := &coolifyExchange{rows: rows}
+		if _, err := CoolifyAdapter.WriteValues(context.Background(), c.request(d.Fields), []SyncItem{{Name: "SECRET", Value: "new"}}); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if !slices.Equal(c.writes, []string{tc.want}) {
+			t.Errorf("%s: sent %v\nwant %s", tc.name, c.writes, tc.want)
+		}
+	}
+	// The legacy vocabulary: the row's flag goes back, as an omitted one
+	// would be reset to false.
+	c := &coolifyExchange{rows: `[{"uuid":"r1","key":"SECRET","value":"old","is_literal":true,"is_build_time":true,"is_preview":false}]`}
+	plain, err := CoolifyAdapter.CanonicalizeDestination(Object{{"applicationUuid", "app-1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CoolifyAdapter.WriteValues(context.Background(), c.request(plain.Fields), []SyncItem{{Name: "SECRET", Value: "new"}}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{`PATCH {"key":"SECRET","value":"new","is_preview":false,"is_literal":true,"is_build_time":true}`}; !slices.Equal(c.writes, want) {
+		t.Errorf("legacy: sent %v, want %v", c.writes, want)
 	}
 }

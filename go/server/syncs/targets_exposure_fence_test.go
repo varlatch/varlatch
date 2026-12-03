@@ -3,9 +3,12 @@
 package syncs_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -279,5 +282,94 @@ func waitForGate(t *testing.T, w *write.Writer, g write.Gate) {
 			t.Fatalf("nothing waited for %v", g)
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// An operator fixes an existing variable's flags in Coolify while a push
+// is under way, after the push read the rows and passed its last check
+// before the update of that variable: the update lands, and the flags stay
+// as the operator set them, because an update in the current vocabulary
+// sends none (Coolify keeps a flag a PATCH omits, as the fake does). The
+// remediation the lists' documentation gives (change an existing variable
+// in Coolify itself) is never undone by a push.
+func TestAPushNeverUndoesAFlagChangedInCoolify(t *testing.T) {
+	w := newEngineWorld(t)
+	const app = "/applications/app-uuid-1"
+	w.fake.mu.Lock()
+	for _, r := range w.fake.coolify[app] {
+		r["is_buildtime"], r["is_runtime"] = true, true // Coolify's default
+	}
+	w.fake.mu.Unlock()
+	fixed := ""
+	w.fake.beforeSend = func(r *http.Request) {
+		if fixed != "" || r.Method != "PATCH" || !strings.Contains(r.URL.String(), app+"/envs") {
+			return
+		}
+		// The update is past the engine's check and on its way: the
+		// operator makes the variable runtime-only in Coolify now.
+		b, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(b))
+		var sent map[string]any
+		_ = json.Unmarshal(b, &sent)
+		fixed = fmt.Sprint(sent["key"])
+		w.fake.mu.Lock()
+		defer w.fake.mu.Unlock()
+		for _, row := range w.fake.coolify[app] {
+			if row["key"] == fixed {
+				row["is_buildtime"], row["is_runtime"] = false, true
+			}
+		}
+	}
+	w.engine.RunOnce(context.Background(), syncs.RunOptions{})
+	w.fake.beforeSend = nil
+	if fixed == "" {
+		t.Fatal("the run updated nothing")
+	}
+	for _, line := range w.fake.take() {
+		if strings.HasPrefix(line, "PATCH ") && strings.Contains(line, app+"/envs") &&
+			(strings.Contains(line, "is_buildtime") || strings.Contains(line, "is_runtime")) {
+			t.Errorf("an update sent an exposure flag: %s", line)
+		}
+	}
+	w.fake.mu.Lock()
+	defer w.fake.mu.Unlock()
+	for _, r := range w.fake.coolify[app] {
+		if r["key"] == fixed {
+			if r["is_buildtime"] != false || r["is_runtime"] != true {
+				t.Fatalf("%s after the push: build=%v runtime=%v, want the operator's build=false runtime=true", fixed, r["is_buildtime"], r["is_runtime"])
+			}
+			return
+		}
+	}
+	t.Fatalf("%s is gone", fixed)
+}
+
+// The fake Coolify models what every Coolify with the current vocabulary
+// does with an update: a flag the PATCH omits keeps its stored value, and
+// a flag it sends replaces it.
+func TestTheFakeCoolifyKeepsAnOmittedFlag(t *testing.T) {
+	fake := newFakePlatforms()
+	const app = "/applications/app-uuid-1"
+	fake.coolify[app][0]["is_buildtime"], fake.coolify[app][0]["is_runtime"] = false, true
+	send := func(body string) {
+		req, _ := http.NewRequest("PATCH", "https://coolify.public.example/api/v1"+app+"/envs", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer coolify-token")
+		res, err := fake.client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != 201 {
+			t.Fatalf("%s: %d", body, res.StatusCode)
+		}
+	}
+	key := fake.coolify[app][0]["key"]
+	send(fmt.Sprintf(`{"key":%q,"value":"v1"}`, key))
+	if r := fake.coolify[app][0]; r["is_buildtime"] != false || r["is_runtime"] != true || r["value"] != "v1" {
+		t.Fatalf("after an update without flags: %v", r)
+	}
+	send(fmt.Sprintf(`{"key":%q,"value":"v2","is_buildtime":true}`, key))
+	if r := fake.coolify[app][0]; r["is_buildtime"] != true || r["is_runtime"] != true || r["value"] != "v2" {
+		t.Fatalf("after an update with one flag: %v", r)
 	}
 }

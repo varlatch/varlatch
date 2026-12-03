@@ -5645,8 +5645,9 @@ paths:
                     again, is made available at runtime only, or at build
                     time only (a Coolify that has only the older
                     is_build_time flag also makes a build-only variable
-                    available at runtime); a name in neither gets Coolify's default,
-                    both, and an existing variable keeps its own flags; a
+                    available at runtime); a name in neither gets Coolify's
+                    default for a new variable, which depends on its
+                    version, and an existing variable keeps its own flags; a
                     name in both lists is refused, and so is either list
                     with buildTime, which sets every name's build-time flag;
                     a service, and every other platform, refuses them;
@@ -5733,12 +5734,23 @@ paths:
                     client read it); one it gives, even empty or null,
                     replaces the stored one (capability
                     sync.coolify-exposure). The lists apply to variables
-                    Varlatch creates from the moment the change is saved: a
-                    push already under way may still create one variable
-                    with the previous lists, and stops before its next
-                    request; the Target is then pushed again. A variable
-                    that already exists in Coolify keeps its own flags:
-                    check and change it in Coolify itself.
+                    Varlatch creates from the moment the change is saved. A
+                    push already under way stops at its next check, made
+                    before each request that writes to or deletes from
+                    Coolify, and the Target is then pushed again; a read it
+                    has started still completes, and a write that passed its
+                    check before the save may still create one variable with
+                    the previous lists. A variable that already exists in
+                    Coolify keeps its own flags: check and change it in
+                    Coolify itself. Varlatch's updates of an existing
+                    variable send no build-time or runtime flag (unless
+                    buildTime is set), so a change made in Coolify stays.
+                    An older Coolify with only is_build_time resets that flag
+                    when an update omits it, so there an update sends the
+                    flag the push read when it started: change a variable's
+                    flags in such a Coolify only when no push of the Target
+                    is running (the integration shows its last push), or the
+                    running push may set it back.
                 mapping: { $ref: "#/components/schemas/SyncMappingInput" }
                 removeOrphans: { type: boolean }
                 redeploy: { type: boolean }
@@ -10072,9 +10084,12 @@ components:
             createSyncTarget describes them): a variable Varlatch creates,
             or creates again, is sent as runtime-only (is_buildtime false,
             is_runtime true) or build-only (the reverse); a name in
-            neither gets Coolify's default. A Coolify instance that has
-            only the older is_build_time flag is sent that flag alone, and
-            still makes a build-time variable available at runtime.
+            neither gets Coolify's default for a new variable. An update of
+            an existing variable sends no build-time or runtime flag unless
+            buildTime is set, so the variable keeps its own. A Coolify
+            instance that has only the older is_build_time flag is sent that
+            flag alone (on an update, the one the variable has), and still
+            makes a build-time variable available at runtime.
         mapping: { $ref: "#/components/schemas/SyncMapping" }
         removeOrphans: { type: boolean }
         redeploy: { type: boolean }

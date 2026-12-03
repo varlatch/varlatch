@@ -59,11 +59,22 @@ fixes.
   changed, in the write that stores it, against the Target as it is then,
   never as the request read it before: a change made in between is
   neither overwritten nor missed. The lists apply to variables Varlatch
-  creates from the moment the change is saved: a push already under way
-  may still create one variable with the previous lists, then stops
-  before its next request to Coolify, and the Target is pushed again. A
-  variable that already exists in Coolify keeps its own setting, so check
-  and change an existing variable in Coolify itself.
+  creates from the moment the change is saved. A push already under way
+  stops at its next check, made before each request that writes to or
+  deletes from Coolify, and the Target is pushed again; a read it has
+  started still completes, and a write that passed its check before the
+  save may still create one variable with the previous lists. A variable
+  that already exists in Coolify keeps its own setting, so check and
+  change an existing variable in Coolify itself.
+- An update of an existing variable of a Coolify application no longer
+  sends its build-time and runtime flags back, unless the Target sets
+  `buildTime`: Coolify keeps a flag an update leaves out, so a change you
+  make in Coolify while a push is running is no longer set back by that
+  push. A Coolify that has only the older `is_build_time` flag resets it
+  when an update leaves it out, so there the push still sends the flag it
+  read when it started: on such a Coolify, change a variable's flags only
+  when no push of that Target is running (the integration card shows the
+  last push).
 
 ### CLI
 
@@ -90,8 +101,10 @@ fixes.
   single build-time setting, which gives it to the running app too). The
   lists apply to variables Varlatch creates from the moment they are
   saved (a push already under way may still create one with the previous
-  lists). Every other name keeps Coolify's default, and a variable that
-  already exists in Coolify keeps its own setting: change it there. The
+  lists). Every other name gets Coolify's default for a new variable, and
+  a variable that already exists in Coolify keeps its own setting: change
+  it there (on an older Coolify with a single build-time setting, only
+  while no push of the integration is running). The
   card lists both among the integration's options. Shown only by a server
   that takes them.
 
