@@ -5,6 +5,16 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Server
+
+- Creating an invitation decides again, in the write that stores it,
+  that the inviter may still invite (`identity.manage`). Before, an
+  invitation that named no groups and needed no approval relied on the
+  check made when the request arrived, so an inviter who lost that
+  permission while the request waited could still create one.
+
 ## 0.56.0 (2026-12-03)
 
 Invite someone straight into groups and teams: they join them when they

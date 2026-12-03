@@ -340,6 +340,38 @@ func TestInvitationGroupsRecheckBothAuthoritiesInTheJob(t *testing.T) {
 	}
 }
 
+// A plain invitation (no groups, no approval consumed) decides inviting
+// again in its job too: an inviter who loses identity.manage while it waits
+// for their gate is refused, the denial deferred for the route to audit,
+// and nothing is written.
+func TestPlainInvitationRechecksIdentityManageInTheJob(t *testing.T) {
+	wd := groupWorld(t)
+	ctx := context.Background()
+	wd.exec(`INSERT INTO identities (id, kind, name) VALUES ('idn_d', 'human', 'Dan')`)
+	wd.exec(`INSERT INTO org_memberships (organization_id, identity_id, role) VALUES (?, 'idn_d', 'member')`, wd.org)
+	wd.exec(`INSERT INTO grants (id, organization_id, subject_identity_id, scope, actions) VALUES ('grt_dan', ?, 'idn_d', '{"kind":"organization"}', '["identity.manage"]')`, wd.org)
+	_, release, err := wd.w.Gates.Acquire(ctx, write.Person("idn_d", write.Exclusive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := wd.invite("idn_d", "Nina", "member")
+		done <- err
+	}()
+	waitingFor(wd, write.Person("idn_d", write.Shared))
+	wd.exec(`UPDATE grants SET actions = '[]' WHERE id = 'grt_dan'`)
+	release()
+	err = <-done
+	var deferred *security.DeferredDenial
+	if !codeIs(err, "PERMISSION_DENIED") || !errors.As(err, &deferred) || deferred.Event.Action == nil || *deferred.Event.Action != "identity.manage" {
+		t.Fatalf("refusal: %v", err)
+	}
+	if n := wd.count(`SELECT count(*) FROM setup_grants WHERE kind = 'invite'`); n != 0 {
+		t.Fatalf("%d invitations written", n)
+	}
+}
+
 // An invitation a schema 11 varlatchd accepted after a rollback (it never
 // reads invitation_groups) lists, once schema 12 serves again, as consumed
 // with each group's outcome and skip reason null, and joins nothing later:
