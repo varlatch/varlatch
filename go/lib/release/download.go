@@ -131,6 +131,14 @@ func (d Downloader) Get(ctx context.Context, rawURL string, limit int64) ([]byte
 			}
 			return nil, &UnreachableError{fmt.Errorf("release: could not download %s: %w", strip(u), err)}
 		}
+		// The bound fired while the answer was arriving: the request was
+		// already cancelled, so the answer is not taken (an empty body
+		// would otherwise read as a complete download).
+		if stalled.Load() {
+			_ = res.Body.Close()
+			done()
+			return nil, &UnreachableError{fmt.Errorf("release: %s did not answer within %s", strip(u), answerStall)}
+		}
 		switch res.StatusCode {
 		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 			location := res.Header.Get("Location")

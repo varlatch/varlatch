@@ -155,6 +155,22 @@ func TestDownloaderStall(t *testing.T) {
 		}
 	})
 
+	// An answer that lands as the bound cancels the request (a host that
+	// ends its handler when the client hangs up, racing the cancellation)
+	// is not taken, even with an empty body.
+	t.Run("answers as the bound fires", func(t *testing.T) {
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			<-req.Context().Done()
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: http.Header{}, Request: req}, nil
+		})
+		d := Downloader{Hosts: []string{host}, Transport: transport, Stall: 50 * time.Millisecond}
+		b, err := d.Get(context.Background(), srv.URL+"/silent", 1<<10)
+		var ue *UnreachableError
+		if !errors.As(err, &ue) || !strings.Contains(err.Error(), "did not answer within 50ms") {
+			t.Errorf("late answer: %d bytes, %v, want %q", len(b), err, "did not answer within 50ms")
+		}
+	})
+
 	// After headers and initial body bytes arrive: answerStall keeps a slow
 	// TLS handshake on a busy runner from racing the short body stall bound.
 	t.Run("stalls", func(t *testing.T) {
