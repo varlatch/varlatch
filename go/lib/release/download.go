@@ -131,10 +131,11 @@ func (d Downloader) Get(ctx context.Context, rawURL string, limit int64) ([]byte
 			}
 			return nil, &UnreachableError{fmt.Errorf("release: could not download %s: %w", strip(u), err)}
 		}
-		// The bound fired while the answer was arriving: the request was
-		// already cancelled, so the answer is not taken (an empty body
-		// would otherwise read as a complete download).
-		if stalled.Load() {
+		// Headers arrived: stop the answer bound before looking at them. If
+		// it already fired, the request was cancelled as the answer landed,
+		// and the answer is not taken (an empty body would otherwise read
+		// as a complete download, or a redirect be followed).
+		if !timer.Stop() {
 			_ = res.Body.Close()
 			done()
 			return nil, &UnreachableError{fmt.Errorf("release: %s did not answer within %s", strip(u), answerStall)}
@@ -157,10 +158,8 @@ func (d Downloader) Get(ctx context.Context, rawURL string, limit int64) ([]byte
 			u = next
 			continue
 		}
-		// Headers arrived: give the body its full stall window.
-		if timer.Stop() {
-			timer.Reset(stall)
-		}
+		// Give the body its full stall window.
+		timer.Reset(stall)
 		res.Body = progress{res.Body, func() { timer.Reset(stall) }}
 		body, err := d.read(u, res, limit)
 		_ = res.Body.Close()
