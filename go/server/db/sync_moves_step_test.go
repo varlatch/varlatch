@@ -81,6 +81,20 @@ func TestVersion14AddsSyncMovesRollbackSafe(t *testing.T) {
 	if version != SchemaVersion || compatible != 13 {
 		t.Fatalf("schema_version = %d, compatible from %d: want %d, compatible from 13", version, compatible, SchemaVersion)
 	}
+	// Step 14 itself raises compatibleFrom to 13, whatever later steps
+	// record: a later step cannot hide a change here.
+	pinned := false
+	for _, st := range releaseSteps {
+		if st.To == 14 {
+			if st.CompatibleFrom != 13 {
+				t.Fatalf("step 14 is compatible from %d, want 13", st.CompatibleFrom)
+			}
+			pinned = true
+		}
+	}
+	if !pinned {
+		t.Fatal("no step 14")
+	}
 
 	// The table takes a staged move, and refuses what varlatchd never writes.
 	const cols = "id, organization_id, project_id, environment_name, environment_tier, connection_id, connection_version, canonical_destination, app_uuid, coolify_version, created_by, created_at, expires_at, plan, binding"
