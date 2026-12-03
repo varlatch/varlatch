@@ -208,6 +208,23 @@ func TestDownloaderStall(t *testing.T) {
 		}
 	})
 
+	// A final answer is closed after its hop is cancelled: a 404 whose
+	// body's Close waits for the request to end is reported at once, as
+	// not found rather than as a stall.
+	t.Run("final body closes on cancel", func(t *testing.T) {
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: closeOnCancel{req.Context()}, Header: http.Header{}, Request: req}, nil
+		})
+		d := Downloader{Hosts: []string{host}, Transport: transport, Stall: 2 * time.Second}
+		start := time.Now()
+		if _, err := d.Get(context.Background(), srv.URL+"/gone", 1<<10); !errors.Is(err, ErrNotFound) {
+			t.Errorf("404: %v, want ErrNotFound", err)
+		}
+		if took := time.Since(start); took > time.Second {
+			t.Errorf("404 took %s", took)
+		}
+	})
+
 	// After headers and initial body bytes arrive: answerStall keeps a slow
 	// TLS handshake on a busy runner from racing the short body stall bound.
 	t.Run("stalls", func(t *testing.T) {

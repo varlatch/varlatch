@@ -164,9 +164,10 @@ func (d Downloader) Get(ctx context.Context, rawURL string, limit int64) ([]byte
 		timer.Reset(stall)
 		res.Body = progress{res.Body, func() { timer.Reset(stall) }}
 		body, err := d.read(u, res, limit)
-		_ = res.Body.Close()
+		stalledOut := stalled.Load()
 		done()
-		if err != nil && stalled.Load() {
+		_ = res.Body.Close()
+		if err != nil && stalledOut {
 			return nil, &UnreachableError{fmt.Errorf("release: %s stopped sending for %s", strip(u), stall)}
 		}
 		return body, err
