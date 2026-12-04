@@ -211,8 +211,10 @@ export function MovePage() {
                 ? "A move is kept for 30 days (a handed-over one also while its environment lives), and only people who may plan a move in this project, or the member who planned it, can read it. Plan the move again to see it."
                 : errorMessage(move.error)
             }
+            // A refusal stays in force until a read succeeds, but a read that
+            // failed for another reason (or none yet) can be tried again.
             actions={
-              gone ? undefined : (
+              isDefinitiveDenial(move.error) ? undefined : (
                 <Button size="sm" variant="secondary" data-testid="move-reread" onClick={reread}>
                   Try again
                 </Button>

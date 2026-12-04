@@ -88,7 +88,9 @@ export function ConnectionsPage() {
   const replaceOrRotate = (connection: PlatformConnection) =>
     connection.credentialKind === "github-app" ? setRotatingApp(true) : setReplacing(connection.id);
   // Integrations link here with ?replace=<connection> to fix a rejected credential.
+  // Not while refused: the cached list is not shown then, so nothing in it opens.
   useEffect(() => {
+    if (connectionsDenied) return;
     const id = params.get("replace");
     const connection = id ? connections.data?.items.find((c) => c.id === id) : undefined;
     if (connection) {
@@ -96,7 +98,7 @@ export function ConnectionsPage() {
       params.delete("replace");
       setParams(params, { replace: true });
     }
-  }, [params, setParams, connections.data]);
+  }, [params, setParams, connections.data, connectionsDenied]);
 
   const list = connections.data?.items ?? [];
   const allTargets = targets.data?.items ?? [];
@@ -117,6 +119,7 @@ export function ConnectionsPage() {
   useEffect(() => {
     if (connectionsAnswer !== "denied") return;
     setAllowancesOf(null);
+    setReplacing(null);
     // Allowance lists read with that access name who could reach the
     // values: none of them stays cached to render again.
     void qc.resetQueries({ queryKey: moveKeys.all(org) });
@@ -269,7 +272,7 @@ export function ConnectionsPage() {
           onClose={() => setAllowancesOf(null)}
         />
       )}
-      {replacingConnection && !frozen && (
+      {replacingConnection && !frozen && !connectionsDenied && (
         <ReplaceCredentialDialog
           org={org}
           connection={replacingConnection}
