@@ -187,6 +187,8 @@ export function IntegrationsPage() {
           envName={envName}
           adapters={adapters}
           connections={connections.items}
+          // Refused, or failed with nothing loaded; a first load still running is not.
+          connectionsUnchecked={!connections.known && (connections.denied || connectionsQuery.isError)}
         />
       )}
     </div>

@@ -23,7 +23,13 @@ vi.mock("../src/lib/realtime", () => ({ useOrgRealtime: () => undefined }));
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => String(err) }));
 vi.mock("../src/components/Toast", () => ({ useToast: () => ({ success: () => {}, error: () => {} }) }));
 vi.mock("../src/components/Dialog", () => ({
-  Dialog: () => null,
+  Dialog: ({ open, children, footer }: { open: boolean; children: React.ReactNode; footer?: React.ReactNode }) =>
+    open ? (
+      <div data-testid="dialog">
+        {children}
+        {footer}
+      </div>
+    ) : null,
   useConfirm: () => async () => false,
 }));
 const PROJECT = { id: "prj_1", slug: "api", name: "API" };
@@ -36,6 +42,8 @@ vi.mock("../src/features/projects/hooks", () => ({
   keys: {
     orgSyncTargets: (org: string) => ["org-sync-targets", org],
     syncTargets: (org: string, project: string, env: string) => ["sync-targets", org, project, env],
+    effectiveMeta: (org: string, project: string, env: string) => ["effective-meta", org, project, env],
+    contract: (org: string, project: string) => ["contract", org, project],
   },
 }));
 vi.mock("../src/features/security-controls/IncidentFreeze", () => ({ useFrozen: () => false }));
@@ -111,6 +119,8 @@ beforeEach(() => {
     listOrgSyncTargets: listed([TARGET]),
     listPlatformConnections: listed([CONNECTION]),
     getSyncTarget: async () => ({ ...TARGET, names: [] }),
+    effectiveConfiguration: async () => ({ items: [] }),
+    getActiveContract: async () => ({ contract: { items: [] } }),
   };
 });
 
@@ -183,5 +193,63 @@ describe("a project's Integrations tab", () => {
     expect(cards()).toBe(1);
     expect(shown()).not.toContain("acme on GitHub");
     expect(shown()).not.toContain("a revoked connection");
+  });
+});
+
+describe("adding an integration when the connections are not known", () => {
+  const openAdd = async () => {
+    const button = root.root.findAll((n) => n.props["data-testid"] === "add-integration" && typeof n.props.onClick === "function")[0]!;
+    await act(async () => button.props.onClick());
+    await settle();
+  };
+  const newChosen = () =>
+    root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === "connection-option-new")[0]!.props["aria-checked"];
+
+  it("says Varlatch could not check them and does not choose New connection when they are refused", async () => {
+    fake.api.listPlatformConnections = refused;
+    await mount(IntegrationsPage);
+    await openAdd();
+    expect(has("connections-unchecked")).toBe(true);
+    expect(newChosen()).toBe(false);
+  });
+
+  it("does the same when they failed with nothing loaded", async () => {
+    fake.api.listPlatformConnections = failed;
+    await mount(IntegrationsPage);
+    await openAdd();
+    expect(has("connections-unchecked")).toBe(true);
+    expect(newChosen()).toBe(false);
+  });
+
+  it("does the same after a refusal and then another failure, without offering the refused list", async () => {
+    await mount(IntegrationsPage);
+    await refresh("listPlatformConnections", refused);
+    await refresh("listPlatformConnections", failed);
+    await openAdd();
+    expect(has("connections-unchecked")).toBe(true);
+    expect(has(`connection-option-${CONNECTION.id}`)).toBe(false);
+  });
+
+  it("keeps choosing New connection without a note while they first load", async () => {
+    fake.api.listPlatformConnections = () => new Promise(() => {});
+    await mount(IntegrationsPage);
+    await openAdd();
+    expect(has("connections-unchecked")).toBe(false);
+    expect(newChosen()).toBe(true);
+  });
+
+  it("chooses New connection without a note when it is known that there are none", async () => {
+    fake.api.listPlatformConnections = listed([]);
+    await mount(IntegrationsPage);
+    await openAdd();
+    expect(has("connections-unchecked")).toBe(false);
+    expect(newChosen()).toBe(true);
+  });
+
+  it("offers the connections without a note while known", async () => {
+    await mount(IntegrationsPage);
+    await openAdd();
+    expect(has("connections-unchecked")).toBe(false);
+    expect(has(`connection-option-${CONNECTION.id}`)).toBe(true);
   });
 });

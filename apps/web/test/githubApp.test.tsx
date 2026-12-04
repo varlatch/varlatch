@@ -178,6 +178,50 @@ describe("the GitHub App panel", () => {
   });
 });
 
+describe("the GitHub App panel when a list it reads is not known", () => {
+  const target = { id: "snt_1", connectionId: "pcn_app", environmentId: "env_1" } as SyncTarget;
+  const panel = (props: { connections: PlatformConnection[]; connectionsKnown?: boolean; targets: SyncTarget[]; targetsKnown?: boolean }) => (
+    <GitHubAppPanel org="acme" envs={new Map()} onChanged={() => {}} rotating={false} onRotate={() => {}} onRotateDone={() => {}} {...props} />
+  );
+  const removing = async () => {
+    fake.api.removeGitHubApp = (async () => {}) as never;
+    await act(async () => menuItem("github-app-remove").onSelect());
+    await settle();
+    return (fake.confirmed[0] as { consequences: { text: string }[] }).consequences.map((c) => c.text);
+  };
+
+  it("does not count the integrations that stop when they could not be checked", async () => {
+    fake.api.getGitHubApp = async () => APP;
+    await mount(panel({ connections: [appConnection], targets: [], targetsKnown: false }));
+    await settle();
+    expect(await removing()).toEqual([
+      "1 connection revoked: GitHub (acme-gh)",
+      "Varlatch could not check which integrations stop pushing.",
+    ]);
+  });
+
+  it("claims no connection and no installation when the connections could not be checked", async () => {
+    fake.api.getGitHubApp = async () => APP;
+    await mount(panel({ connections: [], connectionsKnown: false, targets: [target] }));
+    await settle();
+    expect(text(byTestId("github-app-summary"))).toBe("varlatch-acme on acme-gh");
+    expect(await removing()).toEqual([
+      "Varlatch could not check which connections use this App.",
+      "Varlatch could not check which integrations stop pushing.",
+    ]);
+  });
+
+  it("does not count the integrations a key rotation re-authorizes when they could not be checked", async () => {
+    fake.api.getGitHubApp = async () => APP;
+    await mount(
+      <GitHubAppPanel org="acme" connections={[appConnection]} targets={[]} targetsKnown={false} envs={new Map()} onChanged={() => {}} rotating onRotate={() => {}} onRotateDone={() => {}} />,
+    );
+    await settle();
+    expect(all("github-app-rotate-targets-unknown")).toHaveLength(1);
+    expect(text(byTestId("github-app-rotate-scope"))).not.toContain("0 integrations");
+  });
+});
+
 describe("removing an App that was replaced meanwhile", () => {
   it("says so and removes nothing", async () => {
     fake.api.getGitHubApp = async () => APP;

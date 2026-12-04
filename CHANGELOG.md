@@ -30,9 +30,13 @@ fixes.
   before is no longer shown on cards, in counts, or as names in the audit
   log; a list loaded before a failure of another kind still is. An
   integration whose connection could not be checked is shown as "via a
-  connection", not "via a revoked connection", and the Integrations tabs
-  say the integrations could not be loaded rather than that there are
-  none.
+  connection", not "via a revoked connection", and the Connections page
+  and the Integrations tabs say their list could not be loaded rather
+  than that there are none. Removing the GitHub App or rotating its key
+  no longer counts integrations or installations it could not check, and
+  adding an integration says when the existing connections could not be
+  checked instead of choosing a new one for you. A revoke or delete
+  confirmation that is open when such a refusal arrives closes.
 
 ## 0.57.0 (2026-12-04)
 

@@ -23,6 +23,7 @@ import { useOrgName } from "../projects/hooks";
 import { approvalOutcomeMessage } from "../security-controls/approval";
 import { AccessCheckNotice } from "./AccessCheckNotice";
 import { PlatformTile } from "./TargetCard";
+import { useDismissSignal } from "../../lib/dismissSignal";
 import type { EnvironmentRef } from "./useOrgEnvironments";
 
 /**
@@ -85,6 +86,7 @@ const errorText = (err: unknown) => approvalOutcomeMessage(err) ?? (err instance
 export function GitHubAppPanel({
   org,
   connections,
+  connectionsKnown = true,
   targets,
   targetsKnown = true,
   envs,
@@ -95,6 +97,8 @@ export function GitHubAppPanel({
 }: {
   org: string;
   connections: PlatformConnection[];
+  /** Whether the connections were checked; when not, `connections` is empty and means nothing. */
+  connectionsKnown?: boolean;
   targets: SyncTarget[];
   /** Whether the integrations were checked; when not, `targets` is empty and means nothing. */
   targetsKnown?: boolean;
@@ -112,6 +116,10 @@ export function GitHubAppPanel({
   const [dialog, setDialog] = useState<"register" | "import" | "connect" | null>(null);
   const appConnections = connections.filter((c) => c.credentialKind === "github-app");
   const appTargets = targets.filter((t) => appConnections.some((c) => c.id === t.connectionId));
+  // The App's integrations are known only when both lists are.
+  const appTargetsKnown = connectionsKnown && targetsKnown;
+  // An open Remove confirmation closes when either list stops being known.
+  const removeSignal = useDismissSignal(!appTargetsKnown);
   const changed = () => {
     void qc.invalidateQueries({ queryKey: githubAppKey(org) });
     void qc.invalidateQueries({ queryKey: installationsKey(org) });
@@ -146,17 +154,24 @@ export function GitHubAppPanel({
 
   const askRemove = async (a: GitHubApp) => {
     const ok = await confirm({
+      signal: removeSignal(),
       title: `Remove the GitHub App ${a.slug}?`,
       tone: "danger",
       confirmLabel: "Remove App",
       description:
         "Varlatch deletes the App's key and revokes its connections. Values already pushed stay on GitHub. The App itself stays on GitHub: delete it there, under Advanced, if you no longer need it.",
-      consequences:
-        appConnections.length === 0
+      consequences: !connectionsKnown
+        ? [
+            { text: "Varlatch could not check which connections use this App." },
+            { text: "Varlatch could not check which integrations stop pushing." },
+          ]
+        : appConnections.length === 0
           ? [{ text: "No connection uses this App." }]
           : [
               { text: `${appConnections.length} connection${appConnections.length === 1 ? "" : "s"} revoked: ${appConnections.map((c) => c.name).join(", ")}` },
-              { text: `${appTargets.length} integration${appTargets.length === 1 ? " stops" : "s stop"} pushing until pointed at another connection.` },
+              targetsKnown
+                ? { text: `${appTargets.length} integration${appTargets.length === 1 ? " stops" : "s stop"} pushing until pointed at another connection.` }
+                : { text: "Varlatch could not check which integrations stop pushing." },
             ],
     });
     if (ok) remove.mutate(a.id);
@@ -172,10 +187,14 @@ export function GitHubAppPanel({
             <p className="mt-0.5 text-[13px] text-muted" data-testid="github-app-summary">
               <ExternalAnchor href={current.htmlUrl}>{current.slug}</ExternalAnchor> on{" "}
               <span className="font-mono">{current.owner.login}</span>
-              {" · "}
-              {appConnections.length === 0
-                ? "no installation connected yet"
-                : `${appConnections.length} installation${appConnections.length === 1 ? "" : "s"} connected`}
+              {connectionsKnown && (
+                <>
+                  {" · "}
+                  {appConnections.length === 0
+                    ? "no installation connected yet"
+                    : `${appConnections.length} installation${appConnections.length === 1 ? "" : "s"} connected`}
+                </>
+              )}
             </p>
           ) : (
             <p className="mt-0.5 max-w-2xl text-[13px] text-muted">
@@ -256,7 +275,7 @@ export function GitHubAppPanel({
           app={current}
           connections={appConnections}
           targets={appTargets}
-          targetsKnown={targetsKnown}
+          targetsKnown={appTargetsKnown}
           envs={envs}
           onClose={onRotateDone}
           onRotated={() => {
@@ -931,8 +950,8 @@ export function RotateKeyDialog({
           }
           data-testid="github-app-rotate-scope"
         >
-          Every integration on the App's {connections.length} connection{connections.length === 1 ? "" : "s"} switches to the new key at
-          once, paused and disabled ones included, so you need permission to send each one's values. If you lack it for one, nothing
+          Every integration on the App's {targetsKnown ? `${connections.length} connection${connections.length === 1 ? "" : "s"}` : "connections"}{" "}
+          switches to the new key at once, paused and disabled ones included, so you need permission to send each one's values. If you lack it for one, nothing
           changes.
           {!targetsKnown && (
             <span className="mt-2 block" data-testid="github-app-rotate-targets-unknown">

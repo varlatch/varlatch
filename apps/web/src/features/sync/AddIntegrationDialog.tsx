@@ -57,6 +57,7 @@ export function AddIntegrationDialog({
   envName,
   adapters,
   connections,
+  connectionsUnchecked = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -66,11 +67,17 @@ export function AddIntegrationDialog({
   envName: string;
   adapters: SyncPlatform[];
   connections: PlatformConnection[];
+  /**
+   * The connections could not be checked (refused, or failed with nothing
+   * loaded): `connections` is empty and means nothing, so New connection is
+   * not chosen for the user, and the step says so.
+   */
+  connectionsUnchecked?: boolean | undefined;
 }) {
   const { api } = useSession();
   const toast = useToast();
   const [step, setStep] = useState(0);
-  const [connectionId, setConnectionId] = useState(connections.length === 0 ? "__new" : "");
+  const [connectionId, setConnectionId] = useState(connections.length === 0 && !connectionsUnchecked ? "__new" : "");
   const [platform, setPlatform] = useState<SyncPlatform | null>(null);
   const [baseIdentity, setBaseIdentity] = useState("");
   const [connectionName, setConnectionName] = useState("");
@@ -373,6 +380,11 @@ export function AddIntegrationDialog({
             {step === 0 && (
               <>
                 <StepTitle title="Which account should Varlatch push with?" hint="A connection holds one platform credential. Several integrations can share it." />
+                {connectionsUnchecked && (
+                  <Callout tone="warn" data-testid="connections-unchecked" title="Varlatch could not check the existing connections">
+                    One of them may already hold this account's credential. Add a new connection only if none does.
+                  </Callout>
+                )}
                 <div className="grid gap-2" role="radiogroup" aria-label="Connection">
                   {connections.map((c) => (
                     <ChoiceCard

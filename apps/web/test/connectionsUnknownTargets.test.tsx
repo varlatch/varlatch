@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const fake = vi.hoisted(() => ({
   api: {} as Record<string, (...args: never[]) => unknown>,
   confirmed: [] as { consequences?: { text: unknown }[] }[],
+  dismissed: 0,
 }));
 vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -34,13 +35,24 @@ vi.mock("../src/components/Dialog", () => ({
         {footer}
       </div>
     ) : null,
-  useConfirm: () => async (options: { consequences?: { text: unknown }[] }) => {
+  // Stays open until withdrawn, as a person reading it would leave it.
+  useConfirm: () => (options: { consequences?: { text: unknown }[]; signal?: AbortSignal }) => {
     fake.confirmed.push(options);
-    return false;
+    return new Promise<boolean>((resolve) => {
+      options.signal?.addEventListener("abort", () => {
+        fake.dismissed += 1;
+        resolve(false);
+      });
+    });
   },
 }));
 vi.mock("../src/components/PageHeader", () => ({
-  PageHeader: ({ actions }: { actions?: React.ReactNode }) => <header data-testid="page-header">{actions}</header>,
+  PageHeader: ({ actions, badges }: { actions?: React.ReactNode; badges?: React.ReactNode }) => (
+    <header data-testid="page-header">
+      <span data-testid="header-badges">{badges}</span>
+      {actions}
+    </header>
+  ),
 }));
 vi.mock("../src/features/projects/hooks", () => ({
   useOrgName: () => "Acme",
@@ -55,6 +67,7 @@ vi.mock("../src/features/sync/GitHubApp", () => ({ GitHubAppPanel: () => <div da
 import { VarlatchApiError } from "@varlatch/sdk";
 import { ConnectionsPage } from "../src/features/sync/ConnectionsPage";
 import { keys } from "../src/features/projects/hooks";
+import { connectionsKey } from "../src/features/sync/keys";
 
 const CONNECTION = {
   id: "pcn_1",
@@ -113,6 +126,13 @@ async function refreshTargets(answer: () => Promise<unknown>) {
   await act(async () => void client.invalidateQueries({ queryKey: keys.orgSyncTargets("acme") }));
   await settle();
 }
+async function refreshConnections(answer: () => Promise<unknown>) {
+  fake.api.listPlatformConnections = answer;
+  await act(async () => void client.invalidateQueries({ queryKey: connectionsKey("acme") }));
+  await settle();
+}
+const has = (id: string) => root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === id).length > 0;
+const headerCount = () => text(root.root.findAll((n) => n.props["data-testid"] === "header-badges")[0]!);
 const text = (node: ReactTestInstance | string): string => (typeof node === "string" ? node : node.children.map(text).join(""));
 const usedBy = () => text(root.root.findAll((n) => n.props["data-connection"] === CONNECTION.id)[0]!);
 const askRevoke = async () => {
@@ -126,6 +146,7 @@ const COULD_NOT_CHECK = "Varlatch could not check which integrations use this co
 
 beforeEach(() => {
   fake.confirmed = [];
+  fake.dismissed = 0;
   fake.api = {
     listPlatformConnections: async () => ({ items: [CONNECTION], nextCursor: null }),
     listOrgSyncTargets: listed,
@@ -173,5 +194,66 @@ describe("a connection whose integrations are not known", () => {
     await mount();
     expect(usedBy()).toContain("Not used by any integration");
     expect(await askRevoke()).toEqual(["No integration uses this connection."]);
+  });
+});
+
+describe("the revoke confirmation when a refusal arrives", () => {
+  it("says Varlatch could not check when the integrations are refused at once", async () => {
+    fake.api.listOrgSyncTargets = refused;
+    await mount();
+    expect(usedBy()).toContain(COULD_NOT_CHECK);
+    expect(await askRevoke()).toEqual([COULD_NOT_CHECK]);
+  });
+
+  it("closes, answered as cancelled, when the integrations are refused while it is open", async () => {
+    await mount();
+    const consequences = await askRevoke();
+    expect(consequences[0]).toBe("1 integration stops pushing until pointed at another connection:");
+    expect(fake.dismissed).toBe(0);
+    await refreshTargets(refused);
+    expect(fake.dismissed).toBe(1);
+    // Asked again, it says what is known now.
+    expect(await askRevoke()).toEqual([COULD_NOT_CHECK]);
+  });
+
+  it("stays open through a failure of another kind", async () => {
+    await mount();
+    await askRevoke();
+    await refreshTargets(failed);
+    expect(fake.dismissed).toBe(0);
+  });
+});
+
+describe("the connections list itself when not known", () => {
+  it("says the connections could not be loaded when they failed with nothing loaded, not that there are none", async () => {
+    fake.api.listPlatformConnections = failed;
+    await mount();
+    expect(has("connections-failed")).toBe(true);
+    expect(has("connections-empty")).toBe(false);
+    expect(headerCount()).toBe("");
+  });
+
+  it("shows no count in the header after a refusal, although the earlier list is cached", async () => {
+    await mount();
+    expect(headerCount()).toBe("1");
+    await refreshConnections(refused);
+    expect(headerCount()).toBe("");
+    await refreshConnections(failed);
+    expect(headerCount()).toBe("");
+    expect(has("connections-empty")).toBe(false);
+  });
+
+  it("keeps the count and the list loaded before a failure of another kind", async () => {
+    await mount();
+    await refreshConnections(failed);
+    expect(headerCount()).toBe("1");
+    expect(has("connections-failed")).toBe(false);
+  });
+
+  it("still says none when that is known", async () => {
+    fake.api.listPlatformConnections = async () => ({ items: [], nextCursor: null });
+    await mount();
+    expect(has("connections-empty")).toBe(true);
+    expect(has("connections-failed")).toBe(false);
   });
 });

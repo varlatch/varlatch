@@ -11,7 +11,8 @@ import { Button, Callout, Count, EmptyState, Field, Input, Menu, Mono, Skeleton,
 import { PageHeader } from "../../components/PageHeader";
 import { Dialog, useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
-import { isPermissionDeniedError, useDefinitiveAnswer, useKnownList, useOrganizationRoleState } from "../access/shared";
+import { LoadFailed, isPermissionDeniedError, useDefinitiveAnswer, useKnownList, useOrganizationRoleState } from "../access/shared";
+import { useDismissSignal } from "../../lib/dismissSignal";
 import { keys, useMeta, useOrgName } from "../projects/hooks";
 import { AccessCheckNotice } from "./AccessCheckNotice";
 import { checkPasses } from "./accessCheck";
@@ -100,7 +101,10 @@ export function ConnectionsPage() {
     }
   }, [params, setParams, connections.data, connectionsDenied]);
 
-  const list = connections.data?.items ?? [];
+  // Known or not: a list refused, or failed with nothing loaded, is not "none"
+  // (no count in the header, no "No connections yet").
+  const knownConnections = useKnownList(connections, connectionsKey(org));
+  const list = knownConnections.items;
   // Unknown (loading, refused, or failed with nothing loaded) is not "none":
   // the cards and confirmations say Varlatch could not check.
   const knownTargets = useKnownList(targets, keys.orgSyncTargets(org));
@@ -166,6 +170,7 @@ export function ConnectionsPage() {
         <GitHubAppPanel
           org={org}
           connections={list}
+          connectionsKnown={knownConnections.known}
           targets={allTargets}
           targetsKnown={targetsKnown}
           envs={envs.byId}
@@ -190,6 +195,10 @@ export function ConnectionsPage() {
             title="You do not have access to see connections"
             description="Connections need the config.sync.manage permission. Ask an admin of this organization if you need it."
           />
+        </div>
+      ) : !knownConnections.known ? (
+        <div className="rounded-xl border border-bd bg-raised">
+          <LoadFailed what="Connections" data-testid="connections-failed" onRetry={() => void connections.refetch()} />
         </div>
       ) : list.length === 0 ? (
         <div className="rounded-xl border border-dashed border-bd">
@@ -377,6 +386,9 @@ export function ConnectionCard({
 }) {
   const { api } = useSession();
   const confirm = useConfirm();
+  // An open revoke confirmation closes when the integrations stop being
+  // known (a refusal arrives): the count and names it shows no longer hold.
+  const revokeSignal = useDismissSignal(!targetsKnown);
   const toast = useToast();
   const now = useNow();
   const meta = platformMeta(connection.platform);
@@ -398,6 +410,7 @@ export function ConnectionCard({
 
   const askRevoke = async () => {
     const ok = await confirm({
+      signal: revokeSignal(),
       title: `Revoke ${connection.name}?`,
       tone: "danger",
       confirmLabel: "Revoke connection",

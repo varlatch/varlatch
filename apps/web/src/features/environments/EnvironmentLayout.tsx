@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { useRef } from "react";
 import { Link, Outlet, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, KeyRound, Layers, RefreshCw, ScrollText, ShieldOff, Trash2 } from "lucide-react";
@@ -13,6 +14,7 @@ import { PageHeader, Tabs } from "../../components/PageHeader";
 import { FullPageLoading } from "../../shell/AuthScreens";
 import { errorMessage } from "../../shell/Shell";
 import { useKnownList } from "../access/shared";
+import { useDismissSignal } from "../../lib/dismissSignal";
 import { projectPermissionsKey } from "../security-controls/keys";
 import { useProjectPermissions } from "../projects/permissions";
 import {
@@ -68,6 +70,12 @@ export function EnvironmentLayout() {
   // Unknown (loading, refused, or failed with nothing loaded) is not "none".
   const targets = useKnownList(targetsQuery, keys.syncTargets(org, slug, envName));
   const connections = usePlatformConnections(org);
+  // The lists as they stand now, for a confirmation built after a request:
+  // a refusal that arrived meanwhile reads as "could not check".
+  const latest = useRef({ targets, connections });
+  latest.current = { targets, connections };
+  // An open delete confirmation closes when the integrations stop being known.
+  const deleteSignal = useDismissSignal(!targets.known);
   // Metadata only: item count and what is missing, for the header.
   const meta = useQuery({
     queryKey: keys.effectiveMeta(org, slug, envName),
@@ -136,9 +144,11 @@ export function EnvironmentLayout() {
     const current = await api.effectiveConfiguration(org, slug, envName).catch(() => null);
     const own = (current?.items ?? []).filter((i) => i.source === "self");
     const secrets = own.filter((i) => i.sensitive).length;
-    const stopping = targets.items;
+    const now = latest.current;
+    const stopping = now.targets.items;
     const rootProduction = tier === "production" && !environment.parentEnvironmentId;
     const ok = await confirm({
+      signal: deleteSignal(),
       tone: "danger",
       title: `Delete ${envName}?`,
       description: (
@@ -158,14 +168,14 @@ export function EnvironmentLayout() {
               : `${plural(own.length, "value")}${secrets > 0 ? `, including ${plural(secrets, "secret")},` : ""} ${own.length === 1 ? "is" : "are"} deleted.`
             : "Its values are deleted.",
         },
-        ...(!targets.known
+        ...(!now.targets.known
           ? [{ icon: <RefreshCw size={15} />, text: "Varlatch could not check which integrations push from it." }]
           : stopping.length > 0
             ? [
                 {
                   icon: <RefreshCw size={15} />,
                   text: `${plural(stopping.length, "integration")} stop${stopping.length === 1 ? "s" : ""} pushing: ${listNames(
-                    stopping.map((t) => targetLabel(t, connections.items)),
+                    stopping.map((t) => targetLabel(t, now.connections.items)),
                   )}.`,
                 },
               ]
