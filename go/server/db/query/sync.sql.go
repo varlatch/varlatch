@@ -1618,6 +1618,7 @@ SELECT id, organization_id, project_id, environment_id, environment_name, enviro
   target_id, invalid_reason, plan
 FROM sync_moves
 WHERE organization_id = ?1 AND project_id = ?2 AND expires_at > ?3
+  AND (CAST(?4 AS INTEGER) = 0 OR created_at < ?5 OR (created_at = ?5 AND id < ?6))
 ORDER BY created_at DESC, id DESC
 `
 
@@ -1625,6 +1626,9 @@ type ProjectMovesParams struct {
 	OrganizationID string
 	ProjectID      string
 	Now            int64
+	AfterSet       int64
+	AfterCreatedAt int64
+	AfterID        string
 }
 
 type ProjectMovesRow struct {
@@ -1650,10 +1654,18 @@ type ProjectMovesRow struct {
 	Plan                 string
 }
 
-// A Project's moves whose records live at now, newest first, as the API
-// shows them: never their sealed records.
+// A Project's moves whose records live at now, newest first by
+// (created_at, id), after the cursor when after_set is 1, as the API shows
+// them: never their sealed records.
 func (q *Queries) ProjectMoves(ctx context.Context, arg ProjectMovesParams) ([]ProjectMovesRow, error) {
-	rows, err := q.db.QueryContext(ctx, projectMoves, arg.OrganizationID, arg.ProjectID, arg.Now)
+	rows, err := q.db.QueryContext(ctx, projectMoves,
+		arg.OrganizationID,
+		arg.ProjectID,
+		arg.Now,
+		arg.AfterSet,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+	)
 	if err != nil {
 		return nil, err
 	}

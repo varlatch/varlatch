@@ -41,9 +41,19 @@ fixes.
   continue. A read that fails changes nothing, and the approval stays
   usable until it expires. On a member's path the import allowance is
   consumed by the handover.
-- `GET .../moves` lists a project's moves, newest first, with the same
-  fields as a read: an admin sees the moves of the tiers they could plan,
-  a member the moves they planned through an allowance.
+- `GET .../moves` lists a project's moves, newest first, a page at a time
+  (`limit`, 1 to 500, 100 by default, and `cursor` from the previous
+  page's `nextCursor`), with the same fields as a read: an admin sees the
+  moves of the tiers they could plan, a member the moves they planned
+  through an allowance.
+- Who could read a moved environment's values, as an import allowance or
+  a handover approval records it, now includes the organization's
+  Security Control modes: a control set to a looser mode since counts as
+  a wider audience (a handover is then invalidated, a plan through an
+  allowance refused with `ALLOWANCE_AUDIENCE_CHANGED`), a stricter one
+  does not.
+- A move's `coolifyVersion`, in answers and audit events, is the
+  version's numbers only (and a beta number when Coolify names one).
 - A move gains `environmentId`, `targetId` and `invalidReason`. The
   approval's `operation` enum gains `sync.move.handover`, its
   `closeReason` enum gains `invalidated`, and the `ErrorCode` enum gains

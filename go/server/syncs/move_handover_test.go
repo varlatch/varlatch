@@ -4,6 +4,7 @@ package syncs_test
 
 import (
 	"context"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -625,33 +626,69 @@ func TestAFreezeWaitsForAHandoversRead(t *testing.T) {
 }
 
 // The list: newest first, the same projection as a read, nothing of a
-// move whose environment is gone, and what keep refuses left out.
+// move whose environment is gone, and what keep refuses left out; a page
+// at a time, the filters applied before the page is cut.
 func TestListMoves(t *testing.T) {
 	m := planned(t, false)
 	wd := m.wd
 	ctx := context.Background()
-	second, err := wd.plan("alice", m.connectionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondID, _ := second.Get("id")
-	wd.exec(`UPDATE sync_moves SET created_at = created_at + 1 WHERE id = ?`, secondID)
-	all := func(query.SyncMoveRow) bool { return true }
-	list, err := syncs.ListMoves(ctx, wd.store.Reader(), wd.org.ID, moveProject, time.Now().UnixMicro(), all)
-	if err != nil || len(list) != 2 || list[0].Row.ID != secondID || list[1].Row.ID != m.moveID {
-		t.Fatalf("list %v, %v", list, err)
-	}
-	for _, mv := range list {
-		text := string(jsvalue.Stringify(syncs.MoveJS(mv, false)))
-		if strings.Contains(text, secretOne) || strings.Contains(text, "s3cr3t-two") {
-			t.Fatalf("a value in %s", text)
+	var ids []string // newest first
+	for range 2 {
+		out, err := wd.plan("alice", m.connectionID)
+		if err != nil {
+			t.Fatal(err)
 		}
+		id, _ := out.Get("id")
+		ids = append([]string{id.(string)}, ids...)
 	}
-	none, err := syncs.ListMoves(ctx, wd.store.Reader(), wd.org.ID, moveProject, time.Now().UnixMicro(), func(r query.SyncMoveRow) bool { return r.ID == m.moveID })
-	if err != nil || len(none) != 1 {
-		t.Fatalf("kept %v, %v", none, err)
+	ids = append(ids, m.moveID)
+	// One creation time for all three: the id orders them then.
+	wd.exec(`UPDATE sync_moves SET created_at = 1000`)
+	slices.Sort(ids)
+	slices.Reverse(ids)
+	all := func(query.SyncMoveRow) bool { return true }
+	now := time.Now().UnixMicro()
+	list := func(page syncs.MovePage, keep func(query.SyncMoveRow) bool) ([]string, bool) {
+		t.Helper()
+		got, more, err := syncs.ListMoves(ctx, wd.store.Reader(), wd.org.ID, moveProject, now, page, keep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, mv := range got {
+			out = append(out, mv.Row.ID)
+			text := string(jsvalue.Stringify(syncs.MoveJS(mv, false)))
+			if strings.Contains(text, secretOne) || strings.Contains(text, "s3cr3t-two") {
+				t.Fatalf("a value in %s", text)
+			}
+		}
+		return out, more
 	}
-	// Handed over and its environment deleted: no longer listed.
+	if got, more := list(syncs.MovePage{Limit: 100}, all); !slices.Equal(got, ids) || more {
+		t.Fatalf("list %v %v, want %v", got, more, ids)
+	}
+	// Pages of one, each after the last.
+	var paged []string
+	page := syncs.MovePage{Limit: 1}
+	for {
+		got, more := list(page, all)
+		paged = append(paged, got...)
+		if !more {
+			break
+		}
+		page = syncs.MovePage{Limit: 1, After: true, AfterCreatedAt: 1000, AfterID: got[0]}
+	}
+	if !slices.Equal(paged, ids) {
+		t.Fatalf("paged %v, want %v", paged, ids)
+	}
+	// keep applies before the page is cut: the first page of one skips the
+	// newest, hidden, and says no more follow after the last visible one.
+	hidden := func(r query.SyncMoveRow) bool { return r.ID != ids[0] && r.ID != ids[2] }
+	if got, more := list(syncs.MovePage{Limit: 1}, hidden); !slices.Equal(got, ids[1:2]) || more {
+		t.Fatalf("filtered page %v %v", got, more)
+	}
+	// Handed over and its environment deleted: no longer listed, before the
+	// page is cut too.
 	approval := m.askHandover(t)
 	out, err := wd.handover(m.planner, m.moveID, &approval)
 	if err != nil {
@@ -659,13 +696,277 @@ func TestListMoves(t *testing.T) {
 	}
 	envID, _ := out.Get("environmentId")
 	wd.exec(`UPDATE environments SET deleted_at = 1 WHERE id = ?`, envID)
-	list, err = syncs.ListMoves(ctx, wd.store.Reader(), wd.org.ID, moveProject, time.Now().UnixMicro(), all)
-	if err != nil || len(list) != 1 || list[0].Row.ID != secondID {
-		t.Fatalf("after the environment's deletion %v, %v", list, err)
+	if got, _ := list(syncs.MovePage{Limit: 100}, all); slices.Contains(got, m.moveID) || len(got) != 2 {
+		t.Fatalf("after the environment's deletion %v", got)
 	}
 	// Expired moves are not listed.
-	list, err = syncs.ListMoves(ctx, wd.store.Reader(), wd.org.ID, moveProject, time.Now().Add(syncs.MoveLifetime+time.Minute).UnixMicro(), all)
-	if err != nil || len(list) != 0 {
-		t.Fatalf("expired %v, %v", list, err)
+	got, _, err := syncs.ListMoves(ctx, wd.store.Reader(), wd.org.ID, moveProject, time.Now().Add(syncs.MoveLifetime+time.Minute).UnixMicro(), syncs.MovePage{Limit: 100}, all)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("expired %v, %v", got, err)
+	}
+}
+
+// An allowance change during the read, while a request is in flight or
+// before a retry: no further request is sent, and the final job
+// invalidates the move (MOVE_CHANGED), with nothing published.
+func TestAnAllowanceChangeDuringTheReadInvalidates(t *testing.T) {
+	defer func(d time.Duration) { vsync.MoveRetryDelay = d }(vsync.MoveRetryDelay)
+	vsync.MoveRetryDelay = time.Millisecond
+	revoke := func(m movePath) {
+		if _, _, err := m.wd.s.RevokeAllowance(context.Background(), syncs.Request{Principal: alice, RequestID: "r"}, m.wd.org, moveProject, m.allowanceID); err != nil {
+			panic(err)
+		}
+	}
+	widen := func(m movePath) { m.wd.grant("grt_late", "idn_b", projectScope, `["secret.reveal"]`) }
+	for name, c := range map[string]struct {
+		status int // /version's first answer
+		change func(m movePath)
+		reason string
+	}{
+		"revoked during /version":         {200, revoke, "allowance-ended"},
+		"revoked before /version's retry": {503, revoke, "allowance-ended"},
+		"audience wider during /version":  {200, widen, "audience-changed"},
+		"audience wider before the retry": {503, widen, "audience-changed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := planned(t, true)
+			wd := m.wd
+			approval := m.askHandover(t)
+			_, version := m.state(t)
+			m.f.mu.Lock()
+			m.f.blockOn = "/version"
+			m.f.status["/api/v1/version"] = []int{c.status}
+			m.f.mu.Unlock()
+			reads := wd.count(`SELECT count(*) FROM audit_events WHERE event_type = 'sync.platform_values_read'`)
+			err := runBlocked(t, m.f, func() error { _, err := wd.handover(m.planner, m.moveID, &approval); return err }, func() { c.change(m) })
+			if code(err) != "MOVE_CHANGED" || detail(err, "reason") != c.reason {
+				t.Fatalf("%v", err)
+			}
+			if got := m.f.requests(); !slices.Equal(got, []string{"GET /api/v1/version"}) {
+				t.Fatalf("requests %v", got)
+			}
+			if state, v := m.state(t); state != "invalidated" || v != version+1 {
+				t.Fatalf("move %s %d", state, v)
+			}
+			if n := wd.count(`SELECT count(*) FROM approval_intents WHERE id = ? AND close_reason = 'invalidated' AND consumed_at IS NULL`, approval); n != 1 {
+				t.Fatal("the approval is not closed as invalidated")
+			}
+			if n := wd.count(`SELECT count(*) FROM audit_events WHERE event_type = 'sync.platform_values_read'`); n != reads {
+				t.Fatal("a read recorded with no values read")
+			}
+			m.unpublished(t)
+		})
+	}
+}
+
+// The consume reads the clock itself: an allowance that expires between
+// the final job's checks and the conditional update is not consumed, and
+// the move is invalidated.
+func TestAnAllowanceExpiringBeforeTheConsumeInvalidates(t *testing.T) {
+	m := planned(t, true)
+	wd := m.wd
+	approval := m.askHandover(t)
+	base := time.Now()
+	var mu sync.Mutex
+	offset := time.Duration(0)
+	wd.s.Now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return base.Add(offset)
+	}
+	wd.exec(`UPDATE sync_import_allowances SET expires_at = ? WHERE id = ?`, base.Add(time.Hour).UnixMicro(), m.allowanceID)
+	defer syncs.SetBeforeAllowanceConsume(func() {
+		mu.Lock()
+		offset = 2 * time.Hour
+		mu.Unlock()
+	})()
+	_, err := wd.handover(m.planner, m.moveID, &approval)
+	if code(err) != "MOVE_CHANGED" || detail(err, "reason") != "allowance-ended" {
+		t.Fatalf("%v", err)
+	}
+	if n := wd.count(`SELECT count(*) FROM sync_import_allowances WHERE id = ? AND consumed_at IS NULL`, m.allowanceID); n != 1 {
+		t.Fatal("the expired allowance was consumed")
+	}
+	m.unpublished(t)
+}
+
+// clockedApprovals replaces the world's approvals with one on clock.
+func (wd *world) clockedApprovals(clock func() time.Time) {
+	public, _ := url.Parse("http://127.0.0.1:8686")
+	wd.approvals = auth.New(wd.store, auth.Options{PublicURL: public, RootKEK: wd.s.RootKEK, PersonGate: wd.w.Gates.PersonGate, Now: clock})
+	wd.s.Approvals = wd.approvals
+}
+
+// The approval expiring inside the final job is the approval's refusal,
+// with nothing written: not a changed audience, and no invalidation
+// without the approval closed.
+func TestAnApprovalExpiringInTheFinalJobWritesNothing(t *testing.T) {
+	for name, change := range map[string]func(m movePath){
+		"before its full check":   func(movePath) {},
+		"before the invalidation": func(m movePath) { m.f.mu.Lock(); m.f.version = `"4.7.11"`; m.f.mu.Unlock() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := planned(t, false)
+			wd := m.wd
+			var mu sync.Mutex
+			offset := time.Duration(0)
+			wd.clockedApprovals(func() time.Time {
+				mu.Lock()
+				defer mu.Unlock()
+				return time.Now().Add(offset)
+			})
+			approval := m.askHandover(t)
+			_, version := m.state(t)
+			change(m)
+			before := wd.count(`SELECT count(*) FROM audit_events`)
+			defer syncs.SetBeforeHandoverOutcome(func() {
+				mu.Lock()
+				offset = time.Hour
+				mu.Unlock()
+			})()
+			_, err := wd.handover(m.planner, m.moveID, &approval)
+			if code(err) != "APPROVAL_INVALID" || detail(err, "reason") != "expired" {
+				t.Fatalf("%v", err)
+			}
+			if state, v := m.state(t); state != "staged" || v != version {
+				t.Fatalf("move %s %d", state, v)
+			}
+			if n := wd.count(`SELECT count(*) FROM approval_intents WHERE id = ? AND closed_at IS NULL AND consumed_at IS NULL`, approval); n != 1 {
+				t.Fatal("the approval was closed or used")
+			}
+			if n := wd.count(`SELECT count(*) FROM audit_events`); n != before {
+				t.Fatalf("%d events written", n-before)
+			}
+			m.unpublished(t)
+		})
+	}
+}
+
+// A Security Control loosened after the approval widens who holds access
+// under what: the handover's audience binds every control's mode, so the
+// move is invalidated; an allowance counts a looser mode as a wider
+// audience, and a stricter one as narrower.
+func TestASecurityControlLoosenedWidensTheAudience(t *testing.T) {
+	t.Run("an admin's handover", func(t *testing.T) {
+		m := planned(t, false)
+		wd := m.wd
+		wd.exec(`INSERT INTO security_controls (organization_id, control, mode, version) VALUES (?, 'requirement-protection', 'enforce', 1)`, wd.org.ID)
+		approval := m.askHandover(t)
+		wd.exec(`UPDATE security_controls SET mode = 'report', version = 2 WHERE organization_id = ?`, wd.org.ID)
+		_, err := wd.handover(m.planner, m.moveID, &approval)
+		if code(err) != "MOVE_CHANGED" || detail(err, "reason") != "audience-changed" {
+			t.Fatalf("%v", err)
+		}
+		m.unpublished(t)
+	})
+	t.Run("an allowance, looser", func(t *testing.T) {
+		wd, _, connectionID := newAllowanceWorld(t)
+		wd.importer()
+		wd.exec(`INSERT INTO security_controls (organization_id, control, mode, version) VALUES (?, 'requirement-protection', 'enforce', 1)`, wd.org.ID)
+		_, id := wd.allow(t, allowanceInput(connectionID, "production", "production"))
+		wd.exec(`UPDATE security_controls SET mode = 'off', version = 2 WHERE organization_id = ?`, wd.org.ID)
+		if _, err := wd.planBy(carol, id); code(err) != "ALLOWANCE_AUDIENCE_CHANGED" {
+			t.Fatalf("%v", err)
+		}
+	})
+	t.Run("an allowance, stricter", func(t *testing.T) {
+		wd, _, connectionID := newAllowanceWorld(t)
+		wd.importer()
+		_, id := wd.allow(t, allowanceInput(connectionID, "production", "production"))
+		wd.exec(`INSERT INTO security_controls (organization_id, control, mode, version) VALUES (?, 'requirement-protection', 'enforce', 1)`, wd.org.ID)
+		if _, err := wd.planBy(carol, id); err != nil {
+			t.Fatalf("%v", err)
+		}
+	})
+}
+
+// A request the outbound policy refuses at connect time is the one record
+// a failed read keeps: outbound.refused, the policy's own; nothing of the
+// move, which stays staged, its approval unused.
+func TestAnOutboundRefusalRecordsOnlyItself(t *testing.T) {
+	defer func(d time.Duration) { vsync.MoveRetryDelay = d }(vsync.MoveRetryDelay)
+	vsync.MoveRetryDelay = time.Millisecond
+	m := planned(t, false)
+	wd := m.wd
+	approval := m.askHandover(t)
+	_, version := m.state(t)
+	last := wd.count(`SELECT coalesce(max(event_order), 0) FROM audit_events`)
+	m.f.mu.Lock()
+	m.f.refuse = "/envs"
+	m.f.mu.Unlock()
+	if _, err := wd.handover(m.planner, m.moveID, &approval); err == nil {
+		t.Fatal("handed over")
+	}
+	types := auditTypes(t, wd, "%")
+	var after []string
+	rows, err := wd.store.Reader().Query(`SELECT event_type FROM audit_events WHERE event_order > ? ORDER BY event_order`, last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var typ string
+		if err := rows.Scan(&typ); err != nil {
+			t.Fatal(err)
+		}
+		after = append(after, typ)
+	}
+	rows.Close()
+	if len(after) == 0 {
+		t.Fatalf("no refusal recorded (all events %v)", types)
+	}
+	for _, typ := range after {
+		if typ != "outbound.refused" {
+			t.Fatalf("recorded %v", after)
+		}
+	}
+	if state, v := m.state(t); state != "staged" || v != version {
+		t.Fatalf("move %s %d", state, v)
+	}
+	if n := wd.count(`SELECT count(*) FROM approval_intents WHERE id = ? AND closed_at IS NULL AND consumed_at IS NULL`, approval); n != 1 {
+		t.Fatal("the approval was closed or used")
+	}
+	m.unpublished(t)
+}
+
+// What Coolify answers for its version beyond the numbers is kept only to
+// compare: answers, audit events and the list show the numbers.
+func TestTheVersionShownIsItsNumbers(t *testing.T) {
+	m := planned(t, false)
+	wd := m.wd
+	// Planned again against a Coolify that adds text to its version.
+	m.f.mu.Lock()
+	m.f.version = `"4.7.10+arbitrarytext"`
+	m.f.mu.Unlock()
+	out, err := wd.plan("alice", m.connectionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := out.Get("coolifyVersion"); v != "4.7.10" {
+		t.Fatalf("plan answers %v", v)
+	}
+	id, _ := out.Get("id")
+	m.moveID = id.(string)
+	approval := m.askHandover(t)
+	moved, err := wd.handover(m.planner, m.moveID, &approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := moved.Get("coolifyVersion"); v != "4.7.10" {
+		t.Fatalf("handover answers %v", v)
+	}
+	if n := wd.count(`SELECT count(*) FROM audit_events WHERE metadata LIKE '%arbitrarytext%' OR resource LIKE '%arbitrarytext%'`); n != 0 {
+		t.Fatalf("%d events carry the text", n)
+	}
+	if n := wd.count(`SELECT count(*) FROM audit_events WHERE event_type IN ('sync.move_planned', 'sync.move_handover') AND metadata LIKE '%"coolifyVersion":"4.7.10"%'`); n != 3 {
+		t.Fatalf("%d events with the version's numbers", n)
+	}
+	got, _, err := syncs.ListMoves(context.Background(), wd.store.Reader(), wd.org.ID, moveProject, time.Now().UnixMicro(), syncs.MovePage{Limit: 100}, func(query.SyncMoveRow) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mv := range got {
+		if text := string(jsvalue.Stringify(syncs.MoveJS(mv, false))); strings.Contains(text, "arbitrarytext") {
+			t.Fatalf("listed %s", text)
+		}
 	}
 }

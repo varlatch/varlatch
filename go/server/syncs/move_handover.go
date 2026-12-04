@@ -119,12 +119,28 @@ func stagedOf(ctx context.Context, db query.DBTX, organizationID, moveID string)
 }
 
 // handoverRead is what the handover's call gives its final job: the read,
-// its time (the verification moment) and the credential it used.
+// its time (the verification moment) and the credential it used; or, when
+// the allowance check before one of the read's requests refused, that
+// refusal (stopped), with no read.
 type handoverRead struct {
-	read vsync.MoveRead
-	at   int64
-	r    resolved
+	read    vsync.MoveRead
+	at      int64
+	r       resolved
+	stopped error
 }
+
+// allowanceStop is the allowance check's refusal before one of the read's
+// requests: the read stops there and the final job decides what it means.
+type allowanceStop struct{ err error }
+
+func (e *allowanceStop) Error() string { return e.err.Error() }
+func (e *allowanceStop) Unwrap() error { return e.err }
+
+// beforeAllowanceConsume, when set (tests only), runs in a handover's
+// final job right before the allowance's conditional consume; and
+// beforeHandoverOutcome right after the final job compared everything,
+// before the approval's full check and the outcome's writes.
+var beforeAllowanceConsume, beforeHandoverOutcome func()
 
 // handoverOutcome is the final job's answer: the adopted move, or the
 // reason it was invalidated (committed).
@@ -335,16 +351,31 @@ func (s *Service) HandoverMove(ctx context.Context, req Request, org authz.Organ
 						return err
 					}
 					if allowanceOpen != nil {
-						return allowanceOpen(ctx, s.store().Reader())
+						if err := allowanceOpen(ctx, s.store().Reader()); isRefusal(err) {
+							return &allowanceStop{err}
+						} else if err != nil {
+							return err
+						}
 					}
 					return nil
 				},
 			}
 			got, err := vsync.ReadCoolifyMove(ctx, read, false)
+			var stop *allowanceStop
+			if errors.As(err, &stop) {
+				// The allowance changed during the read: no further request
+				// is sent, and the final job invalidates the move when the
+				// change holds there.
+				return handoverRead{stopped: stop.err, at: s.now().UnixMicro(), r: res}, nil
+			}
 			var failed *vsync.MoveReadError
 			if errors.As(err, &failed) {
-				// Nothing is written: the move stays staged and the
-				// approval unconsumed until it expires.
+				// Nothing of the move is written: the move stays staged,
+				// the approval unconsumed until it expires, and no move
+				// event is recorded. The one exception is the outbound
+				// policy's own record: a request it refused at connect
+				// time (an address it blocks) is audited as
+				// outbound.refused, which RunEffect writes alone.
 				return handoverRead{}, moveReadFailure(failed)
 			}
 			if err != nil {
@@ -374,6 +405,19 @@ func (s *Service) HandoverMove(ctx context.Context, req Request, org authz.Organ
 			ev := moveEvents{req: req, org: org.ID, connectionID: c.connectionID, destination: "coolify:" + row.AppUuid, action: path.action,
 				purpose: "move-handover",
 				in:      MoveInput{ProjectID: projectID, EnvironmentName: row.EnvironmentName, EnvironmentTier: row.EnvironmentTier, AllowanceID: path.allowanceID}}
+			if got.stopped != nil {
+				// The read stopped at the allowance check, with no values
+				// read: the move is invalidated when the change still holds
+				// here; otherwise the refusal stands and nothing is written.
+				reason, err := s.stoppedReason(ctx, tx, req, org.ID, row, path, canonical)
+				if err != nil {
+					return handoverOutcome{}, err
+				}
+				if reason == "" {
+					return handoverOutcome{}, got.stopped
+				}
+				return s.invalidate(ctx, tx, requester, r.ApprovalID, narrow, ev, row, reason)
+			}
 			if _, err := ev.read(ctx, tx, row.ID, got.read, nil); err != nil {
 				return handoverOutcome{}, err
 			}
@@ -387,6 +431,9 @@ func (s *Service) HandoverMove(ctx context.Context, req Request, org authz.Organ
 			if err != nil {
 				return handoverOutcome{}, err
 			}
+			if beforeHandoverOutcome != nil {
+				beforeHandoverOutcome()
+			}
 			var b auth.Binding
 			if d.reason == "" {
 				b = narrow
@@ -395,8 +442,10 @@ func (s *Service) HandoverMove(ctx context.Context, req Request, org authz.Organ
 				// of the body, only the audience is not the move's own
 				// record, which the checks above compared.
 				if err := s.Approvals.PrecheckApproval(ctx, tx, requester, r.ApprovalID, b); err != nil {
-					var de *domainerr.Error
-					if !errors.As(err, &de) {
+					// Only a body that no longer matches is a change; any
+					// other refusal (expired meanwhile) refuses, with
+					// nothing written.
+					if !approvalMismatch(err) {
 						return handoverOutcome{}, err
 					}
 					d.reason = invalidAudienceChanged
@@ -405,7 +454,13 @@ func (s *Service) HandoverMove(ctx context.Context, req Request, org authz.Organ
 			// 3. Publish: on a member's path the allowance consumed first,
 			// conditionally; when no row changed, invalidate instead.
 			if d.reason == "" && path.allowanceID != "" {
-				ok, err := ConsumeAllowance(ctx, tx, org.ID, projectID, path.allowanceID, row.ID, actor, req.RequestID, at)
+				if beforeAllowanceConsume != nil {
+					beforeAllowanceConsume()
+				}
+				// The clock read at the conditional update itself: an
+				// allowance that expired since the checks above is not
+				// consumed, and the move is invalidated instead.
+				ok, err := ConsumeAllowance(ctx, tx, org.ID, projectID, path.allowanceID, row.ID, actor, req.RequestID, s.now().UnixMicro())
 				if err != nil {
 					return handoverOutcome{}, err
 				}
@@ -415,7 +470,7 @@ func (s *Service) HandoverMove(ctx context.Context, req Request, org authz.Organ
 			}
 			// 4. Invalidate, in this same job.
 			if d.reason != "" {
-				return s.invalidate(ctx, tx, requester, r.ApprovalID, ev, row, d.reason)
+				return s.invalidate(ctx, tx, requester, r.ApprovalID, narrow, ev, row, d.reason)
 			}
 			used, err := s.Approvals.ConsumeApproval(ctx, tx, requester, r.ApprovalID, b)
 			if err != nil {
@@ -428,7 +483,7 @@ func (s *Service) HandoverMove(ctx context.Context, req Request, org authz.Organ
 			md := jsvalue.Object{
 				{Key: "destination", Value: ev.destination}, {Key: "environmentName", Value: row.EnvironmentName},
 				{Key: "environmentTier", Value: row.EnvironmentTier}, {Key: "environmentId", Value: moved.environmentID},
-				{Key: "targetId", Value: moved.targetID}, {Key: "coolifyVersion", Value: got.read.Version},
+				{Key: "targetId", Value: moved.targetID}, {Key: "coolifyVersion", Value: vsync.MoveVersionLabel(got.read.Version)},
 				{Key: "adopted", Value: len(d.adoption.items)}, {Key: "adoptedNames", Value: strings.Join(d.adoption.plan.adoptedNames(), ",")},
 				{Key: "excluded", Value: len(d.adoption.plan.Rows) - len(d.adoption.items)},
 				{Key: "platformExpands", Value: strings.Join(d.adoption.plan.Options.PlatformExpands, ",")},
@@ -490,31 +545,11 @@ func (s *Service) handoverDiffers(ctx context.Context, tx *storage.Tx, req Reque
 	if err != nil {
 		return d, err
 	}
-	for _, m := range path.authority {
-		dec, err := authz.Decide(ctx, tx, authzPrincipal(req.Principal), m.Action, m.Resource, authz.Options{HideExistence: true, RequestID: req.RequestID})
-		if err != nil {
-			return d, err
-		}
-		if !dec.Allowed {
-			d.reason = invalidPermissionLost
-			return d, nil
-		}
+	if d.reason, err = authorityReason(ctx, tx, req, path); d.reason != "" || err != nil {
+		return d, err
 	}
-	if path.allowanceID != "" {
-		a, err := CheckAllowance(ctx, tx, organizationID, path.allowanceID, row.ProjectID, s.now().UnixMicro())
-		if isRefusal(err) || err == nil && a.CanonicalDestination != canonical {
-			d.reason = invalidAllowanceEnded
-			return d, nil
-		}
-		if err != nil {
-			return d, err
-		}
-		if err := CheckAllowanceAudience(ctx, tx, a); isRefusal(err) {
-			d.reason = invalidAudienceChanged
-			return d, nil
-		} else if err != nil {
-			return d, err
-		}
+	if d.reason, err = s.allowanceReason(ctx, tx, organizationID, row, path, canonical); d.reason != "" || err != nil {
+		return d, err
 	}
 	if _, err := usableConnection(ctx, tx, organizationID, row.ConnectionID); isRefusal(err) {
 		d.reason = invalidConnectionChanged
@@ -737,7 +772,7 @@ func handoverSummary(connection, project string, row query.SyncMoveRow, plan mov
 
 // invalidate is the handover's other commit: the move invalidated with
 // the reason at a new version, the approval closed, sync.move_invalidated.
-func (s *Service) invalidate(ctx context.Context, tx *storage.Tx, requester auth.Requester, approvalID string, ev moveEvents, row query.SyncMoveRow, reason string) (handoverOutcome, error) {
+func (s *Service) invalidate(ctx context.Context, tx *storage.Tx, requester auth.Requester, approvalID string, narrow auth.Binding, ev moveEvents, row query.SyncMoveRow, reason string) (handoverOutcome, error) {
 	n, err := query.New(tx).InvalidateMove(ctx, query.InvalidateMoveParams{Reason: sql.NullString{String: reason, Valid: true}, ID: row.ID, Version: row.Version})
 	if err != nil {
 		return handoverOutcome{}, err
@@ -749,13 +784,20 @@ func (s *Service) invalidate(ctx context.Context, tx *storage.Tx, requester auth
 	if err != nil {
 		return handoverOutcome{}, err
 	}
+	if !closed {
+		// The approval stopped being open meanwhile (it expired): the
+		// approval's own refusal, with nothing written.
+		if err := s.Approvals.CheckApprovedIntent(ctx, tx, requester, approvalID, narrow); err != nil {
+			return handoverOutcome{}, err
+		}
+		return handoverOutcome{}, auth.ApprovalInvalid("not-found", &approvalID)
+	}
 	actor := ev.req.Principal.Identity.ID
 	if _, err := audit.Record(ctx, tx, audit.Event{
 		Type: "sync.move_invalidated", Decision: audit.Info, ActorIdentityID: &actor, OrganizationID: &ev.org, Action: &ev.action,
 		Resource: ev.resource(row.ID),
 		Metadata: jsvalue.Object{
-			{Key: "reason", Value: reason}, {Key: "version", Value: row.Version + 1}, {Key: "approvalClosed", Value: closed},
-			{Key: "approvalId", Value: approvalID},
+			{Key: "reason", Value: reason}, {Key: "version", Value: row.Version + 1}, {Key: "approvalId", Value: approvalID},
 		},
 		RequestID: &ev.req.RequestID,
 	}); err != nil {
@@ -888,14 +930,29 @@ func openJSON(kek []byte, text string, ctx envelope.Context, v any) error {
 	return json.Unmarshal(plain, v)
 }
 
-// ListMoves is a Project's moves whose records live (not expired, and once
-// handed over, their environment not deleted), newest first, those keep
-// says the reader may see.
-func ListMoves(ctx context.Context, db query.DBTX, organizationID, projectID string, now int64, keep func(query.SyncMoveRow) bool) ([]Move, error) {
+// MovePage is one page of a move list: at most Limit moves after the
+// move (AfterCreatedAt, AfterID) when After is set, in the list's order.
+type MovePage struct {
+	Limit          int
+	After          bool
+	AfterCreatedAt int64
+	AfterID        string
+}
+
+// ListMoves is one page of a Project's moves whose records live (not
+// expired, and once handed over, their environment not deleted), newest
+// first by (created_at, id), of those keep says the reader may see; and
+// whether more follow the page. Both filters apply before the page is cut,
+// so a page holds Limit moves whenever that many follow.
+func ListMoves(ctx context.Context, db query.DBTX, organizationID, projectID string, now int64, page MovePage, keep func(query.SyncMoveRow) bool) ([]Move, bool, error) {
 	q := query.New(db)
-	rows, err := q.ProjectMoves(ctx, query.ProjectMovesParams{OrganizationID: organizationID, ProjectID: projectID, Now: now})
+	params := query.ProjectMovesParams{OrganizationID: organizationID, ProjectID: projectID, Now: now}
+	if page.After {
+		params.AfterSet, params.AfterCreatedAt, params.AfterID = 1, page.AfterCreatedAt, page.AfterID
+	}
+	rows, err := q.ProjectMoves(ctx, params)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var envIDs []string
 	for _, r := range rows {
@@ -907,7 +964,7 @@ func ListMoves(ctx context.Context, db query.DBTX, organizationID, projectID str
 	if len(envIDs) > 0 {
 		envs, err := q.LiveEnvironmentsOf(ctx, query.LiveEnvironmentsOfParams{ProjectID: projectID, Ids: envIDs})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for _, id := range envs {
 			live[id] = true
@@ -919,11 +976,79 @@ func ListMoves(ctx context.Context, db query.DBTX, organizationID, projectID str
 		if row.EnvironmentID.Valid && !live[row.EnvironmentID.String] || !keep(row) {
 			continue
 		}
+		if len(out) == page.Limit {
+			return out, true, nil
+		}
 		m := Move{Row: row}
 		if err := json.Unmarshal([]byte(row.Plan), &m.Plan); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		out = append(out, m)
 	}
-	return out, nil
+	return out, false, nil
+}
+
+// authorityReason is permission-lost when the requester no longer holds
+// every permission of the move's path.
+func authorityReason(ctx context.Context, tx *storage.Tx, req Request, path handoverPath) (string, error) {
+	for _, m := range path.authority {
+		dec, err := authz.Decide(ctx, tx, authzPrincipal(req.Principal), m.Action, m.Resource, authz.Options{HideExistence: true, RequestID: req.RequestID})
+		if err != nil {
+			return "", err
+		}
+		if !dec.Allowed {
+			return invalidPermissionLost, nil
+		}
+	}
+	return "", nil
+}
+
+// allowanceReason is, on a member's path, why the allowance no longer
+// stands: allowance-ended (consumed, revoked, expired, gone, or for
+// another destination) or audience-changed (wider than approved).
+func (s *Service) allowanceReason(ctx context.Context, tx *storage.Tx, organizationID string, row query.SyncMoveRow, path handoverPath, canonical string) (string, error) {
+	if path.allowanceID == "" {
+		return "", nil
+	}
+	a, err := CheckAllowance(ctx, tx, organizationID, path.allowanceID, row.ProjectID, s.now().UnixMicro())
+	if isRefusal(err) || err == nil && a.CanonicalDestination != canonical {
+		return invalidAllowanceEnded, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := CheckAllowanceAudience(ctx, tx, a); isRefusal(err) {
+		return invalidAudienceChanged, nil
+	} else if err != nil {
+		return "", err
+	}
+	return "", nil
+}
+
+// stoppedReason is, for a read the allowance check stopped, the reason to
+// invalidate the move now: the Project gone, the authority lost, or the
+// allowance no longer standing; "" when none holds any more.
+func (s *Service) stoppedReason(ctx context.Context, tx *storage.Tx, req Request, organizationID string, row query.SyncMoveRow, path handoverPath, canonical string) (string, error) {
+	_, err := query.New(tx).LiveProject(ctx, query.LiveProjectParams{OrganizationID: organizationID, SlugOrID: row.ProjectID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return invalidProjectRemoved, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if reason, err := authorityReason(ctx, tx, req, path); reason != "" || err != nil {
+		return reason, err
+	}
+	return s.allowanceReason(ctx, tx, organizationID, row, path, canonical)
+}
+
+// approvalMismatch is whether err is APPROVAL_INVALID for a binding that
+// does not match (reason mismatch), not for the approval's state.
+func approvalMismatch(err error) bool {
+	var de *domainerr.Error
+	if !errors.As(err, &de) || de.Code != "APPROVAL_INVALID" {
+		return false
+	}
+	reason, _ := de.Details.Get("reason")
+	return reason == "mismatch"
 }

@@ -634,8 +634,9 @@ paths:
       operationId: listMoves
       summary: >
         This Project's moves while their records live (30 days; a handed-over
-        move also while its environment does), newest first, in every
-        state. An Organization admin with the permissions a plan needs sees
+        move also while its environment does), newest first by (createdAt,
+        id), in every state, a page at a time (`limit`, `cursor` from the
+        previous page's `nextCursor`). An Organization admin with the permissions a plan needs sees
         the moves of every tier they hold them on; a member who holds
         config.sync.import on the Project sees the moves they planned
         through an import allowance. Each is shown as `getMove` shows it: a
@@ -644,6 +645,8 @@ paths:
       parameters:
         - $ref: "#/components/parameters/org"
         - $ref: "#/components/parameters/project"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
       responses:
         "200":
           description: The Project's moves
@@ -6373,8 +6376,8 @@ components:
       in: header
       required: false
       description: >
-        The id of an approved step-up approval for exactly this request
-        (ADR-0054 Decision 3). Consumed with the operation, in its
+        The id of an approved step-up approval for exactly this request.
+        Consumed with the operation, in its
         transaction: a failed operation leaves it usable until it expires,
         a successful one uses it up. APPROVAL_INVALID with details.reason
         when it does not fit (not found, pending, expired, used, closed,

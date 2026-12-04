@@ -604,7 +604,7 @@ func (e moveEvents) planned(ctx context.Context, tx *storage.Tx, moveID, version
 		Resource: e.resource(moveID),
 		Metadata: jsvalue.Object{
 			{Key: "destination", Value: e.destination}, {Key: "environmentName", Value: e.in.EnvironmentName},
-			{Key: "environmentTier", Value: e.in.EnvironmentTier}, {Key: "coolifyVersion", Value: version},
+			{Key: "environmentTier", Value: e.in.EnvironmentTier}, {Key: "coolifyVersion", Value: vsync.MoveVersionLabel(version)},
 			{Key: "adopted", Value: len(adopted)}, {Key: "adoptedNames", Value: strings.Join(adopted, ",")},
 			{Key: "excluded", Value: len(plan.Rows) - len(adopted)},
 			{Key: "platformExpands", Value: strings.Join(plan.Options.PlatformExpands, ",")},
@@ -673,7 +673,7 @@ func MoveJS(m Move, machine bool) jsvalue.Object {
 		{Key: "id", Value: r.ID}, {Key: "state", Value: r.State}, {Key: "version", Value: r.Version},
 		{Key: "projectId", Value: r.ProjectID}, {Key: "environmentName", Value: r.EnvironmentName},
 		{Key: "environmentTier", Value: r.EnvironmentTier}, {Key: "connectionId", Value: r.ConnectionID},
-		{Key: "applicationUuid", Value: r.AppUuid}, {Key: "coolifyVersion", Value: r.CoolifyVersion},
+		{Key: "applicationUuid", Value: r.AppUuid}, {Key: "coolifyVersion", Value: vsync.MoveVersionLabel(r.CoolifyVersion)},
 		{Key: "allowanceId", Value: allowanceOf(r)},
 		{Key: "createdBy", Value: r.CreatedBy}, {Key: "createdAt", Value: audit.ISOTime(r.CreatedAt)},
 		{Key: "expiresAt", Value: audit.ISOTime(r.ExpiresAt)},

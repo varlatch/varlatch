@@ -417,13 +417,15 @@ FROM sync_moves
 WHERE organization_id = @organization_id AND project_id = @project_id AND id = @id;
 
 -- name: ProjectMoves :many
--- A Project's moves whose records live at now, newest first, as the API
--- shows them: never their sealed records.
+-- A Project's moves whose records live at now, newest first by
+-- (created_at, id), after the cursor when after_set is 1, as the API shows
+-- them: never their sealed records.
 SELECT id, organization_id, project_id, environment_id, environment_name, environment_tier, connection_id, connection_version,
   canonical_destination, app_uuid, coolify_version, allowance_id, state, version, created_by, created_at, expires_at,
   target_id, invalid_reason, plan
 FROM sync_moves
 WHERE organization_id = @organization_id AND project_id = @project_id AND expires_at > @now
+  AND (CAST(@after_set AS INTEGER) = 0 OR created_at < @after_created_at OR (created_at = @after_created_at AND id < @after_id))
 ORDER BY created_at DESC, id DESC;
 
 -- name: StagedMoveRecord :one

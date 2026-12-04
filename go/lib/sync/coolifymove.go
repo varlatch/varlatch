@@ -119,6 +119,22 @@ var MoveRetryDelay = time.Second
 // 4.7.x.
 var coolifyMoveVersion = regexp.MustCompile(`^4\.7(\.[0-9]+)?([-+][A-Za-z0-9_.+-]*)?$`)
 
+// moveVersionNumbers is the numeric part of a supported version, and a
+// beta number when its suffix starts with one.
+var moveVersionNumbers = regexp.MustCompile(`^([0-9]+\.[0-9]+(?:\.[0-9]+)?)(-beta\.[0-9]+)?`)
+
+// MoveVersionLabel is a version the move reader accepted as answers,
+// audit events and logs show it: major.minor[.patch], and "-beta.N" when
+// Coolify named one; never the rest of what Coolify answered, which a move
+// keeps only to compare.
+func MoveVersionLabel(version string) string {
+	m := moveVersionNumbers.FindStringSubmatch(version)
+	if m == nil {
+		return ""
+	}
+	return m[1] + m[2]
+}
+
 // moveFlags are the row flags the reader checks the type of.
 var moveFlags = []string{"is_literal", "is_multiline", "is_buildtime", "is_runtime", "is_shown_once", "is_preview"}
 

@@ -5,6 +5,8 @@ package httpserver
 import (
 	"context"
 	"net/http"
+	"regexp"
+	"strconv"
 
 	"github.com/varlatch/varlatch/go/lib/contract"
 	"github.com/varlatch/varlatch/go/server/api"
@@ -227,9 +229,11 @@ func (o *operations) GetMove(ctx context.Context, _ api.GetMoveRequestObject) (a
 }
 
 // ListMoves is GET …/projects/{project}/moves: inspection while frozen,
-// never cached. An Organization admin sees the moves of the tiers they
-// hold a plan's permissions on; a member who holds config.sync.import on
-// the Project sees the moves they planned through an import allowance.
+// never cached; a page (limit, 1..500, 100 by default; cursor, from the
+// previous page's nextCursor) newest first by (createdAt, id). An
+// Organization admin sees the moves of the tiers they hold a plan's
+// permissions on; a member who holds config.sync.import on the Project
+// sees the moves they planned through an import allowance.
 func (o *operations) ListMoves(ctx context.Context, _ api.ListMovesRequestObject) (api.ListMovesResponseObject, error) {
 	p, err := o.enterProject(ctx, movesRoute, authz.DuringFreezeInspection)
 	if err != nil {
@@ -254,8 +258,19 @@ func (o *operations) ListMoves(ctx context.Context, _ api.ListMovesRequestObject
 			}
 		}
 	}
+	raw := rawOf(ctx).query
+	page := syncs.MovePage{}
+	if page.Limit, err = invitationLimit(raw["limit"]); err != nil {
+		return nil, err
+	}
+	if cursor, ok := raw["cursor"]; ok {
+		if page.AfterCreatedAt, page.AfterID, ok = moveCursor(cursor[0]); !ok {
+			return nil, domainerr.New("VALIDATION_FAILED", "Invalid cursor")
+		}
+		page.After = true
+	}
 	me := p.p.Identity.ID
-	moves, err := syncs.ListMoves(ctx, o.s.opts.Auth.Store().Reader(), p.org.ID, p.project.ID, o.s.opts.Now().UnixMicro(), func(row query.SyncMoveRow) bool {
+	moves, more, err := syncs.ListMoves(ctx, o.s.opts.Auth.Store().Reader(), p.org.ID, p.project.ID, o.s.opts.Now().UnixMicro(), page, func(row query.SyncMoveRow) bool {
 		if admin {
 			return tiers[row.EnvironmentTier]
 		}
@@ -272,9 +287,27 @@ func (o *operations) ListMoves(ctx context.Context, _ api.ListMovesRequestObject
 	for _, m := range moves {
 		items = append(items, syncs.MoveJS(m, machine))
 	}
+	var next any
+	if more && len(moves) > 0 {
+		last := moves[len(moves)-1].Row
+		next = encodeCursor([]string{strconv.FormatInt(last.CreatedAt, 10), last.ID})
+	}
 	writerOf(ctx).Header().Set("Cache-Control", "no-store")
-	return listed(items), nil
+	return ok(jsvalue.Object{{Key: "items", Value: items}, {Key: "nextCursor", Value: next}}), nil
 }
+
+// moveCursor reads a move list's cursor: its last move's creation time (in
+// microseconds, decimal) and id.
+func moveCursor(cursor string) (int64, string, bool) {
+	parts := decodeCursor(cursor)
+	if len(parts) != 2 || parts[1] == "" || !moveCursorTime.MatchString(parts[0]) {
+		return 0, "", false
+	}
+	t, err := strconv.ParseInt(parts[0], 10, 64)
+	return t, parts[1], err == nil
+}
+
+var moveCursorTime = regexp.MustCompile(`^[0-9]{1,18}$`)
 
 // HandoverMove is POST …/moves/{move}/handover: the move's own path's
 // authority (an admin's move: the plan's permissions on the Organization,

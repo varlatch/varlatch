@@ -134,6 +134,29 @@ func TestTheMoveRoutes(t *testing.T) {
 	if rec := call("bob", "GET", moves, ""); rec.Code != http.StatusForbidden {
 		t.Fatalf("bob's list: %d %s", rec.Code, rec.Body)
 	}
+	// A page at a time: limit 1, then the cursor to the second and last.
+	rec = call("alice", "GET", moves+"?limit=1", "")
+	var page1 struct {
+		Items      []map[string]any `json:"items"`
+		NextCursor *string          `json:"nextCursor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page1); err != nil || rec.Code != http.StatusOK || len(page1.Items) != 1 || page1.NextCursor == nil {
+		t.Fatalf("first page: %d %s", rec.Code, rec.Body)
+	}
+	rec = call("alice", "GET", moves+"?limit=1&cursor="+url.QueryEscape(*page1.NextCursor), "")
+	var page2 struct {
+		Items      []map[string]any `json:"items"`
+		NextCursor *string          `json:"nextCursor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page2); err != nil || rec.Code != http.StatusOK || len(page2.Items) != 1 || page2.NextCursor != nil ||
+		page2.Items[0]["id"] == page1.Items[0]["id"] {
+		t.Fatalf("second page: %d %s", rec.Code, rec.Body)
+	}
+	for _, bad := range []string{"?limit=0", "?limit=501", "?cursor=nonsense"} {
+		if rec := call("alice", "GET", moves+bad, ""); rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s: %d %s", bad, rec.Code, rec.Body)
+		}
+	}
 
 	// The handover is a dashboard session's only: a CLI credential is
 	// refused before any intent and any request; bob gets nothing.
