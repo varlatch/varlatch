@@ -118,8 +118,9 @@ export function GitHubAppPanel({
   const appTargets = targets.filter((t) => appConnections.some((c) => c.id === t.connectionId));
   // The App's integrations are known only when both lists are.
   const appTargetsKnown = connectionsKnown && targetsKnown;
-  // An open Remove confirmation closes when either list stops being known.
-  const removeSignal = useDismissSignal(!appTargetsKnown);
+  // An open Remove confirmation closes when either list becomes less known
+  // than it was when it opened, or when the panel goes.
+  const removeSignal = useDismissSignal([connectionsKnown, targetsKnown]);
   const changed = () => {
     void qc.invalidateQueries({ queryKey: githubAppKey(org) });
     void qc.invalidateQueries({ queryKey: installationsKey(org) });

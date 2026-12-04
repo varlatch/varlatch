@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Lock, Plus, ShieldAlert } from "lucide-react";
 import type { PlatformConnection, SyncMappingInput, SyncPlatform } from "@varlatch/protocol";
@@ -81,6 +81,8 @@ export function AddIntegrationDialog({
   // New connection chosen for the user (no connection was listed yet) and
   // not touched since: withdrawn if the list then turns out unchecked.
   const [autoNew, setAutoNew] = useState(connectionId === "__new");
+  // A connection this dialog created: missing from a list read before it, not gone.
+  const createdHere = useRef<string | null>(null);
   useEffect(() => {
     if (!connectionsUnchecked || !autoNew) return;
     setAutoNew(false);
@@ -280,6 +282,19 @@ export function AddIntegrationDialog({
 
   const accessFailed = Boolean((reviewCheck && !checkPasses(reviewCheck)) || access.error);
 
+  // The existing connection chosen is no longer in a list Varlatch could
+  // check (it was refused, or failed): what it pushes with and to cannot be
+  // shown, so the review cannot stand. Back to the connection step, which
+  // says the connections could not be checked; the choice, the destination
+  // picked for it and its access check go with it.
+  const chosenUnchecked = connectionsUnchecked && !isNew && connectionId !== "" && !selected && connectionId !== createdHere.current;
+  useEffect(() => {
+    if (!chosenUnchecked) return;
+    setConnectionId("");
+    clearDestination();
+    setStep(0);
+  }, [chosenUnchecked]);
+
   const create = useMutation({
     mutationFn: async () => {
       let cid = connectionId;
@@ -291,6 +306,7 @@ export function AddIntegrationDialog({
           credential,
         });
         cid = created.id;
+        createdHere.current = created.id;
         setConnectionId(created.id);
       }
       await api.createSyncTarget(org, project, envName, {

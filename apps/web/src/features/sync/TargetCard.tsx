@@ -143,7 +143,7 @@ export function TargetCard({
   // An open revoke confirmation names the destination (a GitHub owner from
   // the connection): it closes when the connections stop being known, and
   // when the card goes (the integrations were refused).
-  const revokeSignal = useDismissSignal(!connectionsKnown);
+  const revokeSignal = useDismissSignal([connectionsKnown]);
   const names = (detail.data?.names ?? []).filter((n) => n.state !== "tombstone" && !n.state.endsWith("delete"));
   const notes = target.lastNotes ?? [];
 

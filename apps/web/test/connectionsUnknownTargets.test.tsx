@@ -65,7 +65,7 @@ vi.mock("../src/features/sync/useOrgEnvironments", () => ({ useOrgEnvironments: 
 vi.mock("../src/features/sync/GitHubApp", () => ({ GitHubAppPanel: () => <div data-testid="github-app-panel" /> }));
 
 import { VarlatchApiError } from "@varlatch/sdk";
-import { ConnectionsPage } from "../src/features/sync/ConnectionsPage";
+import { ConnectionCard, ConnectionsPage } from "../src/features/sync/ConnectionsPage";
 import { keys } from "../src/features/projects/hooks";
 import { connectionsKey } from "../src/features/sync/keys";
 
@@ -264,5 +264,48 @@ describe("the connections list itself when not known", () => {
     await mount();
     expect(has("connections-empty")).toBe(true);
     expect(has("connections-failed")).toBe(false);
+  });
+});
+
+describe("an open revoke confirmation on a card that stays", () => {
+  const card = (known: { targetsKnown: boolean; connectionsKnown: boolean }) => (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ConnectionCard
+          org="acme"
+          connection={CONNECTION as never}
+          targets={known.targetsKnown ? [TARGET as never] : []}
+          envs={new Map()}
+          onReplace={() => {}}
+          onChanged={() => {}}
+          {...known}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  const open = async (known: { targetsKnown: boolean; connectionsKnown: boolean }) => {
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root = create(card(known));
+    });
+    return askRevoke();
+  };
+
+  it("closes when the connections are refused although the integrations were already unknown when it opened", async () => {
+    expect(await open({ targetsKnown: false, connectionsKnown: true })).toEqual([COULD_NOT_CHECK]);
+    await act(async () => root.update(card({ targetsKnown: false, connectionsKnown: false })));
+    expect(fake.dismissed).toBe(1);
+  });
+
+  it("closes when the integrations are refused although the connections were already unknown when it opened", async () => {
+    await open({ targetsKnown: true, connectionsKnown: false });
+    await act(async () => root.update(card({ targetsKnown: false, connectionsKnown: false })));
+    expect(fake.dismissed).toBe(1);
+  });
+
+  it("stays open when a list unknown at opening becomes known", async () => {
+    await open({ targetsKnown: false, connectionsKnown: true });
+    await act(async () => root.update(card({ targetsKnown: true, connectionsKnown: true })));
+    expect(fake.dismissed).toBe(0);
   });
 });

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Environment, Project } from "@varlatch/protocol";
@@ -352,6 +352,15 @@ describe("the environment editor's item panel", () => {
     expect(shown()).not.toContain("No integration pushes this item.");
   });
 
+  it("keeps the list loaded before a failure of another kind", async () => {
+    await mount(view(), path);
+    expect(all("panel-sync")).toHaveLength(1);
+    await answer("listSyncTargets", fail());
+    expect(all("panel-sync")).toHaveLength(1);
+    expect(all("panel-sync-unknown")).toEqual([]);
+    expect(shown()).toContain("GitHub Actions acme/api");
+  });
+
   it("says Varlatch could not check after a refusal and then another failure", async () => {
     await mount(view(), path);
     await answer("listSyncTargets", refuse());
@@ -362,13 +371,35 @@ describe("the environment editor's item panel", () => {
 });
 
 describe("deleting an environment", () => {
+  let navigateTo: (path: string) => void = () => {};
+  function Navigator() {
+    navigateTo = useNavigate();
+    return null;
+  }
   const view = () => (
-    <Routes>
-      <Route path="/o/:org/p/:project/e/:env" element={<EnvironmentLayout />}>
-        <Route index element={<div />} />
-      </Route>
-    </Routes>
+    <>
+      <Navigator />
+      <Routes>
+        <Route path="/o/:org/p/:project/e/:env" element={<EnvironmentLayout />}>
+          <Route index element={<div />} />
+        </Route>
+      </Routes>
+    </>
   );
+  const STAGING_ENV: Environment = { ...DEV_ENV, id: "env_stg", name: "staging", tier: "staging" };
+  const STAGING_TARGET = { ...TARGET, id: "syt_2", environmentId: "env_stg", destination: { repo: "web" } };
+  /** Two environments, each with its own integration. */
+  const twoEnvironments = () => {
+    fake.api.listEnvironments = vi.fn(async () => ({ items: [DEV_ENV, STAGING_ENV], nextCursor: null }));
+    fake.api.listSyncTargets = vi.fn(async (_org: string, _project: string, env: string) => ({
+      items: [env === "staging" ? STAGING_TARGET : TARGET],
+      nextCursor: null,
+    }));
+  };
+  const go = async (path: string) => {
+    await act(async () => navigateTo(path));
+    await settle();
+  };
   const askDelete = () => {
     const menu = root.root.find((n) => n.props["data-testid"] === "environment-menu" && Array.isArray(n.props.items));
     const item = (menu.props.items as { "data-testid": string; onSelect: () => void }[]).find((i) => i["data-testid"] === "menu-delete-environment")!;
@@ -425,5 +456,40 @@ describe("deleting an environment", () => {
     await answer("listPlatformConnections", fail());
     await answer("listSyncTargets", fail());
     expect(fake.dismissed).toBe(0);
+  });
+  it("closes when the integrations are refused although the connections were already unknown when it opened", async () => {
+    fake.api.listPlatformConnections = refuse();
+    await mount(view(), "/o/acme/p/api/e/development");
+    fake.hold = true;
+    await act(async () => askDelete());
+    await settle();
+    expect(consequences()).toContain("1 integration stops pushing: integration api.");
+    await answer("listSyncTargets", refuse());
+    expect(fake.dismissed).toBe(1);
+  });
+
+  it("does not open for the environment left while it read the values, nor with the next one's integrations", async () => {
+    twoEnvironments();
+    await mount(view(), "/o/acme/p/api/e/development");
+    const waiting: (() => void)[] = [];
+    const effective = fake.api.effectiveConfiguration!;
+    fake.api.effectiveConfiguration = vi.fn((...args: unknown[]) => new Promise((resolve) => waiting.push(() => resolve(effective(...args)))));
+    await act(async () => askDelete());
+    await go("/o/acme/p/api/e/staging");
+    await act(async () => waiting.splice(0).forEach((release) => release()));
+    await settle();
+    expect(fake.confirmed).toEqual([]);
+  });
+
+  it("closes when another environment is shown while it is open", async () => {
+    twoEnvironments();
+    await mount(view(), "/o/acme/p/api/e/development");
+    fake.hold = true;
+    await act(async () => askDelete());
+    await settle();
+    expect(consequences()).toContain("1 integration stops pushing: GitHub Actions acme/api.");
+    expect(fake.dismissed).toBe(0);
+    await go("/o/acme/p/api/e/staging");
+    expect(fake.dismissed).toBe(1);
   });
 });

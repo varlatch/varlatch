@@ -354,3 +354,56 @@ describe("adding an integration while the connections first load", () => {
     expect(newChosen()).toBe(true);
   });
 });
+
+describe("the Add integration review when the connections stop being known", () => {
+  const click = async (id: string) => {
+    const node = root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === id)[0]!;
+    await act(async () => node.props.onClick());
+    await settle();
+  };
+  const reachReview = async () => {
+    fake.api.checkPlatformAccess = async () => ({ status: "ok", where: "destination", message: "ok" });
+    fake.api.listPlatformDestinations = async () => ({ check: { status: "ok", where: "connection", message: "ok" }, items: [], truncated: false });
+    await mount(IntegrationsPage);
+    const add = root.root.findAll((n) => n.props["data-testid"] === "add-integration" && typeof n.props.onClick === "function")[0]!;
+    await act(async () => add.props.onClick());
+    await settle();
+    await click(`connection-option-${CONNECTION.id}`);
+    await click("wizard-next");
+    const repo = root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === "dest-repo")[0]!;
+    await act(async () => repo.props.onChange({ target: { value: "api" } }));
+    await click("wizard-next");
+    await click("wizard-next");
+    expect(has("confirm-integration")).toBe(true);
+  };
+
+  it("goes back to the connection step, saying they could not be checked, when they are refused", async () => {
+    await reachReview();
+    await refresh("listPlatformConnections", refused);
+    expect(has("confirm-integration")).toBe(false);
+    expect(has("connections-unchecked")).toBe(true);
+    expect(root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === "wizard-next")[0]!.props.disabled).toBe(true);
+  });
+
+  it("stays on the review through a failure of another kind", async () => {
+    await reachReview();
+    await refresh("listPlatformConnections", failed);
+    expect(has("confirm-integration")).toBe(true);
+    expect(has("connections-unchecked")).toBe(false);
+  });
+});
+
+describe("an open Revoke integration confirmation with the connections already unknown", () => {
+  it("closes when the integrations are then refused", async () => {
+    fake.api.listPlatformConnections = refused;
+    await mount(IntegrationsPage);
+    const item = root.root
+      .findAll((n) => Array.isArray(n.props.items))
+      .flatMap((n) => n.props.items as { "data-testid"?: string; onSelect: () => void }[])
+      .find((i) => i["data-testid"] === `revoke-target-${TARGET.id}`)!;
+    await act(async () => item.onSelect());
+    expect(fake.dismissed).toBe(0);
+    await refresh("listSyncTargets", refused);
+    expect(fake.dismissed).toBe(1);
+  });
+});

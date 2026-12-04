@@ -272,6 +272,27 @@ describe("an open Remove App confirmation", () => {
     expect(fake.dismissed).toBe(0);
   };
 
+  const openRemoveWith = async (known: { connectionsKnown: boolean; targetsKnown: boolean }) => {
+    fake.api.getGitHubApp = async () => APP;
+    fake.hold = true;
+    await mount(<Host shown {...known} />);
+    await settle();
+    await act(async () => menuItem("github-app-remove").onSelect());
+    expect(fake.dismissed).toBe(0);
+  };
+
+  it("closes when the connections are refused although the integrations were already unknown when it opened", async () => {
+    await openRemoveWith({ connectionsKnown: true, targetsKnown: false });
+    await act(async () => root.update(host({ shown: true, connectionsKnown: false, targetsKnown: false })));
+    expect(fake.dismissed).toBe(1);
+  });
+
+  it("closes when the integrations are refused although the connections were already unknown when it opened", async () => {
+    await openRemoveWith({ connectionsKnown: false, targetsKnown: true });
+    await act(async () => root.update(host({ shown: true, connectionsKnown: false, targetsKnown: false })));
+    expect(fake.dismissed).toBe(1);
+  });
+
   it("closes when the panel goes away (the Connections list was refused)", async () => {
     await openRemove();
     await act(async () => root.update(host({ shown: false, connectionsKnown: true, targetsKnown: true })));

@@ -391,9 +391,10 @@ export function ConnectionCard({
   const { api } = useSession();
   const confirm = useConfirm();
   // An open revoke confirmation closes when the integrations or the
-  // connections stop being known (a refusal arrives), or when the card goes:
-  // the name, count and destinations it shows no longer hold.
-  const revokeSignal = useDismissSignal(!targetsKnown || !connectionsKnown);
+  // connections become less known than when it opened (a refusal arrives),
+  // or when the card goes: the name, count and destinations it shows no
+  // longer hold.
+  const revokeSignal = useDismissSignal([targetsKnown, connectionsKnown]);
   const toast = useToast();
   const now = useNow();
   const meta = platformMeta(connection.platform);
