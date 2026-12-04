@@ -372,21 +372,32 @@ func RemoveRootIn(ctx context.Context, tx query.DBTX, organizationID, projectID,
 	if env.ParentEnvironmentID.Valid {
 		return invalid("Only a root environment can be removed here")
 	}
-	project, err := query.New(tx).LiveProject(ctx, query.LiveProjectParams{OrganizationID: organizationID, SlugOrID: projectID})
-	if errors.Is(err, sql.ErrNoRows) {
-		return domainerr.NotFound("Project")
-	}
+	names, err := ContractReferences(ctx, tx, organizationID, projectID, env.ID)
 	if err != nil {
 		return err
 	}
-	active, err := contracts.Active(ctx, tx, project.ID, project.ActiveContractRevisionID)
-	if err != nil {
-		return err
-	}
-	if names := referencing(active, env.ID); len(names) > 0 {
+	if len(names) > 0 {
 		return referencesError(names)
 	}
 	return removeIn(ctx, tx, actor, organizationID, projectID, env, at)
+}
+
+// ContractReferences is the items of the live Project's active Contract
+// whose requiredness selector names the environment: while there is one,
+// the environment cannot be removed.
+func ContractReferences(ctx context.Context, db query.DBTX, organizationID, projectID, environmentID string) ([]string, error) {
+	project, err := query.New(db).LiveProject(ctx, query.LiveProjectParams{OrganizationID: organizationID, SlugOrID: projectID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, domainerr.NotFound("Project")
+	}
+	if err != nil {
+		return nil, err
+	}
+	active, err := contracts.Active(ctx, db, project.ID, project.ActiveContractRevisionID)
+	if err != nil {
+		return nil, err
+	}
+	return referencing(active, environmentID), nil
 }
 
 // referencing is the items of the active Contract whose requiredness

@@ -1923,7 +1923,10 @@ WITH RECURSIVE reach(id) AS (
   UNION
   SELECT e.id FROM environments e JOIN reach r ON e.parent_environment_id = r.id WHERE e.deleted_at IS NULL
 )
-SELECT t.id, t.mapping FROM sync_targets t
+SELECT t.id, t.mapping,
+  EXISTS (SELECT 1 FROM sync_ledger l WHERE l.target_id = t.id) AS has_ledger,
+  t.lease_expires_at IS NOT NULL AS leased
+FROM sync_targets t
 WHERE t.revoked_at IS NULL AND t.id <> ?1 AND t.environment_id IN (SELECT id FROM reach)
 ORDER BY t.id
 `
@@ -1934,13 +1937,21 @@ type OtherLiveTargetsReachingParams struct {
 }
 
 type OtherLiveTargetsReachingRow struct {
-	ID      string
-	Mapping string
+	ID        string
+	Mapping   string
+	HasLedger bool
+	Leased    bool
 }
 
 // Undo of one imported item: every live Target other than the move's of
 // the move's environment or of an environment derived from it (at any
-// depth), with its mapping; paused and disabled ones included.
+// depth), paused and disabled ones included: its current mapping, whether
+// its ledger holds any row (the ledger keeps destination names only, so a
+// row cannot be tied to the source name it was written from), and whether
+// a run holds its lease (a leased run acts on the configuration it read
+// at its lease, which a later change of the mapping does not fence; a
+// lease is released at the run's end, and a pause or revocation clears
+// it).
 func (q *Queries) OtherLiveTargetsReaching(ctx context.Context, arg OtherLiveTargetsReachingParams) ([]OtherLiveTargetsReachingRow, error) {
 	rows, err := q.db.QueryContext(ctx, otherLiveTargetsReaching, arg.TargetID, arg.EnvironmentID)
 	if err != nil {
@@ -1950,7 +1961,12 @@ func (q *Queries) OtherLiveTargetsReaching(ctx context.Context, arg OtherLiveTar
 	var items []OtherLiveTargetsReachingRow
 	for rows.Next() {
 		var i OtherLiveTargetsReachingRow
-		if err := rows.Scan(&i.ID, &i.Mapping); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Mapping,
+			&i.HasLedger,
+			&i.Leased,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

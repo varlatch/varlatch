@@ -4,9 +4,11 @@ package syncs_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -740,56 +742,65 @@ func reasonOf(t *testing.T, out jsvalue.Object, name string) any {
 
 // An item another live Target can consume (here one of a derived
 // environment, removing orphans) is kept, so Undo never causes a delete in
-// Coolify: that Target's next run sends no DELETE. An item no other Target
-// maps is removed as before.
+// Coolify. Before that Target's first run only its mapping says so: an
+// item it does not map is removed, and its runs send no DELETE. Once it
+// has pushed, its ledger holds destination names only, which cannot be
+// tied to a source name, so every item is kept: its next runs, ordinary
+// and forced, send no DELETE.
 func TestUndoKeepsWhatAnotherTargetConsumes(t *testing.T) {
-	h := handed(t, false)
-	wd, f := h.wd, h.f
-	ctx := context.Background()
-	wd.exec(`INSERT INTO environments (id, project_id, name, kind, tier, parent_environment_id) VALUES ('env_child', ?, 'production/preview-1', 'preview', 'production', ?)`, moveProject, h.envID)
-	wd.exec(`INSERT INTO sync_targets (id, organization_id, project_id, environment_id, connection_id, destination, canonical_destination, mapping, remove_orphans, redeploy, created_at)
-		SELECT 'tgt_second', organization_id, project_id, 'env_child', connection_id, destination, 'second', '{"kind":"explicit","items":[{"name":"API_KEY","secretAffirmed":true}]}', 1, 0, 1
-		FROM sync_targets WHERE id = ?`, h.targetID)
-	// The second Target's first run writes API_KEY, which it now owns.
-	wd.s.RunOnce(ctx, syncs.RunOptions{})
-	if n := wd.count(`SELECT count(*) FROM sync_ledger WHERE target_id = 'tgt_second' AND dest_name = 'API_KEY' AND state = 'written'`); n != 1 {
-		t.Fatalf("the second Target does not own API_KEY (requests %v)", f.requests())
-	}
-	f.forget()
-	out, err := wd.undo(alice, h.moveID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	report := undoReport(t, out)
-	if report["API_KEY"][0] != "kept" || reasonOf(t, out, "API_KEY") != "in-use-by-another-target" {
-		t.Fatalf("API_KEY %v %v", report["API_KEY"], reasonOf(t, out, "API_KEY"))
-	}
-	for _, n := range h.names() {
-		if n != "API_KEY" && (report[n][0] != "removed" || reasonOf(t, out, n) != nil) {
-			t.Errorf("%s: %v", n, report[n])
-		}
-	}
-	if n := wd.count(`SELECT count(*) FROM env_values WHERE environment_id = ? AND item_name = 'API_KEY' AND deleted_at IS NULL`, h.envID); n != 1 {
-		t.Fatal("API_KEY was deleted")
-	}
-	var md string
-	if err := wd.store.Reader().QueryRow(`SELECT metadata FROM audit_events WHERE event_type = 'sync.move_undone'`).Scan(&md); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(md, `"keptInUseNames":"API_KEY"`) {
-		t.Fatalf("sync.move_undone %s", md)
-	}
-	// The second Target's next runs, ordinary and forced: no DELETE.
-	wd.exec(`UPDATE sync_targets SET needs_sync = 1, next_attempt_at = NULL WHERE id = 'tgt_second'`)
-	wd.s.RunOnce(ctx, syncs.RunOptions{})
-	wd.s.RunOnce(ctx, syncs.RunOptions{RepairInterval: time.Nanosecond})
-	for _, r := range f.requests() {
-		if strings.HasPrefix(r, "DELETE ") {
-			t.Fatalf("a run after Undo sent %s (all: %v)", r, f.requests())
-		}
-	}
-	if n := wd.count(`SELECT count(*) FROM sync_ledger WHERE target_id = 'tgt_second' AND dest_name = 'API_KEY' AND state = 'written'`); n != 1 {
-		t.Fatal("the second Target's ledger changed")
+	for name, pushedFirst := range map[string]bool{"before its first run": false, "after a push": true} {
+		t.Run(name, func(t *testing.T) {
+			h := handed(t, false)
+			wd, f := h.wd, h.f
+			ctx := context.Background()
+			wd.exec(`INSERT INTO environments (id, project_id, name, kind, tier, parent_environment_id) VALUES ('env_child', ?, 'production/preview-1', 'preview', 'production', ?)`, moveProject, h.envID)
+			wd.exec(`INSERT INTO sync_targets (id, organization_id, project_id, environment_id, connection_id, destination, canonical_destination, mapping, remove_orphans, redeploy, created_at)
+				SELECT 'tgt_second', organization_id, project_id, 'env_child', connection_id, destination, 'second', '{"kind":"explicit","items":[{"name":"API_KEY","secretAffirmed":true}]}', 1, 0, 1
+				FROM sync_targets WHERE id = ?`, h.targetID)
+			if pushedFirst {
+				wd.s.RunOnce(ctx, syncs.RunOptions{})
+				if n := wd.count(`SELECT count(*) FROM sync_ledger WHERE target_id = 'tgt_second' AND dest_name = 'API_KEY' AND state = 'written'`); n != 1 {
+					t.Fatalf("the second Target does not own API_KEY (requests %v)", f.requests())
+				}
+			}
+			f.forget()
+			out, err := wd.undo(alice, h.moveID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			report := undoReport(t, out)
+			for _, n := range h.names() {
+				kept := n == "API_KEY" || pushedFirst
+				switch {
+				case kept && (report[n][0] != "kept" || reasonOf(t, out, n) != "in-use-by-another-target"):
+					t.Errorf("%s: %v %v, want kept", n, report[n], reasonOf(t, out, n))
+				case !kept && (report[n][0] != "removed" || reasonOf(t, out, n) != nil):
+					t.Errorf("%s: %v, want removed", n, report[n])
+				}
+			}
+			if n := wd.count(`SELECT count(*) FROM env_values WHERE environment_id = ? AND item_name = 'API_KEY' AND deleted_at IS NULL`, h.envID); n != 1 {
+				t.Fatal("API_KEY was deleted")
+			}
+			var md string
+			if err := wd.store.Reader().QueryRow(`SELECT metadata FROM audit_events WHERE event_type = 'sync.move_undone'`).Scan(&md); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(md, `"keptInUseNames":"API_KEY`) {
+				t.Fatalf("sync.move_undone %s", md)
+			}
+			// The second Target's next runs, ordinary and forced: no DELETE.
+			wd.exec(`UPDATE sync_targets SET needs_sync = 1, next_attempt_at = NULL WHERE id = 'tgt_second'`)
+			wd.s.RunOnce(ctx, syncs.RunOptions{})
+			wd.s.RunOnce(ctx, syncs.RunOptions{RepairInterval: time.Nanosecond})
+			for _, r := range f.requests() {
+				if strings.HasPrefix(r, "DELETE ") {
+					t.Fatalf("a run after Undo sent %s (all: %v)", r, f.requests())
+				}
+			}
+			if n := wd.count(`SELECT count(*) FROM sync_ledger WHERE target_id = 'tgt_second' AND dest_name = 'API_KEY' AND state = 'written'`); n != 1 {
+				t.Fatal("the second Target's ledger lost API_KEY")
+			}
+		})
 	}
 }
 
@@ -918,5 +929,161 @@ func TestTheSweepRunsWithSyncOff(t *testing.T) {
 	// The moved app stays as it is.
 	if n := wd.count(`SELECT count(*) FROM sync_targets WHERE id = ? AND revoked_at IS NULL`, h.targetID); n != 1 {
 		t.Fatal("the Target went with the record")
+	}
+}
+
+// pauseAfterLease makes the next Target run of wd's engine wait right
+// after its lease commits; reached tells it got there, and the returned
+// function lets it go on.
+func pauseAfterLease(t *testing.T, wd *world) (reached chan struct{}, resume func()) {
+	t.Helper()
+	reached, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	syncs.OnCommit(wd.s, func(point string) {
+		if point != "lease" {
+			return
+		}
+		paused := false
+		once.Do(func() { paused = true })
+		if paused {
+			close(reached)
+			<-release
+		}
+	})
+	t.Cleanup(func() { syncs.OnCommit(wd.s, nil) })
+	return reached, func() { close(release) }
+}
+
+// A run of another Target leased with a mapping that includes an item,
+// then the Target remapped to exclude it (same destination: the lease
+// stays valid): Undo keeps the item, so the run, resumed, deletes nothing.
+// Whether that Target already pushed the item (its ledger holds it) or
+// not (only its lease says so).
+func TestUndoKeepsWhatALeasedRunCouldConsume(t *testing.T) {
+	for name, pushedFirst := range map[string]bool{"after a push": true, "before its first push": false} {
+		t.Run(name, func(t *testing.T) {
+			h := handed(t, false)
+			wd, f := h.wd, h.f
+			ctx := context.Background()
+			wd.exec(`INSERT INTO environments (id, project_id, name, kind, tier, parent_environment_id) VALUES ('env_child', ?, 'production/preview-1', 'preview', 'production', ?)`, moveProject, h.envID)
+			wd.exec(`INSERT INTO sync_targets (id, organization_id, project_id, environment_id, connection_id, destination, canonical_destination, mapping, remove_orphans, redeploy, created_at)
+				SELECT 'tgt_second', organization_id, project_id, 'env_child', connection_id, destination, 'second', '{"kind":"explicit","items":[{"name":"API_KEY","secretAffirmed":true}]}', 1, 0, 1
+				FROM sync_targets WHERE id = ?`, h.targetID)
+			if pushedFirst {
+				wd.s.RunOnce(ctx, syncs.RunOptions{})
+				if n := wd.count(`SELECT count(*) FROM sync_ledger WHERE target_id = 'tgt_second' AND dest_name = 'API_KEY' AND state = 'written'`); n != 1 {
+					t.Fatalf("the second Target does not own API_KEY (requests %v)", f.requests())
+				}
+				wd.exec(`UPDATE sync_targets SET needs_sync = 1, next_attempt_at = NULL WHERE id = 'tgt_second'`)
+			}
+			reached, resume := pauseAfterLease(t, wd)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				wd.s.RunOnce(ctx, syncs.RunOptions{})
+			}()
+			<-reached
+			// Remapped to exclude API_KEY, its destination unchanged.
+			wd.exec(`UPDATE sync_targets SET mapping = '{"kind":"explicit","items":[{"name":"BUILD_ONLY","secretAffirmed":true}]}', version = version + 1 WHERE id = 'tgt_second'`)
+			out, err := wd.undo(alice, h.moveID)
+			if err != nil {
+				resume()
+				<-done
+				t.Fatal(err)
+			}
+			if got := undoReport(t, out)["API_KEY"]; got[0] != "kept" || reasonOf(t, out, "API_KEY") != "in-use-by-another-target" {
+				t.Errorf("API_KEY %v %v", got, reasonOf(t, out, "API_KEY"))
+			}
+			if n := wd.count(`SELECT count(*) FROM env_values WHERE environment_id = ? AND item_name = 'API_KEY' AND deleted_at IS NULL`, h.envID); n != 1 {
+				t.Error("API_KEY was deleted")
+			}
+			f.forget()
+			resume()
+			<-done
+			for _, r := range f.requests() {
+				if strings.HasPrefix(r, "DELETE ") {
+					t.Fatalf("the resumed run sent %s (all: %v)", r, f.requests())
+				}
+			}
+		})
+	}
+}
+
+// A Target that pushed an item, then was remapped to exclude it with
+// removeOrphans off (nothing deleted): Undo keeps the item, as its ledger
+// still holds it, so mapping the name back later with removeOrphans on
+// deletes nothing.
+func TestUndoKeepsWhatAnEarlierMappingPushed(t *testing.T) {
+	h := handed(t, false)
+	wd, f := h.wd, h.f
+	ctx := context.Background()
+	wd.exec(`INSERT INTO sync_targets (id, organization_id, project_id, environment_id, connection_id, destination, canonical_destination, mapping, remove_orphans, redeploy, created_at)
+		SELECT 'tgt_second', organization_id, project_id, environment_id, connection_id, destination, 'second', '{"kind":"explicit","items":[{"name":"API_KEY","secretAffirmed":true}]}', 0, 0, 1
+		FROM sync_targets WHERE id = ?`, h.targetID)
+	wd.s.RunOnce(ctx, syncs.RunOptions{})
+	if n := wd.count(`SELECT count(*) FROM sync_ledger WHERE target_id = 'tgt_second' AND dest_name = 'API_KEY' AND state = 'written'`); n != 1 {
+		t.Fatalf("the second Target does not own API_KEY (requests %v)", f.requests())
+	}
+	wd.exec(`UPDATE sync_targets SET mapping = '{"kind":"explicit","items":[{"name":"BUILD_ONLY","secretAffirmed":true}]}', needs_sync = 1, next_attempt_at = NULL, version = version + 1 WHERE id = 'tgt_second'`)
+	wd.s.RunOnce(ctx, syncs.RunOptions{})
+	out, err := wd.undo(alice, h.moveID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := undoReport(t, out)["API_KEY"]; got[0] != "kept" || reasonOf(t, out, "API_KEY") != "in-use-by-another-target" {
+		t.Errorf("API_KEY %v %v", got, reasonOf(t, out, "API_KEY"))
+	}
+	f.forget()
+	// Mapped back, BUILD_ONLY kept so nothing else is orphaned.
+	wd.exec(`UPDATE sync_targets SET mapping = '{"kind":"explicit","items":[{"name":"API_KEY","secretAffirmed":true},{"name":"BUILD_ONLY","secretAffirmed":true}]}', remove_orphans = 1, needs_sync = 1, next_attempt_at = NULL, version = version + 1 WHERE id = 'tgt_second'`)
+	wd.s.RunOnce(ctx, syncs.RunOptions{})
+	wd.s.RunOnce(ctx, syncs.RunOptions{RepairInterval: time.Nanosecond})
+	for _, r := range f.requests() {
+		if strings.HasPrefix(r, "DELETE ") {
+			t.Fatalf("a run after mapping the name back sent %s (all: %v)", r, f.requests())
+		}
+	}
+}
+
+// An environment an active Contract's selector names is never offered for
+// removal, and its removal is refused in the job too.
+func TestTheOfferChecksTheContract(t *testing.T) {
+	h := handed(t, false)
+	wd := h.wd
+	activate := func(id string) {
+		wd.exec(`INSERT INTO contract_revisions (id, project_id, content_hash, contract) VALUES (?, ?, ?, ?)`, id, moveProject, "hash-"+id,
+			`{"schemaVersion":1,"items":[{"name":"API_KEY","required":{"kind":"selector","selector":{"kind":"environments","environmentIds":["`+h.envID+`"]}},"sensitive":true,"type":"string"}]}`)
+		wd.exec(`UPDATE projects SET active_contract_revision_id = ? WHERE id = ?`, id, moveProject)
+	}
+	var saved sql.NullString
+	if err := wd.store.Reader().QueryRow(`SELECT active_contract_revision_id FROM projects WHERE id = ?`, moveProject).Scan(&saved); err != nil {
+		t.Fatal(err)
+	}
+	activate("rev_names_it")
+	out, err := wd.undo(alice, h.moveID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removable, _ := out.Get("environmentRemovable"); removable != false {
+		t.Fatalf("offered while the Contract names it: %s", jsvalue.Stringify(out))
+	}
+	if err := wd.removeEnvironment(alice, h.moveID); code(err) != "STATE_CHANGED" || detail(err, "holds") != "contract" {
+		t.Fatalf("removal: %v", err)
+	}
+	// Named between the removal's first check and its job.
+	wd.exec(`UPDATE projects SET active_contract_revision_id = ? WHERE id = ?`, saved, moveProject)
+	restore := syncs.SetBeforeEnvironmentRemoval(func() {
+		wd.exec(`UPDATE projects SET active_contract_revision_id = 'rev_names_it' WHERE id = ?`, moveProject)
+	})
+	if err := wd.removeEnvironment(alice, h.moveID); detail(err, "holds") != "contract" {
+		t.Fatalf("racing Contract: %v", err)
+	}
+	restore()
+	if n := wd.count(`SELECT count(*) FROM environments WHERE id = ? AND deleted_at IS NULL`, h.envID); n != 1 {
+		t.Fatal("the environment was removed")
+	}
+	wd.exec(`UPDATE projects SET active_contract_revision_id = ? WHERE id = ?`, saved, moveProject)
+	if err := wd.removeEnvironment(alice, h.moveID); err != nil {
+		t.Fatal(err)
 	}
 }

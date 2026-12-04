@@ -823,8 +823,11 @@ paths:
         deletes what the push wrote. Then each item the move imported is
         deleted, one at a time, only while its current version is still the
         one the move wrote and no other live Sync Target of the environment
-        (or of one derived from it) can consume it; any other item is kept,
-        so Undo never causes a delete in Coolify. The move is then undone.
+        (or of one derived from it) can consume it, now or later: one whose
+        mapping can, one that has pushed anything (its record keeps
+        destination names only, which a mapping may rename), or one with a
+        run in progress (which acts on the mapping it started with). Any
+        other item is kept, so Undo never causes a delete in Coolify. The move is then undone.
         The answer reports, per item, whether it was `removed`, `kept`
         (with `reason` `edited` or `in-use-by-another-target`) or `absent`
         (deleted since), and what Varlatch recorded since the handover: the
@@ -865,12 +868,13 @@ paths:
         nothing but what the move wrote: no other value, no value changed
         since, no Sync Target but the move's (revoked), no live derived
         environment, and nothing the removal would revoke or forget (an
-        unrevoked capability, an OAuth connection, a pending entry link).
+        unrevoked capability, an OAuth connection, a pending entry link),
+        and no item of the active Contract whose selector names it.
         This is checked again in the write that removes it, so anything
         written in between keeps the environment (STATE_CHANGED with
         `details.reason` `environment-not-move-owned` and `details.holds`:
         `values`, `targets`, `derived-environments`, `capabilities`,
-        `oauth-connections` or `entry-links`).
+        `oauth-connections`, `entry-links` or `contract`).
         The removal is an ordinary environment removal otherwise
         (`environment.deleted`; an active Contract that names the
         environment blocks it). Needs config.sync.manage on the
@@ -9427,8 +9431,9 @@ components:
                   Why a kept item was kept: edited (its current version is
                   not the one the move wrote), or in-use-by-another-target
                   (another live Sync Target of the environment, or of one
-                  derived from it, can consume it, so deleting it could
-                  delete it in Coolify); null for an item not kept
+                  derived from it, maps it, has pushed anything, or has a
+                  run in progress, so deleting it could delete it in
+                  Coolify); null for an item not kept
                 enum: [edited, in-use-by-another-target, null]
               attempts: { type: integer, description: Push attempts that named it since the handover }
               lastOutcome:

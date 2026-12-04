@@ -7431,7 +7431,7 @@ type SyncMoveUndo struct {
 		LastOutcome nullable.Nullable[SyncMoveUndoItemsLastOutcome] `json:"lastOutcome"`
 		Name        string                                          `json:"name"`
 
-		// Reason Why a kept item was kept: edited (its current version is not the one the move wrote), or in-use-by-another-target (another live Sync Target of the environment, or of one derived from it, can consume it, so deleting it could delete it in Coolify); null for an item not kept
+		// Reason Why a kept item was kept: edited (its current version is not the one the move wrote), or in-use-by-another-target (another live Sync Target of the environment, or of one derived from it, maps it, has pushed anything, or has a run in progress, so deleting it could delete it in Coolify); null for an item not kept
 		Reason nullable.Nullable[SyncMoveUndoItemsReason] `json:"reason"`
 		Value  SyncMoveUndoItemsValue                     `json:"value"`
 	} `json:"items"`
@@ -7443,7 +7443,7 @@ type SyncMoveUndo struct {
 // SyncMoveUndoItemsLastOutcome The outcome the Target's ledger records for its last attempt, by that attempt's own run; unknown when that run recorded none (a later run's record, such as a read-back after the Target was pointed elsewhere, confirms nothing about the attempt); null with no attempt
 type SyncMoveUndoItemsLastOutcome string
 
-// SyncMoveUndoItemsReason Why a kept item was kept: edited (its current version is not the one the move wrote), or in-use-by-another-target (another live Sync Target of the environment, or of one derived from it, can consume it, so deleting it could delete it in Coolify); null for an item not kept
+// SyncMoveUndoItemsReason Why a kept item was kept: edited (its current version is not the one the move wrote), or in-use-by-another-target (another live Sync Target of the environment, or of one derived from it, maps it, has pushed anything, or has a run in progress, so deleting it could delete it in Coolify); null for an item not kept
 type SyncMoveUndoItemsReason string
 
 // SyncMoveUndoItemsValue defines model for SyncMoveUndo.Items.Value.

@@ -51,8 +51,9 @@ fixes.
   (which stops a push in progress and never deletes what a push wrote),
   then deletes each moved variable whose value is still the one the move
   wrote, keeping one changed since and one another live Sync Target of
-  the environment (or of an environment derived from it) can push, so
-  Undo never leads to a delete in Coolify. The answer says, per variable,
+  the environment (or of an environment derived from it) could push: one
+  that maps it, has pushed anything, or has a push in progress. Undo
+  never leads to a delete in Coolify. The answer says, per variable,
   whether it was removed, kept (and why: `edited` or
   `in-use-by-another-target`) or already gone, how many pushes named it
   since the handover, and the outcome Varlatch recorded for the last of
@@ -67,7 +68,8 @@ fixes.
 - `POST .../moves/{move}/remove-environment` removes the environment an
   undone move created when it holds nothing but what the move wrote and
   nothing its removal would revoke (a capability, an OAuth connection or a
-  pending entry link), checked again in the write that removes it:
+  pending entry link) and the active Contract names it nowhere, checked
+  again in the write that removes it:
   anything added in between keeps the environment (`STATE_CHANGED`). It
   also needs `project.manage`, or the same member's Undo.
 - `POST .../moves/{move}/discard` discards a move that was not handed

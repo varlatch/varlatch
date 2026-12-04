@@ -265,15 +265,24 @@ func mapsItem(stored, name string) bool {
 }
 
 // consumedElsewhere is whether a live Target other than the move's, of the
-// move's environment or of one derived from it, can consume the item:
-// deleting it would let that Target's next run delete it in Coolify (with
-// removeOrphans on now or later), so Undo keeps it.
+// move's environment or of one derived from it, can consume the item now
+// or later: deleting it could let that Target's run delete it in Coolify
+// (with removeOrphans on now or later), so Undo keeps it. Such a Target is
+// one whose current mapping can consume it; one whose ledger holds any
+// row (a row the item could own: its own name, or another the stored data
+// cannot tie to a source name, since a mapping may rename and the ledger
+// keeps destination names only; an earlier mapping, or a later one mapping
+// the name back, makes that row the item's); or one a run holds the lease
+// of (it acts on the mapping it read at its lease, which a remap since
+// does not fence). Undo is never the cause of a remote delete.
 func consumedElsewhere(ctx context.Context, q *query.Queries, row query.SyncMoveRow, name string) (bool, error) {
 	others, err := q.OtherLiveTargetsReaching(ctx, query.OtherLiveTargetsReachingParams{TargetID: row.TargetID.String, EnvironmentID: row.EnvironmentID.String})
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(others, func(t query.OtherLiveTargetsReachingRow) bool { return mapsItem(t.Mapping, name) }), nil
+	return slices.ContainsFunc(others, func(t query.OtherLiveTargetsReachingRow) bool {
+		return t.HasLedger || t.Leased || mapsItem(t.Mapping, name)
+	}), nil
 }
 
 // UndoMove undoes an adopted move: the revoking job (the checks, the
@@ -614,7 +623,9 @@ func pushReport(ctx context.Context, db query.DBTX, row query.SyncMoveRow, items
 // would revoke or forget besides: an unrevoked capability
 // ("capabilities"), an OAuth connection of one of its values
 // ("oauth-connections"), a pending entry link ("entry-links"). The move
-// creates none of these, so each was made after the handover.
+// creates none of these, so each was made after the handover. And an item
+// of the active Contract whose selector names the environment
+// ("contract"), which would refuse the removal.
 func heldBeyond(ctx context.Context, db query.DBTX, row query.SyncMoveRow, imported map[string]string) (string, error) {
 	q := query.New(db)
 	envID := row.EnvironmentID.String
@@ -655,6 +666,13 @@ func heldBeyond(ctx context.Context, db query.DBTX, row query.SyncMoveRow, impor
 		return "oauth-connections", nil
 	case bound.EntryLinks > 0:
 		return "entry-links", nil
+	}
+	names, err := environments.ContractReferences(ctx, db, row.OrganizationID, row.ProjectID, envID)
+	if err != nil {
+		return "", err
+	}
+	if len(names) > 0 {
+		return "contract", nil
 	}
 	return "", nil
 }

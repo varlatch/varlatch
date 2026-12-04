@@ -571,13 +571,22 @@ SELECT id, revoked_at FROM sync_targets WHERE environment_id = @environment_id O
 -- name: OtherLiveTargetsReaching :many
 -- Undo of one imported item: every live Target other than the move's of
 -- the move's environment or of an environment derived from it (at any
--- depth), with its mapping; paused and disabled ones included.
+-- depth), paused and disabled ones included: its current mapping, whether
+-- its ledger holds any row (the ledger keeps destination names only, so a
+-- row cannot be tied to the source name it was written from), and whether
+-- a run holds its lease (a leased run acts on the configuration it read
+-- at its lease, which a later change of the mapping does not fence; a
+-- lease is released at the run's end, and a pause or revocation clears
+-- it).
 WITH RECURSIVE reach(id) AS (
   SELECT CAST(@environment_id AS TEXT)
   UNION
   SELECT e.id FROM environments e JOIN reach r ON e.parent_environment_id = r.id WHERE e.deleted_at IS NULL
 )
-SELECT t.id, t.mapping FROM sync_targets t
+SELECT t.id, t.mapping,
+  EXISTS (SELECT 1 FROM sync_ledger l WHERE l.target_id = t.id) AS has_ledger,
+  t.lease_expires_at IS NOT NULL AS leased
+FROM sync_targets t
 WHERE t.revoked_at IS NULL AND t.id <> @target_id AND t.environment_id IN (SELECT id FROM reach)
 ORDER BY t.id;
 
