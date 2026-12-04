@@ -191,30 +191,44 @@ export function isDefinitiveDenial(err: unknown): boolean {
 type Answer = "granted" | "denied";
 
 /**
- * The definitive answers, per query client and query key. They live as long
- * as their query does: removing it (a sign-out clears the client, an unused
- * query is collected, a view removes it) forgets the answer, and resetting
- * it withdraws a grant, so a reset list has to be read again before it
- * grants. A denial survives a reset: it holds until a read succeeds.
+ * The definitive answers, per query client and query key, recorded from the
+ * query cache's own events, so an answer reaches every view of that key
+ * whichever view's request received it. They live as long as their query
+ * does: removing it (a sign-out clears the client, an unused query is
+ * collected, a view removes it) forgets the answer, and resetting it
+ * withdraws a grant, so a reset list has to be read again before it grants.
+ * A denial survives a reset: it holds until a read succeeds.
  */
 const answersByClient = new WeakMap<QueryClient, Map<string, Answer>>();
 
-function answersOf(qc: QueryClient): Map<string, Answer> {
+/**
+ * Starts recording definitive answers for a query client. The app calls it
+ * as it creates its client, so no answer is missed; a view that asks first
+ * starts it too.
+ */
+export function trackDefinitiveAnswers(qc: QueryClient): Map<string, Answer> {
   let answers = answersByClient.get(qc);
   if (!answers) {
     const created = new Map<string, Answer>();
     answers = created;
     answersByClient.set(qc, created);
     qc.getQueryCache().subscribe((event) => {
-      if (event.type === "removed") created.delete(event.query.queryHash);
+      const hash = event.query.queryHash;
+      if (event.type === "removed") {
+        created.delete(hash);
+        return;
+      }
+      if (event.type !== "updated") return;
+      const { action } = event;
+      if (action.type === "success") created.set(hash, "granted");
+      else if (action.type === "error" && isDefinitiveDenial(action.error)) created.set(hash, "denied");
       else if (
-        event.type === "updated" &&
-        event.action.type === "setState" &&
+        action.type === "setState" &&
         event.query.state.status === "pending" &&
         event.query.state.data === undefined &&
-        created.get(event.query.queryHash) === "granted"
+        created.get(hash) === "granted"
       ) {
-        created.delete(event.query.queryHash);
+        created.delete(hash);
       }
     });
   }
@@ -239,7 +253,7 @@ export function useDefinitiveAnswer(
   query: { status: "pending" | "error" | "success"; error: unknown },
   queryKey: QueryKey,
 ): Answer | undefined {
-  const answers = answersOf(useQueryClient());
+  const answers = trackDefinitiveAnswers(useQueryClient());
   const hash = hashKey(queryKey);
   let answer = answers.get(hash);
   if (query.status === "success") answer = "granted";

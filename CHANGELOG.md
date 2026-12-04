@@ -11,12 +11,15 @@ fixes.
 
 - What the server last answered definitively about an access (the
   organization's Connections and sync targets, a project's moves and
-  import allowances, a move) is now kept per list, not per open page. A
-  page you return to, or another page showing the same list, starts from
-  that answer: a refusal followed by a failure of another kind no longer
-  shows actions again until a read succeeds. The answer is forgotten with
-  the list (on sign-out, for instance), and a list that is reset must be
-  read again before it grants. The server decides every action as before.
+  import allowances, a move) is now kept per list, whichever page's
+  request received it, not per open page. A page you return to, or
+  another page showing the same list, starts from that answer: a refusal
+  followed by a failure of another kind no longer shows actions again
+  until a read succeeds. The Connections page follows it too: after such
+  a refusal its cached list and its actions stay hidden. The answer is
+  forgotten with the list (on sign-out, for instance), and a list that is
+  reset must be read again before it grants. The server decides every
+  action as before.
 
 ## 0.57.0 (2026-12-04)
 

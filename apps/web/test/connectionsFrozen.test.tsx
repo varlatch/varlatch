@@ -201,6 +201,20 @@ describe("a Coolify connection's allowances when access to Connections changes",
     expect(all("connection-allowances-drawer")).toEqual([]);
   });
 
+  it("keeps the list and its actions hidden after a refusal followed by a failure of another kind", async () => {
+    await mount();
+    expect(all("new-connection").length).toBeGreaterThan(0);
+    await refreshConnections(refused);
+    expect(all("connections-denied").length).toBeGreaterThan(0);
+    await refreshConnections(failed);
+    expect(all("connections-denied").length).toBeGreaterThan(0);
+    expect(all("new-connection")).toEqual([]);
+    expect(all(`connection-allowances-${CONNECTION.id}`)).toEqual([]);
+    await refreshConnections(listed);
+    expect(all("connections-denied")).toEqual([]);
+    expect(all("new-connection").length).toBeGreaterThan(0);
+  });
+
   it("keeps it open through a refresh that failed for another reason", async () => {
     await mount();
     await act(async () => (all(`connection-allowances-${CONNECTION.id}`)[0]!.props.onClick as () => void)());

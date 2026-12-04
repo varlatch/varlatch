@@ -53,7 +53,10 @@ export function ConnectionsPage() {
   const syncEnabled = (meta.data?.capabilities ?? []).includes("sync.targets");
   const adapters = (meta.data?.syncAdapters ?? []) as SyncPlatform[];
   const connections = useQuery({ queryKey: connectionsKey(org), queryFn: () => api.listPlatformConnections(org), retry: false });
-  const connectionsDenied = isPermissionDeniedError(connections.error);
+  // Refused as the server last answered definitively: a refusal followed by
+  // a failure of another kind still hides the cached list and its actions.
+  const connectionsAnswer = useDefinitiveAnswer(connections, connectionsKey(org));
+  const connectionsDenied = isPermissionDeniedError(connections.error) || connectionsAnswer === "denied";
   const targets = useQuery({
     queryKey: keys.orgSyncTargets(org),
     queryFn: () => api.listOrgSyncTargets(org),
@@ -111,7 +114,6 @@ export function ConnectionsPage() {
   // The drawer shows the Connections as the server last answered them
   // definitively: a refused refresh closes it although the list stays
   // cached, and it does not reopen when access comes back.
-  const connectionsAnswer = useDefinitiveAnswer(connections, connectionsKey(org));
   useEffect(() => {
     if (connectionsAnswer !== "denied") return;
     setAllowancesOf(null);

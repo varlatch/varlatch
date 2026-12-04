@@ -16,7 +16,7 @@ vi.hoisted(() => {
 });
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: {} }) }));
 
-import { useDefinitiveAnswer } from "../src/features/access/shared";
+import { trackDefinitiveAnswers, useDefinitiveAnswer } from "../src/features/access/shared";
 
 const KEY = ["access-probe", "org"] as const;
 const denied = () => new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "Permission denied", requestId: "req" });
@@ -31,8 +31,17 @@ function Probe({ id }: { id: string }) {
   return <span data-testid={id}>{answer ?? "unknown"}</span>;
 }
 
+/** A view of the same key that never asks for the answer (the audit log reads the Connections list so). */
+function Plain({ id }: { id: string }) {
+  const query = useQuery({ queryKey: KEY, queryFn: async () => next(), retry: false, staleTime: Infinity });
+  return <span data-testid={id}>{query.status}</span>;
+}
+
+/** A client as the app makes it: recording answers from the start. */
 function client() {
-  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  trackDefinitiveAnswers(qc);
+  return qc;
 }
 
 const rendered: ReactTestRenderer[] = [];
@@ -44,13 +53,13 @@ async function flush() {
     });
   }
 }
-async function mount(qc: QueryClient, ids: string[]): Promise<ReactTestRenderer> {
+async function mount(qc: QueryClient, ids: string[], View: typeof Probe = Probe): Promise<ReactTestRenderer> {
   let r!: ReactTestRenderer;
   await act(async () => {
     r = create(
       <QueryClientProvider client={qc}>
         {ids.map((id) => (
-          <Probe key={id} id={id} />
+          <View key={id} id={id} />
         ))}
       </QueryClientProvider>,
     );
@@ -109,14 +118,37 @@ describe("useDefinitiveAnswer", () => {
     expect(text(again, "a")).toBe("granted");
   });
 
-  it("views of the same key agree", async () => {
+  it("a view mounted after another saw a refusal and then a failure starts denied", async () => {
     const qc = client();
-    const r = await mount(qc, ["a", "b"]);
-    expect([text(r, "a"), text(r, "b")]).toEqual(["granted", "granted"]);
+    const first = await mount(qc, ["a"]);
+    expect(text(first, "a")).toBe("granted");
     await refetch(qc, () => {
       throw denied();
     });
-    expect([text(r, "a"), text(r, "b")]).toEqual(["denied", "denied"]);
+    await refetch(qc, () => {
+      throw failed();
+    });
+    const second = await mount(qc, ["b"]);
+    expect(text(second, "b")).toBe("denied");
+    expect(text(first, "a")).toBe("denied");
+  });
+
+  it("a refusal received by a view that does not ask for the answer still reaches the next view", async () => {
+    const qc = client();
+    const asking = await mount(qc, ["a"]);
+    expect(text(asking, "a")).toBe("granted");
+    await unmount(asking);
+    const other = await mount(qc, ["p"], Plain);
+    await refetch(qc, () => {
+      throw denied();
+    });
+    await refetch(qc, () => {
+      throw failed();
+    });
+    expect(text(other, "p")).toBe("error");
+    await unmount(other);
+    const again = await mount(qc, ["a"]);
+    expect(text(again, "a")).toBe("denied");
   });
 
   it("clearing the client (a sign-out) forgets the answer", async () => {
