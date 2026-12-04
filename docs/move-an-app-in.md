@@ -24,9 +24,11 @@ dashboard, in three steps:
   service or a Docker Compose stack) cannot be moved in.
 - **A Coolify connection** in the organization whose token has the
   **Read** and **Read sensitive** permissions (or is a root token) and
-  belongs to an admin or owner of the Coolify team. Otherwise Coolify
-  sends the variables without their values, and a variable without a
-  readable value cannot be taken over. The
+  belongs to an admin or owner of the Coolify team. A token with
+  **Read** but without **Read sensitive** (and not a root token) makes
+  Coolify send the variables without their values, and a variable without
+  a readable value cannot be taken over; a token without **Read** stops
+  the plan before that. The
   integration the move leaves also needs **Write** for its later pushes.
   See [Coolify](reference/integrations.md#coolify) for the token steps.
 - **Outbound sync with Coolify** turned on for the installation
@@ -217,8 +219,8 @@ API answers `MOVE_CHANGED` with `details.reason`:
 | An environment with this name was created. | `environment-name-taken` | The project's environments. |
 | Another integration pushes to this application now. | `destination-claimed` | The application's integrations. |
 | Coolify answered with another version. | `coolify-version-changed` | Coolify was upgraded or downgraded. |
-| The project's contract changed. | `contract-changed` | Which names count as Secrets. |
-| The application's variables in Coolify changed. | `rows-changed` | What the move takes over: a moved variable's value, settings or comment, the variable deleted and created again, or which production variables qualify. An edit to a variable the move leaves, that still leaves it, or to a preview-deployment variable, changes nothing. |
+| The project's contract changed. | `contract-changed` | The active contract revision changed, so which names count as Secrets may differ. |
+| The application's variables in Coolify changed. | `rows-changed` | What the move takes over: a moved variable's value, settings or comment, the variable deleted and created again, or which production variables qualify. An edit to a variable the move leaves, that still leaves it, or to a preview-deployment variable that stays one, changes nothing; turning a preview variable into a qualifying production variable closes the move. |
 
 **Handed over.** In one write, Varlatch:
 
@@ -316,8 +318,8 @@ asks for no approval, and waits while the organization is frozen.
 ### Remove the environment
 
 Undo's answer says whether the environment holds nothing but what the
-move wrote. When it does, the report in your session offers **Remove the
-environment…** (after a reload, the report and this button are gone; the
+move wrote. When it does, and you may remove the environment, the report
+in your session offers **Remove the environment…** (after a reload, the report and this button are gone; the
 API's `remove-environment` request still works). Varlatch checks again in
 the write that removes it, so anything written to it in between keeps it.
 A refused removal says what keeps the environment:
@@ -365,9 +367,10 @@ environment, its Secrets and the integration stay, and the move can no
 longer be undone. To stop the sync then, revoke the integration
 (**Revoke integration** on its card); Coolify keeps its variables. Delete
 the environment only if you mean to delete it and everything in it:
-ordinary removal deletes every value in it, whoever wrote it, revokes its
-capabilities and forgets the tokens of its OAuth connections, without
-the checks a move's removal makes.
+ordinary removal still refuses while a derived environment exists or the
+active contract names this environment, but it makes none of the move's
+other checks. It deletes every value in it, whoever wrote it, revokes its
+capabilities and forgets the tokens of its OAuth connections.
 
 A project's moves are listed on its Integrations tab, under **Moves**,
 newest first, with their state: Planned, Moved in, No longer valid,
