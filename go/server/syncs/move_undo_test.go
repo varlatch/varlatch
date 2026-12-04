@@ -982,7 +982,11 @@ func TestUndoKeepsWhatALeasedRunCouldConsume(t *testing.T) {
 				defer close(done)
 				wd.s.RunOnce(ctx, syncs.RunOptions{})
 			}()
-			<-reached
+			select {
+			case <-reached:
+			case <-done:
+				t.Fatalf("the second Target's run ended without leasing (requests %v)", f.requests())
+			}
 			// Remapped to exclude API_KEY, its destination unchanged.
 			wd.exec(`UPDATE sync_targets SET mapping = '{"kind":"explicit","items":[{"name":"BUILD_ONLY","secretAffirmed":true}]}', version = version + 1 WHERE id = 'tgt_second'`)
 			out, err := wd.undo(alice, h.moveID)
