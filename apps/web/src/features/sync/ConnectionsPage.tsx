@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Lock, MoreHorizontal, Plug, Plus, ShieldAlert, Trash2 } from "lucide-react";
-import type { OutboundRefusalReason, PlatformConnection, SyncPlatform, SyncTarget, Tier } from "@varlatch/protocol";
+import type { ImportAllowance, OutboundRefusalReason, PlatformConnection, SyncPlatform, SyncTarget, Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { formatDate, formatDateTime, timeAgo, useNow } from "../../lib/time";
@@ -11,7 +11,7 @@ import { Button, Callout, Count, EmptyState, Field, Input, Menu, Mono, Skeleton,
 import { PageHeader } from "../../components/PageHeader";
 import { Dialog, useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
-import { isPermissionDeniedError } from "../access/shared";
+import { isPermissionDeniedError, useDefinitiveAnswer, useOrganizationRoleState } from "../access/shared";
 import { keys, useMeta, useOrgName } from "../projects/hooks";
 import { AccessCheckNotice } from "./AccessCheckNotice";
 import { checkPasses } from "./accessCheck";
@@ -28,6 +28,8 @@ import { useFrozen } from "../security-controls/IncidentFreeze";
 import { useRefusedDestinations } from "../security-controls/RefusedDestinationsCard";
 import { refusedDestinationsKey } from "../security-controls/keys";
 import { approvalOutcomeMessage } from "../security-controls/approval";
+import { ConnectionAllowancesDrawer, ConnectionAllowancesLine, useConnectionAllowances } from "../moves/ConnectionAllowances";
+import { moveKeys } from "../moves/model";
 
 /**
  * Platform connections: one credential per platform account or instance.
@@ -40,7 +42,13 @@ export function ConnectionsPage() {
   const { api } = useSession();
   const qc = useQueryClient();
   const orgName = useOrgName(org);
-  useOrgRealtime(org, ["sync"], [connectionsKey(org), keys.orgSyncTargets(org), refusedDestinationsKey(org)]);
+  // Access changes too: a lost organization-wide grant shows here at once.
+  useOrgRealtime(org, ["sync", "grant", "role", "group", "team", "membership"], [
+    connectionsKey(org),
+    keys.orgSyncTargets(org),
+    refusedDestinationsKey(org),
+    moveKeys.all(org),
+  ]);
   const meta = useMeta();
   const syncEnabled = (meta.data?.capabilities ?? []).includes("sync.targets");
   const adapters = (meta.data?.syncAdapters ?? []) as SyncPlatform[];
@@ -90,6 +98,29 @@ export function ConnectionsPage() {
   const list = connections.data?.items ?? [];
   const allTargets = targets.data?.items ?? [];
   const replacingConnection = list.find((c) => c.id === replacing);
+  // Import allowances, per Coolify connection: listed while frozen too;
+  // created by an Organization admin only, and not while frozen.
+  const allowances = useConnectionAllowances(org, list, connections.isSuccess);
+  const role = useOrganizationRoleState(org);
+  const createBlocked = !syncEnabled || !adapters.includes("coolify") || frozen;
+  // Creating one is refused with sync off, the Coolify adapter disabled or
+  // while frozen; listing and revoking are not. Unknown (null) while the
+  // role is asked again after a failed check.
+  const canCreateAllowance = createBlocked ? false : role.settled ? role.role === "admin" : null;
+  const [allowancesOf, setAllowancesOf] = useState<string | null>(null);
+  // The drawer shows the Connections as the server last answered them
+  // definitively: a refused refresh closes it although the list stays
+  // cached, and it does not reopen when access comes back.
+  const connectionsAnswer = useDefinitiveAnswer(connections);
+  useEffect(() => {
+    if (connectionsAnswer !== "denied") return;
+    setAllowancesOf(null);
+    // Allowance lists read with that access name who could reach the
+    // values: none of them stays cached to render again.
+    void qc.resetQueries({ queryKey: moveKeys.all(org) });
+  }, [connectionsAnswer, qc, org]);
+  const allowancesConnection = connectionsAnswer === "granted" ? list.find((c) => c.id === allowancesOf) : undefined;
+  const allowancesEntry = allowancesConnection ? allowances.get(allowancesConnection.id) : undefined;
 
   return (
     <>
@@ -191,6 +222,8 @@ export function ConnectionsPage() {
               onReplace={() => replaceOrRotate(c)}
               onChanged={refresh}
               frozen={frozen}
+              allowances={allowances.get(c.id)?.items}
+              onShowAllowances={() => setAllowancesOf(c.id)}
             />
           ))}
           {syncEnabled && !frozen && (
@@ -221,6 +254,17 @@ export function ConnectionsPage() {
             setCreating(null);
             refresh();
           }}
+        />
+      )}
+      {allowancesConnection && allowancesEntry && (
+        <ConnectionAllowancesDrawer
+          org={org}
+          connection={allowancesConnection}
+          items={allowancesEntry.items}
+          environmentNamesOf={(slug) => [...envs.byId.values()].filter((r) => r.project.slug === slug).map((r) => r.environment.name)}
+          // A list refresh that failed (not refused) holds an open form too.
+          canCreate={allowancesEntry.current || canCreateAllowance === false ? canCreateAllowance : null}
+          onClose={() => setAllowancesOf(null)}
         />
       )}
       {replacingConnection && !frozen && (
@@ -288,6 +332,8 @@ export function ConnectionCard({
   onReplace,
   onChanged,
   frozen = false,
+  allowances,
+  onShowAllowances,
 }: {
   org: string;
   connection: PlatformConnection;
@@ -299,6 +345,9 @@ export function ConnectionCard({
   onChanged: () => void;
   /** Frozen for an incident: only revocation is offered. */
   frozen?: boolean;
+  /** A Coolify connection's import allowances, once listed. */
+  allowances?: ImportAllowance[] | undefined;
+  onShowAllowances?: (() => void) | undefined;
 }) {
   const { api } = useSession();
   const confirm = useConfirm();
@@ -437,6 +486,7 @@ export function ConnectionCard({
           ))}
         </div>
       </div>
+      {allowances && onShowAllowances && <ConnectionAllowancesLine items={allowances} onOpen={onShowAllowances} connectionId={connection.id} />}
       <p className="border-t border-bd px-5 py-3 text-xs text-muted" title={new Date(connection.updatedAt ?? connection.createdAt).toLocaleString()}>
         {viaApp
           ? `Tokens issued for each push · connected ${age(connection.createdAt, now)}`

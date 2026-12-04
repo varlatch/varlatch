@@ -29,6 +29,7 @@ const ProjectsPage = lazy(() => import("./features/projects/ProjectsPage").then(
 const ProjectLayout = lazy(() => import("./features/projects/ProjectLayout").then((m) => ({ default: m.ProjectLayout })));
 const ProjectValues = lazy(() => import("./features/projects/ValuesGrid").then((m) => ({ default: m.ValuesGrid })));
 const ContractPage = lazy(() => import("./features/projects/ContractPage").then((m) => ({ default: m.ContractPage })));
+const MovePage = lazy(() => import("./features/moves/MovePage").then((m) => ({ default: m.MovePage })));
 const ProjectActivity = lazy(() => import("./features/projects/ProjectActivity").then((m) => ({ default: m.ProjectActivity })));
 const ProjectIntegrations = lazy(() =>
   import("./features/projects/ProjectIntegrations").then((m) => ({ default: m.ProjectIntegrations })),
@@ -211,6 +212,7 @@ export const routes: RouteObject[] = [
                   { path: "contract", element: <ContractPage /> },
                   { path: "integrations", element: <ProjectIntegrations /> },
                   { path: "activity", element: <ProjectActivity /> },
+                  { path: "moves/:move", element: <MovePage /> },
                 ],
               },
               {

@@ -963,3 +963,66 @@ describe("review round 2", () => {
     }
   });
 });
+
+describe("Move apps in on a grant", () => {
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  };
+  const byProp = (id: string) => root.root.find((n) => n.props["data-testid"] === id);
+  const envGrant = {
+    id: "grt_env",
+    organizationId: "org_a",
+    subjectIdentityId: "idn_eve",
+    subjectGroupId: null,
+    scope: { kind: "environments", projectId: "prj_1", selector: { kind: "tier", tier: "production" } },
+    actions: ["project.read"],
+    roleId: null,
+    createdAt: "2026-12-01T00:00:00.000Z",
+  };
+  beforeEach(() => {
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({
+      organizationId: "org_a",
+      role: "admin" as const,
+      actions: ["organization.read", "project.read", "identity.read", "policy.read", "policy.manage"],
+    }));
+    fake.api.listIdentities = vi.fn(async () => ({
+      items: [{ id: "idn_eve", name: "Eve", kind: "human", disabled: false, orgRole: "member", removedAt: null }],
+      nextCursor: null,
+    }));
+    fake.api.listGrants = vi.fn(async () => ({ items: [envGrant], nextCursor: null }));
+    fake.api.listRoles = vi.fn(async () => ({
+      items: [
+        { id: "rol_mover", name: "mover", actions: ["project.read", "config.sync.import"] },
+        { id: "rol_reader", name: "reader", actions: ["project.read"] },
+      ],
+      nextCursor: null,
+    }));
+    fake.api.replaceGrant = vi.fn(async () => envGrant);
+  });
+
+  it("refuses an edit that adds it to an environments grant, as creation does", async () => {
+    await mount(<GrantsTab org="acme" />, ["/o/acme/access?tab=grants"]);
+    await settle();
+    await act(async () => byProp("edit-grant-grt_env").props.onClick());
+    expect(root.root.findAll((n) => n.props["data-testid"] === "edit-grant-import-scope-grt_env")).toHaveLength(0);
+    expect(byProp("save-grant-grt_env").props.disabled).toBe(false);
+
+    // Ticking Move apps in on the action picker.
+    const tick = root.root.find((n) => n.props["data-edit-grant-action"] === "config.sync.import" && n.type === "button");
+    await act(async () => tick.props.onClick());
+    expect(text(byProp("edit-grant-import-scope-grt_env"))).toMatch(/a role holding it counts too/);
+    expect(byProp("save-grant-grt_env").props.disabled).toBe(true);
+  });
+
+  it("refuses an edit to a role that holds it, and allows one that does not", async () => {
+    await mount(<GrantsTab org="acme" />, ["/o/acme/access?tab=grants"]);
+    await settle();
+    await act(async () => byProp("edit-grant-grt_env").props.onClick());
+    await act(async () => byProp("edit-grant-role-grt_env").props.onChange("rol_mover"));
+    expect(root.root.findAll((n) => n.props["data-testid"] === "edit-grant-import-scope-grt_env").length).toBeGreaterThan(0);
+    expect(byProp("save-grant-grt_env").props.disabled).toBe(true);
+    await act(async () => byProp("edit-grant-role-grt_env").props.onChange("rol_reader"));
+    expect(root.root.findAll((n) => n.props["data-testid"] === "edit-grant-import-scope-grt_env")).toHaveLength(0);
+    expect(byProp("save-grant-grt_env").props.disabled).toBe(false);
+  });
+});

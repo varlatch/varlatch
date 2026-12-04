@@ -112,6 +112,8 @@ import type {
   SyncMappingInput,
   SyncPlatform,
   SyncTarget,
+  SyncMove,
+  ImportAllowance,
 } from "@varlatch/protocol";
 
 /** A response's media type for a diagnostic, without parameters. */
@@ -1800,6 +1802,68 @@ export class VarlatchClient {
       "DELETE",
       `/v1/organizations/${encodeURIComponent(org)}/platform-connections/${encodeURIComponent(connectionId)}`,
     );
+  }
+
+  // ---- Moving an existing app in
+
+  private projectPath(org: string, project: string): string {
+    return `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}`;
+  }
+
+  /**
+   * Plan moving an existing Coolify application into a new root environment
+   * of `project`: read-only on the platform, it stages the move and answers
+   * its projection (names, states and reasons, never a value). An admin
+   * names the Connection, the application and the new environment; a member
+   * holding config.sync.import names an import allowance only.
+   */
+  planMove(
+    org: string,
+    project: string,
+    input:
+      | { connectionId: string; applicationUuid: string; environmentName: string; environmentTier: Tier }
+      | { allowanceId: string },
+  ): Promise<SyncMove> {
+    return this.request("POST", `${this.projectPath(org, project)}/moves`, input);
+  }
+
+  /** A planned move, while its record lives (30 days). */
+  getMove(org: string, project: string, moveId: string, options: { signal?: AbortSignal } = {}): Promise<SyncMove> {
+    return this.request("GET", `${this.projectPath(org, project)}/moves/${encodeURIComponent(moveId)}`, undefined, {}, options.signal);
+  }
+
+  /** The project's import allowances, newest first, in every state. */
+  listProjectImportAllowances(org: string, project: string, options: { signal?: AbortSignal } = {}): Promise<Page<ImportAllowance>> {
+    return this.request("GET", `${this.projectPath(org, project)}/import-allowances`, undefined, {}, options.signal);
+  }
+
+  /** The import allowances for applications behind one Connection, newest first. */
+  listConnectionImportAllowances(org: string, connectionId: string, options: { signal?: AbortSignal } = {}): Promise<Page<ImportAllowance>> {
+    return this.request(
+      "GET",
+      `/v1/organizations/${encodeURIComponent(org)}/platform-connections/${encodeURIComponent(connectionId)}/import-allowances`,
+      undefined,
+      {},
+      options.signal,
+    );
+  }
+
+  /**
+   * Allow a member to move one application into `project`, once. Only an
+   * Organization admin, from a dashboard session, and always with a
+   * step-up approval: STEP_UP_REQUIRED, which onStepUp handles.
+   */
+  createImportAllowance(
+    org: string,
+    project: string,
+    input: { connectionId: string; applicationUuid: string; environmentName: string; environmentTier: Tier },
+  ): Promise<ImportAllowance> {
+    return this.request("POST", `${this.projectPath(org, project)}/import-allowances`, input);
+  }
+
+  /** Revoke an import allowance nobody used yet. */
+  revokeImportAllowance(org: string, project: string, allowanceId: string): Promise<ImportAllowance> {
+    return this.request("POST", `${this.projectPath(org, project)}/import-allowances/${encodeURIComponent(allowanceId)}/revoke`);
   }
 
   listOrgSyncTargets(org: string): Promise<Page<SyncTarget>> {

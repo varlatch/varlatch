@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import type { OrganizationPermissions, Tier } from "@varlatch/protocol";
@@ -77,6 +78,12 @@ export const PRESETS: { key: string; label: string; hint: string; actions: strin
       "secret.reveal",
     ],
   },
+  {
+    key: "move-apps-in",
+    label: "Move apps in",
+    hint: "Move an application an admin allowed into a project; item names only, no values",
+    actions: ["project.read", "environment.read", "config.metadata.read", "config.sync.import"],
+  },
 ];
 
 export const ALL_ACTIONS = [
@@ -103,6 +110,7 @@ export const ALL_ACTIONS = [
   "policy.manage",
   "audit.read",
   "config.sync.manage",
+  "config.sync.import",
 ];
 
 /**
@@ -159,11 +167,42 @@ export function useOrganizationPermission(
  * null until the server answers (or when unsupported).
  */
 export function useOrganizationRole(org: string): OrgRole | null {
+  return useOrganizationRoleState(org).role;
+}
+
+/**
+ * The organization role with whether it is settled: false while it loads
+ * and after a check that failed for a reason other than a refusal, when
+ * the role is not known either way.
+ */
+export function useOrganizationRoleState(org: string): { role: OrgRole | null; settled: boolean } {
   const { api } = useSession();
   const supported = useCapability("organizations.permissions");
   const permissions = useQuery({ queryKey: myPermissionsKey(org), queryFn: () => api.myOrganizationPermissions(org), enabled: supported });
-  if (!supported || !permissions.isSuccess) return null;
-  return permissions.data.role;
+  if (!supported) return { role: null, settled: true };
+  if (!permissions.isSuccess) return { role: null, settled: isDefinitiveDenial(permissions.error) };
+  return { role: permissions.data.role, settled: true };
+}
+
+/** A refusal the server means: not signed in, not allowed, or not there for the caller. */
+export function isDefinitiveDenial(err: unknown): boolean {
+  return err instanceof VarlatchApiError && (err.status === 401 || err.status === 403 || err.status === 404);
+}
+
+/**
+ * What the server last answered definitively for a query that stands for
+ * an access: a success grants, a 401, 403 or 404 denies, and any other
+ * failure (a 500, the network) keeps the earlier answer. The query cache
+ * keeps the last data through a failed refresh and replaces one error
+ * with the next, so neither says this on its own: a 403 followed by a
+ * 500 still denies, and only a new success grants again. Undefined until
+ * the first definitive answer.
+ */
+export function useDefinitiveAnswer(query: { status: "pending" | "error" | "success"; error: unknown }): "granted" | "denied" | undefined {
+  const last = useRef<"granted" | "denied" | undefined>(undefined);
+  if (query.status === "success") last.current = "granted";
+  else if (query.status === "error" && isDefinitiveDenial(query.error)) last.current = "denied";
+  return last.current;
 }
 
 export function useIdentities(org: string | undefined) {

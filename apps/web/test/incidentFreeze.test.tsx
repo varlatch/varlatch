@@ -155,8 +155,22 @@ describe("the banner", () => {
     for (const p of ["/o/acme/security", "/o/acme/access", "/o/acme/audit", "/o/acme/settings", "/o/acme/connections"]) {
       expect(pageWorksWhileFrozen(p, "acme"), p).toBe(true);
     }
-    // The GitHub App's registration callback is refused while frozen.
-    for (const p of ["/o/acme/projects", "/o/acme/p/api", "/o/acme/connections/github-app", "/o/acme", "/o/acmex/security"]) {
+    // A project's Integrations tab and a planned move: import allowances are listed and revoked while frozen.
+    for (const p of ["/o/acme/p/api/integrations", "/o/acme/p/api/moves/smv_1"]) {
+      expect(pageWorksWhileFrozen(p, "acme"), p).toBe(true);
+    }
+    // The GitHub App's registration callback is refused while frozen; so is the rest of a project.
+    for (const p of [
+      "/o/acme/projects",
+      "/o/acme/p/api",
+      "/o/acme/p/api/contract",
+      "/o/acme/p/api/e/production/integrations",
+      "/o/acme/p/api/moves",
+      "/o/acme/p/api/integrations/x",
+      "/o/acme/connections/github-app",
+      "/o/acme",
+      "/o/acmex/security",
+    ]) {
       expect(pageWorksWhileFrozen(p, "acme"), p).toBe(false);
     }
   });

@@ -37,9 +37,24 @@ export const ACTION_INFO: Record<string, { label: string; group: ActionGroup; de
   "policy.manage": { label: "Manage grants and roles", group: "Access", description: "Create and change grants, roles, groups, teams and requirements." },
   "audit.read": { label: "Read the audit log", group: "Audit", description: "Read and export audit events and manage audit webhooks." },
   "config.sync.manage": { label: "Manage integrations", group: "Sync", description: "Create and change sync targets and platform connections." },
+  "config.sync.import": {
+    label: "Move apps in",
+    group: "Sync",
+    description: "Move an application an admin allowed into a project, once per allowance. On the organization or a whole project only; implies nothing else.",
+  },
 };
 
 export const ACTION_GROUPS: ActionGroup[] = ["Configuration", "Secrets", "Contract", "Access", "Audit", "Sync", "Organization"];
+
+/**
+ * Whether a grant of these actions on this scope would be refused for Move
+ * apps in (config.sync.import): a move creates its environment, so the
+ * action is granted on the organization or a whole project, never on
+ * environments or a team's projects (a role holding it included).
+ */
+export function refusesImportScope(actions: readonly string[], scope: GrantScope | null): boolean {
+  return actions.includes("config.sync.import") && (scope?.kind === "environments" || scope?.kind === "team");
+}
 
 export function actionLabel(action: string): string {
   return ACTION_INFO[action]?.label ?? action;

@@ -146,6 +146,7 @@ export function Field({
   hint,
   error,
   htmlFor,
+  helpId,
   className,
   children,
 }: {
@@ -153,6 +154,8 @@ export function Field({
   hint?: React.ReactNode | undefined;
   error?: React.ReactNode | undefined;
   htmlFor?: string | undefined;
+  /** The id of the hint or error text, for the control's aria-describedby. */
+  helpId?: string | undefined;
   className?: string | undefined;
   children: React.ReactNode;
 }) {
@@ -163,9 +166,13 @@ export function Field({
       </label>
       {children}
       {error ? (
-        <p className="text-xs text-deny">{error}</p>
+        <p id={helpId} className="text-xs text-deny">
+          {error}
+        </p>
       ) : hint ? (
-        <p className="text-xs text-muted">{hint}</p>
+        <p id={helpId} className="text-xs text-muted">
+          {hint}
+        </p>
       ) : null}
     </div>
   );
