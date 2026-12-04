@@ -417,16 +417,27 @@ FROM sync_moves
 WHERE organization_id = @organization_id AND project_id = @project_id AND id = @id;
 
 -- name: ProjectMoves :many
--- A Project's moves whose records live at now, newest first by
--- (created_at, id), after the cursor when after_set is 1, as the API shows
--- them: never their sealed records.
-SELECT id, organization_id, project_id, environment_id, environment_name, environment_tier, connection_id, connection_version,
-  canonical_destination, app_uuid, coolify_version, allowance_id, state, version, created_by, created_at, expires_at,
-  target_id, invalid_reason, plan
-FROM sync_moves
-WHERE organization_id = @organization_id AND project_id = @project_id AND expires_at > @now
-  AND (CAST(@after_set AS INTEGER) = 0 OR created_at < @after_created_at OR (created_at = @after_created_at AND id < @after_id))
-ORDER BY created_at DESC, id DESC;
+-- One page of a Project's moves as the API shows them (never their sealed
+-- records), newest first by (created_at, id), at most page_size rows: the
+-- moves whose records live at now (not expired; once handed over, their
+-- environment not deleted), after the cursor when after_set is 1, that the
+-- reader may see: with member_id set, only the moves that identity planned
+-- through an import allowance; otherwise the moves of the tiers whose flag
+-- is 1. Every filter is applied before the page is cut.
+SELECT m.id, m.organization_id, m.project_id, m.environment_id, m.environment_name, m.environment_tier, m.connection_id,
+  m.connection_version, m.canonical_destination, m.app_uuid, m.coolify_version, m.allowance_id, m.state, m.version,
+  m.created_by, m.created_at, m.expires_at, m.target_id, m.invalid_reason, m.plan
+FROM sync_moves m
+WHERE m.organization_id = @organization_id AND m.project_id = @project_id AND m.expires_at > @now
+  AND (m.environment_id IS NULL OR EXISTS (
+    SELECT 1 FROM environments e WHERE e.id = m.environment_id AND e.project_id = m.project_id AND e.deleted_at IS NULL))
+  AND (CAST(@after_set AS INTEGER) = 0 OR m.created_at < @after_created_at OR (m.created_at = @after_created_at AND m.id < @after_id))
+  AND (CASE WHEN CAST(@member_id AS TEXT) <> '' THEN m.allowance_id IS NOT NULL AND m.created_by = @member_id
+    ELSE (m.environment_tier = 'development' AND CAST(@development AS INTEGER) = 1)
+      OR (m.environment_tier = 'staging' AND CAST(@staging AS INTEGER) = 1)
+      OR (m.environment_tier = 'production' AND CAST(@production AS INTEGER) = 1) END)
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT @page_size;
 
 -- name: StagedMoveRecord :one
 -- What a staged move's handover checks the read against: its staged

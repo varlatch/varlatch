@@ -939,53 +939,48 @@ type MovePage struct {
 	AfterID        string
 }
 
+// MoveVisibility is which moves a reader of the list may see: with
+// MemberID set, only the moves that identity planned through an import
+// allowance; otherwise the moves of the tiers in Tiers.
+type MoveVisibility struct {
+	MemberID string
+	Tiers    map[string]bool
+}
+
 // ListMoves is one page of a Project's moves whose records live (not
 // expired, and once handed over, their environment not deleted), newest
-// first by (created_at, id), of those keep says the reader may see; and
-// whether more follow the page. Both filters apply before the page is cut,
-// so a page holds Limit moves whenever that many follow.
-func ListMoves(ctx context.Context, db query.DBTX, organizationID, projectID string, now int64, page MovePage, keep func(query.SyncMoveRow) bool) ([]Move, bool, error) {
-	q := query.New(db)
-	params := query.ProjectMovesParams{OrganizationID: organizationID, ProjectID: projectID, Now: now}
+// first by (created_at, id), of those see allows; and whether more follow
+// the page. Every filter is the query's, applied before the page is cut,
+// and the query reads at most Limit+1 rows whatever the Project holds.
+func ListMoves(ctx context.Context, db query.DBTX, organizationID, projectID string, now int64, page MovePage, see MoveVisibility) ([]Move, bool, error) {
+	flag := func(tier string) int64 {
+		if see.MemberID == "" && see.Tiers[tier] {
+			return 1
+		}
+		return 0
+	}
+	params := query.ProjectMovesParams{OrganizationID: organizationID, ProjectID: projectID, Now: now, MemberID: see.MemberID,
+		Development: flag("development"), Staging: flag("staging"), Production: flag("production"), PageSize: int64(page.Limit) + 1}
 	if page.After {
 		params.AfterSet, params.AfterCreatedAt, params.AfterID = 1, page.AfterCreatedAt, page.AfterID
 	}
-	rows, err := q.ProjectMoves(ctx, params)
+	rows, err := query.New(db).ProjectMoves(ctx, params)
 	if err != nil {
 		return nil, false, err
 	}
-	var envIDs []string
-	for _, r := range rows {
-		if r.EnvironmentID.Valid {
-			envIDs = append(envIDs, r.EnvironmentID.String)
-		}
+	more := len(rows) > page.Limit
+	if more {
+		rows = rows[:page.Limit]
 	}
-	live := map[string]bool{}
-	if len(envIDs) > 0 {
-		envs, err := q.LiveEnvironmentsOf(ctx, query.LiveEnvironmentsOfParams{ProjectID: projectID, Ids: envIDs})
-		if err != nil {
-			return nil, false, err
-		}
-		for _, id := range envs {
-			live[id] = true
-		}
-	}
-	out := []Move{}
+	out := make([]Move, 0, len(rows))
 	for _, r := range rows {
-		row := query.SyncMoveRow(r)
-		if row.EnvironmentID.Valid && !live[row.EnvironmentID.String] || !keep(row) {
-			continue
-		}
-		if len(out) == page.Limit {
-			return out, true, nil
-		}
-		m := Move{Row: row}
-		if err := json.Unmarshal([]byte(row.Plan), &m.Plan); err != nil {
+		m := Move{Row: query.SyncMoveRow(r)}
+		if err := json.Unmarshal([]byte(m.Row.Plan), &m.Plan); err != nil {
 			return nil, false, err
 		}
 		out = append(out, m)
 	}
-	return out, false, nil
+	return out, more, nil
 }
 
 // authorityReason is permission-lost when the requester no longer holds

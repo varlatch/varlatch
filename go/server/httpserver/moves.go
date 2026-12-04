@@ -12,7 +12,6 @@ import (
 	"github.com/varlatch/varlatch/go/server/api"
 	"github.com/varlatch/varlatch/go/server/auth"
 	"github.com/varlatch/varlatch/go/server/authz"
-	"github.com/varlatch/varlatch/go/server/db/query"
 	"github.com/varlatch/varlatch/go/server/domainerr"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
 	"github.com/varlatch/varlatch/go/server/security"
@@ -269,13 +268,11 @@ func (o *operations) ListMoves(ctx context.Context, _ api.ListMovesRequestObject
 		}
 		page.After = true
 	}
-	me := p.p.Identity.ID
-	moves, more, err := syncs.ListMoves(ctx, o.s.opts.Auth.Store().Reader(), p.org.ID, p.project.ID, o.s.opts.Now().UnixMicro(), page, func(row query.SyncMoveRow) bool {
-		if admin {
-			return tiers[row.EnvironmentTier]
-		}
-		return row.AllowanceID.Valid && row.CreatedBy == me
-	})
+	see := syncs.MoveVisibility{Tiers: tiers}
+	if !admin {
+		see.MemberID = p.p.Identity.ID
+	}
+	moves, more, err := syncs.ListMoves(ctx, o.s.opts.Auth.Store().Reader(), p.org.ID, p.project.ID, o.s.opts.Now().UnixMicro(), page, see)
 	if err != nil {
 		return nil, err
 	}

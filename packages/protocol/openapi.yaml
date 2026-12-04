@@ -766,20 +766,33 @@ paths:
         and always a step-up approval with a passkey (operation
         sync.move.handover), whose summary names the Secrets moved in, the
         Sync Target the move leaves pushing to the application, and who
-        could reveal, use or sync the moved Secrets. When the application,
-        its Connection, a permission, the allowance, the Contract or that
-        audience changed since the plan or the approval, nothing is
-        created: the move is invalidated, its approval closed, and the
-        answer is MOVE_CHANGED with `details.reason` (`project-removed`,
-        `permission-lost`, `allowance-ended`, `audience-changed`,
-        `connection-changed`, `environment-name-taken`,
-        `destination-claimed`, `coolify-version-changed`,
-        `contract-changed` or `rows-changed`); plan the move again. A read
-        that fails changes nothing (VALIDATION_FAILED, `details.reason`
-        `platform-read-failed` or `unsupported-version`), and the
-        approval can be used again until it expires. A move another
-        request already handed over or invalidated is STATE_CHANGED with
-        `details.reason` `move-not-staged`.
+        could reveal, use or sync the moved Secrets (with the
+        Organization's Security Control modes). The outcomes are three.
+        Refused before the read (nothing written, nothing sent to
+        Coolify, the move still staged, the approval usable again until it
+        expires): what the checks before the read find no longer holds,
+        with that check's own error, such as EXPIRED or CONSUMED (the
+        allowance revoked, expired or used), ALLOWANCE_AUDIENCE_CHANGED,
+        PERMISSION_DENIED, VALIDATION_FAILED (the environment's name
+        taken), RESOURCE_NOT_FOUND, ORGANIZATION_FROZEN or
+        APPROVAL_INVALID. A read that fails changes nothing either
+        (VALIDATION_FAILED, `details.reason` `platform-read-failed` or
+        `unsupported-version`), nor does an approval that expires before
+        the final write (APPROVAL_INVALID); the one record such a request
+        can leave is the outbound policy's own `outbound.refused` audit
+        event, when it refused a connection to the platform. Invalidated
+        (committed): when the application, its Connection, a permission,
+        the allowance, the Contract or that audience changed since the
+        plan or the approval and the change is found during or after the
+        read, nothing is created: the move is invalidated at a new
+        version, its approval closed, and the answer is MOVE_CHANGED with
+        `details.reason` (`project-removed`, `permission-lost`,
+        `allowance-ended`, `audience-changed`, `connection-changed`,
+        `environment-name-taken`, `destination-claimed`,
+        `coolify-version-changed`, `contract-changed` or `rows-changed`);
+        plan the move again. Published: 200 with the adopted move. A move
+        another request already handed over or invalidated is
+        STATE_CHANGED with `details.reason` `move-not-staged`.
       parameters:
         - $ref: "#/components/parameters/org"
         - $ref: "#/components/parameters/project"

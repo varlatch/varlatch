@@ -13,7 +13,6 @@ import (
 
 	vsync "github.com/varlatch/varlatch/go/lib/sync"
 	"github.com/varlatch/varlatch/go/server/auth"
-	"github.com/varlatch/varlatch/go/server/db/query"
 	"github.com/varlatch/varlatch/go/server/freeze"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
 	"github.com/varlatch/varlatch/go/server/security"
@@ -626,31 +625,33 @@ func TestAFreezeWaitsForAHandoversRead(t *testing.T) {
 }
 
 // The list: newest first, the same projection as a read, nothing of a
-// move whose environment is gone, and what keep refuses left out; a page
-// at a time, the filters applied before the page is cut.
+// move whose environment is gone and nothing the reader may not see; a
+// page at a time, every filter applied in the query before the page is
+// cut, and never more than a page and one row read, however many moves
+// the Project holds.
 func TestListMoves(t *testing.T) {
 	m := planned(t, false)
 	wd := m.wd
 	ctx := context.Background()
-	var ids []string // newest first
+	var ids []string
 	for range 2 {
 		out, err := wd.plan("alice", m.connectionID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		id, _ := out.Get("id")
-		ids = append([]string{id.(string)}, ids...)
+		ids = append(ids, id.(string))
 	}
 	ids = append(ids, m.moveID)
 	// One creation time for all three: the id orders them then.
 	wd.exec(`UPDATE sync_moves SET created_at = 1000`)
 	slices.Sort(ids)
-	slices.Reverse(ids)
-	all := func(query.SyncMoveRow) bool { return true }
+	slices.Reverse(ids) // newest first
+	production := syncs.MoveVisibility{Tiers: map[string]bool{"production": true}}
 	now := time.Now().UnixMicro()
-	list := func(page syncs.MovePage, keep func(query.SyncMoveRow) bool) ([]string, bool) {
+	list := func(page syncs.MovePage, see syncs.MoveVisibility) ([]string, bool) {
 		t.Helper()
-		got, more, err := syncs.ListMoves(ctx, wd.store.Reader(), wd.org.ID, moveProject, now, page, keep)
+		got, more, err := syncs.ListMoves(ctx, wd.store.Reader(), wd.org.ID, moveProject, now, page, see)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -664,14 +665,14 @@ func TestListMoves(t *testing.T) {
 		}
 		return out, more
 	}
-	if got, more := list(syncs.MovePage{Limit: 100}, all); !slices.Equal(got, ids) || more {
+	if got, more := list(syncs.MovePage{Limit: 100}, production); !slices.Equal(got, ids) || more {
 		t.Fatalf("list %v %v, want %v", got, more, ids)
 	}
 	// Pages of one, each after the last.
 	var paged []string
 	page := syncs.MovePage{Limit: 1}
 	for {
-		got, more := list(page, all)
+		got, more := list(page, production)
 		paged = append(paged, got...)
 		if !more {
 			break
@@ -681,28 +682,101 @@ func TestListMoves(t *testing.T) {
 	if !slices.Equal(paged, ids) {
 		t.Fatalf("paged %v, want %v", paged, ids)
 	}
-	// keep applies before the page is cut: the first page of one skips the
-	// newest, hidden, and says no more follow after the last visible one.
-	hidden := func(r query.SyncMoveRow) bool { return r.ID != ids[0] && r.ID != ids[2] }
-	if got, more := list(syncs.MovePage{Limit: 1}, hidden); !slices.Equal(got, ids[1:2]) || more {
+	// Visibility applies before the page is cut: with the newest and the
+	// oldest at a tier the reader does not see, the first page of one is
+	// the middle move, and no more follow it.
+	wd.exec(`UPDATE sync_moves SET environment_tier = 'staging' WHERE id IN (?, ?)`, ids[0], ids[2])
+	if got, more := list(syncs.MovePage{Limit: 1}, production); !slices.Equal(got, ids[1:2]) || more {
 		t.Fatalf("filtered page %v %v", got, more)
 	}
-	// Handed over and its environment deleted: no longer listed, before the
-	// page is cut too.
+	if got, _ := list(syncs.MovePage{Limit: 100}, syncs.MoveVisibility{}); len(got) != 0 {
+		t.Fatalf("no tier: %v", got)
+	}
+	// A member sees only the moves they planned through an allowance.
+	if got, _ := list(syncs.MovePage{Limit: 100}, syncs.MoveVisibility{MemberID: "idn_a", Tiers: map[string]bool{"production": true, "staging": true}}); len(got) != 0 {
+		t.Fatalf("a member sees moves planned without an allowance: %v", got)
+	}
+	wd.exec(`UPDATE sync_moves SET environment_tier = 'production'`)
+
+	// Handed over, then 40,000 more handed-over moves with its environment
+	// (more than SQLite's bound on a statement's variables): a page of one
+	// is read without error.
 	approval := m.askHandover(t)
 	out, err := wd.handover(m.planner, m.moveID, &approval)
 	if err != nil {
 		t.Fatal(err)
 	}
 	envID, _ := out.Get("environmentId")
+	var cols []string
+	rows, err := wd.store.Reader().Query(`SELECT name FROM pragma_table_info('sync_moves') WHERE name NOT IN ('id', 'created_at')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		cols = append(cols, c)
+	}
+	rows.Close()
+	const bulk = 40000
+	list2 := strings.Join(cols, ", ")
+	wd.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO sync_moves (id, created_at, `+list2+`) SELECT printf('smv_bulk_%06d', i), 500, `+list2+` FROM n, sync_moves WHERE sync_moves.id = ?`, bulk, m.moveID)
+	if got, more := list(syncs.MovePage{Limit: 1}, production); len(got) != 1 || got[0] != ids[0] || !more {
+		t.Fatalf("first page of many %v %v", got, more)
+	}
+	got, more := list(syncs.MovePage{Limit: 2, After: true, AfterCreatedAt: 1000, AfterID: ids[2]}, production)
+	if !slices.Equal(got, []string{"smv_bulk_040000", "smv_bulk_039999"}) || !more {
+		t.Fatalf("a page into the many %v %v", got, more)
+	}
+	// Its environment deleted: none of them is listed, filtered in the query.
 	wd.exec(`UPDATE environments SET deleted_at = 1 WHERE id = ?`, envID)
-	if got, _ := list(syncs.MovePage{Limit: 100}, all); slices.Contains(got, m.moveID) || len(got) != 2 {
-		t.Fatalf("after the environment's deletion %v", got)
+	if got, more := list(syncs.MovePage{Limit: 100}, production); len(got) != 2 || slices.Contains(got, m.moveID) || more {
+		t.Fatalf("after the environment's deletion %v %v", got, more)
 	}
 	// Expired moves are not listed.
-	got, _, err := syncs.ListMoves(ctx, wd.store.Reader(), wd.org.ID, moveProject, time.Now().Add(syncs.MoveLifetime+time.Minute).UnixMicro(), syncs.MovePage{Limit: 100}, all)
-	if err != nil || len(got) != 0 {
-		t.Fatalf("expired %v, %v", got, err)
+	expired, _, err := syncs.ListMoves(ctx, wd.store.Reader(), wd.org.ID, moveProject, time.Now().Add(syncs.MoveLifetime+time.Minute).UnixMicro(), syncs.MovePage{Limit: 100}, production)
+	if err != nil || len(expired) != 0 {
+		t.Fatalf("expired %v, %v", expired, err)
+	}
+}
+
+// A member's list holds the moves they planned through an allowance, and
+// none of an admin's; an admin's holds both.
+func TestAMembersListHoldsTheirOwnMoves(t *testing.T) {
+	m := planned(t, true)
+	wd := m.wd
+	admins, err := wd.plan("alice", m.connectionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminsID, _ := admins.Get("id")
+	all := map[string]bool{"development": true, "staging": true, "production": true}
+	ids := func(see syncs.MoveVisibility) []string {
+		t.Helper()
+		got, _, err := syncs.ListMoves(context.Background(), wd.store.Reader(), wd.org.ID, moveProject, time.Now().UnixMicro(), syncs.MovePage{Limit: 100}, see)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, mv := range got {
+			out = append(out, mv.Row.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got := ids(syncs.MoveVisibility{MemberID: "idn_c", Tiers: all}); !slices.Equal(got, []string{m.moveID}) {
+		t.Fatalf("carol sees %v", got)
+	}
+	if got := ids(syncs.MoveVisibility{MemberID: "idn_b"}); len(got) != 0 {
+		t.Fatalf("bob sees %v", got)
+	}
+	want := []string{m.moveID, adminsID.(string)}
+	slices.Sort(want)
+	if got := ids(syncs.MoveVisibility{Tiers: all}); !slices.Equal(got, want) {
+		t.Fatalf("an admin sees %v", got)
 	}
 }
 
@@ -960,7 +1034,8 @@ func TestTheVersionShownIsItsNumbers(t *testing.T) {
 	if n := wd.count(`SELECT count(*) FROM audit_events WHERE event_type IN ('sync.move_planned', 'sync.move_handover') AND metadata LIKE '%"coolifyVersion":"4.7.10"%'`); n != 3 {
 		t.Fatalf("%d events with the version's numbers", n)
 	}
-	got, _, err := syncs.ListMoves(context.Background(), wd.store.Reader(), wd.org.ID, moveProject, time.Now().UnixMicro(), syncs.MovePage{Limit: 100}, func(query.SyncMoveRow) bool { return true })
+	got, _, err := syncs.ListMoves(context.Background(), wd.store.Reader(), wd.org.ID, moveProject, time.Now().UnixMicro(), syncs.MovePage{Limit: 100},
+		syncs.MoveVisibility{Tiers: map[string]bool{"production": true}})
 	if err != nil {
 		t.Fatal(err)
 	}
