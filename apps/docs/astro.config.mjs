@@ -77,6 +77,7 @@ export default defineConfig({
               ],
             },
             { label: "Integrations (GitHub, Coolify, Convex)", slug: "reference/integrations" },
+            { label: "Moving a Coolify app in", slug: "move-an-app-in" },
             { label: "Checking sync drift", slug: "reference/sync-check" },
             { label: "Scripting the CLI", slug: "reference/scripting" },
             { label: "Removing Varlatch", slug: "reference/uninstall" },

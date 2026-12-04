@@ -193,6 +193,15 @@ Then, in Coolify:
    repair then writes every value again instead of fixing only what
    changed, `varlatch sync check` reports those values as not compared,
    and a service's compose file cannot be checked (below).
+   [Moving an application in](../move-an-app-in.md) needs it, on a token
+   of a team admin or owner: it takes over only the values Coolify shows.
+   Without it, the plan lists each variable as "withheld from this
+   token" and takes none of them over; when no other variable qualifies,
+   the plan stops with "Nothing in this application can be moved in"
+   (`VALIDATION_FAILED`, reason `nothing-to-adopt`). A token without
+   **Read** stops the plan before that, saying the token lacks a
+   permission (reason `platform-read-failed`, read reason
+   `ability-denied`).
 
 A Coolify token reaches every application and service of its team, so one
 connection per instance is the honest unit. Create a token for Varlatch
@@ -296,11 +305,13 @@ periodic repair (within six hours). Services do not take this option.
 
 ### Letting a member move an application in
 
-Moving an existing Coolify application into a new environment reads its
-variables with the connection's credential and makes the people who can
-read that environment able to read them. An admin can plan a move
-directly. A member can plan one only through an **import allowance**: an
-admin's approval of one exact move, used once.
+[Moving an existing Coolify application](../move-an-app-in.md) into a new
+environment reads its variables with the connection's credential and
+makes the people who can read that environment able to read them. An
+admin can plan a move directly. A member can plan one only through an
+**import allowance**: an admin's approval of one exact move, used once.
+The guide shows the steps in the dashboard; this section has the rules
+and the API.
 
 An import allowance names the connection, the application, the project,
 and the new environment's name and tier. Only an organization admin can
@@ -323,17 +334,27 @@ Before the application is read, and again before the plan is staged,
 Varlatch checks that the allowance exists in this project, is not
 revoked, expired or used, and that the list of who could read the values
 is not wider than the one approved. A grant, a role or a member added
-since, a new kind of access for someone already on the list, or a
-Tailnet requirement the approval counted on removed or changed makes it
-wider: the plan is refused with `ALLOWANCE_AUDIENCE_CHANGED`, and an
-admin creates a new allowance. A narrower list is accepted, including
-access that a further Tailnet requirement now conditions.
+since, a new kind of access for someone already on the list, a
+Tailnet requirement the approval counted on removed or changed, or a
+security control set to a looser mode makes it wider: the plan is
+refused with `ALLOWANCE_AUDIENCE_CHANGED`, and an admin creates a new
+allowance. A narrower list is accepted, including access that a further
+Tailnet requirement now conditions. Planning does not use the allowance.
 
-An allowance expires 30 days after it is created. Admins list a
-project's allowances (with each identity on the list) and a connection's,
-and revoke one that is not used yet; a member holding `config.sync.import`
-lists the project's, with counts only. A member can read back the moves
-they planned through an allowance.
+The handover (`POST .../moves/{move}/handover`) checks the allowance and
+the list again: before it reads the application, where a change refuses
+it with the same errors and leaves the move planned, and in the write
+after the read, where a change invalidates the move (`MOVE_CHANGED`,
+reason `allowance-ended` or `audience-changed`). A handover that goes
+through uses the allowance up, first, before it creates anything.
+
+An allowance expires 30 days after it is created and is never extended.
+Admins list a project's allowances (with each identity on the list) and
+a connection's, and revoke one that is not used yet; a member holding
+`config.sync.import` lists the project's, with counts only. A member
+lists and reads back the moves they planned through an allowance, hands
+them over, discards them, and undoes them while the move's integration
+is still the one the move created.
 
 `config.sync.import` is in the admin role and implies nothing else: it
 does not let anyone manage connections or integrations, read values, or

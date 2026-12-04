@@ -368,6 +368,24 @@ fixes.
   card lists both among the integration's options. Shown only by a server
   that takes them.
 
+### Documentation
+
+- New guide, [Move a Coolify app into Varlatch](docs/move-an-app-in.md):
+  what a move reads and never does in Coolify, which variables it takes
+  over and why others stay (default-form, runtime-only and build-only
+  variables included), who may move an app, planning, reviewing who could
+  reach the moved Secrets, the passkey approval and the three outcomes of
+  a handover, what the integration does afterwards, Undo and its report,
+  removing the environment, discarding, import allowances, and the 30 days
+  records live. It is linked from the overview, the start page and the
+  docs site's sidebar.
+- [Integrations](docs/reference/integrations.md): the Coolify token steps
+  say that moving an app in needs **Read sensitive**, on a team admin's or
+  owner's token, and what a plan says without it; the import allowance
+  rules cover the handover, which checks the allowance again and uses it
+  up. [Security controls](docs/reference/security-controls.md) lists the
+  two move approvals among those every mode asks for.
+
 ## 0.56.0 (2026-12-03)
 
 Invite someone straight into groups and teams: they join them when they

@@ -62,4 +62,5 @@ Installation (your varlatchd server)
 - **Self-host a server:** [Install Varlatch](self-hosting.md) (or [Docker and Coolify](self-hosting/docker-and-coolify.md)).
 - **Invited to a team:** [Join a team](join-a-team.md).
 - **Connect a repository:** [Connect a project](set-up-a-project.md) or [Set up with a coding agent](set-up-with-an-agent.md).
+- **Move an app already running on Coolify:** [Move a Coolify app into Varlatch](move-an-app-in.md).
 - **Full terminology & security model:** [Glossary](../CONTEXT.md) and [Threat model](THREAT-MODEL.md).
