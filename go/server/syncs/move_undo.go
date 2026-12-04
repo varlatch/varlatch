@@ -29,11 +29,14 @@ import (
 // Undo of an adopted move revokes its Sync Target first (the revocation
 // fences a push in progress and never deletes what Coolify holds), then,
 // one write job per imported item, deletes the item only while its current
-// version is still the one the move wrote (an item edited since is kept
-// and reported), then marks the move undone. Its answer reports, per name,
-// what Varlatch recorded since the handover: the push attempts and the
-// last outcome the Target's ledger confirms (confirmed, failed, or unknown
-// for an attempt with no confirmed outcome); never what Coolify holds. When
+// version is still the one the move wrote and no other live Target can
+// consume it (an item edited since, or one another Target of the
+// environment or of one derived from it maps, is kept and reported, so
+// Undo never causes a remote delete), then marks the move undone. Its
+// answer reports, per name, what Varlatch recorded since the handover: the
+// push attempts and the last outcome the Target's ledger records for the
+// last of them (confirmed, failed, or unknown for an attempt with no
+// outcome recorded by its own run); never what Coolify holds. When
 // the environment holds nothing but what the move wrote, the answer offers
 // to remove it, which is a separate request that checks again, in the job
 // that removes it.
@@ -53,8 +56,14 @@ import (
 // The outcomes of an imported item in an Undo.
 const (
 	itemRemoved = "removed" // deleted by this Undo
-	itemKept    = "kept"    // edited since the handover: kept
+	itemKept    = "kept"    // kept, for a reason below
 	itemAbsent  = "absent"  // no live value any more (deleted since)
+)
+
+// Why an imported item was kept.
+const (
+	keptEdited = "edited"                   // its current version is not the move's
+	keptInUse  = "in-use-by-another-target" // another live Target can consume it
 )
 
 // The last outcome the ledger confirms for a name attempted since the
@@ -236,8 +245,35 @@ func sameTarget(t query.MovedTargetRow, row query.SyncMoveRow, b moveBinding) (b
 // undoItem is one imported item in an Undo's report.
 type undoItem struct {
 	name, value string
+	reason      string // why a kept item was kept
 	attempts    int
 	last        string // "" when nothing was attempted
+}
+
+// mapsItem is whether a Target's stored mapping can consume an item: a
+// wildcard that does not exclude it, or an explicit item of that name. A
+// mapping that does not parse can consume anything.
+func mapsItem(stored, name string) bool {
+	m, err := ParseMapping(stored)
+	if err != nil {
+		return true
+	}
+	if m.Wildcard {
+		return !slices.Contains(m.Exclude, name)
+	}
+	return slices.ContainsFunc(m.Items, func(it MappingItem) bool { return it.Name == name })
+}
+
+// consumedElsewhere is whether a live Target other than the move's, of the
+// move's environment or of one derived from it, can consume the item:
+// deleting it would let that Target's next run delete it in Coolify (with
+// removeOrphans on now or later), so Undo keeps it.
+func consumedElsewhere(ctx context.Context, q *query.Queries, row query.SyncMoveRow, name string) (bool, error) {
+	others, err := q.OtherLiveTargetsReaching(ctx, query.OtherLiveTargetsReachingParams{TargetID: row.TargetID.String, EnvironmentID: row.EnvironmentID.String})
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(others, func(t query.OtherLiveTargetsReachingRow) bool { return mapsItem(t.Mapping, name) }), nil
 }
 
 // UndoMove undoes an adopted move: the revoking job (the checks, the
@@ -346,7 +382,8 @@ func (s *Service) UndoMove(ctx context.Context, req Request, org authz.Organizat
 	}
 
 	// 2. One job per imported item, in name order: deleted only while its
-	// current version is the one the move wrote.
+	// current version is the one the move wrote and no other live Target
+	// can consume it.
 	names := make([]string, 0, len(rec.imported))
 	for n := range rec.imported {
 		names = append(names, n)
@@ -379,7 +416,13 @@ func (s *Service) UndoMove(ctx context.Context, req Request, org authz.Organizat
 				return err
 			}
 			if !live.Valid || live.String != rec.imported[name] {
-				item.value = itemKept
+				item.value, item.reason = itemKept, keptEdited
+				return nil
+			}
+			if elsewhere, err := consumedElsewhere(ctx, q, row, name); err != nil {
+				return err
+			} else if elsewhere {
+				item.value, item.reason = itemKept, keptInUse
 				return nil
 			}
 			n, err := q.DeleteImportedValue(ctx, query.DeleteImportedValueParams{
@@ -390,7 +433,7 @@ func (s *Service) UndoMove(ctx context.Context, req Request, org authz.Organizat
 				return err
 			}
 			if n != 1 {
-				item.value = itemKept
+				item.value, item.reason = itemKept, keptEdited
 				return nil
 			}
 			item.value = itemRemoved
@@ -445,6 +488,9 @@ func (s *Service) UndoMove(ctx context.Context, req Request, org authz.Organizat
 		by := map[string][]string{}
 		for _, it := range items {
 			by[it.value] = append(by[it.value], it.name)
+			if it.reason == keptInUse {
+				by[keptInUse] = append(by[keptInUse], it.name)
+			}
 		}
 		ev := moveEvents{connectionID: row.ConnectionID, in: MoveInput{ProjectID: projectID, AllowanceID: row.AllowanceID.String}}
 		if _, err := audit.Record(ctx, tx, audit.Event{
@@ -454,6 +500,7 @@ func (s *Service) UndoMove(ctx context.Context, req Request, org authz.Organizat
 				{Key: "environmentId", Value: envID}, {Key: "targetId", Value: row.TargetID.String},
 				{Key: "removed", Value: len(by[itemRemoved])}, {Key: "removedNames", Value: strings.Join(by[itemRemoved], ",")},
 				{Key: "kept", Value: len(by[itemKept])}, {Key: "keptNames", Value: strings.Join(by[itemKept], ",")},
+				{Key: "keptInUseNames", Value: strings.Join(by[keptInUse], ",")},
 				{Key: "absent", Value: len(by[itemAbsent])}, {Key: "absentNames", Value: strings.Join(by[itemAbsent], ",")},
 				{Key: "environmentRemovable", Value: removable}, {Key: "delegated", Value: who.delegated},
 				{Key: "version", Value: row.Version + 1},
@@ -470,11 +517,14 @@ func (s *Service) UndoMove(ctx context.Context, req Request, org authz.Organizat
 	}
 	list := make([]any, 0, len(items))
 	for _, it := range items {
-		var last any
+		var last, reason any
 		if it.last != "" {
 			last = it.last
 		}
-		list = append(list, jsvalue.Object{{Key: "name", Value: it.name}, {Key: "value", Value: it.value},
+		if it.reason != "" {
+			reason = it.reason
+		}
+		list = append(list, jsvalue.Object{{Key: "name", Value: it.name}, {Key: "value", Value: it.value}, {Key: "reason", Value: reason},
 			{Key: "attempts", Value: it.attempts}, {Key: "lastOutcome", Value: last}})
 	}
 	return jsvalue.Object{
@@ -486,10 +536,13 @@ func (s *Service) UndoMove(ctx context.Context, req Request, org authz.Organizat
 
 // pushReport fills each item's push report from what Varlatch recorded
 // since the handover: the move's Target's push attempts that named it
-// (sync.push_attempted), and the last outcome its ledger confirms after
-// the last of them. A name with no ledger entry written in or after the
-// run of its last attempt, or with one still at its intent, is unknown:
-// Coolify may or may not have applied it.
+// (sync.push_attempted), and the outcome its ledger records for the last
+// of them. Only an entry the attempt's own run recorded (its generation;
+// a run's destination is fixed for its whole run) is that attempt's
+// outcome. Any other is unknown: an entry still at its intent, none, or
+// one a later run recorded, such as a read-back after the Target was
+// pointed elsewhere, which confirms nothing about the attempt; Coolify may
+// or may not have applied it.
 func pushReport(ctx context.Context, db query.DBTX, row query.SyncMoveRow, items []undoItem) error {
 	q := query.New(db)
 	events, err := q.TargetPushAttempts(ctx, query.TargetPushAttemptsParams{OrganizationID: sql.NullString{String: row.OrganizationID, Valid: true}, Since: row.CreatedAt, TargetID: row.TargetID.String})
@@ -541,7 +594,7 @@ func pushReport(ctx context.Context, db query.DBTX, row query.SyncMoveRow, items
 		}
 		l, ok := entries[it.name]
 		switch {
-		case !ok || l.Generation < lastGen[it.name]:
+		case !ok || l.Generation != lastGen[it.name]:
 			it.last = pushUnknown
 		case l.State == "written" || l.State == "tombstone":
 			it.last = pushConfirmed
@@ -557,7 +610,11 @@ func pushReport(ctx context.Context, db query.DBTX, row query.SyncMoveRow, items
 // heldBeyond is what the move's environment holds beyond what the move
 // wrote, "" for nothing: a value the move did not write ("values"), a
 // Target other than the move's or the move's still live ("targets"), a
-// live derived environment ("derived-environments").
+// live derived environment ("derived-environments"), and what removing it
+// would revoke or forget besides: an unrevoked capability
+// ("capabilities"), an OAuth connection of one of its values
+// ("oauth-connections"), a pending entry link ("entry-links"). The move
+// creates none of these, so each was made after the handover.
 func heldBeyond(ctx context.Context, db query.DBTX, row query.SyncMoveRow, imported map[string]string) (string, error) {
 	q := query.New(db)
 	envID := row.EnvironmentID.String
@@ -587,14 +644,27 @@ func heldBeyond(ctx context.Context, db query.DBTX, row query.SyncMoveRow, impor
 	if len(children) > 0 {
 		return "derived-environments", nil
 	}
+	bound, err := q.EnvironmentBindings(ctx, envID)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case bound.Capabilities > 0:
+		return "capabilities", nil
+	case bound.OauthConnections > 0:
+		return "oauth-connections", nil
+	case bound.EntryLinks > 0:
+		return "entry-links", nil
+	}
 	return "", nil
 }
 
 // RemoveMoveEnvironment removes the environment an undone move created,
 // when it holds nothing but what the move wrote: checked first, then
-// again in the job that removes it, so a value, a Target or a derived
-// environment that appeared since is never removed (the environment is
-// kept, STATE_CHANGED). The permissions are an admin's Undo with
+// again in the job that removes it, so a value, a Target, a derived
+// environment, or a capability, OAuth connection or entry link that
+// appeared since is never removed or revoked (the environment is kept,
+// STATE_CHANGED; heldBeyond). The permissions are an admin's Undo with
 // project.manage, or the delegated Undo's.
 func (s *Service) RemoveMoveEnvironment(ctx context.Context, req Request, org authz.Organization, projectID, moveID string) ([]auth.PendingReport, error) {
 	actor := req.Principal.Identity.ID

@@ -205,6 +205,58 @@ func TestTheMoveRoutes(t *testing.T) {
 	if rec := call("alice", "POST", moves+"/"+id+"/discard", ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "move-not-discardable") {
 		t.Fatalf("discard again: %d %s", rec.Code, rec.Body)
 	}
+
+	// Undo's own permissions: config.sync.manage on the Organization and
+	// config.value.write on the move's environment, without project.manage
+	// or config.sync.import. Bob holds config.sync.manage; the second move
+	// is made to look handed over, into an environment of its own.
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if err := store.Write(context.Background(), func(tx *storage.Tx) error { _, err := tx.ExecContext(context.Background(), q, args...); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secondID := second["id"].(string)
+	var orgID, projectID, bobID string
+	if err := store.Reader().QueryRow(`SELECT organization_id, project_id, (SELECT id FROM identities WHERE name = 'bob') FROM sync_moves WHERE id = ?`, secondID).
+		Scan(&orgID, &projectID, &bobID); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO environments (id, project_id, name, kind, tier, created_at) VALUES ('env_moved', ?, 'moved', 'shared', 'production', 1)`, projectID)
+	exec(`INSERT INTO sync_targets (id, organization_id, project_id, environment_id, connection_id, destination, canonical_destination, mapping, created_at)
+		SELECT 'snt_moved', organization_id, project_id, 'env_moved', connection_id, '{"applicationUuid":"`+app+`"}', canonical_destination, '{"kind":"explicit","items":[]}', 1 FROM sync_moves WHERE id = ?`, secondID)
+	exec(`UPDATE sync_moves SET state = 'adopted', version = 2, environment_id = 'env_moved', target_id = 'snt_moved', imported_versions = '{}' WHERE id = ?`, secondID)
+	// Without the environment's write: refused, nothing revoked.
+	for _, verb := range []string{"undo", "remove-environment"} {
+		if rec := call("bob", "POST", moves+"/"+secondID+"/"+verb, ""); rec.Code != http.StatusForbidden {
+			t.Fatalf("bob's %s without the environment: %d %s", verb, rec.Code, rec.Body)
+		}
+	}
+	exec(`INSERT INTO grants (id, organization_id, subject_identity_id, scope, actions) VALUES ('grt_bob_write', ?, ?, ?, '["config.value.write"]')`,
+		orgID, bobID, `{"kind":"environments","projectId":"`+projectID+`","selector":{"kind":"environments","environmentIds":["env_moved"]}}`)
+	// Undo with exactly those: 200, never cached; the plan's permissions
+	// are not asked for, and discard still needs them.
+	if rec := call("bob", "POST", moves+"/"+secondID+"/discard", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("bob's discard: %d %s", rec.Code, rec.Body)
+	}
+	rec = call("bob", "POST", moves+"/"+secondID+"/undo", "")
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Body.String(), `"state":"undone"`) ||
+		!strings.Contains(rec.Body.String(), `"environmentRemovable":true`) {
+		t.Fatalf("bob's undo: %d %s", rec.Code, rec.Body)
+	}
+	// Removing the environment also needs project.manage.
+	if rec := call("bob", "POST", moves+"/"+secondID+"/remove-environment", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("bob's removal without project.manage: %d %s", rec.Code, rec.Body)
+	}
+	exec(`INSERT INTO grants (id, organization_id, subject_identity_id, scope, actions) VALUES ('grt_bob_manage', ?, ?, ?, '["project.manage"]')`,
+		orgID, bobID, `{"kind":"project","projectId":"`+projectID+`"}`)
+	if rec := call("bob", "POST", moves+"/"+secondID+"/remove-environment", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("bob's removal: %d %s", rec.Code, rec.Body)
+	}
+	var removed int
+	if err := store.Reader().QueryRow(`SELECT count(*) FROM environments WHERE id = 'env_moved' AND deleted_at IS NOT NULL`).Scan(&removed); err != nil || removed != 1 {
+		t.Fatalf("the environment is not removed: %d %v", removed, err)
+	}
 	if len(coolify.requests()) != before {
 		t.Fatalf("requests %v", coolify.requests())
 	}

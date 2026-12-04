@@ -588,6 +588,29 @@ func (q *Queries) DueTargets(ctx context.Context, arg DueTargetsParams) ([]strin
 	return items, nil
 }
 
+const environmentBindings = `-- name: EnvironmentBindings :one
+SELECT
+  (SELECT count(*) FROM capabilities c WHERE c.environment_id = ?1 AND c.revoked_at IS NULL) AS capabilities,
+  (SELECT count(*) FROM oauth_connections o JOIN env_values v ON v.id = o.value_id WHERE v.environment_id = ?1) AS oauth_connections,
+  (SELECT count(*) FROM entry_links l WHERE l.environment_id = ?1 AND l.status = 'pending') AS entry_links
+`
+
+type EnvironmentBindingsRow struct {
+	Capabilities     int64
+	OauthConnections int64
+	EntryLinks       int64
+}
+
+// What removing an environment would revoke or forget beyond its values
+// and Targets: its unrevoked capabilities, its values' OAuth connections
+// and its pending entry links.
+func (q *Queries) EnvironmentBindings(ctx context.Context, environmentID string) (EnvironmentBindingsRow, error) {
+	row := q.db.QueryRowContext(ctx, environmentBindings, environmentID)
+	var i EnvironmentBindingsRow
+	err := row.Scan(&i.Capabilities, &i.OauthConnections, &i.EntryLinks)
+	return i, err
+}
+
 const environmentHoldings = `-- name: EnvironmentHoldings :many
 SELECT item_name, current_version_id, retiring_version_id FROM env_values
 WHERE environment_id = ?1 AND (deleted_at IS NULL OR current_version_id IS NOT NULL)
@@ -1881,6 +1904,53 @@ func (q *Queries) OrganizationTargets(ctx context.Context, organizationID string
 			&i.LastDriftNames,
 			&i.LastDriftEventID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const otherLiveTargetsReaching = `-- name: OtherLiveTargetsReaching :many
+WITH RECURSIVE reach(id) AS (
+  SELECT CAST(?2 AS TEXT)
+  UNION
+  SELECT e.id FROM environments e JOIN reach r ON e.parent_environment_id = r.id WHERE e.deleted_at IS NULL
+)
+SELECT t.id, t.mapping FROM sync_targets t
+WHERE t.revoked_at IS NULL AND t.id <> ?1 AND t.environment_id IN (SELECT id FROM reach)
+ORDER BY t.id
+`
+
+type OtherLiveTargetsReachingParams struct {
+	TargetID      string
+	EnvironmentID string
+}
+
+type OtherLiveTargetsReachingRow struct {
+	ID      string
+	Mapping string
+}
+
+// Undo of one imported item: every live Target other than the move's of
+// the move's environment or of an environment derived from it (at any
+// depth), with its mapping; paused and disabled ones included.
+func (q *Queries) OtherLiveTargetsReaching(ctx context.Context, arg OtherLiveTargetsReachingParams) ([]OtherLiveTargetsReachingRow, error) {
+	rows, err := q.db.QueryContext(ctx, otherLiveTargetsReaching, arg.TargetID, arg.EnvironmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OtherLiveTargetsReachingRow
+	for rows.Next() {
+		var i OtherLiveTargetsReachingRow
+		if err := rows.Scan(&i.ID, &i.Mapping); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

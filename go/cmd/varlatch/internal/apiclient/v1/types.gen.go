@@ -3536,6 +3536,27 @@ func (e SyncMoveUndoItemsLastOutcome) Valid() bool {
 	}
 }
 
+// Defines values for SyncMoveUndoItemsReason.
+const (
+	SyncMoveUndoItemsReasonEdited               SyncMoveUndoItemsReason = "edited"
+	SyncMoveUndoItemsReasonInUseByAnotherTarget SyncMoveUndoItemsReason = "in-use-by-another-target"
+	SyncMoveUndoItemsReasonLessThannil          SyncMoveUndoItemsReason = "<nil>"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveUndoItemsReason enum.
+func (e SyncMoveUndoItemsReason) Valid() bool {
+	switch e {
+	case SyncMoveUndoItemsReasonEdited:
+		return true
+	case SyncMoveUndoItemsReasonInUseByAnotherTarget:
+		return true
+	case SyncMoveUndoItemsReasonLessThannil:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SyncMoveUndoItemsValue.
 const (
 	SyncMoveUndoItemsValueAbsent  SyncMoveUndoItemsValue = "absent"
@@ -7406,18 +7427,24 @@ type SyncMoveUndo struct {
 		// Attempts Push attempts that named it since the handover
 		Attempts int `json:"attempts"`
 
-		// LastOutcome The last outcome the Target confirmed after its last attempt; null with no attempt
+		// LastOutcome The outcome the Target's ledger records for its last attempt, by that attempt's own run; unknown when that run recorded none (a later run's record, such as a read-back after the Target was pointed elsewhere, confirms nothing about the attempt); null with no attempt
 		LastOutcome nullable.Nullable[SyncMoveUndoItemsLastOutcome] `json:"lastOutcome"`
 		Name        string                                          `json:"name"`
-		Value       SyncMoveUndoItemsValue                          `json:"value"`
+
+		// Reason Why a kept item was kept: edited (its current version is not the one the move wrote), or in-use-by-another-target (another live Sync Target of the environment, or of one derived from it, can consume it, so deleting it could delete it in Coolify); null for an item not kept
+		Reason nullable.Nullable[SyncMoveUndoItemsReason] `json:"reason"`
+		Value  SyncMoveUndoItemsValue                     `json:"value"`
 	} `json:"items"`
 
 	// Move A move of an existing app into Varlatch: names, counts, states and reasons, never a value. observed, previewRows, options and each row's observed, reason, form and exposure are absent for a machine credential.
 	Move SyncMove `json:"move"`
 }
 
-// SyncMoveUndoItemsLastOutcome The last outcome the Target confirmed after its last attempt; null with no attempt
+// SyncMoveUndoItemsLastOutcome The outcome the Target's ledger records for its last attempt, by that attempt's own run; unknown when that run recorded none (a later run's record, such as a read-back after the Target was pointed elsewhere, confirms nothing about the attempt); null with no attempt
 type SyncMoveUndoItemsLastOutcome string
+
+// SyncMoveUndoItemsReason Why a kept item was kept: edited (its current version is not the one the move wrote), or in-use-by-another-target (another live Sync Target of the environment, or of one derived from it, can consume it, so deleting it could delete it in Coolify); null for an item not kept
+type SyncMoveUndoItemsReason string
 
 // SyncMoveUndoItemsValue defines model for SyncMoveUndo.Items.Value.
 type SyncMoveUndoItemsValue string

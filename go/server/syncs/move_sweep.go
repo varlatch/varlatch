@@ -5,6 +5,9 @@ package syncs
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"runtime/debug"
+	"time"
 
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/audit"
@@ -12,8 +15,11 @@ import (
 	"github.com/varlatch/varlatch/go/server/jsvalue"
 )
 
-// Moving an existing app in: the sync loop's sweep of move records and
-// import allowances. Every read already refuses an expired record, or one
+// Moving an existing app in: the sweep of move records and import
+// allowances, a loop of its own that every serving varlatchd runs, with
+// sync on or off, so the 30-day retention holds either way. It is local:
+// it needs only the Writer, never the outbound policy or an adapter, and
+// sends nothing. Every read already refuses an expired record, or one
 // whose Project (or, once handed over, environment) was deleted; the sweep
 // makes that final:
 //
@@ -36,8 +42,46 @@ const (
 	sweepJobs = 10
 )
 
+// SweepInterval is how often SweepLoop runs a pass.
+const SweepInterval = time.Minute
+
+// SweepLoop runs a pass of the sweep at once, then one every interval,
+// each inside admit, until ctx ends. A pass never fails: its error, or a
+// panic, is logged, and the next pass runs.
+func (s *Service) SweepLoop(ctx context.Context, interval time.Duration, admit func() (leave func(), ok bool)) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		func() {
+			if admit != nil {
+				leave, ok := admit()
+				if !ok {
+					return
+				}
+				defer leave()
+			}
+			defer func() {
+				if p := recover(); p != nil {
+					s.logger().Error("move sweep panicked; the next pass runs as usual", "panic", fmt.Sprintf("%T", p), "stack", string(debug.Stack()))
+				}
+			}()
+			if err := s.SweepMoves(ctx); err != nil && ctx.Err() == nil {
+				s.logger().Error("move sweep failed", "error", err)
+			}
+		}()
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 // SweepMoves is one pass of the sweep, at the Service's time.
 func (s *Service) SweepMoves(ctx context.Context) error {
+	if s.Now != nil {
+		ctx = audit.WithClock(ctx, s.Now)
+	}
 	now := s.now().UnixMicro()
 	reader := query.New(s.store().Reader())
 	for range sweepJobs {

@@ -20,7 +20,7 @@ import (
 
 // Undoing a handed-over move, removing the environment it created, and
 // discarding a move before its handover: all local, none sends a request
-// to Coolify. And the sync loop's sweep of expired records, and of records
+// to Coolify. And the sweep of expired records, and of records
 // of deleted Projects or environments.
 
 // handed is a move handed over on one of the two paths, with its
@@ -184,6 +184,9 @@ func TestUndoOnBothPaths(t *testing.T) {
 				}
 				if report[n] != want {
 					t.Errorf("%s: %v, want %v", n, report[n], want)
+				}
+				if wantReason := map[bool]any{true: "edited"}[n == "API_KEY"]; reasonOf(t, out, n) != wantReason {
+					t.Errorf("%s: reason %v", n, reasonOf(t, out, n))
 				}
 			}
 			if len(report) != len(h.imported) {
@@ -708,7 +711,9 @@ func TestTheSweepRemovesRecordsOfDeletedScopes(t *testing.T) {
 			t.Fatal(err)
 		}
 		wd.exec(`UPDATE projects SET deleted_at = 1 WHERE id = ?`, moveProject)
-		wd.s.RunOnce(context.Background(), syncs.RunOptions{})
+		if err := wd.s.SweepMoves(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 		if n := wd.count(`SELECT count(*) FROM sync_moves`) + wd.count(`SELECT count(*) FROM sync_import_allowances`); n != 0 {
 			t.Fatalf("%d records of a deleted Project stay", n)
 		}
@@ -716,4 +721,202 @@ func TestTheSweepRemovesRecordsOfDeletedScopes(t *testing.T) {
 			t.Fatal("recorded as expired")
 		}
 	})
+}
+
+// reasonOf is why an Undo kept an item, nil for one it did not keep.
+func reasonOf(t *testing.T, out jsvalue.Object, name string) any {
+	t.Helper()
+	items, _ := out.Get("items")
+	for _, it := range items.([]any) {
+		o := it.(jsvalue.Object)
+		if n, _ := o.Get("name"); n == name {
+			r, _ := o.Get("reason")
+			return r
+		}
+	}
+	t.Fatalf("%s not in %s", name, jsvalue.Stringify(out))
+	return nil
+}
+
+// An item another live Target can consume (here one of a derived
+// environment, removing orphans) is kept, so Undo never causes a delete in
+// Coolify: that Target's next run sends no DELETE. An item no other Target
+// maps is removed as before.
+func TestUndoKeepsWhatAnotherTargetConsumes(t *testing.T) {
+	h := handed(t, false)
+	wd, f := h.wd, h.f
+	ctx := context.Background()
+	wd.exec(`INSERT INTO environments (id, project_id, name, kind, tier, parent_environment_id) VALUES ('env_child', ?, 'production/preview-1', 'preview', 'production', ?)`, moveProject, h.envID)
+	wd.exec(`INSERT INTO sync_targets (id, organization_id, project_id, environment_id, connection_id, destination, canonical_destination, mapping, remove_orphans, redeploy, created_at)
+		SELECT 'tgt_second', organization_id, project_id, 'env_child', connection_id, destination, 'second', '{"kind":"explicit","items":[{"name":"API_KEY","secretAffirmed":true}]}', 1, 0, 1
+		FROM sync_targets WHERE id = ?`, h.targetID)
+	// The second Target's first run writes API_KEY, which it now owns.
+	wd.s.RunOnce(ctx, syncs.RunOptions{})
+	if n := wd.count(`SELECT count(*) FROM sync_ledger WHERE target_id = 'tgt_second' AND dest_name = 'API_KEY' AND state = 'written'`); n != 1 {
+		t.Fatalf("the second Target does not own API_KEY (requests %v)", f.requests())
+	}
+	f.forget()
+	out, err := wd.undo(alice, h.moveID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := undoReport(t, out)
+	if report["API_KEY"][0] != "kept" || reasonOf(t, out, "API_KEY") != "in-use-by-another-target" {
+		t.Fatalf("API_KEY %v %v", report["API_KEY"], reasonOf(t, out, "API_KEY"))
+	}
+	for _, n := range h.names() {
+		if n != "API_KEY" && (report[n][0] != "removed" || reasonOf(t, out, n) != nil) {
+			t.Errorf("%s: %v", n, report[n])
+		}
+	}
+	if n := wd.count(`SELECT count(*) FROM env_values WHERE environment_id = ? AND item_name = 'API_KEY' AND deleted_at IS NULL`, h.envID); n != 1 {
+		t.Fatal("API_KEY was deleted")
+	}
+	var md string
+	if err := wd.store.Reader().QueryRow(`SELECT metadata FROM audit_events WHERE event_type = 'sync.move_undone'`).Scan(&md); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(md, `"keptInUseNames":"API_KEY"`) {
+		t.Fatalf("sync.move_undone %s", md)
+	}
+	// The second Target's next runs, ordinary and forced: no DELETE.
+	wd.exec(`UPDATE sync_targets SET needs_sync = 1, next_attempt_at = NULL WHERE id = 'tgt_second'`)
+	wd.s.RunOnce(ctx, syncs.RunOptions{})
+	wd.s.RunOnce(ctx, syncs.RunOptions{RepairInterval: time.Nanosecond})
+	for _, r := range f.requests() {
+		if strings.HasPrefix(r, "DELETE ") {
+			t.Fatalf("a run after Undo sent %s (all: %v)", r, f.requests())
+		}
+	}
+	if n := wd.count(`SELECT count(*) FROM sync_ledger WHERE target_id = 'tgt_second' AND dest_name = 'API_KEY' AND state = 'written'`); n != 1 {
+		t.Fatal("the second Target's ledger changed")
+	}
+}
+
+// A push whose outcome was lost, then the Target pointed at another
+// application where a forced read-back finds the value: that later run's
+// record confirms nothing about the attempt, which stays unknown.
+func TestARepointedReadBackConfirmsNoAttempt(t *testing.T) {
+	h := handed(t, false)
+	wd, f := h.wd, h.f
+	ctx := context.Background()
+	const pushed = "pushed-then-repointed"
+	wd.setValue(t, h.envID, "TEMPLATE", pushed)
+	path := "/api/v1/applications/" + moveApp + "/envs"
+	f.mu.Lock()
+	f.status["PATCH "+path] = []int{500, 500, 500, 500}
+	f.mu.Unlock()
+	wd.s.RunOnce(ctx, syncs.RunOptions{})
+	var attemptGen int64
+	if err := wd.store.Reader().QueryRow(`SELECT generation FROM sync_ledger WHERE target_id = ? AND dest_name = 'TEMPLATE' AND state = 'failed-write'`, h.targetID).Scan(&attemptGen); err != nil {
+		t.Fatalf("no failed attempt: %v (requests %v)", err, f.requests())
+	}
+	// Pointed at another application, which holds the value.
+	const other = "app-uuid-2"
+	f.mu.Lock()
+	f.app, f.envs = other, strings.Replace(richEnvs, secretTwo, pushed, 1)
+	f.mu.Unlock()
+	wd.exec(`UPDATE sync_targets SET destination = json_set(destination, '$.applicationUuid', ?), canonical_destination = canonical_destination || '-repointed',
+		needs_sync = 1, next_attempt_at = NULL, failure_count = 0, version = version + 1 WHERE id = ?`, other, h.targetID)
+	wd.s.RunOnce(ctx, syncs.RunOptions{RepairInterval: time.Nanosecond})
+	if n := wd.count(`SELECT count(*) FROM sync_ledger WHERE target_id = ? AND dest_name = 'TEMPLATE' AND state = 'written' AND generation > ?`, h.targetID, attemptGen); n != 1 {
+		t.Fatalf("no later read-back recorded (requests %v)", f.requests())
+	}
+	out, err := wd.undo(alice, h.moveID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := undoReport(t, out)["TEMPLATE"]; got[0] != "kept" || got[1] != 1 || got[2] != "unknown" {
+		t.Fatalf("TEMPLATE %v", got)
+	}
+}
+
+// Removing the environment never revokes or forgets what was bound to it
+// after the handover: a capability, a pending entry link (checked before
+// the job and again in it), on the delegated path too.
+func TestTheRemovalKeepsAnEnvironmentWithBindings(t *testing.T) {
+	h := handed(t, true)
+	wd := h.wd
+	if _, err := wd.undo(carol, h.moveID); err != nil {
+		t.Fatal(err)
+	}
+	kept := func(t *testing.T) {
+		t.Helper()
+		if n := wd.count(`SELECT count(*) FROM environments WHERE id = ? AND deleted_at IS NULL`, h.envID); n != 1 {
+			t.Fatal("the environment was removed")
+		}
+	}
+	capability := func(id string) {
+		wd.exec(`INSERT INTO capabilities (id, organization_id, broker_identity_id, agent_identity_id, project_id, environment_id, items, destinations, secret_hash, expires_at, created_by)
+			VALUES (?, ?, 'idn_a', 'idn_a', ?, ?, '[]', '[]', 'h', ?, 'idn_a')`, id, wd.org.ID, moveProject, h.envID, time.Now().Add(time.Hour).UnixMicro())
+	}
+	// An admin's capability for the environment, issued after the handover.
+	capability("cap_admin")
+	if err := wd.removeEnvironment(carol, h.moveID); code(err) != "STATE_CHANGED" || detail(err, "holds") != "capabilities" {
+		t.Fatalf("a capability: %v", err)
+	}
+	kept(t)
+	if n := wd.count(`SELECT count(*) FROM capabilities WHERE id = 'cap_admin' AND revoked_at IS NULL`); n != 1 {
+		t.Fatal("the capability was revoked")
+	}
+	wd.exec(`UPDATE capabilities SET revoked_at = 1 WHERE id = 'cap_admin'`)
+	// One issued between the removal's first check and its job.
+	restore := syncs.SetBeforeEnvironmentRemoval(func() { capability("cap_racing") })
+	if err := wd.removeEnvironment(carol, h.moveID); detail(err, "holds") != "capabilities" {
+		t.Fatalf("a racing capability: %v", err)
+	}
+	restore()
+	kept(t)
+	if n := wd.count(`SELECT count(*) FROM capabilities WHERE id = 'cap_racing' AND revoked_at IS NULL`); n != 1 {
+		t.Fatal("the racing capability was revoked")
+	}
+	wd.exec(`UPDATE capabilities SET revoked_at = 1 WHERE id = 'cap_racing'`)
+	// A pending entry link.
+	wd.exec(`INSERT INTO entry_links (id, token_hash, organization_id, project_id, environment_id, item_name, accepts, replaces, restricted_to, requested_by, credential_id, created_at, expires_at)
+		VALUES ('enl_1', ?, ?, ?, ?, 'NEW_ITEM', 'value', 0, 'anyone', 'idn_a', 'crd_a', 1, ?)`, strings.Repeat("ab", 32), wd.org.ID, moveProject, h.envID, time.Now().Add(time.Hour).UnixMicro())
+	if err := wd.removeEnvironment(carol, h.moveID); detail(err, "holds") != "entry-links" {
+		t.Fatalf("an entry link: %v", err)
+	}
+	kept(t)
+	wd.exec(`UPDATE entry_links SET status = 'cancelled', ended_at = 2 WHERE id = 'enl_1'`)
+	if err := wd.removeEnvironment(carol, h.moveID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The sweep is a loop of its own: with sync off (a Service with no outbound
+// policy, no client and no adapter) it still removes expired records, and
+// sends nothing.
+func TestTheSweepRunsWithSyncOff(t *testing.T) {
+	h := handed(t, true)
+	wd, f := h.wd, h.f
+	later := time.Now().Add(30*24*time.Hour + time.Minute)
+	sweeper := &syncs.Service{Writer: wd.s.Writer, Now: func() time.Time { return later }}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sweeper.SweepLoop(ctx, time.Hour, nil)
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for wd.count(`SELECT count(*) FROM sync_moves`)+wd.count(`SELECT count(*) FROM sync_import_allowances`) != 0 {
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatal("the sweep did not run")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if n := wd.count(`SELECT count(*) FROM audit_events WHERE event_type = 'sync.move_expired' AND json_extract(resource, '$.moveId') = ?`, h.moveID); n != 1 {
+		t.Fatal("no sync.move_expired")
+	}
+	if got := f.requests(); len(got) != 0 {
+		t.Fatalf("the sweep sent %v", got)
+	}
+	// The moved app stays as it is.
+	if n := wd.count(`SELECT count(*) FROM sync_targets WHERE id = ? AND revoked_at IS NULL`, h.targetID); n != 1 {
+		t.Fatal("the Target went with the record")
+	}
 }

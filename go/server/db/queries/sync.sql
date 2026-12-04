@@ -568,6 +568,28 @@ ORDER BY item_name;
 -- Every Target of an environment, revoked or not.
 SELECT id, revoked_at FROM sync_targets WHERE environment_id = @environment_id ORDER BY id;
 
+-- name: OtherLiveTargetsReaching :many
+-- Undo of one imported item: every live Target other than the move's of
+-- the move's environment or of an environment derived from it (at any
+-- depth), with its mapping; paused and disabled ones included.
+WITH RECURSIVE reach(id) AS (
+  SELECT CAST(@environment_id AS TEXT)
+  UNION
+  SELECT e.id FROM environments e JOIN reach r ON e.parent_environment_id = r.id WHERE e.deleted_at IS NULL
+)
+SELECT t.id, t.mapping FROM sync_targets t
+WHERE t.revoked_at IS NULL AND t.id <> @target_id AND t.environment_id IN (SELECT id FROM reach)
+ORDER BY t.id;
+
+-- name: EnvironmentBindings :one
+-- What removing an environment would revoke or forget beyond its values
+-- and Targets: its unrevoked capabilities, its values' OAuth connections
+-- and its pending entry links.
+SELECT
+  (SELECT count(*) FROM capabilities c WHERE c.environment_id = @environment_id AND c.revoked_at IS NULL) AS capabilities,
+  (SELECT count(*) FROM oauth_connections o JOIN env_values v ON v.id = o.value_id WHERE v.environment_id = @environment_id) AS oauth_connections,
+  (SELECT count(*) FROM entry_links l WHERE l.environment_id = @environment_id AND l.status = 'pending') AS entry_links;
+
 -- name: TargetPushAttempts :many
 -- A Target's push attempts since a time, oldest first: each run's names
 -- (destination name and version) and its generation.

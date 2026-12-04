@@ -822,14 +822,17 @@ paths:
         Sync Target is revoked, which stops a push in progress and never
         deletes what the push wrote. Then each item the move imported is
         deleted, one at a time, only while its current version is still the
-        one the move wrote; an item changed since the handover is kept.
-        The move is then undone. The answer reports, per item, whether it
-        was `removed`, `kept` (changed since) or `absent` (deleted since),
-        and what Varlatch recorded since the handover: the number of push
-        attempts that named it and the last outcome the Target confirmed
-        after the last of them (`confirmed`, `failed`, or `unknown`: an
-        attempt with no confirmed outcome, which Coolify may or may not
-        have applied; null with no attempt). It never says what Coolify
+        one the move wrote and no other live Sync Target of the environment
+        (or of one derived from it) can consume it; any other item is kept,
+        so Undo never causes a delete in Coolify. The move is then undone.
+        The answer reports, per item, whether it was `removed`, `kept`
+        (with `reason` `edited` or `in-use-by-another-target`) or `absent`
+        (deleted since), and what Varlatch recorded since the handover: the
+        number of push attempts that named it and the outcome the Target's
+        ledger records for the last of them by that attempt's own run
+        (`confirmed`, `failed`, or `unknown`: no outcome recorded by that
+        run, so Coolify may or may not have applied it; null with no
+        attempt). It never says what Coolify
         holds. `environmentRemovable` is true when the environment holds
         nothing but what the move wrote; `removeMoveEnvironment` then
         removes it. Needs config.sync.manage on the Organization and
@@ -861,14 +864,18 @@ paths:
         Remove the environment an undone move created, when it holds
         nothing but what the move wrote: no other value, no value changed
         since, no Sync Target but the move's (revoked), no live derived
-        environment. This is checked again in the write that removes it, so
-        anything written in between keeps the environment (STATE_CHANGED
-        with `details.reason` `environment-not-move-owned` and
-        `details.holds`: `values`, `targets` or `derived-environments`).
+        environment, and nothing the removal would revoke or forget (an
+        unrevoked capability, an OAuth connection, a pending entry link).
+        This is checked again in the write that removes it, so anything
+        written in between keeps the environment (STATE_CHANGED with
+        `details.reason` `environment-not-move-owned` and `details.holds`:
+        `values`, `targets`, `derived-environments`, `capabilities`,
+        `oauth-connections` or `entry-links`).
         The removal is an ordinary environment removal otherwise
         (`environment.deleted`; an active Contract that names the
-        environment blocks it). Needs what `undoMove` needs and
-        project.manage on the Project, or the same member's Undo as there.
+        environment blocks it). Needs config.sync.manage on the
+        Organization, project.manage on the Project and config.value.write
+        on the environment, or the same member's Undo as `undoMove`.
         A move that is not undone is STATE_CHANGED with `details.reason`
         `move-not-undone`. Nothing is sent to Coolify.
       parameters:
@@ -9410,14 +9417,28 @@ components:
           type: array
           items:
             type: object
-            required: [name, value, attempts, lastOutcome]
+            required: [name, value, reason, attempts, lastOutcome]
             properties:
               name: { type: string }
               value: { type: string, enum: [removed, kept, absent] }
+              reason:
+                type: [string, "null"]
+                description: >
+                  Why a kept item was kept: edited (its current version is
+                  not the one the move wrote), or in-use-by-another-target
+                  (another live Sync Target of the environment, or of one
+                  derived from it, can consume it, so deleting it could
+                  delete it in Coolify); null for an item not kept
+                enum: [edited, in-use-by-another-target, null]
               attempts: { type: integer, description: Push attempts that named it since the handover }
               lastOutcome:
                 type: [string, "null"]
-                description: The last outcome the Target confirmed after its last attempt; null with no attempt
+                description: >
+                  The outcome the Target's ledger records for its last
+                  attempt, by that attempt's own run; unknown when that run
+                  recorded none (a later run's record, such as a read-back
+                  after the Target was pointed elsewhere, confirms nothing
+                  about the attempt); null with no attempt
                 enum: [confirmed, failed, unknown, null]
         environmentRemovable: { type: boolean }
 
