@@ -40,7 +40,7 @@
 //
 //   (cd go && go build -tags conformance -o /tmp/varlatchd-conformance ./cmd/varlatchd)
 //   COOLIFY_LIVE_URL=https://coolify.example.com COOLIFY_LIVE_TOKEN=... \
-//   VARLATCHD=/tmp/varlatchd-conformance node scripts/test-coolify-live-move.mjs
+//   VARLATCHD=/tmp/varlatchd-conformance node scripts/coolify-live-move-gate.mjs
 //
 // COOLIFY_LIVE_URL is the instance's https origin; COOLIFY_LIVE_TOKEN a
 // token of a team admin with Read, Read sensitive, Write and Deploy (or
