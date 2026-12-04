@@ -216,6 +216,15 @@ describe("the revoke confirmation when a refusal arrives", () => {
     expect(await askRevoke()).toEqual([COULD_NOT_CHECK]);
   });
 
+  it("closes when the connections are refused while it is open, which removes the card", async () => {
+    await mount();
+    await askRevoke();
+    expect(fake.dismissed).toBe(0);
+    await refreshConnections(refused);
+    expect(has("connections-denied")).toBe(true);
+    expect(fake.dismissed).toBe(1);
+  });
+
   it("stays open through a failure of another kind", async () => {
     await mount();
     await askRevoke();

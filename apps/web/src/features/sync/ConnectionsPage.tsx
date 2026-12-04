@@ -240,6 +240,7 @@ export function ConnectionsPage() {
               connection={c}
               targets={allTargets.filter((t) => t.connectionId === c.id)}
               targetsKnown={targetsKnown}
+              connectionsKnown={knownConnections.known}
               refusal={refusalOf(c.id)}
               envs={envs.byId}
               onReplace={() => replaceOrRotate(c)}
@@ -360,6 +361,7 @@ export function ConnectionCard({
   connection,
   targets,
   targetsKnown = true,
+  connectionsKnown = true,
   refusal = null,
   envs,
   onReplace,
@@ -373,6 +375,8 @@ export function ConnectionCard({
   targets: SyncTarget[];
   /** Whether the integrations were checked; when not, `targets` is empty and means nothing. */
   targetsKnown?: boolean;
+  /** Whether the Connections list it comes from is still known. */
+  connectionsKnown?: boolean;
   /** This installation's refusal of the connection's host, as checked now; null when not refused or not known. */
   refusal?: OutboundRefusalReason | null;
   envs: Map<string, EnvironmentRef>;
@@ -386,9 +390,10 @@ export function ConnectionCard({
 }) {
   const { api } = useSession();
   const confirm = useConfirm();
-  // An open revoke confirmation closes when the integrations stop being
-  // known (a refusal arrives): the count and names it shows no longer hold.
-  const revokeSignal = useDismissSignal(!targetsKnown);
+  // An open revoke confirmation closes when the integrations or the
+  // connections stop being known (a refusal arrives), or when the card goes:
+  // the name, count and destinations it shows no longer hold.
+  const revokeSignal = useDismissSignal(!targetsKnown || !connectionsKnown);
   const toast = useToast();
   const now = useNow();
   const meta = platformMeta(connection.platform);

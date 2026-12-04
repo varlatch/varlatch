@@ -74,8 +74,10 @@ export function EnvironmentLayout() {
   // a refusal that arrived meanwhile reads as "could not check".
   const latest = useRef({ targets, connections });
   latest.current = { targets, connections };
-  // An open delete confirmation closes when the integrations stop being known.
-  const deleteSignal = useDismissSignal(!targets.known);
+  // An open delete confirmation closes when either list it names
+  // integrations from (the targets, or the connections for their labels)
+  // stops being known.
+  const deleteSignal = useDismissSignal(!targets.known || !connections.known);
   // Metadata only: item count and what is missing, for the header.
   const meta = useQuery({
     queryKey: keys.effectiveMeta(org, slug, envName),

@@ -13,7 +13,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * connection". A list loaded before a failure of another kind still shows.
  */
 
-const fake = vi.hoisted(() => ({ api: {} as Record<string, (...args: never[]) => unknown> }));
+const fake = vi.hoisted(() => ({
+  api: {} as Record<string, (...args: never[]) => unknown>,
+  confirmed: [] as { description?: unknown; signal?: AbortSignal }[],
+  dismissed: 0,
+}));
 vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("window", { setInterval: globalThis.setInterval.bind(globalThis), clearInterval: globalThis.clearInterval.bind(globalThis) });
@@ -30,7 +34,16 @@ vi.mock("../src/components/Dialog", () => ({
         {footer}
       </div>
     ) : null,
-  useConfirm: () => async () => false,
+  // Left open, as a person reading it would, until withdrawn.
+  useConfirm: () => (options: { description?: unknown; signal?: AbortSignal }) => {
+    fake.confirmed.push(options);
+    return new Promise<boolean>((resolve) =>
+      options.signal?.addEventListener("abort", () => {
+        fake.dismissed += 1;
+        resolve(false);
+      }),
+    );
+  },
 }));
 const PROJECT = { id: "prj_1", slug: "api", name: "API" };
 const ENV = { id: "env_1", name: "production", tier: "production", projectId: "prj_1" };
@@ -114,6 +127,8 @@ const cards = () => root.root.findAll((n) => typeof n.type === "string" && n.pro
 const shown = () => JSON.stringify(root.toJSON());
 
 beforeEach(() => {
+  fake.confirmed = [];
+  fake.dismissed = 0;
   fake.api = {
     listSyncTargets: listed([TARGET]),
     listOrgSyncTargets: listed([TARGET]),
@@ -251,5 +266,91 @@ describe("adding an integration when the connections are not known", () => {
     await openAdd();
     expect(has("connections-unchecked")).toBe(false);
     expect(has(`connection-option-${CONNECTION.id}`)).toBe(true);
+  });
+});
+
+describe("an open Revoke integration confirmation", () => {
+  const askRevoke = async () => {
+    const item = root.root
+      .findAll((n) => Array.isArray(n.props.items))
+      .flatMap((n) => n.props.items as { "data-testid"?: string; onSelect: () => void }[])
+      .find((i) => i["data-testid"] === `revoke-target-${TARGET.id}`)!;
+    await act(async () => item.onSelect());
+    expect(fake.confirmed).toHaveLength(1);
+    expect(fake.dismissed).toBe(0);
+  };
+
+  for (const [tab, View, list] of [
+    ["an environment's", IntegrationsPage, "listSyncTargets"],
+    ["a project's", ProjectIntegrations, "listOrgSyncTargets"],
+  ] as const) {
+    it(`on ${tab} tab closes when the connections it names the destination from are refused`, async () => {
+      await mount(View);
+      await askRevoke();
+      await refresh("listPlatformConnections", refused);
+      expect(fake.dismissed).toBe(1);
+    });
+
+    it(`on ${tab} tab closes when the integrations are refused, which removes the card`, async () => {
+      await mount(View);
+      await askRevoke();
+      await refresh(list, refused);
+      expect(cards()).toBe(0);
+      expect(fake.dismissed).toBe(1);
+    });
+
+    it(`on ${tab} tab stays open through a failure of another kind`, async () => {
+      await mount(View);
+      await askRevoke();
+      await refresh("listPlatformConnections", failed);
+      await refresh(list, failed);
+      expect(fake.dismissed).toBe(0);
+    });
+  }
+});
+
+describe("adding an integration while the connections first load", () => {
+  const openAdd = async () => {
+    const button = root.root.findAll((n) => n.props["data-testid"] === "add-integration" && typeof n.props.onClick === "function")[0]!;
+    await act(async () => button.props.onClick());
+    await settle();
+  };
+  const newChosen = () =>
+    root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === "connection-option-new")[0]!.props["aria-checked"];
+  const refusal = () => new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "Permission denied", requestId: "req" });
+  const failure = () => new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req" });
+  /** The first read of the connections, answered when the test says. */
+  let answerFirstRead: (err: unknown) => void;
+  const firstReadPending = () => {
+    fake.api.listPlatformConnections = () => new Promise((_resolve, reject) => (answerFirstRead = reject));
+  };
+
+  for (const [what, err] of [
+    ["refused", refusal],
+    ["failed", failure],
+  ] as const) {
+    it(`withdraws the New connection it chose for the user when the list is then ${what}`, async () => {
+      firstReadPending();
+      await mount(IntegrationsPage);
+      await openAdd();
+      expect(newChosen()).toBe(true);
+      expect(has("connections-unchecked")).toBe(false);
+      await act(async () => answerFirstRead(err()));
+      await settle();
+      expect(has("connections-unchecked")).toBe(true);
+      expect(newChosen()).toBe(false);
+    });
+  }
+
+  it("keeps New connection when the user chose it themselves", async () => {
+    firstReadPending();
+    await mount(IntegrationsPage);
+    await openAdd();
+    const option = root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === "connection-option-new")[0]!;
+    await act(async () => option.props.onClick());
+    await act(async () => answerFirstRead(refusal()));
+    await settle();
+    expect(has("connections-unchecked")).toBe(true);
+    expect(newChosen()).toBe(true);
   });
 });

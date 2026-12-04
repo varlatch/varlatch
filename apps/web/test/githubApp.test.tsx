@@ -19,6 +19,9 @@ const fake = vi.hoisted(() => ({
   api: {} as Record<string, (...args: never[]) => unknown>,
   toasts: [] as { kind: string; title: string; description?: string }[],
   confirmed: [] as unknown[],
+  // Leave a confirmation open (as a person reading it would) instead of answering yes.
+  hold: false,
+  dismissed: 0,
 }));
 vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -38,9 +41,15 @@ vi.mock("../src/components/Dialog", () => ({
       {footer}
     </div>
   ),
-  useConfirm: () => async (o: unknown) => {
+  useConfirm: () => (o: { signal?: AbortSignal }) => {
     fake.confirmed.push(o);
-    return true;
+    if (!fake.hold) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) =>
+      o.signal?.addEventListener("abort", () => {
+        fake.dismissed += 1;
+        resolve(false);
+      }),
+    );
   },
 }));
 vi.mock("../src/features/projects/hooks", () => ({ useOrgName: () => "Acme", useMeta: () => ({ data: undefined }), keys: {} }));
@@ -119,6 +128,8 @@ beforeEach(() => {
   fake.api = {};
   fake.toasts = [];
   fake.confirmed = [];
+  fake.hold = false;
+  fake.dismissed = 0;
   submitted.length = 0;
 });
 afterEach(async () => {
@@ -219,6 +230,94 @@ describe("the GitHub App panel when a list it reads is not known", () => {
     await settle();
     expect(all("github-app-rotate-targets-unknown")).toHaveLength(1);
     expect(text(byTestId("github-app-rotate-scope"))).not.toContain("0 integrations");
+  });
+});
+
+describe("an open Remove App confirmation", () => {
+  const INSTALLATIONS = {
+    check: { status: "ok", where: "connection", message: "listed" },
+    items: [{ installationId: 169698431, account: { login: "acme-gh", id: 1, type: "organization" }, repositorySelection: "selected", suspended: false }],
+    truncated: false,
+  };
+  function Host({ shown, connectionsKnown, targetsKnown }: { shown: boolean; connectionsKnown: boolean; targetsKnown: boolean }) {
+    return shown ? (
+      <GitHubAppPanel
+        org="acme"
+        connections={connectionsKnown ? [appConnection] : []}
+        connectionsKnown={connectionsKnown}
+        targets={[]}
+        targetsKnown={targetsKnown}
+        envs={new Map()}
+        onChanged={() => {}}
+        rotating={false}
+        onRotate={() => {}}
+        onRotateDone={() => {}}
+      />
+    ) : null;
+  }
+  const host = (props: { shown: boolean; connectionsKnown: boolean; targetsKnown: boolean }) => (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <Host {...props} />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  const openRemove = async () => {
+    fake.api.getGitHubApp = async () => APP;
+    fake.hold = true;
+    await mount(<Host shown connectionsKnown targetsKnown />);
+    await settle();
+    await act(async () => menuItem("github-app-remove").onSelect());
+    expect(fake.confirmed).toHaveLength(1);
+    expect(fake.dismissed).toBe(0);
+  };
+
+  it("closes when the panel goes away (the Connections list was refused)", async () => {
+    await openRemove();
+    await act(async () => root.update(host({ shown: false, connectionsKnown: true, targetsKnown: true })));
+    expect(fake.dismissed).toBe(1);
+  });
+
+  it("closes when the connections stop being known", async () => {
+    await openRemove();
+    await act(async () => root.update(host({ shown: true, connectionsKnown: false, targetsKnown: true })));
+    expect(fake.dismissed).toBe(1);
+  });
+
+  it("closes when the integrations stop being known", async () => {
+    await openRemove();
+    await act(async () => root.update(host({ shown: true, connectionsKnown: true, targetsKnown: false })));
+    expect(fake.dismissed).toBe(1);
+  });
+
+  it("does not prompt for a first installation when the connections could not be checked", async () => {
+    fake.api.getGitHubApp = async () => APP;
+    await mount(<Host shown connectionsKnown={false} targetsKnown />);
+    await settle();
+    expect(JSON.stringify(root.toJSON())).not.toContain("Install the App on GitHub");
+  });
+
+  it("still prompts for a first installation when it is known that none is connected", async () => {
+    fake.api.getGitHubApp = async () => APP;
+    await mount(
+      <GitHubAppPanel org="acme" connections={[]} targets={[]} envs={new Map()} onChanged={() => {}} rotating={false} onRotate={() => {}} onRotateDone={() => {}} />,
+    );
+    await settle();
+    expect(JSON.stringify(root.toJSON())).toContain("Install the App on GitHub");
+  });
+
+  it("does not mark installations as unconnected when the connections could not be checked, and says so", async () => {
+    fake.api.listGitHubAppInstallations = async () => INSTALLATIONS;
+    await mount(<ConnectInstallationDialog org="acme" app={APP} connections={[]} connectionsKnown={false} onClose={() => {}} onCreated={() => {}} />);
+    await settle();
+    expect(all("github-app-installations-unchecked")).toHaveLength(1);
+  });
+
+  it("says nothing extra when the connections are known", async () => {
+    fake.api.listGitHubAppInstallations = async () => INSTALLATIONS;
+    await mount(<ConnectInstallationDialog org="acme" app={APP} connections={[]} onClose={() => {}} onCreated={() => {}} />);
+    await settle();
+    expect(all("github-app-installations-unchecked")).toEqual([]);
   });
 });
 

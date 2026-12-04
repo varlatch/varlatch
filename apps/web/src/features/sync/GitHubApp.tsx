@@ -239,7 +239,7 @@ export function GitHubAppPanel({
           </div>
         )}
       </div>
-      {current && appConnections.length === 0 && (
+      {current && connectionsKnown && appConnections.length === 0 && (
         <p className="border-t border-bd px-5 py-3 text-[13px] text-muted">
           <ExternalAnchor href={installUrl(current.slug)}>Install the App on GitHub</ExternalAnchor>, choosing the repositories
           Varlatch should push to, then connect the installation here.
@@ -262,6 +262,7 @@ export function GitHubAppPanel({
           org={org}
           app={current}
           connections={appConnections}
+          connectionsKnown={connectionsKnown}
           onClose={() => setDialog(null)}
           onCreated={() => {
             setDialog(null);
@@ -745,12 +746,15 @@ export function ConnectInstallationDialog({
   org,
   app,
   connections,
+  connectionsKnown = true,
   onClose,
   onCreated,
 }: {
   org: string;
   app: GitHubApp;
   connections: PlatformConnection[];
+  /** Whether the connections were checked; when not, none is marked connected or not, and the dialog says so. */
+  connectionsKnown?: boolean;
   onClose: () => void;
   onCreated: () => void;
 }) {
@@ -790,6 +794,11 @@ export function ConnectInstallationDialog({
         )}
         {listing.error && <AccessCheckNotice pending={false} check={undefined} error={listing.error} />}
         {listing.data && listing.data.check.status !== "ok" && <AccessCheckNotice pending={false} check={listing.data.check} error={undefined} />}
+        {!connectionsKnown && items.length > 0 && (
+          <Callout tone="warn" data-testid="github-app-installations-unchecked" title="Varlatch could not check which installations are connected">
+            One of them may already have a connection here.
+          </Callout>
+        )}
         {listing.data?.check.status === "ok" && items.length === 0 && (
           <Callout tone="neutral" title="The App is not installed anywhere yet">
             <ExternalAnchor href={installUrl(app.slug)}>Install it on GitHub</ExternalAnchor>, then come back.

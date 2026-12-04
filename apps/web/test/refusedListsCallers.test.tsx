@@ -20,6 +20,8 @@ const fake = vi.hoisted(() => ({
   toastSuccesses: [] as string[],
   confirmResult: false,
   confirmed: [] as { consequences?: { text: unknown }[] }[],
+  hold: false,
+  dismissed: 0,
 }));
 vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -106,9 +108,16 @@ vi.mock("../src/components/Dialog", () => ({
         {footer}
       </div>
     ) : null,
-  useConfirm: () => async (options: { consequences?: { text: unknown }[] }) => {
+  useConfirm: () => (options: { consequences?: { text: unknown }[]; signal?: AbortSignal }) => {
     fake.confirmed.push(options);
-    return false;
+    if (!fake.hold) return Promise.resolve(false);
+    // Left open, as a person reading it would, until withdrawn.
+    return new Promise<boolean>((resolve) =>
+      options.signal?.addEventListener("abort", () => {
+        fake.dismissed += 1;
+        resolve(false);
+      }),
+    );
   },
   usePrompt: () => async () => null,
 }));
@@ -214,7 +223,7 @@ async function mount(element: React.ReactElement, path: string) {
   await settle();
 }
 /** The server answers the lists anew: every query is read again. */
-async function answer(list: "listOrgSyncTargets" | "listSyncTargets", fn: ReturnType<typeof vi.fn>) {
+async function answer(list: "listOrgSyncTargets" | "listSyncTargets" | "listPlatformConnections", fn: ReturnType<typeof vi.fn>) {
   fake.api[list] = fn;
   await act(async () => void client.invalidateQueries());
   await settle();
@@ -226,6 +235,8 @@ const shown = () => JSON.stringify(root.toJSON());
 
 beforeEach(() => {
   fake.confirmed = [];
+  fake.hold = false;
+  fake.dismissed = 0;
   fake.toastErrors = [];
   fake.toastSuccesses = [];
   fake.capabilities = ["sync.targets"];
@@ -385,5 +396,34 @@ describe("deleting an environment", () => {
     await settle();
     expect(consequences()).toContain("Varlatch could not check which integrations push from it.");
     expect(consequences().join(" ")).not.toContain("GitHub Actions acme/api");
+  });
+  it("closes when the connections are refused while it is open, although the integrations stay known", async () => {
+    await mount(view(), "/o/acme/p/api/e/development");
+    fake.hold = true;
+    await act(async () => askDelete());
+    await settle();
+    expect(consequences()).toContain("1 integration stops pushing: GitHub Actions acme/api.");
+    expect(fake.dismissed).toBe(0);
+    await answer("listPlatformConnections", refuse());
+    expect(fake.dismissed).toBe(1);
+  });
+
+  it("closes when the integrations are refused while it is open", async () => {
+    await mount(view(), "/o/acme/p/api/e/development");
+    fake.hold = true;
+    await act(async () => askDelete());
+    await settle();
+    await answer("listSyncTargets", refuse());
+    expect(fake.dismissed).toBe(1);
+  });
+
+  it("stays open through a failure of another kind", async () => {
+    await mount(view(), "/o/acme/p/api/e/development");
+    fake.hold = true;
+    await act(async () => askDelete());
+    await settle();
+    await answer("listPlatformConnections", fail());
+    await answer("listSyncTargets", fail());
+    expect(fake.dismissed).toBe(0);
   });
 });

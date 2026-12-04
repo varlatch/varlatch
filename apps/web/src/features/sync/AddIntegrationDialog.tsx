@@ -78,6 +78,14 @@ export function AddIntegrationDialog({
   const toast = useToast();
   const [step, setStep] = useState(0);
   const [connectionId, setConnectionId] = useState(connections.length === 0 && !connectionsUnchecked ? "__new" : "");
+  // New connection chosen for the user (no connection was listed yet) and
+  // not touched since: withdrawn if the list then turns out unchecked.
+  const [autoNew, setAutoNew] = useState(connectionId === "__new");
+  useEffect(() => {
+    if (!connectionsUnchecked || !autoNew) return;
+    setAutoNew(false);
+    setConnectionId((id) => (id === "__new" ? "" : id));
+  }, [connectionsUnchecked, autoNew]);
   const [platform, setPlatform] = useState<SyncPlatform | null>(null);
   const [baseIdentity, setBaseIdentity] = useState("");
   const [connectionName, setConnectionName] = useState("");
@@ -221,6 +229,7 @@ export function AddIntegrationDialog({
     setServiceUuid("");
   };
   const chooseConnection = (id: string) => {
+    setAutoNew(false);
     if (id !== connectionId) clearDestination();
     setConnectionId(id);
   };
@@ -425,6 +434,7 @@ export function AddIntegrationDialog({
                           aria-checked={platform === a}
                           data-testid={`platform-card-${a}`}
                           onClick={() => {
+                            setAutoNew(false);
                             if (a !== platform) clearDestination();
                             setPlatform(a);
                           }}
