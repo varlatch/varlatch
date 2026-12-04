@@ -178,7 +178,7 @@ func TestRemoteCopyUnchecked(t *testing.T) {
 	if rep.Failed() {
 		t.Errorf("failed remote copy caused mandatory failure: %+v", rep)
 	}
-	if c := checkOf(t, rep, "backups.status"); c.Status != Fail || c.Class != Advisory || !strings.Contains(c.Detail, "failed retrieval and verification") {
+	if c := checkOf(t, rep, "backups.status"); c.Status != Fail || c.Class != Advisory || !strings.Contains(c.Detail, "failed its remote check") {
 		t.Errorf("failed: %+v", c)
 	}
 	record(&backup.Verification{Integrity: true, Compatibility: true, KeyMatch: true, TargetRelease: "0.50.0", CheckedAt: hour})

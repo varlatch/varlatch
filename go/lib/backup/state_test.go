@@ -223,13 +223,13 @@ func TestStatusRemoteVerificationWarnings(t *testing.T) {
 		t.Fatalf("stale remote check warning missing: %+v %v", st.Warnings, err)
 	}
 
-	// Failed remote check warns of the failed retrieval and verification.
+	// A failed remote check warns that the copy failed its remote check.
 	rec.Delivery.RemoteVerification = &Verification{TargetRelease: "0.54.1", CheckedAt: iso(-10 * time.Minute)}
 	if err := SaveStatus(dir, rec); err != nil {
 		t.Fatal(err)
 	}
 	st, err = ReadStatus(dir, now)
-	if err != nil || !slices.Contains(st.Warnings, "Remote copy of "+id+" failed retrieval and verification") {
+	if err != nil || !slices.Contains(st.Warnings, "Remote copy of "+id+" failed its remote check") {
 		t.Fatalf("failed remote check warning missing: %+v %v", st.Warnings, err)
 	}
 }

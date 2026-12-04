@@ -235,6 +235,28 @@ specific archive, and `--json` for structured output. An archive delivered to
 another destination than the configured one is refused before anything is
 asked or downloaded, naming both destinations.
 
+**After an upgrade that changes the database schema**, the archives made
+before the upgrade hold the older schema. This release does not restore them;
+the release that made them does. `verify-remote` downloads such a copy and
+checks that it opens, is the archive its status record names, and matches the
+Root KEK. If its only issue is the older schema, nothing is recorded for it:
+
+- Without `--archive`, the check moves on to the next delivered archive,
+  newest first, and checks the first one this release restores. It downloads
+  at most 3 copies. If all it found were of an older schema, it says "No
+  delivered archive this release can check yet", names each archive with the
+  release and schema that made it, and exits non-zero. The text output names
+  the archives it went past; `--json` lists them under `skipped`.
+- With `--archive` naming such an archive, it says this release cannot check
+  it, names the archive's release and schema, and exits non-zero.
+
+Run the remote check after the next backup: that archive is made by this
+release. A copy that does not open, does not match the Root KEK, or whose
+manifest disagrees with its status record (archive id, installation,
+release, creation time, or key versions) is still recorded as a failed check.
+So is a copy of a newer schema this release does not open. A failure
+recorded earlier stays visible until a newer remote check passes.
+
 Ways to give the read key for that single check:
 
 - **Interactive prompt (recommended):** with `--ask`, on a terminal,
@@ -288,11 +310,13 @@ What the check found out about the copy is recorded in the archive's status
 record, so `backup status`, the dashboard and `varlatch doctor` report it: a
 pass, a copy that failed a check (integrity, compatibility, Root KEK match,
 or another archive under its name), or a copy that is not at the
-destination (404). What says nothing about the copy is **not** recorded, and
+destination (404). A failed check shows as "Remote copy of <id> failed its
+remote check". What says nothing about the copy is **not** recorded, and
 the command fails with a non-zero exit and the reason: a key the destination
 refuses ("the key cannot read the bucket"), a network or destination error,
-too little free space, or an interrupted check. The archive then keeps the
-result it had (unchecked, if it was never checked).
+too little free space, an interrupted check, or a whole copy of an older
+database schema. The archive then keeps the result it had (unchecked, if it
+was never checked).
 
 While archives of the live database have been delivered to the configured
 destination and none of their remote copies was checked, `backup status`
