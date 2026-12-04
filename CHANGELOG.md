@@ -5,7 +5,18 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.57.0 (2026-12-04)
+
+Move an existing Coolify application into Varlatch: plan the move, review
+which variables become Secrets and which stay in Coolify and why, then
+hand it over with a passkey approval. Varlatch only reads Coolify while
+doing so, and the new integration's first push sends nothing. Undo takes
+the move back in Varlatch alone. An admin can let a member move one
+application with an import allowance. A Coolify application integration
+can name runtime-only and build-only variables. The off-site backup check
+no longer fails on copies made before a schema upgrade. This release is
+rollback-safe from 0.56.0: a 0.56.0 server still opens its database.
+From 0.55.0 or older, upgrade to 0.56.0 first.
 
 ### API
 
