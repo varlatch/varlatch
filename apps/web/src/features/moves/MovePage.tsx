@@ -124,12 +124,19 @@ export function MovePage() {
   // that succeeds lifts it.
   const deniedKey = moveKeys.readDenied(org, project.slug, moveId);
   useQuery({ queryKey: deniedKey, queryFn: () => false, enabled: false, staleTime: Infinity, gcTime: Infinity });
+  // An Undo of this move that gave no clear answer or stopped part way: kept
+  // per move, not by the last outcome, so a later refused attempt does not
+  // say the integration keeps the application in step again.
+  const unsettledKey = moveKeys.undoUnsettled(org, project.slug, moveId);
+  const undoUnsettled =
+    useQuery({ queryKey: unsettledKey, queryFn: () => false, enabled: false, staleTime: Infinity, gcTime: Infinity }).data === true;
   const move = useQuery({
     queryKey: moveKey,
     queryFn: async ({ signal }) => {
       try {
         const read = await api.getMove(org, project.slug, moveId, { signal });
         qc.setQueryData(deniedKey, false);
+        if (read.state !== "adopted") qc.setQueryData(unsettledKey, false);
         return read;
       } catch (err) {
         if (isDefinitiveDenial(err)) qc.setQueryData(deniedKey, true);
@@ -151,6 +158,13 @@ export function MovePage() {
   // What the last action in this view answered. It stays on screen
   // whatever a later read of the move answers, until another action ends.
   const [outcome, setOutcome] = useState<MoveResult | null>(null);
+  // When it arrived: an "answered" outcome (details withheld with the
+  // caller's access) gives way once a read made after it succeeds.
+  const [outcomeAt, setOutcomeAt] = useState(0);
+  const detailsBack = outcome?.kind === "answered" && move.isSuccess && moveAnswer === "granted" && move.dataUpdatedAt >= outcomeAt;
+  useEffect(() => {
+    if (detailsBack) setOutcome(null);
+  }, [detailsBack]);
   // The caller's authority as last read: the permissions on the project and
   // organization-wide sync authority. An Undo refused because the
   // integration changed is held until this changes, or another action ends.
@@ -166,6 +180,7 @@ export function MovePage() {
   };
   const onOutcome = (o: MoveResult | null) => {
     setOutcome(o);
+    setOutcomeAt(Date.now());
     setUndoRefusedAt(o && o.kind !== "published" && o.action === "undo" && o.reason === "target-changed" ? authority : null);
     if (o && o.kind !== "published" && o.reread) reread();
   };
@@ -245,7 +260,7 @@ export function MovePage() {
           {state && <Status tone={state.tone}>{state.label}</Status>}
           {data.allowanceId && <span className="text-xs text-muted">through an import allowance</span>}
         </div>
-        {outcome && <MoveOutcomeCallout org={org} project={slug} move={data} outcome={outcome} />}
+        {outcome && !detailsBack && <MoveOutcomeCallout org={org} project={slug} move={data} outcome={outcome} />}
         {rereading && (
           <p className="text-[13px] text-muted" data-testid="move-rereading">
             Reading the move again before anything else is offered…
@@ -257,7 +272,7 @@ export function MovePage() {
             project={slug}
             move={data}
             abilities={abilities}
-            undoUnsettled={outcome?.action === "undo" && (outcome.kind === "unconfirmed" || outcome.kind === "partial")}
+            undoUnsettled={undoUnsettled}
             undoRefused={undoRefusedAt !== null && undoRefusedAt === authority}
             onOutcome={onOutcome}
           />

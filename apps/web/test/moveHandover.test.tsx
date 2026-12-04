@@ -610,6 +610,8 @@ describe("a read refused while a write is out", () => {
     fake.api.getMove = vi.fn(async () => ADOPTED);
     await signal("grant");
     expect(one("move-page").props["data-state"]).toBe("adopted");
+    // The details are back, so the note that they were withheld goes.
+    expect(all("handover-answered")).toEqual([]);
   });
 
   it("an Undo answered after the move's read was refused: neither the move nor its report shows", async () => {
@@ -637,12 +639,24 @@ describe("handing a move over", () => {
     await openMove();
     await click("move-handover");
     expect(fake.api.handoverMove).toHaveBeenCalledWith("acme", "api", "smv_1");
-    expect(text(one("handover-published"))).toMatch(/production.*created with 3 Secrets/);
+    expect(text(one("handover-published"))).toMatch(/production.*created with 3 Secrets, and an integration was created for k4s8w0c0o4kw/);
+    expect(text(one("handover-published"))).not.toMatch(/keeps/);
     expect(one("moved-environment-link").props.to).toBe("/o/acme/p/api/e/production");
     expect(one("moved-target-link").props.to).toBe("/o/acme/p/api/e/production/integrations");
     expect(one("move-page").props["data-state"]).toBe("adopted");
     expect(all("move-review")).toEqual([]);
     expect(all("move-undo")).toHaveLength(1);
+  });
+
+  it("published, then undone by someone else: the result stays in the past tense, and the move's state says what it is now", async () => {
+    await openMove();
+    await click("move-handover");
+    fake.api.getMove = vi.fn(async () => REPORT.move);
+    await signal("sync");
+    expect(one("move-page").props["data-state"]).toBe("undone");
+    expect(text(one("handover-published"))).toMatch(/was created with 3 Secrets, and an integration was created for/);
+    expect(text(one("move-page"))).not.toMatch(/keeps k4s8w0c0o4kw|integration keeps/);
+    expect(all("move-undone")).toHaveLength(1);
   });
 
   it("refused: nothing changed, the move is still planned, and it can be tried again", async () => {
@@ -1109,6 +1123,22 @@ describe("undoing a move", () => {
     const adopted = text(one("move-adopted"));
     expect(adopted).not.toMatch(/an integration keeps/);
     expect(text(one("move-adopted-unsettled"))).toMatch(/It was handed over.*is not confirmed.*Running Undo again is safe/);
+    // A retry refused before anything ran does not make the integration's state known again.
+    fake.api.undoMove = vi.fn(async () => {
+      throw apiError(429, "RATE_LIMITED", undefined, "Too many requests");
+    });
+    fake.api.getMove = vi.fn(async () => ADOPTED);
+    await click("move-undo");
+    expect(text(one("undo-refused"))).toMatch(/nothing ran/);
+    expect(one("move-page").props["data-state"]).toBe("adopted");
+    expect(all("move-adopted-unsettled")).toHaveLength(1);
+    expect(text(one("move-adopted"))).not.toMatch(/an integration keeps/);
+    // An Undo that succeeds settles it.
+    fake.api.undoMove = vi.fn(async () => REPORT);
+    fake.api.getMove = vi.fn(async () => REPORT.move);
+    await click("move-undo");
+    expect(one("move-page").props["data-state"]).toBe("undone");
+    expect(client.getQueryData(moveKeys.undoUnsettled("acme", "api", "smv_1"))).toBe(false);
   });
 
   it("a member's Undo refused because the integration changed: says so, changed nothing, and offers checking again until their access changes", async () => {

@@ -278,8 +278,9 @@ fixes.
   variable is created again. Its planner then approves with a passkey and
   hands it over. The three outcomes read plainly: refused (nothing
   changed, the move is still planned, try again), no longer valid (the
-  reason in words; plan again), or moved in, with links to the new
-  environment and its integration. A move that was not found is not
+  reason in words; plan again), or handed over (what was created, with
+  links to the new environment and its integration, while the move's
+  state below says what it is now). A move that was not found is not
   called still planned. When no clear answer comes back, the page says the
   result could not be confirmed. After any failed or unconfirmed action
   (handover, Undo, discard, removal) the page reads the move again and
@@ -303,8 +304,9 @@ fixes.
   that stopped or gave no clear answer says part of it may have run, and
   that running it again is safe: an integration already revoked is not
   revoked again, and a Secret an earlier attempt removed is reported as
-  already gone. Until a later Undo finishes, the move no longer says its
-  integration keeps the application in step. An Undo refused because the
+  already gone. From then on, until an Undo finishes or the move reads as
+  undone, the move no longer says its integration keeps the application in
+  step, even after a later attempt was refused. An Undo refused because the
   integration changed since the handover says it needs an Organization
   admin, and offers "Check again and undo" until the caller's access
   changes. The removal stays on offer while the project's environments
@@ -321,7 +323,8 @@ fixes.
   who made the move. The server decides, and its refusals are shown in
   words. When access is withdrawn, the list and a move's page drop what
   was read with it, and an action that answers afterwards says it ran
-  without showing the move until a read succeeds again.
+  without showing the move until a read succeeds again (that note then
+  goes).
 - Import allowances: an organization admin allows a member to move one
   application into a project, from the project's Integrations tab or a
   Coolify connection's card on Connections, approving with a passkey (the

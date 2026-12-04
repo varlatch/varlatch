@@ -273,9 +273,10 @@ export function MoveOutcomeCallout({
   if (outcome.kind === "published") {
     if (!move) return null;
     return (
-      <Callout tone="success" icon={<CircleCheck size={16} />} title="Moved in" data-testid="handover-published">
+      <Callout tone="success" icon={<CircleCheck size={16} />} title="Handed over" data-testid="handover-published">
         <span className="font-mono">{move.environmentName}</span> was created with {move.adoptable} Secret{move.adoptable === 1 ? "" : "s"}, and an
-        integration keeps <span className="font-mono">{move.applicationUuid}</span> in step with it. Nothing was sent to Coolify.
+        integration was created for <span className="font-mono">{move.applicationUuid}</span>. Nothing was sent to Coolify. What the move is now
+        shows below.
         <MovedInLinks org={org} project={project} move={move} />
       </Callout>
     );
@@ -343,6 +344,7 @@ export function MoveAdopted({
   const undo = useMutation({
     mutationFn: () => api.undoMove(org, project, move.id ?? ""),
     onSuccess: async (report) => {
+      qc.setQueryData(moveKeys.undoUnsettled(org, project, move.id ?? ""), false);
       // The report first, so the undone move shows with it.
       const reportKey = moveKeys.undoReport(org, project, move.id ?? "");
       qc.setQueryData<KeptUndoReport>(reportKey, report);
@@ -358,7 +360,10 @@ export function MoveAdopted({
     onError: (err) => {
       // Part of it may have run: the page reads the move again.
       void refresh("kept");
-      onOutcome({ ...undoFailure(err), action: "undo" });
+      const outcome = undoFailure(err);
+      // Unsettled for this move from now on, whatever a later attempt answers.
+      if (outcome.kind === "unconfirmed" || outcome.kind === "partial") qc.setQueryData(moveKeys.undoUnsettled(org, project, move.id ?? ""), true);
+      onOutcome({ ...outcome, action: "undo" });
     },
   });
   const askUndo = async () => {

@@ -23,6 +23,12 @@ export const moveKeys = {
    * ["import-allowances", org], so dropping those does not forget it.
    */
   readDenied: (org: string, project: string, move: string) => ["move-read-denied", org, project, move] as const,
+  /**
+   * True once an Undo of a move gave no clear answer or stopped part way,
+   * until an Undo succeeds or a read shows the move no longer handed over:
+   * its integration may be revoked already, whatever a later attempt says.
+   */
+  undoUnsettled: (org: string, project: string, move: string) => ["move-undo-unsettled", org, project, move] as const,
 };
 
 export const TIERS: Tier[] = ["development", "staging", "production"];
