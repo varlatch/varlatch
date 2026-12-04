@@ -83,6 +83,27 @@ describe("describeEvent", () => {
     );
   });
 
+  it("describes a move handed over, invalidated, undone, discarded and expired, with counts and never a value", () => {
+    const resource = { connectionId: "pcn_c", projectId: "prj_api", moveId: "smv_1" };
+    expect(
+      sentence(
+        event({
+          eventType: "sync.move_handover",
+          resource: { ...resource, allowanceId: "sia_1" },
+          metadata: { destination: "k4s8w0c0o4kw", environmentName: "production", adopted: 9, adoptedNames: "A,B" },
+        }),
+      ),
+    ).toBe("moved k4s8w0c0o4kw in as production of api: 9 Secrets, and an integration that keeps the application in step, through an import allowance");
+    expect(sentence(event({ eventType: "sync.move_invalidated", resource, metadata: { reason: "rows-changed" } }))).toBe(
+      "handed over a move into api, which was invalidated instead: rows changed",
+    );
+    expect(sentence(event({ eventType: "sync.move_undone", resource, metadata: { removed: 3, kept: 1, absent: 0, keptNames: "A" } }))).toBe(
+      "undid a move into api: its integration revoked, 3 removed, 1 kept, 0 already gone",
+    );
+    expect(sentence(event({ eventType: "sync.move_discarded", resource }))).toBe("discarded a move into api that was not handed over");
+    expect(sentence(event({ eventType: "sync.move_expired", resource }))).toBe("a move into api expired after 30 days");
+  });
+
   it("says which group an invitation's acceptance skipped, and why", () => {
     const groupNames: NameResolver = { ...names, group: (id) => (id === "grp_1" ? "Backend" : undefined) };
     const skipped = (reason: string) =>

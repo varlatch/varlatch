@@ -318,4 +318,22 @@ describe("moving an app in", () => {
       ["POST", "https://v.example/v1/organizations/acme/projects/api/import-allowances/sia_1/revoke", undefined],
     ]);
   });
+
+  it("lists moves a page at a time, and hands over, undoes, removes and discards on the documented routes", async () => {
+    const { requests, client } = recorder(() => new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 }));
+    await client.listMoves("acme", "api");
+    await client.listMoves("acme", "api", { limit: 20, cursor: "c 1" });
+    await client.handoverMove("acme", "api", "smv_1");
+    await client.undoMove("acme", "api", "smv_1");
+    await client.removeMoveEnvironment("acme", "api", "smv_1");
+    await client.discardMove("acme", "api", "smv/2");
+    expect(requests.map((r) => [r.method, r.url, r.body])).toEqual([
+      ["GET", "https://v.example/v1/organizations/acme/projects/api/moves", undefined],
+      ["GET", "https://v.example/v1/organizations/acme/projects/api/moves?limit=20&cursor=c+1", undefined],
+      ["POST", "https://v.example/v1/organizations/acme/projects/api/moves/smv_1/handover", undefined],
+      ["POST", "https://v.example/v1/organizations/acme/projects/api/moves/smv_1/undo", undefined],
+      ["POST", "https://v.example/v1/organizations/acme/projects/api/moves/smv_1/remove-environment", undefined],
+      ["POST", "https://v.example/v1/organizations/acme/projects/api/moves/smv%2F2/discard", undefined],
+    ]);
+  });
 });

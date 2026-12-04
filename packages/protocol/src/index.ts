@@ -148,6 +148,9 @@ export type SyncLedgerName = components["schemas"]["SyncLedgerName"];
 /** A planned move of an existing Coolify application into a new root environment: names, counts, states and reasons, never a value. */
 export type SyncMove = components["schemas"]["SyncMove"];
 export type SyncMoveRow = SyncMove["rows"][number];
+/** An Undo's answer: the undone move, and per item what Undo did and what Varlatch recorded since the handover. */
+export type SyncMoveUndo = components["schemas"]["SyncMoveUndo"];
+export type SyncMoveUndoItem = SyncMoveUndo["items"][number];
 /** An admin's allowance for a member to move one application in, once. */
 export type ImportAllowance = components["schemas"]["ImportAllowance"];
 

@@ -113,6 +113,7 @@ import type {
   SyncPlatform,
   SyncTarget,
   SyncMove,
+  SyncMoveUndo,
   ImportAllowance,
 } from "@varlatch/protocol";
 
@@ -1830,6 +1831,45 @@ export class VarlatchClient {
   /** A planned move, while its record lives (30 days). */
   getMove(org: string, project: string, moveId: string, options: { signal?: AbortSignal } = {}): Promise<SyncMove> {
     return this.request("GET", `${this.projectPath(org, project)}/moves/${encodeURIComponent(moveId)}`, undefined, {}, options.signal);
+  }
+
+  /** The project's moves the caller may see, newest first, in every state, a page at a time. */
+  listMoves(
+    org: string,
+    project: string,
+    opts: { limit?: number; cursor?: string; signal?: AbortSignal } = {},
+  ): Promise<Page<SyncMove>> {
+    const params = new URLSearchParams();
+    if (opts.limit) params.set("limit", String(opts.limit));
+    if (opts.cursor) params.set("cursor", opts.cursor);
+    const query = params.size ? `?${params}` : "";
+    return this.request("GET", `${this.projectPath(org, project)}/moves${query}`, undefined, {}, opts.signal);
+  }
+
+  /**
+   * Hand a staged move over: the environment, its Secrets and the Sync
+   * Target are created when nothing changed since the plan. Only its
+   * planner, from a dashboard session, and always with a step-up approval:
+   * STEP_UP_REQUIRED, which onStepUp handles. MOVE_CHANGED when the move
+   * was invalidated instead.
+   */
+  handoverMove(org: string, project: string, moveId: string): Promise<SyncMove> {
+    return this.request("POST", `${this.projectPath(org, project)}/moves/${encodeURIComponent(moveId)}/handover`);
+  }
+
+  /** Undo a handed-over move, in Varlatch only; answers the undone move and a report per item. */
+  undoMove(org: string, project: string, moveId: string): Promise<SyncMoveUndo> {
+    return this.request("POST", `${this.projectPath(org, project)}/moves/${encodeURIComponent(moveId)}/undo`);
+  }
+
+  /** Remove the environment an undone move created, when it holds nothing but what the move wrote. */
+  removeMoveEnvironment(org: string, project: string, moveId: string): Promise<void> {
+    return this.request("POST", `${this.projectPath(org, project)}/moves/${encodeURIComponent(moveId)}/remove-environment`);
+  }
+
+  /** Discard a move that was not handed over (staged, or invalidated by a handover). */
+  discardMove(org: string, project: string, moveId: string): Promise<SyncMove> {
+    return this.request("POST", `${this.projectPath(org, project)}/moves/${encodeURIComponent(moveId)}/discard`);
   }
 
   /** The project's import allowances, newest first, in every state. */
