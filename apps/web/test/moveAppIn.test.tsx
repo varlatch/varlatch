@@ -358,6 +358,7 @@ describe("Move an app in, on the project", () => {
   it("offers an Organization admin the plan and new allowances, not the member's plan", async () => {
     await mount(moves());
     expect(all("project-moves")).toHaveLength(1);
+    expect(one("move-guide-link").props.href).toBe("https://docs.varlatch.com/move-an-app-in/");
     expect(all("move-app-in")).toHaveLength(1);
     expect(all("new-import-allowance")).toHaveLength(1);
     expect(all("plan-with-sia_1")).toEqual([]);

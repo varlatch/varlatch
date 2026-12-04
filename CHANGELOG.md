@@ -377,8 +377,8 @@ fixes.
   reach the moved Secrets, the passkey approval and the three outcomes of
   a handover, what the integration does afterwards, Undo and its report,
   removing the environment, discarding, import allowances, and the 30 days
-  records live. It is linked from the overview, the start page and the
-  docs site's sidebar.
+  records live. It is linked from the overview, the start page, the
+  docs site's sidebar and the dashboard's **Move an app in** panel.
 - [Integrations](docs/reference/integrations.md): the Coolify token steps
   say that moving an app in needs **Read sensitive**, on a team admin's or
   owner's token, and what a plan says without it; the import allowance
