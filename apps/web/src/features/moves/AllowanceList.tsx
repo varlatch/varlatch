@@ -197,29 +197,44 @@ function AllowanceRow({
         </span>
       </div>
       {showAudience && identities.length > 0 && (
-        <table className="mt-2 w-full text-xs" data-testid={`allowance-identities-${a.id}`}>
-          <thead>
-            <tr className="text-left text-muted">
-              <th className="py-1 font-medium">Who</th>
-              <th className="py-1 font-medium">Reveal</th>
-              <th className="py-1 font-medium">Use</th>
-              <th className="py-1 font-medium">Manage the integration</th>
-            </tr>
-          </thead>
-          <tbody>
-            {identities.map((i) => (
-              <tr key={i.id} className="border-t border-bd">
-                <td className="py-1 pr-2 text-fg">
-                  {i.name} {i.kind !== "human" && <Badge>{KIND_LABEL[i.kind] ?? i.kind}</Badge>}
-                </td>
-                <td className="py-1 pr-2">{accessWord(i.reveal as Access) ?? "no"}</td>
-                <td className="py-1 pr-2">{accessWord(i.use as Access) ?? "no"}</td>
-                <td className="py-1">{accessWord(i.sync as Access) ?? "no"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <AudienceTable identities={identities} className="mt-2" data-testid={`allowance-identities-${a.id}`} />
       )}
     </li>
+  );
+}
+
+/** Who could reveal, use or manage the integration of the moved Secrets, by identity and access mode. */
+export function AudienceTable({
+  identities,
+  className,
+  "data-testid": testId,
+}: {
+  identities: NonNullable<ImportAllowance["audience"]["identities"]>;
+  className?: string | undefined;
+  "data-testid"?: string | undefined;
+}) {
+  return (
+    <table className={cn("w-full text-xs", className)} data-testid={testId}>
+      <thead>
+        <tr className="text-left text-muted">
+          <th className="py-1 font-medium">Who</th>
+          <th className="py-1 font-medium">Reveal</th>
+          <th className="py-1 font-medium">Use</th>
+          <th className="py-1 font-medium">Manage the integration</th>
+        </tr>
+      </thead>
+      <tbody>
+        {identities.map((i) => (
+          <tr key={i.id} className="border-t border-bd">
+            <td className="py-1 pr-2 text-fg">
+              {i.name} {i.kind !== "human" && <Badge>{KIND_LABEL[i.kind] ?? i.kind}</Badge>}
+            </td>
+            <td className="py-1 pr-2">{accessWord(i.reveal as Access) ?? "no"}</td>
+            <td className="py-1 pr-2">{accessWord(i.use as Access) ?? "no"}</td>
+            <td className="py-1">{accessWord(i.sync as Access) ?? "no"}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

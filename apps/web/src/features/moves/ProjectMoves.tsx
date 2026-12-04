@@ -14,6 +14,7 @@ import { useProjectPermissions } from "../projects/permissions";
 import { useFrozen } from "../security-controls/IncidentFreeze";
 import { AllowanceList } from "./AllowanceList";
 import { ImportAllowanceDialog, MoveInDialog } from "./MoveDialogs";
+import { MoveList } from "./MoveList";
 import { MovePlanView } from "./MovePlanView";
 import { moveKeys, openCount, planFailure } from "./model";
 
@@ -175,7 +176,8 @@ export function ProjectMoves({
           </h2>
           <p className="mt-0.5 max-w-2xl text-[13px] text-muted">
             Take over the variables of an application already running on Coolify, as Secrets of a new environment of this project. Planning
-            reads the application once and changes nothing.
+            reads the application once and changes nothing; handing the planned move over, with your passkey, creates the environment and an
+            integration that keeps the application in step with it.
           </p>
         </div>
         {writable && (
@@ -226,6 +228,13 @@ export function ProjectMoves({
           {memberFailure.move && <MovePlanView move={memberFailure.move} org={org} staged={false} />}
         </div>
       )}
+
+      <MoveList
+        org={org}
+        project={project.slug}
+        enabled={!perms.isLoading && (orgSync || mayImport)}
+        movePath={(id) => movePath(org, project.slug, id)}
+      />
 
       <div className="mt-4">
         <h3 className="mb-2 text-[13px] font-semibold text-fg">

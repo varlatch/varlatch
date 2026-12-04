@@ -130,9 +130,9 @@ export function MovePlanView({
 
       {staged && (
         <Callout tone="neutral" title="Nothing was created or changed" data-testid="move-next-step">
-          Varlatch only read the application: Coolify is unchanged and no environment exists yet. Reviewing and handing the move over, which
-          creates the environment and its integration, comes in a later release.
-          {move.expiresAt && <> This plan stays readable here until {formatDate(move.expiresAt)}.</>}
+          Varlatch only read the application: Coolify is unchanged and no environment exists yet. Handing the move over creates the
+          environment, its Secrets and the integration.
+          {move.expiresAt && <> This plan can be handed over until {formatDate(move.expiresAt)}.</>}
         </Callout>
       )}
     </div>

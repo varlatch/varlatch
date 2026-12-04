@@ -263,6 +263,7 @@ beforeEach(() => {
     planMove: vi.fn(async () => MOVE),
     createImportAllowance: vi.fn(async () => allowance({ id: "sia_2" })),
     revokeImportAllowance: vi.fn(async () => allowance({ state: "revoked" })),
+    listMoves: vi.fn(async () => ({ items: [], nextCursor: null })),
   };
 });
 
@@ -343,7 +344,7 @@ describe("the planned move's projection", () => {
     expect(text(one("move-withheld"))).toMatch(/Read sensitive/);
     const replace = root.root.findAll((n) => typeof n.props.to === "string" && n.props.to.includes("replace=pcn_c"));
     expect(replace.length).toBeGreaterThan(0);
-    expect(text(one("move-next-step"))).toMatch(/later release/);
+    expect(text(one("move-next-step"))).toMatch(/Handing the move over creates the environment/);
     expect(plan).not.toMatch(/value:/i);
   });
 

@@ -769,6 +769,49 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
         ],
       };
     }
+    case "sync.move_handover": {
+      const adopted = typeof m.adopted === "number" ? m.adopted : 0;
+      return {
+        icon: "check",
+        title: "Move handed over",
+        segments: [
+          "moved ",
+          { kind: "mono", text: str(m.destination) ?? "a Coolify application" },
+          " in as ",
+          ...(str(m.environmentName) ? [{ kind: "mono" as const, text: str(m.environmentName)! }, " of "] : ["a new environment of "]),
+          names.project(str(r.projectId)) ? { kind: "place", text: names.project(str(r.projectId))! } : "a project",
+          `: ${plural(adopted, "Secret")}, and an integration that keeps the application in step`,
+          ...(str(r.allowanceId) ? [", through an import allowance"] : []),
+        ],
+      };
+    }
+    case "sync.move_invalidated":
+      return {
+        icon: "alert",
+        title: "Move invalidated",
+        segments: [
+          "handed over a move",
+          ...inPlace(r, names, "into"),
+          ", which was invalidated instead",
+          ...(str(m.reason) ? [`: ${str(m.reason)!.replace(/-/g, " ")}`] : []),
+        ],
+      };
+    case "sync.move_undone": {
+      const count = (k: string) => (typeof m[k] === "number" ? (m[k] as number) : 0);
+      return {
+        icon: "rotate",
+        title: "Move undone",
+        segments: [
+          "undid a move",
+          ...inPlace(r, names, "into"),
+          `: its integration revoked, ${count("removed")} removed, ${count("kept")} kept, ${count("absent")} already gone`,
+        ],
+      };
+    }
+    case "sync.move_discarded":
+      return { icon: "trash", title: "Move discarded", segments: ["discarded a move", ...inPlace(r, names, "into"), " that was not handed over"] };
+    case "sync.move_expired":
+      return { icon: "trash", title: "Move expired", segments: ["a move", ...inPlace(r, names, "into"), " expired after 30 days"] };
     case "sync.import_allowance_created":
       return {
         icon: "shield",

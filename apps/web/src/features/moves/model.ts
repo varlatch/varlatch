@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { ImportAllowance, SyncMove, SyncMoveRow, Tier } from "@varlatch/protocol";
+import type { ImportAllowance, SyncMove, SyncMoveRow, SyncMoveUndo, SyncMoveUndoItem, Tier } from "@varlatch/protocol";
 import { VarlatchApiError } from "@varlatch/sdk";
 
 /**
@@ -13,6 +13,22 @@ export const moveKeys = {
   connectionAllowances: (org: string, connection: string) => ["import-allowances", org, "connection", connection] as const,
   all: (org: string) => ["import-allowances", org] as const,
   move: (org: string, project: string, move: string) => ["move", org, project, move] as const,
+  /** A project's moves, page by page. Under ["import-allowances", org] so a withdrawn authority drops them too. */
+  list: (org: string, project: string) => ["import-allowances", org, "moves", project] as const,
+  /** The report an Undo answered, kept for this session: the server does not give it again. */
+  undoReport: (org: string, project: string, move: string) => ["move-undo", org, project, move] as const,
+  /**
+   * True while the last read of a move was refused, until a read succeeds:
+   * a write's answer is not shown as the move meanwhile. Outside
+   * ["import-allowances", org], so dropping those does not forget it.
+   */
+  readDenied: (org: string, project: string, move: string) => ["move-read-denied", org, project, move] as const,
+  /**
+   * True once an Undo of a move gave no clear answer or stopped part way,
+   * until an Undo succeeds or a read shows the move no longer handed over:
+   * its integration may be revoked already, whatever a later attempt says.
+   */
+  undoUnsettled: (org: string, project: string, move: string) => ["move-undo-unsettled", org, project, move] as const,
 };
 
 export const TIERS: Tier[] = ["development", "staging", "production"];
@@ -287,4 +303,326 @@ export function audienceSummary(audience: ImportAllowance["audience"]): string {
   ];
   const tail = audience.tailnetConditioned > 0 ? `, ${audience.tailnetConditioned} of them only while a tailnet requirement holds` : "";
   return parts.join(", ") + tail;
+}
+
+export type MoveState = NonNullable<SyncMove["state"]>;
+
+/** A move's state, as a badge. */
+export const MOVE_STATE: Record<MoveState, { label: string; tone: "ok" | "warn" | "error" | "muted" }> = {
+  staged: { label: "Planned", tone: "ok" },
+  adopted: { label: "Moved in", tone: "ok" },
+  invalidated: { label: "No longer valid", tone: "warn" },
+  undone: { label: "Undone", tone: "muted" },
+  discarded: { label: "Discarded", tone: "muted" },
+  expired: { label: "Expired", tone: "muted" },
+};
+
+export function moveStateBadge(state: string | undefined): { label: string; tone: "ok" | "warn" | "error" | "muted" } | null {
+  if (!state) return null;
+  return MOVE_STATE[state as MoveState] ?? { label: state, tone: "muted" };
+}
+
+export type InvalidReason = NonNullable<SyncMove["invalidReason"]>;
+
+/** Why a handover invalidated a move, in words. */
+export const INVALID_REASON_TEXT: Record<InvalidReason, string> = {
+  "project-removed": "The project was deleted.",
+  "permission-lost": "A permission the move needs was taken away since it was planned or approved.",
+  "allowance-ended": "The import allowance it was planned with was revoked, expired or used.",
+  "audience-changed": "More people or machines could reach the moved Secrets than when the move was approved.",
+  "connection-changed": "The Coolify Connection was replaced or removed since the plan.",
+  "environment-name-taken": "An environment with this name was created in the project meanwhile.",
+  "destination-claimed": "Another integration pushes to this application now.",
+  "coolify-version-changed": "Coolify answered with another version than when the move was planned.",
+  "contract-changed": "The project's contract changed, so which names count as Secrets may differ.",
+  "rows-changed": "The application's variables in Coolify changed since the plan.",
+};
+
+export function invalidReasonText(reason: string | null | undefined): string {
+  return (reason && INVALID_REASON_TEXT[reason as InvalidReason]) || "Something the approval bound changed since the move was planned.";
+}
+
+/** What the standing integration may do once the move is handed over, as the approval authorizes it. */
+export const AFTER_HANDOVER: string[] = [
+  "Ordinary writes to Coolify can begin at once, with no edit in Varlatch: the integration stays and keeps the application matching this environment.",
+  "A Varlatch edit to a moved Secret is pushed to the application.",
+  "Every six hours a forced repair reads the application back and rewrites any variable whose value differs (shown as drift), or every value when that read fails.",
+  "A production variable someone deletes in Coolify is created again, with its build-time and runtime flags (Coolify adds a preview copy).",
+];
+
+/** What can be done to a move from its page. */
+export type MoveAction = "handover" | "undo" | "discard" | "remove";
+
+export interface MoveOutcome {
+  /**
+   * refused: an explicit refusal before anything was written; changed:
+   * invalidated (plan again); stale: another request moved it on;
+   * unconfirmed: the answer was lost or the server failed, so it may or may
+   * not have happened; partial: Undo stopped, possibly part way; answered:
+   * the server answered that it ran, but the move can no longer be read
+   * with the caller's access, so the answer is not shown as the move.
+   */
+  kind: "refused" | "changed" | "stale" | "unconfirmed" | "partial" | "answered";
+  title: string;
+  body: string;
+  /** The reason the server gave with a refusal, when one matters later. */
+  reason?: string;
+  /** The move is read again, and nothing is offered until that read answers. */
+  reread?: boolean;
+}
+
+/** An action's answer on a move's page: which action, and what came of it. */
+export type MoveResult = (MoveOutcome & { action: MoveAction }) | { action: "handover"; kind: "published" };
+
+/** Whether an error is a server's answer of a kind the action documents, rather than a lost answer or a failure. */
+function documented(err: unknown, codes: ReadonlySet<string>): err is VarlatchApiError {
+  return err instanceof VarlatchApiError && err.status < 500 && codes.has(err.code);
+}
+
+/**
+ * The answer when the result of a handover is not known: no answer came
+ * back (a lost connection, a timeout) or the server failed without saying
+ * what it did. It may have published, so nothing here says it did not.
+ */
+export const HANDOVER_UNCONFIRMED: MoveOutcome = {
+  kind: "unconfirmed",
+  reread: true,
+  title: "The result could not be confirmed",
+  body: "No clear answer came back, so the move may or may not have been handed over. It shows as Varlatch reads it now: hand it over again only if it is still planned.",
+};
+
+const CHANGED_CODES = new Set(["MOVE_CHANGED", "STATE_CHANGED"]);
+
+/** Refusals the server gives before it writes anything: the move is still planned. */
+const PRE_WRITE_REFUSALS = new Set([
+  "PERMISSION_DENIED",
+  "ORGANIZATION_FROZEN",
+  "VALIDATION_FAILED",
+  "ALLOWANCE_AUDIENCE_CHANGED",
+  "CONSUMED",
+  "EXPIRED",
+  "RESOURCE_NOT_FOUND",
+  "RATE_LIMITED",
+]);
+
+/**
+ * A handover that did not publish, in words: an explicit refusal before
+ * anything changed (the move is still planned), invalidated (plan again), a
+ * move another request moved on meanwhile, or a result that could not be
+ * confirmed. Only an explicit refusal says nothing changed.
+ */
+export function handoverFailure(err: unknown, approval: string | null, member = false): MoveOutcome {
+  if (err instanceof VarlatchApiError && err.status < 500 && err.code === "RESOURCE_NOT_FOUND") {
+    // The move itself may have expired or gone: read it again before offering anything.
+    return {
+      kind: "refused",
+      title: "Nothing was handed over",
+      body: "The move was not found: it may have expired or been removed. Varlatch reads it again before offering anything.",
+      reread: true,
+    };
+  }
+  const outcome = handoverFailureWords(err, approval, member);
+  return outcome.kind === "refused" ? outcome : { ...outcome, reread: true };
+}
+
+function handoverFailureWords(err: unknown, approval: string | null, member: boolean): MoveOutcome {
+  if (approval) return { kind: "refused", title: "Nothing changed", body: `${approval} The move is still planned; you can hand it over again.` };
+  const again = "Nothing was created, nothing was sent to Coolify, and the move is still planned: you can try again.";
+  if (!documented(err, PRE_WRITE_REFUSALS) && !documented(err, CHANGED_CODES)) return HANDOVER_UNCONFIRMED;
+  const d = err.details ?? {};
+  const reason = typeof d.reason === "string" ? d.reason : undefined;
+  switch (err.code) {
+    case "MOVE_CHANGED":
+      return {
+        kind: "changed",
+        title: "This move is no longer valid",
+        body: `${invalidReasonText(reason)} Nothing was moved and Coolify is unchanged. Plan the move again.`,
+      };
+    case "STATE_CHANGED":
+      return { kind: "stale", title: "This move changed meanwhile", body: "Another request handed it over or invalidated it. It shows as it is now." };
+    case "PERMISSION_DENIED":
+      if (reason === "planned-by-another") return { kind: "refused", title: "Only its planner can hand it over", body: "This move was planned by someone else. Nothing changed." };
+      if (reason === "dashboard-only") return { kind: "refused", title: "Hand it over from the dashboard", body: "A move is handed over only from a dashboard session, with your passkey. Nothing changed." };
+      return { kind: "refused", title: "You cannot hand this move over", body: `${err.message.replace(/\.$/, "")}. ${again}` };
+    case "ORGANIZATION_FROZEN":
+      return { kind: "refused", title: "The organization is frozen", body: `Moves wait until the freeze is lifted. ${again}` };
+    case "RATE_LIMITED":
+      return { kind: "refused", title: "Too many requests", body: `The server asked to wait before trying again. ${again}` };
+    case "VALIDATION_FAILED":
+      if (reason === "platform-read-failed" || reason === "unsupported-version") {
+        const read = planFailure(err, { member });
+        const why = read.body.replace(/ Nothing was (staged|read from the application)\./, "");
+        return { kind: "refused", title: read.title, body: `${why} ${again}` };
+      }
+      if (reason === "environment-name-taken")
+        return {
+          kind: "refused",
+          title: "That environment exists already",
+          body: "An environment with this name exists in the project now, so this move cannot be handed over under it. Nothing changed. Discard it and plan the move again with another name.",
+        };
+      break;
+    case "ALLOWANCE_AUDIENCE_CHANGED":
+    case "CONSUMED":
+    case "EXPIRED": {
+      const allowance = planFailure(err, { member: true });
+      return { kind: "refused", title: allowance.title, body: `${allowance.body.replace(" No plan was staged.", "")} Nothing changed.` };
+    }
+  }
+  return { kind: "refused", title: "The move was not handed over", body: `${err.message.replace(/\.$/, "")}. ${again}` };
+}
+
+/** What an Undo did with one item, in words. */
+export function undoItemText(item: SyncMoveUndoItem): string {
+  if (item.value === "removed") return "Removed";
+  if (item.value === "absent") return "Already gone (deleted since)";
+  if (item.reason === "edited") return "Kept: changed since the move";
+  if (item.reason === "in-use-by-another-target") return "Kept: another integration could push it";
+  return "Kept";
+}
+
+export const LAST_OUTCOME_TEXT: Record<NonNullable<SyncMoveUndoItem["lastOutcome"]>, string> = {
+  confirmed: "Confirmed",
+  failed: "Failed",
+  unknown: "Unknown",
+};
+
+/** The counts of an Undo's report, for its heading. */
+export function undoCounts(report: SyncMoveUndo): { removed: number; kept: number; absent: number } {
+  const c = { removed: 0, kept: 0, absent: 0 };
+  for (const i of report.items) c[i.value] += 1;
+  return c;
+}
+
+/** What keeps an undone move's environment, in words (details.holds). */
+const HOLDS_TEXT: Record<string, string> = {
+  values: "it holds a value the move did not write, or one changed since",
+  targets: "it has an integration besides the move's",
+  "derived-environments": "an environment derived from it exists",
+  capabilities: "a capability issued for it is not revoked",
+  "oauth-connections": "an OAuth connection reaches it",
+  "entry-links": "an entry link for it is still pending",
+  contract: "an item of the active contract names it",
+};
+
+/** A refused Undo, removal or discard, in words. Unknown errors keep the server's message, which never holds a value. */
+export function moveActionFailure(err: unknown, action: "undo" | "remove" | "discard"): string {
+  if (!(err instanceof VarlatchApiError)) return err instanceof Error ? err.message : String(err);
+  const d = err.details ?? {};
+  const reason = typeof d.reason === "string" ? d.reason : undefined;
+  switch (err.code) {
+    case "STATE_CHANGED":
+      switch (reason) {
+        case "environment-not-move-owned": {
+          const holds = typeof d.holds === "string" ? HOLDS_TEXT[d.holds] : undefined;
+          return `The environment was kept: ${holds ?? "it holds more than the move wrote"}. Nothing was removed. Review it and remove it as any environment if you still want it gone.`;
+        }
+        case "move-not-adopted":
+          return "This move is not handed over (any more), so there is nothing to undo. It shows as it is now.";
+        case "move-not-undone":
+          return "Only the environment of an undone move can be removed here. It shows as it is now.";
+        case "move-not-discardable":
+          return "This move was handed over meanwhile, so it cannot be discarded: undo it instead. It shows as it is now.";
+        default:
+          return "This move changed meanwhile. It shows as it is now; try again if you still want to.";
+      }
+    case "PERMISSION_DENIED":
+      if (reason === "target-changed")
+        return "The move's integration was changed since the move, so undoing it needs an Organization admin's permissions (config.sync.manage on the organization and config.value.write on the environment).";
+      if (err.message.includes("Outbound sync is disabled")) return "Outbound sync is off on this installation, so moves cannot be undone or their environment removed until an operator turns it on.";
+      return action === "undo"
+        ? `${err.message.replace(/\.$/, "")}. Undo needs config.sync.manage on the organization and config.value.write on the environment, or, for the member who made the move with an import allowance, Move apps in on this project.`
+        : action === "remove"
+          ? `${err.message.replace(/\.$/, "")}. Removing the environment needs config.sync.manage on the organization, project.manage on this project and config.value.write on the environment, or the member's own Undo.`
+          : `${err.message.replace(/\.$/, "")}. A move planned with an import allowance is discarded by the member who planned it, while they hold Move apps in (config.sync.import) on this project; anyone else, and any other move, needs the permissions an admin's plan needs.`;
+    case "ORGANIZATION_FROZEN":
+      return "The organization is frozen for an incident: this waits until the freeze is lifted.";
+    case "RESOURCE_NOT_FOUND":
+      return "This move is not available any more.";
+  }
+  return err.message;
+}
+
+/** What makes running Undo again safe, as the server does it. */
+export const UNDO_AGAIN =
+  "Running Undo again is safe: an integration already revoked is not revoked again, and a Secret an earlier attempt removed is reported as already gone. Coolify is not changed either way.";
+
+const UNDO_REFUSALS = new Set(["STATE_CHANGED", "PERMISSION_DENIED", "RESOURCE_NOT_FOUND", "ORGANIZATION_FROZEN"]);
+
+/**
+ * An Undo that did not answer its report, in words. Undo revokes the
+ * integration and then removes one Secret at a time, so whatever stopped it
+ * may have come after part of it ran: nothing here says nothing changed,
+ * except a rate limit, which comes before the request is handled.
+ */
+export function undoFailure(err: unknown): MoveOutcome {
+  if (err instanceof VarlatchApiError && err.status === 429) {
+    // Nothing ran, but the move is read again as after any other failure: it may have changed meanwhile.
+    return {
+      kind: "refused",
+      title: "The move was not undone",
+      body: "The server asked to wait before trying again: nothing ran. Try Undo again in a moment.",
+      reread: true,
+    };
+  }
+  if (documented(err, UNDO_REFUSALS) && err.code === "PERMISSION_DENIED" && (err.details ?? {}).reason === "target-changed") {
+    // Checked before the integration is revoked, in the same step: this attempt changed nothing.
+    return {
+      kind: "refused",
+      title: "The move was not undone",
+      body: `${moveActionFailure(err, "undo")} This attempt changed nothing.`,
+      reason: "target-changed",
+      reread: true,
+    };
+  }
+  if (!documented(err, UNDO_REFUSALS)) {
+    return {
+      kind: "unconfirmed",
+      title: "The result could not be confirmed",
+      body: `No clear answer came back, so Undo may have run in full, in part, or not at all: the integration may be revoked and some Secrets removed. It shows as Varlatch reads it now. ${UNDO_AGAIN}`,
+      reread: true,
+    };
+  }
+  return {
+    kind: "partial",
+    title: "The move may not be fully undone",
+    body: `${moveActionFailure(err, "undo")} If this stopped it part way, part of it may have run: the integration may be revoked and some Secrets removed. It shows as Varlatch reads it now. ${UNDO_AGAIN}`,
+    reread: true,
+  };
+}
+
+/** A write the server answered as done while the move can no longer be read with the caller's access. */
+export function answeredUnreadable(action: MoveAction): MoveOutcome {
+  const title = { handover: "Handed over", undo: "Undone", discard: "Discarded", remove: "Environment removed" }[action];
+  return {
+    kind: "answered",
+    title,
+    body: "The server answered that it ran, but this move can no longer be read with your access, so its details are not shown. Varlatch reads it again; they show once a read succeeds.",
+    reread: true,
+  };
+}
+
+const ONE_STEP_REFUSALS = new Set(["STATE_CHANGED", "PERMISSION_DENIED", "RESOURCE_NOT_FOUND", "ORGANIZATION_FROZEN", "RATE_LIMITED"]);
+
+/**
+ * A discard or an environment's removal that did not answer, in words. Each
+ * is one write: a refusal the server gives means it did not happen, while a
+ * lost answer or a failure may hide one that did. The move is read again
+ * either way (the removal's refusal may name what keeps the environment).
+ */
+export function oneStepFailure(err: unknown, action: "discard" | "remove"): MoveOutcome {
+  const what = action === "discard" ? "discarded" : "removed";
+  if (!documented(err, ONE_STEP_REFUSALS)) {
+    return {
+      kind: "unconfirmed",
+      title: "The result could not be confirmed",
+      body: `No clear answer came back, so the ${action === "discard" ? "move" : "environment"} may or may not have been ${what}. It shows as Varlatch reads it now.`,
+      reread: true,
+    };
+  }
+  return {
+    kind: "refused",
+    title: action === "discard" ? "The move was not discarded" : "The environment was not removed",
+    body: moveActionFailure(err, action),
+    reread: true,
+  };
 }

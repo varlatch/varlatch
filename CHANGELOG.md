@@ -116,10 +116,12 @@ fixes.
   `operation` enum gains `sync.import_allowance.create`: both were closed
   enums, so a client generated from the earlier document that rejects
   unknown values needs regenerating.
-- The TypeScript SDK adds `planMove`, `getMove`,
+- The TypeScript SDK adds `planMove`, `getMove`, `listMoves`,
+  `handoverMove`, `undoMove`, `removeMoveEnvironment`, `discardMove`,
   `listProjectImportAllowances`, `listConnectionImportAllowances`,
   `createImportAllowance` and `revokeImportAllowance`, and exports
-  `SyncMove`, `SyncMoveRow` and `ImportAllowance`.
+  `SyncMove`, `SyncMoveRow`, `SyncMoveUndo`, `SyncMoveUndoItem` and
+  `ImportAllowance`.
 - A Coolify application Target's `runtimeOnly` and `buildOnly`
   destination options can now be set: on `createSyncTarget` and by a
   destination update (`updateSyncTarget`), each a list, or a
@@ -265,8 +267,64 @@ fixes.
   nothing qualifies, or Coolify cannot be read or is not 4.7, the dialog
   says so in words, and a refused tier names the permissions needed on an
   environment of that tier. Planning and new allowances need outbound
-  sync with Coolify on the installation. Reviewing and handing a move
-  over are not in the dashboard yet.
+  sync with Coolify on the installation.
+- A planned move's page reviews it before the handover: the names taken
+  over, those Coolify resolves and those it gives only at runtime or only
+  at build time, what stays in Coolify and why, who could reach the moved
+  Secrets (for a member's move, the audience the admin approved; the
+  approval itself names them by access mode), and what the integration may
+  do from then on: ordinary writes to Coolify can begin at once, a forced
+  repair every six hours rewrites what differs, and a deleted production
+  variable is created again. Its planner then approves with a passkey and
+  hands it over. The three outcomes read plainly: refused (nothing
+  changed, the move is still planned, try again), no longer valid (the
+  reason in words; plan again), or handed over (what was created, with
+  links to the new environment and its integration, while the move's
+  state below says what it is now). A move that was not found is not
+  called still planned. When no clear answer comes back, the page says the
+  result could not be confirmed. After any failed or unconfirmed action
+  (handover, Undo, discard, removal) the page reads the move again and
+  offers nothing until that read says what the move is now. A member's move
+  whose import allowance was used, revoked or expired says so and offers no
+  handover. A planned or no longer valid move can be discarded, after a
+  confirmation, also while the organization is frozen.
+- Undo, on a moved-in move: a confirmation first says what it does
+  (revokes the integration, removes only the moved Secrets nobody changed
+  and no other integration could push) and does not do (never deletes or
+  changes anything in Coolify, and does not bring back what Coolify held
+  before). Its report lists each name as removed, kept (changed since, or
+  another integration could push it) or already gone, with the pushes
+  recorded since the handover and the last one's outcome; "unknown" says
+  Coolify may or may not have applied it. When the environment holds
+  nothing but what the move wrote, "Remove the environment" offers to
+  remove it, after its own confirmation; a refusal names what keeps it (a
+  value, another integration, a derived environment, a capability, an
+  OAuth connection, an entry link or the contract), and "Check again and
+  remove" asks the server again while the environment is there. An Undo
+  that stopped or gave no clear answer says part of it may have run, and
+  that running it again is safe: an integration already revoked is not
+  revoked again, and a Secret an earlier attempt removed is reported as
+  already gone. From then on, until an Undo finishes or the move reads as
+  undone, the move no longer says its integration keeps the application in
+  step, even after a later attempt was refused. An Undo refused because the
+  integration changed since the handover says it needs an Organization
+  admin, and offers "Check again and undo" until the caller's access
+  changes. The removal stays on offer while the project's environments
+  cannot be read: only a list that loaded and leaves it out means it is
+  gone.
+- A project's Integrations tab lists its moves, newest first, a page at a
+  time, with each one's state (planned, no longer valid with the reason,
+  moved in, undone, discarded, expired), and links each to its page. An
+  admin sees the moves of the tiers they may plan on; a member who holds
+  "Move apps in" the moves they planned. Only the planner is offered the
+  handover; Undo and the environment's removal go to someone with
+  `config.sync.manage` on the organization and `config.value.write` on
+  the environment (and `project.manage` to remove it), or to the member
+  who made the move. The server decides, and its refusals are shown in
+  words. When access is withdrawn, the list and a move's page drop what
+  was read with it, and an action that answers afterwards says it ran
+  without showing the move until a read succeeds again (that note then
+  goes).
 - Import allowances: an organization admin allows a member to move one
   application into a project, from the project's Integrations tab or a
   Coolify connection's card on Connections, approving with a passkey (the
@@ -290,7 +348,9 @@ fixes.
   and the grant editor say the server refuses that scope and do not send
   it.
 - The audit log describes `sync.platform_values_read`,
-  `sync.move_planned`, `sync.import_allowance_created`,
+  `sync.move_planned`, `sync.move_handover`, `sync.move_invalidated`,
+  `sync.move_undone`, `sync.move_discarded`, `sync.move_expired`,
+  `sync.import_allowance_created`,
   `sync.import_allowance_revoked` and `sync.import_allowance_consumed`.
 - A Coolify application integration can name runtime-only and build-only
   variables: when you add it (unless it sets build time for every name),
