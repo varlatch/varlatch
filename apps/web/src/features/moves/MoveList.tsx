@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Link } from "react-router-dom";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import type { SyncMove, Tier } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { timeAgo, useNow } from "../../lib/time";
 import { Button, Mono, Status, TierChip } from "../../components/ui";
 import { errorMessage } from "../../shell/Shell";
-import { isDefinitiveDenial } from "../access/shared";
+import { useDefinitiveAnswer } from "../access/shared";
 import { invalidReasonText, moveKeys, moveStateBadge } from "./model";
 
 /** How many moves one page asks for. */
@@ -17,7 +18,10 @@ export const MOVES_PAGE = 20;
  * The project's moves the caller may see, newest first, in every state, a
  * page at a time: an admin sees the moves of the tiers they may plan on, a
  * member the moves they planned with an allowance. Each opens its page.
- * A refusal hides the list; another failure says so and offers a retry.
+ * A refusal hides the list and drops its cached pages, and the list stays
+ * hidden until a read succeeds again: a later failure of another kind does
+ * not bring the earlier rows back. Another failure says so and offers a
+ * retry.
  */
 export function MoveList({
   org,
@@ -31,6 +35,7 @@ export function MoveList({
   movePath: (moveId: string) => string;
 }) {
   const { api } = useSession();
+  const qc = useQueryClient();
   const now = useNow(60_000);
   const moves = useInfiniteQuery({
     queryKey: moveKeys.list(org, project),
@@ -40,7 +45,11 @@ export function MoveList({
     enabled,
     retry: false,
   });
-  if (!enabled || isDefinitiveDenial(moves.error)) return null;
+  const answer = useDefinitiveAnswer(moves);
+  useEffect(() => {
+    if (answer === "denied") void qc.resetQueries({ queryKey: moveKeys.list(org, project), exact: true });
+  }, [answer, qc, org, project]);
+  if (!enabled || answer === "denied") return null;
   const items = moves.data?.pages.flatMap((p) => p.items) ?? [];
   return (
     <div className="mt-4" data-testid="project-move-list">

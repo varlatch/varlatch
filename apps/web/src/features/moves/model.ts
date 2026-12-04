@@ -339,21 +339,51 @@ export const AFTER_HANDOVER: string[] = [
 ];
 
 export interface MoveOutcome {
-  kind: "refused" | "changed" | "stale";
+  /**
+   * refused: an explicit refusal before anything was written, the move still
+   * planned; changed: invalidated (plan again); stale: another request moved
+   * it on; unconfirmed: the answer was lost or the server failed, so it may
+   * or may not have been handed over (read it again before anything else).
+   */
+  kind: "refused" | "changed" | "stale" | "unconfirmed";
   title: string;
   body: string;
 }
 
 /**
- * A handover that did not publish, in words: refused before anything
- * changed (the move is still planned), invalidated (plan again), or a move
- * another request moved on meanwhile.
+ * The answer when the result of a handover is not known: no answer came
+ * back (a lost connection, a timeout) or the server failed without saying
+ * what it did. It may have published, so nothing here says it did not.
+ */
+export const HANDOVER_UNCONFIRMED: MoveOutcome = {
+  kind: "unconfirmed",
+  title: "The result could not be confirmed",
+  body: "No clear answer came back, so the move may or may not have been handed over. It shows as Varlatch reads it now: hand it over again only if it is still planned.",
+};
+
+/** Refusals the server gives before it writes anything: the move is still planned. */
+const PRE_WRITE_REFUSALS = new Set([
+  "PERMISSION_DENIED",
+  "ORGANIZATION_FROZEN",
+  "VALIDATION_FAILED",
+  "ALLOWANCE_AUDIENCE_CHANGED",
+  "CONSUMED",
+  "EXPIRED",
+  "RESOURCE_NOT_FOUND",
+  "RATE_LIMITED",
+]);
+
+/**
+ * A handover that did not publish, in words: an explicit refusal before
+ * anything changed (the move is still planned), invalidated (plan again), a
+ * move another request moved on meanwhile, or a result that could not be
+ * confirmed. Only an explicit refusal says nothing changed.
  */
 export function handoverFailure(err: unknown, approval: string | null, member = false): MoveOutcome {
   if (approval) return { kind: "refused", title: "Nothing changed", body: `${approval} The move is still planned; you can hand it over again.` };
   const again = "Nothing was created, nothing was sent to Coolify, and the move is still planned: you can try again.";
-  if (!(err instanceof VarlatchApiError)) {
-    return { kind: "refused", title: "The move was not handed over", body: `${err instanceof Error ? err.message.replace(/\.$/, "") : String(err)}. ${again}` };
+  if (!(err instanceof VarlatchApiError) || err.status >= 500 || !(PRE_WRITE_REFUSALS.has(err.code) || err.code === "MOVE_CHANGED" || err.code === "STATE_CHANGED")) {
+    return HANDOVER_UNCONFIRMED;
   }
   const d = err.details ?? {};
   const reason = typeof d.reason === "string" ? d.reason : undefined;
@@ -372,6 +402,8 @@ export function handoverFailure(err: unknown, approval: string | null, member = 
       return { kind: "refused", title: "You cannot hand this move over", body: `${err.message.replace(/\.$/, "")}. ${again}` };
     case "ORGANIZATION_FROZEN":
       return { kind: "refused", title: "The organization is frozen", body: `Moves wait until the freeze is lifted. ${again}` };
+    case "RATE_LIMITED":
+      return { kind: "refused", title: "Too many requests", body: `The server asked to wait before trying again. ${again}` };
     case "VALIDATION_FAILED":
       if (reason === "platform-read-failed" || reason === "unsupported-version") {
         const read = planFailure(err, { member });
@@ -457,7 +489,7 @@ export function moveActionFailure(err: unknown, action: "undo" | "remove" | "dis
         ? `${err.message.replace(/\.$/, "")}. Undo needs config.sync.manage on the organization and config.value.write on the environment, or, for the member who made the move with an import allowance, Move apps in on this project.`
         : action === "remove"
           ? `${err.message.replace(/\.$/, "")}. Removing the environment needs config.sync.manage on the organization, project.manage on this project and config.value.write on the environment, or the member's own Undo.`
-          : `${err.message.replace(/\.$/, "")}. Discarding needs the permissions its plan needed, or, for a move planned with an import allowance, being the member who planned it.`;
+          : `${err.message.replace(/\.$/, "")}. A move planned with an import allowance is discarded by the member who planned it, while they hold Move apps in (config.sync.import) on this project; anyone else, and any other move, needs the permissions an admin's plan needs.`;
     case "ORGANIZATION_FROZEN":
       return "The organization is frozen for an incident: this waits until the freeze is lifted.";
     case "RESOURCE_NOT_FOUND":

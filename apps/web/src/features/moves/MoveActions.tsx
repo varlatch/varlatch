@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Ban, CircleCheck, Fingerprint, ShieldCheck, Trash2, Undo2 } from "lucide-react";
 import type { SyncMove, SyncMoveUndo } from "@varlatch/protocol";
+import { VarlatchApiError } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { useConfirm } from "../../components/Dialog";
 import { Badge, Button, Callout, Mono, table, cn } from "../../components/ui";
@@ -41,9 +42,10 @@ export type KeptUndoReport = SyncMoveUndo & { environmentRemoved?: boolean };
 /** After a write: the move as it is now everywhere it shows, and what the write created or removed. */
 function useMoveRefresh(org: string, project: string, moveId: string) {
   const qc = useQueryClient();
-  return (move?: SyncMove) => {
-    if (move) qc.setQueryData(moveKeys.move(org, project, moveId), move);
-    else void qc.invalidateQueries({ queryKey: moveKeys.move(org, project, moveId) });
+  /** With a move: it is the move now. "kept": the caller reads it again itself, or it stays as shown. Otherwise it is read again. */
+  return (move?: SyncMove | "kept") => {
+    if (move && move !== "kept") qc.setQueryData(moveKeys.move(org, project, moveId), move);
+    else if (!move) void qc.invalidateQueries({ queryKey: moveKeys.move(org, project, moveId) });
     void qc.invalidateQueries({ queryKey: moveKeys.list(org, project) });
     void qc.invalidateQueries({ queryKey: keys.environments(org, project) });
     void qc.invalidateQueries({ queryKey: keys.orgSyncTargets(org) });
@@ -102,8 +104,10 @@ export function MoveReview({
     },
     onError: (err) => {
       const outcome = handoverFailure(err, approvalOutcomeMessage(err), member);
-      // Invalidated, or moved on by another request: read it again.
-      if (outcome.kind !== "refused") refresh();
+      // Invalidated, or moved on by another request: read it again. Not
+      // confirmed: the page reads it again before offering anything.
+      if (outcome.kind === "changed" || outcome.kind === "stale") refresh();
+      else if (outcome.kind === "unconfirmed") refresh("kept");
       onOutcome(outcome);
     },
   });
@@ -164,7 +168,8 @@ export function MoveReview({
         ) : (
           <p className="text-[13px] text-muted">
             The approval lists them by name and access mode: who could reveal them, who could use them in runs or through a broker, and who
-            could manage their integration, as the project's grants stand when you hand the move over.
+            could manage their integration, as the project's grants stand when you hand the move over. You see that list before your
+            passkey is asked for, and can still cancel.
           </p>
         )}
       </div>
@@ -211,8 +216,20 @@ export function MoveReview({
 }
 
 /** What a handover answered, in this session: published, refused (still planned), or invalidated. */
-export function HandoverOutcome({ org, project, move, outcome }: { org: string; project: string; move: SyncMove; outcome: MoveOutcome | { kind: "published" } }) {
+export function HandoverOutcome({
+  org,
+  project,
+  move,
+  outcome,
+}: {
+  org: string;
+  project: string;
+  /** The move as read now; absent when it could not be read, which a failed outcome does not need. */
+  move?: SyncMove | undefined;
+  outcome: MoveOutcome | { kind: "published" };
+}) {
   if (outcome.kind === "published") {
+    if (!move) return null;
     return (
       <Callout tone="success" icon={<CircleCheck size={16} />} title="Moved in" data-testid="handover-published">
         <span className="font-mono">{move.environmentName}</span> was created with {move.adoptable} Secret{move.adoptable === 1 ? "" : "s"}, and an
@@ -338,9 +355,14 @@ export function MoveUndone({ org, project, move, abilities }: { org: string; pro
     },
     onError: (err) => {
       setFailure(moveActionFailure(err, "remove"));
-      // Kept for a reason the server named: it is not removable any more.
-      qc.setQueryData<KeptUndoReport | null>(reportKey, (r) => (r ? { ...r, environmentRemovable: false } : r));
-      refresh();
+      if (err instanceof VarlatchApiError && err.code === "STATE_CHANGED") {
+        // Kept for a reason the server named, or the move moved on: not removable from here any more.
+        qc.setQueryData<KeptUndoReport | null>(reportKey, (r) => (r ? { ...r, environmentRemovable: false } : r));
+        refresh();
+      } else {
+        // Anything else may pass on a retry, which the server checks again.
+        refresh("kept");
+      }
     },
   });
   const askRemove = async () => {

@@ -279,7 +279,9 @@ fixes.
   hands it over. The three outcomes read plainly: refused (nothing
   changed, the move is still planned, try again), no longer valid (the
   reason in words; plan again), or moved in, with links to the new
-  environment and its integration. A planned or no longer valid move can
+  environment and its integration. When no clear answer comes back, the
+  page says the result could not be confirmed and reads the move again
+  before it offers the handover again. A planned or no longer valid move can
   be discarded, after a confirmation, also while the organization is
   frozen.
 - Undo, on a moved-in move: a confirmation first says what it does
@@ -303,7 +305,8 @@ fixes.
   `config.sync.manage` on the organization and `config.value.write` on
   the environment (and `project.manage` to remove it), or to the member
   who made the move. The server decides, and its refusals are shown in
-  words.
+  words. When access is withdrawn, the list and a move's page drop what
+  was read with it.
 - Import allowances: an organization admin allows a member to move one
   application into a project, from the project's Integrations tab or a
   Coolify connection's card on Connections, approving with a passkey (the

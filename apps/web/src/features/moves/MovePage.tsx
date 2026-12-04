@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowDownToLine } from "lucide-react";
 import type { SyncMove } from "@varlatch/protocol";
-import { VarlatchApiError } from "@varlatch/sdk";
+import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { Button, Callout, EmptyState, Skeleton, Status } from "../../components/ui";
 import { errorMessage } from "../../shell/Shell";
-import { useDefinitiveAnswer } from "../access/shared";
+import { isDefinitiveDenial, useDefinitiveAnswer } from "../access/shared";
 import { useProjectContext } from "../projects/hooks";
 import { useProjectPermissions, type ProjectPermissionCheck } from "../projects/permissions";
 import { useFrozen } from "../security-controls/IncidentFreeze";
+import { projectPermissionsKey } from "../security-controls/keys";
 import { connectionsKey } from "../sync/keys";
 import { HandoverOutcome, MoveAdopted, MoveInvalidated, MoveReview, MoveUndone, type MoveAbilities } from "./MoveActions";
 import { MovePlanView } from "./MovePlanView";
@@ -30,8 +31,10 @@ const title = (state: string | undefined) => (state === "staged" || state === "i
  * - Hand over: only its planner, on the move's path: organization-wide
  *   config.sync.manage and project.manage (the tier's permissions only the
  *   server can check), or config.sync.import on a member's move.
- * - Discard: the plan's permissions on its path, or the member who planned
- *   it; also while frozen or with sync off.
+ * - Discard: on a member's move, its planner with config.sync.import (the
+ *   server checks the planner on that path only); anyone else, and on an
+ *   admin's move, the admin plan's permissions. Also while frozen or with
+ *   sync off.
  * - Undo: organization-wide config.sync.manage and config.value.write on the
  *   move's environment, or the member who made it; removing the environment
  *   needs project.manage on top on the admin's path.
@@ -66,7 +69,7 @@ export function moveAbilities(input: {
   }
   return {
     handover: move.state === "staged" && mine && pathAllows && writable,
-    discard: notHandedOver && (memberMove ? memberOwn || adminPlan : adminPlan),
+    discard: notHandedOver && (memberMove && mine ? memberOwn : adminPlan),
     undo: move.state === "adopted" && (adminUndo || memberOwn) && writable,
     removeEnvironment: move.state === "undone" && ((adminUndo && perms.canProject("project.manage")) || memberOwn) && writable,
     handoverBlocked,
@@ -87,26 +90,62 @@ export function MovePage() {
   const location = useLocation();
   const applicationLabel = (location.state as { applicationLabel?: string } | null)?.applicationLabel;
   const { api, identityId } = useSession();
+  const qc = useQueryClient();
   const perms = useProjectPermissions(org, project.slug);
   const frozen = useFrozen(org);
   const installation = useMovesWritable();
-  // Organization-wide config.sync.manage, as the server last answered it:
-  // it lists the organization's Connections only then.
+  const moveKey = moveKeys.move(org, project.slug, moveId);
+  // Access changes, as on the Integrations tab: a grant, role or membership
+  // change can give or take what these answers stand for.
+  useOrgRealtime(org, ["sync", "grant", "role", "group", "team", "membership"], [
+    connectionsKey(org),
+    moveKeys.all(org),
+    moveKey,
+    projectPermissionsKey(org, project.slug),
+  ]);
+  // Organization-wide config.sync.manage, as the server last answered it
+  // definitively: it lists the organization's Connections only then.
   const connections = useQuery({
     queryKey: connectionsKey(org),
     queryFn: () => api.listPlatformConnections(org),
     retry: false,
   });
-  const orgSync = useDefinitiveAnswer(connections) === "granted";
+  const connectionsAnswer = useDefinitiveAnswer(connections);
+  const orgSync = connectionsAnswer === "granted";
+  // Withdrawn: every allowance list read with it (an audience by identity)
+  // is dropped, so none read with the earlier access renders again.
+  useEffect(() => {
+    if (connectionsAnswer === "denied") void qc.resetQueries({ queryKey: moveKeys.all(org) });
+  }, [connectionsAnswer, qc, org]);
   const move = useQuery({
-    queryKey: moveKeys.move(org, project.slug, moveId),
+    queryKey: moveKey,
     queryFn: ({ signal }) => api.getMove(org, project.slug, moveId, { signal }),
     retry: false,
     // Fresh on arrival from the plan; a later visit asks again.
     staleTime: 30_000,
   });
-  // What a handover answered in this view: published, refused or invalidated.
+  // A refused read drops the move from the cache, and the denial holds
+  // until a read succeeds: a later failure of another kind does not bring
+  // the details back.
+  const moveAnswer = useDefinitiveAnswer(move);
+  const slug = project.slug;
+  useEffect(() => {
+    if (moveAnswer === "denied") void qc.resetQueries({ queryKey: moveKeys.move(org, slug, moveId), exact: true });
+  }, [moveAnswer, qc, org, slug, moveId]);
+  // What a handover answered in this view. It stays on screen whatever a
+  // later read of the move answers.
   const [outcome, setOutcome] = useState<MoveOutcome | { kind: "published" } | null>(null);
+  // After an unconfirmed handover: no handover is offered until a read
+  // says the move is still planned.
+  const [rereading, setRereading] = useState(false);
+  const reread = () => {
+    setRereading(true);
+    void move.refetch().finally(() => setRereading(false));
+  };
+  const onOutcome = (o: MoveOutcome | { kind: "published" }) => {
+    setOutcome(o);
+    if (o.kind === "unconfirmed") reread();
+  };
   const back = (
     <Link
       to={`/o/${org}/p/${project.slug}/integrations`}
@@ -117,20 +156,13 @@ export function MovePage() {
     </Link>
   );
 
-  if (move.isPending) {
+  const shownOutcome = outcome && outcome.kind !== "published" && <HandoverOutcome org={org} project={project.slug} outcome={outcome} />;
+  if (move.isError || moveAnswer === "denied") {
+    const gone = moveAnswer === "denied" || isDefinitiveDenial(move.error);
     return (
       <div className="space-y-3">
         {back}
-        <Skeleton className="h-6 w-64" />
-        <Skeleton className="h-40 w-full rounded-xl" />
-      </div>
-    );
-  }
-  if (move.isError) {
-    const gone = move.error instanceof VarlatchApiError && (move.error.status === 404 || move.error.code === "RESOURCE_NOT_FOUND");
-    return (
-      <div className="space-y-3">
-        {back}
+        {shownOutcome}
         <div className="rounded-xl border border-bd bg-raised">
           <EmptyState
             data-testid={gone ? "move-not-found" : "move-load-failed"}
@@ -143,7 +175,7 @@ export function MovePage() {
             }
             actions={
               gone ? undefined : (
-                <Button size="sm" variant="secondary" onClick={() => void move.refetch()}>
+                <Button size="sm" variant="secondary" data-testid="move-reread" onClick={reread}>
                   Try again
                 </Button>
               )
@@ -154,8 +186,17 @@ export function MovePage() {
     );
   }
   const data = move.data;
+  if (!data) {
+    return (
+      <div className="space-y-3">
+        {back}
+        <Skeleton className="h-6 w-64" />
+        <Skeleton className="h-40 w-full rounded-xl" />
+      </div>
+    );
+  }
   const state = moveStateBadge(data.state);
-  const abilities = moveAbilities({
+  const known = moveAbilities({
     move: data,
     me: identityId,
     perms,
@@ -163,7 +204,9 @@ export function MovePage() {
     frozen,
     syncOff: installation.known && !installation.writable,
   });
-  const slug = project.slug;
+  const abilities: MoveAbilities = rereading
+    ? { ...known, handover: false, handoverBlocked: known.handover ? "Reading the move again before it can be handed over…" : known.handoverBlocked }
+    : known;
   return (
     <div className="space-y-4" data-testid="move-page" data-state={data.state}>
       {back}
@@ -207,7 +250,7 @@ export function MovePage() {
             move={data}
             abilities={abilities}
             showIdentities={orgSync}
-            onOutcome={setOutcome}
+            onOutcome={onOutcome}
           />
         )}
       </div>

@@ -21,6 +21,8 @@ const fake = vi.hoisted(() => ({
   confirmed: [] as Record<string, unknown>[],
   identityId: "idn_caller" as string | null,
   projectContext: undefined as unknown,
+  // What each mounted view asked to refetch, by realtime domain.
+  subscriptions: new Map<string, { domains: "*" | string[]; keys: unknown[][] }>(),
 }));
 
 vi.hoisted(() => {
@@ -41,7 +43,11 @@ vi.mock("react-dom", async (original) => ({
   createPortal: (node: React.ReactNode) => node,
 }));
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api, identityId: fake.identityId }) }));
-vi.mock("../src/lib/realtime", () => ({ useOrgRealtime: () => {} }));
+vi.mock("../src/lib/realtime", () => ({
+  useOrgRealtime: (_org: string, domains: "*" | string[], keys: unknown[][]) => {
+    fake.subscriptions.set(JSON.stringify([domains, keys]), { domains, keys });
+  },
+}));
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)) }));
 vi.mock("../src/components/Toast", () => ({ useToast: () => ({ success: () => {}, error: () => {}, info: () => {}, undo: () => {} }) }));
 vi.mock("../src/components/Dialog", () => ({
@@ -212,9 +218,29 @@ const click = async (id: string) => {
   });
   await flush();
 };
+/** A realtime signal for `domain`: what every mounted view subscribed to it refetches. */
+const signal = async (domain: string) => {
+  await act(async () => {
+    for (const { domains, keys: queryKeys } of fake.subscriptions.values()) {
+      if (domains === "*" || domains.includes(domain)) for (const queryKey of queryKeys) void client.invalidateQueries({ queryKey });
+    }
+  });
+  await flush();
+};
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+const refused = () => apiError(403, "PERMISSION_DENIED");
 const linksTo = (to: string) => root.root.findAll((n) => n.props.to === to && typeof n.type !== "string");
 
 beforeEach(() => {
+  fake.subscriptions.clear();
   fake.capabilities = ["projects.permissions", "organizations.incident-freeze", "organizations.permissions", "sync.targets"];
   fake.adapters = ["coolify"];
   fake.confirm = true;
@@ -276,6 +302,17 @@ describe("the words for a move", () => {
     const skipped = handoverFailure(notApproved, approvalOutcomeMessage(notApproved));
     expect(skipped.kind).toBe("refused");
     expect(skipped.body).toMatch(/needs your approval.*still planned/);
+    expect(handoverFailure(apiError(429, "RATE_LIMITED"), null).kind).toBe("refused");
+  });
+
+  it("never says nothing changed when the answer was lost or the server failed", () => {
+    for (const err of [new TypeError("Failed to fetch"), apiError(502, "BAD_GATEWAY"), apiError(500, "INTERNAL"), apiError(503, "VALIDATION_FAILED"), apiError(409, "SOMETHING_NEW")]) {
+      const outcome = handoverFailure(err, null);
+      expect(outcome.kind).toBe("unconfirmed");
+      expect(outcome.title).toBe("The result could not be confirmed");
+      expect(outcome.body).toMatch(/may or may not have been handed over/);
+      expect(outcome.body).not.toMatch(/Nothing (was created|changed)/);
+    }
   });
 
   it("says what Undo did with each item, and why a removal or discard was refused", () => {
@@ -294,6 +331,7 @@ describe("the words for a move", () => {
     expect(holds("environment-not-move-owned")).toMatch(/holds more than the move wrote/);
     expect(moveActionFailure(apiError(403, "PERMISSION_DENIED", { reason: "target-changed" }), "undo")).toMatch(/integration was changed.*Organization admin/);
     expect(moveActionFailure(apiError(409, "STATE_CHANGED", { reason: "move-not-discardable" }), "discard")).toMatch(/undo it instead/);
+    expect(moveActionFailure(refused(), "discard")).toMatch(/discarded by the member who planned it, while they hold Move apps in.*anyone else.*admin's plan needs/);
   });
 });
 
@@ -347,6 +385,49 @@ describe("the project's moves", () => {
     expect(text(one("moves-load-failed"))).toMatch(/network down/);
   });
 
+  it("keeps a refusal: success, then refused, then a failure of another kind shows no rows, nor does a remount", async () => {
+    await mount(list(), "/o/acme/p/api/integrations");
+    expect(root.root.findAll((n) => typeof n.type === "string" && n.props["data-move"] !== undefined)).toHaveLength(0);
+    fake.api.listMoves = vi.fn(async () => ({ items: [MOVE], nextCursor: null }));
+    await act(async () => void client.refetchQueries({ queryKey: moveKeys.list("acme", "api") }));
+    await flush();
+    const rows = () => root.root.findAll((n) => typeof n.type === "string" && n.props["data-move"] !== undefined);
+    expect(rows()).toHaveLength(1);
+    fake.api.listMoves = vi.fn(async () => {
+      throw refused();
+    });
+    await act(async () => void client.refetchQueries({ queryKey: moveKeys.list("acme", "api") }));
+    await flush();
+    expect(all("project-move-list")).toEqual([]);
+    expect(client.getQueryData(moveKeys.list("acme", "api"))).toBeUndefined();
+    fake.api.listMoves = vi.fn(async () => {
+      throw apiError(500, "INTERNAL", undefined, "server failed");
+    });
+    await act(async () => void client.refetchQueries({ queryKey: moveKeys.list("acme", "api") }));
+    await flush();
+    expect(rows()).toEqual([]);
+    expect(all("project-move-list")).toEqual([]);
+    // Remounted on the same cache: nothing read before the refusal comes back.
+    await act(async () => {
+      root.update(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/o/acme/p/api/integrations"]}>
+            <Routes>
+              <Route path="/o/:org/p/:project/integrations" element={<div key="again">{list()}</div>} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+    await flush();
+    expect(rows()).toEqual([]);
+    // A success shows the list again.
+    fake.api.listMoves = vi.fn(async () => ({ items: [MOVE], nextCursor: null }));
+    await act(async () => void client.refetchQueries({ queryKey: moveKeys.list("acme", "api") }));
+    await flush();
+    expect(rows()).toHaveLength(1);
+  });
+
   it("shows on the project's Integrations tab, for a member too", async () => {
     fake.api.myProjectPermissions = vi.fn(async () => perms("member", MEMBER_ACTIONS));
     fake.api.listMoves = vi.fn(async () => ({ items: [MEMBER_MOVE], nextCursor: null }));
@@ -392,6 +473,57 @@ describe("reviewing a planned move", () => {
     expect(text(one("move-review-audience"))).toMatch(/2 could reveal/);
     expect(all("move-review-identities")).toEqual([]);
     expect(all("move-handover")).toHaveLength(1);
+  });
+});
+
+describe("access withdrawn while a move's page is open", () => {
+  const identities = [{ id: "idn_b", kind: "human" as const, name: "Bo", reveal: "always" as const, use: null, sync: null }];
+
+  it("revalidates on the Integrations tab's access signals", async () => {
+    await openMove();
+    const sub = [...fake.subscriptions.values()][0]!;
+    expect(sub.domains).toEqual(["sync", "grant", "role", "group", "team", "membership"]);
+    expect(sub.keys).toEqual(
+      expect.arrayContaining([["platform-connections", "acme"], ["import-allowances", "acme"], ["move", "acme", "api", "smv_1"]]),
+    );
+  });
+
+  it("hides and drops the audience by identity once organization-wide sync authority is refused, for a planner who keeps Move apps in", async () => {
+    fake.api.getMove = vi.fn(async () => MEMBER_MOVE);
+    fake.api.listProjectImportAllowances = vi.fn(async () => ({ items: [allowance(identities)], nextCursor: null }));
+    await openMove();
+    expect(all("move-review-identities")).toHaveLength(1);
+
+    // The admin's sync authority goes; Move apps in stays. The server now lists counts only.
+    fake.api.myProjectPermissions = vi.fn(async () => perms("member", MEMBER_ACTIONS));
+    fake.api.listPlatformConnections = vi.fn(async () => {
+      throw refused();
+    });
+    fake.api.listProjectImportAllowances = vi.fn(async () => ({ items: [allowance()], nextCursor: null }));
+    await signal("grant");
+    expect(all("move-review-identities")).toEqual([]);
+    expect(fake.api.listProjectImportAllowances).toHaveBeenCalled();
+    const cached = client.getQueryData<{ items: ImportAllowance[] }>(moveKeys.projectAllowances("acme", "api"));
+    expect(cached?.items[0]?.audience.identities).toBeUndefined();
+    expect(text(one("move-review-audience"))).toMatch(/2 could reveal/);
+    expect(all("move-handover")).toHaveLength(1);
+  });
+
+  it("withholds the move once its read is refused, and a later failure of another kind does not bring it back", async () => {
+    await openMove();
+    fake.api.getMove = vi.fn(async () => {
+      throw refused();
+    });
+    await signal("grant");
+    expect(all("move-not-found")).toHaveLength(1);
+    expect(all("move-plan")).toEqual([]);
+    expect(client.getQueryData(moveKeys.move("acme", "api", "smv_1"))).toBeUndefined();
+    fake.api.getMove = vi.fn(async () => {
+      throw apiError(500, "INTERNAL");
+    });
+    await signal("sync");
+    expect(all("move-plan")).toEqual([]);
+    expect(all("move-not-found")).toHaveLength(1);
   });
 });
 
@@ -443,6 +575,77 @@ describe("handing a move over", () => {
     expect(all("move-invalid-reason")).toEqual([]);
     expect(all("move-discard")).toHaveLength(1);
     expect(linksTo("/o/acme/p/api/integrations").length).toBeGreaterThan(1);
+  });
+
+  for (const [what, failure] of [
+    ["a lost answer", () => new TypeError("Failed to fetch")],
+    ["a server failure", () => apiError(502, "BAD_GATEWAY", undefined, "Bad gateway")],
+  ] as const) {
+    it(`${what}: says the result is not confirmed, reads the move again, and offers the handover again only once it reads as still planned`, async () => {
+      fake.api.handoverMove = vi.fn(async () => {
+        throw failure();
+      });
+      await openMove();
+      const reread = deferred<SyncMove>();
+      fake.api.getMove = vi.fn(() => reread.promise);
+      await click("move-handover");
+      expect(text(one("handover-unconfirmed"))).toMatch(/may or may not have been handed over/);
+      expect(text(one("handover-unconfirmed"))).not.toMatch(/Nothing changed|still planned: you can try again/);
+      expect(all("handover-refused")).toEqual([]);
+      // Held while the move is read again.
+      expect(fake.api.getMove).toHaveBeenCalledTimes(1);
+      expect(all("move-handover")).toEqual([]);
+      expect(text(one("move-handover-blocked"))).toMatch(/Reading the move again/);
+      await act(async () => reread.resolve(MOVE));
+      await flush();
+      expect(all("move-handover")).toHaveLength(1);
+    });
+  }
+
+  it("an unconfirmed handover that did publish: the re-read shows it moved in, with no handover", async () => {
+    fake.api.handoverMove = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await openMove();
+    fake.api.getMove = vi.fn(async () => ADOPTED);
+    await click("move-handover");
+    expect(all("handover-unconfirmed")).toHaveLength(1);
+    expect(one("move-page").props["data-state"]).toBe("adopted");
+    expect(all("move-handover")).toEqual([]);
+    expect(all("move-undo")).toHaveLength(1);
+  });
+
+  it("an unconfirmed handover whose re-read fails: keeps the outcome, offers no handover, and reads again on request", async () => {
+    fake.api.handoverMove = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await openMove();
+    fake.api.getMove = vi.fn(async () => {
+      throw new Error("network down");
+    });
+    await click("move-handover");
+    expect(all("handover-unconfirmed")).toHaveLength(1);
+    expect(all("move-load-failed")).toHaveLength(1);
+    expect(all("move-handover")).toEqual([]);
+    fake.api.getMove = vi.fn(async () => MOVE);
+    await click("move-reread");
+    expect(all("move-handover")).toHaveLength(1);
+  });
+
+  it("changed, then the re-read is refused: keeps the reason and the way to plan again, and withholds the move", async () => {
+    fake.api.handoverMove = vi.fn(async () => {
+      throw apiError(409, "MOVE_CHANGED", { reason: "permission-lost", moveId: "smv_1", version: 2 });
+    });
+    await openMove();
+    fake.api.getMove = vi.fn(async () => {
+      throw refused();
+    });
+    await click("move-handover");
+    expect(text(one("handover-changed"))).toMatch(/A permission the move needs was taken away.*Plan the move again/);
+    expect(linksTo("/o/acme/p/api/integrations").length).toBeGreaterThan(1);
+    expect(all("move-not-found")).toHaveLength(1);
+    expect(all("move-plan")).toEqual([]);
+    expect(all("move-review")).toEqual([]);
   });
 
   it("a move another request moved on: shows it as it is now", async () => {
@@ -504,6 +707,23 @@ describe("who is offered what on a move", () => {
     await openMove();
     expect(all("move-handover")).toEqual([]);
     expect(all("move-discard")).toEqual([]);
+  });
+
+  it("discarding a member's move: its planner needs Move apps in, whatever admin permissions they hold; anyone else, the admin's", async () => {
+    // The planner kept the admin plan permissions but lost Move apps in: the server checks the planner's import permission only.
+    fake.api.myProjectPermissions = vi.fn(async () => perms("admin", ["project.read", "project.manage", "config.sync.manage"]));
+    fake.api.getMove = vi.fn(async () => MEMBER_MOVE);
+    await openMove();
+    expect(all("move-discard")).toEqual([]);
+    // An admin who did not plan it discards it with the admin's permissions.
+    fake.identityId = "idn_admin";
+    await openMove();
+    expect(all("move-discard")).toHaveLength(1);
+    // The planner with Move apps in.
+    fake.identityId = "idn_caller";
+    fake.api.myProjectPermissions = vi.fn(async () => perms("member", MEMBER_ACTIONS));
+    await openMove();
+    expect(all("move-discard")).toHaveLength(1);
   });
 
   it("Undo: an admin with config.value.write on the environment, or the member who made it", async () => {
@@ -593,6 +813,28 @@ describe("undoing a move", () => {
     expect(text(one("move-remove-error"))).toMatch(/kept: a capability issued for it is not revoked/);
     expect(all("move-remove-environment")).toEqual([]);
   });
+
+  for (const [what, failure] of [
+    ["a network error", () => new TypeError("Failed to fetch")],
+    ["a rate limit", () => apiError(429, "RATE_LIMITED", undefined, "Too many requests")],
+  ] as const) {
+    it(`keeps the removal on offer after ${what}, since the server checks again`, async () => {
+      fake.api.removeMoveEnvironment = vi.fn(async () => {
+        throw failure();
+      });
+      await openMove();
+      await click("move-undo");
+      fake.api.getMove = vi.fn(async () => REPORT.move);
+      await click("move-remove-environment");
+      expect(all("move-remove-error")).toHaveLength(1);
+      expect(all("move-remove-environment")).toHaveLength(1);
+      expect(client.getQueryData(moveKeys.undoReport("acme", "api", "smv_1"))).toMatchObject({ environmentRemovable: true });
+      fake.api.removeMoveEnvironment = vi.fn(async () => undefined);
+      await click("move-remove-environment");
+      expect(fake.api.removeMoveEnvironment).toHaveBeenCalledTimes(1);
+      expect(all("move-environment-removed")).toHaveLength(1);
+    });
+  }
 
   it("offers no removal when the environment holds more", async () => {
     fake.api.undoMove = vi.fn(async () => ({ ...REPORT, environmentRemovable: false }));
