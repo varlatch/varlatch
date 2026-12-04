@@ -68,7 +68,10 @@ A variable is taken over only when the integration the move creates
 would never have a reason to rewrite it:
 
 - its name is one Varlatch can hold as an item, and not one Coolify sets
-  itself (`SERVICE_*`, `COOLIFY_*`);
+  itself (`SERVICE_*`, `COOLIFY_*`). Other names Coolify adds on its own,
+  such as `NIXPACKS_NODE_VERSION` on a Nixpacks application, are taken
+  over like any other variable when they meet the rules below, and the
+  integration manages them from then on;
 - Coolify gave a value for it, and that value is not empty;
 - the project's active contract does not mark it non-sensitive (a move
   takes over Secrets only, and never changes the contract);
@@ -252,8 +255,9 @@ Ordinary writes to Coolify can begin at once, with no edit in Varlatch:
   when that read fails. It also rewrites a variable stored in another
   form than the integration keeps.
 - A production variable someone deletes in Coolify is created again by
-  that repair, with its build-time and runtime flags. Coolify adds a
-  preview copy of it.
+  that repair, with its build-time and runtime flags. Its preview copy,
+  if it had one, is left as it was; Coolify adds a new preview copy only
+  when none of that name exists.
 
 The variables that stayed in Coolify are not part of the integration and
 are left alone. Changing the integration later, such as adding names to
