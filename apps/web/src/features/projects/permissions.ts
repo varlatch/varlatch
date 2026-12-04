@@ -5,6 +5,7 @@ import type { Environment, EnvironmentPermissions, ProjectPermissions } from "@v
 import { useSession } from "../../lib/session";
 import { projectPermissionsKey } from "../security-controls/keys";
 import { useMeta } from "./hooks";
+import { isDefinitiveDenial } from "../access/shared";
 
 export type ProjectPermissionAction = ProjectPermissions["actions"][number];
 export type EnvironmentPermissionAction = EnvironmentPermissions["actions"][number];
@@ -14,6 +15,8 @@ export interface ProjectPermissionCheck {
   isLoading: boolean;
   /** True once the server answered with the caller's project permissions. */
   known: boolean;
+  /** True when the last check was refused (401, 403 or 404): none, not merely unknown. */
+  denied: boolean;
   /** True when the server does not advertise projects.permissions (older server fallback). */
   unsupported: boolean;
   /** Whether a project-scoped action is allowed. False while loading or on error; true on unsupported servers. */
@@ -51,6 +54,7 @@ export function useProjectPermissions(org: string, project: string, enabled = tr
   });
   const isLoading = enabled && (!metaKnown || (supported && query.isPending));
   const known = supported && query.isSuccess;
+  const denied = supported && query.isError && isDefinitiveDenial(query.error);
   const data = known ? query.data : undefined;
   const envById = useMemo(() => {
     const map = new Map<string, EnvironmentPermissions>();
@@ -61,6 +65,7 @@ export function useProjectPermissions(org: string, project: string, enabled = tr
     () => ({
       isLoading,
       known,
+      denied,
       unsupported,
       data,
       canProject: (action) => {
@@ -80,7 +85,7 @@ export function useProjectPermissions(org: string, project: string, enabled = tr
         return env.actions.includes(action) || (env.conditionalActions as readonly string[]).includes(action);
       },
     }),
-    [isLoading, known, unsupported, data, envById],
+    [isLoading, known, denied, unsupported, data, envById],
   );
 }
 

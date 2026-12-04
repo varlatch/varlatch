@@ -57,6 +57,10 @@ const FIELD_LABELS: Record<string, string> = {
   owner: "Owner",
   appId: "GitHub App id",
   privateKey: "Private key",
+  // Import allowances: moving an app in.
+  connection: "Connection",
+  application: "Application",
+  environment: "Environment",
   // Deletion and export (admin-step-up).
   afterDays: "Waiting period",
   selection: "Secrets chosen",

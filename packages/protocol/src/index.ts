@@ -145,6 +145,11 @@ export type SyncTargetNote = components["schemas"]["SyncTargetNote"];
 export type SyncMapping = components["schemas"]["SyncMapping"];
 export type SyncMappingInput = components["schemas"]["SyncMappingInput"];
 export type SyncLedgerName = components["schemas"]["SyncLedgerName"];
+/** A planned move of an existing Coolify application into a new root environment: names, counts, states and reasons, never a value. */
+export type SyncMove = components["schemas"]["SyncMove"];
+export type SyncMoveRow = SyncMove["rows"][number];
+/** An admin's allowance for a member to move one application in, once. */
+export type ImportAllowance = components["schemas"]["ImportAllowance"];
 
 export type InstallationBackups = components["schemas"]["InstallationBackups"];
 export type InstallationRelease = components["schemas"]["InstallationRelease"];

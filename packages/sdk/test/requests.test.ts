@@ -297,3 +297,25 @@ describe("the caller's own permissions", () => {
     expect(inits[1]?.signal).toBeUndefined();
   });
 });
+
+describe("moving an app in", () => {
+  it("plans, reads back, and manages import allowances on the documented routes", async () => {
+    const { requests, client } = recorder(() => new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 }));
+    await client.planMove("acme", "api", { connectionId: "pcn_1", applicationUuid: "app1", environmentName: "prod", environmentTier: "production" });
+    await client.planMove("acme", "api", { allowanceId: "sia_1" });
+    await client.getMove("acme", "api", "smv_1");
+    await client.listProjectImportAllowances("acme", "api");
+    await client.listConnectionImportAllowances("acme", "pcn_1");
+    await client.createImportAllowance("acme", "api", { connectionId: "pcn_1", applicationUuid: "app1", environmentName: "prod", environmentTier: "production" });
+    await client.revokeImportAllowance("acme", "api", "sia_1");
+    expect(requests.map((r) => [r.method, r.url, r.body])).toEqual([
+      ["POST", "https://v.example/v1/organizations/acme/projects/api/moves", { connectionId: "pcn_1", applicationUuid: "app1", environmentName: "prod", environmentTier: "production" }],
+      ["POST", "https://v.example/v1/organizations/acme/projects/api/moves", { allowanceId: "sia_1" }],
+      ["GET", "https://v.example/v1/organizations/acme/projects/api/moves/smv_1", undefined],
+      ["GET", "https://v.example/v1/organizations/acme/projects/api/import-allowances", undefined],
+      ["GET", "https://v.example/v1/organizations/acme/platform-connections/pcn_1/import-allowances", undefined],
+      ["POST", "https://v.example/v1/organizations/acme/projects/api/import-allowances", { connectionId: "pcn_1", applicationUuid: "app1", environmentName: "prod", environmentTier: "production" }],
+      ["POST", "https://v.example/v1/organizations/acme/projects/api/import-allowances/sia_1/revoke", undefined],
+    ]);
+  });
+});

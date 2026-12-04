@@ -49,6 +49,10 @@ fixes.
   `operation` enum gains `sync.import_allowance.create`: both were closed
   enums, so a client generated from the earlier document that rejects
   unknown values needs regenerating.
+- The TypeScript SDK adds `planMove`, `getMove`,
+  `listProjectImportAllowances`, `listConnectionImportAllowances`,
+  `createImportAllowance` and `revokeImportAllowance`, and exports
+  `SyncMove`, `SyncMoveRow` and `ImportAllowance`.
 - A Coolify application Target's `runtimeOnly` and `buildOnly`
   destination options can now be set: on `createSyncTarget` and by a
   destination update (`updateSyncTarget`), each a list, or a
@@ -152,6 +156,47 @@ fixes.
 
 ### Dashboard
 
+- A project's Integrations tab has "Move an app in": someone with
+  `config.sync.manage` on the organization and `project.manage` on the
+  project picks a Coolify connection, the application (from the list the
+  connection's token can see, or typed) and the new environment's name
+  and tier, and plans the move. The plan opens on its own page, readable
+  for 30 days: what will be taken over as Secrets (with each one's build
+  and runtime exposure, and whether Coolify resolves it), and what stays
+  in Coolify and why (empty, null, withheld from the token, locked, set by
+  Coolify, and the other reasons), never a value. Variables withheld from
+  the token come with how to make them readable: give the token Coolify's
+  Read sensitive permission and replace the connection's credential. When
+  nothing qualifies, or Coolify cannot be read or is not 4.7, the dialog
+  says so in words, and a refused tier names the permissions needed on an
+  environment of that tier. Planning and new allowances need outbound
+  sync with Coolify on the installation. Reviewing and handing a move
+  over are not in the dashboard yet.
+- Import allowances: an organization admin allows a member to move one
+  application into a project, from the project's Integrations tab or a
+  Coolify connection's card on Connections, approving with a passkey (the
+  approval names who could reveal, use or sync the moved Secrets). Both
+  places list allowances in every state (open, used, revoked, expired)
+  with their expiry and the approved audience, by identity for an admin,
+  and an admin revokes an open one. A member holding "Move apps in" on the
+  project sees its allowances and plans with one; a refusal because more
+  people could now reach the values than were approved, or because the
+  allowance was used, revoked or expired, is explained; when nothing
+  qualifies, the member sees what was read. Sync permissions granted on
+  the project alone count as a member's: they plan through an allowance.
+- While the organization is frozen for an incident, a project's
+  Integrations tab and a planned move's page stay open: allowances are
+  listed and revoked, planning and new allowances wait for the freeze to
+  be lifted, and the integrations point to Connections.
+- Access: the new action `config.sync.import` reads "Move apps in" (group
+  Sync), with a "Move apps in" preset (`project.read`, `environment.read`,
+  `config.metadata.read`, `config.sync.import`). Chosen, or through a
+  role holding it, on environments or a team's projects, the grant form
+  and the grant editor say the server refuses that scope and do not send
+  it.
+- The audit log describes `sync.platform_values_read`,
+  `sync.move_planned`, `sync.import_allowance_created`,
+  `sync.import_allowance_revoked` and `sync.import_allowance_consumed`.
 - A Coolify application integration can name runtime-only and build-only
   variables: when you add it (unless it sets build time for every name),
   and from the integration's menu ("Runtime-only and build-only names").

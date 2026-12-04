@@ -57,12 +57,20 @@ export const FREEZE_CONSEQUENCES = [
  */
 const PAGES_WHILE_FROZEN = ["security", "access", "audit", "settings"];
 const EXACT_PAGES_WHILE_FROZEN = ["connections"];
+// A project's Integrations tab (its frozen view: import allowances, listed
+// and revocable, and a pointer to Connections for the integrations) and a
+// planned move's page: their reads are inspection.
+const PROJECT_PAGES_WHILE_FROZEN = [/^p\/[^/]+\/integrations$/, /^p\/[^/]+\/moves\/[^/]+$/];
 
 export function pageWorksWhileFrozen(pathname: string, org: string): boolean {
   const prefix = `/o/${org}`;
   if (!pathname.startsWith(prefix)) return false;
   const rest = pathname.slice(prefix.length).replace(/^\/+|\/+$/g, "");
-  return PAGES_WHILE_FROZEN.includes(rest.split("/")[0] ?? "") || EXACT_PAGES_WHILE_FROZEN.includes(rest);
+  return (
+    PAGES_WHILE_FROZEN.includes(rest.split("/")[0] ?? "") ||
+    EXACT_PAGES_WHILE_FROZEN.includes(rest) ||
+    PROJECT_PAGES_WHILE_FROZEN.some((page) => page.test(rest))
+  );
 }
 
 /** Whether the organization is frozen for an incident now (false while unknown). */
