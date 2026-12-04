@@ -894,9 +894,14 @@ export function AddIntegrationDialog({
               <Button
                 variant="primary"
                 data-testid="confirm-integration"
-                disabled={!access.settled}
+                disabled={!access.settled || chosenUnchecked}
                 loading={create.isPending}
-                onClick={() => create.mutate()}
+                onClick={() => {
+                  // Same render as the reset above: never submit a connection
+                  // that could no longer be checked.
+                  if (chosenUnchecked) return;
+                  create.mutate();
+                }}
               >
                 {accessFailed ? "Create anyway" : "Create integration"}
               </Button>
