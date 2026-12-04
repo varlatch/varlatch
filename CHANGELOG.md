@@ -20,6 +20,28 @@ fixes.
   forgotten with the list (on sign-out, for instance), and a list that is
   reset must be read again before it grants. The server decides every
   action as before.
+- A list of connections or integrations that is still loading, was
+  refused, or failed with nothing loaded no longer reads as "none".
+  Revoking a connection, rotating an item, the item panel, the save
+  review and deleting an environment now say Varlatch could not check
+  which integrations are involved, instead of "No integration uses this
+  connection" or "No integration pushes this item". After a refusal
+  followed by a failure of another kind, the refused list kept from
+  before is no longer shown on cards, in counts, or as names in the audit
+  log; a list loaded before a failure of another kind still is. An
+  integration whose connection could not be checked is shown as "via a
+  connection", not "via a revoked connection", and the Connections page
+  and the Integrations tabs say their list could not be loaded rather
+  than that there are none. Removing the GitHub App or rotating its key
+  no longer counts integrations or installations it could not check, nor
+  calls installations unconnected, and adding an integration says when
+  the existing connections could not be checked instead of choosing a
+  new one for you; if they stop being known while you review an
+  integration on an existing connection, the dialog goes back to choosing
+  the connection. A confirmation to revoke a connection or an
+  integration, remove the GitHub App or delete an environment closes when
+  a list it names things from is refused while it is open, and deleting
+  an environment no longer asks about it once you have moved to another.
 
 ## 0.57.0 (2026-12-04)
 

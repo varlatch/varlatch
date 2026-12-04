@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Lock, Plus, ShieldAlert } from "lucide-react";
 import type { PlatformConnection, SyncMappingInput, SyncPlatform } from "@varlatch/protocol";
@@ -57,6 +57,7 @@ export function AddIntegrationDialog({
   envName,
   adapters,
   connections,
+  connectionsUnchecked = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -66,11 +67,27 @@ export function AddIntegrationDialog({
   envName: string;
   adapters: SyncPlatform[];
   connections: PlatformConnection[];
+  /**
+   * The connections could not be checked (refused, or failed with nothing
+   * loaded): `connections` is empty and means nothing, so New connection is
+   * not chosen for the user, and the step says so.
+   */
+  connectionsUnchecked?: boolean | undefined;
 }) {
   const { api } = useSession();
   const toast = useToast();
   const [step, setStep] = useState(0);
-  const [connectionId, setConnectionId] = useState(connections.length === 0 ? "__new" : "");
+  const [connectionId, setConnectionId] = useState(connections.length === 0 && !connectionsUnchecked ? "__new" : "");
+  // New connection chosen for the user (no connection was listed yet) and
+  // not touched since: withdrawn if the list then turns out unchecked.
+  const [autoNew, setAutoNew] = useState(connectionId === "__new");
+  // A connection this dialog created: missing from a list read before it, not gone.
+  const createdHere = useRef<string | null>(null);
+  useEffect(() => {
+    if (!connectionsUnchecked || !autoNew) return;
+    setAutoNew(false);
+    setConnectionId((id) => (id === "__new" ? "" : id));
+  }, [connectionsUnchecked, autoNew]);
   const [platform, setPlatform] = useState<SyncPlatform | null>(null);
   const [baseIdentity, setBaseIdentity] = useState("");
   const [connectionName, setConnectionName] = useState("");
@@ -214,6 +231,7 @@ export function AddIntegrationDialog({
     setServiceUuid("");
   };
   const chooseConnection = (id: string) => {
+    setAutoNew(false);
     if (id !== connectionId) clearDestination();
     setConnectionId(id);
   };
@@ -264,6 +282,19 @@ export function AddIntegrationDialog({
 
   const accessFailed = Boolean((reviewCheck && !checkPasses(reviewCheck)) || access.error);
 
+  // The existing connection chosen is no longer in a list Varlatch could
+  // check (it was refused, or failed): what it pushes with and to cannot be
+  // shown, so the review cannot stand. Back to the connection step, which
+  // says the connections could not be checked; the choice, the destination
+  // picked for it and its access check go with it.
+  const chosenUnchecked = connectionsUnchecked && !isNew && connectionId !== "" && !selected && connectionId !== createdHere.current;
+  useEffect(() => {
+    if (!chosenUnchecked) return;
+    setConnectionId("");
+    clearDestination();
+    setStep(0);
+  }, [chosenUnchecked]);
+
   const create = useMutation({
     mutationFn: async () => {
       let cid = connectionId;
@@ -275,6 +306,7 @@ export function AddIntegrationDialog({
           credential,
         });
         cid = created.id;
+        createdHere.current = created.id;
         setConnectionId(created.id);
       }
       await api.createSyncTarget(org, project, envName, {
@@ -373,6 +405,11 @@ export function AddIntegrationDialog({
             {step === 0 && (
               <>
                 <StepTitle title="Which account should Varlatch push with?" hint="A connection holds one platform credential. Several integrations can share it." />
+                {connectionsUnchecked && (
+                  <Callout tone="warn" data-testid="connections-unchecked" title="Varlatch could not check the existing connections">
+                    One of them may already hold this account's credential. Add a new connection only if none does.
+                  </Callout>
+                )}
                 <div className="grid gap-2" role="radiogroup" aria-label="Connection">
                   {connections.map((c) => (
                     <ChoiceCard
@@ -413,6 +450,7 @@ export function AddIntegrationDialog({
                           aria-checked={platform === a}
                           data-testid={`platform-card-${a}`}
                           onClick={() => {
+                            setAutoNew(false);
                             if (a !== platform) clearDestination();
                             setPlatform(a);
                           }}
@@ -856,9 +894,14 @@ export function AddIntegrationDialog({
               <Button
                 variant="primary"
                 data-testid="confirm-integration"
-                disabled={!access.settled}
+                disabled={!access.settled || chosenUnchecked}
                 loading={create.isPending}
-                onClick={() => create.mutate()}
+                onClick={() => {
+                  // Same render as the reset above: never submit a connection
+                  // that could no longer be checked.
+                  if (chosenUnchecked) return;
+                  create.mutate();
+                }}
               >
                 {accessFailed ? "Create anyway" : "Create integration"}
               </Button>

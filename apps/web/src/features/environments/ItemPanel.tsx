@@ -85,7 +85,8 @@ export function ItemPanelBody({
   tailnetOnly?: boolean;
   /** Known only when the rotation was started from this page. */
   rotationDeadline: string | undefined;
-  targets: SyncTarget[];
+  /** The integrations that push this item; null when they could not be checked. */
+  targets: SyncTarget[] | null;
   connections: PlatformConnection[] | undefined;
   busy: { reveal?: boolean; finish?: boolean };
   /** Whether the caller holds config.value.write in this environment. */
@@ -373,13 +374,13 @@ function SyncedTo({
   project: string;
   env: Environment;
   name: string;
-  targets: SyncTarget[];
+  targets: SyncTarget[] | null;
   connections: PlatformConnection[] | undefined;
 }) {
   const { api } = useSession();
   const now = useNow(60_000);
   const details = useQueries({
-    queries: targets.map((t) => ({
+    queries: (targets ?? []).map((t) => ({
       queryKey: ["sync-target", org, project, env.name, t.id],
       queryFn: () => api.getSyncTarget(org, project, env.name, t.id),
       retry: false,
@@ -387,7 +388,11 @@ function SyncedTo({
   });
   return (
     <PanelSection title="Synced to">
-      {targets.length === 0 ? (
+      {targets === null ? (
+        <p className="text-[13px] text-muted" data-testid="panel-sync-unknown">
+          Varlatch could not check which integrations push this item.
+        </p>
+      ) : targets.length === 0 ? (
         <p className="text-[13px] text-muted">No integration pushes this item.</p>
       ) : (
         <ul className="divide-y divide-bd overflow-hidden rounded-lg border border-bd" data-testid="panel-sync">

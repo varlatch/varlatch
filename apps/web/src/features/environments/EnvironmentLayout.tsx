@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { useEffect, useRef } from "react";
 import { Link, Outlet, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, KeyRound, Layers, RefreshCw, ScrollText, ShieldOff, Trash2 } from "lucide-react";
@@ -12,6 +13,8 @@ import { useToast } from "../../components/Toast";
 import { PageHeader, Tabs } from "../../components/PageHeader";
 import { FullPageLoading } from "../../shell/AuthScreens";
 import { errorMessage } from "../../shell/Shell";
+import { useKnownList } from "../access/shared";
+import { useDismissSignal } from "../../lib/dismissSignal";
 import { projectPermissionsKey } from "../security-controls/keys";
 import { useProjectPermissions } from "../projects/permissions";
 import {
@@ -58,13 +61,33 @@ export function EnvironmentLayout() {
   const { project, isLoading } = useProject(org, slug);
   const envs = useEnvironments(org, slug);
   const perms = useProjectPermissions(org, slug, Boolean(project));
-  const targets = useQuery({
+  const targetsQuery = useQuery({
     queryKey: keys.syncTargets(org, slug, envName),
     queryFn: () => api.listSyncTargets(org, slug, envName),
     retry: false,
     refetchInterval: (query) => refetchWhileRunning(query.state.data),
   });
+  // Unknown (loading, refused, or failed with nothing loaded) is not "none".
+  const targets = useKnownList(targetsQuery, keys.syncTargets(org, slug, envName));
   const connections = usePlatformConnections(org);
+  // The lists as they stand now, and the environment shown, for a
+  // confirmation built after a request: a refusal that arrived meanwhile
+  // reads as "could not check", and a confirmation for an environment left
+  // meanwhile is not opened. Null once this page has gone.
+  const shownEnvironment = `${org}\u0000${slug}\u0000${envName}`;
+  const latest = useRef<{ targets: typeof targets; connections: typeof connections; environment: string } | null>(null);
+  latest.current = { targets, connections, environment: shownEnvironment };
+  useEffect(
+    () => () => {
+      latest.current = null;
+    },
+    [],
+  );
+  // An open delete confirmation closes when either list it names
+  // integrations from (the targets, or the connections for their labels)
+  // becomes less known than it was when it opened, or when another
+  // environment is shown.
+  const deleteSignal = useDismissSignal([targets.known, connections.known], shownEnvironment);
   // Metadata only: item count and what is missing, for the header.
   const meta = useQuery({
     queryKey: keys.effectiveMeta(org, slug, envName),
@@ -89,7 +112,7 @@ export function EnvironmentLayout() {
     : undefined;
   const children = (envs.data?.items ?? []).filter((e) => e.parentEnvironmentId === environment.id);
   const base = `/o/${org}/p/${slug}/e/${encodeURIComponent(envName)}`;
-  const targetCount = targets.data?.items.length ?? 0;
+  const targetCount = targets.known ? targets.items.length : 0;
   const context: EnvironmentContext = {
     org,
     project,
@@ -130,12 +153,18 @@ export function EnvironmentLayout() {
       if (open) navigate(envPath(org, slug, children[0]!.name));
       return;
     }
+    const askedFor = shownEnvironment;
     const current = await api.effectiveConfiguration(org, slug, envName).catch(() => null);
+    const now = latest.current;
+    // Another environment is shown now (or none): its lists are not this
+    // one's, so nothing is asked.
+    if (!now || now.environment !== askedFor) return;
     const own = (current?.items ?? []).filter((i) => i.source === "self");
     const secrets = own.filter((i) => i.sensitive).length;
-    const stopping = targets.data?.items ?? [];
+    const stopping = now.targets.items;
     const rootProduction = tier === "production" && !environment.parentEnvironmentId;
     const ok = await confirm({
+      signal: deleteSignal(),
       tone: "danger",
       title: `Delete ${envName}?`,
       description: (
@@ -155,16 +184,18 @@ export function EnvironmentLayout() {
               : `${plural(own.length, "value")}${secrets > 0 ? `, including ${plural(secrets, "secret")},` : ""} ${own.length === 1 ? "is" : "are"} deleted.`
             : "Its values are deleted.",
         },
-        ...(stopping.length > 0
-          ? [
-              {
-                icon: <RefreshCw size={15} />,
-                text: `${plural(stopping.length, "integration")} stop${stopping.length === 1 ? "s" : ""} pushing: ${listNames(
-                  stopping.map((t) => targetLabel(t, connections.data?.items)),
-                )}.`,
-              },
-            ]
-          : []),
+        ...(!now.targets.known
+          ? [{ icon: <RefreshCw size={15} />, text: "Varlatch could not check which integrations push from it." }]
+          : stopping.length > 0
+            ? [
+                {
+                  icon: <RefreshCw size={15} />,
+                  text: `${plural(stopping.length, "integration")} stop${stopping.length === 1 ? "s" : ""} pushing: ${listNames(
+                    stopping.map((t) => targetLabel(t, now.connections.items)),
+                  )}.`,
+                },
+              ]
+            : []),
         { icon: <ShieldOff size={15} />, text: "Capabilities issued for it are revoked." },
         { icon: <ScrollText size={15} />, text: "Audit history is kept." },
       ],

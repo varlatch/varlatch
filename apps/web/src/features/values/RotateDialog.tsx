@@ -38,8 +38,8 @@ export function RotateDialog({
   item: string;
   project: string;
   env: string;
-  /** Labels of the integrations that carry this item. */
-  targets: string[];
+  /** Labels of the integrations that carry this item; null when they could not be checked. */
+  targets: string[] | null;
   defaultGraceSeconds?: number | undefined;
   /** The Contract's note on how to rotate this credential, shown before rotating. */
   rotationHint?: string | undefined;
@@ -258,6 +258,10 @@ export function RotateDialog({
           <RefreshCw size={15} className="mt-0.5 shrink-0" />
           {seed ? (
             <p>No integration ever receives a seed.</p>
+          ) : targets === null ? (
+            <p data-testid="rotate-targets-unknown">
+              Varlatch could not check which integrations push this item. Running consumers pick up the new value on their next start.
+            </p>
           ) : targets.length > 0 ? (
             <p>
               <span className="text-fg">{listNames(targets)}</span> {targets.length === 1 ? "receives" : "receive"} the

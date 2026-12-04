@@ -34,8 +34,8 @@ export function useReviewSave({
   drafts: ReturnType<typeof useDrafts>;
   serverOf: (env: string) => Map<string, ServerItem> | undefined;
   sensitiveOf: (env: string, item: string) => boolean;
-  /** Labels of the integrations that will push these items. */
-  targetsOf: (env: Environment, items: string[]) => string[];
+  /** Labels of the integrations that will push these items; null when they could not be checked. */
+  targetsOf: (env: Environment, items: string[]) => string[] | null;
   /** The environments saved, with the drafts each one saved (for paste provenance, ADR-0053). */
   onSaved?: ((envs: string[], savedDrafts: Map<string, Map<string, Draft>>) => void) | undefined;
 }) {

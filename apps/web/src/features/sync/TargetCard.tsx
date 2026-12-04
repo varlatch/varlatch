@@ -32,6 +32,7 @@ import { connectionLabel, platformMeta } from "./platform-meta";
 import { COOLIFY_EXPOSURE_CAPABILITY } from "./exposure";
 import { ExposureDialog } from "./ExposureDialog";
 import { mappingSummary, noteText, noteWarns, targetDestination, targetOptions, targetStatus, type TargetStatus } from "./status";
+import { useDismissSignal } from "../../lib/dismissSignal";
 
 /** Square logo tile used on integration and connection cards. */
 export function PlatformTile({ platform, size = "md", className }: { platform: string; size?: "sm" | "md" | "lg"; className?: string }) {
@@ -99,6 +100,7 @@ export function TargetCard({
   envName,
   target,
   connection,
+  connectionsKnown = true,
   onChanged,
   compact = false,
   envLabel,
@@ -108,6 +110,8 @@ export function TargetCard({
   envName: string;
   target: SyncTarget;
   connection: PlatformConnection | undefined;
+  /** Whether the connections were checked: a connection missing from an unchecked list is not a revoked one. */
+  connectionsKnown?: boolean | undefined;
   onChanged: () => void;
   compact?: boolean | undefined;
   /** Shown before the destination on the project overview. */
@@ -136,6 +140,10 @@ export function TargetCard({
   const mapping = mappingSummary(target);
   const options = targetOptions(target);
   const platform = connection ? platformMeta(connection.platform) : undefined;
+  // An open revoke confirmation names the destination (a GitHub owner from
+  // the connection): it closes when the connections stop being known, and
+  // when the card goes (the integrations were refused).
+  const revokeSignal = useDismissSignal([connectionsKnown]);
   const names = (detail.data?.names ?? []).filter((n) => n.state !== "tombstone" && !n.state.endsWith("delete"));
   const notes = target.lastNotes ?? [];
 
@@ -181,6 +189,7 @@ export function TargetCard({
 
   const revoke = async () => {
     const ok = await confirm({
+      signal: revokeSignal(),
       title: "Revoke this integration?",
       tone: "danger",
       confirmLabel: "Revoke integration",
@@ -257,7 +266,7 @@ export function TargetCard({
             )}
           </p>
           <p className="mt-0.5 truncate text-[13px] text-muted">
-            via {connection ? connectionLabel(connection) : (platform?.shortLabel ?? "a revoked connection")}
+            via {connection ? connectionLabel(connection) : (platform?.shortLabel ?? (connectionsKnown ? "a revoked connection" : "a connection"))}
             {connection?.credentialKind === "github-app" && <span> · GitHub App</span>}
           </p>
           {expiry && expiry.state !== "later" && (

@@ -157,6 +157,11 @@ export type ConfirmOptions = {
   /** Require typing this exact text before confirming (rare destructive ops). */
   typeToConfirm?: string | undefined;
   body?: React.ReactNode | undefined;
+  /**
+   * Closes the dialog, answered as cancelled, when aborted: for content
+   * that would no longer hold, such as a list refused while it is open.
+   */
+  signal?: AbortSignal | undefined;
 };
 
 export type PromptOptions = {
@@ -189,10 +194,10 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
    * that view ends, for instance on a change of the caller's role, the
    * dialog goes away and answers as cancelled.
    */
-  const ask = useCallback(<T,>(make: (resolve: (value: T) => void) => DialogRequest, cancelled: T, from?: ViewScope) => {
+  const ask = useCallback(<T,>(make: (resolve: (value: T) => void) => DialogRequest, cancelled: T, from?: ViewScope, signal?: AbortSignal) => {
     const scope = from ?? activeViewScope() ?? undefined;
-    // Asked by a view that has ended: cancelled at once, never shown.
-    if (scope && !scope.alive) return Promise.resolve(cancelled);
+    // Asked by a view that has ended, or already withdrawn: cancelled at once, never shown.
+    if ((scope && !scope.alive) || signal?.aborted) return Promise.resolve(cancelled);
     return new Promise<T>((resolve) => {
       let off = () => {};
       const once = (value: T) => {
@@ -200,16 +205,22 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
         resolve(value);
       };
       const req: DialogRequest = { ...make(once), scope };
-      off =
-        scope?.onEnd(() => {
-          once(cancelled);
-          setRequest((r) => (r === req ? null : r));
-        }) ?? (() => {});
+      const end = () => {
+        once(cancelled);
+        setRequest((r) => (r === req ? null : r));
+      };
+      const offScope = scope?.onEnd(end) ?? (() => {});
+      signal?.addEventListener("abort", end);
+      off = () => {
+        offScope();
+        signal?.removeEventListener("abort", end);
+      };
       setRequest(req);
     });
   }, []);
   const confirm = useCallback(
-    (options: ConfirmOptions, scope?: ViewScope) => ask<boolean>((resolve) => ({ kind: "confirm", options, resolve }), false, scope),
+    (options: ConfirmOptions, scope?: ViewScope) =>
+      ask<boolean>((resolve) => ({ kind: "confirm", options, resolve }), false, scope, options.signal),
     [ask],
   );
   const prompt = useCallback(

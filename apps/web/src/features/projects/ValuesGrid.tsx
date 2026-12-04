@@ -223,9 +223,11 @@ export function ValuesGrid() {
     serverOf,
     sensitiveOf: (env, item) => isSensitive(serverOf(env)?.get(item), contract.byName.get(item)),
     targetsOf: (env, items) =>
-      (targetsByEnv.get(env.id) ?? [])
-        .filter((t) => t.state === "active" && items.some((i) => targetCoversItem(t, i)))
-        .map((t) => targetLabel(t, connections.data?.items)),
+      targetsByEnv.known
+        ? (targetsByEnv.byEnv.get(env.id) ?? [])
+            .filter((t) => t.state === "active" && items.some((i) => targetCoversItem(t, i)))
+            .map((t) => targetLabel(t, connections.items))
+        : null,
     onSaved: (envs, saved) => {
       envs.forEach(disclosure.maskEnv);
       // A value saved exactly as pasted, in any saved environment: its source
@@ -715,9 +717,13 @@ export function ValuesGrid() {
           env={rotating.env.name}
           defaultGraceSeconds={contract.byName.get(rotating.item)?.rotationGraceSeconds}
           rotationHint={contract.byName.get(rotating.item)?.rotationHint}
-          targets={(targetsByEnv.get(rotating.env.id) ?? [])
-            .filter((t) => t.state === "active" && targetCoversItem(t, rotating.item))
-            .map((t) => targetLabel(t, connections.data?.items))}
+          targets={
+            targetsByEnv.known
+              ? (targetsByEnv.byEnv.get(rotating.env.id) ?? [])
+                  .filter((t) => t.state === "active" && targetCoversItem(t, rotating.item))
+                  .map((t) => targetLabel(t, connections.items))
+              : null
+          }
           onClose={() => setRotating(null)}
           onRotate={async (value, graceSeconds) => {
             await api.beginRotation(org, slug, rotating.env.name, rotating.item, { value, graceSeconds });

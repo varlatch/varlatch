@@ -23,6 +23,7 @@ import { useOrgName } from "../projects/hooks";
 import { approvalOutcomeMessage } from "../security-controls/approval";
 import { AccessCheckNotice } from "./AccessCheckNotice";
 import { PlatformTile } from "./TargetCard";
+import { useDismissSignal } from "../../lib/dismissSignal";
 import type { EnvironmentRef } from "./useOrgEnvironments";
 
 /**
@@ -85,7 +86,9 @@ const errorText = (err: unknown) => approvalOutcomeMessage(err) ?? (err instance
 export function GitHubAppPanel({
   org,
   connections,
+  connectionsKnown = true,
   targets,
+  targetsKnown = true,
   envs,
   onChanged,
   rotating,
@@ -94,7 +97,11 @@ export function GitHubAppPanel({
 }: {
   org: string;
   connections: PlatformConnection[];
+  /** Whether the connections were checked; when not, `connections` is empty and means nothing. */
+  connectionsKnown?: boolean;
   targets: SyncTarget[];
+  /** Whether the integrations were checked; when not, `targets` is empty and means nothing. */
+  targetsKnown?: boolean;
   envs: Map<string, EnvironmentRef>;
   onChanged: () => void;
   rotating: boolean;
@@ -109,6 +116,11 @@ export function GitHubAppPanel({
   const [dialog, setDialog] = useState<"register" | "import" | "connect" | null>(null);
   const appConnections = connections.filter((c) => c.credentialKind === "github-app");
   const appTargets = targets.filter((t) => appConnections.some((c) => c.id === t.connectionId));
+  // The App's integrations are known only when both lists are.
+  const appTargetsKnown = connectionsKnown && targetsKnown;
+  // An open Remove confirmation closes when either list becomes less known
+  // than it was when it opened, or when the panel goes.
+  const removeSignal = useDismissSignal([connectionsKnown, targetsKnown]);
   const changed = () => {
     void qc.invalidateQueries({ queryKey: githubAppKey(org) });
     void qc.invalidateQueries({ queryKey: installationsKey(org) });
@@ -143,17 +155,24 @@ export function GitHubAppPanel({
 
   const askRemove = async (a: GitHubApp) => {
     const ok = await confirm({
+      signal: removeSignal(),
       title: `Remove the GitHub App ${a.slug}?`,
       tone: "danger",
       confirmLabel: "Remove App",
       description:
         "Varlatch deletes the App's key and revokes its connections. Values already pushed stay on GitHub. The App itself stays on GitHub: delete it there, under Advanced, if you no longer need it.",
-      consequences:
-        appConnections.length === 0
+      consequences: !connectionsKnown
+        ? [
+            { text: "Varlatch could not check which connections use this App." },
+            { text: "Varlatch could not check which integrations stop pushing." },
+          ]
+        : appConnections.length === 0
           ? [{ text: "No connection uses this App." }]
           : [
               { text: `${appConnections.length} connection${appConnections.length === 1 ? "" : "s"} revoked: ${appConnections.map((c) => c.name).join(", ")}` },
-              { text: `${appTargets.length} integration${appTargets.length === 1 ? " stops" : "s stop"} pushing until pointed at another connection.` },
+              targetsKnown
+                ? { text: `${appTargets.length} integration${appTargets.length === 1 ? " stops" : "s stop"} pushing until pointed at another connection.` }
+                : { text: "Varlatch could not check which integrations stop pushing." },
             ],
     });
     if (ok) remove.mutate(a.id);
@@ -169,10 +188,14 @@ export function GitHubAppPanel({
             <p className="mt-0.5 text-[13px] text-muted" data-testid="github-app-summary">
               <ExternalAnchor href={current.htmlUrl}>{current.slug}</ExternalAnchor> on{" "}
               <span className="font-mono">{current.owner.login}</span>
-              {" · "}
-              {appConnections.length === 0
-                ? "no installation connected yet"
-                : `${appConnections.length} installation${appConnections.length === 1 ? "" : "s"} connected`}
+              {connectionsKnown && (
+                <>
+                  {" · "}
+                  {appConnections.length === 0
+                    ? "no installation connected yet"
+                    : `${appConnections.length} installation${appConnections.length === 1 ? "" : "s"} connected`}
+                </>
+              )}
             </p>
           ) : (
             <p className="mt-0.5 max-w-2xl text-[13px] text-muted">
@@ -217,7 +240,7 @@ export function GitHubAppPanel({
           </div>
         )}
       </div>
-      {current && appConnections.length === 0 && (
+      {current && connectionsKnown && appConnections.length === 0 && (
         <p className="border-t border-bd px-5 py-3 text-[13px] text-muted">
           <ExternalAnchor href={installUrl(current.slug)}>Install the App on GitHub</ExternalAnchor>, choosing the repositories
           Varlatch should push to, then connect the installation here.
@@ -240,6 +263,7 @@ export function GitHubAppPanel({
           org={org}
           app={current}
           connections={appConnections}
+          connectionsKnown={connectionsKnown}
           onClose={() => setDialog(null)}
           onCreated={() => {
             setDialog(null);
@@ -253,6 +277,7 @@ export function GitHubAppPanel({
           app={current}
           connections={appConnections}
           targets={appTargets}
+          targetsKnown={appTargetsKnown}
           envs={envs}
           onClose={onRotateDone}
           onRotated={() => {
@@ -722,12 +747,15 @@ export function ConnectInstallationDialog({
   org,
   app,
   connections,
+  connectionsKnown = true,
   onClose,
   onCreated,
 }: {
   org: string;
   app: GitHubApp;
   connections: PlatformConnection[];
+  /** Whether the connections were checked; when not, none is marked connected or not, and the dialog says so. */
+  connectionsKnown?: boolean;
   onClose: () => void;
   onCreated: () => void;
 }) {
@@ -767,6 +795,11 @@ export function ConnectInstallationDialog({
         )}
         {listing.error && <AccessCheckNotice pending={false} check={undefined} error={listing.error} />}
         {listing.data && listing.data.check.status !== "ok" && <AccessCheckNotice pending={false} check={listing.data.check} error={undefined} />}
+        {!connectionsKnown && items.length > 0 && (
+          <Callout tone="warn" data-testid="github-app-installations-unchecked" title="Varlatch could not check which installations are connected">
+            One of them may already have a connection here.
+          </Callout>
+        )}
         {listing.data?.check.status === "ok" && items.length === 0 && (
           <Callout tone="neutral" title="The App is not installed anywhere yet">
             <ExternalAnchor href={installUrl(app.slug)}>Install it on GitHub</ExternalAnchor>, then come back.
@@ -834,6 +867,7 @@ export function RotateKeyDialog({
   app,
   connections,
   targets,
+  targetsKnown = true,
   envs,
   onClose,
   onRotated,
@@ -843,6 +877,8 @@ export function RotateKeyDialog({
   app: GitHubApp;
   connections: PlatformConnection[];
   targets: SyncTarget[];
+  /** Whether the integrations were checked; when not, `targets` is empty and means nothing. */
+  targetsKnown?: boolean;
   envs: Map<string, EnvironmentRef>;
   onClose: () => void;
   onRotated: () => void;
@@ -915,11 +951,24 @@ export function RotateKeyDialog({
           <li>Once Varlatch confirms, delete the old key on the same page.</li>
         </ol>
         <KeyField label="New private key" value={key} onChange={setKey} />
-        <Callout tone="info" title={`This re-authorizes ${targets.length} integration${targets.length === 1 ? "" : "s"}`} data-testid="github-app-rotate-scope">
-          Every integration on the App's {connections.length} connection{connections.length === 1 ? "" : "s"} switches to the new key at
-          once, paused and disabled ones included, so you need permission to send each one's values. If you lack it for one, nothing
+        <Callout
+          tone="info"
+          title={
+            targetsKnown
+              ? `This re-authorizes ${targets.length} integration${targets.length === 1 ? "" : "s"}`
+              : "This re-authorizes every integration on the App's connections"
+          }
+          data-testid="github-app-rotate-scope"
+        >
+          Every integration on the App's {targetsKnown ? `${connections.length} connection${connections.length === 1 ? "" : "s"}` : "connections"}{" "}
+          switches to the new key at once, paused and disabled ones included, so you need permission to send each one's values. If you lack it for one, nothing
           changes.
-          {targets.length > 0 && (
+          {!targetsKnown && (
+            <span className="mt-2 block" data-testid="github-app-rotate-targets-unknown">
+              Varlatch could not check which integrations use them.
+            </span>
+          )}
+          {targetsKnown && targets.length > 0 && (
             <span className="mt-2 block space-y-1">
               {targets.map((t) => {
                 const ref = envs.get(t.environmentId);
