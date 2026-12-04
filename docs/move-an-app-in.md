@@ -23,9 +23,10 @@ dashboard, in three steps:
 - **An application, not a service.** A Coolify service (a one-click
   service or a Docker Compose stack) cannot be moved in.
 - **A Coolify connection** in the organization whose token has the
-  **Read** and **Read sensitive** permissions and belongs to an admin or
-  owner of the Coolify team. Without Read sensitive, Coolify sends the
-  variables without their values and nothing can be taken over. The
+  **Read** and **Read sensitive** permissions (or is a root token) and
+  belongs to an admin or owner of the Coolify team. Otherwise Coolify
+  sends the variables without their values, and a variable without a
+  readable value cannot be taken over. The
   integration the move leaves also needs **Write** for its later pushes.
   See [Coolify](reference/integrations.md#coolify) for the token steps.
 - **Outbound sync with Coolify** turned on for the installation
@@ -52,8 +53,14 @@ and `config.metadata.read`.
 
 ## What is taken over, and what stays in Coolify
 
-A move looks at the application's production variables only. Coolify's
+Only production variables can become Secrets. Coolify's
 preview-deployment variables stay as they are, and the plan counts them.
+
+Planning reads both kinds, though, and keeps an encrypted copy of every
+variable Coolify returned, with its value wherever Coolify returned one,
+with the move's record for as long as the record lives (see
+[How long records live](#how-long-records-live)). Nobody can view that
+copy.
 
 A variable is taken over only when the integration the move creates
 would never have a reason to rewrite it:
@@ -182,32 +189,36 @@ variables; each request retried once, after a second, on a network error
 or a server error from Coolify) and compares the read with everything the
 approval covers. There are three outcomes.
 
-**Refused.** Something checked before the read no longer holds, or the
-read failed. Nothing was created, nothing was sent to Coolify, and the
-move is still planned. The approval is not used and stays valid until it
-expires, so you can try again once the cause is fixed. Examples: the
-organization is frozen, a permission was taken away, the allowance was
-revoked, expired or used, more people could reach the values than the
-admin approved, or an environment with the move's name now exists (then
-discard the move and plan again with another name).
+**Refused.** Something no longer holds, the read failed, or the approval
+expired before the last step. Nothing was created, nothing was written
+to Coolify, and the move is still planned. A refusal before the read
+sends nothing to Coolify; a failed read, or an approval that expired
+after it, may already have made the read's GET requests. The approval
+is not used and stays valid until it expires, so you can try again once
+the cause is fixed. Examples: the organization is frozen, a permission
+was taken away, the allowance was revoked, expired or used, more people
+could reach the values than the admin approved, Coolify could not be
+read, or an environment with the move's name now exists (then discard
+the move and plan again with another name).
 
 **No longer valid.** Something the approval covers changed since the plan
 or the approval, and Varlatch found it during or after the read. Nothing
 was created and Coolify is unchanged, but the move is closed for good and
-its approval with it: plan the move again. The page says why:
+its approval with it: plan the move again. The page says why, and the
+API answers `MOVE_CHANGED` with `details.reason`:
 
-| The page says | What changed |
-| --- | --- |
-| The project was deleted. | The project. |
-| A permission the move needs was taken away. | Your permissions on the move's path. |
-| The import allowance was revoked, expired or used. | The allowance. |
-| More people or machines could reach the moved Secrets. | A grant, role, team, group, Tailnet Requirement or security control mode. |
-| The Coolify connection was replaced or removed. | The connection or its credential. |
-| An environment with this name was created. | The project's environments. |
-| Another integration pushes to this application now. | The application's integrations. |
-| Coolify answered with another version. | Coolify was upgraded or downgraded. |
-| The project's contract changed. | Which names count as Secrets. |
-| The application's variables in Coolify changed. | A variable, its value or its settings in Coolify. |
+| The page says | `details.reason` | What changed |
+| --- | --- | --- |
+| The project was deleted. | `project-removed` | The project. |
+| A permission the move needs was taken away. | `permission-lost` | Your permissions on the move's path. |
+| The import allowance was revoked, expired or used. | `allowance-ended` | The allowance. |
+| More people or machines could reach the moved Secrets. | `audience-changed` | Who could reach the Secrets, in any way, since the approval: someone added or removed, a different kind of access, a Tailnet Requirement, or a security control mode made stricter or looser. The approval covers that list exactly. On a member's path, also a list wider than the allowance's. |
+| The Coolify connection was replaced or removed. | `connection-changed` | The connection or its credential. |
+| An environment with this name was created. | `environment-name-taken` | The project's environments. |
+| Another integration pushes to this application now. | `destination-claimed` | The application's integrations. |
+| Coolify answered with another version. | `coolify-version-changed` | Coolify was upgraded or downgraded. |
+| The project's contract changed. | `contract-changed` | Which names count as Secrets. |
+| The application's variables in Coolify changed. | `rows-changed` | What the move takes over: a moved variable's value, settings or comment, the variable deleted and created again, or which production variables qualify. An edit to a variable the move leaves, that still leaves it, or to a preview-deployment variable, changes nothing. |
 
 **Handed over.** In one write, Varlatch:
 
@@ -252,17 +263,21 @@ it pushes, as for any integration.
 Undo works in Varlatch only, while the move's record lives (30 days). On
 the move's page, press **Undo the move…** and confirm. Varlatch then:
 
-1. revokes the integration the move created, which stops a push in
-   progress and never deletes what a push wrote;
-2. removes, one at a time, each moved Secret whose value is still the one
-   the move wrote and that no other integration of the environment (or of
-   an environment derived from it) could push, now or later;
+1. revokes the integration the move created, so it sends no further
+   request to Coolify;
+2. removes, one at a time, each moved Secret whose current version is
+   still the one the move wrote and that no other integration of the
+   environment (or of an environment derived from it) could push, now or
+   later. A Secret saved again since, even with the same value, has a new
+   version and is kept;
 3. keeps any other moved Secret, so Undo never leads to a delete in
    Coolify.
 
-Undo never deletes or changes anything in Coolify: the application keeps
-the values it has now. It does not bring back what Coolify held before,
-if a push changed it since the move.
+Undo itself sends nothing to Coolify. A request a push had already sent
+when the integration was revoked may still take effect there; the report
+shows such pushes (below). Undo does not bring back what Coolify held
+before, if a push changed it since the move, and it never deletes what a
+push wrote.
 
 Its report lists each name:
 
@@ -274,15 +289,21 @@ Its report lists each name:
 | Already gone | It was deleted since the handover. |
 
 with the number of pushes that named it since the handover, and the
-outcome Varlatch recorded for the last one: **Confirmed**, **Failed**, or
+outcome Varlatch recorded for the last one: **Confirmed**, **Failed**,
 **Unknown** (a push was attempted, but its run recorded no outcome, so
-Coolify may or may not have applied it). The report says what Varlatch
-recorded, never what Coolify holds. The dashboard keeps it for your
-session only: the server does not give it again.
+Coolify may or may not have applied it), or **none** when no push named
+it. The report says what Varlatch recorded, never what Coolify holds.
+Only the Undo request answers it, and the dashboard keeps it for your
+session: once the move is undone, the server does not give it again, and
+a later Undo is refused (`STATE_CHANGED`, reason `move-not-adopted`).
+The `sync.move_undone` audit event keeps the names removed, kept and
+already gone, without the push counts.
 
-If Undo stops part way or no clear answer comes back, running it again is
-safe: an integration already revoked is not revoked again, and a Secret an
-earlier attempt removed is reported as already gone.
+If Undo stops part way or no clear answer comes back, reload the move's
+page. While it still shows **Moved in**, run Undo again: that is safe,
+since an integration already revoked is not revoked again and a Secret an
+earlier attempt removed is reported as already gone. Once it shows
+**Undone**, Undo finished, and its report cannot be shown again.
 
 **Who may undo.** Someone with `config.sync.manage` on the organization
 and `config.value.write` on the move's environment. On a member's path,
@@ -294,10 +315,12 @@ asks for no approval, and waits while the organization is frozen.
 
 ### Remove the environment
 
-When the undone move's environment holds nothing but what the move wrote,
-**Remove the environment…** offers to remove it. Varlatch checks again in
-the write that removes it, so anything written to it in between keeps
-it. The environment is kept, and the page says why, when:
+Undo's answer says whether the environment holds nothing but what the
+move wrote. When it does, the report in your session offers **Remove the
+environment…** (after a reload, the report and this button are gone; the
+API's `remove-environment` request still works). Varlatch checks again in
+the write that removes it, so anything written to it in between keeps it.
+A refused removal says what keeps the environment:
 
 - it holds a value the move did not write, or one changed since;
 - it has an integration besides the move's;
@@ -323,22 +346,33 @@ organization admin. Discarding works while the organization is frozen.
 
 ## How long records live
 
-A move's record lives 30 days from the plan: the staged values, and a
-copy of every variable the plan read (kept as evidence, encrypted, and
-never shown to anyone). Import allowances live 30 days too. Varlatch
-sweeps both every minute, with sync on or off: an expired move or
-allowance is recorded as expired and removed, with what it held. The
-record of a move whose project or environment was deleted is removed too.
+A move's record lives 30 days from the plan. It holds the staged values
+until the move is handed over, invalidated or discarded, which drops them
+at once. It also holds the encrypted copy of every variable the plan read
+(kept as evidence, never shown to anyone) for the whole 30 days, whatever
+the move's state. After 30 days the API no longer shows the move, and
+Varlatch's sweep, which runs every minute with sync on or off, marks it
+expired (`sync.move_expired`) and removes it with everything it held.
+The record of a move whose project or environment was deleted is removed
+too.
+
+Import allowances also live 30 days. The sweep removes an expired one;
+only one that nobody used or revoked is recorded, as
+`sync.import_allowance_expired`.
 
 The sweep never touches what a handover created. After 30 days the
-environment, its Secrets and the integration stay, but the move can no
-longer be undone from its page: remove the integration and the
-environment as any other.
+environment, its Secrets and the integration stay, and the move can no
+longer be undone. To stop the sync then, revoke the integration
+(**Revoke integration** on its card); Coolify keeps its variables. Delete
+the environment only if you mean to delete it and everything in it:
+ordinary removal deletes every value in it, whoever wrote it, revokes its
+capabilities and forgets the tokens of its OAuth connections, without
+the checks a move's removal makes.
 
 A project's moves are listed on its Integrations tab, under **Moves**,
 newest first, with their state: Planned, Moved in, No longer valid,
-Undone, Discarded or Expired. An admin sees the moves of the tiers they
-may plan on; a member the moves they planned through an allowance.
+Undone or Discarded. An admin sees the moves of the tiers they may plan
+on; a member the moves they planned through an allowance.
 
 ## Let a member move an app in
 
@@ -393,8 +427,8 @@ has the API details.
 | `sync.move_invalidated` | A handover found a change and closed the move. |
 | `sync.move_undone` | A move was undone. |
 | `sync.move_discarded` | A move was discarded. |
-| `sync.move_expired` | A move's 30 days ended. |
-| `sync.import_allowance_created`, `_revoked`, `_consumed`, `_expired` | An import allowance was created, revoked, used by a handover, or expired unused. |
+| `sync.move_expired` | A move's 30 days ended, whatever its state. |
+| `sync.import_allowance_created`, `_revoked`, `_consumed`, `_expired` | An import allowance was created, revoked, used by a handover, or expired without being used or revoked. |
 
 The handover also records `environment.created`, a `value.written` for
 each Secret and `sync.target_created`, as those changes always are. None

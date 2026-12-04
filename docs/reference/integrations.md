@@ -193,13 +193,15 @@ Then, in Coolify:
    repair then writes every value again instead of fixing only what
    changed, `varlatch sync check` reports those values as not compared,
    and a service's compose file cannot be checked (below).
-   [Moving an application in](../move-an-app-in.md) needs it, on a token
-   of a team admin or owner: it takes over only the values Coolify shows.
-   Without it, the plan lists each variable as "withheld from this
-   token" and takes none of them over; when no other variable qualifies,
-   the plan stops with "Nothing in this application can be moved in"
-   (`VALIDATION_FAILED`, reason `nothing-to-adopt`). A token without
-   **Read** stops the plan before that, saying the token lacks a
+   [Moving an application in](../move-an-app-in.md) takes over only
+   variables whose values Coolify returns, so give the token **Read
+   sensitive** (or use a root token) on a team admin's or owner's
+   account. Coolify then returns values, except for a variable marked to
+   be shown once, which stays locked. A variable without a readable value cannot be moved in:
+   the plan lists it as withheld from the token or locked. When no
+   variable qualifies, the plan stops with "Nothing in this application
+   can be moved in" (`VALIDATION_FAILED`, reason `nothing-to-adopt`). A
+   token without **Read** stops the plan earlier, saying it lacks a
    permission (reason `platform-read-failed`, read reason
    `ability-denied`).
 
