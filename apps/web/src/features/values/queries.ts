@@ -6,9 +6,8 @@ import { VarlatchApiError, type Page, type VarlatchClient } from "@varlatch/sdk"
 import { useSession } from "../../lib/session";
 import { isTailnetDenial, isTailnetOnly } from "../../lib/tailnet";
 import { TailnetUnreachableError, tailnetReadKey, useTailnetConnection, type TailnetConnection } from "../../lib/tailnetConnection";
-import { isDefinitiveDenial, isPermissionDeniedError, useDefinitiveAnswer, useOrganizationPermission } from "../access/shared";
+import { isPermissionDeniedError, useOrganizationPermission } from "../access/shared";
 import { keys, useCapability } from "../projects/hooks";
-import { connectionsKey } from "../sync/keys";
 import { contractItemsOf, type ContractItemMeta, type ServerItem } from "./model";
 
 /**
@@ -226,15 +225,11 @@ export function tailnetAccess(env: Environment | undefined, values: EnvValues | 
 
 export function usePlatformConnections(org: string) {
   const { api } = useSession();
-  const query = useQuery({
-    queryKey: connectionsKey(org),
+  return useQuery({
+    queryKey: ["platform-connections", org],
     queryFn: () => api.listPlatformConnections(org),
     retry: false,
   });
-  // A list the server last refused is not shown from the cache, even when a
-  // later refresh failed for another reason.
-  const answer = useDefinitiveAnswer(query, connectionsKey(org));
-  return answer === "denied" ? { ...query, data: undefined } : query;
 }
 
 /** Sync targets of a project's environments, keyed by environment id. */
@@ -245,18 +240,14 @@ export function useProjectSyncTargets(org: string, projectId: string): Map<strin
     queryFn: () => api.listOrgSyncTargets(org),
     retry: false,
   });
-  // Refused as the server last answered definitively: none of the cached
-  // targets is shown.
-  const withheld = useDefinitiveAnswer(targets, keys.orgSyncTargets(org)) === "denied" || isDefinitiveDenial(targets.error);
   return useMemo(() => {
     const map = new Map<string, SyncTarget[]>();
-    if (withheld) return map;
     for (const t of targets.data?.items ?? []) {
       if (t.projectId !== projectId) continue;
       map.set(t.environmentId, [...(map.get(t.environmentId) ?? []), t]);
     }
     return map;
-  }, [targets.data, projectId, withheld]);
+  }, [targets.data, projectId]);
 }
 
 /** One environment's sync targets (shares the layout's query). */

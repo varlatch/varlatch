@@ -11,7 +11,7 @@ import { Button, Callout, Count, EmptyState, Field, Input, Menu, Mono, Skeleton,
 import { PageHeader } from "../../components/PageHeader";
 import { Dialog, useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
-import { isDefinitiveDenial, isPermissionDeniedError, useDefinitiveAnswer, useOrganizationRoleState } from "../access/shared";
+import { isPermissionDeniedError, useDefinitiveAnswer, useOrganizationRoleState } from "../access/shared";
 import { keys, useMeta, useOrgName } from "../projects/hooks";
 import { AccessCheckNotice } from "./AccessCheckNotice";
 import { checkPasses } from "./accessCheck";
@@ -101,11 +101,7 @@ export function ConnectionsPage() {
   }, [params, setParams, connections.data, connectionsDenied]);
 
   const list = connections.data?.items ?? [];
-  // The targets as the server last answered definitively: refused, none of
-  // the cached ones (their destinations) is shown on the cards.
-  const targetsAnswer = useDefinitiveAnswer(targets, keys.orgSyncTargets(org));
-  const targetsWithheld = targetsAnswer === "denied" || isDefinitiveDenial(targets.error);
-  const allTargets = targetsWithheld ? [] : (targets.data?.items ?? []);
+  const allTargets = targets.data?.items ?? [];
   const replacingConnection = list.find((c) => c.id === replacing);
   // Import allowances, per Coolify connection: listed while frozen too;
   // created by an Organization admin only, and not while frozen.

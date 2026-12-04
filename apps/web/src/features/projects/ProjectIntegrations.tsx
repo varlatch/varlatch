@@ -6,7 +6,7 @@ import type { Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { EmptyState, Skeleton, TierDot } from "../../components/ui";
-import { isDefinitiveDenial, isPermissionDeniedError, useDefinitiveAnswer } from "../access/shared";
+import { isPermissionDeniedError, useDefinitiveAnswer } from "../access/shared";
 import { connectionsKey } from "../sync/keys";
 import { TargetCard } from "../sync/TargetCard";
 import { keys, useProjectContext } from "./hooks";
@@ -55,10 +55,7 @@ export function ProjectIntegrations() {
   const connectionsAnswer = useDefinitiveAnswer(connections, connectionsKey(org));
   const orgSync = targetsAnswer !== "denied" && connectionsAnswer === "granted";
   const orgConnections = orgSync ? connections.data?.items : undefined;
-  // The cards name a connection only from a list the server did not refuse
-  // last: a refusal followed by a failure of another kind shows none of it.
-  const connectionsWithheld = connectionsAnswer === "denied" || isDefinitiveDenial(connections.error);
-  const byConnection = new Map((connectionsWithheld ? [] : (connections.data?.items ?? [])).map((c) => [c.id, c]));
+  const byConnection = new Map((connections.data?.items ?? []).map((c) => [c.id, c]));
   const mine = (targets.data?.items ?? []).filter((t) => t.projectId === project.id);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: keys.orgSyncTargets(org) });
