@@ -48,8 +48,12 @@ var GoOnlyEventTypes = []string{
 	"sync.import_allowance_created",
 	"sync.import_allowance_revoked",
 	// Moving an existing app in: a plan staged (its adopted names and
-	// options), and an app's values read from a platform with a
-	// Connection's credential, before anything uses them.
+	// options), a move handed over (its environment, values and Target
+	// created) or invalidated by its handover, and an app's values read
+	// from a platform with a Connection's credential, before anything uses
+	// them.
+	"sync.move_handover",
+	"sync.move_invalidated",
 	"sync.move_planned",
 	"sync.platform_values_read",
 	// The host re-pinned the tailnet, reopened tailnet access on its pin,

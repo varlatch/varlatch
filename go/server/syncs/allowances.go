@@ -83,16 +83,25 @@ type audienceIdentity struct {
 	Sync   string `json:"sync,omitempty"`
 }
 
+// controlMode is one Security Control's mode in an audience.
+type controlMode struct {
+	Control string `json:"control"`
+	Mode    string `json:"mode"`
+}
+
 // Audience is who could reveal, use or sync the Secrets of a new root
 // environment of a Project and tier, decided as authorization decides it
 // now (built-in roles, Grants of every scope, roles, groups and teams,
-// Tailnet Requirements), and the destination a Target would push them to.
-// An environment that does not exist yet has no id, so only Organization,
-// Project and tier scopes reach it.
+// Tailnet Requirements), the Organization's Security Control modes that
+// decide how that access is held (every control, in their order), and the
+// destination a Target would push them to. An environment that does not
+// exist yet has no id, so only Organization, Project and tier scopes reach
+// it. An audience recorded before the modes were part of it has none.
 type Audience struct {
 	Destination string             `json:"destination"`
 	Tier        string             `json:"tier"`
 	Identities  []audienceIdentity `json:"identities"`
+	Controls    []controlMode      `json:"controls,omitempty"`
 }
 
 // ComputeAudience is the audience of a new root environment of projectID
@@ -107,8 +116,21 @@ func ComputeAudience(ctx context.Context, db query.DBTX, organizationID, project
 	if err != nil {
 		return Audience{}, err
 	}
+	modes, err := q.SecurityControlsOf(ctx, organizationID)
+	if err != nil {
+		return Audience{}, err
+	}
 	resource := authz.Resource{OrganizationID: organizationID, ProjectID: projectID, Environment: &authz.Environment{Tier: tier}}
-	out := Audience{Destination: destination, Tier: tier, Identities: []audienceIdentity{}}
+	out := Audience{Destination: destination, Tier: tier, Identities: []audienceIdentity{}, Controls: make([]controlMode, 0, len(security.Controls))}
+	for _, control := range security.Controls {
+		m := controlMode{Control: control, Mode: security.Off}
+		for _, r := range modes {
+			if r.Control == control {
+				m.Mode = r.Mode
+			}
+		}
+		out.Controls = append(out.Controls, m)
+	}
 	for _, c := range candidates {
 		grants, err := authz.LoadGrants(ctx, db, organizationID, c.ID)
 		if err != nil {
@@ -145,8 +167,11 @@ func ComputeAudience(ctx context.Context, db query.DBTX, organizationID, project
 
 // Digest is the audience's digest: SHA-256 over a fixed encoding (a
 // version tag, then each field's length as 8 bytes big-endian and its
-// bytes) of the destination, the tier, and each identity's id, kind and
-// three access modes, in id order. Names are not part of it.
+// bytes) of the destination, the tier, each identity's id, kind and three
+// access modes, in id order, and, when the audience has them, a marker
+// then each Security Control and its mode, in their order. Names are not
+// part of it. An audience without modes keeps the digest it was recorded
+// with.
 func (a Audience) Digest() string {
 	h := sha256.New()
 	var n [8]byte
@@ -164,6 +189,13 @@ func (a Audience) Digest() string {
 		field(i.Reveal)
 		field(i.Use)
 		field(i.Sync)
+	}
+	if a.Controls != nil {
+		field("\x00controls")
+		for _, c := range a.Controls {
+			field(c.Control)
+			field(c.Mode)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -190,11 +222,38 @@ func covers(approved, now string) bool {
 	return true
 }
 
+// loosened is whether a Security Control is at a looser mode now than
+// approved (enforce, then report, then off): everyone's access is then
+// held under less. A control the approved audience does not name, or an
+// audience recorded without modes, is not compared.
+func loosened(approved, now Audience) bool {
+	for _, a := range approved.Controls {
+		for _, n := range now.Controls {
+			if n.Control == a.Control && modeRank(n.Mode) < modeRank(a.Mode) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func modeRank(mode string) int {
+	switch mode {
+	case security.Enforce:
+		return 2
+	case security.Report:
+		return 1
+	}
+	return 0
+}
+
 // widenedBy is how many identities the audience now reaches beyond the
 // approved one: an identity it did not have, a new access mode for one, or
-// a Tailnet condition removed or changed. A narrower audience counts none.
+// a Tailnet condition removed or changed; every identity (at least one)
+// when a Security Control is looser now. A narrower audience, or a
+// stricter mode, counts none.
 func widenedBy(approved, now Audience) int {
-	if approved.Destination != now.Destination || approved.Tier != now.Tier {
+	if approved.Destination != now.Destination || approved.Tier != now.Tier || loosened(approved, now) {
 		return max(1, len(now.Identities))
 	}
 	byID := make(map[string]audienceIdentity, len(approved.Identities))
@@ -519,27 +578,7 @@ func (s *Service) CreateAllowance(ctx context.Context, req Request, org authz.Or
 // moves, and that the allowance is one move within 30 days.
 func allowanceSummary(connection, app, project string, in AllowanceInput, a Audience) auth.ApprovalSummary {
 	to := func(s string) *string { return &s }
-	who := func(pick func(audienceIdentity) string) *string {
-		var names []string
-		for _, i := range a.Identities {
-			m := pick(i)
-			if m == "" {
-				continue
-			}
-			n := i.Name
-			if i.Kind != "human" {
-				n += " (" + i.Kind + ")"
-			}
-			if m != always {
-				n += " (needs tailnet)"
-			}
-			names = append(names, n)
-		}
-		if len(names) == 0 {
-			return to("nobody")
-		}
-		return to(strings.Join(names, ", "))
-	}
+	who := func(pick func(audienceIdentity) string) *string { return audienceNames(a, pick) }
 	return auth.ApprovalSummary{
 		Title: "Allow moving Coolify application " + app + " into " + project + " once",
 		Changes: []auth.ApprovalChange{

@@ -235,7 +235,7 @@ test("expect/go-binary.json lacks every operation but the ones the Go server has
     // ADR-0068: per-project caller permissions, which only the Go server has.
     "myProjectPermissions",
     // Moving an app in: the read-only plan, which only the Go server has.
-    "planMove", "getMove",
+    "planMove", "listMoves", "getMove", "handoverMove",
     // Moving an app in: import allowances.
     "listProjectImportAllowances", "createImportAllowance", "revokeImportAllowance", "listConnectionImportAllowances",
   ];

@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -215,6 +216,51 @@ func insertVersion(ctx context.Context, q *query.Queries, orgKEK []byte, organiz
 		WrappedDek: sql.NullString{String: string(dek), Valid: true}, PreviousVersionID: previous,
 		CreatedBy: sql.NullString{String: actor, Valid: actor != ""}, CreatedAt: at,
 	})
+}
+
+// ImportItem is one value an import writes: an item's name and the value
+// Varlatch stores for it.
+type ImportItem struct {
+	Name, Value string
+}
+
+// ImportValues writes each item's value, a Secret, into environmentID, an
+// environment the caller's job created and that holds nothing yet, with
+// value.written for each: for a caller that made the writer's checks and
+// the requester's checkpoint itself (moving an app in: the handover's
+// final job). orgKEK is the Organization's KEK. It returns each item's
+// version id.
+func ImportValues(ctx context.Context, tx query.DBTX, orgKEK []byte, organizationID, projectID, environmentID, actor string, items []ImportItem, at int64) (map[string]string, error) {
+	q := query.New(tx)
+	versions := make(map[string]string, len(items))
+	action := "config.value.write"
+	for _, it := range items {
+		if err := checkItemName(it.Name); err != nil {
+			return nil, err
+		}
+		if _, dup := versions[it.Name]; dup {
+			return nil, fmt.Errorf("values: %s imported twice", it.Name)
+		}
+		valueID, versionID := ids.New("val"), ids.New("ver")
+		if err := q.InsertValueRow(ctx, query.InsertValueRowParams{ID: valueID, EnvironmentID: environmentID, ItemName: it.Name, CreatedAt: at}); err != nil {
+			return nil, err
+		}
+		if err := sealVersion(ctx, q, orgKEK, organizationID, valueID, versionID, it.Value, sql.NullString{}, actor, at); err != nil {
+			return nil, err
+		}
+		if _, err := audit.Record(ctx, tx, audit.Event{
+			Type: "value.written", Decision: audit.Info, ActorIdentityID: &actor, OrganizationID: &organizationID, Action: &action,
+			Resource: jsvalue.Object{
+				{Key: "projectId", Value: projectID}, {Key: "environmentId", Value: environmentID}, {Key: "itemName", Value: it.Name},
+				{Key: "versionId", Value: versionID}, {Key: "previousVersionId", Value: nil},
+			},
+			Metadata: jsvalue.Object{{Key: "sensitive", Value: true}},
+		}); err != nil {
+			return nil, err
+		}
+		versions[it.Name] = versionID
+	}
+	return versions, nil
 }
 
 // SetInput is setValue's body as its zod schema leaves it.

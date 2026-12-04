@@ -158,6 +158,7 @@ func (e Action) Valid() bool {
 const (
 	ApprovalCloseReasonCancelled           ApprovalCloseReason = "cancelled"
 	ApprovalCloseReasonFrozen              ApprovalCloseReason = "frozen"
+	ApprovalCloseReasonInvalidated         ApprovalCloseReason = "invalidated"
 	ApprovalCloseReasonLessThannil         ApprovalCloseReason = "<nil>"
 	ApprovalCloseReasonOrganizationDeleted ApprovalCloseReason = "organization-deleted"
 	ApprovalCloseReasonReset               ApprovalCloseReason = "reset"
@@ -169,6 +170,8 @@ func (e ApprovalCloseReason) Valid() bool {
 	case ApprovalCloseReasonCancelled:
 		return true
 	case ApprovalCloseReasonFrozen:
+		return true
+	case ApprovalCloseReasonInvalidated:
 		return true
 	case ApprovalCloseReasonLessThannil:
 		return true
@@ -221,6 +224,7 @@ const (
 	ApprovalOperationSecretExport                ApprovalOperation = "secret.export"
 	ApprovalOperationSecurityControlChange       ApprovalOperation = "security_control.change"
 	ApprovalOperationSyncImportAllowanceCreate   ApprovalOperation = "sync.import_allowance.create"
+	ApprovalOperationSyncMoveHandover            ApprovalOperation = "sync.move.handover"
 	ApprovalOperationTeamCreate                  ApprovalOperation = "team.create"
 	ApprovalOperationTeamDelete                  ApprovalOperation = "team.delete"
 	ApprovalOperationTeamMemberAdd               ApprovalOperation = "team.member_add"
@@ -311,6 +315,8 @@ func (e ApprovalOperation) Valid() bool {
 	case ApprovalOperationSecurityControlChange:
 		return true
 	case ApprovalOperationSyncImportAllowanceCreate:
+		return true
+	case ApprovalOperationSyncMoveHandover:
 		return true
 	case ApprovalOperationTeamCreate:
 		return true
@@ -1084,6 +1090,7 @@ func (e EnvironmentPermissionsConditionalActions) Valid() bool {
 // Defines values for ErrorCode.
 const (
 	ACCESSDENIED                ErrorCode = "ACCESS_DENIED"
+	ALLOWANCEAUDIENCECHANGED    ErrorCode = "ALLOWANCE_AUDIENCE_CHANGED"
 	APPROVALINVALID             ErrorCode = "APPROVAL_INVALID"
 	AUTHENTICATIONREQUIRED      ErrorCode = "AUTHENTICATION_REQUIRED"
 	AUTHORIZATIONPENDING        ErrorCode = "AUTHORIZATION_PENDING"
@@ -1099,6 +1106,7 @@ const (
 	INTERNAL                    ErrorCode = "INTERNAL"
 	INVALIDCREDENTIAL           ErrorCode = "INVALID_CREDENTIAL"
 	MAINTENANCE                 ErrorCode = "MAINTENANCE"
+	MOVECHANGED                 ErrorCode = "MOVE_CHANGED"
 	ORGANIZATIONDELETED         ErrorCode = "ORGANIZATION_DELETED"
 	ORGANIZATIONDELETING        ErrorCode = "ORGANIZATION_DELETING"
 	ORGANIZATIONFROZEN          ErrorCode = "ORGANIZATION_FROZEN"
@@ -1120,6 +1128,8 @@ const (
 func (e ErrorCode) Valid() bool {
 	switch e {
 	case ACCESSDENIED:
+		return true
+	case ALLOWANCEAUDIENCECHANGED:
 		return true
 	case APPROVALINVALID:
 		return true
@@ -1150,6 +1160,8 @@ func (e ErrorCode) Valid() bool {
 	case INVALIDCREDENTIAL:
 		return true
 	case MAINTENANCE:
+		return true
+	case MOVECHANGED:
 		return true
 	case ORGANIZATIONDELETED:
 		return true
@@ -3292,6 +3304,51 @@ const (
 func (e SyncMappingInput1Kind) Valid() bool {
 	switch e {
 	case SyncMappingInput1KindExplicit:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveInvalidReason.
+const (
+	SyncMoveInvalidReasonAllowanceEnded        SyncMoveInvalidReason = "allowance-ended"
+	SyncMoveInvalidReasonAudienceChanged       SyncMoveInvalidReason = "audience-changed"
+	SyncMoveInvalidReasonConnectionChanged     SyncMoveInvalidReason = "connection-changed"
+	SyncMoveInvalidReasonContractChanged       SyncMoveInvalidReason = "contract-changed"
+	SyncMoveInvalidReasonCoolifyVersionChanged SyncMoveInvalidReason = "coolify-version-changed"
+	SyncMoveInvalidReasonDestinationClaimed    SyncMoveInvalidReason = "destination-claimed"
+	SyncMoveInvalidReasonEnvironmentNameTaken  SyncMoveInvalidReason = "environment-name-taken"
+	SyncMoveInvalidReasonLessThannil           SyncMoveInvalidReason = "<nil>"
+	SyncMoveInvalidReasonPermissionLost        SyncMoveInvalidReason = "permission-lost"
+	SyncMoveInvalidReasonProjectRemoved        SyncMoveInvalidReason = "project-removed"
+	SyncMoveInvalidReasonRowsChanged           SyncMoveInvalidReason = "rows-changed"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveInvalidReason enum.
+func (e SyncMoveInvalidReason) Valid() bool {
+	switch e {
+	case SyncMoveInvalidReasonAllowanceEnded:
+		return true
+	case SyncMoveInvalidReasonAudienceChanged:
+		return true
+	case SyncMoveInvalidReasonConnectionChanged:
+		return true
+	case SyncMoveInvalidReasonContractChanged:
+		return true
+	case SyncMoveInvalidReasonCoolifyVersionChanged:
+		return true
+	case SyncMoveInvalidReasonDestinationClaimed:
+		return true
+	case SyncMoveInvalidReasonEnvironmentNameTaken:
+		return true
+	case SyncMoveInvalidReasonLessThannil:
+		return true
+	case SyncMoveInvalidReasonPermissionLost:
+		return true
+	case SyncMoveInvalidReasonProjectRemoved:
+		return true
+	case SyncMoveInvalidReasonRowsChanged:
 		return true
 	default:
 		return false
@@ -7241,12 +7298,18 @@ type SyncMove struct {
 	CoolifyVersion  *string                   `json:"coolifyVersion,omitempty"`
 	CreatedAt       *time.Time                `json:"createdAt,omitempty"`
 	CreatedBy       *string                   `json:"createdBy,omitempty"`
+
+	// EnvironmentId The environment the handover created; null before it
+	EnvironmentId   nullable.Nullable[string] `json:"environmentId,omitempty"`
 	EnvironmentName *string                   `json:"environmentName,omitempty"`
 	EnvironmentTier *Tier                     `json:"environmentTier,omitempty"`
 	Excluded        int                       `json:"excluded"`
 	ExpiresAt       *time.Time                `json:"expiresAt,omitempty"`
 	Id              *string                   `json:"id,omitempty"`
-	Observed        *struct {
+
+	// InvalidReason Why a handover invalidated the move; null unless it is invalidated
+	InvalidReason nullable.Nullable[SyncMoveInvalidReason] `json:"invalidReason,omitempty"`
+	Observed      *struct {
 		Empty    int `json:"empty"`
 		Locked   int `json:"locked"`
 		Null     int `json:"null"`
@@ -7270,10 +7333,16 @@ type SyncMove struct {
 	} `json:"rows"`
 	State *SyncMoveState `json:"state,omitempty"`
 
+	// TargetId The Sync Target the handover created; null before it
+	TargetId nullable.Nullable[string] `json:"targetId,omitempty"`
+
 	// UnnamedRows Excluded rows whose key is not shown
 	UnnamedRows int  `json:"unnamedRows"`
 	Version     *int `json:"version,omitempty"`
 }
+
+// SyncMoveInvalidReason Why a handover invalidated the move; null unless it is invalidated
+type SyncMoveInvalidReason string
 
 // SyncMoveRowsExposure defines model for SyncMove.Rows.Exposure.
 type SyncMoveRowsExposure string
@@ -7743,7 +7812,7 @@ type RequestInstallationUpgradeJSONBody struct {
 
 // RequestInstallationUpgradeParams defines parameters for RequestInstallationUpgrade.
 type RequestInstallationUpgradeParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -7761,7 +7830,7 @@ type ExchangeCliCredentialJSONBody struct {
 
 // RemoveMyPasskeyParams defines parameters for RemoveMyPasskey.
 type RemoveMyPasskeyParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -7886,19 +7955,19 @@ type ExportAuditEventsParamsActor string
 type RemoveAuditExportParams struct {
 	ExpectedVersion int `form:"expectedVersion" json:"expectedVersion"`
 
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // ChangeAuditExportParams defines parameters for ChangeAuditExport.
 type ChangeAuditExportParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // ReplaceAuditExportCredentialParams defines parameters for ReplaceAuditExportCredential.
 type ReplaceAuditExportCredentialParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -7921,7 +7990,7 @@ type ScheduleOrganizationDeletionJSONBody struct {
 
 // ScheduleOrganizationDeletionParams defines parameters for ScheduleOrganizationDeletion.
 type ScheduleOrganizationDeletionParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -7930,7 +7999,7 @@ type RemoveGitHubAppParams struct {
 	// AppId The id of the App being removed (GitHubApp.id), as the caller saw it
 	AppId string `form:"appId" json:"appId"`
 
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -7944,7 +8013,7 @@ type ImportGitHubAppJSONBody struct {
 
 // ImportGitHubAppParams defines parameters for ImportGitHubApp.
 type ImportGitHubAppParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -7959,7 +8028,7 @@ type RotateGitHubAppKeyJSONBody struct {
 
 // RotateGitHubAppKeyParams defines parameters for RotateGitHubAppKey.
 type RotateGitHubAppKeyParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -7998,7 +8067,7 @@ type DiscardGitHubAppRegistration200JSONResponseBodyState string
 
 // AttachGitHubAppRegistrationParams defines parameters for AttachGitHubAppRegistration.
 type AttachGitHubAppRegistrationParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8021,13 +8090,13 @@ type CreateGrantJSONBody struct {
 
 // CreateGrantParams defines parameters for CreateGrant.
 type CreateGrantParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // DeleteGrantParams defines parameters for DeleteGrant.
 type DeleteGrantParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8045,7 +8114,7 @@ type ReplaceGrantParams struct {
 	// IdempotencyKey Optional. Retrying with the same key and identical body returns the original result; the same key with a materially different body fails with IDEMPOTENCY_CONFLICT.
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8056,13 +8125,13 @@ type CreateGroupJSONBody struct {
 
 // CreateGroupParams defines parameters for CreateGroup.
 type CreateGroupParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // DeleteGroupParams defines parameters for DeleteGroup.
 type DeleteGroupParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8078,7 +8147,7 @@ type UpdateGroupParams struct {
 	// IdempotencyKey Optional. Retrying with the same key and identical body returns the original result; the same key with a materially different body fails with IDEMPOTENCY_CONFLICT.
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8089,13 +8158,13 @@ type AddGroupMemberJSONBody struct {
 
 // AddGroupMemberParams defines parameters for AddGroupMember.
 type AddGroupMemberParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // RemoveGroupMemberParams defines parameters for RemoveGroupMember.
 type RemoveGroupMemberParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8120,7 +8189,7 @@ type CreateServiceIdentityJSONBody struct {
 
 // CreateServiceIdentityParams defines parameters for CreateServiceIdentity.
 type CreateServiceIdentityParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8139,7 +8208,7 @@ type IssueIdentityCredentialJSONBody struct {
 
 // IssueIdentityCredentialParams defines parameters for IssueIdentityCredential.
 type IssueIdentityCredentialParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8175,19 +8244,19 @@ type CreateOidcBindingJSONBody struct {
 
 // CreateOidcBindingParams defines parameters for CreateOidcBinding.
 type CreateOidcBindingParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // RevokeOidcBindingParams defines parameters for RevokeOidcBinding.
 type RevokeOidcBindingParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // ReactivateIdentityParams defines parameters for ReactivateIdentity.
 type ReactivateIdentityParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8198,7 +8267,7 @@ type FreezeOrganizationJSONBody struct {
 
 // LiftIncidentFreezeParams defines parameters for LiftIncidentFreeze.
 type LiftIncidentFreezeParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8225,7 +8294,7 @@ type CreateInvitationJSONBody struct {
 
 // CreateInvitationParams defines parameters for CreateInvitation.
 type CreateInvitationParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8234,7 +8303,7 @@ type CreateInvitationJSONBodyRole string
 
 // RemoveMemberParams defines parameters for RemoveMember.
 type RemoveMemberParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8245,7 +8314,7 @@ type ChangeMemberRoleJSONBody struct {
 
 // ChangeMemberRoleParams defines parameters for ChangeMemberRole.
 type ChangeMemberRoleParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8270,7 +8339,7 @@ type CreatePlatformConnectionJSONBody struct {
 
 // CreatePlatformConnectionParams defines parameters for CreatePlatformConnection.
 type CreatePlatformConnectionParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8323,7 +8392,7 @@ type ListPlatformDestinationsJSONBody struct {
 
 // RevokePlatformConnectionParams defines parameters for RevokePlatformConnection.
 type RevokePlatformConnectionParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8340,7 +8409,7 @@ type ReplacePlatformCredentialJSONBody struct {
 
 // ReplacePlatformCredentialParams defines parameters for ReplacePlatformCredential.
 type ReplacePlatformCredentialParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8361,7 +8430,7 @@ type CreateProjectJSONBody struct {
 
 // DeleteProjectParams defines parameters for DeleteProject.
 type DeleteProjectParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8519,7 +8588,7 @@ type DiscloseSecretsJSONBody struct {
 
 // DiscloseSecretsParams defines parameters for DiscloseSecrets.
 type DiscloseSecretsParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8647,8 +8716,16 @@ type CreateImportAllowanceJSONBody struct {
 
 // CreateImportAllowanceParams defines parameters for CreateImportAllowance.
 type CreateImportAllowanceParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
+}
+
+// ListMovesParams defines parameters for ListMoves.
+type ListMovesParams struct {
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Opaque cursor from a previous response; never parse.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
 // PlanMoveJSONBody defines parameters for PlanMove.
@@ -8667,6 +8744,12 @@ type PlanMoveJSONBody0 struct {
 // PlanMoveJSONBody1 defines parameters for PlanMove.
 type PlanMoveJSONBody1 struct {
 	AllowanceId string `json:"allowanceId"`
+}
+
+// HandoverMoveParams defines parameters for HandoverMove.
+type HandoverMoveParams struct {
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // ListRequirementsParams defines parameters for ListRequirements.
@@ -8691,7 +8774,7 @@ type CreateRequirementJSONBodyKind string
 
 // DeleteRequirementParams defines parameters for DeleteRequirement.
 type DeleteRequirementParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8710,7 +8793,7 @@ type UpdateRequirementParams struct {
 	// IdempotencyKey Optional. Retrying with the same key and identical body returns the original result; the same key with a materially different body fails with IDEMPOTENCY_CONFLICT.
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8722,13 +8805,13 @@ type CreateRoleJSONBody struct {
 
 // CreateRoleParams defines parameters for CreateRole.
 type CreateRoleParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // DeleteRoleParams defines parameters for DeleteRole.
 type DeleteRoleParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8746,7 +8829,7 @@ type UpdateRoleParams struct {
 	// IdempotencyKey Optional. Retrying with the same key and identical body returns the original result; the same key with a materially different body fails with IDEMPOTENCY_CONFLICT.
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8758,7 +8841,7 @@ type SecurityControlReportParams struct {
 
 // ChangeSecurityControlParams defines parameters for ChangeSecurityControl.
 type ChangeSecurityControlParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8769,13 +8852,13 @@ type CreateTeamJSONBody struct {
 
 // CreateTeamParams defines parameters for CreateTeam.
 type CreateTeamParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // DeleteTeamParams defines parameters for DeleteTeam.
 type DeleteTeamParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8791,7 +8874,7 @@ type UpdateTeamParams struct {
 	// IdempotencyKey Optional. Retrying with the same key and identical body returns the original result; the same key with a materially different body fails with IDEMPOTENCY_CONFLICT.
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8802,13 +8885,13 @@ type AddTeamMemberJSONBody struct {
 
 // AddTeamMemberParams defines parameters for AddTeamMember.
 type AddTeamMemberParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // RemoveTeamMemberParams defines parameters for RemoveTeamMember.
 type RemoveTeamMemberParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8819,13 +8902,13 @@ type AddTeamProjectJSONBody struct {
 
 // AddTeamProjectParams defines parameters for AddTeamProject.
 type AddTeamProjectParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // RemoveTeamProjectParams defines parameters for RemoveTeamProject.
 type RemoveTeamProjectParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8838,13 +8921,13 @@ type CreateWebhookJSONBody struct {
 
 // CreateWebhookParams defines parameters for CreateWebhook.
 type CreateWebhookParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // RevokeWebhookParams defines parameters for RevokeWebhook.
 type RevokeWebhookParams struct {
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -8862,7 +8945,7 @@ type UpdateWebhookParams struct {
 	// IdempotencyKey Optional. Retrying with the same key and identical body returns the original result; the same key with a materially different body fails with IDEMPOTENCY_CONFLICT.
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
@@ -10406,12 +10489,18 @@ type ServerInterface interface {
 	// RevokeImportAllowance Revoke an import allowance nobody used yet (config.sync.manage on the Organization; no approval, as it narrows; allowed while frozen). A consumed allowance is CONSUMED; a revoked one STATE_CHANGED.
 	// (POST /organizations/{org}/projects/{project}/import-allowances/{allowance}/revoke)
 	RevokeImportAllowance(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, allowance string)
+	// ListMoves This Project's moves while their records live (30 days; a handed-over move also while its environment does), newest first by (createdAt, id), in every state, a page at a time (`limit`, `cursor` from the previous page's `nextCursor`). An Organization admin with the permissions a plan needs sees the moves of every tier they hold them on; a member who holds config.sync.import on the Project sees the moves they planned through an import allowance. Each is shown as `getMove` shows it: a machine credential sees only each name adopted or excluded. Inspection while frozen. Never cached.
+	// (GET /organizations/{org}/projects/{project}/moves)
+	ListMoves(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, params ListMovesParams)
 	// PlanMove Plan moving an existing Coolify application into a new root environment of this Project. varlatchd reads the application once with the Connection's stored credential (GET requests only: the version, the application, its variables) and stages every variable it can take over as a Secret without the application ever being written: nothing is created but the move's record, which expires after 30 days. An Organization admin names the Connection, the application and the new environment's name and tier, and needs config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the requested tier. A member who holds config.sync.import on the Project names an import allowance of this Project instead (`allowanceId`): the Connection, the application and the environment's name and tier are the allowance's, and any other field of the request is ignored. The allowance must be open (not consumed, revoked or expired: CONSUMED or EXPIRED with `details.reason`), checked before the read and again before the record is staged, and the people and machines that could reveal, use or sync the moved Secrets must be no more than its admin approved (ALLOWANCE_AUDIENCE_CHANGED otherwise). The answer names each variable and whether it can be taken over, with what Coolify gave for it and why not, never a value; a machine credential sees only each name adopted or excluded. When nothing qualifies, or Coolify's answer cannot be read exactly, the answer is VALIDATION_FAILED with `details.reason` (`nothing-to-adopt`, with the projection in `details.move`; `platform-read-failed` or `unsupported-version`, with `details.step` and `details.readReason`).
 	// (POST /organizations/{org}/projects/{project}/moves)
 	PlanMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter)
 	// GetMove One move of this Project while its record lives (not expired, its Project not deleted), with the permissions a plan needs, or, for a move planned through an import allowance, to the member who planned it while they hold config.sync.import on the Project. Never cached.
 	// (GET /organizations/{org}/projects/{project}/moves/{move})
 	GetMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string)
+	// HandoverMove Hand a staged move over: varlatchd reads the application once more (GET requests only: the version and the variables, each retried at most once on a network error or a 5xx) and, when nothing the approval bound has changed, creates the new root environment, writes the adopted values into it as Secrets, and creates a Sync Target for the application already converged, so its first push sends nothing; Coolify is never written. Only the person who planned the move (PERMISSION_DENIED with `details.reason` `planned-by-another` otherwise), from a dashboard session (any other credential is refused before an approval is asked for, with `details.reason` `dashboard-only`, whatever the security controls), with what the move's path needs (as for `planMove`: on a member's path the import allowance is checked again and consumed), and always a step-up approval with a passkey (operation sync.move.handover), whose summary names the Secrets moved in, the Sync Target the move leaves pushing to the application, and who could reveal, use or sync the moved Secrets. The approval also binds the Organization's Security Control modes (not shown in the summary): changing one afterwards invalidates the move. The outcomes are three. Refused before the read (no environment, value or Target created, nothing sent to Coolify, the move still staged, the approval not consumed and usable again until it expires; the refusal itself can be audited as any refused request is): what the checks before the read find no longer holds, with that check's own error, such as EXPIRED or CONSUMED (the allowance revoked, expired or used), ALLOWANCE_AUDIENCE_CHANGED, PERMISSION_DENIED, VALIDATION_FAILED (the environment's name taken), RESOURCE_NOT_FOUND, ORGANIZATION_FROZEN or APPROVAL_INVALID. A read that fails changes nothing either (VALIDATION_FAILED, `details.reason` `platform-read-failed` or `unsupported-version`), nor does an approval that expires before the final write (APPROVAL_INVALID); apart from refusal auditing, the one record such a request can leave is the outbound policy's own `outbound.refused` audit event, when it refused a connection to the platform. Invalidated (committed): when the application, its Connection, a permission, the allowance, the Contract or that audience changed since the plan or the approval and the change is found during or after the read, nothing is created: the move is invalidated at a new version, its approval closed, and the answer is MOVE_CHANGED with `details.reason` (`project-removed`, `permission-lost`, `allowance-ended`, `audience-changed`, `connection-changed`, `environment-name-taken`, `destination-claimed`, `coolify-version-changed`, `contract-changed` or `rows-changed`); plan the move again. Published: 200 with the adopted move. A move another request already handed over or invalidated is STATE_CHANGED with `details.reason` `move-not-staged`.
+	// (POST /organizations/{org}/projects/{project}/moves/{move}/handover)
+	HandoverMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string, params HandoverMoveParams)
 	// MyProjectPermissions The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage, config.sync.import) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached.
 	// (GET /organizations/{org}/projects/{project}/permissions)
 	MyProjectPermissions(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter)
@@ -16975,6 +17064,70 @@ func (siw *ServerInterfaceWrapper) RevokeImportAllowance(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// ListMoves operation middleware
+func (siw *ServerInterfaceWrapper) ListMoves(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org Org
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListMovesParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMoves(w, r, org, project, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PlanMove operation middleware
 func (siw *ServerInterfaceWrapper) PlanMove(w http.ResponseWriter, r *http.Request) {
 
@@ -17045,6 +17198,74 @@ func (siw *ServerInterfaceWrapper) GetMove(w http.ResponseWriter, r *http.Reques
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetMove(w, r, org, project, move)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// HandoverMove operation middleware
+func (siw *ServerInterfaceWrapper) HandoverMove(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org Org
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "move" -------------
+	var move string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "move", r.PathValue("move"), &move, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "move", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params HandoverMoveParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Approval" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Approval")]; found {
+		var VarlatchApproval ApprovalHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Approval", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Approval", valueList[0], &VarlatchApproval, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Approval", Err: err})
+			return
+		}
+
+		params.VarlatchApproval = &VarlatchApproval
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.HandoverMove(w, r, org, project, move, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -18670,8 +18891,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}", wrapper.GetProject)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/organizations/{org}/projects/{project}", wrapper.RenameProject)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/permissions", wrapper.MyProjectPermissions)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/moves", wrapper.ListMoves)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/moves", wrapper.PlanMove)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/moves/{move}", wrapper.GetMove)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/moves/{move}/handover", wrapper.HandoverMove)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/import-allowances", wrapper.ListProjectImportAllowances)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/import-allowances", wrapper.CreateImportAllowance)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/import-allowances/{allowance}/revoke", wrapper.RevokeImportAllowance)
@@ -28514,6 +28737,69 @@ func (response RevokeImportAllowancedefaultJSONResponse) VisitRevokeImportAllowa
 	return err
 }
 
+type ListMovesRequestObject struct {
+	Org     Org              `json:"org"`
+	Project ProjectParameter `json:"project"`
+	Params  ListMovesParams
+}
+
+type ListMovesResponseObject interface {
+	VisitListMovesResponse(w http.ResponseWriter) error
+}
+
+type ListMoves200JSONResponse struct {
+	Items []SyncMove `json:"items"`
+
+	// NextCursor Opaque; null when no further pages exist.
+	NextCursor nullable.Nullable[NextCursor] `json:"nextCursor"`
+}
+
+func (response ListMoves200JSONResponse) VisitListMovesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMoves429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ListMoves429JSONResponse) VisitListMovesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMovesdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ListMovesdefaultJSONResponse) VisitListMovesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PlanMoveRequestObject struct {
 	Org     Org              `json:"org"`
 	Project ProjectParameter `json:"project"`
@@ -28619,6 +28905,79 @@ type GetMovedefaultJSONResponse struct {
 }
 
 func (response GetMovedefaultJSONResponse) VisitGetMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HandoverMoveRequestObject struct {
+	Org     Org              `json:"org"`
+	Project ProjectParameter `json:"project"`
+	Move    string           `json:"move"`
+	Params  HandoverMoveParams
+}
+
+type HandoverMoveResponseObject interface {
+	VisitHandoverMoveResponse(w http.ResponseWriter) error
+}
+
+type HandoverMove200JSONResponse SyncMove
+
+func (response HandoverMove200JSONResponse) VisitHandoverMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HandoverMove403JSONResponse struct{ StepUpRequiredJSONResponse }
+
+func (response HandoverMove403JSONResponse) VisitHandoverMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HandoverMove429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response HandoverMove429JSONResponse) VisitHandoverMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HandoverMovedefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response HandoverMovedefaultJSONResponse) VisitHandoverMoveResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -31184,12 +31543,18 @@ type StrictServerInterface interface {
 	// RevokeImportAllowance Revoke an import allowance nobody used yet (config.sync.manage on the Organization; no approval, as it narrows; allowed while frozen). A consumed allowance is CONSUMED; a revoked one STATE_CHANGED.
 	// (POST /organizations/{org}/projects/{project}/import-allowances/{allowance}/revoke)
 	RevokeImportAllowance(ctx context.Context, request RevokeImportAllowanceRequestObject) (RevokeImportAllowanceResponseObject, error)
+	// ListMoves This Project's moves while their records live (30 days; a handed-over move also while its environment does), newest first by (createdAt, id), in every state, a page at a time (`limit`, `cursor` from the previous page's `nextCursor`). An Organization admin with the permissions a plan needs sees the moves of every tier they hold them on; a member who holds config.sync.import on the Project sees the moves they planned through an import allowance. Each is shown as `getMove` shows it: a machine credential sees only each name adopted or excluded. Inspection while frozen. Never cached.
+	// (GET /organizations/{org}/projects/{project}/moves)
+	ListMoves(ctx context.Context, request ListMovesRequestObject) (ListMovesResponseObject, error)
 	// PlanMove Plan moving an existing Coolify application into a new root environment of this Project. varlatchd reads the application once with the Connection's stored credential (GET requests only: the version, the application, its variables) and stages every variable it can take over as a Secret without the application ever being written: nothing is created but the move's record, which expires after 30 days. An Organization admin names the Connection, the application and the new environment's name and tier, and needs config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the requested tier. A member who holds config.sync.import on the Project names an import allowance of this Project instead (`allowanceId`): the Connection, the application and the environment's name and tier are the allowance's, and any other field of the request is ignored. The allowance must be open (not consumed, revoked or expired: CONSUMED or EXPIRED with `details.reason`), checked before the read and again before the record is staged, and the people and machines that could reveal, use or sync the moved Secrets must be no more than its admin approved (ALLOWANCE_AUDIENCE_CHANGED otherwise). The answer names each variable and whether it can be taken over, with what Coolify gave for it and why not, never a value; a machine credential sees only each name adopted or excluded. When nothing qualifies, or Coolify's answer cannot be read exactly, the answer is VALIDATION_FAILED with `details.reason` (`nothing-to-adopt`, with the projection in `details.move`; `platform-read-failed` or `unsupported-version`, with `details.step` and `details.readReason`).
 	// (POST /organizations/{org}/projects/{project}/moves)
 	PlanMove(ctx context.Context, request PlanMoveRequestObject) (PlanMoveResponseObject, error)
 	// GetMove One move of this Project while its record lives (not expired, its Project not deleted), with the permissions a plan needs, or, for a move planned through an import allowance, to the member who planned it while they hold config.sync.import on the Project. Never cached.
 	// (GET /organizations/{org}/projects/{project}/moves/{move})
 	GetMove(ctx context.Context, request GetMoveRequestObject) (GetMoveResponseObject, error)
+	// HandoverMove Hand a staged move over: varlatchd reads the application once more (GET requests only: the version and the variables, each retried at most once on a network error or a 5xx) and, when nothing the approval bound has changed, creates the new root environment, writes the adopted values into it as Secrets, and creates a Sync Target for the application already converged, so its first push sends nothing; Coolify is never written. Only the person who planned the move (PERMISSION_DENIED with `details.reason` `planned-by-another` otherwise), from a dashboard session (any other credential is refused before an approval is asked for, with `details.reason` `dashboard-only`, whatever the security controls), with what the move's path needs (as for `planMove`: on a member's path the import allowance is checked again and consumed), and always a step-up approval with a passkey (operation sync.move.handover), whose summary names the Secrets moved in, the Sync Target the move leaves pushing to the application, and who could reveal, use or sync the moved Secrets. The approval also binds the Organization's Security Control modes (not shown in the summary): changing one afterwards invalidates the move. The outcomes are three. Refused before the read (no environment, value or Target created, nothing sent to Coolify, the move still staged, the approval not consumed and usable again until it expires; the refusal itself can be audited as any refused request is): what the checks before the read find no longer holds, with that check's own error, such as EXPIRED or CONSUMED (the allowance revoked, expired or used), ALLOWANCE_AUDIENCE_CHANGED, PERMISSION_DENIED, VALIDATION_FAILED (the environment's name taken), RESOURCE_NOT_FOUND, ORGANIZATION_FROZEN or APPROVAL_INVALID. A read that fails changes nothing either (VALIDATION_FAILED, `details.reason` `platform-read-failed` or `unsupported-version`), nor does an approval that expires before the final write (APPROVAL_INVALID); apart from refusal auditing, the one record such a request can leave is the outbound policy's own `outbound.refused` audit event, when it refused a connection to the platform. Invalidated (committed): when the application, its Connection, a permission, the allowance, the Contract or that audience changed since the plan or the approval and the change is found during or after the read, nothing is created: the move is invalidated at a new version, its approval closed, and the answer is MOVE_CHANGED with `details.reason` (`project-removed`, `permission-lost`, `allowance-ended`, `audience-changed`, `connection-changed`, `environment-name-taken`, `destination-claimed`, `coolify-version-changed`, `contract-changed` or `rows-changed`); plan the move again. Published: 200 with the adopted move. A move another request already handed over or invalidated is STATE_CHANGED with `details.reason` `move-not-staged`.
+	// (POST /organizations/{org}/projects/{project}/moves/{move}/handover)
+	HandoverMove(ctx context.Context, request HandoverMoveRequestObject) (HandoverMoveResponseObject, error)
 	// MyProjectPermissions The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage, config.sync.import) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached.
 	// (GET /organizations/{org}/projects/{project}/permissions)
 	MyProjectPermissions(ctx context.Context, request MyProjectPermissionsRequestObject) (MyProjectPermissionsResponseObject, error)
@@ -35882,6 +36247,34 @@ func (sh *strictHandler) RevokeImportAllowance(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// ListMoves operation middleware
+func (sh *strictHandler) ListMoves(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, params ListMovesParams) {
+	var request ListMovesRequestObject
+
+	request.Org = org
+	request.Project = project
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListMoves(ctx, request.(ListMovesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMoves")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMovesResponseObject); ok {
+		if err := validResponse.VisitListMovesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // PlanMove operation middleware
 func (sh *strictHandler) PlanMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter) {
 	var request PlanMoveRequestObject
@@ -35937,6 +36330,35 @@ func (sh *strictHandler) GetMove(w http.ResponseWriter, r *http.Request, org Org
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetMoveResponseObject); ok {
 		if err := validResponse.VisitGetMoveResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// HandoverMove operation middleware
+func (sh *strictHandler) HandoverMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string, params HandoverMoveParams) {
+	var request HandoverMoveRequestObject
+
+	request.Org = org
+	request.Project = project
+	request.Move = move
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.HandoverMove(ctx, request.(HandoverMoveRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "HandoverMove")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(HandoverMoveResponseObject); ok {
+		if err := validResponse.VisitHandoverMoveResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

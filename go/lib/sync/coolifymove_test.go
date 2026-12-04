@@ -275,3 +275,16 @@ func TestMoveReaderOnlyReads(t *testing.T) {
 		}
 	}
 }
+
+// A version is shown as its numbers, and a beta number when Coolify names
+// one: nothing else of what it answered.
+func TestMoveVersionLabel(t *testing.T) {
+	for in, want := range map[string]string{
+		"4.7.10": "4.7.10", "4.7": "4.7", "4.7.10+arbitrarytext": "4.7.10", "4.7.0-beta.3": "4.7.0-beta.3",
+		"4.7.0-beta.3+build.9": "4.7.0-beta.3", "4.7-rc1": "4.7", "4.7.2_any-thing": "4.7.2", "not a version": "",
+	} {
+		if got := MoveVersionLabel(in); got != want {
+			t.Errorf("MoveVersionLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

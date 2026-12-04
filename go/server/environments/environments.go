@@ -229,6 +229,39 @@ func create(ctx context.Context, tx query.DBTX, p *auth.Principal, organizationI
 	return env, reports, err
 }
 
+// CreateRootIn creates a shared root environment of name and tier in the
+// caller's write job, with environment.created, for a caller that made the
+// writer's checks and the requester's checkpoint itself (moving an app in:
+// the handover's final job). The name must be a root's and free among the
+// Project's live environments.
+func CreateRootIn(ctx context.Context, tx query.DBTX, organizationID, projectID, actor, name, tier string, at int64) (Environment, error) {
+	if !rootName.MatchString(name) {
+		return Environment{}, invalid("Invalid environment name")
+	}
+	q := query.New(tx)
+	taken, err := q.LiveEnvironmentNameTaken(ctx, query.LiveEnvironmentNameTakenParams{ProjectID: projectID, Name: name})
+	if err != nil {
+		return Environment{}, err
+	}
+	if taken > 0 {
+		return Environment{}, invalid("Environment name already exists in this project")
+	}
+	id := ids.New("env")
+	if err := q.InsertEnvironment(ctx, query.InsertEnvironmentParams{
+		ID: id, ProjectID: projectID, Name: name, Kind: "shared", Tier: tier, CreatedAt: at,
+	}); err != nil {
+		return Environment{}, err
+	}
+	if _, err := audit.Record(ctx, tx, audit.Event{
+		Type: "environment.created", Decision: audit.Info, ActorIdentityID: &actor, OrganizationID: &organizationID,
+		Resource: jsvalue.Object{{Key: "projectId", Value: projectID}, {Key: "environmentId", Value: id}, {Key: "environmentName", Value: name}},
+		Metadata: jsvalue.Object{{Key: "kind", Value: "shared"}, {Key: "tier", Value: tier}, {Key: "derived", Value: false}},
+	}); err != nil {
+		return Environment{}, err
+	}
+	return Get(ctx, tx, projectID, id)
+}
+
 // datetime is z.string().datetime(), which the route checked: a date,
 // "T", hours, minutes and seconds, an optional fraction, and "Z".
 var datetime = regexp.MustCompile(`^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(\.\d+)?Z$`)

@@ -12,6 +12,38 @@ import (
 	"database/sql"
 )
 
+const adoptMove = `-- name: AdoptMove :execrows
+UPDATE sync_moves
+SET state = 'adopted', version = version + 1, environment_id = ?1, target_id = ?2,
+    imported_versions = ?3, staged_ciphertext = NULL
+WHERE id = ?4 AND state = 'staged' AND version = ?5
+`
+
+type AdoptMoveParams struct {
+	EnvironmentID    sql.NullString
+	TargetID         sql.NullString
+	ImportedVersions sql.NullString
+	ID               string
+	Version          int64
+}
+
+// A handover's publish: the staged move, at the version it was approved
+// at, becomes adopted with the environment, the Target and the value
+// versions it wrote; its staged values are no longer kept.
+func (q *Queries) AdoptMove(ctx context.Context, arg AdoptMoveParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, adoptMove,
+		arg.EnvironmentID,
+		arg.TargetID,
+		arg.ImportedVersions,
+		arg.ID,
+		arg.Version,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const advanceSyncCursor = `-- name: AdvanceSyncCursor :exec
 UPDATE sync_cursor SET cursor_order = max(cursor_order, ?1), event_id = ?2 WHERE singleton = 1
 `
@@ -926,6 +958,28 @@ func (q *Queries) InsertTarget(ctx context.Context, arg InsertTargetParams) erro
 	return err
 }
 
+const invalidateMove = `-- name: InvalidateMove :execrows
+UPDATE sync_moves
+SET state = 'invalidated', version = version + 1, invalid_reason = ?1, staged_ciphertext = NULL
+WHERE id = ?2 AND state = 'staged' AND version = ?3
+`
+
+type InvalidateMoveParams struct {
+	Reason  sql.NullString
+	ID      string
+	Version int64
+}
+
+// A handover that found the move changed: invalidated with the reason, at
+// a new version, its staged values no longer kept.
+func (q *Queries) InvalidateMove(ctx context.Context, arg InvalidateMoveParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, invalidateMove, arg.Reason, arg.ID, arg.Version)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const leaseTarget = `-- name: LeaseTarget :one
 UPDATE sync_targets
 SET generation = generation + 1, lease_expires_at = ?1, needs_sync = 0, last_attempt_at = ?2
@@ -1558,6 +1612,123 @@ func (q *Queries) ProjectImportAllowances(ctx context.Context, arg ProjectImport
 	return items, nil
 }
 
+const projectMoves = `-- name: ProjectMoves :many
+SELECT m.id, m.organization_id, m.project_id, m.environment_id, m.environment_name, m.environment_tier, m.connection_id,
+  m.connection_version, m.canonical_destination, m.app_uuid, m.coolify_version, m.allowance_id, m.state, m.version,
+  m.created_by, m.created_at, m.expires_at, m.target_id, m.invalid_reason, m.plan
+FROM sync_moves m
+WHERE m.organization_id = ?1 AND m.project_id = ?2 AND m.expires_at > ?3
+  AND (m.environment_id IS NULL OR EXISTS (
+    SELECT 1 FROM environments e WHERE e.id = m.environment_id AND e.project_id = m.project_id AND e.deleted_at IS NULL))
+  AND (CAST(?4 AS INTEGER) = 0 OR m.created_at < ?5 OR (m.created_at = ?5 AND m.id < ?6))
+  AND (CASE WHEN CAST(?7 AS TEXT) <> '' THEN m.allowance_id IS NOT NULL AND m.created_by = ?7
+    ELSE (m.environment_tier = 'development' AND CAST(?8 AS INTEGER) = 1)
+      OR (m.environment_tier = 'staging' AND CAST(?9 AS INTEGER) = 1)
+      OR (m.environment_tier = 'production' AND CAST(?10 AS INTEGER) = 1) END)
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT ?11
+`
+
+type ProjectMovesParams struct {
+	OrganizationID string
+	ProjectID      string
+	Now            int64
+	AfterSet       int64
+	AfterCreatedAt int64
+	AfterID        string
+	MemberID       string
+	Development    int64
+	Staging        int64
+	Production     int64
+	PageSize       int64
+}
+
+type ProjectMovesRow struct {
+	ID                   string
+	OrganizationID       string
+	ProjectID            string
+	EnvironmentID        sql.NullString
+	EnvironmentName      string
+	EnvironmentTier      string
+	ConnectionID         string
+	ConnectionVersion    int64
+	CanonicalDestination string
+	AppUuid              string
+	CoolifyVersion       string
+	AllowanceID          sql.NullString
+	State                string
+	Version              int64
+	CreatedBy            string
+	CreatedAt            int64
+	ExpiresAt            int64
+	TargetID             sql.NullString
+	InvalidReason        sql.NullString
+	Plan                 string
+}
+
+// One page of a Project's moves as the API shows them (never their sealed
+// records), newest first by (created_at, id), at most page_size rows: the
+// moves whose records live at now (not expired; once handed over, their
+// environment not deleted), after the cursor when after_set is 1, that the
+// reader may see: with member_id set, only the moves that identity planned
+// through an import allowance; otherwise the moves of the tiers whose flag
+// is 1. Every filter is applied before the page is cut.
+func (q *Queries) ProjectMoves(ctx context.Context, arg ProjectMovesParams) ([]ProjectMovesRow, error) {
+	rows, err := q.db.QueryContext(ctx, projectMoves,
+		arg.OrganizationID,
+		arg.ProjectID,
+		arg.Now,
+		arg.AfterSet,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.MemberID,
+		arg.Development,
+		arg.Staging,
+		arg.Production,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProjectMovesRow
+	for rows.Next() {
+		var i ProjectMovesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrganizationID,
+			&i.ProjectID,
+			&i.EnvironmentID,
+			&i.EnvironmentName,
+			&i.EnvironmentTier,
+			&i.ConnectionID,
+			&i.ConnectionVersion,
+			&i.CanonicalDestination,
+			&i.AppUuid,
+			&i.CoolifyVersion,
+			&i.AllowanceID,
+			&i.State,
+			&i.Version,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.TargetID,
+			&i.InvalidReason,
+			&i.Plan,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const queueConnectionTargets = `-- name: QueueConnectionTargets :exec
 UPDATE sync_targets SET needs_sync = 1, next_attempt_at = NULL WHERE connection_id = ? AND revoked_at IS NULL
 `
@@ -1917,6 +2088,22 @@ func (q *Queries) RunLedger(ctx context.Context, targetID string) ([]RunLedgerRo
 	return items, nil
 }
 
+const seedMovedTarget = `-- name: SeedMovedTarget :exec
+UPDATE sync_targets SET generation = 1, last_repair_at = ?1, repair_cycle_started_at = NULL WHERE id = ?2
+`
+
+type SeedMovedTargetParams struct {
+	ReadAt sql.NullInt64
+	ID     string
+}
+
+// A moved app's Target, created converged: its repair done at the read
+// the handover verified, the cycle closed, at generation 1 (its ledger's).
+func (q *Queries) SeedMovedTarget(ctx context.Context, arg SeedMovedTargetParams) error {
+	_, err := q.db.ExecContext(ctx, seedMovedTarget, arg.ReadAt, arg.ID)
+	return err
+}
+
 const sendCheck = `-- name: SendCheck :one
 SELECT t.generation,
        CAST(COALESCE((SELECT r.deadline FROM sync_runs r WHERE r.target_id = t.id AND r.generation = ?1), 0) AS INTEGER) AS deadline,
@@ -1993,6 +2180,31 @@ type SettleRedeployParams struct {
 func (q *Queries) SettleRedeploy(ctx context.Context, arg SettleRedeployParams) error {
 	_, err := q.db.ExecContext(ctx, settleRedeploy, arg.Owed, arg.ID, arg.Generation)
 	return err
+}
+
+const stagedMoveRecord = `-- name: StagedMoveRecord :one
+SELECT staged_ciphertext, row_fingerprints, binding FROM sync_moves
+WHERE organization_id = ?1 AND id = ?2 AND state = 'staged'
+`
+
+type StagedMoveRecordParams struct {
+	OrganizationID string
+	ID             string
+}
+
+type StagedMoveRecordRow struct {
+	StagedCiphertext sql.NullString
+	RowFingerprints  sql.NullString
+	Binding          string
+}
+
+// What a staged move's handover checks the read against: its staged
+// values (sealed), its row fingerprints and its binding.
+func (q *Queries) StagedMoveRecord(ctx context.Context, arg StagedMoveRecordParams) (StagedMoveRecordRow, error) {
+	row := q.db.QueryRowContext(ctx, stagedMoveRecord, arg.OrganizationID, arg.ID)
+	var i StagedMoveRecordRow
+	err := row.Scan(&i.StagedCiphertext, &i.RowFingerprints, &i.Binding)
+	return i, err
 }
 
 const syncCursor = `-- name: SyncCursor :one

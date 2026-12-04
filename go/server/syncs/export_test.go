@@ -9,3 +9,18 @@ func SetAfterAllowanceAudience(f func()) func() {
 	afterAllowanceAudience = f
 	return func() { afterAllowanceAudience = nil }
 }
+
+// SetBeforeAllowanceConsume sets the hook right before a handover's
+// conditional consume of its allowance; the returned function unsets it.
+func SetBeforeAllowanceConsume(f func()) func() {
+	beforeAllowanceConsume = f
+	return func() { beforeAllowanceConsume = nil }
+}
+
+// SetBeforeHandoverOutcome sets the hook right after a handover's final
+// job compared everything, before the approval's full check and the
+// outcome's writes; the returned function unsets it.
+func SetBeforeHandoverOutcome(f func()) func() {
+	beforeHandoverOutcome = f
+	return func() { beforeHandoverOutcome = nil }
+}

@@ -334,11 +334,15 @@ var OperationsDuringFreeze = map[string]bool{
 	"connection.delete":       true,
 }
 
-// dashboardAdminOperations are the operations an intent is created for
-// only bound to an Organization, from a dashboard session, by a live admin
-// of the Organization (checked in the job that inserts the intent): creating
-// an import allowance. Go only; the schema's CHECKs leave this to
-// createApproval.
+// dashboardOperations are the operations an intent is created for only
+// bound to an Organization and from a dashboard session: creating an import
+// allowance, and handing a move over. Go only; the schema's CHECKs leave
+// this to createApproval.
+var dashboardOperations = map[string]bool{"sync.import_allowance.create": true, "sync.move.handover": true}
+
+// dashboardAdminOperations are the dashboard operations whose intent only a
+// live admin of the Organization may ask for (checked in the job that
+// inserts the intent): creating an import allowance.
 var dashboardAdminOperations = map[string]bool{"sync.import_allowance.create": true}
 
 // createApproval stores a pending intent for the binding, requested by this
@@ -366,7 +370,7 @@ func (s *Service) createApproval(ctx context.Context, req Requester, b Binding) 
 				Details: jsvalue.Object{{Key: "reason", Value: "no-session"}}}
 		}
 	}
-	if dashboardAdminOperations[b.Operation] {
+	if dashboardOperations[b.Operation] {
 		if b.OrganizationID == nil || *b.OrganizationID == "" {
 			return nil, fmt.Errorf("auth: an approval for %s is always bound to an Organization", b.Operation)
 		}
@@ -887,7 +891,7 @@ var ApprovalOperations = []string{
 	"github_app.register", "github_app.import", "github_app.replace_key", "github_app.remove",
 	"project.delete", "organization.delete", "secret.export",
 	"audit_export.change", "audit_export.remove",
-	"sync.import_allowance.create",
+	"sync.import_allowance.create", "sync.move.handover",
 }
 
 // ControlApprovalOperations is CONTROL_APPROVAL_OPERATIONS: the operations
@@ -941,12 +945,65 @@ func (s *Service) PrecheckApproval(ctx context.Context, db query.DBTX, req Reque
 	return s.refusalOf(ctx, db, req, approvalID, b, verifyKeys, now)
 }
 
-// Close reasons (closeOpenApprovals).
+// Close reasons (closeOpenApprovals), and CloseInvalidated: the approved
+// target changed, and the operation that found it closed the intent
+// (CloseApproval).
 const (
 	CloseReset               = "reset"
 	CloseOrganizationDeleted = "organization-deleted"
 	CloseFrozen              = "frozen"
+	CloseInvalidated         = "invalidated"
 )
+
+// CheckApprovedIntent is the check an operation makes before it asks
+// anything outside Varlatch when the rest of its binding is only known
+// after the call: an approved, unexpired, open intent of this requester
+// (the same CLI credential, or a browser bearer of the intent's dashboard
+// session) for b's operation, Organization, target and expected version,
+// whatever body it was bound to. Nothing is consumed; it refuses as
+// consumption does. The operation's final job then consumes the intent
+// with its full binding, and an intent that passes this check but not
+// that one was given for another body.
+func (s *Service) CheckApprovedIntent(ctx context.Context, db query.DBTX, req Requester, approvalID string, b Binding) error {
+	now := s.micros()
+	r, err := s.intentOf(ctx, db, approvalID, req.IdentityID)
+	if err != nil {
+		return err
+	}
+	if r == nil {
+		return ApprovalInvalid("not-found", &approvalID)
+	}
+	if st := stateOf(*r, now); st != "approved" {
+		return ApprovalInvalid(st, &approvalID)
+	}
+	sameRequester := r.Origin == "cli" && r.CredentialID == req.CredentialID ||
+		r.Origin == "dashboard" && req.CredentialKind == KindBrowser && req.AuthSessionID != nil && r.AuthSessionID.Valid && r.AuthSessionID.String == *req.AuthSessionID
+	sameOrg := r.OrganizationID.Valid == (b.OrganizationID != nil) && (b.OrganizationID == nil || r.OrganizationID.String == *b.OrganizationID)
+	sameTarget := false
+	if v, err := jsvalue.Parse([]byte(r.Target)); err == nil {
+		sameTarget = canonicalJSON(v) == canonicalJSON(b.Target)
+	}
+	if !sameRequester || r.Operation != b.Operation || !sameOrg || !sameTarget {
+		return ApprovalInvalid("mismatch", &approvalID)
+	}
+	if r.ExpectedVersion.Valid != (b.ExpectedVersion != nil) || b.ExpectedVersion != nil && r.ExpectedVersion.Int64 != *b.ExpectedVersion {
+		return ApprovalInvalid("stale", &approvalID)
+	}
+	return nil
+}
+
+// CloseApproval closes one open intent of the requester's with reason, in
+// the caller's write job; false when it was not open (consumed, closed or
+// expired already) or is not the requester's.
+func (s *Service) CloseApproval(ctx context.Context, tx query.DBTX, req Requester, approvalID, reason string) (bool, error) {
+	r, err := s.intentOf(ctx, tx, approvalID, req.IdentityID)
+	if err != nil || r == nil {
+		return false, err
+	}
+	n, err := query.New(tx).CloseApprovalIntent(ctx, query.CloseApprovalIntentParams{
+		Now: sql.NullInt64{Int64: s.micros(), Valid: true}, Reason: sql.NullString{String: reason, Valid: true}, ID: r.ID})
+	return n > 0, err
+}
 
 // CloseOpenApprovals is closeOpenApprovals, in the caller's write job: every
 // open intent of the Organization the filter selects closed with reason.

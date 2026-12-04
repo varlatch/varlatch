@@ -138,12 +138,15 @@
         "approval_intents_check6": "check",
         "approval_intents_check7": "check",
         "approval_intents_check8": "check",
-        "approval_intents_close_reason_check": "check",
+        "approval_intents_close_reason_check": {
+          "sqlite": "check",
+          "rewritten": "PostgreSQL's list and one more reason, invalidated (schema version 16): a move handover's approval closed because the move changed after it was given, which only varlatchd asks for. A reverse carries no such intent."
+        },
         "approval_intents_credential_id_fkey": "foreign key",
         "approval_intents_identity_id_fkey": "foreign key",
         "approval_intents_operation_check": {
           "sqlite": "check",
-          "rewritten": "PostgreSQL's list and one more operation, installation.upgrade (schema version 8, ADR-0065): an Installation Admin's step-up approval for an upgrade asked for in the web app, which only varlatchd has. A reverse carries no such intent."
+          "rewritten": "PostgreSQL's list and one more operation, installation.upgrade (schema version 8): an Installation Admin's step-up approval for an upgrade asked for in the web app, which only varlatchd has; and sync.import_allowance.create (schema version 15) and sync.move.handover (schema version 16), moving an app in, which only varlatchd serves. A reverse carries no such intent."
         },
         "approval_intents_organization_id_fkey": "foreign key",
         "approval_intents_origin_check": "check",

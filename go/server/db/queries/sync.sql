@@ -416,6 +416,56 @@ SELECT id, organization_id, project_id, environment_id, environment_name, enviro
 FROM sync_moves
 WHERE organization_id = @organization_id AND project_id = @project_id AND id = @id;
 
+-- name: ProjectMoves :many
+-- One page of a Project's moves as the API shows them (never their sealed
+-- records), newest first by (created_at, id), at most page_size rows: the
+-- moves whose records live at now (not expired; once handed over, their
+-- environment not deleted), after the cursor when after_set is 1, that the
+-- reader may see: with member_id set, only the moves that identity planned
+-- through an import allowance; otherwise the moves of the tiers whose flag
+-- is 1. Every filter is applied before the page is cut.
+SELECT m.id, m.organization_id, m.project_id, m.environment_id, m.environment_name, m.environment_tier, m.connection_id,
+  m.connection_version, m.canonical_destination, m.app_uuid, m.coolify_version, m.allowance_id, m.state, m.version,
+  m.created_by, m.created_at, m.expires_at, m.target_id, m.invalid_reason, m.plan
+FROM sync_moves m
+WHERE m.organization_id = @organization_id AND m.project_id = @project_id AND m.expires_at > @now
+  AND (m.environment_id IS NULL OR EXISTS (
+    SELECT 1 FROM environments e WHERE e.id = m.environment_id AND e.project_id = m.project_id AND e.deleted_at IS NULL))
+  AND (CAST(@after_set AS INTEGER) = 0 OR m.created_at < @after_created_at OR (m.created_at = @after_created_at AND m.id < @after_id))
+  AND (CASE WHEN CAST(@member_id AS TEXT) <> '' THEN m.allowance_id IS NOT NULL AND m.created_by = @member_id
+    ELSE (m.environment_tier = 'development' AND CAST(@development AS INTEGER) = 1)
+      OR (m.environment_tier = 'staging' AND CAST(@staging AS INTEGER) = 1)
+      OR (m.environment_tier = 'production' AND CAST(@production AS INTEGER) = 1) END)
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT @page_size;
+
+-- name: StagedMoveRecord :one
+-- What a staged move's handover checks the read against: its staged
+-- values (sealed), its row fingerprints and its binding.
+SELECT staged_ciphertext, row_fingerprints, binding FROM sync_moves
+WHERE organization_id = @organization_id AND id = @id AND state = 'staged';
+
+-- name: AdoptMove :execrows
+-- A handover's publish: the staged move, at the version it was approved
+-- at, becomes adopted with the environment, the Target and the value
+-- versions it wrote; its staged values are no longer kept.
+UPDATE sync_moves
+SET state = 'adopted', version = version + 1, environment_id = @environment_id, target_id = @target_id,
+    imported_versions = @imported_versions, staged_ciphertext = NULL
+WHERE id = @id AND state = 'staged' AND version = @version;
+
+-- name: InvalidateMove :execrows
+-- A handover that found the move changed: invalidated with the reason, at
+-- a new version, its staged values no longer kept.
+UPDATE sync_moves
+SET state = 'invalidated', version = version + 1, invalid_reason = @reason, staged_ciphertext = NULL
+WHERE id = @id AND state = 'staged' AND version = @version;
+
+-- name: SeedMovedTarget :exec
+-- A moved app's Target, created converged: its repair done at the read
+-- the handover verified, the cycle closed, at generation 1 (its ledger's).
+UPDATE sync_targets SET generation = 1, last_repair_at = @read_at, repair_cycle_started_at = NULL WHERE id = @id;
+
 -- name: InsertImportAllowance :exec
 -- An import allowance, as its admin approved it.
 INSERT INTO sync_import_allowances (id, organization_id, connection_id, app_uuid, canonical_destination, project_id, environment_name,

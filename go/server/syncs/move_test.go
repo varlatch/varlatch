@@ -21,6 +21,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/domainerr"
 	"github.com/varlatch/varlatch/go/server/freeze"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
+	"github.com/varlatch/varlatch/go/server/outbound"
 	"github.com/varlatch/varlatch/go/server/security"
 	"github.com/varlatch/varlatch/go/server/syncs"
 	"github.com/varlatch/varlatch/go/server/write"
@@ -50,6 +51,7 @@ type fakeCoolify struct {
 	block   chan struct{}
 	reached chan struct{}
 	blockOn string // the path suffix that blocks; "/envs" when empty
+	refuse  string // a path suffix the outbound policy refuses at connect time
 }
 
 func (f *fakeCoolify) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -61,8 +63,11 @@ func (f *fakeCoolify) RoundTrip(r *http.Request) (*http.Response, error) {
 	if list := f.status[path]; len(list) > 0 {
 		status, f.status[path] = list[0], list[1:]
 	}
-	version, envs, app, blockOn := f.version, f.envs, f.app, f.blockOn
+	version, envs, app, blockOn, refuse := f.version, f.envs, f.app, f.blockOn, f.refuse
 	f.mu.Unlock()
+	if refuse != "" && strings.HasSuffix(path, refuse) {
+		return nil, &outbound.RefusedError{Reason: outbound.PrivateAddress, Destination: outbound.Destination{Scheme: "https", Host: r.URL.Host, Port: 443}, Addresses: []string{"10.1.2.3"}}
+	}
 	if app == "" {
 		app = moveApp
 	}

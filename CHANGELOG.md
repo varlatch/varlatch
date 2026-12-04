@@ -23,6 +23,44 @@ fixes.
   `secret.reveal` and `config.value.read` for an environment of the
   chosen tier. Coolify 4.7 is supported.
   `GET .../moves/{move}` reads a planned move back for 30 days.
+- `POST .../moves/{move}/handover` hands a planned move over: varlatchd
+  creates the root environment, writes the staged variables into it as
+  Secrets, and creates an active Sync Target for the application with
+  removing orphans and redeploying off. Its ledger records every variable
+  as already written, so the first run sends nothing to Coolify. Only the
+  person who planned the move hands it over, from a dashboard session,
+  with a passkey approval (operation `sync.move.handover`) every time;
+  no other credential can ask for or use that approval. Before anything is
+  created varlatchd reads the application again (the version and its
+  variables, GET requests only). If anything the approval covered has
+  changed since the plan (a variable in Coolify, the Coolify version, the
+  contract, the connection, who could read the values, the allowance, the
+  environment's name or the application's claim), the move is invalidated,
+  the approval is closed, nothing is created, and the request answers
+  the new error code `MOVE_CHANGED` (409) with the reason; plan again to
+  continue. A read that fails changes nothing, and the approval stays
+  usable until it expires. On a member's path the import allowance is
+  consumed by the handover.
+- `GET .../moves` lists a project's moves, newest first, a page at a time
+  (`limit`, 1 to 500, 100 by default, and `cursor` from the previous
+  page's `nextCursor`), with the same fields as a read: an admin sees the
+  moves of the tiers they could plan, a member the moves they planned
+  through an allowance.
+- Who could read a moved environment's values, as an import allowance or
+  a handover approval records it, now includes the organization's
+  Security Control modes: a control set to a looser mode since counts as
+  a wider audience (a handover is then invalidated, a plan through an
+  allowance refused with `ALLOWANCE_AUDIENCE_CHANGED`), a stricter one
+  does not.
+- A move's `coolifyVersion`, in answers and audit events, is the
+  version's numbers only (and a beta number when Coolify names one).
+- A move gains `environmentId`, `targetId` and `invalidReason`. The
+  approval's `operation` enum gains `sync.move.handover`, its
+  `closeReason` enum gains `invalidated`, and the `ErrorCode` enum gains
+  `MOVE_CHANGED` and `ALLOWANCE_AUDIENCE_CHANGED` (sent since import
+  allowances, missing from the enum until now). These were closed enums,
+  so a client generated from the earlier document that rejects unknown
+  values needs regenerating.
 - Import allowances let an admin approve one move for a member:
   `POST /v1/organizations/{org}/projects/{project}/import-allowances`
   names the connection, the application, and the new environment's name
@@ -73,11 +111,13 @@ fixes.
 
 ### Server
 
-- **Database schema version 15, rollback-safe** (compatible from 13).
+- **Database schema version 16, rollback-safe** (compatible from 13).
   Version 14 adds one table, `sync_moves`; version 15 adds
   `sync_import_allowances`, and the approval tables accept the approval of
-  creating an import allowance. A 0.56.0 server still opens the database;
-  it never reads the new tables or writes the new approval. A server older
+  creating an import allowance; version 16 makes the approval tables
+  accept the approval of a move's handover and the close reason
+  `invalidated`. A 0.56.0 server still opens the database; it never reads
+  the new tables or writes the new approvals. A server older
   than 0.56.0 can no longer open the database, since it would drop the
   Coolify options moved apps rely on: from 0.55.0 or older the upgrade is
   not rollback-safe. In the single-container image, deploy and start the
@@ -88,6 +128,8 @@ fixes.
   never a value) and `sync.move_planned`.
 - Three new audit events: `sync.import_allowance_created`,
   `sync.import_allowance_revoked` and `sync.import_allowance_consumed`.
+- Two new audit events: `sync.move_handover` and `sync.move_invalidated`.
+  Like every `sync.*` event, neither marks a Sync Target due.
 - Creating an invitation decides again, in the write that stores it,
   that the inviter may still invite (`identity.manage`). Before, an
   invitation that named no groups and needed no approval relied on the
