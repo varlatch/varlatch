@@ -77,7 +77,10 @@ down or off requires approving with a trusted passkey.
   is longer. Lifting an [incident freeze](incident-freeze.md) always needs
   one, and so do the changes that weaken an
   [audit export](audit-export.md). These exist only once someone turns a
-  control on, freezes the organization or creates an export.
+  control on, freezes the organization or creates an export. Creating an
+  import allowance (`sync.import_allowance.create`) and handing a move
+  over (`sync.move.handover`) always need one too, from a dashboard
+  session: see [Move a Coolify app into Varlatch](../move-an-app-in.md).
 
 ## Turning controls on
 

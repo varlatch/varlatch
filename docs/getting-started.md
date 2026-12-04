@@ -55,6 +55,7 @@ varlatch init
 - [One-time codes](reference/one-time-codes.md): two-factor sign-in codes for automations, without handing out the seed.
 - [CI and other machines](reference/ci-and-machines.md): OIDC for CI and scoped machine credentials.
 - [Integrations](reference/integrations.md): pushing environments to GitHub Actions, Coolify, and Convex.
+- [Move a Coolify app into Varlatch](move-an-app-in.md): taking over a running application's variables without changing it.
 - [Removing Varlatch](reference/uninstall.md): deleting a project, organization, CLI, or server.
 - [Glossary](../CONTEXT.md): full Varlatch terminology.
 - [Threat model](THREAT-MODEL.md): what Varlatch guarantees and what it does not.

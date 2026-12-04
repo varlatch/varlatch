@@ -18,6 +18,9 @@ import { MoveList } from "./MoveList";
 import { MovePlanView } from "./MovePlanView";
 import { moveKeys, openCount, planFailure } from "./model";
 
+/** The published guide to moving an application in. */
+export const MOVE_GUIDE_URL = "https://docs.varlatch.com/move-an-app-in/";
+
 /** Where a planned move opens. */
 export function movePath(org: string, project: string, moveId: string): string {
   return `/o/${org}/p/${project}/moves/${encodeURIComponent(moveId)}`;
@@ -177,7 +180,10 @@ export function ProjectMoves({
           <p className="mt-0.5 max-w-2xl text-[13px] text-muted">
             Take over the variables of an application already running on Coolify, as Secrets of a new environment of this project. Planning
             reads the application once and changes nothing; handing the planned move over, with your passkey, creates the environment and an
-            integration that keeps the application in step with it.
+            integration that keeps the application in step with it.{" "}
+            <a className="link" href={MOVE_GUIDE_URL} target="_blank" rel="noreferrer" data-testid="move-guide-link">
+              Move an app in, step by step
+            </a>
           </p>
         </div>
         {writable && (
