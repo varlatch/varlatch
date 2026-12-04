@@ -956,13 +956,17 @@ describe("authority a refresh withdraws", () => {
     });
     await refresh(keys.orgSyncTargets("acme"));
     memberControls();
+    expect(all("project-integrations-denied")).toHaveLength(1);
     fake.api.listOrgSyncTargets = vi.fn(async () => {
       throw new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req" });
     });
     await refresh(keys.orgSyncTargets("acme"));
     memberControls();
+    // The cached integrations stay hidden too, not only the move section.
+    expect(all("project-integrations-denied")).toHaveLength(1);
     fake.api.listOrgSyncTargets = vi.fn(async () => ({ items: [], nextCursor: null }));
     await refresh(keys.orgSyncTargets("acme"));
+    expect(all("project-integrations-denied")).toEqual([]);
     adminControls();
   });
 

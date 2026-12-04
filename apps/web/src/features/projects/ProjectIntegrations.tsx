@@ -37,7 +37,10 @@ export function ProjectIntegrations() {
     retry: false,
     refetchInterval: (query) => refetchWhileRunning(query.state.data),
   });
-  const targetsDenied = isPermissionDeniedError(targets.error);
+  // Refused as the server last answered definitively: a refusal followed by
+  // a failure of another kind still hides the cached integrations.
+  const targetsAnswer = useDefinitiveAnswer(targets, keys.orgSyncTargets(org));
+  const targetsDenied = isPermissionDeniedError(targets.error) || targetsAnswer === "denied";
   const connections = useQuery({
     queryKey: connectionsKey(org),
     queryFn: () => api.listPlatformConnections(org),
@@ -49,8 +52,7 @@ export function ProjectIntegrations() {
   // that gate it) withdraws it although the earlier list stays cached, a
   // failure of another kind changes nothing, and only a new success after
   // a refusal gives it back.
-  const targetsAnswer = useDefinitiveAnswer(targets);
-  const connectionsAnswer = useDefinitiveAnswer(connections);
+  const connectionsAnswer = useDefinitiveAnswer(connections, connectionsKey(org));
   const orgSync = targetsAnswer !== "denied" && connectionsAnswer === "granted";
   const orgConnections = orgSync ? connections.data?.items : undefined;
   const byConnection = new Map((connections.data?.items ?? []).map((c) => [c.id, c]));
@@ -88,7 +90,7 @@ export function ProjectIntegrations() {
       environments={environments}
       connections={orgConnections}
       orgAccess={targetsAnswer === "denied" || connectionsAnswer === "denied" ? "denied" : connectionsAnswer}
-      authorityKnown={targetsDenied || targetsAnswer === "denied" || connections.isSuccess || connections.isError}
+      authorityKnown={targetsDenied || connections.isSuccess || connections.isError}
     />
   );
 

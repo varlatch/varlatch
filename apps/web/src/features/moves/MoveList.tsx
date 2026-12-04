@@ -45,7 +45,7 @@ export function MoveList({
     enabled,
     retry: false,
   });
-  const answer = useDefinitiveAnswer(moves);
+  const answer = useDefinitiveAnswer(moves, moveKeys.list(org, project));
   useEffect(() => {
     if (answer === "denied") void qc.resetQueries({ queryKey: moveKeys.list(org, project), exact: true });
   }, [answer, qc, org, project]);

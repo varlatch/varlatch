@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import type { OrganizationPermissions, Tier } from "@varlatch/protocol";
 import { VarlatchApiError, type OrgRole } from "@varlatch/sdk";
@@ -189,6 +188,53 @@ export function isDefinitiveDenial(err: unknown): boolean {
   return err instanceof VarlatchApiError && (err.status === 401 || err.status === 403 || err.status === 404);
 }
 
+type Answer = "granted" | "denied";
+
+/**
+ * The definitive answers, per query client and query key, recorded from the
+ * query cache's own events, so an answer reaches every view of that key
+ * whichever view's request received it. They live as long as their query
+ * does: removing it (a sign-out clears the client, an unused query is
+ * collected, a view removes it) forgets the answer, and resetting it
+ * withdraws a grant, so a reset list has to be read again before it grants.
+ * A denial survives a reset: it holds until a read succeeds.
+ */
+const answersByClient = new WeakMap<QueryClient, Map<string, Answer>>();
+
+/**
+ * Starts recording definitive answers for a query client. The app calls it
+ * as it creates its client, so no answer is missed; a view that asks first
+ * starts it too.
+ */
+export function trackDefinitiveAnswers(qc: QueryClient): Map<string, Answer> {
+  let answers = answersByClient.get(qc);
+  if (!answers) {
+    const created = new Map<string, Answer>();
+    answers = created;
+    answersByClient.set(qc, created);
+    qc.getQueryCache().subscribe((event) => {
+      const hash = event.query.queryHash;
+      if (event.type === "removed") {
+        created.delete(hash);
+        return;
+      }
+      if (event.type !== "updated") return;
+      const { action } = event;
+      if (action.type === "success") created.set(hash, "granted");
+      else if (action.type === "error" && isDefinitiveDenial(action.error)) created.set(hash, "denied");
+      else if (
+        action.type === "setState" &&
+        event.query.state.status === "pending" &&
+        event.query.state.data === undefined &&
+        created.get(hash) === "granted"
+      ) {
+        created.delete(hash);
+      }
+    });
+  }
+  return answers;
+}
+
 /**
  * What the server last answered definitively for a query that stands for
  * an access: a success grants, a 401, 403 or 404 denies, and any other
@@ -197,12 +243,23 @@ export function isDefinitiveDenial(err: unknown): boolean {
  * with the next, so neither says this on its own: a 403 followed by a
  * 500 still denies, and only a new success grants again. Undefined until
  * the first definitive answer.
+ *
+ * The answer is kept per query key, not per mounted view, so a view that
+ * mounts afresh (navigating back to a page) starts from the last
+ * definitive answer for that key, and views that read the same key agree.
+ * Pass the same key the query uses.
  */
-export function useDefinitiveAnswer(query: { status: "pending" | "error" | "success"; error: unknown }): "granted" | "denied" | undefined {
-  const last = useRef<"granted" | "denied" | undefined>(undefined);
-  if (query.status === "success") last.current = "granted";
-  else if (query.status === "error" && isDefinitiveDenial(query.error)) last.current = "denied";
-  return last.current;
+export function useDefinitiveAnswer(
+  query: { status: "pending" | "error" | "success"; error: unknown },
+  queryKey: QueryKey,
+): Answer | undefined {
+  const answers = trackDefinitiveAnswers(useQueryClient());
+  const hash = hashKey(queryKey);
+  let answer = answers.get(hash);
+  if (query.status === "success") answer = "granted";
+  else if (query.status === "error" && isDefinitiveDenial(query.error)) answer = "denied";
+  if (answer !== undefined) answers.set(hash, answer);
+  return answer;
 }
 
 export function useIdentities(org: string | undefined) {

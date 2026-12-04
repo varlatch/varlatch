@@ -86,12 +86,12 @@ const CONNECTION = {
 
 let root: ReactTestRenderer;
 let client: QueryClient;
-async function mount() {
+async function mount(path = "/o/acme/connections") {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root = create(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/o/acme/connections"]}>
+        <MemoryRouter initialEntries={[path]}>
           <Routes>
             <Route path="/o/:org/connections" element={<ConnectionsPage />} />
           </Routes>
@@ -102,6 +102,8 @@ async function mount() {
   for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
 }
 const all = (id: string) => root.root.findAll((n) => n.props["data-testid"] === id);
+const menuSelect = (id: string) =>
+  (all(`connection-menu-${CONNECTION.id}`)[0]!.props.items as { "data-testid": string; onSelect: () => void }[]).find((i) => i["data-testid"] === id)!.onSelect;
 const menuItems = () => (all(`connection-menu-${CONNECTION.id}`)[0]!.props.items as { "data-testid": string }[]).map((i) => i["data-testid"]);
 
 let open: IncidentFreeze | null;
@@ -199,6 +201,63 @@ describe("a Coolify connection's allowances when access to Connections changes",
     expect(all("connection-allowances-drawer")).toEqual([]);
     await refreshConnections(listed);
     expect(all("connection-allowances-drawer")).toEqual([]);
+  });
+
+  it("keeps the list and its actions hidden after a refusal followed by a failure of another kind", async () => {
+    await mount();
+    expect(all("new-connection").length).toBeGreaterThan(0);
+    await refreshConnections(refused);
+    expect(all("connections-denied").length).toBeGreaterThan(0);
+    await refreshConnections(failed);
+    expect(all("connections-denied").length).toBeGreaterThan(0);
+    expect(all("new-connection")).toEqual([]);
+    expect(all(`connection-allowances-${CONNECTION.id}`)).toEqual([]);
+    await refreshConnections(listed);
+    expect(all("connections-denied")).toEqual([]);
+    expect(all("new-connection").length).toBeGreaterThan(0);
+  });
+
+  it("closes the credential dialog on a refusal, and keeps it closed after a failure of another kind", async () => {
+    await mount();
+    await act(async () => menuSelect(`replace-credential-${CONNECTION.id}`)());
+    expect(all(`replace-credential-dialog-${CONNECTION.id}`).length).toBeGreaterThan(0);
+    await refreshConnections(refused);
+    expect(all(`replace-credential-dialog-${CONNECTION.id}`)).toEqual([]);
+    await refreshConnections(failed);
+    expect(all(`replace-credential-dialog-${CONNECTION.id}`)).toEqual([]);
+  });
+
+  it("closes an open New connection form on a refusal, and it does not come back", async () => {
+    await mount();
+    await act(async () => (all("new-connection")[0]!.props.onClick as () => void)());
+    expect(all("create-connection-form").length).toBeGreaterThan(0);
+    await refreshConnections(refused);
+    expect(all("create-connection-form")).toEqual([]);
+    await refreshConnections(listed);
+    expect(all("create-connection-form")).toEqual([]);
+  });
+
+  it("a ?replace= link opens nothing while the list stands refused", async () => {
+    await mount();
+    await refreshConnections(refused);
+    await refreshConnections(failed);
+    await act(async () => root.unmount());
+    // A page mounted afresh, on the same client, from a ?replace= link.
+    const kept = client;
+    await act(async () => {
+      root = create(
+        <QueryClientProvider client={kept}>
+          <MemoryRouter initialEntries={[`/o/acme/connections?replace=${CONNECTION.id}`]}>
+            <Routes>
+              <Route path="/o/:org/connections" element={<ConnectionsPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    expect(all("connections-denied").length).toBeGreaterThan(0);
+    expect(all(`replace-credential-dialog-${CONNECTION.id}`)).toEqual([]);
   });
 
   it("keeps it open through a refresh that failed for another reason", async () => {

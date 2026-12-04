@@ -584,6 +584,21 @@ describe("access withdrawn while a move's page is open", () => {
     await signal("sync");
     expect(all("move-plan")).toEqual([]);
     expect(all("move-not-found")).toHaveLength(1);
+    // That read can be tried again; only one that succeeds shows the move.
+    fake.api.getMove = vi.fn(async () => MOVE);
+    await click("move-reread");
+    expect(all("move-not-found")).toEqual([]);
+    expect(one("move-page").props["data-state"]).toBe("staged");
+  });
+
+  it("offers no retry while the latest read was itself refused", async () => {
+    await openMove();
+    fake.api.getMove = vi.fn(async () => {
+      throw refused();
+    });
+    await signal("grant");
+    expect(all("move-not-found")).toHaveLength(1);
+    expect(all("move-reread")).toEqual([]);
   });
 });
 

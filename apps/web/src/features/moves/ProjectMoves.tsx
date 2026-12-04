@@ -96,7 +96,7 @@ export function ProjectMoves({
     enabled: !perms.isLoading && (orgSync || mayImport),
     retry: false,
   });
-  const allowancesAnswer = useDefinitiveAnswer(allowances);
+  const allowancesAnswer = useDefinitiveAnswer(allowances, moveKeys.projectAllowances(org, project.slug));
   // A refresh that failed for another reason keeps the list on screen and
   // holds the forms; a refused one hides the section.
   const listHeld = allowances.isError;

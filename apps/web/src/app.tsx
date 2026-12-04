@@ -16,6 +16,7 @@ import { Shell, lastOrg } from "./shell/Shell";
 import { NotFoundPage, PageError, ScreenError } from "./shell/RouteScreens";
 import { NOT_FOUND } from "./shell/notFound";
 import { ApprovalDialogProvider } from "./features/security-controls/approval";
+import { trackDefinitiveAnswers } from "./features/access/shared";
 import {
   FullPageLoading,
   MaintenanceBanner,
@@ -78,6 +79,9 @@ const convex = realtime === "convex" ? new ConvexReactClient(CONVEX_URL) : null;
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 15_000 } },
 });
+// What the server last answered definitively for each access query, from
+// the first request on (features/access/shared.tsx).
+trackDefinitiveAnswers(queryClient);
 
 /** Route-preserving auth gate (design R2 §Q4). */
 function AuthGate({ children }: { children: React.ReactNode }) {

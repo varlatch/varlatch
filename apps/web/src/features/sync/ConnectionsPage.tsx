@@ -53,7 +53,10 @@ export function ConnectionsPage() {
   const syncEnabled = (meta.data?.capabilities ?? []).includes("sync.targets");
   const adapters = (meta.data?.syncAdapters ?? []) as SyncPlatform[];
   const connections = useQuery({ queryKey: connectionsKey(org), queryFn: () => api.listPlatformConnections(org), retry: false });
-  const connectionsDenied = isPermissionDeniedError(connections.error);
+  // Refused as the server last answered definitively: a refusal followed by
+  // a failure of another kind still hides the cached list and its actions.
+  const connectionsAnswer = useDefinitiveAnswer(connections, connectionsKey(org));
+  const connectionsDenied = isPermissionDeniedError(connections.error) || connectionsAnswer === "denied";
   const targets = useQuery({
     queryKey: keys.orgSyncTargets(org),
     queryFn: () => api.listOrgSyncTargets(org),
@@ -85,7 +88,9 @@ export function ConnectionsPage() {
   const replaceOrRotate = (connection: PlatformConnection) =>
     connection.credentialKind === "github-app" ? setRotatingApp(true) : setReplacing(connection.id);
   // Integrations link here with ?replace=<connection> to fix a rejected credential.
+  // Not while refused: the cached list is not shown then, so nothing in it opens.
   useEffect(() => {
+    if (connectionsDenied) return;
     const id = params.get("replace");
     const connection = id ? connections.data?.items.find((c) => c.id === id) : undefined;
     if (connection) {
@@ -93,7 +98,7 @@ export function ConnectionsPage() {
       params.delete("replace");
       setParams(params, { replace: true });
     }
-  }, [params, setParams, connections.data]);
+  }, [params, setParams, connections.data, connectionsDenied]);
 
   const list = connections.data?.items ?? [];
   const allTargets = targets.data?.items ?? [];
@@ -111,10 +116,13 @@ export function ConnectionsPage() {
   // The drawer shows the Connections as the server last answered them
   // definitively: a refused refresh closes it although the list stays
   // cached, and it does not reopen when access comes back.
-  const connectionsAnswer = useDefinitiveAnswer(connections);
   useEffect(() => {
     if (connectionsAnswer !== "denied") return;
     setAllowancesOf(null);
+    setReplacing(null);
+    // A form open when access went away closes, and nothing reopens by itself.
+    setCreating(null);
+    setRotatingApp(false);
     // Allowance lists read with that access name who could reach the
     // values: none of them stays cached to render again.
     void qc.resetQueries({ queryKey: moveKeys.all(org) });
@@ -244,7 +252,7 @@ export function ConnectionsPage() {
         </div>
       )}
 
-      {creating && !frozen && (
+      {creating && !frozen && !connectionsDenied && (
         <NewConnectionDialog
           org={org}
           adapters={adapters}
@@ -267,7 +275,7 @@ export function ConnectionsPage() {
           onClose={() => setAllowancesOf(null)}
         />
       )}
-      {replacingConnection && !frozen && (
+      {replacingConnection && !frozen && !connectionsDenied && (
         <ReplaceCredentialDialog
           org={org}
           connection={replacingConnection}
