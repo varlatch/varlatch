@@ -766,11 +766,14 @@ paths:
         and always a step-up approval with a passkey (operation
         sync.move.handover), whose summary names the Secrets moved in, the
         Sync Target the move leaves pushing to the application, and who
-        could reveal, use or sync the moved Secrets (with the
-        Organization's Security Control modes). The outcomes are three.
-        Refused before the read (nothing written, nothing sent to
-        Coolify, the move still staged, the approval usable again until it
-        expires): what the checks before the read find no longer holds,
+        could reveal, use or sync the moved Secrets. The approval also
+        binds the Organization's Security Control modes (not shown in the
+        summary): changing one afterwards invalidates the move. The
+        outcomes are three. Refused before the read (no environment, value
+        or Target created, nothing sent to Coolify, the move still staged,
+        the approval not consumed and usable again until it expires; the
+        refusal itself can be audited as any refused request is): what
+        the checks before the read find no longer holds,
         with that check's own error, such as EXPIRED or CONSUMED (the
         allowance revoked, expired or used), ALLOWANCE_AUDIENCE_CHANGED,
         PERMISSION_DENIED, VALIDATION_FAILED (the environment's name
@@ -778,9 +781,10 @@ paths:
         APPROVAL_INVALID. A read that fails changes nothing either
         (VALIDATION_FAILED, `details.reason` `platform-read-failed` or
         `unsupported-version`), nor does an approval that expires before
-        the final write (APPROVAL_INVALID); the one record such a request
-        can leave is the outbound policy's own `outbound.refused` audit
-        event, when it refused a connection to the platform. Invalidated
+        the final write (APPROVAL_INVALID); apart from refusal auditing,
+        the one record such a request can leave is the outbound policy's
+        own `outbound.refused` audit event, when it refused a connection
+        to the platform. Invalidated
         (committed): when the application, its Connection, a permission,
         the allowance, the Contract or that audience changed since the
         plan or the approval and the change is found during or after the
