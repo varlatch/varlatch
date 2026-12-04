@@ -11,7 +11,7 @@ import { Button, Callout, Count, EmptyState, Field, Input, Menu, Mono, Skeleton,
 import { PageHeader } from "../../components/PageHeader";
 import { Dialog, useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
-import { isPermissionDeniedError, useDefinitiveAnswer, useOrganizationRoleState } from "../access/shared";
+import { isDefinitiveDenial, isPermissionDeniedError, useDefinitiveAnswer, useOrganizationRoleState } from "../access/shared";
 import { keys, useMeta, useOrgName } from "../projects/hooks";
 import { AccessCheckNotice } from "./AccessCheckNotice";
 import { checkPasses } from "./accessCheck";
@@ -101,7 +101,11 @@ export function ConnectionsPage() {
   }, [params, setParams, connections.data, connectionsDenied]);
 
   const list = connections.data?.items ?? [];
-  const allTargets = targets.data?.items ?? [];
+  // The targets as the server last answered definitively: refused, none of
+  // the cached ones (their destinations) is shown on the cards.
+  const targetsAnswer = useDefinitiveAnswer(targets, keys.orgSyncTargets(org));
+  const targetsWithheld = targetsAnswer === "denied" || isDefinitiveDenial(targets.error);
+  const allTargets = targetsWithheld ? [] : (targets.data?.items ?? []);
   const replacingConnection = list.find((c) => c.id === replacing);
   // Import allowances, per Coolify connection: listed while frozen too;
   // created by an Organization admin only, and not while frozen.
@@ -120,6 +124,9 @@ export function ConnectionsPage() {
     if (connectionsAnswer !== "denied") return;
     setAllowancesOf(null);
     setReplacing(null);
+    // A form open when access went away closes, and nothing reopens by itself.
+    setCreating(null);
+    setRotatingApp(false);
     // Allowance lists read with that access name who could reach the
     // values: none of them stays cached to render again.
     void qc.resetQueries({ queryKey: moveKeys.all(org) });
@@ -249,7 +256,7 @@ export function ConnectionsPage() {
         </div>
       )}
 
-      {creating && !frozen && (
+      {creating && !frozen && !connectionsDenied && (
         <NewConnectionDialog
           org={org}
           adapters={adapters}

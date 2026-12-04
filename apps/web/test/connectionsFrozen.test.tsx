@@ -227,6 +227,16 @@ describe("a Coolify connection's allowances when access to Connections changes",
     expect(all(`replace-credential-dialog-${CONNECTION.id}`)).toEqual([]);
   });
 
+  it("closes an open New connection form on a refusal, and it does not come back", async () => {
+    await mount();
+    await act(async () => (all("new-connection")[0]!.props.onClick as () => void)());
+    expect(all("create-connection-form").length).toBeGreaterThan(0);
+    await refreshConnections(refused);
+    expect(all("create-connection-form")).toEqual([]);
+    await refreshConnections(listed);
+    expect(all("create-connection-form")).toEqual([]);
+  });
+
   it("a ?replace= link opens nothing while the list stands refused", async () => {
     await mount();
     await refreshConnections(refused);
