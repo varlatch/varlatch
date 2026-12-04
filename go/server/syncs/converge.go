@@ -1028,6 +1028,21 @@ type desire struct {
 
 type heldName struct{ name, reason string }
 
+// ledgerKey is a Target's ledger fingerprint key, derived from the
+// Organization KEK for that Target only.
+func ledgerKey(kek []byte, targetID string) ([]byte, error) {
+	return hkdf.Key(sha256.New, kek, nil, "varlatch-sync-fingerprint:"+targetID, 32)
+}
+
+// ledgerFingerprint is the ledger's fingerprint of a rendered value at a
+// destination name (fingerprint(): name, NUL, value), the only encoder of
+// it: what a run compares, and what a moved app's Target is seeded with.
+func ledgerFingerprint(key []byte, destName, value string) string {
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte(destName + "\x00" + value))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
 func (r *run) underLease(ctx context.Context, force bool, cycleStart sql.NullInt64) (outcome, error) {
 	adapter, err := vsync.GetAdapter(r.conn.Platform)
 	if err != nil {
@@ -1081,15 +1096,13 @@ func (r *run) underLease(ctx context.Context, force bool, cycleStart sql.NullInt
 		return cycleStart.Valid && at.Valid && at.Int64 >= cycleStart.Int64 && !ambiguous[name]
 	}
 
-	fpKey, err := hkdf.Key(sha256.New, kek, nil, "varlatch-sync-fingerprint:"+r.target.ID, 32)
+	fpKey, err := ledgerKey(kek, r.target.ID)
 	if err != nil {
 		return outcome{}, err
 	}
 	var desired []desire
 	for _, it := range items {
-		m := hmac.New(sha256.New, fpKey)
-		m.Write([]byte(it.destName + "\x00" + it.value)) // fingerprint(): name, NUL, value
-		desired = append(desired, desire{destName: it.destName, value: it.value, fingerprint: hex.EncodeToString(m.Sum(nil)), versionID: it.versionID})
+		desired = append(desired, desire{destName: it.destName, value: it.value, fingerprint: ledgerFingerprint(fpKey, it.destName, it.value), versionID: it.versionID})
 	}
 	wanted := func(name string) (desire, bool) {
 		for _, d := range desired {

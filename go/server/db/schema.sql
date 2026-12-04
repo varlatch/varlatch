@@ -968,7 +968,7 @@ CREATE TABLE approval_intents (
     'connection.create', 'connection.replace_credential', 'connection.delete',
     'github_app.register', 'github_app.import', 'github_app.replace_key', 'github_app.remove',
     'project.delete', 'organization.delete', 'secret.export',
-    'audit_export.change', 'audit_export.remove', 'installation.upgrade', 'sync.import_allowance.create')),
+    'audit_export.change', 'audit_export.remove', 'installation.upgrade', 'sync.import_allowance.create', 'sync.move.handover')),
   target TEXT NOT NULL CONSTRAINT approval_intents_target_check CHECK (json_valid(target) AND json_type(target) = 'object'),
   body_hash TEXT NOT NULL,
   query_hash TEXT NOT NULL,
@@ -983,7 +983,7 @@ CREATE TABLE approval_intents (
   consumed_at INTEGER,
   closed_at INTEGER,
   close_reason TEXT CONSTRAINT approval_intents_close_reason_check
-    CHECK (close_reason IN ('cancelled', 'reset', 'organization-deleted', 'frozen')),
+    CHECK (close_reason IN ('cancelled', 'reset', 'organization-deleted', 'frozen', 'invalidated')),
   poll_interval INTEGER NOT NULL CONSTRAINT approval_intents_poll_interval_check CHECK (poll_interval > 0) CONSTRAINT int4_poll_interval CHECK (poll_interval <= 2147483647),
   last_polled_at INTEGER,
   CONSTRAINT approval_intents_check CHECK (expires_at > created_at),

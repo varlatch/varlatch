@@ -776,9 +776,9 @@ describe("the catalogue's 40 operations", () => {
 
   it("are the protocol's: the OpenAPI Approval.operation enum, and every route declares the approval header and STEP_UP_REQUIRED", () => {
     const spec = parseYaml(readFileSync(fileURLToPath(new URL("../../../packages/protocol/openapi.yaml", import.meta.url)), "utf8")) as any;
-    // Creating an import allowance is approved on the Go server only; this
-    // server never serves import allowances.
-    const goOnly = new Set(["sync.import_allowance.create"]);
+    // Creating an import allowance and handing a move over are approved on
+    // the Go server only; this server never serves either.
+    const goOnly = new Set(["sync.import_allowance.create", "sync.move.handover"]);
     const specOperations = spec.components.schemas.Approval.properties.operation.enum as string[];
     for (const op of goOnly) expect(specOperations).toContain(op);
     expect(specOperations.filter((op) => !goOnly.has(op)).sort()).toEqual([...APPROVAL_OPERATIONS].sort());

@@ -24,6 +24,7 @@ import (
 // Defines values for ErrorCode.
 const (
 	ACCESSDENIED                ErrorCode = "ACCESS_DENIED"
+	ALLOWANCEAUDIENCECHANGED    ErrorCode = "ALLOWANCE_AUDIENCE_CHANGED"
 	APPROVALINVALID             ErrorCode = "APPROVAL_INVALID"
 	AUTHENTICATIONREQUIRED      ErrorCode = "AUTHENTICATION_REQUIRED"
 	AUTHORIZATIONPENDING        ErrorCode = "AUTHORIZATION_PENDING"
@@ -39,6 +40,7 @@ const (
 	INTERNAL                    ErrorCode = "INTERNAL"
 	INVALIDCREDENTIAL           ErrorCode = "INVALID_CREDENTIAL"
 	MAINTENANCE                 ErrorCode = "MAINTENANCE"
+	MOVECHANGED                 ErrorCode = "MOVE_CHANGED"
 	ORGANIZATIONDELETED         ErrorCode = "ORGANIZATION_DELETED"
 	ORGANIZATIONDELETING        ErrorCode = "ORGANIZATION_DELETING"
 	ORGANIZATIONFROZEN          ErrorCode = "ORGANIZATION_FROZEN"
@@ -60,6 +62,8 @@ const (
 func (e ErrorCode) Valid() bool {
 	switch e {
 	case ACCESSDENIED:
+		return true
+	case ALLOWANCEAUDIENCECHANGED:
 		return true
 	case APPROVALINVALID:
 		return true
@@ -90,6 +94,8 @@ func (e ErrorCode) Valid() bool {
 	case INVALIDCREDENTIAL:
 		return true
 	case MAINTENANCE:
+		return true
+	case MOVECHANGED:
 		return true
 	case ORGANIZATIONDELETED:
 		return true

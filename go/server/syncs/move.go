@@ -556,6 +556,8 @@ type moveEvents struct {
 	req                                    Request
 	org, connectionID, destination, action string
 	in                                     MoveInput
+	// purpose is the read's: "move-plan" when empty, "move-handover".
+	purpose string
 }
 
 // read is sync.platform_values_read: Coolify's values were read with the
@@ -571,7 +573,11 @@ func (e moveEvents) read(ctx context.Context, tx *storage.Tx, moveID string, rea
 			production++
 		}
 	}
-	md := jsvalue.Object{{Key: "purpose", Value: "move-plan"}, {Key: "platform", Value: string(vsync.Coolify)}, {Key: "destination", Value: e.destination}}
+	purpose := e.purpose
+	if purpose == "" {
+		purpose = "move-plan"
+	}
+	md := jsvalue.Object{{Key: "purpose", Value: purpose}, {Key: "platform", Value: string(vsync.Coolify)}, {Key: "destination", Value: e.destination}}
 	if failed != nil {
 		md = append(md, jsvalue.Member{Key: "outcome", Value: "failed"}, jsvalue.Member{Key: "step", Value: failed.Step},
 			jsvalue.Member{Key: "reason", Value: string(failed.Reason)})
@@ -671,13 +677,17 @@ func MoveJS(m Move, machine bool) jsvalue.Object {
 		{Key: "allowanceId", Value: allowanceOf(r)},
 		{Key: "createdBy", Value: r.CreatedBy}, {Key: "createdAt", Value: audit.ISOTime(r.CreatedAt)},
 		{Key: "expiresAt", Value: audit.ISOTime(r.ExpiresAt)},
+		{Key: "environmentId", Value: nullString(r.EnvironmentID)}, {Key: "targetId", Value: nullString(r.TargetID)},
+		{Key: "invalidReason", Value: nullString(r.InvalidReason)},
 	}
 	return append(o, planJS(m.Plan, machine)...)
 }
 
-func allowanceOf(r query.SyncMoveRow) any {
-	if r.AllowanceID.Valid {
-		return r.AllowanceID.String
+func allowanceOf(r query.SyncMoveRow) any { return nullString(r.AllowanceID) }
+
+func nullString(s sql.NullString) any {
+	if s.Valid {
+		return s.String
 	}
 	return nil
 }

@@ -120,7 +120,7 @@ func TestApprovalVectors(t *testing.T) {
 	// The operation catalogues. The Go catalogue also holds the operations
 	// only varlatchd asks approvals for, which the TypeScript one never had;
 	// they stay in it.
-	goOnly := []string{"sync.import_allowance.create"}
+	goOnly := []string{"sync.import_allowance.create", "sync.move.handover"}
 	for _, op := range goOnly {
 		if !slices.Contains(auth.ApprovalOperations, op) {
 			t.Errorf("the Go-only approval operation %s is not in the catalogue", op)

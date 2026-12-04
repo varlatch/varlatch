@@ -150,6 +150,7 @@ func (e Action) Valid() bool {
 const (
 	ApprovalCloseReasonCancelled           ApprovalCloseReason = "cancelled"
 	ApprovalCloseReasonFrozen              ApprovalCloseReason = "frozen"
+	ApprovalCloseReasonInvalidated         ApprovalCloseReason = "invalidated"
 	ApprovalCloseReasonLessThannil         ApprovalCloseReason = "<nil>"
 	ApprovalCloseReasonOrganizationDeleted ApprovalCloseReason = "organization-deleted"
 	ApprovalCloseReasonReset               ApprovalCloseReason = "reset"
@@ -161,6 +162,8 @@ func (e ApprovalCloseReason) Valid() bool {
 	case ApprovalCloseReasonCancelled:
 		return true
 	case ApprovalCloseReasonFrozen:
+		return true
+	case ApprovalCloseReasonInvalidated:
 		return true
 	case ApprovalCloseReasonLessThannil:
 		return true
@@ -213,6 +216,7 @@ const (
 	ApprovalOperationSecretExport                ApprovalOperation = "secret.export"
 	ApprovalOperationSecurityControlChange       ApprovalOperation = "security_control.change"
 	ApprovalOperationSyncImportAllowanceCreate   ApprovalOperation = "sync.import_allowance.create"
+	ApprovalOperationSyncMoveHandover            ApprovalOperation = "sync.move.handover"
 	ApprovalOperationTeamCreate                  ApprovalOperation = "team.create"
 	ApprovalOperationTeamDelete                  ApprovalOperation = "team.delete"
 	ApprovalOperationTeamMemberAdd               ApprovalOperation = "team.member_add"
@@ -303,6 +307,8 @@ func (e ApprovalOperation) Valid() bool {
 	case ApprovalOperationSecurityControlChange:
 		return true
 	case ApprovalOperationSyncImportAllowanceCreate:
+		return true
+	case ApprovalOperationSyncMoveHandover:
 		return true
 	case ApprovalOperationTeamCreate:
 		return true
@@ -1076,6 +1082,7 @@ func (e EnvironmentPermissionsConditionalActions) Valid() bool {
 // Defines values for ErrorCode.
 const (
 	ACCESSDENIED                ErrorCode = "ACCESS_DENIED"
+	ALLOWANCEAUDIENCECHANGED    ErrorCode = "ALLOWANCE_AUDIENCE_CHANGED"
 	APPROVALINVALID             ErrorCode = "APPROVAL_INVALID"
 	AUTHENTICATIONREQUIRED      ErrorCode = "AUTHENTICATION_REQUIRED"
 	AUTHORIZATIONPENDING        ErrorCode = "AUTHORIZATION_PENDING"
@@ -1091,6 +1098,7 @@ const (
 	INTERNAL                    ErrorCode = "INTERNAL"
 	INVALIDCREDENTIAL           ErrorCode = "INVALID_CREDENTIAL"
 	MAINTENANCE                 ErrorCode = "MAINTENANCE"
+	MOVECHANGED                 ErrorCode = "MOVE_CHANGED"
 	ORGANIZATIONDELETED         ErrorCode = "ORGANIZATION_DELETED"
 	ORGANIZATIONDELETING        ErrorCode = "ORGANIZATION_DELETING"
 	ORGANIZATIONFROZEN          ErrorCode = "ORGANIZATION_FROZEN"
@@ -1112,6 +1120,8 @@ const (
 func (e ErrorCode) Valid() bool {
 	switch e {
 	case ACCESSDENIED:
+		return true
+	case ALLOWANCEAUDIENCECHANGED:
 		return true
 	case APPROVALINVALID:
 		return true
@@ -1142,6 +1152,8 @@ func (e ErrorCode) Valid() bool {
 	case INVALIDCREDENTIAL:
 		return true
 	case MAINTENANCE:
+		return true
+	case MOVECHANGED:
 		return true
 	case ORGANIZATIONDELETED:
 		return true
@@ -3284,6 +3296,51 @@ const (
 func (e SyncMappingInput1Kind) Valid() bool {
 	switch e {
 	case SyncMappingInput1KindExplicit:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveInvalidReason.
+const (
+	SyncMoveInvalidReasonAllowanceEnded        SyncMoveInvalidReason = "allowance-ended"
+	SyncMoveInvalidReasonAudienceChanged       SyncMoveInvalidReason = "audience-changed"
+	SyncMoveInvalidReasonConnectionChanged     SyncMoveInvalidReason = "connection-changed"
+	SyncMoveInvalidReasonContractChanged       SyncMoveInvalidReason = "contract-changed"
+	SyncMoveInvalidReasonCoolifyVersionChanged SyncMoveInvalidReason = "coolify-version-changed"
+	SyncMoveInvalidReasonDestinationClaimed    SyncMoveInvalidReason = "destination-claimed"
+	SyncMoveInvalidReasonEnvironmentNameTaken  SyncMoveInvalidReason = "environment-name-taken"
+	SyncMoveInvalidReasonLessThannil           SyncMoveInvalidReason = "<nil>"
+	SyncMoveInvalidReasonPermissionLost        SyncMoveInvalidReason = "permission-lost"
+	SyncMoveInvalidReasonProjectRemoved        SyncMoveInvalidReason = "project-removed"
+	SyncMoveInvalidReasonRowsChanged           SyncMoveInvalidReason = "rows-changed"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveInvalidReason enum.
+func (e SyncMoveInvalidReason) Valid() bool {
+	switch e {
+	case SyncMoveInvalidReasonAllowanceEnded:
+		return true
+	case SyncMoveInvalidReasonAudienceChanged:
+		return true
+	case SyncMoveInvalidReasonConnectionChanged:
+		return true
+	case SyncMoveInvalidReasonContractChanged:
+		return true
+	case SyncMoveInvalidReasonCoolifyVersionChanged:
+		return true
+	case SyncMoveInvalidReasonDestinationClaimed:
+		return true
+	case SyncMoveInvalidReasonEnvironmentNameTaken:
+		return true
+	case SyncMoveInvalidReasonLessThannil:
+		return true
+	case SyncMoveInvalidReasonPermissionLost:
+		return true
+	case SyncMoveInvalidReasonProjectRemoved:
+		return true
+	case SyncMoveInvalidReasonRowsChanged:
 		return true
 	default:
 		return false
@@ -7233,12 +7290,18 @@ type SyncMove struct {
 	CoolifyVersion  *string                   `json:"coolifyVersion,omitempty"`
 	CreatedAt       *time.Time                `json:"createdAt,omitempty"`
 	CreatedBy       *string                   `json:"createdBy,omitempty"`
+
+	// EnvironmentId The environment the handover created; null before it
+	EnvironmentId   nullable.Nullable[string] `json:"environmentId,omitempty"`
 	EnvironmentName *string                   `json:"environmentName,omitempty"`
 	EnvironmentTier *Tier                     `json:"environmentTier,omitempty"`
 	Excluded        int                       `json:"excluded"`
 	ExpiresAt       *time.Time                `json:"expiresAt,omitempty"`
 	Id              *string                   `json:"id,omitempty"`
-	Observed        *struct {
+
+	// InvalidReason Why a handover invalidated the move; null unless it is invalidated
+	InvalidReason nullable.Nullable[SyncMoveInvalidReason] `json:"invalidReason,omitempty"`
+	Observed      *struct {
 		Empty    int `json:"empty"`
 		Locked   int `json:"locked"`
 		Null     int `json:"null"`
@@ -7262,10 +7325,16 @@ type SyncMove struct {
 	} `json:"rows"`
 	State *SyncMoveState `json:"state,omitempty"`
 
+	// TargetId The Sync Target the handover created; null before it
+	TargetId nullable.Nullable[string] `json:"targetId,omitempty"`
+
 	// UnnamedRows Excluded rows whose key is not shown
 	UnnamedRows int  `json:"unnamedRows"`
 	Version     *int `json:"version,omitempty"`
 }
+
+// SyncMoveInvalidReason Why a handover invalidated the move; null unless it is invalidated
+type SyncMoveInvalidReason string
 
 // SyncMoveRowsExposure defines model for SyncMove.Rows.Exposure.
 type SyncMoveRowsExposure string
@@ -8659,6 +8728,12 @@ type PlanMoveJSONBody0 struct {
 // PlanMoveJSONBody1 defines parameters for PlanMove.
 type PlanMoveJSONBody1 struct {
 	AllowanceId string `json:"allowanceId"`
+}
+
+// HandoverMoveParams defines parameters for HandoverMove.
+type HandoverMoveParams struct {
+	// VarlatchApproval The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // ListRequirementsParams defines parameters for ListRequirements.

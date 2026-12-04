@@ -56,6 +56,11 @@ export const ERROR_CODES = [
   // could reach the moved Secrets than the allowance's admin approved
   // (details: reason, widened). Ask an admin for a new allowance.
   "ALLOWANCE_AUDIENCE_CHANGED",
+  // Handing a move over: the application, its Connection, a permission, the
+  // import allowance, the Contract or who could reach the moved Secrets
+  // changed since the plan or its approval, so the move was invalidated and
+  // nothing created (details: reason, moveId, version). Plan the move again.
+  "MOVE_CHANGED",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

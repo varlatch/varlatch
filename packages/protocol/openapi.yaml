@@ -629,6 +629,36 @@ paths:
         default: { $ref: "#/components/responses/Error" }
 
   /organizations/{org}/projects/{project}/moves:
+    get:
+      tags: [sync]
+      operationId: listMoves
+      summary: >
+        This Project's moves while their records live (30 days; a handed-over
+        move also while its environment does), newest first, in every
+        state. An Organization admin with the permissions a plan needs sees
+        the moves of every tier they hold them on; a member who holds
+        config.sync.import on the Project sees the moves they planned
+        through an import allowance. Each is shown as `getMove` shows it: a
+        machine credential sees only each name adopted or excluded.
+        Inspection while frozen. Never cached.
+      parameters:
+        - $ref: "#/components/parameters/org"
+        - $ref: "#/components/parameters/project"
+      responses:
+        "200":
+          description: The Project's moves
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SyncMove" }
+                  nextCursor: { $ref: "#/components/schemas/NextCursor" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
     post:
       tags: [sync]
       operationId: planMove
@@ -709,6 +739,56 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SyncMove" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /organizations/{org}/projects/{project}/moves/{move}/handover:
+    post:
+      tags: [sync]
+      operationId: handoverMove
+      summary: >
+        Hand a staged move over: varlatchd reads the application once more
+        (GET requests only: the version and the variables, each retried at
+        most once on a network error or a 5xx) and, when nothing the
+        approval bound has changed, creates the new root environment,
+        writes the adopted values into it as Secrets, and creates a Sync
+        Target for the application already converged, so its first push
+        sends nothing; Coolify is never written. Only the person who
+        planned the move (PERMISSION_DENIED with `details.reason`
+        `planned-by-another` otherwise), from a dashboard session (any
+        other credential is refused before an approval is asked for, with
+        `details.reason` `dashboard-only`, whatever the security
+        controls), with what the move's path needs (as for `planMove`: on a
+        member's path the import allowance is checked again and consumed),
+        and always a step-up approval with a passkey (operation
+        sync.move.handover), whose summary names the Secrets moved in, the
+        Sync Target the move leaves pushing to the application, and who
+        could reveal, use or sync the moved Secrets. When the application,
+        its Connection, a permission, the allowance, the Contract or that
+        audience changed since the plan or the approval, nothing is
+        created: the move is invalidated, its approval closed, and the
+        answer is MOVE_CHANGED with `details.reason` (`project-removed`,
+        `permission-lost`, `allowance-ended`, `audience-changed`,
+        `connection-changed`, `environment-name-taken`,
+        `destination-claimed`, `coolify-version-changed`,
+        `contract-changed` or `rows-changed`); plan the move again. A read
+        that fails changes nothing (VALIDATION_FAILED, `details.reason`
+        `platform-read-failed` or `unsupported-version`), and the
+        approval can be used again until it expires. A move another
+        request already handed over or invalidated is STATE_CHANGED with
+        `details.reason` `move-not-staged`.
+      parameters:
+        - $ref: "#/components/parameters/org"
+        - $ref: "#/components/parameters/project"
+        - { name: move, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/approvalHeader"
+      responses:
+        "200":
+          description: The adopted move, with its environment and Sync Target
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncMove" }
+        "403": { $ref: "#/components/responses/StepUpRequired" }
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
@@ -6836,6 +6916,8 @@ components:
         - CREDENTIAL_LIFETIME_EXCEEDED
         - ORGANIZATION_FROZEN
         - PASSKEY_VERIFICATION_REQUIRED
+        - ALLOWANCE_AUDIENCE_CHANGED
+        - MOVE_CHANGED
 
     NextCursor:
       type: [string, "null"]
@@ -9159,6 +9241,12 @@ components:
         createdBy: { type: string }
         createdAt: { type: string, format: date-time }
         expiresAt: { type: string, format: date-time }
+        environmentId: { type: [string, "null"], description: The environment the handover created; null before it }
+        targetId: { type: [string, "null"], description: The Sync Target the handover created; null before it }
+        invalidReason:
+          type: [string, "null"]
+          description: Why a handover invalidated the move; null unless it is invalidated
+          enum: [project-removed, permission-lost, allowance-ended, audience-changed, connection-changed, environment-name-taken, destination-claimed, coolify-version-changed, contract-changed, rows-changed, null]
         rows:
           type: array
           items:
@@ -9807,7 +9895,7 @@ components:
         id: { type: string }
         operation:
           type: string
-          enum: [security_control.change, passkey.remove, organization.unfreeze, requirement.update, requirement.revoke, identity.create, credential.issue, identity.reactivate, oidc_binding.create, oidc_binding.delete, grant.create, grant.replace, grant.revoke, role.create, role.update, role.delete, group.create, group.update, group.delete, group.member_add, group.member_remove, team.create, team.update, team.delete, team.member_add, team.member_remove, team.project_add, team.project_remove, member.invite_admin, member.promote, member.demote, member.remove, webhook.create, webhook.update, webhook.delete, connection.create, connection.replace_credential, connection.delete, github_app.register, github_app.import, github_app.replace_key, github_app.remove, project.delete, organization.delete, secret.export, audit_export.change, audit_export.remove, sync.import_allowance.create]
+          enum: [security_control.change, passkey.remove, organization.unfreeze, requirement.update, requirement.revoke, identity.create, credential.issue, identity.reactivate, oidc_binding.create, oidc_binding.delete, grant.create, grant.replace, grant.revoke, role.create, role.update, role.delete, group.create, group.update, group.delete, group.member_add, group.member_remove, team.create, team.update, team.delete, team.member_add, team.member_remove, team.project_add, team.project_remove, member.invite_admin, member.promote, member.demote, member.remove, webhook.create, webhook.update, webhook.delete, connection.create, connection.replace_credential, connection.delete, github_app.register, github_app.import, github_app.replace_key, github_app.remove, project.delete, organization.delete, secret.export, audit_export.change, audit_export.remove, sync.import_allowance.create, sync.move.handover]
           description: The semantic operation, not the HTTP route.
         organization:
           description: The Organization it acts in; null for an account operation such as passkey.remove.
@@ -9833,7 +9921,7 @@ components:
           enum: [pending, approved, consumed, expired, closed]
         closeReason:
           type: [string, "null"]
-          enum: [cancelled, reset, organization-deleted, frozen, null]
+          enum: [cancelled, reset, organization-deleted, frozen, invalidated, null]
         requestedBy:
           type: object
           required: [credentialKind, client]

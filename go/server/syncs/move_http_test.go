@@ -103,8 +103,57 @@ func TestTheMoveRoutes(t *testing.T) {
 	}
 	// A second plan of the same name is still possible (nothing was
 	// created), and is a move of its own.
-	if rec := call("alice", "POST", moves, body); rec.Code != http.StatusCreated {
+	rec = call("alice", "POST", moves, body)
+	if rec.Code != http.StatusCreated {
 		t.Fatalf("second plan: %d %s", rec.Code, rec.Body)
+	}
+	var second map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &second); err != nil {
+		t.Fatal(err)
+	}
+
+	// The list: both moves, newest first, never cached; nothing for bob.
+	rec = call("alice", "GET", moves, "")
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	var list struct {
+		Items      []map[string]any `json:"items"`
+		NextCursor any              `json:"nextCursor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Items) != 2 || list.NextCursor != nil || list.Items[1]["id"] != id ||
+		(list.Items[0]["id"] != second["id"] && list.Items[0]["createdAt"] != list.Items[1]["createdAt"]) {
+		t.Fatalf("list %s", rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), secretOne) {
+		t.Fatal("a value in the list")
+	}
+	if rec := call("bob", "GET", moves, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("bob's list: %d %s", rec.Code, rec.Body)
+	}
+
+	// The handover is a dashboard session's only: a CLI credential is
+	// refused before any intent and any request; bob gets nothing.
+	before := len(coolify.requests())
+	rec = call("alice", "POST", moves+"/"+id+"/handover", "")
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "dashboard-only") {
+		t.Fatalf("handover from the CLI: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call("bob", "POST", moves+"/"+id+"/handover", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("bob's handover: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call("alice", "POST", moves+"/smv_none/handover", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown move's handover: %d %s", rec.Code, rec.Body)
+	}
+	if len(coolify.requests()) != before {
+		t.Fatalf("requests %v", coolify.requests())
+	}
+	var intents int
+	if err := store.Reader().QueryRow(`SELECT count(*) FROM approval_intents WHERE operation = 'sync.move.handover'`).Scan(&intents); err != nil || intents != 0 {
+		t.Fatalf("%d handover intents, %v", intents, err)
 	}
 }
 

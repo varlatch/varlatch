@@ -519,27 +519,7 @@ func (s *Service) CreateAllowance(ctx context.Context, req Request, org authz.Or
 // moves, and that the allowance is one move within 30 days.
 func allowanceSummary(connection, app, project string, in AllowanceInput, a Audience) auth.ApprovalSummary {
 	to := func(s string) *string { return &s }
-	who := func(pick func(audienceIdentity) string) *string {
-		var names []string
-		for _, i := range a.Identities {
-			m := pick(i)
-			if m == "" {
-				continue
-			}
-			n := i.Name
-			if i.Kind != "human" {
-				n += " (" + i.Kind + ")"
-			}
-			if m != always {
-				n += " (needs tailnet)"
-			}
-			names = append(names, n)
-		}
-		if len(names) == 0 {
-			return to("nobody")
-		}
-		return to(strings.Join(names, ", "))
-	}
+	who := func(pick func(audienceIdentity) string) *string { return audienceNames(a, pick) }
 	return auth.ApprovalSummary{
 		Title: "Allow moving Coolify application " + app + " into " + project + " once",
 		Changes: []auth.ApprovalChange{

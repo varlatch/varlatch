@@ -58,6 +58,7 @@ var StatusByCode = map[string]int{
 	"ORGANIZATION_FROZEN":           409,
 	"PASSKEY_VERIFICATION_REQUIRED": 403,
 	"ALLOWANCE_AUDIENCE_CHANGED":    409,
+	"MOVE_CHANGED":                  409,
 	// Builds before the first Go release: an operation, or a path of one,
 	// this build does not have yet (NotImplementedYet).
 	"NOT_IMPLEMENTED_YET": 501,
