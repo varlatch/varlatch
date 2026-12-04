@@ -78,7 +78,18 @@ export function MoveList({
         </p>
       )}
       {moves.hasNextPage && (
-        <Button size="sm" variant="secondary" className="mt-2" data-testid="moves-more" loading={moves.isFetchingNextPage} onClick={() => void moves.fetchNextPage()}>
+        // While the list is read again (after an access change, say), an
+        // older page waits for it: the read again replaces every page, and a
+        // page fetched now would land on the pages it replaces.
+        <Button
+          size="sm"
+          variant="secondary"
+          className="mt-2"
+          data-testid="moves-more"
+          loading={moves.isFetchingNextPage}
+          disabled={moves.isFetching && !moves.isFetchingNextPage}
+          onClick={() => void moves.fetchNextPage({ cancelRefetch: false })}
+        >
           Show older moves
         </Button>
       )}

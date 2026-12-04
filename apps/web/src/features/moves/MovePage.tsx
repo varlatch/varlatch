@@ -14,10 +14,10 @@ import { useProjectPermissions, type ProjectPermissionCheck } from "../projects/
 import { useFrozen } from "../security-controls/IncidentFreeze";
 import { projectPermissionsKey } from "../security-controls/keys";
 import { connectionsKey } from "../sync/keys";
-import { HandoverOutcome, MoveAdopted, MoveInvalidated, MoveReview, MoveUndone, type MoveAbilities } from "./MoveActions";
+import { MoveOutcomeCallout, MoveAdopted, MoveInvalidated, MoveReview, MoveUndone, type MoveAbilities } from "./MoveActions";
 import { MovePlanView } from "./MovePlanView";
 import { useMovesWritable } from "./ProjectMoves";
-import { moveStateBadge, moveKeys, type MoveOutcome } from "./model";
+import { moveStateBadge, moveKeys, type MoveResult } from "./model";
 
 /** A move not handed over yet is a plan; after that, the badge says what became of it. */
 const title = (state: string | undefined) => (state === "staged" || state === "invalidated" ? "Planned move" : "Move");
@@ -132,19 +132,20 @@ export function MovePage() {
   useEffect(() => {
     if (moveAnswer === "denied") void qc.resetQueries({ queryKey: moveKeys.move(org, slug, moveId), exact: true });
   }, [moveAnswer, qc, org, slug, moveId]);
-  // What a handover answered in this view. It stays on screen whatever a
-  // later read of the move answers.
-  const [outcome, setOutcome] = useState<MoveOutcome | { kind: "published" } | null>(null);
-  // After an unconfirmed handover: no handover is offered until a read
-  // says the move is still planned.
+  // What the last action in this view answered. It stays on screen
+  // whatever a later read of the move answers, until another action ends.
+  const [outcome, setOutcome] = useState<MoveResult | null>(null);
+  // After an action that failed or could not be confirmed: nothing is
+  // offered until a read of the move says what it is now. Another attempt
+  // is offered only from that read.
   const [rereading, setRereading] = useState(false);
   const reread = () => {
     setRereading(true);
     void move.refetch().finally(() => setRereading(false));
   };
-  const onOutcome = (o: MoveOutcome | { kind: "published" }) => {
+  const onOutcome = (o: MoveResult | null) => {
     setOutcome(o);
-    if (o.kind === "unconfirmed") reread();
+    if (o && o.kind !== "published" && o.reread) reread();
   };
   const back = (
     <Link
@@ -156,7 +157,7 @@ export function MovePage() {
     </Link>
   );
 
-  const shownOutcome = outcome && outcome.kind !== "published" && <HandoverOutcome org={org} project={project.slug} outcome={outcome} />;
+  const shownOutcome = outcome && outcome.kind !== "published" && <MoveOutcomeCallout org={org} project={project.slug} outcome={outcome} />;
   if (move.isError || moveAnswer === "denied") {
     const gone = moveAnswer === "denied" || isDefinitiveDenial(move.error);
     return (
@@ -205,7 +206,13 @@ export function MovePage() {
     syncOff: installation.known && !installation.writable,
   });
   const abilities: MoveAbilities = rereading
-    ? { ...known, handover: false, handoverBlocked: known.handover ? "Reading the move again before it can be handed over…" : known.handoverBlocked }
+    ? {
+        handover: false,
+        discard: false,
+        undo: false,
+        removeEnvironment: false,
+        handoverBlocked: known.handover ? "Reading the move again before it can be handed over…" : known.handoverBlocked,
+      }
     : known;
   return (
     <div className="space-y-4" data-testid="move-page" data-state={data.state}>
@@ -216,14 +223,33 @@ export function MovePage() {
           {state && <Status tone={state.tone}>{state.label}</Status>}
           {data.allowanceId && <span className="text-xs text-muted">through an import allowance</span>}
         </div>
-        {outcome && <HandoverOutcome org={org} project={slug} move={data} outcome={outcome} />}
-        {data.state === "adopted" && (
-          <MoveAdopted org={org} project={slug} move={data} abilities={abilities} onUndone={() => setOutcome(null)} />
+        {outcome && <MoveOutcomeCallout org={org} project={slug} move={data} outcome={outcome} />}
+        {rereading && (
+          <p className="text-[13px] text-muted" data-testid="move-rereading">
+            Reading the move again before anything else is offered…
+          </p>
         )}
-        {data.state === "undone" && <MoveUndone org={org} project={slug} move={data} abilities={abilities} />}
+        {data.state === "adopted" && <MoveAdopted org={org} project={slug} move={data} abilities={abilities} onOutcome={onOutcome} />}
+        {data.state === "undone" && (
+          <MoveUndone
+            org={org}
+            project={slug}
+            move={data}
+            abilities={abilities}
+            removalRefused={outcome?.action === "remove" && outcome.kind === "refused"}
+            onOutcome={onOutcome}
+          />
+        )}
         {data.state === "invalidated" && (
           // Just invalidated by a handover here: the outcome above says why already.
-          <MoveInvalidated org={org} project={slug} move={data} abilities={abilities} explained={outcome?.kind === "changed"} />
+          <MoveInvalidated
+            org={org}
+            project={slug}
+            move={data}
+            abilities={abilities}
+            explained={outcome?.action === "handover" && outcome.kind === "changed"}
+            onOutcome={onOutcome}
+          />
         )}
         {(data.state === "discarded" || data.state === "expired") && (
           <Callout tone="neutral" title={data.state === "discarded" ? "Discarded" : "Expired"} data-testid="move-closed">

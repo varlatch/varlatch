@@ -338,16 +338,29 @@ export const AFTER_HANDOVER: string[] = [
   "A production variable someone deletes in Coolify is created again, with its build-time and runtime flags (Coolify adds a preview copy).",
 ];
 
+/** What can be done to a move from its page. */
+export type MoveAction = "handover" | "undo" | "discard" | "remove";
+
 export interface MoveOutcome {
   /**
-   * refused: an explicit refusal before anything was written, the move still
-   * planned; changed: invalidated (plan again); stale: another request moved
-   * it on; unconfirmed: the answer was lost or the server failed, so it may
-   * or may not have been handed over (read it again before anything else).
+   * refused: an explicit refusal before anything was written; changed:
+   * invalidated (plan again); stale: another request moved it on;
+   * unconfirmed: the answer was lost or the server failed, so it may or may
+   * not have happened; partial: Undo stopped, possibly part way.
    */
-  kind: "refused" | "changed" | "stale" | "unconfirmed";
+  kind: "refused" | "changed" | "stale" | "unconfirmed" | "partial";
   title: string;
   body: string;
+  /** The move is read again, and nothing is offered until that read answers. */
+  reread?: boolean;
+}
+
+/** An action's answer on a move's page: which action, and what came of it. */
+export type MoveResult = (MoveOutcome & { action: MoveAction }) | { action: "handover"; kind: "published" };
+
+/** Whether an error is a server's answer of a kind the action documents, rather than a lost answer or a failure. */
+function documented(err: unknown, codes: ReadonlySet<string>): err is VarlatchApiError {
+  return err instanceof VarlatchApiError && err.status < 500 && codes.has(err.code);
 }
 
 /**
@@ -357,9 +370,12 @@ export interface MoveOutcome {
  */
 export const HANDOVER_UNCONFIRMED: MoveOutcome = {
   kind: "unconfirmed",
+  reread: true,
   title: "The result could not be confirmed",
   body: "No clear answer came back, so the move may or may not have been handed over. It shows as Varlatch reads it now: hand it over again only if it is still planned.",
 };
+
+const CHANGED_CODES = new Set(["MOVE_CHANGED", "STATE_CHANGED"]);
 
 /** Refusals the server gives before it writes anything: the move is still planned. */
 const PRE_WRITE_REFUSALS = new Set([
@@ -380,11 +396,23 @@ const PRE_WRITE_REFUSALS = new Set([
  * confirmed. Only an explicit refusal says nothing changed.
  */
 export function handoverFailure(err: unknown, approval: string | null, member = false): MoveOutcome {
+  if (err instanceof VarlatchApiError && err.status < 500 && err.code === "RESOURCE_NOT_FOUND") {
+    // The move itself may have expired or gone: read it again before offering anything.
+    return {
+      kind: "refused",
+      title: "Nothing was handed over",
+      body: "The move was not found: it may have expired or been removed. Varlatch reads it again before offering anything.",
+      reread: true,
+    };
+  }
+  const outcome = handoverFailureWords(err, approval, member);
+  return outcome.kind === "refused" ? outcome : { ...outcome, reread: true };
+}
+
+function handoverFailureWords(err: unknown, approval: string | null, member: boolean): MoveOutcome {
   if (approval) return { kind: "refused", title: "Nothing changed", body: `${approval} The move is still planned; you can hand it over again.` };
   const again = "Nothing was created, nothing was sent to Coolify, and the move is still planned: you can try again.";
-  if (!(err instanceof VarlatchApiError) || err.status >= 500 || !(PRE_WRITE_REFUSALS.has(err.code) || err.code === "MOVE_CHANGED" || err.code === "STATE_CHANGED")) {
-    return HANDOVER_UNCONFIRMED;
-  }
+  if (!documented(err, PRE_WRITE_REFUSALS) && !documented(err, CHANGED_CODES)) return HANDOVER_UNCONFIRMED;
   const d = err.details ?? {};
   const reason = typeof d.reason === "string" ? d.reason : undefined;
   switch (err.code) {
@@ -496,4 +524,62 @@ export function moveActionFailure(err: unknown, action: "undo" | "remove" | "dis
       return "This move is not available any more.";
   }
   return err.message;
+}
+
+/** What makes running Undo again safe, as the server does it. */
+export const UNDO_AGAIN =
+  "Running Undo again is safe: an integration already revoked is not revoked again, and a Secret an earlier attempt removed is reported as already gone. Coolify is not changed either way.";
+
+const UNDO_REFUSALS = new Set(["STATE_CHANGED", "PERMISSION_DENIED", "RESOURCE_NOT_FOUND", "ORGANIZATION_FROZEN"]);
+
+/**
+ * An Undo that did not answer its report, in words. Undo revokes the
+ * integration and then removes one Secret at a time, so whatever stopped it
+ * may have come after part of it ran: nothing here says nothing changed,
+ * except a rate limit, which comes before the request is handled.
+ */
+export function undoFailure(err: unknown): MoveOutcome {
+  if (err instanceof VarlatchApiError && err.status === 429) {
+    return { kind: "refused", title: "The move was not undone", body: "The server asked to wait before trying again: nothing ran. Try Undo again in a moment." };
+  }
+  if (!documented(err, UNDO_REFUSALS)) {
+    return {
+      kind: "unconfirmed",
+      title: "The result could not be confirmed",
+      body: `No clear answer came back, so Undo may have run in full, in part, or not at all: the integration may be revoked and some Secrets removed. It shows as Varlatch reads it now. ${UNDO_AGAIN}`,
+      reread: true,
+    };
+  }
+  return {
+    kind: "partial",
+    title: "The move may not be fully undone",
+    body: `${moveActionFailure(err, "undo")} If this stopped it part way, part of it may have run: the integration may be revoked and some Secrets removed. It shows as Varlatch reads it now. ${UNDO_AGAIN}`,
+    reread: true,
+  };
+}
+
+const ONE_STEP_REFUSALS = new Set(["STATE_CHANGED", "PERMISSION_DENIED", "RESOURCE_NOT_FOUND", "ORGANIZATION_FROZEN", "RATE_LIMITED"]);
+
+/**
+ * A discard or an environment's removal that did not answer, in words. Each
+ * is one write: a refusal the server gives means it did not happen, while a
+ * lost answer or a failure may hide one that did. The move is read again
+ * either way (the removal's refusal may name what keeps the environment).
+ */
+export function oneStepFailure(err: unknown, action: "discard" | "remove"): MoveOutcome {
+  const what = action === "discard" ? "discarded" : "removed";
+  if (!documented(err, ONE_STEP_REFUSALS)) {
+    return {
+      kind: "unconfirmed",
+      title: "The result could not be confirmed",
+      body: `No clear answer came back, so the ${action === "discard" ? "move" : "environment"} may or may not have been ${what}. It shows as Varlatch reads it now.`,
+      reread: true,
+    };
+  }
+  return {
+    kind: "refused",
+    title: action === "discard" ? "The move was not discarded" : "The environment was not removed",
+    body: moveActionFailure(err, action),
+    reread: true,
+  };
 }

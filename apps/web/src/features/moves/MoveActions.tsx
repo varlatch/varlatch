@@ -1,29 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Ban, CircleCheck, Fingerprint, ShieldCheck, Trash2, Undo2 } from "lucide-react";
 import type { SyncMove, SyncMoveUndo } from "@varlatch/protocol";
-import { VarlatchApiError } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
+import { useNow } from "../../lib/time";
 import { useConfirm } from "../../components/Dialog";
 import { Badge, Button, Callout, Mono, table, cn } from "../../components/ui";
 import { useToast } from "../../components/Toast";
-import { keys } from "../projects/hooks";
+import { keys, useProjectContext } from "../projects/hooks";
 import { projectPermissionsKey } from "../security-controls/keys";
 import { approvalOutcomeMessage } from "../security-controls/approval";
 import { AudienceTable } from "./AllowanceList";
 import {
   AFTER_HANDOVER,
   LAST_OUTCOME_TEXT,
+  allowanceState,
   audienceSummary,
   handoverFailure,
   invalidReasonText,
-  moveActionFailure,
   moveKeys,
+  oneStepFailure,
   undoCounts,
+  undoFailure,
   undoItemText,
-  type MoveOutcome,
+  type MoveResult,
 } from "./model";
 
 /** What the caller may do with a move, as far as the dashboard can tell; the server decides. */
@@ -39,13 +40,21 @@ export interface MoveAbilities {
 /** A report the session keeps for an undone move, with whether its environment was removed since. */
 export type KeptUndoReport = SyncMoveUndo & { environmentRemoved?: boolean };
 
-/** After a write: the move as it is now everywhere it shows, and what the write created or removed. */
+/**
+ * After a write: the move as it is now everywhere it shows, and what the
+ * write created or removed. With a move, the write's answer becomes the
+ * move: a read still out, which started before the write, is cancelled
+ * first, so it cannot put the earlier state back. "kept": the move stays as
+ * shown, and the page reads it again itself when it must.
+ */
 function useMoveRefresh(org: string, project: string, moveId: string) {
   const qc = useQueryClient();
-  /** With a move: it is the move now. "kept": the caller reads it again itself, or it stays as shown. Otherwise it is read again. */
-  return (move?: SyncMove | "kept") => {
-    if (move && move !== "kept") qc.setQueryData(moveKeys.move(org, project, moveId), move);
-    else if (!move) void qc.invalidateQueries({ queryKey: moveKeys.move(org, project, moveId) });
+  return async (move: SyncMove | "kept") => {
+    if (move !== "kept") {
+      const key = moveKeys.move(org, project, moveId);
+      await qc.cancelQueries({ queryKey: key, exact: true });
+      qc.setQueryData(key, move);
+    }
     void qc.invalidateQueries({ queryKey: moveKeys.list(org, project) });
     void qc.invalidateQueries({ queryKey: keys.environments(org, project) });
     void qc.invalidateQueries({ queryKey: keys.orgSyncTargets(org) });
@@ -80,9 +89,10 @@ export function MoveReview({
   abilities: MoveAbilities;
   /** The allowance's audience by identity shows only with confirmed organization-wide access. */
   showIdentities: boolean;
-  onOutcome: (outcome: MoveOutcome | { kind: "published" }) => void;
+  onOutcome: (outcome: MoveResult | null) => void;
 }) {
   const { api } = useSession();
+  const now = useNow(15_000);
   const refresh = useMoveRefresh(org, project, move.id ?? "");
   const member = Boolean(move.allowanceId);
   // A member's move: the audience the admin approved, from the project's allowances.
@@ -94,21 +104,23 @@ export function MoveReview({
   });
   const allowance = member ? allowances.data?.items.find((a) => a.id === move.allowanceId) : undefined;
   const identities = showIdentities ? (allowance?.audience.identities ?? []) : [];
+  // A member's allowance known to be closed (used, revoked or expired): the
+  // handover would be refused, so it is not offered; discarding still is.
+  const closed = allowance ? allowanceState(allowance, now) : "open";
+  const allowanceClosed = closed !== "open" ? CLOSED_ALLOWANCE[closed] : null;
   const handover = useMutation({
     mutationFn: () => api.handoverMove(org, project, move.id ?? ""),
-    onSuccess: (moved) => {
-      refresh(moved);
+    onSuccess: async (moved) => {
+      await refresh(moved);
       // A member's allowance is used now.
       if (member) void allowances.refetch();
-      onOutcome({ kind: "published" });
+      onOutcome({ action: "handover", kind: "published" });
     },
     onError: (err) => {
-      const outcome = handoverFailure(err, approvalOutcomeMessage(err), member);
-      // Invalidated, or moved on by another request: read it again. Not
-      // confirmed: the page reads it again before offering anything.
-      if (outcome.kind === "changed" || outcome.kind === "stale") refresh();
-      else if (outcome.kind === "unconfirmed") refresh("kept");
-      onOutcome(outcome);
+      // The page reads the move again whenever the outcome says so.
+      void refresh("kept");
+      if (member) void allowances.refetch();
+      onOutcome({ ...handoverFailure(err, approvalOutcomeMessage(err), member), action: "handover" });
     },
   });
   const options = move.options;
@@ -188,7 +200,14 @@ export function MoveReview({
         move must be planned again. Coolify is never written by the handover.
       </Callout>
 
-      {abilities.handover ? (
+      {abilities.handover && allowanceClosed ? (
+        <>
+          <p className="text-[13px] text-muted" data-testid="move-allowance-closed">
+            {allowanceClosed}
+          </p>
+          {abilities.discard && <DiscardButton org={org} project={project} move={move} onOutcome={onOutcome} />}
+        </>
+      ) : abilities.handover ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="primary"
@@ -199,7 +218,7 @@ export function MoveReview({
           >
             Approve and hand over
           </Button>
-          {abilities.discard && <DiscardButton org={org} project={project} move={move} disabled={handover.isPending} />}
+          {abilities.discard && <DiscardButton org={org} project={project} move={move} disabled={handover.isPending} onOutcome={onOutcome} />}
         </div>
       ) : (
         <>
@@ -208,15 +227,22 @@ export function MoveReview({
               {abilities.handoverBlocked}
             </p>
           )}
-          {abilities.discard && <DiscardButton org={org} project={project} move={move} />}
+          {abilities.discard && <DiscardButton org={org} project={project} move={move} onOutcome={onOutcome} />}
         </>
       )}
     </section>
   );
 }
 
-/** What a handover answered, in this session: published, refused (still planned), or invalidated. */
-export function HandoverOutcome({
+/** Why a member's move cannot be handed over with its allowance, in words. */
+const CLOSED_ALLOWANCE: Record<"consumed" | "revoked" | "expired", string> = {
+  consumed: "The import allowance this move was planned with was used already, so it cannot be handed over. Ask an admin for a new allowance and plan again; you can discard this plan.",
+  revoked: "An admin revoked the import allowance this move was planned with, so it cannot be handed over. Ask an admin for a new allowance and plan again; you can discard this plan.",
+  expired: "The import allowance this move was planned with expired, so it cannot be handed over. Ask an admin for a new allowance and plan again; you can discard this plan.",
+};
+
+/** What an action answered on this page: a handover published, or an action refused, invalidated, or not confirmed. */
+export function MoveOutcomeCallout({
   org,
   project,
   move,
@@ -226,7 +252,7 @@ export function HandoverOutcome({
   project: string;
   /** The move as read now; absent when it could not be read, which a failed outcome does not need. */
   move?: SyncMove | undefined;
-  outcome: MoveOutcome | { kind: "published" };
+  outcome: MoveResult;
 }) {
   if (outcome.kind === "published") {
     if (!move) return null;
@@ -239,7 +265,7 @@ export function HandoverOutcome({
     );
   }
   return (
-    <Callout tone={outcome.kind === "refused" ? "danger" : "warn"} title={outcome.title} data-testid={`handover-${outcome.kind}`} role="alert">
+    <Callout tone={outcome.kind === "refused" ? "danger" : "warn"} title={outcome.title} data-testid={`${outcome.action}-${outcome.kind}`} role="alert">
       {outcome.body}
       {outcome.kind === "changed" && (
         <>
@@ -274,24 +300,36 @@ function MovedInLinks({ org, project, move }: { org: string; project: string; mo
 }
 
 /** A handed-over move: where it went, and Undo. */
-export function MoveAdopted({ org, project, move, abilities, onUndone }: { org: string; project: string; move: SyncMove; abilities: MoveAbilities; onUndone: () => void }) {
+export function MoveAdopted({
+  org,
+  project,
+  move,
+  abilities,
+  onOutcome,
+}: {
+  org: string;
+  project: string;
+  move: SyncMove;
+  abilities: MoveAbilities;
+  onOutcome: (outcome: MoveResult | null) => void;
+}) {
   const { api } = useSession();
   const qc = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
   const refresh = useMoveRefresh(org, project, move.id ?? "");
-  const [failure, setFailure] = useState<string | null>(null);
   const undo = useMutation({
     mutationFn: () => api.undoMove(org, project, move.id ?? ""),
-    onSuccess: (report) => {
+    onSuccess: async (report) => {
       qc.setQueryData<KeptUndoReport>(moveKeys.undoReport(org, project, move.id ?? ""), report);
-      refresh(report.move);
+      await refresh(report.move);
       toast.success("Move undone", { description: `${move.environmentName}: the integration is revoked` });
-      onUndone();
+      onOutcome(null);
     },
     onError: (err) => {
-      setFailure(moveActionFailure(err, "undo"));
-      refresh();
+      // Part of it may have run: the page reads the move again.
+      void refresh("kept");
+      onOutcome({ ...undoFailure(err), action: "undo" });
     },
   });
   const askUndo = async () => {
@@ -309,10 +347,7 @@ export function MoveAdopted({ org, project, move, abilities, onUndone }: { org: 
         { text: "Does not bring back what Coolify held before, if a push changed it since the move." },
       ],
     });
-    if (ok) {
-      setFailure(null);
-      undo.mutate();
-    }
+    if (ok) undo.mutate();
   };
   return (
     <div className="space-y-3" data-testid="move-adopted">
@@ -326,45 +361,54 @@ export function MoveAdopted({ org, project, move, abilities, onUndone }: { org: 
           Undo the move…
         </Button>
       )}
-      {failure && (
-        <Callout tone="danger" title="The move was not undone" data-testid="move-undo-error" role="alert">
-          {failure}
-        </Callout>
-      )}
     </div>
   );
 }
 
 /** An undone move: the report Undo answered in this session, and removing the environment it created. */
-export function MoveUndone({ org, project, move, abilities }: { org: string; project: string; move: SyncMove; abilities: MoveAbilities }) {
+export function MoveUndone({
+  org,
+  project,
+  move,
+  abilities,
+  removalRefused,
+  onOutcome,
+}: {
+  org: string;
+  project: string;
+  move: SyncMove;
+  abilities: MoveAbilities;
+  /** The last removal here was refused: what keeps the environment can go away, so it can be checked again. */
+  removalRefused: boolean;
+  onOutcome: (outcome: MoveResult | null) => void;
+}) {
   const { api } = useSession();
+  const { environments } = useProjectContext();
   const qc = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
   const refresh = useMoveRefresh(org, project, move.id ?? "");
   const reportKey = moveKeys.undoReport(org, project, move.id ?? "");
   const report = useQuery<KeptUndoReport | null>({ queryKey: reportKey, queryFn: () => null, enabled: false, staleTime: Infinity, gcTime: Infinity }).data ?? null;
-  const [failure, setFailure] = useState<string | null>(null);
   const remove = useMutation({
     mutationFn: () => api.removeMoveEnvironment(org, project, move.id ?? ""),
-    onSuccess: () => {
+    onSuccess: async () => {
       qc.setQueryData<KeptUndoReport | null>(reportKey, (r) => (r ? { ...r, environmentRemovable: false, environmentRemoved: true } : r));
       // The move stays as it is (undone); its record may end with the environment, so it is not read again.
-      refresh(move);
+      await refresh(move);
       toast.success("Environment removed", { description: move.environmentName });
+      onOutcome(null);
     },
     onError: (err) => {
-      setFailure(moveActionFailure(err, "remove"));
-      if (err instanceof VarlatchApiError && err.code === "STATE_CHANGED") {
-        // Kept for a reason the server named, or the move moved on: not removable from here any more.
-        qc.setQueryData<KeptUndoReport | null>(reportKey, (r) => (r ? { ...r, environmentRemovable: false } : r));
-        refresh();
-      } else {
-        // Anything else may pass on a retry, which the server checks again.
-        refresh("kept");
-      }
+      // Refused or not confirmed: the page reads the move again, and the
+      // environments are read again. The offer stays while the move is
+      // undone and its environment is there: the server checks each attempt.
+      void refresh("kept");
+      onOutcome({ ...oneStepFailure(err, "remove"), action: "remove" });
     },
   });
+  // The environment the move created, while this project still lists it.
+  const environmentThere = environments.some((e) => e.id === move.environmentId);
   const askRemove = async () => {
     const ok = await confirm({
       title: `Remove the environment ${move.environmentName}?`,
@@ -373,10 +417,7 @@ export function MoveUndone({ org, project, move, abilities }: { org: string; pro
       description:
         "It holds nothing but what the move wrote. This is checked again as it is removed: anything written to it since keeps it. Nothing is sent to Coolify.",
     });
-    if (ok) {
-      setFailure(null);
-      remove.mutate();
-    }
+    if (ok) remove.mutate();
   };
   return (
     <div className="space-y-3" data-testid="move-undone">
@@ -385,23 +426,22 @@ export function MoveUndone({ org, project, move, abilities }: { org: string; pro
         {!report && " The report of what Undo removed and kept shows only right after the Undo; the audit log records it."}
       </Callout>
       {report && <UndoReport report={report} />}
-      {report?.environmentRemoved && (
+      {report && (report.environmentRemoved || !environmentThere) && (
         <p className="text-[13px] text-muted" data-testid="move-environment-removed">
-          The environment <span className="font-mono">{move.environmentName}</span> was removed.
+          The environment <span className="font-mono">{move.environmentName}</span> {report.environmentRemoved ? "was removed" : "is gone"}.
         </p>
       )}
-      {report?.environmentRemovable && abilities.removeEnvironment && (
+      {report?.environmentRemovable && !report.environmentRemoved && environmentThere && abilities.removeEnvironment && (
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="danger" icon={<Trash2 size={15} />} data-testid="move-remove-environment" loading={remove.isPending} onClick={() => void askRemove()}>
-            Remove the environment…
+            {removalRefused ? "Check again and remove…" : "Remove the environment…"}
           </Button>
-          <span className="text-xs text-muted">It holds nothing but what the move wrote.</span>
+          <span className="text-xs text-muted">
+            {removalRefused
+              ? "The server checks again what keeps it, and removes it only when it holds nothing but what the move wrote."
+              : "It holds nothing but what the move wrote."}
+          </span>
         </div>
-      )}
-      {failure && (
-        <Callout tone="danger" title="The environment was not removed" data-testid="move-remove-error" role="alert">
-          {failure}
-        </Callout>
       )}
     </div>
   );
@@ -464,6 +504,7 @@ export function MoveInvalidated({
   move,
   abilities,
   explained = false,
+  onOutcome,
 }: {
   org: string;
   project: string;
@@ -471,6 +512,7 @@ export function MoveInvalidated({
   abilities: MoveAbilities;
   /** The handover that invalidated it answered in this view, which said why. */
   explained?: boolean;
+  onOutcome: (outcome: MoveResult | null) => void;
 }) {
   return (
     <div className="space-y-3" data-testid="move-invalidated">
@@ -483,27 +525,39 @@ export function MoveInvalidated({
           .
         </Callout>
       )}
-      {abilities.discard && <DiscardButton org={org} project={project} move={move} />}
+      {abilities.discard && <DiscardButton org={org} project={project} move={move} onOutcome={onOutcome} />}
     </div>
   );
 }
 
 /** Discard a move that was not handed over, after a confirm. */
-function DiscardButton({ org, project, move, disabled = false }: { org: string; project: string; move: SyncMove; disabled?: boolean }) {
+function DiscardButton({
+  org,
+  project,
+  move,
+  disabled = false,
+  onOutcome,
+}: {
+  org: string;
+  project: string;
+  move: SyncMove;
+  disabled?: boolean;
+  onOutcome: (outcome: MoveResult | null) => void;
+}) {
   const { api } = useSession();
   const confirm = useConfirm();
   const toast = useToast();
   const refresh = useMoveRefresh(org, project, move.id ?? "");
-  const [failure, setFailure] = useState<string | null>(null);
   const discard = useMutation({
     mutationFn: () => api.discardMove(org, project, move.id ?? ""),
-    onSuccess: (discarded) => {
-      refresh(discarded);
+    onSuccess: async (discarded) => {
+      await refresh(discarded);
       toast.success("Move discarded", { description: move.environmentName });
+      onOutcome(null);
     },
     onError: (err) => {
-      setFailure(moveActionFailure(err, "discard"));
-      refresh();
+      void refresh("kept");
+      onOutcome({ ...oneStepFailure(err, "discard"), action: "discard" });
     },
   });
   const ask = async () => {
@@ -513,21 +567,11 @@ function DiscardButton({ org, project, move, disabled = false }: { org: string; 
       confirmLabel: "Discard",
       description: "What it staged is dropped, and it can no longer be handed over. No environment was created, and Coolify is not changed.",
     });
-    if (ok) {
-      setFailure(null);
-      discard.mutate();
-    }
+    if (ok) discard.mutate();
   };
   return (
-    <>
-      <Button variant="secondary" icon={<Ban size={15} />} data-testid="move-discard" loading={discard.isPending} disabled={disabled} onClick={() => void ask()}>
-        Discard…
-      </Button>
-      {failure && (
-        <Callout tone="danger" title="The move was not discarded" className="basis-full" data-testid="move-discard-error" role="alert">
-          {failure}
-        </Callout>
-      )}
-    </>
+    <Button variant="secondary" icon={<Ban size={15} />} data-testid="move-discard" loading={discard.isPending} disabled={disabled} onClick={() => void ask()}>
+      Discard…
+    </Button>
   );
 }

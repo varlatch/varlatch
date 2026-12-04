@@ -279,11 +279,14 @@ fixes.
   hands it over. The three outcomes read plainly: refused (nothing
   changed, the move is still planned, try again), no longer valid (the
   reason in words; plan again), or moved in, with links to the new
-  environment and its integration. When no clear answer comes back, the
-  page says the result could not be confirmed and reads the move again
-  before it offers the handover again. A planned or no longer valid move can
-  be discarded, after a confirmation, also while the organization is
-  frozen.
+  environment and its integration. A move that was not found is not
+  called still planned. When no clear answer comes back, the page says the
+  result could not be confirmed. After any failed or unconfirmed action
+  (handover, Undo, discard, removal) the page reads the move again and
+  offers nothing until that read says what the move is now. A member's move
+  whose import allowance was used, revoked or expired says so and offers no
+  handover. A planned or no longer valid move can be discarded, after a
+  confirmation, also while the organization is frozen.
 - Undo, on a moved-in move: a confirmation first says what it does
   (revokes the integration, removes only the moved Secrets nobody changed
   and no other integration could push) and does not do (never deletes or
@@ -295,7 +298,12 @@ fixes.
   nothing but what the move wrote, "Remove the environment" offers to
   remove it, after its own confirmation; a refusal names what keeps it (a
   value, another integration, a derived environment, a capability, an
-  OAuth connection, an entry link or the contract).
+  OAuth connection, an entry link or the contract), and "Check again and
+  remove" asks the server again while the environment is there. An Undo
+  that stopped or gave no clear answer says part of it may have run, and
+  that running it again is safe: an integration already revoked is not
+  revoked again, and a Secret an earlier attempt removed is reported as
+  already gone.
 - A project's Integrations tab lists its moves, newest first, a page at a
   time, with each one's state (planned, no longer valid with the reason,
   moved in, undone, discarded, expired), and links each to its page. An
