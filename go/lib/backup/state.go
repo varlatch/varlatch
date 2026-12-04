@@ -378,7 +378,7 @@ func ReadStatusAt(dir string, now time.Time, life Lifecycle, destination string)
 		}
 	}
 	if remote != nil && !remote.Delivery.RemoteVerification.passed() {
-		warnings = append(warnings, fmt.Sprintf("Remote copy of %s failed retrieval and verification", remote.ArchiveID))
+		warnings = append(warnings, fmt.Sprintf("Remote copy of %s failed its remote check", remote.ArchiveID))
 	} else if delivered && remote == nil {
 		warnings = append(warnings, NoRemoteCheckYet)
 	} else if delivered && now.Sub(at(remote.Delivery.RemoteVerification.CheckedAt)) >= remoteVerificationMaxAge {

@@ -230,10 +230,31 @@ the container's, and the host command would act on the host's view of them.
 Run the container's own `varlatchd admin` with `docker exec` instead.
 
 By default, `verify-remote` checks the newest archive of the live database
-delivered to the configured destination. Pass `--archive <id>` to check a
-specific archive, and `--json` for structured output. An archive delivered to
-another destination than the configured one is refused before anything is
-asked or downloaded, naming both destinations.
+delivered to the configured destination that this release can restore. Pass
+`--archive <id>` to check a specific archive, and `--json` for structured
+output. An archive delivered to another destination than the configured one
+is refused before anything is downloaded, naming both destinations.
+
+**After an upgrade that changes the database schema**, run the remote check
+after the next backup. The archives made before the upgrade hold the older
+schema. This release does not restore them; the release that made them
+does. So `verify-remote` does not check them:
+
+- Without `--archive`, it skips them. When no other archive was delivered
+  yet, it refuses before any download with "No delivered archive this
+  release can check yet", names the newest archive and the release that
+  made it, and exits non-zero.
+- With `--archive` naming such an archive, it refuses the same way and says
+  a newer archive is needed.
+- When the data directory cannot tell before the download (for example,
+  after a rollback, or when the host clock read earlier than the upgrade),
+  the check downloads the copy, finds the schema, and says this release
+  cannot check it.
+
+None of these is a failure of the copy: nothing is recorded, the archive
+keeps its earlier result, and no failed remote check is reported. A copy
+that does not open or does not match the Root KEK is still recorded as a
+failed check. The next backup is made by this release; check that one.
 
 Ways to give the read key for that single check:
 
@@ -288,10 +309,12 @@ What the check found out about the copy is recorded in the archive's status
 record, so `backup status`, the dashboard and `varlatch doctor` report it: a
 pass, a copy that failed a check (integrity, compatibility, Root KEK match,
 or another archive under its name), or a copy that is not at the
-destination (404). What says nothing about the copy is **not** recorded, and
+destination (404). A failed check shows as "Remote copy of <id> failed its
+remote check". What says nothing about the copy is **not** recorded, and
 the command fails with a non-zero exit and the reason: a key the destination
 refuses ("the key cannot read the bucket"), a network or destination error,
-too little free space, or an interrupted check. The archive then keeps the
+too little free space, an interrupted check, or an archive of a database
+schema this release does not restore. The archive then keeps the
 result it had (unchecked, if it was never checked).
 
 While archives of the live database have been delivered to the configured

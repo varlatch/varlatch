@@ -118,6 +118,18 @@ fixes.
   passes them. `varlatchd admin move-facts` also reports the running
   ingress and HTTPS listener, and it and `varlatchd admin config check`
   report `publicUrlChangedGuard`.
+- `varlatchd admin backup verify-remote` no longer records a false failure
+  after an upgrade that changed the database schema. Archives made before
+  the upgrade hold the older schema, which this release does not restore,
+  so a check of one failed on compatibility although the copy was fine.
+  Now the default archive is the newest delivered one this release can
+  restore. With none yet, or with `--archive` naming an older one, the
+  command refuses before any download, says why, and exits non-zero. When
+  only the downloaded copy shows the older schema, the command says this
+  release cannot check it. In every case nothing is recorded. After a
+  schema upgrade, run the remote check after the next backup. The status
+  warning for a failed remote check now reads "Remote copy of <id> failed
+  its remote check".
 
 ### CLI
 

@@ -208,6 +208,48 @@ func ReadLifecycle(ctx context.Context, db query.DBTX) (backup.Lifecycle, error)
 	return life, nil
 }
 
+// liveSchema is the live database's schema record: its version, and when
+// it last changed (a schema upgrade). Without a database it is the zero
+// liveSchema, which judges no archive older.
+type liveSchema struct {
+	version   int64
+	updatedAt time.Time
+}
+
+func (s *Service) liveSchema(ctx context.Context) (liveSchema, error) {
+	var l liveSchema
+	if s.o.Store == nil {
+		return l, nil
+	}
+	var updated int64
+	if err := s.o.Store.Reader().QueryRowContext(ctx, "SELECT version, updated_at FROM schema_version").Scan(&l.version, &updated); err != nil {
+		return l, fmt.Errorf("backup: the database's schema_version: %w", err)
+	}
+	l.updatedAt = time.UnixMicro(updated).UTC()
+	return l, nil
+}
+
+// older is whether the archive r is surely of an older schema than this
+// release restores, judged from what is here, before anything is fetched:
+// it was made by another release before the live database's schema last
+// changed, and that change brought the database to this release's own
+// schema. Every archive of the lifecycle made before that upgrade holds an
+// older schema (an upgrade only raises it, and the archives before it share
+// the live database's history), and this release restores neither an older
+// schema nor one older than its own. An archive this release made is never
+// older: it runs only on a database it opens, which its archives are of. A
+// clock that reads earlier than the upgrade says nothing, and neither does
+// a live database of a newer schema (after a rollback), whose older
+// archives may be of this release's schema: the check then judges the
+// downloaded copy itself.
+func (l liveSchema) older(r backup.StatusRecord, now time.Time) bool {
+	if l.updatedAt.IsZero() || r.Release == buildinfo.Version || l.version != db.SchemaVersion || now.Before(l.updatedAt) {
+		return false
+	}
+	created, err := time.Parse(time.RFC3339Nano, r.CreatedAt)
+	return err == nil && created.Before(l.updatedAt)
+}
+
 // StatusJSON is Status as JSON, for getInstallationBackups.
 func (s *Service) StatusJSON() ([]byte, error) {
 	st, err := s.Status()
@@ -297,6 +339,29 @@ type WrongDestinationError struct {
 
 func (e *WrongDestinationError) Error() string {
 	return fmt.Sprintf("the archive %s was delivered to the destination %q, but the configured destination is %q: its copy cannot be checked there; nothing was recorded", e.ArchiveID, e.Delivered, e.Configured)
+}
+
+// OtherSchemaError refuses a remote check of an archive whose database
+// schema this release does not restore: one made before the database's
+// last schema upgrade. The release that made it restores it, so it says
+// nothing against the copy, and nothing is recorded. Default is that the
+// archive was the newest delivered one, picked because none was given.
+// Schema is the archive's schema when the check read it from the
+// downloaded copy (0 when it was refused before any download).
+type OtherSchemaError struct {
+	ArchiveID, Release string
+	Schema             int64
+	Default            bool
+}
+
+func (e *OtherSchemaError) Error() string {
+	switch {
+	case e.Default:
+		return fmt.Sprintf("No delivered archive this release can check yet: the newest, %s, was made by %s before this database's last schema upgrade, and this release (%s) does not restore it. Run the check after the next backup; nothing was downloaded or recorded", e.ArchiveID, e.Release, buildinfo.Version)
+	case e.Schema > 0:
+		return fmt.Sprintf("The archive %s's remote copy holds database schema %d, which this release (%s, schema %d) does not restore: this release cannot check it. The release that made it (%s) can; or check an archive made since the schema upgrade (the next backup makes one). Nothing was recorded", e.ArchiveID, e.Schema, buildinfo.Version, db.SchemaVersion, e.Release)
+	}
+	return fmt.Sprintf("The archive %s was made by %s before this database's last schema upgrade, and this release (%s) does not restore it: a newer archive is needed. Check one made since the upgrade (the next backup makes one); nothing was downloaded or recorded", e.ArchiveID, e.Release, buildinfo.Version)
 }
 
 func size(n int64) string {
@@ -741,14 +806,32 @@ func (s *Service) manifest(ctx context.Context, id, createdAt string, meta metad
 // database, as opened. The TypeScript server's archives are converted by
 // step 7, not restored.
 func Compatible(ctx context.Context, m backup.Manifest, database string) bool {
+	ok, _ := compatibility(ctx, m, database)
+	return ok
+}
+
+// compatibility is Compatible, and, when it is false only because the
+// archive's schema is one this release does not open (the archive is of
+// this API major, and its database of the schema its manifest names), that
+// schema: the release that made it restores it.
+func compatibility(ctx context.Context, m backup.Manifest, database string) (bool, int64) {
 	r, err := m.GoRelease()
 	if err != nil || r.APIMajor != APIMajor {
-		return false
+		return false, 0
 	}
 	version, compatibleFrom, err := schemaOf(ctx, database)
 	if err != nil || version != int64(r.DatabaseSchema) {
-		return false
+		return false, 0
 	}
+	if opens(version, compatibleFrom) {
+		return true, 0
+	}
+	return false, version
+}
+
+// opens is whether this release opens a database of the schema version
+// (compatible from compatibleFrom), as startup does.
+func opens(version, compatibleFrom int64) bool {
 	return version == db.SchemaVersion || version > db.SchemaVersion && compatibleFrom <= db.SchemaVersion
 }
 
@@ -787,15 +870,18 @@ func schemaOf(ctx context.Context, path string) (version, compatibleFrom int64, 
 // commits wait for. VerifyRemote's is asked for, and is the copy
 // `varlatch migrate --finish` trusts when it discards the database.
 func (s *Service) verify(ctx context.Context, id, archive string, bek backup.BEK, scratch string, keys *backup.KeyCache, writes bool) (backup.Verification, error) {
-	return s.verifyIn(ctx, id, archive, bek, scratch, keys, writes, nil)
+	v, _, err := s.verifyIn(ctx, id, archive, bek, scratch, keys, writes, nil)
+	return v, err
 }
 
 // verifyIn is verify within budget, when it is not nil: the opening stops
 // before it unpacks what the data directory has no room for, and once
 // what it wrote passes the budget; either is returned as an error, never
-// judged as the archive's.
-func (s *Service) verifyIn(ctx context.Context, id, archive string, bek backup.BEK, scratch string, keys *backup.KeyCache, writes bool, budget *remoteBudget) (backup.Verification, error) {
-	v := backup.Verification{TargetRelease: buildinfo.Version}
+// judged as the archive's. otherSchema is the archive's schema when
+// compatibility failed only because this release does not open that
+// schema (compatibility), else 0.
+func (s *Service) verifyIn(ctx context.Context, id, archive string, bek backup.BEK, scratch string, keys *backup.KeyCache, writes bool, budget *remoteBudget) (v backup.Verification, otherSchema int64, err error) {
+	v = backup.Verification{TargetRelease: buildinfo.Version}
 	// Every check of an unpaced Open, paced like the sealing, with the key
 	// the sealing derived.
 	opts := backup.OpenOptions{Keys: keys, Pace: s.pace(ctx, time.Now())}
@@ -814,9 +900,9 @@ func (s *Service) verifyIn(ctx context.Context, id, archive string, bek backup.B
 	o, err := backup.OpenWith(archive, bek, scratch, opts)
 	if err != nil && (ctx.Err() != nil || localFailure(err)) {
 		if ctx.Err() != nil {
-			return v, ctx.Err()
+			return v, 0, ctx.Err()
 		}
-		return v, err
+		return v, 0, err
 	}
 	if err != nil {
 		s.o.Log.Warn("backup: the archive does not open", "archive", archive, "error", err)
@@ -850,7 +936,7 @@ func (s *Service) verifyIn(ctx context.Context, id, archive string, bek backup.B
 		}
 		// This release restores it: its schema, then, asked to, a restore's
 		// own writes, made in the copy unpacked here, which is thrown away.
-		v.Compatibility = Compatible(ctx, o.Manifest, o.Path(backup.ComponentDatabase))
+		v.Compatibility, otherSchema = compatibility(ctx, o.Manifest, o.Path(backup.ComponentDatabase))
 		if writes && v.Compatibility && v.Integrity {
 			var err error
 			if budget != nil {
@@ -860,9 +946,9 @@ func (s *Service) verifyIn(ctx context.Context, id, archive string, bek backup.B
 				if localFailure(err) || ctx.Err() != nil {
 					_ = o.Close()
 					if ctx.Err() != nil {
-						return v, ctx.Err()
+						return v, 0, ctx.Err()
 					}
-					return v, err
+					return v, 0, err
 				}
 			} else {
 				err = reconcile(ctx, o, verifyKey, s.o.Now())
@@ -878,10 +964,10 @@ func (s *Service) verifyIn(ctx context.Context, id, archive string, bek backup.B
 	// A remote check stopped meanwhile says nothing of the copy: a check
 	// that failed because it was stopped is not a failed check.
 	if budget != nil && ctx.Err() != nil {
-		return v, ctx.Err()
+		return v, 0, ctx.Err()
 	}
 	v.CheckedAt = iso(s.o.Now())
-	return v, nil
+	return v, otherSchema, nil
 }
 
 // reconcile runs a restore's writes (do) in the unpacked copy within the
@@ -1173,10 +1259,13 @@ func (s *Service) VerifyRemote(ctx context.Context, id string) (backup.Verificat
 // what the copy turned out to be: checked, wrong, or not there. What says
 // nothing of the copy is not recorded, and the archive keeps its earlier
 // remote verification: a key the destination refuses, a network or
-// destination failure, no room on this host, a stop. An archive delivered
-// to another destination is refused before anything is fetched. It runs as
-// its own admitted work under maintenance admission, holds the backup lock,
-// and ends within RemoteVerifyTimeout or when ctx ends.
+// destination failure, no room on this host, a stop, a copy of a schema
+// this release does not restore (OtherSchemaError). An archive delivered
+// to another destination is refused before anything is fetched, and so is
+// one made before the database's last schema upgrade (liveSchema.older);
+// the default archive is the newest delivered one this release restores.
+// It runs as its own admitted work under maintenance admission, holds the
+// backup lock, and ends within RemoteVerifyTimeout or when ctx ends.
 func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readKey *backup.ReadKey) (RemoteResult, error) {
 	if !s.HasDestination() {
 		return RemoteResult{}, ErrNoDestination
@@ -1207,16 +1296,34 @@ func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readKey *back
 	if err != nil {
 		return RemoteResult{}, err
 	}
+	schema, err := s.liveSchema(ctx)
+	if err != nil {
+		return RemoteResult{}, err
+	}
 	var record *backup.StatusRecord
 	if id == "" {
+		// The newest delivered archive this release restores: one made
+		// before the last schema upgrade is skipped, and with only such
+		// archives there is nothing this release can check yet.
 		live := life.At(s.o.Now())
+		var older *backup.StatusRecord
 		for i := range st.Archives { // newest first
 			a := &st.Archives[i]
-			if live.Holds(*a) && a.Delivery != nil && a.Delivery.Destination == configured {
-				record = a
-				id = record.ArchiveID
-				break
+			if !live.Holds(*a) || a.Delivery == nil || a.Delivery.Destination != configured {
+				continue
 			}
+			if schema.older(*a, s.o.Now()) {
+				if older == nil {
+					older = a
+				}
+				continue
+			}
+			record = a
+			id = record.ArchiveID
+			break
+		}
+		if record == nil && older != nil {
+			return RemoteResult{}, &OtherSchemaError{ArchiveID: older.ArchiveID, Release: older.Release, Default: true}
 		}
 		if record == nil {
 			return RemoteResult{}, ErrNoDeliveredArchive
@@ -1233,6 +1340,9 @@ func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readKey *back
 		}
 		if record.Delivery.Destination != configured {
 			return RemoteResult{}, &WrongDestinationError{ArchiveID: id, Delivered: record.Delivery.Destination, Configured: configured}
+		}
+		if schema.older(*record, s.o.Now()) {
+			return RemoteResult{}, &OtherSchemaError{ArchiveID: id, Release: record.Release}
 		}
 	}
 	bek, err := s.bek()
@@ -1316,9 +1426,16 @@ func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readKey *back
 	if fi, err := os.Stat(downloaded); err == nil {
 		budget.used = fi.Size()
 	}
-	v, err := s.verifyIn(ctx, id, downloaded, bek, work, &backup.KeyCache{}, true, budget)
+	v, otherSchema, err := s.verifyIn(ctx, id, downloaded, bek, work, &backup.KeyCache{}, true, budget)
 	if err != nil {
 		return RemoteResult{}, err
+	}
+	// A whole copy of the right keys, of a schema this release does not
+	// restore (what was here could not tell before the download): the
+	// release that made it restores it, so this is no failure of the copy,
+	// and nothing is recorded.
+	if otherSchema != 0 && v.Integrity && v.KeyMatch {
+		return RemoteResult{}, &OtherSchemaError{ArchiveID: id, Release: record.Release, Schema: otherSchema}
 	}
 	// A failed check is an answer, as VerifyRemote's: res.Passed says it.
 	return save(v, nil)

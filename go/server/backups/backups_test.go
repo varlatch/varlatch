@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -921,7 +922,7 @@ func TestVerifyRemote(t *testing.T) {
 	if v, err := s.VerifyRemote(context.Background(), newer.ArchiveID); err != nil || v.Integrity || v.Compatibility || v.KeyMatch {
 		t.Errorf("an older archive at the new one's key: %+v %v", v, err)
 	}
-	if st, _ := s.Status(); !slices.Contains(st.Warnings, "Remote copy of "+newer.ArchiveID+" failed retrieval and verification") {
+	if st, _ := s.Status(); !slices.Contains(st.Warnings, "Remote copy of "+newer.ArchiveID+" failed its remote check") {
 		t.Errorf("the status after it: %q", st.Warnings)
 	}
 	fake.mu.Lock()
@@ -1129,7 +1130,7 @@ func TestVerifyRemoteWithReadKeyAndGuards(t *testing.T) {
 	if rres, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readCreds); err == nil || !strings.Contains(err.Error(), "NoSuchKey") || !rres.Recorded || rres.Passed() {
 		t.Fatalf("404 retrieval: %+v %v", rres, err)
 	}
-	if st, _ := s.Status(); !slices.Contains(st.Warnings, "Remote copy of "+up.ArchiveID+" failed retrieval and verification") {
+	if st, _ := s.Status(); !slices.Contains(st.Warnings, "Remote copy of "+up.ArchiveID+" failed its remote check") {
 		t.Errorf("status after 404: %q", st.Warnings)
 	}
 	fake.mu.Lock()
@@ -1329,6 +1330,203 @@ func recordOf(t *testing.T, f *fixture, id string) backup.StatusRecord {
 	return backup.StatusRecord{}
 }
 
+// olderSchemaCopy makes the delivered archive id one an older release
+// (0.55.0) made at an older schema: its copy in the bucket holds that
+// schema (database and manifest), and its record names that release. With
+// upgraded, the live database's schema record says it was upgraded since
+// (now, after the archive), as an upgrade to this release does; without,
+// that its schema last changed before the archive.
+func olderSchemaCopy(t *testing.T, f *fixture, s *Service, fake *authS3, id string, upgraded bool) {
+	t.Helper()
+	ctx := context.Background()
+	o, err := backup.Open(filepath.Join(f.dir, Dir, id+".vltbak"), f.bekOf(t), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+	snapshot, configuration := o.Path(backup.ComponentDatabase), o.Path(backup.ComponentConfiguration)
+	older := db.SchemaVersion - 2
+	conn, err := sql.Open("sqlite", fileURI(snapshot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec("UPDATE schema_version SET version = ?, compatible_from = 1", older); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	meta, err := readMetadata(ctx, snapshot)
+	if err != nil || meta.schemaVersion != older {
+		t.Fatalf("the older snapshot: %+v %v", meta, err)
+	}
+	manifest, err := s.manifest(ctx, id, o.Manifest.CreatedAt, meta, snapshot, configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := filepath.Join(t.TempDir(), "older.vltbak")
+	if err := backup.Seal(sealed, manifest, []string{snapshot, configuration}, f.bekOf(t), backup.SealOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.mu.Lock()
+	fake.objects["/b/varlatch/"+id+".vltbak"] = raw
+	fake.mu.Unlock()
+	// The record as that release wrote it (SaveStatus keeps a record's
+	// release, so in place).
+	rec := recordOf(t, f, id)
+	rec.Release = "0.55.0"
+	raw, err = json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, Dir, id+".json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if recordOf(t, f, id).Release != "0.55.0" {
+		t.Fatal("the record's release was not changed")
+	}
+	if upgraded {
+		f.exec(t, "UPDATE schema_version SET updated_at = ?, updated_by_release = ?", f.clock().UnixMicro(), buildinfo.Version)
+		return
+	}
+	// The schema last changed before the archive was made (db.Init's own
+	// stamp is the real clock's, after the fixture's).
+	created, err := time.Parse(time.RFC3339Nano, rec.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, "UPDATE schema_version SET updated_at = ?", created.Add(-time.Second).UnixMicro())
+}
+
+// getsOf is how many GETs the fake answered.
+func getsOf(fake *authS3) int {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	return fake.gets
+}
+
+// After an upgrade that changed the database schema, the archives made
+// before it hold a schema this release does not restore. With only such
+// archives delivered, the default check refuses before any download, and
+// so does a check of one named; nothing is recorded, and the status warns
+// of no failed copy. Once a backup is made, the default checks it.
+func TestVerifyRemoteRefusesAnArchiveOfAnOlderSchema(t *testing.T) {
+	f, s, fake, up, readKey := remoteFixture(t, nil)
+	olderSchemaCopy(t, f, s, fake, up.ArchiveID, true)
+	path := filepath.Join(f.dir, Dir, up.ArchiveID+".json")
+	before, _ := os.ReadFile(path)
+	gets := getsOf(fake)
+
+	var other *OtherSchemaError
+	res, err := s.VerifyRemoteWith(context.Background(), "", readKey)
+	if !errors.As(err, &other) || !other.Default || res.ArchiveID != "" || res.Recorded {
+		t.Fatalf("the default with only older archives: %+v %v", res, err)
+	}
+	for _, want := range []string{"No delivered archive this release can check yet", up.ArchiveID, "made by 0.55.0", "Run the check after the next backup", "nothing was downloaded or recorded"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the default's refusal %q lacks %q", err, want)
+		}
+	}
+	res, err = s.VerifyRemoteWith(context.Background(), up.ArchiveID, readKey)
+	if !errors.As(err, &other) || other.Default || res.Recorded {
+		t.Fatalf("the older archive named: %+v %v", res, err)
+	}
+	for _, want := range []string{up.ArchiveID, "made by 0.55.0", "a newer archive is needed", "nothing was downloaded or recorded"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the named archive's refusal %q lacks %q", err, want)
+		}
+	}
+	if got := getsOf(fake); got != gets {
+		t.Errorf("the destination was asked: %d -> %d", gets, got)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Errorf("the record changed:\n%s\n%s", before, after)
+	}
+	if st, err := s.Status(); err != nil || !slices.Contains(st.Warnings, backup.NoRemoteCheckYet) || slices.ContainsFunc(st.Warnings, func(w string) bool { return strings.Contains(w, "failed") }) {
+		t.Errorf("the status after the refusals: %q %v", st.Warnings, err)
+	}
+
+	// The next backup is this release's: the default checks it.
+	f.add(time.Minute)
+	next, err := s.Run(context.Background())
+	if err != nil || next.Delivery == nil {
+		t.Fatalf("run: %+v %v", next, err)
+	}
+	res, err = s.VerifyRemoteWith(context.Background(), "", readKey)
+	if err != nil || res.ArchiveID != next.ArchiveID || !res.Passed() || !res.Recorded {
+		t.Fatalf("the default after the next backup: %+v %v", res, err)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Errorf("the older record changed:\n%s\n%s", before, after)
+	}
+}
+
+// The default is the newest delivered archive this release restores: a
+// newer one made before the schema upgrade is passed over for an older one
+// this release made.
+func TestVerifyRemoteDefaultSkipsAnArchiveOfAnOlderSchema(t *testing.T) {
+	f, s, fake, up, readKey := remoteFixture(t, nil)
+	newer, err := s.Run(context.Background())
+	if err != nil || newer.Delivery == nil {
+		t.Fatalf("run: %+v %v", newer, err)
+	}
+	f.add(time.Minute)
+	olderSchemaCopy(t, f, s, fake, newer.ArchiveID, true)
+	path := filepath.Join(f.dir, Dir, newer.ArchiveID+".json")
+	before, _ := os.ReadFile(path)
+	res, err := s.VerifyRemoteWith(context.Background(), "", readKey)
+	if err != nil || res.ArchiveID != up.ArchiveID || !res.Passed() || !res.Recorded {
+		t.Fatalf("the default: %+v %v (want %s, not %s)", res, err, up.ArchiveID, newer.ArchiveID)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Errorf("the skipped archive's record changed:\n%s\n%s", before, after)
+	}
+}
+
+// When nothing here tells that an archive is of an older schema (the live
+// database has no upgrade since it), the check downloads it, and finds it
+// out there: whole and of the right keys, the copy is not judged failed,
+// and nothing is recorded. A damaged copy of it is still a recorded
+// failure.
+func TestVerifyRemoteOlderSchemaFoundAfterTheDownload(t *testing.T) {
+	f, s, fake, up, readKey := remoteFixture(t, nil)
+	olderSchemaCopy(t, f, s, fake, up.ArchiveID, false)
+	path := filepath.Join(f.dir, Dir, up.ArchiveID+".json")
+	before, _ := os.ReadFile(path)
+	for _, id := range []string{up.ArchiveID, ""} {
+		gets := getsOf(fake)
+		var other *OtherSchemaError
+		res, err := s.VerifyRemoteWith(context.Background(), id, readKey)
+		if !errors.As(err, &other) || other.Schema != db.SchemaVersion-2 || res.Recorded {
+			t.Fatalf("archive %q: %+v %v", id, res, err)
+		}
+		for _, want := range []string{up.ArchiveID, fmt.Sprintf("holds database schema %d", db.SchemaVersion-2), "this release cannot check it", "(0.55.0) can", "Nothing was recorded"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("archive %q: %q lacks %q", id, err, want)
+			}
+		}
+		if got := getsOf(fake); got == gets {
+			t.Errorf("archive %q: no download", id)
+		}
+		if after, _ := os.ReadFile(path); string(after) != string(before) {
+			t.Errorf("archive %q: the record changed:\n%s\n%s", id, before, after)
+		}
+	}
+	fake.mu.Lock()
+	b := fake.objects["/b/varlatch/"+up.ArchiveID+".vltbak"]
+	b[len(b)/2] ^= 0xff
+	fake.mu.Unlock()
+	res, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readKey)
+	if err != nil || res.Verification.Integrity || !res.Recorded {
+		t.Fatalf("a damaged copy: %+v %v", res, err)
+	}
+	if st, _ := s.Status(); !slices.Contains(st.Warnings, "Remote copy of "+up.ArchiveID+" failed its remote check") {
+		t.Errorf("the status after a damaged copy: %q", st.Warnings)
+	}
+}
+
 // A copy larger than the data directory can unpack is refused before its
 // components are written, even when its record (an old one, without
 // capture statistics, its local archive gone) let today's small database
@@ -1430,7 +1628,7 @@ func TestVerifyRemoteSpaceBeforeAndDuringExtraction(t *testing.T) {
 	// The budget also stops the decryption itself.
 	work := t.TempDir()
 	keyed := &remoteBudget{s: s, dir: work, limit: 64 << 10}
-	_, err = s.verifyIn(context.Background(), up.ArchiveID, sealed, bek, work, &backup.KeyCache{}, true, keyed)
+	_, _, err = s.verifyIn(context.Background(), up.ArchiveID, sealed, bek, work, &backup.KeyCache{}, true, keyed)
 	var over *RemoteSpaceError
 	if !errors.As(err, &over) || over.Stage != "budget" {
 		t.Fatalf("decryption past the budget: %v", err)
@@ -1617,8 +1815,9 @@ type rollbackRecord struct {
 }
 
 // Every record a remote check writes (a pass, a failed check, a copy not
-// there) has the members 0.54.1 and 0.55.0 know and no other, so a rollback to either
-// reads this release's records.
+// there) has the members 0.54.1, 0.55.0 and 0.56.0 know and no other, so a
+// rollback to any of them reads this release's records; a check refused
+// for an older schema leaves the record as it was.
 func TestRemoteCheckRecordsStayReadableByTheRollbackRelease(t *testing.T) {
 	f, s, fake, up, readKey := remoteFixture(t, nil)
 	path := filepath.Join(f.dir, Dir, up.ArchiveID+".json")
@@ -1649,6 +1848,20 @@ func TestRemoteCheckRecordsStayReadableByTheRollbackRelease(t *testing.T) {
 		t.Fatalf("missing: %+v %v", res, err)
 	}
 	strict("a copy not there")
+	// Refused for an older schema, before and after a download.
+	for _, upgraded := range []bool{false, true} {
+		f.add(time.Minute)
+		olderSchemaCopy(t, f, s, fake, up.ArchiveID, upgraded)
+		before, _ := os.ReadFile(path)
+		var other *OtherSchemaError
+		if res, err := s.VerifyRemoteWith(context.Background(), up.ArchiveID, readKey); !errors.As(err, &other) || res.Recorded {
+			t.Fatalf("older schema (upgraded %t): %+v %v", upgraded, res, err)
+		}
+		if after, _ := os.ReadFile(path); string(after) != string(before) {
+			t.Fatalf("older schema (upgraded %t): the record changed:\n%s\n%s", upgraded, before, after)
+		}
+		strict(fmt.Sprintf("an older schema refused (upgraded %t)", upgraded))
+	}
 }
 
 // While a restore's hold stands, a backup is made and nothing is removed
