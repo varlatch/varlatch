@@ -5,6 +5,19 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Dashboard
+
+- What the server last answered definitively about an access (the
+  organization's Connections and sync targets, a project's moves and
+  import allowances, a move) is now kept per list, not per open page. A
+  page you return to, or another page showing the same list, starts from
+  that answer: a refusal followed by a failure of another kind no longer
+  shows actions again until a read succeeds. The answer is forgotten with
+  the list (on sign-out, for instance), and a list that is reset must be
+  read again before it grants. The server decides every action as before.
+
 ## 0.57.0 (2026-12-04)
 
 Move an existing Coolify application into Varlatch: plan the move, review

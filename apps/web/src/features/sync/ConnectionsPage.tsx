@@ -111,7 +111,7 @@ export function ConnectionsPage() {
   // The drawer shows the Connections as the server last answered them
   // definitively: a refused refresh closes it although the list stays
   // cached, and it does not reopen when access comes back.
-  const connectionsAnswer = useDefinitiveAnswer(connections);
+  const connectionsAnswer = useDefinitiveAnswer(connections, connectionsKey(org));
   useEffect(() => {
     if (connectionsAnswer !== "denied") return;
     setAllowancesOf(null);

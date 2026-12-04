@@ -110,7 +110,7 @@ export function MovePage() {
     queryFn: () => api.listPlatformConnections(org),
     retry: false,
   });
-  const connectionsAnswer = useDefinitiveAnswer(connections);
+  const connectionsAnswer = useDefinitiveAnswer(connections, connectionsKey(org));
   const orgSync = connectionsAnswer === "granted";
   // Withdrawn: every allowance list read with it (an audience by identity)
   // is dropped, so none read with the earlier access renders again.
@@ -150,7 +150,7 @@ export function MovePage() {
   // A refused read drops the move from the cache, and the denial holds
   // until a read succeeds: a later failure of another kind does not bring
   // the details back.
-  const moveAnswer = useDefinitiveAnswer(move);
+  const moveAnswer = useDefinitiveAnswer(move, moveKey);
   const slug = project.slug;
   useEffect(() => {
     if (moveAnswer === "denied") void qc.resetQueries({ queryKey: moveKeys.move(org, slug, moveId), exact: true });

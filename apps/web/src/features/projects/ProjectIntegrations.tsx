@@ -49,8 +49,8 @@ export function ProjectIntegrations() {
   // that gate it) withdraws it although the earlier list stays cached, a
   // failure of another kind changes nothing, and only a new success after
   // a refusal gives it back.
-  const targetsAnswer = useDefinitiveAnswer(targets);
-  const connectionsAnswer = useDefinitiveAnswer(connections);
+  const targetsAnswer = useDefinitiveAnswer(targets, keys.orgSyncTargets(org));
+  const connectionsAnswer = useDefinitiveAnswer(connections, connectionsKey(org));
   const orgSync = targetsAnswer !== "denied" && connectionsAnswer === "granted";
   const orgConnections = orgSync ? connections.data?.items : undefined;
   const byConnection = new Map((connections.data?.items ?? []).map((c) => [c.id, c]));
