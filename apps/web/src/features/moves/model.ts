@@ -17,6 +17,12 @@ export const moveKeys = {
   list: (org: string, project: string) => ["import-allowances", org, "moves", project] as const,
   /** The report an Undo answered, kept for this session: the server does not give it again. */
   undoReport: (org: string, project: string, move: string) => ["move-undo", org, project, move] as const,
+  /**
+   * True while the last read of a move was refused, until a read succeeds:
+   * a write's answer is not shown as the move meanwhile. Outside
+   * ["import-allowances", org], so dropping those does not forget it.
+   */
+  readDenied: (org: string, project: string, move: string) => ["move-read-denied", org, project, move] as const,
 };
 
 export const TIERS: Tier[] = ["development", "staging", "production"];
@@ -346,11 +352,15 @@ export interface MoveOutcome {
    * refused: an explicit refusal before anything was written; changed:
    * invalidated (plan again); stale: another request moved it on;
    * unconfirmed: the answer was lost or the server failed, so it may or may
-   * not have happened; partial: Undo stopped, possibly part way.
+   * not have happened; partial: Undo stopped, possibly part way; answered:
+   * the server answered that it ran, but the move can no longer be read
+   * with the caller's access, so the answer is not shown as the move.
    */
-  kind: "refused" | "changed" | "stale" | "unconfirmed" | "partial";
+  kind: "refused" | "changed" | "stale" | "unconfirmed" | "partial" | "answered";
   title: string;
   body: string;
+  /** The reason the server gave with a refusal, when one matters later. */
+  reason?: string;
   /** The move is read again, and nothing is offered until that read answers. */
   reread?: boolean;
 }
@@ -540,7 +550,23 @@ const UNDO_REFUSALS = new Set(["STATE_CHANGED", "PERMISSION_DENIED", "RESOURCE_N
  */
 export function undoFailure(err: unknown): MoveOutcome {
   if (err instanceof VarlatchApiError && err.status === 429) {
-    return { kind: "refused", title: "The move was not undone", body: "The server asked to wait before trying again: nothing ran. Try Undo again in a moment." };
+    // Nothing ran, but the move is read again as after any other failure: it may have changed meanwhile.
+    return {
+      kind: "refused",
+      title: "The move was not undone",
+      body: "The server asked to wait before trying again: nothing ran. Try Undo again in a moment.",
+      reread: true,
+    };
+  }
+  if (documented(err, UNDO_REFUSALS) && err.code === "PERMISSION_DENIED" && (err.details ?? {}).reason === "target-changed") {
+    // Checked before the integration is revoked, in the same step: this attempt changed nothing.
+    return {
+      kind: "refused",
+      title: "The move was not undone",
+      body: `${moveActionFailure(err, "undo")} This attempt changed nothing.`,
+      reason: "target-changed",
+      reread: true,
+    };
   }
   if (!documented(err, UNDO_REFUSALS)) {
     return {
@@ -554,6 +580,17 @@ export function undoFailure(err: unknown): MoveOutcome {
     kind: "partial",
     title: "The move may not be fully undone",
     body: `${moveActionFailure(err, "undo")} If this stopped it part way, part of it may have run: the integration may be revoked and some Secrets removed. It shows as Varlatch reads it now. ${UNDO_AGAIN}`,
+    reread: true,
+  };
+}
+
+/** A write the server answered as done while the move can no longer be read with the caller's access. */
+export function answeredUnreadable(action: MoveAction): MoveOutcome {
+  const title = { handover: "Handed over", undo: "Undone", discard: "Discarded", remove: "Environment removed" }[action];
+  return {
+    kind: "answered",
+    title,
+    body: "The server answered that it ran, but this move can no longer be read with your access, so its details are not shown. Varlatch reads it again; they show once a read succeeds.",
     reread: true,
   };
 }

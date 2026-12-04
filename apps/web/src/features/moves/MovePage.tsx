@@ -117,9 +117,25 @@ export function MovePage() {
   useEffect(() => {
     if (connectionsAnswer === "denied") void qc.resetQueries({ queryKey: moveKeys.all(org) });
   }, [connectionsAnswer, qc, org]);
+  // Whether the last read of the move was refused, kept in the cache where a
+  // write's answer that arrives later (even after this page is left) checks
+  // it: while it holds, the answer is not shown as the move. Set by the read
+  // itself, so it holds from the moment the refusal arrives, and only a read
+  // that succeeds lifts it.
+  const deniedKey = moveKeys.readDenied(org, project.slug, moveId);
+  useQuery({ queryKey: deniedKey, queryFn: () => false, enabled: false, staleTime: Infinity, gcTime: Infinity });
   const move = useQuery({
     queryKey: moveKey,
-    queryFn: ({ signal }) => api.getMove(org, project.slug, moveId, { signal }),
+    queryFn: async ({ signal }) => {
+      try {
+        const read = await api.getMove(org, project.slug, moveId, { signal });
+        qc.setQueryData(deniedKey, false);
+        return read;
+      } catch (err) {
+        if (isDefinitiveDenial(err)) qc.setQueryData(deniedKey, true);
+        throw err;
+      }
+    },
     retry: false,
     // Fresh on arrival from the plan; a later visit asks again.
     staleTime: 30_000,
@@ -135,6 +151,11 @@ export function MovePage() {
   // What the last action in this view answered. It stays on screen
   // whatever a later read of the move answers, until another action ends.
   const [outcome, setOutcome] = useState<MoveResult | null>(null);
+  // The caller's authority as last read: the permissions on the project and
+  // organization-wide sync authority. An Undo refused because the
+  // integration changed is held until this changes, or another action ends.
+  const authority = JSON.stringify([perms.data ?? null, orgSync]);
+  const [undoRefusedAt, setUndoRefusedAt] = useState<string | null>(null);
   // After an action that failed or could not be confirmed: nothing is
   // offered until a read of the move says what it is now. Another attempt
   // is offered only from that read.
@@ -145,6 +166,7 @@ export function MovePage() {
   };
   const onOutcome = (o: MoveResult | null) => {
     setOutcome(o);
+    setUndoRefusedAt(o && o.kind !== "published" && o.action === "undo" && o.reason === "target-changed" ? authority : null);
     if (o && o.kind !== "published" && o.reread) reread();
   };
   const back = (
@@ -229,7 +251,17 @@ export function MovePage() {
             Reading the move again before anything else is offered…
           </p>
         )}
-        {data.state === "adopted" && <MoveAdopted org={org} project={slug} move={data} abilities={abilities} onOutcome={onOutcome} />}
+        {data.state === "adopted" && (
+          <MoveAdopted
+            org={org}
+            project={slug}
+            move={data}
+            abilities={abilities}
+            undoUnsettled={outcome?.action === "undo" && (outcome.kind === "unconfirmed" || outcome.kind === "partial")}
+            undoRefused={undoRefusedAt !== null && undoRefusedAt === authority}
+            onOutcome={onOutcome}
+          />
+        )}
         {data.state === "undone" && (
           <MoveUndone
             org={org}

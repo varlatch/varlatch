@@ -303,7 +303,13 @@ fixes.
   that stopped or gave no clear answer says part of it may have run, and
   that running it again is safe: an integration already revoked is not
   revoked again, and a Secret an earlier attempt removed is reported as
-  already gone.
+  already gone. Until a later Undo finishes, the move no longer says its
+  integration keeps the application in step. An Undo refused because the
+  integration changed since the handover says it needs an Organization
+  admin, and offers "Check again and undo" until the caller's access
+  changes. The removal stays on offer while the project's environments
+  cannot be read: only a list that loaded and leaves it out means it is
+  gone.
 - A project's Integrations tab lists its moves, newest first, a page at a
   time, with each one's state (planned, no longer valid with the reason,
   moved in, undone, discarded, expired), and links each to its page. An
@@ -314,7 +320,8 @@ fixes.
   the environment (and `project.manage` to remove it), or to the member
   who made the move. The server decides, and its refusals are shown in
   words. When access is withdrawn, the list and a move's page drop what
-  was read with it.
+  was read with it, and an action that answers afterwards says it ran
+  without showing the move until a read succeeds again.
 - Import allowances: an organization admin allows a member to move one
   application into a project, from the project's Integrations tab or a
   Coolify connection's card on Connections, approving with a passkey (the
