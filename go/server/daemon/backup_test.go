@@ -648,6 +648,8 @@ func TestRemoteResultText(t *testing.T) {
 			"Remote copy check failed: a from d (integrity true, compatibility false, Root KEK match true); the failure was recorded."},
 		{backups.RemoteResult{ArchiveID: "a", Destination: "d", Verification: backup.Verification{Integrity: true}},
 			"Remote copy check failed: a from d (integrity true, compatibility false, Root KEK match false); the failure was not recorded."},
+		{backups.RemoteResult{ArchiveID: "a", Destination: "d", Verification: pass, Recorded: true, Skipped: []backups.OlderArchive{{ArchiveID: "b", Release: "0.55.0", Schema: 11}}},
+			"Skipped b (made by 0.55.0, database schema 11): an older database schema than this release restores; nothing was recorded for it.\nRemote copy verified: a from d (integrity true, compatibility true, Root KEK match true)."},
 	} {
 		if got := remoteResultText(c.res); got != c.want {
 			t.Errorf("%+v:\n got %q\nwant %q", c.res, got, c.want)

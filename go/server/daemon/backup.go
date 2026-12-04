@@ -293,19 +293,24 @@ func runBackupVerifyRemote(cfg *config.Config, configDir string, rest []string, 
 
 // remoteResultText is a remote check's outcome in words: what each check
 // found, and whether it was recorded. "verified" only for a copy that
-// passed every check, with the result saved.
+// passed every check, with the result saved. A line before it names each
+// newer archive the check went past (an older database schema).
 func remoteResultText(res backups.RemoteResult) string {
+	var skipped string
+	for _, a := range res.Skipped {
+		skipped += fmt.Sprintf("Skipped %s: an older database schema than this release restores; nothing was recorded for it.\n", a)
+	}
 	v := res.Verification
 	checks := fmt.Sprintf("integrity %t, compatibility %t, Root KEK match %t", v.Integrity, v.Compatibility, v.KeyMatch)
 	switch {
 	case res.Passed() && res.Recorded:
-		return fmt.Sprintf("Remote copy verified: %s from %s (%s).", res.ArchiveID, res.Destination, checks)
+		return skipped + fmt.Sprintf("Remote copy verified: %s from %s (%s).", res.ArchiveID, res.Destination, checks)
 	case res.Passed():
-		return fmt.Sprintf("Remote copy checked: %s from %s (%s), but the result was not recorded.", res.ArchiveID, res.Destination, checks)
+		return skipped + fmt.Sprintf("Remote copy checked: %s from %s (%s), but the result was not recorded.", res.ArchiveID, res.Destination, checks)
 	case res.Recorded:
-		return fmt.Sprintf("Remote copy check failed: %s from %s (%s); the failure was recorded.", res.ArchiveID, res.Destination, checks)
+		return skipped + fmt.Sprintf("Remote copy check failed: %s from %s (%s); the failure was recorded.", res.ArchiveID, res.Destination, checks)
 	}
-	return fmt.Sprintf("Remote copy check failed: %s from %s (%s); the failure was not recorded.", res.ArchiveID, res.Destination, checks)
+	return skipped + fmt.Sprintf("Remote copy check failed: %s from %s (%s); the failure was not recorded.", res.ArchiveID, res.Destination, checks)
 }
 
 // backupArgs checks `admin backup` and `admin maintenance`'s arguments

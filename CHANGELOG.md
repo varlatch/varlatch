@@ -122,14 +122,16 @@ fixes.
   after an upgrade that changed the database schema. Archives made before
   the upgrade hold the older schema, which this release does not restore,
   so a check of one failed on compatibility although the copy was fine.
-  Now the default archive is the newest delivered one this release can
-  restore. With none yet, or with `--archive` naming an older one, the
-  command refuses before any download, says why, and exits non-zero. When
-  only the downloaded copy shows the older schema, the command says this
-  release cannot check it. In every case nothing is recorded. After a
-  schema upgrade, run the remote check after the next backup. The status
-  warning for a failed remote check now reads "Remote copy of <id> failed
-  its remote check".
+  Now such a copy is still downloaded, and its integrity and Root KEK match
+  are checked. If its only issue is the older schema, nothing is recorded
+  and the default check moves on to the next delivered archive (at most 3
+  downloads). With only such copies, or with `--archive` naming one, the
+  command says why and exits non-zero. A copy whose manifest disagrees
+  with its status record, or of a newer schema this release does not open,
+  is still recorded as a failed check. A failure recorded earlier stays
+  visible until a newer remote check passes. After a schema upgrade, run
+  the remote check after the next backup. The status warning for a failed
+  remote check now reads "Remote copy of <id> failed its remote check".
 
 ### CLI
 
