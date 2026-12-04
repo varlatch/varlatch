@@ -518,3 +518,135 @@ UNION ALL
 SELECT i.id, i.kind, i.name, '' AS role FROM identities i
 WHERE i.organization_id = @organization_id AND i.kind <> 'human' AND i.disabled = 0 AND i.suspended_by_deletion IS NULL
 ORDER BY 1;
+
+-- name: AdoptedMoveRecord :one
+-- What an adopted move's Undo works from: its binding (the Target it
+-- created, as it created it) and the value version it wrote for each item.
+SELECT binding, imported_versions FROM sync_moves
+WHERE organization_id = @organization_id AND id = @id AND state IN ('adopted', 'undone');
+
+-- name: MovedTarget :one
+-- A move's Target, revoked or not: what Undo compares and revokes.
+SELECT id, organization_id, environment_id, connection_id, destination, canonical_destination, mapping, remove_orphans,
+  redeploy, revoked_at
+FROM sync_targets WHERE organization_id = @organization_id AND id = @id;
+
+-- name: UndoMove :execrows
+-- Undo's last step: the adopted move, at the version Undo started from,
+-- becomes undone at a new version.
+UPDATE sync_moves SET state = 'undone', version = version + 1
+WHERE id = @id AND state = 'adopted' AND version = @version;
+
+-- name: DiscardMove :execrows
+-- A move discarded before its handover (staged or invalidated): at a new
+-- version, its staged values no longer kept.
+UPDATE sync_moves SET state = 'discarded', version = version + 1, invalid_reason = NULL, staged_ciphertext = NULL
+WHERE id = @id AND state IN ('staged', 'invalidated') AND version = @version;
+
+-- name: ImportedValue :one
+-- An imported item's live value in the move's environment, if any: its
+-- current version.
+SELECT current_version_id FROM env_values
+WHERE environment_id = @environment_id AND item_name = @item_name AND deleted_at IS NULL;
+
+-- name: DeleteImportedValue :execrows
+-- Undo of one imported item: deleted only while its current version is
+-- still the one the move wrote.
+UPDATE env_values SET deleted_at = @deleted_at, current_version_id = NULL,
+  retiring_version_id = NULL, rotation_deadline = NULL, rotation_started_at = NULL
+WHERE environment_id = @environment_id AND item_name = @item_name AND deleted_at IS NULL
+  AND current_version_id = @version_id AND retiring_version_id IS NULL;
+
+-- name: EnvironmentHoldings :many
+-- What an environment holds: every value row that is live or still points
+-- at a version (seeds of one-time codes included), with that version.
+SELECT item_name, current_version_id, retiring_version_id FROM env_values
+WHERE environment_id = @environment_id AND (deleted_at IS NULL OR current_version_id IS NOT NULL)
+ORDER BY item_name;
+
+-- name: EnvironmentTargetsAny :many
+-- Every Target of an environment, revoked or not.
+SELECT id, revoked_at FROM sync_targets WHERE environment_id = @environment_id ORDER BY id;
+
+-- name: OtherLiveTargetsReaching :many
+-- Undo of one imported item: every live Target other than the move's of
+-- the move's environment or of an environment derived from it (at any
+-- depth), paused and disabled ones included: its current mapping, whether
+-- its ledger holds any row (the ledger keeps destination names only, so a
+-- row cannot be tied to the source name it was written from), and whether
+-- a run holds its lease (a leased run acts on the configuration it read
+-- at its lease, which a later change of the mapping does not fence; a
+-- lease is released at the run's end, and a pause or revocation clears
+-- it).
+WITH RECURSIVE reach(id) AS (
+  SELECT CAST(@environment_id AS TEXT)
+  UNION
+  SELECT e.id FROM environments e JOIN reach r ON e.parent_environment_id = r.id WHERE e.deleted_at IS NULL
+)
+SELECT t.id, t.mapping,
+  EXISTS (SELECT 1 FROM sync_ledger l WHERE l.target_id = t.id) AS has_ledger,
+  t.lease_expires_at IS NOT NULL AS leased
+FROM sync_targets t
+WHERE t.revoked_at IS NULL AND t.id <> @target_id AND t.environment_id IN (SELECT id FROM reach)
+ORDER BY t.id;
+
+-- name: EnvironmentBindings :one
+-- What removing an environment would revoke or forget beyond its values
+-- and Targets: its unrevoked capabilities, its values' OAuth connections
+-- and its pending entry links.
+SELECT
+  (SELECT count(*) FROM capabilities c WHERE c.environment_id = @environment_id AND c.revoked_at IS NULL) AS capabilities,
+  (SELECT count(*) FROM oauth_connections o JOIN env_values v ON v.id = o.value_id WHERE v.environment_id = @environment_id) AS oauth_connections,
+  (SELECT count(*) FROM entry_links l WHERE l.environment_id = @environment_id AND l.status = 'pending') AS entry_links;
+
+-- name: TargetPushAttempts :many
+-- A Target's push attempts since a time, oldest first: each run's names
+-- (destination name and version) and its generation.
+SELECT metadata FROM audit_events
+WHERE organization_id = @organization_id AND occurred_at >= @since AND event_type = 'sync.push_attempted'
+  AND json_extract(resource, '$.targetId') = CAST(@target_id AS TEXT)
+ORDER BY event_order;
+
+-- name: TargetLedgerGenerations :many
+-- A Target's ledger with each name's generation: never a fingerprint.
+SELECT dest_name, state, generation FROM sync_ledger WHERE target_id = ? ORDER BY dest_name;
+
+-- name: ExpiringMoves :many
+-- The sweep: moves whose 30 days ended and that are not marked expired yet.
+SELECT id, organization_id, project_id, connection_id, allowance_id, state, environment_id, target_id FROM sync_moves
+WHERE expires_at <= @now AND state <> 'expired'
+ORDER BY expires_at, id LIMIT @page_size;
+
+-- name: ExpireMove :execrows
+-- A move whose 30 days ended: expired at a new version, every sealed part
+-- (the staged values, the safety record, the row fingerprints) dropped.
+UPDATE sync_moves SET state = 'expired', version = version + 1, invalid_reason = NULL,
+  staged_ciphertext = NULL, safety_ciphertext = NULL, row_fingerprints = NULL
+WHERE id = @id AND expires_at <= @now AND state <> 'expired';
+
+-- name: RemovableMoves :many
+-- The sweep: moves to remove, an expired one or one whose Project or (once
+-- handed over) environment was deleted.
+SELECT m.id FROM sync_moves m
+WHERE m.state = 'expired'
+  OR EXISTS (SELECT 1 FROM projects p WHERE p.id = m.project_id AND p.deleted_at IS NOT NULL)
+  OR EXISTS (SELECT 1 FROM environments e WHERE e.id = m.environment_id AND e.deleted_at IS NOT NULL)
+ORDER BY m.id LIMIT @page_size;
+
+-- name: DeleteAllowancesConsumedBy :exec
+-- The allowance a removed move consumed goes with it.
+DELETE FROM sync_import_allowances WHERE consumed_by_move = @move_id;
+
+-- name: DeleteMove :exec
+DELETE FROM sync_moves WHERE id = @id;
+
+-- name: ExpiringAllowances :many
+-- The sweep: allowances whose 30 days ended, or whose Project was deleted.
+SELECT a.id, a.organization_id, a.connection_id, a.project_id, a.consumed_by_move, a.revoked_at, a.expires_at
+FROM sync_import_allowances a
+WHERE a.expires_at <= @now
+  OR EXISTS (SELECT 1 FROM projects p WHERE p.id = a.project_id AND p.deleted_at IS NOT NULL)
+ORDER BY a.expires_at, a.id LIMIT @page_size;
+
+-- name: DeleteImportAllowance :exec
+DELETE FROM sync_import_allowances WHERE id = @id;

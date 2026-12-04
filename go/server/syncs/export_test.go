@@ -24,3 +24,18 @@ func SetBeforeHandoverOutcome(f func()) func() {
 	beforeHandoverOutcome = f
 	return func() { beforeHandoverOutcome = nil }
 }
+
+// SetBeforeUndoItems sets the hook after an Undo's revoking job, before
+// its per-item jobs; the returned function unsets it.
+func SetBeforeUndoItems(f func()) func() {
+	beforeUndoItems = f
+	return func() { beforeUndoItems = nil }
+}
+
+// SetBeforeEnvironmentRemoval sets the hook after a move environment
+// removal's first check, before the job that checks again and removes it;
+// the returned function unsets it.
+func SetBeforeEnvironmentRemoval(f func()) func() {
+	beforeEnvironmentRemoval = f
+	return func() { beforeEnvironmentRemoval = nil }
+}

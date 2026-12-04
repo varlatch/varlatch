@@ -3520,6 +3520,72 @@ func (e SyncMoveState) Valid() bool {
 	}
 }
 
+// Defines values for SyncMoveUndoItemsLastOutcome.
+const (
+	SyncMoveUndoItemsLastOutcomeConfirmed   SyncMoveUndoItemsLastOutcome = "confirmed"
+	SyncMoveUndoItemsLastOutcomeFailed      SyncMoveUndoItemsLastOutcome = "failed"
+	SyncMoveUndoItemsLastOutcomeLessThannil SyncMoveUndoItemsLastOutcome = "<nil>"
+	SyncMoveUndoItemsLastOutcomeUnknown     SyncMoveUndoItemsLastOutcome = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveUndoItemsLastOutcome enum.
+func (e SyncMoveUndoItemsLastOutcome) Valid() bool {
+	switch e {
+	case SyncMoveUndoItemsLastOutcomeConfirmed:
+		return true
+	case SyncMoveUndoItemsLastOutcomeFailed:
+		return true
+	case SyncMoveUndoItemsLastOutcomeLessThannil:
+		return true
+	case SyncMoveUndoItemsLastOutcomeUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveUndoItemsReason.
+const (
+	SyncMoveUndoItemsReasonEdited               SyncMoveUndoItemsReason = "edited"
+	SyncMoveUndoItemsReasonInUseByAnotherTarget SyncMoveUndoItemsReason = "in-use-by-another-target"
+	SyncMoveUndoItemsReasonLessThannil          SyncMoveUndoItemsReason = "<nil>"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveUndoItemsReason enum.
+func (e SyncMoveUndoItemsReason) Valid() bool {
+	switch e {
+	case SyncMoveUndoItemsReasonEdited:
+		return true
+	case SyncMoveUndoItemsReasonInUseByAnotherTarget:
+		return true
+	case SyncMoveUndoItemsReasonLessThannil:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveUndoItemsValue.
+const (
+	SyncMoveUndoItemsValueAbsent  SyncMoveUndoItemsValue = "absent"
+	SyncMoveUndoItemsValueKept    SyncMoveUndoItemsValue = "kept"
+	SyncMoveUndoItemsValueRemoved SyncMoveUndoItemsValue = "removed"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveUndoItemsValue enum.
+func (e SyncMoveUndoItemsValue) Valid() bool {
+	switch e {
+	case SyncMoveUndoItemsValueAbsent:
+		return true
+	case SyncMoveUndoItemsValueKept:
+		return true
+	case SyncMoveUndoItemsValueRemoved:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SyncPlatform.
 const (
 	SyncPlatformConvex        SyncPlatform = "convex"
@@ -7362,6 +7428,35 @@ type SyncMoveRowsReason string
 // SyncMoveState defines model for SyncMove.State.
 type SyncMoveState string
 
+// SyncMoveUndo An Undo's answer: the undone move, and per item the move imported what Undo did with it and what Varlatch recorded since the handover. Never a value, and never what Coolify holds.
+type SyncMoveUndo struct {
+	EnvironmentRemovable bool `json:"environmentRemovable"`
+	Items                []struct {
+		// Attempts Push attempts that named it since the handover
+		Attempts int `json:"attempts"`
+
+		// LastOutcome The outcome the Target's ledger records for its last attempt, by that attempt's own run; unknown when that run recorded none (a later run's record, such as a read-back after the Target was pointed elsewhere, confirms nothing about the attempt); null with no attempt
+		LastOutcome nullable.Nullable[SyncMoveUndoItemsLastOutcome] `json:"lastOutcome"`
+		Name        string                                          `json:"name"`
+
+		// Reason Why a kept item was kept: edited (its current version is not the one the move wrote), or in-use-by-another-target (another live Sync Target of the environment, or of one derived from it, maps it, has pushed anything, or has a run in progress, so deleting it could delete it in Coolify); null for an item not kept
+		Reason nullable.Nullable[SyncMoveUndoItemsReason] `json:"reason"`
+		Value  SyncMoveUndoItemsValue                     `json:"value"`
+	} `json:"items"`
+
+	// Move A move of an existing app into Varlatch: names, counts, states and reasons, never a value. observed, previewRows, options and each row's observed, reason, form and exposure are absent for a machine credential.
+	Move SyncMove `json:"move"`
+}
+
+// SyncMoveUndoItemsLastOutcome The outcome the Target's ledger records for its last attempt, by that attempt's own run; unknown when that run recorded none (a later run's record, such as a read-back after the Target was pointed elsewhere, confirms nothing about the attempt); null with no attempt
+type SyncMoveUndoItemsLastOutcome string
+
+// SyncMoveUndoItemsReason Why a kept item was kept: edited (its current version is not the one the move wrote), or in-use-by-another-target (another live Sync Target of the environment, or of one derived from it, maps it, has pushed anything, or has a run in progress, so deleting it could delete it in Coolify); null for an item not kept
+type SyncMoveUndoItemsReason string
+
+// SyncMoveUndoItemsValue defines model for SyncMoveUndo.Items.Value.
+type SyncMoveUndoItemsValue string
+
 // SyncPlatform Platform Adapters are a closed allowlist bundled with releases (ADR-0031); there is deliberately no generic push-to-URL adapter.
 type SyncPlatform string
 
@@ -10498,9 +10593,18 @@ type ServerInterface interface {
 	// GetMove One move of this Project while its record lives (not expired, its Project not deleted), with the permissions a plan needs, or, for a move planned through an import allowance, to the member who planned it while they hold config.sync.import on the Project. Never cached.
 	// (GET /organizations/{org}/projects/{project}/moves/{move})
 	GetMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string)
+	// DiscardMove Discard a move that was not handed over (staged, or invalidated by a handover): its staged values are dropped and the move is discarded. Needs the permissions its plan needs on the move's path; a move planned through an import allowance is discarded by the member who planned it, or with an Organization admin's plan permissions. A handed-over move is STATE_CHANGED with `details.reason` `move-not-discardable` (undo it instead). Recovery while frozen. Nothing is sent to Coolify.
+	// (POST /organizations/{org}/projects/{project}/moves/{move}/discard)
+	DiscardMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string)
 	// HandoverMove Hand a staged move over: varlatchd reads the application once more (GET requests only: the version and the variables, each retried at most once on a network error or a 5xx) and, when nothing the approval bound has changed, creates the new root environment, writes the adopted values into it as Secrets, and creates a Sync Target for the application already converged, so its first push sends nothing; Coolify is never written. Only the person who planned the move (PERMISSION_DENIED with `details.reason` `planned-by-another` otherwise), from a dashboard session (any other credential is refused before an approval is asked for, with `details.reason` `dashboard-only`, whatever the security controls), with what the move's path needs (as for `planMove`: on a member's path the import allowance is checked again and consumed), and always a step-up approval with a passkey (operation sync.move.handover), whose summary names the Secrets moved in, the Sync Target the move leaves pushing to the application, and who could reveal, use or sync the moved Secrets. The approval also binds the Organization's Security Control modes (not shown in the summary): changing one afterwards invalidates the move. The outcomes are three. Refused before the read (no environment, value or Target created, nothing sent to Coolify, the move still staged, the approval not consumed and usable again until it expires; the refusal itself can be audited as any refused request is): what the checks before the read find no longer holds, with that check's own error, such as EXPIRED or CONSUMED (the allowance revoked, expired or used), ALLOWANCE_AUDIENCE_CHANGED, PERMISSION_DENIED, VALIDATION_FAILED (the environment's name taken), RESOURCE_NOT_FOUND, ORGANIZATION_FROZEN or APPROVAL_INVALID. A read that fails changes nothing either (VALIDATION_FAILED, `details.reason` `platform-read-failed` or `unsupported-version`), nor does an approval that expires before the final write (APPROVAL_INVALID); apart from refusal auditing, the one record such a request can leave is the outbound policy's own `outbound.refused` audit event, when it refused a connection to the platform. Invalidated (committed): when the application, its Connection, a permission, the allowance, the Contract or that audience changed since the plan or the approval and the change is found during or after the read, nothing is created: the move is invalidated at a new version, its approval closed, and the answer is MOVE_CHANGED with `details.reason` (`project-removed`, `permission-lost`, `allowance-ended`, `audience-changed`, `connection-changed`, `environment-name-taken`, `destination-claimed`, `coolify-version-changed`, `contract-changed` or `rows-changed`); plan the move again. Published: 200 with the adopted move. A move another request already handed over or invalidated is STATE_CHANGED with `details.reason` `move-not-staged`.
 	// (POST /organizations/{org}/projects/{project}/moves/{move}/handover)
 	HandoverMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string, params HandoverMoveParams)
+	// RemoveMoveEnvironment Remove the environment an undone move created, when it holds nothing but what the move wrote: no other value, no value changed since, no Sync Target but the move's (revoked), no live derived environment, and nothing the removal would revoke or forget (an unrevoked capability, an OAuth connection, a pending entry link), and no item of the active Contract whose selector names it. This is checked again in the write that removes it, so anything written in between keeps the environment (STATE_CHANGED with `details.reason` `environment-not-move-owned` and `details.holds`: `values`, `targets`, `derived-environments`, `capabilities`, `oauth-connections`, `entry-links` or `contract`). The removal is an ordinary environment removal otherwise (`environment.deleted`; an active Contract that names the environment blocks it). Needs config.sync.manage on the Organization, project.manage on the Project and config.value.write on the environment, or the same member's Undo as `undoMove`. A move that is not undone is STATE_CHANGED with `details.reason` `move-not-undone`. Nothing is sent to Coolify.
+	// (POST /organizations/{org}/projects/{project}/moves/{move}/remove-environment)
+	RemoveMoveEnvironment(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string)
+	// UndoMove Undo a handed-over move, in Varlatch only: nothing is sent to Coolify, and what Coolify holds is never changed. First the move's Sync Target is revoked, which stops a push in progress and never deletes what the push wrote. Then each item the move imported is deleted, one at a time, only while its current version is still the one the move wrote and no other live Sync Target of the environment (or of one derived from it) can consume it, now or later: one whose mapping can, one that has pushed anything (its record keeps destination names only, which a mapping may rename), or one with a run in progress (which acts on the mapping it started with). Any other item is kept, so Undo never causes a delete in Coolify. The move is then undone. The answer reports, per item, whether it was `removed`, `kept` (with `reason` `edited` or `in-use-by-another-target`) or `absent` (deleted since), and what Varlatch recorded since the handover: the number of push attempts that named it and the outcome the Target's ledger records for the last of them by that attempt's own run (`confirmed`, `failed`, or `unknown`: no outcome recorded by that run, so Coolify may or may not have applied it; null with no attempt). It never says what Coolify holds. `environmentRemovable` is true when the environment holds nothing but what the move wrote; `removeMoveEnvironment` then removes it. Needs config.sync.manage on the Organization and config.value.write on the move's environment, or, for the member who made the move through an import allowance and still holds config.sync.import on the Project, while the move's Sync Target is still exactly the one the move created (pausing and resuming aside): PERMISSION_DENIED with `details.reason` `target-changed` otherwise. No approval is asked for. A move that is not handed over is STATE_CHANGED with `details.reason` `move-not-adopted`.
+	// (POST /organizations/{org}/projects/{project}/moves/{move}/undo)
+	UndoMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string)
 	// MyProjectPermissions The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage, config.sync.import) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached.
 	// (GET /organizations/{org}/projects/{project}/permissions)
 	MyProjectPermissions(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter)
@@ -17207,6 +17311,50 @@ func (siw *ServerInterfaceWrapper) GetMove(w http.ResponseWriter, r *http.Reques
 	handler.ServeHTTP(w, r)
 }
 
+// DiscardMove operation middleware
+func (siw *ServerInterfaceWrapper) DiscardMove(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org Org
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "move" -------------
+	var move string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "move", r.PathValue("move"), &move, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "move", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DiscardMove(w, r, org, project, move)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // HandoverMove operation middleware
 func (siw *ServerInterfaceWrapper) HandoverMove(w http.ResponseWriter, r *http.Request) {
 
@@ -17266,6 +17414,94 @@ func (siw *ServerInterfaceWrapper) HandoverMove(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.HandoverMove(w, r, org, project, move, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveMoveEnvironment operation middleware
+func (siw *ServerInterfaceWrapper) RemoveMoveEnvironment(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org Org
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "move" -------------
+	var move string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "move", r.PathValue("move"), &move, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "move", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveMoveEnvironment(w, r, org, project, move)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UndoMove operation middleware
+func (siw *ServerInterfaceWrapper) UndoMove(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org Org
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "move" -------------
+	var move string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "move", r.PathValue("move"), &move, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "move", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UndoMove(w, r, org, project, move)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -18895,6 +19131,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/moves", wrapper.PlanMove)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/moves/{move}", wrapper.GetMove)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/moves/{move}/handover", wrapper.HandoverMove)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/moves/{move}/undo", wrapper.UndoMove)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/moves/{move}/remove-environment", wrapper.RemoveMoveEnvironment)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/moves/{move}/discard", wrapper.DiscardMove)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/import-allowances", wrapper.ListProjectImportAllowances)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/import-allowances", wrapper.CreateImportAllowance)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/import-allowances/{allowance}/revoke", wrapper.RevokeImportAllowance)
@@ -28916,6 +29155,64 @@ func (response GetMovedefaultJSONResponse) VisitGetMoveResponse(w http.ResponseW
 	return err
 }
 
+type DiscardMoveRequestObject struct {
+	Org     Org              `json:"org"`
+	Project ProjectParameter `json:"project"`
+	Move    string           `json:"move"`
+}
+
+type DiscardMoveResponseObject interface {
+	VisitDiscardMoveResponse(w http.ResponseWriter) error
+}
+
+type DiscardMove200JSONResponse SyncMove
+
+func (response DiscardMove200JSONResponse) VisitDiscardMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiscardMove429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response DiscardMove429JSONResponse) VisitDiscardMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiscardMovedefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response DiscardMovedefaultJSONResponse) VisitDiscardMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type HandoverMoveRequestObject struct {
 	Org     Org              `json:"org"`
 	Project ProjectParameter `json:"project"`
@@ -28978,6 +29275,116 @@ type HandoverMovedefaultJSONResponse struct {
 }
 
 func (response HandoverMovedefaultJSONResponse) VisitHandoverMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveMoveEnvironmentRequestObject struct {
+	Org     Org              `json:"org"`
+	Project ProjectParameter `json:"project"`
+	Move    string           `json:"move"`
+}
+
+type RemoveMoveEnvironmentResponseObject interface {
+	VisitRemoveMoveEnvironmentResponse(w http.ResponseWriter) error
+}
+
+type RemoveMoveEnvironment204Response struct {
+}
+
+func (response RemoveMoveEnvironment204Response) VisitRemoveMoveEnvironmentResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveMoveEnvironment429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response RemoveMoveEnvironment429JSONResponse) VisitRemoveMoveEnvironmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveMoveEnvironmentdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response RemoveMoveEnvironmentdefaultJSONResponse) VisitRemoveMoveEnvironmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UndoMoveRequestObject struct {
+	Org     Org              `json:"org"`
+	Project ProjectParameter `json:"project"`
+	Move    string           `json:"move"`
+}
+
+type UndoMoveResponseObject interface {
+	VisitUndoMoveResponse(w http.ResponseWriter) error
+}
+
+type UndoMove200JSONResponse SyncMoveUndo
+
+func (response UndoMove200JSONResponse) VisitUndoMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UndoMove429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response UndoMove429JSONResponse) VisitUndoMoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UndoMovedefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response UndoMovedefaultJSONResponse) VisitUndoMoveResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -31552,9 +31959,18 @@ type StrictServerInterface interface {
 	// GetMove One move of this Project while its record lives (not expired, its Project not deleted), with the permissions a plan needs, or, for a move planned through an import allowance, to the member who planned it while they hold config.sync.import on the Project. Never cached.
 	// (GET /organizations/{org}/projects/{project}/moves/{move})
 	GetMove(ctx context.Context, request GetMoveRequestObject) (GetMoveResponseObject, error)
+	// DiscardMove Discard a move that was not handed over (staged, or invalidated by a handover): its staged values are dropped and the move is discarded. Needs the permissions its plan needs on the move's path; a move planned through an import allowance is discarded by the member who planned it, or with an Organization admin's plan permissions. A handed-over move is STATE_CHANGED with `details.reason` `move-not-discardable` (undo it instead). Recovery while frozen. Nothing is sent to Coolify.
+	// (POST /organizations/{org}/projects/{project}/moves/{move}/discard)
+	DiscardMove(ctx context.Context, request DiscardMoveRequestObject) (DiscardMoveResponseObject, error)
 	// HandoverMove Hand a staged move over: varlatchd reads the application once more (GET requests only: the version and the variables, each retried at most once on a network error or a 5xx) and, when nothing the approval bound has changed, creates the new root environment, writes the adopted values into it as Secrets, and creates a Sync Target for the application already converged, so its first push sends nothing; Coolify is never written. Only the person who planned the move (PERMISSION_DENIED with `details.reason` `planned-by-another` otherwise), from a dashboard session (any other credential is refused before an approval is asked for, with `details.reason` `dashboard-only`, whatever the security controls), with what the move's path needs (as for `planMove`: on a member's path the import allowance is checked again and consumed), and always a step-up approval with a passkey (operation sync.move.handover), whose summary names the Secrets moved in, the Sync Target the move leaves pushing to the application, and who could reveal, use or sync the moved Secrets. The approval also binds the Organization's Security Control modes (not shown in the summary): changing one afterwards invalidates the move. The outcomes are three. Refused before the read (no environment, value or Target created, nothing sent to Coolify, the move still staged, the approval not consumed and usable again until it expires; the refusal itself can be audited as any refused request is): what the checks before the read find no longer holds, with that check's own error, such as EXPIRED or CONSUMED (the allowance revoked, expired or used), ALLOWANCE_AUDIENCE_CHANGED, PERMISSION_DENIED, VALIDATION_FAILED (the environment's name taken), RESOURCE_NOT_FOUND, ORGANIZATION_FROZEN or APPROVAL_INVALID. A read that fails changes nothing either (VALIDATION_FAILED, `details.reason` `platform-read-failed` or `unsupported-version`), nor does an approval that expires before the final write (APPROVAL_INVALID); apart from refusal auditing, the one record such a request can leave is the outbound policy's own `outbound.refused` audit event, when it refused a connection to the platform. Invalidated (committed): when the application, its Connection, a permission, the allowance, the Contract or that audience changed since the plan or the approval and the change is found during or after the read, nothing is created: the move is invalidated at a new version, its approval closed, and the answer is MOVE_CHANGED with `details.reason` (`project-removed`, `permission-lost`, `allowance-ended`, `audience-changed`, `connection-changed`, `environment-name-taken`, `destination-claimed`, `coolify-version-changed`, `contract-changed` or `rows-changed`); plan the move again. Published: 200 with the adopted move. A move another request already handed over or invalidated is STATE_CHANGED with `details.reason` `move-not-staged`.
 	// (POST /organizations/{org}/projects/{project}/moves/{move}/handover)
 	HandoverMove(ctx context.Context, request HandoverMoveRequestObject) (HandoverMoveResponseObject, error)
+	// RemoveMoveEnvironment Remove the environment an undone move created, when it holds nothing but what the move wrote: no other value, no value changed since, no Sync Target but the move's (revoked), no live derived environment, and nothing the removal would revoke or forget (an unrevoked capability, an OAuth connection, a pending entry link), and no item of the active Contract whose selector names it. This is checked again in the write that removes it, so anything written in between keeps the environment (STATE_CHANGED with `details.reason` `environment-not-move-owned` and `details.holds`: `values`, `targets`, `derived-environments`, `capabilities`, `oauth-connections`, `entry-links` or `contract`). The removal is an ordinary environment removal otherwise (`environment.deleted`; an active Contract that names the environment blocks it). Needs config.sync.manage on the Organization, project.manage on the Project and config.value.write on the environment, or the same member's Undo as `undoMove`. A move that is not undone is STATE_CHANGED with `details.reason` `move-not-undone`. Nothing is sent to Coolify.
+	// (POST /organizations/{org}/projects/{project}/moves/{move}/remove-environment)
+	RemoveMoveEnvironment(ctx context.Context, request RemoveMoveEnvironmentRequestObject) (RemoveMoveEnvironmentResponseObject, error)
+	// UndoMove Undo a handed-over move, in Varlatch only: nothing is sent to Coolify, and what Coolify holds is never changed. First the move's Sync Target is revoked, which stops a push in progress and never deletes what the push wrote. Then each item the move imported is deleted, one at a time, only while its current version is still the one the move wrote and no other live Sync Target of the environment (or of one derived from it) can consume it, now or later: one whose mapping can, one that has pushed anything (its record keeps destination names only, which a mapping may rename), or one with a run in progress (which acts on the mapping it started with). Any other item is kept, so Undo never causes a delete in Coolify. The move is then undone. The answer reports, per item, whether it was `removed`, `kept` (with `reason` `edited` or `in-use-by-another-target`) or `absent` (deleted since), and what Varlatch recorded since the handover: the number of push attempts that named it and the outcome the Target's ledger records for the last of them by that attempt's own run (`confirmed`, `failed`, or `unknown`: no outcome recorded by that run, so Coolify may or may not have applied it; null with no attempt). It never says what Coolify holds. `environmentRemovable` is true when the environment holds nothing but what the move wrote; `removeMoveEnvironment` then removes it. Needs config.sync.manage on the Organization and config.value.write on the move's environment, or, for the member who made the move through an import allowance and still holds config.sync.import on the Project, while the move's Sync Target is still exactly the one the move created (pausing and resuming aside): PERMISSION_DENIED with `details.reason` `target-changed` otherwise. No approval is asked for. A move that is not handed over is STATE_CHANGED with `details.reason` `move-not-adopted`.
+	// (POST /organizations/{org}/projects/{project}/moves/{move}/undo)
+	UndoMove(ctx context.Context, request UndoMoveRequestObject) (UndoMoveResponseObject, error)
 	// MyProjectPermissions The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage, config.sync.import) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached.
 	// (GET /organizations/{org}/projects/{project}/permissions)
 	MyProjectPermissions(ctx context.Context, request MyProjectPermissionsRequestObject) (MyProjectPermissionsResponseObject, error)
@@ -36337,6 +36753,34 @@ func (sh *strictHandler) GetMove(w http.ResponseWriter, r *http.Request, org Org
 	}
 }
 
+// DiscardMove operation middleware
+func (sh *strictHandler) DiscardMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string) {
+	var request DiscardMoveRequestObject
+
+	request.Org = org
+	request.Project = project
+	request.Move = move
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DiscardMove(ctx, request.(DiscardMoveRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DiscardMove")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DiscardMoveResponseObject); ok {
+		if err := validResponse.VisitDiscardMoveResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // HandoverMove operation middleware
 func (sh *strictHandler) HandoverMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string, params HandoverMoveParams) {
 	var request HandoverMoveRequestObject
@@ -36359,6 +36803,62 @@ func (sh *strictHandler) HandoverMove(w http.ResponseWriter, r *http.Request, or
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(HandoverMoveResponseObject); ok {
 		if err := validResponse.VisitHandoverMoveResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveMoveEnvironment operation middleware
+func (sh *strictHandler) RemoveMoveEnvironment(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string) {
+	var request RemoveMoveEnvironmentRequestObject
+
+	request.Org = org
+	request.Project = project
+	request.Move = move
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveMoveEnvironment(ctx, request.(RemoveMoveEnvironmentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveMoveEnvironment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveMoveEnvironmentResponseObject); ok {
+		if err := validResponse.VisitRemoveMoveEnvironmentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UndoMove operation middleware
+func (sh *strictHandler) UndoMove(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, move string) {
+	var request UndoMoveRequestObject
+
+	request.Org = org
+	request.Project = project
+	request.Move = move
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UndoMove(ctx, request.(UndoMoveRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UndoMove")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UndoMoveResponseObject); ok {
+		if err := validResponse.VisitUndoMoveResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

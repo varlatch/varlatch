@@ -44,6 +44,30 @@ func (q *Queries) AdoptMove(ctx context.Context, arg AdoptMoveParams) (int64, er
 	return result.RowsAffected()
 }
 
+const adoptedMoveRecord = `-- name: AdoptedMoveRecord :one
+SELECT binding, imported_versions FROM sync_moves
+WHERE organization_id = ?1 AND id = ?2 AND state IN ('adopted', 'undone')
+`
+
+type AdoptedMoveRecordParams struct {
+	OrganizationID string
+	ID             string
+}
+
+type AdoptedMoveRecordRow struct {
+	Binding          string
+	ImportedVersions sql.NullString
+}
+
+// What an adopted move's Undo works from: its binding (the Target it
+// created, as it created it) and the value version it wrote for each item.
+func (q *Queries) AdoptedMoveRecord(ctx context.Context, arg AdoptedMoveRecordParams) (AdoptedMoveRecordRow, error) {
+	row := q.db.QueryRowContext(ctx, adoptedMoveRecord, arg.OrganizationID, arg.ID)
+	var i AdoptedMoveRecordRow
+	err := row.Scan(&i.Binding, &i.ImportedVersions)
+	return i, err
+}
+
 const advanceSyncCursor = `-- name: AdvanceSyncCursor :exec
 UPDATE sync_cursor SET cursor_order = max(cursor_order, ?1), event_id = ?2 WHERE singleton = 1
 `
@@ -383,6 +407,16 @@ func (q *Queries) CreditVerified(ctx context.Context, arg CreditVerifiedParams) 
 	return err
 }
 
+const deleteAllowancesConsumedBy = `-- name: DeleteAllowancesConsumedBy :exec
+DELETE FROM sync_import_allowances WHERE consumed_by_move = ?1
+`
+
+// The allowance a removed move consumed goes with it.
+func (q *Queries) DeleteAllowancesConsumedBy(ctx context.Context, moveID sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, deleteAllowancesConsumedBy, moveID)
+	return err
+}
+
 const deleteExpiredRuns = `-- name: DeleteExpiredRuns :exec
 DELETE FROM sync_runs WHERE deadline <= ?
 `
@@ -390,6 +424,53 @@ DELETE FROM sync_runs WHERE deadline <= ?
 // T4.
 func (q *Queries) DeleteExpiredRuns(ctx context.Context, deadline int64) error {
 	_, err := q.db.ExecContext(ctx, deleteExpiredRuns, deadline)
+	return err
+}
+
+const deleteImportAllowance = `-- name: DeleteImportAllowance :exec
+DELETE FROM sync_import_allowances WHERE id = ?1
+`
+
+func (q *Queries) DeleteImportAllowance(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deleteImportAllowance, id)
+	return err
+}
+
+const deleteImportedValue = `-- name: DeleteImportedValue :execrows
+UPDATE env_values SET deleted_at = ?1, current_version_id = NULL,
+  retiring_version_id = NULL, rotation_deadline = NULL, rotation_started_at = NULL
+WHERE environment_id = ?2 AND item_name = ?3 AND deleted_at IS NULL
+  AND current_version_id = ?4 AND retiring_version_id IS NULL
+`
+
+type DeleteImportedValueParams struct {
+	DeletedAt     sql.NullInt64
+	EnvironmentID string
+	ItemName      string
+	VersionID     sql.NullString
+}
+
+// Undo of one imported item: deleted only while its current version is
+// still the one the move wrote.
+func (q *Queries) DeleteImportedValue(ctx context.Context, arg DeleteImportedValueParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteImportedValue,
+		arg.DeletedAt,
+		arg.EnvironmentID,
+		arg.ItemName,
+		arg.VersionID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteMove = `-- name: DeleteMove :exec
+DELETE FROM sync_moves WHERE id = ?1
+`
+
+func (q *Queries) DeleteMove(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deleteMove, id)
 	return err
 }
 
@@ -447,6 +528,26 @@ func (q *Queries) DisableTarget(ctx context.Context, arg DisableTargetParams) (s
 	return id, err
 }
 
+const discardMove = `-- name: DiscardMove :execrows
+UPDATE sync_moves SET state = 'discarded', version = version + 1, invalid_reason = NULL, staged_ciphertext = NULL
+WHERE id = ?1 AND state IN ('staged', 'invalidated') AND version = ?2
+`
+
+type DiscardMoveParams struct {
+	ID      string
+	Version int64
+}
+
+// A move discarded before its handover (staged or invalidated): at a new
+// version, its staged values no longer kept.
+func (q *Queries) DiscardMove(ctx context.Context, arg DiscardMoveParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, discardMove, arg.ID, arg.Version)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const dueTargets = `-- name: DueTargets :many
 SELECT t.id FROM sync_targets t
 JOIN organizations o ON o.id = t.organization_id
@@ -477,6 +578,66 @@ func (q *Queries) DueTargets(ctx context.Context, arg DueTargetsParams) ([]strin
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const environmentBindings = `-- name: EnvironmentBindings :one
+SELECT
+  (SELECT count(*) FROM capabilities c WHERE c.environment_id = ?1 AND c.revoked_at IS NULL) AS capabilities,
+  (SELECT count(*) FROM oauth_connections o JOIN env_values v ON v.id = o.value_id WHERE v.environment_id = ?1) AS oauth_connections,
+  (SELECT count(*) FROM entry_links l WHERE l.environment_id = ?1 AND l.status = 'pending') AS entry_links
+`
+
+type EnvironmentBindingsRow struct {
+	Capabilities     int64
+	OauthConnections int64
+	EntryLinks       int64
+}
+
+// What removing an environment would revoke or forget beyond its values
+// and Targets: its unrevoked capabilities, its values' OAuth connections
+// and its pending entry links.
+func (q *Queries) EnvironmentBindings(ctx context.Context, environmentID string) (EnvironmentBindingsRow, error) {
+	row := q.db.QueryRowContext(ctx, environmentBindings, environmentID)
+	var i EnvironmentBindingsRow
+	err := row.Scan(&i.Capabilities, &i.OauthConnections, &i.EntryLinks)
+	return i, err
+}
+
+const environmentHoldings = `-- name: EnvironmentHoldings :many
+SELECT item_name, current_version_id, retiring_version_id FROM env_values
+WHERE environment_id = ?1 AND (deleted_at IS NULL OR current_version_id IS NOT NULL)
+ORDER BY item_name
+`
+
+type EnvironmentHoldingsRow struct {
+	ItemName          string
+	CurrentVersionID  sql.NullString
+	RetiringVersionID sql.NullString
+}
+
+// What an environment holds: every value row that is live or still points
+// at a version (seeds of one-time codes included), with that version.
+func (q *Queries) EnvironmentHoldings(ctx context.Context, environmentID string) ([]EnvironmentHoldingsRow, error) {
+	rows, err := q.db.QueryContext(ctx, environmentHoldings, environmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EnvironmentHoldingsRow
+	for rows.Next() {
+		var i EnvironmentHoldingsRow
+		if err := rows.Scan(&i.ItemName, &i.CurrentVersionID, &i.RetiringVersionID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -586,6 +747,60 @@ func (q *Queries) EnvironmentTargets(ctx context.Context, arg EnvironmentTargets
 	return items, nil
 }
 
+const environmentTargetsAny = `-- name: EnvironmentTargetsAny :many
+SELECT id, revoked_at FROM sync_targets WHERE environment_id = ?1 ORDER BY id
+`
+
+type EnvironmentTargetsAnyRow struct {
+	ID        string
+	RevokedAt sql.NullInt64
+}
+
+// Every Target of an environment, revoked or not.
+func (q *Queries) EnvironmentTargetsAny(ctx context.Context, environmentID string) ([]EnvironmentTargetsAnyRow, error) {
+	rows, err := q.db.QueryContext(ctx, environmentTargetsAny, environmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EnvironmentTargetsAnyRow
+	for rows.Next() {
+		var i EnvironmentTargetsAnyRow
+		if err := rows.Scan(&i.ID, &i.RevokedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const expireMove = `-- name: ExpireMove :execrows
+UPDATE sync_moves SET state = 'expired', version = version + 1, invalid_reason = NULL,
+  staged_ciphertext = NULL, safety_ciphertext = NULL, row_fingerprints = NULL
+WHERE id = ?1 AND expires_at <= ?2 AND state <> 'expired'
+`
+
+type ExpireMoveParams struct {
+	ID  string
+	Now int64
+}
+
+// A move whose 30 days ended: expired at a new version, every sealed part
+// (the staged values, the safety record, the row fingerprints) dropped.
+func (q *Queries) ExpireMove(ctx context.Context, arg ExpireMoveParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, expireMove, arg.ID, arg.Now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const expiredRunExists = `-- name: ExpiredRunExists :one
 SELECT EXISTS (SELECT 1 FROM sync_runs WHERE deadline <= ?)
 `
@@ -595,6 +810,116 @@ func (q *Queries) ExpiredRunExists(ctx context.Context, deadline int64) (bool, e
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const expiringAllowances = `-- name: ExpiringAllowances :many
+SELECT a.id, a.organization_id, a.connection_id, a.project_id, a.consumed_by_move, a.revoked_at, a.expires_at
+FROM sync_import_allowances a
+WHERE a.expires_at <= ?1
+  OR EXISTS (SELECT 1 FROM projects p WHERE p.id = a.project_id AND p.deleted_at IS NOT NULL)
+ORDER BY a.expires_at, a.id LIMIT ?2
+`
+
+type ExpiringAllowancesParams struct {
+	Now      int64
+	PageSize int64
+}
+
+type ExpiringAllowancesRow struct {
+	ID             string
+	OrganizationID string
+	ConnectionID   string
+	ProjectID      string
+	ConsumedByMove sql.NullString
+	RevokedAt      sql.NullInt64
+	ExpiresAt      int64
+}
+
+// The sweep: allowances whose 30 days ended, or whose Project was deleted.
+func (q *Queries) ExpiringAllowances(ctx context.Context, arg ExpiringAllowancesParams) ([]ExpiringAllowancesRow, error) {
+	rows, err := q.db.QueryContext(ctx, expiringAllowances, arg.Now, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExpiringAllowancesRow
+	for rows.Next() {
+		var i ExpiringAllowancesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrganizationID,
+			&i.ConnectionID,
+			&i.ProjectID,
+			&i.ConsumedByMove,
+			&i.RevokedAt,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const expiringMoves = `-- name: ExpiringMoves :many
+SELECT id, organization_id, project_id, connection_id, allowance_id, state, environment_id, target_id FROM sync_moves
+WHERE expires_at <= ?1 AND state <> 'expired'
+ORDER BY expires_at, id LIMIT ?2
+`
+
+type ExpiringMovesParams struct {
+	Now      int64
+	PageSize int64
+}
+
+type ExpiringMovesRow struct {
+	ID             string
+	OrganizationID string
+	ProjectID      string
+	ConnectionID   string
+	AllowanceID    sql.NullString
+	State          string
+	EnvironmentID  sql.NullString
+	TargetID       sql.NullString
+}
+
+// The sweep: moves whose 30 days ended and that are not marked expired yet.
+func (q *Queries) ExpiringMoves(ctx context.Context, arg ExpiringMovesParams) ([]ExpiringMovesRow, error) {
+	rows, err := q.db.QueryContext(ctx, expiringMoves, arg.Now, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExpiringMovesRow
+	for rows.Next() {
+		var i ExpiringMovesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrganizationID,
+			&i.ProjectID,
+			&i.ConnectionID,
+			&i.AllowanceID,
+			&i.State,
+			&i.EnvironmentID,
+			&i.TargetID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const fenceTarget = `-- name: FenceTarget :exec
@@ -718,6 +1043,25 @@ func (q *Queries) ImportAudienceCandidates(ctx context.Context, organizationID s
 		return nil, err
 	}
 	return items, nil
+}
+
+const importedValue = `-- name: ImportedValue :one
+SELECT current_version_id FROM env_values
+WHERE environment_id = ?1 AND item_name = ?2 AND deleted_at IS NULL
+`
+
+type ImportedValueParams struct {
+	EnvironmentID string
+	ItemName      string
+}
+
+// An imported item's live value in the move's environment, if any: its
+// current version.
+func (q *Queries) ImportedValue(ctx context.Context, arg ImportedValueParams) (sql.NullString, error) {
+	row := q.db.QueryRowContext(ctx, importedValue, arg.EnvironmentID, arg.ItemName)
+	var current_version_id sql.NullString
+	err := row.Scan(&current_version_id)
+	return current_version_id, err
 }
 
 const insertAppConnection = `-- name: InsertAppConnection :exec
@@ -1243,6 +1587,49 @@ func (q *Queries) MarkTriggeredTargets(ctx context.Context, arg MarkTriggeredTar
 	return err
 }
 
+const movedTarget = `-- name: MovedTarget :one
+SELECT id, organization_id, environment_id, connection_id, destination, canonical_destination, mapping, remove_orphans,
+  redeploy, revoked_at
+FROM sync_targets WHERE organization_id = ?1 AND id = ?2
+`
+
+type MovedTargetParams struct {
+	OrganizationID string
+	ID             string
+}
+
+type MovedTargetRow struct {
+	ID                   string
+	OrganizationID       string
+	EnvironmentID        string
+	ConnectionID         string
+	Destination          string
+	CanonicalDestination string
+	Mapping              string
+	RemoveOrphans        bool
+	Redeploy             bool
+	RevokedAt            sql.NullInt64
+}
+
+// A move's Target, revoked or not: what Undo compares and revokes.
+func (q *Queries) MovedTarget(ctx context.Context, arg MovedTargetParams) (MovedTargetRow, error) {
+	row := q.db.QueryRowContext(ctx, movedTarget, arg.OrganizationID, arg.ID)
+	var i MovedTargetRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.EnvironmentID,
+		&i.ConnectionID,
+		&i.Destination,
+		&i.CanonicalDestination,
+		&i.Mapping,
+		&i.RemoveOrphans,
+		&i.Redeploy,
+		&i.RevokedAt,
+	)
+	return i, err
+}
+
 const openRepairCycle = `-- name: OpenRepairCycle :one
 UPDATE sync_targets SET repair_cycle_started_at = COALESCE(repair_cycle_started_at, ?1)
 WHERE id = ?2 AND generation = ?3
@@ -1516,6 +1903,69 @@ func (q *Queries) OrganizationTargets(ctx context.Context, organizationID string
 			&i.LastDriftCount,
 			&i.LastDriftNames,
 			&i.LastDriftEventID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const otherLiveTargetsReaching = `-- name: OtherLiveTargetsReaching :many
+WITH RECURSIVE reach(id) AS (
+  SELECT CAST(?2 AS TEXT)
+  UNION
+  SELECT e.id FROM environments e JOIN reach r ON e.parent_environment_id = r.id WHERE e.deleted_at IS NULL
+)
+SELECT t.id, t.mapping,
+  EXISTS (SELECT 1 FROM sync_ledger l WHERE l.target_id = t.id) AS has_ledger,
+  t.lease_expires_at IS NOT NULL AS leased
+FROM sync_targets t
+WHERE t.revoked_at IS NULL AND t.id <> ?1 AND t.environment_id IN (SELECT id FROM reach)
+ORDER BY t.id
+`
+
+type OtherLiveTargetsReachingParams struct {
+	TargetID      string
+	EnvironmentID string
+}
+
+type OtherLiveTargetsReachingRow struct {
+	ID        string
+	Mapping   string
+	HasLedger bool
+	Leased    bool
+}
+
+// Undo of one imported item: every live Target other than the move's of
+// the move's environment or of an environment derived from it (at any
+// depth), paused and disabled ones included: its current mapping, whether
+// its ledger holds any row (the ledger keeps destination names only, so a
+// row cannot be tied to the source name it was written from), and whether
+// a run holds its lease (a leased run acts on the configuration it read
+// at its lease, which a later change of the mapping does not fence; a
+// lease is released at the run's end, and a pause or revocation clears
+// it).
+func (q *Queries) OtherLiveTargetsReaching(ctx context.Context, arg OtherLiveTargetsReachingParams) ([]OtherLiveTargetsReachingRow, error) {
+	rows, err := q.db.QueryContext(ctx, otherLiveTargetsReaching, arg.TargetID, arg.EnvironmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OtherLiveTargetsReachingRow
+	for rows.Next() {
+		var i OtherLiveTargetsReachingRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Mapping,
+			&i.HasLedger,
+			&i.Leased,
 		); err != nil {
 			return nil, err
 		}
@@ -1854,6 +2304,39 @@ type ReleaseLeaseParams struct {
 func (q *Queries) ReleaseLease(ctx context.Context, arg ReleaseLeaseParams) error {
 	_, err := q.db.ExecContext(ctx, releaseLease, arg.ID, arg.Generation)
 	return err
+}
+
+const removableMoves = `-- name: RemovableMoves :many
+SELECT m.id FROM sync_moves m
+WHERE m.state = 'expired'
+  OR EXISTS (SELECT 1 FROM projects p WHERE p.id = m.project_id AND p.deleted_at IS NOT NULL)
+  OR EXISTS (SELECT 1 FROM environments e WHERE e.id = m.environment_id AND e.deleted_at IS NOT NULL)
+ORDER BY m.id LIMIT ?1
+`
+
+// The sweep: moves to remove, an expired one or one whose Project or (once
+// handed over) environment was deleted.
+func (q *Queries) RemovableMoves(ctx context.Context, pageSize int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, removableMoves, pageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const replaceConnectionCredential = `-- name: ReplaceConnectionCredential :exec
@@ -2406,6 +2889,78 @@ func (q *Queries) TargetLedger(ctx context.Context, targetID string) ([]TargetLe
 	return items, nil
 }
 
+const targetLedgerGenerations = `-- name: TargetLedgerGenerations :many
+SELECT dest_name, state, generation FROM sync_ledger WHERE target_id = ? ORDER BY dest_name
+`
+
+type TargetLedgerGenerationsRow struct {
+	DestName   string
+	State      string
+	Generation int64
+}
+
+// A Target's ledger with each name's generation: never a fingerprint.
+func (q *Queries) TargetLedgerGenerations(ctx context.Context, targetID string) ([]TargetLedgerGenerationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, targetLedgerGenerations, targetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TargetLedgerGenerationsRow
+	for rows.Next() {
+		var i TargetLedgerGenerationsRow
+		if err := rows.Scan(&i.DestName, &i.State, &i.Generation); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const targetPushAttempts = `-- name: TargetPushAttempts :many
+SELECT metadata FROM audit_events
+WHERE organization_id = ?1 AND occurred_at >= ?2 AND event_type = 'sync.push_attempted'
+  AND json_extract(resource, '$.targetId') = CAST(?3 AS TEXT)
+ORDER BY event_order
+`
+
+type TargetPushAttemptsParams struct {
+	OrganizationID sql.NullString
+	Since          int64
+	TargetID       string
+}
+
+// A Target's push attempts since a time, oldest first: each run's names
+// (destination name and version) and its generation.
+func (q *Queries) TargetPushAttempts(ctx context.Context, arg TargetPushAttemptsParams) ([]sql.NullString, error) {
+	rows, err := q.db.QueryContext(ctx, targetPushAttempts, arg.OrganizationID, arg.Since, arg.TargetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []sql.NullString
+	for rows.Next() {
+		var metadata sql.NullString
+		if err := rows.Scan(&metadata); err != nil {
+			return nil, err
+		}
+		items = append(items, metadata)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const targetScope = `-- name: TargetScope :one
 SELECT p.id AS project_id, p.active_contract_revision_id, e.id AS environment_id, e.parent_environment_id, e.tier
 FROM projects p, environments e WHERE p.id = ?1 AND e.id = ?2
@@ -2515,6 +3070,26 @@ func (q *Queries) TriggerEvents(ctx context.Context, arg TriggerEventsParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const undoMove = `-- name: UndoMove :execrows
+UPDATE sync_moves SET state = 'undone', version = version + 1
+WHERE id = ?1 AND state = 'adopted' AND version = ?2
+`
+
+type UndoMoveParams struct {
+	ID      string
+	Version int64
+}
+
+// Undo's last step: the adopted move, at the version Undo started from,
+// becomes undone at a new version.
+func (q *Queries) UndoMove(ctx context.Context, arg UndoMoveParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, undoMove, arg.ID, arg.Version)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateTarget = `-- name: UpdateTarget :exec

@@ -823,25 +823,16 @@ func (s *Service) publish(ctx context.Context, tx *storage.Tx, organizationID, a
 		return published{}, err
 	}
 	items := make([]values.ImportItem, 0, len(d.adoption.items))
-	mapping := Mapping{}
+	names := make([]string, 0, len(d.adoption.items))
 	for _, it := range d.adoption.items {
 		items = append(items, values.ImportItem{Name: it.name, Value: it.stored})
-		mapping.Items = append(mapping.Items, MappingItem{Name: it.name, SecretAffirmed: true})
+		names = append(names, it.name)
 	}
 	versions, err := values.ImportValues(ctx, tx, kek, organizationID, row.ProjectID, env.ID, actor, items, at)
 	if err != nil {
 		return published{}, err
 	}
-	destination := jsvalue.Object{{Key: "applicationUuid", Value: row.AppUuid}}
-	for _, o := range []struct {
-		key   string
-		names []string
-	}{{"platformExpands", d.adoption.plan.Options.PlatformExpands}, {"runtimeOnly", d.adoption.plan.Options.RuntimeOnly}, {"buildOnly", d.adoption.plan.Options.BuildOnly}} {
-		if len(o.names) > 0 {
-			destination = append(destination, jsvalue.Member{Key: o.key, Value: strings.Join(o.names, ",")})
-		}
-	}
-	dest, err := vsync.CoolifyAdapter.CanonicalizeDestination(SyncObject(destination))
+	dest, mapping, err := movedTarget(row.AppUuid, names, d.adoption.plan.Options)
 	if err != nil {
 		return published{}, err
 	}
@@ -859,7 +850,7 @@ func (s *Service) publish(ctx context.Context, tx *storage.Tx, organizationID, a
 	}
 	if err := q.InsertTarget(ctx, query.InsertTargetParams{
 		ID: targetID, OrganizationID: organizationID, ProjectID: row.ProjectID, EnvironmentID: env.ID, ConnectionID: row.ConnectionID,
-		Destination: string(jsvalue.Stringify(jsvalue.Jsonb(fieldsJS(dest.Fields)))), CanonicalDestination: canonical,
+		Destination: storedFields(dest.Fields), CanonicalDestination: canonical,
 		Mapping: mapping.stored(), RemoveOrphans: false, Redeploy: false,
 		CreatedBy: sql.NullString{String: actor, Valid: true}, CreatedAt: at,
 	}); err != nil {

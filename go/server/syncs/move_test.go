@@ -51,7 +51,9 @@ type fakeCoolify struct {
 	block   chan struct{}
 	reached chan struct{}
 	blockOn string // the path suffix that blocks; "/envs" when empty
-	refuse  string // a path suffix the outbound policy refuses at connect time
+	// blockMethod, when set, is the only method that blocks.
+	blockMethod string
+	refuse      string // a path suffix the outbound policy refuses at connect time
 }
 
 func (f *fakeCoolify) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -60,10 +62,16 @@ func (f *fakeCoolify) RoundTrip(r *http.Request) (*http.Response, error) {
 	f.seen = append(f.seen, r.Method+" "+path)
 	block, reached := f.block, f.reached
 	status := 200
-	if list := f.status[path]; len(list) > 0 {
+	// A status for the method and path ("PATCH /api/…") comes first.
+	if list := f.status[r.Method+" "+path]; len(list) > 0 {
+		status, f.status[r.Method+" "+path] = list[0], list[1:]
+	} else if list := f.status[path]; len(list) > 0 {
 		status, f.status[path] = list[0], list[1:]
 	}
 	version, envs, app, blockOn, refuse := f.version, f.envs, f.app, f.blockOn, f.refuse
+	if f.blockMethod != "" && f.blockMethod != r.Method {
+		block = nil
+	}
 	f.mu.Unlock()
 	if refuse != "" && strings.HasSuffix(path, refuse) {
 		return nil, &outbound.RefusedError{Reason: outbound.PrivateAddress, Destination: outbound.Destination{Scheme: "https", Host: r.URL.Host, Port: 443}, Addresses: []string{"10.1.2.3"}}

@@ -711,6 +711,18 @@ func serve(opts Options, h *hooks) int {
 	} else {
 		log.Info("sync targets disabled by sync = off (CLI mode remains available)")
 	}
+	// The sweep of move records and import allowances, whether or not the
+	// host left sync on, so their 30-day retention holds either way: a pass
+	// at once, then every minute. It is local: it has no outbound policy
+	// and no adapter, so it sends nothing. A stop ends it before the
+	// database closes.
+	moveSweepDone := make(chan struct{})
+	go func() {
+		defer close(moveSweepDone)
+		sweeper := &syncs.Service{Writer: writer, Log: log}
+		sweeper.SweepLoop(ctx, syncs.SweepInterval, admission.EnterWork)
+	}()
+	defer func() { cancel(); <-moveSweepDone }()
 	// The audit export worker (ADR-0056 Decisions 2 and 3), when the host
 	// left the export on: a pass at once, then every minute, each export
 	// under its lease and its gate, through the outbound policy. A stop
