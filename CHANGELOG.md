@@ -20,6 +20,19 @@ fixes.
   forgotten with the list (on sign-out, for instance), and a list that is
   reset must be read again before it grants. The server decides every
   action as before.
+- A list of connections or integrations that is still loading, was
+  refused, or failed with nothing loaded no longer reads as "none".
+  Revoking a connection, rotating an item, the item panel, the save
+  review and deleting an environment now say Varlatch could not check
+  which integrations are involved, instead of "No integration uses this
+  connection" or "No integration pushes this item". After a refusal
+  followed by a failure of another kind, the refused list kept from
+  before is no longer shown on cards, in counts, or as names in the audit
+  log; a list loaded before a failure of another kind still is. An
+  integration whose connection could not be checked is shown as "via a
+  connection", not "via a revoked connection", and the Integrations tabs
+  say the integrations could not be loaded rather than that there are
+  none.
 
 ## 0.57.0 (2026-12-04)
 

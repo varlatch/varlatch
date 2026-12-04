@@ -262,6 +262,29 @@ export function useDefinitiveAnswer(
   return answer;
 }
 
+/**
+ * A list a view depends on, as far as it is known. `known` is false while
+ * it loads, after a refusal (the latest error, or the last definitive
+ * answer for the key, so a refusal followed by another failure still
+ * counts) and after a failure with nothing loaded before; `items` is then
+ * empty and means nothing. A view never reads an unknown list as "none":
+ * it says it could not check. A list kept from an earlier success through
+ * a failure of another kind stays known. `denied` is the refusal alone.
+ */
+export type KnownList<T> = { items: T[]; known: boolean; denied: boolean };
+
+const NO_ITEMS: never[] = [];
+
+export function useKnownList<T>(
+  query: { status: "pending" | "error" | "success"; error: unknown; data?: { items: T[] } | undefined },
+  queryKey: QueryKey,
+): KnownList<T> {
+  const answer = useDefinitiveAnswer(query, queryKey);
+  const denied = isDefinitiveDenial(query.error) || answer === "denied";
+  const items = query.data?.items;
+  return items && !denied ? { items, known: true, denied } : { items: NO_ITEMS, known: false, denied };
+}
+
 export function useIdentities(org: string | undefined) {
   const { api } = useSession();
   // No slug yet (the account pages before the organizations load): no

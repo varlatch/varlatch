@@ -6,7 +6,7 @@ import type { Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { EmptyState, Skeleton, TierDot } from "../../components/ui";
-import { isPermissionDeniedError, useDefinitiveAnswer } from "../access/shared";
+import { LoadFailed, isPermissionDeniedError, useDefinitiveAnswer, useKnownList } from "../access/shared";
 import { connectionsKey } from "../sync/keys";
 import { TargetCard } from "../sync/TargetCard";
 import { keys, useProjectContext } from "./hooks";
@@ -55,8 +55,11 @@ export function ProjectIntegrations() {
   const connectionsAnswer = useDefinitiveAnswer(connections, connectionsKey(org));
   const orgSync = targetsAnswer !== "denied" && connectionsAnswer === "granted";
   const orgConnections = orgSync ? connections.data?.items : undefined;
-  const byConnection = new Map((connections.data?.items ?? []).map((c) => [c.id, c]));
-  const mine = (targets.data?.items ?? []).filter((t) => t.projectId === project.id);
+  // Names from a known list only: a refused or unloaded list is not "revoked".
+  const knownConnections = useKnownList(connections, connectionsKey(org));
+  const byConnection = new Map(knownConnections.items.map((c) => [c.id, c]));
+  const knownTargets = useKnownList(targets, keys.orgSyncTargets(org));
+  const mine = knownTargets.items.filter((t) => t.projectId === project.id);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: keys.orgSyncTargets(org) });
     void qc.invalidateQueries({ queryKey: ["sync-targets", org, project.slug] });
@@ -135,6 +138,17 @@ export function ProjectIntegrations() {
     );
   }
 
+  if (!knownTargets.known) {
+    return (
+      <div className="space-y-6">
+        {moves}
+        <div className="rounded-xl border border-bd bg-raised">
+          <LoadFailed what="Integrations" data-testid="project-integrations-failed" onRetry={() => void targets.refetch()} />
+        </div>
+      </div>
+    );
+  }
+
   if (mine.length === 0) {
     const first = environments.find((e) => e.tier === "production") ?? environments[0];
     return (
@@ -193,6 +207,7 @@ export function ProjectIntegrations() {
                     envName={env.name}
                     target={t}
                     connection={byConnection.get(t.connectionId)}
+                    connectionsKnown={knownConnections.known}
                     onChanged={refresh}
                   />
                 ))}

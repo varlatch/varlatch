@@ -11,7 +11,7 @@ import { Button, Callout, Count, EmptyState, Field, Input, Menu, Mono, Skeleton,
 import { PageHeader } from "../../components/PageHeader";
 import { Dialog, useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
-import { isPermissionDeniedError, useDefinitiveAnswer, useOrganizationRoleState } from "../access/shared";
+import { isPermissionDeniedError, useDefinitiveAnswer, useKnownList, useOrganizationRoleState } from "../access/shared";
 import { keys, useMeta, useOrgName } from "../projects/hooks";
 import { AccessCheckNotice } from "./AccessCheckNotice";
 import { checkPasses } from "./accessCheck";
@@ -101,7 +101,11 @@ export function ConnectionsPage() {
   }, [params, setParams, connections.data, connectionsDenied]);
 
   const list = connections.data?.items ?? [];
-  const allTargets = targets.data?.items ?? [];
+  // Unknown (loading, refused, or failed with nothing loaded) is not "none":
+  // the cards and confirmations say Varlatch could not check.
+  const knownTargets = useKnownList(targets, keys.orgSyncTargets(org));
+  const allTargets = knownTargets.items;
+  const targetsKnown = knownTargets.known;
   const replacingConnection = list.find((c) => c.id === replacing);
   // Import allowances, per Coolify connection: listed while frozen too;
   // created by an Organization admin only, and not while frozen.
@@ -163,6 +167,7 @@ export function ConnectionsPage() {
           org={org}
           connections={list}
           targets={allTargets}
+          targetsKnown={targetsKnown}
           envs={envs.byId}
           onChanged={refresh}
           rotating={rotatingApp}
@@ -225,6 +230,7 @@ export function ConnectionsPage() {
               org={org}
               connection={c}
               targets={allTargets.filter((t) => t.connectionId === c.id)}
+              targetsKnown={targetsKnown}
               refusal={refusalOf(c.id)}
               envs={envs.byId}
               onReplace={() => replaceOrRotate(c)}
@@ -280,6 +286,7 @@ export function ConnectionsPage() {
           org={org}
           connection={replacingConnection}
           targets={allTargets.filter((t) => t.connectionId === replacingConnection.id)}
+          targetsKnown={targetsKnown}
           envs={envs.byId}
           onClose={() => setReplacing(null)}
           onReplaced={() => {
@@ -290,6 +297,14 @@ export function ConnectionsPage() {
       )}
     </>
   );
+}
+
+/**
+ * A connection's health when its integrations could not be checked: only
+ * this installation's refusal of its host, as checked now, is known.
+ */
+function unknownHealth(refusal: OutboundRefusalReason | null): ReturnType<typeof connectionHealth> {
+  return { ...connectionHealth([], refusal), label: "Integrations not checked" };
 }
 
 /** Credential age in days: "today", "3d ago", "92d ago". */
@@ -335,6 +350,7 @@ export function ConnectionCard({
   org,
   connection,
   targets,
+  targetsKnown = true,
   refusal = null,
   envs,
   onReplace,
@@ -346,6 +362,8 @@ export function ConnectionCard({
   org: string;
   connection: PlatformConnection;
   targets: SyncTarget[];
+  /** Whether the integrations were checked; when not, `targets` is empty and means nothing. */
+  targetsKnown?: boolean;
   /** This installation's refusal of the connection's host, as checked now; null when not refused or not known. */
   refusal?: OutboundRefusalReason | null;
   envs: Map<string, EnvironmentRef>;
@@ -364,14 +382,16 @@ export function ConnectionCard({
   const meta = platformMeta(connection.platform);
   const viaApp = connection.credentialKind === "github-app";
   const fixLabel = viaApp ? "Rotate the App's key" : "Replace credential";
-  const health = connectionHealth(targets, refusal);
+  const health = targetsKnown ? connectionHealth(targets, refusal) : unknownHealth(refusal);
   const expiry = credentialExpiry(connection.credentialExpiresAt, now);
   const replaceSoon = health.credentialRejected || (expiry !== null && expiry.state !== "later");
   const revoke = useMutation({
     mutationFn: () => api.revokePlatformConnection(org, connection.id),
     onSuccess: () => {
       onChanged();
-      toast.success("Connection revoked", { description: `${targets.length} integration${targets.length === 1 ? "" : "s"} stopped.` });
+      toast.success("Connection revoked", {
+        description: targetsKnown ? `${targets.length} integration${targets.length === 1 ? "" : "s"} stopped.` : "Integrations that used it stopped.",
+      });
     },
     onError: (err) => toast.error("Could not revoke the connection", { description: approvalOutcomeMessage(err) ?? (err instanceof Error ? err.message : String(err)) }),
   });
@@ -384,8 +404,9 @@ export function ConnectionCard({
       description: viaApp
         ? "Varlatch stops issuing tokens for this installation. The GitHub App and its other connections stay. Values already pushed stay on GitHub."
         : "Varlatch deletes the stored credential. Values already pushed stay on the platform.",
-      consequences:
-        targets.length === 0
+      consequences: !targetsKnown
+        ? [{ text: "Varlatch could not check which integrations use this connection." }]
+        : targets.length === 0
           ? [{ text: "No integration uses this connection." }]
           : [
               { text: `${targets.length} integration${targets.length === 1 ? " stops" : "s stop"} pushing until pointed at another connection:` },
@@ -486,7 +507,11 @@ export function ConnectionCard({
       </div>
       <div className="flex-1 border-t border-bd px-5 py-4">
         <p className="mb-2 text-[13px] text-muted">
-          {targets.length === 0 ? "Not used by any integration" : `Used by ${targets.length} target${targets.length === 1 ? "" : "s"}`}
+          {!targetsKnown
+            ? "Varlatch could not check which integrations use this connection."
+            : targets.length === 0
+              ? "Not used by any integration"
+              : `Used by ${targets.length} target${targets.length === 1 ? "" : "s"}`}
         </p>
         <div className="space-y-1.5" data-testid={`connection-targets-${connection.id}`}>
           {targets.map((t) => (
@@ -638,6 +663,7 @@ export function ReplaceCredentialDialog({
   org,
   connection,
   targets,
+  targetsKnown = true,
   envs,
   onClose,
   onReplaced,
@@ -645,6 +671,8 @@ export function ReplaceCredentialDialog({
   org: string;
   connection: PlatformConnection;
   targets: SyncTarget[];
+  /** Whether the integrations were checked; when not, `targets` is empty and means nothing. */
+  targetsKnown?: boolean;
   envs: Map<string, EnvironmentRef>;
   onClose: () => void;
   onReplaced: () => void;
@@ -716,6 +744,12 @@ export function ReplaceCredentialDialog({
       }
     >
       <div className="space-y-4">
+        {!targetsKnown && (
+          <Callout tone="warn" icon={<ShieldAlert size={16} />} title="This re-authorizes every integration that uses it" data-testid="replace-credential-targets-unknown">
+            Varlatch could not check which integrations use this connection. You need integration authority over each of them,
+            otherwise nothing changes.
+          </Callout>
+        )}
         {targets.length > 0 && (
           <Callout
             tone="warn"

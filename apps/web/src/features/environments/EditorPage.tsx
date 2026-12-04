@@ -181,13 +181,16 @@ export function EditorPage() {
   );
   const authorizedSecrets = rows.filter((r) => r.sensitive && r.server && !r.server.totp && !r.server.oauth).map((r) => r.name);
 
-  const envTargets = useMemo(() => targets.data?.items ?? [], [targets.data]);
+  // Unknown (loading, refused, or failed with nothing loaded) is not "none".
+  const envTargets = targets.known ? targets.items : null;
   const targetsFor = useCallback(
     (items: string[]) =>
       envTargets
-        .filter((t) => t.state === "active" && items.some((i) => targetCoversItem(t, i)))
-        .map((t) => targetLabel(t, connections.data?.items)),
-    [envTargets, connections.data],
+        ? envTargets
+            .filter((t) => t.state === "active" && items.some((i) => targetCoversItem(t, i)))
+            .map((t) => targetLabel(t, connections.items))
+        : null,
+    [envTargets, connections.items],
   );
 
   const review = useReviewSave({
@@ -410,8 +413,8 @@ export function EditorPage() {
           withheld={values.data?.withheld.has(selectedRow.name) ?? false}
           tailnetOnly={tailnetOnly}
           rotationDeadline={deadlines.get(selectedRow.name)}
-          targets={envTargets.filter((t) => targetCoversItem(t, selectedRow.name))}
-          connections={connections.data?.items}
+          targets={envTargets ? envTargets.filter((t) => targetCoversItem(t, selectedRow.name)) : null}
+          connections={connections.items}
           busy={busy}
           canWrite={canWrite}
           canReveal={canReveal}

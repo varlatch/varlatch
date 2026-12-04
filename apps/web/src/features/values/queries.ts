@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useEffect, useMemo } from "react";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { EffectiveConfiguration, Environment, SyncTarget, TailnetDevice } from "@varlatch/protocol";
+import type { EffectiveConfiguration, Environment, PlatformConnection, SyncTarget, TailnetDevice } from "@varlatch/protocol";
 import { VarlatchApiError, type Page, type VarlatchClient } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { isTailnetDenial, isTailnetOnly } from "../../lib/tailnet";
 import { TailnetUnreachableError, tailnetReadKey, useTailnetConnection, type TailnetConnection } from "../../lib/tailnetConnection";
-import { isPermissionDeniedError, useOrganizationPermission } from "../access/shared";
+import { isPermissionDeniedError, useKnownList, useOrganizationPermission, type KnownList } from "../access/shared";
+import { connectionsKey } from "../sync/keys";
 import { keys, useCapability } from "../projects/hooks";
 import { contractItemsOf, type ContractItemMeta, type ServerItem } from "./model";
 
@@ -223,41 +224,50 @@ export function tailnetAccess(env: Environment | undefined, values: EnvValues | 
   return { isProtected, readable, blocked: isProtected && !readable, device: values?.viaTailnet, deviceRefused: values?.deviceRefused === true };
 }
 
-export function usePlatformConnections(org: string) {
+/** The organization's platform connections, as far as they are known. */
+export function usePlatformConnections(org: string): KnownList<PlatformConnection> {
   const { api } = useSession();
-  return useQuery({
-    queryKey: ["platform-connections", org],
+  const query = useQuery({
+    queryKey: connectionsKey(org),
     queryFn: () => api.listPlatformConnections(org),
     retry: false,
   });
+  return useKnownList(query, connectionsKey(org));
 }
 
-/** Sync targets of a project's environments, keyed by environment id. */
-export function useProjectSyncTargets(org: string, projectId: string): Map<string, SyncTarget[]> {
+/**
+ * Sync targets of a project's environments, keyed by environment id, and
+ * whether they are known: while not, an environment without an entry is
+ * not checked, not one without integrations.
+ */
+export function useProjectSyncTargets(org: string, projectId: string): { byEnv: Map<string, SyncTarget[]>; known: boolean } {
   const { api } = useSession();
-  const targets = useQuery({
+  const query = useQuery({
     queryKey: keys.orgSyncTargets(org),
     queryFn: () => api.listOrgSyncTargets(org),
     retry: false,
   });
-  return useMemo(() => {
+  const targets = useKnownList(query, keys.orgSyncTargets(org));
+  const byEnv = useMemo(() => {
     const map = new Map<string, SyncTarget[]>();
-    for (const t of targets.data?.items ?? []) {
+    for (const t of targets.items) {
       if (t.projectId !== projectId) continue;
       map.set(t.environmentId, [...(map.get(t.environmentId) ?? []), t]);
     }
     return map;
-  }, [targets.data, projectId]);
+  }, [targets.items, projectId]);
+  return { byEnv, known: targets.known };
 }
 
-/** One environment's sync targets (shares the layout's query). */
-export function useEnvSyncTargets(org: string, project: string, env: string) {
+/** One environment's sync targets (shares the layout's query), as far as they are known. */
+export function useEnvSyncTargets(org: string, project: string, env: string): KnownList<SyncTarget> {
   const { api } = useSession();
-  return useQuery({
+  const query = useQuery({
     queryKey: keys.syncTargets(org, project, env),
     queryFn: () => api.listSyncTargets(org, project, env),
     retry: false,
   });
+  return useKnownList(query, keys.syncTargets(org, project, env));
 }
 
 /** Event types that change a value here; reads, reveals and denials are not changes. */

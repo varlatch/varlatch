@@ -7,7 +7,7 @@ import type { SyncPlatform, SyncTarget } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { Button, Callout, EmptyState, Mono, Skeleton, cn } from "../../components/ui";
-import { isPermissionDeniedError } from "../access/shared";
+import { LoadFailed, isPermissionDeniedError, useKnownList } from "../access/shared";
 import { keys, useEnvironmentContext, useMeta } from "../projects/hooks";
 import { connectionsKey } from "./keys";
 import { AddIntegrationDialog } from "./AddIntegrationDialog";
@@ -83,21 +83,26 @@ export function IntegrationsPage() {
     queryFn: () => api.listSyncTargets(org, project.slug, envName),
     retry: false,
   });
-  const targetsDenied = isPermissionDeniedError(targets.error);
-  const connections = useQuery({
+  // Refused as the server last answered definitively: a refusal followed by
+  // a failure of another kind does not show the cached list again.
+  const known = useKnownList(targets, keys.syncTargets(org, project.slug, envName));
+  const targetsDenied = isPermissionDeniedError(targets.error) || known.denied;
+  const connectionsQuery = useQuery({
     queryKey: connectionsKey(org),
     queryFn: () => api.listPlatformConnections(org),
     enabled: !targetsDenied,
     retry: false,
   });
+  // Connection names from a known list only; otherwise the neutral label.
+  const connections = useKnownList(connectionsQuery, connectionsKey(org));
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: keys.syncTargets(org, project.slug, envName) });
     void qc.invalidateQueries({ queryKey: keys.orgSyncTargets(org) });
     void qc.invalidateQueries({ queryKey: connectionsKey(org) });
   };
   const [adding, setAdding] = useState(false);
-  const items = targets.data?.items ?? [];
-  const byId = new Map((connections.data?.items ?? []).map((c) => [c.id, c]));
+  const items = known.items;
+  const byId = new Map(connections.items.map((c) => [c.id, c]));
 
   return (
     <div className="space-y-4">
@@ -132,6 +137,10 @@ export function IntegrationsPage() {
             description="Integrations need the config.sync.manage permission. Ask an admin of this organization if you need it."
           />
         </div>
+      ) : !known.known ? (
+        <div className="rounded-xl border border-bd bg-raised">
+          <LoadFailed what="Integrations" data-testid="integrations-failed" onRetry={() => void targets.refetch()} />
+        </div>
       ) : items.length === 0 ? (
         <div className="rounded-xl border border-dashed border-bd">
           <EmptyState
@@ -158,6 +167,7 @@ export function IntegrationsPage() {
               envName={envName}
               target={t}
               connection={byId.get(t.connectionId)}
+              connectionsKnown={connections.known}
               onChanged={refresh}
             />
           ))}
@@ -176,7 +186,7 @@ export function IntegrationsPage() {
           project={project.slug}
           envName={envName}
           adapters={adapters}
-          connections={connections.data?.items ?? []}
+          connections={connections.items}
         />
       )}
     </div>

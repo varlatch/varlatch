@@ -99,6 +99,7 @@ export function TargetCard({
   envName,
   target,
   connection,
+  connectionsKnown = true,
   onChanged,
   compact = false,
   envLabel,
@@ -108,6 +109,8 @@ export function TargetCard({
   envName: string;
   target: SyncTarget;
   connection: PlatformConnection | undefined;
+  /** Whether the connections were checked: a connection missing from an unchecked list is not a revoked one. */
+  connectionsKnown?: boolean | undefined;
   onChanged: () => void;
   compact?: boolean | undefined;
   /** Shown before the destination on the project overview. */
@@ -257,7 +260,7 @@ export function TargetCard({
             )}
           </p>
           <p className="mt-0.5 truncate text-[13px] text-muted">
-            via {connection ? connectionLabel(connection) : (platform?.shortLabel ?? "a revoked connection")}
+            via {connection ? connectionLabel(connection) : (platform?.shortLabel ?? (connectionsKnown ? "a revoked connection" : "a connection"))}
             {connection?.credentialKind === "github-app" && <span> · GitHub App</span>}
           </p>
           {expiry && expiry.state !== "later" && (

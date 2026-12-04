@@ -12,6 +12,7 @@ import { useToast } from "../../components/Toast";
 import { PageHeader, Tabs } from "../../components/PageHeader";
 import { FullPageLoading } from "../../shell/AuthScreens";
 import { errorMessage } from "../../shell/Shell";
+import { useKnownList } from "../access/shared";
 import { projectPermissionsKey } from "../security-controls/keys";
 import { useProjectPermissions } from "../projects/permissions";
 import {
@@ -58,12 +59,14 @@ export function EnvironmentLayout() {
   const { project, isLoading } = useProject(org, slug);
   const envs = useEnvironments(org, slug);
   const perms = useProjectPermissions(org, slug, Boolean(project));
-  const targets = useQuery({
+  const targetsQuery = useQuery({
     queryKey: keys.syncTargets(org, slug, envName),
     queryFn: () => api.listSyncTargets(org, slug, envName),
     retry: false,
     refetchInterval: (query) => refetchWhileRunning(query.state.data),
   });
+  // Unknown (loading, refused, or failed with nothing loaded) is not "none".
+  const targets = useKnownList(targetsQuery, keys.syncTargets(org, slug, envName));
   const connections = usePlatformConnections(org);
   // Metadata only: item count and what is missing, for the header.
   const meta = useQuery({
@@ -89,7 +92,7 @@ export function EnvironmentLayout() {
     : undefined;
   const children = (envs.data?.items ?? []).filter((e) => e.parentEnvironmentId === environment.id);
   const base = `/o/${org}/p/${slug}/e/${encodeURIComponent(envName)}`;
-  const targetCount = targets.data?.items.length ?? 0;
+  const targetCount = targets.known ? targets.items.length : 0;
   const context: EnvironmentContext = {
     org,
     project,
@@ -133,7 +136,7 @@ export function EnvironmentLayout() {
     const current = await api.effectiveConfiguration(org, slug, envName).catch(() => null);
     const own = (current?.items ?? []).filter((i) => i.source === "self");
     const secrets = own.filter((i) => i.sensitive).length;
-    const stopping = targets.data?.items ?? [];
+    const stopping = targets.items;
     const rootProduction = tier === "production" && !environment.parentEnvironmentId;
     const ok = await confirm({
       tone: "danger",
@@ -155,16 +158,18 @@ export function EnvironmentLayout() {
               : `${plural(own.length, "value")}${secrets > 0 ? `, including ${plural(secrets, "secret")},` : ""} ${own.length === 1 ? "is" : "are"} deleted.`
             : "Its values are deleted.",
         },
-        ...(stopping.length > 0
-          ? [
-              {
-                icon: <RefreshCw size={15} />,
-                text: `${plural(stopping.length, "integration")} stop${stopping.length === 1 ? "s" : ""} pushing: ${listNames(
-                  stopping.map((t) => targetLabel(t, connections.data?.items)),
-                )}.`,
-              },
-            ]
-          : []),
+        ...(!targets.known
+          ? [{ icon: <RefreshCw size={15} />, text: "Varlatch could not check which integrations push from it." }]
+          : stopping.length > 0
+            ? [
+                {
+                  icon: <RefreshCw size={15} />,
+                  text: `${plural(stopping.length, "integration")} stop${stopping.length === 1 ? "s" : ""} pushing: ${listNames(
+                    stopping.map((t) => targetLabel(t, connections.items)),
+                  )}.`,
+                },
+              ]
+            : []),
         { icon: <ShieldOff size={15} />, text: "Capabilities issued for it are revoked." },
         { icon: <ScrollText size={15} />, text: "Audit history is kept." },
       ],

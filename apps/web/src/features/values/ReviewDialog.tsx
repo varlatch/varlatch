@@ -22,7 +22,8 @@ export type ReviewRow = {
   newText?: string | undefined;
 };
 
-export type ReviewGroup = { env: Environment; rows: ReviewRow[]; targets: string[] };
+/** `targets` is null when Varlatch could not check which integrations push the environment. */
+export type ReviewGroup = { env: Environment; rows: ReviewRow[]; targets: string[] | null };
 
 const OP: Record<ReviewRow["op"], { label: string; tone: "warn" | "accent" | "danger" }> = {
   change: { label: "CHANGE", tone: "warn" },
@@ -128,7 +129,17 @@ export function ReviewDialog({
                 </li>
               ))}
             </ul>
-            {g.targets.length > 0 && (
+            {g.targets === null ? (
+              <div
+                className="flex items-start gap-3 rounded-lg border border-bd bg-inset/40 px-4 py-3 text-[13px]"
+                data-testid="review-sync-unknown"
+              >
+                <RefreshCw size={15} className="mt-0.5 shrink-0 text-muted" />
+                <p className="text-muted">
+                  Varlatch could not check which integrations push {single ? "these changes" : `the ${g.env.name} changes`}.
+                </p>
+              </div>
+            ) : g.targets.length > 0 && (
               <div
                 className="flex items-start gap-3 rounded-lg border border-bd bg-inset/40 px-4 py-3 text-[13px]"
                 data-testid="review-sync-callout"

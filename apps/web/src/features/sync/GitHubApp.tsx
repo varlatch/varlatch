@@ -86,6 +86,7 @@ export function GitHubAppPanel({
   org,
   connections,
   targets,
+  targetsKnown = true,
   envs,
   onChanged,
   rotating,
@@ -95,6 +96,8 @@ export function GitHubAppPanel({
   org: string;
   connections: PlatformConnection[];
   targets: SyncTarget[];
+  /** Whether the integrations were checked; when not, `targets` is empty and means nothing. */
+  targetsKnown?: boolean;
   envs: Map<string, EnvironmentRef>;
   onChanged: () => void;
   rotating: boolean;
@@ -253,6 +256,7 @@ export function GitHubAppPanel({
           app={current}
           connections={appConnections}
           targets={appTargets}
+          targetsKnown={targetsKnown}
           envs={envs}
           onClose={onRotateDone}
           onRotated={() => {
@@ -834,6 +838,7 @@ export function RotateKeyDialog({
   app,
   connections,
   targets,
+  targetsKnown = true,
   envs,
   onClose,
   onRotated,
@@ -843,6 +848,8 @@ export function RotateKeyDialog({
   app: GitHubApp;
   connections: PlatformConnection[];
   targets: SyncTarget[];
+  /** Whether the integrations were checked; when not, `targets` is empty and means nothing. */
+  targetsKnown?: boolean;
   envs: Map<string, EnvironmentRef>;
   onClose: () => void;
   onRotated: () => void;
@@ -915,11 +922,24 @@ export function RotateKeyDialog({
           <li>Once Varlatch confirms, delete the old key on the same page.</li>
         </ol>
         <KeyField label="New private key" value={key} onChange={setKey} />
-        <Callout tone="info" title={`This re-authorizes ${targets.length} integration${targets.length === 1 ? "" : "s"}`} data-testid="github-app-rotate-scope">
+        <Callout
+          tone="info"
+          title={
+            targetsKnown
+              ? `This re-authorizes ${targets.length} integration${targets.length === 1 ? "" : "s"}`
+              : "This re-authorizes every integration on the App's connections"
+          }
+          data-testid="github-app-rotate-scope"
+        >
           Every integration on the App's {connections.length} connection{connections.length === 1 ? "" : "s"} switches to the new key at
           once, paused and disabled ones included, so you need permission to send each one's values. If you lack it for one, nothing
           changes.
-          {targets.length > 0 && (
+          {!targetsKnown && (
+            <span className="mt-2 block" data-testid="github-app-rotate-targets-unknown">
+              Varlatch could not check which integrations use them.
+            </span>
+          )}
+          {targetsKnown && targets.length > 0 && (
             <span className="mt-2 block space-y-1">
               {targets.map((t) => {
                 const ref = envs.get(t.environmentId);

@@ -12,6 +12,7 @@ import { useToast } from "../../components/Toast";
 import { PageHeader, Tabs } from "../../components/PageHeader";
 import { FullPageLoading } from "../../shell/AuthScreens";
 import { errorMessage } from "../../shell/Shell";
+import { useKnownList } from "../access/shared";
 import { projectPermissionsKey } from "../security-controls/keys";
 import { useFrozen } from "../security-controls/IncidentFreeze";
 import { NewEnvironmentDialog } from "./NewEnvironmentDialog";
@@ -46,7 +47,9 @@ export function ProjectLayout() {
   const envs = useEnvironments(org, slug);
   const perms = useProjectPermissions(org, slug, Boolean(project));
   const { api } = useSession();
-  const targets = useQuery({ queryKey: keys.orgSyncTargets(org), queryFn: () => api.listOrgSyncTargets(org), retry: false });
+  const targetsQuery = useQuery({ queryKey: keys.orgSyncTargets(org), queryFn: () => api.listOrgSyncTargets(org), retry: false });
+  // A count from a known list only: never one from a refused cache.
+  const targets = useKnownList(targetsQuery, keys.orgSyncTargets(org));
   const canRename = useCapability("projects.rename");
   const canDelete = useCapability("projects.delete");
   const deleteProject = useDeleteProject(org);
@@ -69,7 +72,7 @@ export function ProjectLayout() {
     );
   }
   const environments = sortEnvironments(envs.data?.items ?? []);
-  const targetCount = (targets.data?.items ?? []).filter((t) => t.projectId === project.id).length;
+  const targetCount = targets.items.filter((t) => t.projectId === project.id).length;
   const base = `/o/${org}/p/${slug}`;
   const context: ProjectContext = { org, project, environments };
 
