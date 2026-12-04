@@ -32,10 +32,12 @@ the engine's clock once in the job.
 | T1 | `scanSyncTriggers` :140 | `INSERT INTO sync_cursor … ON CONFLICT DO NOTHING` | none | first; then reads |
 | T2 | `scanSyncTriggers` :174-188 | mark due Targets `needs_sync` (the environments named by non-`sync.*` events, their derived children, Projects of `contract.*` events) | the Targets locked `FOR UPDATE` in id order | after the event read; then T3 |
 | T3 | `scanSyncTriggers` :191 | advance `sync_cursor` to the last event read | none | after T2; in Go, T2 and T3 again for the next batch until a batch is short, at most 200 a pass (defect 10) |
-| T4 | `runSyncOnce` :208 | `DELETE FROM sync_runs WHERE deadline <= now()` | none | then the due Targets' read, then each Target in turn |
+| T4 | `runSyncOnce` :208 | `DELETE FROM sync_runs WHERE deadline <= now()` | none | then T5 |
+| T5 | none (Go only) | the move sweep (`SweepMoves`, move_sweep.go): import allowances whose 30 days ended removed (`sync.import_allowance_expired` for an unused one), moves whose 30 days ended marked expired with their sealed parts dropped (`sync.move_expired`), then expired moves and those of deleted Projects or environments removed, each with the allowance it consumed | none (one page a job) | after T4; then the due Targets' read, then each Target in turn |
 
 T1 happens only while the cursor row is missing in Go (once per
-installation), and T4 only while an expired run row exists. On PostgreSQL
+installation), T4 only while an expired run row exists, and T5's jobs
+only while a record is due. On PostgreSQL
 the no-op statements commit nothing either.
 
 ## A Target's run (`reconcileTarget`, `reconcileUnderLease`)

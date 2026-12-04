@@ -241,8 +241,9 @@ func (s *Service) RunLoop(ctx context.Context, interval time.Duration, admit fun
 	}
 }
 
-// RunOnce is runSyncOnce: the trigger scan, expired run rows removed, then
-// every due Target in turn. It never fails: each failure is logged.
+// RunOnce is runSyncOnce: the trigger scan, expired run rows removed, the
+// move sweep (SweepMoves), then every due Target in turn. It never fails:
+// each failure is logged.
 func (s *Service) RunOnce(ctx context.Context, opts RunOptions) {
 	if s.Now != nil {
 		ctx = audit.WithClock(ctx, s.Now)
@@ -268,6 +269,11 @@ func (s *Service) RunOnce(ctx context.Context, opts RunOptions) {
 		}); err != nil && ctx.Err() == nil {
 			s.logger().Error("sync run cleanup failed", "error", err)
 		}
+	}
+	// Moving an app in: expired move records and import allowances, and
+	// those of deleted Projects or environments.
+	if err := s.SweepMoves(ctx); err != nil && ctx.Err() == nil {
+		s.logger().Error("sync move sweep failed", "error", err)
 	}
 	due, err := query.New(reader).DueTargets(ctx, query.DueTargetsParams{
 		Now:          sql.NullInt64{Int64: now, Valid: true},

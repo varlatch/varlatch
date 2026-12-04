@@ -341,6 +341,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organizations/{org}/projects/{project}/moves/{move}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo a handed-over move, in Varlatch only: nothing is sent to Coolify, and what Coolify holds is never changed. First the move's Sync Target is revoked, which stops a push in progress and never deletes what the push wrote. Then each item the move imported is deleted, one at a time, only while its current version is still the one the move wrote; an item changed since the handover is kept. The move is then undone. The answer reports, per item, whether it was `removed`, `kept` (changed since) or `absent` (deleted since), and what Varlatch recorded since the handover: the number of push attempts that named it and the last outcome the Target confirmed after the last of them (`confirmed`, `failed`, or `unknown`: an attempt with no confirmed outcome, which Coolify may or may not have applied; null with no attempt). It never says what Coolify holds. `environmentRemovable` is true when the environment holds nothing but what the move wrote; `removeMoveEnvironment` then removes it. Needs config.sync.manage on the Organization and config.value.write on the move's environment, or, for the member who made the move through an import allowance and still holds config.sync.import on the Project, while the move's Sync Target is still exactly the one the move created (pausing and resuming aside): PERMISSION_DENIED with `details.reason` `target-changed` otherwise. No approval is asked for. A move that is not handed over is STATE_CHANGED with `details.reason` `move-not-adopted`. */
+        post: operations["undoMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/moves/{move}/remove-environment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove the environment an undone move created, when it holds nothing but what the move wrote: no other value, no value changed since, no Sync Target but the move's (revoked), no live derived environment. This is checked again in the write that removes it, so anything written in between keeps the environment (STATE_CHANGED with `details.reason` `environment-not-move-owned` and `details.holds`: `values`, `targets` or `derived-environments`). The removal is an ordinary environment removal otherwise (`environment.deleted`; an active Contract that names the environment blocks it). Needs what `undoMove` needs and project.manage on the Project, or the same member's Undo as there. A move that is not undone is STATE_CHANGED with `details.reason` `move-not-undone`. Nothing is sent to Coolify. */
+        post: operations["removeMoveEnvironment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/moves/{move}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discard a move that was not handed over (staged, or invalidated by a handover): its staged values are dropped and the move is discarded. Needs the permissions its plan needs on the move's path; a move planned through an import allowance is discarded by the member who planned it, or with an Organization admin's plan permissions. A handed-over move is STATE_CHANGED with `details.reason` `move-not-discardable` (undo it instead). Recovery while frozen. Nothing is sent to Coolify. */
+        post: operations["discardMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organizations/{org}/projects/{project}/import-allowances": {
         parameters: {
             query?: never;
@@ -4367,6 +4418,23 @@ export interface components {
                 buildOnly: string[];
             };
         };
+        /** @description An Undo's answer: the undone move, and per item the move imported what Undo did with it and what Varlatch recorded since the handover. Never a value, and never what Coolify holds. */
+        SyncMoveUndo: {
+            move: components["schemas"]["SyncMove"];
+            items: {
+                name: string;
+                /** @enum {string} */
+                value: "removed" | "kept" | "absent";
+                /** @description Push attempts that named it since the handover */
+                attempts: number;
+                /**
+                 * @description The last outcome the Target confirmed after its last attempt; null with no attempt
+                 * @enum {string|null}
+                 */
+                lastOutcome: "confirmed" | "failed" | "unknown" | null;
+            }[];
+            environmentRemovable: boolean;
+        };
         /** @description An admin's allowance for a member to move one Coolify application into a new root environment of one Project, once, within 30 days. Never a value, a digest or a Requirement. */
         ImportAllowance: {
             id: string;
@@ -6101,6 +6169,88 @@ export interface operations {
                 };
             };
             403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    undoMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                move: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The undone move and its report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncMoveUndo"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    removeMoveEnvironment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                move: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The environment was removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    discardMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                move: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The discarded move */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncMove"];
+                };
+            };
             429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };

@@ -812,6 +812,101 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /organizations/{org}/projects/{project}/moves/{move}/undo:
+    post:
+      tags: [sync]
+      operationId: undoMove
+      summary: >
+        Undo a handed-over move, in Varlatch only: nothing is sent to
+        Coolify, and what Coolify holds is never changed. First the move's
+        Sync Target is revoked, which stops a push in progress and never
+        deletes what the push wrote. Then each item the move imported is
+        deleted, one at a time, only while its current version is still the
+        one the move wrote; an item changed since the handover is kept.
+        The move is then undone. The answer reports, per item, whether it
+        was `removed`, `kept` (changed since) or `absent` (deleted since),
+        and what Varlatch recorded since the handover: the number of push
+        attempts that named it and the last outcome the Target confirmed
+        after the last of them (`confirmed`, `failed`, or `unknown`: an
+        attempt with no confirmed outcome, which Coolify may or may not
+        have applied; null with no attempt). It never says what Coolify
+        holds. `environmentRemovable` is true when the environment holds
+        nothing but what the move wrote; `removeMoveEnvironment` then
+        removes it. Needs config.sync.manage on the Organization and
+        config.value.write on the move's environment, or, for the member
+        who made the move through an import allowance and still holds
+        config.sync.import on the Project, while the move's Sync Target is
+        still exactly the one the move created (pausing and resuming
+        aside): PERMISSION_DENIED with `details.reason` `target-changed`
+        otherwise. No approval is asked for. A move that is not handed over
+        is STATE_CHANGED with `details.reason` `move-not-adopted`.
+      parameters:
+        - $ref: "#/components/parameters/org"
+        - $ref: "#/components/parameters/project"
+        - { name: move, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The undone move and its report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncMoveUndo" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /organizations/{org}/projects/{project}/moves/{move}/remove-environment:
+    post:
+      tags: [sync]
+      operationId: removeMoveEnvironment
+      summary: >
+        Remove the environment an undone move created, when it holds
+        nothing but what the move wrote: no other value, no value changed
+        since, no Sync Target but the move's (revoked), no live derived
+        environment. This is checked again in the write that removes it, so
+        anything written in between keeps the environment (STATE_CHANGED
+        with `details.reason` `environment-not-move-owned` and
+        `details.holds`: `values`, `targets` or `derived-environments`).
+        The removal is an ordinary environment removal otherwise
+        (`environment.deleted`; an active Contract that names the
+        environment blocks it). Needs what `undoMove` needs and
+        project.manage on the Project, or the same member's Undo as there.
+        A move that is not undone is STATE_CHANGED with `details.reason`
+        `move-not-undone`. Nothing is sent to Coolify.
+      parameters:
+        - $ref: "#/components/parameters/org"
+        - $ref: "#/components/parameters/project"
+        - { name: move, in: path, required: true, schema: { type: string } }
+      responses:
+        "204":
+          description: The environment was removed
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /organizations/{org}/projects/{project}/moves/{move}/discard:
+    post:
+      tags: [sync]
+      operationId: discardMove
+      summary: >
+        Discard a move that was not handed over (staged, or invalidated by
+        a handover): its staged values are dropped and the move is
+        discarded. Needs the permissions its plan needs on the move's
+        path; a move planned through an import allowance is discarded by
+        the member who planned it, or with an Organization admin's plan
+        permissions. A handed-over move is STATE_CHANGED with
+        `details.reason` `move-not-discardable` (undo it instead).
+        Recovery while frozen. Nothing is sent to Coolify.
+      parameters:
+        - $ref: "#/components/parameters/org"
+        - $ref: "#/components/parameters/project"
+        - { name: move, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The discarded move
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncMove" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /organizations/{org}/projects/{project}/import-allowances:
     get:
       tags: [sync]
@@ -9301,6 +9396,30 @@ components:
             platformExpands: { type: array, items: { type: string } }
             runtimeOnly: { type: array, items: { type: string } }
             buildOnly: { type: array, items: { type: string } }
+
+    SyncMoveUndo:
+      type: object
+      description: >
+        An Undo's answer: the undone move, and per item the move imported
+        what Undo did with it and what Varlatch recorded since the handover.
+        Never a value, and never what Coolify holds.
+      required: [move, items, environmentRemovable]
+      properties:
+        move: { $ref: "#/components/schemas/SyncMove" }
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, value, attempts, lastOutcome]
+            properties:
+              name: { type: string }
+              value: { type: string, enum: [removed, kept, absent] }
+              attempts: { type: integer, description: Push attempts that named it since the handover }
+              lastOutcome:
+                type: [string, "null"]
+                description: The last outcome the Target confirmed after its last attempt; null with no attempt
+                enum: [confirmed, failed, unknown, null]
+        environmentRemovable: { type: boolean }
 
     ImportAllowance:
       type: object

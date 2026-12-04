@@ -46,6 +46,28 @@ fixes.
   page's `nextCursor`), with the same fields as a read: an admin sees the
   moves of the tiers they could plan, a member the moves they planned
   through an allowance.
+- `POST .../moves/{move}/undo` undoes a handed-over move, in Varlatch
+  only: nothing is sent to Coolify. It revokes the move's Sync Target
+  (which stops a push in progress and never deletes what a push wrote),
+  then deletes each moved variable whose value is still the one the move
+  wrote, keeping one changed since. The answer says, per variable,
+  whether it was removed, kept or already gone, how many pushes named it
+  since the handover, and the last outcome Varlatch confirmed after them
+  (`confirmed`, `failed`, or `unknown` when a push may or may not have
+  reached Coolify); it never says what Coolify holds. It needs
+  `config.sync.manage` on the organization and `config.value.write` on
+  the environment, or it is the member who moved the app through an
+  import allowance, still holding `config.sync.import`, while the move's
+  Sync Target is unchanged (pausing and resuming aside). No approval is
+  asked for.
+- `POST .../moves/{move}/remove-environment` removes the environment an
+  undone move created when it holds nothing but what the move wrote,
+  checked again in the write that removes it: anything added in between
+  keeps the environment (`STATE_CHANGED`). It also needs `project.manage`,
+  or the same member's Undo.
+- `POST .../moves/{move}/discard` discards a move that was not handed
+  over (staged, or invalidated by a handover), dropping its staged
+  values; it needs the permissions its plan needed.
 - Who could read a moved environment's values, as an import allowance or
   a handover approval records it, now includes the organization's
   Security Control modes: a control set to a looser mode since counts as
@@ -130,6 +152,15 @@ fixes.
   `sync.import_allowance_revoked` and `sync.import_allowance_consumed`.
 - Two new audit events: `sync.move_handover` and `sync.move_invalidated`.
   Like every `sync.*` event, neither marks a Sync Target due.
+- Four new audit events: `sync.move_undone`, `sync.move_discarded`,
+  `sync.move_expired` and `sync.import_allowance_expired`. Like every
+  `sync.*` event, none marks a Sync Target due.
+- The sync loop now sweeps move records and import allowances: one whose
+  30 days ended is marked expired (`sync.move_expired`; an allowance
+  nobody used or revoked, `sync.import_allowance_expired`) and removed,
+  with the staged values and the copy of the application's variables it
+  kept. Records of a deleted project or environment are removed too. A
+  moved app's environment, values and Sync Target are never touched.
 - Creating an invitation decides again, in the write that stores it,
   that the inviter may still invite (`identity.manage`). Before, an
   invitation that named no groups and needed no approval relied on the

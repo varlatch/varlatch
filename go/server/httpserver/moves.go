@@ -19,24 +19,29 @@ import (
 	"github.com/varlatch/varlatch/go/server/write"
 )
 
-// Moving an existing app in (server/syncs move.go, move_handover.go):
-// planning a move of a Coolify application into a new root environment of
-// a Project, listing and reading moves back, and handing a move over. On the Organization admin's path both need what the
+// Moving an existing app in (server/syncs move.go, move_handover.go,
+// move_undo.go): planning a move of a Coolify application into a new root
+// environment of a Project, listing and reading moves back, handing a
+// move over, undoing it (and removing the environment it created), and
+// discarding a move that was not handed over. On the Organization admin's path both need what the
 // plan needs there (syncs.MoveAuthority); on a member's path, a request
 // that names an import allowance, config.sync.import on the Project
 // (syncs.ImportAuthority). Each is authorized here, recorded when denied,
 // and checked again by the plan's effect.
 
 const (
-	planMovePattern     = "POST /v1/organizations/{org}/projects/{project}/moves"
-	listMovesPattern    = "GET /v1/organizations/{org}/projects/{project}/moves"
-	getMovePattern      = "GET /v1/organizations/{org}/projects/{project}/moves/{move}"
-	handoverMovePattern = "POST /v1/organizations/{org}/projects/{project}/moves/{move}/handover"
-	movesRoute          = "/v1/organizations/:org/projects/:project/moves"
+	planMovePattern      = "POST /v1/organizations/{org}/projects/{project}/moves"
+	listMovesPattern     = "GET /v1/organizations/{org}/projects/{project}/moves"
+	getMovePattern       = "GET /v1/organizations/{org}/projects/{project}/moves/{move}"
+	handoverMovePattern  = "POST /v1/organizations/{org}/projects/{project}/moves/{move}/handover"
+	undoMovePattern      = "POST /v1/organizations/{org}/projects/{project}/moves/{move}/undo"
+	removeMoveEnvPattern = "POST /v1/organizations/{org}/projects/{project}/moves/{move}/remove-environment"
+	discardMovePattern   = "POST /v1/organizations/{org}/projects/{project}/moves/{move}/discard"
+	movesRoute           = "/v1/organizations/:org/projects/:project/moves"
 )
 
 func init() {
-	for _, p := range []string{planMovePattern, listMovesPattern, getMovePattern, handoverMovePattern} {
+	for _, p := range []string{planMovePattern, listMovesPattern, getMovePattern, handoverMovePattern, undoMovePattern, removeMoveEnvPattern, discardMovePattern} {
 		readsItself[p] = true
 	}
 }
@@ -45,6 +50,11 @@ func (r reply) VisitPlanMoveResponse(w http.ResponseWriter) error     { return r
 func (r reply) VisitListMovesResponse(w http.ResponseWriter) error    { return r.visit(w) }
 func (r reply) VisitGetMoveResponse(w http.ResponseWriter) error      { return r.visit(w) }
 func (r reply) VisitHandoverMoveResponse(w http.ResponseWriter) error { return r.visit(w) }
+func (r reply) VisitUndoMoveResponse(w http.ResponseWriter) error     { return r.visit(w) }
+func (r reply) VisitDiscardMoveResponse(w http.ResponseWriter) error  { return r.visit(w) }
+func (r reply) VisitRemoveMoveEnvironmentResponse(w http.ResponseWriter) error {
+	return r.visit(w)
+}
 
 var (
 	planMoveBody = zObject{
@@ -362,4 +372,90 @@ func (o *operations) HandoverMove(ctx context.Context, _ api.HandoverMoveRequest
 	}
 	writerOf(ctx).Header().Set("Cache-Control", "no-store")
 	return p.written(ctx, write.Response{Status: http.StatusOK, Payload: res.out}, res.reports)
+}
+
+// enterMove is the move routes' common entry: the caller's authority
+// before the move is looked up (an Organization admin's config.sync.manage
+// on the Organization, or a member's config.sync.import on the Project),
+// so a caller without it learns nothing of it; then the move, which a
+// member reaches only when they planned it through an import allowance.
+// The service decides the rest in its jobs.
+func (o *operations) enterMove(ctx context.Context, route, during string) (*projectRequest, string, error) {
+	p, err := o.enterProject(ctx, route, during)
+	if err != nil {
+		return nil, "", err
+	}
+	admin, err := p.mayMoveAsAdmin(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if !admin {
+		if err := p.authorizeOn(ctx, authz.SyncImport, p.resource()); err != nil {
+			return nil, "", err
+		}
+	} else if err := p.authorizeMove(ctx, "", false); err != nil {
+		return nil, "", err
+	}
+	moveID := tryDecodeURIComponent(p.segs[6])
+	m, err := syncs.GetMove(ctx, o.s.opts.Auth.Store().Reader(), p.org.ID, p.project.ID, moveID, o.s.opts.Now().UnixMicro())
+	if err != nil {
+		return nil, "", p.refused(ctx, err)
+	}
+	if !admin && (!m.Row.AllowanceID.Valid || m.Row.CreatedBy != p.p.Identity.ID) {
+		return nil, "", domainerr.NotFound("Move")
+	}
+	return p, moveID, nil
+}
+
+// UndoMove is POST …/moves/{move}/undo: the move's Target revoked, the
+// items it imported deleted while still at the version it wrote, the move
+// undone; 200 with the move and its report, never cached. No approval.
+func (o *operations) UndoMove(ctx context.Context, _ api.UndoMoveRequestObject) (api.UndoMoveResponseObject, error) {
+	if err := o.assertSyncEnabled(); err != nil {
+		return nil, err
+	}
+	p, moveID, err := o.enterMove(ctx, movesRoute+"/:move/undo", "")
+	if err != nil {
+		return nil, err
+	}
+	out, reports, err := o.syncService().UndoMove(ctx, p.syncRequest(ctx), p.org, p.project.ID, moveID)
+	if err != nil {
+		return nil, p.refused(ctx, err)
+	}
+	writerOf(ctx).Header().Set("Cache-Control", "no-store")
+	return p.written(ctx, write.Response{Status: http.StatusOK, Payload: out}, reports)
+}
+
+// RemoveMoveEnvironment is POST …/moves/{move}/remove-environment: the
+// environment an undone move created removed, when it still holds only
+// what the move wrote; 204.
+func (o *operations) RemoveMoveEnvironment(ctx context.Context, _ api.RemoveMoveEnvironmentRequestObject) (api.RemoveMoveEnvironmentResponseObject, error) {
+	if err := o.assertSyncEnabled(); err != nil {
+		return nil, err
+	}
+	p, moveID, err := o.enterMove(ctx, movesRoute+"/:move/remove-environment", "")
+	if err != nil {
+		return nil, err
+	}
+	reports, err := o.syncService().RemoveMoveEnvironment(ctx, p.syncRequest(ctx), p.org, p.project.ID, moveID)
+	if err != nil {
+		return nil, p.refused(ctx, err)
+	}
+	return p.written(ctx, write.Response{Status: http.StatusNoContent}, reports)
+}
+
+// DiscardMove is POST …/moves/{move}/discard: a move that was not handed
+// over discarded, its staged values dropped; recovery while frozen; 200
+// with the move, never cached.
+func (o *operations) DiscardMove(ctx context.Context, _ api.DiscardMoveRequestObject) (api.DiscardMoveResponseObject, error) {
+	p, moveID, err := o.enterMove(ctx, movesRoute+"/:move/discard", authz.DuringFreezeRecovery)
+	if err != nil {
+		return nil, err
+	}
+	out, reports, err := o.syncService().DiscardMove(ctx, p.syncRequest(ctx), p.org, p.project.ID, moveID)
+	if err != nil {
+		return nil, p.refused(ctx, err)
+	}
+	writerOf(ctx).Header().Set("Cache-Control", "no-store")
+	return p.written(ctx, write.Response{Status: http.StatusOK, Payload: out}, reports)
 }

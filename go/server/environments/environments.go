@@ -15,10 +15,12 @@ import (
 	"errors"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/contract"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/audit"
 	"github.com/varlatch/varlatch/go/server/auth"
@@ -334,21 +336,8 @@ func Delete(ctx context.Context, w *write.Writer, reader query.DBTX, p *auth.Pri
 	if err != nil {
 		return nil, err
 	}
-	if active != nil {
-		var names []string
-		for _, it := range active.Items {
-			if sel := it.Required.Selector; it.Required.Kind == "selector" && sel != nil && sel.Kind == "environments" {
-				for _, id := range sel.EnvironmentIDs {
-					if id == env.ID {
-						names = append(names, it.Name)
-						break
-					}
-				}
-			}
-		}
-		if len(names) > 0 {
-			return nil, referencesError(names)
-		}
+	if names := referencing(active, env.ID); len(names) > 0 {
+		return nil, referencesError(names)
 	}
 	var reports []auth.PendingReport
 	gates := []write.Gate{write.Organization(organizationID, write.Shared), write.Person(p.Identity.ID, write.Shared)}
@@ -371,17 +360,64 @@ func remove(ctx context.Context, tx query.DBTX, p *auth.Principal, organizationI
 	if err != nil {
 		return nil, err
 	}
+	return reports, removeIn(ctx, tx, p.Identity.ID, organizationID, projectID, env, at)
+}
+
+// RemoveRootIn removes a root environment in the caller's write job, as
+// Delete does (the active Contract's references and live derived
+// environments block it), for a caller that made the writer's checks and
+// the requester's checkpoint itself (moving an app in: removing the
+// environment an undone move created).
+func RemoveRootIn(ctx context.Context, tx query.DBTX, organizationID, projectID, actor string, env Environment, at int64) error {
+	if env.ParentEnvironmentID.Valid {
+		return invalid("Only a root environment can be removed here")
+	}
+	project, err := query.New(tx).LiveProject(ctx, query.LiveProjectParams{OrganizationID: organizationID, SlugOrID: projectID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return domainerr.NotFound("Project")
+	}
+	if err != nil {
+		return err
+	}
+	active, err := contracts.Active(ctx, tx, project.ID, project.ActiveContractRevisionID)
+	if err != nil {
+		return err
+	}
+	if names := referencing(active, env.ID); len(names) > 0 {
+		return referencesError(names)
+	}
+	return removeIn(ctx, tx, actor, organizationID, projectID, env, at)
+}
+
+// referencing is the items of the active Contract whose requiredness
+// selector names the environment.
+func referencing(active *contract.Contract, environmentID string) []string {
+	if active == nil {
+		return nil
+	}
+	var names []string
+	for _, it := range active.Items {
+		if sel := it.Required.Selector; it.Required.Kind == "selector" && sel != nil && sel.Kind == "environments" {
+			if slices.Contains(sel.EnvironmentIDs, environmentID) {
+				names = append(names, it.Name)
+			}
+		}
+	}
+	return names
+}
+
+func removeIn(ctx context.Context, tx query.DBTX, actor, organizationID, projectID string, env Environment, at int64) error {
 	q := query.New(tx)
 	children, err := q.LiveChildEnvironmentNames(ctx, sql.NullString{String: env.ID, Valid: true})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if len(children) > 0 {
 		names := make([]any, len(children))
 		for i, c := range children {
 			names[i] = c
 		}
-		return nil, &domainerr.Error{
+		return &domainerr.Error{
 			Code:    "VALIDATION_FAILED",
 			Message: "This environment has live derived environments (" + strings.Join(children, ", ") + "); delete them first",
 			Details: jsvalue.Object{{Key: "children", Value: names}},
@@ -389,34 +425,31 @@ func remove(ctx context.Context, tx query.DBTX, p *auth.Principal, organizationI
 	}
 	n, err := q.DeleteEnvironment(ctx, query.DeleteEnvironmentParams{DeletedAt: sql.NullInt64{Int64: at, Valid: true}, ID: env.ID})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if n == 0 {
-		return nil, domainerr.NotFound("Environment")
+		return domainerr.NotFound("Environment")
 	}
 	if err := q.DeleteValuesOfEnvironment(ctx, query.DeleteValuesOfEnvironmentParams{DeletedAt: sql.NullInt64{Int64: at, Valid: true}, EnvironmentID: env.ID}); err != nil {
-		return nil, err
+		return err
 	}
 	// The tokens of its OAuth connections go with it (ADR-0062).
 	if err := q.ForgetOAuthConnectionsOfEnvironment(ctx, env.ID); err != nil {
-		return nil, err
+		return err
 	}
 	revoked, err := q.RevokeCapabilitiesOfEnvironment(ctx, query.RevokeCapabilitiesOfEnvironmentParams{RevokedAt: sql.NullInt64{Int64: at, Valid: true}, EnvironmentID: env.ID})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	actor := p.Identity.ID
-	if _, err := audit.Record(ctx, tx, audit.Event{
+	_, err = audit.Record(ctx, tx, audit.Event{
 		Type: "environment.deleted", Decision: audit.Info, ActorIdentityID: &actor, OrganizationID: &organizationID,
 		Resource: jsvalue.Object{{Key: "projectId", Value: projectID}, {Key: "environmentId", Value: env.ID}, {Key: "environmentName", Value: env.Name}},
 		Metadata: jsvalue.Object{
 			{Key: "kind", Value: env.Kind}, {Key: "tier", Value: env.Tier}, {Key: "derived", Value: env.ParentEnvironmentID.Valid},
 			{Key: "expired", Value: Expired(env, at)}, {Key: "capabilitiesRevoked", Value: revoked},
 		},
-	}); err != nil {
-		return nil, err
-	}
-	return reports, nil
+	})
+	return err
 }
 
 // Expired is isExpired (ADR-0020), at a time in microseconds: expiry is

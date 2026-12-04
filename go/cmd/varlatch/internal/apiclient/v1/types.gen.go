@@ -3512,6 +3512,51 @@ func (e SyncMoveState) Valid() bool {
 	}
 }
 
+// Defines values for SyncMoveUndoItemsLastOutcome.
+const (
+	SyncMoveUndoItemsLastOutcomeConfirmed   SyncMoveUndoItemsLastOutcome = "confirmed"
+	SyncMoveUndoItemsLastOutcomeFailed      SyncMoveUndoItemsLastOutcome = "failed"
+	SyncMoveUndoItemsLastOutcomeLessThannil SyncMoveUndoItemsLastOutcome = "<nil>"
+	SyncMoveUndoItemsLastOutcomeUnknown     SyncMoveUndoItemsLastOutcome = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveUndoItemsLastOutcome enum.
+func (e SyncMoveUndoItemsLastOutcome) Valid() bool {
+	switch e {
+	case SyncMoveUndoItemsLastOutcomeConfirmed:
+		return true
+	case SyncMoveUndoItemsLastOutcomeFailed:
+		return true
+	case SyncMoveUndoItemsLastOutcomeLessThannil:
+		return true
+	case SyncMoveUndoItemsLastOutcomeUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SyncMoveUndoItemsValue.
+const (
+	SyncMoveUndoItemsValueAbsent  SyncMoveUndoItemsValue = "absent"
+	SyncMoveUndoItemsValueKept    SyncMoveUndoItemsValue = "kept"
+	SyncMoveUndoItemsValueRemoved SyncMoveUndoItemsValue = "removed"
+)
+
+// Valid indicates whether the value is a known member of the SyncMoveUndoItemsValue enum.
+func (e SyncMoveUndoItemsValue) Valid() bool {
+	switch e {
+	case SyncMoveUndoItemsValueAbsent:
+		return true
+	case SyncMoveUndoItemsValueKept:
+		return true
+	case SyncMoveUndoItemsValueRemoved:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SyncPlatform.
 const (
 	SyncPlatformConvex        SyncPlatform = "convex"
@@ -7353,6 +7398,29 @@ type SyncMoveRowsReason string
 
 // SyncMoveState defines model for SyncMove.State.
 type SyncMoveState string
+
+// SyncMoveUndo An Undo's answer: the undone move, and per item the move imported what Undo did with it and what Varlatch recorded since the handover. Never a value, and never what Coolify holds.
+type SyncMoveUndo struct {
+	EnvironmentRemovable bool `json:"environmentRemovable"`
+	Items                []struct {
+		// Attempts Push attempts that named it since the handover
+		Attempts int `json:"attempts"`
+
+		// LastOutcome The last outcome the Target confirmed after its last attempt; null with no attempt
+		LastOutcome nullable.Nullable[SyncMoveUndoItemsLastOutcome] `json:"lastOutcome"`
+		Name        string                                          `json:"name"`
+		Value       SyncMoveUndoItemsValue                          `json:"value"`
+	} `json:"items"`
+
+	// Move A move of an existing app into Varlatch: names, counts, states and reasons, never a value. observed, previewRows, options and each row's observed, reason, form and exposure are absent for a machine credential.
+	Move SyncMove `json:"move"`
+}
+
+// SyncMoveUndoItemsLastOutcome The last outcome the Target confirmed after its last attempt; null with no attempt
+type SyncMoveUndoItemsLastOutcome string
+
+// SyncMoveUndoItemsValue defines model for SyncMoveUndo.Items.Value.
+type SyncMoveUndoItemsValue string
 
 // SyncPlatform Platform Adapters are a closed allowlist bundled with releases (ADR-0031); there is deliberately no generic push-to-URL adapter.
 type SyncPlatform string

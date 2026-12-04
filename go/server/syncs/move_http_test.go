@@ -28,8 +28,9 @@ import (
 )
 
 // The move routes, on the targets fixture's rows: POST …/moves plans
-// (201, never cached), GET …/moves/{move} reads it back; a member without
-// the plan's authority gets nothing and Coolify gets no request.
+// (201, never cached), GET …/moves/{move} reads it back, a staged move is
+// discarded; a member without the plan's authority gets nothing and
+// Coolify gets no request.
 func TestTheMoveRoutes(t *testing.T) {
 	f, err := paritytest.Read(paritytest.Path("targets-v0.22.0.json"))
 	if err != nil {
@@ -177,6 +178,35 @@ func TestTheMoveRoutes(t *testing.T) {
 	var intents int
 	if err := store.Reader().QueryRow(`SELECT count(*) FROM approval_intents WHERE operation = 'sync.move.handover'`).Scan(&intents); err != nil || intents != 0 {
 		t.Fatalf("%d handover intents, %v", intents, err)
+	}
+
+	// Undo, removing the environment and discarding: bob gets nothing, an
+	// unknown move is not found, a staged move is neither undone nor its
+	// environment removed, and is discarded once (200, never cached).
+	// None sends a request.
+	for _, verb := range []string{"undo", "remove-environment", "discard"} {
+		if rec := call("bob", "POST", moves+"/"+id+"/"+verb, ""); rec.Code != http.StatusForbidden {
+			t.Fatalf("bob's %s: %d %s", verb, rec.Code, rec.Body)
+		}
+		if rec := call("alice", "POST", moves+"/smv_none/"+verb, ""); rec.Code != http.StatusNotFound {
+			t.Fatalf("unknown move's %s: %d %s", verb, rec.Code, rec.Body)
+		}
+	}
+	if rec := call("alice", "POST", moves+"/"+id+"/undo", ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "move-not-adopted") {
+		t.Fatalf("undo of a staged move: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call("alice", "POST", moves+"/"+id+"/remove-environment", ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "move-not-undone") {
+		t.Fatalf("removal for a staged move: %d %s", rec.Code, rec.Body)
+	}
+	rec = call("alice", "POST", moves+"/"+id+"/discard", "")
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Body.String(), `"state":"discarded"`) {
+		t.Fatalf("discard: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call("alice", "POST", moves+"/"+id+"/discard", ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "move-not-discardable") {
+		t.Fatalf("discard again: %d %s", rec.Code, rec.Body)
+	}
+	if len(coolify.requests()) != before {
+		t.Fatalf("requests %v", coolify.requests())
 	}
 }
 

@@ -43,18 +43,24 @@ var GoOnlyEventTypes = []string{
 	// admin-step-up at enforce (schema version 12).
 	"invitation.group_skipped",
 	// Import allowances: an admin allowed a member to move one app in
-	// (approved with a passkey), a move used it, or an admin revoked it.
+	// (approved with a passkey), a move used it, an admin revoked it, or
+	// its 30 days ended unused.
 	"sync.import_allowance_consumed",
 	"sync.import_allowance_created",
+	"sync.import_allowance_expired",
 	"sync.import_allowance_revoked",
 	// Moving an existing app in: a plan staged (its adopted names and
 	// options), a move handed over (its environment, values and Target
-	// created) or invalidated by its handover, and an app's values read
-	// from a platform with a Connection's credential, before anything uses
-	// them.
+	// created) or invalidated by its handover, undone (its Target revoked,
+	// the values it wrote removed), discarded before its handover, or
+	// expired after 30 days, and an app's values read from a platform with
+	// a Connection's credential, before anything uses them.
+	"sync.move_discarded",
+	"sync.move_expired",
 	"sync.move_handover",
 	"sync.move_invalidated",
 	"sync.move_planned",
+	"sync.move_undone",
 	"sync.platform_values_read",
 	// The host re-pinned the tailnet, reopened tailnet access on its pin,
 	// or adopted the tailnet an enrolled node without a pin is on
