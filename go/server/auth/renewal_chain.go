@@ -72,6 +72,7 @@ func endChain(ctx context.Context, tx query.DBTX, now int64, chainID, actor stri
 		return err
 	}
 	for _, r := range closed {
+		noteClosed(ctx, r.ID)
 		if err := renewalEvent(ctx, tx, "authentication.renewal_cancelled", actor, r.SourceCredentialID, chainID, r.ID, auditRequest,
 			jsvalue.Object{{Key: "reason", Value: RenewalChainEnded}}); err != nil {
 			return err
@@ -120,7 +121,7 @@ func (s *Service) EndRenewalChains(ctx context.Context, tokens []string, auditRe
 		}
 	}
 	answer := ChainEndUnknown
-	err := s.store.Write(ctx, func(tx *storage.Tx) error {
+	err := s.writeClosing(ctx, func(ctx context.Context, tx *storage.Tx) error {
 		answer = ChainEndUnknown
 		q := query.New(tx)
 		now := s.micros()
@@ -201,7 +202,7 @@ func (s *Service) EndRenewalChains(ctx context.Context, tokens []string, auditRe
 // remote renewal off for the credential's whole chain; its pending
 // requests close as cancelled (rule disabled). The credentials stay valid.
 func (s *Service) DisableRemoteRenewal(ctx context.Context, p *Principal, credentialID, auditRequest string) error {
-	return s.store.Write(ctx, func(tx *storage.Tx) error {
+	return s.writeClosing(ctx, func(ctx context.Context, tx *storage.Tx) error {
 		q := query.New(tx)
 		row, err := q.CredentialOfIdentity(ctx, query.CredentialOfIdentityParams{ID: credentialID, IdentityID: p.Identity.ID})
 		if errors.Is(err, sql.ErrNoRows) {
@@ -224,6 +225,7 @@ func (s *Service) DisableRemoteRenewal(ctx context.Context, p *Principal, creden
 			return err
 		}
 		for _, r := range closed {
+			noteClosed(ctx, r.ID)
 			if err := renewalEvent(ctx, tx, "authentication.renewal_cancelled", p.Identity.ID, r.SourceCredentialID, row.ChainID.String, r.ID, &auditRequest,
 				jsvalue.Object{{Key: "reason", Value: RuleDisabled}}); err != nil {
 				return err

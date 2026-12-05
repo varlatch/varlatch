@@ -433,7 +433,7 @@ func (s *Service) ListOwnCredentials(ctx context.Context, identityID string) ([]
 // found. A browser credential's session ends with it (endsSession). A machine identity's Organization must be live: its credentials
 // belong to the Organization (lockLiveScope with the recovery exception).
 func (s *Service) RevokeOwnCredential(ctx context.Context, p *Principal, credentialID string) error {
-	return s.store.Write(ctx, func(tx *storage.Tx) error {
+	return s.writeClosing(ctx, func(ctx context.Context, tx *storage.Tx) error {
 		q := query.New(tx)
 		if p.Identity.OrganizationID != nil {
 			if _, err := q.LiveOrganization(ctx, *p.Identity.OrganizationID); errors.Is(err, sql.ErrNoRows) {
