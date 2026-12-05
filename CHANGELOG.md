@@ -29,6 +29,12 @@ fixes.
   agent-safe run and in assisted mode the commands and the browser
   sign-in are refused. See
   [Opening links in a chosen browser profile](docs/reference/browser-profiles.md).
+- `varlatch browser list --json` gives each profile an `avatar` (the
+  path of its account picture, only when it is a regular PNG file of at
+  most 1 MiB in the profile's directory) and a `color` (`#rrggbb`), each
+  absent when not established, so the desktop apps can show a profile's
+  picture or coloured letter. The plain `browser list` is unchanged. See
+  [Opening links in a chosen browser profile](docs/reference/browser-profiles.md#listing-as-json).
 - The Go CLI now locks `settings.json.lock` while it changes
   `settings.json`, so two Go commands changing it at once no longer drop
   each other's changes. The TypeScript CLI does not take the lock.

@@ -152,7 +152,16 @@ func (r *Run) browserList(args []string) error {
 		for _, l := range listed {
 			profiles := []any{}
 			for _, p := range l.Profiles {
-				profiles = append(profiles, jsjson.Object{{Key: "directory", Value: p.Directory}, {Key: "localName", Value: p.LocalName}, {Key: "account", Value: p.Account}})
+				profile := jsjson.Object{{Key: "directory", Value: p.Directory}, {Key: "localName", Value: p.LocalName}, {Key: "account", Value: p.Account}}
+				// The picture's path is identifying data: only here, never
+				// in open's JSON, an error or a log (ADR-0073 Amendment 2).
+				if p.Avatar != "" {
+					profile = append(profile, jsjson.Member{Key: "avatar", Value: p.Avatar})
+				}
+				if p.Color != "" {
+					profile = append(profile, jsjson.Member{Key: "color", Value: p.Color})
+				}
+				profiles = append(profiles, profile)
 			}
 			installs = append(installs, jsjson.Object{{Key: "install", Value: l.ID}, {Key: "profiles", Value: profiles}})
 		}

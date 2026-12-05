@@ -42,7 +42,7 @@ func TestProfilesAreCheckedOneByOne(t *testing.T) {
 		t.Fatal(reason)
 	}
 	got := s.Profiles(inst)
-	want := []Profile{{"Default", "Personal", "someone@example.com"}, {"Profile 1", "Work", ""}, {"Profile 9999", "", ""}}
+	want := []Profile{{Directory: "Default", LocalName: "Personal", Account: "someone@example.com"}, {Directory: "Profile 1", LocalName: "Work"}, {Directory: "Profile 9999"}}
 	if !slices.Equal(got, want) {
 		t.Errorf("profiles %+v, want %+v", got, want)
 	}

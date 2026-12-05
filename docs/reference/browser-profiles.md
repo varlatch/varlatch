@@ -34,7 +34,8 @@ listed.
 A profile is one listed in the browser's `Local State` file whose
 directory is named `Default` or `Profile <n>` and exists as a real
 directory. The CLI reads only the profile list and, for each profile,
-its local name and the account it is signed in to. The browser names a
+its local name, the account it is signed in to, the name of its account
+picture and its colour. The browser names a
 signed-in profile after its account (often just the account's domain),
 so two profiles can share a local name; `list` shows the account next to
 it, and always the directory too. The account is shown only to you, in
@@ -84,6 +85,38 @@ varlatch login --server https://vl.example.com
 Logging out of a server keeps its choice. `show` and `open` always need
 `--server`, `--default` or `--system`: they never fall back to the
 default server.
+
+## Listing as JSON
+
+`varlatch browser list --json` is what the desktop apps read:
+
+```json
+{ "version": 1, "installations": [
+  { "install": "chrome", "profiles": [
+    { "directory": "Default", "localName": "Personal", "account": "", "color": "#251f07" },
+    { "directory": "Profile 1", "localName": "Work", "account": "you@example.com",
+      "avatar": "/Users/you/Library/Application Support/Google/Chrome/Profile 1/Google Profile Picture.png", "color": "#172030" }
+  ] },
+  { "install": "chromium", "profiles": [] }
+] }
+```
+
+- `avatar` is the absolute path of the profile's account picture. It is
+  given only when the browser names the picture
+  `Google Profile Picture.png` and that file, directly in the profile's
+  directory, is a regular file (not a symlink) of at most 1 MiB that
+  starts like a PNG file. The CLI never decodes, copies or caches the
+  picture. A profile without an account picture has no `avatar`: the
+  browser's built-in avatars are not readable files.
+- `color` is the profile's colour as `#rrggbb`, from the browser's
+  highlight colour, or its avatar fill colour when it has no highlight
+  colour. It is absent when that value is not a whole number in the
+  signed 32-bit range.
+
+Either field is absent when it cannot be established. The plain `list`
+shows neither. The picture's path is identifying data, like the account:
+it appears only in `list --json`, never in `open`'s output, an error or a
+log.
 
 ## When the chosen browser cannot be used
 
