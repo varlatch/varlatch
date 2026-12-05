@@ -15,3 +15,6 @@ coverage/
 *.vltbak
 *.vltbak.*.partial
 infra/compose/backups/
+
+# Verification runs (.agents/skills/verify-varlatch): binaries, run records, evidence
+.verify-varlatch/
