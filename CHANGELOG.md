@@ -87,6 +87,15 @@ fixes.
   `identity.notification_url_cleared`, each with the host only. Alerts
   that cannot be delivered are logged with the request and a reason,
   never the URL or what the receiver answered beyond its status code.
+- A remote renewal request now alerts its person's notification URL once
+  it is saved: the title names the machine, the text the estimated extra
+  time, and the click-through opens the request's page
+  (`/me/renewals/<id>`) on the dashboard. No token or secret is sent. A
+  request alerts at most once (a resend with the same `operation_id`
+  sends nothing), and an alert not sent yet is dropped as soon as the
+  request is approved, denied, cancelled, refused, capped, ended with its
+  chain or expired. A slow or broken receiver never holds up the request.
+  A server without a public URL sends no alert.
 - New audit events: `authentication.renewal_enrollment_requested`,
   `authentication.renewal_enrollment_confirmed`,
   `authentication.renewal_requested`, `authentication.renewal_approved`

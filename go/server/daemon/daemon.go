@@ -676,6 +676,9 @@ func serve(opts Options, h *hooks) int {
 	defer notifyPolicy.Close()
 	notify := &notifyurl.Service{Auth: approvals, RootKeys: approvals.RootKeys(), Policy: notifyPolicy, Log: log}
 	defer notify.Close()
+	// Remote renewal queues a committed request's alert here and drops it
+	// when the request closes (ADR-0074 Decision 8).
+	approvals.SetRenewalNotifier(notify)
 	if h.sync != nil {
 		h.sync(writer, approvals, policy)
 	}
