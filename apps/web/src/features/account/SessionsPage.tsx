@@ -95,7 +95,9 @@ export function SessionsPage() {
   const rest = others
     .filter((c) => c.kind !== "browser")
     .sort((a, b) => Number(!live(a)) - Number(!live(b)) || b.createdAt.localeCompare(a.createdAt));
-  const revocableOthers = others.filter((c) => c.kind !== "browser" && live(c));
+  // An expired chain member can still ask for renewal inside the grace window.
+  const chainOpen = (c: OwnCredential) => Boolean(c.remoteRenewal) && !c.revokedAt && !c.remoteRenewal?.supersededAt;
+  const revocableOthers = others.filter((c) => c.kind !== "browser" && (live(c) || chainOpen(c)));
   // Only a browser bearer may sign the other browsers out: it names the
   // session that stays.
   const inBrowser = current?.kind === "browser";

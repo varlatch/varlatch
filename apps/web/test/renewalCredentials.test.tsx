@@ -191,3 +191,13 @@ it("names the chains that signing out everywhere else revokes", async () => {
   expect(fake.confirm.mock.calls[0]![0].description).toContain("this session and its renewals");
   expect(fake.api.revokeMyCredential.mock.calls.map((c) => c[0])).toContain("crd_tip");
 });
+
+it("signs out a lapsing chain everywhere else, since the machine can still ask", async () => {
+  await mount(<SessionsPage />);
+  await click("revoke-others");
+  const revoked = fake.api.revokeMyCredential.mock.calls.map((c) => c[0]);
+  expect(revoked).toContain("crd_lapsing");
+  // Ended credentials without an open chain stay out.
+  expect(revoked).not.toContain("crd_old_plain");
+  expect(revoked).not.toContain("crd_source");
+});
