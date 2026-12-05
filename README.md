@@ -259,6 +259,9 @@ The same documentation, searchable, is at
   exit statuses, and help for scripts, CI, and agents
 - [`docs/reference/mcp.md`](docs/reference/mcp.md): the MCP server,
   `varlatch mcp`
+- [`docs/reference/browser-profiles.md`](docs/reference/browser-profiles.md):
+  opening sign-in and other links in a chosen browser profile, `varlatch
+  browser`
 - [`docs/reference/type-generation.md`](docs/reference/type-generation.md):
   typed configuration for TypeScript and Python with `varlatch types`
 

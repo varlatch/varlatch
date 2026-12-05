@@ -81,6 +81,7 @@ const migrateUsage = `Usage:
 // in the parity table (commands.go) or its inventory.
 var goOnlyCommands = map[string]func(*Run) error{
 	"migrate": migrateCommand,
+	"browser": browserGroup,
 }
 
 type migrateOptions struct {

@@ -178,6 +178,9 @@ func TestStoreVectors(t *testing.T) {
 				if err != nil || d.IsDir() {
 					return err
 				}
+				if d.Name() == "settings.json.lock" {
+					return nil // the Go CLI's lock (go/README.md, the accepted difference settings-lock)
+				}
 				info, _ := d.Info()
 				data, _ := os.ReadFile(path)
 				rel, _ := filepath.Rel(dir, path)
