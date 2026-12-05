@@ -78,7 +78,7 @@ func (m *Machine) Enable(ctx context.Context) (EnrollResult, error) {
 			refusal = &EnableRefusal{RefuseOIDCEntry, "this session came from an OIDC sign-in with a CI or workload identity token, not from a person signing in at this machine; remote renewal needs a browser or device sign-in (varlatch login)"}
 			return false, nil
 		case nil:
-			refusal = &EnableRefusal{RefuseNoSignInMethod, "this session was stored before remote renewal existed, or by another CLI, so how it was made is not known; sign in again (varlatch login) and enable it then"}
+			refusal = &EnableRefusal{RefuseNoSignInMethod, "this session was not signed in at this machine with the browser or a code (it came from a token or OIDC, or was stored by an older or the TypeScript CLI); sign in with varlatch login and enable it then"}
 			return false, nil
 		default:
 			refusal = &EnableRefusal{RefuseTokenEntry, "this session came from a token given to the CLI, not from signing in at this machine; remote renewal needs a browser or device sign-in (varlatch login)"}

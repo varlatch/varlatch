@@ -91,9 +91,11 @@ sent), 75 still waiting at the end of `--wait`, 77 denied, 79 refused
 (the `rule` says why; with `retryAfter` when you can ask again), or this
 machine must sign in again, 80 expired, 81 cancelled, 69 the server
 cannot be reached (the request is kept: run the command again).
-`varlatch status --json` shows each server's `remoteRenewal`: whether the
-machine is enrolled, a waiting request and its page, the last outcome and
-whether an earlier chain is still being ended. It never contacts a server.
+`varlatch status --json` shows a server's `remoteRenewal` once there is
+something to report: whether the machine is enrolled, a waiting request
+and its page, the last outcome and whether an earlier chain is still
+being ended. Without it, nothing is enrolled or pending. It never
+contacts a server.
 
 `varlatch session remote-renewal disable` stops new requests for this
 machine's session (the dashboard's Sessions list does the same).

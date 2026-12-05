@@ -149,10 +149,12 @@ fixes.
     renewal of it. When the server cannot be reached the CLI says so and
     retries on its next contact; `varlatch session cleanup` retries at
     once, and `logout --forget-chain` removes it locally only.
-  - `varlatch status --json` gives each server a `remoteRenewal` object
-    (an addition to schema version 1), read offline.
-  - Every sign-in now records how it was made (`signInMethod` in
-    `credentials.json`), and every Go command that changes
+  - `varlatch status --json` gives a server a `remoteRenewal` object when
+    there is something to report (an addition to schema version 1), read
+    offline.
+  - A browser or device sign-in now records how it was made
+    (`signInMethod` in `credentials.json`; a token or OIDC entry is
+    written as before), and every Go command that changes
     `credentials.json` holds `credentials.json.lock` and writes it
     durably. A server older than the CLI answers the new commands with a
     message that it does not support remote renewal.

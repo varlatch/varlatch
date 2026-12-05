@@ -159,9 +159,16 @@ func liveUntilText(at string) string {
 // (Amendment 1). It gives the entry it replaced and whether that one's
 // chain is being ended; endChains then retries the end.
 func (r *Run) storeSignIn(server string, entry jsjson.Object, method string) (remoterenewal.Signed, error) {
-	// Inside an agent-safe run every sign-in is refused before this, and
-	// the lock refuses the store too.
-	return r.renewalMachine(server).Replace(entry.Set("signInMethod", method))
+	// Only the sign-ins remote renewal accepts are recorded: a token or
+	// OIDC entry stays as the TypeScript CLI writes it (the handover
+	// contract: both CLIs write credentials.json alike), and enable
+	// refuses an entry without signInMethod. Inside an agent-safe run
+	// every sign-in is refused before this, and the lock refuses the store
+	// too.
+	if method == remoterenewal.SignInBrowser || method == remoterenewal.SignInDevice {
+		entry = entry.Set("signInMethod", method)
+	}
+	return r.renewalMachine(server).Replace(entry)
 }
 
 // endReplacedChain ends the chain of the entry a sign-in replaced and says
@@ -266,7 +273,9 @@ var renewalTickInterval = time.Minute
 
 // remoteRenewalStatus is status --json's remoteRenewal for a stored
 // server (ADR-0074 Decision 9), read offline from the remote renewal files;
-// nil inside an agent-safe run, whose child reads none of them.
+// nil (left out) when there is nothing to report (not enrolled, nothing
+// pending, recorded or being ended), and inside an agent-safe run, whose
+// child reads none of them.
 func (r *Run) remoteRenewalStatus(server string, credential any) any {
 	if clientctx.AgentRunOf(r.Env) != "" {
 		return nil
@@ -274,6 +283,11 @@ func (r *Run) remoteRenewalStatus(server string, credential any) any {
 	st, err := remoterenewal.ReadStatus(r.Env, clientctx.StoredServerKey(server), credential)
 	if err != nil {
 		st = remoterenewal.Status{}
+	}
+	if !st.Enrolled && st.Pending == nil && st.LastOutcome == "" && st.RetryAfter == "" && !st.ChainEndPending {
+		// Nothing to report: left out, so status --json stays what the
+		// TypeScript CLI prints (the handover contract).
+		return nil
 	}
 	var pending any
 	if p := st.Pending; p != nil && p.RequestID != "" {

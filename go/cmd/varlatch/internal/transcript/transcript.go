@@ -740,16 +740,10 @@ const SettingsLock = "settings.json.lock"
 // credentials.json (ADR-0074 Decision 5).
 const CredentialsLock = "credentials.json.lock"
 
-// remoteRenewalDefault is status --json's remoteRenewal for a server with
-// nothing of remote renewal (ADR-0074 Decision 9), as the last member of a
-// server object.
-const remoteRenewalDefault = ",\n      \"remoteRenewal\": {\n        \"enrolled\": false,\n        \"pending\": null,\n        \"lastOutcome\": null,\n        \"retryAfter\": null,\n        \"chainEndPending\": false\n      }\n    }"
-
 // DropRemoteRenewal takes out of what the Go CLI did the state ADR-0074
 // adds and the TypeScript CLI never has (go/README.md, the accepted
-// difference remote-renewal): the CLI lock file, each credentials.json
-// entry's signInMethod, and status --json's remoteRenewal when it says
-// nothing (not enrolled, nothing pending or recorded).
+// difference remote-renewal): the CLI lock file and each credentials.json
+// entry's signInMethod (written for a browser or device sign-in).
 func DropRemoteRenewal(got *Outcome) {
 	for name, f := range got.Files {
 		switch {
@@ -762,7 +756,6 @@ func DropRemoteRenewal(got *Outcome) {
 			}
 		}
 	}
-	got.Stdout = strings.ReplaceAll(got.Stdout, remoteRenewalDefault, "\n    }")
 }
 
 // withoutSignInMethod is a credentials.json without its entries'

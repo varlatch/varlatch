@@ -111,8 +111,8 @@ Preconditions:
 
 Sub-features:
 
-- `rr-cli-status-default` `status --json` gives `remoteRenewal` (nothing enrolled), and the token sign-in stored `signInMethod` `token` with `credentials.json.lock` next to it.
-- `rr-cli-enable-token-entry` / `rr-cli-enable-no-method` `enable` refuses a `login --token` entry and one without `signInMethod` (an older CLI's) with exit 79, before anything is sent or written.
+- `rr-cli-status-default` `status --json` has no `remoteRenewal` (nothing to report), the token sign-in stored no `signInMethod` (as the TypeScript CLI writes it), and `credentials.json.lock` is next to the store.
+- `rr-cli-enable-no-method` / `rr-cli-enable-token-entry` `enable` refuses an entry without `signInMethod` (a token sign-in, or an older or the TypeScript CLI's) and one marked `token` with exit 79, before anything is sent or written.
 - `rr-cli-enable-signed` `enable` sends a signed enrollment: the server checks the proof and answers with its session rule (`not-renewable`), exit 79, and the staged key is deleted.
 - `rr-cli-renew-not-enrolled` `session renew --remote` with no key: `not-enrolled` locally, nothing sent; with a key the server does not know: the server's `renewal-refused` / `not-enrolled`, exit 79, recorded as the entry's `lastOutcome`.
 - `rr-cli-logout-unreachable` / `rr-cli-cleanup-ended` logout of an enrolled entry with the server down keeps a pending chain end; `session cleanup` ends it when the server is back, and the ended bearer gets 77.
@@ -129,11 +129,10 @@ FILE`, `show` (the files and the journal, never a token). Write it out in
 each command.
 
 - **Status.** `$V exec rr-cli-status-default 'varlatch status --json'`:
-  the server's `remoteRenewal` is `{"enrolled": false, "pending": null,
-  "lastOutcome": null, "retryAfter": null, "chainEndPending": false}`.
-- **Refusals.** `$V exec rr-cli-enable-token-entry 'varlatch session remote-renewal enable --json; echo "exit=$?"'`:
-  `status` `token-entry`, `exit=79`; then with `python3 "$VV_SCRIPTS/rr-cli-state.py" method none;`
-  in front (label `rr-cli-enable-no-method`): `no-sign-in-method`, 79.
+  the server has no `remoteRenewal` and its entry no `signInMethod`.
+- **Refusals.** `$V exec rr-cli-enable-no-method 'varlatch session remote-renewal enable --json; echo "exit=$?"'`:
+  `status` `no-sign-in-method`, `exit=79`; then with `python3 "$VV_SCRIPTS/rr-cli-state.py" method token;`
+  in front (label `rr-cli-enable-token-entry`): `token-entry`, 79.
   `S show` says `no remote-renewal directory`.
 - **Signed enrollment.** `varlatch status --probe` first (it backfills the
   entry's `credentialId`, which a token sign-in does not store), then

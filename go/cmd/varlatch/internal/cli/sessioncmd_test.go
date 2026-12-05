@@ -149,8 +149,8 @@ func remoteRenewalOf(t *testing.T, f *rrFixture) map[string]any {
 		t.Fatalf("status --json: %v\n%s", err, out)
 	}
 	rr, ok := doc.Servers[0]["remoteRenewal"].(map[string]any)
-	if !ok {
-		t.Fatalf("no remoteRenewal:\n%s", out)
+	if !ok && doc.Servers[0]["remoteRenewal"] != nil {
+		t.Fatalf("remoteRenewal is not an object:\n%s", out)
 	}
 	return rr
 }
@@ -225,8 +225,8 @@ func TestRenewRemoteNotEnrolled(t *testing.T) {
 
 func TestStatusJSONRemoteRenewal(t *testing.T) {
 	f := newRRFixture(t, "https://varlatch.example", remoterenewal.SignInBrowser)
-	rr := remoteRenewalOf(t, f)
-	if rr["enrolled"] != false || rr["pending"] != nil || rr["lastOutcome"] != nil || rr["retryAfter"] != nil || rr["chainEndPending"] != false {
+	// Nothing to report: left out, as the TypeScript CLI prints status.
+	if rr := remoteRenewalOf(t, f); rr != nil {
 		t.Fatalf("not enrolled: %v", rr)
 	}
 	f.enroll(t)
@@ -237,7 +237,7 @@ func TestStatusJSONRemoteRenewal(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	rr = remoteRenewalOf(t, f)
+	rr := remoteRenewalOf(t, f)
 	pending, _ := rr["pending"].(map[string]any)
 	if rr["enrolled"] != true || pending == nil || pending["url"] != "https://varlatch.example/me/renewals/rr_1" ||
 		pending["expiresAt"] != "2026-12-05T10:10:00.000Z" || pending["requestedAt"] != "2026-12-05T10:00:00.000Z" {
