@@ -121,8 +121,9 @@ export function SessionsPage() {
     if (c.remoteRenewal) {
       const ok = await confirm({
         title: "Revoke this session and its renewals?",
-        description:
-          "This machine has remote renewal on, so revoking its session revokes every session of its renewal chain and closes its pending requests. The machine has to sign in again.",
+        description: c.remoteRenewal.disabledAt
+          ? "Remote renewal is already off for this machine. Revoking its session still revokes every session of its renewal chain and closes its pending requests. The machine has to sign in again."
+          : "This machine has remote renewal on, so revoking its session revokes every session of its renewal chain and closes its pending requests. The machine has to sign in again.",
         confirmLabel: "Revoke session and renewals",
         tone: "danger",
       });
@@ -161,7 +162,7 @@ export function SessionsPage() {
                   title: "Sign out everywhere else?",
                   description:
                     revocableOthers.length > 0
-                      ? `Signs out your other browsers and revokes ${revocableOthers.length} other credential${revocableOthers.length === 1 ? "" : "s"}: CLI logins and tokens issued to you. This browser stays signed in.`
+                      ? `Signs out your other browsers and revokes ${revocableOthers.length} other credential${revocableOthers.length === 1 ? "" : "s"}: CLI logins and tokens issued to you.${revocableOthers.some((c) => c.remoteRenewal) ? " For a machine with remote renewal, that revokes this session and its renewals: every session of its renewal chain, and its pending requests close." : ""} This browser stays signed in.`
                       : "Signs out your other browsers. This browser stays signed in.",
                   confirmLabel: "Sign out everywhere else",
                   tone: "danger",
@@ -283,6 +284,9 @@ function CredentialRow({
   const superseded = !revoked && Boolean(rr?.supersededAt);
   const expired = !revoked && !superseded && c.expiresAt && new Date(c.expiresAt).getTime() <= now;
   const ended = revoked || superseded || Boolean(expired);
+  // An expired chain member can still ask for renewal inside the grace
+  // window, so turning it off and revoking it stay on offer.
+  const chainOpen = Boolean(rr) && !revoked && !superseded;
   return (
     <li data-credential={c.id} className={cn("flex items-center gap-3 border-b border-bd px-5 py-3 last:border-b-0", nested && "pl-14", ended && "opacity-60")}>
       {!nested && <CredentialIcon kind={c.kind} />}
@@ -303,12 +307,12 @@ function CredentialRow({
         </span>
         {renewal && c.kind === "cli" && <RemoteRenewalLine c={c} now={now} ended={ended} />}
       </span>
-      {rr && !rr.disabledAt && !ended && onTurnOff && (
+      {rr && !rr.disabledAt && chainOpen && onTurnOff && (
         <Button size="sm" variant="ghost" data-testid={`remote-renewal-off-${c.id}`} onClick={onTurnOff}>
           Turn off remote renewal
         </Button>
       )}
-      {!ended && (
+      {(!ended || chainOpen) && (
         <Button size="sm" variant={c.current ? "danger" : "secondary"} data-testid={`revoke-credential-${c.id}`} onClick={onRevoke}>
           {c.current ? "Sign out" : "Revoke"}
         </Button>

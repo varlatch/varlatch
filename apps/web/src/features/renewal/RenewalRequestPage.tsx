@@ -87,15 +87,29 @@ export function RenewalRequestPage() {
     setError(`${passkeyRefusal(err) ?? `${errorMessage(err)}.`} ${nothing}`);
   };
 
+  const changed = "This request changed since the page loaded, so the page was reloaded. Check it again.";
   const approve = async () => {
     setBusy("approve");
     setError(null);
     setNotice(null);
     try {
       // A capped request can only be closed: the server answers capped
-      // before it looks at any passkey (Decision 3, step 3).
+      // before it looks at any passkey (Decision 3, step 3). Read it again
+      // first: an admin may have raised the chain's maximum age since, and
+      // closing a request that is no longer capped is a failed approval.
       if (page.capped) {
-        settle(await api.approveRenewal(id, {}));
+        const fresh = (await loaded.refetch()).data;
+        if (!fresh?.capped || fresh.request.status !== "pending") {
+          setNotice(changed);
+          return;
+        }
+        try {
+          settle(await api.approveRenewal(id, {}));
+        } catch (err) {
+          if (!(err instanceof VarlatchApiError && err.code === "PERMISSION_DENIED")) throw err;
+          await loaded.refetch();
+          setNotice(changed);
+        }
         return;
       }
       let options;

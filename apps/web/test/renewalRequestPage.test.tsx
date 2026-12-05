@@ -158,6 +158,40 @@ describe("a pending request", () => {
   });
 });
 
+describe("closing a capped request", () => {
+  const cappedPage = () => page({}, { capped: true, chainEndsAt: at(5 * minute), quotedExpiresAt: at(5 * minute) });
+
+  it("reads the request again first, and posts nothing when it is no longer capped", async () => {
+    fake.api.getMyRenewal = vi.fn(async () => cappedPage());
+    await mount();
+    const fresh = at(60 * minute);
+    fake.api.getMyRenewal = vi.fn(async () => page({}, { quotedExpiresAt: fresh, chainEndsAt: at(6 * 24 * 60 * minute) }));
+    await click("renewal-close-capped");
+    expect(fake.api.getMyRenewal).toHaveBeenCalledTimes(1);
+    expect(fake.api.approveRenewal).not.toHaveBeenCalled();
+    expect(byTestId("renewal-close-capped")).toHaveLength(0);
+    expect(text(one("renewal-quote"))).toContain(formatDateTime(fresh));
+    expect(byTestId("renewal-notice")).toHaveLength(1);
+  });
+
+  it("reads the request again instead of showing a passkey error when the close is refused", async () => {
+    fake.api.getMyRenewal = vi.fn(async () => cappedPage());
+    fake.api.approveRenewal = vi.fn(async () => {
+      throw apiError(403, "PERMISSION_DENIED", { reason: "challenge" });
+    });
+    await mount();
+    const fresh = at(60 * minute);
+    let reads = 0;
+    fake.api.getMyRenewal = vi.fn(async () => (++reads === 1 ? cappedPage() : page({}, { quotedExpiresAt: fresh })));
+    await click("renewal-close-capped");
+    expect(fake.api.approveRenewal).toHaveBeenCalledTimes(1);
+    expect(fake.api.getMyRenewal).toHaveBeenCalledTimes(2);
+    expect(byTestId("renewal-error")).toHaveLength(0);
+    expect(byTestId("renewal-close-capped")).toHaveLength(0);
+    expect(text(one("renewal-quote"))).toContain(formatDateTime(fresh));
+  });
+});
+
 describe("approving and denying", () => {
   it("approves with a trusted passkey over the quote the page showed", async () => {
     await mount();

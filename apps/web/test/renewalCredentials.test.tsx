@@ -48,6 +48,9 @@ const ITEMS = [
   cred("crd_source", "cli", { name: "build-box", remoteRenewal: chain({ supersededAt: earlier }) }),
   cred("crd_off", "cli", { name: "laptop", remoteRenewal: chain({ chainId: "chn_2", disabledAt: earlier }) }),
   cred("crd_plain", "cli", { name: "desk" }),
+  // Expired an hour ago: inside the 24-hour grace window, so the machine can still ask.
+  cred("crd_lapsing", "cli", { name: "nas", expiresAt: earlier, remoteRenewal: chain({ chainId: "chn_3" }) }),
+  cred("crd_old_plain", "cli", { name: "old", expiresAt: earlier }),
 ];
 const PENDING = { id: "rnw_1", credentialId: "crd_tip", machine: "build-box", requestedAt: earlier, expiresAt: later, estimateExpiresAt: later, requesterIp: "203.0.113.7", requesterUserAgent: null };
 
@@ -161,4 +164,30 @@ it("asks nothing of a server without remote renewal", async () => {
   await mount(<RenewalBanner />);
   expect(fake.api.listMyRenewals).not.toHaveBeenCalled();
   expect(byTestId("renewal-banner")).toHaveLength(0);
+});
+
+it("keeps Turn off and Revoke on an expired chain member the machine can still renew from", async () => {
+  await mount(<SessionsPage />);
+  expect(text(root.root.find((n) => n.props["data-credential"] === "crd_lapsing"))).toContain("expired");
+  expect(byTestId("remote-renewal-off-crd_lapsing")).toHaveLength(1);
+  expect(byTestId("revoke-credential-crd_lapsing")).toHaveLength(1);
+  // An expired login without remote renewal has nothing left to stop.
+  expect(byTestId("revoke-credential-crd_old_plain")).toHaveLength(0);
+  await click("revoke-credential-crd_lapsing");
+  expect(fake.confirm.mock.calls[0]![0].title).toBe("Revoke this session and its renewals?");
+  expect(fake.api.revokeMyCredential).toHaveBeenCalledWith("crd_lapsing");
+});
+
+it("says remote renewal is already off when revoking a chain whose renewal was turned off", async () => {
+  await mount(<SessionsPage />);
+  await click("revoke-credential-crd_off");
+  expect(fake.confirm.mock.calls[0]![0].description).toContain("Remote renewal is already off for this machine");
+  expect(fake.confirm.mock.calls[0]![0].description).toContain("every session of its renewal chain");
+});
+
+it("names the chains that signing out everywhere else revokes", async () => {
+  await mount(<SessionsPage />);
+  await click("revoke-others");
+  expect(fake.confirm.mock.calls[0]![0].description).toContain("this session and its renewals");
+  expect(fake.api.revokeMyCredential.mock.calls.map((c) => c[0])).toContain("crd_tip");
 });
