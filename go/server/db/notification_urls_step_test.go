@@ -13,14 +13,15 @@ import (
 )
 
 // Schema version 17 adds notification_urls and notification_url_challenges:
-// two new tables, so the step is rollback-safe. On a
+// two new tables, so the step is rollback-safe (schema 18 after it is not:
+// renewal_step_test.go). On a
 // version 16 database (compatible from 13), the image's start applies it,
 // every row is still there, and a varlatchd of schema 13 to 16 still opens
 // it: it never reads or writes the new tables.
 func TestVersion17AddsNotificationURLsRollbackSafe(t *testing.T) {
 	ctx := context.Background()
-	if !RollbackSafeFrom(13) || !RollbackSafeFrom(16) {
-		t.Fatalf("schema %d (compatible from %d) is not rollback-safe from 13 and 16", SchemaVersion, CompatibleFrom)
+	if releaseSteps[15].To != 17 || releaseSteps[15].CompatibleFrom != 13 {
+		t.Fatal("schema 17 is not rollback-safe from 13")
 	}
 	older := openFile(t, filepath.Join(t.TempDir(), "v16.db"))
 	defer older.Close()
@@ -32,14 +33,14 @@ func TestVersion17AddsNotificationURLsRollbackSafe(t *testing.T) {
 		t.Fatal("version 16 has notification_urls")
 	}
 
-	up, err := UpgradeIfRollbackSafe(ctx, older, testRelease)
-	if err != nil || !up.Changed || up.From != 16 || up.To != SchemaVersion || up.CompatibleFrom != 13 {
-		t.Fatalf("UpgradeIfRollbackSafe = %+v, %v", up, err)
+	up, err := upgradeAsReleased(ctx, older, 17)
+	if err != nil || !up.Changed || up.From != 16 || up.To != 17 || up.CompatibleFrom != 13 {
+		t.Fatalf("schema 17's rollback-safe upgrade = %+v, %v", up, err)
 	}
-	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
+	if changes, err := schemadiff.Diff(ctx, schemaOf(t, newAt(t, v17Marker)), schemaOf(t, older)); err != nil || len(changes) != 0 {
 		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
 	}
-	if changes, err := schemadiff.Diff(ctx, schemaBefore(t, v16Marker), schemaSQL); err != nil || schemadiff.Breaks(changes) || len(changes) == 0 {
+	if changes, err := schemadiff.Diff(ctx, schemaBefore(t, v16Marker), schemaBefore(t, v17Marker)); err != nil || schemadiff.Breaks(changes) || len(changes) == 0 {
 		t.Fatalf("version 17's change: %v, %v", changes, err)
 	}
 	count := func(q string) int {

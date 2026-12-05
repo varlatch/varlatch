@@ -94,6 +94,8 @@ const credentialByTokenHash = `-- name: CredentialByTokenHash :one
 
 SELECT c.id, c.identity_id, c.kind, c.name, c.expires_at, c.revoked_at, c.token_hash,
        c.max_uses, c.use_count, c.auth_session_id, c.last_used_at,
+       c.created_at, c.client, c.renewal_key, c.chain_id, c.chain_started_at, c.renewed_from,
+       c.activated_at, c.superseded_at, c.renewal_disabled_at,
        i.kind AS identity_kind, i.name AS identity_name, i.disabled,
        i.installation_admin, i.organization_id
 FROM credentials c JOIN identities i ON i.id = c.identity_id
@@ -112,6 +114,15 @@ type CredentialByTokenHashRow struct {
 	UseCount          int64
 	AuthSessionID     sql.NullString
 	LastUsedAt        sql.NullInt64
+	CreatedAt         int64
+	Client            sql.NullString
+	RenewalKey        sql.NullString
+	ChainID           sql.NullString
+	ChainStartedAt    sql.NullInt64
+	RenewedFrom       sql.NullString
+	ActivatedAt       sql.NullInt64
+	SupersededAt      sql.NullInt64
+	RenewalDisabledAt sql.NullInt64
 	IdentityKind      string
 	IdentityName      string
 	Disabled          bool
@@ -122,6 +133,8 @@ type CredentialByTokenHashRow struct {
 // Opaque bearer credentials (ADR-0007, ADR-0059 step 3.4; the TypeScript
 // server's auth/credentials.ts). Times are microseconds since the Unix
 // epoch, read from varlatchd's clock inside the write job.
+// With the remote renewal columns (ADR-0074) read in the same row, so a
+// steady-state authentication adds no query.
 func (q *Queries) CredentialByTokenHash(ctx context.Context, tokenHash string) (CredentialByTokenHashRow, error) {
 	row := q.db.QueryRowContext(ctx, credentialByTokenHash, tokenHash)
 	var i CredentialByTokenHashRow
@@ -137,6 +150,15 @@ func (q *Queries) CredentialByTokenHash(ctx context.Context, tokenHash string) (
 		&i.UseCount,
 		&i.AuthSessionID,
 		&i.LastUsedAt,
+		&i.CreatedAt,
+		&i.Client,
+		&i.RenewalKey,
+		&i.ChainID,
+		&i.ChainStartedAt,
+		&i.RenewedFrom,
+		&i.ActivatedAt,
+		&i.SupersededAt,
+		&i.RenewalDisabledAt,
 		&i.IdentityKind,
 		&i.IdentityName,
 		&i.Disabled,
@@ -178,7 +200,7 @@ func (q *Queries) CredentialEvidence(ctx context.Context, id string) (Credential
 }
 
 const credentialOfIdentity = `-- name: CredentialOfIdentity :one
-SELECT id, kind, auth_session_id FROM credentials WHERE id = ? AND identity_id = ?
+SELECT id, kind, auth_session_id, chain_id FROM credentials WHERE id = ? AND identity_id = ?
 `
 
 type CredentialOfIdentityParams struct {
@@ -190,6 +212,7 @@ type CredentialOfIdentityRow struct {
 	ID            string
 	Kind          string
 	AuthSessionID sql.NullString
+	ChainID       sql.NullString
 }
 
 // revokeOwnCredential: the caller's credential, its kind and the browser
@@ -197,7 +220,12 @@ type CredentialOfIdentityRow struct {
 func (q *Queries) CredentialOfIdentity(ctx context.Context, arg CredentialOfIdentityParams) (CredentialOfIdentityRow, error) {
 	row := q.db.QueryRowContext(ctx, credentialOfIdentity, arg.ID, arg.IdentityID)
 	var i CredentialOfIdentityRow
-	err := row.Scan(&i.ID, &i.Kind, &i.AuthSessionID)
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.AuthSessionID,
+		&i.ChainID,
+	)
 	return i, err
 }
 
@@ -291,21 +319,27 @@ func (q *Queries) InsertExerciseCredential(ctx context.Context, arg InsertExerci
 }
 
 const listCredentialsOfIdentity = `-- name: ListCredentialsOfIdentity :many
-SELECT id, kind, name, created_at, expires_at, revoked_at, max_uses, use_count, client
+SELECT id, kind, name, created_at, expires_at, revoked_at, max_uses, use_count, client,
+       chain_id, renewed_from, activated_at, superseded_at, renewal_disabled_at
 FROM credentials WHERE identity_id = ?
 ORDER BY created_at DESC, id DESC
 `
 
 type ListCredentialsOfIdentityRow struct {
-	ID        string
-	Kind      string
-	Name      sql.NullString
-	CreatedAt int64
-	ExpiresAt sql.NullInt64
-	RevokedAt sql.NullInt64
-	MaxUses   sql.NullInt64
-	UseCount  int64
-	Client    sql.NullString
+	ID                string
+	Kind              string
+	Name              sql.NullString
+	CreatedAt         int64
+	ExpiresAt         sql.NullInt64
+	RevokedAt         sql.NullInt64
+	MaxUses           sql.NullInt64
+	UseCount          int64
+	Client            sql.NullString
+	ChainID           sql.NullString
+	RenewedFrom       sql.NullString
+	ActivatedAt       sql.NullInt64
+	SupersededAt      sql.NullInt64
+	RenewalDisabledAt sql.NullInt64
 }
 
 func (q *Queries) ListCredentialsOfIdentity(ctx context.Context, identityID string) ([]ListCredentialsOfIdentityRow, error) {
@@ -327,6 +361,11 @@ func (q *Queries) ListCredentialsOfIdentity(ctx context.Context, identityID stri
 			&i.MaxUses,
 			&i.UseCount,
 			&i.Client,
+			&i.ChainID,
+			&i.RenewedFrom,
+			&i.ActivatedAt,
+			&i.SupersededAt,
+			&i.RenewalDisabledAt,
 		); err != nil {
 			return nil, err
 		}

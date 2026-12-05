@@ -2128,6 +2128,55 @@ may use; it never adds to the Agent's Grants.
     is one row per seed version, kept as long as it: a clock that ran ahead
     and is set back forgets nothing.
   - `server/capabilities` `totp_test.go` covers every path over HTTP.
+- **Remote renewal** (ADR-0074 slice 1a, `auth/renewal*.go`,
+  `httpserver/renewal.go`; Go only, schema version 18, not rollback-safe).
+  - A machine renews its own CLI session from the person's phone. It
+    enrolls an Ed25519 key, confirmed with a trusted passkey and user
+    verification (`renewal_enrollments`). It then asks with the hash of a
+    token it made (`renewal_requests`, their own tables, never
+    `device_sign_ins`). Approval also needs a trusted passkey and user
+    verification, in a one-use challenge (`renewal_challenges`) bound to the
+    request, its candidate, the quoted expiry, the person and the
+    dashboard session.
+  - The machine's routes (`/v1/auth/renewal-enrollments`,
+    `/v1/auth/renewals`, `/v1/auth/renewal-chains/end`) are not
+    authenticated by the middleware (`authenticates`). They resolve the
+    bearer themselves, in any state (`lookupBearer`): no `Principal`, no
+    use counted, no `last_used_at`. They check the
+    `Varlatch-Renewal-Proof` header over the operation, method, path,
+    installation, presented token, operation id, body and time (within 5
+    minutes). A proof that fails is `bad-proof` for a known bearer; an
+    unknown bearer gets the generic `INVALID_CREDENTIAL`.
+  - A request with the same source and operation id is returned whatever
+    its state; admission runs only for a new one, in one write job, in the
+    ADR's order. Status answers `chain-ended` first, then the request's
+    state; `lapsed` is recorded once.
+  - Approval closes a request in the ADR's order (no longer pending;
+    chain-ended, cancelled, refused; capped), reloads a stale quote, then
+    makes the new credential with `token_hash` = the candidate and the
+    bound quote as its expiry. It lowers the source's expiry to it, never
+    raising it (`credential.expiry_capped`).
+  - `AuthenticateExercise` activates a renewed credential on its first use
+    in the write job that touches it, and marks its source superseded, even
+    a source that revoked itself. A superseded credential is refused
+    (`ReasonSuperseded`).
+  - Revoking a chain member (`DELETE /v1/me/credentials/{credential}`) ends
+    the whole chain. The machine's end route ends it only from the chain's
+    tip, found by lineage, not by time; an older member revokes only itself
+    (`self_ended`).
+  - No query deletes a credential or a renewal record
+    (`TestNoQueryDeletesCredentialsOrRenewals`).
+  - The installation's switch, renewal length and chain maximum age
+    (`installation` columns with a settings version) are changed by an
+    Installation Admin (`PUT /v1/installation/remote-renewal`,
+    `installation.remote_renewal_changed`).
+  - Pinned by `auth`'s `TestRemoteRenewalMainTrace`,
+    `TestRenewalAdmissionRules`, `TestRenewalProofFailures`,
+    `TestRenewalRetries`, `TestRenewalStatusAnswers`,
+    `TestRenewalApprovalCloses`, `TestRenewalOwnership`,
+    `TestRenewalChainEnd`, `TestRenewalActivation` and
+    `TestRemoteRenewalSettings`, `db`'s `TestVersion17AddsRemoteRenewal`,
+    and `httpserver`'s `TestRemoteRenewalOverHTTP`.
 - **Parity.** `capabilities-v0.22.0.json`
   (go-capabilities-fixture.test.ts) replays 154 requests: issuance in
   every form and refusal (every target rule, every zod issue, the

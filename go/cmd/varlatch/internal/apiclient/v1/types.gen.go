@@ -2933,6 +2933,93 @@ func (e ReleaseTargetFailure) Valid() bool {
 	}
 }
 
+// Defines values for RemoteRenewalSettingsMode.
+const (
+	RemoteRenewalSettingsModeAllowed RemoteRenewalSettingsMode = "allowed"
+	RemoteRenewalSettingsModeBlocked RemoteRenewalSettingsMode = "blocked"
+)
+
+// Valid indicates whether the value is a known member of the RemoteRenewalSettingsMode enum.
+func (e RemoteRenewalSettingsMode) Valid() bool {
+	switch e {
+	case RemoteRenewalSettingsModeAllowed:
+		return true
+	case RemoteRenewalSettingsModeBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RenewalEnrollmentStatus.
+const (
+	RenewalEnrollmentStatusCancelled RenewalEnrollmentStatus = "cancelled"
+	RenewalEnrollmentStatusConfirmed RenewalEnrollmentStatus = "confirmed"
+	RenewalEnrollmentStatusExpired   RenewalEnrollmentStatus = "expired"
+	RenewalEnrollmentStatusPending   RenewalEnrollmentStatus = "pending"
+	RenewalEnrollmentStatusUnknown   RenewalEnrollmentStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the RenewalEnrollmentStatus enum.
+func (e RenewalEnrollmentStatus) Valid() bool {
+	switch e {
+	case RenewalEnrollmentStatusCancelled:
+		return true
+	case RenewalEnrollmentStatusConfirmed:
+		return true
+	case RenewalEnrollmentStatusExpired:
+		return true
+	case RenewalEnrollmentStatusPending:
+		return true
+	case RenewalEnrollmentStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RenewalStateStatus.
+const (
+	RenewalStateStatusApproved   RenewalStateStatus = "approved"
+	RenewalStateStatusCancelled  RenewalStateStatus = "cancelled"
+	RenewalStateStatusCapped     RenewalStateStatus = "capped"
+	RenewalStateStatusChainEnded RenewalStateStatus = "chain-ended"
+	RenewalStateStatusDenied     RenewalStateStatus = "denied"
+	RenewalStateStatusExpired    RenewalStateStatus = "expired"
+	RenewalStateStatusLapsed     RenewalStateStatus = "lapsed"
+	RenewalStateStatusPending    RenewalStateStatus = "pending"
+	RenewalStateStatusRefused    RenewalStateStatus = "refused"
+	RenewalStateStatusUnknown    RenewalStateStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the RenewalStateStatus enum.
+func (e RenewalStateStatus) Valid() bool {
+	switch e {
+	case RenewalStateStatusApproved:
+		return true
+	case RenewalStateStatusCancelled:
+		return true
+	case RenewalStateStatusCapped:
+		return true
+	case RenewalStateStatusChainEnded:
+		return true
+	case RenewalStateStatusDenied:
+		return true
+	case RenewalStateStatusExpired:
+		return true
+	case RenewalStateStatusLapsed:
+		return true
+	case RenewalStateStatusPending:
+		return true
+	case RenewalStateStatusRefused:
+		return true
+	case RenewalStateStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RequirementKind.
 const (
 	RequirementKindTailnet RequirementKind = "tailnet"
@@ -4025,6 +4112,27 @@ func (e DecideDeviceSignIn200JSONResponseBodyDecision) Valid() bool {
 	}
 }
 
+// Defines values for EndRenewalChains200JSONResponseBodyStatus.
+const (
+	EndRenewalChains200JSONResponseBodyStatusEnded   EndRenewalChains200JSONResponseBodyStatus = "ended"
+	EndRenewalChains200JSONResponseBodyStatusNotTip  EndRenewalChains200JSONResponseBodyStatus = "not-tip"
+	EndRenewalChains200JSONResponseBodyStatusUnknown EndRenewalChains200JSONResponseBodyStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the EndRenewalChains200JSONResponseBodyStatus enum.
+func (e EndRenewalChains200JSONResponseBodyStatus) Valid() bool {
+	switch e {
+	case EndRenewalChains200JSONResponseBodyStatusEnded:
+		return true
+	case EndRenewalChains200JSONResponseBodyStatusNotTip:
+		return true
+	case EndRenewalChains200JSONResponseBodyStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SubmitEntryLink200JSONResponseBodyStatus.
 const (
 	SubmitEntryLink200JSONResponseBodyStatusEntered SubmitEntryLink200JSONResponseBodyStatus = "entered"
@@ -4034,6 +4142,24 @@ const (
 func (e SubmitEntryLink200JSONResponseBodyStatus) Valid() bool {
 	switch e {
 	case SubmitEntryLink200JSONResponseBodyStatusEntered:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChangeRemoteRenewalSettingsJSONBodyMode.
+const (
+	ChangeRemoteRenewalSettingsJSONBodyModeAllowed ChangeRemoteRenewalSettingsJSONBodyMode = "allowed"
+	ChangeRemoteRenewalSettingsJSONBodyModeBlocked ChangeRemoteRenewalSettingsJSONBodyMode = "blocked"
+)
+
+// Valid indicates whether the value is a known member of the ChangeRemoteRenewalSettingsJSONBodyMode enum.
+func (e ChangeRemoteRenewalSettingsJSONBodyMode) Valid() bool {
+	switch e {
+	case ChangeRemoteRenewalSettingsJSONBodyModeAllowed:
+		return true
+	case ChangeRemoteRenewalSettingsJSONBodyModeBlocked:
 		return true
 	default:
 		return false
@@ -6720,6 +6846,15 @@ type OwnCredential struct {
 	Kind      string                       `json:"kind"`
 	MaxUses   nullable.Nullable[int]       `json:"maxUses"`
 	Name      nullable.Nullable[string]    `json:"name"`
+
+	// RemoteRenewal varlatchd only, present for a credential of a remote renewal chain (ADR-0074): its chain, the credential it renewed, when it was first used and when its own renewal superseded it, and when remote renewal was turned off for the chain.
+	RemoteRenewal *struct {
+		ActivatedAt  nullable.Nullable[time.Time] `json:"activatedAt"`
+		ChainId      string                       `json:"chainId"`
+		DisabledAt   nullable.Nullable[time.Time] `json:"disabledAt"`
+		RenewedFrom  nullable.Nullable[string]    `json:"renewedFrom"`
+		SupersededAt nullable.Nullable[time.Time] `json:"supersededAt"`
+	} `json:"remoteRenewal,omitempty"`
 	RevokedAt nullable.Nullable[time.Time] `json:"revokedAt"`
 	UseCount  int                          `json:"useCount"`
 }
@@ -6760,6 +6895,20 @@ type OwnPasskeyTrustedVia string
 type PasskeyConfirmationOptions struct {
 	// PublicKey WebAuthn request options (PublicKeyCredentialRequestOptionsJSON), userVerification required, allowing only the caller's trusted passkeys.
 	PublicKey map[string]interface{} `json:"publicKey"`
+}
+
+// PendingRenewal defines model for PendingRenewal.
+type PendingRenewal struct {
+	CredentialId      string                    `json:"credentialId"`
+	EstimateExpiresAt time.Time                 `json:"estimateExpiresAt"`
+	ExpiresAt         time.Time                 `json:"expiresAt"`
+	Id                string                    `json:"id"`
+	Machine           string                    `json:"machine"`
+	RequestedAt       time.Time                 `json:"requestedAt"`
+	RequesterIp       nullable.Nullable[string] `json:"requesterIp"`
+
+	// RequesterUserAgent Untrusted text.
+	RequesterUserAgent nullable.Nullable[string] `json:"requesterUserAgent"`
 }
 
 // PlatformConnection defines model for PlatformConnection.
@@ -6964,6 +7113,116 @@ type ReleaseTarget struct {
 
 // ReleaseTargetFailure Why the host could not verify the newer release.
 type ReleaseTargetFailure string
+
+// RemoteRenewalSettings defines model for RemoteRenewalSettings.
+type RemoteRenewalSettings struct {
+	ChainMaxAgeSeconds int                       `json:"chainMaxAgeSeconds"`
+	LengthSeconds      int                       `json:"lengthSeconds"`
+	Mode               RemoteRenewalSettingsMode `json:"mode"`
+	Version            int                       `json:"version"`
+}
+
+// RemoteRenewalSettingsMode defines model for RemoteRenewalSettings.Mode.
+type RemoteRenewalSettingsMode string
+
+// RenewalEnrollment A machine's enrollment for remote renewal (ADR-0074 Decision 1). status unknown (only from getRenewalEnrollmentStatus) has no other member but status.
+type RenewalEnrollment struct {
+	// ChainId The chain confirmation started.
+	ChainId nullable.Nullable[string] `json:"chainId"`
+
+	// ConfirmUrl The dashboard page where its person confirms it; null without a public URL.
+	ConfirmUrl   nullable.Nullable[string] `json:"confirmUrl,omitempty"`
+	CreatedAt    time.Time                 `json:"createdAt"`
+	CredentialId string                    `json:"credentialId"`
+
+	// ExpiresAt Until when it can be confirmed.
+	ExpiresAt time.Time `json:"expiresAt"`
+	Id        string    `json:"id"`
+
+	// KeyFingerprint Hex SHA-256 of the public key.
+	KeyFingerprint string                  `json:"keyFingerprint"`
+	Status         RenewalEnrollmentStatus `json:"status"`
+}
+
+// RenewalEnrollmentStatus defines model for RenewalEnrollment.Status.
+type RenewalEnrollmentStatus string
+
+// RenewalEnrollmentPage defines model for RenewalEnrollmentPage.
+type RenewalEnrollmentPage struct {
+	// Blocked The installation blocks remote renewal.
+	Blocked            bool                      `json:"blocked"`
+	ChainMaxAgeSeconds int                       `json:"chainMaxAgeSeconds"`
+	Client             nullable.Nullable[string] `json:"client"`
+	Email              nullable.Nullable[string] `json:"email"`
+
+	// Enrollment A machine's enrollment for remote renewal (ADR-0074 Decision 1). status unknown (only from getRenewalEnrollmentStatus) has no other member but status.
+	Enrollment RenewalEnrollment `json:"enrollment"`
+
+	// Machine The credential's name
+	Machine string `json:"machine"`
+}
+
+// RenewalOperationId A random id the machine made and saved before sending; a retry resends it.
+type RenewalOperationId = string
+
+// RenewalPage What a renewal request's page shows (ADR-0074 Decision 3).
+type RenewalPage struct {
+	// Capped The quote is under 10 minutes away because of the chain cap; approving closes it as capped.
+	Capped       bool                      `json:"capped"`
+	ChainEndsAt  time.Time                 `json:"chainEndsAt"`
+	Client       nullable.Nullable[string] `json:"client"`
+	DashboardUrl nullable.Nullable[string] `json:"dashboardUrl"`
+	Email        nullable.Nullable[string] `json:"email"`
+	Machine      string                    `json:"machine"`
+
+	// QuotedExpiresAt min(now + renewal length, chain cap), rounded down to the minute; what approving gives.
+	QuotedExpiresAt time.Time `json:"quotedExpiresAt"`
+
+	// Request A renewal request's state as the machine reads it (ADR-0074 Decision 2). Tokens, proofs and candidate hashes never appear.
+	Request     RenewalState              `json:"request"`
+	RequesterIp nullable.Nullable[string] `json:"requesterIp"`
+
+	// RequesterUserAgent Untrusted text.
+	RequesterUserAgent nullable.Nullable[string] `json:"requesterUserAgent"`
+	SettingsVersion    int                       `json:"settingsVersion"`
+
+	// ShortensSource Approving lowers the current session's expiry to the quote.
+	ShortensSource  bool      `json:"shortensSource"`
+	SourceExpiresAt time.Time `json:"sourceExpiresAt"`
+}
+
+// RenewalState A renewal request's state as the machine reads it (ADR-0074 Decision 2). Tokens, proofs and candidate hashes never appear.
+type RenewalState struct {
+	// CanAsk For unknown, whether the presented credential can still ask (so the machine may recreate the request).
+	CanAsk *bool `json:"canAsk,omitempty"`
+
+	// Credential For approved, the new credential.
+	Credential *struct {
+		// Activated Used once.
+		Activated bool `json:"activated"`
+
+		// Expired Activated and expired since.
+		Expired   bool      `json:"expired"`
+		ExpiresAt time.Time `json:"expiresAt"`
+		Id        string    `json:"id"`
+		IssuedAt  time.Time `json:"issuedAt"`
+	} `json:"credential,omitempty"`
+
+	// EstimateExpiresAt The renewed session's expiry as estimated when the request was made; only the page's quote is approved.
+	EstimateExpiresAt *time.Time `json:"estimateExpiresAt,omitempty"`
+
+	// ExpiresAt When a pending request expires.
+	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
+	Id          *string    `json:"id,omitempty"`
+	RequestedAt *time.Time `json:"requestedAt,omitempty"`
+
+	// Rule Why a refused or cancelled request closed.
+	Rule   nullable.Nullable[string] `json:"rule,omitempty"`
+	Status RenewalStateStatus        `json:"status"`
+}
+
+// RenewalStateStatus defines model for RenewalState.Status.
+type RenewalStateStatus string
 
 // Requirement A restrictive authorization object evaluated after Grants; may only reduce the set of successful operations, never create permission.
 type Requirement struct {
@@ -7836,6 +8095,9 @@ type Org = string
 // ProjectParameter defines model for project.
 type ProjectParameter = string
 
+// RenewalProof defines model for renewalProof.
+type RenewalProof = string
+
 // Error defines model for Error.
 type Error = ApiError
 
@@ -7878,6 +8140,79 @@ type CollectDeviceSignInJSONBody struct {
 	DeviceCode string `json:"deviceCode"`
 }
 
+// EndRenewalChainsJSONBody defines parameters for EndRenewalChains.
+type EndRenewalChainsJSONBody struct {
+	// Tokens More bearers the machine saved (a source, a candidate).
+	Tokens *[]string `json:"tokens,omitempty"`
+}
+
+// EndRenewalChains200JSONResponseBodyStatus defines parameters for EndRenewalChains.
+type EndRenewalChains200JSONResponseBodyStatus string
+
+// GetRenewalEnrollmentStatusParams defines parameters for GetRenewalEnrollmentStatus.
+type GetRenewalEnrollmentStatusParams struct {
+	OperationId RenewalOperationId `form:"operation_id" json:"operation_id"`
+
+	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
+	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+}
+
+// CreateRenewalEnrollmentJSONBody defines parameters for CreateRenewalEnrollment.
+type CreateRenewalEnrollmentJSONBody struct {
+	// OperationId A random id the machine made and saved before sending; a retry resends it.
+	OperationId RenewalOperationId `json:"operation_id"`
+
+	// PublicKey The machine's Ed25519 public key, base64url without padding.
+	PublicKey string `json:"public_key"`
+}
+
+// CreateRenewalEnrollmentParams defines parameters for CreateRenewalEnrollment.
+type CreateRenewalEnrollmentParams struct {
+	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
+	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+}
+
+// CancelRenewalEnrollmentJSONBody defines parameters for CancelRenewalEnrollment.
+type CancelRenewalEnrollmentJSONBody struct {
+	// OperationId A random id the machine made and saved before sending; a retry resends it.
+	OperationId RenewalOperationId `json:"operation_id"`
+}
+
+// CancelRenewalEnrollmentParams defines parameters for CancelRenewalEnrollment.
+type CancelRenewalEnrollmentParams struct {
+	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
+	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+}
+
+// GetRenewalStatusParams defines parameters for GetRenewalStatus.
+type GetRenewalStatusParams struct {
+	OperationId RenewalOperationId `form:"operation_id" json:"operation_id"`
+
+	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
+	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+}
+
+// CreateRenewalJSONBody defines parameters for CreateRenewal.
+type CreateRenewalJSONBody struct {
+	// CandidateHash Hex SHA-256 of the new token the machine made; the token itself is never sent.
+	CandidateHash string `json:"candidate_hash"`
+
+	// OperationId A random id the machine made and saved before sending; a retry resends it.
+	OperationId RenewalOperationId `json:"operation_id"`
+}
+
+// CreateRenewalParams defines parameters for CreateRenewal.
+type CreateRenewalParams struct {
+	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
+	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+}
+
+// CancelRenewalParams defines parameters for CancelRenewal.
+type CancelRenewalParams struct {
+	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
+	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+}
+
 // ListDeletedOrganizationAuditEventsParams defines parameters for ListDeletedOrganizationAuditEvents.
 type ListDeletedOrganizationAuditEventsParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
@@ -7903,6 +8238,17 @@ type SubmitEntryLinkJSONBody struct {
 
 // SubmitEntryLink200JSONResponseBodyStatus defines parameters for SubmitEntryLink.
 type SubmitEntryLink200JSONResponseBodyStatus string
+
+// ChangeRemoteRenewalSettingsJSONBody defines parameters for ChangeRemoteRenewalSettings.
+type ChangeRemoteRenewalSettingsJSONBody struct {
+	ChainMaxAgeSeconds int                                     `json:"chainMaxAgeSeconds"`
+	ExpectedVersion    *int                                    `json:"expectedVersion,omitempty"`
+	LengthSeconds      int                                     `json:"lengthSeconds"`
+	Mode               ChangeRemoteRenewalSettingsJSONBodyMode `json:"mode"`
+}
+
+// ChangeRemoteRenewalSettingsJSONBodyMode defines parameters for ChangeRemoteRenewalSettings.
+type ChangeRemoteRenewalSettingsJSONBodyMode string
 
 // RequestInstallationUpgradeJSONBody defines parameters for RequestInstallationUpgrade.
 type RequestInstallationUpgradeJSONBody struct {
@@ -7961,6 +8307,24 @@ type ConfirmMyPasskeyJSONBody struct {
 type UpdateMyProfileJSONBody struct {
 	Image nullable.Nullable[string] `json:"image,omitempty"`
 	Name  *string                   `json:"name,omitempty"`
+}
+
+// ConfirmRenewalEnrollmentJSONBody defines parameters for ConfirmRenewalEnrollment.
+type ConfirmRenewalEnrollmentJSONBody struct {
+	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
+	Assertion map[string]interface{} `json:"assertion"`
+}
+
+// ApproveRenewalJSONBody defines parameters for ApproveRenewal.
+type ApproveRenewalJSONBody struct {
+	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
+	Assertion map[string]interface{} `json:"assertion"`
+}
+
+// StartRenewalApprovalJSONBody defines parameters for StartRenewalApproval.
+type StartRenewalApprovalJSONBody struct {
+	QuotedExpiresAt time.Time `json:"quotedExpiresAt"`
+	SettingsVersion int       `json:"settingsVersion"`
 }
 
 // ExchangeOidcTokenJSONBody defines parameters for ExchangeOidcToken.
@@ -9078,11 +9442,26 @@ type LookupDeviceSignInJSONRequestBody LookupDeviceSignInJSONBody
 // CollectDeviceSignInJSONRequestBody defines body for CollectDeviceSignIn for application/json ContentType.
 type CollectDeviceSignInJSONRequestBody CollectDeviceSignInJSONBody
 
+// EndRenewalChainsJSONRequestBody defines body for EndRenewalChains for application/json ContentType.
+type EndRenewalChainsJSONRequestBody EndRenewalChainsJSONBody
+
+// CreateRenewalEnrollmentJSONRequestBody defines body for CreateRenewalEnrollment for application/json ContentType.
+type CreateRenewalEnrollmentJSONRequestBody CreateRenewalEnrollmentJSONBody
+
+// CancelRenewalEnrollmentJSONRequestBody defines body for CancelRenewalEnrollment for application/json ContentType.
+type CancelRenewalEnrollmentJSONRequestBody CancelRenewalEnrollmentJSONBody
+
+// CreateRenewalJSONRequestBody defines body for CreateRenewal for application/json ContentType.
+type CreateRenewalJSONRequestBody CreateRenewalJSONBody
+
 // LookupEntryLinkJSONRequestBody defines body for LookupEntryLink for application/json ContentType.
 type LookupEntryLinkJSONRequestBody LookupEntryLinkJSONBody
 
 // SubmitEntryLinkJSONRequestBody defines body for SubmitEntryLink for application/json ContentType.
 type SubmitEntryLinkJSONRequestBody SubmitEntryLinkJSONBody
+
+// ChangeRemoteRenewalSettingsJSONRequestBody defines body for ChangeRemoteRenewalSettings for application/json ContentType.
+type ChangeRemoteRenewalSettingsJSONRequestBody ChangeRemoteRenewalSettingsJSONBody
 
 // RequestInstallationUpgradeJSONRequestBody defines body for RequestInstallationUpgrade for application/json ContentType.
 type RequestInstallationUpgradeJSONRequestBody RequestInstallationUpgradeJSONBody
@@ -9104,6 +9483,15 @@ type ConfirmMyPasskeyJSONRequestBody ConfirmMyPasskeyJSONBody
 
 // UpdateMyProfileJSONRequestBody defines body for UpdateMyProfile for application/json ContentType.
 type UpdateMyProfileJSONRequestBody UpdateMyProfileJSONBody
+
+// ConfirmRenewalEnrollmentJSONRequestBody defines body for ConfirmRenewalEnrollment for application/json ContentType.
+type ConfirmRenewalEnrollmentJSONRequestBody ConfirmRenewalEnrollmentJSONBody
+
+// ApproveRenewalJSONRequestBody defines body for ApproveRenewal for application/json ContentType.
+type ApproveRenewalJSONRequestBody ApproveRenewalJSONBody
+
+// StartRenewalApprovalJSONRequestBody defines body for StartRenewalApproval for application/json ContentType.
+type StartRenewalApprovalJSONRequestBody StartRenewalApprovalJSONBody
 
 // ExchangeOidcTokenJSONRequestBody defines body for ExchangeOidcToken for application/json ContentType.
 type ExchangeOidcTokenJSONRequestBody ExchangeOidcTokenJSONBody

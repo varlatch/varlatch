@@ -61,7 +61,7 @@
     ]
   },
   "target": {
-    "schemaVersion": 17
+    "schemaVersion": 18
   },
   "foreignKeys": "The schema's foreign keys form cycles (identities and organization_deletions refer to each other), so no table order satisfies them all: tables are listed by name, the import defers foreign keys and checks every one before it commits.",
   "tables": [
@@ -1187,10 +1187,24 @@
       "sync_import_allowances": "Import allowances for moving an existing Coolify application into a Project, schema version 15: varlatchd's own. An import writes no row, and a reverse carries none, as the window for migrating back closed with schema version 11.",
       "notification_urls": "A person's notification URL, sealed under the Root KEK (envelope purpose notification-url), schema version 17: varlatchd's own. An import writes no row, and a reverse carries none, as the window for migrating back closed with schema version 11.",
       "notification_url_challenges": "The passkey challenges of setting a person's notification URL, schema version 17: varlatchd's own, five minutes each. An import writes no row, and a reverse carries none.",
+      "renewal_enrollments": "Remote renewal enrollments (ADR-0074), schema version 18: varlatchd's own. An import writes no row, and a reverse carries none, as the window for migrating back closed with schema version 11.",
+      "renewal_requests": "Remote renewal requests (ADR-0074), schema version 18: varlatchd's own. An import writes no row, and a reverse carries none, as the window for migrating back closed with schema version 11.",
+      "renewal_challenges": "Passkey challenges for remote renewal (ADR-0074), schema version 18: varlatchd's own, five minutes each. An import writes no row, and a reverse carries none.",
       "schema_version": "Written by the import: the target schema version above."
     },
     "columns": {
-      "webhooks.url_envelope": "The webhook's URL sealed under the Organization KEK (envelope purpose webhook-url), schema version 9: varlatchd's own. An import leaves it NULL and varlatchd seals it from url when it starts; a reverse carries url, which this release keeps filled, and not the envelope."
+      "webhooks.url_envelope": "The webhook's URL sealed under the Organization KEK (envelope purpose webhook-url), schema version 9: varlatchd's own. An import leaves it NULL and varlatchd seals it from url when it starts; a reverse carries url, which this release keeps filled, and not the envelope.",
+      "credentials.renewal_key": "The machine key a remote renewal chain's requests are signed with (ADR-0074), an Ed25519 public key, schema version 18: varlatchd's own. An import leaves it NULL (or its default), and a reverse carries none, as the window for migrating back closed with schema version 11.",
+      "credentials.chain_id": "The remote renewal chain the credential belongs to (ADR-0074), schema version 18: varlatchd's own. An import leaves it NULL (or its default), and a reverse carries none, as the window for migrating back closed with schema version 11.",
+      "credentials.chain_started_at": "When the credential's remote renewal chain was enrolled, which its maximum age counts from (ADR-0074), schema version 18: varlatchd's own. An import leaves it NULL (or its default), and a reverse carries none, as the window for migrating back closed with schema version 11.",
+      "credentials.renewed_from": "The credential a remote renewal made this one from (ADR-0074), schema version 18: varlatchd's own. An import leaves it NULL (or its default), and a reverse carries none, as the window for migrating back closed with schema version 11.",
+      "credentials.activated_at": "A renewed credential's first use, which supersedes its source (ADR-0074), schema version 18: varlatchd's own. An import leaves it NULL (or its default), and a reverse carries none, as the window for migrating back closed with schema version 11.",
+      "credentials.superseded_at": "When the credential's successor was first used; a superseded credential no longer authenticates (ADR-0074), schema version 18: varlatchd's own. An import leaves it NULL (or its default), and a reverse carries none, as the window for migrating back closed with schema version 11.",
+      "credentials.renewal_disabled_at": "When remote renewal was turned off for the credential's chain (ADR-0074), schema version 18: varlatchd's own. An import leaves it NULL (or its default), and a reverse carries none, as the window for migrating back closed with schema version 11.",
+      "installation.remote_renewal": "Whether remote renewal is allowed or blocked on this installation (ADR-0074 Decision 7), schema version 18: varlatchd's own. An import leaves it NULL (or its default), and a reverse carries none, as the window for migrating back closed with schema version 11.",
+      "installation.remote_renewal_length": "How long a remotely renewed credential lasts, in seconds (ADR-0074 Decision 4), schema version 18: varlatchd's own. An import leaves it NULL (or its default), and a reverse carries none, as the window for migrating back closed with schema version 11.",
+      "installation.remote_renewal_chain_max_age": "How long after its enrollment a remote renewal chain's credentials may last, in seconds (ADR-0074 Decision 4), schema version 18: varlatchd's own. An import leaves it NULL (or its default), and a reverse carries none, as the window for migrating back closed with schema version 11.",
+      "installation.remote_renewal_settings_version": "The remote renewal settings' version, which each change increments (ADR-0074 Decision 4), schema version 18: varlatchd's own. An import leaves it NULL (or its default), and a reverse carries none, as the window for migrating back closed with schema version 11."
     }
   },
   "transformations": [

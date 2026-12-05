@@ -58,6 +58,10 @@ const (
 	// v16Marker starts schema version 17's section (notification URLs):
 	// schema 16 is everything before it.
 	v16Marker = "\n-- Personal notification URLs: Go only, schema version 17"
+	// v17Marker starts schema version 18's section (remote renewal, whose
+	// columns of credentials and installation are ALTER TABLE statements
+	// there): schema 17 is everything before it.
+	v17Marker = "\n-- Remote renewal: Go only, schema version 18"
 )
 
 // The operation CHECK's end before schema version 8, from it, from schema
@@ -109,7 +113,7 @@ func schemaBefore(t *testing.T, marker string) string {
 		t.Fatalf("schema.sql has no section %q", cut)
 	}
 	s := schemaSQL[:i] + "\n"
-	if marker == v16Marker {
+	if marker == v16Marker || marker == v17Marker {
 		return s
 	}
 	s = strings.Replace(s, approvalOpsV16, approvalOpsV8, 1)
@@ -203,7 +207,7 @@ func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 // adds is a step of its own, never more of that one.
 func TestEveryEarlierVersionUpgrades(t *testing.T) {
 	ctx := context.Background()
-	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker, v13Marker, v14Marker, v15Marker, v16Marker}
+	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker, v13Marker, v14Marker, v15Marker, v16Marker, v17Marker}
 	if len(markers) != SchemaVersion-1 {
 		t.Fatalf("%d markers for schema version %d", len(markers), SchemaVersion)
 	}

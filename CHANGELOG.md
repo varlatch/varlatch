@@ -26,21 +26,78 @@ fixes.
   no proxy; `outbound_allow` never applies to a notification URL. See
   [Notification URL](docs/reference/notification-url.md).
 
+- Remote renewal (varlatchd only): a machine can ask its person to renew
+  its CLI session from their phone, without signing in at the machine.
+  The server side is in this release; the dashboard pages and the CLI
+  commands come next.
+  - A machine enrolls first: `POST /v1/auth/renewal-enrollments` proposes
+    an Ed25519 key for the CLI session it presents, proved with that key
+    in the `Varlatch-Renewal-Proof` header. The person confirms it on the
+    dashboard with a trusted passkey and user verification
+    (`/v1/me/renewal-enrollments/{enrollment}`, `.../options`,
+    `.../confirm`). `GET /v1/auth/renewal-enrollments` and
+    `POST /v1/auth/renewal-enrollments/cancel` read and cancel it.
+  - `POST /v1/auth/renewals` asks for a renewal with the hash of a new
+    token the machine made; the token itself is never sent. A resend with
+    the same `operation_id` returns the same request. A new request is
+    refused with the rule that applies (`details.rule`). The cooldown
+    after a denial and the per-person limits (3 waiting, 10 a day) answer
+    `RATE_LIMITED` with `Retry-After`. `GET /v1/auth/renewals` reads the
+    request, as its source or as the renewed session, in any state.
+    `DELETE /v1/auth/renewals/{renewal}` cancels it.
+  - The person sees waiting requests at `GET /v1/me/renewals`, and one
+    request with the expiry approving it would give at
+    `GET /v1/me/renewals/{renewal}`. They approve it with a trusted
+    passkey and user verification (`.../options`, then `.../approve`), or
+    deny it (`.../deny`). Only the machine's own person can open, approve
+    or deny a request; anyone else is told it belongs to another account.
+  - The renewed session lasts the installation's renewal length (2 hours
+    by default), never past the chain's maximum age (7 days by default)
+    from the first enrollment. Approving lowers the current session's
+    expiry to the renewed one's when it is later. The renewed session's
+    first use replaces the current one.
+  - `POST /v1/auth/renewal-chains/end` ends a machine's chain from the
+    bearers it holds, in any state; only the newest one ends the whole
+    chain. Revoking any session of a chain with
+    `DELETE /v1/me/credentials/{credential}` ends the whole chain.
+    `POST /v1/me/credentials/{credential}/remote-renewal/disable` turns
+    remote renewal off for a machine.
+  - `GET /v1/me/credentials` adds `remoteRenewal` to a session of a chain.
+  - `GET` and `PUT /v1/installation/remote-renewal` (Installation Admin)
+    read and change whether remote renewal is allowed, the renewal length
+    (30 minutes to 24 hours) and the chain's maximum age (1 to 30 days).
+
 ### Server
 
-- **Database schema version 17, rollback-safe** (compatible from 13): two
-  new tables, `notification_urls` and `notification_url_challenges`. A
-  0.57.0 server still opens the database and never reads them. A
-  notification URL is sealed under the Root KEK and never stored in
-  plaintext; Root KEK rotation verifies and rewraps it. A Root KEK
-  rotation run by an older server after a rollback cannot rewrap it: the
-  URL then shows as unreadable, nothing is sent to it, and the person sets
-  it again.
+- **Database schema versions 17 and 18, not rollback-safe** (compatible
+  from 18). A 0.57.0 server can no longer open the upgraded database. The
+  image's start does not apply them; run `varlatch upgrade` on a systemd
+  host, or `varlatchd admin schema upgrade` before starting this release.
+  - Schema 17 adds two tables, `notification_urls` and
+    `notification_url_challenges`. A notification URL is sealed under the
+    Root KEK and never stored in plaintext; Root KEK rotation verifies and
+    rewraps it.
+  - Schema 18 adds remote renewal's columns on `credentials` and
+    `installation`, and the tables `renewal_enrollments`,
+    `renewal_requests` and `renewal_challenges`. It is what ends the
+    rollback window: an older server does not know which sessions a
+    renewal replaced and would accept them again.
 - Three new audit events: `identity.notification_url_set`,
   `identity.notification_url_changed` and
   `identity.notification_url_cleared`, each with the host only. Alerts
   that cannot be delivered are logged with the request and a reason,
   never the URL or what the receiver answered beyond its status code.
+- New audit events: `authentication.renewal_enrollment_requested`,
+  `authentication.renewal_enrollment_confirmed`,
+  `authentication.renewal_requested`, `authentication.renewal_approved`
+  (with the passkey and user verification), `authentication.renewal_denied`,
+  `authentication.renewal_expired`, `authentication.renewal_cancelled`,
+  `authentication.renewal_refused` (with the rule),
+  `authentication.renewal_capped`, `authentication.renewal_lapsed`,
+  `credential.activated`, `credential.superseded`,
+  `credential.expiry_capped` and `installation.remote_renewal_changed`.
+  `credential.revoked` names the reason `chain_ended` or `self_ended` for
+  a chain's sessions.
 
 ### CLI
 

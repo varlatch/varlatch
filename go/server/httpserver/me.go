@@ -143,13 +143,21 @@ func (o *operations) ListMyCredentials(ctx context.Context, _ api.ListMyCredenti
 	}
 	items := make([]any, 0, len(list))
 	for _, c := range list {
-		items = append(items, jsvalue.Object{
+		item := jsvalue.Object{
 			{Key: "id", Value: c.ID}, {Key: "kind", Value: c.Kind}, {Key: "name", Value: orNull(c.Name, id[string])},
 			{Key: "createdAt", Value: iso(c.CreatedAt)}, {Key: "expiresAt", Value: orNull(c.ExpiresAt, iso)},
 			{Key: "revokedAt", Value: orNull(c.RevokedAt, iso)}, {Key: "maxUses", Value: orNull(c.MaxUses, id[int64])},
 			{Key: "useCount", Value: c.UseCount}, {Key: "current", Value: c.ID == p.Credential.ID},
 			{Key: "client", Value: orNull(c.Client, id[string])},
-		})
+		}
+		if rr := c.RemoteRenewal; rr != nil {
+			item = append(item, jsvalue.Member{Key: "remoteRenewal", Value: jsvalue.Object{
+				{Key: "chainId", Value: rr.ChainID}, {Key: "renewedFrom", Value: orNull(rr.RenewedFrom, id[string])},
+				{Key: "activatedAt", Value: orNull(rr.ActivatedAt, iso)}, {Key: "supersededAt", Value: orNull(rr.SupersededAt, iso)},
+				{Key: "disabledAt", Value: orNull(rr.DisabledAt, iso)},
+			}})
+		}
+		items = append(items, item)
 	}
 	return ok(page(items)), nil
 }

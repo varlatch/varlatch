@@ -2941,6 +2941,93 @@ func (e ReleaseTargetFailure) Valid() bool {
 	}
 }
 
+// Defines values for RemoteRenewalSettingsMode.
+const (
+	RemoteRenewalSettingsModeAllowed RemoteRenewalSettingsMode = "allowed"
+	RemoteRenewalSettingsModeBlocked RemoteRenewalSettingsMode = "blocked"
+)
+
+// Valid indicates whether the value is a known member of the RemoteRenewalSettingsMode enum.
+func (e RemoteRenewalSettingsMode) Valid() bool {
+	switch e {
+	case RemoteRenewalSettingsModeAllowed:
+		return true
+	case RemoteRenewalSettingsModeBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RenewalEnrollmentStatus.
+const (
+	RenewalEnrollmentStatusCancelled RenewalEnrollmentStatus = "cancelled"
+	RenewalEnrollmentStatusConfirmed RenewalEnrollmentStatus = "confirmed"
+	RenewalEnrollmentStatusExpired   RenewalEnrollmentStatus = "expired"
+	RenewalEnrollmentStatusPending   RenewalEnrollmentStatus = "pending"
+	RenewalEnrollmentStatusUnknown   RenewalEnrollmentStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the RenewalEnrollmentStatus enum.
+func (e RenewalEnrollmentStatus) Valid() bool {
+	switch e {
+	case RenewalEnrollmentStatusCancelled:
+		return true
+	case RenewalEnrollmentStatusConfirmed:
+		return true
+	case RenewalEnrollmentStatusExpired:
+		return true
+	case RenewalEnrollmentStatusPending:
+		return true
+	case RenewalEnrollmentStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RenewalStateStatus.
+const (
+	RenewalStateStatusApproved   RenewalStateStatus = "approved"
+	RenewalStateStatusCancelled  RenewalStateStatus = "cancelled"
+	RenewalStateStatusCapped     RenewalStateStatus = "capped"
+	RenewalStateStatusChainEnded RenewalStateStatus = "chain-ended"
+	RenewalStateStatusDenied     RenewalStateStatus = "denied"
+	RenewalStateStatusExpired    RenewalStateStatus = "expired"
+	RenewalStateStatusLapsed     RenewalStateStatus = "lapsed"
+	RenewalStateStatusPending    RenewalStateStatus = "pending"
+	RenewalStateStatusRefused    RenewalStateStatus = "refused"
+	RenewalStateStatusUnknown    RenewalStateStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the RenewalStateStatus enum.
+func (e RenewalStateStatus) Valid() bool {
+	switch e {
+	case RenewalStateStatusApproved:
+		return true
+	case RenewalStateStatusCancelled:
+		return true
+	case RenewalStateStatusCapped:
+		return true
+	case RenewalStateStatusChainEnded:
+		return true
+	case RenewalStateStatusDenied:
+		return true
+	case RenewalStateStatusExpired:
+		return true
+	case RenewalStateStatusLapsed:
+		return true
+	case RenewalStateStatusPending:
+		return true
+	case RenewalStateStatusRefused:
+		return true
+	case RenewalStateStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RequirementKind.
 const (
 	RequirementKindTailnet RequirementKind = "tailnet"
@@ -4033,6 +4120,27 @@ func (e DecideDeviceSignIn200JSONResponseBodyDecision) Valid() bool {
 	}
 }
 
+// Defines values for EndRenewalChains200JSONResponseBodyStatus.
+const (
+	EndRenewalChains200JSONResponseBodyStatusEnded   EndRenewalChains200JSONResponseBodyStatus = "ended"
+	EndRenewalChains200JSONResponseBodyStatusNotTip  EndRenewalChains200JSONResponseBodyStatus = "not-tip"
+	EndRenewalChains200JSONResponseBodyStatusUnknown EndRenewalChains200JSONResponseBodyStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the EndRenewalChains200JSONResponseBodyStatus enum.
+func (e EndRenewalChains200JSONResponseBodyStatus) Valid() bool {
+	switch e {
+	case EndRenewalChains200JSONResponseBodyStatusEnded:
+		return true
+	case EndRenewalChains200JSONResponseBodyStatusNotTip:
+		return true
+	case EndRenewalChains200JSONResponseBodyStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SubmitEntryLink200JSONResponseBodyStatus.
 const (
 	SubmitEntryLink200JSONResponseBodyStatusEntered SubmitEntryLink200JSONResponseBodyStatus = "entered"
@@ -4042,6 +4150,24 @@ const (
 func (e SubmitEntryLink200JSONResponseBodyStatus) Valid() bool {
 	switch e {
 	case SubmitEntryLink200JSONResponseBodyStatusEntered:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChangeRemoteRenewalSettingsJSONBodyMode.
+const (
+	ChangeRemoteRenewalSettingsJSONBodyModeAllowed ChangeRemoteRenewalSettingsJSONBodyMode = "allowed"
+	ChangeRemoteRenewalSettingsJSONBodyModeBlocked ChangeRemoteRenewalSettingsJSONBodyMode = "blocked"
+)
+
+// Valid indicates whether the value is a known member of the ChangeRemoteRenewalSettingsJSONBodyMode enum.
+func (e ChangeRemoteRenewalSettingsJSONBodyMode) Valid() bool {
+	switch e {
+	case ChangeRemoteRenewalSettingsJSONBodyModeAllowed:
+		return true
+	case ChangeRemoteRenewalSettingsJSONBodyModeBlocked:
 		return true
 	default:
 		return false
@@ -6728,6 +6854,15 @@ type OwnCredential struct {
 	Kind      string                       `json:"kind"`
 	MaxUses   nullable.Nullable[int]       `json:"maxUses"`
 	Name      nullable.Nullable[string]    `json:"name"`
+
+	// RemoteRenewal varlatchd only, present for a credential of a remote renewal chain (ADR-0074): its chain, the credential it renewed, when it was first used and when its own renewal superseded it, and when remote renewal was turned off for the chain.
+	RemoteRenewal *struct {
+		ActivatedAt  nullable.Nullable[time.Time] `json:"activatedAt"`
+		ChainId      string                       `json:"chainId"`
+		DisabledAt   nullable.Nullable[time.Time] `json:"disabledAt"`
+		RenewedFrom  nullable.Nullable[string]    `json:"renewedFrom"`
+		SupersededAt nullable.Nullable[time.Time] `json:"supersededAt"`
+	} `json:"remoteRenewal,omitempty"`
 	RevokedAt nullable.Nullable[time.Time] `json:"revokedAt"`
 	UseCount  int                          `json:"useCount"`
 }
@@ -6768,6 +6903,20 @@ type OwnPasskeyTrustedVia string
 type PasskeyConfirmationOptions struct {
 	// PublicKey WebAuthn request options (PublicKeyCredentialRequestOptionsJSON), userVerification required, allowing only the caller's trusted passkeys.
 	PublicKey map[string]interface{} `json:"publicKey"`
+}
+
+// PendingRenewal defines model for PendingRenewal.
+type PendingRenewal struct {
+	CredentialId      string                    `json:"credentialId"`
+	EstimateExpiresAt time.Time                 `json:"estimateExpiresAt"`
+	ExpiresAt         time.Time                 `json:"expiresAt"`
+	Id                string                    `json:"id"`
+	Machine           string                    `json:"machine"`
+	RequestedAt       time.Time                 `json:"requestedAt"`
+	RequesterIp       nullable.Nullable[string] `json:"requesterIp"`
+
+	// RequesterUserAgent Untrusted text.
+	RequesterUserAgent nullable.Nullable[string] `json:"requesterUserAgent"`
 }
 
 // PlatformConnection defines model for PlatformConnection.
@@ -6972,6 +7121,116 @@ type ReleaseTarget struct {
 
 // ReleaseTargetFailure Why the host could not verify the newer release.
 type ReleaseTargetFailure string
+
+// RemoteRenewalSettings defines model for RemoteRenewalSettings.
+type RemoteRenewalSettings struct {
+	ChainMaxAgeSeconds int                       `json:"chainMaxAgeSeconds"`
+	LengthSeconds      int                       `json:"lengthSeconds"`
+	Mode               RemoteRenewalSettingsMode `json:"mode"`
+	Version            int                       `json:"version"`
+}
+
+// RemoteRenewalSettingsMode defines model for RemoteRenewalSettings.Mode.
+type RemoteRenewalSettingsMode string
+
+// RenewalEnrollment A machine's enrollment for remote renewal (ADR-0074 Decision 1). status unknown (only from getRenewalEnrollmentStatus) has no other member but status.
+type RenewalEnrollment struct {
+	// ChainId The chain confirmation started.
+	ChainId nullable.Nullable[string] `json:"chainId"`
+
+	// ConfirmUrl The dashboard page where its person confirms it; null without a public URL.
+	ConfirmUrl   nullable.Nullable[string] `json:"confirmUrl,omitempty"`
+	CreatedAt    time.Time                 `json:"createdAt"`
+	CredentialId string                    `json:"credentialId"`
+
+	// ExpiresAt Until when it can be confirmed.
+	ExpiresAt time.Time `json:"expiresAt"`
+	Id        string    `json:"id"`
+
+	// KeyFingerprint Hex SHA-256 of the public key.
+	KeyFingerprint string                  `json:"keyFingerprint"`
+	Status         RenewalEnrollmentStatus `json:"status"`
+}
+
+// RenewalEnrollmentStatus defines model for RenewalEnrollment.Status.
+type RenewalEnrollmentStatus string
+
+// RenewalEnrollmentPage defines model for RenewalEnrollmentPage.
+type RenewalEnrollmentPage struct {
+	// Blocked The installation blocks remote renewal.
+	Blocked            bool                      `json:"blocked"`
+	ChainMaxAgeSeconds int                       `json:"chainMaxAgeSeconds"`
+	Client             nullable.Nullable[string] `json:"client"`
+	Email              nullable.Nullable[string] `json:"email"`
+
+	// Enrollment A machine's enrollment for remote renewal (ADR-0074 Decision 1). status unknown (only from getRenewalEnrollmentStatus) has no other member but status.
+	Enrollment RenewalEnrollment `json:"enrollment"`
+
+	// Machine The credential's name
+	Machine string `json:"machine"`
+}
+
+// RenewalOperationId A random id the machine made and saved before sending; a retry resends it.
+type RenewalOperationId = string
+
+// RenewalPage What a renewal request's page shows (ADR-0074 Decision 3).
+type RenewalPage struct {
+	// Capped The quote is under 10 minutes away because of the chain cap; approving closes it as capped.
+	Capped       bool                      `json:"capped"`
+	ChainEndsAt  time.Time                 `json:"chainEndsAt"`
+	Client       nullable.Nullable[string] `json:"client"`
+	DashboardUrl nullable.Nullable[string] `json:"dashboardUrl"`
+	Email        nullable.Nullable[string] `json:"email"`
+	Machine      string                    `json:"machine"`
+
+	// QuotedExpiresAt min(now + renewal length, chain cap), rounded down to the minute; what approving gives.
+	QuotedExpiresAt time.Time `json:"quotedExpiresAt"`
+
+	// Request A renewal request's state as the machine reads it (ADR-0074 Decision 2). Tokens, proofs and candidate hashes never appear.
+	Request     RenewalState              `json:"request"`
+	RequesterIp nullable.Nullable[string] `json:"requesterIp"`
+
+	// RequesterUserAgent Untrusted text.
+	RequesterUserAgent nullable.Nullable[string] `json:"requesterUserAgent"`
+	SettingsVersion    int                       `json:"settingsVersion"`
+
+	// ShortensSource Approving lowers the current session's expiry to the quote.
+	ShortensSource  bool      `json:"shortensSource"`
+	SourceExpiresAt time.Time `json:"sourceExpiresAt"`
+}
+
+// RenewalState A renewal request's state as the machine reads it (ADR-0074 Decision 2). Tokens, proofs and candidate hashes never appear.
+type RenewalState struct {
+	// CanAsk For unknown, whether the presented credential can still ask (so the machine may recreate the request).
+	CanAsk *bool `json:"canAsk,omitempty"`
+
+	// Credential For approved, the new credential.
+	Credential *struct {
+		// Activated Used once.
+		Activated bool `json:"activated"`
+
+		// Expired Activated and expired since.
+		Expired   bool      `json:"expired"`
+		ExpiresAt time.Time `json:"expiresAt"`
+		Id        string    `json:"id"`
+		IssuedAt  time.Time `json:"issuedAt"`
+	} `json:"credential,omitempty"`
+
+	// EstimateExpiresAt The renewed session's expiry as estimated when the request was made; only the page's quote is approved.
+	EstimateExpiresAt *time.Time `json:"estimateExpiresAt,omitempty"`
+
+	// ExpiresAt When a pending request expires.
+	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
+	Id          *string    `json:"id,omitempty"`
+	RequestedAt *time.Time `json:"requestedAt,omitempty"`
+
+	// Rule Why a refused or cancelled request closed.
+	Rule   nullable.Nullable[string] `json:"rule,omitempty"`
+	Status RenewalStateStatus        `json:"status"`
+}
+
+// RenewalStateStatus defines model for RenewalState.Status.
+type RenewalStateStatus string
 
 // Requirement A restrictive authorization object evaluated after Grants; may only reduce the set of successful operations, never create permission.
 type Requirement struct {
@@ -7844,6 +8103,9 @@ type Org = string
 // ProjectParameter defines model for project.
 type ProjectParameter = string
 
+// RenewalProof defines model for renewalProof.
+type RenewalProof = string
+
 // Error defines model for Error.
 type Error = ApiError
 
@@ -7886,6 +8148,79 @@ type CollectDeviceSignInJSONBody struct {
 	DeviceCode string `json:"deviceCode"`
 }
 
+// EndRenewalChainsJSONBody defines parameters for EndRenewalChains.
+type EndRenewalChainsJSONBody struct {
+	// Tokens More bearers the machine saved (a source, a candidate).
+	Tokens *[]string `json:"tokens,omitempty"`
+}
+
+// EndRenewalChains200JSONResponseBodyStatus defines parameters for EndRenewalChains.
+type EndRenewalChains200JSONResponseBodyStatus string
+
+// GetRenewalEnrollmentStatusParams defines parameters for GetRenewalEnrollmentStatus.
+type GetRenewalEnrollmentStatusParams struct {
+	OperationId RenewalOperationId `form:"operation_id" json:"operation_id"`
+
+	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
+	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+}
+
+// CreateRenewalEnrollmentJSONBody defines parameters for CreateRenewalEnrollment.
+type CreateRenewalEnrollmentJSONBody struct {
+	// OperationId A random id the machine made and saved before sending; a retry resends it.
+	OperationId RenewalOperationId `json:"operation_id"`
+
+	// PublicKey The machine's Ed25519 public key, base64url without padding.
+	PublicKey string `json:"public_key"`
+}
+
+// CreateRenewalEnrollmentParams defines parameters for CreateRenewalEnrollment.
+type CreateRenewalEnrollmentParams struct {
+	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
+	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+}
+
+// CancelRenewalEnrollmentJSONBody defines parameters for CancelRenewalEnrollment.
+type CancelRenewalEnrollmentJSONBody struct {
+	// OperationId A random id the machine made and saved before sending; a retry resends it.
+	OperationId RenewalOperationId `json:"operation_id"`
+}
+
+// CancelRenewalEnrollmentParams defines parameters for CancelRenewalEnrollment.
+type CancelRenewalEnrollmentParams struct {
+	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
+	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+}
+
+// GetRenewalStatusParams defines parameters for GetRenewalStatus.
+type GetRenewalStatusParams struct {
+	OperationId RenewalOperationId `form:"operation_id" json:"operation_id"`
+
+	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
+	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+}
+
+// CreateRenewalJSONBody defines parameters for CreateRenewal.
+type CreateRenewalJSONBody struct {
+	// CandidateHash Hex SHA-256 of the new token the machine made; the token itself is never sent.
+	CandidateHash string `json:"candidate_hash"`
+
+	// OperationId A random id the machine made and saved before sending; a retry resends it.
+	OperationId RenewalOperationId `json:"operation_id"`
+}
+
+// CreateRenewalParams defines parameters for CreateRenewal.
+type CreateRenewalParams struct {
+	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
+	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+}
+
+// CancelRenewalParams defines parameters for CancelRenewal.
+type CancelRenewalParams struct {
+	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
+	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+}
+
 // ListDeletedOrganizationAuditEventsParams defines parameters for ListDeletedOrganizationAuditEvents.
 type ListDeletedOrganizationAuditEventsParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
@@ -7911,6 +8246,17 @@ type SubmitEntryLinkJSONBody struct {
 
 // SubmitEntryLink200JSONResponseBodyStatus defines parameters for SubmitEntryLink.
 type SubmitEntryLink200JSONResponseBodyStatus string
+
+// ChangeRemoteRenewalSettingsJSONBody defines parameters for ChangeRemoteRenewalSettings.
+type ChangeRemoteRenewalSettingsJSONBody struct {
+	ChainMaxAgeSeconds int                                     `json:"chainMaxAgeSeconds"`
+	ExpectedVersion    *int                                    `json:"expectedVersion,omitempty"`
+	LengthSeconds      int                                     `json:"lengthSeconds"`
+	Mode               ChangeRemoteRenewalSettingsJSONBodyMode `json:"mode"`
+}
+
+// ChangeRemoteRenewalSettingsJSONBodyMode defines parameters for ChangeRemoteRenewalSettings.
+type ChangeRemoteRenewalSettingsJSONBodyMode string
 
 // RequestInstallationUpgradeJSONBody defines parameters for RequestInstallationUpgrade.
 type RequestInstallationUpgradeJSONBody struct {
@@ -7969,6 +8315,24 @@ type ConfirmMyPasskeyJSONBody struct {
 type UpdateMyProfileJSONBody struct {
 	Image nullable.Nullable[string] `json:"image,omitempty"`
 	Name  *string                   `json:"name,omitempty"`
+}
+
+// ConfirmRenewalEnrollmentJSONBody defines parameters for ConfirmRenewalEnrollment.
+type ConfirmRenewalEnrollmentJSONBody struct {
+	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
+	Assertion map[string]interface{} `json:"assertion"`
+}
+
+// ApproveRenewalJSONBody defines parameters for ApproveRenewal.
+type ApproveRenewalJSONBody struct {
+	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
+	Assertion map[string]interface{} `json:"assertion"`
+}
+
+// StartRenewalApprovalJSONBody defines parameters for StartRenewalApproval.
+type StartRenewalApprovalJSONBody struct {
+	QuotedExpiresAt time.Time `json:"quotedExpiresAt"`
+	SettingsVersion int       `json:"settingsVersion"`
 }
 
 // ExchangeOidcTokenJSONBody defines parameters for ExchangeOidcToken.
@@ -9086,11 +9450,26 @@ type LookupDeviceSignInJSONRequestBody LookupDeviceSignInJSONBody
 // CollectDeviceSignInJSONRequestBody defines body for CollectDeviceSignIn for application/json ContentType.
 type CollectDeviceSignInJSONRequestBody CollectDeviceSignInJSONBody
 
+// EndRenewalChainsJSONRequestBody defines body for EndRenewalChains for application/json ContentType.
+type EndRenewalChainsJSONRequestBody EndRenewalChainsJSONBody
+
+// CreateRenewalEnrollmentJSONRequestBody defines body for CreateRenewalEnrollment for application/json ContentType.
+type CreateRenewalEnrollmentJSONRequestBody CreateRenewalEnrollmentJSONBody
+
+// CancelRenewalEnrollmentJSONRequestBody defines body for CancelRenewalEnrollment for application/json ContentType.
+type CancelRenewalEnrollmentJSONRequestBody CancelRenewalEnrollmentJSONBody
+
+// CreateRenewalJSONRequestBody defines body for CreateRenewal for application/json ContentType.
+type CreateRenewalJSONRequestBody CreateRenewalJSONBody
+
 // LookupEntryLinkJSONRequestBody defines body for LookupEntryLink for application/json ContentType.
 type LookupEntryLinkJSONRequestBody LookupEntryLinkJSONBody
 
 // SubmitEntryLinkJSONRequestBody defines body for SubmitEntryLink for application/json ContentType.
 type SubmitEntryLinkJSONRequestBody SubmitEntryLinkJSONBody
+
+// ChangeRemoteRenewalSettingsJSONRequestBody defines body for ChangeRemoteRenewalSettings for application/json ContentType.
+type ChangeRemoteRenewalSettingsJSONRequestBody ChangeRemoteRenewalSettingsJSONBody
 
 // RequestInstallationUpgradeJSONRequestBody defines body for RequestInstallationUpgrade for application/json ContentType.
 type RequestInstallationUpgradeJSONRequestBody RequestInstallationUpgradeJSONBody
@@ -9112,6 +9491,15 @@ type ConfirmMyPasskeyJSONRequestBody ConfirmMyPasskeyJSONBody
 
 // UpdateMyProfileJSONRequestBody defines body for UpdateMyProfile for application/json ContentType.
 type UpdateMyProfileJSONRequestBody UpdateMyProfileJSONBody
+
+// ConfirmRenewalEnrollmentJSONRequestBody defines body for ConfirmRenewalEnrollment for application/json ContentType.
+type ConfirmRenewalEnrollmentJSONRequestBody ConfirmRenewalEnrollmentJSONBody
+
+// ApproveRenewalJSONRequestBody defines body for ApproveRenewal for application/json ContentType.
+type ApproveRenewalJSONRequestBody ApproveRenewalJSONBody
+
+// StartRenewalApprovalJSONRequestBody defines body for StartRenewalApproval for application/json ContentType.
+type StartRenewalApprovalJSONRequestBody StartRenewalApprovalJSONBody
 
 // ExchangeOidcTokenJSONRequestBody defines body for ExchangeOidcToken for application/json ContentType.
 type ExchangeOidcTokenJSONRequestBody ExchangeOidcTokenJSONBody
@@ -10171,6 +10559,27 @@ type ServerInterface interface {
 	// CollectDeviceSignIn Poll a device-authorization sign-in, at most once per interval. 428 AUTHORIZATION_PENDING (details.interval) while it waits; 429 SLOW_DOWN when polled sooner, the interval growing by 5 seconds; 403 ACCESS_DENIED once denied; 410 EXPIRED once expired (or for an unknown device code); 201 with a CLI credential of the approving person, exactly once; 410 CONSUMED (details.credentialId, never the token) once collected. Cache-Control no-store.
 	// (POST /auth/device/token)
 	CollectDeviceSignIn(w http.ResponseWriter, r *http.Request)
+	// EndRenewalChains A machine ends its remote renewal chain (logout, a replacing sign-in)
+	// (POST /auth/renewal-chains/end)
+	EndRenewalChains(w http.ResponseWriter, r *http.Request)
+	// GetRenewalEnrollmentStatus A machine reads its enrollment's outcome
+	// (GET /auth/renewal-enrollments)
+	GetRenewalEnrollmentStatus(w http.ResponseWriter, r *http.Request, params GetRenewalEnrollmentStatusParams)
+	// CreateRenewalEnrollment A machine asks to enroll its CLI session for remote renewal
+	// (POST /auth/renewal-enrollments)
+	CreateRenewalEnrollment(w http.ResponseWriter, r *http.Request, params CreateRenewalEnrollmentParams)
+	// CancelRenewalEnrollment A machine cancels its pending enrollment
+	// (POST /auth/renewal-enrollments/cancel)
+	CancelRenewalEnrollment(w http.ResponseWriter, r *http.Request, params CancelRenewalEnrollmentParams)
+	// GetRenewalStatus A machine reads its renewal request's state
+	// (GET /auth/renewals)
+	GetRenewalStatus(w http.ResponseWriter, r *http.Request, params GetRenewalStatusParams)
+	// CreateRenewal A machine asks its person to renew its CLI session from their phone
+	// (POST /auth/renewals)
+	CreateRenewal(w http.ResponseWriter, r *http.Request, params CreateRenewalParams)
+	// CancelRenewal A machine cancels its pending renewal request
+	// (DELETE /auth/renewals/{renewal})
+	CancelRenewal(w http.ResponseWriter, r *http.Request, renewal string, params CancelRenewalParams)
 	// ListDeletedOrganizationAuditEvents A deleted Organization's audit log (capability organizations.delete, ADR-0051 Decision 8), for the people who held Organization-level audit.read when it was deleted, while their identity stays enabled and an Installation Admin has not removed them. Anyone else gets RESOURCE_NOT_FOUND. Newest first, cursor-paged.
 	// (GET /deleted-organizations/{organization}/audit-events)
 	ListDeletedOrganizationAuditEvents(w http.ResponseWriter, r *http.Request, organization string, params ListDeletedOrganizationAuditEventsParams)
@@ -10201,6 +10610,12 @@ type ServerInterface interface {
 	// GetInstallationRelease Installation Admin only, the host's last look for a newer release
 	// (GET /installation/release)
 	GetInstallationRelease(w http.ResponseWriter, r *http.Request)
+	// GetRemoteRenewalSettings Installation Admin only, the remote renewal settings
+	// (GET /installation/remote-renewal)
+	GetRemoteRenewalSettings(w http.ResponseWriter, r *http.Request)
+	// ChangeRemoteRenewalSettings Installation Admin only, change the remote renewal settings
+	// (PUT /installation/remote-renewal)
+	ChangeRemoteRenewalSettings(w http.ResponseWriter, r *http.Request)
 	// GetInstallationUpgradeRequest Installation Admin only, the last upgrade request and how far the host got with it
 	// (GET /installation/upgrade-request)
 	GetInstallationUpgradeRequest(w http.ResponseWriter, r *http.Request)
@@ -10234,6 +10649,9 @@ type ServerInterface interface {
 	// RevokeMyCredential Revoke one of the caller's own credentials; takes effect immediately
 	// (DELETE /me/credentials/{credential})
 	RevokeMyCredential(w http.ResponseWriter, r *http.Request, credential string)
+	// DisableMyCredentialRemoteRenewal Turn remote renewal off for one of the caller's machines
+	// (POST /me/credentials/{credential}/remote-renewal/disable)
+	DisableMyCredentialRemoteRenewal(w http.ResponseWriter, r *http.Request, credential string)
 	// ClearMyNotificationUrl Clear the caller's notification URL (capability account.notification-url); no passkey is needed. Alerts queued for it are dropped. identity.notification_url_cleared is recorded with the previous host when there was a URL; clearing none is not an error. Requires a human's dashboard session bearer.
 	// (DELETE /me/notification-url)
 	ClearMyNotificationUrl(w http.ResponseWriter, r *http.Request)
@@ -10264,6 +10682,30 @@ type ServerInterface interface {
 	// UpdateMyProfile Update the caller's display name and/or avatar image. The name is written to both the linked Better Auth user and the Varlatch identity so org listings show the new name. The image must be a data:image/… URL or an https:// URL of at most 100KB; null clears it.
 	// (PATCH /me/profile)
 	UpdateMyProfile(w http.ResponseWriter, r *http.Request)
+	// GetMyRenewalEnrollment One of the caller's machine enrollments, for its confirmation page
+	// (GET /me/renewal-enrollments/{enrollment})
+	GetMyRenewalEnrollment(w http.ResponseWriter, r *http.Request, enrollment string)
+	// ConfirmRenewalEnrollment Confirm a machine enrollment, starting its remote renewal chain
+	// (POST /me/renewal-enrollments/{enrollment}/confirm)
+	ConfirmRenewalEnrollment(w http.ResponseWriter, r *http.Request, enrollment string)
+	// StartRenewalEnrollmentConfirmation Start confirming a machine enrollment with a trusted passkey
+	// (POST /me/renewal-enrollments/{enrollment}/options)
+	StartRenewalEnrollmentConfirmation(w http.ResponseWriter, r *http.Request, enrollment string)
+	// ListMyRenewals The caller's pending remote renewal requests
+	// (GET /me/renewals)
+	ListMyRenewals(w http.ResponseWriter, r *http.Request)
+	// GetMyRenewal One of the caller's renewal requests, with the expiry approving it would give
+	// (GET /me/renewals/{renewal})
+	GetMyRenewal(w http.ResponseWriter, r *http.Request, renewal string)
+	// ApproveRenewal Approve a renewal request
+	// (POST /me/renewals/{renewal}/approve)
+	ApproveRenewal(w http.ResponseWriter, r *http.Request, renewal string)
+	// DenyRenewal Deny a renewal request
+	// (POST /me/renewals/{renewal}/deny)
+	DenyRenewal(w http.ResponseWriter, r *http.Request, renewal string)
+	// StartRenewalApproval Start approving a renewal request with a trusted passkey
+	// (POST /me/renewals/{renewal}/options)
+	StartRenewalApproval(w http.ResponseWriter, r *http.Request, renewal string)
 	// SignOutOtherSessions Sign out every other browser of the caller: end each of the caller's browser sessions but the one the presenting browser bearer comes from. A session's browser bearers are revoked with it, each a credential.revoked event (reason session-ended), so a signed-out browser cannot mint another; one whose bearers all expired is signed out too. CLI credentials, including those from the browser hand-off, and other tokens are left alone: DELETE /me/credentials/{credential} revokes them. Restricted to browser session bearers.
 	// (POST /me/sessions/sign-out-others)
 	SignOutOtherSessions(w http.ResponseWriter, r *http.Request)
@@ -10816,6 +11258,301 @@ func (siw *ServerInterfaceWrapper) CollectDeviceSignIn(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// EndRenewalChains operation middleware
+func (siw *ServerInterfaceWrapper) EndRenewalChains(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EndRenewalChains(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRenewalEnrollmentStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetRenewalEnrollmentStatus(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetRenewalEnrollmentStatusParams
+
+	// ------------- Required query parameter "operation_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "operation_id", r.URL.Query(), &params.OperationId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "operation_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "operation_id", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Renewal-Proof" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Renewal-Proof")]; found {
+		var VarlatchRenewalProof RenewalProof
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Renewal-Proof", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Renewal-Proof", valueList[0], &VarlatchRenewalProof, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Renewal-Proof", Err: err})
+			return
+		}
+
+		params.VarlatchRenewalProof = &VarlatchRenewalProof
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRenewalEnrollmentStatus(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateRenewalEnrollment operation middleware
+func (siw *ServerInterfaceWrapper) CreateRenewalEnrollment(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateRenewalEnrollmentParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Renewal-Proof" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Renewal-Proof")]; found {
+		var VarlatchRenewalProof RenewalProof
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Renewal-Proof", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Renewal-Proof", valueList[0], &VarlatchRenewalProof, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Renewal-Proof", Err: err})
+			return
+		}
+
+		params.VarlatchRenewalProof = &VarlatchRenewalProof
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateRenewalEnrollment(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelRenewalEnrollment operation middleware
+func (siw *ServerInterfaceWrapper) CancelRenewalEnrollment(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CancelRenewalEnrollmentParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Renewal-Proof" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Renewal-Proof")]; found {
+		var VarlatchRenewalProof RenewalProof
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Renewal-Proof", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Renewal-Proof", valueList[0], &VarlatchRenewalProof, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Renewal-Proof", Err: err})
+			return
+		}
+
+		params.VarlatchRenewalProof = &VarlatchRenewalProof
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelRenewalEnrollment(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRenewalStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetRenewalStatus(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetRenewalStatusParams
+
+	// ------------- Required query parameter "operation_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "operation_id", r.URL.Query(), &params.OperationId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "operation_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "operation_id", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Renewal-Proof" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Renewal-Proof")]; found {
+		var VarlatchRenewalProof RenewalProof
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Renewal-Proof", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Renewal-Proof", valueList[0], &VarlatchRenewalProof, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Renewal-Proof", Err: err})
+			return
+		}
+
+		params.VarlatchRenewalProof = &VarlatchRenewalProof
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRenewalStatus(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateRenewal operation middleware
+func (siw *ServerInterfaceWrapper) CreateRenewal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateRenewalParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Renewal-Proof" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Renewal-Proof")]; found {
+		var VarlatchRenewalProof RenewalProof
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Renewal-Proof", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Renewal-Proof", valueList[0], &VarlatchRenewalProof, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Renewal-Proof", Err: err})
+			return
+		}
+
+		params.VarlatchRenewalProof = &VarlatchRenewalProof
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateRenewal(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelRenewal operation middleware
+func (siw *ServerInterfaceWrapper) CancelRenewal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "renewal" -------------
+	var renewal string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "renewal", r.PathValue("renewal"), &renewal, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "renewal", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CancelRenewalParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Renewal-Proof" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Renewal-Proof")]; found {
+		var VarlatchRenewalProof RenewalProof
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Renewal-Proof", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Renewal-Proof", valueList[0], &VarlatchRenewalProof, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Renewal-Proof", Err: err})
+			return
+		}
+
+		params.VarlatchRenewalProof = &VarlatchRenewalProof
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelRenewal(w, r, renewal, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListDeletedOrganizationAuditEvents operation middleware
 func (siw *ServerInterfaceWrapper) ListDeletedOrganizationAuditEvents(w http.ResponseWriter, r *http.Request) {
 
@@ -11021,6 +11758,34 @@ func (siw *ServerInterfaceWrapper) GetInstallationRelease(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetInstallationRelease(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRemoteRenewalSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetRemoteRenewalSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRemoteRenewalSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ChangeRemoteRenewalSettings operation middleware
+func (siw *ServerInterfaceWrapper) ChangeRemoteRenewalSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ChangeRemoteRenewalSettings(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -11283,6 +12048,32 @@ func (siw *ServerInterfaceWrapper) RevokeMyCredential(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// DisableMyCredentialRemoteRenewal operation middleware
+func (siw *ServerInterfaceWrapper) DisableMyCredentialRemoteRenewal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "credential" -------------
+	var credential string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "credential", r.PathValue("credential"), &credential, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "credential", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DisableMyCredentialRemoteRenewal(w, r, credential)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ClearMyNotificationUrl operation middleware
 func (siw *ServerInterfaceWrapper) ClearMyNotificationUrl(w http.ResponseWriter, r *http.Request) {
 
@@ -11474,6 +12265,202 @@ func (siw *ServerInterfaceWrapper) UpdateMyProfile(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateMyProfile(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMyRenewalEnrollment operation middleware
+func (siw *ServerInterfaceWrapper) GetMyRenewalEnrollment(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "enrollment" -------------
+	var enrollment string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "enrollment", r.PathValue("enrollment"), &enrollment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "enrollment", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMyRenewalEnrollment(w, r, enrollment)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConfirmRenewalEnrollment operation middleware
+func (siw *ServerInterfaceWrapper) ConfirmRenewalEnrollment(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "enrollment" -------------
+	var enrollment string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "enrollment", r.PathValue("enrollment"), &enrollment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "enrollment", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConfirmRenewalEnrollment(w, r, enrollment)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartRenewalEnrollmentConfirmation operation middleware
+func (siw *ServerInterfaceWrapper) StartRenewalEnrollmentConfirmation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "enrollment" -------------
+	var enrollment string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "enrollment", r.PathValue("enrollment"), &enrollment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "enrollment", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartRenewalEnrollmentConfirmation(w, r, enrollment)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListMyRenewals operation middleware
+func (siw *ServerInterfaceWrapper) ListMyRenewals(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMyRenewals(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMyRenewal operation middleware
+func (siw *ServerInterfaceWrapper) GetMyRenewal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "renewal" -------------
+	var renewal string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "renewal", r.PathValue("renewal"), &renewal, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "renewal", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMyRenewal(w, r, renewal)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveRenewal operation middleware
+func (siw *ServerInterfaceWrapper) ApproveRenewal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "renewal" -------------
+	var renewal string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "renewal", r.PathValue("renewal"), &renewal, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "renewal", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveRenewal(w, r, renewal)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DenyRenewal operation middleware
+func (siw *ServerInterfaceWrapper) DenyRenewal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "renewal" -------------
+	var renewal string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "renewal", r.PathValue("renewal"), &renewal, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "renewal", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DenyRenewal(w, r, renewal)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartRenewalApproval operation middleware
+func (siw *ServerInterfaceWrapper) StartRenewalApproval(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "renewal" -------------
+	var renewal string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "renewal", r.PathValue("renewal"), &renewal, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "renewal", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartRenewalApproval(w, r, renewal)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -19216,6 +20203,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/upgrade-request", wrapper.GetInstallationUpgradeRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-request", wrapper.RequestInstallationUpgrade)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-request/{upgradeRequest}/cancel", wrapper.CancelInstallationUpgradeRequest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/remote-renewal", wrapper.GetRemoteRenewalSettings)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/installation/remote-renewal", wrapper.ChangeRemoteRenewalSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/outbound", wrapper.GetInstallationOutbound)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/meta", wrapper.GetMeta)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tailnet/endpoint", wrapper.GetTailnetEndpoint)
@@ -19327,6 +20316,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/me/profile", wrapper.UpdateMyProfile)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/credentials", wrapper.ListMyCredentials)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/me/credentials/{credential}", wrapper.RevokeMyCredential)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/credentials/{credential}/remote-renewal/disable", wrapper.DisableMyCredentialRemoteRenewal)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/credentials/cli", wrapper.ExchangeCliCredential)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/sessions/sign-out-others", wrapper.SignOutOtherSessions)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/passkeys", wrapper.ListMyPasskeys)
@@ -19341,6 +20331,21 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/approvals/{approval}/options", wrapper.StartApproval)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/approvals/{approval}/approve", wrapper.ApproveApproval)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/approvals/{approval}/cancel", wrapper.CancelApproval)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/renewals", wrapper.ListMyRenewals)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/renewals/{renewal}", wrapper.GetMyRenewal)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/renewals/{renewal}/options", wrapper.StartRenewalApproval)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/renewals/{renewal}/approve", wrapper.ApproveRenewal)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/renewals/{renewal}/deny", wrapper.DenyRenewal)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/renewal-enrollments/{enrollment}", wrapper.GetMyRenewalEnrollment)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/renewal-enrollments/{enrollment}/options", wrapper.StartRenewalEnrollmentConfirmation)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/renewal-enrollments/{enrollment}/confirm", wrapper.ConfirmRenewalEnrollment)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/auth/renewal-enrollments", wrapper.GetRenewalEnrollmentStatus)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/renewal-enrollments", wrapper.CreateRenewalEnrollment)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/renewal-enrollments/cancel", wrapper.CancelRenewalEnrollment)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/auth/renewals", wrapper.GetRenewalStatus)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/renewals", wrapper.CreateRenewal)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/auth/renewals/{renewal}", wrapper.CancelRenewal)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/renewal-chains/end", wrapper.EndRenewalChains)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/device", wrapper.StartDeviceSignIn)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/device/token", wrapper.CollectDeviceSignIn)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/device/lookup", wrapper.LookupDeviceSignIn)
@@ -19638,6 +20643,432 @@ type CollectDeviceSignIndefaultJSONResponse struct {
 }
 
 func (response CollectDeviceSignIndefaultJSONResponse) VisitCollectDeviceSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndRenewalChainsRequestObject struct {
+	Body *EndRenewalChainsJSONRequestBody
+}
+
+type EndRenewalChainsResponseObject interface {
+	VisitEndRenewalChainsResponse(w http.ResponseWriter) error
+}
+
+type EndRenewalChains200JSONResponse struct {
+	Status EndRenewalChains200JSONResponseBodyStatus `json:"status"`
+}
+
+func (response EndRenewalChains200JSONResponse) VisitEndRenewalChainsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndRenewalChains429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response EndRenewalChains429JSONResponse) VisitEndRenewalChainsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndRenewalChainsdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response EndRenewalChainsdefaultJSONResponse) VisitEndRenewalChainsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRenewalEnrollmentStatusRequestObject struct {
+	Params GetRenewalEnrollmentStatusParams
+}
+
+type GetRenewalEnrollmentStatusResponseObject interface {
+	VisitGetRenewalEnrollmentStatusResponse(w http.ResponseWriter) error
+}
+
+type GetRenewalEnrollmentStatus200JSONResponse RenewalEnrollment
+
+func (response GetRenewalEnrollmentStatus200JSONResponse) VisitGetRenewalEnrollmentStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRenewalEnrollmentStatus429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response GetRenewalEnrollmentStatus429JSONResponse) VisitGetRenewalEnrollmentStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRenewalEnrollmentStatusdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response GetRenewalEnrollmentStatusdefaultJSONResponse) VisitGetRenewalEnrollmentStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRenewalEnrollmentRequestObject struct {
+	Params CreateRenewalEnrollmentParams
+	Body   *CreateRenewalEnrollmentJSONRequestBody
+}
+
+type CreateRenewalEnrollmentResponseObject interface {
+	VisitCreateRenewalEnrollmentResponse(w http.ResponseWriter) error
+}
+
+type CreateRenewalEnrollment200JSONResponse RenewalEnrollment
+
+func (response CreateRenewalEnrollment200JSONResponse) VisitCreateRenewalEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRenewalEnrollment201JSONResponse RenewalEnrollment
+
+func (response CreateRenewalEnrollment201JSONResponse) VisitCreateRenewalEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRenewalEnrollment429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response CreateRenewalEnrollment429JSONResponse) VisitCreateRenewalEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRenewalEnrollmentdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response CreateRenewalEnrollmentdefaultJSONResponse) VisitCreateRenewalEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelRenewalEnrollmentRequestObject struct {
+	Params CancelRenewalEnrollmentParams
+	Body   *CancelRenewalEnrollmentJSONRequestBody
+}
+
+type CancelRenewalEnrollmentResponseObject interface {
+	VisitCancelRenewalEnrollmentResponse(w http.ResponseWriter) error
+}
+
+type CancelRenewalEnrollment200JSONResponse RenewalEnrollment
+
+func (response CancelRenewalEnrollment200JSONResponse) VisitCancelRenewalEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelRenewalEnrollment429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response CancelRenewalEnrollment429JSONResponse) VisitCancelRenewalEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelRenewalEnrollmentdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response CancelRenewalEnrollmentdefaultJSONResponse) VisitCancelRenewalEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRenewalStatusRequestObject struct {
+	Params GetRenewalStatusParams
+}
+
+type GetRenewalStatusResponseObject interface {
+	VisitGetRenewalStatusResponse(w http.ResponseWriter) error
+}
+
+type GetRenewalStatus200JSONResponse RenewalState
+
+func (response GetRenewalStatus200JSONResponse) VisitGetRenewalStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRenewalStatus429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response GetRenewalStatus429JSONResponse) VisitGetRenewalStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRenewalStatusdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response GetRenewalStatusdefaultJSONResponse) VisitGetRenewalStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRenewalRequestObject struct {
+	Params CreateRenewalParams
+	Body   *CreateRenewalJSONRequestBody
+}
+
+type CreateRenewalResponseObject interface {
+	VisitCreateRenewalResponse(w http.ResponseWriter) error
+}
+
+type CreateRenewal200JSONResponse RenewalState
+
+func (response CreateRenewal200JSONResponse) VisitCreateRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRenewal201JSONResponse RenewalState
+
+func (response CreateRenewal201JSONResponse) VisitCreateRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRenewal429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response CreateRenewal429JSONResponse) VisitCreateRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRenewaldefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response CreateRenewaldefaultJSONResponse) VisitCreateRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelRenewalRequestObject struct {
+	Renewal string `json:"renewal"`
+	Params  CancelRenewalParams
+}
+
+type CancelRenewalResponseObject interface {
+	VisitCancelRenewalResponse(w http.ResponseWriter) error
+}
+
+type CancelRenewal200JSONResponse RenewalState
+
+func (response CancelRenewal200JSONResponse) VisitCancelRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelRenewal429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response CancelRenewal429JSONResponse) VisitCancelRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelRenewaldefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response CancelRenewaldefaultJSONResponse) VisitCancelRenewalResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -20302,6 +21733,117 @@ func (response GetInstallationReleasedefaultJSONResponse) VisitGetInstallationRe
 	return err
 }
 
+type GetRemoteRenewalSettingsRequestObject struct {
+}
+
+type GetRemoteRenewalSettingsResponseObject interface {
+	VisitGetRemoteRenewalSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetRemoteRenewalSettings200JSONResponse RemoteRenewalSettings
+
+func (response GetRemoteRenewalSettings200JSONResponse) VisitGetRemoteRenewalSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRemoteRenewalSettings429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response GetRemoteRenewalSettings429JSONResponse) VisitGetRemoteRenewalSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRemoteRenewalSettingsdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response GetRemoteRenewalSettingsdefaultJSONResponse) VisitGetRemoteRenewalSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeRemoteRenewalSettingsRequestObject struct {
+	Body *ChangeRemoteRenewalSettingsJSONRequestBody
+}
+
+type ChangeRemoteRenewalSettingsResponseObject interface {
+	VisitChangeRemoteRenewalSettingsResponse(w http.ResponseWriter) error
+}
+
+type ChangeRemoteRenewalSettings200JSONResponse RemoteRenewalSettings
+
+func (response ChangeRemoteRenewalSettings200JSONResponse) VisitChangeRemoteRenewalSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeRemoteRenewalSettings429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ChangeRemoteRenewalSettings429JSONResponse) VisitChangeRemoteRenewalSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeRemoteRenewalSettingsdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ChangeRemoteRenewalSettingsdefaultJSONResponse) VisitChangeRemoteRenewalSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetInstallationUpgradeRequestRequestObject struct {
 }
 
@@ -20944,6 +22486,56 @@ func (response RevokeMyCredentialdefaultJSONResponse) VisitRevokeMyCredentialRes
 	return err
 }
 
+type DisableMyCredentialRemoteRenewalRequestObject struct {
+	Credential string `json:"credential"`
+}
+
+type DisableMyCredentialRemoteRenewalResponseObject interface {
+	VisitDisableMyCredentialRemoteRenewalResponse(w http.ResponseWriter) error
+}
+
+type DisableMyCredentialRemoteRenewal204Response struct {
+}
+
+func (response DisableMyCredentialRemoteRenewal204Response) VisitDisableMyCredentialRemoteRenewalResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DisableMyCredentialRemoteRenewal429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response DisableMyCredentialRemoteRenewal429JSONResponse) VisitDisableMyCredentialRemoteRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DisableMyCredentialRemoteRenewaldefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response DisableMyCredentialRemoteRenewaldefaultJSONResponse) VisitDisableMyCredentialRemoteRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ClearMyNotificationUrlRequestObject struct {
 }
 
@@ -21498,6 +23090,458 @@ type UpdateMyProfiledefaultJSONResponse struct {
 }
 
 func (response UpdateMyProfiledefaultJSONResponse) VisitUpdateMyProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyRenewalEnrollmentRequestObject struct {
+	Enrollment string `json:"enrollment"`
+}
+
+type GetMyRenewalEnrollmentResponseObject interface {
+	VisitGetMyRenewalEnrollmentResponse(w http.ResponseWriter) error
+}
+
+type GetMyRenewalEnrollment200JSONResponse RenewalEnrollmentPage
+
+func (response GetMyRenewalEnrollment200JSONResponse) VisitGetMyRenewalEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyRenewalEnrollment429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response GetMyRenewalEnrollment429JSONResponse) VisitGetMyRenewalEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyRenewalEnrollmentdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response GetMyRenewalEnrollmentdefaultJSONResponse) VisitGetMyRenewalEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmRenewalEnrollmentRequestObject struct {
+	Enrollment string `json:"enrollment"`
+	Body       *ConfirmRenewalEnrollmentJSONRequestBody
+}
+
+type ConfirmRenewalEnrollmentResponseObject interface {
+	VisitConfirmRenewalEnrollmentResponse(w http.ResponseWriter) error
+}
+
+type ConfirmRenewalEnrollment200JSONResponse RenewalEnrollment
+
+func (response ConfirmRenewalEnrollment200JSONResponse) VisitConfirmRenewalEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmRenewalEnrollment429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ConfirmRenewalEnrollment429JSONResponse) VisitConfirmRenewalEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmRenewalEnrollmentdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ConfirmRenewalEnrollmentdefaultJSONResponse) VisitConfirmRenewalEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartRenewalEnrollmentConfirmationRequestObject struct {
+	Enrollment string `json:"enrollment"`
+}
+
+type StartRenewalEnrollmentConfirmationResponseObject interface {
+	VisitStartRenewalEnrollmentConfirmationResponse(w http.ResponseWriter) error
+}
+
+type StartRenewalEnrollmentConfirmation200JSONResponse ApprovalOptions
+
+func (response StartRenewalEnrollmentConfirmation200JSONResponse) VisitStartRenewalEnrollmentConfirmationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartRenewalEnrollmentConfirmation429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response StartRenewalEnrollmentConfirmation429JSONResponse) VisitStartRenewalEnrollmentConfirmationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartRenewalEnrollmentConfirmationdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response StartRenewalEnrollmentConfirmationdefaultJSONResponse) VisitStartRenewalEnrollmentConfirmationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyRenewalsRequestObject struct {
+}
+
+type ListMyRenewalsResponseObject interface {
+	VisitListMyRenewalsResponse(w http.ResponseWriter) error
+}
+
+type ListMyRenewals200JSONResponse struct {
+	Items []PendingRenewal `json:"items"`
+}
+
+func (response ListMyRenewals200JSONResponse) VisitListMyRenewalsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyRenewals429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ListMyRenewals429JSONResponse) VisitListMyRenewalsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyRenewalsdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ListMyRenewalsdefaultJSONResponse) VisitListMyRenewalsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyRenewalRequestObject struct {
+	Renewal string `json:"renewal"`
+}
+
+type GetMyRenewalResponseObject interface {
+	VisitGetMyRenewalResponse(w http.ResponseWriter) error
+}
+
+type GetMyRenewal200JSONResponse RenewalPage
+
+func (response GetMyRenewal200JSONResponse) VisitGetMyRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyRenewal429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response GetMyRenewal429JSONResponse) VisitGetMyRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyRenewaldefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response GetMyRenewaldefaultJSONResponse) VisitGetMyRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveRenewalRequestObject struct {
+	Renewal string `json:"renewal"`
+	Body    *ApproveRenewalJSONRequestBody
+}
+
+type ApproveRenewalResponseObject interface {
+	VisitApproveRenewalResponse(w http.ResponseWriter) error
+}
+
+type ApproveRenewal200JSONResponse RenewalPage
+
+func (response ApproveRenewal200JSONResponse) VisitApproveRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveRenewal429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ApproveRenewal429JSONResponse) VisitApproveRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveRenewaldefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ApproveRenewaldefaultJSONResponse) VisitApproveRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DenyRenewalRequestObject struct {
+	Renewal string `json:"renewal"`
+}
+
+type DenyRenewalResponseObject interface {
+	VisitDenyRenewalResponse(w http.ResponseWriter) error
+}
+
+type DenyRenewal200JSONResponse RenewalPage
+
+func (response DenyRenewal200JSONResponse) VisitDenyRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DenyRenewal429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response DenyRenewal429JSONResponse) VisitDenyRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DenyRenewaldefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response DenyRenewaldefaultJSONResponse) VisitDenyRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartRenewalApprovalRequestObject struct {
+	Renewal string `json:"renewal"`
+	Body    *StartRenewalApprovalJSONRequestBody
+}
+
+type StartRenewalApprovalResponseObject interface {
+	VisitStartRenewalApprovalResponse(w http.ResponseWriter) error
+}
+
+type StartRenewalApproval200JSONResponse ApprovalOptions
+
+func (response StartRenewalApproval200JSONResponse) VisitStartRenewalApprovalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartRenewalApproval429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response StartRenewalApproval429JSONResponse) VisitStartRenewalApprovalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartRenewalApprovaldefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response StartRenewalApprovaldefaultJSONResponse) VisitStartRenewalApprovalResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -31825,6 +33869,27 @@ type StrictServerInterface interface {
 	// CollectDeviceSignIn Poll a device-authorization sign-in, at most once per interval. 428 AUTHORIZATION_PENDING (details.interval) while it waits; 429 SLOW_DOWN when polled sooner, the interval growing by 5 seconds; 403 ACCESS_DENIED once denied; 410 EXPIRED once expired (or for an unknown device code); 201 with a CLI credential of the approving person, exactly once; 410 CONSUMED (details.credentialId, never the token) once collected. Cache-Control no-store.
 	// (POST /auth/device/token)
 	CollectDeviceSignIn(ctx context.Context, request CollectDeviceSignInRequestObject) (CollectDeviceSignInResponseObject, error)
+	// EndRenewalChains A machine ends its remote renewal chain (logout, a replacing sign-in)
+	// (POST /auth/renewal-chains/end)
+	EndRenewalChains(ctx context.Context, request EndRenewalChainsRequestObject) (EndRenewalChainsResponseObject, error)
+	// GetRenewalEnrollmentStatus A machine reads its enrollment's outcome
+	// (GET /auth/renewal-enrollments)
+	GetRenewalEnrollmentStatus(ctx context.Context, request GetRenewalEnrollmentStatusRequestObject) (GetRenewalEnrollmentStatusResponseObject, error)
+	// CreateRenewalEnrollment A machine asks to enroll its CLI session for remote renewal
+	// (POST /auth/renewal-enrollments)
+	CreateRenewalEnrollment(ctx context.Context, request CreateRenewalEnrollmentRequestObject) (CreateRenewalEnrollmentResponseObject, error)
+	// CancelRenewalEnrollment A machine cancels its pending enrollment
+	// (POST /auth/renewal-enrollments/cancel)
+	CancelRenewalEnrollment(ctx context.Context, request CancelRenewalEnrollmentRequestObject) (CancelRenewalEnrollmentResponseObject, error)
+	// GetRenewalStatus A machine reads its renewal request's state
+	// (GET /auth/renewals)
+	GetRenewalStatus(ctx context.Context, request GetRenewalStatusRequestObject) (GetRenewalStatusResponseObject, error)
+	// CreateRenewal A machine asks its person to renew its CLI session from their phone
+	// (POST /auth/renewals)
+	CreateRenewal(ctx context.Context, request CreateRenewalRequestObject) (CreateRenewalResponseObject, error)
+	// CancelRenewal A machine cancels its pending renewal request
+	// (DELETE /auth/renewals/{renewal})
+	CancelRenewal(ctx context.Context, request CancelRenewalRequestObject) (CancelRenewalResponseObject, error)
 	// ListDeletedOrganizationAuditEvents A deleted Organization's audit log (capability organizations.delete, ADR-0051 Decision 8), for the people who held Organization-level audit.read when it was deleted, while their identity stays enabled and an Installation Admin has not removed them. Anyone else gets RESOURCE_NOT_FOUND. Newest first, cursor-paged.
 	// (GET /deleted-organizations/{organization}/audit-events)
 	ListDeletedOrganizationAuditEvents(ctx context.Context, request ListDeletedOrganizationAuditEventsRequestObject) (ListDeletedOrganizationAuditEventsResponseObject, error)
@@ -31855,6 +33920,12 @@ type StrictServerInterface interface {
 	// GetInstallationRelease Installation Admin only, the host's last look for a newer release
 	// (GET /installation/release)
 	GetInstallationRelease(ctx context.Context, request GetInstallationReleaseRequestObject) (GetInstallationReleaseResponseObject, error)
+	// GetRemoteRenewalSettings Installation Admin only, the remote renewal settings
+	// (GET /installation/remote-renewal)
+	GetRemoteRenewalSettings(ctx context.Context, request GetRemoteRenewalSettingsRequestObject) (GetRemoteRenewalSettingsResponseObject, error)
+	// ChangeRemoteRenewalSettings Installation Admin only, change the remote renewal settings
+	// (PUT /installation/remote-renewal)
+	ChangeRemoteRenewalSettings(ctx context.Context, request ChangeRemoteRenewalSettingsRequestObject) (ChangeRemoteRenewalSettingsResponseObject, error)
 	// GetInstallationUpgradeRequest Installation Admin only, the last upgrade request and how far the host got with it
 	// (GET /installation/upgrade-request)
 	GetInstallationUpgradeRequest(ctx context.Context, request GetInstallationUpgradeRequestRequestObject) (GetInstallationUpgradeRequestResponseObject, error)
@@ -31888,6 +33959,9 @@ type StrictServerInterface interface {
 	// RevokeMyCredential Revoke one of the caller's own credentials; takes effect immediately
 	// (DELETE /me/credentials/{credential})
 	RevokeMyCredential(ctx context.Context, request RevokeMyCredentialRequestObject) (RevokeMyCredentialResponseObject, error)
+	// DisableMyCredentialRemoteRenewal Turn remote renewal off for one of the caller's machines
+	// (POST /me/credentials/{credential}/remote-renewal/disable)
+	DisableMyCredentialRemoteRenewal(ctx context.Context, request DisableMyCredentialRemoteRenewalRequestObject) (DisableMyCredentialRemoteRenewalResponseObject, error)
 	// ClearMyNotificationUrl Clear the caller's notification URL (capability account.notification-url); no passkey is needed. Alerts queued for it are dropped. identity.notification_url_cleared is recorded with the previous host when there was a URL; clearing none is not an error. Requires a human's dashboard session bearer.
 	// (DELETE /me/notification-url)
 	ClearMyNotificationUrl(ctx context.Context, request ClearMyNotificationUrlRequestObject) (ClearMyNotificationUrlResponseObject, error)
@@ -31918,6 +33992,30 @@ type StrictServerInterface interface {
 	// UpdateMyProfile Update the caller's display name and/or avatar image. The name is written to both the linked Better Auth user and the Varlatch identity so org listings show the new name. The image must be a data:image/… URL or an https:// URL of at most 100KB; null clears it.
 	// (PATCH /me/profile)
 	UpdateMyProfile(ctx context.Context, request UpdateMyProfileRequestObject) (UpdateMyProfileResponseObject, error)
+	// GetMyRenewalEnrollment One of the caller's machine enrollments, for its confirmation page
+	// (GET /me/renewal-enrollments/{enrollment})
+	GetMyRenewalEnrollment(ctx context.Context, request GetMyRenewalEnrollmentRequestObject) (GetMyRenewalEnrollmentResponseObject, error)
+	// ConfirmRenewalEnrollment Confirm a machine enrollment, starting its remote renewal chain
+	// (POST /me/renewal-enrollments/{enrollment}/confirm)
+	ConfirmRenewalEnrollment(ctx context.Context, request ConfirmRenewalEnrollmentRequestObject) (ConfirmRenewalEnrollmentResponseObject, error)
+	// StartRenewalEnrollmentConfirmation Start confirming a machine enrollment with a trusted passkey
+	// (POST /me/renewal-enrollments/{enrollment}/options)
+	StartRenewalEnrollmentConfirmation(ctx context.Context, request StartRenewalEnrollmentConfirmationRequestObject) (StartRenewalEnrollmentConfirmationResponseObject, error)
+	// ListMyRenewals The caller's pending remote renewal requests
+	// (GET /me/renewals)
+	ListMyRenewals(ctx context.Context, request ListMyRenewalsRequestObject) (ListMyRenewalsResponseObject, error)
+	// GetMyRenewal One of the caller's renewal requests, with the expiry approving it would give
+	// (GET /me/renewals/{renewal})
+	GetMyRenewal(ctx context.Context, request GetMyRenewalRequestObject) (GetMyRenewalResponseObject, error)
+	// ApproveRenewal Approve a renewal request
+	// (POST /me/renewals/{renewal}/approve)
+	ApproveRenewal(ctx context.Context, request ApproveRenewalRequestObject) (ApproveRenewalResponseObject, error)
+	// DenyRenewal Deny a renewal request
+	// (POST /me/renewals/{renewal}/deny)
+	DenyRenewal(ctx context.Context, request DenyRenewalRequestObject) (DenyRenewalResponseObject, error)
+	// StartRenewalApproval Start approving a renewal request with a trusted passkey
+	// (POST /me/renewals/{renewal}/options)
+	StartRenewalApproval(ctx context.Context, request StartRenewalApprovalRequestObject) (StartRenewalApprovalResponseObject, error)
 	// SignOutOtherSessions Sign out every other browser of the caller: end each of the caller's browser sessions but the one the presenting browser bearer comes from. A session's browser bearers are revoked with it, each a credential.revoked event (reason session-ended), so a signed-out browser cannot mint another; one whose bearers all expired is signed out too. CLI credentials, including those from the browser hand-off, and other tokens are left alone: DELETE /me/credentials/{credential} revokes them. Restricted to browser session bearers.
 	// (POST /me/sessions/sign-out-others)
 	SignOutOtherSessions(ctx context.Context, request SignOutOtherSessionsRequestObject) (SignOutOtherSessionsResponseObject, error)
@@ -32571,6 +34669,218 @@ func (sh *strictHandler) CollectDeviceSignIn(w http.ResponseWriter, r *http.Requ
 	}
 }
 
+// EndRenewalChains operation middleware
+func (sh *strictHandler) EndRenewalChains(w http.ResponseWriter, r *http.Request) {
+	var request EndRenewalChainsRequestObject
+
+	var body EndRenewalChainsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EndRenewalChains(ctx, request.(EndRenewalChainsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EndRenewalChains")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EndRenewalChainsResponseObject); ok {
+		if err := validResponse.VisitEndRenewalChainsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRenewalEnrollmentStatus operation middleware
+func (sh *strictHandler) GetRenewalEnrollmentStatus(w http.ResponseWriter, r *http.Request, params GetRenewalEnrollmentStatusParams) {
+	var request GetRenewalEnrollmentStatusRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRenewalEnrollmentStatus(ctx, request.(GetRenewalEnrollmentStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRenewalEnrollmentStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRenewalEnrollmentStatusResponseObject); ok {
+		if err := validResponse.VisitGetRenewalEnrollmentStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateRenewalEnrollment operation middleware
+func (sh *strictHandler) CreateRenewalEnrollment(w http.ResponseWriter, r *http.Request, params CreateRenewalEnrollmentParams) {
+	var request CreateRenewalEnrollmentRequestObject
+
+	request.Params = params
+
+	var body CreateRenewalEnrollmentJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateRenewalEnrollment(ctx, request.(CreateRenewalEnrollmentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateRenewalEnrollment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateRenewalEnrollmentResponseObject); ok {
+		if err := validResponse.VisitCreateRenewalEnrollmentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelRenewalEnrollment operation middleware
+func (sh *strictHandler) CancelRenewalEnrollment(w http.ResponseWriter, r *http.Request, params CancelRenewalEnrollmentParams) {
+	var request CancelRenewalEnrollmentRequestObject
+
+	request.Params = params
+
+	var body CancelRenewalEnrollmentJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelRenewalEnrollment(ctx, request.(CancelRenewalEnrollmentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelRenewalEnrollment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelRenewalEnrollmentResponseObject); ok {
+		if err := validResponse.VisitCancelRenewalEnrollmentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRenewalStatus operation middleware
+func (sh *strictHandler) GetRenewalStatus(w http.ResponseWriter, r *http.Request, params GetRenewalStatusParams) {
+	var request GetRenewalStatusRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRenewalStatus(ctx, request.(GetRenewalStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRenewalStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRenewalStatusResponseObject); ok {
+		if err := validResponse.VisitGetRenewalStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateRenewal operation middleware
+func (sh *strictHandler) CreateRenewal(w http.ResponseWriter, r *http.Request, params CreateRenewalParams) {
+	var request CreateRenewalRequestObject
+
+	request.Params = params
+
+	var body CreateRenewalJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateRenewal(ctx, request.(CreateRenewalRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateRenewal")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateRenewalResponseObject); ok {
+		if err := validResponse.VisitCreateRenewalResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelRenewal operation middleware
+func (sh *strictHandler) CancelRenewal(w http.ResponseWriter, r *http.Request, renewal string, params CancelRenewalParams) {
+	var request CancelRenewalRequestObject
+
+	request.Renewal = renewal
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelRenewal(ctx, request.(CancelRenewalRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelRenewal")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelRenewalResponseObject); ok {
+		if err := validResponse.VisitCancelRenewalResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListDeletedOrganizationAuditEvents operation middleware
 func (sh *strictHandler) ListDeletedOrganizationAuditEvents(w http.ResponseWriter, r *http.Request, organization string, params ListDeletedOrganizationAuditEventsParams) {
 	var request ListDeletedOrganizationAuditEventsRequestObject
@@ -32826,6 +35136,61 @@ func (sh *strictHandler) GetInstallationRelease(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetInstallationReleaseResponseObject); ok {
 		if err := validResponse.VisitGetInstallationReleaseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRemoteRenewalSettings operation middleware
+func (sh *strictHandler) GetRemoteRenewalSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetRemoteRenewalSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRemoteRenewalSettings(ctx, request.(GetRemoteRenewalSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRemoteRenewalSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRemoteRenewalSettingsResponseObject); ok {
+		if err := validResponse.VisitGetRemoteRenewalSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ChangeRemoteRenewalSettings operation middleware
+func (sh *strictHandler) ChangeRemoteRenewalSettings(w http.ResponseWriter, r *http.Request) {
+	var request ChangeRemoteRenewalSettingsRequestObject
+
+	var body ChangeRemoteRenewalSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ChangeRemoteRenewalSettings(ctx, request.(ChangeRemoteRenewalSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ChangeRemoteRenewalSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ChangeRemoteRenewalSettingsResponseObject); ok {
+		if err := validResponse.VisitChangeRemoteRenewalSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -33135,6 +35500,32 @@ func (sh *strictHandler) RevokeMyCredential(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// DisableMyCredentialRemoteRenewal operation middleware
+func (sh *strictHandler) DisableMyCredentialRemoteRenewal(w http.ResponseWriter, r *http.Request, credential string) {
+	var request DisableMyCredentialRemoteRenewalRequestObject
+
+	request.Credential = credential
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DisableMyCredentialRemoteRenewal(ctx, request.(DisableMyCredentialRemoteRenewalRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DisableMyCredentialRemoteRenewal")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DisableMyCredentialRemoteRenewalResponseObject); ok {
+		if err := validResponse.VisitDisableMyCredentialRemoteRenewalResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ClearMyNotificationUrl operation middleware
 func (sh *strictHandler) ClearMyNotificationUrl(w http.ResponseWriter, r *http.Request) {
 	var request ClearMyNotificationUrlRequestObject
@@ -33403,6 +35794,233 @@ func (sh *strictHandler) UpdateMyProfile(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateMyProfileResponseObject); ok {
 		if err := validResponse.VisitUpdateMyProfileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMyRenewalEnrollment operation middleware
+func (sh *strictHandler) GetMyRenewalEnrollment(w http.ResponseWriter, r *http.Request, enrollment string) {
+	var request GetMyRenewalEnrollmentRequestObject
+
+	request.Enrollment = enrollment
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMyRenewalEnrollment(ctx, request.(GetMyRenewalEnrollmentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMyRenewalEnrollment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMyRenewalEnrollmentResponseObject); ok {
+		if err := validResponse.VisitGetMyRenewalEnrollmentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ConfirmRenewalEnrollment operation middleware
+func (sh *strictHandler) ConfirmRenewalEnrollment(w http.ResponseWriter, r *http.Request, enrollment string) {
+	var request ConfirmRenewalEnrollmentRequestObject
+
+	request.Enrollment = enrollment
+
+	var body ConfirmRenewalEnrollmentJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ConfirmRenewalEnrollment(ctx, request.(ConfirmRenewalEnrollmentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConfirmRenewalEnrollment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConfirmRenewalEnrollmentResponseObject); ok {
+		if err := validResponse.VisitConfirmRenewalEnrollmentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartRenewalEnrollmentConfirmation operation middleware
+func (sh *strictHandler) StartRenewalEnrollmentConfirmation(w http.ResponseWriter, r *http.Request, enrollment string) {
+	var request StartRenewalEnrollmentConfirmationRequestObject
+
+	request.Enrollment = enrollment
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartRenewalEnrollmentConfirmation(ctx, request.(StartRenewalEnrollmentConfirmationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartRenewalEnrollmentConfirmation")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartRenewalEnrollmentConfirmationResponseObject); ok {
+		if err := validResponse.VisitStartRenewalEnrollmentConfirmationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMyRenewals operation middleware
+func (sh *strictHandler) ListMyRenewals(w http.ResponseWriter, r *http.Request) {
+	var request ListMyRenewalsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListMyRenewals(ctx, request.(ListMyRenewalsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMyRenewals")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMyRenewalsResponseObject); ok {
+		if err := validResponse.VisitListMyRenewalsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMyRenewal operation middleware
+func (sh *strictHandler) GetMyRenewal(w http.ResponseWriter, r *http.Request, renewal string) {
+	var request GetMyRenewalRequestObject
+
+	request.Renewal = renewal
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMyRenewal(ctx, request.(GetMyRenewalRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMyRenewal")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMyRenewalResponseObject); ok {
+		if err := validResponse.VisitGetMyRenewalResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ApproveRenewal operation middleware
+func (sh *strictHandler) ApproveRenewal(w http.ResponseWriter, r *http.Request, renewal string) {
+	var request ApproveRenewalRequestObject
+
+	request.Renewal = renewal
+
+	var body ApproveRenewalJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ApproveRenewal(ctx, request.(ApproveRenewalRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveRenewal")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApproveRenewalResponseObject); ok {
+		if err := validResponse.VisitApproveRenewalResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DenyRenewal operation middleware
+func (sh *strictHandler) DenyRenewal(w http.ResponseWriter, r *http.Request, renewal string) {
+	var request DenyRenewalRequestObject
+
+	request.Renewal = renewal
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DenyRenewal(ctx, request.(DenyRenewalRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DenyRenewal")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DenyRenewalResponseObject); ok {
+		if err := validResponse.VisitDenyRenewalResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartRenewalApproval operation middleware
+func (sh *strictHandler) StartRenewalApproval(w http.ResponseWriter, r *http.Request, renewal string) {
+	var request StartRenewalApprovalRequestObject
+
+	request.Renewal = renewal
+
+	var body StartRenewalApprovalJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartRenewalApproval(ctx, request.(StartRenewalApprovalRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartRenewalApproval")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartRenewalApprovalResponseObject); ok {
+		if err := validResponse.VisitStartRenewalApprovalResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

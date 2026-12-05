@@ -7,6 +7,27 @@ package audit
 // server's list is frozen. Record accepts them beside EventTypes; the
 // vectors check none is in AUDIT_EVENT_TYPES.
 var GoOnlyEventTypes = []string{
+	// Remote renewal (ADR-0074 Decision 10): a machine asked to enroll its
+	// CLI session and its person confirmed it with a passkey; a renewal
+	// requested, approved (with the passkey evidence), denied, expired,
+	// cancelled (by the machine, a chain end or turning it off), refused by
+	// admission or at approval (with the rule), capped by the chain's
+	// maximum age, or lapsed (approved, never used, expired).
+	"authentication.renewal_approved",
+	"authentication.renewal_cancelled",
+	"authentication.renewal_capped",
+	"authentication.renewal_denied",
+	"authentication.renewal_enrollment_confirmed",
+	"authentication.renewal_enrollment_requested",
+	"authentication.renewal_expired",
+	"authentication.renewal_lapsed",
+	"authentication.renewal_refused",
+	"authentication.renewal_requested",
+	// A renewed credential's first use, the source it superseded, and a
+	// source whose expiry approval lowered to its renewal's.
+	"credential.activated",
+	"credential.expiry_capped",
+	"credential.superseded",
 	// A person's notification URL, where their machines' remote renewal
 	// requests are announced: set where there was none or changed (with a
 	// trusted passkey), or cleared. Each names the host only, never the URL.
@@ -27,6 +48,9 @@ var GoOnlyEventTypes = []string{
 	// (`varlatchd admin migrate import`, `export --reverse`; step 7.3a).
 	// The last TypeScript release (0.23.1) knows it too.
 	"installation.migrated",
+	// An installation admin changed the remote renewal settings (ADR-0074
+	// Decisions 4 and 7).
+	"installation.remote_renewal_changed",
 	// The host operator ended a restore's hold (`varlatchd admin restore
 	// resume`).
 	"installation.restore_resumed",

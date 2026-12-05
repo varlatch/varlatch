@@ -70,6 +70,12 @@ const (
 	// NotificationURLChallenge is the passkey challenge of setting or
 	// changing a person's notification URL.
 	NotificationURLChallenge = "nuc"
+	// Remote renewal (ADR-0074): an enrollment, a chain, a request and a
+	// passkey challenge of either.
+	RenewalEnrollment = "rne"
+	RenewalChain      = "rch"
+	RenewalRequest    = "rnr"
+	RenewalChallenge  = "rnc"
 )
 
 const alphabet = "abcdefghijklmnopqrstuvwxyz234567"

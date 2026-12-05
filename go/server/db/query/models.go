@@ -222,6 +222,13 @@ type Credential struct {
 	IssuedBy             sql.NullString
 	EvidenceUserVerified sql.NullBool
 	EvidencePasskeyID    sql.NullString
+	RenewalKey           sql.NullString
+	ChainID              sql.NullString
+	ChainStartedAt       sql.NullInt64
+	RenewedFrom          sql.NullString
+	ActivatedAt          sql.NullInt64
+	SupersededAt         sql.NullInt64
+	RenewalDisabledAt    sql.NullInt64
 }
 
 type DeviceCodeAttemptWindow struct {
@@ -424,13 +431,17 @@ type Identity struct {
 }
 
 type Installation struct {
-	ID               string
-	KekCanary        string
-	BootstrappedAt   sql.NullInt64
-	CreatedAt        int64
-	RootKekVersion   int64
-	KeyRotationState string
-	PublicUrl        sql.NullString
+	ID                           string
+	KekCanary                    string
+	BootstrappedAt               sql.NullInt64
+	CreatedAt                    int64
+	RootKekVersion               int64
+	KeyRotationState             string
+	PublicUrl                    sql.NullString
+	RemoteRenewal                string
+	RemoteRenewalLength          int64
+	RemoteRenewalChainMaxAge     int64
+	RemoteRenewalSettingsVersion int64
 }
 
 type InvitationGroup struct {
@@ -706,6 +717,59 @@ type RemovalRequirement struct {
 	RequirementVersion sql.NullInt64
 	Target             string
 	Selector           string
+}
+
+type RenewalChallenge struct {
+	ID              string
+	Kind            string
+	TargetID        string
+	IdentityID      string
+	AuthSessionID   string
+	Challenge       string
+	CandidateHash   sql.NullString
+	QuotedExpiresAt sql.NullInt64
+	SettingsVersion sql.NullInt64
+	CreatedAt       int64
+	ExpiresAt       int64
+	ConsumedAt      sql.NullInt64
+}
+
+type RenewalEnrollment struct {
+	ID           string
+	CredentialID string
+	IdentityID   string
+	OperationID  string
+	BodyHash     string
+	PublicKey    string
+	Status       string
+	CreatedAt    int64
+	ExpiresAt    int64
+	DecidedAt    sql.NullInt64
+	ChainID      sql.NullString
+	PasskeyID    sql.NullString
+	UserVerified sql.NullInt64
+}
+
+type RenewalRequest struct {
+	ID                 string
+	SourceCredentialID string
+	IdentityID         string
+	ChainID            string
+	OperationID        string
+	BodyHash           string
+	CandidateHash      string
+	Status             string
+	CloseRule          sql.NullString
+	RequesterIp        sql.NullString
+	RequesterUserAgent sql.NullString
+	EstimateExpiresAt  int64
+	CreatedAt          int64
+	ExpiresAt          int64
+	DecidedAt          sql.NullInt64
+	NewCredentialID    sql.NullString
+	PasskeyID          sql.NullString
+	UserVerified       sql.NullInt64
+	LapseRecordedAt    sql.NullInt64
 }
 
 type Requirement struct {

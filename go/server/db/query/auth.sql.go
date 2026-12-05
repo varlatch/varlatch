@@ -207,7 +207,7 @@ func (q *Queries) DeleteOtherAuthSessionsOfIdentity(ctx context.Context, arg Del
 }
 
 const getCredential = `-- name: GetCredential :one
-SELECT id, identity_id, kind, name, token_hash, created_at, expires_at, revoked_at, max_uses, use_count, last_used_at, client, auth_session_id, issued_by, evidence_user_verified, evidence_passkey_id FROM credentials WHERE id = ?
+SELECT id, identity_id, kind, name, token_hash, created_at, expires_at, revoked_at, max_uses, use_count, last_used_at, client, auth_session_id, issued_by, evidence_user_verified, evidence_passkey_id, renewal_key, chain_id, chain_started_at, renewed_from, activated_at, superseded_at, renewal_disabled_at FROM credentials WHERE id = ?
 `
 
 func (q *Queries) GetCredential(ctx context.Context, id string) (Credential, error) {
@@ -230,6 +230,13 @@ func (q *Queries) GetCredential(ctx context.Context, id string) (Credential, err
 		&i.IssuedBy,
 		&i.EvidenceUserVerified,
 		&i.EvidencePasskeyID,
+		&i.RenewalKey,
+		&i.ChainID,
+		&i.ChainStartedAt,
+		&i.RenewedFrom,
+		&i.ActivatedAt,
+		&i.SupersededAt,
+		&i.RenewalDisabledAt,
 	)
 	return i, err
 }

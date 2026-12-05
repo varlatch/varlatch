@@ -72,6 +72,9 @@ state, observable proof.
   the Broker's substitution and response scrubbing, `varlatch request`.
 - [Backup and restore](./backup-restore.md): `admin backup run`, `restore
   --check`, restore onto the same host, the restore hold.
+- [Remote renewal](./remote-renewal.md): the machine proof, refusals,
+  settings and the end route of ADR-0074, over the API (approval needs a
+  passkey and is covered by Go tests).
 
 ## Other surfaces (not mapped yet)
 
