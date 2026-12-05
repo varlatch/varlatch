@@ -110,6 +110,12 @@ fixes.
 
 ### CLI
 
+- Windows (Go CLI): saving `credentials.json`, `settings.json`, pending
+  sign-ins and the remote renewal files no longer fails with "Access is
+  denied" while another program has the file open for a moment (another
+  varlatch command reading it, a virus scanner, the search indexer). The
+  replace is retried for up to 2 seconds, then fails saying another
+  program kept the file open.
 - New `varlatch browser` commands (Go CLI) choose which browser and
   profile opens a server's links: `browser list` shows the Chrome,
   Chromium, Edge and Brave installations found here and their profiles
