@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import React from "react";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { chooseBackend } from "../src/lib/backend";
+
+/**
+ * Remote renewal on the account page (ADR-0074, the Go server): the
+ * credential list's remote renewal column and off switch, revoking a chain
+ * member in the ADR's words, the pending requests list, and the banner
+ * every page in the shell shows while a request is pending.
+ */
+
+const fake = vi.hoisted(() => ({
+  api: {} as Record<string, ReturnType<typeof vi.fn>>,
+  confirm: vi.fn(),
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
+vi.hoisted(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("window", {
+    setInterval: globalThis.setInterval.bind(globalThis),
+    clearInterval: globalThis.clearInterval.bind(globalThis),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  });
+});
+vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api, signOut: vi.fn() }) }));
+vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)) }));
+vi.mock("../src/components/Toast", () => ({ useToast: () => fake.toast }));
+vi.mock("../src/components/Dialog", () => ({ useConfirm: () => fake.confirm }));
+vi.mock("../src/features/projects/hooks", () => ({ useCapability: () => false }));
+
+import { SessionsPage } from "../src/features/account/SessionsPage";
+import { RenewalBanner } from "../src/features/renewal/RenewalRequests";
+
+const later = new Date(Date.now() + 60 * 60_000).toISOString();
+const earlier = new Date(Date.now() - 60 * 60_000).toISOString();
+const chain = (extra: Record<string, unknown> = {}) => ({ chainId: "chn_1", renewedFrom: null, activatedAt: null, supersededAt: null, disabledAt: null, ...extra });
+const cred = (id: string, kind: string, extra: Record<string, unknown> = {}) => ({
+  id, kind, name: null, createdAt: earlier, expiresAt: later, revokedAt: null, maxUses: null, useCount: 0, current: false, client: null, ...extra,
+});
+const ITEMS = [
+  cred("crd_this", "browser", { current: true }),
+  cred("crd_tip", "cli", { name: "build-box", remoteRenewal: chain({ renewedFrom: "crd_source", activatedAt: earlier }) }),
+  cred("crd_source", "cli", { name: "build-box", remoteRenewal: chain({ supersededAt: earlier }) }),
+  cred("crd_off", "cli", { name: "laptop", remoteRenewal: chain({ chainId: "chn_2", disabledAt: earlier }) }),
+  cred("crd_plain", "cli", { name: "desk" }),
+];
+const PENDING = { id: "rnw_1", credentialId: "crd_tip", machine: "build-box", requestedAt: earlier, expiresAt: later, estimateExpiresAt: later, requesterIp: "203.0.113.7", requesterUserAgent: null };
+
+let root: ReactTestRenderer;
+beforeEach(() => {
+  chooseBackend({ session: "varlatchd", realtime: "none" });
+  fake.confirm.mockReset();
+  fake.confirm.mockResolvedValue(true);
+  fake.toast.success.mockReset();
+  fake.toast.error.mockReset();
+  fake.api = {
+    listMyCredentials: vi.fn(async () => ({ items: ITEMS, nextCursor: null })),
+    revokeMyCredential: vi.fn(async () => undefined),
+    signOutOtherSessions: vi.fn(async () => ({ endedSessions: 0 })),
+    disableMyCredentialRemoteRenewal: vi.fn(async () => undefined),
+    listMyRenewals: vi.fn(async () => ({ items: [PENDING] })),
+  };
+});
+afterEach(async () => {
+  chooseBackend({ session: "better-auth", realtime: "convex" });
+  if (root) await act(async () => root.unmount());
+});
+
+async function mount(element: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await act(async () => {
+    root = create(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>{element}</MemoryRouter>
+      </QueryClientProvider>,
+    );
+  });
+  await settle();
+}
+const settle = async () => {
+  for (let i = 0; i < 8; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+};
+const text = (node: ReactTestInstance | string): string =>
+  typeof node === "string" ? node : node.children.map((c) => text(c as ReactTestInstance | string)).join("");
+const byTestId = (id: string) => root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === id);
+const one = (id: string) => {
+  const found = byTestId(id);
+  expect(found, id).toHaveLength(1);
+  return found[0]!;
+};
+const click = async (id: string) => {
+  await act(async () => one(id).props.onClick());
+  await settle();
+};
+
+it("shows whether each CLI login has remote renewal on", async () => {
+  await mount(<SessionsPage />);
+  expect(one("remote-renewal-crd_tip").props["data-enrolled"]).toBe("true");
+  expect(text(one("remote-renewal-crd_tip"))).toContain("on · renewed from your phone");
+  expect(text(one("remote-renewal-crd_source"))).toContain("replaced by its renewal");
+  expect(text(one("remote-renewal-crd_off"))).toContain("turned off");
+  expect(one("remote-renewal-crd_plain").props["data-enrolled"]).toBe("false");
+  expect(text(one("remote-renewal-crd_plain"))).toContain("not turned on");
+  // A session replaced by its renewal is ended: nothing to revoke or turn off there.
+  expect(byTestId("revoke-credential-crd_source")).toHaveLength(0);
+  expect(byTestId("remote-renewal-off-crd_source")).toHaveLength(0);
+  // The off switch is only where remote renewal is on.
+  expect(byTestId("remote-renewal-off-crd_off")).toHaveLength(0);
+  expect(byTestId("remote-renewal-off-crd_plain")).toHaveLength(0);
+});
+
+it("turns remote renewal off with the disable route", async () => {
+  await mount(<SessionsPage />);
+  await click("remote-renewal-off-crd_tip");
+  expect(fake.confirm).toHaveBeenCalledTimes(1);
+  expect(fake.api.disableMyCredentialRemoteRenewal).toHaveBeenCalledWith("crd_tip");
+  expect(fake.api.revokeMyCredential).not.toHaveBeenCalled();
+  expect(fake.toast.success).toHaveBeenCalledWith("Remote renewal turned off", expect.anything());
+});
+
+it("revokes a chain member as this session and its renewals", async () => {
+  await mount(<SessionsPage />);
+  await click("revoke-credential-crd_tip");
+  expect(fake.confirm.mock.calls[0]![0].title).toBe("Revoke this session and its renewals?");
+  expect(fake.api.revokeMyCredential).toHaveBeenCalledWith("crd_tip");
+  expect(fake.toast.success).toHaveBeenCalledWith("Revoked this session and its renewals");
+});
+
+it("revokes a CLI login without remote renewal as before, without the chain words", async () => {
+  await mount(<SessionsPage />);
+  await click("revoke-credential-crd_plain");
+  expect(fake.confirm).not.toHaveBeenCalled();
+  expect(fake.api.revokeMyCredential).toHaveBeenCalledWith("crd_plain");
+  expect(fake.toast.success).not.toHaveBeenCalled();
+});
+
+it("lists pending renewal requests, each linking to its page", async () => {
+  await mount(<SessionsPage />);
+  const link = one("renewal-request-rnw_1");
+  expect(link.props.href).toBe("/me/renewals/rnw_1");
+  expect(text(link)).toContain("build-box asks for more time");
+});
+
+it("shows the banner while a request is pending, and not otherwise", async () => {
+  await mount(<RenewalBanner />);
+  expect(text(one("renewal-banner"))).toContain("build-box asks for more time");
+  expect(one("renewal-banner-review").props.href).toBe("/me/renewals/rnw_1");
+  await act(async () => root.unmount());
+  fake.api.listMyRenewals = vi.fn(async () => ({ items: [] }));
+  await mount(<RenewalBanner />);
+  expect(byTestId("renewal-banner")).toHaveLength(0);
+});
+
+it("asks nothing of a server without remote renewal", async () => {
+  chooseBackend({ session: "better-auth", realtime: "convex" });
+  await mount(<RenewalBanner />);
+  expect(fake.api.listMyRenewals).not.toHaveBeenCalled();
+  expect(byTestId("renewal-banner")).toHaveLength(0);
+});

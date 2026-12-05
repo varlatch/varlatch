@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, KeyRound, LogOut, Monitor, Terminal } from "lucide-react";
+import { VarlatchApiError } from "@varlatch/sdk";
 import type { OwnCredential } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { timeAgo, timeUntil, useNow } from "../../lib/time";
@@ -9,6 +10,9 @@ import { Badge, Button, SectionCard, Spinner, cn } from "../../components/ui";
 import { useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
+import { remoteRenewalAvailable, renewalsKey } from "../renewal/renewal";
+import { RenewalRequestsCard } from "../renewal/RenewalRequests";
+import { NotificationUrlCard } from "../renewal/NotificationUrlCard";
 
 /**
  * Every credential issued to the signed-in identity: browser sessions, CLI
@@ -18,6 +22,12 @@ import { errorMessage } from "../../shell/Shell";
  * They are credentials, not sessions: one browser holds several, this
  * browser's earlier ones among them; "Sign out everywhere else" ends the
  * other browsers' sessions.
+ *
+ * A CLI login with remote renewal turned on (ADR-0074) belongs to a chain:
+ * the session the machine enrolled and each one renewed from it. Its row
+ * says whether remote renewal is on and offers the off switch; revoking any
+ * session of a chain revokes the whole chain, and the dialog says so. A
+ * session its own renewal replaced is shown as ended.
  */
 export function SessionsPage() {
   const { api, signOut } = useSession();
@@ -35,6 +45,31 @@ export function SessionsPage() {
     },
     onSuccess: invalidate,
     onError: (err) => toast.error("Could not revoke", { description: errorMessage(err) }),
+  });
+  const revokeChain = useMutation({
+    mutationFn: (id: string) => api.revokeMyCredential(id),
+    onSuccess: () => {
+      invalidate();
+      void qc.invalidateQueries({ queryKey: renewalsKey });
+      toast.success("Revoked this session and its renewals");
+    },
+    onError: (err) => toast.error("Could not revoke", { description: errorMessage(err) }),
+  });
+  // Off for the whole chain (ADR-0074 Decision 1): pending requests close,
+  // sessions already issued stay valid.
+  const turnOff = useMutation({
+    mutationFn: (id: string) => api.disableMyCredentialRemoteRenewal(id),
+    onSuccess: () => {
+      invalidate();
+      void qc.invalidateQueries({ queryKey: renewalsKey });
+      toast.success("Remote renewal turned off", { description: "The machine's current session stays valid until it expires." });
+    },
+    onError: (err) => {
+      invalidate();
+      toast.error("Could not turn remote renewal off", {
+        description: err instanceof VarlatchApiError && err.code === "STATE_CHANGED" ? "This session is not enrolled for remote renewal." : errorMessage(err),
+      });
+    },
   });
   // Every other browser is signed out by its session, whether or not it
   // holds a bearer now (one idle or whose bearer went to the CLI handoff
@@ -54,7 +89,7 @@ export function SessionsPage() {
   const items = (creds.data?.items ?? []) as OwnCredential[];
   const current = items.find((c) => c.current);
   const others = items.filter((c) => !c.current);
-  const live = (c: OwnCredential) => !c.revokedAt && (!c.expiresAt || new Date(c.expiresAt).getTime() > now);
+  const live = (c: OwnCredential) => !c.revokedAt && !c.remoteRenewal?.supersededAt && (!c.expiresAt || new Date(c.expiresAt).getTime() > now);
   const browsers = others.filter((c) => c.kind === "browser" && live(c));
   const endedBrowsers = others.filter((c) => c.kind === "browser" && !live(c));
   const rest = others
@@ -83,105 +118,131 @@ export function SessionsPage() {
       }
       return;
     }
+    if (c.remoteRenewal) {
+      const ok = await confirm({
+        title: "Revoke this session and its renewals?",
+        description:
+          "This machine has remote renewal on, so revoking its session revokes every session of its renewal chain and closes its pending requests. The machine has to sign in again.",
+        confirmLabel: "Revoke session and renewals",
+        tone: "danger",
+      });
+      if (ok) revokeChain.mutate(c.id);
+      return;
+    }
     revoke.mutate([c.id]);
   };
+  const turnOffOne = async (c: OwnCredential) => {
+    const ok = await confirm({
+      title: "Turn off remote renewal for this machine?",
+      description:
+        "It can no longer ask for more time from your phone, and its pending requests close. Its current session stays valid until it expires. To turn it on again, run varlatch session remote-renewal enable on the machine after signing in there.",
+      confirmLabel: "Turn off",
+      tone: "danger",
+    });
+    if (ok) turnOff.mutate(c.id);
+  };
+  const renewal = remoteRenewalAvailable();
 
   return (
-    <SectionCard
-      title="Active sessions"
-      description="Revocation is immediate and per credential. Your passkeys are separate and stay valid."
-      data-testid="credentials-list"
-      actions={
-        inBrowser && (
-          <Button
-            variant="danger"
-            icon={<LogOut size={14} />}
-            data-testid="revoke-others"
-            onClick={async () => {
-              const ok = await confirm({
-                title: "Sign out everywhere else?",
-                description:
-                  revocableOthers.length > 0
-                    ? `Signs out your other browsers and revokes ${revocableOthers.length} other credential${revocableOthers.length === 1 ? "" : "s"}: CLI logins and tokens issued to you. This browser stays signed in.`
-                    : "Signs out your other browsers. This browser stays signed in.",
-                confirmLabel: "Sign out everywhere else",
-                tone: "danger",
-              });
-              if (ok) signOutOthers.mutate(revocableOthers.map((c) => c.id));
-            }}
-          >
-            Sign out everywhere else
-          </Button>
-        )
-      }
-    >
-      {creds.isLoading ? (
-        <div className="px-5 py-4">
-          <Spinner />
-        </div>
-      ) : items.length === 0 ? (
-        <p className="px-5 py-4 text-[13px] text-muted">No credentials.</p>
-      ) : (
-        <ul>
-          {current && <CredentialRow c={current} now={now} onRevoke={() => void revokeOne(current)} />}
-          {browsers.length > 0 && (
-            <li className="border-b border-bd">
-              <div className="flex items-center gap-3 px-5 py-3">
+    <div className="space-y-6">
+      <RenewalRequestsCard />
+      <SectionCard
+        title="Active sessions"
+        description="Revocation is immediate and per credential. Your passkeys are separate and stay valid."
+        data-testid="credentials-list"
+        actions={
+          inBrowser && (
+            <Button
+              variant="danger"
+              icon={<LogOut size={14} />}
+              data-testid="revoke-others"
+              onClick={async () => {
+                const ok = await confirm({
+                  title: "Sign out everywhere else?",
+                  description:
+                    revocableOthers.length > 0
+                      ? `Signs out your other browsers and revokes ${revocableOthers.length} other credential${revocableOthers.length === 1 ? "" : "s"}: CLI logins and tokens issued to you. This browser stays signed in.`
+                      : "Signs out your other browsers. This browser stays signed in.",
+                  confirmLabel: "Sign out everywhere else",
+                  tone: "danger",
+                });
+                if (ok) signOutOthers.mutate(revocableOthers.map((c) => c.id));
+              }}
+            >
+              Sign out everywhere else
+            </Button>
+          )
+        }
+      >
+        {creds.isLoading ? (
+          <div className="px-5 py-4">
+            <Spinner />
+          </div>
+        ) : items.length === 0 ? (
+          <p className="px-5 py-4 text-[13px] text-muted">No credentials.</p>
+        ) : (
+          <ul>
+            {current && <CredentialRow c={current} now={now} renewal={renewal} onRevoke={() => void revokeOne(current)} onTurnOff={() => void turnOffOne(current)} />}
+            {browsers.length > 0 && (
+              <li className="border-b border-bd">
+                <div className="flex items-center gap-3 px-5 py-3">
+                  <button
+                    type="button"
+                    aria-expanded={showBrowsers}
+                    onClick={() => setShowBrowsers((v) => !v)}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
+                  >
+                    <ChevronRight size={15} className={cn("text-muted transition-transform", showBrowsers && "rotate-90")} />
+                    <CredentialIcon kind="browser" />
+                    <span>
+                      <span className="block font-medium">Other browser credentials · {browsers.length}</span>
+                      <span className="block text-xs text-muted">
+                        Short-lived; each dashboard tab or reload gets its own, this browser's earlier ones included, and they expire by themselves
+                      </span>
+                    </span>
+                  </button>
+                  <Button size="sm" variant="secondary" onClick={() => revoke.mutate(browsers.map((c) => c.id))}>
+                    Revoke all
+                  </Button>
+                </div>
+                {showBrowsers && (
+                  <ul className="border-t border-bd bg-hover/30">
+                    {browsers.map((c) => (
+                      <CredentialRow key={c.id} c={c} now={now} nested onRevoke={() => void revokeOne(c)} />
+                    ))}
+                  </ul>
+                )}
+              </li>
+            )}
+            {rest.map((c) => (
+              <CredentialRow key={c.id} c={c} now={now} renewal={renewal} onRevoke={() => void revokeOne(c)} onTurnOff={() => void turnOffOne(c)} />
+            ))}
+            {endedBrowsers.length > 0 && (
+              <li>
                 <button
                   type="button"
-                  aria-expanded={showBrowsers}
-                  onClick={() => setShowBrowsers((v) => !v)}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
+                  aria-expanded={showEnded}
+                  onClick={() => setShowEnded((v) => !v)}
+                  className="flex w-full cursor-pointer items-center gap-3 px-5 py-3 text-left text-[13px] text-muted hover:text-fg"
                 >
-                  <ChevronRight size={15} className={cn("text-muted transition-transform", showBrowsers && "rotate-90")} />
-                  <CredentialIcon kind="browser" />
-                  <span>
-                    <span className="block font-medium">Other browser credentials · {browsers.length}</span>
-                    <span className="block text-xs text-muted">
-                      Short-lived; each dashboard tab or reload gets its own, this browser's earlier ones included, and they expire by themselves
-                    </span>
-                  </span>
+                  <ChevronRight size={15} className={cn("transition-transform", showEnded && "rotate-90")} />
+                  Ended browser credentials · {endedBrowsers.length}
+                  <span className="text-xs">expired or revoked; kept for your records</span>
                 </button>
-                <Button size="sm" variant="secondary" onClick={() => revoke.mutate(browsers.map((c) => c.id))}>
-                  Revoke all
-                </Button>
-              </div>
-              {showBrowsers && (
-                <ul className="border-t border-bd bg-hover/30">
-                  {browsers.map((c) => (
-                    <CredentialRow key={c.id} c={c} now={now} nested onRevoke={() => void revokeOne(c)} />
-                  ))}
-                </ul>
-              )}
-            </li>
-          )}
-          {rest.map((c) => (
-            <CredentialRow key={c.id} c={c} now={now} onRevoke={() => void revokeOne(c)} />
-          ))}
-          {endedBrowsers.length > 0 && (
-            <li>
-              <button
-                type="button"
-                aria-expanded={showEnded}
-                onClick={() => setShowEnded((v) => !v)}
-                className="flex w-full cursor-pointer items-center gap-3 px-5 py-3 text-left text-[13px] text-muted hover:text-fg"
-              >
-                <ChevronRight size={15} className={cn("transition-transform", showEnded && "rotate-90")} />
-                Ended browser credentials · {endedBrowsers.length}
-                <span className="text-xs">expired or revoked; kept for your records</span>
-              </button>
-              {showEnded && (
-                <ul className="border-t border-bd bg-hover/30">
-                  {endedBrowsers.map((c) => (
-                    <CredentialRow key={c.id} c={c} now={now} nested onRevoke={() => undefined} />
-                  ))}
-                </ul>
-              )}
-            </li>
-          )}
-        </ul>
-      )}
-    </SectionCard>
+                {showEnded && (
+                  <ul className="border-t border-bd bg-hover/30">
+                    {endedBrowsers.map((c) => (
+                      <CredentialRow key={c.id} c={c} now={now} nested onRevoke={() => undefined} />
+                    ))}
+                  </ul>
+                )}
+              </li>
+            )}
+          </ul>
+        )}
+      </SectionCard>
+      <NotificationUrlCard />
+    </div>
   );
 }
 
@@ -201,28 +262,53 @@ function label(c: OwnCredential): string {
   return c.name ?? c.kind;
 }
 
-function CredentialRow({ c, now, nested, onRevoke }: { c: OwnCredential; now: number; nested?: boolean; onRevoke: () => void }) {
+function CredentialRow({
+  c,
+  now,
+  nested,
+  renewal,
+  onRevoke,
+  onTurnOff,
+}: {
+  c: OwnCredential;
+  now: number;
+  nested?: boolean;
+  renewal?: boolean;
+  onRevoke: () => void;
+  onTurnOff?: () => void;
+}) {
   const revoked = Boolean(c.revokedAt);
-  const expired = !revoked && c.expiresAt && new Date(c.expiresAt).getTime() <= now;
+  const rr = c.remoteRenewal;
+  // Replaced by its own renewal: the server refuses it from then on.
+  const superseded = !revoked && Boolean(rr?.supersededAt);
+  const expired = !revoked && !superseded && c.expiresAt && new Date(c.expiresAt).getTime() <= now;
+  const ended = revoked || superseded || Boolean(expired);
   return (
-    <li data-credential={c.id} className={cn("flex items-center gap-3 border-b border-bd px-5 py-3 last:border-b-0", nested && "pl-14", (revoked || expired) && "opacity-60")}>
+    <li data-credential={c.id} className={cn("flex items-center gap-3 border-b border-bd px-5 py-3 last:border-b-0", nested && "pl-14", ended && "opacity-60")}>
       {!nested && <CredentialIcon kind={c.kind} />}
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-2">
           <span className={cn("font-medium", revoked && "line-through")}>{c.current ? `This browser${(c as { client?: string | null }).client ? ` · ${(c as { client?: string | null }).client}` : ""}` : label(c)}</span>
           {c.current && <Badge tone="accent">this session</Badge>}
           {revoked && <Badge tone="danger">revoked</Badge>}
+          {superseded && <Badge>renewed</Badge>}
           {expired && <Badge>expired</Badge>}
         </span>
         <span className="block text-xs text-muted">
           {c.kind} · issued {timeAgo(c.createdAt, now)}
           {c.useCount > 0 && ` · used ${c.useCount} time${c.useCount === 1 ? "" : "s"}`}
           {c.maxUses ? ` of ${c.maxUses}` : ""}
-          {c.expiresAt && !revoked && !expired && ` · expires ${timeUntil(c.expiresAt, now)}`}
+          {c.expiresAt && !ended && ` · expires ${timeUntil(c.expiresAt, now)}`}
           {c.current && " · renews automatically"}
         </span>
+        {renewal && c.kind === "cli" && <RemoteRenewalLine c={c} now={now} ended={ended} />}
       </span>
-      {!revoked && !expired && (
+      {rr && !rr.disabledAt && !ended && onTurnOff && (
+        <Button size="sm" variant="ghost" data-testid={`remote-renewal-off-${c.id}`} onClick={onTurnOff}>
+          Turn off remote renewal
+        </Button>
+      )}
+      {!ended && (
         <Button size="sm" variant={c.current ? "danger" : "secondary"} data-testid={`revoke-credential-${c.id}`} onClick={onRevoke}>
           {c.current ? "Sign out" : "Revoke"}
         </Button>
@@ -231,3 +317,22 @@ function CredentialRow({ c, now, nested, onRevoke }: { c: OwnCredential; now: nu
   );
 }
 
+/** The remote renewal column of a CLI login (ADR-0074): on, off or never turned on. */
+function RemoteRenewalLine({ c, now, ended }: { c: OwnCredential; now: number; ended: boolean }) {
+  const rr = c.remoteRenewal;
+  let text: string;
+  let tone: "accent" | "neutral" = "neutral";
+  if (!rr) text = "not turned on";
+  else if (rr.disabledAt) text = `turned off ${timeAgo(rr.disabledAt, now)}`;
+  else if (ended) text = rr.supersededAt ? `replaced by its renewal ${timeAgo(rr.supersededAt, now)}` : "on";
+  else {
+    tone = "accent";
+    text = rr.renewedFrom ? (rr.activatedAt ? "on · renewed from your phone" : "on · renewed from your phone, not used by the machine yet") : "on";
+  }
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted" data-testid={`remote-renewal-${c.id}`} data-enrolled={String(Boolean(rr))}>
+      Remote renewal
+      <Badge tone={tone}>{text}</Badge>
+    </span>
+  );
+}
