@@ -2129,7 +2129,7 @@ may use; it never adds to the Agent's Grants.
     and is set back forgets nothing.
   - `server/capabilities` `totp_test.go` covers every path over HTTP.
 - **Remote renewal** (ADR-0074 slice 1a, `auth/renewal*.go`,
-  `httpserver/renewal.go`; Go only, schema version 17, not rollback-safe).
+  `httpserver/renewal.go`; Go only, schema version 18, not rollback-safe).
   - A machine renews its own CLI session from the person's phone. It
     enrolls an Ed25519 key, confirmed with a trusted passkey and user
     verification (`renewal_enrollments`). It then asks with the hash of a
