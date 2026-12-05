@@ -11,7 +11,9 @@ fixes.
 
 - New `varlatch browser` commands (Go CLI) choose which browser and
   profile opens a server's links: `browser list` shows the Chrome,
-  Chromium, Edge and Brave installations found here and their profiles,
+  Chromium, Edge and Brave installations found here and their profiles
+  (with the account each is signed in to; `--profile` takes a profile's
+  directory, local name or account),
   `browser set --server <url> <install> [--profile <name>] [--app]` and
   `browser set --default ...` store a choice in `settings.json`,
   `browser show` and `browser unset` read and remove it, and

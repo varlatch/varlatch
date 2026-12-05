@@ -27,7 +27,9 @@ profiles you test. You need two profiles in it (here `Default` and
 `Profile 1`).
 
 1. `"$VL" browser list` and `"$VL" browser list --json`: the installation
-   and both profiles are listed, each with its directory and local name.
+   and both profiles are listed, each with its directory and local name,
+   and the account it is signed in to (if any). Profiles that share a local
+   name must be told apart by their accounts.
 2. `"$VL" browser set --server "$SERVER" chromium --profile "Profile 1"`
    and `"$VL" browser show --server "$SERVER" --json`: `source` is
    `server`, the profile is `Profile 1`.

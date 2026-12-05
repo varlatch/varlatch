@@ -45,7 +45,7 @@ it, and always the directory too. The account is shown only to you, in
 ```sh
 varlatch browser list [--json]
 varlatch browser show (--server <url> | --default) [--json]
-varlatch browser set (--server <url> | --default) <install> [--profile <directory-name-or-account>] [--app]
+varlatch browser set (--server <url> | --default) <install> [--profile <directory|local-name|account>] [--app]
 varlatch browser unset (--server <url> | --default)
 varlatch browser open (--server <url> | --default | --system) (<url> | --url-stdin) [--json]
 ```

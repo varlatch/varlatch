@@ -26,7 +26,7 @@ const browserUsage = `Usage:
                                                        # Edge, Brave)
   varlatch browser show (--server <url> | --default) [--json]
                                                        # the browser that opens a server's links, and where that comes from
-  varlatch browser set (--server <url> | --default) <install> [--profile <directory-name-or-account>] [--app]
+  varlatch browser set (--server <url> | --default) <install> [--profile <directory|local-name|account>] [--app]
                (<install> is chrome, chromium, edge or brave, as browser list shows them, or system: the default
                 browser, for --server only. --app opens the server's own pages in a window without tabs)
   varlatch browser unset (--server <url> | --default)    # the server's links follow the default again
@@ -236,7 +236,7 @@ func (r *Run) browserShow(args []string) error {
 }
 
 // browserSet is `varlatch browser set (--server <url> | --default)
-// <install> [--profile <directory-name-or-account>] [--app]`.
+// <install> [--profile <directory|local-name|account>] [--app]`.
 func (r *Run) browserSet(args []string) error {
 	parsed, err := r.browserOptions("set", args, OptionSpec{Values: []string{"--server", "--profile"}, Booleans: []string{"--default", "--app"}, Positionals: 1})
 	if err != nil {
@@ -269,14 +269,15 @@ func (r *Run) browserSet(args []string) error {
 		}
 		profile := ""
 		if hasProfile {
-			// A local name is identifying data (ADR-0073 Decision 3): the
-			// errors below never repeat what was given.
+			// A local name or an account is identifying data (ADR-0073
+			// Decision 3, amendment 1): the errors below never repeat what
+			// was given.
 			p, err := lookup.MatchProfile(inst, given)
 			switch {
 			case errors.Is(err, browsers.ErrAmbiguousProfile):
-				return Fail("varlatch browser set: more than one "+install+" profile has that local name; give its directory, as varlatch browser list shows it. Nothing was changed.", ExitFailure)
+				return Fail("varlatch browser set: more than one "+install+" profile matches that local name or account; give its directory, as varlatch browser list shows it. Nothing was changed.", ExitFailure)
 			case err != nil:
-				return Fail("varlatch browser set: "+install+" has no usable profile by that directory or local name (varlatch browser list shows them). Nothing was changed.", ExitFailure)
+				return Fail("varlatch browser set: "+install+" has no usable profile by that directory, local name or account (varlatch browser list shows them). Nothing was changed.", ExitFailure)
 			}
 			profile = p.Directory
 		}

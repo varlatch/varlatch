@@ -282,7 +282,7 @@ func TestBrowserSetShowUnset(t *testing.T) {
 		{[]string{"set", "--server", "https://a.example", "firefox"}, ExitUsage, `"firefox" is not a browser`},
 		{[]string{"set", "--server", "https://a.example", "Chrome"}, ExitUsage, `"Chrome" is not a browser`},
 		{[]string{"set", "--server", "https://a.example", "edge"}, ExitFailure, "edge is not installed here"},
-		{[]string{"set", "--server", "https://a.example", "chrome", "--profile", "Gone"}, ExitFailure, "no usable profile by that directory or local name"},
+		{[]string{"set", "--server", "https://a.example", "chrome", "--profile", "Gone"}, ExitFailure, "no usable profile by that directory, local name or account"},
 		{[]string{"set", "--server", "https://a.example", "chrome", "--profile", "../Default"}, ExitFailure, "no usable profile"},
 		{[]string{"set", "--server", "https://a.example", "chrome", "--profile", "Default --incognito"}, ExitFailure, "no usable profile"},
 		{[]string{"set", "--server", "https://a.example", "chrome", "--profile", "Nobody"}, ExitFailure, "no usable profile by that"},
@@ -308,6 +308,18 @@ func TestBrowserSetShowUnset(t *testing.T) {
 	// A local name given is never repeated in a diagnostic (Decision 3).
 	if _, _, errs := f.run(t, "", "browser", "set", "--default", "chrome", "--profile", "Someone Private"); strings.Contains(errs, "Someone") {
 		t.Errorf("the local name was repeated: %q", errs)
+	}
+	// An account picks its profile (letter case ignored), and is never
+	// repeated in set's output, a diagnostic, show or open (amendment 1).
+	if _, _, errs := f.run(t, "", "browser", "set", "--default", "chrome", "--profile", "nobody@private.example"); strings.Contains(errs, "private") {
+		t.Errorf("an unknown account was repeated: %q", errs)
+	}
+	code, out, errs := f.run(t, "", "browser", "set", "--default", "chrome", "--profile", "Me@Work.Example")
+	if code != 0 || strings.Contains(strings.ToLower(out+errs), "work.example") || !strings.Contains(f.settings(t), `"profile": "Profile 1"`) {
+		t.Errorf("set by account: %d %q %q %s", code, out, errs, f.settings(t))
+	}
+	if _, out, errs := f.run(t, "", "browser", "show", "--default", "--json"); strings.Contains(out+errs, "work.example") {
+		t.Errorf("show repeated the account: %q %q", out, errs)
 	}
 	if code, out, _ := f.run(t, "", "browser"); code != ExitUsage || out != "" {
 		t.Errorf("no subcommand: %d", code)
