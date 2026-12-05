@@ -39,6 +39,7 @@ import { RenewalBanner } from "../src/features/renewal/RenewalRequests";
 
 const later = new Date(Date.now() + 60 * 60_000).toISOString();
 const earlier = new Date(Date.now() - 60 * 60_000).toISOString();
+const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60_000).toISOString();
 const chainEnd = new Date(Date.now() + 6 * 24 * 60 * 60_000 + 60_000).toISOString();
 const chain = (extra: Record<string, unknown> = {}) => ({
   chainId: "chn_1", renewedFrom: null, activatedAt: null, supersededAt: null, disabledAt: null, chainEndsAt: chainEnd, ...extra,
@@ -55,6 +56,10 @@ const ITEMS = [
   // Expired an hour ago: inside the 24-hour grace window, so the machine can still ask.
   cred("crd_lapsing", "cli", { name: "nas", expiresAt: earlier, remoteRenewal: chain({ chainId: "chn_3" }) }),
   cred("crd_old_plain", "cli", { name: "old", expiresAt: earlier }),
+  // Expired two days ago: past the grace window, the server refuses it.
+  cred("crd_beyond", "cli", { name: "attic", expiresAt: twoDaysAgo, remoteRenewal: chain({ chainId: "chn_4", chainEndsAt: later }) }),
+  // Its chain reached its maximum age an hour ago (inside the grace window).
+  cred("crd_capped", "cli", { name: "kiosk", expiresAt: earlier, remoteRenewal: chain({ chainId: "chn_5", chainEndsAt: earlier }) }),
 ];
 const PENDING = { id: "rnw_1", credentialId: "crd_tip", machine: "build-box", requestedAt: earlier, expiresAt: later, estimateExpiresAt: later, requesterIp: "203.0.113.7", requesterUserAgent: null };
 
@@ -132,6 +137,17 @@ it("shows when an open chain ends, relative with the exact time on hover", async
   expect(byTestId("chain-ends-crd_source")).toHaveLength(0);
   expect(byTestId("chain-ends-crd_off")).toHaveLength(0);
   expect(byTestId("chain-ends-crd_plain")).toHaveLength(0);
+  // A chain past its maximum age says so: renewal is no longer available.
+  expect(text(one("chain-ends-crd_capped"))).toBe("chain ended 1h ago");
+});
+
+it("offers nothing for a chain member expired longer than the grace window", async () => {
+  await mount(<SessionsPage />);
+  expect(byTestId("chain-ends-crd_beyond")).toHaveLength(0);
+  expect(byTestId("remote-renewal-off-crd_beyond")).toHaveLength(0);
+  expect(byTestId("revoke-credential-crd_beyond")).toHaveLength(0);
+  await click("revoke-others");
+  expect(fake.api.revokeMyCredential.mock.calls.map((c) => c[0])).not.toContain("crd_beyond");
 });
 
 it("turns remote renewal off with the disable route", async () => {
