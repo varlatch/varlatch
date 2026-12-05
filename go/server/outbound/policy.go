@@ -40,6 +40,10 @@ const (
 	// TailnetControl is a restore's tailnet handoff: the control plane's
 	// API (lib/tailcontrol), a Go-only purpose.
 	TailnetControl Purpose = "tailnet_control"
+	// NotificationURL is a person's notification URL (remote renewal
+	// alerts), a Go-only purpose. Its policy has an empty allow list: the
+	// host operator's exceptions never apply to it.
+	NotificationURL Purpose = "notification_url"
 )
 
 // Answer is one DNS answer.

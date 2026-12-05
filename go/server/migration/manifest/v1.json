@@ -61,7 +61,7 @@
     ]
   },
   "target": {
-    "schemaVersion": 16
+    "schemaVersion": 17
   },
   "foreignKeys": "The schema's foreign keys form cycles (identities and organization_deletions refer to each other), so no table order satisfies them all: tables are listed by name, the import defers foreign keys and checks every one before it commits.",
   "tables": [
@@ -1185,6 +1185,8 @@
       "invitation_groups": "The groups and teams an invitation names, joined when the invitee accepts it, schema version 12: varlatchd's own. An import writes no row: a TypeScript invitation names none. A reverse carries none, as the window for migrating back closed with schema version 11.",
       "sync_moves": "Moves of an existing Coolify application into a new root environment, schema version 14: varlatchd's own. An import writes no row, and a reverse carries none, as the window for migrating back closed with schema version 11.",
       "sync_import_allowances": "Import allowances for moving an existing Coolify application into a Project, schema version 15: varlatchd's own. An import writes no row, and a reverse carries none, as the window for migrating back closed with schema version 11.",
+      "notification_urls": "A person's notification URL, sealed under the Root KEK (envelope purpose notification-url), schema version 17: varlatchd's own. An import writes no row, and a reverse carries none, as the window for migrating back closed with schema version 11.",
+      "notification_url_challenges": "The passkey challenges of setting a person's notification URL, schema version 17: varlatchd's own, five minutes each. An import writes no row, and a reverse carries none.",
       "schema_version": "Written by the import: the target schema version above."
     },
     "columns": {

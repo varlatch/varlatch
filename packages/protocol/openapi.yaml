@@ -4185,6 +4185,122 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /me/notification-url:
+    get:
+      tags: [identities]
+      operationId: getMyNotificationUrl
+      summary: >
+        The caller's notification URL (capability account.notification-url),
+        where their machines' remote renewal requests are announced: whether
+        one is set and its host only, never the URL, whose path can itself be
+        a publishing secret. readable is false when the URL was sealed under a
+        Root KEK this server no longer has; set it again. Requires a human
+        identity; machine identities receive RESOURCE_NOT_FOUND.
+      responses:
+        "200":
+          description: The caller's notification URL, host only
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationUrlState" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      tags: [identities]
+      operationId: setMyNotificationUrl
+      summary: >
+        Set or change the caller's notification URL (capability
+        account.notification-url): an assertion over the challenge
+        startNotificationUrlChange issued for this URL and session, made with
+        a trusted passkey of the caller with user verification. The URL must
+        be an absolute https URL without a user name or password whose host
+        resolves to public addresses only (VALIDATION_FAILED with
+        details.reason: invalid, too-long, scheme, credentials, unresolved,
+        private_address, host_only_address, never_address or mixed_answers);
+        the host operator's outbound exceptions do not apply. Delivery checks
+        the addresses again as it connects, follows no redirect and uses no
+        proxy. The URL is stored sealed under the Root KEK, never in
+        plaintext; the answer, like every read, shows its host only.
+        identity.notification_url_set or identity.notification_url_changed is
+        recorded with the host. A refused assertion (another person's or an
+        unconfirmed passkey, no user verification, a used, expired or foreign
+        challenge, or one issued for another URL, details.reason
+        url-mismatch) is PERMISSION_DENIED with details.reason, uses up the
+        challenge, and is recorded as authentication.failed. Alerts queued for
+        the URL it replaces are dropped. Requires a human's dashboard session
+        bearer. Cache-Control no-store.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, assertion]
+              properties:
+                url:
+                  type: string
+                  description: The notification URL, such as an ntfy topic's URL. At most 2048 characters.
+                assertion:
+                  type: object
+                  additionalProperties: true
+                  description: WebAuthn authentication response (AuthenticationResponseJSON).
+      responses:
+        "200":
+          description: The caller's notification URL, host only
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationUrlState" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [identities]
+      operationId: clearMyNotificationUrl
+      summary: >
+        Clear the caller's notification URL (capability
+        account.notification-url); no passkey is needed. Alerts queued for it
+        are dropped. identity.notification_url_cleared is recorded with the
+        previous host when there was a URL; clearing none is not an error.
+        Requires a human's dashboard session bearer.
+      responses:
+        "204":
+          description: No notification URL is set
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/notification-url/options:
+    post:
+      tags: [identities]
+      operationId: startNotificationUrlChange
+      summary: >
+        Start setting or changing the caller's notification URL (capability
+        account.notification-url): the URL is checked as setMyNotificationUrl
+        checks it, then WebAuthn request options listing the caller's trusted
+        passkeys, user verification required, with a challenge bound to the
+        person, their dashboard session and this URL (single use; 5 minutes;
+        an earlier unused one of the same session is superseded).
+        PERMISSION_DENIED with details.reason no-trusted-passkey when the
+        caller has no trusted passkey; RATE_LIMITED with details.retryAt after
+        10 starts in 10 minutes. Requires a human's dashboard session bearer.
+        Cache-Control no-store.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url:
+                  type: string
+                  description: The notification URL to set. At most 2048 characters.
+      responses:
+        "200":
+          description: The confirmation challenge
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyConfirmationOptions" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /me/approvals/{approval}:
     get:
       tags: [identities]
@@ -9295,6 +9411,28 @@ components:
           description: >
             WebAuthn request options (PublicKeyCredentialRequestOptionsJSON),
             userVerification required, allowing only the caller's trusted passkeys.
+
+    NotificationUrlState:
+      type: object
+      required: [configured, host, readable, updatedAt]
+      properties:
+        configured:
+          type: boolean
+          description: Whether the caller has a notification URL.
+        host:
+          type: [string, "null"]
+          description: >
+            The URL's host (with its port when not 443), null when none is set
+            or it cannot be read. The URL itself is never shown.
+        readable:
+          type: boolean
+          description: >
+            False when a URL is set but sealed under a Root KEK this server no
+            longer has: nothing is delivered to it; set it again.
+        updatedAt:
+          type: [string, "null"]
+          format: date-time
+          description: When the URL was last set or changed; null when none is set.
 
     OrganizationPermissions:
       type: object

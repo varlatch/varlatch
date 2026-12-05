@@ -7,6 +7,41 @@ fixes.
 
 ## Unreleased
 
+### API
+
+- A person can keep one **notification URL** (Go server, `/v1/meta` lists
+  `account.notification-url`): where a person's machines will announce
+  their remote renewal requests, as a plain-text POST an ntfy topic
+  accepts (with `Title` and `Click` headers). `GET /v1/me/notification-url`
+  shows whether one is set and its host only, never the URL, whose path
+  can itself be a publishing secret. Setting or changing it takes a
+  trusted passkey with user verification: `POST
+  /v1/me/notification-url/options` checks the URL and gives a challenge
+  bound to it and to the dashboard session, and `PUT
+  /v1/me/notification-url` sends the URL again with the assertion.
+  `DELETE /v1/me/notification-url` clears it with the dashboard session
+  alone. Only absolute https URLs without a user name or password whose
+  host resolves to public addresses are accepted, and every delivery
+  checks the addresses again as it connects, follows no redirect and uses
+  no proxy; `outbound_allow` never applies to a notification URL. See
+  [Notification URL](docs/reference/notification-url.md).
+
+### Server
+
+- **Database schema version 17, rollback-safe** (compatible from 13): two
+  new tables, `notification_urls` and `notification_url_challenges`. A
+  0.57.0 server still opens the database and never reads them. A
+  notification URL is sealed under the Root KEK and never stored in
+  plaintext; Root KEK rotation verifies and rewraps it. A Root KEK
+  rotation run by an older server after a rollback cannot rewrap it: the
+  URL then shows as unreadable, nothing is sent to it, and the person sets
+  it again.
+- Three new audit events: `identity.notification_url_set`,
+  `identity.notification_url_changed` and
+  `identity.notification_url_cleared`, each with the host only. Alerts
+  that cannot be delivered are logged with the request and a reason,
+  never the URL or what the receiver answered beyond its status code.
+
 ### CLI
 
 - New `varlatch browser` commands (Go CLI) choose which browser and

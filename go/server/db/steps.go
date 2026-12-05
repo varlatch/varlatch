@@ -692,4 +692,36 @@ CREATE INDEX approval_intents_expires ON approval_intents (expires_at);
 CREATE INDEX approval_intent_challenges_identity ON approval_intent_challenges (identity_id, created_at);
 CREATE INDEX approval_intent_challenges_intent ON approval_intent_challenges (intent_id);
 `},
+	// 17: personal notification URLs: two new tables, notification_urls
+	// (one sealed URL per person) and the passkey challenges of setting
+	// one. Rollback-safe (CompatibleFrom stays 13): a
+	// schema 13 to 16 varlatchd never reads or writes either table. Its own
+	// Root KEK rotation would not rewrap the URLs, so one that ran while
+	// rolled back leaves them sealed under a retired key; this release then
+	// treats such a URL as unreadable, delivers nothing to it, and asks the
+	// person to set it again.
+	{To: 17, CompatibleFrom: 13, SQL: `
+CREATE TABLE notification_urls (
+  identity_id TEXT NOT NULL PRIMARY KEY REFERENCES identities (id),
+  url_envelope TEXT NOT NULL CHECK (json_valid(url_envelope)),
+  root_kek_version INTEGER NOT NULL
+    CONSTRAINT notification_urls_root_kek_version_check CHECK (root_kek_version > 0)
+    CONSTRAINT int4_root_kek_version CHECK (root_kek_version <= 2147483647),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+) STRICT;
+CREATE TABLE notification_url_challenges (
+  id TEXT NOT NULL PRIMARY KEY,
+  identity_id TEXT NOT NULL REFERENCES identities (id),
+  auth_session_id TEXT NOT NULL
+    CONSTRAINT notification_url_challenges_auth_session_id_check CHECK (length(auth_session_id) BETWEEN 1 AND 200),
+  url_hash TEXT NOT NULL,
+  challenge TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  consumed_at INTEGER,
+  CONSTRAINT notification_url_challenges_check CHECK (expires_at > created_at)
+) STRICT;
+CREATE INDEX notification_url_challenges_identity ON notification_url_challenges (identity_id, created_at);
+`},
 }

@@ -287,6 +287,12 @@ var noStore = map[string]bool{
 	"POST /v1/me/approvals/{approval}/options":            true,
 	"POST /v1/me/approvals/{approval}/approve":            true,
 	"POST /v1/me/approvals/{approval}/cancel":             true,
+	// A person's notification URL: its reads show the host only, still
+	// nothing to keep.
+	"GET /v1/me/notification-url":          true,
+	"PUT /v1/me/notification-url":          true,
+	"DELETE /v1/me/notification-url":       true,
+	"POST /v1/me/notification-url/options": true,
 	// The web upgrade's request (ADR-0065 phase 2).
 	"GET /v1/installation/upgrade-request":                          true,
 	"POST /v1/installation/upgrade-request":                         true,

@@ -1702,6 +1702,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/notification-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's notification URL (capability account.notification-url), where their machines' remote renewal requests are announced: whether one is set and its host only, never the URL, whose path can itself be a publishing secret. readable is false when the URL was sealed under a Root KEK this server no longer has; set it again. Requires a human identity; machine identities receive RESOURCE_NOT_FOUND. */
+        get: operations["getMyNotificationUrl"];
+        /** Set or change the caller's notification URL (capability account.notification-url): an assertion over the challenge startNotificationUrlChange issued for this URL and session, made with a trusted passkey of the caller with user verification. The URL must be an absolute https URL without a user name or password whose host resolves to public addresses only (VALIDATION_FAILED with details.reason: invalid, too-long, scheme, credentials, unresolved, private_address, host_only_address, never_address or mixed_answers); the host operator's outbound exceptions do not apply. Delivery checks the addresses again as it connects, follows no redirect and uses no proxy. The URL is stored sealed under the Root KEK, never in plaintext; the answer, like every read, shows its host only. identity.notification_url_set or identity.notification_url_changed is recorded with the host. A refused assertion (another person's or an unconfirmed passkey, no user verification, a used, expired or foreign challenge, or one issued for another URL, details.reason url-mismatch) is PERMISSION_DENIED with details.reason, uses up the challenge, and is recorded as authentication.failed. Alerts queued for the URL it replaces are dropped. Requires a human's dashboard session bearer. Cache-Control no-store. */
+        put: operations["setMyNotificationUrl"];
+        post?: never;
+        /** Clear the caller's notification URL (capability account.notification-url); no passkey is needed. Alerts queued for it are dropped. identity.notification_url_cleared is recorded with the previous host when there was a URL; clearing none is not an error. Requires a human's dashboard session bearer. */
+        delete: operations["clearMyNotificationUrl"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/notification-url/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start setting or changing the caller's notification URL (capability account.notification-url): the URL is checked as setMyNotificationUrl checks it, then WebAuthn request options listing the caller's trusted passkeys, user verification required, with a challenge bound to the person, their dashboard session and this URL (single use; 5 minutes; an earlier unused one of the same session is superseded). PERMISSION_DENIED with details.reason no-trusted-passkey when the caller has no trusted passkey; RATE_LIMITED with details.retryAt after 10 starts in 10 minutes. Requires a human's dashboard session bearer. Cache-Control no-store. */
+        post: operations["startNotificationUrlChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/approvals/{approval}": {
         parameters: {
             query?: never;
@@ -4341,6 +4377,19 @@ export interface components {
             publicKey: {
                 [key: string]: unknown;
             };
+        };
+        NotificationUrlState: {
+            /** @description Whether the caller has a notification URL. */
+            configured: boolean;
+            /** @description The URL's host (with its port when not 443), null when none is set or it cannot be read. The URL itself is never shown. */
+            host: string | null;
+            /** @description False when a URL is set but sealed under a Root KEK this server no longer has: nothing is delivered to it; set it again. */
+            readable: boolean;
+            /**
+             * Format: date-time
+             * @description When the URL was last set or changed; null when none is set.
+             */
+            updatedAt: string | null;
         };
         OrganizationPermissions: {
             organizationId: string;
@@ -9316,6 +9365,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OwnPasskey"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyNotificationUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's notification URL, host only */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationUrlState"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    setMyNotificationUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The notification URL, such as an ntfy topic's URL. At most 2048 characters. */
+                    url: string;
+                    /** @description WebAuthn authentication response (AuthenticationResponseJSON). */
+                    assertion: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description The caller's notification URL, host only */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationUrlState"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    clearMyNotificationUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No notification URL is set */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    startNotificationUrlChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The notification URL to set. At most 2048 characters. */
+                    url: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The confirmation challenge */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyConfirmationOptions"];
                 };
             };
             429: components["responses"]["RequestWindow"];

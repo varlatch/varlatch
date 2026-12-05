@@ -24,6 +24,10 @@ is open to every Organization on the installation.
 The policy applies to varlatchd only. `varlatch sync push` and the Broker
 run on a person's own machine, with that person's network access.
 
+A person's [notification URL](notification-url.md) is not an
+Organization's destination: it is held to public https addresses only, and
+`outbound_allow` never opens anything for it.
+
 ## What is checked
 
 For every governed request, varlatchd:

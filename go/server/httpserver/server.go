@@ -45,6 +45,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/clientaddr"
 	"github.com/varlatch/varlatch/go/server/entry"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
+	"github.com/varlatch/varlatch/go/server/notifyurl"
 	"github.com/varlatch/varlatch/go/server/oauth"
 	"github.com/varlatch/varlatch/go/server/oidc"
 	"github.com/varlatch/varlatch/go/server/outbound"
@@ -141,6 +142,9 @@ type Options struct {
 	// OAuth is OAuth connections (ADR-0062). Without it their operations
 	// answer 500.
 	OAuth *oauth.Service
+	// NotifyURL is people's notification URLs. Without it their operations
+	// answer 500.
+	NotifyURL *notifyurl.Service
 	// Realtime publishes the dashboard's live updates (GET /auth/events,
 	// events.go; ADR-0059 Decision 4). Served only with Auth, which
 	// authenticates the streams; /v1/meta then lists realtime.sse.
@@ -211,6 +215,11 @@ var BuiltOperations = []string{
 	"DELETE /v1/me/passkeys/{passkey}",
 	"POST /v1/me/passkeys/{passkey}/confirmation/options",
 	"POST /v1/me/passkeys/{passkey}/confirmation",
+	// A person's notification URL (notifyurl.go).
+	"GET /v1/me/notification-url",
+	"PUT /v1/me/notification-url",
+	"DELETE /v1/me/notification-url",
+	"POST /v1/me/notification-url/options",
 	"GET /v1/me/approvals/{approval}",
 	"POST /v1/me/approvals/{approval}/options",
 	"POST /v1/me/approvals/{approval}/approve",

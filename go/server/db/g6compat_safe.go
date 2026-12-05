@@ -7,7 +7,7 @@ package db
 // CompatibleFrom: G6's fixture step is rollback-safe, so a varlatchd of
 // the released schema may still open the database (version_g6fixture.go).
 // It is the released schema itself: that is at or above its own
-// compatibility (schemas 14 to 16, moving an app in, are compatible from
-// 13, the marker), and compatibility never goes down from one step to the
-// next.
+// compatibility (schemas 14 to 17, moving an app in and notification
+// URLs, are compatible from 13, the marker), and compatibility never goes
+// down from one step to the next.
 const CompatibleFrom = releaseVersion

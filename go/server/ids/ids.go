@@ -67,6 +67,9 @@ const (
 	SyncMove = "smv"
 	// SyncImportAllowance is an admin's allowance for one move by a member.
 	SyncImportAllowance = "sia"
+	// NotificationURLChallenge is the passkey challenge of setting or
+	// changing a person's notification URL.
+	NotificationURLChallenge = "nuc"
 )
 
 const alphabet = "abcdefghijklmnopqrstuvwxyz234567"

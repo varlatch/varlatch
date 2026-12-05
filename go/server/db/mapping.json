@@ -1703,7 +1703,9 @@
       "root_kek_versions": "Every Root KEK version this installation has had, with its canary and rotation state (ADR-0066 Decision 1a): Go only, schema version 10.",
       "invitation_groups": "The groups and teams an invitation names, joined when the invitee accepts it, with what acceptance did with each: Go only, schema version 12.",
       "sync_moves": "Moves of an existing Coolify application into a new root environment, with what was read and staged (sealed under the Organization KEK): Go only, schema version 14.",
-      "sync_import_allowances": "Import allowances: what an admin approved for moving one Coolify application into a new root environment of one Project, once, within 30 days: Go only, schema version 15."
+      "sync_import_allowances": "Import allowances: what an admin approved for moving one Coolify application into a new root environment of one Project, once, within 30 days: Go only, schema version 15.",
+      "notification_urls": "A person's notification URL, where their machines' remote renewal requests are announced, sealed under the Root KEK (envelope purpose notification-url) and never kept in plaintext: Go only, schema version 17.",
+      "notification_url_challenges": "The one-use passkey challenges of setting or changing a person's notification URL, five minutes each: Go only, schema version 17."
     },
     "columns": {
       "webhooks.url_envelope": "The webhook's URL sealed under the Organization KEK (envelope purpose webhook-url): Go only, schema version 9. url keeps the plaintext in this release, and PostgreSQL's url is what goes back."

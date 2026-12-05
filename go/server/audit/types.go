@@ -7,6 +7,12 @@ package audit
 // server's list is frozen. Record accepts them beside EventTypes; the
 // vectors check none is in AUDIT_EVENT_TYPES.
 var GoOnlyEventTypes = []string{
+	// A person's notification URL, where their machines' remote renewal
+	// requests are announced: set where there was none or changed (with a
+	// trusted passkey), or cleared. Each names the host only, never the URL.
+	"identity.notification_url_changed",
+	"identity.notification_url_cleared",
+	"identity.notification_url_set",
 	// Root KEK rotation events (ADR-0066 Decisions 1e and 1f): retiring an
 	// old Root KEK at finish, switching the active Root KEK, aborting a
 	// rotation before the switch, starting a rewrap, and relabelling an

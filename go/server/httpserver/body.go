@@ -88,6 +88,14 @@ var bodySchemas = map[string][]bodyField{
 	"POST /v1/me/approvals/{approval}/approve": {
 		{name: "assertion", kind: kindRecord, required: true},
 	},
+	// Go only: a person's notification URL (notifyurl).
+	"POST /v1/me/notification-url/options": {
+		{name: "url", kind: kindString, required: true, min: 1, max: 2048},
+	},
+	"PUT /v1/me/notification-url": {
+		{name: "url", kind: kindString, required: true, min: 1, max: 2048},
+		{name: "assertion", kind: kindRecord, required: true},
+	},
 }
 
 // jsType is a JSON value's type as zod names it in "received ...".

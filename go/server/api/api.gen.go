@@ -6310,6 +6310,21 @@ type Meta struct {
 // NextCursor Opaque; null when no further pages exist.
 type NextCursor = string
 
+// NotificationUrlState defines model for NotificationUrlState.
+type NotificationUrlState struct {
+	// Configured Whether the caller has a notification URL.
+	Configured bool `json:"configured"`
+
+	// Host The URL's host (with its port when not 443), null when none is set or it cannot be read. The URL itself is never shown.
+	Host nullable.Nullable[string] `json:"host"`
+
+	// Readable False when a URL is set but sealed under a Root KEK this server no longer has: nothing is delivered to it; set it again.
+	Readable bool `json:"readable"`
+
+	// UpdatedAt When the URL was last set or changed; null when none is set.
+	UpdatedAt nullable.Nullable[time.Time] `json:"updatedAt"`
+}
+
 // OAuthAccount defines model for OAuthAccount.
 type OAuthAccount struct {
 	// Id The provider's own ID of it.
@@ -7923,6 +7938,21 @@ type ExchangeCliCredentialJSONBody struct {
 	TtlSeconds *int    `json:"ttlSeconds,omitempty"`
 }
 
+// SetMyNotificationUrlJSONBody defines parameters for SetMyNotificationUrl.
+type SetMyNotificationUrlJSONBody struct {
+	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
+	Assertion map[string]interface{} `json:"assertion"`
+
+	// Url The notification URL, such as an ntfy topic's URL. At most 2048 characters.
+	Url string `json:"url"`
+}
+
+// StartNotificationUrlChangeJSONBody defines parameters for StartNotificationUrlChange.
+type StartNotificationUrlChangeJSONBody struct {
+	// Url The notification URL to set. At most 2048 characters.
+	Url string `json:"url"`
+}
+
 // RemoveMyPasskeyParams defines parameters for RemoveMyPasskey.
 type RemoveMyPasskeyParams struct {
 	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
@@ -9071,6 +9101,12 @@ type ApproveApprovalJSONRequestBody ApproveApprovalJSONBody
 // ExchangeCliCredentialJSONRequestBody defines body for ExchangeCliCredential for application/json ContentType.
 type ExchangeCliCredentialJSONRequestBody ExchangeCliCredentialJSONBody
 
+// SetMyNotificationUrlJSONRequestBody defines body for SetMyNotificationUrl for application/json ContentType.
+type SetMyNotificationUrlJSONRequestBody SetMyNotificationUrlJSONBody
+
+// StartNotificationUrlChangeJSONRequestBody defines body for StartNotificationUrlChange for application/json ContentType.
+type StartNotificationUrlChangeJSONRequestBody StartNotificationUrlChangeJSONBody
+
 // ConfirmMyPasskeyJSONRequestBody defines body for ConfirmMyPasskey for application/json ContentType.
 type ConfirmMyPasskeyJSONRequestBody ConfirmMyPasskeyJSONBody
 
@@ -10198,6 +10234,18 @@ type ServerInterface interface {
 	// RevokeMyCredential Revoke one of the caller's own credentials; takes effect immediately
 	// (DELETE /me/credentials/{credential})
 	RevokeMyCredential(w http.ResponseWriter, r *http.Request, credential string)
+	// ClearMyNotificationUrl Clear the caller's notification URL (capability account.notification-url); no passkey is needed. Alerts queued for it are dropped. identity.notification_url_cleared is recorded with the previous host when there was a URL; clearing none is not an error. Requires a human's dashboard session bearer.
+	// (DELETE /me/notification-url)
+	ClearMyNotificationUrl(w http.ResponseWriter, r *http.Request)
+	// GetMyNotificationUrl The caller's notification URL (capability account.notification-url), where their machines' remote renewal requests are announced: whether one is set and its host only, never the URL, whose path can itself be a publishing secret. readable is false when the URL was sealed under a Root KEK this server no longer has; set it again. Requires a human identity; machine identities receive RESOURCE_NOT_FOUND.
+	// (GET /me/notification-url)
+	GetMyNotificationUrl(w http.ResponseWriter, r *http.Request)
+	// SetMyNotificationUrl Set or change the caller's notification URL (capability account.notification-url): an assertion over the challenge startNotificationUrlChange issued for this URL and session, made with a trusted passkey of the caller with user verification. The URL must be an absolute https URL without a user name or password whose host resolves to public addresses only (VALIDATION_FAILED with details.reason: invalid, too-long, scheme, credentials, unresolved, private_address, host_only_address, never_address or mixed_answers); the host operator's outbound exceptions do not apply. Delivery checks the addresses again as it connects, follows no redirect and uses no proxy. The URL is stored sealed under the Root KEK, never in plaintext; the answer, like every read, shows its host only. identity.notification_url_set or identity.notification_url_changed is recorded with the host. A refused assertion (another person's or an unconfirmed passkey, no user verification, a used, expired or foreign challenge, or one issued for another URL, details.reason url-mismatch) is PERMISSION_DENIED with details.reason, uses up the challenge, and is recorded as authentication.failed. Alerts queued for the URL it replaces are dropped. Requires a human's dashboard session bearer. Cache-Control no-store.
+	// (PUT /me/notification-url)
+	SetMyNotificationUrl(w http.ResponseWriter, r *http.Request)
+	// StartNotificationUrlChange Start setting or changing the caller's notification URL (capability account.notification-url): the URL is checked as setMyNotificationUrl checks it, then WebAuthn request options listing the caller's trusted passkeys, user verification required, with a challenge bound to the person, their dashboard session and this URL (single use; 5 minutes; an earlier unused one of the same session is superseded). PERMISSION_DENIED with details.reason no-trusted-passkey when the caller has no trusted passkey; RATE_LIMITED with details.retryAt after 10 starts in 10 minutes. Requires a human's dashboard session bearer. Cache-Control no-store.
+	// (POST /me/notification-url/options)
+	StartNotificationUrlChange(w http.ResponseWriter, r *http.Request)
 	// ListMyPasskeys The caller's own passkeys with their provenance (capability account.passkeys, ADR-0054 Decision 4): trusted (existing at the upgrade that introduced provenance, enrolled through a setup grant, or confirmed) or unconfirmed (added by a signed-in session and not confirmed yet). Empty for a machine identity. Never a public key or a credential id. Returned whole, never paginated.
 	// (GET /me/passkeys)
 	ListMyPasskeys(w http.ResponseWriter, r *http.Request)
@@ -11226,6 +11274,62 @@ func (siw *ServerInterfaceWrapper) RevokeMyCredential(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokeMyCredential(w, r, credential)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ClearMyNotificationUrl operation middleware
+func (siw *ServerInterfaceWrapper) ClearMyNotificationUrl(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClearMyNotificationUrl(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMyNotificationUrl operation middleware
+func (siw *ServerInterfaceWrapper) GetMyNotificationUrl(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMyNotificationUrl(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetMyNotificationUrl operation middleware
+func (siw *ServerInterfaceWrapper) SetMyNotificationUrl(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetMyNotificationUrl(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartNotificationUrlChange operation middleware
+func (siw *ServerInterfaceWrapper) StartNotificationUrlChange(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartNotificationUrlChange(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -19229,6 +19333,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/me/passkeys/{passkey}", wrapper.RemoveMyPasskey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/passkeys/{passkey}/confirmation/options", wrapper.StartPasskeyConfirmation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/passkeys/{passkey}/confirmation", wrapper.ConfirmMyPasskey)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/me/notification-url", wrapper.ClearMyNotificationUrl)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/notification-url", wrapper.GetMyNotificationUrl)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/me/notification-url", wrapper.SetMyNotificationUrl)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/notification-url/options", wrapper.StartNotificationUrlChange)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/approvals/{approval}", wrapper.GetApproval)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/approvals/{approval}/options", wrapper.StartApproval)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/approvals/{approval}/approve", wrapper.ApproveApproval)
@@ -20825,6 +20933,222 @@ type RevokeMyCredentialdefaultJSONResponse struct {
 }
 
 func (response RevokeMyCredentialdefaultJSONResponse) VisitRevokeMyCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClearMyNotificationUrlRequestObject struct {
+}
+
+type ClearMyNotificationUrlResponseObject interface {
+	VisitClearMyNotificationUrlResponse(w http.ResponseWriter) error
+}
+
+type ClearMyNotificationUrl204Response struct {
+}
+
+func (response ClearMyNotificationUrl204Response) VisitClearMyNotificationUrlResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ClearMyNotificationUrl429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ClearMyNotificationUrl429JSONResponse) VisitClearMyNotificationUrlResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClearMyNotificationUrldefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ClearMyNotificationUrldefaultJSONResponse) VisitClearMyNotificationUrlResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyNotificationUrlRequestObject struct {
+}
+
+type GetMyNotificationUrlResponseObject interface {
+	VisitGetMyNotificationUrlResponse(w http.ResponseWriter) error
+}
+
+type GetMyNotificationUrl200JSONResponse NotificationUrlState
+
+func (response GetMyNotificationUrl200JSONResponse) VisitGetMyNotificationUrlResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyNotificationUrl429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response GetMyNotificationUrl429JSONResponse) VisitGetMyNotificationUrlResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyNotificationUrldefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response GetMyNotificationUrldefaultJSONResponse) VisitGetMyNotificationUrlResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyNotificationUrlRequestObject struct {
+	Body *SetMyNotificationUrlJSONRequestBody
+}
+
+type SetMyNotificationUrlResponseObject interface {
+	VisitSetMyNotificationUrlResponse(w http.ResponseWriter) error
+}
+
+type SetMyNotificationUrl200JSONResponse NotificationUrlState
+
+func (response SetMyNotificationUrl200JSONResponse) VisitSetMyNotificationUrlResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyNotificationUrl429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response SetMyNotificationUrl429JSONResponse) VisitSetMyNotificationUrlResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyNotificationUrldefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response SetMyNotificationUrldefaultJSONResponse) VisitSetMyNotificationUrlResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartNotificationUrlChangeRequestObject struct {
+	Body *StartNotificationUrlChangeJSONRequestBody
+}
+
+type StartNotificationUrlChangeResponseObject interface {
+	VisitStartNotificationUrlChangeResponse(w http.ResponseWriter) error
+}
+
+type StartNotificationUrlChange200JSONResponse PasskeyConfirmationOptions
+
+func (response StartNotificationUrlChange200JSONResponse) VisitStartNotificationUrlChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartNotificationUrlChange429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response StartNotificationUrlChange429JSONResponse) VisitStartNotificationUrlChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartNotificationUrlChangedefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response StartNotificationUrlChangedefaultJSONResponse) VisitStartNotificationUrlChangeResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -31564,6 +31888,18 @@ type StrictServerInterface interface {
 	// RevokeMyCredential Revoke one of the caller's own credentials; takes effect immediately
 	// (DELETE /me/credentials/{credential})
 	RevokeMyCredential(ctx context.Context, request RevokeMyCredentialRequestObject) (RevokeMyCredentialResponseObject, error)
+	// ClearMyNotificationUrl Clear the caller's notification URL (capability account.notification-url); no passkey is needed. Alerts queued for it are dropped. identity.notification_url_cleared is recorded with the previous host when there was a URL; clearing none is not an error. Requires a human's dashboard session bearer.
+	// (DELETE /me/notification-url)
+	ClearMyNotificationUrl(ctx context.Context, request ClearMyNotificationUrlRequestObject) (ClearMyNotificationUrlResponseObject, error)
+	// GetMyNotificationUrl The caller's notification URL (capability account.notification-url), where their machines' remote renewal requests are announced: whether one is set and its host only, never the URL, whose path can itself be a publishing secret. readable is false when the URL was sealed under a Root KEK this server no longer has; set it again. Requires a human identity; machine identities receive RESOURCE_NOT_FOUND.
+	// (GET /me/notification-url)
+	GetMyNotificationUrl(ctx context.Context, request GetMyNotificationUrlRequestObject) (GetMyNotificationUrlResponseObject, error)
+	// SetMyNotificationUrl Set or change the caller's notification URL (capability account.notification-url): an assertion over the challenge startNotificationUrlChange issued for this URL and session, made with a trusted passkey of the caller with user verification. The URL must be an absolute https URL without a user name or password whose host resolves to public addresses only (VALIDATION_FAILED with details.reason: invalid, too-long, scheme, credentials, unresolved, private_address, host_only_address, never_address or mixed_answers); the host operator's outbound exceptions do not apply. Delivery checks the addresses again as it connects, follows no redirect and uses no proxy. The URL is stored sealed under the Root KEK, never in plaintext; the answer, like every read, shows its host only. identity.notification_url_set or identity.notification_url_changed is recorded with the host. A refused assertion (another person's or an unconfirmed passkey, no user verification, a used, expired or foreign challenge, or one issued for another URL, details.reason url-mismatch) is PERMISSION_DENIED with details.reason, uses up the challenge, and is recorded as authentication.failed. Alerts queued for the URL it replaces are dropped. Requires a human's dashboard session bearer. Cache-Control no-store.
+	// (PUT /me/notification-url)
+	SetMyNotificationUrl(ctx context.Context, request SetMyNotificationUrlRequestObject) (SetMyNotificationUrlResponseObject, error)
+	// StartNotificationUrlChange Start setting or changing the caller's notification URL (capability account.notification-url): the URL is checked as setMyNotificationUrl checks it, then WebAuthn request options listing the caller's trusted passkeys, user verification required, with a challenge bound to the person, their dashboard session and this URL (single use; 5 minutes; an earlier unused one of the same session is superseded). PERMISSION_DENIED with details.reason no-trusted-passkey when the caller has no trusted passkey; RATE_LIMITED with details.retryAt after 10 starts in 10 minutes. Requires a human's dashboard session bearer. Cache-Control no-store.
+	// (POST /me/notification-url/options)
+	StartNotificationUrlChange(ctx context.Context, request StartNotificationUrlChangeRequestObject) (StartNotificationUrlChangeResponseObject, error)
 	// ListMyPasskeys The caller's own passkeys with their provenance (capability account.passkeys, ADR-0054 Decision 4): trusted (existing at the upgrade that introduced provenance, enrolled through a setup grant, or confirmed) or unconfirmed (added by a signed-in session and not confirmed yet). Empty for a machine identity. Never a public key or a credential id. Returned whole, never paginated.
 	// (GET /me/passkeys)
 	ListMyPasskeys(ctx context.Context, request ListMyPasskeysRequestObject) (ListMyPasskeysResponseObject, error)
@@ -32792,6 +33128,116 @@ func (sh *strictHandler) RevokeMyCredential(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RevokeMyCredentialResponseObject); ok {
 		if err := validResponse.VisitRevokeMyCredentialResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ClearMyNotificationUrl operation middleware
+func (sh *strictHandler) ClearMyNotificationUrl(w http.ResponseWriter, r *http.Request) {
+	var request ClearMyNotificationUrlRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ClearMyNotificationUrl(ctx, request.(ClearMyNotificationUrlRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ClearMyNotificationUrl")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ClearMyNotificationUrlResponseObject); ok {
+		if err := validResponse.VisitClearMyNotificationUrlResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMyNotificationUrl operation middleware
+func (sh *strictHandler) GetMyNotificationUrl(w http.ResponseWriter, r *http.Request) {
+	var request GetMyNotificationUrlRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMyNotificationUrl(ctx, request.(GetMyNotificationUrlRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMyNotificationUrl")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMyNotificationUrlResponseObject); ok {
+		if err := validResponse.VisitGetMyNotificationUrlResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetMyNotificationUrl operation middleware
+func (sh *strictHandler) SetMyNotificationUrl(w http.ResponseWriter, r *http.Request) {
+	var request SetMyNotificationUrlRequestObject
+
+	var body SetMyNotificationUrlJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetMyNotificationUrl(ctx, request.(SetMyNotificationUrlRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetMyNotificationUrl")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetMyNotificationUrlResponseObject); ok {
+		if err := validResponse.VisitSetMyNotificationUrlResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartNotificationUrlChange operation middleware
+func (sh *strictHandler) StartNotificationUrlChange(w http.ResponseWriter, r *http.Request) {
+	var request StartNotificationUrlChangeRequestObject
+
+	var body StartNotificationUrlChangeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartNotificationUrlChange(ctx, request.(StartNotificationUrlChangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartNotificationUrlChange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartNotificationUrlChangeResponseObject); ok {
+		if err := validResponse.VisitStartNotificationUrlChangeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
