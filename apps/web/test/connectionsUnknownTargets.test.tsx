@@ -3,7 +3,7 @@ import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The Connections page when the integrations that use each connection are
@@ -151,6 +151,11 @@ beforeEach(() => {
     listPlatformConnections: async () => ({ items: [CONNECTION], nextCursor: null }),
     listOrgSyncTargets: listed,
   };
+});
+// A tree left mounted keeps rendering after its test; one that logs while
+// the worker closes fails the run with EnvironmentTeardownError.
+afterEach(async () => {
+  await act(async () => root?.unmount());
 });
 
 describe("a connection whose integrations are not known", () => {
