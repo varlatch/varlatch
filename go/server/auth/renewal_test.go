@@ -1020,6 +1020,28 @@ func TestRenewalChainEnd(t *testing.T) {
 		if n := e.count(`SELECT count(*) FROM credentials WHERE id IN (?, ?) AND revoked_at IS NOT NULL`, m.id, newID); n != 2 {
 			t.Fatal("revoking a member left the chain")
 		}
+		// Every member, the one clicked included, is revoked as chain_ended
+		// (Decision 10), and no plain revocation is recorded.
+		for _, id := range []string{m.id, newID} {
+			if n := e.count(`SELECT count(*) FROM audit_events WHERE event_type = 'credential.revoked' AND credential_id = ? AND json_extract(metadata, '$.reason') = 'chain_ended'`, id); n != 1 {
+				t.Fatalf("%s: chain_ended events %d", id, n)
+			}
+			if n := e.count(`SELECT count(*) FROM audit_events WHERE event_type = 'credential.revoked' AND credential_id = ? AND json_extract(metadata, '$.reason') IS NULL`, id); n != 0 {
+				t.Fatalf("%s: plain revocation events %d", id, n)
+			}
+		}
+	})
+	t.Run("revoking a credential without a chain is a plain revocation", func(t *testing.T) {
+		e := newEnv(t)
+		k := newSoftKey(t)
+		me := e.dashboard(k)
+		_, id := e.cliToken(me.identityID, time.Hour)
+		if err := e.svc.RevokeOwnCredential(e.ctx, me.principal, id); err != nil {
+			t.Fatal(err)
+		}
+		if n := e.count(`SELECT count(*) FROM audit_events WHERE event_type = 'credential.revoked' AND credential_id = ? AND json_extract(metadata, '$.reason') IS NULL`, id); n != 1 {
+			t.Fatalf("plain revocation events %d", n)
+		}
 	})
 }
 

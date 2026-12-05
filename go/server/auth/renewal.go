@@ -302,6 +302,21 @@ func (s *Service) lookupBearer(ctx context.Context, token string) (*presented, e
 	return &presented{row: row, tokenHash: digest}, nil
 }
 
+// lookupProved resolves the bearer of a machine call that must carry a
+// proof: the generic refusal for an unknown bearer, and bad-proof for a
+// known one whose Varlatch-Renewal-Proof header is missing or malformed, so
+// that nothing is looked up by an operation id no proof names.
+func (s *Service) lookupProved(ctx context.Context, call MachineCall) (*presented, error) {
+	pr, err := s.lookupBearer(ctx, call.Token)
+	if err != nil || pr == nil {
+		return nil, errors.Join(err, ErrRenewalBearer)
+	}
+	if len(call.Proof.Signature) == 0 {
+		return nil, badProof(ProofBadSignature)
+	}
+	return pr, nil
+}
+
 // validOperationID is an operation id's form: 16 to 128 characters of
 // base64url's alphabet.
 func validOperationID(id string) bool {

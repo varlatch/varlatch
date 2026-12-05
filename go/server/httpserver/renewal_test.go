@@ -197,6 +197,36 @@ func TestRemoteRenewalOverHTTP(t *testing.T) {
 	if w := do(s, "POST", "/v1/auth/renewals", string(nbody), map[string]string{"Content-Type": "application/json"}); w.Code != 401 {
 		t.Fatalf("no bearer: %d", w.Code)
 	}
+	// A missing or malformed proof header is bad-proof for a bearer the
+	// server knows, before anything is looked up by operation id: the
+	// enrollment's status and cancel do not answer unknown, and cancel
+	// changes nothing; an unknown bearer gets the generic refusal.
+	cbody := fmt.Appendf(nil, `{"operation_id":%q}`, eop)
+	for _, proof := range []string{"", "v1; t=1; op=" + eop + "; sig=AAAA", "v2; garbage"} {
+		h := map[string]string{"Authorization": "Bearer " + m.token, "Content-Type": "application/json"}
+		if proof != "" {
+			h["Varlatch-Renewal-Proof"] = proof
+		}
+		for _, c := range []struct{ method, target, body string }{
+			{"GET", "/v1/auth/renewal-enrollments?operation_id=" + eop, ""},
+			{"POST", "/v1/auth/renewal-enrollments/cancel", string(cbody)},
+			{"GET", "/v1/auth/renewals?operation_id=" + op, ""},
+			{"DELETE", "/v1/auth/renewals/" + id, ""},
+		} {
+			w := do(s, c.method, c.target, c.body, h)
+			if e := decode(t, w); w.Code != 403 || e.Error.Details["reason"] != "bad-proof" || e.Error.Details["proof"] != "signature" {
+				t.Fatalf("%s %s with proof %q: %d %s", c.method, c.target, proof, w.Code, w.Body.String())
+			}
+		}
+	}
+	unknownBearer := map[string]string{"Authorization": "Bearer " + auth.GenerateToken(auth.KindCLI), "Content-Type": "application/json"}
+	if w := do(s, "POST", "/v1/auth/renewal-enrollments/cancel", string(cbody), unknownBearer); w.Code != 401 {
+		t.Fatalf("cancel by an unknown bearer without a proof: %d %s", w.Code, w.Body.String())
+	}
+	if st := jsonOf(t, m.send("GET", "/v1/auth/renewal-enrollments", "operation_id="+eop, nil, auth.ProofEnrollmentStatus, eop, m.token), 200); st["status"] != "confirmed" {
+		t.Fatalf("enrollment after the proofless calls %v", st)
+	}
+
 	// The renewed credential asks for the next renewal; a second request
 	// while that one waits is refused with the rule pending.
 	w = m.send("POST", "/v1/auth/renewals", "", nbody, auth.ProofRenewalCreate, nop, candidate)

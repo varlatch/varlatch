@@ -731,9 +731,8 @@ CREATE INDEX notification_url_challenges_identity ON notification_url_challenges
 	// maximum age and the settings version), and three new tables
 	// (enrollments, requests and their passkey challenges). Every change
 	// only adds, but it is not rollback-safe (CompatibleFrom 18): a
-	// varlatchd before it would accept a superseded credential and would end
-	// only one credential of a chain on a revoke, so a rollback would bring
-	// back sessions the person meant to end.
+	// varlatchd before it ignores superseded_at, so it would accept again a
+	// source credential that a renewal replaced.
 	{To: 18, CompatibleFrom: 18, SQL: `
 ALTER TABLE credentials ADD COLUMN renewal_key TEXT
   CHECK (renewal_key IS NULL OR (length(renewal_key) = 43 AND renewal_key NOT GLOB '*[^A-Za-z0-9_-]*'));

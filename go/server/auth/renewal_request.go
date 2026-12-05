@@ -263,12 +263,12 @@ func (s *Service) recordLapse(ctx context.Context, r query.RenewalRequest) error
 
 // machineCredential resolves the bearer of a request's machine call and
 // verifies its proof with the chain's key: the generic refusal for an
-// unknown bearer, bad-proof for one whose proof fails, and nil for a known
-// bearer without a key.
+// unknown bearer, bad-proof for one whose proof is missing, malformed or
+// fails, and no check of the signature for a known bearer without a key.
 func (s *Service) machineCredential(ctx context.Context, call MachineCall) (*presented, error) {
-	pr, err := s.lookupBearer(ctx, call.Token)
-	if err != nil || pr == nil {
-		return nil, errors.Join(err, ErrRenewalBearer)
+	pr, err := s.lookupProved(ctx, call)
+	if err != nil {
+		return nil, err
 	}
 	if !pr.row.RenewalKey.Valid {
 		return pr, nil

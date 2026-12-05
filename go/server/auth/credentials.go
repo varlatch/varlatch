@@ -449,11 +449,7 @@ func (s *Service) RevokeOwnCredential(ctx context.Context, p *Principal, credent
 			return err
 		}
 		now := s.micros()
-		if err := RevokeCredential(ctx, tx, now, credentialID, p.Identity.ID, nil); err != nil {
-			return err
-		}
-		// A chain member ends its whole chain (ADR-0074 Decision 10).
-		if err := endChainOf(ctx, tx, now, credentialID, row.ChainID, p.Identity.ID, nil); err != nil {
+		if err := s.revokeOwn(ctx, tx, now, credentialID, row.ChainID, p.Identity.ID); err != nil {
 			return err
 		}
 		if err := endEntryLinksOfPerson(ctx, tx, now, p, credentialID); err != nil {
@@ -467,6 +463,30 @@ func (s *Service) RevokeOwnCredential(ctx context.Context, p *Principal, credent
 		_, err = q.DeleteAuthSession(ctx, row.AuthSessionID.String)
 		return err
 	})
+}
+
+// revokeOwn revokes one of the caller's credentials. A chain member ends
+// its whole chain (ADR-0074 Decision 10): it and every other member are
+// revoked with reason chain_ended. A credential without a chain is revoked
+// plainly and loses its pending enrollments. Revoking one already revoked
+// records the plain event, as RevokeCredential does.
+func (s *Service) revokeOwn(ctx context.Context, tx query.DBTX, now int64, credentialID string, chainID sql.NullString, actor string) error {
+	if chainID.Valid {
+		revoked, err := revokeWithReason(ctx, tx, now, credentialID, actor, RevokedChainEnded, nil)
+		if err != nil {
+			return err
+		}
+		if !revoked {
+			if err := RevokeCredential(ctx, tx, now, credentialID, actor, nil); err != nil {
+				return err
+			}
+		}
+		return endChain(ctx, tx, now, chainID.String, actor, nil)
+	}
+	if err := RevokeCredential(ctx, tx, now, credentialID, actor, nil); err != nil {
+		return err
+	}
+	return endChainOf(ctx, tx, now, credentialID, chainID, actor, nil)
 }
 
 // SignOutOtherSessions ends every browser session of the caller but the

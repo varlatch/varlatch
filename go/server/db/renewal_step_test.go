@@ -19,8 +19,8 @@ import (
 // Schema version 18 adds remote renewal (ADR-0074): columns on credentials
 // and installation, and the enrollment, request and challenge tables. It
 // is not rollback-safe (compatible from 18): a varlatchd of schema 17
-// would accept a superseded credential and would revoke only one
-// credential of a chain. On a version 17 database the image's start
+// ignores superseded_at, so it would accept again a source credential that
+// a renewal replaced. On a version 17 database the image's start
 // refuses it and changes nothing; `varlatchd admin schema upgrade` applies
 // it, keeps every row, and the result is schema.sql.
 func TestVersion18AddsRemoteRenewal(t *testing.T) {

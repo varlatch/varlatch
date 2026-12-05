@@ -101,9 +101,9 @@ func enrollable(c query.RenewalCredentialRow, settings RenewalSettings, now int6
 // one is checked against the credential, in the write job that inserts it,
 // so it cannot commit after a chain end revoked the credential.
 func (s *Service) CreateEnrollment(ctx context.Context, call MachineCall, publicKey string) (RenewalEnrollment, bool, error) {
-	pr, err := s.lookupBearer(ctx, call.Token)
-	if err != nil || pr == nil {
-		return RenewalEnrollment{}, false, errors.Join(err, ErrRenewalBearer)
+	pr, err := s.lookupProved(ctx, call)
+	if err != nil {
+		return RenewalEnrollment{}, false, err
 	}
 	if !validPublicKey(publicKey) {
 		return RenewalEnrollment{}, false, domainerr.New("VALIDATION_FAILED", "public_key: must be an Ed25519 public key, base64url without padding")
@@ -175,9 +175,9 @@ func idempotencyConflict() error {
 // machineEnrollment finds the enrollment a machine call names and checks
 // its proof with the enrollment's key.
 func (s *Service) machineEnrollment(ctx context.Context, call MachineCall) (*query.RenewalEnrollment, *presented, error) {
-	pr, err := s.lookupBearer(ctx, call.Token)
-	if err != nil || pr == nil {
-		return nil, nil, errors.Join(err, ErrRenewalBearer)
+	pr, err := s.lookupProved(ctx, call)
+	if err != nil {
+		return nil, nil, err
 	}
 	row, err := query.New(s.store.Reader()).RenewalEnrollmentByOperation(ctx, query.RenewalEnrollmentByOperationParams{CredentialID: pr.row.ID, OperationID: call.Proof.OperationID})
 	if errors.Is(err, sql.ErrNoRows) {
