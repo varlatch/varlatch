@@ -14,6 +14,7 @@ package browsers
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -169,6 +170,12 @@ type Profile struct {
 	Directory string
 	LocalName string
 	Account   string
+	// Avatar is the absolute path of the profile's account picture when
+	// it passes avatarPath's checks, else empty (ADR-0073 Amendment 2).
+	// It is identifying data: only `browser list --json` shows it.
+	Avatar string
+	// Color is the profile's colour as #rrggbb, else empty.
+	Color string
 }
 
 // Listed is an established installation and its usable profiles.
@@ -483,9 +490,10 @@ func ValidProfileName(dir string) bool { return profileKey.MatchString(dir) }
 // Profiles are the installation's usable profiles (Decision 3): the keys
 // of Local State's profile.info_cache that have a profile directory's
 // form and exist as a directory (not a symlink) directly under the data
-// directory. Of each entry only its name and user_name (the signed-in
-// account) are read; nothing else is read from Local State. Default comes first,
-// then Profile 1, 2, ...
+// directory. Of each entry only its name, user_name (the signed-in
+// account), gaia_picture_file_name, profile_highlight_color and
+// default_avatar_fill_color are read; nothing else is read from Local
+// State. Default comes first, then Profile 1, 2, ...
 func (s *SystemLookup) Profiles(inst Installation) []Profile {
 	data, err := s.FS.ReadFile(s.join(inst.DataDir, "Local State"))
 	if err != nil {
@@ -521,11 +529,74 @@ func (s *SystemLookup) Profiles(inst Installation) []Profile {
 				p.Account = text
 			}
 		}
+		p.Avatar = s.avatarPath(inst, key, raw)
+		p.Color = profileColor(raw)
 		out = append(out, p)
 	}
 	slices.SortFunc(out, func(a, b Profile) int { return profileOrder(a.Directory) - profileOrder(b.Directory) })
 	return out
 }
+
+// pictureName is the one account picture file name the CLI accepts.
+const pictureName = "Google Profile Picture.png"
+
+// pictureLimit is the largest account picture the CLI gives.
+const pictureLimit = 1 << 20
+
+// pngSignature is the first 8 bytes of every PNG file.
+const pngSignature = "\x89PNG\r\n\x1a\n"
+
+// avatarPath is the profile's account picture (ADR-0073 Amendment 2):
+// only when gaia_picture_file_name is exactly pictureName and that file,
+// directly in the profile's directory, is a regular file (lstat, so not
+// a symlink) of at most pictureLimit bytes whose first 8 bytes are the
+// PNG signature. The picture is never decoded, copied or cached.
+func (s *SystemLookup) avatarPath(inst Installation, key string, entry json.RawMessage) string {
+	raw, ok := member(entry, "gaia_picture_file_name")
+	if !ok {
+		return ""
+	}
+	var name string
+	if json.Unmarshal(raw, &name) != nil || name != pictureName {
+		return ""
+	}
+	p := s.join(inst.DataDir, key, pictureName)
+	fi, err := s.FS.Lstat(p)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > pictureLimit {
+		return ""
+	}
+	head, err := s.FS.ReadPrefix(p, int64(len(pngSignature)))
+	if err != nil || string(head) != pngSignature {
+		return ""
+	}
+	return p
+}
+
+// profileColor is the profile's colour (ADR-0073 Amendment 2):
+// profile_highlight_color when the entry has it, else
+// default_avatar_fill_color; when that value is a JSON integer in the
+// signed 32-bit range, #rrggbb from its low 24 bits (alpha dropped),
+// else empty.
+func profileColor(entry json.RawMessage) string {
+	raw, ok := member(entry, "profile_highlight_color")
+	if !ok {
+		if raw, ok = member(entry, "default_avatar_fill_color"); !ok {
+			return ""
+		}
+	}
+	text := strings.TrimSpace(string(raw))
+	if !jsonInteger.MatchString(text) {
+		return ""
+	}
+	n, err := strconv.ParseInt(text, 10, 32)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("#%06x", uint32(n)&0xffffff)
+}
+
+// jsonInteger is a JSON number without a fraction or an exponent.
+var jsonInteger = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
 
 // profileOrder sorts Default first, then Profile n by n.
 func profileOrder(dir string) int {

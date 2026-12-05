@@ -13,7 +13,8 @@ import (
 
 // TestProfilesAreCheckedOneByOne: only keys with a profile directory's
 // form that exist as a directory (not a symlink) directly under the data
-// directory; nothing but the cached name and account is read.
+// directory; only the cached name, account, picture file name and colours
+// are read.
 func TestProfilesAreCheckedOneByOne(t *testing.T) {
 	s, f := linuxSystem()
 	dir := "/home/u/.config/chromium"
@@ -42,7 +43,7 @@ func TestProfilesAreCheckedOneByOne(t *testing.T) {
 		t.Fatal(reason)
 	}
 	got := s.Profiles(inst)
-	want := []Profile{{"Default", "Personal", "someone@example.com"}, {"Profile 1", "Work", ""}, {"Profile 9999", "", ""}}
+	want := []Profile{{Directory: "Default", LocalName: "Personal", Account: "someone@example.com"}, {Directory: "Profile 1", LocalName: "Work"}, {Directory: "Profile 9999"}}
 	if !slices.Equal(got, want) {
 		t.Errorf("profiles %+v, want %+v", got, want)
 	}

@@ -78,9 +78,9 @@ func (s *starts) recorded() [][]string {
 	return slices.Clone(s.calls)
 }
 
-// browserFixture is a machine with Chrome (Default "Personal", Profile 1
-// "Work") and Chromium (no profiles), and an empty configuration
-// directory. It replaces the lookup and the starter for the test.
+// browserFixture is a machine with Chrome (Default "Personal" with a
+// colour, Profile 1 "Work" with an account picture and a colour) and
+// Chromium (no profiles), and an empty configuration directory. It replaces the lookup and the starter for the test.
 type browserFixture struct {
 	config  string
 	starts  *starts
@@ -99,8 +99,11 @@ func newBrowserFixture(t *testing.T) *browserFixture {
 	files := map[string]string{
 		"bin/google-chrome":             "\x7fELF",
 		"bin/chromium":                  "\x7fELF",
-		"cfg/google-chrome/Local State": `{"profile":{"info_cache":{"Default":{"name":"Personal"},"Profile 1":{"name":"Work","user_name":"me@work.example"},"Profile 2":{"name":"Gone"}}}}`,
+		"cfg/google-chrome/Local State": `{"profile":{"info_cache":{"Default":{"name":"Personal","default_avatar_fill_color":-14344441},"Profile 1":{"name":"Work","user_name":"me@work.example","gaia_picture_file_name":"Google Profile Picture.png","profile_highlight_color":-15261648},"Profile 2":{"name":"Gone"}}}}`,
 		"cfg/chromium/Local State":      `{}`,
+		// The account picture (ADR-0073 Amendment 2): only list --json
+		// gives its path.
+		"cfg/google-chrome/Profile 1/Google Profile Picture.png": "\x89PNG\r\n\x1a\nrest",
 	}
 	for name, text := range files {
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(name)), []byte(text), 0o644); err != nil {
@@ -333,11 +336,15 @@ func TestBrowserSetShowUnset(t *testing.T) {
 }
 
 // TestBrowserList: the established installations and their usable
-// profiles.
+// profiles; the account picture's path and the colour only in --json,
+// each absent when not established.
 func TestBrowserList(t *testing.T) {
 	f := newBrowserFixture(t)
 	code, out, errs := f.run(t, "", "browser", "list", "--json")
-	want := `{"version":1,"installations":[{"install":"chrome","profiles":[{"directory":"Default","localName":"Personal","account":""},{"directory":"Profile 1","localName":"Work","account":"me@work.example"}]},{"install":"chromium","profiles":[]}]}`
+	want := `{"version":1,"installations":[{"install":"chrome","profiles":[` +
+		`{"directory":"Default","localName":"Personal","account":"","color":"#251f07"},` +
+		`{"directory":"Profile 1","localName":"Work","account":"me@work.example","avatar":"/cfg/google-chrome/Profile 1/Google Profile Picture.png","color":"#172030"}]},` +
+		`{"install":"chromium","profiles":[]}]}`
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, []byte(out)); code != 0 || errs != "" || err != nil || compact.String() != want {
 		t.Errorf("list --json: %d %s %q", code, out, errs)
@@ -407,6 +414,9 @@ func TestBrowserOpen(t *testing.T) {
 		}
 		if strings.Contains(out+errs, nonce) || strings.Contains(out+errs, "enroll") {
 			t.Errorf("%q: the link was printed: %q %q", c.args, out, errs)
+		}
+		if strings.Contains(out+errs, "Picture") || strings.Contains(out+errs, "avatar") || strings.Contains(out+errs, "color") {
+			t.Errorf("%q: the picture or colour was printed: %q %q", c.args, out, errs)
 		}
 	}
 	// None: the chosen launcher and the system opener both fail.
