@@ -24,7 +24,7 @@ export function AccountLayout() {
   const me = identities.data?.items.find((i) => i.id === identityId);
   const name = profile.data?.name ?? me?.name ?? "Your account";
   const email = displayEmail(profile.data?.email);
-  const active = (creds.data?.items ?? []).filter((c) => !c.revokedAt && (!c.expiresAt || new Date(c.expiresAt).getTime() > Date.now())).length;
+  const active = (creds.data?.items ?? []).filter((c) => !c.revokedAt && !c.remoteRenewal?.supersededAt && (!c.expiresAt || new Date(c.expiresAt).getTime() > Date.now())).length;
 
   return (
     <>

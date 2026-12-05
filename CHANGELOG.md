@@ -166,6 +166,30 @@ fixes.
   integration, remove the GitHub App or delete an environment closes when
   a list it names things from is refused while it is open, and deleting
   an environment no longer asks about it once you have moved to another.
+- Remote renewal pages (Go server). A machine's renewal request opens
+  at `/me/renewals/<id>`, where its notification links: the page names
+  the account and the dashboard address first, then the machine, how long
+  its session has left or how long ago it expired, the request's address
+  and user agent (as untrusted text) and the exact expiry approving
+  gives, and says when approving ends the current session earlier.
+  Approve takes a trusted passkey with user verification; Deny takes
+  none. A request that was denied, expired, cancelled, capped by the
+  chain's maximum age, refused or ended says why, and a quote that went
+  stale reloads the page. Opened under another account, the page names
+  no one and does not say whether the request exists. A banner on every
+  page and a list under Account, Sessions show pending requests.
+- `/me/renewal-enrollments/<id>` confirms a machine's enrollment with a
+  trusted passkey, and **Test on this phone** checks that the phone has a
+  passkey that works, without confirming anything.
+- Account, Sessions shows whether each CLI login has remote renewal on,
+  turns it off for a machine, and revoking a session of a renewal chain
+  says it revokes the session and its renewals. The notification URL is
+  set or changed there with a trusted passkey and cleared without one;
+  only its host is shown.
+- Installation, Remote renewal lets an Installation Admin allow or block
+  remote renewal and set the renewal length (30 minutes to 24 hours) and
+  the chain's maximum age (1 to 30 days). A change someone else saved
+  meanwhile is reloaded instead of overwritten.
 
 ## 0.57.0 (2026-12-04)
 
