@@ -79,18 +79,27 @@ Later, before the session expires:
 ```sh
 varlatch session renew --remote --server https://vault.example.com          # prints the request page
 varlatch session renew --remote --server https://vault.example.com --wait   # waits up to 10 minutes
+varlatch session renew --remote --server https://vault.example.com --cancel # cancels the waiting request
 ```
 
 Approve the request on its page with your passkey. The machine installs
 the renewed session the next time any command contacts the server, so you
 do not have to wait for the command: `varlatch run` also checks every
-minute while its command runs. `--cancel` cancels a waiting request, and
-`--json` prints one document with the `outcome`. The exit status tells
+minute while its command runs. `--json` prints one document with the
+`outcome`. The exit status tells
 the outcomes apart: 0 renewed (or, without `--wait`, the request was
 sent), 75 still waiting at the end of `--wait`, 77 denied, 79 refused
 (the `rule` says why; with `retryAfter` when you can ask again), or this
 machine must sign in again, 80 expired, 81 cancelled, 69 the server
 cannot be reached (the request is kept: run the command again).
+
+`--cancel` cancels the waiting request (not with `--wait`): exit 81 and
+the outcome `cancelled`. With no request waiting there is nothing to do:
+exit 0 and the outcome `none`. If the request was approved first, the
+renewed session is installed as usual: exit 0 and the outcome `approved`.
+A command already waiting for the same server with `--wait`, such as a
+desktop app's, ends with `cancelled` (81) on its next check.
+
 `varlatch status --json` shows a server's `remoteRenewal` once there is
 something to report: whether the machine is enrolled, a waiting request
 and its page, the last outcome and whether an earlier chain is still

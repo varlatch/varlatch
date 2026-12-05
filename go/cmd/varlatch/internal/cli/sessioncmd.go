@@ -15,10 +15,13 @@ import (
 // sessionUsage is `varlatch session`'s help, and its entries in the whole
 // usage (after logout's). Only the Go CLI has the group (ADR-0074).
 const sessionUsage = `Usage:
-  varlatch session renew --remote [--server <url>] [--wait] [--cancel] [--json]
+  varlatch session renew --remote [--server <url>] [--wait] [--json]
                (asks another signed-in device to approve a renewed session for this machine, or resumes the
                 request already sent: approve it on the request page it prints. --wait waits for the answer, up
-                to 10 minutes from the request; --cancel cancels the request. Needs remote-renewal enable first)
+                to 10 minutes from the request. Needs remote-renewal enable first)
+  varlatch session renew --remote --cancel [--server <url>] [--json]
+               (cancels the outstanding request: exits 81 once cancelled, 0 with outcome "none" when no request
+                is outstanding, 0 with outcome "approved" when the approval came first)
   varlatch session remote-renewal enable [--server <url>] [--no-wait] [--json]
                (enrolls this machine's session for remote renewal: confirm it with a passkey on the page it
                 prints. Only for a session signed in at this machine in the browser or with a device code)
@@ -123,6 +126,9 @@ func (r *Run) sessionRenew(args []string) error {
 	if !parsed.Has("--remote") {
 		return UsageErrorWithUsage("varlatch session renew: only --remote is supported; to renew at this machine, run varlatch login", "\n"+sessionUsage)
 	}
+	if parsed.Has("--cancel") && parsed.Has("--wait") {
+		return UsageErrorWithUsage("varlatch session renew: --cancel does not wait; pass --cancel or --wait, not both", "\n"+sessionUsage)
+	}
 	if r.Getenv("VARLATCH_TOKEN") != "" {
 		return Fail("varlatch session renew: VARLATCH_TOKEN is set: remote renewal renews the stored session only. Nothing was sent.", ExitFailure)
 	}
@@ -150,9 +156,17 @@ func (r *Run) sessionRenew(args []string) error {
 	case parsed.Has("--cancel"):
 		if outstanding == nil {
 			cancel()
-			return r.renewDone(server, asJSON, remoterenewal.Result{Outcome: "none"}, "No remote renewal request is outstanding for "+shownServer(server)+".", ExitFailure)
+			return r.noRenewalToCancel(server, asJSON)
 		}
 		res, err = m.Cancel(ctx)
+		if err == nil && res.Outcome == remoterenewal.OutcomeNone {
+			// Another process ended the request first.
+			res = r.staleResult(m, res)
+			if res.Outcome == remoterenewal.OutcomeNone {
+				cancel()
+				return r.noRenewalToCancel(server, asJSON)
+			}
+		}
 	case outstanding != nil:
 		res, err = m.Resume(ctx)
 	default:
@@ -203,8 +217,9 @@ func (r *Run) waitRenewal(m *remoterenewal.Machine) (remoterenewal.Result, error
 		if err != nil {
 			return res, err
 		}
-		if res.Stale {
-			// Another process finished the request: read where it ended.
+		if res.Stale || res.Outcome == remoterenewal.OutcomeNone {
+			// Another process finished the request (a cancel, here or in
+			// a desktop app, clears the journal): read where it ended.
 			res = r.staleResult(m, res)
 		}
 		last = res
@@ -231,6 +246,17 @@ func (r *Run) staleResult(m *remoterenewal.Machine, res remoterenewal.Result) re
 		return res
 	}
 	return remoterenewal.Result{Outcome: st.LastOutcome, RetryAfter: st.RetryAfter}
+}
+
+// noRenewalOutcome is --cancel's outcome when no request is outstanding.
+const noRenewalOutcome = "none"
+
+// noRenewalToCancel is --cancel with nothing outstanding: nothing to do,
+// so 0 (as session cleanup with nothing to clean up), told apart by the
+// outcome "none".
+func (r *Run) noRenewalToCancel(server string, asJSON bool) error {
+	return r.renewDone(server, asJSON, remoterenewal.Result{Outcome: noRenewalOutcome},
+		"No remote renewal request is outstanding for "+shownServer(server)+": nothing to cancel.", ExitOK)
 }
 
 // startRefusal is the outcome of a request Start refused before sending.
