@@ -13,7 +13,7 @@ import (
 
 // TestProfilesAreCheckedOneByOne: only keys with a profile directory's
 // form that exist as a directory (not a symlink) directly under the data
-// directory; nothing but the cached name is read.
+// directory; nothing but the cached name and account is read.
 func TestProfilesAreCheckedOneByOne(t *testing.T) {
 	s, f := linuxSystem()
 	dir := "/home/u/.config/chromium"
@@ -42,7 +42,7 @@ func TestProfilesAreCheckedOneByOne(t *testing.T) {
 		t.Fatal(reason)
 	}
 	got := s.Profiles(inst)
-	want := []Profile{{"Default", "Personal"}, {"Profile 1", "Work"}, {"Profile 9999", ""}}
+	want := []Profile{{"Default", "Personal", "someone@example.com"}, {"Profile 1", "Work", ""}, {"Profile 9999", "", ""}}
 	if !slices.Equal(got, want) {
 		t.Errorf("profiles %+v, want %+v", got, want)
 	}
@@ -63,23 +63,28 @@ func TestProfilesAreCheckedOneByOne(t *testing.T) {
 	}
 }
 
-// TestMatchProfile: a directory, else a local name exactly one profile has.
+// TestMatchProfile: a directory, else a local name or an account (letter
+// case ignored) exactly one profile has. Two profiles that share a local
+// name are told apart by their accounts.
 func TestMatchProfile(t *testing.T) {
 	s, f := linuxSystem()
 	dir := "/home/u/.config/google-chrome"
 	f.exe("/usr/bin/google-chrome", "\x7fELF")
-	f.localState(dir, `{"profile":{"info_cache":{"Default":{"name":"Work"},"Profile 1":{"name":"Work"},"Profile 2":{"name":"Home"},"Profile 3":{"name":"Profile 2"}}}}`)
-	for _, d := range []string{"Default", "Profile 1", "Profile 2", "Profile 3"} {
+	f.localState(dir, `{"profile":{"info_cache":{"Default":{"name":"Work","user_name":"a@work.example"},"Profile 1":{"name":"Work","user_name":"b@work.example"},"Profile 2":{"name":"Home"},"Profile 3":{"name":"Profile 2"},"Profile 4":{"name":"Other","user_name":"a@work.example"}}}}`)
+	for _, d := range []string{"Default", "Profile 1", "Profile 2", "Profile 3", "Profile 4"} {
 		f.dir(dir + "/" + d)
 	}
 	inst, _ := s.Discover(Chrome)
-	for given, want := range map[string]string{"Profile 1": "Profile 1", "Home": "Profile 2", "Profile 2": "Profile 2"} {
+	for given, want := range map[string]string{"Profile 1": "Profile 1", "Home": "Profile 2", "Profile 2": "Profile 2", "B@Work.Example": "Profile 1"} {
 		if p, err := s.MatchProfile(inst, given); err != nil || p.Directory != want {
 			t.Errorf("%q: %+v %v", given, p, err)
 		}
 	}
 	if _, err := s.MatchProfile(inst, "Work"); !errors.Is(err, ErrAmbiguousProfile) {
 		t.Errorf("two named Work: %v", err)
+	}
+	if _, err := s.MatchProfile(inst, "a@work.example"); !errors.Is(err, ErrAmbiguousProfile) {
+		t.Errorf("two signed in to one account: %v", err)
 	}
 	if _, err := s.MatchProfile(inst, "Nobody"); !errors.Is(err, ErrNoProfile) {
 		t.Errorf("no match: %v", err)

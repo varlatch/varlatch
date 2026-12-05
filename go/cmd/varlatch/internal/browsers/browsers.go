@@ -159,11 +159,16 @@ type Installation struct {
 	DataDir  string
 }
 
-// Profile is one usable profile (Decision 3): its directory, and the
-// local name Local State caches for it ("" when it has none).
+// Profile is one usable profile (Decision 3): its directory, the local
+// name Local State caches for it ("" when it has none), and the account
+// the profile is signed in to ("" when it is not signed in). Chrome names
+// a signed-in profile after the account's domain or given name, so two
+// profiles often share a local name; the account tells them apart
+// (ADR-0073 amendment 1).
 type Profile struct {
 	Directory string
 	LocalName string
+	Account   string
 }
 
 // Listed is an established installation and its usable profiles.
@@ -478,7 +483,8 @@ func ValidProfileName(dir string) bool { return profileKey.MatchString(dir) }
 // Profiles are the installation's usable profiles (Decision 3): the keys
 // of Local State's profile.info_cache that have a profile directory's
 // form and exist as a directory (not a symlink) directly under the data
-// directory. Nothing else is read from Local State. Default comes first,
+// directory. Of each entry only its name and user_name (the signed-in
+// account) are read; nothing else is read from Local State. Default comes first,
 // then Profile 1, 2, ...
 func (s *SystemLookup) Profiles(inst Installation) []Profile {
 	data, err := s.FS.ReadFile(s.join(inst.DataDir, "Local State"))
@@ -507,6 +513,12 @@ func (s *SystemLookup) Profiles(inst Installation) []Profile {
 			var text string
 			if json.Unmarshal(name, &text) == nil {
 				p.LocalName = text
+			}
+		}
+		if account, ok := member(raw, "user_name"); ok {
+			var text string
+			if json.Unmarshal(account, &text) == nil {
+				p.Account = text
 			}
 		}
 		out = append(out, p)
@@ -576,8 +588,8 @@ var ErrNoProfile = errors.New("no such profile")
 var ErrAmbiguousProfile = errors.New("more than one profile has that name")
 
 // MatchProfile is `browser set --profile`'s lookup (Decision 5): a usable
-// profile's directory, else a local name that exactly one usable profile
-// has.
+// profile's directory, else a local name or a signed-in account (letter
+// case ignored) that exactly one usable profile has.
 func (s *SystemLookup) MatchProfile(inst Installation, given string) (Profile, error) {
 	profiles := s.Profiles(inst)
 	for _, p := range profiles {
@@ -587,7 +599,7 @@ func (s *SystemLookup) MatchProfile(inst Installation, given string) (Profile, e
 	}
 	var match []Profile
 	for _, p := range profiles {
-		if p.LocalName != "" && p.LocalName == given {
+		if p.LocalName != "" && p.LocalName == given || p.Account != "" && strings.EqualFold(p.Account, given) {
 			match = append(match, p)
 		}
 	}

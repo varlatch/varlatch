@@ -33,17 +33,19 @@ listed.
 
 A profile is one listed in the browser's `Local State` file whose
 directory is named `Default` or `Profile <n>` and exists as a real
-directory. The CLI reads only the profile list and each profile's local
-name from that file. The local name is the name the profile had when it
-was created on this computer; the browser's own menu may show an
-account name instead, so lists always show the directory too.
+directory. The CLI reads only the profile list and, for each profile,
+its local name and the account it is signed in to. The browser names a
+signed-in profile after its account (often just the account's domain),
+so two profiles can share a local name; `list` shows the account next to
+it, and always the directory too. The account is shown only to you, in
+`list`, and never written to a log.
 
 ## Commands
 
 ```sh
 varlatch browser list [--json]
 varlatch browser show (--server <url> | --default) [--json]
-varlatch browser set (--server <url> | --default) <install> [--profile <directory-or-local-name>] [--app]
+varlatch browser set (--server <url> | --default) <install> [--profile <directory-name-or-account>] [--app]
 varlatch browser unset (--server <url> | --default)
 varlatch browser open (--server <url> | --default | --system) (<url> | --url-stdin) [--json]
 ```
@@ -53,16 +55,17 @@ For example:
 ```sh
 varlatch browser list
 #   chrome    Default      Personal
-#   chrome    Profile 1    Work
-varlatch browser set --server https://vl.example.com chrome --profile Work
+#   chrome    Profile 1    example.com  you@example.com
+#   chrome    Profile 2    example.com  ops@example.com
+varlatch browser set --server https://vl.example.com chrome --profile ops@example.com
 varlatch login --server https://vl.example.com
 ```
 
 - `list` shows the browsers found here and their profiles.
 - `set --server <url>` chooses for one server; `set --default` chooses for
   every server without a choice of its own. `<install>` is an ID from the
-  table. `--profile` takes a profile's directory, or a local name that
-  only one profile has; without it, the browser opens its last-used
+  table. `--profile` takes a profile's directory, or a local name or
+  signed-in account that only one profile has; without it, the browser opens its last-used
   profile. `set --server <url> system` sends that server's links to the
   system's default browser, whatever the default choice says.
 - `--app` opens the server's own pages (the dashboard and the sign-in

@@ -8,6 +8,7 @@ import (
 	"io"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/browsers"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
@@ -25,7 +26,7 @@ const browserUsage = `Usage:
                                                        # Edge, Brave)
   varlatch browser show (--server <url> | --default) [--json]
                                                        # the browser that opens a server's links, and where that comes from
-  varlatch browser set (--server <url> | --default) <install> [--profile <directory-or-local-name>] [--app]
+  varlatch browser set (--server <url> | --default) <install> [--profile <directory-name-or-account>] [--app]
                (<install> is chrome, chromium, edge or brave, as browser list shows them, or system: the default
                 browser, for --server only. --app opens the server's own pages in a window without tabs)
   varlatch browser unset (--server <url> | --default)    # the server's links follow the default again
@@ -151,7 +152,7 @@ func (r *Run) browserList(args []string) error {
 		for _, l := range listed {
 			profiles := []any{}
 			for _, p := range l.Profiles {
-				profiles = append(profiles, jsjson.Object{{Key: "directory", Value: p.Directory}, {Key: "localName", Value: p.LocalName}})
+				profiles = append(profiles, jsjson.Object{{Key: "directory", Value: p.Directory}, {Key: "localName", Value: p.LocalName}, {Key: "account", Value: p.Account}})
 			}
 			installs = append(installs, jsjson.Object{{Key: "install", Value: l.ID}, {Key: "profiles", Value: profiles}})
 		}
@@ -160,6 +161,12 @@ func (r *Run) browserList(args []string) error {
 	if len(listed) == 0 {
 		return r.println("No browser links can open in here (Chrome, Chromium, Edge or Brave, installed natively). Links open in the default browser.")
 	}
+	nameWidth := 0
+	for _, l := range listed {
+		for _, p := range l.Profiles {
+			nameWidth = max(nameWidth, utf8.RuneCountInString(Printable(p.LocalName)))
+		}
+	}
 	for _, l := range listed {
 		if len(l.Profiles) == 0 {
 			if err := r.println(fmt.Sprintf("%-9s (no profiles yet: links open in its last-used profile)", l.ID)); err != nil {
@@ -167,7 +174,11 @@ func (r *Run) browserList(args []string) error {
 			}
 		}
 		for _, p := range l.Profiles {
-			line := fmt.Sprintf("%-9s %-12s %s", l.ID, p.Directory, Printable(p.LocalName))
+			name := Printable(p.LocalName)
+			line := fmt.Sprintf("%-9s %-12s %s", l.ID, p.Directory, name)
+			if p.Account != "" {
+				line += strings.Repeat(" ", nameWidth-utf8.RuneCountInString(name)+2) + Printable(p.Account)
+			}
 			if err := r.println(strings.TrimRight(line, " ")); err != nil {
 				return err
 			}
@@ -225,7 +236,7 @@ func (r *Run) browserShow(args []string) error {
 }
 
 // browserSet is `varlatch browser set (--server <url> | --default)
-// <install> [--profile <directory-or-local-name>] [--app]`.
+// <install> [--profile <directory-name-or-account>] [--app]`.
 func (r *Run) browserSet(args []string) error {
 	parsed, err := r.browserOptions("set", args, OptionSpec{Values: []string{"--server", "--profile"}, Booleans: []string{"--default", "--app"}, Positionals: 1})
 	if err != nil {

@@ -99,7 +99,7 @@ func newBrowserFixture(t *testing.T) *browserFixture {
 	files := map[string]string{
 		"bin/google-chrome":             "\x7fELF",
 		"bin/chromium":                  "\x7fELF",
-		"cfg/google-chrome/Local State": `{"profile":{"info_cache":{"Default":{"name":"Personal"},"Profile 1":{"name":"Work"},"Profile 2":{"name":"Gone"}}}}`,
+		"cfg/google-chrome/Local State": `{"profile":{"info_cache":{"Default":{"name":"Personal"},"Profile 1":{"name":"Work","user_name":"me@work.example"},"Profile 2":{"name":"Gone"}}}}`,
 		"cfg/chromium/Local State":      `{}`,
 	}
 	for name, text := range files {
@@ -325,13 +325,13 @@ func TestBrowserSetShowUnset(t *testing.T) {
 func TestBrowserList(t *testing.T) {
 	f := newBrowserFixture(t)
 	code, out, errs := f.run(t, "", "browser", "list", "--json")
-	want := `{"version":1,"installations":[{"install":"chrome","profiles":[{"directory":"Default","localName":"Personal"},{"directory":"Profile 1","localName":"Work"}]},{"install":"chromium","profiles":[]}]}`
+	want := `{"version":1,"installations":[{"install":"chrome","profiles":[{"directory":"Default","localName":"Personal","account":""},{"directory":"Profile 1","localName":"Work","account":"me@work.example"}]},{"install":"chromium","profiles":[]}]}`
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, []byte(out)); code != 0 || errs != "" || err != nil || compact.String() != want {
 		t.Errorf("list --json: %d %s %q", code, out, errs)
 	}
 	code, out, _ = f.run(t, "", "browser", "list")
-	if code != 0 || out != "chrome    Default      Personal\nchrome    Profile 1    Work\nchromium  (no profiles yet: links open in its last-used profile)\n" {
+	if code != 0 || out != "chrome    Default      Personal\nchrome    Profile 1    Work      me@work.example\nchromium  (no profiles yet: links open in its last-used profile)\n" {
 		t.Errorf("list: %d %q", code, out)
 	}
 }
