@@ -51,6 +51,8 @@ const (
 	CrashAfterEndCall       = "after-end-call"       // the end route answered, the record not cleared
 	CrashAfterStatus        = "after-status"         // a status read, nothing applied
 	CrashAfterStagedWritten = "after-staged-written" // enable: the staged key written, nothing sent
+	CrashBeforeChainOver    = "before-chain-over"    // chain-ended or lapsed: nothing of it written yet
+	CrashAfterChainOver     = "after-chain-over"     // chain-ended or lapsed: the journal cleared, the key not yet deleted
 )
 
 func (m *Machine) now() time.Time {
@@ -90,7 +92,15 @@ type step struct {
 	j     *Journal
 	files Files
 	m     *Machine
+	// then runs, still under the lock, once the journal is written
+	// durably: what may only happen after it, such as deleting a key the
+	// journal no longer needs (a crash in between leaves a key nothing
+	// uses, never a renewal or record without its key).
+	then []func() error
 }
+
+// afterJournal adds an action to run once the journal is written.
+func (s *step) afterJournal(fn func() error) { s.then = append(s.then, fn) }
 
 func (m *Machine) locked(fn func(s *step) (bool, error)) error {
 	return clientctx.WithCredentialsLock(m.Env, func(l *clientctx.Locked) error {
@@ -99,11 +109,33 @@ func (m *Machine) locked(fn func(s *step) (bool, error)) error {
 		if err != nil {
 			return err
 		}
-		write, err := fn(&step{l: l, j: j, files: files, m: m})
-		if err != nil || !write {
+		s := &step{l: l, j: j, files: files, m: m}
+		write, err := fn(s)
+		if err != nil {
 			return err
 		}
-		return files.WriteJournal(j)
+		if write {
+			if err := files.WriteJournal(j); err != nil {
+				return err
+			}
+		}
+		for _, then := range s.then {
+			if err := then(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// deleteChainKeyAfter deletes the chain's key once the journal no longer
+// holds anything of the chain (CrashAfterChainOver between the two).
+func (s *step) deleteChainKeyAfter(chainID string) {
+	s.afterJournal(func() error {
+		if err := s.m.crash(CrashAfterChainOver); err != nil {
+			return err
+		}
+		return s.files.DeleteKeyOf(chainID, "")
 	})
 }
 
@@ -336,9 +368,12 @@ func (m *Machine) Resume(ctx context.Context) (Result, error) {
 		return Result{}, err
 	}
 	if key == nil || key.ChainID != r.ChainID {
-		// The model's invariant "an outstanding renewal has its key": the
-		// key file was removed by hand. Nothing can be signed; keep it.
-		return Result{Outcome: OutcomeError, Err: errors.New("the machine key of this renewal's chain is missing")}, nil
+		// The model's invariant "an outstanding renewal has its key" does
+		// not hold: the key file was removed by hand. Nothing can be
+		// signed for the renewal again, so it ends here as sign-in-again
+		// instead of failing on every run; an approved successor nobody
+		// installs stays unused until it expires.
+		return m.clear(r, OutcomeSignInAgain, "")
 	}
 	signer, err := key.Signer()
 	if err != nil {
@@ -606,12 +641,10 @@ func (m *Machine) activate(ctx context.Context, r *Renewal, signer []byte) (Resu
 			if _, err := s.l.Delete(s.m.Server); err != nil {
 				return false, err
 			}
-			if err := s.files.DeleteKeyOf(r.ChainID, ""); err != nil {
-				return false, err
-			}
 			s.clearRenewal(st.Status, "")
+			s.deleteChainKeyAfter(r.ChainID)
 			res.Outcome = st.Status
-			return true, nil
+			return true, m.crash(CrashBeforeChainOver)
 		case st.Status == StatusApproved && st.Credential != nil && st.Credential.Activated:
 			res.Outcome = OutcomeApproved
 			res.CredentialExpiresAt = st.Credential.ExpiresAt
@@ -644,11 +677,9 @@ func (m *Machine) chainOver(r *Renewal, status string) (Result, error) {
 				return false, err
 			}
 		}
-		if err := s.files.DeleteKeyOf(r.ChainID, ""); err != nil {
-			return false, err
-		}
 		s.clearRenewal(status, "")
-		return true, nil
+		s.deleteChainKeyAfter(r.ChainID)
+		return true, m.crash(CrashBeforeChainOver)
 	})
 	return res, err
 }
@@ -686,6 +717,12 @@ func (m *Machine) Start(ctx context.Context) (Result, error) {
 		}
 		if clientctx.EntryToken(entry) == "" {
 			refusal = ErrNotSignedIn
+			return false, nil
+		}
+		if id, _ := entry.Value("credentialId").(string); id != key.CredentialID {
+			// A key left from an earlier session's chain (a crash after
+			// that chain was over): this session is not enrolled.
+			refusal = ErrNotEnrolled
 			return false, nil
 		}
 		secret, err := m.random(32)

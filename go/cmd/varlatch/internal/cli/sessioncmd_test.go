@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/remoterenewal"
@@ -378,5 +379,82 @@ func TestLogoutWithoutChainIsUnchanged(t *testing.T) {
 	}
 	if f.files().Exists() {
 		t.Fatal("remote renewal files were made")
+	}
+}
+
+// logout --all goes on past an enrolled server: every stored server is
+// revoked and removed (review round 1, S1).
+func TestLogoutAllPastAnEnrolledServer(t *testing.T) {
+	one, two := newRRServer(t, "ended"), newRRServer(t, "ended")
+	enrolled, plain := one, two
+	if clientctx.StoredServerKey(two.URL) < clientctx.StoredServerKey(one.URL) {
+		enrolled, plain = two, one
+	}
+	f := newRRFixture(t, enrolled.URL, remoterenewal.SignInBrowser)
+	f.enroll(t)
+	other := rrToken(t)
+	var store map[string]map[string]any
+	if err := json.Unmarshal([]byte(f.stored(t)), &store); err != nil {
+		t.Fatal(err)
+	}
+	store["servers"][clientctx.StoredServerKey(plain.URL)] = map[string]string{"token": other, "credentialId": "cred_2", "signInMethod": remoterenewal.SignInBrowser}
+	data, _ := json.Marshal(store)
+	if err := os.WriteFile(filepath.Join(f.config, "credentials.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := f.run(t, "logout", "--all")
+	if code != 0 || !strings.Contains(out, "credential and its remote renewals revoked and removed.") || !strings.Contains(out, ": credential revoked and removed.") {
+		t.Fatalf("%d\n%s%s", code, out, errs)
+	}
+	if calls := enrolled.seen(); len(calls) != 1 || calls[0] != "POST /v1/auth/renewal-chains/end" {
+		t.Fatalf("enrolled server: %v", calls)
+	}
+	if calls := plain.seen(); len(calls) != 1 || calls[0] != "DELETE /v1/me/credentials/cred_2" {
+		t.Fatalf("plain server: %v", calls)
+	}
+	if stored := f.stored(t); strings.Contains(stored, f.token) || strings.Contains(stored, other) {
+		t.Fatalf("an entry stayed:\n%s", stored)
+	}
+}
+
+// The run parent's resume pass does not hold up the end of the run: stop
+// cancels an in-flight call to a server that hangs (review round 1, S3).
+func TestRenewalTickerStopsWithoutWaitingOnTheServer(t *testing.T) {
+	asked := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+		select {
+		case <-req.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(func() { close(release); srv.Close() })
+	f := newRRFixture(t, srv.URL, remoterenewal.SignInBrowser)
+	f.enroll(t)
+	if err := f.files().WriteJournal(&remoterenewal.Journal{Renewal: &remoterenewal.Renewal{
+		Source: json.RawMessage(`{"token":"` + f.token + `","credentialId":"cred_1"}`), ChainID: "chain_1", OperationID: "op_r1",
+		FirstSentAt: "2026-12-05T10:00:00.000Z", RequestID: "rr_1", Candidate: rrToken(t),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	saved := renewalTickInterval
+	renewalTickInterval = 10 * time.Millisecond
+	t.Cleanup(func() { renewalTickInterval = saved })
+	r, _ := testRun(f.env)
+	stop := r.renewalTicker(f.server, func(string) {})
+	select {
+	case <-asked:
+	case <-time.After(10 * time.Second):
+		stop()
+		t.Fatal("the ticker never contacted the server")
+	}
+	start := time.Now()
+	stop()
+	if waited := time.Since(start); waited > 3*time.Second {
+		t.Fatalf("stop waited %v on a server that hangs", waited)
 	}
 }

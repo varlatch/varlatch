@@ -532,8 +532,10 @@ func logoutCommand(r *Run) error {
 		}
 	}
 	for _, t := range targets {
-		if done, err := r.logoutChain(t); done || err != nil {
+		if done, err := r.logoutChain(t); err != nil {
 			return err
+		} else if done {
+			continue
 		}
 		failure, err := r.revokeStored(t.Server, t.Credential)
 		if err != nil {

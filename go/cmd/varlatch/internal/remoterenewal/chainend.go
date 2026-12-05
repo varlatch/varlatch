@@ -94,7 +94,9 @@ func (m *Machine) RetryChainEnds(ctx context.Context) ([]EndResult, error) {
 				for i, c := range s.j.ChainEnds {
 					if recordID(c) == recordID(*rec) {
 						s.j.ChainEnds = slices.Delete(s.j.ChainEnds, i, i+1)
-						return true, s.files.DeleteKeyOf(c.ChainID, c.EnrollmentOperationID)
+						// The key goes once the record is durably gone.
+						s.afterJournal(func() error { return s.files.DeleteKeyOf(c.ChainID, c.EnrollmentOperationID) })
+						return true, nil
 					}
 				}
 				return false, nil
@@ -286,7 +288,8 @@ func (m *Machine) ForgetChain() (string, error) {
 		if _, err := s.l.Delete(m.Server); err != nil {
 			return false, err
 		}
-		return true, s.files.DeleteAllKeys()
+		s.afterJournal(s.files.DeleteAllKeys)
+		return true, nil
 	})
 	return last, err
 }

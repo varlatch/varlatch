@@ -81,7 +81,7 @@ func TestEnableRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		method any
 		reason string
-	}{{nil, RefuseNoSignInMethod}, {SignInToken, RefuseTokenEntry}, {SignInOIDC, RefuseTokenEntry}} {
+	}{{nil, RefuseNoSignInMethod}, {SignInToken, RefuseTokenEntry}, {SignInOIDC, RefuseOIDCEntry}} {
 		h, e := newUnenrolled(t, tc.method)
 		_, err := h.m.Enable(ctx())
 		var refusal *EnableRefusal

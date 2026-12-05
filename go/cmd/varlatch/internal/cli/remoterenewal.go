@@ -159,16 +159,9 @@ func liveUntilText(at string) string {
 // (Amendment 1). It gives the entry it replaced and whether that one's
 // chain is being ended; endChains then retries the end.
 func (r *Run) storeSignIn(server string, entry jsjson.Object, method string) (remoterenewal.Signed, error) {
-	entry = entry.Set("signInMethod", method)
-	if clientctx.AgentRunOf(r.Env) != "" {
-		// Not reached: every sign-in is refused inside an agent-safe run.
-		previous, err := clientctx.LoadCredential(server, r.Env)
-		if err != nil {
-			return remoterenewal.Signed{}, err
-		}
-		return remoterenewal.Signed{Previous: previous, Changed: true}, clientctx.SaveCredential(server, entry, r.Env)
-	}
-	return r.renewalMachine(server).Replace(entry)
+	// Inside an agent-safe run every sign-in is refused before this, and
+	// the lock refuses the store too.
+	return r.renewalMachine(server).Replace(entry.Set("signInMethod", method))
 }
 
 // endReplacedChain ends the chain of the entry a sign-in replaced and says
@@ -206,7 +199,9 @@ func (r *Run) renewalTicker(server string, installed func(token string)) func() 
 	if clientctx.AgentRunOf(r.Env) != "" || r.Getenv("VARLATCH_TOKEN") != "" {
 		return func() {}
 	}
-	stop := make(chan struct{})
+	// stopping cancels the pass in flight: the end of the run never waits
+	// on the network.
+	stopping, cancelAll := context.WithCancel(context.Background())
 	var once sync.Once
 	done := make(chan struct{})
 	go func() {
@@ -214,7 +209,7 @@ func (r *Run) renewalTicker(server string, installed func(token string)) func() 
 		wait := renewalTickInterval
 		for {
 			select {
-			case <-stop:
+			case <-stopping.Done():
 				return
 			case <-time.After(wait):
 			}
@@ -225,9 +220,12 @@ func (r *Run) renewalTicker(server string, installed func(token string)) func() 
 			if err != nil || outstanding == nil {
 				continue
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), renewalContactTimeout)
+			ctx, cancel := context.WithTimeout(stopping, renewalContactTimeout)
 			res, err := m.Resume(ctx)
 			cancel()
+			if stopping.Err() != nil {
+				return
+			}
 			switch {
 			case err != nil:
 				wait = min(wait*2, 10*time.Minute)
@@ -248,10 +246,19 @@ func (r *Run) renewalTicker(server string, installed func(token string)) func() 
 		}
 	}()
 	return func() {
-		once.Do(func() { close(stop) })
-		<-done
+		once.Do(cancelAll)
+		// A write under the lock may be finishing: give it a moment, never
+		// the network's timeout.
+		select {
+		case <-done:
+		case <-time.After(renewalStopGrace):
+		}
 	}
 }
+
+// renewalStopGrace is how long stopping the parent's resume pass waits for
+// a pass that is finishing its writes.
+const renewalStopGrace = 2 * time.Second
 
 // renewalTickInterval is the parent's resume interval (a variable for
 // tests).
