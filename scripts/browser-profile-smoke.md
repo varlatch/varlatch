@@ -109,13 +109,15 @@ without starting a second instance.
    what the CLI reads:
 
    ```sh
-   osascript -l JavaScript -e 'ObjC.import("Foundation"); function run(a) { return $.CFPreferencesAppValueIsForced($("UserDataDir"), $(a[0])) === true ? "forced" : "free"; }' com.google.Chrome
+   osascript -l JavaScript -e 'ObjC.import("Foundation"); function run(a) { const v = $.CFPreferencesAppValueIsForced($("UserDataDir"), $(a[0])); return v === false ? "free" : v === true ? "forced" : "unknown"; }' com.google.Chrome
    ```
 
    With `forced`, `"$VL" browser list` must not list `chrome`, and
    `browser open --server` must fall back with `"reason": "install-managed"`.
    Remove it afterwards:
    `sudo rm "/Library/Managed Preferences/com.google.Chrome.plist"; sudo killall cfprefsd`.
+   With `unknown`, the CLI cannot tell: `chrome` is not listed either, and
+   `browser open --server` falls back with `"reason": "policy-unreadable"`.
    If it never reads `forced`, skip the step and say so.
 
 ## Windows Chrome
