@@ -130,6 +130,33 @@ fixes.
 - The Go CLI now locks `settings.json.lock` while it changes
   `settings.json`, so two Go commands changing it at once no longer drop
   each other's changes. The TypeScript CLI does not take the lock.
+- Remote renewal in the Go CLI: a machine renews its CLI session with
+  your approval on another device (a varlatchd server from this release).
+  - `varlatch session remote-renewal enable [--server <url>]` enrolls the
+    machine: it makes an Ed25519 key in `remote-renewal/` next to
+    `credentials.json` (owner-only), and you confirm it with a passkey on
+    the page it prints. Only a session signed in at this machine with the
+    browser or a code can be enrolled; `login --token` and sessions an
+    older CLI stored are refused. `disable` stops new requests.
+  - `varlatch session renew --remote [--server <url>] [--wait] [--cancel]
+    [--json]` asks for the renewal, or resumes the one already sent. The
+    exit status tells approved (0), still waiting at the end of `--wait`
+    (75), denied (77), refused or sign in again (79), expired (80),
+    cancelled (81) and unreachable (69) apart. Every command that contacts
+    the server installs an approved renewal first, and `varlatch run`
+    checks every minute while its command runs.
+  - `varlatch logout` and a new sign-in end an enrolled session and every
+    renewal of it. When the server cannot be reached the CLI says so and
+    retries on its next contact; `varlatch session cleanup` retries at
+    once, and `logout --forget-chain` removes it locally only.
+  - `varlatch status --json` gives each server a `remoteRenewal` object
+    (an addition to schema version 1), read offline.
+  - Every sign-in now records how it was made (`signInMethod` in
+    `credentials.json`), and every Go command that changes
+    `credentials.json` holds `credentials.json.lock` and writes it
+    durably. A server older than the CLI answers the new commands with a
+    message that it does not support remote renewal.
+  See [Renewing from your phone](docs/reference/passkeys-and-sessions.md#renewing-from-your-phone).
 
 ### Dashboard
 

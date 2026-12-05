@@ -81,6 +81,13 @@ These keep the meanings they always had:
   `--timeout` up to 600); 77 when it was denied, expired, or already
   collected; 69 when the server cannot be reached (the sign-in is kept). It
   never exits 0 before a credential is stored.
+- `varlatch session renew --remote` and `varlatch session remote-renewal
+  enable`: 0 when renewed or enrolled (or, without `--wait`, when the
+  request was sent); 75 when `--wait` ends with the request still waiting;
+  77 when it was denied; 79 when the server refused it or this machine
+  must sign in again; 80 when it expired; 81 when it was cancelled; 69
+  when the server cannot be reached (the request is kept). See
+  [Renewing from your phone](passkeys-and-sessions.md#renewing-from-your-phone).
 - `varlatch upgrade` and `varlatch self-update`: 69 when GitHub cannot be
   reached in 30 seconds or answers with a server error (5xx); 1 for any
   other failed release lookup, such as a release that does not exist.

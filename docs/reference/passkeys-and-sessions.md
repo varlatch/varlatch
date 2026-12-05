@@ -57,6 +57,54 @@ varlatch login --server https://vault.example.com --wait    # after you approved
 expires. Without `--server`, `varlatch login` signs in again to the server
 a command here would use: the repository's, or your default server.
 
+## Renewing from your phone
+
+A machine you signed in at with the browser or with a code can ask you to
+renew its CLI session from another device, such as your phone, without
+signing in at the machine again (Go CLI and a varlatchd server only).
+Enroll the machine once, and confirm it with a passkey on the page it
+prints:
+
+```sh
+varlatch session remote-renewal enable --server https://vault.example.com
+```
+
+The machine keeps its own key for this in `remote-renewal/` next to
+`credentials.json`, readable by you only. A session stored with
+`varlatch login --token` or by an older CLI cannot be enrolled: sign in
+at the machine first.
+
+Later, before the session expires:
+
+```sh
+varlatch session renew --remote --server https://vault.example.com          # prints the request page
+varlatch session renew --remote --server https://vault.example.com --wait   # waits up to 10 minutes
+```
+
+Approve the request on its page with your passkey. The machine installs
+the renewed session the next time any command contacts the server, so you
+do not have to wait for the command: `varlatch run` also checks every
+minute while its command runs. `--cancel` cancels a waiting request, and
+`--json` prints one document with the `outcome`. The exit status tells
+the outcomes apart: 0 renewed (or, without `--wait`, the request was
+sent), 75 still waiting at the end of `--wait`, 77 denied, 79 refused
+(the `rule` says why; with `retryAfter` when you can ask again), or this
+machine must sign in again, 80 expired, 81 cancelled, 69 the server
+cannot be reached (the request is kept: run the command again).
+`varlatch status --json` shows each server's `remoteRenewal`: whether the
+machine is enrolled, a waiting request and its page, the last outcome and
+whether an earlier chain is still being ended. It never contacts a server.
+
+`varlatch session remote-renewal disable` stops new requests for this
+machine's session (the dashboard's Sessions list does the same).
+Signing out with `varlatch logout`, or signing in again, ends the
+session and every renewal of it. When the server cannot be reached then,
+the CLI says so and ends them the next time it contacts the server;
+`varlatch session cleanup` retries at once, for every server.
+`varlatch logout --forget-chain` removes everything locally without
+contacting the server: the sessions then stay usable until they expire,
+or until you revoke them in the dashboard.
+
 ## The default server
 
 The first server you sign in to becomes your **default server**. Commands
