@@ -36,6 +36,23 @@ import (
 // usually ends a run (interruptingSignals) makes the relay discard what it
 // holds rather than release it at the end of the stream.
 func (r *Run) runChild(command string, args []string, env []string, redaction *matcher.OutputRedaction) (int, error) {
+	// The parent repeats the remote renewal resume pass while the command
+	// runs (ADR-0074 Decision 5); an agent-safe child never reads the
+	// journal, so the parent does it for it.
+	ticking := map[string][]*storedBearer{}
+	for _, b := range r.stored {
+		ticking[b.server] = append(ticking[b.server], b)
+	}
+	for server, bearers := range ticking {
+		stop := r.renewalTicker(server, func(token string) {
+			for _, b := range bearers {
+				if token != "" {
+					b.token.Store(&token)
+				}
+			}
+		})
+		defer stop()
+	}
 	if redaction != nil {
 		for _, line := range redaction.Notices() {
 			r.eprintln(line)

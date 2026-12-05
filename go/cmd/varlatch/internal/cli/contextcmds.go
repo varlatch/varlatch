@@ -12,6 +12,7 @@ import (
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/apiclient"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/jsval"
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/remoterenewal"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
 	"github.com/varlatch/varlatch/go/lib/whatwg"
 )
@@ -214,6 +215,16 @@ func statusCommand(r *Run) error {
 			if credential == nil {
 				return &clientctx.TypeError{Message: "Cannot read properties of null (reading 'token')"}
 			}
+			// Remote renewal first (ADR-0074 Decision 5): the pending chain
+			// end, then one resume pass, which may change the entry.
+			if remoterenewal.FilesOf(r.Env, e.Server).Exists() {
+				r.beforeContact(e.Server)
+				if reloaded, err := clientctx.LoadCredential(e.Server, r.Env); err != nil {
+					return err
+				} else if reloaded != nil {
+					credential = reloaded
+				}
+			}
 			token, tokenOK := jsval.Get(credential, "token")
 			probe = r.probeServer(e.Server, token, tokenOK)
 			// The probe may have backfilled metadata; report the stored
@@ -232,6 +243,9 @@ func statusCommand(r *Run) error {
 		}
 		if probe != nil {
 			s = append(s, jsjson.Member{Key: "probe", Value: probe})
+		}
+		if rr := r.remoteRenewalStatus(e.Server, credential); rr != nil {
+			s = append(s, jsjson.Member{Key: "remoteRenewal", Value: rr})
 		}
 		servers = append(servers, s)
 	}

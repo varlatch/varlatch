@@ -82,6 +82,7 @@ const migrateUsage = `Usage:
 var goOnlyCommands = map[string]func(*Run) error{
 	"migrate": migrateCommand,
 	"browser": browserGroup,
+	"session": sessionGroup,
 }
 
 type migrateOptions struct {

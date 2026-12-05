@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package cli
+
+import (
+	"context"
+	"net/url"
+	"sync"
+	"time"
+
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/apiclient"
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/remoterenewal"
+	"github.com/varlatch/varlatch/go/lib/jsjson"
+)
+
+// Remote renewal (ADR-0074) as the commands use it: the machine of a
+// server, the step every command that contacts a server takes first, the
+// one replacement routine of every sign-in, and the chain end messages.
+
+// renewalMachine is server's remote renewal machine side.
+func (r *Run) renewalMachine(server string) *remoterenewal.Machine {
+	return &remoterenewal.Machine{
+		Env:    r.Env,
+		Server: clientctx.StoredServerKey(server),
+		API: &remoterenewal.HTTPServer{Client: func(bearer string) *apiclient.Client {
+			if bearer != "" {
+				r.holdSecret(bearer)
+			}
+			return r.plainClient(server, bearer)
+		}},
+	}
+}
+
+// renewalContactTimeout bounds the step before a command: the command
+// goes on with the store's entry when the server is slow.
+const renewalContactTimeout = 30 * time.Second
+
+// beforeContact is what every command that contacts a server with the
+// stored credential does first (Decision 5): retry the server's pending
+// chain ends (Decision 10), then one resume pass. Nothing of it happens
+// inside an agent-safe run (whose child never reads the journal), with
+// VARLATCH_TOKEN, or when the server has no remote renewal files. It
+// never fails the command: what it did is said on stderr.
+func (r *Run) beforeContact(server string) {
+	if clientctx.AgentRunOf(r.Env) != "" || r.Getenv("VARLATCH_TOKEN") != "" {
+		return
+	}
+	m := r.renewalMachine(server)
+	if !remoterenewal.FilesOf(r.Env, m.Server).Exists() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), renewalContactTimeout)
+	defer cancel()
+	ends, res, err := m.Contact(ctx)
+	if err != nil {
+		_ = r.warn("varlatch: remote renewal for " + shownServer(server) + " could not be resumed (" + err.Error() + "); the command goes on with the stored credential.")
+		return
+	}
+	for _, e := range ends {
+		r.sayChainEnd(server, e, "")
+	}
+	r.sayResumed(server, res)
+}
+
+// sayResumed says on stderr what a resume pass changed.
+func (r *Run) sayResumed(server string, res remoterenewal.Result) {
+	if res.Stale {
+		return
+	}
+	shown := shownServer(server)
+	switch res.Outcome {
+	case remoterenewal.OutcomeApproved:
+		_ = r.warn("varlatch: renewed session for " + shown + " installed from the approval on another device" + untilText(res.CredentialExpiresAt) + ".")
+	case remoterenewal.OutcomeDenied, remoterenewal.OutcomeExpired, remoterenewal.OutcomeCancelled, remoterenewal.OutcomeCapped, remoterenewal.OutcomeRefused:
+		_ = r.warn("varlatch: the remote renewal request for " + shown + " ended: " + res.Outcome + ruleText(res.Rule) + ".")
+	case remoterenewal.OutcomeLapsed:
+		_ = r.warn("varlatch: the approved session for " + shown + " expired before this machine used it; sign in at this machine again.")
+	case remoterenewal.OutcomeChainEnded:
+		_ = r.warn("varlatch: this machine's session for " + shown + " ended; sign in at this machine again.")
+	case remoterenewal.OutcomeSignInAgain:
+		_ = r.warn("varlatch: this machine's session for " + shown + " can no longer be renewed remotely; sign in at this machine again.")
+	case remoterenewal.OutcomeReplaced:
+		_ = r.warn("varlatch: a remote renewal for " + shown + " was approved after this machine signed in again or out; its chain is being ended.")
+	case remoterenewal.OutcomeBadProof:
+		_ = r.warn("varlatch: the remote renewal for " + shown + " is waiting: " + errText(res.Err) + ".")
+	}
+}
+
+func untilText(at string) string {
+	if at == "" {
+		return ""
+	}
+	return " (expires " + templateTime(at) + ")"
+}
+
+func ruleText(rule string) string {
+	if rule == "" {
+		return ""
+	}
+	return " (" + shownValue(rule) + ")"
+}
+
+func errText(err error) string {
+	if err == nil {
+		return "no answer"
+	}
+	return clientctx.MaskURLInValue(varlatchToken.ReplaceAllLiteralString(err.Error(), Redacted))
+}
+
+// sayChainEnd says what retrying a pending chain end did. who is
+// "logout" or "sign-in" for the command that wrote it, "" for a retry.
+func (r *Run) sayChainEnd(server string, e remoterenewal.EndResult, who string) {
+	shown := shownServer(server)
+	switch e.Answer {
+	case remoterenewal.Dropped:
+		if who == "" {
+			_ = r.warn("varlatch: an earlier sign-out or sign-in for " + shown + " did not take effect; its remote renewal chain stays with the stored session.")
+		}
+	case remoterenewal.EndEnded:
+		if who == "" {
+			_ = r.warn("varlatch: the earlier remote renewal chain for " + shown + " is ended.")
+		}
+	case remoterenewal.EndUnknown:
+		_ = r.warn("varlatch: the server no longer knows this machine's earlier sessions for " + shown + "; nothing left to end.")
+	case remoterenewal.EndNotTip:
+		_ = r.warn("varlatch: this machine's remote renewal chain for " + shown + " has a newer session this CLI does not hold; end it from the dashboard (Account, Sessions). The CLI will retry.")
+	default:
+		what := "this machine's session and renewals stay live"
+		if who == "sign-in" {
+			what = "the previous session and its renewals stay live"
+		}
+		why := ""
+		if remoterenewal.IsKind(e.Err, remoterenewal.KindTooOld) {
+			why = " (the server does not support remote renewal: it is older than this CLI)"
+		} else if e.Err != nil {
+			why = " (" + errText(e.Err) + ")"
+		}
+		if who == "" {
+			_ = r.warn("varlatch: the remote renewal chain for " + shown + " could not be ended yet" + why + "; " + what + liveUntilText(e.LastExpiry) + " from the dashboard; the CLI will retry.")
+		}
+	}
+}
+
+// liveUntilText is how long what was not ended stays live, before
+// " from the dashboard": until its expiry or until ended, or, for a
+// session without an expiry, until ended.
+func liveUntilText(at string) string {
+	if at == "" {
+		return " until ended"
+	}
+	return " until " + templateTime(at) + " or until ended"
+}
+
+// storeSignIn is the one replacement routine of every sign-in (browser,
+// device collection, guided sign-in, token): entry is stored with how it
+// was made (signInMethod, Decision 1), under one hold of the CLI lock with
+// a pending chain end for an enrolled or staged entry it replaces
+// (Amendment 1). It gives the entry it replaced and whether that one's
+// chain is being ended; endChains then retries the end.
+func (r *Run) storeSignIn(server string, entry jsjson.Object, method string) (remoterenewal.Signed, error) {
+	entry = entry.Set("signInMethod", method)
+	if clientctx.AgentRunOf(r.Env) != "" {
+		// Not reached: every sign-in is refused inside an agent-safe run.
+		previous, err := clientctx.LoadCredential(server, r.Env)
+		if err != nil {
+			return remoterenewal.Signed{}, err
+		}
+		return remoterenewal.Signed{Previous: previous, Changed: true}, clientctx.SaveCredential(server, entry, r.Env)
+	}
+	return r.renewalMachine(server).Replace(entry)
+}
+
+// endReplacedChain ends the chain of the entry a sign-in replaced and says
+// how it went, on stderr (say for the success line).
+func (r *Run) endReplacedChain(ctx context.Context, server string, signed remoterenewal.Signed, say func(string) error) {
+	ends, err := r.renewalMachine(server).RetryChainEnds(ctx)
+	if err != nil {
+		_ = r.warn("varlatch: the previous session's remote renewal chain could not be ended (" + err.Error() + "); the previous session and its renewals stay live" + liveUntilText(signed.LastExpiry) + " from the dashboard; the CLI will retry.")
+		return
+	}
+	for _, e := range ends {
+		switch e.Answer {
+		case remoterenewal.EndEnded:
+			_ = say("Previous session and its remote renewals ended.")
+		case remoterenewal.EndUnknown, remoterenewal.EndNotTip:
+			r.sayChainEnd(server, e, "sign-in")
+		case remoterenewal.Dropped:
+		default:
+			why := ""
+			if remoterenewal.IsKind(e.Err, remoterenewal.KindTooOld) {
+				why = " (the server does not support remote renewal: it is older than this CLI)"
+			}
+			_ = r.warn("varlatch: the previous session and its renewals stay live" + liveUntilText(e.LastExpiry) + " from the dashboard" + why + "; the CLI will retry.")
+		}
+	}
+}
+
+// renewalTicker is the `varlatch run` parent's resume pass every minute
+// while the command runs and a renewal is outstanding (Decision 5), with
+// backoff while the server cannot be reached. An installed successor
+// becomes the parent's bearer (tokenNow). It gives the function that stops
+// it.
+func (r *Run) renewalTicker(server string, installed func(token string)) func() {
+	m := r.renewalMachine(server)
+	if clientctx.AgentRunOf(r.Env) != "" || r.Getenv("VARLATCH_TOKEN") != "" {
+		return func() {}
+	}
+	stop := make(chan struct{})
+	var once sync.Once
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		wait := renewalTickInterval
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(wait):
+			}
+			if !remoterenewal.FilesOf(r.Env, m.Server).Exists() {
+				continue
+			}
+			outstanding, err := m.Outstanding()
+			if err != nil || outstanding == nil {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), renewalContactTimeout)
+			res, err := m.Resume(ctx)
+			cancel()
+			switch {
+			case err != nil:
+				wait = min(wait*2, 10*time.Minute)
+				continue
+			case res.Outcome == remoterenewal.OutcomeUnreachable:
+				wait = min(wait*2, 10*time.Minute)
+				continue
+			}
+			wait = renewalTickInterval
+			if res.Outcome == remoterenewal.OutcomeApproved {
+				if entry, err := clientctx.LoadCredential(server, r.Env); err == nil {
+					installed(clientctx.EntryToken(entry))
+				}
+			}
+			if !res.Kept() && !res.Stale {
+				r.sayResumed(server, res)
+			}
+		}
+	}()
+	return func() {
+		once.Do(func() { close(stop) })
+		<-done
+	}
+}
+
+// renewalTickInterval is the parent's resume interval (a variable for
+// tests).
+var renewalTickInterval = time.Minute
+
+// remoteRenewalStatus is status --json's remoteRenewal for a stored
+// server (ADR-0074 Decision 9), read offline from the remote renewal files;
+// nil inside an agent-safe run, whose child reads none of them.
+func (r *Run) remoteRenewalStatus(server string, credential any) any {
+	if clientctx.AgentRunOf(r.Env) != "" {
+		return nil
+	}
+	st, err := remoterenewal.ReadStatus(r.Env, clientctx.StoredServerKey(server), credential)
+	if err != nil {
+		st = remoterenewal.Status{}
+	}
+	var pending any
+	if p := st.Pending; p != nil && p.RequestID != "" {
+		pending = jsjson.Object{
+			{Key: "requestedAt", Value: nullIfEmpty(p.RequestedAt)},
+			{Key: "expiresAt", Value: nullIfEmpty(p.ExpiresAt)},
+			{Key: "url", Value: renewalPageURL(server, p.RequestID)},
+		}
+	}
+	return jsjson.Object{
+		{Key: "enrolled", Value: st.Enrolled},
+		{Key: "pending", Value: pending},
+		{Key: "lastOutcome", Value: nullIfEmpty(st.LastOutcome)},
+		{Key: "retryAfter", Value: nullIfEmpty(st.RetryAfter)},
+		{Key: "chainEndPending", Value: st.ChainEndPending},
+	}
+}
+
+// renewalPageURL is the dashboard's request page of a renewal request
+// (ADR-0074 Decision 6: /me/renewals/<id>).
+func renewalPageURL(server, id string) string {
+	return clientctx.StoredServerKey(server) + "/me/renewals/" + url.PathEscape(id)
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// logoutChain is logout for a server with remote renewal state (ADR-0074
+// Decision 10): with --forget-chain the entry, the pending chain ends and
+// the key go without contacting the server; with a chain (a confirmed key,
+// a staged enrollment or an outstanding renewal) the pending chain end and
+// the store's removal are written under one hold of the CLI lock, then the
+// end route is called. done is false for a server without a chain, which
+// logs out as before.
+func (r *Run) logoutChain(t clientctx.Entry) (bool, error) {
+	if clientctx.AgentRunOf(r.Env) != "" {
+		return false, nil
+	}
+	shown := shownServer(t.Server)
+	m := r.renewalMachine(t.Server)
+	if hasArg(r.Args, "--forget-chain") {
+		last, err := m.ForgetChain()
+		if err != nil {
+			return true, err
+		}
+		return true, r.println(shown + ": removed locally without contacting the server; this machine's session and renewals stay live" + liveUntilText(last) + " from the dashboard.")
+	}
+	has, err := m.HasChain()
+	if err != nil || !has {
+		return false, err
+	}
+	signed, err := m.Logout(clientctx.EntryToken(t.Credential))
+	if err != nil {
+		return true, err
+	}
+	if !signed.Changed {
+		return true, Fail(shown+": the stored credential changed while logging out; nothing was removed. Run varlatch logout again.", ExitFailure)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), renewalContactTimeout)
+	defer cancel()
+	ends, err := m.RetryChainEnds(ctx)
+	if err != nil {
+		return true, err
+	}
+	stays := shown + ": removed locally; this machine's session and renewals stay live" + liveUntilText(signed.LastExpiry) + " from the dashboard; the CLI will retry."
+	if len(ends) == 0 {
+		return true, r.println(stays)
+	}
+	for _, e := range ends {
+		var line string
+		switch e.Answer {
+		case remoterenewal.EndEnded:
+			line = shown + ": credential and its remote renewals revoked and removed."
+		case remoterenewal.EndUnknown:
+			line = shown + ": removed; the server no longer knows this machine's sessions."
+		case remoterenewal.EndNotTip:
+			line = shown + ": removed locally; this machine's remote renewal chain has a newer session this CLI does not hold: end it from the dashboard (Account, Sessions). The CLI will retry."
+		case remoterenewal.Dropped:
+			line = shown + ": removed."
+		default:
+			line = shown + ": removed locally; this machine's session and renewals stay live" + liveUntilText(e.LastExpiry) + " from the dashboard; the CLI will retry."
+			if remoterenewal.IsKind(e.Err, remoterenewal.KindTooOld) {
+				// The server dropped remote renewal (an older release):
+				// the plain revoke still ends the stored credential.
+				if failure, err := r.revokeStored(t.Server, signed.Previous); err == nil && failure == "" {
+					line = shown + ": credential revoked and removed; the server does not support remote renewal (it is older than this CLI), so earlier renewals stay live" + liveUntilText(e.LastExpiry) + " from the dashboard; the CLI will retry."
+				}
+			} else if e.Err != nil {
+				_ = r.warn("varlatch: the end call to " + shown + " failed (" + errText(e.Err) + ").")
+			}
+		}
+		if err := r.println(line); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
+}
+
+// forgetChainOnly is `logout --forget-chain` for a server without a store
+// entry: its pending chain ends, renewal and keys go, without contacting
+// the server.
+func (r *Run) forgetChainOnly(server string) error {
+	if err := clientctx.RefuseInAgentRun(r.Env); err != nil {
+		return err
+	}
+	m := r.renewalMachine(server)
+	if !remoterenewal.FilesOf(r.Env, m.Server).Exists() {
+		return Fail("No stored credential or remote renewal state for "+shownServer(server), ExitFailure)
+	}
+	last, err := m.ForgetChain()
+	if err != nil {
+		return err
+	}
+	return r.println(shownServer(server) + ": remote renewal state removed locally without contacting the server; this machine's earlier sessions and renewals stay live" + liveUntilText(last) + " from the dashboard.")
+}

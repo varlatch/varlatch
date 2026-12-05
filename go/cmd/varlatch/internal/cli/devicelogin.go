@@ -15,6 +15,7 @@ import (
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/apiclient"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/jsval"
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/remoterenewal"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
 	"github.com/varlatch/varlatch/go/lib/whatwg"
 )
@@ -590,11 +591,6 @@ func (r *Run) storeCollected(server string, credential any, deadline float64, io
 		}
 		return ExitWith(ExitUnavailable)
 	}
-	previous, err := clientctx.LoadCredential(server, r.Env)
-	if err != nil {
-		return err
-	}
-	replaced := replacedCredential(previous, tokenText, nowMS())
 	entry := jsjson.Object{{Key: "token", Value: token}, {Key: "issuedAt", Value: isoString(time.Now().UTC())}}
 	if expiresAtOK && expiresAt != apiclient.Undefined {
 		entry = append(entry, jsjson.Member{Key: "expiresAt", Value: expiresAt})
@@ -602,11 +598,17 @@ func (r *Run) storeCollected(server string, credential any, deadline float64, io
 	if idOK && id != apiclient.Undefined {
 		entry = append(entry, jsjson.Member{Key: "credentialId", Value: id})
 	}
-	if err := clientctx.SaveCredential(server, entry, r.Env); err != nil {
+	// The one replacement routine (ADR-0074 Decision 5).
+	signed, err := r.storeSignIn(server, entry, remoterenewal.SignInDevice)
+	if err != nil {
 		_ = r.warn("varlatch login: the sign-in was approved and its credential verified, but it could not be stored " +
 			"(" + err.Error() + "). The credential this CLI had, if any, is unchanged. " +
 			"Revoke credential " + Printable(jsTemplate(id, idOK)) + " in the dashboard (Account, Sessions), fix the problem, then start again: " + startNext)
 		return ExitWith(ExitFailure)
+	}
+	var replaced any
+	if !signed.Recorded {
+		replaced = replacedCredential(signed.Previous, tokenText, nowMS())
 	}
 	// Only now, with the credential stored, is the pending entry done with.
 	if err := clientctx.DeletePendingSignIn(server, r.Env); err != nil {
@@ -632,6 +634,14 @@ func (r *Run) storeCollected(server string, credential any, deadline float64, io
 		if err := r.println("Logged in to " + shownServer(server) + " (server " + shownVersion + ", " + api + "). The credential expires at " + templateTime(jsUndefinedOr(expiresAt, expiresAtOK)) + "."); err != nil {
 			return err
 		}
+	}
+	if signed.Recorded {
+		say := r.println
+		if io.json {
+			say = r.warn
+		}
+		r.endReplacedChain(ctx, server, signed, say)
+		return nil
 	}
 	if replaced == nil {
 		return nil

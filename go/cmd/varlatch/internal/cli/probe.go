@@ -245,5 +245,8 @@ func (r *Run) backfill(server string, stored, current any) error {
 	if bytes.Equal(jsjson.Stringify(backfilled), jsjson.Stringify(stored)) {
 		return nil
 	}
-	return clientctx.SaveCredential(server, backfilled, r.Env)
+	// Under the CLI lock, only if the entry still holds the token the probe
+	// read (ADR-0074 Decision 5): a probe that lost a race writes nothing.
+	_, err = clientctx.CompareAndSwapCredential(server, clientctx.EntryToken(stored), backfilled, r.Env)
+	return err
 }

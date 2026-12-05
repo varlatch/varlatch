@@ -1,0 +1,627 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package cli
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/remoterenewal"
+	"github.com/varlatch/varlatch/go/lib/jsjson"
+)
+
+// sessionUsage is `varlatch session`'s help, and its entries in the whole
+// usage (after logout's). Only the Go CLI has the group (ADR-0074).
+const sessionUsage = `Usage:
+  varlatch session renew --remote [--server <url>] [--wait] [--cancel] [--json]
+               (asks another signed-in device to approve a renewed session for this machine, or resumes the
+                request already sent: approve it on the request page it prints. --wait waits for the answer, up
+                to 10 minutes from the request; --cancel cancels the request. Needs remote-renewal enable first)
+  varlatch session remote-renewal enable [--server <url>] [--no-wait] [--json]
+               (enrolls this machine's session for remote renewal: confirm it with a passkey on the page it
+                prints. Only for a session signed in at this machine in the browser or with a device code)
+  varlatch session remote-renewal disable [--server <url>]
+                                                       # no more remote renewal requests for this machine's session
+  varlatch session cleanup [--json]
+               (retries ending this machine's earlier remote renewal chains, for every server. logout --forget-chain
+                instead removes a server's session and chain here without contacting the server: they stay live until
+                they expire or are ended from the dashboard)`
+
+// The exit statuses of `session renew --remote` and `remote-renewal
+// enable` (ADR-0074 Decision 9: they tell the outcomes apart). 0, 69 and
+// 75 keep their meanings; 77 is a denial.
+const (
+	ExitRenewalRefused   = 79 // refused, capped, not enrolled, or this machine must sign in again
+	ExitRenewalExpired   = 80 // nobody answered before the request or enrollment expired
+	ExitRenewalCancelled = 81 // cancelled, here or on the dashboard
+)
+
+// renewWaitLimit is how long --wait waits, from the request's first send.
+const renewWaitLimit = 10 * time.Minute
+
+// sessionPoll is the first wait between two status reads; it doubles up to
+// sessionPollMax (variables for tests).
+var (
+	sessionPoll    = 2 * time.Second
+	sessionPollMax = 15 * time.Second
+)
+
+// sessionGroup is `varlatch session`.
+func sessionGroup(r *Run) error {
+	if run := clientctx.AgentRunOf(r.Env); run != "" {
+		return Fail("varlatch session: not inside agent-safe run "+run+": a session's remote renewal is the person's, "+
+			"at this machine. Nothing was read or sent.", ExitConfig)
+	}
+	if len(r.Args) == 0 {
+		return UsageOnly(sessionUsage)
+	}
+	sub, args := r.Args[0], r.Args[1:]
+	switch sub {
+	case "renew":
+		return r.sessionRenew(args)
+	case "remote-renewal":
+		if len(args) == 0 {
+			return UsageOnly(sessionUsage)
+		}
+		switch args[0] {
+		case "enable":
+			return r.remoteRenewalEnable(args[1:])
+		case "disable":
+			return r.remoteRenewalDisable(args[1:])
+		}
+		return UsageErrorWithUsage("varlatch session remote-renewal: unknown subcommand "+shownArgument(args[0]), "\n"+sessionUsage)
+	case "cleanup":
+		return r.sessionCleanup(args)
+	}
+	return UsageErrorWithUsage("varlatch session: unknown subcommand "+shownArgument(sub), "\n"+sessionUsage)
+}
+
+// sessionServer resolves --server like every other command; with one
+// stored server it is optional (Decision 9).
+func (r *Run) sessionServer(command, flag string) (string, error) {
+	cwd, err := Cwd()
+	if err != nil {
+		return "", err
+	}
+	resolved, err := clientctx.ResolveServer(cwd, flag, r.Env)
+	if err != nil {
+		if _, isContext := clientctx.IsContextError(err); !isContext {
+			return "", err
+		}
+		resolved = nil
+	}
+	if resolved == nil {
+		stored, err := clientctx.StoredServers(r.Env)
+		if err != nil {
+			return "", err
+		}
+		if len(stored) == 1 {
+			return stored[0], nil
+		}
+		if len(stored) > 1 {
+			return "", UsageErrorWithUsage("varlatch "+command+": credentials are stored for "+shownServers(stored)+"; pass --server <url>", "\n"+sessionUsage)
+		}
+		return "", UsageErrorWithUsage("varlatch "+command+": no server; pass --server <url>, set VARLATCH_SERVER, or run inside a varlatch repository", "\n"+sessionUsage)
+	}
+	server, err := serverString(resolved.Server)
+	if err != nil {
+		return "", err
+	}
+	return clientctx.StoredServerKey(server), nil
+}
+
+// sessionRenew is `varlatch session renew --remote [--server <url>]
+// [--wait] [--cancel] [--json]` (Decision 5 and 9): the pending chain ends
+// first, then the outstanding request resumes, or a new one starts.
+func (r *Run) sessionRenew(args []string) error {
+	parsed, err := strictOptions("session renew", args, OptionSpec{Values: []string{"--server"}, Booleans: []string{"--remote", "--wait", "--cancel", "--json"}}, sessionUsage)
+	if err != nil {
+		return err
+	}
+	if !parsed.Has("--remote") {
+		return UsageErrorWithUsage("varlatch session renew: only --remote is supported; to renew at this machine, run varlatch login", "\n"+sessionUsage)
+	}
+	if r.Getenv("VARLATCH_TOKEN") != "" {
+		return Fail("varlatch session renew: VARLATCH_TOKEN is set: remote renewal renews the stored session only. Nothing was sent.", ExitFailure)
+	}
+	flag, _ := parsed.Value("--server")
+	server, err := r.sessionServer("session renew", flag)
+	if err != nil {
+		return err
+	}
+	asJSON := parsed.Has("--json")
+	m := r.renewalMachine(server)
+	ctx, cancel := context.WithTimeout(context.Background(), renewalContactTimeout)
+	ends, err := m.RetryChainEnds(ctx)
+	cancel()
+	if err != nil {
+		return err
+	}
+	for _, e := range ends {
+		r.sayChainEnd(server, e, "")
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), renewalContactTimeout)
+	var res remoterenewal.Result
+	switch outstanding, oerr := m.Outstanding(); {
+	case oerr != nil:
+		err = oerr
+	case parsed.Has("--cancel"):
+		if outstanding == nil {
+			cancel()
+			return r.renewDone(server, asJSON, remoterenewal.Result{Outcome: "none"}, "No remote renewal request is outstanding for "+shownServer(server)+".", ExitFailure)
+		}
+		res, err = m.Cancel(ctx)
+	case outstanding != nil:
+		res, err = m.Resume(ctx)
+	default:
+		res, err = m.Start(ctx)
+	}
+	cancel()
+	if refusal := startRefusal(err); refusal != "" {
+		return r.renewDone(server, asJSON, remoterenewal.Result{Outcome: refusal}, startRefusalText(server, err), ExitRenewalRefused)
+	}
+	if err != nil {
+		return err
+	}
+	if parsed.Has("--wait") && res.Outcome == remoterenewal.OutcomePending || res.Outcome == remoterenewal.OutcomeUnreachable && parsed.Has("--wait") {
+		if !asJSON {
+			_ = r.warn(pendingText(server, res) + " Waiting for the answer…")
+		}
+		res, err = r.waitRenewal(m)
+		if err != nil {
+			return err
+		}
+	}
+	return r.renewResult(server, asJSON, res, parsed.Has("--wait"))
+}
+
+// waitRenewal polls until the request is answered or --wait's limit,
+// counted from the request's first send, passes.
+func (r *Run) waitRenewal(m *remoterenewal.Machine) (remoterenewal.Result, error) {
+	deadline := time.Now().Add(renewWaitLimit)
+	if out, err := m.Outstanding(); err == nil && out != nil {
+		if first, err := time.Parse(time.RFC3339Nano, out.FirstSentAt); err == nil {
+			deadline = first.Add(renewWaitLimit)
+		}
+	}
+	wait := sessionPoll
+	var last remoterenewal.Result
+	for {
+		left := time.Until(deadline)
+		if left <= 0 {
+			if last.Outcome == "" {
+				last.Outcome = remoterenewal.OutcomePending
+			}
+			return last, nil
+		}
+		time.Sleep(min(wait, left))
+		ctx, cancel := context.WithTimeout(context.Background(), renewalContactTimeout)
+		res, err := m.Resume(ctx)
+		cancel()
+		if err != nil {
+			return res, err
+		}
+		if res.Stale {
+			// Another process finished the request: read where it ended.
+			res = r.staleResult(m, res)
+		}
+		last = res
+		if !res.Kept() {
+			return res, nil
+		}
+		wait = min(wait*2, sessionPollMax)
+	}
+}
+
+// staleResult is what another process left: approved when the store holds
+// a renewal installed meanwhile, else the journal's last outcome.
+func (r *Run) staleResult(m *remoterenewal.Machine, res remoterenewal.Result) remoterenewal.Result {
+	out, err := m.Outstanding()
+	if err == nil && out != nil {
+		return remoterenewal.Result{Outcome: remoterenewal.OutcomePending, RequestID: out.RequestID, RequestedAt: out.RequestedAt, ExpiresAt: out.ExpiresAt}
+	}
+	entry, err := clientctx.LoadCredential(m.Server, r.Env)
+	if err != nil || entry == nil {
+		return res
+	}
+	st, err := remoterenewal.ReadStatus(r.Env, m.Server, entry)
+	if err != nil || st.LastOutcome == "" {
+		return res
+	}
+	return remoterenewal.Result{Outcome: st.LastOutcome, RetryAfter: st.RetryAfter}
+}
+
+// startRefusal is the outcome of a request Start refused before sending.
+func startRefusal(err error) string {
+	switch {
+	case errors.Is(err, remoterenewal.ErrNotEnrolled):
+		return "not-enrolled"
+	case errors.Is(err, remoterenewal.ErrEnrollmentUnconfirmed):
+		return "enrollment-unconfirmed"
+	case errors.Is(err, remoterenewal.ErrChainEndPending):
+		return "chain-end-pending"
+	case errors.Is(err, remoterenewal.ErrNotSignedIn):
+		return "not-signed-in"
+	}
+	return ""
+}
+
+func startRefusalText(server string, err error) string {
+	shown := shownServer(server)
+	switch {
+	case errors.Is(err, remoterenewal.ErrNotEnrolled):
+		return "This machine is not enrolled for remote renewal on " + shown + ": run varlatch session remote-renewal enable first. Nothing was sent."
+	case errors.Is(err, remoterenewal.ErrEnrollmentUnconfirmed):
+		return "This machine's enrollment on " + shown + " is not confirmed yet: confirm it with a passkey, or run varlatch session remote-renewal enable again. Nothing was sent."
+	case errors.Is(err, remoterenewal.ErrChainEndPending):
+		return "An earlier remote renewal chain on " + shown + " is still being ended: run varlatch session cleanup. Nothing was sent."
+	}
+	return "No stored credential for " + shown + ": sign in with varlatch login. Nothing was sent."
+}
+
+// pendingText is where a pending request is approved.
+func pendingText(server string, res remoterenewal.Result) string {
+	text := "Approve the renewal on another signed-in device: " + renewalPageURL(server, res.RequestID)
+	if res.ExpiresAt != "" {
+		text += " (the request expires " + templateTime(res.ExpiresAt) + ")"
+	}
+	return text + "."
+}
+
+// renewResult prints a renew's result and exits with its status.
+func (r *Run) renewResult(server string, asJSON bool, res remoterenewal.Result, waited bool) error {
+	shown := shownServer(server)
+	switch res.Outcome {
+	case remoterenewal.OutcomeApproved:
+		return r.renewDone(server, asJSON, res, "Renewed session for "+shown+" stored"+untilText(res.CredentialExpiresAt)+".", ExitOK)
+	case remoterenewal.OutcomePending:
+		if waited {
+			return r.renewDone(server, asJSON, res, "The renewal request for "+shown+" is still waiting for approval; run the command again to keep waiting. "+pendingText(server, res), ExitTempfail)
+		}
+		return r.renewDone(server, asJSON, res, pendingText(server, res), ExitOK)
+	case remoterenewal.OutcomeDenied:
+		return r.renewDone(server, asJSON, res, "The renewal request for "+shown+" was denied.", ExitDenied)
+	case remoterenewal.OutcomeExpired:
+		return r.renewDone(server, asJSON, res, "The renewal request for "+shown+" expired before anyone answered it.", ExitRenewalExpired)
+	case remoterenewal.OutcomeCancelled:
+		return r.renewDone(server, asJSON, res, "The renewal request for "+shown+" was cancelled.", ExitRenewalCancelled)
+	case remoterenewal.OutcomeRefused, remoterenewal.OutcomeCapped:
+		text := "The server refused the renewal request for " + shown + ruleText(res.Rule)
+		if res.RetryAfter != "" {
+			text += "; ask again after " + templateTime(res.RetryAfter)
+		}
+		return r.renewDone(server, asJSON, res, text+".", ExitRenewalRefused)
+	case remoterenewal.OutcomeLapsed:
+		return r.renewDone(server, asJSON, res, "The approved session for "+shown+" expired before this machine used it; sign in at this machine again.", ExitRenewalRefused)
+	case remoterenewal.OutcomeChainEnded:
+		return r.renewDone(server, asJSON, res, "This machine's session for "+shown+" was ended; sign in at this machine again.", ExitRenewalRefused)
+	case remoterenewal.OutcomeSignInAgain:
+		return r.renewDone(server, asJSON, res, "This machine's session for "+shown+" can no longer be renewed remotely; sign in at this machine again.", ExitRenewalRefused)
+	case remoterenewal.OutcomeReplaced:
+		return r.renewDone(server, asJSON, res, "The renewal for "+shown+" was approved after this machine signed in again or out; its chain is being ended.", ExitRenewalRefused)
+	case remoterenewal.OutcomeUnreachable:
+		return r.renewDone(server, asJSON, res, shown+" cannot be reached ("+errText(res.Err)+"); the request is kept: run the command again.", ExitUnavailable)
+	case remoterenewal.OutcomeBadProof:
+		return r.renewDone(server, asJSON, res, "The server did not accept this machine's proof ("+errText(res.Err)+"); check this machine's clock. The request is kept.", ExitFailure)
+	case "":
+		return r.renewDone(server, asJSON, res, "Another varlatch process is handling the renewal request for "+shown+"; run the command again.", ExitTempfail)
+	}
+	return r.renewDone(server, asJSON, res, "The renewal request for "+shown+" failed ("+errText(res.Err)+"); the request is kept: run the command again.", ExitFailure)
+}
+
+// renewDone prints the result: with --json one document on stdout, else
+// the text (on stdout for success, on stderr otherwise).
+func (r *Run) renewDone(server string, asJSON bool, res remoterenewal.Result, text string, code int) error {
+	if asJSON {
+		var url any
+		if res.RequestID != "" {
+			url = renewalPageURL(server, res.RequestID)
+		}
+		doc := jsjson.Object{
+			{Key: "version", Value: float64(1)},
+			{Key: "server", Value: clientctx.DisplayServerValue(server)},
+			{Key: "outcome", Value: res.Outcome},
+			{Key: "requestId", Value: nullIfEmpty(res.RequestID)},
+			{Key: "url", Value: url},
+			{Key: "expiresAt", Value: nullIfEmpty(res.ExpiresAt)},
+			{Key: "credentialExpiresAt", Value: nullIfEmpty(res.CredentialExpiresAt)},
+			{Key: "rule", Value: nullIfEmpty(res.Rule)},
+			{Key: "retryAfter", Value: nullIfEmpty(res.RetryAfter)},
+			{Key: "message", Value: text},
+		}
+		if err := r.printJSON(doc); err != nil {
+			return err
+		}
+		if code == ExitOK {
+			return nil
+		}
+		return ExitWith(code)
+	}
+	if code == ExitOK {
+		return r.println(text)
+	}
+	return Fail(text, code)
+}
+
+// remoteRenewalEnable is `varlatch session remote-renewal enable
+// [--server <url>] [--no-wait] [--json]` (Decision 1).
+func (r *Run) remoteRenewalEnable(args []string) error {
+	parsed, err := strictOptions("session remote-renewal enable", args, OptionSpec{Values: []string{"--server"}, Booleans: []string{"--no-wait", "--json"}}, sessionUsage)
+	if err != nil {
+		return err
+	}
+	if r.Getenv("VARLATCH_TOKEN") != "" {
+		return Fail("varlatch session remote-renewal enable: VARLATCH_TOKEN is set: remote renewal enrolls the stored session only. Nothing was sent.", ExitFailure)
+	}
+	flag, _ := parsed.Value("--server")
+	server, err := r.sessionServer("session remote-renewal enable", flag)
+	if err != nil {
+		return err
+	}
+	asJSON := parsed.Has("--json")
+	m := r.renewalMachine(server)
+	ctx, cancel := context.WithTimeout(context.Background(), renewalContactTimeout)
+	ends, err := m.RetryChainEnds(ctx)
+	cancel()
+	if err != nil {
+		return err
+	}
+	for _, e := range ends {
+		r.sayChainEnd(server, e, "")
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), renewalContactTimeout)
+	res, err := m.Enable(ctx)
+	cancel()
+	var refusal *remoterenewal.EnableRefusal
+	if errors.As(err, &refusal) {
+		code := ExitRenewalRefused
+		if refusal.Reason == remoterenewal.RefuseAlreadyEnrolled {
+			code = ExitOK
+		}
+		return r.enrollDone(server, asJSON, remoterenewal.EnrollResult{Status: refusal.Reason}, refusal.Message, code)
+	}
+	if err != nil {
+		return err
+	}
+	if res.Status == remoterenewal.EnrollmentPending && !parsed.Has("--no-wait") {
+		if !asJSON {
+			_ = r.warn(confirmText(res) + " Waiting for the confirmation…")
+		}
+		res, err = r.waitEnrollment(m, res)
+		if err != nil {
+			return err
+		}
+	}
+	return r.enrollResult(server, asJSON, res)
+}
+
+func confirmText(res remoterenewal.EnrollResult) string {
+	text := "Confirm remote renewal for this machine with a passkey: " + res.ConfirmURL
+	if res.ExpiresAt != "" {
+		text += " (expires " + templateTime(res.ExpiresAt) + ")"
+	}
+	return text + "."
+}
+
+// waitEnrollment polls the staged enrollment until it is settled or
+// expires.
+func (r *Run) waitEnrollment(m *remoterenewal.Machine, res remoterenewal.EnrollResult) (remoterenewal.EnrollResult, error) {
+	deadline := time.Now().Add(renewWaitLimit)
+	if at, err := time.Parse(time.RFC3339Nano, res.ExpiresAt); err == nil {
+		deadline = at.Add(5 * time.Second)
+	}
+	wait := sessionPoll
+	last := res
+	for {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return last, nil
+		}
+		time.Sleep(min(wait, left))
+		ctx, cancel := context.WithTimeout(context.Background(), renewalContactTimeout)
+		next, err := m.PollEnrollment(ctx)
+		cancel()
+		if err != nil {
+			return next, err
+		}
+		if next.ConfirmURL == "" {
+			next.ConfirmURL = last.ConfirmURL
+		}
+		last = next
+		switch next.Status {
+		case remoterenewal.EnrollmentPending, remoterenewal.OutcomeUnreachable, remoterenewal.OutcomeBadProof, remoterenewal.OutcomeError:
+			wait = min(wait*2, sessionPollMax)
+			continue
+		}
+		return next, nil
+	}
+}
+
+func (r *Run) enrollResult(server string, asJSON bool, res remoterenewal.EnrollResult) error {
+	shown := shownServer(server)
+	switch res.Status {
+	case remoterenewal.EnrollmentConfirmed:
+		return r.enrollDone(server, asJSON, res, "Remote renewal is on for this machine's session on "+shown+".", ExitOK)
+	case remoterenewal.EnrollmentPending:
+		return r.enrollDone(server, asJSON, res, confirmText(res), ExitOK)
+	case remoterenewal.EnrollmentCancelled:
+		return r.enrollDone(server, asJSON, res, "The enrollment on "+shown+" was cancelled; nothing is enrolled.", ExitRenewalCancelled)
+	case remoterenewal.EnrollmentExpired:
+		return r.enrollDone(server, asJSON, res, "The enrollment on "+shown+" expired before it was confirmed; run the command again.", ExitRenewalExpired)
+	case remoterenewal.EnrollmentNone:
+		return r.enrollDone(server, asJSON, res, "No enrollment is staged for "+shown+" any more; run the command again.", ExitFailure)
+	case remoterenewal.EnrollmentRefused:
+		return r.enrollDone(server, asJSON, res, "The server refused to enroll this machine on "+shown+ruleText(res.Rule)+errSuffix(res.Err)+".", ExitRenewalRefused)
+	case remoterenewal.OutcomeUnreachable:
+		return r.enrollDone(server, asJSON, res, shown+" cannot be reached ("+errText(res.Err)+"); the enrollment is kept: run the command again.", ExitUnavailable)
+	case remoterenewal.OutcomeBadProof:
+		return r.enrollDone(server, asJSON, res, "The server did not accept this machine's proof ("+errText(res.Err)+"); check this machine's clock.", ExitFailure)
+	}
+	return r.enrollDone(server, asJSON, res, "The enrollment on "+shown+" failed ("+errText(res.Err)+").", ExitFailure)
+}
+
+// errSuffix is a refusal's reason when it has no rule.
+func errSuffix(err error) string {
+	var ce *remoterenewal.CallError
+	if errors.As(err, &ce) && ce.Rule == "" {
+		return " (" + errText(err) + ")"
+	}
+	return ""
+}
+
+func (r *Run) enrollDone(server string, asJSON bool, res remoterenewal.EnrollResult, text string, code int) error {
+	if asJSON {
+		var url any
+		if res.ConfirmURL != "" && res.Status == remoterenewal.EnrollmentPending {
+			url = res.ConfirmURL
+		}
+		doc := jsjson.Object{
+			{Key: "version", Value: float64(1)},
+			{Key: "server", Value: clientctx.DisplayServerValue(server)},
+			{Key: "status", Value: res.Status},
+			{Key: "url", Value: url},
+			{Key: "expiresAt", Value: nullIfEmpty(res.ExpiresAt)},
+			{Key: "rule", Value: nullIfEmpty(res.Rule)},
+			{Key: "message", Value: text},
+		}
+		if err := r.printJSON(doc); err != nil {
+			return err
+		}
+		if code == ExitOK {
+			return nil
+		}
+		return ExitWith(code)
+	}
+	if code == ExitOK {
+		return r.println(text)
+	}
+	return Fail(text, code)
+}
+
+// remoteRenewalDisable is `varlatch session remote-renewal disable
+// [--server <url>]` (Decision 1): the server stops taking requests for the
+// session's chain and closes the pending ones. The key stays, so the
+// machine can still read a status, install an approved renewal and end the
+// chain.
+func (r *Run) remoteRenewalDisable(args []string) error {
+	parsed, err := strictOptions("session remote-renewal disable", args, OptionSpec{Values: []string{"--server"}}, sessionUsage)
+	if err != nil {
+		return err
+	}
+	flag, _ := parsed.Value("--server")
+	server, err := r.sessionServer("session remote-renewal disable", flag)
+	if err != nil {
+		return err
+	}
+	r.beforeContact(server)
+	entry, err := clientctx.LoadCredential(server, r.Env)
+	if err != nil {
+		return err
+	}
+	token := clientctx.EntryToken(entry)
+	id := ""
+	if o, ok := entry.(jsjson.Object); ok {
+		id, _ = o.Value("credentialId").(string)
+	}
+	if token == "" || id == "" {
+		return Fail("No stored credential with a credential id for "+shownServer(server)+": nothing to disable.", ExitFailure)
+	}
+	r.holdSecret(token)
+	ctx, cancel := context.WithTimeout(context.Background(), renewalContactTimeout)
+	defer cancel()
+	m := r.renewalMachine(server)
+	if err := m.API.DisableChain(ctx, token, id); err != nil {
+		switch {
+		case remoterenewal.IsKind(err, remoterenewal.KindTooOld):
+			return Fail(shownServer(server)+" does not support remote renewal: it is older than this CLI.", ExitFailure)
+		case remoterenewal.IsKind(err, remoterenewal.KindUnreachable):
+			return Fail(shownServer(server)+" cannot be reached ("+errText(err)+"); remote renewal is unchanged.", ExitUnavailable)
+		case remoterenewal.IsKind(err, remoterenewal.KindGeneric):
+			return Fail("The stored credential for "+shownServer(server)+" was not accepted; sign in again.", ExitDenied)
+		}
+		return Fail("Remote renewal could not be turned off for "+shownServer(server)+" ("+errText(err)+").", ExitFailure)
+	}
+	return r.println("Remote renewal is off for this machine's session on " + shownServer(server) + "; pending requests are closed.")
+}
+
+// sessionCleanup is `varlatch session cleanup [--json]` (Decision 10):
+// every server's pending chain ends are retried, servers without a store
+// entry included, then one resume pass for each server with a renewal
+// outstanding.
+func (r *Run) sessionCleanup(args []string) error {
+	parsed, err := strictOptions("session cleanup", args, OptionSpec{Booleans: []string{"--json"}}, sessionUsage)
+	if err != nil {
+		return err
+	}
+	servers, err := remoterenewal.Servers(r.Env)
+	if err != nil {
+		return err
+	}
+	asJSON := parsed.Has("--json")
+	report := []any{}
+	left := 0
+	for _, server := range servers {
+		m := r.renewalMachine(server)
+		ctx, cancel := context.WithTimeout(context.Background(), renewalContactTimeout)
+		ends, res, err := m.Contact(ctx)
+		cancel()
+		if err != nil {
+			return err
+		}
+		answers := []any{}
+		for _, e := range ends {
+			answer := e.Answer
+			if answer == "" {
+				answer = "not-ended"
+				left++
+				if remoterenewal.IsKind(e.Err, remoterenewal.KindTooOld) {
+					answer = "too-old"
+				}
+			} else if answer == remoterenewal.EndNotTip {
+				left++
+			}
+			answers = append(answers, jsjson.Object{
+				{Key: "answer", Value: answer},
+				{Key: "liveUntil", Value: nullIfEmpty(e.LastExpiry)},
+			})
+			if !asJSON {
+				r.sayCleanup(server, e)
+			}
+		}
+		if !asJSON {
+			r.sayResumed(server, res)
+		}
+		report = append(report, jsjson.Object{
+			{Key: "server", Value: clientctx.DisplayServerValue(server)},
+			{Key: "chainEnds", Value: answers},
+			{Key: "renewal", Value: nullIfEmpty(res.Outcome)},
+		})
+	}
+	if asJSON {
+		if err := r.printJSON(jsjson.Object{{Key: "version", Value: float64(1)}, {Key: "servers", Value: report}}); err != nil {
+			return err
+		}
+	} else if len(servers) == 0 {
+		if err := r.println("Nothing to clean up: no remote renewal state on this machine."); err != nil {
+			return err
+		}
+	}
+	if left > 0 {
+		return ExitWith(ExitUnavailable)
+	}
+	return nil
+}
+
+// sayCleanup says one chain end's outcome on stdout (ended) or stderr.
+func (r *Run) sayCleanup(server string, e remoterenewal.EndResult) {
+	switch e.Answer {
+	case remoterenewal.EndEnded:
+		_ = r.println(shownServer(server) + ": earlier session and its remote renewals ended.")
+	case remoterenewal.Dropped:
+		_ = r.println(shownServer(server) + ": an earlier sign-out or sign-in did not take effect; its chain stays with the stored session.")
+	default:
+		r.sayChainEnd(server, e, "")
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/apiclient"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/jsval"
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/remoterenewal"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
 )
 
@@ -164,6 +165,8 @@ func loginCommand(r *Run) error {
 		return UsageError("varlatch login: --timeout applies to --wait")
 	}
 	token, _ := login.Value("--token")
+	// How the stored entry is made (ADR-0074 Decision 1).
+	method := remoterenewal.SignInToken
 	if login.Has("--token-stdin") {
 		if token, err = r.readTokenStdin(); err != nil {
 			return err
@@ -206,6 +209,7 @@ func loginCommand(r *Run) error {
 		if token, err = r.issuedToken(issued); err != nil {
 			return err
 		}
+		method = remoterenewal.SignInOIDC
 		if err := r.println("OIDC exchange succeeded (credential expires " + templateTime(jsUndefinedOr(jsval.Get(issued, "expiresAt"))) + ")."); err != nil {
 			return err
 		}
@@ -231,11 +235,12 @@ func loginCommand(r *Run) error {
 		if token, err = r.issuedToken(issued); err != nil {
 			return err
 		}
+		method = remoterenewal.SignInBrowser
 		if err := r.println("Issued CLI credential (expires " + templateTime(jsUndefinedOr(jsval.Get(issued, "expiresAt"))) + ")."); err != nil {
 			return err
 		}
 	}
-	return r.loginWithToken(server, token, issued)
+	return r.loginWithToken(server, token, issued, method)
 }
 
 // issuedToken is an issued credential's token, held as a secret in flight.
@@ -299,7 +304,7 @@ func isJSWhitespace(c rune) bool { return jsval.IsWhitespace(c) }
 // the server the default when none is set, and revokes the credential it
 // replaced, only after the new one is stored: a failed or abandoned login
 // never leaves the person signed out.
-func (r *Run) loginWithToken(serverValue any, token string, issued any) error {
+func (r *Run) loginWithToken(serverValue any, token string, issued any, method string) error {
 	server, err := serverString(serverValue)
 	if err != nil {
 		return err
@@ -313,11 +318,6 @@ func (r *Run) loginWithToken(serverValue any, token string, issued any) error {
 	if _, err := probe.ListOrganizations(ctx); err != nil {
 		return err
 	}
-	previous, err := clientctx.LoadCredential(server, r.Env)
-	if err != nil {
-		return err
-	}
-	replaced := replacedCredential(previous, token, nowMS())
 	// A credential given with --token carries no issuance metadata: its
 	// entry is the token and the time of the sign-in. An issued one names
 	// its expiry and id.
@@ -329,8 +329,15 @@ func (r *Run) loginWithToken(serverValue any, token string, issued any) error {
 			}
 		}
 	}
-	if err := clientctx.SaveCredential(server, entry, r.Env); err != nil {
+	// The one replacement routine (ADR-0074 Decision 5): an enrolled entry
+	// it replaces gets a pending chain end under the same lock hold.
+	signed, err := r.storeSignIn(server, entry, method)
+	if err != nil {
 		return err
+	}
+	var replaced any
+	if !signed.Recorded {
+		replaced = replacedCredential(signed.Previous, token, nowMS())
 	}
 	shownVersion, api, err := r.serverSummary(meta)
 	if err != nil {
@@ -340,6 +347,10 @@ func (r *Run) loginWithToken(serverValue any, token string, issued any) error {
 		return err
 	}
 	r.noteDefaultServer(server)
+	if signed.Recorded {
+		r.endReplacedChain(ctx, server, signed, r.println)
+		return nil
+	}
 	if replaced == nil {
 		return nil
 	}
@@ -463,6 +474,13 @@ func logoutCommand(r *Run) error {
 	if err != nil {
 		return err
 	}
+	if len(stored) == 0 && hasArg(r.Args, "--forget-chain") {
+		// A server whose entry is gone but whose chain end is still
+		// pending (ADR-0074 Decision 10).
+		if flag, ok := flagArg(r.Args, "--server"); ok && flag != "" {
+			return r.forgetChainOnly(flag)
+		}
+	}
 	if len(stored) == 0 {
 		return Fail("No stored credentials.", ExitFailure)
 	}
@@ -507,15 +525,23 @@ func logoutCommand(r *Run) error {
 			}
 		}
 		if targets == nil {
+			if hasArg(r.Args, "--forget-chain") {
+				return r.forgetChainOnly(server)
+			}
 			return Fail("No stored credential for "+shownServer(server), ExitFailure)
 		}
 	}
 	for _, t := range targets {
+		if done, err := r.logoutChain(t); done || err != nil {
+			return err
+		}
 		failure, err := r.revokeStored(t.Server, t.Credential)
 		if err != nil {
 			return err
 		}
-		if _, err := clientctx.DeleteCredential(t.Server, r.Env); err != nil {
+		// Only the entry this logout read (ADR-0074 Decision 5: every store
+		// writer compares and swaps under the CLI lock).
+		if _, err := clientctx.CompareAndSwapCredential(t.Server, clientctx.EntryToken(t.Credential), nil, r.Env); err != nil {
 			return err
 		}
 		if failure == "" {
