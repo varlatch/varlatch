@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package httpserver
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/varlatch/varlatch/go/server/auth"
+	"github.com/varlatch/varlatch/go/server/auth/authtest"
+)
+
+// Remote renewal over HTTP (ADR-0074 slice 1a): the model's main trace,
+// renew, approve, install and activate, through the real handlers, with a
+// browser's passkey and a machine key made at run time; then the chain's
+// end from the machine.
+
+// renewalMachine signs a machine's calls with its key.
+type renewalMachine struct {
+	t     *testing.T
+	s     *Server
+	key   ed25519.PrivateKey
+	pub   string
+	token string
+}
+
+func (m *renewalMachine) send(method, path, query string, body []byte, operation, operationID, token string) *httptest.ResponseRecorder {
+	m.t.Helper()
+	p := auth.Proof{Operation: operation, Method: method, Path: path, OperationID: operationID, Body: body, Timestamp: time.Now().Unix()}
+	sig := ed25519.Sign(m.key, auth.ProofMessage("inst_test", auth.HashToken(token), p))
+	h := map[string]string{
+		"Authorization":          "Bearer " + token,
+		"Varlatch-Renewal-Proof": fmt.Sprintf("v1; t=%d; op=%s; sig=%s", p.Timestamp, operationID, base64.RawURLEncoding.EncodeToString(sig)),
+		"Content-Type":           "application/json",
+		"User-Agent":             "varlatch-cli/0.58.0 (linux; x64)",
+	}
+	target := path
+	if query != "" {
+		target += "?" + query
+	}
+	return do(m.s, method, target, string(body), h)
+}
+
+func jsonOf(t *testing.T, w *httptest.ResponseRecorder, want int) map[string]any {
+	t.Helper()
+	if w.Code != want {
+		t.Fatalf("want %d, got %d %s", want, w.Code, w.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatalf("%s: %v", w.Body.String(), err)
+	}
+	return out
+}
+
+func randomOperationID(t *testing.T) string {
+	b := make([]byte, 18)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func TestRemoteRenewalOverHTTP(t *testing.T) {
+	s, ta := browserServer(t, browserOrigin)
+	b := newBrowser(t, s, browserOrigin)
+	// A person with a trusted passkey (the bootstrap enrollment), signed in.
+	g, err := ta.svc.IssueBootstrapGrant(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var creation struct{ PublicKey auth.CreationOptions }
+	decodeInto(t, b.post("/auth/passkey/registration/options", map[string]any{"token": g.Token}), &creation)
+	key := authtest.New(t)
+	decodeInto(t, b.post("/auth/passkey/registration", map[string]any{"response": json.RawMessage(key.Register(t, creation.PublicKey, b.origin)), "name": "Phone"}), &struct{}{})
+	bearer := func() string {
+		var out struct{ Token string }
+		decodeInto(t, b.post("/auth/varlatch-token", nil), &out)
+		return out.Token
+	}
+	dash := map[string]string{"Authorization": "Bearer " + bearer(), "Content-Type": "application/json"}
+	assert := func(path string, body string) string {
+		t.Helper()
+		var opts struct{ PublicKey auth.RequestOptions }
+		w := do(s, "POST", path, body, dash)
+		if w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: not no-store", path)
+		}
+		decodeInto(t, w, &opts)
+		if opts.PublicKey.UserVerification != "required" {
+			t.Fatalf("%s: user verification %q", path, opts.PublicKey.UserVerification)
+		}
+		raw, _ := json.Marshal(map[string]any{"assertion": json.RawMessage(key.Assert(t, opts.PublicKey, b.origin))})
+		return string(raw)
+	}
+
+	// The machine's CLI session, by the dashboard's hand-off.
+	cli := jsonOf(t, do(s, "POST", "/v1/me/credentials/cli", `{"ttlSeconds":7200}`, map[string]string{
+		"Authorization": "Bearer " + bearer(), "Content-Type": "application/json", "User-Agent": "varlatch-cli/0.58.0 (linux; x64)",
+	}), 201)
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	m := &renewalMachine{t: t, s: s, key: priv, pub: base64.RawURLEncoding.EncodeToString(pub), token: cli["token"].(string)}
+
+	// Enroll: the machine proposes its key; the person confirms.
+	eop := randomOperationID(t)
+	ebody := fmt.Appendf(nil, `{"operation_id":%q,"public_key":%q}`, eop, m.pub)
+	w := m.send("POST", "/v1/auth/renewal-enrollments", "", ebody, auth.ProofEnrollmentCreate, eop, m.token)
+	en := jsonOf(t, w, 201)
+	if w.Header().Get("Cache-Control") != "no-store" || en["status"] != "pending" || !strings.HasPrefix(en["confirmUrl"].(string), browserOrigin+"/me/renewal-enrollments/") {
+		t.Fatalf("enrollment %v", en)
+	}
+	enrollment := en["id"].(string)
+	if again := jsonOf(t, m.send("POST", "/v1/auth/renewal-enrollments", "", ebody, auth.ProofEnrollmentCreate, eop, m.token), 200); again["id"] != enrollment {
+		t.Fatalf("resend %v", again)
+	}
+	page := jsonOf(t, do(s, "GET", "/v1/me/renewal-enrollments/"+enrollment, "", dash), 200)
+	if page["machine"] == nil || page["blocked"] != false {
+		t.Fatalf("enrollment page %v", page)
+	}
+	confirmed := jsonOf(t, do(s, "POST", "/v1/me/renewal-enrollments/"+enrollment+"/confirm", assert("/v1/me/renewal-enrollments/"+enrollment+"/options", ""), dash), 200)
+	if confirmed["status"] != "confirmed" || confirmed["chainId"] == nil {
+		t.Fatalf("confirmed %v", confirmed)
+	}
+	if st := jsonOf(t, m.send("GET", "/v1/auth/renewal-enrollments", "operation_id="+eop, nil, auth.ProofEnrollmentStatus, eop, m.token), 200); st["status"] != "confirmed" {
+		t.Fatalf("enrollment status %v", st)
+	}
+
+	// Renew: the machine asks with a candidate it made.
+	candidate := auth.GenerateToken(auth.KindCLI)
+	op := randomOperationID(t)
+	rbody := fmt.Appendf(nil, `{"operation_id":%q,"candidate_hash":%q}`, op, auth.HashToken(candidate))
+	w = m.send("POST", "/v1/auth/renewals", "", rbody, auth.ProofRenewalCreate, op, m.token)
+	req := jsonOf(t, w, 201)
+	if req["status"] != "pending" || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), auth.HashToken(candidate)) {
+		t.Fatalf("request %s", w.Body.String())
+	}
+	id := req["id"].(string)
+	list := jsonOf(t, do(s, "GET", "/v1/me/renewals", "", dash), 200)
+	if items := list["items"].([]any); len(items) != 1 || items[0].(map[string]any)["id"] != id {
+		t.Fatalf("pending list %v", list)
+	}
+	// The dashboard's pages take its session bearer, not the CLI's.
+	if w := do(s, "GET", "/v1/me/renewals/"+id, "", map[string]string{"Authorization": "Bearer " + m.token}); w.Code != 403 {
+		t.Fatalf("page with a CLI bearer: %d", w.Code)
+	}
+	rp := jsonOf(t, do(s, "GET", "/v1/me/renewals/"+id, "", dash), 200)
+	quote, version := rp["quotedExpiresAt"].(string), rp["settingsVersion"].(float64)
+	options := fmt.Sprintf(`{"quotedExpiresAt":%q,"settingsVersion":%d}`, quote, int(version))
+	approved := jsonOf(t, do(s, "POST", "/v1/me/renewals/"+id+"/approve", assert("/v1/me/renewals/"+id+"/options", options), dash), 200)
+	request := approved["request"].(map[string]any)
+	if request["status"] != "approved" || request["credential"].(map[string]any)["expiresAt"] != quote {
+		t.Fatalf("approved %v", approved)
+	}
+	st := jsonOf(t, m.send("GET", "/v1/auth/renewals", "operation_id="+op, nil, auth.ProofRenewalStatus, op, m.token), 200)
+	if st["status"] != "approved" || st["credential"].(map[string]any)["activated"] != false {
+		t.Fatalf("status %v", st)
+	}
+
+	// Install: the first use activates; the source is superseded.
+	if w := do(s, "GET", "/v1/me", "", map[string]string{"Authorization": "Bearer " + candidate}); w.Code != 200 {
+		t.Fatalf("first use %d %s", w.Code, w.Body.String())
+	}
+	st = jsonOf(t, m.send("GET", "/v1/auth/renewals", "operation_id="+op, nil, auth.ProofRenewalStatus, op, candidate), 200)
+	if st["status"] != "approved" || st["credential"].(map[string]any)["activated"] != true {
+		t.Fatalf("status by the new credential %v", st)
+	}
+	if w := do(s, "GET", "/v1/me", "", map[string]string{"Authorization": "Bearer " + m.token}); w.Code != 401 {
+		t.Fatalf("superseded source %d", w.Code)
+	}
+	creds := do(s, "GET", "/v1/me/credentials", "", dash)
+	if !strings.Contains(creds.Body.String(), `"remoteRenewal":{"chainId":"`+confirmed["chainId"].(string)+`"`) {
+		t.Fatalf("credentials %s", creds.Body.String())
+	}
+
+	// Proof failures, and the generic refusal of an unknown bearer.
+	_, wrong, _ := ed25519.GenerateKey(rand.Reader)
+	bad := &renewalMachine{t: t, s: s, key: wrong, token: candidate}
+	nop := randomOperationID(t)
+	nbody := fmt.Appendf(nil, `{"operation_id":%q,"candidate_hash":%q}`, nop, auth.HashToken(auth.GenerateToken(auth.KindCLI)))
+	w = bad.send("POST", "/v1/auth/renewals", "", nbody, auth.ProofRenewalCreate, nop, candidate)
+	if e := decode(t, w); w.Code != 403 || e.Error.Details["reason"] != "bad-proof" || e.Error.Details["proof"] != "signature" {
+		t.Fatalf("wrong key: %d %s", w.Code, w.Body.String())
+	}
+	w = m.send("POST", "/v1/auth/renewals", "", nbody, auth.ProofRenewalCreate, nop, auth.GenerateToken(auth.KindCLI))
+	if e := decode(t, w); w.Code != 401 || e.Error.Code != "INVALID_CREDENTIAL" {
+		t.Fatalf("unknown bearer: %d %s", w.Code, w.Body.String())
+	}
+	if w := do(s, "POST", "/v1/auth/renewals", string(nbody), map[string]string{"Content-Type": "application/json"}); w.Code != 401 {
+		t.Fatalf("no bearer: %d", w.Code)
+	}
+	// The renewed credential asks for the next renewal; a second request
+	// while that one waits is refused with the rule pending.
+	w = m.send("POST", "/v1/auth/renewals", "", nbody, auth.ProofRenewalCreate, nop, candidate)
+	if w.Code != 201 {
+		t.Fatalf("next renewal %d %s", w.Code, w.Body.String())
+	}
+	pop := randomOperationID(t)
+	pbody := fmt.Appendf(nil, `{"operation_id":%q,"candidate_hash":%q}`, pop, auth.HashToken(auth.GenerateToken(auth.KindCLI)))
+	w = m.send("POST", "/v1/auth/renewals", "", pbody, auth.ProofRenewalCreate, pop, candidate)
+	if e := decode(t, w); w.Code != 403 || e.Error.Details["rule"] != "pending" {
+		t.Fatalf("pending rule: %d %s", w.Code, w.Body.String())
+	}
+	// Deny, then the cooldown answers 429 with Retry-After.
+	next := jsonOf(t, do(s, "GET", "/v1/me/renewals", "", dash), 200)["items"].([]any)[0].(map[string]any)["id"].(string)
+	jsonOf(t, do(s, "POST", "/v1/me/renewals/"+next+"/deny", "", dash), 200)
+	w = m.send("POST", "/v1/auth/renewals", "", pbody, auth.ProofRenewalCreate, pop, candidate)
+	if e := decode(t, w); w.Code != 429 || e.Error.Code != "RATE_LIMITED" || e.Error.Details["rule"] != "cooldown" {
+		t.Fatalf("cooldown: %d %s", w.Code, w.Body.String())
+	}
+	if ra, err := strconv.Atoi(w.Header().Get("Retry-After")); err != nil || ra < 3500 || ra > 3600 {
+		t.Fatalf("Retry-After %q", w.Header().Get("Retry-After"))
+	}
+
+	// The machine ends the chain with its tip.
+	end := jsonOf(t, do(s, "POST", "/v1/auth/renewal-chains/end", `{"tokens":["`+m.token+`"]}`, map[string]string{
+		"Authorization": "Bearer " + candidate, "Content-Type": "application/json",
+	}), 200)
+	if end["status"] != "ended" {
+		t.Fatalf("end %v", end)
+	}
+	if w := do(s, "GET", "/v1/me", "", map[string]string{"Authorization": "Bearer " + candidate}); w.Code != 401 {
+		t.Fatalf("after the end %d", w.Code)
+	}
+	if n := countRows(t, ta, `SELECT count(*) FROM credentials WHERE chain_id = ? AND revoked_at IS NULL`, confirmed["chainId"]); n != 0 {
+		t.Fatalf("%d live credentials after the end", n)
+	}
+}

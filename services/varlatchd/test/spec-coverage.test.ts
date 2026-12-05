@@ -31,8 +31,10 @@ const UNSPECCED = new Set([
  * web app (installation.upgrade, ADR-0065), and per-project caller
  * permissions (projects.permissions, ADR-0068). Moving an existing app in
  * (moves, and the import allowances that let a member start one) is the Go
- * server's alone too; no client asks this server for it. So is a person's
- * notification URL (account.notification-url).
+ * server's alone too; no client asks this server for it. So are a person's
+ * notification URL (account.notification-url) and remote renewal
+ * (ADR-0074): the machine's enrollment, request and chain end, the
+ * person's approval pages, and the installation's settings.
  */
 const GO_ONLY = [
   "/v1/organizations/:org/projects/:project/environments/:environment/oauth-connections",
@@ -44,6 +46,13 @@ const GO_ONLY = [
   "/v1/organizations/:org/projects/:project/import-allowances",
   "/v1/organizations/:org/platform-connections/:connection/import-allowances",
   "/v1/me/notification-url",
+  "/v1/auth/renewal-enrollments",
+  "/v1/auth/renewals",
+  "/v1/auth/renewal-chains",
+  "/v1/me/renewals",
+  "/v1/me/renewal-enrollments",
+  "/v1/me/credentials/:credential/remote-renewal",
+  "/v1/installation/remote-renewal",
 ];
 const goOnly = (path: string) => GO_ONLY.some((p) => path === p || path.startsWith(`${p}/`));
 

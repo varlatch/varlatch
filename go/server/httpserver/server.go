@@ -347,6 +347,12 @@ var BuiltOperations = []string{
 	// Step 4.10a: the GitHub App, its registration and import (githubapp.go).
 	getGitHubAppPattern, removeGitHubAppPattern, startRegistrationPattern, completeRegistrationPattern,
 	attachRegistrationPattern, discardRegistrationPattern, importGitHubAppPattern, rotateGitHubAppKeyPattern, listInstallationsPattern,
+	// ADR-0074 slice 1a: remote renewal (renewal.go).
+	createRenewalEnrollmentPattern, renewalEnrollmentStatusPattern, cancelRenewalEnrollmentPattern,
+	createRenewalPattern, renewalStatusPattern, cancelRenewalPattern, endRenewalChainsPattern,
+	listMyRenewalsPattern, getMyRenewalPattern, startRenewalApprovalPattern, approveRenewalPattern, denyRenewalPattern,
+	getMyRenewalEnrollmentPattern, startEnrollmentConfirmPattern, confirmRenewalEnrollmentPattern,
+	disableRemoteRenewalPattern, getRemoteRenewalSettingsPattern, changeRemoteRenewalSettingPattern,
 }
 
 // Server is the handler.
@@ -825,6 +831,11 @@ func authenticates(method, p string) bool {
 		return false
 	}
 	if method == http.MethodPost && (p == "/v1/oidc/token" || p == "/v1/auth/device" || p == "/v1/auth/device/token" || optionalBearer["POST "+p]) {
+		return false
+	}
+	// Remote renewal's machine routes resolve their bearer themselves, in
+	// any state, with a machine proof (renewal.go).
+	if machineRenewalRoute(method, p) {
 		return false
 	}
 	return true

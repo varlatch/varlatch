@@ -20,8 +20,8 @@ import (
 // or 14 still opens it: it never writes the new operation or the table.
 func TestVersion15AddsImportAllowancesRollbackSafe(t *testing.T) {
 	ctx := context.Background()
-	if !RollbackSafeFrom(13) || !RollbackSafeFrom(14) {
-		t.Fatalf("schema %d (compatible from %d) is not rollback-safe from 13 and 14", SchemaVersion, CompatibleFrom)
+	if releaseSteps[13].To != 15 || releaseSteps[13].CompatibleFrom != 13 || releaseSteps[14].CompatibleFrom != 13 {
+		t.Fatal("schemas 15 and 16 are not rollback-safe from 13")
 	}
 	older := openFile(t, filepath.Join(t.TempDir(), "v14.db"))
 	defer older.Close()
@@ -46,11 +46,11 @@ func TestVersion15AddsImportAllowancesRollbackSafe(t *testing.T) {
 		t.Fatal("version 14 has sync_import_allowances")
 	}
 
-	up, err := UpgradeIfRollbackSafe(ctx, older, testRelease)
-	if err != nil || !up.Changed || up.From != 14 || up.To != SchemaVersion || up.CompatibleFrom != 13 {
-		t.Fatalf("UpgradeIfRollbackSafe = %+v, %v", up, err)
+	up, err := upgradeAsReleased(ctx, older, 16)
+	if err != nil || !up.Changed || up.From != 14 || up.To != 16 || up.CompatibleFrom != 13 {
+		t.Fatalf("schema 16's rollback-safe upgrade = %+v, %v", up, err)
 	}
-	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
+	if changes, err := schemadiff.Diff(ctx, schemaOf(t, newAt(t, v16Marker)), schemaOf(t, older)); err != nil || len(changes) != 0 {
 		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
 	}
 	if changes, err := schemadiff.Diff(ctx, schemaBefore(t, v14Marker), schemaBefore(t, v15Marker)); err != nil || schemadiff.Breaks(changes) {

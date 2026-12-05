@@ -1,0 +1,634 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package httpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/varlatch/varlatch/go/server/api"
+	"github.com/varlatch/varlatch/go/server/auth"
+	"github.com/varlatch/varlatch/go/server/domainerr"
+	"github.com/varlatch/varlatch/go/server/jsvalue"
+)
+
+// Remote renewal (ADR-0074), varlatchd only. The machine's routes under
+// /v1/auth/renewal* resolve their bearer themselves, in any state, and
+// check a machine proof (auth.MachineCall): the middleware does not
+// authenticate them, and they read their own body and query, which the
+// proof covers. The person's routes under /v1/me take the dashboard's
+// session bearer. Every answer is no-store.
+
+const (
+	createRenewalEnrollmentPattern    = "POST /v1/auth/renewal-enrollments"
+	renewalEnrollmentStatusPattern    = "GET /v1/auth/renewal-enrollments"
+	cancelRenewalEnrollmentPattern    = "POST /v1/auth/renewal-enrollments/cancel"
+	createRenewalPattern              = "POST /v1/auth/renewals"
+	renewalStatusPattern              = "GET /v1/auth/renewals"
+	cancelRenewalPattern              = "DELETE /v1/auth/renewals/{renewal}"
+	endRenewalChainsPattern           = "POST /v1/auth/renewal-chains/end"
+	listMyRenewalsPattern             = "GET /v1/me/renewals"
+	getMyRenewalPattern               = "GET /v1/me/renewals/{renewal}"
+	startRenewalApprovalPattern       = "POST /v1/me/renewals/{renewal}/options"
+	approveRenewalPattern             = "POST /v1/me/renewals/{renewal}/approve"
+	denyRenewalPattern                = "POST /v1/me/renewals/{renewal}/deny"
+	getMyRenewalEnrollmentPattern     = "GET /v1/me/renewal-enrollments/{enrollment}"
+	startEnrollmentConfirmPattern     = "POST /v1/me/renewal-enrollments/{enrollment}/options"
+	confirmRenewalEnrollmentPattern   = "POST /v1/me/renewal-enrollments/{enrollment}/confirm"
+	disableRemoteRenewalPattern       = "POST /v1/me/credentials/{credential}/remote-renewal/disable"
+	getRemoteRenewalSettingsPattern   = "GET /v1/installation/remote-renewal"
+	changeRemoteRenewalSettingPattern = "PUT /v1/installation/remote-renewal"
+)
+
+// renewalOperations are the remote renewal operations, all no-store.
+var renewalOperations = []string{
+	createRenewalEnrollmentPattern, renewalEnrollmentStatusPattern, cancelRenewalEnrollmentPattern,
+	createRenewalPattern, renewalStatusPattern, cancelRenewalPattern, endRenewalChainsPattern,
+	listMyRenewalsPattern, getMyRenewalPattern, startRenewalApprovalPattern, approveRenewalPattern, denyRenewalPattern,
+	getMyRenewalEnrollmentPattern, startEnrollmentConfirmPattern, confirmRenewalEnrollmentPattern,
+	disableRemoteRenewalPattern, getRemoteRenewalSettingsPattern, changeRemoteRenewalSettingPattern,
+}
+
+// machineRenewalPatterns resolve their bearer themselves (authenticates).
+var machineRenewalPatterns = []string{
+	createRenewalEnrollmentPattern, renewalEnrollmentStatusPattern, cancelRenewalEnrollmentPattern,
+	createRenewalPattern, renewalStatusPattern, cancelRenewalPattern, endRenewalChainsPattern,
+}
+
+func init() {
+	for _, p := range renewalOperations {
+		noStore[p] = true
+	}
+	for _, p := range machineRenewalPatterns {
+		readsItself[p] = true
+	}
+	boundQuery[renewalEnrollmentStatusPattern] = "operation_id=_"
+	boundQuery[renewalStatusPattern] = "operation_id=_"
+}
+
+// machineRenewalRoute is whether method and path are one of the machine's
+// remote renewal routes, which the middleware does not authenticate.
+func machineRenewalRoute(method, p string) bool {
+	switch {
+	case method == http.MethodPost && (p == "/v1/auth/renewal-enrollments" || p == "/v1/auth/renewal-enrollments/cancel" ||
+		p == "/v1/auth/renewals" || p == "/v1/auth/renewal-chains/end"):
+		return true
+	case method == http.MethodGet && (p == "/v1/auth/renewal-enrollments" || p == "/v1/auth/renewals"):
+		return true
+	case method == http.MethodDelete && strings.HasPrefix(p, "/v1/auth/renewals/"):
+		rest := strings.TrimPrefix(p, "/v1/auth/renewals/")
+		return rest != "" && !strings.Contains(rest, "/")
+	}
+	return false
+}
+
+func (r reply) VisitCreateRenewalEnrollmentResponse(w http.ResponseWriter) error { return r.visit(w) }
+func (r reply) VisitGetRenewalEnrollmentStatusResponse(w http.ResponseWriter) error {
+	return r.visit(w)
+}
+func (r reply) VisitCancelRenewalEnrollmentResponse(w http.ResponseWriter) error { return r.visit(w) }
+func (r reply) VisitCreateRenewalResponse(w http.ResponseWriter) error           { return r.visit(w) }
+func (r reply) VisitGetRenewalStatusResponse(w http.ResponseWriter) error        { return r.visit(w) }
+func (r reply) VisitCancelRenewalResponse(w http.ResponseWriter) error           { return r.visit(w) }
+func (r reply) VisitEndRenewalChainsResponse(w http.ResponseWriter) error        { return r.visit(w) }
+func (r reply) VisitListMyRenewalsResponse(w http.ResponseWriter) error          { return r.visit(w) }
+func (r reply) VisitGetMyRenewalResponse(w http.ResponseWriter) error            { return r.visit(w) }
+func (r reply) VisitStartRenewalApprovalResponse(w http.ResponseWriter) error    { return r.visit(w) }
+func (r reply) VisitApproveRenewalResponse(w http.ResponseWriter) error          { return r.visit(w) }
+func (r reply) VisitDenyRenewalResponse(w http.ResponseWriter) error             { return r.visit(w) }
+func (r reply) VisitGetMyRenewalEnrollmentResponse(w http.ResponseWriter) error  { return r.visit(w) }
+func (r reply) VisitStartRenewalEnrollmentConfirmationResponse(w http.ResponseWriter) error {
+	return r.visit(w)
+}
+func (r reply) VisitConfirmRenewalEnrollmentResponse(w http.ResponseWriter) error { return r.visit(w) }
+func (r reply) VisitDisableMyCredentialRemoteRenewalResponse(w http.ResponseWriter) error {
+	return r.visit(w)
+}
+func (r reply) VisitGetRemoteRenewalSettingsResponse(w http.ResponseWriter) error { return r.visit(w) }
+func (r reply) VisitChangeRemoteRenewalSettingsResponse(w http.ResponseWriter) error {
+	return r.visit(w)
+}
+
+func (o *operations) renewalAvailable() error {
+	if o.s.opts.Auth == nil {
+		return domainerr.NotFound("Remote renewal")
+	}
+	return nil
+}
+
+// machineBody decodes a machine route's body as sent; VALIDATION_FAILED
+// when it is not a JSON object of the expected members.
+func machineBody(raw []byte, out any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(out); err != nil {
+		return validation("body: must be a JSON object of the documented members")
+	}
+	return nil
+}
+
+// machineCall is a machine route's bearer and proof. A missing bearer is
+// the generic refusal; a missing or malformed proof is one that does not
+// verify, answered as bad-proof for a bearer the server knows.
+func machineCall(ctx context.Context, operation string) (auth.MachineCall, error) {
+	r := httpRequestOf(ctx)
+	header := headerValue(r, "Authorization")
+	if !strings.HasPrefix(header, "Bearer ") {
+		return auth.MachineCall{}, domainerr.New("AUTHENTICATION_REQUIRED", "Provide a Varlatch bearer credential")
+	}
+	raw := rawOf(ctx)
+	call := auth.MachineCall{
+		Token: strings.TrimSpace(strings.TrimPrefix(header, "Bearer ")),
+		Proof: auth.Proof{Operation: operation, Method: r.Method, Path: r.URL.Path, Body: raw.body},
+		Peer:  devicePeer(ctx), UserAgent: userAgentOf(ctx), RequestID: requestIDOf(r),
+	}
+	if t, op, sig, ok := auth.ParseProofHeader(headerValue(r, "Varlatch-Renewal-Proof")); ok {
+		call.Proof.Timestamp, call.Proof.OperationID, call.Proof.Signature = t, op, sig
+	}
+	return call, nil
+}
+
+// operationIDMatches refuses a body or query operation id other than the
+// proof's.
+func operationIDMatches(call auth.MachineCall, operationID string) error {
+	if call.Proof.OperationID != "" && call.Proof.OperationID != operationID {
+		return validation("operation_id: must be the operation id the proof signs")
+	}
+	return nil
+}
+
+func validOperationID(id string) error {
+	if n := len(id); n < 16 || n > 128 || strings.Trim(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != "" {
+		return validation("operation_id: must be 16 to 128 base64url characters")
+	}
+	return nil
+}
+
+// renewalError adds Retry-After to a cooldown or quota refusal.
+func renewalError(err error) error {
+	var refusal *auth.RenewalRefusal
+	if errors.As(err, &refusal) && refusal.RetryAfter != 0 {
+		seconds := max(int64(time.Until(time.UnixMicro(refusal.RetryAfter)).Seconds()), 1)
+		return &headerError{headers: retryAfter(seconds), err: refusal.Domain()}
+	}
+	if errors.As(err, &refusal) {
+		return refusal.Domain()
+	}
+	return err
+}
+
+func (s *Server) confirmURL(enrollmentID string) any {
+	if s.opts.PublicURL == nil {
+		return nil
+	}
+	u := *s.opts.PublicURL
+	return strings.TrimRight(u.String(), "/") + "/me/renewal-enrollments/" + enrollmentID
+}
+
+func (s *Server) enrollmentJS(e auth.RenewalEnrollment) jsvalue.Object {
+	if e.Status == auth.EnrollmentUnknown {
+		return jsvalue.Object{{Key: "status", Value: e.Status}}
+	}
+	return jsvalue.Object{
+		{Key: "id", Value: e.ID}, {Key: "credentialId", Value: e.CredentialID}, {Key: "status", Value: e.Status},
+		{Key: "keyFingerprint", Value: auth.KeyFingerprint(e.PublicKey)}, {Key: "createdAt", Value: iso(e.CreatedAt)},
+		{Key: "expiresAt", Value: iso(e.ExpiresAt)}, {Key: "chainId", Value: orNull(e.ChainID, id[string])},
+		{Key: "confirmUrl", Value: s.confirmURL(e.ID)},
+	}
+}
+
+func renewalStateJS(st auth.RenewalState) jsvalue.Object {
+	out := jsvalue.Object{{Key: "status", Value: st.Status}}
+	if st.Status == auth.RenewalUnknown {
+		if st.CanAsk != nil {
+			out = append(out, jsvalue.Member{Key: "canAsk", Value: *st.CanAsk})
+		}
+		return out
+	}
+	out = append(out,
+		jsvalue.Member{Key: "id", Value: st.RequestID}, jsvalue.Member{Key: "requestedAt", Value: iso(st.RequestedAt)},
+		jsvalue.Member{Key: "expiresAt", Value: iso(st.ExpiresAt)},
+	)
+	if st.EstimateExpiresAt != 0 {
+		out = append(out, jsvalue.Member{Key: "estimateExpiresAt", Value: iso(st.EstimateExpiresAt)})
+	}
+	var rule any
+	if st.Rule != "" {
+		rule = st.Rule
+	}
+	out = append(out, jsvalue.Member{Key: "rule", Value: rule})
+	if c := st.Credential; c != nil {
+		out = append(out, jsvalue.Member{Key: "credential", Value: jsvalue.Object{
+			{Key: "id", Value: c.ID}, {Key: "issuedAt", Value: iso(c.IssuedAt)}, {Key: "expiresAt", Value: iso(c.ExpiresAt)},
+			{Key: "activated", Value: c.Activated}, {Key: "expired", Value: c.Expired},
+		}})
+	}
+	return out
+}
+
+func renewalPageJS(p auth.RenewalPage) jsvalue.Object {
+	return jsvalue.Object{
+		{Key: "request", Value: renewalStateJS(p.State)}, {Key: "machine", Value: p.Machine},
+		{Key: "client", Value: orNull(p.Client, id[string])}, {Key: "email", Value: orNull(p.Email, id[string])},
+		{Key: "dashboardUrl", Value: orNull(p.DashboardURL, id[string])}, {Key: "sourceExpiresAt", Value: iso(p.SourceExpiresAt)},
+		{Key: "requesterIp", Value: orNull(p.RequesterIP, id[string])},
+		{Key: "requesterUserAgent", Value: orNull(p.RequesterUserAgent, id[string])},
+		{Key: "quotedExpiresAt", Value: iso(p.QuotedExpiresAt)}, {Key: "settingsVersion", Value: p.SettingsVersion},
+		{Key: "chainEndsAt", Value: iso(p.ChainEndsAt)}, {Key: "shortensSource", Value: p.ShortensSource}, {Key: "capped", Value: p.Capped},
+	}
+}
+
+func settingsJS(st auth.RenewalSettings) jsvalue.Object {
+	return jsvalue.Object{
+		{Key: "mode", Value: st.Mode}, {Key: "lengthSeconds", Value: st.LengthSeconds},
+		{Key: "chainMaxAgeSeconds", Value: st.ChainMaxAgeSeconds}, {Key: "version", Value: st.Version},
+	}
+}
+
+// CreateRenewalEnrollment is POST /v1/auth/renewal-enrollments.
+func (o *operations) CreateRenewalEnrollment(ctx context.Context, _ api.CreateRenewalEnrollmentRequestObject) (api.CreateRenewalEnrollmentResponseObject, error) {
+	if err := o.renewalAvailable(); err != nil {
+		return nil, err
+	}
+	call, err := machineCall(ctx, auth.ProofEnrollmentCreate)
+	if err != nil {
+		return nil, err
+	}
+	var body struct {
+		OperationID string `json:"operation_id"`
+		PublicKey   string `json:"public_key"`
+	}
+	if err := machineBody(call.Proof.Body, &body); err != nil {
+		return nil, err
+	}
+	if err := validOperationID(body.OperationID); err != nil {
+		return nil, err
+	}
+	if err := operationIDMatches(call, body.OperationID); err != nil {
+		return nil, err
+	}
+	e, created, err := o.s.opts.Auth.CreateEnrollment(ctx, call, body.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	return reply{status: status, body: o.s.enrollmentJS(e)}, nil
+}
+
+// GetRenewalEnrollmentStatus is GET /v1/auth/renewal-enrollments.
+func (o *operations) GetRenewalEnrollmentStatus(ctx context.Context, _ api.GetRenewalEnrollmentStatusRequestObject) (api.GetRenewalEnrollmentStatusResponseObject, error) {
+	if err := o.renewalAvailable(); err != nil {
+		return nil, err
+	}
+	call, err := machineCall(ctx, auth.ProofEnrollmentStatus)
+	if err != nil {
+		return nil, err
+	}
+	opID := rawOf(ctx).query.Get("operation_id")
+	if err := validOperationID(opID); err != nil {
+		return nil, err
+	}
+	if err := operationIDMatches(call, opID); err != nil {
+		return nil, err
+	}
+	e, err := o.s.opts.Auth.EnrollmentStatus(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	return ok(o.s.enrollmentJS(e)), nil
+}
+
+// CancelRenewalEnrollment is POST /v1/auth/renewal-enrollments/cancel.
+func (o *operations) CancelRenewalEnrollment(ctx context.Context, _ api.CancelRenewalEnrollmentRequestObject) (api.CancelRenewalEnrollmentResponseObject, error) {
+	if err := o.renewalAvailable(); err != nil {
+		return nil, err
+	}
+	call, err := machineCall(ctx, auth.ProofEnrollmentCancel)
+	if err != nil {
+		return nil, err
+	}
+	var body struct {
+		OperationID string `json:"operation_id"`
+	}
+	if err := machineBody(call.Proof.Body, &body); err != nil {
+		return nil, err
+	}
+	if err := validOperationID(body.OperationID); err != nil {
+		return nil, err
+	}
+	if err := operationIDMatches(call, body.OperationID); err != nil {
+		return nil, err
+	}
+	e, err := o.s.opts.Auth.CancelEnrollment(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	return ok(o.s.enrollmentJS(e)), nil
+}
+
+// CreateRenewal is POST /v1/auth/renewals.
+func (o *operations) CreateRenewal(ctx context.Context, _ api.CreateRenewalRequestObject) (api.CreateRenewalResponseObject, error) {
+	if err := o.renewalAvailable(); err != nil {
+		return nil, err
+	}
+	call, err := machineCall(ctx, auth.ProofRenewalCreate)
+	if err != nil {
+		return nil, err
+	}
+	var body struct {
+		OperationID   string `json:"operation_id"`
+		CandidateHash string `json:"candidate_hash"`
+	}
+	if err := machineBody(call.Proof.Body, &body); err != nil {
+		return nil, err
+	}
+	if err := validOperationID(body.OperationID); err != nil {
+		return nil, err
+	}
+	if err := operationIDMatches(call, body.OperationID); err != nil {
+		return nil, err
+	}
+	st, created, err := o.s.opts.Auth.CreateRenewal(ctx, call, body.CandidateHash)
+	if err != nil {
+		return nil, renewalError(err)
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	return reply{status: status, body: renewalStateJS(st)}, nil
+}
+
+// GetRenewalStatus is GET /v1/auth/renewals.
+func (o *operations) GetRenewalStatus(ctx context.Context, _ api.GetRenewalStatusRequestObject) (api.GetRenewalStatusResponseObject, error) {
+	if err := o.renewalAvailable(); err != nil {
+		return nil, err
+	}
+	call, err := machineCall(ctx, auth.ProofRenewalStatus)
+	if err != nil {
+		return nil, err
+	}
+	opID := rawOf(ctx).query.Get("operation_id")
+	if err := validOperationID(opID); err != nil {
+		return nil, err
+	}
+	if err := operationIDMatches(call, opID); err != nil {
+		return nil, err
+	}
+	st, err := o.s.opts.Auth.RenewalStatus(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	return ok(renewalStateJS(st)), nil
+}
+
+// CancelRenewal is DELETE /v1/auth/renewals/{renewal}.
+func (o *operations) CancelRenewal(ctx context.Context, req api.CancelRenewalRequestObject) (api.CancelRenewalResponseObject, error) {
+	if err := o.renewalAvailable(); err != nil {
+		return nil, err
+	}
+	call, err := machineCall(ctx, auth.ProofRenewalCancel)
+	if err != nil {
+		return nil, err
+	}
+	st, err := o.s.opts.Auth.CancelRenewal(ctx, call, req.Renewal)
+	if err != nil {
+		return nil, err
+	}
+	return ok(renewalStateJS(st)), nil
+}
+
+// EndRenewalChains is POST /v1/auth/renewal-chains/end: bearers only, no
+// proof.
+func (o *operations) EndRenewalChains(ctx context.Context, _ api.EndRenewalChainsRequestObject) (api.EndRenewalChainsResponseObject, error) {
+	if err := o.renewalAvailable(); err != nil {
+		return nil, err
+	}
+	call, err := machineCall(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	var body struct {
+		Tokens []string `json:"tokens"`
+	}
+	if len(bytes.TrimSpace(call.Proof.Body)) > 0 {
+		if err := machineBody(call.Proof.Body, &body); err != nil {
+			return nil, err
+		}
+	}
+	if len(body.Tokens) > 8 {
+		return nil, validation("tokens: at most 8")
+	}
+	for _, t := range body.Tokens {
+		if len(t) > 512 {
+			return nil, validation("tokens: each at most 512 characters")
+		}
+	}
+	answer, err := o.s.opts.Auth.EndRenewalChains(ctx, append([]string{call.Token}, body.Tokens...), call.RequestID)
+	if err != nil {
+		return nil, err
+	}
+	return ok(jsvalue.Object{{Key: "status", Value: answer}}), nil
+}
+
+const renewalApproverRefusal = "Only the person signed in to the dashboard may decide this machine's renewal"
+
+// ListMyRenewals is GET /v1/me/renewals.
+func (o *operations) ListMyRenewals(ctx context.Context, _ api.ListMyRenewalsRequestObject) (api.ListMyRenewalsResponseObject, error) {
+	identityID, _, err := dashboardSession(ctx, renewalApproverRefusal)
+	if err != nil {
+		return nil, err
+	}
+	list, err := o.s.opts.Auth.ListPendingRenewals(ctx, identityID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]any, 0, len(list))
+	for _, r := range list {
+		items = append(items, jsvalue.Object{
+			{Key: "id", Value: r.ID}, {Key: "credentialId", Value: r.SourceCredentialID}, {Key: "machine", Value: r.Machine},
+			{Key: "requestedAt", Value: iso(r.CreatedAt)}, {Key: "expiresAt", Value: iso(r.ExpiresAt)},
+			{Key: "estimateExpiresAt", Value: iso(r.EstimateExpiresAt)}, {Key: "requesterIp", Value: orNull(r.RequesterIP, id[string])},
+			{Key: "requesterUserAgent", Value: orNull(r.RequesterUserAgent, id[string])},
+		})
+	}
+	return ok(jsvalue.Object{{Key: "items", Value: items}}), nil
+}
+
+// GetMyRenewal is GET /v1/me/renewals/{renewal}.
+func (o *operations) GetMyRenewal(ctx context.Context, req api.GetMyRenewalRequestObject) (api.GetMyRenewalResponseObject, error) {
+	identityID, _, err := dashboardSession(ctx, renewalApproverRefusal)
+	if err != nil {
+		return nil, err
+	}
+	page, err := o.s.opts.Auth.GetRenewalPage(ctx, req.Renewal, identityID)
+	if err != nil {
+		return nil, err
+	}
+	return ok(renewalPageJS(page)), nil
+}
+
+// StartRenewalApproval is POST /v1/me/renewals/{renewal}/options.
+func (o *operations) StartRenewalApproval(ctx context.Context, req api.StartRenewalApprovalRequestObject) (api.StartRenewalApprovalResponseObject, error) {
+	identityID, sessionID, err := dashboardSession(ctx, renewalApproverRefusal)
+	if err != nil {
+		return nil, err
+	}
+	if err := bodyError(ctx); err != nil {
+		return nil, err
+	}
+	if req.Body == nil || req.Body.QuotedExpiresAt.IsZero() || req.Body.SettingsVersion < 1 {
+		return nil, validation("quotedExpiresAt and settingsVersion: the quote the page showed and its settings version")
+	}
+	options, err := o.s.opts.Auth.RenewalChallenge(ctx, req.Renewal, identityID, sessionID,
+		req.Body.QuotedExpiresAt.UnixMicro(), int64(req.Body.SettingsVersion))
+	if err != nil {
+		return nil, err
+	}
+	pk, err := optionsJS(options)
+	if err != nil {
+		return nil, err
+	}
+	return ok(jsvalue.Object{{Key: "publicKey", Value: pk}}), nil
+}
+
+// ApproveRenewal is POST /v1/me/renewals/{renewal}/approve.
+func (o *operations) ApproveRenewal(ctx context.Context, req api.ApproveRenewalRequestObject) (api.ApproveRenewalResponseObject, error) {
+	identityID, sessionID, err := dashboardSession(ctx, renewalApproverRefusal)
+	if err != nil {
+		return nil, err
+	}
+	if err := bodyError(ctx); err != nil {
+		return nil, err
+	}
+	if req.Body == nil || req.Body.Assertion == nil {
+		return nil, validation("assertion: Invalid input: expected record, received undefined")
+	}
+	page, err := o.s.opts.Auth.ApproveRenewal(ctx, req.Renewal, identityID, sessionID, rawAssertion(req.Body.Assertion), requestIDOf(httpRequestOf(ctx)))
+	if err != nil {
+		return nil, err
+	}
+	return ok(renewalPageJS(page)), nil
+}
+
+// DenyRenewal is POST /v1/me/renewals/{renewal}/deny.
+func (o *operations) DenyRenewal(ctx context.Context, req api.DenyRenewalRequestObject) (api.DenyRenewalResponseObject, error) {
+	identityID, _, err := dashboardSession(ctx, renewalApproverRefusal)
+	if err != nil {
+		return nil, err
+	}
+	page, err := o.s.opts.Auth.DenyRenewal(ctx, req.Renewal, identityID, requestIDOf(httpRequestOf(ctx)))
+	if err != nil {
+		return nil, err
+	}
+	return ok(renewalPageJS(page)), nil
+}
+
+// GetMyRenewalEnrollment is GET /v1/me/renewal-enrollments/{enrollment}.
+func (o *operations) GetMyRenewalEnrollment(ctx context.Context, req api.GetMyRenewalEnrollmentRequestObject) (api.GetMyRenewalEnrollmentResponseObject, error) {
+	identityID, _, err := dashboardSession(ctx, renewalApproverRefusal)
+	if err != nil {
+		return nil, err
+	}
+	page, err := o.s.opts.Auth.GetEnrollmentPage(ctx, req.Enrollment, identityID)
+	if err != nil {
+		return nil, err
+	}
+	return ok(jsvalue.Object{
+		{Key: "enrollment", Value: o.s.enrollmentJS(page.Enrollment)}, {Key: "machine", Value: page.Machine},
+		{Key: "client", Value: orNull(page.Client, id[string])}, {Key: "email", Value: orNull(page.Email, id[string])},
+		{Key: "chainMaxAgeSeconds", Value: page.ChainMaxAgeSeconds}, {Key: "blocked", Value: page.Blocked},
+	}), nil
+}
+
+// StartRenewalEnrollmentConfirmation is POST
+// /v1/me/renewal-enrollments/{enrollment}/options.
+func (o *operations) StartRenewalEnrollmentConfirmation(ctx context.Context, req api.StartRenewalEnrollmentConfirmationRequestObject) (api.StartRenewalEnrollmentConfirmationResponseObject, error) {
+	identityID, sessionID, err := dashboardSession(ctx, renewalApproverRefusal)
+	if err != nil {
+		return nil, err
+	}
+	options, err := o.s.opts.Auth.EnrollmentChallenge(ctx, req.Enrollment, identityID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	pk, err := optionsJS(options)
+	if err != nil {
+		return nil, err
+	}
+	return ok(jsvalue.Object{{Key: "publicKey", Value: pk}}), nil
+}
+
+// ConfirmRenewalEnrollment is POST
+// /v1/me/renewal-enrollments/{enrollment}/confirm.
+func (o *operations) ConfirmRenewalEnrollment(ctx context.Context, req api.ConfirmRenewalEnrollmentRequestObject) (api.ConfirmRenewalEnrollmentResponseObject, error) {
+	identityID, sessionID, err := dashboardSession(ctx, renewalApproverRefusal)
+	if err != nil {
+		return nil, err
+	}
+	if err := bodyError(ctx); err != nil {
+		return nil, err
+	}
+	if req.Body == nil || req.Body.Assertion == nil {
+		return nil, validation("assertion: Invalid input: expected record, received undefined")
+	}
+	e, err := o.s.opts.Auth.ConfirmEnrollment(ctx, req.Enrollment, identityID, sessionID, rawAssertion(req.Body.Assertion), requestIDOf(httpRequestOf(ctx)))
+	if err != nil {
+		return nil, err
+	}
+	return ok(o.s.enrollmentJS(e)), nil
+}
+
+// DisableMyCredentialRemoteRenewal is POST
+// /v1/me/credentials/{credential}/remote-renewal/disable: any credential of
+// the owner, the dashboard's or the machine's.
+func (o *operations) DisableMyCredentialRemoteRenewal(ctx context.Context, req api.DisableMyCredentialRemoteRenewalRequestObject) (api.DisableMyCredentialRemoteRenewalResponseObject, error) {
+	if err := o.s.opts.Auth.DisableRemoteRenewal(ctx, principalOf(ctx), req.Credential, requestIDOf(httpRequestOf(ctx))); err != nil {
+		return nil, err
+	}
+	return reply{status: http.StatusNoContent}, nil
+}
+
+// GetRemoteRenewalSettings is GET /v1/installation/remote-renewal.
+func (o *operations) GetRemoteRenewalSettings(ctx context.Context, _ api.GetRemoteRenewalSettingsRequestObject) (api.GetRemoteRenewalSettingsResponseObject, error) {
+	if err := installationAdmin(ctx); err != nil {
+		return nil, err
+	}
+	st, err := o.s.opts.Auth.RemoteRenewalSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return ok(settingsJS(st)), nil
+}
+
+// ChangeRemoteRenewalSettings is PUT /v1/installation/remote-renewal.
+func (o *operations) ChangeRemoteRenewalSettings(ctx context.Context, req api.ChangeRemoteRenewalSettingsRequestObject) (api.ChangeRemoteRenewalSettingsResponseObject, error) {
+	if err := installationAdmin(ctx); err != nil {
+		return nil, err
+	}
+	if err := bodyError(ctx); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, validation("mode: Invalid input: expected string, received undefined")
+	}
+	var expected *int64
+	if req.Body.ExpectedVersion != nil {
+		v := int64(*req.Body.ExpectedVersion)
+		expected = &v
+	}
+	st, err := o.s.opts.Auth.ChangeRemoteRenewalSettings(ctx, principalOf(ctx), string(req.Body.Mode), int64(req.Body.LengthSeconds),
+		int64(req.Body.ChainMaxAgeSeconds), expected, requestIDOf(httpRequestOf(ctx)))
+	if err != nil {
+		return nil, err
+	}
+	return ok(settingsJS(st)), nil
+}

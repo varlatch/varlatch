@@ -3,8 +3,12 @@
 -- epoch, read from varlatchd's clock inside the write job.
 
 -- name: CredentialByTokenHash :one
+-- With the remote renewal columns (ADR-0074) read in the same row, so a
+-- steady-state authentication adds no query.
 SELECT c.id, c.identity_id, c.kind, c.name, c.expires_at, c.revoked_at, c.token_hash,
        c.max_uses, c.use_count, c.auth_session_id, c.last_used_at,
+       c.created_at, c.client, c.renewal_key, c.chain_id, c.chain_started_at, c.renewed_from,
+       c.activated_at, c.superseded_at, c.renewal_disabled_at,
        i.kind AS identity_kind, i.name AS identity_name, i.disabled,
        i.installation_admin, i.organization_id
 FROM credentials c JOIN identities i ON i.id = c.identity_id
@@ -46,10 +50,11 @@ WHERE id = sqlc.arg(id) AND kind = 'browser' AND revoked_at IS NULL
 -- name: CredentialOfIdentity :one
 -- revokeOwnCredential: the caller's credential, its kind and the browser
 -- session it came from.
-SELECT id, kind, auth_session_id FROM credentials WHERE id = ? AND identity_id = ?;
+SELECT id, kind, auth_session_id, chain_id FROM credentials WHERE id = ? AND identity_id = ?;
 
 -- name: ListCredentialsOfIdentity :many
-SELECT id, kind, name, created_at, expires_at, revoked_at, max_uses, use_count, client
+SELECT id, kind, name, created_at, expires_at, revoked_at, max_uses, use_count, client,
+       chain_id, renewed_from, activated_at, superseded_at, renewal_disabled_at
 FROM credentials WHERE identity_id = ?
 ORDER BY created_at DESC, id DESC;
 

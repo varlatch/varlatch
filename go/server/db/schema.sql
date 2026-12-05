@@ -1752,3 +1752,127 @@ CREATE TABLE notification_url_challenges (
   CONSTRAINT notification_url_challenges_check CHECK (expires_at > created_at)
 ) STRICT;
 CREATE INDEX notification_url_challenges_identity ON notification_url_challenges (identity_id, created_at);
+
+-- Remote renewal: Go only, schema version 18 (ADR-0074). A person's cli
+-- credential can be enrolled for remote renewal: the machine proves a key
+-- it keeps apart from the credential store (renewal_key, an Ed25519 public
+-- key, base64url without padding) and the person confirms it with a
+-- trusted passkey, which starts a chain (chain_id, chain_started_at). A
+-- renewal makes a new credential of the same chain (renewed_from), valid
+-- from its approval; its first use activates it (activated_at) and
+-- supersedes its source (superseded_at). Turning remote renewal off sets
+-- renewal_disabled_at on every credential of the chain. A credential
+-- without renewed_from counts as activated. No housekeeping deletes a
+-- chain's credentials or its requests while any credential of the chain is
+-- within its expiry plus the grace window (24 hours): varlatchd deletes
+-- none of these rows at all.
+ALTER TABLE credentials ADD COLUMN renewal_key TEXT
+  CHECK (renewal_key IS NULL OR (length(renewal_key) = 43 AND renewal_key NOT GLOB '*[^A-Za-z0-9_-]*'));
+ALTER TABLE credentials ADD COLUMN chain_id TEXT;
+ALTER TABLE credentials ADD COLUMN chain_started_at INTEGER;
+ALTER TABLE credentials ADD COLUMN renewed_from TEXT;
+ALTER TABLE credentials ADD COLUMN activated_at INTEGER;
+ALTER TABLE credentials ADD COLUMN superseded_at INTEGER;
+ALTER TABLE credentials ADD COLUMN renewal_disabled_at INTEGER;
+CREATE INDEX credentials_chain_idx ON credentials (chain_id) WHERE chain_id IS NOT NULL;
+CREATE INDEX credentials_renewed_from_idx ON credentials (renewed_from) WHERE renewed_from IS NOT NULL;
+-- The installation's remote renewal settings: allowed or blocked, the
+-- length of a renewed credential (30 minutes to 24 hours) and a chain's
+-- maximum age (1 to 30 days), in seconds, with a version each change
+-- increments.
+ALTER TABLE installation ADD COLUMN remote_renewal TEXT NOT NULL DEFAULT 'allowed'
+  CHECK (remote_renewal IN ('allowed', 'blocked'));
+ALTER TABLE installation ADD COLUMN remote_renewal_length INTEGER NOT NULL DEFAULT 7200
+  CHECK (remote_renewal_length BETWEEN 1800 AND 86400);
+ALTER TABLE installation ADD COLUMN remote_renewal_chain_max_age INTEGER NOT NULL DEFAULT 604800
+  CHECK (remote_renewal_chain_max_age BETWEEN 86400 AND 2592000);
+ALTER TABLE installation ADD COLUMN remote_renewal_settings_version INTEGER NOT NULL DEFAULT 1
+  CHECK (remote_renewal_settings_version > 0);
+-- Enrollments: a machine's proposal of a key for one credential, under the
+-- operation id it chose (a resend with the same id and body is the same
+-- enrollment), confirmable for 10 minutes by the credential's person with
+-- a trusted passkey and user verification.
+CREATE TABLE renewal_enrollments (
+  id TEXT NOT NULL PRIMARY KEY,
+  credential_id TEXT NOT NULL REFERENCES credentials (id),
+  identity_id TEXT NOT NULL REFERENCES identities (id),
+  operation_id TEXT NOT NULL CONSTRAINT renewal_enrollments_operation_id_check CHECK (length(operation_id) BETWEEN 16 AND 128),
+  body_hash TEXT NOT NULL CONSTRAINT renewal_enrollments_body_hash_check CHECK (length(body_hash) = 64 AND body_hash NOT GLOB '*[^0-9a-f]*'),
+  public_key TEXT NOT NULL CONSTRAINT renewal_enrollments_public_key_check CHECK (length(public_key) = 43 AND public_key NOT GLOB '*[^A-Za-z0-9_-]*'),
+  status TEXT NOT NULL DEFAULT 'pending'
+    CONSTRAINT renewal_enrollments_status_check CHECK (status IN ('pending', 'confirmed', 'cancelled', 'expired')),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  decided_at INTEGER,
+  chain_id TEXT,
+  passkey_id TEXT,
+  user_verified INTEGER CHECK (user_verified IN (0, 1)),
+  CONSTRAINT renewal_enrollments_expires_check CHECK (expires_at > created_at),
+  CONSTRAINT renewal_enrollments_decided_check CHECK ((status = 'pending') = (decided_at IS NULL)),
+  CONSTRAINT renewal_enrollments_confirmed_check CHECK ((status = 'confirmed') = (chain_id IS NOT NULL)
+    AND (status = 'confirmed') = (passkey_id IS NOT NULL) AND (status = 'confirmed') = (user_verified IS NOT NULL)),
+  CONSTRAINT renewal_enrollments_operation_unique UNIQUE (credential_id, operation_id)
+) STRICT;
+CREATE INDEX renewal_enrollments_identity_idx ON renewal_enrollments (identity_id, created_at);
+-- Renewal requests: a source credential's request for a new credential
+-- whose token the machine already made (candidate_hash, its SHA-256),
+-- under the operation id the machine chose. Pending for 10 minutes, then
+-- final: approved (new_credential_id), denied, expired, cancelled, capped
+-- (the chain's maximum age is too close), refused (close_rule names why) or
+-- chain-ended. estimate_expires_at is what the request said a renewal
+-- would last when it was made; only the approval page's quote is approved.
+CREATE TABLE renewal_requests (
+  id TEXT NOT NULL PRIMARY KEY,
+  source_credential_id TEXT NOT NULL REFERENCES credentials (id),
+  identity_id TEXT NOT NULL REFERENCES identities (id),
+  chain_id TEXT NOT NULL,
+  operation_id TEXT NOT NULL CONSTRAINT renewal_requests_operation_id_check CHECK (length(operation_id) BETWEEN 16 AND 128),
+  body_hash TEXT NOT NULL CONSTRAINT renewal_requests_body_hash_check CHECK (length(body_hash) = 64 AND body_hash NOT GLOB '*[^0-9a-f]*'),
+  candidate_hash TEXT NOT NULL UNIQUE
+    CONSTRAINT renewal_requests_candidate_hash_check CHECK (length(candidate_hash) = 64 AND candidate_hash NOT GLOB '*[^0-9a-f]*'),
+  status TEXT NOT NULL DEFAULT 'pending'
+    CONSTRAINT renewal_requests_status_check CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'cancelled', 'capped', 'refused', 'chain-ended')),
+  close_rule TEXT,
+  requester_ip TEXT,
+  requester_user_agent TEXT CONSTRAINT renewal_requests_requester_user_agent_check
+    CHECK (requester_user_agent IS NULL OR length(requester_user_agent) <= 512),
+  estimate_expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  decided_at INTEGER,
+  new_credential_id TEXT REFERENCES credentials (id),
+  passkey_id TEXT,
+  user_verified INTEGER CHECK (user_verified IN (0, 1)),
+  lapse_recorded_at INTEGER,
+  CONSTRAINT renewal_requests_expires_check CHECK (expires_at > created_at),
+  CONSTRAINT renewal_requests_decided_check CHECK ((status = 'pending') = (decided_at IS NULL)),
+  CONSTRAINT renewal_requests_approved_check CHECK ((status = 'approved') = (new_credential_id IS NOT NULL)
+    AND (status = 'approved') = (passkey_id IS NOT NULL) AND (status = 'approved') = (user_verified IS NOT NULL)),
+  CONSTRAINT renewal_requests_operation_unique UNIQUE (source_credential_id, operation_id)
+) STRICT;
+CREATE UNIQUE INDEX renewal_requests_one_approved ON renewal_requests (source_credential_id) WHERE status = 'approved';
+CREATE UNIQUE INDEX renewal_requests_new_credential ON renewal_requests (new_credential_id) WHERE new_credential_id IS NOT NULL;
+CREATE INDEX renewal_requests_identity_idx ON renewal_requests (identity_id, created_at);
+CREATE INDEX renewal_requests_pending_idx ON renewal_requests (expires_at) WHERE status = 'pending';
+-- One-use passkey challenges of a person's dashboard session: confirming
+-- an enrollment (kind enrollment), or approving a request (kind approval,
+-- bound also to its candidate_hash and the quoted expiry with the
+-- settings version it came from), valid 5 minutes.
+CREATE TABLE renewal_challenges (
+  id TEXT NOT NULL PRIMARY KEY,
+  kind TEXT NOT NULL CONSTRAINT renewal_challenges_kind_check CHECK (kind IN ('enrollment', 'approval')),
+  target_id TEXT NOT NULL,
+  identity_id TEXT NOT NULL REFERENCES identities (id),
+  auth_session_id TEXT NOT NULL CONSTRAINT renewal_challenges_auth_session_id_check CHECK (length(auth_session_id) BETWEEN 1 AND 200),
+  challenge TEXT NOT NULL UNIQUE,
+  candidate_hash TEXT,
+  quoted_expires_at INTEGER,
+  settings_version INTEGER,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  consumed_at INTEGER,
+  CONSTRAINT renewal_challenges_expires_check CHECK (expires_at > created_at),
+  CONSTRAINT renewal_challenges_approval_check CHECK ((kind = 'approval') = (candidate_hash IS NOT NULL)
+    AND (kind = 'approval') = (quoted_expires_at IS NOT NULL) AND (kind = 'approval') = (settings_version IS NOT NULL))
+) STRICT;
+CREATE INDEX renewal_challenges_target_idx ON renewal_challenges (target_id, identity_id, auth_session_id);

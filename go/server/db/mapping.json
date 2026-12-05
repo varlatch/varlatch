@@ -1705,15 +1705,31 @@
       "sync_moves": "Moves of an existing Coolify application into a new root environment, with what was read and staged (sealed under the Organization KEK): Go only, schema version 14.",
       "sync_import_allowances": "Import allowances: what an admin approved for moving one Coolify application into a new root environment of one Project, once, within 30 days: Go only, schema version 15.",
       "notification_urls": "A person's notification URL, where their machines' remote renewal requests are announced, sealed under the Root KEK (envelope purpose notification-url) and never kept in plaintext: Go only, schema version 17.",
-      "notification_url_challenges": "The one-use passkey challenges of setting or changing a person's notification URL, five minutes each: Go only, schema version 17."
+      "notification_url_challenges": "The one-use passkey challenges of setting or changing a person's notification URL, five minutes each: Go only, schema version 17.",
+      "renewal_enrollments": "Remote renewal enrollments (ADR-0074): a machine's proposed key for one CLI credential, confirmed by its person with a trusted passkey: Go only, schema version 18.",
+      "renewal_requests": "Remote renewal requests (ADR-0074): a credential's request for a new credential of its chain, decided by its person with a trusted passkey: Go only, schema version 18.",
+      "renewal_challenges": "One-use passkey challenges for confirming a remote renewal enrollment or approving a request (ADR-0074), five minutes each: Go only, schema version 18."
     },
     "columns": {
-      "webhooks.url_envelope": "The webhook's URL sealed under the Organization KEK (envelope purpose webhook-url): Go only, schema version 9. url keeps the plaintext in this release, and PostgreSQL's url is what goes back."
+      "webhooks.url_envelope": "The webhook's URL sealed under the Organization KEK (envelope purpose webhook-url): Go only, schema version 9. url keeps the plaintext in this release, and PostgreSQL's url is what goes back.",
+      "credentials.renewal_key": "The machine key a remote renewal chain's requests are signed with (ADR-0074), an Ed25519 public key: Go only, schema version 18.",
+      "credentials.chain_id": "The remote renewal chain the credential belongs to (ADR-0074): Go only, schema version 18.",
+      "credentials.chain_started_at": "When the credential's remote renewal chain was enrolled, which its maximum age counts from (ADR-0074): Go only, schema version 18.",
+      "credentials.renewed_from": "The credential a remote renewal made this one from (ADR-0074): Go only, schema version 18.",
+      "credentials.activated_at": "A renewed credential's first use, which supersedes its source (ADR-0074): Go only, schema version 18.",
+      "credentials.superseded_at": "When the credential's successor was first used; a superseded credential no longer authenticates (ADR-0074): Go only, schema version 18.",
+      "credentials.renewal_disabled_at": "When remote renewal was turned off for the credential's chain (ADR-0074): Go only, schema version 18.",
+      "installation.remote_renewal": "Whether remote renewal is allowed or blocked on this installation (ADR-0074 Decision 7): Go only, schema version 18.",
+      "installation.remote_renewal_length": "How long a remotely renewed credential lasts, in seconds (ADR-0074 Decision 4): Go only, schema version 18.",
+      "installation.remote_renewal_chain_max_age": "How long after its enrollment a remote renewal chain's credentials may last, in seconds (ADR-0074 Decision 4): Go only, schema version 18.",
+      "installation.remote_renewal_settings_version": "The remote renewal settings' version, which each change increments (ADR-0074 Decision 4): Go only, schema version 18."
     },
     "indexes": {
       "audit_events_capability_issued_idx": "A Capability's capability.issued by Organization, for the repair of Capabilities earlier retirements left live (capabilities.RevokeOfRetired): schema version 3. The TypeScript server's migration 53 adds its PostgreSQL counterpart, after v0.22.0.",
       "audit_events_identity_lifecycle_idx": "An identity's identity.retired and identity.reactivated by Organization, for the same repair: schema version 3. The TypeScript server's migration 53 adds its PostgreSQL counterpart, after v0.22.0.",
-      "capabilities_live_idx": "The unrevoked Capabilities by Organization and id, the same repair's batch cursor: schema version 3. The TypeScript server's migration 53 adds its PostgreSQL counterpart, after v0.22.0."
+      "capabilities_live_idx": "The unrevoked Capabilities by Organization and id, the same repair's batch cursor: schema version 3. The TypeScript server's migration 53 adds its PostgreSQL counterpart, after v0.22.0.",
+      "credentials_chain_idx": "The credentials of a remote renewal chain (ADR-0074): Go only, schema version 18.",
+      "credentials_renewed_from_idx": "The credential a remote renewal made from another (ADR-0074): Go only, schema version 18."
     },
     "triggers": {
       "audit_events_no_delete": "As audit_events_no_update.",

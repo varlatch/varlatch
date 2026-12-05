@@ -26,8 +26,8 @@ import (
 // image's start refuses the upgrade and changes nothing.
 func TestVersion14AddsSyncMovesRollbackSafe(t *testing.T) {
 	ctx := context.Background()
-	if !RollbackSafeFrom(13) || RollbackSafeFrom(12) {
-		t.Fatalf("schema %d (compatible from %d): want rollback-safe from 13 only", SchemaVersion, CompatibleFrom)
+	if releaseSteps[12].To != 14 || releaseSteps[12].CompatibleFrom != 13 || releaseSteps[14].CompatibleFrom != 13 {
+		t.Fatal("schemas 14 to 16: want rollback-safe from 13 only")
 	}
 	for _, from := range []struct {
 		version int64
@@ -37,7 +37,7 @@ func TestVersion14AddsSyncMovesRollbackSafe(t *testing.T) {
 		exec(t, db, schemaBefore(t, from.marker),
 			fmt.Sprintf("INSERT INTO schema_version (version, compatible_from, created_at, created_by_release, updated_at, updated_by_release) VALUES (%d, 11, 1, 'previous', 1, 'previous')", from.version))
 		var nerr *NotRollbackSafeError
-		if _, err := UpgradeIfRollbackSafe(ctx, db, testRelease); !errors.As(err, &nerr) || nerr.Database != from.version || nerr.CompatibleFrom != 13 {
+		if _, err := upgradeAsReleased(ctx, db, 16); !errors.As(err, &nerr) || nerr.Database != from.version || nerr.CompatibleFrom != 13 {
 			t.Fatalf("UpgradeIfRollbackSafe from %d: %v", from.version, err)
 		}
 		var version int64
@@ -63,11 +63,11 @@ func TestVersion14AddsSyncMovesRollbackSafe(t *testing.T) {
 		t.Fatal("version 13 has sync_moves")
 	}
 
-	up, err := UpgradeIfRollbackSafe(ctx, older, testRelease)
-	if err != nil || !up.Changed || up.From != 13 || up.To != SchemaVersion || up.CompatibleFrom != 13 {
-		t.Fatalf("UpgradeIfRollbackSafe = %+v, %v", up, err)
+	up, err := upgradeAsReleased(ctx, older, 16)
+	if err != nil || !up.Changed || up.From != 13 || up.To != 16 || up.CompatibleFrom != 13 {
+		t.Fatalf("schema 16's rollback-safe upgrade = %+v, %v", up, err)
 	}
-	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
+	if changes, err := schemadiff.Diff(ctx, schemaOf(t, newAt(t, v16Marker)), schemaOf(t, older)); err != nil || len(changes) != 0 {
 		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
 	}
 	changes, err := schemadiff.Diff(ctx, schemaBefore(t, v13Marker), schemaBefore(t, v14Marker))
@@ -78,8 +78,8 @@ func TestVersion14AddsSyncMovesRollbackSafe(t *testing.T) {
 	if err := older.Reader().QueryRowContext(ctx, "SELECT version, compatible_from FROM schema_version").Scan(&version, &compatible); err != nil {
 		t.Fatal(err)
 	}
-	if version != SchemaVersion || compatible != 13 {
-		t.Fatalf("schema_version = %d, compatible from %d: want %d, compatible from 13", version, compatible, SchemaVersion)
+	if version != 16 || compatible != 13 {
+		t.Fatalf("schema_version = %d, compatible from %d: want 16, compatible from 13", version, compatible)
 	}
 	// Step 14 itself raises compatibleFrom to 13, whatever later steps
 	// record: a later step cannot hide a change here.

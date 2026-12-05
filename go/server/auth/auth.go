@@ -60,6 +60,9 @@ type Service struct {
 	ceremonies *ceremonyStore
 	log        *slog.Logger
 	gate       PersonGate
+	// renewalNotifier queues a committed renewal request's notification
+	// (ADR-0074 Decision 8); nil queues none.
+	renewalNotifier RenewalNotifier
 }
 
 // PersonGate takes a person's gate of the write path (go/server/write,

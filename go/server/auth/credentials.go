@@ -68,6 +68,9 @@ const (
 	ReasonExpired          = "expired"
 	ReasonExhausted        = "exhausted"
 	ReasonIdentityDisabled = "identity-disabled"
+	// ReasonSuperseded: a source whose renewal was activated (ADR-0074
+	// Decision 5).
+	ReasonSuperseded = "superseded"
 )
 
 // ReasonExerciseOnly is Authenticate's for a live exercise-only credential:
@@ -169,13 +172,26 @@ func (s *Service) AuthenticateExercise(ctx context.Context, token string) (*Prin
 	if row.Disabled {
 		return nil, ReasonIdentityDisabled, nil
 	}
+	if row.SupersededAt.Valid {
+		return nil, ReasonSuperseded, nil
+	}
+	// A renewed credential's first use activates it (ADR-0074 Decision 5),
+	// in the same write job as the touch; steady state adds no write.
+	activate := row.RenewedFrom.Valid && !row.ActivatedAt.Valid
 	touch := !row.LastUsedAt.Valid || row.LastUsedAt.Int64 < now-lastUsedEvery.Microseconds()
-	if row.MaxUses.Valid || touch {
+	if row.MaxUses.Valid || touch || activate {
 		exhausted := false
+		refused := ""
 		err := s.store.Write(ctx, func(tx *storage.Tx) error {
-			exhausted = false
+			exhausted, refused = false, ""
 			q := query.New(tx)
 			now := s.micros()
+			if activate {
+				var err error
+				if refused, err = activateRenewed(ctx, tx, row.ID, now); err != nil || refused != "" {
+					return err
+				}
+			}
 			if row.MaxUses.Valid {
 				// The single writer runs this check and the increment with
 				// nothing between: concurrent requests never overspend.
@@ -202,6 +218,9 @@ func (s *Service) AuthenticateExercise(ctx context.Context, token string) (*Prin
 		})
 		if err != nil {
 			return nil, "", err
+		}
+		if refused != "" {
+			return nil, refused, nil
 		}
 		if exhausted {
 			return nil, ReasonExhausted, nil
@@ -372,6 +391,18 @@ type OwnCredential struct {
 	MaxUses   *int64
 	UseCount  int64
 	Client    *string
+	// RemoteRenewal is set for a credential of a remote renewal chain
+	// (ADR-0074).
+	RemoteRenewal *OwnRemoteRenewal
+}
+
+// OwnRemoteRenewal is a chain credential's place in its chain.
+type OwnRemoteRenewal struct {
+	ChainID      string
+	RenewedFrom  *string
+	ActivatedAt  *int64
+	SupersededAt *int64
+	DisabledAt   *int64
 }
 
 // ListOwnCredentials lists an identity's credentials, newest first.
@@ -382,10 +413,17 @@ func (s *Service) ListOwnCredentials(ctx context.Context, identityID string) ([]
 	}
 	out := make([]OwnCredential, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, OwnCredential{
+		c := OwnCredential{
 			ID: r.ID, Kind: r.Kind, Name: ptrStr(r.Name), CreatedAt: r.CreatedAt, ExpiresAt: ptrInt(r.ExpiresAt),
 			RevokedAt: ptrInt(r.RevokedAt), MaxUses: ptrInt(r.MaxUses), UseCount: r.UseCount, Client: ptrStr(r.Client),
-		})
+		}
+		if r.ChainID.Valid {
+			c.RemoteRenewal = &OwnRemoteRenewal{
+				ChainID: r.ChainID.String, RenewedFrom: ptrStr(r.RenewedFrom), ActivatedAt: ptrInt(r.ActivatedAt),
+				SupersededAt: ptrInt(r.SupersededAt), DisabledAt: ptrInt(r.RenewalDisabledAt),
+			}
+		}
+		out = append(out, c)
 	}
 	return out, nil
 }
@@ -412,6 +450,10 @@ func (s *Service) RevokeOwnCredential(ctx context.Context, p *Principal, credent
 		}
 		now := s.micros()
 		if err := RevokeCredential(ctx, tx, now, credentialID, p.Identity.ID, nil); err != nil {
+			return err
+		}
+		// A chain member ends its whole chain (ADR-0074 Decision 10).
+		if err := endChainOf(ctx, tx, now, credentialID, row.ChainID, p.Identity.ID, nil); err != nil {
 			return err
 		}
 		if err := endEntryLinksOfPerson(ctx, tx, now, p, credentialID); err != nil {

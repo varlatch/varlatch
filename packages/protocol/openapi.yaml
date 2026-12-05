@@ -211,6 +211,54 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /installation/remote-renewal:
+    get:
+      tags: [meta]
+      operationId: getRemoteRenewalSettings
+      summary: Installation Admin only, the remote renewal settings
+      description: >
+        ADR-0074 Decisions 4 and 7, varlatchd only: whether remote renewal
+        is allowed, the renewal length, the chain's maximum age and the
+        settings version each change increments.
+      responses:
+        "200":
+          description: The settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RemoteRenewalSettings" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      tags: [meta]
+      operationId: changeRemoteRenewalSettings
+      summary: Installation Admin only, change the remote renewal settings
+      description: >
+        Sets all three, in one write job with an
+        installation.remote_renewal_changed audit event. lengthSeconds is
+        1800 to 86400, chainMaxAgeSeconds 86400 to 2592000. With
+        expectedVersion, a settings version that changed meanwhile is
+        VERSION_CONFLICT. They constrain future approvals only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode, lengthSeconds, chainMaxAgeSeconds]
+              properties:
+                mode: { type: string, enum: [allowed, blocked] }
+                lengthSeconds: { type: integer, minimum: 1800, maximum: 86400 }
+                chainMaxAgeSeconds: { type: integer, minimum: 86400, maximum: 2592000 }
+                expectedVersion: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The settings after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RemoteRenewalSettings" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /installation/outbound:
     get:
       tags: [meta]
@@ -4008,6 +4056,25 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /me/credentials/{credential}/remote-renewal/disable:
+    post:
+      tags: [identities]
+      operationId: disableMyCredentialRemoteRenewal
+      summary: Turn remote renewal off for one of the caller's machines
+      description: >
+        ADR-0074 Decision 1, varlatchd only. Turns remote renewal off for
+        the credential's whole chain and closes its pending requests as
+        cancelled; approved ones stay installable and every credential
+        stays valid. Any credential of the owner may call it (the dashboard,
+        or the machine itself). STATE_CHANGED with details.reason
+        not-enrolled for a credential without a chain.
+      parameters:
+        - { name: credential, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Turned off }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /me/credentials/cli:
     post:
       tags: [identities]
@@ -4406,6 +4473,475 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Approval" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/renewals:
+    get:
+      tags: [identities]
+      operationId: listMyRenewals
+      summary: The caller's pending remote renewal requests
+      description: >
+        Pending, unexpired renewal requests of the caller's machines
+        (ADR-0074 Decision 3), newest first, for the dashboard's list and
+        banner. varlatchd only. Cache-Control no-store.
+      responses:
+        "200":
+          description: The pending requests
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/PendingRenewal" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/renewals/{renewal}:
+    get:
+      tags: [identities]
+      operationId: getMyRenewal
+      summary: One of the caller's renewal requests, with the expiry approving it would give
+      description: >
+        What the request's page shows: the machine, the account's email,
+        the dashboard address, the source's expiry, the request's address
+        and user agent (untrusted text), and a quote, min(now + renewal
+        length, chain cap) rounded down to the minute, with the settings
+        version it came from. Only the source's own person may read it;
+        anyone else gets RESOURCE_NOT_FOUND ("This request belongs to
+        another account"), which never says whether it exists. Requires the
+        dashboard's session bearer. Cache-Control no-store.
+      parameters:
+        - { name: renewal, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The request's page
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenewalPage" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/renewals/{renewal}/options:
+    post:
+      tags: [identities]
+      operationId: startRenewalApproval
+      summary: Start approving a renewal request with a trusted passkey
+      description: >
+        WebAuthn request options over the caller's trusted passkeys, user
+        verification required, with a one-use challenge valid 5 minutes,
+        bound to the request, its candidate hash, the quote the page showed
+        and its settings version, the person and the dashboard session. A
+        quote that can no longer be approved is STATE_CHANGED with
+        details.reason quote-stale and the fresh details.quotedExpiresAt and
+        details.settingsVersion; a request no longer pending is
+        STATE_CHANGED with details.status. PERMISSION_DENIED with
+        details.reason no-trusted-passkey when the caller has none.
+        Requires the dashboard's session bearer. Cache-Control no-store.
+      parameters:
+        - { name: renewal, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quotedExpiresAt, settingsVersion]
+              properties:
+                quotedExpiresAt: { type: string, format: date-time }
+                settingsVersion: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The approval challenge
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApprovalOptions" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/renewals/{renewal}/approve:
+    post:
+      tags: [identities]
+      operationId: approveRenewal
+      summary: Approve a renewal request
+      description: >
+        In one write job, in order: a request no longer pending answers in
+        its state; a revoked source closes it as chain-ended, a disabled
+        chain as cancelled, a source past its grace window, a blocked
+        installation or a disabled identity as refused, a quote under 10
+        minutes because of the chain cap as capped (each answered as the
+        page in that state); a quote gone stale is STATE_CHANGED
+        quote-stale; then the assertion must answer the challenge
+        startRenewalApproval issued, with a trusted passkey and user
+        verification (otherwise PERMISSION_DENIED with details.reason,
+        recorded as authentication.failed). The new credential expires at
+        the quote, and the source's expiry is lowered to it when later
+        (credential.expiry_capped). Requires the dashboard's session
+        bearer. Cache-Control no-store.
+      parameters:
+        - { name: renewal, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assertion]
+              properties:
+                assertion:
+                  type: object
+                  additionalProperties: true
+                  description: WebAuthn authentication response (AuthenticationResponseJSON).
+      responses:
+        "200":
+          description: The request's page after the attempt
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenewalPage" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/renewals/{renewal}/deny:
+    post:
+      tags: [identities]
+      operationId: denyRenewal
+      summary: Deny a renewal request
+      description: >
+        No passkey. The machine's credential cannot ask again for an hour.
+        A request no longer pending is STATE_CHANGED with details.status.
+        Requires the dashboard's session bearer. Cache-Control no-store.
+      parameters:
+        - { name: renewal, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The request's page, denied
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenewalPage" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/renewal-enrollments/{enrollment}:
+    get:
+      tags: [identities]
+      operationId: getMyRenewalEnrollment
+      summary: One of the caller's machine enrollments, for its confirmation page
+      description: >
+        The enrollment, its machine, the account's email, the chain's
+        maximum age and whether the installation blocks remote renewal.
+        Another account's, or none, is RESOURCE_NOT_FOUND. Requires the
+        dashboard's session bearer. Cache-Control no-store.
+      parameters:
+        - { name: enrollment, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The enrollment's page
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenewalEnrollmentPage" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/renewal-enrollments/{enrollment}/options:
+    post:
+      tags: [identities]
+      operationId: startRenewalEnrollmentConfirmation
+      summary: Start confirming a machine enrollment with a trusted passkey
+      description: >
+        WebAuthn request options over the caller's trusted passkeys, user
+        verification required, with a one-use challenge valid 5 minutes,
+        bound to the enrollment, the person and the dashboard session.
+        Requires the dashboard's session bearer. Cache-Control no-store.
+      parameters:
+        - { name: enrollment, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The confirmation challenge
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApprovalOptions" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/renewal-enrollments/{enrollment}/confirm:
+    post:
+      tags: [identities]
+      operationId: confirmRenewalEnrollment
+      summary: Confirm a machine enrollment, starting its remote renewal chain
+      description: >
+        Re-checks that the enrollment is pending, the credential valid,
+        unrevoked and not enrolled, and remote renewal not blocked; then
+        the assertion must answer the challenge issued for this enrollment
+        and session, with a trusted passkey and user verification. Sets the
+        key, a new chain and its start on the credential. Requires the
+        dashboard's session bearer. Cache-Control no-store.
+      parameters:
+        - { name: enrollment, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assertion]
+              properties:
+                assertion:
+                  type: object
+                  additionalProperties: true
+                  description: WebAuthn authentication response (AuthenticationResponseJSON).
+      responses:
+        "200":
+          description: The confirmed enrollment
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenewalEnrollment" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /auth/renewal-enrollments:
+    post:
+      tags: [identities]
+      operationId: createRenewalEnrollment
+      summary: A machine asks to enroll its CLI session for remote renewal
+      description: >
+        Remote renewal (ADR-0074 Decision 1), varlatchd only. Presents the
+        session's own cli credential as the bearer and a machine proof in
+        the Varlatch-Renewal-Proof header, signed with the Ed25519 key the
+        body proposes (operation enrollment.create). The enrollment waits
+        10 minutes for its person to confirm it with a trusted passkey on
+        confirmUrl. A resend with the same operation_id and body returns
+        the same enrollment (200); the same operation_id with another body
+        is IDEMPOTENCY_CONFLICT. An unknown bearer gets the generic
+        INVALID_CREDENTIAL; a proof that does not verify is
+        PERMISSION_DENIED with details.reason bad-proof and details.proof
+        (signature or timestamp); a credential that cannot enroll is
+        PERMISSION_DENIED with details.reason enrollment-refused and
+        details.rule. This route does not authenticate the bearer as other
+        routes do: it never counts a use and never updates last-used.
+        Cache-Control no-store.
+      parameters:
+        - $ref: "#/components/parameters/renewalProof"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operation_id, public_key]
+              properties:
+                operation_id: { $ref: "#/components/schemas/RenewalOperationId" }
+                public_key:
+                  type: string
+                  pattern: "^[A-Za-z0-9_-]{43}$"
+                  description: The machine's Ed25519 public key, base64url without padding.
+      responses:
+        "200":
+          description: A resend of an enrollment already made
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenewalEnrollment" }
+        "201":
+          description: The enrollment, waiting for its person
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenewalEnrollment" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+    get:
+      tags: [identities]
+      operationId: getRenewalEnrollmentStatus
+      summary: A machine reads its enrollment's outcome
+      description: >
+        The enrollment of the presented credential under operation_id,
+        signed with the proposed key (operation enrollment.status, the
+        proof's operation id the query's). Status unknown when there is
+        none. Readable until the credential's expiry plus the grace window,
+        whatever the credential's state. Cache-Control no-store.
+      parameters:
+        - $ref: "#/components/parameters/renewalProof"
+        - { name: operation_id, in: query, required: true, schema: { $ref: "#/components/schemas/RenewalOperationId" } }
+      responses:
+        "200":
+          description: The enrollment
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenewalEnrollment" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /auth/renewal-enrollments/cancel:
+    post:
+      tags: [identities]
+      operationId: cancelRenewalEnrollment
+      summary: A machine cancels its pending enrollment
+      description: >
+        Cancels the presented credential's pending enrollment under
+        operation_id, signed with the proposed key (operation
+        enrollment.cancel). Confirmation and cancellation exclude each
+        other: the answer is the enrollment's state after the call,
+        confirmed when the confirmation came first. Cache-Control no-store.
+      parameters:
+        - $ref: "#/components/parameters/renewalProof"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operation_id]
+              properties:
+                operation_id: { $ref: "#/components/schemas/RenewalOperationId" }
+      responses:
+        "200":
+          description: The enrollment
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenewalEnrollment" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /auth/renewals:
+    post:
+      tags: [identities]
+      operationId: createRenewal
+      summary: A machine asks its person to renew its CLI session from their phone
+      description: >
+        Remote renewal (ADR-0074 Decision 2), varlatchd only. Presents the
+        source credential as the bearer, in any state, with a machine proof
+        signed with the chain's key (operation renewal.create, the proof's
+        operation id the body's). A request with this source and
+        operation_id is returned whatever its state (200), and refused as
+        IDEMPOTENCY_CONFLICT when the body differs; only a new operation_id
+        goes through admission. A refused admission is PERMISSION_DENIED
+        with details.reason renewal-refused and details.rule (not-renewable,
+        not-enrolled, disabled, not-activated, sign-in-again, superseded,
+        identity-disabled, blocked, chain-cap with details.chainEndsAt,
+        pending, already-renewed), or RATE_LIMITED with details.retryAfter
+        for the rules cooldown, pending-quota and daily-quota. A request
+        waits 10 minutes for approval. Unknown bearers get the generic
+        INVALID_CREDENTIAL; a proof that does not verify is
+        PERMISSION_DENIED with details.reason bad-proof. Cache-Control
+        no-store.
+      parameters:
+        - $ref: "#/components/parameters/renewalProof"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operation_id, candidate_hash]
+              properties:
+                operation_id: { $ref: "#/components/schemas/RenewalOperationId" }
+                candidate_hash:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+                  description: Hex SHA-256 of the new token the machine made; the token itself is never sent.
+      responses:
+        "200":
+          description: A resend of a request already made, in its current state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenewalState" }
+        "201":
+          description: The request, pending
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenewalState" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+    get:
+      tags: [identities]
+      operationId: getRenewalStatus
+      summary: A machine reads its renewal request's state
+      description: >
+        The request under operation_id of the presented credential, which
+        may be the request's source or its new credential, in any state
+        (operation renewal.status, signed with the chain's key). The status
+        answers chain-ended first (the new credential, or before approval
+        the source, was revoked), then the request's own state; approved
+        carries the new credential, and an approved credential that expired
+        unused reads lapsed. unknown carries canAsk. Changes nothing but
+        recording a lapse the first time it is seen. Cache-Control
+        no-store.
+      parameters:
+        - $ref: "#/components/parameters/renewalProof"
+        - { name: operation_id, in: query, required: true, schema: { $ref: "#/components/schemas/RenewalOperationId" } }
+      responses:
+        "200":
+          description: The request's state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenewalState" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /auth/renewals/{renewal}:
+    delete:
+      tags: [identities]
+      operationId: cancelRenewal
+      summary: A machine cancels its pending renewal request
+      description: >
+        Cancels a pending request of the presented credential (its source
+        or its new credential), signed with the chain's key (operation
+        renewal.cancel; the proof covers this path). A closed request
+        answers its state: approved when the approval came first. Another
+        account's request, or none, is RESOURCE_NOT_FOUND. Cache-Control
+        no-store.
+      parameters:
+        - $ref: "#/components/parameters/renewalProof"
+        - { name: renewal, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The request's state after the call
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenewalState" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /auth/renewal-chains/end:
+    post:
+      tags: [identities]
+      operationId: endRenewalChains
+      summary: A machine ends its remote renewal chain (logout, a replacing sign-in)
+      description: >
+        ADR-0074 Decision 10, varlatchd only. Presents the bearers the
+        machine holds, the Authorization bearer and any in tokens, in any
+        state (valid, expired, superseded or revoked); no machine proof. In
+        one write job each matched credential is revoked and its pending
+        enrollment cancelled; the chain's tip (its newest credential, or a
+        credential without a chain) ends the whole chain; an older member
+        revokes only itself (credential.revoked with reason self_ended).
+        status is unknown when no bearer matched a credential, not-tip when
+        a matched chain still has an unrevoked credential or a pending
+        enrollment, ended otherwise. Repeating it is harmless.
+        Cache-Control no-store.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tokens:
+                  type: array
+                  maxItems: 8
+                  items: { type: string, maxLength: 512 }
+                  description: More bearers the machine saved (a source, a candidate).
+      responses:
+        "200":
+          description: The outcome
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [unknown, not-tip, ended] }
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
@@ -6610,6 +7146,23 @@ components:
       required: true
       description: Approval (Approval Intent) ID
       schema: { type: string }
+    renewalProof:
+      name: Varlatch-Renewal-Proof
+      in: header
+      required: false
+      schema: { type: string, maxLength: 512 }
+      description: >
+        A remote renewal machine proof (ADR-0074 Decision 2):
+        "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature,
+        base64url without padding>". The signature is over these lines,
+        joined with a line feed: varlatch-renewal-proof-v1, the proof
+        operation (enrollment.create, enrollment.status, enrollment.cancel,
+        renewal.create, renewal.status or renewal.cancel), the HTTP method,
+        the request path without its query, the installation id
+        (GET /v1/meta), the hex SHA-256 of the bearer token presented, the
+        operation id, the hex SHA-256 of the request body as sent (of no
+        bytes for none), and t. The server accepts t within 5 minutes of its
+        clock. Missing or malformed, it is a proof that does not verify.
     approvalHeader:
       name: Varlatch-Approval
       in: header
@@ -9369,6 +9922,20 @@ components:
             never the User-Agent itself. Null when the client was not
             recognized, for every other kind, and for credentials issued
             before 0.14.0; absent from older servers.
+        remoteRenewal:
+          type: object
+          required: [chainId, renewedFrom, activatedAt, supersededAt, disabledAt]
+          description: >
+            varlatchd only, present for a credential of a remote renewal
+            chain (ADR-0074): its chain, the credential it renewed, when it
+            was first used and when its own renewal superseded it, and when
+            remote renewal was turned off for the chain.
+          properties:
+            chainId: { type: string }
+            renewedFrom: { type: [string, "null"] }
+            activatedAt: { type: [string, "null"], format: date-time }
+            supersededAt: { type: [string, "null"], format: date-time }
+            disabledAt: { type: [string, "null"], format: date-time }
 
     OwnPasskey:
       type: object
@@ -10245,6 +10812,117 @@ components:
         approvedAt: { type: [string, "null"], format: date-time }
         consumedAt: { type: [string, "null"], format: date-time }
         closedAt: { type: [string, "null"], format: date-time }
+
+    RenewalOperationId:
+      type: string
+      pattern: "^[A-Za-z0-9_-]{16,128}$"
+      description: A random id the machine made and saved before sending; a retry resends it.
+
+    RenewalEnrollment:
+      type: object
+      required: [id, credentialId, status, keyFingerprint, createdAt, expiresAt, chainId]
+      description: >
+        A machine's enrollment for remote renewal (ADR-0074 Decision 1).
+        status unknown (only from getRenewalEnrollmentStatus) has no other
+        member but status.
+      properties:
+        id: { type: string }
+        credentialId: { type: string }
+        status: { type: string, enum: [pending, confirmed, cancelled, expired, unknown] }
+        keyFingerprint: { type: string, description: Hex SHA-256 of the public key. }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time, description: Until when it can be confirmed. }
+        chainId: { type: [string, "null"], description: The chain confirmation started. }
+        confirmUrl:
+          type: [string, "null"]
+          description: The dashboard page where its person confirms it; null without a public URL.
+
+    RenewalEnrollmentPage:
+      type: object
+      required: [enrollment, machine, client, email, chainMaxAgeSeconds, blocked]
+      properties:
+        enrollment: { $ref: "#/components/schemas/RenewalEnrollment" }
+        machine: { type: string, description: The credential's name, or its client. }
+        client: { type: [string, "null"] }
+        email: { type: [string, "null"] }
+        chainMaxAgeSeconds: { type: integer }
+        blocked: { type: boolean, description: The installation blocks remote renewal. }
+
+    RenewalState:
+      type: object
+      required: [status]
+      description: >
+        A renewal request's state as the machine reads it (ADR-0074
+        Decision 2). Tokens, proofs and candidate hashes never appear.
+      properties:
+        status:
+          type: string
+          enum: [unknown, pending, approved, denied, expired, cancelled, capped, refused, chain-ended, lapsed]
+        id: { type: string }
+        requestedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time, description: When a pending request expires. }
+        estimateExpiresAt:
+          type: string
+          format: date-time
+          description: The renewed session's expiry as estimated when the request was made; only the page's quote is approved.
+        rule: { type: [string, "null"], description: Why a refused or cancelled request closed. }
+        credential:
+          type: object
+          required: [id, issuedAt, expiresAt, activated, expired]
+          description: For approved, the new credential.
+          properties:
+            id: { type: string }
+            issuedAt: { type: string, format: date-time }
+            expiresAt: { type: string, format: date-time }
+            activated: { type: boolean, description: Used once. }
+            expired: { type: boolean, description: Activated and expired since. }
+        canAsk:
+          type: boolean
+          description: For unknown, whether the presented credential can still ask (so the machine may recreate the request).
+
+    PendingRenewal:
+      type: object
+      required: [id, credentialId, machine, requestedAt, expiresAt, estimateExpiresAt, requesterIp, requesterUserAgent]
+      properties:
+        id: { type: string }
+        credentialId: { type: string }
+        machine: { type: string }
+        requestedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        estimateExpiresAt: { type: string, format: date-time }
+        requesterIp: { type: [string, "null"] }
+        requesterUserAgent: { type: [string, "null"], description: Untrusted text. }
+
+    RenewalPage:
+      type: object
+      required: [request, machine, client, email, dashboardUrl, sourceExpiresAt, requesterIp, requesterUserAgent, quotedExpiresAt, settingsVersion, chainEndsAt, shortensSource, capped]
+      description: What a renewal request's page shows (ADR-0074 Decision 3).
+      properties:
+        request: { $ref: "#/components/schemas/RenewalState" }
+        machine: { type: string }
+        client: { type: [string, "null"] }
+        email: { type: [string, "null"] }
+        dashboardUrl: { type: [string, "null"] }
+        sourceExpiresAt: { type: string, format: date-time }
+        requesterIp: { type: [string, "null"] }
+        requesterUserAgent: { type: [string, "null"], description: Untrusted text. }
+        quotedExpiresAt:
+          type: string
+          format: date-time
+          description: min(now + renewal length, chain cap), rounded down to the minute; what approving gives.
+        settingsVersion: { type: integer }
+        chainEndsAt: { type: string, format: date-time }
+        shortensSource: { type: boolean, description: Approving lowers the current session's expiry to the quote. }
+        capped: { type: boolean, description: The quote is under 10 minutes away because of the chain cap; approving closes it as capped. }
+
+    RemoteRenewalSettings:
+      type: object
+      required: [mode, lengthSeconds, chainMaxAgeSeconds, version]
+      properties:
+        mode: { type: string, enum: [allowed, blocked] }
+        lengthSeconds: { type: integer }
+        chainMaxAgeSeconds: { type: integer }
+        version: { type: integer }
 
     ApprovalOptions:
       type: object

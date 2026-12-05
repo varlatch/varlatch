@@ -1,0 +1,437 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package auth
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/varlatch/varlatch/go/lib/storage"
+	"github.com/varlatch/varlatch/go/server/audit"
+	"github.com/varlatch/varlatch/go/server/db/query"
+	"github.com/varlatch/varlatch/go/server/domainerr"
+	"github.com/varlatch/varlatch/go/server/jsvalue"
+)
+
+// Remote renewal (ADR-0074): a machine whose person enrolled it asks, with
+// a key it keeps apart from its credential store, for a new credential of
+// the same chain; the person approves on their phone with a trusted
+// passkey and user verification. This file holds what the routes share:
+// the limits, the installation's settings, the machine proof and the
+// bearer lookup the machine's routes make instead of Authenticate.
+// renewal_enroll.go is enrollment, renewal_request.go a request, its status
+// and its cancellation, renewal_approve.go approval and denial, and
+// renewal_chain.go ending and turning off a chain.
+
+// Remote renewal limits (ADR-0074 Decisions 1 to 4).
+const (
+	// RenewalGrace is how long after its expiry an unrevoked credential may
+	// still ask (Decision 2).
+	RenewalGrace = 24 * time.Hour
+	// renewalRequestLife is how long a request stays pending.
+	renewalRequestLife = 10 * time.Minute
+	// renewalEnrollmentLife is how long an enrollment can be confirmed.
+	renewalEnrollmentLife = 10 * time.Minute
+	// renewalChallengeLife is how long a passkey challenge lasts.
+	renewalChallengeLife = 5 * time.Minute
+	// RenewalProofSkew is how far a proof's timestamp may be from varlatchd's clock.
+	RenewalProofSkew = 5 * time.Minute
+	// renewalChainMinLeft is how much of the chain's maximum age must be
+	// left for a new request.
+	renewalChainMinLeft = 30 * time.Minute
+	// renewalDenyCooldown is how long after a denial its source may not ask.
+	renewalDenyCooldown = time.Hour
+	// renewalPendingPerPerson and renewalPerDay are a person's quotas.
+	renewalPendingPerPerson = 3
+	renewalPerDay           = 10
+	renewalQuotaWindow      = 24 * time.Hour
+	// renewalMinQuote is how far ahead an approved expiry must be, and
+	// renewalQuoteSlack how much later than now plus the renewal length a
+	// quote computed a few minutes ago may be (Decision 3).
+	renewalMinQuote   = 10 * time.Minute
+	renewalQuoteSlack = 5 * time.Minute
+)
+
+// Remote renewal settings bounds (Decision 4), in seconds.
+const (
+	RenewalLengthDefault = 7200
+	RenewalLengthMin     = 1800
+	RenewalLengthMax     = 86_400
+	ChainMaxAgeDefault   = 604_800
+	ChainMaxAgeMin       = 86_400
+	ChainMaxAgeMax       = 2_592_000
+)
+
+// The installation switch (Decision 7).
+const (
+	RemoteRenewalAllowed = "allowed"
+	RemoteRenewalBlocked = "blocked"
+)
+
+// RenewalSettings are the installation's remote renewal settings.
+type RenewalSettings struct {
+	InstallationID string
+	Mode           string
+	// LengthSeconds is a renewed credential's lifetime, ChainMaxAgeSeconds
+	// how long after its enrollment a chain's credentials may last.
+	LengthSeconds      int64
+	ChainMaxAgeSeconds int64
+	Version            int64
+}
+
+func (r RenewalSettings) blocked() bool { return r.Mode != RemoteRenewalAllowed }
+
+func (r RenewalSettings) length() int64 { return r.LengthSeconds * int64(time.Second/time.Microsecond) }
+
+// chainCap is when no credential of a chain started at startedAt may
+// expire after.
+func (r RenewalSettings) chainCap(startedAt int64) int64 {
+	return startedAt + r.ChainMaxAgeSeconds*int64(time.Second/time.Microsecond)
+}
+
+func renewalSettings(ctx context.Context, db query.DBTX) (RenewalSettings, error) {
+	row, err := query.New(db).RemoteRenewalSettings(ctx)
+	if err != nil {
+		return RenewalSettings{}, err
+	}
+	return RenewalSettings{
+		InstallationID: row.ID, Mode: row.RemoteRenewal, LengthSeconds: row.RemoteRenewalLength,
+		ChainMaxAgeSeconds: row.RemoteRenewalChainMaxAge, Version: row.RemoteRenewalSettingsVersion,
+	}, nil
+}
+
+// RemoteRenewalSettings reads the installation's settings.
+func (s *Service) RemoteRenewalSettings(ctx context.Context) (RenewalSettings, error) {
+	return renewalSettings(ctx, s.store.Reader())
+}
+
+// ChangeRemoteRenewalSettings is an Installation Admin's change of the
+// settings, in one write job with installation.remote_renewal_changed;
+// expectedVersion, when set, must be the version now (VERSION_CONFLICT
+// otherwise). A change constrains future approvals only (Decision 4).
+func (s *Service) ChangeRemoteRenewalSettings(ctx context.Context, p *Principal, mode string, lengthSeconds, chainMaxAgeSeconds int64, expectedVersion *int64, requestID string) (RenewalSettings, error) {
+	if p == nil || p.Identity.Kind != "human" || !p.Identity.InstallationAdmin {
+		return RenewalSettings{}, domainerr.New("PERMISSION_DENIED", "Only an Installation Admin may change the remote renewal settings")
+	}
+	if mode != RemoteRenewalAllowed && mode != RemoteRenewalBlocked {
+		return RenewalSettings{}, domainerr.New("VALIDATION_FAILED", `mode: must be "allowed" or "blocked"`)
+	}
+	if lengthSeconds < RenewalLengthMin || lengthSeconds > RenewalLengthMax {
+		return RenewalSettings{}, domainerr.New("VALIDATION_FAILED", "lengthSeconds: must be 1800 (30 minutes) to 86400 (24 hours)")
+	}
+	if chainMaxAgeSeconds < ChainMaxAgeMin || chainMaxAgeSeconds > ChainMaxAgeMax {
+		return RenewalSettings{}, domainerr.New("VALIDATION_FAILED", "chainMaxAgeSeconds: must be 86400 (1 day) to 2592000 (30 days)")
+	}
+	var out RenewalSettings
+	err := s.store.Write(ctx, func(tx *storage.Tx) error {
+		q := query.New(tx)
+		before, err := renewalSettings(ctx, tx)
+		if err != nil {
+			return err
+		}
+		expected := before.Version
+		if expectedVersion != nil {
+			expected = *expectedVersion
+		}
+		n, err := q.SetRemoteRenewalSettings(ctx, query.SetRemoteRenewalSettingsParams{
+			Mode: mode, Length: lengthSeconds, ChainMaxAge: chainMaxAgeSeconds, ExpectedVersion: expected,
+		})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return &domainerr.Error{Code: "VERSION_CONFLICT", Message: "The remote renewal settings changed meanwhile; read them again",
+				Details: jsvalue.Object{{Key: "currentVersion", Value: before.Version}}}
+		}
+		out, err = renewalSettings(ctx, tx)
+		if err != nil {
+			return err
+		}
+		return record(ctx, tx, audit.Event{
+			Type: "installation.remote_renewal_changed", Decision: audit.Info, ActorIdentityID: &p.Identity.ID, RequestID: &requestID,
+			Metadata: jsvalue.Object{
+				{Key: "mode", Value: out.Mode}, {Key: "renewalLengthSeconds", Value: out.LengthSeconds},
+				{Key: "chainMaxAgeSeconds", Value: out.ChainMaxAgeSeconds}, {Key: "version", Value: out.Version},
+				{Key: "previousMode", Value: before.Mode}, {Key: "previousRenewalLengthSeconds", Value: before.LengthSeconds},
+				{Key: "previousChainMaxAgeSeconds", Value: before.ChainMaxAgeSeconds},
+			},
+		})
+	})
+	return out, err
+}
+
+// Proof operations: what a machine proof is for (Decision 2).
+const (
+	ProofEnrollmentCreate = "enrollment.create"
+	ProofEnrollmentStatus = "enrollment.status"
+	ProofEnrollmentCancel = "enrollment.cancel"
+	ProofRenewalCreate    = "renewal.create"
+	ProofRenewalStatus    = "renewal.status"
+	ProofRenewalCancel    = "renewal.cancel"
+)
+
+// proofVersion starts every signed message.
+const proofVersion = "varlatch-renewal-proof-v1"
+
+// Proof is a machine proof as a request carries it: the
+// Varlatch-Renewal-Proof header ("v1; t=<unix seconds>; op=<operation id>;
+// sig=<Ed25519 signature, base64url>") and what the route adds.
+type Proof struct {
+	// Operation is the proof operation (ProofRenewalCreate, ...).
+	Operation string
+	// Method and Path are the request's method and canonical path (the
+	// path the route matched, no query).
+	Method, Path string
+	// OperationID is the machine's operation id.
+	OperationID string
+	// Body is the request body as sent (nil for none).
+	Body []byte
+	// Timestamp is the proof's time, Unix seconds.
+	Timestamp int64
+	// Signature is the Ed25519 signature.
+	Signature []byte
+}
+
+// ParseProofHeader reads the Varlatch-Renewal-Proof header; ok is false
+// when it is missing or malformed.
+func ParseProofHeader(h string) (timestamp int64, operationID string, signature []byte, ok bool) {
+	parts := strings.Split(h, ";")
+	if len(parts) != 4 || strings.TrimSpace(parts[0]) != "v1" {
+		return 0, "", nil, false
+	}
+	seen := map[string]string{}
+	for _, part := range parts[1:] {
+		k, v, found := strings.Cut(strings.TrimSpace(part), "=")
+		if !found || seen[k] != "" || v == "" {
+			return 0, "", nil, false
+		}
+		seen[k] = v
+	}
+	t, err := strconv.ParseInt(seen["t"], 10, 64)
+	if err != nil {
+		return 0, "", nil, false
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(seen["sig"])
+	if err != nil || len(sig) != ed25519.SignatureSize || !validOperationID(seen["op"]) {
+		return 0, "", nil, false
+	}
+	return t, seen["op"], sig, true
+}
+
+// ProofMessage is the message a machine signs: the proof's version, the
+// operation, the method and canonical path, the installation id, the hex
+// SHA-256 of the bearer token the call presents, the operation id, the hex
+// SHA-256 of the body and the timestamp, one per line.
+func ProofMessage(installationID, presentedTokenHash string, p Proof) []byte {
+	body := sha256.Sum256(p.Body)
+	return []byte(strings.Join([]string{
+		proofVersion, p.Operation, p.Method, p.Path, installationID, presentedTokenHash, p.OperationID,
+		hex.EncodeToString(body[:]), strconv.FormatInt(p.Timestamp, 10),
+	}, "\n"))
+}
+
+// Proof failures (bad-proof): a bad signature or one over another
+// operation, and a timestamp outside RenewalProofSkew.
+const (
+	ProofBadSignature = "signature"
+	ProofBadTimestamp = "timestamp"
+)
+
+// verifyProof checks a proof with an enrolled public key (base64url),
+// "" when it verifies.
+func verifyProof(publicKey, installationID, tokenHash string, p Proof, now time.Time) string {
+	key, err := base64.RawURLEncoding.DecodeString(publicKey)
+	if err != nil || len(key) != ed25519.PublicKeySize || len(p.Signature) != ed25519.SignatureSize {
+		return ProofBadSignature
+	}
+	if !ed25519.Verify(ed25519.PublicKey(key), ProofMessage(installationID, tokenHash, p), p.Signature) {
+		return ProofBadSignature
+	}
+	if d := now.Sub(time.Unix(p.Timestamp, 0)); d > RenewalProofSkew || d < -RenewalProofSkew {
+		return ProofBadTimestamp
+	}
+	return ""
+}
+
+// ErrRenewalBearer is the generic refusal (Decision 2): the bearer is
+// unknown, or nothing of it is left to answer for.
+var ErrRenewalBearer = domainerr.New("INVALID_CREDENTIAL", "Credential is invalid, revoked, or expired")
+
+// badProof is the bad-proof refusal of a bearer the server recognizes: never
+// terminal for the machine.
+func badProof(failure string) error {
+	msg := "The machine proof does not verify with this machine's key: the key does not match the one enrolled for this session"
+	if failure == ProofBadTimestamp {
+		msg = "The machine proof's time is more than 5 minutes from the server's: this machine's clock may be wrong"
+	}
+	return &domainerr.Error{Code: "PERMISSION_DENIED", Message: msg,
+		Details: jsvalue.Object{{Key: "reason", Value: "bad-proof"}, {Key: "proof", Value: failure}}}
+}
+
+// presented is a bearer the machine's routes resolved: the credential row
+// CredentialByTokenHash reads, in any state, and the token's hash.
+type presented struct {
+	row       query.CredentialByTokenHashRow
+	tokenHash string
+}
+
+// lookupBearer resolves a bearer for the machine's routes. It never
+// produces a Principal, never counts a use and never updates last_used_at;
+// nil when no credential has the token (the generic refusal).
+func (s *Service) lookupBearer(ctx context.Context, token string) (*presented, error) {
+	if token == "" {
+		return nil, nil
+	}
+	digest := HashToken(token)
+	row, err := query.New(s.store.Reader()).CredentialByTokenHash(ctx, digest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &presented{row: row, tokenHash: digest}, nil
+}
+
+// validOperationID is an operation id's form: 16 to 128 characters of
+// base64url's alphabet.
+func validOperationID(id string) bool {
+	if len(id) < 16 || len(id) > 128 {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// validPublicKey is an Ed25519 public key in base64url without padding.
+func validPublicKey(k string) bool {
+	b, err := base64.RawURLEncoding.DecodeString(k)
+	return err == nil && len(b) == ed25519.PublicKeySize && base64.RawURLEncoding.EncodeToString(b) == k
+}
+
+// KeyFingerprint is a machine key's fingerprint: the hex SHA-256 of its 32
+// bytes.
+func KeyFingerprint(publicKey string) string {
+	b, _ := base64.RawURLEncoding.DecodeString(publicKey)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// bodyHash is the hex SHA-256 of a body as sent: an operation's identity.
+func bodyHash(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// roundDownToMinute rounds a time in microseconds down to the minute.
+func roundDownToMinute(micros int64) int64 {
+	minute := int64(time.Minute / time.Microsecond)
+	return micros - micros%minute
+}
+
+// quoteAt is the quoted expiry at now for a chain started at startedAt:
+// min(now + renewal length, chain cap), rounded down to the minute
+// (Decision 3).
+func quoteAt(now int64, settings RenewalSettings, startedAt int64) int64 {
+	return roundDownToMinute(min(now+settings.length(), settings.chainCap(startedAt)))
+}
+
+// nullTime is a time column.
+func nullTime(micros int64) sql.NullInt64 { return sql.NullInt64{Int64: micros, Valid: true} }
+
+// asInt reads an aggregate sqlc gives as an interface: an int64, or false
+// for NULL.
+func asInt(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case float64:
+		return int64(n), true
+	case nil:
+		return 0, false
+	}
+	return 0, false
+}
+
+func micro(d time.Duration) int64 { return d.Microseconds() }
+
+// RenewalNotice is what a committed request hands its notification
+// (Decision 8): never a token, proof or candidate hash.
+type RenewalNotice struct {
+	RequestID         string
+	IdentityID        string
+	Machine           string
+	EstimateExpiresAt int64
+}
+
+// RenewalNotifier queues a committed request's notification (ADR-0074
+// Decision 8; the personal notification URL is a slice of its own). It is
+// called after the request's write job committed and must not block.
+type RenewalNotifier interface {
+	RenewalRequested(ctx context.Context, n RenewalNotice)
+}
+
+// SetRenewalNotifier sets where committed requests queue their
+// notification; nil queues none.
+func (s *Service) SetRenewalNotifier(n RenewalNotifier) { s.renewalNotifier = n }
+
+func (s *Service) notifyRenewal(ctx context.Context, n RenewalNotice) {
+	if s.renewalNotifier != nil {
+		s.renewalNotifier.RenewalRequested(ctx, n)
+	}
+}
+
+// renewalEvent records one of remote renewal's audit events with the
+// credential, chain and request it is about.
+func renewalEvent(ctx context.Context, tx query.DBTX, typ, actor, credentialID, chainID, requestID string, auditRequest *string, metadata jsvalue.Object) error {
+	e := audit.Event{Type: typ, Decision: audit.Info, RequestID: auditRequest}
+	if actor != "" {
+		e.ActorIdentityID = &actor
+	}
+	if credentialID != "" {
+		e.CredentialID = audit.Value(credentialID)
+	}
+	resource := jsvalue.Object{}
+	if credentialID != "" {
+		resource = append(resource, jsvalue.Member{Key: "credentialId", Value: credentialID})
+	}
+	if chainID != "" {
+		resource = append(resource, jsvalue.Member{Key: "chainId", Value: chainID})
+	}
+	if requestID != "" {
+		resource = append(resource, jsvalue.Member{Key: "renewalRequestId", Value: requestID})
+	}
+	e.Resource = resource
+	e.Metadata = metadata
+	return record(ctx, tx, e)
+}
+
+func machineName(name, client sql.NullString) string {
+	switch {
+	case name.Valid && name.String != "":
+		return name.String
+	case client.Valid && client.String != "":
+		return client.String
+	}
+	return "a machine"
+}
+
+func ensure(cond bool, format string, args ...any) error {
+	if cond {
+		return nil
+	}
+	return fmt.Errorf(format, args...)
+}

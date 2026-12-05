@@ -1,7 +1,7 @@
 {
-  "schemaVersion": 17,
-  "compatibleFrom": 13,
-  "rollbackSafe": true,
+  "schemaVersion": 18,
+  "compatibleFrom": 18,
+  "rollbackSafe": false,
   "previous": {
     "version": "0.57.0",
     "schemaVersion": 16

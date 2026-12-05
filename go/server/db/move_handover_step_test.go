@@ -20,8 +20,8 @@ import (
 // 13 to 15 still opens it.
 func TestVersion16AcceptsTheHandoverApprovalRollbackSafe(t *testing.T) {
 	ctx := context.Background()
-	if !RollbackSafeFrom(13) || !RollbackSafeFrom(15) {
-		t.Fatalf("schema %d (compatible from %d) is not rollback-safe from 13 and 15", SchemaVersion, CompatibleFrom)
+	if releaseSteps[14].To != 16 || releaseSteps[14].CompatibleFrom != 13 {
+		t.Fatal("schema 16 is not rollback-safe from 13")
 	}
 	older := openFile(t, filepath.Join(t.TempDir(), "v15.db"))
 	defer older.Close()
@@ -45,11 +45,11 @@ func TestVersion16AcceptsTheHandoverApprovalRollbackSafe(t *testing.T) {
 		t.Fatal("version 15 accepted the new close reason")
 	}
 
-	up, err := UpgradeIfRollbackSafe(ctx, older, testRelease)
-	if err != nil || !up.Changed || up.From != 15 || up.To != SchemaVersion || up.CompatibleFrom != 13 {
-		t.Fatalf("UpgradeIfRollbackSafe = %+v, %v", up, err)
+	up, err := upgradeAsReleased(ctx, older, 16)
+	if err != nil || !up.Changed || up.From != 15 || up.To != 16 || up.CompatibleFrom != 13 {
+		t.Fatalf("schema 16's rollback-safe upgrade = %+v, %v", up, err)
 	}
-	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
+	if changes, err := schemadiff.Diff(ctx, schemaOf(t, newAt(t, v16Marker)), schemaOf(t, older)); err != nil || len(changes) != 0 {
 		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
 	}
 	if changes, err := schemadiff.Diff(ctx, schemaBefore(t, v15Marker), schemaBefore(t, v16Marker)); err != nil || schemadiff.Breaks(changes) || len(changes) == 0 {
