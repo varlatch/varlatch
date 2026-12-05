@@ -15,12 +15,13 @@ this file drives the server's routes directly: the machine's routes with
 - `rr-proof-wrong-key` a proof signed with another key: 403 `bad-proof`, `proof` `signature`.
 - `rr-proof-clock-skew` a proof more than 5 minutes off: 403 `bad-proof`, `proof` `timestamp`.
 - `rr-proof-other-operation` a proof for another operation: 403 `bad-proof`, `proof` `signature`.
-- `rr-proof-missing` no proof header: 403 `bad-proof`, `proof` `signature`.
+- `rr-proof-missing` no proof header: 403 `bad-proof`, `proof` `signature`, on every route that takes a proof (status reads included).
 - `rr-unknown-bearer` an unknown bearer: 401 `INVALID_CREDENTIAL`, the generic refusal.
 - `rr-renew-not-enrolled` a renewal request from a session with no enrolled key: 403 `renewal-refused` / `not-enrolled`.
 - `rr-status-unknown` status of an operation the server never saw: 200 `unknown` (`canAsk` false for renewals).
 - `rr-person-only` the person's renewal list refuses a CLI bearer: 403, dashboard session required.
 - `rr-settings` the Installation Admin reads and changes the settings; a stale `expectedVersion` gets 409 `VERSION_CONFLICT`; a length under 1800 s gets 422.
+- `rr-schema` the database is at the schema remote renewal needs (18, compatible from 18).
 - `rr-end-chain` the end route revokes a session that has no chain (`ended`), again (`ended`), and answers `unknown` for an unknown bearer.
 
 ## How to get to it (user POV)
@@ -79,6 +80,10 @@ Preconditions:
   `canAsk` false. The same for `enrollment.status` and
   `/v1/auth/renewal-enrollments?operation_id={op}`
   (label `rr-enrollment-status-unknown`): `status` `unknown`.
+- **Status without a proof.**
+  `call - "$VV_STATE/m.tok" - GET "/v1/auth/renewal-enrollments?operation_id={op}"`
+  (label `rr-enrollment-status-no-proof`). `HTTP 403`, `reason`
+  `bad-proof`, `proof` `signature`: not `unknown`, which needs a proof.
 - **Person routes refuse a CLI bearer.**
   `call - "$VV_STATE/m.tok" - GET /v1/me/renewals` (label
   `rr-person-only`). `HTTP 403`, message names the person signed in to the
@@ -90,6 +95,10 @@ Preconditions:
   `VERSION_CONFLICT`, `details.currentVersion` 2. `lengthSeconds` 1799
   without `expectedVersion` (label `rr-settings-too-short`): 422. A final
   GET (label `rr-settings-after`) shows `blocked`, 3600, version 2.
+- **Schema.**
+  `$V exec rr-schema-status 'varlatchd admin schema status --json --config "$VV_CONF"'`.
+  `binary` and `database` both at `schemaVersion` 18, `compatibleFrom`
+  18, `opens` true.
 - **End route.** Run
   `$V exec rr-end-chain 'python3 "$VV_SCRIPTS/renewal-proof.py" call - "$VV_STATE/m.tok" - POST /v1/auth/renewal-chains/end; VARLATCH_TOKEN=$(cat "$VV_STATE/m.tok") varlatch whoami --server "$VV_URL" > /dev/null; echo "ended-bearer-whoami-exit=$?"; varlatch whoami --json > /dev/null; echo "admin-whoami-exit=$?"'`.
   `HTTP 200`, `status` `ended`; `ended-bearer-whoami-exit=77` (stderr
