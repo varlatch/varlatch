@@ -17,7 +17,8 @@ import (
 // cgo. A forced value is a managed policy whatever it holds.
 const macPolicyScript = `ObjC.import("Foundation");
 function run(argv) {
-  return $.CFPreferencesAppValueIsForced($("UserDataDir"), $(argv[0])) === true ? "forced" : "free";
+  const forced = $.CFPreferencesAppValueIsForced($("UserDataDir"), $(argv[0]));
+  return forced === false ? "free" : forced === true ? "forced" : "unknown";
 }`
 
 // errPolicyAnswer is an answer of the script that is neither word.

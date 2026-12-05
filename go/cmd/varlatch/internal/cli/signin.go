@@ -64,7 +64,11 @@ func callbackNonce() (string, error) {
 // refused before anything else (ADR-0073 Decision 10): `login` and guided
 // `init` both come through here.
 func (r *Run) browserLogin(server string) (string, error) {
-	if err := r.browserRefusal("login"); err != nil {
+	what := r.Command // login, or the command whose guided sign-in this is (init)
+	if what == "" {
+		what = "login"
+	}
+	if err := r.browserRefusal(what); err != nil {
 		return "", err
 	}
 	nonce, err := callbackNonce()

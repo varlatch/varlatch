@@ -3,6 +3,8 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -47,6 +49,9 @@ func (f rootFS) Lstat(name string) (fs.FileInfo, error) { return wrap(os.Lstat(f
 func (f rootFS) Stat(name string) (fs.FileInfo, error)  { return wrap(os.Stat(f.path(name))) }
 func (f rootFS) ReadFile(name string) ([]byte, error)   { return os.ReadFile(f.path(name)) }
 func (f rootFS) Readlink(name string) (string, error)   { return os.Readlink(f.path(name)) }
+func (f rootFS) ReadPrefix(name string, n int64) ([]byte, error) {
+	return browsers.OSFS{}.ReadPrefix(f.path(name), n)
+}
 
 // starts records every launch; failing programs fail to start.
 type starts struct {
@@ -320,8 +325,9 @@ func TestBrowserSetShowUnset(t *testing.T) {
 func TestBrowserList(t *testing.T) {
 	f := newBrowserFixture(t)
 	code, out, errs := f.run(t, "", "browser", "list", "--json")
-	want := `{"version":1,"installations":[{"install":"chrome","profiles":[{"directory":"Default","localName":"Personal"},{"directory":"Profile1","localName":"Work"}]},{"install":"chromium","profiles":[]}]}`
-	if code != 0 || errs != "" || strings.Join(strings.Fields(out), "") != want {
+	want := `{"version":1,"installations":[{"install":"chrome","profiles":[{"directory":"Default","localName":"Personal"},{"directory":"Profile 1","localName":"Work"}]},{"install":"chromium","profiles":[]}]}`
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, []byte(out)); code != 0 || errs != "" || err != nil || compact.String() != want {
 		t.Errorf("list --json: %d %s %q", code, out, errs)
 	}
 	code, out, _ = f.run(t, "", "browser", "list")

@@ -32,6 +32,8 @@ type node struct {
 type fakeFS struct {
 	nodes map[string]node
 	sep   string
+	// prefixReads are the limits ReadPrefix was called with.
+	prefixReads []int64
 }
 
 func newFS(sep string) *fakeFS { return &fakeFS{nodes: map[string]node{}, sep: sep} }
@@ -100,6 +102,18 @@ func (f *fakeFS) ReadFile(name string) ([]byte, error) {
 		return nil, errors.New("not a file")
 	}
 	return n.data, nil
+}
+
+func (f *fakeFS) ReadPrefix(name string, n int64) ([]byte, error) {
+	data, err := f.ReadFile(name)
+	if err != nil {
+		return nil, err
+	}
+	f.prefixReads = append(f.prefixReads, n)
+	if int64(len(data)) > n {
+		data = data[:n]
+	}
+	return data, nil
 }
 
 func (f *fakeFS) Readlink(name string) (string, error) {

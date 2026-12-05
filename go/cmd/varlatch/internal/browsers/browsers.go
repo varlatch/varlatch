@@ -14,6 +14,7 @@ package browsers
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -71,11 +72,16 @@ func getenv(env Env, key string) string {
 	return v
 }
 
+// snapScanLimit is how much of a launcher isSnap reads to scan a script.
+const snapScanLimit = 1 << 20
+
 // FS is what a lookup reads of the filesystem.
 type FS interface {
 	Lstat(name string) (fs.FileInfo, error)
 	Stat(name string) (fs.FileInfo, error)
 	ReadFile(name string) ([]byte, error)
+	// ReadPrefix reads at most n bytes from the start of the file.
+	ReadPrefix(name string, n int64) ([]byte, error)
 	Readlink(name string) (string, error)
 }
 
@@ -90,6 +96,16 @@ func (OSFS) Stat(name string) (fs.FileInfo, error) { return os.Stat(name) }
 
 // ReadFile implements FS.
 func (OSFS) ReadFile(name string) ([]byte, error) { return os.ReadFile(name) }
+
+// ReadPrefix implements FS.
+func (OSFS) ReadPrefix(name string, n int64) ([]byte, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, n))
+}
 
 // Readlink implements FS.
 func (OSFS) Readlink(name string) (string, error) { return os.Readlink(name) }
@@ -375,12 +391,11 @@ func (s *SystemLookup) isSnap(found string) bool {
 		}
 		p = path.Clean(target)
 	}
-	data, err := s.FS.ReadFile(p)
+	// Only the start of the file is read: a launcher is usually the
+	// browser's own binary, and only a script's text is scanned.
+	data, err := s.FS.ReadPrefix(p, snapScanLimit)
 	if err != nil {
 		return true
-	}
-	if len(data) > 1<<20 {
-		data = data[:1<<20]
 	}
 	return strings.HasPrefix(string(data), "#!") && snapWord.Match(data)
 }

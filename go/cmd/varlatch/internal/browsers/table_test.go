@@ -5,6 +5,7 @@ package browsers
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -127,6 +128,27 @@ func TestSnapLaunchers(t *testing.T) {
 	f.exe("/usr/bin/google-chrome", "\x7fELF")
 	if got, reason := s.Discover(Chrome); reason != "" || got.Launcher != "/usr/bin/google-chrome" {
 		t.Errorf("chrome after a Snap launcher: %+v %q", got, reason)
+	}
+}
+
+// TestSnapScanReadsOnlyAPrefix: a launcher that is a large binary is
+// read only up to snapScanLimit, and still counts.
+func TestSnapScanReadsOnlyAPrefix(t *testing.T) {
+	s, f := linuxSystem()
+	s.Env = mapEnv{"HOME": "/home/u", "PATH": "/usr/bin"}
+	f.localState("/home/u/.config/chromium", twoProfiles)
+	f.dir("/home/u/.config/chromium/Default")
+	f.exe("/usr/bin/chromium", "\x7fELF"+strings.Repeat("snap ", (snapScanLimit/5)+1024))
+	if got, reason := s.Discover(Chromium); reason != "" || got.Launcher != "/usr/bin/chromium" {
+		t.Errorf("a large binary launcher: %+v %q", got, reason)
+	}
+	if len(f.prefixReads) == 0 {
+		t.Fatal("the launcher was not read through ReadPrefix")
+	}
+	for _, n := range f.prefixReads {
+		if n > snapScanLimit {
+			t.Errorf("read limit %d is over %d", n, snapScanLimit)
+		}
 	}
 }
 
