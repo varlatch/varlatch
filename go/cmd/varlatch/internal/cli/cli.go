@@ -86,6 +86,10 @@ type Run struct {
 	// or not (usage, authentication, permission, server), and that meaning is
 	// frozen (ADR-0043 Decision 10); every other command distinguishes them.
 	everyFailureIsOne bool
+	// stored are the stored bearers of the clients connectClient made
+	// (ADR-0074: the `varlatch run` parent renews them while its command
+	// runs).
+	stored []*storedBearer
 }
 
 // Environ is every variable of the run's environment, when its Env can

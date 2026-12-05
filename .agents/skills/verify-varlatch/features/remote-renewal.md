@@ -1,13 +1,14 @@
-# Remote renewal (server routes)
+# Remote renewal (server routes and CLI)
 
 A person whose CLI session on a machine is about to expire approves a
 fresh session for that machine from their phone (ADR-0074). The machine
 enrolls a key while it is signed in, asks for a renewal with a proof signed
 by that key, and polls; the person approves with a passkey on the
 dashboard; the new session takes over on its first use, and logging out
-ends the whole chain. The CLI and dashboard parts are not built yet, so
-this file drives the server's routes directly: the machine's routes with
-`scripts/renewal-proof.py call`, the admin's with `vv api`.
+ends the whole chain. The first part drives the server's routes directly:
+the machine's routes with `scripts/renewal-proof.py call`, the admin's with
+`vv api`. The second part ("The CLI") drives the Go CLI's `session` group,
+`logout` and `status --json`.
 
 ## Sub-features
 
@@ -106,10 +107,79 @@ Preconditions:
   untouched. The same call again (label `rr-end-again`): `ended`. With
   `"$VV_STATE/unknown.tok"` (label `rr-end-unknown`): `unknown`.
 
+## The CLI
+
+Sub-features:
+
+- `rr-cli-status-default` `status --json` has no `remoteRenewal` (nothing to report), the token sign-in stored no `signInMethod` (as the TypeScript CLI writes it), and `credentials.json.lock` is next to the store.
+- `rr-cli-enable-no-method` / `rr-cli-enable-token-entry` `enable` refuses an entry without `signInMethod` (a token sign-in, or an older or the TypeScript CLI's) and one marked `token` with exit 79, before anything is sent or written.
+- `rr-cli-enable-signed` `enable` sends a signed enrollment: the server checks the proof and answers with its session rule (`not-renewable`), exit 79, and the staged key is deleted.
+- `rr-cli-renew-not-enrolled` `session renew --remote` with no key: `not-enrolled` locally, nothing sent; with a key the server does not know: the server's `renewal-refused` / `not-enrolled`, exit 79, recorded as the entry's `lastOutcome`.
+- `rr-cli-logout-unreachable` / `rr-cli-cleanup-ended` logout of an enrolled entry with the server down keeps a pending chain end; `session cleanup` ends it when the server is back, and the ended bearer gets 77.
+- `rr-cli-logout-ended` logout with the server up ends the chain through the end route; the bearer gets 77.
+- `rr-cli-logout-forget-chain` `logout --forget-chain` removes everything locally without contacting the server; the bearer still works (exit 0).
+- `rr-cli-signin-replaces-chain` a sign-in replacing an enrolled entry ends its chain ("Previous session and its remote renewals ended."); the old bearer gets 77, the new one works.
+
+Preconditions: the seeded baseline. `S` below is
+`"$VV_SCRIPTS/rr-cli-state.py"`, which changes the CLI's own state for
+what `vv` cannot make (a browser sign-in, a confirmed enrollment; both
+need a passkey): `method browser|device|token|none`, `fake-key` (a
+confirmed key for the stored entry, unknown to the server), `save-token
+FILE`, `show` (the files and the journal, never a token). Write it out in
+each command.
+
+- **Status.** `$V exec rr-cli-status-default 'varlatch status --json'`:
+  the server has no `remoteRenewal` and its entry no `signInMethod`.
+- **Refusals.** `$V exec rr-cli-enable-no-method 'varlatch session remote-renewal enable --json; echo "exit=$?"'`:
+  `status` `no-sign-in-method`, `exit=79`; then with `python3 "$VV_SCRIPTS/rr-cli-state.py" method token;`
+  in front (label `rr-cli-enable-token-entry`): `token-entry`, 79.
+  `S show` says `no remote-renewal directory`.
+- **Signed enrollment.** `varlatch status --probe` first (it backfills the
+  entry's `credentialId`, which a token sign-in does not store), then
+  `S method browser; varlatch session remote-renewal enable --no-wait`
+  (label `rr-cli-enable-signed`): stderr `The server refused to enroll this
+  machine on ... (not-renewable)`, exit 79; `S show` lists no `.staged`.
+  A `bad-proof` here would mean the CLI signs wrongly.
+- **Renewal.** `varlatch session renew --remote --json` with no key
+  (label `rr-cli-renew-not-enrolled-local`): `outcome` `not-enrolled`, 79,
+  nothing sent. Then `S fake-key; varlatch session renew --remote`
+  (label `rr-cli-renew-not-enrolled`): stderr `The server refused the
+  renewal request for ... (not-enrolled)`, 79; `S show` has the journal's
+  `history` with `refused` / `not-enrolled`, and `status --json` says
+  `enrolled` true, `lastOutcome` `refused`.
+- **Logout, server down.** `S save-token "$VV_STATE/admin1.tok"`, then
+  `$V stop`, then `varlatch logout` (label `rr-cli-logout-unreachable`):
+  stdout `removed locally; this machine's session and renewals stay live
+  until ... from the dashboard; the CLI will retry.`; `S show` has one
+  `chainEnds` record. `$V start`, then `varlatch session cleanup; VARLATCH_TOKEN=$(cat "$VV_STATE/admin1.tok") varlatch whoami --server "$VV_URL" > /dev/null; echo "ended-bearer-whoami-exit=$?"`
+  (label `rr-cli-cleanup-ended`): `earlier session and its remote
+  renewals ended.`, no record left, `ended-bearer-whoami-exit=77`.
+- **A new session for the next steps** (the logout above ended the
+  admin's): `varlatchd admin recover --identity <admin identity id> --cli-credential --config "$VV_CONF" 2>/dev/null | grep -o "vlt_[A-Za-z0-9_-]*" | varlatch login --token-stdin --server "$VV_URL" > /dev/null; varlatch status --probe > /dev/null; S method browser; S fake-key; S save-token "$VV_STATE/adminN.tok"`
+  (the admin's id is in `vv doctor`'s output).
+- **Logout, server up** (label `rr-cli-logout-ended`): `credential and
+  its remote renewals revoked and removed.`; the saved bearer gets 77.
+- **Forget** (label `rr-cli-logout-forget-chain`): `varlatch logout
+  --forget-chain`: `removed locally without contacting the server; ...
+  stay live until ended from the dashboard.`; the saved bearer still gets
+  0 (a recovery credential has no expiry).
+- **Replacing sign-in** (label `rr-cli-signin-replaces-chain`): the
+  sign-in pipe again while the entry is enrolled: `Previous session and
+  its remote renewals ended.`; the saved bearer gets 77, `varlatch whoami`
+  0.
+
+Not drivable here (no passkey, and `vv`'s sessions have no expiry, so the
+server refuses to enroll them): a confirmed enrollment, an approval,
+installing and activating the renewed session, `--wait`, and `varlatch
+run`'s minute check. They are covered by `go test
+./cmd/varlatch/internal/remoterenewal/...` (a fake server that follows the
+ADR's model, including the model's trace replays) and
+`./cmd/varlatch/internal/cli` (`sessioncmd_test.go`).
+
 ## Gotchas
 
 - Only a person's CLI session **with an expiry** can enroll, and the only
-  sessions `vv` can make (bootstrap, recovery) have none. Enrollment,
+  sessions `vv` can make (bootstrap, recovery) have none. Confirming an enrollment,
   approval (a passkey ceremony on the dashboard), activation and chain
   ends with real chains cannot be driven here yet; they are covered by the
   Go tests (`go/server/auth/renewal_test.go`,

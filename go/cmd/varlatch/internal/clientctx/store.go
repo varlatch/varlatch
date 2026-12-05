@@ -283,8 +283,9 @@ func writeCredentialsFile(file any, env Env) error {
 
 // writePrivateFile is packages/context's writePrivateFile: text written to
 // a temporary file in the same directory, created 0600 and flushed, then
-// renamed over path. Readers see the old file or the new one, never a
-// partial write, and the new file is never readable by anyone else.
+// renamed over path, and the directory synced. Readers see the old file or
+// the new one, never a partial write, and the new file is never readable
+// by anyone else.
 func writePrivateFile(path, text string) error {
 	random := make([]byte, 6)
 	if _, err := rand.Read(random); err != nil {
@@ -317,7 +318,9 @@ func writePrivateFile(path, text string) error {
 		_ = os.Remove(temporary)
 		return err
 	}
-	return nil
+	// Durable (ADR-0074 Decision 5): the rename itself reaches the disk
+	// before the write counts as done.
+	return SyncDir(filepath.Dir(path))
 }
 
 // Settings (ADR-0058 Decision 1).
