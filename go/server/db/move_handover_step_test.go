@@ -52,7 +52,7 @@ func TestVersion16AcceptsTheHandoverApprovalRollbackSafe(t *testing.T) {
 	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
 		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
 	}
-	if changes, err := schemadiff.Diff(ctx, schemaBefore(t, v15Marker), schemaSQL); err != nil || schemadiff.Breaks(changes) || len(changes) == 0 {
+	if changes, err := schemadiff.Diff(ctx, schemaBefore(t, v15Marker), schemaBefore(t, v16Marker)); err != nil || schemadiff.Breaks(changes) || len(changes) == 0 {
 		t.Fatalf("version 16's change: %v, %v", changes, err)
 	}
 	count := func(q string) int {

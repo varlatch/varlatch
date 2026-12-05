@@ -1721,3 +1721,34 @@ CREATE UNIQUE INDEX sync_import_allowances_consumed_by_move ON sync_import_allow
 CREATE INDEX sync_import_allowances_project_idx ON sync_import_allowances (project_id, created_at);
 CREATE INDEX sync_import_allowances_connection_idx ON sync_import_allowances (connection_id, created_at);
 CREATE INDEX sync_import_allowances_expires_idx ON sync_import_allowances (expires_at);
+
+-- Personal notification URLs: Go only, schema version 17. At most one
+-- per person: where their machines' remote renewal requests are
+-- announced. Sealed under the Root KEK (envelope
+-- purpose notification-url, bound to the identity) at root_kek_version,
+-- and never kept in plaintext: its path can itself be a publishing secret.
+CREATE TABLE notification_urls (
+  identity_id TEXT NOT NULL PRIMARY KEY REFERENCES identities (id),
+  url_envelope TEXT NOT NULL CHECK (json_valid(url_envelope)),
+  root_kek_version INTEGER NOT NULL
+    CONSTRAINT notification_urls_root_kek_version_check CHECK (root_kek_version > 0)
+    CONSTRAINT int4_root_kek_version CHECK (root_kek_version <= 2147483647),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+) STRICT;
+-- The one-use passkey challenges of setting or changing one: bound to the
+-- person, their dashboard session and a keyed hash (an HMAC under the Root
+-- KEK) of the new URL, for five minutes.
+CREATE TABLE notification_url_challenges (
+  id TEXT NOT NULL PRIMARY KEY,
+  identity_id TEXT NOT NULL REFERENCES identities (id),
+  auth_session_id TEXT NOT NULL
+    CONSTRAINT notification_url_challenges_auth_session_id_check CHECK (length(auth_session_id) BETWEEN 1 AND 200),
+  url_hash TEXT NOT NULL,
+  challenge TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  consumed_at INTEGER,
+  CONSTRAINT notification_url_challenges_check CHECK (expires_at > created_at)
+) STRICT;
+CREATE INDEX notification_url_challenges_identity ON notification_url_challenges (identity_id, created_at);

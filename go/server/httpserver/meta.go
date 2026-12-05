@@ -100,8 +100,11 @@ var Capabilities = []string{
 // joins on accepting (schema version 12). And sync.coolify-exposure: a
 // Coolify application Target's runtimeOnly and buildOnly are settable on
 // create and on a destination patch (an older server refuses them).
+// And account.notification-url: a person's notification URL, where their
+// machines' remote renewal requests are announced (GET, PUT and DELETE
+// /v1/me/notification-url).
 // The TypeScript server lists none of them.
-var GoCapabilities = []string{"installation.upgrade", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.session", "realtime.sse"}
+var GoCapabilities = []string{"installation.upgrade", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "account.notification-url", "auth.session", "realtime.sse"}
 
 // SemanticsVersions are the Contract Semantics versions the server
 // evaluates (packages/contract/src/semantics.ts SEMANTICS_VERSIONS).
@@ -142,6 +145,9 @@ func (o *operations) GetMeta(ctx context.Context, _ api.GetMetaRequestObject) (a
 	caps = append(caps, "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure")
 	if s.opts.UpgradeRequests != nil {
 		caps = append(caps, "installation.upgrade")
+	}
+	if s.opts.NotifyURL != nil {
+		caps = append(caps, "account.notification-url")
 	}
 	if s.browser != nil {
 		caps = append(caps, "auth.session")

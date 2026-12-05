@@ -16,7 +16,7 @@ package db
 const SchemaVersion = releaseVersion + 1
 
 // releaseVersion is the released schema this fixture builds on.
-const releaseVersion = 16
+const releaseVersion = 17
 
 // CompatibleFrom is g6compat_safe.go's (releaseVersion: the step is
 // rollback-safe, so the released schema's varlatchd may still open it) or, with the g6unsafe tag as well,

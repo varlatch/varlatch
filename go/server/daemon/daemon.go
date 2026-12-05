@@ -49,6 +49,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/jsvalue"
 	"github.com/varlatch/varlatch/go/server/kek"
 	"github.com/varlatch/varlatch/go/server/maintenance"
+	"github.com/varlatch/varlatch/go/server/notifyurl"
 	"github.com/varlatch/varlatch/go/server/oauth"
 	"github.com/varlatch/varlatch/go/server/oidc"
 	"github.com/varlatch/varlatch/go/server/orgdeletion"
@@ -664,6 +665,17 @@ func serve(opts Options, h *hooks) int {
 	}
 	policy := outbound.New(allow, policyOptions)
 	defer policy.Close()
+	// People's notification URLs (remote renewal alerts): a policy of their
+	// own with an empty allow list, so the host operator's outbound_allow
+	// never applies to them, and shorter connection limits. A stop drops
+	// what waits and cuts short what is being sent before the policy and
+	// the database close.
+	notifyOptions := policyOptions
+	notifyOptions.ConnectTimeout, notifyOptions.LookupTimeout = 5*time.Second, 5*time.Second
+	notifyPolicy := outbound.New(nil, notifyOptions)
+	defer notifyPolicy.Close()
+	notify := &notifyurl.Service{Auth: approvals, RootKeys: approvals.RootKeys(), Policy: notifyPolicy, Log: log}
+	defer notify.Close()
 	if h.sync != nil {
 		h.sync(writer, approvals, policy)
 	}
@@ -809,6 +821,7 @@ func serve(opts Options, h *hooks) int {
 		Realtime:        hub,
 		Values:          readPath,
 		OAuth:           connections,
+		NotifyURL:       notify,
 		Writer:          writer,
 		RootKEK:         rootKEK,
 		RootKeys:        rootKeys,

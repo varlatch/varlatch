@@ -36,7 +36,8 @@ const (
 
 // VerifyError is returned when the verify step cannot open the target canary,
 // one or more Organization KEKs under the target Root KEK, or one or more
-// signing keys or draining audit-export credentials under the active Root KEK.
+// signing keys, draining audit-export credentials or notification URLs under
+// the active Root KEK.
 // The installation stays in verifying and does not switch (ADR-0066 1b step 4).
 type VerifyError struct {
 	TargetVersion   int64
@@ -44,7 +45,10 @@ type VerifyError struct {
 	OrganizationIDs []string
 	SigningKeyIDs   []string
 	AuditExportIDs  []string
-	CanaryFailed    bool
+	// NotificationURLIdentityIDs are the people whose notification URL did
+	// not open (never the URL itself).
+	NotificationURLIdentityIDs []string
+	CanaryFailed               bool
 }
 
 func (e *VerifyError) Error() string {
@@ -63,6 +67,10 @@ func (e *VerifyError) Error() string {
 	if len(e.AuditExportIDs) > 0 {
 		parts = append(parts, fmt.Sprintf("%d draining audit export(s) did not open under Root KEK version %d (%s)",
 			len(e.AuditExportIDs), e.SourceVersion, strings.Join(e.AuditExportIDs, ", ")))
+	}
+	if len(e.NotificationURLIdentityIDs) > 0 {
+		parts = append(parts, fmt.Sprintf("%d notification URL(s) did not open under Root KEK version %d (identities %s)",
+			len(e.NotificationURLIdentityIDs), e.SourceVersion, strings.Join(e.NotificationURLIdentityIDs, ", ")))
 	}
 	return fmt.Sprintf("verification failed: %s; installation remains in verifying", strings.Join(parts, "; "))
 }
@@ -481,7 +489,10 @@ type RunResult struct {
 	OrganizationsRewrapped int   `json:"organizationsRewrapped"`
 	SigningKeysRewrapped   int   `json:"signingKeysRewrapped"`
 	DrainsRewrapped        int   `json:"drainsRewrapped"`
-	DurationMs             int64 `json:"durationMs"`
+	// NotificationURLsRewrapped counts people's notification URLs rewrapped
+	// in the switch.
+	NotificationURLsRewrapped int   `json:"notificationUrlsRewrapped"`
+	DurationMs                int64 `json:"durationMs"`
 }
 
 // AbortResult summarizes an aborted rotation.
@@ -819,8 +830,9 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 	e.RootKeys.UpdateRotation(fromVer, toVer, 0, "verifying", false, false)
 
 	// Step 4: Verify every Organization KEK and the target canary open under N+1,
-	// and verify every signing key and draining audit-export credential opens
-	// under N before entering the switch transaction (ADR-0066 1b step 4).
+	// and verify every signing key, draining audit-export credential and
+	// notification URL opens under N before entering the switch transaction
+	// (ADR-0066 1b step 4).
 	if onProgress != nil {
 		onProgress(Progress{Phase: "verifying"})
 	}
@@ -898,13 +910,33 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 		}
 		clear(plain)
 	}
-	if len(failedIDs) > 0 || len(failedSigningIDs) > 0 || len(failedDrainIDs) > 0 {
+	notifyRead, err := qRead.ListNotificationURLsForKEK(ctx)
+	if err != nil {
+		return RunResult{}, err
+	}
+	var failedNotifyIDs []string
+	for _, n := range notifyRead {
+		if n.RootKekVersion != fromVer {
+			// Sealed under a version no longer loaded (an older release
+			// rotated after a rollback): already unreadable, and the
+			// person is asked to set it again. Nothing to rewrap.
+			continue
+		}
+		plain, err := openNotificationURL(keyFrom, n.UrlEnvelope, n.IdentityID)
+		if err != nil {
+			failedNotifyIDs = append(failedNotifyIDs, n.IdentityID)
+			continue
+		}
+		clear(plain)
+	}
+	if len(failedIDs) > 0 || len(failedSigningIDs) > 0 || len(failedDrainIDs) > 0 || len(failedNotifyIDs) > 0 {
 		return RunResult{}, &VerifyError{
-			TargetVersion:   toVer,
-			SourceVersion:   fromVer,
-			OrganizationIDs: failedIDs,
-			SigningKeyIDs:   failedSigningIDs,
-			AuditExportIDs:  failedDrainIDs,
+			TargetVersion:              toVer,
+			SourceVersion:              fromVer,
+			OrganizationIDs:            failedIDs,
+			SigningKeyIDs:              failedSigningIDs,
+			AuditExportIDs:             failedDrainIDs,
+			NotificationURLIdentityIDs: failedNotifyIDs,
 		}
 	}
 	if e.beforeSwitch != nil {
@@ -918,7 +950,7 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 	if onProgress != nil {
 		onProgress(Progress{Phase: "switching"})
 	}
-	var signingRewrapped, drainsRewrapped, totalOrgs int
+	var signingRewrapped, drainsRewrapped, notifyRewrapped, totalOrgs int
 	var durationMs int64
 	err = e.runStateTx(ctx, func(ctx context.Context, tx *storage.Tx) error {
 		q := query.New(tx)
@@ -1033,6 +1065,40 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 			drainsRewrapped++
 		}
 
+		// Rewrap notification_urls.url_envelope from N to N+1: every one
+		// sealed under N, including any set since the verify step read
+		// them (a write job seals under the active version, which is N
+		// until this one commits).
+		notify, err := q.ListNotificationURLsForKEK(ctx)
+		if err != nil {
+			return err
+		}
+		notifyRewrapped = 0
+		for _, n := range notify {
+			if n.RootKekVersion != fromVer {
+				continue
+			}
+			plain, err := openNotificationURL(keyFrom, n.UrlEnvelope, n.IdentityID)
+			if err != nil {
+				return fmt.Errorf("notification URL of %s open under version %d: %w", n.IdentityID, fromVer, err)
+			}
+			rewrapped, err := envelope.Seal(keyTo, plain, envelope.NotificationURLContext(n.IdentityID))
+			clear(plain)
+			if err != nil {
+				return fmt.Errorf("notification URL of %s seal under version %d: %w", n.IdentityID, toVer, err)
+			}
+			raw, err := json.Marshal(rewrapped)
+			if err != nil {
+				return err
+			}
+			if err := q.UpdateNotificationURLWrapped(ctx, query.UpdateNotificationURLWrappedParams{
+				UrlEnvelope: string(raw), RootKekVersion: toVer, IdentityID: n.IdentityID,
+			}); err != nil {
+				return err
+			}
+			notifyRewrapped++
+		}
+
 		// Update root_kek_versions: N -> retired, N+1 -> active.
 		nowTime := e.now().UTC()
 		nowUS := nowTime.UnixMicro()
@@ -1093,12 +1159,13 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 		orgsCount = totalOrgs
 	}
 	return RunResult{
-		FromVersion:            fromVer,
-		ToVersion:              toVer,
-		OrganizationsRewrapped: orgsCount,
-		SigningKeysRewrapped:   signingRewrapped,
-		DrainsRewrapped:        drainsRewrapped,
-		DurationMs:             durationMs,
+		FromVersion:               fromVer,
+		ToVersion:                 toVer,
+		OrganizationsRewrapped:    orgsCount,
+		SigningKeysRewrapped:      signingRewrapped,
+		DrainsRewrapped:           drainsRewrapped,
+		NotificationURLsRewrapped: notifyRewrapped,
+		DurationMs:                durationMs,
 	}, nil
 }
 
@@ -1601,4 +1668,14 @@ func RecordRetiredIfNeeded(ctx context.Context, writer *write.Writer) ([]int64, 
 		return nil
 	})
 	return out, err
+}
+
+// openNotificationURL opens a person's notification URL envelope under
+// key. The error never holds the URL.
+func openNotificationURL(key []byte, sealed, identityID string) ([]byte, error) {
+	var env envelope.Envelope
+	if err := json.Unmarshal([]byte(sealed), &env); err != nil {
+		return nil, errors.New("not an envelope")
+	}
+	return envelope.Open(key, env, envelope.NotificationURLContext(identityID))
 }

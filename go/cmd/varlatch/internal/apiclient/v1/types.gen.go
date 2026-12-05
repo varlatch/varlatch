@@ -6302,6 +6302,21 @@ type Meta struct {
 // NextCursor Opaque; null when no further pages exist.
 type NextCursor = string
 
+// NotificationUrlState defines model for NotificationUrlState.
+type NotificationUrlState struct {
+	// Configured Whether the caller has a notification URL.
+	Configured bool `json:"configured"`
+
+	// Host The URL's host (with its port when not 443), null when none is set or it cannot be read. The URL itself is never shown.
+	Host nullable.Nullable[string] `json:"host"`
+
+	// Readable False when a URL is set but sealed under a Root KEK this server no longer has: nothing is delivered to it; set it again.
+	Readable bool `json:"readable"`
+
+	// UpdatedAt When the URL was last set or changed; null when none is set.
+	UpdatedAt nullable.Nullable[time.Time] `json:"updatedAt"`
+}
+
 // OAuthAccount defines model for OAuthAccount.
 type OAuthAccount struct {
 	// Id The provider's own ID of it.
@@ -7915,6 +7930,21 @@ type ExchangeCliCredentialJSONBody struct {
 	TtlSeconds *int    `json:"ttlSeconds,omitempty"`
 }
 
+// SetMyNotificationUrlJSONBody defines parameters for SetMyNotificationUrl.
+type SetMyNotificationUrlJSONBody struct {
+	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
+	Assertion map[string]interface{} `json:"assertion"`
+
+	// Url The notification URL, such as an ntfy topic's URL. At most 2048 characters.
+	Url string `json:"url"`
+}
+
+// StartNotificationUrlChangeJSONBody defines parameters for StartNotificationUrlChange.
+type StartNotificationUrlChangeJSONBody struct {
+	// Url The notification URL to set. At most 2048 characters.
+	Url string `json:"url"`
+}
+
 // RemoveMyPasskeyParams defines parameters for RemoveMyPasskey.
 type RemoveMyPasskeyParams struct {
 	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
@@ -9062,6 +9092,12 @@ type ApproveApprovalJSONRequestBody ApproveApprovalJSONBody
 
 // ExchangeCliCredentialJSONRequestBody defines body for ExchangeCliCredential for application/json ContentType.
 type ExchangeCliCredentialJSONRequestBody ExchangeCliCredentialJSONBody
+
+// SetMyNotificationUrlJSONRequestBody defines body for SetMyNotificationUrl for application/json ContentType.
+type SetMyNotificationUrlJSONRequestBody SetMyNotificationUrlJSONBody
+
+// StartNotificationUrlChangeJSONRequestBody defines body for StartNotificationUrlChange for application/json ContentType.
+type StartNotificationUrlChangeJSONRequestBody StartNotificationUrlChangeJSONBody
 
 // ConfirmMyPasskeyJSONRequestBody defines body for ConfirmMyPasskey for application/json ContentType.
 type ConfirmMyPasskeyJSONRequestBody ConfirmMyPasskeyJSONBody

@@ -28,17 +28,19 @@ var ClassNames = []string{
 
 // TargetOnlyClassNames are the encryption classes only varlatchd's schema
 // has (since schema version 9, webhook-url; since 14, a move's staged and
-// safety records): no bundle holds their digests, since no source keeps
-// them. Each webhook-url item of the target is opened and held against the
-// plaintext its row keeps beside it, which the rows check holds against the
-// bundle; each move record is opened with its context and counted.
-var TargetOnlyClassNames = []string{envelope.PurposeWebhookURL, envelope.PurposeSyncMoveStaged, envelope.PurposeSyncMoveSafety}
+// safety records; since 17, a person's notification URL): no bundle holds
+// their digests, since no source keeps them. Each webhook-url item of the
+// target is opened and held against the plaintext its row keeps beside it,
+// which the rows check holds against the bundle; each move record and
+// notification URL is opened with its context and counted.
+var TargetOnlyClassNames = []string{envelope.PurposeWebhookURL, envelope.PurposeSyncMoveStaged, envelope.PurposeSyncMoveSafety, envelope.PurposeNotificationURL}
 
 // classTables are the table each class is read from, for the report.
 var classTables = map[string]string{
 	envelope.PurposeWebhookURL:            "webhooks",
 	envelope.PurposeSyncMoveStaged:        "sync_moves",
 	envelope.PurposeSyncMoveSafety:        "sync_moves",
+	envelope.PurposeNotificationURL:       "notification_urls",
 	envelope.PurposeKEKCanary:             "installation",
 	envelope.PurposeOrgKEK:                "organizations",
 	envelope.PurposeDEK:                   "value_versions",
@@ -318,6 +320,29 @@ func (c *checker) targetDigests(ctx context.Context) ([]bundle.Digest, error) {
 			}
 			clear(p)
 		}
+	}
+	// A person's notification URL (schema version 17): no source has one,
+	// so it is not digested; each must open under the Root KEK with its
+	// identity, counted as checked.
+	rows, err = q("SELECT identity_id, url_envelope FROM notification_urls", 2)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		id := str(r[0])
+		c.checked(Classes, 1)
+		what := idsName(bundle.Digest{IDs: map[string]string{"identityId": id}})
+		var env envelope.Envelope
+		if json.Unmarshal([]byte(str(r[1])), &env) != nil {
+			c.fail(Classes, "notification_urls", envelope.PurposeNotificationURL, "%s: not an envelope", what)
+			continue
+		}
+		p, err := envelope.Open(c.o.RootKEK, env, envelope.NotificationURLContext(id))
+		if err != nil {
+			c.fail(Classes, "notification_urls", envelope.PurposeNotificationURL, "%s: does not open", what)
+			continue
+		}
+		clear(p)
 	}
 	rows, err = q("SELECT organization_id, id, credential_envelope FROM audit_exports WHERE credential_envelope IS NOT NULL AND state = 'draining'", 3)
 	if err != nil {

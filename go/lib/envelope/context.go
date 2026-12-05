@@ -50,6 +50,9 @@ const (
 	// import) and the app's rows as read when it was planned (org KEK).
 	PurposeSyncMoveStaged = "sync-move-staged"
 	PurposeSyncMoveSafety = "sync-move-safety"
+	// varlatchd's own, since schema version 17: a person's notification URL
+	// (Root KEK), whose path can itself be a publishing secret.
+	PurposeNotificationURL = "notification-url"
 )
 
 // OrgKEKContext binds an organization's KEK, wrapped by the Root KEK.
@@ -139,6 +142,12 @@ func AuditExportCredentialContext(organizationID, exportID string) Context {
 // the org KEK is destroyed.
 func AuditExportDrainContext(organizationID, exportID string) Context {
 	return Context{"purpose": PurposeAuditExportDrain, "organizationId": organizationID, "exportId": exportID}
+}
+
+// NotificationURLContext binds a person's notification URL, sealed under
+// the Root KEK, to that person's identity.
+func NotificationURLContext(identityID string) Context {
+	return Context{"purpose": PurposeNotificationURL, "identityId": identityID}
 }
 
 // KEKCanaryContext binds the installation's KEK canary (Root KEK).

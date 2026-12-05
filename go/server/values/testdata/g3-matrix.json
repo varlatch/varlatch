@@ -710,6 +710,42 @@
       "reason": "varlatchd's own (ADR-0062), in a table the TypeScript line does not have and no migration carries."
     },
     {
+      "purpose": "notification-url",
+      "class": "A person's notification URL (notification_urls)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0074), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "notification-url",
+      "class": "A person's notification URL (notification_urls)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0074), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "notification-url",
+      "class": "A person's notification URL (notification_urls)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0074), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "notification-url",
+      "class": "A person's notification URL (notification_urls)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0074), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
       "purpose": "oauth-refresh-token",
       "class": "OAuth connections' refresh tokens (oauth_connections)",
       "release": "v0.21.0",

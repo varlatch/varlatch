@@ -470,6 +470,25 @@ type MembershipRemoval struct {
 	RemovedAt       int64
 }
 
+type NotificationUrl struct {
+	IdentityID     string
+	UrlEnvelope    string
+	RootKekVersion int64
+	CreatedAt      int64
+	UpdatedAt      int64
+}
+
+type NotificationUrlChallenge struct {
+	ID            string
+	IdentityID    string
+	AuthSessionID string
+	UrlHash       string
+	Challenge     string
+	CreatedAt     int64
+	ExpiresAt     int64
+	ConsumedAt    sql.NullInt64
+}
+
 type OauthAuthorization struct {
 	StateHash      string
 	OrganizationID string

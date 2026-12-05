@@ -34,7 +34,8 @@ import (
 // reverse never carries, as the release that adds it ends the window for
 // migrating back; since 12, invitation_groups; since 13, nothing new: a
 // marker; since 14, sync_moves; since 15, sync_import_allowances; since
-// 16, nothing new: two approval CHECKs widened), while
+// 16, nothing new: two approval CHECKs widened; since 17,
+// notification_urls and notification_url_challenges), while
 // the bundle
 // header names
 // the manifest version, 1 in both, and every source table and column is
