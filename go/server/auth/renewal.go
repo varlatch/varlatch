@@ -317,6 +317,27 @@ func (s *Service) lookupProved(ctx context.Context, call MachineCall) (*presente
 	return pr, nil
 }
 
+// ExerciseOnlyBearer is the exercise-only credential (ADR-0060) token
+// resolves to, or nil. The machine routes resolve their bearers themselves,
+// so they refuse one here as the middleware refuses it everywhere but the
+// exercise. Only a token stored with ExercisePrefix is resolved, as
+// AuthenticateExercise resolves it; any other credential is not touched.
+func (s *Service) ExerciseOnlyBearer(ctx context.Context, token string) (*Principal, error) {
+	if token == "" {
+		return nil, nil
+	}
+	if _, err := query.New(s.store.Reader()).CredentialByTokenHash(ctx, ExercisePrefix+HashToken(token)); errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	p, _, err := s.AuthenticateExercise(ctx, token)
+	if err != nil || p == nil || p.Credential.ExerciseOnly == nil {
+		return nil, err
+	}
+	return p, nil
+}
+
 // validOperationID is an operation id's form: 16 to 128 characters of
 // base64url's alphabet.
 func validOperationID(id string) bool {

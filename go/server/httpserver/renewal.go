@@ -133,17 +133,23 @@ func machineBody(raw []byte, out any) error {
 }
 
 // machineCall is a machine route's bearer and proof. A missing bearer is
-// the generic refusal; a missing or malformed proof is one that does not
-// verify, answered as bad-proof for a bearer the server knows.
-func machineCall(ctx context.Context, operation string) (auth.MachineCall, error) {
+// the generic refusal; an exercise-only one is refused as the middleware
+// refuses it, before the body is read; a missing or malformed proof is one
+// that does not verify, answered as bad-proof for a bearer the server
+// knows.
+func (o *operations) machineCall(ctx context.Context, operation string) (auth.MachineCall, error) {
 	r := httpRequestOf(ctx)
 	header := headerValue(r, "Authorization")
 	if !strings.HasPrefix(header, "Bearer ") {
 		return auth.MachineCall{}, domainerr.New("AUTHENTICATION_REQUIRED", "Provide a Varlatch bearer credential")
 	}
+	token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+	if err := o.s.refuseExerciseOnly(r, token); err != nil {
+		return auth.MachineCall{}, err
+	}
 	raw := rawOf(ctx)
 	call := auth.MachineCall{
-		Token: strings.TrimSpace(strings.TrimPrefix(header, "Bearer ")),
+		Token: token,
 		Proof: auth.Proof{Operation: operation, Method: r.Method, Path: r.URL.Path, Body: raw.body},
 		Peer:  devicePeer(ctx), UserAgent: userAgentOf(ctx), RequestID: requestIDOf(r),
 	}
@@ -151,6 +157,30 @@ func machineCall(ctx context.Context, operation string) (auth.MachineCall, error
 		call.Proof.Timestamp, call.Proof.OperationID, call.Proof.Signature = t, op, sig
 	}
 	return call, nil
+}
+
+// refuseExerciseOnly answers an exercise-only credential (ADR-0060) on a
+// machine route as authenticate answers it on every operation but the
+// exercise: 403, with its authorization.denied event. It is never revoked
+// or looked up further.
+func (s *Server) refuseExerciseOnly(r *http.Request, token string) error {
+	p, err := s.opts.Auth.ExerciseOnlyBearer(r.Context(), token)
+	if err != nil || p == nil {
+		return err
+	}
+	if err := s.recordExerciseOnlyRefusal(r, p, machinePattern(r)); err != nil {
+		return err
+	}
+	return domainerr.New("PERMISSION_DENIED", exerciseOnlyRefusal)
+}
+
+// machinePattern is a machine route's operation pattern, as the audit
+// event of a refusal names it.
+func machinePattern(r *http.Request) string {
+	if r.Method == http.MethodDelete {
+		return cancelRenewalPattern
+	}
+	return r.Method + " " + r.URL.Path
 }
 
 // operationIDMatches refuses a body or query operation id other than the
@@ -255,7 +285,7 @@ func (o *operations) CreateRenewalEnrollment(ctx context.Context, _ api.CreateRe
 	if err := o.renewalAvailable(); err != nil {
 		return nil, err
 	}
-	call, err := machineCall(ctx, auth.ProofEnrollmentCreate)
+	call, err := o.machineCall(ctx, auth.ProofEnrollmentCreate)
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +318,7 @@ func (o *operations) GetRenewalEnrollmentStatus(ctx context.Context, _ api.GetRe
 	if err := o.renewalAvailable(); err != nil {
 		return nil, err
 	}
-	call, err := machineCall(ctx, auth.ProofEnrollmentStatus)
+	call, err := o.machineCall(ctx, auth.ProofEnrollmentStatus)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +341,7 @@ func (o *operations) CancelRenewalEnrollment(ctx context.Context, _ api.CancelRe
 	if err := o.renewalAvailable(); err != nil {
 		return nil, err
 	}
-	call, err := machineCall(ctx, auth.ProofEnrollmentCancel)
+	call, err := o.machineCall(ctx, auth.ProofEnrollmentCancel)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +369,7 @@ func (o *operations) CreateRenewal(ctx context.Context, _ api.CreateRenewalReque
 	if err := o.renewalAvailable(); err != nil {
 		return nil, err
 	}
-	call, err := machineCall(ctx, auth.ProofRenewalCreate)
+	call, err := o.machineCall(ctx, auth.ProofRenewalCreate)
 	if err != nil {
 		return nil, err
 	}
@@ -372,7 +402,7 @@ func (o *operations) GetRenewalStatus(ctx context.Context, _ api.GetRenewalStatu
 	if err := o.renewalAvailable(); err != nil {
 		return nil, err
 	}
-	call, err := machineCall(ctx, auth.ProofRenewalStatus)
+	call, err := o.machineCall(ctx, auth.ProofRenewalStatus)
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +425,7 @@ func (o *operations) CancelRenewal(ctx context.Context, req api.CancelRenewalReq
 	if err := o.renewalAvailable(); err != nil {
 		return nil, err
 	}
-	call, err := machineCall(ctx, auth.ProofRenewalCancel)
+	call, err := o.machineCall(ctx, auth.ProofRenewalCancel)
 	if err != nil {
 		return nil, err
 	}
@@ -412,7 +442,7 @@ func (o *operations) EndRenewalChains(ctx context.Context, _ api.EndRenewalChain
 	if err := o.renewalAvailable(); err != nil {
 		return nil, err
 	}
-	call, err := machineCall(ctx, "")
+	call, err := o.machineCall(ctx, "")
 	if err != nil {
 		return nil, err
 	}

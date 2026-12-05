@@ -208,7 +208,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, pattern st
 			s.answerError(w, r, err)
 			return nil, false
 		}
-		writeError(w, r, http.StatusForbidden, "PERMISSION_DENIED", "Exercise-only credentials exercise Capabilities and nothing else")
+		writeError(w, r, http.StatusForbidden, "PERMISSION_DENIED", exerciseOnlyRefusal)
 		return nil, false
 	}
 	if p == nil {
@@ -228,6 +228,11 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, pattern st
 	}
 	return p, true
 }
+
+// exerciseOnlyRefusal is the answer to an exercise-only credential on any
+// operation but the exercise: here, and on the machine routes of remote
+// renewal, which resolve their bearers themselves (refuseExerciseOnly).
+const exerciseOnlyRefusal = "Exercise-only credentials exercise Capabilities and nothing else"
 
 // recordExerciseOnlyRefusal records the refusal of an operation an
 // exercise-only credential may not call: a Broker asking for one is worth

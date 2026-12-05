@@ -959,6 +959,21 @@ func TestEveryOtherOperationRefusesAnExerciseOnlyCredential(t *testing.T) {
 	if refused < 150 {
 		t.Errorf("%d operations refused it; BuiltOperations has %d", refused, len(httpserver.BuiltOperations))
 	}
+	// Remote renewal's machine routes resolve their bearers themselves: the
+	// end route refuses an exercise-only bearer and does not revoke it, so
+	// it still reaches the exercise's own checks afterwards.
+	if a := w.call("POST", "/v1/auth/renewal-chains/end", cred, map[string]any{}); a.status != 403 ||
+		a.err() != "PERMISSION_DENIED: Exercise-only credentials exercise Capabilities and nothing else" {
+		t.Errorf("end route: %d %s", a.status, a.raw)
+	}
+	_, exerciseRoute, _ := strings.Cut(exercisePattern, " ")
+	exercisePath := param.ReplaceAllStringFunc(exerciseRoute, func(p string) string {
+		if v, ok := names[p]; ok {
+			return v
+		}
+		return "x"
+	})
+	w.want("exercise after the end route", w.call("POST", exercisePath, cred, map[string]any{}), 422, "VALIDATION_FAILED")
 	for _, c := range [][2]string{{"GET", "/v1/unknown"}, {"HEAD", "/v1/me"}, {"OPTIONS", "/v1/me"}, {"PUT", capsPath}, {"GET", capsPath + "/x/exercises"},
 		{"POST", capsPath + "/x/exercises/"}, {"POST", "/v1/me/../organizations"}} {
 		if a := w.call(c[0], c[1], cred, nil); a.status == 200 || a.status == 201 || a.status == 204 && c[0] != "OPTIONS" {
