@@ -407,6 +407,7 @@ func Replay(c Case, start Command, differences map[string]Difference) (Outcome, 
 	if got.Files, err = Tree(dir, unfill); err != nil {
 		return got, nil, err
 	}
+	DropSettingsLock(got.Files)
 	want := c.Expect
 	for _, name := range c.Differences {
 		d, ok := differences[name]
@@ -726,6 +727,21 @@ func exitStatus(exit *exec.ExitError) int {
 		return code
 	}
 	return signalStatus(exit)
+}
+
+// SettingsLock is the lock file the Go CLI holds for every read-modify-
+// write of settings.json (ADR-0073 Decision 4). The TypeScript CLI takes
+// no lock, so its recordings never have it (go/README.md, the accepted
+// difference settings-lock).
+const SettingsLock = "settings.json.lock"
+
+// DropSettingsLock removes every settings.json.lock from a tree.
+func DropSettingsLock(files map[string]FileState) {
+	for name := range files {
+		if name == SettingsLock || strings.HasSuffix(name, "/"+SettingsLock) {
+			delete(files, name)
+		}
+	}
 }
 
 // Tree is the final state of everything under dir, dir itself excepted,

@@ -12,8 +12,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os/exec"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -35,21 +33,11 @@ const noBrowserEnv = "VARLATCH_NO_BROWSER"
 // browserTimeout is how long the browser sign-in waits for its callback.
 const browserTimeout = 5 * time.Minute
 
-// browserCommand is browser.ts's browserCommand: the command that opens url
-// in the default browser on goos, or nil when nothing should be opened.
-// On Windows the URL protocol handler is started directly, never through a
-// shell, which would read a query string's "&" as a command separator.
-func browserCommand(goos, url string, env Env) []string {
-	if v, ok := env.LookupEnv(noBrowserEnv); ok && v != "" && v != "0" {
-		return nil
-	}
-	switch goos {
-	case "windows":
-		return []string{"rundll32.exe", "url.dll,FileProtocolHandler", url}
-	case "darwin":
-		return []string{"open", url}
-	}
-	return []string{"xdg-open", url}
+// openBrowser is browser.ts's NO_BROWSER_ENV check: false when a desktop
+// app opens the sign-in page itself (ADR-0073 Decision 9).
+func openBrowser(env Env) bool {
+	v, ok := env.LookupEnv(noBrowserEnv)
+	return !ok || v == "" || v == "0"
 }
 
 // callbackNonce is the random path of the loopback callback: only a POST to
@@ -69,10 +57,16 @@ func callbackNonce() (string, error) {
 
 // browserLogin is main.ts's browserLogin (ADR-0017): a loopback listener
 // on 127.0.0.1 only, the sign-in page's address printed (and opened, unless
-// VARLATCH_NO_BROWSER), and the short-lived bearer the page posts back. The
+// VARLATCH_NO_BROWSER, in the browser chosen for the server: ADR-0073
+// Decision 9), and the short-lived bearer the page posts back. The
 // listener takes one callback, at its random path, and closes; it gives up
-// after five minutes.
+// after five minutes. Inside an agent-safe run and in assisted mode it is
+// refused before anything else (ADR-0073 Decision 10): `login` and guided
+// `init` both come through here.
 func (r *Run) browserLogin(server string) (string, error) {
+	if err := r.browserRefusal("login"); err != nil {
+		return "", err
+	}
 	nonce, err := callbackNonce()
 	if err != nil {
 		return "", err
@@ -166,13 +160,10 @@ func (r *Run) browserLogin(server string) (string, error) {
 	if err := r.println("  " + shownServer(trimmed) + "/enroll?callback=" + apiclient.EncodeURIComponent(callback)); err != nil {
 		return "", err
 	}
-	if opener := browserCommand(runtime.GOOS, address, r.Env); opener != nil {
-		cmd := exec.Command(opener[0], opener[1:]...)
-		cmd.Env = environ(r)
-		detach(cmd)
-		if cmd.Start() == nil {
-			go func() { _ = cmd.Wait() }() // headless: the person opens it by hand
-		}
+	if openBrowser(r.Env) {
+		// Headless, or nothing opens: the person opens the printed link by
+		// hand, and the callback wait is the same whatever happens.
+		r.openSignInPage(trimmed, address)
 	}
 	select {
 	case d := <-result:

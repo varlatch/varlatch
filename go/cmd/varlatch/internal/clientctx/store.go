@@ -371,39 +371,110 @@ func DefaultServer(env Env) (string, error) {
 	return "", nil
 }
 
-// SetDefaultServer remembers server as the default (in its stored form);
-// set false forgets the default. Other settings are kept.
-func SetDefaultServer(server string, set bool, env Env) error {
+// SettingsLockPath is the lock every read-modify-write of settings.json
+// in the Go CLI holds (ADR-0073 Decision 4): settings.json.lock next to it.
+func SettingsLockPath(env Env) (string, error) { return configFile(env, "settings.json.lock") }
+
+// lockSettings takes the exclusive lock on settings.json.lock (flock on
+// Unix, LockFileEx on Windows), creating it owner-only, and gives the
+// function that releases it. Reads take no lock; the write itself stays
+// writePrivateFile's atomic rename.
+func lockSettings(env Env) (func(), error) {
+	blocked, err := operatorStoreBlocked(env)
+	if err != nil {
+		return nil, err
+	}
+	if blocked {
+		return nil, &ContextError{Message: "This command runs inside agent-safe run " + AgentRunOf(env) + ", which never writes the operator's settings."}
+	}
+	path, err := SettingsLockPath(env)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile(f); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil
+}
+
+// UpdateSettings is one locked read-modify-write of settings.json: change
+// gets the settings as read under the lock and gives them back with write
+// true to have them written, or false to leave the file as it is. Every
+// key it does not change is kept.
+func UpdateSettings(env Env, change func(settings jsjson.Object) (jsjson.Object, bool, error)) error {
+	unlock, err := lockSettings(env)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	settings, err := readSettings(env)
 	if err != nil {
 		return err
 	}
-	if set {
-		settings = settings.Set("defaultServer", StoredServerKey(server))
-	} else {
-		kept := jsjson.Object{}
-		for _, m := range settings {
-			if m.Key != "defaultServer" {
-				kept = append(kept, m)
-			}
-		}
-		settings = kept
+	next, write, err := change(settings)
+	if err != nil || !write {
+		return err
 	}
-	return writeSettings(settings, env)
+	return writeSettings(next, env)
+}
+
+// ReadSettings is settings.json as an object, empty when there is none to
+// read (also inside an agent-safe run with the operator's store). It takes
+// no lock.
+func ReadSettings(env Env) (jsjson.Object, error) { return readSettings(env) }
+
+// SetDefaultServer remembers server as the default (in its stored form);
+// set false forgets the default. Other settings are kept.
+func SetDefaultServer(server string, set bool, env Env) error {
+	return UpdateSettings(env, func(settings jsjson.Object) (jsjson.Object, bool, error) {
+		return withDefaultServer(settings, server, set), true, nil
+	})
+}
+
+// withDefaultServer is settings with the default server set or forgotten.
+func withDefaultServer(settings jsjson.Object, server string, set bool) jsjson.Object {
+	if set {
+		return settings.Set("defaultServer", StoredServerKey(server))
+	}
+	kept := jsjson.Object{}
+	for _, m := range settings {
+		if m.Key != "defaultServer" {
+			kept = append(kept, m)
+		}
+	}
+	return kept
 }
 
 // RememberServerIfUnset makes server the default after a sign-in stored
 // its credential, only when none is set (ADR-0058 Decision 1); it never
-// replaces one. It reports whether it set it.
+// replaces one. It reports whether it set it. The check and the set are
+// one locked read-modify-write (ADR-0073 Decision 4), so two sign-ins at
+// once never both set it.
 func RememberServerIfUnset(server string, env Env) (bool, error) {
 	blocked, err := operatorStoreBlocked(env)
 	if err != nil || blocked {
 		return false, err
 	}
-	if def, err := DefaultServer(env); err != nil || def != "" {
+	set := false
+	err = UpdateSettings(env, func(settings jsjson.Object) (jsjson.Object, bool, error) {
+		if v, ok := settings.Value("defaultServer").(string); ok && v != "" {
+			return settings, false, nil
+		}
+		set = true
+		return withDefaultServer(settings, server, true), true, nil
+	})
+	if err != nil {
 		return false, err
 	}
-	return true, SetDefaultServer(server, true, env)
+	return set, nil
 }
 
 // IsTypeError reports whether err is a *TypeError.

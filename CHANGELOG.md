@@ -7,6 +7,30 @@ fixes.
 
 ## Unreleased
 
+### CLI
+
+- New `varlatch browser` commands (Go CLI) choose which browser and
+  profile opens a server's links: `browser list` shows the Chrome,
+  Chromium, Edge and Brave installations found here and their profiles,
+  `browser set --server <url> <install> [--profile <name>] [--app]` and
+  `browser set --default ...` store a choice in `settings.json`,
+  `browser show` and `browser unset` read and remove it, and
+  `browser open` opens one link through it (`--system` for the default
+  browser once; `--url-stdin` to keep the link off the command line;
+  `--json` says what opened, never the link). `varlatch login` and a
+  guided `varlatch init` open the sign-in page in the server's chosen
+  profile, in an app window with `--app`. When the choice cannot be used
+  (not installed, profile gone, did not start), the link opens in the
+  default browser and one line on standard error says what to fix; the
+  sign-in itself is unchanged. Flatpak, Snap, Firefox and browsers whose
+  data directory a managed policy sets are not supported yet. Inside an
+  agent-safe run and in assisted mode the commands and the browser
+  sign-in are refused. See
+  [Opening links in a chosen browser profile](docs/reference/browser-profiles.md).
+- The Go CLI now locks `settings.json.lock` while it changes
+  `settings.json`, so two Go commands changing it at once no longer drop
+  each other's changes. The TypeScript CLI does not take the lock.
+
 ### Dashboard
 
 - What the server last answered definitively about an access (the
