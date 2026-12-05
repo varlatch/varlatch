@@ -9924,18 +9924,27 @@ components:
             before 0.14.0; absent from older servers.
         remoteRenewal:
           type: object
-          required: [chainId, renewedFrom, activatedAt, supersededAt, disabledAt]
+          required: [chainId, renewedFrom, activatedAt, supersededAt, disabledAt, chainEndsAt]
           description: >
             varlatchd only, present for a credential of a remote renewal
             chain (ADR-0074): its chain, the credential it renewed, when it
-            was first used and when its own renewal superseded it, and when
-            remote renewal was turned off for the chain.
+            was first used and when its own renewal superseded it, when
+            remote renewal was turned off for the chain, and when the chain
+            reaches its maximum age.
           properties:
             chainId: { type: string }
             renewedFrom: { type: [string, "null"] }
             activatedAt: { type: [string, "null"], format: date-time }
             supersededAt: { type: [string, "null"], format: date-time }
             disabledAt: { type: [string, "null"], format: date-time }
+            chainEndsAt:
+              type: [string, "null"]
+              format: date-time
+              description: >
+                The chain's start plus the installation's current chain
+                maximum age: no renewal of this chain lasts past it. It
+                moves when an Installation Admin changes the maximum age.
+                Null only for a chain without a recorded start.
 
     OwnPasskey:
       type: object

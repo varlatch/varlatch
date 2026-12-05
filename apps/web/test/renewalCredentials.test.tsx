@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chooseBackend } from "../src/lib/backend";
+import { formatDateTime } from "../src/lib/time";
 
 /**
  * Remote renewal on the account page (ADR-0074, the Go server): the
@@ -38,7 +39,10 @@ import { RenewalBanner } from "../src/features/renewal/RenewalRequests";
 
 const later = new Date(Date.now() + 60 * 60_000).toISOString();
 const earlier = new Date(Date.now() - 60 * 60_000).toISOString();
-const chain = (extra: Record<string, unknown> = {}) => ({ chainId: "chn_1", renewedFrom: null, activatedAt: null, supersededAt: null, disabledAt: null, ...extra });
+const chainEnd = new Date(Date.now() + 6 * 24 * 60 * 60_000 + 60_000).toISOString();
+const chain = (extra: Record<string, unknown> = {}) => ({
+  chainId: "chn_1", renewedFrom: null, activatedAt: null, supersededAt: null, disabledAt: null, chainEndsAt: chainEnd, ...extra,
+});
 const cred = (id: string, kind: string, extra: Record<string, unknown> = {}) => ({
   id, kind, name: null, createdAt: earlier, expiresAt: later, revokedAt: null, maxUses: null, useCount: 0, current: false, client: null, ...extra,
 });
@@ -115,6 +119,19 @@ it("shows whether each CLI login has remote renewal on", async () => {
   // The off switch is only where remote renewal is on.
   expect(byTestId("remote-renewal-off-crd_off")).toHaveLength(0);
   expect(byTestId("remote-renewal-off-crd_plain")).toHaveLength(0);
+});
+
+it("shows when an open chain ends, relative with the exact time on hover", async () => {
+  await mount(<SessionsPage />);
+  const ends = one("chain-ends-crd_tip");
+  expect(text(ends)).toBe("chain ends in 6d");
+  expect(ends.props.title).toBe(formatDateTime(chainEnd));
+  // Inside the grace window the chain is still open, so its end still shows.
+  expect(text(one("chain-ends-crd_lapsing"))).toBe("chain ends in 6d");
+  // Not for a session replaced by its renewal, a chain turned off, or a login without one.
+  expect(byTestId("chain-ends-crd_source")).toHaveLength(0);
+  expect(byTestId("chain-ends-crd_off")).toHaveLength(0);
+  expect(byTestId("chain-ends-crd_plain")).toHaveLength(0);
 });
 
 it("turns remote renewal off with the disable route", async () => {

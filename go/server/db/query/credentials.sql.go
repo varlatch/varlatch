@@ -320,7 +320,7 @@ func (q *Queries) InsertExerciseCredential(ctx context.Context, arg InsertExerci
 
 const listCredentialsOfIdentity = `-- name: ListCredentialsOfIdentity :many
 SELECT id, kind, name, created_at, expires_at, revoked_at, max_uses, use_count, client,
-       chain_id, renewed_from, activated_at, superseded_at, renewal_disabled_at
+       chain_id, chain_started_at, renewed_from, activated_at, superseded_at, renewal_disabled_at
 FROM credentials WHERE identity_id = ?
 ORDER BY created_at DESC, id DESC
 `
@@ -336,6 +336,7 @@ type ListCredentialsOfIdentityRow struct {
 	UseCount          int64
 	Client            sql.NullString
 	ChainID           sql.NullString
+	ChainStartedAt    sql.NullInt64
 	RenewedFrom       sql.NullString
 	ActivatedAt       sql.NullInt64
 	SupersededAt      sql.NullInt64
@@ -362,6 +363,7 @@ func (q *Queries) ListCredentialsOfIdentity(ctx context.Context, identityID stri
 			&i.UseCount,
 			&i.Client,
 			&i.ChainID,
+			&i.ChainStartedAt,
 			&i.RenewedFrom,
 			&i.ActivatedAt,
 			&i.SupersededAt,

@@ -5,7 +5,7 @@ import { ChevronRight, KeyRound, LogOut, Monitor, Terminal } from "lucide-react"
 import { VarlatchApiError } from "@varlatch/sdk";
 import type { OwnCredential } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
-import { timeAgo, timeUntil, useNow } from "../../lib/time";
+import { formatDateTime, timeAgo, timeUntil, useNow } from "../../lib/time";
 import { Badge, Button, SectionCard, Spinner, cn } from "../../components/ui";
 import { useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
@@ -323,7 +323,11 @@ function CredentialRow({
   );
 }
 
-/** The remote renewal column of a CLI login (ADR-0074): on, off or never turned on. */
+/**
+ * The remote renewal column of a CLI login (ADR-0074): on, off or never
+ * turned on, and while its chain can still be renewed, when the chain
+ * reaches its maximum age (no renewal goes past it).
+ */
 function RemoteRenewalLine({ c, now, ended }: { c: OwnCredential; now: number; ended: boolean }) {
   const rr = c.remoteRenewal;
   let text: string;
@@ -335,10 +339,16 @@ function RemoteRenewalLine({ c, now, ended }: { c: OwnCredential; now: number; e
     tone = "accent";
     text = rr.renewedFrom ? (rr.activatedAt ? "on · renewed from your phone" : "on · renewed from your phone, not used by the machine yet") : "on";
   }
+  const chainEndsAt = rr && !rr.disabledAt && !rr.supersededAt && !c.revokedAt ? rr.chainEndsAt : null;
   return (
     <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted" data-testid={`remote-renewal-${c.id}`} data-enrolled={String(Boolean(rr))}>
       Remote renewal
       <Badge tone={tone}>{text}</Badge>
+      {chainEndsAt && (
+        <span data-testid={`chain-ends-${c.id}`} title={formatDateTime(chainEndsAt)}>
+          {new Date(chainEndsAt).getTime() > now ? `chain ends ${timeUntil(chainEndsAt, now)}` : `chain ended ${timeAgo(chainEndsAt, now)}`}
+        </span>
+      )}
     </span>
   );
 }
