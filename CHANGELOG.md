@@ -5,6 +5,23 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### CLI
+
+- Remote renewal turned off stays off on the machine. After `varlatch
+  session remote-renewal disable`, or once the server refuses a request
+  or closes one because it was turned off in the dashboard,
+  `varlatch status --json` gives the server's `remoteRenewal`
+  `"disabled": true` (`enrolled` keeps its meaning; left out when false,
+  an addition to schema version 1). `remote-renewal enable` then refuses
+  with the rule `disabled` and exit 79 ("Remote renewal was turned off
+  for this session; sign in again, then turn it on.") instead of saying
+  the machine is already enrolled, and `session renew --remote` refuses
+  with the rule `disabled`, exit 79, without contacting the server. A
+  request approved before it was turned off is still installed. Signing
+  in again starts a new session that can be enrolled.
+
 ## 0.58.0 (2026-12-05)
 
 Renew a machine's CLI session from your phone: the machine asks, you

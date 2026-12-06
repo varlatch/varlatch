@@ -12,6 +12,10 @@ for the entry of $VV_URL. Tokens are never printed.
       Writes a confirmed machine key for the stored entry (a fresh Ed25519
       seed, chain "chain_vv"), as a confirmed enrollment leaves it. The
       server does not know it: a renewal asks and gets not-enrolled.
+  rr-cli-state.py disabled
+      Marks the machine key as turned off (disabledAt), as a successful
+      disable or the server's rule disabled leaves it (vv's sessions cannot
+      be enrolled, so the server cannot disable them).
   rr-cli-state.py save-token FILE
       Writes the stored entry's token to FILE (0600), for checking later
       whether the server still accepts it.
@@ -104,6 +108,14 @@ def main() -> int:
         }
         write_private(os.path.join(rr_dir(), file_key() + ".key"), json.dumps(key, indent=2) + "\n")
         print("key written for credential " + key["credentialId"])
+        return 0
+    if cmd == "disabled":
+        p = os.path.join(rr_dir(), file_key() + ".key")
+        with open(p) as f:
+            key = json.load(f)
+        key["disabledAt"] = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+        write_private(p, json.dumps(key, indent=2) + "\n")
+        print("key marked disabled")
         return 0
     if cmd == "save-token":
         _, e = entry()

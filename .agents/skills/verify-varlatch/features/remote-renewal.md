@@ -115,6 +115,7 @@ Sub-features:
 - `rr-cli-enable-no-method` / `rr-cli-enable-token-entry` `enable` refuses an entry without `signInMethod` (a token sign-in, or an older or the TypeScript CLI's) and one marked `token` with exit 79, before anything is sent or written.
 - `rr-cli-enable-signed` `enable` sends a signed enrollment: the server checks the proof and answers with its session rule (`not-renewable`), exit 79, and the staged key is deleted.
 - `rr-cli-renew-not-enrolled` `session renew --remote` with no key: `not-enrolled` locally, nothing sent; with a key the server does not know: the server's `renewal-refused` / `not-enrolled`, exit 79, recorded as the entry's `lastOutcome`.
+- `rr-cli-disabled` remote renewal recorded as turned off: `status --json` has `"disabled": true` (`enrolled` stays true), and `enable` and `session renew --remote` refuse with the rule `disabled`, exit 79, nothing sent. `rr-cli-disable-not-enrolled`: `disable` of a session the server never enrolled fails and records nothing.
 - `rr-cli-logout-unreachable` / `rr-cli-cleanup-ended` logout of an enrolled entry with the server down keeps a pending chain end; `session cleanup` ends it when the server is back, and the ended bearer gets 77.
 - `rr-cli-logout-ended` logout with the server up ends the chain through the end route; the bearer gets 77.
 - `rr-cli-logout-forget-chain` `logout --forget-chain` removes everything locally without contacting the server; the bearer still works (exit 0).
@@ -147,6 +148,16 @@ each command.
   renewal request for ... (not-enrolled)`, 79; `S show` has the journal's
   `history` with `refused` / `not-enrolled`, and `status --json` says
   `enrolled` true, `lastOutcome` `refused`.
+- **Turned off.** `varlatch session remote-renewal disable; echo "exit=$?"; S show`
+  (label `rr-cli-disable-not-enrolled`): the server answers that the
+  session is not enrolled, exit 1, and the key has no `disabledAt`. Then
+  `S disabled; varlatch status --json; varlatch session remote-renewal enable --json; echo "enable-exit=$?"; varlatch session renew --remote --json; echo "renew-exit=$?"`
+  (label `rr-cli-disabled`): the server's `remoteRenewal` has `enrolled`
+  true and `disabled` true; `enable` gives `status` `refused`, `rule`
+  `disabled`, `message` `Remote renewal was turned off for this session;
+  sign in again, then turn it on.`, `enable-exit=79`; `renew` gives
+  `outcome` `refused`, `rule` `disabled`, `renew-exit=79`; the access log
+  has no enrollment or renewal call.
 - **Logout, server down.** `S save-token "$VV_STATE/admin1.tok"`, then
   `$V stop`, then `varlatch logout` (label `rr-cli-logout-unreachable`):
   stdout `removed locally; this machine's session and renewals stay live

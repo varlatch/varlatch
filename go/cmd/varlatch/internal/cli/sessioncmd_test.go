@@ -53,6 +53,8 @@ func newRRServer(t *testing.T, end string) *rrServer {
 		defer s.mu.Unlock()
 		s.calls = append(s.calls, req.Method+" "+req.URL.Path)
 		switch {
+		case req.Method == "POST" && req.URL.Path == "/v1/me/credentials/cred_1/remote-renewal/disable":
+			w.WriteHeader(http.StatusNoContent)
 		case req.URL.Path == "/v1/auth/renewal-chains/end" && s.end == "too-old":
 			http.Error(w, "404 Not Found", http.StatusNotFound)
 		case req.URL.Path == "/v1/auth/renewal-chains/end":
@@ -242,6 +244,9 @@ func TestStatusJSONRemoteRenewal(t *testing.T) {
 	if rr["enrolled"] != true || pending == nil || pending["url"] != "https://varlatch.example/me/renewals/rr_1" ||
 		pending["expiresAt"] != "2026-12-05T10:10:00.000Z" || pending["requestedAt"] != "2026-12-05T10:00:00.000Z" {
 		t.Fatalf("pending: %v", rr)
+	}
+	if _, has := rr["disabled"]; has {
+		t.Fatalf("disabled is left out when false: %v", rr)
 	}
 	// status --json is offline: the journal is as it was.
 	if j, err := f.files().Journal(); err != nil || j.Renewal == nil || j.Renewal.RequestID != "rr_1" {
@@ -456,5 +461,41 @@ func TestRenewalTickerStopsWithoutWaitingOnTheServer(t *testing.T) {
 	stop()
 	if waited := time.Since(start); waited > 3*time.Second {
 		t.Fatalf("stop waited %v on a server that hangs", waited)
+	}
+}
+
+// disable records that remote renewal is off: status --json says
+// disabled (enrolled keeps its meaning), and enable and renew refuse with
+// the rule disabled without contacting the server.
+func TestDisableTurnsItOffHere(t *testing.T) {
+	srv := newRRServer(t, "ended")
+	f := newRRFixture(t, srv.URL, remoterenewal.SignInBrowser)
+	f.enroll(t)
+	code, out, errs := f.run(t, "session", "remote-renewal", "disable", "--server", srv.URL)
+	if code != 0 || !strings.Contains(out, "Remote renewal is off") {
+		t.Fatalf("disable: %d %q %q", code, out, errs)
+	}
+	if rr := remoteRenewalOf(t, f); rr["enrolled"] != true || rr["disabled"] != true {
+		t.Fatalf("remoteRenewal: %v", rr)
+	}
+	calls := len(srv.seen())
+	code, out, _ = f.run(t, "session", "remote-renewal", "enable", "--server", srv.URL, "--json")
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || code != ExitRenewalRefused || doc["status"] != "refused" || doc["rule"] != "disabled" ||
+		doc["message"] != "Remote renewal was turned off for this session; sign in again, then turn it on." {
+		t.Fatalf("enable: %d %s", code, out)
+	}
+	code, out, _ = f.run(t, "session", "renew", "--remote", "--server", srv.URL, "--json")
+	doc = nil
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || code != ExitRenewalRefused || doc["outcome"] != "refused" || doc["rule"] != "disabled" ||
+		!strings.Contains(doc["message"].(string), "turned off") {
+		t.Fatalf("renew: %d %s", code, out)
+	}
+	if code, _, errs := f.run(t, "session", "renew", "--remote", "--server", srv.URL); code != ExitRenewalRefused ||
+		!strings.Contains(errs, "Remote renewal was turned off for this machine's session on") {
+		t.Fatalf("renew (text): %d %q", code, errs)
+	}
+	if got := srv.seen(); len(got) != calls {
+		t.Fatalf("enable or renew contacted the server: %v", got[calls:])
 	}
 }
