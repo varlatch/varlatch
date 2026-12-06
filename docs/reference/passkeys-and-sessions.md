@@ -73,12 +73,23 @@ prints:
 varlatch session remote-renewal enable --server https://vault.example.com
 ```
 
+If you pass `--no-wait`, the CLI prints the confirmation link and exits `0`
+with the key still staged; after confirming on your phone, run
+`varlatch session remote-renewal enable` again (without `--no-wait`) to collect
+the confirmation and finalize the key (otherwise `session renew --remote`
+refuses with `enrollment-unconfirmed`). For `remote-renewal enable`, exit `0`
+means confirmed, already enrolled, or pending confirmation (with `--no-wait`);
+`69` unreachable; `78` refused inside an agent-safe run; `79` refused; `80`
+expired; `81` cancelled; `64` usage error; `1` other failure (there is no `75`
+wait-timeout or `77` denial).
+
 The machine keeps its own key for this in `remote-renewal/` next to
 `credentials.json`, readable by you only. A session stored with
 `varlatch login --token` or by an older CLI cannot be enrolled: sign in
 at the machine first.
 
-Later, before the session expires:
+Later, before the session expires (or within the 24-hour grace window after it
+expires):
 
 ```sh
 varlatch session renew --remote --server https://vault.example.com          # prints the request page
@@ -90,63 +101,73 @@ Approve the request on its page with your passkey. The machine installs
 the renewed session the next time any command contacts the server, so you
 do not have to wait for the command: `varlatch run` also checks every
 minute while its command runs. `--json` prints one document with the
-`outcome`. The exit status tells
-the outcomes apart: 0 renewed (or, without `--wait`, the request was
-sent), 75 still waiting at the end of `--wait`, 77 denied, 78 refused inside
-an agent-safe run, 79 refused
-(the `rule` says why; with `retryAfter` when you can ask again), or this
-machine must sign in again, 80 expired, 81 cancelled, 69 the server
-cannot be reached (the request is kept: run the command again).
+`outcome` (early failures before a command runs, such as exit `78` inside an
+agent-safe run, exit `64` usage errors, or `VARLATCH_TOKEN` being set, exit
+with plain text on stderr and write no JSON). For `session renew --remote`,
+the exit status tells the outcomes apart: `0` renewed (or, without `--wait`,
+the request was sent), `75` still waiting at the end of `--wait` (or another
+process is handling it), `77` denied, `78` refused inside an agent-safe run,
+`79` refused (the `rule` says why; with `retryAfter` when you can ask again),
+this machine must sign in again (`lapsed`, `chain-ended`, `sign-in-again`), or
+`replaced` (the machine signed in again or out while approval was in flight),
+`80` expired, `81` cancelled, `69` the server cannot be reached (the request is
+kept: run the command again).
 
-`--cancel` cancels the waiting request (not with `--wait`): exit 81 and
-the outcome `cancelled`. With no request waiting there is nothing to do:
-exit 0 and the outcome `none`. If the request was approved first, the
-renewed session is installed as usual: exit 0 and the outcome `approved`.
-If the server already closed the request another way, `--cancel` returns that
-outcome and exit status instead, for example `denied` (77) or `expired` (80).
-A command already waiting for the same server with `--wait`, such as a
-desktop app's, ends with `cancelled` (81) on its next check, unless another
-process started a fresh request in between (in which case it waits for that
-one).
+`--cancel` cancels the waiting request (from **0.59.0**, combining `--cancel`
+with `--wait` is a usage error, exit `64`): exit `81` and the outcome
+`cancelled`. With no request waiting there is nothing to do (from **0.59.0**):
+exit `0` and the outcome `none`. If a still-usable approval came first, the
+renewed session is installed as usual: exit `0` and the outcome `approved` (an
+earlier approval that already lapsed returns `lapsed`, exit `79`). From
+**0.59.0**, if the server already closed the request another way, `--cancel`
+returns that outcome and exit status instead, for example `denied` (`77`) or
+`expired` (`80`). A command already waiting for the same server with `--wait`,
+such as a desktop app's, ends with `cancelled` (`81`) on its next check, unless
+another process started a fresh request in between (in which case it follows
+that fresh request for the rest of its original deadline).
 
 `varlatch status --json` shows a server's `remoteRenewal` once there is
 something to report: whether the machine is enrolled, `"disabled": true`
-when remote renewal was turned off for its session (left out otherwise),
-a waiting request and its page, the last outcome and whether an earlier
-chain is still being ended. Without it, nothing is enrolled or pending.
+when remote renewal was turned off for its session (from **0.59.0**, left out
+otherwise), a waiting request and its page, the last outcome and whether an
+earlier chain is still being ended. Without it, nothing is enrolled or pending.
 It never contacts a server.
 
 `varlatch session remote-renewal disable` stops new requests for this
-machine's session (the dashboard's Sessions list does the same) and
-closes a waiting one on the server. The machine remembers it:
-`status --json` says `disabled`, and `remote-renewal enable` and a new
-`session renew --remote` request refuse with the rule `disabled`
-(exit 79), sending no enrollment and no renewal request. Like other commands
-that contact the server, both still retry any pending chain end first, and a
-pending chain end takes precedence over `disabled`. A request that was already
-waiting is settled on the next contact instead: `session renew --remote`
-reads its answer, normally `cancelled` with the rule `disabled` (exit
-81), and a renewal approved before it was turned off is still installed.
-When it was turned off in the dashboard, the machine learns it from the
-server's answer to its next request. It cannot be turned on again for
-the same session: sign in again (`varlatch login`), then run
+machine's session (while the stored session is still valid; for an expired
+session still in its 24-hour grace window, use **Turn off remote renewal** in
+the dashboard's Sessions list) and closes a waiting one on the server. From
+**0.59.0**, the machine remembers it: `status --json` says `disabled`, and
+`remote-renewal enable` and a new `session renew --remote` request refuse with
+the rule `disabled` (exit `79`), sending no enrollment and no renewal request.
+Like other commands that contact the server, both still retry any pending chain
+end first, and a pending chain end takes precedence over `disabled`. A request
+that was already waiting is settled on the next contact instead: `session renew
+--remote` reads its answer, normally `cancelled` with the rule `disabled` (exit
+`81`), and a still-usable renewal approved before it was turned off is still
+installed. When it was turned off in the dashboard, the machine learns it from
+the server's answer to its next request or check. It cannot be turned on again
+for the same session: sign in again (`varlatch login`), then run
 `remote-renewal enable`.
 
 Signing out with `varlatch logout`, or signing in again, ends the
-session and every renewal of it. When the server cannot be reached then,
-the CLI says so and ends them the next time it contacts the server;
-`varlatch session cleanup` retries at once, for every server.
-`varlatch logout --forget-chain` removes everything locally without
-contacting the server: the sessions then stay usable until they expire,
-or until you revoke them in the dashboard.
+session and every renewal of it. Check `logout`'s output to confirm the server
+ended them: when the server cannot be reached (or another session is newer),
+the CLI says the sessions stay live until expiry or until ended from the
+dashboard and retries on its next contact; `varlatch session cleanup` retries
+at once, for every server. For an immediate server-side cutoff, use **Revoke**
+in the dashboard's Sessions list. `varlatch logout --forget-chain` removes
+everything locally without contacting the server: the sessions then stay usable
+until they expire, or until you revoke them in the dashboard.
 
 Renewals form a chain, which ends at its maximum age: the first
 enrollment plus the installation's chain maximum age (7 days by default;
 an Installation Admin can change it, and the end moves with it). No
 renewal lasts past it; after that, sign in at the machine again. The
 dashboard's Sessions list shows, for each CLI login, whether remote
-renewal is on and, while its chain can still be renewed, when the chain
-ends. `GET /v1/me/credentials` gives it as `remoteRenewal.chainEndsAt`.
+renewal is on and (from **0.59.0**), while its chain can still be renewed,
+when the chain ends (`GET /v1/me/credentials` gives it as
+`remoteRenewal.chainEndsAt`).
 
 ## The default server
 

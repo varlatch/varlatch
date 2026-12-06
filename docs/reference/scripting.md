@@ -81,18 +81,29 @@ These keep the meanings they always had:
   `--timeout` up to 600); 77 when it was denied, expired, or already
   collected; 69 when the server cannot be reached (the sign-in is kept). It
   never exits 0 before a credential is stored.
-- `varlatch session renew --remote` and `varlatch session remote-renewal
-  enable`: 0 when renewed or enrolled (or, without `--wait`, when the
-  request was sent); 75 when `--wait` ends with the request still waiting;
-  77 when it was denied; 78 when run inside an agent-safe run; 79 when the
-  server refused it or this machine must sign in again; 80 when it expired;
-  81 when it was cancelled; 69 when the server cannot be reached (the request
-  is kept). With `--cancel`: 81 once cancelled, 0 with the outcome `none`
-  when no request was waiting (nothing to do), 0 with `approved` when the
-  approval came first, or the server's final outcome if it already closed the
-  request (such as 77 `denied` or 80 `expired`). See
+- `varlatch session renew --remote`: 0 when renewed (or, without `--wait`,
+  when the request was sent); 75 when `--wait` ends with the request still
+  waiting (or another process is handling it); 77 when it was denied; 78 when
+  run inside an agent-safe run; 79 when the server refused it, it was refused
+  locally (including `disabled` from 0.59.0), the machine must sign in again,
+  or `replaced` (signed in again or out while approval was in flight); 80 when
+  it expired; 81 when it was cancelled; 69 when the server cannot be reached
+  (the request is kept). With `--cancel` (from 0.59.0, `--cancel` with
+  `--wait` exits 64): 81 once cancelled, 0 with the outcome `none` when no
+  request was waiting (from 0.59.0), 0 with `approved` when a still-usable
+  approval came first, or (from 0.59.0) the server's final outcome if it
+  already closed the request (such as 77 `denied` or 80 `expired`). Early
+  failures (exit 78 in an agent-safe run, 64 usage error, or 1 when
+  `VARLATCH_TOKEN` is set) exit before any `--json` document is written. See
   [Renew from your phone](../renew-from-your-phone.md#scripting) and
   [Passkeys and sessions](passkeys-and-sessions.md#renewing-from-your-phone).
+- `varlatch session remote-renewal enable`: 0 when confirmed, already
+  enrolled, or still pending confirmation (such as with `--no-wait`); 69 when
+  the server cannot be reached (the enrollment is kept); 78 inside an
+  agent-safe run; 79 when refused (including `disabled` from 0.59.0); 80 when
+  the enrollment expired; 81 when it was cancelled. It has no 75 wait-timeout
+  or 77 denial status, and early failures (64, 78, or 1 when `VARLATCH_TOKEN`
+  is set) exit before any `--json` document is written.
 - `varlatch upgrade` and `varlatch self-update`: 69 when GitHub cannot be
   reached in 30 seconds or answers with a server error (5xx); 1 for any
   other failed release lookup, such as a release that does not exist.

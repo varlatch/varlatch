@@ -17,9 +17,13 @@ service credentials, CI/OIDC logins, or tokens imported with
 
 - **Server and CLI on 0.58.0 or later.** You need the Go server (`varlatchd`)
   and the Go `varlatch` CLI. Check the server version in the dashboard under
-  **Settings → Server** and your CLI with `varlatch --version`. Once a machine
-  is enrolled, use only the Go CLI (0.58.0 or later) on that machine, not an
-  older or legacy TypeScript CLI writing the same credential store.
+  **Settings → Server** and your CLI with `varlatch --version`. Basic remote
+  renewal shipped in **0.58.0**; the remembered turned-off state, `none` exit
+  for `--cancel` when nothing is waiting, `--cancel --wait` rejection,
+  already-closed outcomes on `--cancel`, and chain-end times on **Account →
+  Sessions** are available **from 0.59.0**. Once a machine is enrolled, use
+  only the Go CLI (0.58.0 or later) on that machine, not an older or legacy
+  TypeScript CLI writing the same credential store.
 - **A trusted passkey on your phone.** Approving renewals, turning remote
   renewal on, and setting a notification URL all require a **trusted** passkey
   that verifies it is you (PIN, fingerprint, or face) in your phone's browser:
@@ -45,14 +49,16 @@ service credentials, CI/OIDC logins, or tokens imported with
     turn it on yourself. Setting it to **Blocked** stops new enrollments, new
     requests, and approvals of pending requests, without affecting sessions
     already issued.
-  - **Renewal length:** how long each approved renewal lasts, from 30 minutes
-    to 24 hours (**2 hours** by default).
+  - **Renewal length:** configurable from 30 minutes to 24 hours (**2 hours**
+    by default). Each offered renewal expiry is capped at the chain's end and
+    rounded down to the minute, so near the end of a chain the offered session
+    can be shorter than the renewal length.
   - **Chain's maximum age:** how long a machine can keep renewing from a single
-    enrollment before you must sign in at the machine again, from 1 to 30 days
-    (**7 days** by default).
+    enrollment before you must sign in at the machine again, configurable from
+    1 to 30 days (**7 days** by default).
 
-  Changing these settings affects future approvals only; sessions already
-  issued keep their expiry.
+  Changing these settings applies to new enrollments, new request admission,
+  and future approvals; sessions already issued keep their expiry.
 
 ## Turn remote renewal on for a machine
 
@@ -65,8 +71,7 @@ varlatch session remote-renewal enable --server https://vault.example.com
 ```
 
 If you are inside a repository with `varlatch.toml`, or signed in to only one
-server, `--server` is optional. Pass `--no-wait` if you want the command to
-print the confirmation link and exit immediately.
+server, `--server` is optional.
 
 1. The CLI prints a confirmation link (valid for **10 minutes**) and waits.
 2. Open that link on your phone (or on another device signed in to the same
@@ -77,8 +82,15 @@ print the confirmation link and exit immediately.
 4. Tap **Confirm with passkey** and complete the prompt with your PIN,
    fingerprint, or face.
 
-The CLI saves a machine-only key in `remote-renewal/` next to
-`credentials.json`, readable only by you
+If you pass `--no-wait`, the CLI prints the confirmation link and exits
+immediately while keeping its new machine key **staged**. After confirming on
+your phone, run `varlatch session remote-renewal enable` again (without
+`--no-wait`) so the CLI collects the confirmation and finalizes the key;
+otherwise `varlatch session renew --remote` refuses with
+`enrollment-unconfirmed`.
+
+Once confirmed and collected, the CLI keeps the machine-only key in
+`remote-renewal/` next to `credentials.json`, readable only by you
 ([What Varlatch puts on your machine](reference/uninstall.md#what-varlatch-puts-on-your-machine)).
 Confirming enrollment starts a **renewal chain** for this session.
 
@@ -104,15 +116,18 @@ Confirming enrollment starts a **renewal chain** for this session.
 
 ## Turn it off
 
-You can turn remote renewal off for a machine at any time, either from the
-machine:
+You can turn remote renewal off for a machine at any time:
+
+- **From the dashboard (works even after the session has expired):** open
+  **Account → Sessions**, find that CLI session, and choose **Turn off remote
+  renewal**. Use the dashboard if the machine's session has already expired
+  (while still in its 24-hour grace window), because the CLI command below
+  authenticates with the stored session and fails once it expires.
+- **From the machine (while the stored session is still valid):**
 
 ```sh
 varlatch session remote-renewal disable --server https://vault.example.com
 ```
-
-or from the dashboard: open **Account → Sessions**, find that CLI session, and
-choose **Turn off remote renewal**.
 
 Turning it off stops any new renewal requests for that session and closes any
 request currently waiting. The machine's current session stays valid until it
@@ -120,13 +135,22 @@ expires (and any renewal you already approved before turning it off can still
 be installed).
 
 **Once off, it stays off for that session.** You cannot re-enable remote
-renewal on the same session. To turn it back on, sign in again at the machine
-with `varlatch login` to start a fresh session, then run
+renewal on the same session. From **0.59.0**, the machine also remembers that
+remote renewal was turned off (locally after `disable`, or once it hears the
+`disabled` rule from the server after a dashboard turn-off), so `status --json`
+reports `"disabled": true` and `enable` or a new `renew --remote` refuses
+locally. To turn remote renewal back on, sign in again at the machine with
+`varlatch login` to start a fresh session, then run
 `varlatch session remote-renewal enable`.
 
-If you want to cut off the machine's access immediately instead, choose
-**Revoke** under **Account → Sessions** (which revokes the session and every
-renewal in its chain) or run `varlatch logout` on the machine.
+If you want an **immediate server-side cutoff** of the machine's access as
+well, choose **Revoke** under **Account → Sessions** (which revokes the session
+and every renewal in its chain and closes pending requests). You can also run
+`varlatch logout` on the machine, but check its output to confirm it says the
+session and its remote renewals were revoked and removed: if the server was
+unreachable or a newer renewal existed elsewhere, `logout` removes local files
+only and tells you the sessions stay live until expiry or until you revoke them
+under **Account → Sessions**.
 
 ## Get notified on your phone
 
@@ -140,13 +164,21 @@ dashboard and under **Account → Sessions → Renewal requests**.
 [ntfy](https://ntfy.sh) is a simple push-notification service with apps for iOS
 and Android. You can use `ntfy.sh` or your own public ntfy server:
 
+- **iOS users:** self-hosted ntfy servers need upstream configuration for
+  instant iOS push notifications, otherwise alerts can arrive after the
+  10-minute answer window expires. Either use `https://ntfy.sh` or configure
+  your server as documented in
+  [ntfy iOS instant notifications](https://docs.ntfy.sh/config/#ios-instant-notifications).
+
 1. **Pick a private, hard-to-guess topic.** Anyone who knows an unprotected
    topic name on a public ntfy server can read its alerts or publish to it, so
    generate a long random name (for example, `varlatch-` followed by a random
    string of letters and digits) rather than a guessable word. Or use a
-   protected topic on your ntfy server and pass its access token in ntfy's
-   `auth` query parameter
-   ([What is accepted](reference/notification-url.md#what-is-accepted)).
+   protected topic on your ntfy server with ntfy's `auth` query parameter:
+   `auth` takes the **base64-encoded `Authorization` header value** (such as
+   `Bearer <token>` encoded in base64, never the raw access token; see
+   [ntfy authentication via query parameter](https://docs.ntfy.sh/publish/#query-param)
+   and [What is accepted](reference/notification-url.md#what-is-accepted)).
 2. **Subscribe on your phone.** Install the ntfy app and subscribe to that
    topic so alerts wake your phone.
 3. **Save the URL in Varlatch.** In the dashboard, open **Account → Sessions**
@@ -184,11 +216,17 @@ run:
 varlatch session renew --remote --server https://vault.example.com --wait
 ```
 
-(Without `--wait`, the command sends the request, prints its page, and exits.)
+(Without `--wait`, the command sends the request, prints its request link, and
+exits.)
 
-Open the request page on your phone by tapping the notification, clicking
-**Review** in the dashboard banner, or opening **Account → Sessions → Renewal
-requests**.
+Open the request page on your phone in any of four ways:
+
+- tap the notification on your phone;
+- open the request link printed by `varlatch session renew --remote` directly
+  on your phone (it must be on your installation's configured dashboard origin,
+  `public_url` over `https://`);
+- click **Review** in the banner at the top of the dashboard;
+- open **Account → Sessions → Renewal requests** in the dashboard.
 
 ### Check the account and details
 
@@ -207,9 +245,12 @@ For your own account, the page shows:
 - the IP address and user agent the request arrived with (shown as untrusted
   context, not proof of the machine);
 - how much of the **10-minute** answer window remains;
-- the exact expiry time approving will grant. If you renew early and the
-  offered expiry is earlier than the current session's expiry, the page notes
-  that approving will cap the current session to that earlier time too.
+- the exact expiry time approving will grant (the renewal length or the chain's
+  end, whichever is sooner, rounded down to the minute). If you renew early and
+  the offered expiry is earlier than the current session's expiry, the page
+  notes that approving will cap the current session to that earlier time too.
+  If fewer than 10 minutes remain before the chain ends, the page shows **Close
+  the request** instead of **Approve with passkey**.
 
 ### Approve
 
@@ -243,9 +284,9 @@ machine to ask, also revoke its session under **Account → Sessions**.
 
 ### Chain end and when you must sign in again
 
-Every renewal from one enrollment belongs to a **chain**. You can see when a
-machine's chain ends under **Account → Sessions** (shown next to the session
-while it can still renew, with the exact time on hover).
+Every renewal from one enrollment belongs to a **chain**. From **0.59.0**, you
+can see when a machine's chain ends under **Account → Sessions** (shown next to
+the session while it can still renew, with the exact time on hover).
 
 You must sign in at the machine again (`varlatch login`), and re-enroll if you
 want remote renewal on the new session, when:
@@ -253,7 +294,8 @@ want remote renewal on the new session, when:
 - **The chain reaches its maximum age** (7 days from enrollment by default). No
   renewal can last past the chain's end. Requests are refused once fewer than
   30 minutes remain before the end, and a waiting request is closed as capped
-  if fewer than 10 minutes remain when you try to approve it.
+  (via **Close the request**) if fewer than 10 minutes remain when you open or
+  try to approve it.
 - **An approved renewal expires unused (lapsed).** If you approve a request and
   the new session expires before the machine ever contacts the server to use
   it, the chain ends. Neither the old nor the new session can renew again.
@@ -263,11 +305,12 @@ want remote renewal on the new session, when:
   expired.
 
 Signing out with `varlatch logout` (or signing in again with `varlatch login`)
-ends the machine's whole renewal chain on the server. If the server is
-unreachable at that moment, the CLI remembers and finishes ending the chain on
-its next contact, or when you run `varlatch session cleanup`. To clear local
-state without contacting the server, run `varlatch logout --forget-chain` (the
-sessions stay usable until they expire or you revoke them in the dashboard).
+attempts to end the machine's whole renewal chain on the server. Check the
+command's output: if the server was unreachable at that moment, the CLI tells
+you the sessions stay live and retries on its next contact, or when you run
+`varlatch session cleanup`. To clear local state without contacting the server,
+run `varlatch logout --forget-chain` (the sessions stay usable until they
+expire or you revoke them in the dashboard).
 
 ## Desktop apps
 
@@ -277,10 +320,12 @@ without opening a terminal:
 
 - **Remote renewal on or off:** each server has a Remote renewal control to
   enroll the machine (opening the confirmation page in your browser) or turn
-  remote renewal off for that session. When remote renewal has been turned off
-  (from the app, the CLI, or the dashboard), the app shows
+  remote renewal off for that session. In the app versions released with
+  Varlatch **0.59.0**, when remote renewal has been turned off the app shows
   **"Turned off for this session. Sign in again to turn it on."** and stops
-  starting automatic requests until you sign in again.
+  starting automatic requests until you sign in again. If you turned it off
+  from the dashboard instead of the app or CLI, the app learns that it is off
+  once the CLI hears it from the server on its next request or check.
 - **Automatic request and Ask on phone:** for an enrolled server whose session
   is nearing expiry (or expired within the 24-hour grace window), the app asks
   your phone automatically once for that session. If you deny the request or
@@ -292,12 +337,13 @@ without opening a terminal:
   withdraw it and a link to open the request page in your browser (using the
   browser profile chosen for that server, if you set one; see
   [Opening links in a chosen browser profile](reference/browser-profiles.md)).
-- **Background checks after a wait gives up:** if the app's wait gives up
-  before you approve on your phone, you do not need to send another request.
-  The app keeps checking in the background (running
-  `varlatch whoami --server <addr>`, which installs an approved renewal and
-  never asks again) until the request is settled or expires. On start-up, the
-  app also resumes any request that was still waiting.
+- **Background checks after a wait gives up (in the app versions released with
+  Varlatch 0.59.0):** if the app's wait gives up before you approve on your
+  phone, you do not need to send another request. The app keeps checking in the
+  background (running `varlatch whoami --server <addr>`, which installs an
+  approved renewal and never asks again) until the request is settled or
+  expires. On start-up, the app also resumes any request that was still
+  waiting.
 
 ## Scripting
 
@@ -310,27 +356,32 @@ varlatch session renew --remote --server https://vault.example.com --wait --json
 
 - `--wait` polls until the request is settled or 10 minutes pass from when it
   was first sent. Without `--wait`, the command sends (or resumes) the request,
-  prints its request page, and exits `0`.
+  prints its request link, and exits `0`.
 - `--json` prints one version-1 JSON object on stdout with `outcome`,
   `requestId`, `url`, `expiresAt`, `credentialExpiresAt`, `rule`, `retryAfter`,
   and `message`. Diagnostics stay on stderr.
+- **Early failures produce no JSON:** running inside an agent-safe run (exit
+  `78`), passing invalid flags (exit `64`), or having `VARLATCH_TOKEN` set
+  (exit `1`) exits with a plain-text message on stderr before any JSON is
+  written.
 
-### Exit codes
+### Exit codes (`session renew --remote`)
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | Renewed and installed (`approved`), request sent without `--wait` (`pending`), or with `--cancel`: nothing waiting (`none`) or approval won the race (`approved`). |
+| `0` | Renewed and installed (`approved`), request sent without `--wait` (`pending`), or with `--cancel`: nothing waiting (`none`, from **0.59.0**) or a still-usable approval won the race (`approved`). |
 | `69` | The server cannot be reached (`unreachable`). The request is kept locally; run the command again to resume. |
 | `75` | `--wait` reached its 10-minute limit while the request is still waiting (`pending`), or another `varlatch` process is handling the request. Run again to keep waiting. |
 | `77` | The request was denied (`denied`). |
-| `78` | Refused because the command ran inside an agent-safe run (`varlatch run --agent-safe`). Nothing was read or sent. |
-| `79` | Refused by the server (`refused`, `capped`) or locally (`not-enrolled`, `enrollment-unconfirmed`, `chain-end-pending`, `not-signed-in`, `disabled`), or this machine must sign in again (`lapsed`, `chain-ended`, `sign-in-again`, `replaced`). Check `rule` and `retryAfter` in `--json` output. |
+| `78` | Refused because the command ran inside an agent-safe run (`varlatch run --agent-safe`). Nothing was read or sent; no JSON is written. |
+| `79` | Refused by the server (`refused`, `capped`) or locally (`not-enrolled`, `enrollment-unconfirmed`, `chain-end-pending`, `not-signed-in`, `disabled` from **0.59.0**); the machine must sign in again (`lapsed`, `chain-ended`, `sign-in-again`); or `replaced` (this machine already signed in again or signed out while the approval was in flight, so the old chain is being ended and another sign-in may be unnecessary). Check `rule` and `retryAfter` in `--json` output. |
 | `80` | The request expired before anyone answered it (`expired`). |
 | `81` | The request was cancelled (`cancelled`), either by `--cancel` or because remote renewal was turned off. |
 
 As with other CLI commands, `64` means a usage error (for example, missing
-`--remote` or passing `--cancel` and `--wait` together) and `1` covers other
-failures (such as `VARLATCH_TOKEN` being set or a rejected machine proof).
+`--remote`, or passing `--cancel` and `--wait` together from **0.59.0**) and
+`1` covers other failures (such as `VARLATCH_TOKEN` being set or a rejected
+machine proof).
 
 ### Cancelling a waiting request
 
@@ -338,31 +389,44 @@ failures (such as `VARLATCH_TOKEN` being set or a rejected machine proof).
 varlatch session renew --remote --cancel --server https://vault.example.com --json
 ```
 
-`--cancel` cancels the request currently waiting on this machine and cannot be
-combined with `--wait` (exit `64`).
+`--cancel` cancels the request currently waiting on this machine. From
+**0.59.0**, combining `--cancel` with `--wait` is a usage error (exit `64`).
 
 - If the server cancels the waiting request: exits `81` with outcome
   `cancelled`.
-- If no request is waiting locally: exits `0` with outcome `none`.
-- If you approved the request before the cancel arrived: installs the renewed
-  session and exits `0` with outcome `approved`.
-- If the server already closed the request another way: reports that final
-  outcome and exit code instead, for example `denied` (`77`) or `expired`
-  (`80`).
+- If no request is waiting locally (from **0.59.0**): exits `0` with outcome
+  `none`.
+- If you approved the request before the cancel arrived and that approval is
+  still usable: installs the renewed session and exits `0` with outcome
+  `approved`. (An approval that already expired unused before activation
+  returns `lapsed`, exit `79`.)
+- If the server already closed the request another way (from **0.59.0**):
+  reports that final outcome and exit code instead, for example `denied` (`77`)
+  or `expired` (`80`).
 - A `--wait` process already running for the same server ends with `cancelled`
   (`81`) on its next check, unless another process started a fresh request in
-  between, in which case it waits for that one.
+  between, in which case it follows that fresh request for the rest of its
+  original 10-minute wait deadline.
 
 ### Example wrapper
 
 ```sh
 if ! varlatch whoami --server https://vault.example.com >/dev/null 2>&1; then
-  varlatch session renew --remote --server https://vault.example.com --wait --json >/dev/null
+  out=$(varlatch session renew --remote --server https://vault.example.com --wait --json)
   status=$?
-  if [ "$status" -ne 0 ]; then
-    echo "Session renewal did not complete (exit $status); sign in at this machine." >&2
-    exit "$status"
-  fi
+  case "$status" in
+    0) ;;
+    69|75)
+      echo "Renewal is still waiting or the server was unreachable (exit $status); retry later." >&2
+      [ -n "$out" ] && printf '%s\n' "$out" >&2
+      exit "$status"
+      ;;
+    *)
+      echo "Renewal did not complete (exit $status); check the outcome below or sign in at this machine." >&2
+      [ -n "$out" ] && printf '%s\n' "$out" >&2
+      exit "$status"
+      ;;
+  esac
 fi
 ```
 
@@ -385,19 +449,36 @@ fingerprint, or face) enabled, and that the passkey on your phone is marked
 **Confirm with another passkey** using a trusted passkey. Use **Test on this
 phone** on the enrollment page to verify before relying on it.
 
-**Notifications are not arriving on your phone.**
+**Notifications are not arriving on your phone (or arrive late on iOS).**
 Open **Account → Sessions → Renewal notifications** and check that your
 receiver's host is listed. If the dashboard says the URL can no longer be read,
 set it again. Verify that your ntfy app is subscribed to the exact topic, that
 the URL uses public `https://` with no redirects and no username or password in
-the URL, and that your phone allows background notifications for the ntfy app.
-You can always approve directly from the dashboard banner or **Account →
-Sessions → Renewal requests** without waiting for an alert.
+the URL (for a protected ntfy topic, use the `auth` query parameter with the
+base64-encoded `Authorization` header value, never a raw token), and that your
+phone allows background notifications for the ntfy app. If you use iOS with a
+self-hosted ntfy server, make sure
+[iOS instant notifications](https://docs.ntfy.sh/config/#ios-instant-notifications)
+are configured, or use `https://ntfy.sh`. You can always approve directly from
+the printed request link, the dashboard banner, or **Account → Sessions →
+Renewal requests** without waiting for an alert.
+
+**`enrollment-unconfirmed` after running `enable --no-wait`.**
+When you enroll with `--no-wait`, the machine key stays staged until the CLI
+checks back with the server. After confirming on your phone, run
+`varlatch session remote-renewal enable` again (without `--no-wait`) so the CLI
+collects the confirmation and finalizes the key.
 
 **`enable` refuses the session (token, OIDC, older CLI, or `VARLATCH_TOKEN`).**
 Unset `VARLATCH_TOKEN` if it is set in your shell, sign in at the machine with
 `varlatch login` using the Go CLI (0.58.0 or later), and run
 `varlatch session remote-renewal enable` again.
+
+**`disable` fails on an expired session.**
+`varlatch session remote-renewal disable` authenticates with the stored
+credential, so it fails once that session has expired. Open **Account →
+Sessions** in the dashboard and choose **Turn off remote renewal** (or
+**Revoke** to end the chain immediately).
 
 **"Remote renewal was turned off for this session".**
 Turning remote renewal off cannot be undone on the same session. Sign in again
