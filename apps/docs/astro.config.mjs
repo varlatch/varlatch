@@ -63,6 +63,7 @@ export default defineConfig({
             { label: "Install the CLI", slug: "reference/install-the-cli" },
             { label: "Members and access", slug: "reference/members" },
             { label: "Passkeys and sessions", slug: "reference/passkeys-and-sessions" },
+            { label: "Renew from your phone", slug: "renew-from-your-phone" },
             { label: "CI and other machines", slug: "reference/ci-and-machines" },
             { label: "One-time codes", slug: "reference/one-time-codes" },
             { label: "Pages, applications and pipes", slug: "reference/typed-destinations" },

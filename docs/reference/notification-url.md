@@ -6,7 +6,9 @@ reaches their phone. Varlatch sends no email; you bring the URL, such as
 an [ntfy](https://ntfy.sh) topic's.
 
 This needs the Go server: `/v1/meta` lists `account.notification-url`.
-The routes below are the API; the dashboard's account page uses them.
+The routes below are the API; the dashboard's account page uses them. For a
+worked setup example with ntfy and remote renewal, see
+[Renew from your phone](../renew-from-your-phone.md#get-notified-on-your-phone).
 
 ## What is accepted
 
@@ -14,7 +16,7 @@ The routes below are the API; the dashboard's account page uses them.
   dropped, since it is never sent.
 - **No user name or password** in the URL. To publish to a protected ntfy
   topic, use ntfy's `auth` query parameter (the `Authorization` header's
-  value, base64 encoded, as ntfy documents it).
+  value, encoded as unpadded base64url, as ntfy documents it).
 - A host that resolves to **public addresses only**. Private, loopback,
   link-local, unspecified, multicast and reserved addresses are refused,
   and so is a name with one such address among others. The host
