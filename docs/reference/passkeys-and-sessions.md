@@ -107,6 +107,14 @@ the CLI says so and ends them the next time it contacts the server;
 contacting the server: the sessions then stay usable until they expire,
 or until you revoke them in the dashboard.
 
+Renewals form a chain, which ends at its maximum age: the first
+enrollment plus the installation's chain maximum age (7 days by default;
+an Installation Admin can change it, and the end moves with it). No
+renewal lasts past it; after that, sign in at the machine again. The
+dashboard's Sessions list shows, for each CLI login, whether remote
+renewal is on and, while its chain can still be renewed, when the chain
+ends. `GET /v1/me/credentials` gives it as `remoteRenewal.chainEndsAt`.
+
 ## The default server
 
 The first server you sign in to becomes your **default server**. Commands

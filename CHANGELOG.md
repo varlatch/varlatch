@@ -5,6 +5,19 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### API
+
+- `GET /v1/me/credentials` adds `chainEndsAt` to a session's
+  `remoteRenewal`: the chain's start plus the installation's current
+  chain maximum age, the latest any renewal of it can last.
+
+### Dashboard
+
+- Account, Sessions shows, while a CLI login's renewal chain can still be
+  renewed, when the chain ends (relative, with the exact time on hover).
+
 ## 0.58.0 (2026-12-05)
 
 Renew a machine's CLI session from your phone: the machine asks, you

@@ -5,7 +5,7 @@ import { ChevronRight, KeyRound, LogOut, Monitor, Terminal } from "lucide-react"
 import { VarlatchApiError } from "@varlatch/sdk";
 import type { OwnCredential } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
-import { timeAgo, timeUntil, useNow } from "../../lib/time";
+import { formatDateTime, timeAgo, timeUntil, useNow } from "../../lib/time";
 import { Badge, Button, SectionCard, Spinner, cn } from "../../components/ui";
 import { useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
@@ -13,6 +13,24 @@ import { errorMessage } from "../../shell/Shell";
 import { remoteRenewalAvailable, renewalsKey } from "../renewal/renewal";
 import { RenewalRequestsCard } from "../renewal/RenewalRequests";
 import { NotificationUrlCard } from "../renewal/NotificationUrlCard";
+
+/**
+ * How long after its expiry a chain member may still ask for renewal
+ * (ADR-0074 Decision 2, the server's RenewalGrace); past it the server
+ * refuses with sign-in-again.
+ */
+const RENEWAL_GRACE_MS = 24 * 60 * 60_000;
+
+/**
+ * Whether a CLI login's chain can still renew: a chain member neither
+ * revoked nor replaced by its renewal, not expired longer than the grace
+ * window. Turning remote renewal off is a separate check.
+ */
+function chainCanRenew(c: OwnCredential, now: number): boolean {
+  const rr = c.remoteRenewal;
+  if (!rr || c.revokedAt || rr.supersededAt) return false;
+  return !c.expiresAt || new Date(c.expiresAt).getTime() + RENEWAL_GRACE_MS > now;
+}
 
 /**
  * Every credential issued to the signed-in identity: browser sessions, CLI
@@ -96,8 +114,7 @@ export function SessionsPage() {
     .filter((c) => c.kind !== "browser")
     .sort((a, b) => Number(!live(a)) - Number(!live(b)) || b.createdAt.localeCompare(a.createdAt));
   // An expired chain member can still ask for renewal inside the grace window.
-  const chainOpen = (c: OwnCredential) => Boolean(c.remoteRenewal) && !c.revokedAt && !c.remoteRenewal?.supersededAt;
-  const revocableOthers = others.filter((c) => c.kind !== "browser" && (live(c) || chainOpen(c)));
+  const revocableOthers = others.filter((c) => c.kind !== "browser" && (live(c) || chainCanRenew(c, now)));
   // Only a browser bearer may sign the other browsers out: it names the
   // session that stays.
   const inBrowser = current?.kind === "browser";
@@ -287,8 +304,8 @@ function CredentialRow({
   const expired = !revoked && !superseded && c.expiresAt && new Date(c.expiresAt).getTime() <= now;
   const ended = revoked || superseded || Boolean(expired);
   // An expired chain member can still ask for renewal inside the grace
-  // window, so turning it off and revoking it stay on offer.
-  const chainOpen = Boolean(rr) && !revoked && !superseded;
+  // window, so turning it off and revoking it stay on offer until then.
+  const chainOpen = chainCanRenew(c, now);
   return (
     <li data-credential={c.id} className={cn("flex items-center gap-3 border-b border-bd px-5 py-3 last:border-b-0", nested && "pl-14", ended && "opacity-60")}>
       {!nested && <CredentialIcon kind={c.kind} />}
@@ -323,7 +340,11 @@ function CredentialRow({
   );
 }
 
-/** The remote renewal column of a CLI login (ADR-0074): on, off or never turned on. */
+/**
+ * The remote renewal column of a CLI login (ADR-0074): on, off or never
+ * turned on, and while its chain can still be renewed, when the chain
+ * reaches its maximum age (no renewal goes past it).
+ */
 function RemoteRenewalLine({ c, now, ended }: { c: OwnCredential; now: number; ended: boolean }) {
   const rr = c.remoteRenewal;
   let text: string;
@@ -335,10 +356,16 @@ function RemoteRenewalLine({ c, now, ended }: { c: OwnCredential; now: number; e
     tone = "accent";
     text = rr.renewedFrom ? (rr.activatedAt ? "on · renewed from your phone" : "on · renewed from your phone, not used by the machine yet") : "on";
   }
+  const chainEndsAt = rr && !rr.disabledAt && chainCanRenew(c, now) ? rr.chainEndsAt : null;
   return (
     <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted" data-testid={`remote-renewal-${c.id}`} data-enrolled={String(Boolean(rr))}>
       Remote renewal
       <Badge tone={tone}>{text}</Badge>
+      {chainEndsAt && (
+        <span data-testid={`chain-ends-${c.id}`} title={formatDateTime(chainEndsAt)}>
+          {new Date(chainEndsAt).getTime() > now ? `chain ends ${timeUntil(chainEndsAt, now)}` : `chain ended ${timeAgo(chainEndsAt, now)}`}
+        </span>
+      )}
     </span>
   );
 }
