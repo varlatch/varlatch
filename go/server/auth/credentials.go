@@ -403,14 +403,20 @@ type OwnRemoteRenewal struct {
 	ActivatedAt  *int64
 	SupersededAt *int64
 	DisabledAt   *int64
+	// ChainEndsAt is when the chain reaches its maximum age under the
+	// installation's current settings (its start plus the chain max
+	// age): no renewal goes past it. Nil without a chain start.
+	ChainEndsAt *int64
 }
 
 // ListOwnCredentials lists an identity's credentials, newest first.
 func (s *Service) ListOwnCredentials(ctx context.Context, identityID string) ([]OwnCredential, error) {
-	rows, err := query.New(s.store.Reader()).ListCredentialsOfIdentity(ctx, identityID)
+	reader := s.store.Reader()
+	rows, err := query.New(reader).ListCredentialsOfIdentity(ctx, identityID)
 	if err != nil {
 		return nil, err
 	}
+	var settings *RenewalSettings
 	out := make([]OwnCredential, 0, len(rows))
 	for _, r := range rows {
 		c := OwnCredential{
@@ -421,6 +427,17 @@ func (s *Service) ListOwnCredentials(ctx context.Context, identityID string) ([]
 			c.RemoteRenewal = &OwnRemoteRenewal{
 				ChainID: r.ChainID.String, RenewedFrom: ptrStr(r.RenewedFrom), ActivatedAt: ptrInt(r.ActivatedAt),
 				SupersededAt: ptrInt(r.SupersededAt), DisabledAt: ptrInt(r.RenewalDisabledAt),
+			}
+			if r.ChainStartedAt.Valid {
+				if settings == nil {
+					st, err := renewalSettings(ctx, reader)
+					if err != nil {
+						return nil, err
+					}
+					settings = &st
+				}
+				end := settings.chainCap(r.ChainStartedAt.Int64)
+				c.RemoteRenewal.ChainEndsAt = &end
 			}
 		}
 		out = append(out, c)
@@ -433,7 +450,7 @@ func (s *Service) ListOwnCredentials(ctx context.Context, identityID string) ([]
 // found. A browser credential's session ends with it (endsSession). A machine identity's Organization must be live: its credentials
 // belong to the Organization (lockLiveScope with the recovery exception).
 func (s *Service) RevokeOwnCredential(ctx context.Context, p *Principal, credentialID string) error {
-	return s.store.Write(ctx, func(tx *storage.Tx) error {
+	return s.writeClosing(ctx, func(ctx context.Context, tx *storage.Tx) error {
 		q := query.New(tx)
 		if p.Identity.OrganizationID != nil {
 			if _, err := q.LiveOrganization(ctx, *p.Identity.OrganizationID); errors.Is(err, sql.ErrNoRows) {

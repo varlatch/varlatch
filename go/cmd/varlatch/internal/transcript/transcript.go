@@ -408,6 +408,7 @@ func Replay(c Case, start Command, differences map[string]Difference) (Outcome, 
 		return got, nil, err
 	}
 	DropSettingsLock(got.Files)
+	DropRemoteRenewal(&got)
 	want := c.Expect
 	for _, name := range c.Differences {
 		d, ok := differences[name]
@@ -734,6 +735,68 @@ func exitStatus(exit *exec.ExitError) int {
 // no lock, so its recordings never have it (go/README.md, the accepted
 // difference settings-lock).
 const SettingsLock = "settings.json.lock"
+
+// CredentialsLock is the CLI lock the Go CLI holds for every write of
+// credentials.json (ADR-0074 Decision 5).
+const CredentialsLock = "credentials.json.lock"
+
+// DropRemoteRenewal takes out of what the Go CLI did the state ADR-0074
+// adds and the TypeScript CLI never has (go/README.md, the accepted
+// difference remote-renewal): the CLI lock file and each credentials.json
+// entry's signInMethod (written for a browser or device sign-in).
+func DropRemoteRenewal(got *Outcome) {
+	for name, f := range got.Files {
+		switch {
+		case name == CredentialsLock || strings.HasSuffix(name, "/"+CredentialsLock):
+			delete(got.Files, name)
+		case name == "credentials.json" || strings.HasSuffix(name, "/credentials.json"):
+			if content, ok := withoutSignInMethod(f.Content); ok {
+				f.Content = content
+				got.Files[name] = f
+			}
+		}
+	}
+}
+
+// withoutSignInMethod is a credentials.json without its entries'
+// signInMethod, written as the CLIs write it; false when none has one.
+func withoutSignInMethod(content string) (string, bool) {
+	if !strings.Contains(content, `"signInMethod"`) {
+		return "", false
+	}
+	v, err := jsjson.Parse([]byte(content))
+	if err != nil {
+		return "", false
+	}
+	file, ok := v.(jsjson.Object)
+	if !ok {
+		return "", false
+	}
+	servers, ok := file.Value("servers").(jsjson.Object)
+	if !ok {
+		return "", false
+	}
+	changed := false
+	for i, m := range servers {
+		entry, ok := m.Value.(jsjson.Object)
+		if !ok {
+			continue
+		}
+		kept := jsjson.Object{}
+		for _, e := range entry {
+			if e.Key == "signInMethod" {
+				changed = true
+				continue
+			}
+			kept = append(kept, e)
+		}
+		servers[i].Value = kept
+	}
+	if !changed {
+		return "", false
+	}
+	return string(jsjson.StringifyIndent(file.Set("servers", servers), 2)) + "\n", true
+}
 
 // DropSettingsLock removes every settings.json.lock from a tree.
 func DropSettingsLock(files map[string]FileState) {

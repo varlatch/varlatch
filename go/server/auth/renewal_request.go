@@ -6,7 +6,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/url"
 	"regexp"
+	"strings"
 
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/db/query"
@@ -203,6 +205,7 @@ func expireRequests(ctx context.Context, tx query.DBTX, now int64) error {
 		return err
 	}
 	for _, r := range rows {
+		noteClosed(ctx, r.ID)
 		if err := renewalEvent(ctx, tx, "authentication.renewal_expired", "", r.SourceCredentialID, r.ChainID, r.ID, nil, nil); err != nil {
 			return err
 		}
@@ -303,7 +306,7 @@ func (s *Service) CreateRenewal(ctx context.Context, call MachineCall, candidate
 	var refusal *RenewalRefusal
 	var notice *RenewalNotice
 	created := false
-	err = s.store.Write(ctx, func(tx *storage.Tx) error {
+	err = s.writeClosing(ctx, func(ctx context.Context, tx *storage.Tx) error {
 		out, refusal, notice, created = RenewalState{}, nil, nil, false
 		q := query.New(tx)
 		now := s.micros()
@@ -367,7 +370,10 @@ func (s *Service) CreateRenewal(ctx context.Context, call MachineCall, candidate
 		}
 		out, _, err = requestState(ctx, tx, row, now)
 		created = true
-		notice = &RenewalNotice{RequestID: id, IdentityID: c.IdentityID, Machine: machineName(c.Name, c.Client), EstimateExpiresAt: estimate}
+		if err != nil {
+			return err
+		}
+		notice, err = s.renewalNotice(ctx, q, row, machineName(c.Name, c.Client))
 		return err
 	})
 	if err != nil {
@@ -380,6 +386,25 @@ func (s *Service) CreateRenewal(ctx context.Context, call MachineCall, candidate
 		s.notifyRenewal(ctx, *notice)
 	}
 	return out, created, nil
+}
+
+// renewalNotice is a new request's notification, nil without a public
+// URL: the alert links to the request's page on the dashboard.
+func (s *Service) renewalNotice(ctx context.Context, q *query.Queries, r query.RenewalRequest, machine string) (*RenewalNotice, error) {
+	dashboard := s.dashboardURL()
+	if dashboard == nil {
+		return nil, nil
+	}
+	n := &RenewalNotice{
+		RequestID: r.ID, IdentityID: r.IdentityID, Machine: machine, EstimateExpiresAt: r.EstimateExpiresAt,
+		Dashboard: strings.TrimSuffix(*dashboard, "/"), Page: *dashboard + "me/renewals/" + url.PathEscape(r.ID),
+	}
+	if p, err := q.ProfileOfIdentity(ctx, r.IdentityID); err == nil {
+		n.Email = p.Email
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	return n, nil
 }
 
 // canAsk is whether a source can still ask now: everything admission
@@ -463,7 +488,7 @@ func (s *Service) CancelRenewal(ctx context.Context, call MachineCall, requestID
 		return RenewalState{}, ErrOtherAccount
 	}
 	var out RenewalState
-	err = s.store.Write(ctx, func(tx *storage.Tx) error {
+	err = s.writeClosing(ctx, func(ctx context.Context, tx *storage.Tx) error {
 		q := query.New(tx)
 		now := s.micros()
 		if err := expireRequests(ctx, tx, now); err != nil {
@@ -483,6 +508,7 @@ func (s *Service) CancelRenewal(ctx context.Context, call MachineCall, requestID
 			return err
 		}
 		if n > 0 {
+			noteClosed(ctx, r.ID)
 			if err := renewalEvent(ctx, tx, "authentication.renewal_cancelled", r.IdentityID, r.SourceCredentialID, r.ChainID, r.ID, &call.RequestID,
 				jsvalue.Object{{Key: "reason", Value: "cancelled"}}); err != nil {
 				return err

@@ -9,6 +9,60 @@ fixes.
 
 ### API
 
+- `GET /v1/me/credentials` adds `chainEndsAt` to a session's
+  `remoteRenewal`: the chain's start plus the installation's current
+  chain maximum age, the latest any renewal of it can last.
+
+### CLI
+
+- `varlatch session renew --remote --cancel [--server <url>] [--json]`
+  cancels the waiting request (81), with the same `--json` document; with
+  no request waiting it now exits 0 with the outcome `none`. A command
+  already waiting with `--wait` for the same server ends with `cancelled`
+  on its next check. `--cancel` with `--wait` is a usage error.
+- Windows (Go CLI): saving `credentials.json`, `settings.json`, pending
+  sign-ins and the remote renewal files no longer fails with "Access is
+  denied" while another program has the file open for a moment (another
+  varlatch command reading it, a virus scanner, the search indexer). The
+  replace is retried for up to 2 seconds, then fails saying another
+  program kept the file open.
+- Remote renewal turned off stays off on the machine. After `varlatch
+  session remote-renewal disable`, or once the server refuses a request
+  or closes one because it was turned off in the dashboard,
+  `varlatch status --json` gives the server's `remoteRenewal`
+  `"disabled": true` (`enrolled` keeps its meaning; left out when false,
+  an addition to schema version 1). `remote-renewal enable` then refuses
+  with the rule `disabled` and exit 79 ("Remote renewal was turned off
+  for this session; sign in again, then turn it on.") instead of saying
+  the machine is already enrolled, and `session renew --remote` refuses
+  a new request with the rule `disabled`, exit 79, without contacting
+  the server. A request already waiting is settled on the next contact
+  (normally `cancelled` with the rule `disabled`, exit 81), and one
+  approved before it was turned off is still installed. Signing in again
+  starts a new session that can be enrolled.
+- `varlatch browser list` gives Edge profiles their account picture.
+  Edge names it `Edge Profile Picture.png`, not
+  `Google Profile Picture.png`, so signed-in Edge profiles had shown a
+  letter in the menu bar, tray and Omarchy pickers.
+
+### Dashboard
+
+- Account, Sessions shows, while a CLI login's renewal chain can still be
+  renewed, when the chain ends (relative, with the exact time on hover).
+
+## 0.58.0 (2026-12-05)
+
+Renew a machine's CLI session from your phone: the machine asks, you
+approve with a passkey on the dashboard, and it carries on without
+signing in again. Set a notification URL to be alerted when a request
+comes in. The Go CLI can open each server's links in a chosen Chrome,
+Chromium, Edge or Brave profile, optionally as an app window, which the
+desktop apps use to show each server's profile with its picture. This
+release is NOT rollback-safe: it upgrades the database to schema 18, and
+a 0.57.0 server can no longer open it. Take a backup before upgrading.
+
+### API
+
 - A person can keep one **notification URL** (Go server, `/v1/meta` lists
   `account.notification-url`): where a person's machines will announce
   their remote renewal requests, as a plain-text POST an ntfy topic
@@ -28,8 +82,7 @@ fixes.
 
 - Remote renewal (varlatchd only): a machine can ask its person to renew
   its CLI session from their phone, without signing in at the machine.
-  The server side is in this release; the dashboard pages and the CLI
-  commands come next.
+  The dashboard pages and the CLI commands are below.
   - A machine enrolls first: `POST /v1/auth/renewal-enrollments` proposes
     an Ed25519 key for the CLI session it presents, proved with that key
     in the `Varlatch-Renewal-Proof` header. The person confirms it on the
@@ -87,6 +140,15 @@ fixes.
   `identity.notification_url_cleared`, each with the host only. Alerts
   that cannot be delivered are logged with the request and a reason,
   never the URL or what the receiver answered beyond its status code.
+- A remote renewal request now alerts its person's notification URL once
+  it is saved: the title names the machine, the text the estimated extra
+  time, and the click-through opens the request's page
+  (`/me/renewals/<id>`) on the dashboard. No token or secret is sent. A
+  request alerts at most once (a resend with the same `operation_id`
+  sends nothing), and an alert not sent yet is dropped as soon as the
+  request is approved, denied, cancelled, refused, capped, ended with its
+  chain or expired. A slow or broken receiver never holds up the request.
+  A server without a public URL sends no alert.
 - New audit events: `authentication.renewal_enrollment_requested`,
   `authentication.renewal_enrollment_confirmed`,
   `authentication.renewal_requested`, `authentication.renewal_approved`
@@ -130,6 +192,35 @@ fixes.
 - The Go CLI now locks `settings.json.lock` while it changes
   `settings.json`, so two Go commands changing it at once no longer drop
   each other's changes. The TypeScript CLI does not take the lock.
+- Remote renewal in the Go CLI: a machine renews its CLI session with
+  your approval on another device (a varlatchd server from this release).
+  - `varlatch session remote-renewal enable [--server <url>]` enrolls the
+    machine: it makes an Ed25519 key in `remote-renewal/` next to
+    `credentials.json` (owner-only), and you confirm it with a passkey on
+    the page it prints. Only a session signed in at this machine with the
+    browser or a code can be enrolled; `login --token` and sessions an
+    older CLI stored are refused. `disable` stops new requests.
+  - `varlatch session renew --remote [--server <url>] [--wait] [--cancel]
+    [--json]` asks for the renewal, or resumes the one already sent. The
+    exit status tells approved (0), still waiting at the end of `--wait`
+    (75), denied (77), refused or sign in again (79), expired (80),
+    cancelled (81) and unreachable (69) apart. Every command that contacts
+    the server installs an approved renewal first, and `varlatch run`
+    checks every minute while its command runs.
+  - `varlatch logout` and a new sign-in end an enrolled session and every
+    renewal of it. When the server cannot be reached the CLI says so and
+    retries on its next contact; `varlatch session cleanup` retries at
+    once, and `logout --forget-chain` removes it locally only.
+  - `varlatch status --json` gives a server a `remoteRenewal` object when
+    there is something to report (an addition to schema version 1), read
+    offline.
+  - A browser or device sign-in now records how it was made
+    (`signInMethod` in `credentials.json`; a token or OIDC entry is
+    written as before), and every Go command that changes
+    `credentials.json` holds `credentials.json.lock` and writes it
+    durably. A server older than the CLI answers the new commands with a
+    message that it does not support remote renewal.
+  See [Renewing from your phone](docs/reference/passkeys-and-sessions.md#renewing-from-your-phone).
 
 ### Dashboard
 
@@ -166,6 +257,30 @@ fixes.
   integration, remove the GitHub App or delete an environment closes when
   a list it names things from is refused while it is open, and deleting
   an environment no longer asks about it once you have moved to another.
+- Remote renewal pages (Go server). A machine's renewal request opens
+  at `/me/renewals/<id>`, where its notification links: the page names
+  the account and the dashboard address first, then the machine, how long
+  its session has left or how long ago it expired, the request's address
+  and user agent (as untrusted text) and the exact expiry approving
+  gives, and says when approving ends the current session earlier.
+  Approve takes a trusted passkey with user verification; Deny takes
+  none. A request that was denied, expired, cancelled, capped by the
+  chain's maximum age, refused or ended says why, and a quote that went
+  stale reloads the page. Opened under another account, the page names
+  no one and does not say whether the request exists. A banner on every
+  page and a list under Account, Sessions show pending requests.
+- `/me/renewal-enrollments/<id>` confirms a machine's enrollment with a
+  trusted passkey, and **Test on this phone** checks that the phone has a
+  passkey that works, without confirming anything.
+- Account, Sessions shows whether each CLI login has remote renewal on,
+  turns it off for a machine, and revoking a session of a renewal chain
+  says it revokes the session and its renewals. The notification URL is
+  set or changed there with a trusted passkey and cleared without one;
+  only its host is shown.
+- Installation, Remote renewal lets an Installation Admin allow or block
+  remote renewal and set the renewal length (30 minutes to 24 hours) and
+  the chain's maximum age (1 to 30 days). A change someone else saved
+  meanwhile is reloaded instead of overwritten.
 
 ## 0.57.0 (2026-12-04)
 

@@ -65,6 +65,12 @@ import type {
   IncidentFreezeState,
   OwnCredential,
   OwnPasskey,
+  NotificationUrlState,
+  PendingRenewal,
+  RemoteRenewalSettings,
+  RenewalEnrollment,
+  RenewalEnrollmentPage,
+  RenewalPage,
   PasskeyConfirmationOptions,
   Requirement,
   IssuedAgentCredential,
@@ -336,6 +342,8 @@ export type {
 export type { Approval, ApprovalChange, ApprovalOptions, CredentialLifetimeConfig, SecurityControl, SecurityControlChange, SecurityControlChangeInput, SecurityControlList, SecurityControlMode, SecurityControlName } from "@varlatch/protocol";
 export type { SecurityControlCounts, SecurityControlReport, SecurityReportEntry, SecurityReportReason } from "@varlatch/protocol";
 export type { AuditCredential, AuditEventFilters, DeviceSignInLookup, DeviceSignInStarted, ExposureConfirmation, ExposureReport, Invitation, InvitationGroup, MachineReach, OrgRole, ReachAction, MemberRemoval, MemberReview, OrganizationDeletion, IncidentFreeze, IncidentFreezeLift, IncidentFreezeState, ResumingTarget, OwnCredential, OwnPasskey, PasskeyConfirmationOptions, IssuedCliCredential, Profile, TailnetDevice, TailnetEndpoint, WhoAmI } from "@varlatch/protocol";
+/** Remote renewal (ADR-0074) and the notification URL its requests are announced at. */
+export type { NotificationUrlState, PendingRenewal, RemoteRenewalSettings, RenewalEnrollment, RenewalEnrollmentPage, RenewalPage, RenewalState } from "@varlatch/protocol";
 
 const AUDIT_FILTERS = [
   "decision",
@@ -2169,6 +2177,90 @@ export class VarlatchClient {
   /** Confirm an unconfirmed passkey with an assertion by a trusted one over the started challenge. */
   confirmMyPasskey(passkeyId: string, assertion: unknown): Promise<OwnPasskey> {
     return this.request("POST", `/v1/me/passkeys/${encodeURIComponent(passkeyId)}/confirmation`, { assertion });
+  }
+
+  /** The caller's pending remote renewal requests, newest first (ADR-0074 Decision 3; varlatchd only). */
+  listMyRenewals(): Promise<{ items: PendingRenewal[] }> {
+    return this.request("GET", "/v1/me/renewals");
+  }
+
+  /**
+   * One of the caller's renewal requests, with the quote approving it would
+   * give. Another account's, or none, is RESOURCE_NOT_FOUND, which never says
+   * whether it exists.
+   */
+  getMyRenewal(renewalId: string): Promise<RenewalPage> {
+    return this.request("GET", `/v1/me/renewals/${encodeURIComponent(renewalId)}`);
+  }
+
+  /** Start approving: a challenge over the caller's trusted passkeys, bound to the quote the page showed. */
+  startRenewalApproval(renewalId: string, quote: { quotedExpiresAt: string; settingsVersion: number }): Promise<ApprovalOptions> {
+    return this.request("POST", `/v1/me/renewals/${encodeURIComponent(renewalId)}/options`, quote);
+  }
+
+  /** Approve with an assertion over the started challenge; answers the request's page after the attempt. */
+  approveRenewal(renewalId: string, assertion: unknown): Promise<RenewalPage> {
+    return this.request("POST", `/v1/me/renewals/${encodeURIComponent(renewalId)}/approve`, { assertion });
+  }
+
+  /** Deny a renewal request; no passkey. */
+  denyRenewal(renewalId: string): Promise<RenewalPage> {
+    return this.request("POST", `/v1/me/renewals/${encodeURIComponent(renewalId)}/deny`);
+  }
+
+  /** One of the caller's machine enrollments, for its confirmation page. */
+  getMyRenewalEnrollment(enrollmentId: string): Promise<RenewalEnrollmentPage> {
+    return this.request("GET", `/v1/me/renewal-enrollments/${encodeURIComponent(enrollmentId)}`);
+  }
+
+  /** Start confirming a machine enrollment: a challenge over the caller's trusted passkeys, user verification required. */
+  startRenewalEnrollmentConfirmation(enrollmentId: string): Promise<ApprovalOptions> {
+    return this.request("POST", `/v1/me/renewal-enrollments/${encodeURIComponent(enrollmentId)}/options`);
+  }
+
+  /** Confirm a machine enrollment with an assertion over the started challenge. */
+  confirmRenewalEnrollment(enrollmentId: string, assertion: unknown): Promise<RenewalEnrollment> {
+    return this.request("POST", `/v1/me/renewal-enrollments/${encodeURIComponent(enrollmentId)}/confirm`, { assertion });
+  }
+
+  /** Turn remote renewal off for the chain of one of the caller's credentials. */
+  disableMyCredentialRemoteRenewal(credentialId: string): Promise<void> {
+    return this.request("POST", `/v1/me/credentials/${encodeURIComponent(credentialId)}/remote-renewal/disable`);
+  }
+
+  /** The caller's notification URL: whether one is set, and its host only (capability account.notification-url). */
+  getMyNotificationUrl(): Promise<NotificationUrlState> {
+    return this.request("GET", "/v1/me/notification-url");
+  }
+
+  /** Start setting or changing the notification URL: a challenge over the caller's trusted passkeys, bound to this URL. */
+  startNotificationUrlChange(url: string): Promise<ApprovalOptions> {
+    return this.request("POST", "/v1/me/notification-url/options", { url });
+  }
+
+  /** Set or change the notification URL with an assertion over the challenge started for it. */
+  setMyNotificationUrl(url: string, assertion: unknown): Promise<NotificationUrlState> {
+    return this.request("PUT", "/v1/me/notification-url", { url, assertion });
+  }
+
+  /** Clear the notification URL; no passkey. */
+  clearMyNotificationUrl(): Promise<void> {
+    return this.request("DELETE", "/v1/me/notification-url");
+  }
+
+  /** Installation Admin only: the remote renewal settings (ADR-0074 Decisions 4 and 7). */
+  getRemoteRenewalSettings(): Promise<RemoteRenewalSettings> {
+    return this.request("GET", "/v1/installation/remote-renewal");
+  }
+
+  /** Installation Admin only: change the remote renewal settings; a changed expectedVersion is VERSION_CONFLICT. */
+  changeRemoteRenewalSettings(input: {
+    mode: RemoteRenewalSettings["mode"];
+    lengthSeconds: number;
+    chainMaxAgeSeconds: number;
+    expectedVersion?: number;
+  }): Promise<RemoteRenewalSettings> {
+    return this.request("PUT", "/v1/installation/remote-renewal", input);
   }
 
   createGrant(

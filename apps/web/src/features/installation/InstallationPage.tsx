@@ -14,23 +14,28 @@ import { archivePassed, backupHealth } from "./backupHealth";
 import { TailnetTab } from "./TailnetTab";
 import { ReleaseTab } from "./ReleaseTab";
 import { OutboundTab } from "./OutboundTab";
+import { RemoteRenewalTab } from "./RemoteRenewalTab";
+import { remoteRenewalAvailable } from "../renewal/renewal";
 import { DeploymentChoice, hostCommand, type Deployment } from "./deployment";
 import { NewerReleaseDot, useInstallationRelease } from "./releaseNotice";
 
 /**
  * Installation settings, for Installation Admins: backups, Tailscale,
- * releases and the outbound policy. The operator changes all four on the host (the API is
+ * releases and the outbound policy. The operator changes these four on the host (the API is
  * read-only by design), so the actions here explain the commands instead of
- * running them. Tabs live in `?tab=` so links can deep-link.
+ * running them. Remote renewal (ADR-0074, the Go server only) is the
+ * exception: an Installation Admin sets it here. Tabs live in `?tab=` so
+ * links can deep-link.
  */
 
-const TABS = ["backups", "tailnet", "release", "outbound"] as const;
+const TABS = ["backups", "tailnet", "release", "outbound", "renewal"] as const;
 type TabKey = (typeof TABS)[number];
 const TAB_TEXT: Record<TabKey, { label: string; subtitle: string }> = {
   backups: { label: "Backups", subtitle: "Encrypted archives of this whole installation." },
   tailnet: { label: "Tailnet", subtitle: "Tailscale on this installation, as varlatchd checks it." },
   release: { label: "Release", subtitle: "Whether a newer release exists, as the host last checked." },
   outbound: { label: "Outbound", subtitle: "Which destinations Organizations may reach, as the host allows them." },
+  renewal: { label: "Remote renewal", subtitle: "Whether people may renew a machine's session from their phone, and for how long." },
 };
 
 export function InstallationPage() {
@@ -38,7 +43,8 @@ export function InstallationPage() {
   const now = useNow();
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("tab");
-  const tab: TabKey = (TABS as readonly string[]).includes(raw ?? "") ? (raw as TabKey) : "backups";
+  const renewal = remoteRenewalAvailable();
+  const tab: TabKey = (TABS as readonly string[]).includes(raw ?? "") && (raw !== "renewal" || renewal) ? (raw as TabKey) : "backups";
   const backups = useQuery({ queryKey: ["installation-backups"], queryFn: () => api.getInstallationBackups(), retry: false, refetchInterval: 60_000 });
   const [howTo, setHowTo] = useState<"create" | "restore" | null>(null);
   // Asked only once the admin-only backups read succeeded (ADR-0049).
@@ -70,6 +76,7 @@ export function InstallationPage() {
               "data-testid": "installation-tab-release",
             },
             { key: "outbound", label: "Outbound", "data-testid": "installation-tab-outbound" },
+            ...(renewal ? [{ key: "renewal", label: "Remote renewal", "data-testid": "installation-tab-renewal" }] : []),
           ]}
         />
       }
@@ -88,7 +95,7 @@ export function InstallationPage() {
       }
     />
   );
-  if (tab === "tailnet" || tab === "release" || tab === "outbound") {
+  if (tab === "tailnet" || tab === "release" || tab === "outbound" || tab === "renewal") {
     return (
       <>
         {header}
@@ -97,8 +104,10 @@ export function InstallationPage() {
             <TailnetTab />
           ) : tab === "release" ? (
             <ReleaseTab admin={admin} checking={backups.isLoading} />
-          ) : (
+          ) : tab === "outbound" ? (
             <OutboundTab admin={admin} checking={backups.isLoading} />
+          ) : (
+            <RemoteRenewalTab admin={admin} checking={backups.isLoading} />
           )}
         </div>
       </>

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/apiclient"
@@ -173,6 +174,10 @@ func (r *Run) loadToken(server string) (string, error) {
 // STEP_UP_REQUIRED answer is waited for (or, in assisted mode, stops with
 // 75), and --approval <id> waits for its approval before the first change.
 func (r *Run) connectClient(server string) (*apiclient.Client, error) {
+	// Remote renewal (ADR-0074 Decision 5): the server's pending chain end
+	// and an outstanding renewal are resumed before the stored bearer is
+	// read.
+	r.beforeContact(server)
 	token, err := r.loadToken(server)
 	if err != nil {
 		return nil, err
@@ -227,8 +232,25 @@ func (r *Run) connectClient(server string) (*apiclient.Client, error) {
 		options.Approval = r.Approval
 		options.Ready = r.resumeReady(r.Approval, polling)
 	}
+	if r.Getenv("VARLATCH_TOKEN") == "" && clientctx.AgentRunOf(r.Env) == "" {
+		// The stored bearer: a renewal the `varlatch run` parent installs
+		// while its command runs becomes this client's bearer.
+		current := &storedBearer{server: server}
+		current.token.Store(&token)
+		options.TokenFunc = current.get
+		r.stored = append(r.stored, current)
+	}
 	return r.newClient(options), nil
 }
+
+// storedBearer is a client's stored bearer, which the `varlatch run`
+// parent's resume pass may replace with an installed renewal.
+type storedBearer struct {
+	server string
+	token  atomic.Pointer[string]
+}
+
+func (b *storedBearer) get() string { return *b.token.Load() }
 
 // apiErrorLine is safeText.ts's apiErrorLine: the checked code, the masked
 // message, and the request id when well formed.

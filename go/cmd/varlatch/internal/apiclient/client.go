@@ -54,6 +54,10 @@ type Options struct {
 	Server string
 	// Token is the bearer credential, "" for none.
 	Token string
+	// TokenFunc, when set, gives the bearer for each request instead of
+	// Token: the `varlatch run` parent switches to a renewed credential it
+	// installs while the command runs (ADR-0074 Decision 5).
+	TokenFunc func() string
 	// UserAgent is sent on every request when not "".
 	UserAgent string
 	// MaintenanceRetry is the client's budget for riding out maintenance;
@@ -292,8 +296,8 @@ func (c *Client) requestOnce(ctx context.Context, method, path string, body any,
 		}
 	}
 	var list [][2]string
-	if c.opts.Token != "" {
-		list = append(list, [2]string{"Authorization", "Bearer " + c.opts.Token})
+	if token := c.token(); token != "" {
+		list = append(list, [2]string{"Authorization", "Bearer " + token})
 	}
 	if c.opts.UserAgent != "" {
 		list = append(list, [2]string{"User-Agent", c.opts.UserAgent})

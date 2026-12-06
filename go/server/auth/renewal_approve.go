@@ -173,7 +173,7 @@ func (s *Service) RenewalChallenge(ctx context.Context, requestID, identityID, s
 		return RequestOptions{}, errNoPublicURL
 	}
 	var out RequestOptions
-	err := s.store.Write(ctx, func(tx *storage.Tx) error {
+	err := s.writeClosing(ctx, func(ctx context.Context, tx *storage.Tx) error {
 		now := s.micros()
 		if err := expireRequests(ctx, tx, now); err != nil {
 			return err
@@ -213,6 +213,7 @@ func closeRequest(ctx context.Context, tx query.DBTX, r query.RenewalRequest, st
 	if err != nil || n == 0 {
 		return err
 	}
+	noteClosed(ctx, r.ID)
 	return renewalEvent(ctx, tx, event, actor, r.SourceCredentialID, r.ChainID, r.ID, requestID, md)
 }
 
@@ -256,7 +257,7 @@ func (s *Service) ApproveRenewal(ctx context.Context, requestID, identityID, ses
 	var out RenewalPage
 	refusal := ""
 	var answer error
-	err := s.store.Write(ctx, func(tx *storage.Tx) error {
+	err := s.writeClosing(ctx, func(ctx context.Context, tx *storage.Tx) error {
 		refusal, answer = "", nil
 		q := query.New(tx)
 		now := s.micros()
@@ -365,6 +366,7 @@ func (s *Service) ApproveRenewal(ctx context.Context, requestID, identityID, ses
 		if err != nil || n == 0 {
 			return errors.Join(err, ensure(n > 0, "renewal: request %s left pending", r.ID))
 		}
+		noteClosed(ctx, r.ID)
 		if _, err := q.LowerCredentialExpiry(ctx, query.LowerCredentialExpiryParams{ExpiresAt: nullTime(expires), ID: c.ID}); err == nil {
 			if err := renewalEvent(ctx, tx, "credential.expiry_capped", identityID, c.ID, c.ChainID.String, r.ID, &auditRequest,
 				jsvalue.Object{{Key: "previousExpiresAt", Value: ISO(c.ExpiresAt.Int64)}, {Key: "expiresAt", Value: ISO(expires)}}); err != nil {
@@ -395,7 +397,7 @@ func (s *Service) ApproveRenewal(ctx context.Context, requestID, identityID, ses
 // request no longer pending is refused with its state.
 func (s *Service) DenyRenewal(ctx context.Context, requestID, identityID, auditRequest string) (RenewalPage, error) {
 	var out RenewalPage
-	err := s.store.Write(ctx, func(tx *storage.Tx) error {
+	err := s.writeClosing(ctx, func(ctx context.Context, tx *storage.Tx) error {
 		now := s.micros()
 		if err := expireRequests(ctx, tx, now); err != nil {
 			return err

@@ -58,6 +58,10 @@ const SessionsPage = lazy(() => import("./features/account/SessionsPage").then((
 const DevicePage = lazy(() => import("./features/device/DevicePage").then((m) => ({ default: m.DevicePage })));
 const OAuthCallbackPage = lazy(() => import("./features/oauth/OAuthCallbackPage").then((m) => ({ default: m.OAuthCallbackPage })));
 const ApprovalPage = lazy(() => import("./features/security-controls/ApprovalPage").then((m) => ({ default: m.ApprovalPage })));
+const RenewalRequestPage = lazy(() =>
+  import("./features/renewal/RenewalRequestPage").then((m) => ({ default: m.RenewalRequestPage })),
+);
+const EnrollmentPage = lazy(() => import("./features/renewal/EnrollmentPage").then((m) => ({ default: m.EnrollmentPage })));
 const InstallationPage = lazy(() =>
   import("./features/installation/InstallationPage").then((m) => ({ default: m.InstallationPage })),
 );
@@ -175,6 +179,10 @@ export const routes: RouteObject[] = [
       { path: "/oauth/callback/:server", element: <Lazy />, children: [{ index: true, element: <OAuthCallbackPage /> }] },
       // A step-up approval's page (ADR-0054 Decision 3): the CLI prints its address (outside the shell).
       { path: "/approve/:id", element: <Lazy />, children: [{ index: true, element: <ApprovalPage /> }] },
+      // A machine's remote renewal request (ADR-0074 Decision 3), where its notification links, and
+      // the page that confirms a machine's enrollment (Decision 1); both open on a phone (outside the shell).
+      { path: "/me/renewals/:id", element: <Lazy />, children: [{ index: true, element: <RenewalRequestPage /> }] },
+      { path: "/me/renewal-enrollments/:id", element: <Lazy />, children: [{ index: true, element: <EnrollmentPage /> }] },
       {
         element: <Shell />,
         children: [

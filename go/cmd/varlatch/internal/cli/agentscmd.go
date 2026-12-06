@@ -18,6 +18,7 @@ import (
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/agents"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/jsval"
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/remoterenewal"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/toml"
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
@@ -377,10 +378,15 @@ func (r *Run) guidedClient(server string) (guidedAPI, error) {
 		browserLogin: r.browserLogin,
 		client:       func(token string) guidedSignInAPI { return r.plainClient(server, token) },
 		save: func(credential jsjson.Object) error {
-			if err := clientctx.SaveCredential(server, credential, r.Env); err != nil {
+			// The one replacement routine (ADR-0074 Decision 5).
+			signed, err := r.storeSignIn(server, credential, remoterenewal.SignInBrowser)
+			if err != nil {
 				return err
 			}
 			r.noteDefaultServer(server)
+			if signed.Recorded {
+				r.endReplacedChain(context.Background(), server, signed, r.warn)
+			}
 			return nil
 		},
 		out:  r.println,

@@ -537,8 +537,15 @@ func (s *SystemLookup) Profiles(inst Installation) []Profile {
 	return out
 }
 
-// pictureName is the one account picture file name the CLI accepts.
-const pictureName = "Google Profile Picture.png"
+// pictureName is the one account picture file name the CLI accepts for
+// an installation: Edge names it "Edge Profile Picture.png", the other
+// browsers "Google Profile Picture.png".
+func pictureName(id string) string {
+	if id == Edge {
+		return "Edge Profile Picture.png"
+	}
+	return "Google Profile Picture.png"
+}
 
 // pictureLimit is the largest account picture the CLI gives.
 const pictureLimit = 1 << 20
@@ -547,7 +554,8 @@ const pictureLimit = 1 << 20
 const pngSignature = "\x89PNG\r\n\x1a\n"
 
 // avatarPath is the profile's account picture (ADR-0073 Amendment 2):
-// only when gaia_picture_file_name is exactly pictureName and that file,
+// only when gaia_picture_file_name is exactly the installation's
+// pictureName and that file,
 // directly in the profile's directory, is a regular file (lstat, so not
 // a symlink) of at most pictureLimit bytes whose first 8 bytes are the
 // PNG signature. The picture is never decoded, copied or cached.
@@ -556,11 +564,12 @@ func (s *SystemLookup) avatarPath(inst Installation, key string, entry json.RawM
 	if !ok {
 		return ""
 	}
+	want := pictureName(inst.ID)
 	var name string
-	if json.Unmarshal(raw, &name) != nil || name != pictureName {
+	if json.Unmarshal(raw, &name) != nil || name != want {
 		return ""
 	}
-	p := s.join(inst.DataDir, key, pictureName)
+	p := s.join(inst.DataDir, key, want)
 	fi, err := s.FS.Lstat(p)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > pictureLimit {
 		return ""

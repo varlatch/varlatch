@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import React, { useState } from "react";
+import { useParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
+import { Ban, Fingerprint, ShieldAlert, ShieldCheck, Smartphone, TimerOff } from "lucide-react";
+import { VarlatchApiError, type RenewalEnrollmentPage } from "@varlatch/sdk";
+import { useSession } from "../../lib/session";
+import { countdown, useNow } from "../../lib/time";
+import { Button, Callout, Spinner } from "../../components/ui";
+import { errorMessage } from "../../shell/Shell";
+import { Frame, OtherAccount } from "./RenewalRequestPage";
+import { duration, passkeyRefusal, promptFailed, secureOrigin } from "./renewal";
+
+/**
+ * Confirming a machine's enrollment for remote renewal (ADR-0074 Decision
+ * 1): `varlatch session remote-renewal enable` printed this page. The person
+ * confirms with a trusted passkey and user verification, which starts the
+ * machine's chain. Test on this phone (Decision 11) runs a passkey prompt
+ * with no effect, so the person learns before they need it whether the
+ * phone they will approve from has a passkey that works here.
+ */
+export function EnrollmentPage() {
+  const { id } = useParams() as { id: string };
+  const { api } = useSession();
+  const now = useNow(1000);
+  const loaded = useQuery({
+    queryKey: ["me-renewal-enrollment", id],
+    queryFn: () => api.getMyRenewalEnrollment(id),
+    retry: false,
+    refetchOnWindowFocus: true,
+  });
+  const [busy, setBusy] = useState<"confirm" | "test" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
+
+  if (!secureOrigin()) {
+    return (
+      <Frame>
+        <Callout tone="danger" icon={<ShieldAlert size={16} />} title="This page needs HTTPS">
+          Confirming here would send your passkey confirmation over an unencrypted connection. Open this address with https://.
+        </Callout>
+      </Frame>
+    );
+  }
+  if (loaded.isLoading) {
+    return (
+      <Frame>
+        <div className="flex justify-center py-6">
+          <Spinner />
+        </div>
+      </Frame>
+    );
+  }
+  if (loaded.error instanceof VarlatchApiError && loaded.error.code === "RESOURCE_NOT_FOUND") return <OtherAccount />;
+  if (loaded.error || !loaded.data) {
+    return (
+      <Frame>
+        <h1 className="text-[20px] font-semibold">Enrollment not available</h1>
+        <p className="mt-3 text-[13px]" role="alert" data-testid="enrollment-load-error">
+          {errorMessage(loaded.error)}
+        </p>
+      </Frame>
+    );
+  }
+  const page = loaded.data;
+  const { enrollment } = page;
+
+  const options = async () => (await api.startRenewalEnrollmentConfirmation(id)).publicKey as unknown as PublicKeyCredentialRequestOptionsJSON;
+
+  const confirm = async () => {
+    setBusy("confirm");
+    setError(null);
+    try {
+      const optionsJSON = await options();
+      let assertion: unknown;
+      try {
+        assertion = await startAuthentication({ optionsJSON });
+      } catch (err) {
+        setError(`${promptFailed(err)} Nothing was confirmed.`);
+        return;
+      }
+      await api.confirmRenewalEnrollment(id, assertion);
+      await loaded.refetch();
+    } catch (err) {
+      if (err instanceof VarlatchApiError && err.code === "STATE_CHANGED") {
+        await loaded.refetch();
+        return;
+      }
+      setError(`${passkeyRefusal(err) ?? `${errorMessage(err)}.`} Nothing was confirmed.`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // The assertion is never sent: it only shows that a trusted passkey with
+  // user verification works on this device.
+  const tryPasskey = async () => {
+    setBusy("test");
+    setTest(null);
+    try {
+      const optionsJSON = await options();
+      try {
+        await startAuthentication({ optionsJSON });
+        setTest({ ok: true, text: "This device has a trusted passkey that works here. Renewal requests can be approved from it." });
+      } catch (err) {
+        setTest({
+          ok: false,
+          text: `${promptFailed(err)} If this phone has no passkey for this account, add one under Account, Security and confirm it, or use a passkey synced to this phone.`,
+        });
+      }
+    } catch (err) {
+      setTest({ ok: false, text: passkeyRefusal(err) ?? errorMessage(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Frame>
+      <div data-testid="enrollment-page" data-status={enrollment.status}>
+        <div className="mb-4 rounded-lg border border-bd bg-inset px-4 py-2.5 text-[13px]" data-testid="enrollment-account">
+          <span className="block text-muted">For</span>
+          <span className="block [overflow-wrap:anywhere] font-medium">{page.email ?? "your account"}</span>
+          <span className="block [overflow-wrap:anywhere] font-mono text-[12.5px] text-muted">on {location.origin}</span>
+        </div>
+        <Body page={page} now={now} />
+        {enrollment.status === "pending" && !page.blocked && (
+          <>
+            <p className="mt-4 text-[13px] text-muted">
+              Make sure you can sign in on your phone: approving a renewal there takes a trusted passkey that asks for your PIN, fingerprint or
+              face.
+            </p>
+            {error && (
+              <p className="mt-3 text-[13px] text-deny" role="alert" data-testid="enrollment-error">
+                {error}
+              </p>
+            )}
+            <div className="mt-5 flex flex-col gap-2">
+              <Button
+                variant="primary"
+                size="lg"
+                icon={<Fingerprint size={18} />}
+                loading={busy === "confirm"}
+                disabled={busy !== null}
+                data-testid="enrollment-confirm"
+                onClick={() => void confirm()}
+              >
+                Confirm with passkey
+              </Button>
+              <Button
+                variant="secondary"
+                size="lg"
+                icon={<Smartphone size={18} />}
+                loading={busy === "test"}
+                disabled={busy !== null}
+                data-testid="enrollment-test"
+                onClick={() => void tryPasskey()}
+              >
+                Test on this phone
+              </Button>
+            </div>
+            {test && (
+              <p className={`mt-3 text-[13px] ${test.ok ? "text-accent" : "text-warn"}`} role="status" data-testid="enrollment-test-result" data-ok={String(test.ok)}>
+                {test.text} Nothing was confirmed by this test.
+              </p>
+            )}
+          </>
+        )}
+      </div>
+    </Frame>
+  );
+}
+
+function Body({ page, now }: { page: RenewalEnrollmentPage; now: number }) {
+  const { enrollment, machine } = page;
+  const maxAge = duration(page.chainMaxAgeSeconds);
+  switch (enrollment.status) {
+    case "confirmed":
+      return (
+        <div className="text-center" data-testid="enrollment-done">
+          <ShieldCheck size={36} className="mx-auto text-accent" aria-hidden="true" />
+          <h1 className="mt-4 text-[20px] font-semibold">Remote renewal is on</h1>
+          <p className="mt-2 text-[13px] text-muted">
+            {machine} can ask you for more time from your phone, for up to {maxAge}. Turn it off under Account, Sessions.
+          </p>
+        </div>
+      );
+    case "cancelled":
+    case "expired":
+      return (
+        <div className="text-center" data-testid="enrollment-closed">
+          <TimerOff size={36} className="mx-auto text-muted" aria-hidden="true" />
+          <h1 className="mt-4 text-[20px] font-semibold">{enrollment.status === "expired" ? "This enrollment expired" : "This enrollment was cancelled"}</h1>
+          <p className="mt-2 text-[13px] text-muted">
+            Nothing was turned on. Run varlatch session remote-renewal enable on the machine to start again.
+          </p>
+        </div>
+      );
+    default:
+      return (
+        <>
+          <h1 className="text-[20px] font-semibold">Turn on remote renewal for {machine}?</h1>
+          <p className="mt-3 text-[14px] leading-relaxed" data-testid="enrollment-sentence">
+            {machine} will be able to ask you for more time from your phone, for up to {maxAge}.
+          </p>
+          <p className="mt-2 text-xs text-muted">
+            Key fingerprint <span className="[overflow-wrap:anywhere] font-mono">{enrollment.keyFingerprint.slice(0, 16)}</span> · confirm within{" "}
+            {countdown(enrollment.expiresAt, now)}
+          </p>
+          {page.blocked && (
+            <Callout tone="warn" icon={<Ban size={16} />} className="mt-4" title="Remote renewal is blocked" data-testid="enrollment-blocked">
+              An Installation Admin has blocked remote renewal on this installation, so this machine cannot be enrolled.
+            </Callout>
+          )}
+        </>
+      );
+  }
+}

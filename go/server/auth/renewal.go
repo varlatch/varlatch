@@ -405,29 +405,67 @@ func asInt(v any) (int64, bool) {
 func micro(d time.Duration) int64 { return d.Microseconds() }
 
 // RenewalNotice is what a committed request hands its notification
-// (Decision 8): never a token, proof or candidate hash.
+// (Decision 8): never a token, proof or candidate hash. Dashboard is the
+// dashboard's address and Page the request's page on it; Email is the
+// person's sign-in email, empty when they have none.
 type RenewalNotice struct {
 	RequestID         string
 	IdentityID        string
 	Machine           string
 	EstimateExpiresAt int64
+	Email             string
+	Dashboard         string
+	Page              string
 }
 
-// RenewalNotifier queues a committed request's notification (ADR-0074
-// Decision 8; the personal notification URL is a slice of its own). It is
-// called after the request's write job committed and must not block.
+// RenewalNotifier queues a committed request's notification and forgets
+// it once the request closes (ADR-0074 Decision 8). Both are called after
+// the write job committed and must not block.
 type RenewalNotifier interface {
 	RenewalRequested(ctx context.Context, n RenewalNotice)
+	RenewalClosed(requestID string)
 }
 
 // SetRenewalNotifier sets where committed requests queue their
-// notification; nil queues none.
+// notification; nil queues none. Call it before serving.
 func (s *Service) SetRenewalNotifier(n RenewalNotifier) { s.renewalNotifier = n }
 
 func (s *Service) notifyRenewal(ctx context.Context, n RenewalNotice) {
 	if s.renewalNotifier != nil {
 		s.renewalNotifier.RenewalRequested(ctx, n)
 	}
+}
+
+// closedRequests holds the requests one write job closed, so their
+// notifications are dropped once it commits (writeClosing).
+type closedRequests struct{ ids []string }
+
+type closedRequestsKey struct{}
+
+// noteClosed records, in a write job run by writeClosing, that it closed
+// request id. Every statement closing a pending request calls it.
+func noteClosed(ctx context.Context, id string) {
+	if c, ok := ctx.Value(closedRequestsKey{}).(*closedRequests); ok {
+		c.ids = append(c.ids, id)
+	}
+}
+
+// writeClosing runs fn as one write job, as store.Write does, for jobs
+// that can close renewal requests: once it committed, the notification
+// of every request it closed is dropped. A job that failed closed none.
+func (s *Service) writeClosing(ctx context.Context, fn func(ctx context.Context, tx *storage.Tx) error) error {
+	closed := &closedRequests{}
+	ctx = context.WithValue(ctx, closedRequestsKey{}, closed)
+	err := s.store.Write(ctx, func(tx *storage.Tx) error {
+		closed.ids = closed.ids[:0]
+		return fn(ctx, tx)
+	})
+	if err == nil && s.renewalNotifier != nil {
+		for _, id := range closed.ids {
+			s.renewalNotifier.RenewalClosed(id)
+		}
+	}
+	return err
 }
 
 // renewalEvent records one of remote renewal's audit events with the

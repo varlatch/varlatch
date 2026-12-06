@@ -99,6 +99,15 @@ export type OwnCredential = components["schemas"]["OwnCredential"];
 /** A person's passkey with its provenance (capability account.passkeys). */
 export type OwnPasskey = components["schemas"]["OwnPasskey"];
 export type PasskeyConfirmationOptions = components["schemas"]["PasskeyConfirmationOptions"];
+/** Remote renewal (ADR-0074): what the dashboard reads and shows. */
+export type PendingRenewal = components["schemas"]["PendingRenewal"];
+export type RenewalState = components["schemas"]["RenewalState"];
+export type RenewalPage = components["schemas"]["RenewalPage"];
+export type RenewalEnrollment = components["schemas"]["RenewalEnrollment"];
+export type RenewalEnrollmentPage = components["schemas"]["RenewalEnrollmentPage"];
+export type RemoteRenewalSettings = components["schemas"]["RemoteRenewalSettings"];
+/** The caller's notification URL, host only (capability account.notification-url). */
+export type NotificationUrlState = components["schemas"]["NotificationUrlState"];
 /** Security Controls (capability security.controls, ADR-0054 Decisions 1 and 2). */
 export type SecurityControlName = components["schemas"]["SecurityControlName"];
 export type SecurityControlMode = components["schemas"]["SecurityControlMode"];

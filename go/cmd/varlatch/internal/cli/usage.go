@@ -54,7 +54,7 @@ func hostUsage(text string) string {
 		case "tailnet":
 			out = append(out, tailnetRepinEntry)
 		case "logout":
-			out = append(out, strings.TrimPrefix(browserUsage, "Usage:\n"))
+			out = append(out, strings.TrimPrefix(browserUsage, "Usage:\n"), strings.TrimPrefix(sessionUsage, "Usage:\n"))
 		}
 		command = ""
 	}
@@ -171,6 +171,8 @@ func commandHelp(command string) (string, bool) {
 		return upgradeUsage, true
 	case "browser":
 		return browserUsage, true
+	case "session":
+		return sessionUsage, true
 	}
 	return CommandHelp(command)
 }
