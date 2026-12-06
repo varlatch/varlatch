@@ -5,7 +5,16 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.58.0 (2026-12-05)
+
+Renew a machine's CLI session from your phone: the machine asks, you
+approve with a passkey on the dashboard, and it carries on without
+signing in again. Set a notification URL to be alerted when a request
+comes in. The Go CLI can open each server's links in a chosen Chrome,
+Chromium, Edge or Brave profile, optionally as an app window, which the
+desktop apps use to show each server's profile with its picture. This
+release is NOT rollback-safe: it upgrades the database to schema 18, and
+a 0.57.0 server can no longer open it. Take a backup before upgrading.
 
 ### API
 
@@ -28,8 +37,7 @@ fixes.
 
 - Remote renewal (varlatchd only): a machine can ask its person to renew
   its CLI session from their phone, without signing in at the machine.
-  The server side is in this release; the dashboard pages and the CLI
-  commands come next.
+  The dashboard pages and the CLI commands are below.
   - A machine enrolls first: `POST /v1/auth/renewal-enrollments` proposes
     an Ed25519 key for the CLI session it presents, proved with that key
     in the `Varlatch-Renewal-Proof` header. The person confirms it on the
