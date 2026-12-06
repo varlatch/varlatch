@@ -6855,9 +6855,12 @@ type OwnCredential struct {
 	MaxUses   nullable.Nullable[int]       `json:"maxUses"`
 	Name      nullable.Nullable[string]    `json:"name"`
 
-	// RemoteRenewal varlatchd only, present for a credential of a remote renewal chain (ADR-0074): its chain, the credential it renewed, when it was first used and when its own renewal superseded it, and when remote renewal was turned off for the chain.
+	// RemoteRenewal varlatchd only, present for a credential of a remote renewal chain (ADR-0074): its chain, the credential it renewed, when it was first used and when its own renewal superseded it, when remote renewal was turned off for the chain, and when the chain reaches its maximum age.
 	RemoteRenewal *struct {
-		ActivatedAt  nullable.Nullable[time.Time] `json:"activatedAt"`
+		ActivatedAt nullable.Nullable[time.Time] `json:"activatedAt"`
+
+		// ChainEndsAt The chain's start plus the installation's current chain maximum age: no renewal of this chain lasts past it. It moves when an Installation Admin changes the maximum age. Null only for a chain without a recorded start.
+		ChainEndsAt  nullable.Nullable[time.Time] `json:"chainEndsAt"`
 		ChainId      string                       `json:"chainId"`
 		DisabledAt   nullable.Nullable[time.Time] `json:"disabledAt"`
 		RenewedFrom  nullable.Nullable[string]    `json:"renewedFrom"`

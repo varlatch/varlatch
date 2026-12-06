@@ -4656,7 +4656,7 @@ export interface components {
             current: boolean;
             /** @description A short, readable summary of the client that requested a browser session or CLI login credential, such as "Firefox on Linux" or "varlatch CLI 0.14.0 on Linux". Only this summary is stored, never the User-Agent itself. Null when the client was not recognized, for every other kind, and for credentials issued before 0.14.0; absent from older servers. */
             client?: string | null;
-            /** @description varlatchd only, present for a credential of a remote renewal chain (ADR-0074): its chain, the credential it renewed, when it was first used and when its own renewal superseded it, and when remote renewal was turned off for the chain. */
+            /** @description varlatchd only, present for a credential of a remote renewal chain (ADR-0074): its chain, the credential it renewed, when it was first used and when its own renewal superseded it, when remote renewal was turned off for the chain, and when the chain reaches its maximum age. */
             remoteRenewal?: {
                 chainId: string;
                 renewedFrom: string | null;
@@ -4666,6 +4666,11 @@ export interface components {
                 supersededAt: string | null;
                 /** Format: date-time */
                 disabledAt: string | null;
+                /**
+                 * Format: date-time
+                 * @description The chain's start plus the installation's current chain maximum age: no renewal of this chain lasts past it. It moves when an Installation Admin changes the maximum age. Null only for a chain without a recorded start.
+                 */
+                chainEndsAt: string | null;
             };
         };
         /** @description One of the caller's passkeys and its provenance (ADR-0054 Decision 4). Only a trusted passkey will be able to approve operations once Security Controls exist; sign-in works with any passkey. */

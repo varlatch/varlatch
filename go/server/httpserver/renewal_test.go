@@ -180,6 +180,39 @@ func TestRemoteRenewalOverHTTP(t *testing.T) {
 	if !strings.Contains(creds.Body.String(), `"remoteRenewal":{"chainId":"`+confirmed["chainId"].(string)+`"`) {
 		t.Fatalf("credentials %s", creds.Body.String())
 	}
+	// chainEndsAt: the chain's start plus the current chain max age (7
+	// days by default), the same for both members; no remoteRenewal on a
+	// credential outside a chain. It follows the admin's max age.
+	chainEnds := func() []time.Time {
+		t.Helper()
+		var ends []time.Time
+		outside := 0
+		for _, item := range jsonOf(t, do(s, "GET", "/v1/me/credentials", "", dash), 200)["items"].([]any) {
+			rr, ok := item.(map[string]any)["remoteRenewal"].(map[string]any)
+			if !ok {
+				outside++
+				continue
+			}
+			raw, _ := rr["chainEndsAt"].(string)
+			at, err := time.Parse(time.RFC3339Nano, raw)
+			if err != nil {
+				t.Fatalf("chainEndsAt %v: %v", rr["chainEndsAt"], err)
+			}
+			ends = append(ends, at)
+		}
+		if len(ends) != 2 || !ends[0].Equal(ends[1]) || outside == 0 {
+			t.Fatalf("chain ends %v, %d outside a chain", ends, outside)
+		}
+		return ends
+	}
+	ends := chainEnds()
+	if d := time.Until(ends[0]); d > 7*24*time.Hour || d < 7*24*time.Hour-5*time.Minute {
+		t.Fatalf("chainEndsAt %v is not the chain's start plus 7 days", ends[0])
+	}
+	jsonOf(t, do(s, "PUT", "/v1/installation/remote-renewal", `{"mode":"allowed","lengthSeconds":7200,"chainMaxAgeSeconds":86400}`, dash), 200)
+	if after := chainEnds(); !after[0].Equal(ends[0].Add(-6 * 24 * time.Hour)) {
+		t.Fatalf("chainEndsAt %v after the max age became 1 day, was %v", after[0], ends[0])
+	}
 
 	// Proof failures, and the generic refusal of an unknown bearer.
 	_, wrong, _ := ed25519.GenerateKey(rand.Reader)

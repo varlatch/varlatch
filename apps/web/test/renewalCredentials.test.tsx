@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chooseBackend } from "../src/lib/backend";
+import { formatDateTime } from "../src/lib/time";
 
 /**
  * Remote renewal on the account page (ADR-0074, the Go server): the
@@ -38,7 +39,11 @@ import { RenewalBanner } from "../src/features/renewal/RenewalRequests";
 
 const later = new Date(Date.now() + 60 * 60_000).toISOString();
 const earlier = new Date(Date.now() - 60 * 60_000).toISOString();
-const chain = (extra: Record<string, unknown> = {}) => ({ chainId: "chn_1", renewedFrom: null, activatedAt: null, supersededAt: null, disabledAt: null, ...extra });
+const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60_000).toISOString();
+const chainEnd = new Date(Date.now() + 6 * 24 * 60 * 60_000 + 60_000).toISOString();
+const chain = (extra: Record<string, unknown> = {}) => ({
+  chainId: "chn_1", renewedFrom: null, activatedAt: null, supersededAt: null, disabledAt: null, chainEndsAt: chainEnd, ...extra,
+});
 const cred = (id: string, kind: string, extra: Record<string, unknown> = {}) => ({
   id, kind, name: null, createdAt: earlier, expiresAt: later, revokedAt: null, maxUses: null, useCount: 0, current: false, client: null, ...extra,
 });
@@ -51,6 +56,10 @@ const ITEMS = [
   // Expired an hour ago: inside the 24-hour grace window, so the machine can still ask.
   cred("crd_lapsing", "cli", { name: "nas", expiresAt: earlier, remoteRenewal: chain({ chainId: "chn_3" }) }),
   cred("crd_old_plain", "cli", { name: "old", expiresAt: earlier }),
+  // Expired two days ago: past the grace window, the server refuses it.
+  cred("crd_beyond", "cli", { name: "attic", expiresAt: twoDaysAgo, remoteRenewal: chain({ chainId: "chn_4", chainEndsAt: later }) }),
+  // Its chain reached its maximum age an hour ago (inside the grace window).
+  cred("crd_capped", "cli", { name: "kiosk", expiresAt: earlier, remoteRenewal: chain({ chainId: "chn_5", chainEndsAt: earlier }) }),
 ];
 const PENDING = { id: "rnw_1", credentialId: "crd_tip", machine: "build-box", requestedAt: earlier, expiresAt: later, estimateExpiresAt: later, requesterIp: "203.0.113.7", requesterUserAgent: null };
 
@@ -115,6 +124,30 @@ it("shows whether each CLI login has remote renewal on", async () => {
   // The off switch is only where remote renewal is on.
   expect(byTestId("remote-renewal-off-crd_off")).toHaveLength(0);
   expect(byTestId("remote-renewal-off-crd_plain")).toHaveLength(0);
+});
+
+it("shows when an open chain ends, relative with the exact time on hover", async () => {
+  await mount(<SessionsPage />);
+  const ends = one("chain-ends-crd_tip");
+  expect(text(ends)).toBe("chain ends in 6d");
+  expect(ends.props.title).toBe(formatDateTime(chainEnd));
+  // Inside the grace window the chain is still open, so its end still shows.
+  expect(text(one("chain-ends-crd_lapsing"))).toBe("chain ends in 6d");
+  // Not for a session replaced by its renewal, a chain turned off, or a login without one.
+  expect(byTestId("chain-ends-crd_source")).toHaveLength(0);
+  expect(byTestId("chain-ends-crd_off")).toHaveLength(0);
+  expect(byTestId("chain-ends-crd_plain")).toHaveLength(0);
+  // A chain past its maximum age says so: renewal is no longer available.
+  expect(text(one("chain-ends-crd_capped"))).toBe("chain ended 1h ago");
+});
+
+it("offers nothing for a chain member expired longer than the grace window", async () => {
+  await mount(<SessionsPage />);
+  expect(byTestId("chain-ends-crd_beyond")).toHaveLength(0);
+  expect(byTestId("remote-renewal-off-crd_beyond")).toHaveLength(0);
+  expect(byTestId("revoke-credential-crd_beyond")).toHaveLength(0);
+  await click("revoke-others");
+  expect(fake.api.revokeMyCredential.mock.calls.map((c) => c[0])).not.toContain("crd_beyond");
 });
 
 it("turns remote renewal off with the disable route", async () => {
