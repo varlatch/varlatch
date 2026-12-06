@@ -18,9 +18,11 @@ fixes.
   with the rule `disabled` and exit 79 ("Remote renewal was turned off
   for this session; sign in again, then turn it on.") instead of saying
   the machine is already enrolled, and `session renew --remote` refuses
-  with the rule `disabled`, exit 79, without contacting the server. A
-  request approved before it was turned off is still installed. Signing
-  in again starts a new session that can be enrolled.
+  a new request with the rule `disabled`, exit 79, without contacting
+  the server. A request already waiting is settled on the next contact
+  (normally `cancelled` with the rule `disabled`, exit 81), and one
+  approved before it was turned off is still installed. Signing in again
+  starts a new session that can be enrolled.
 
 ## 0.58.0 (2026-12-05)
 

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
 )
 
@@ -172,5 +173,44 @@ func TestNewSignInClearsDisabled(t *testing.T) {
 	}
 	if st := statusOf(t, h); st.Enrolled || st.Disabled {
 		t.Fatalf("status: %+v", st)
+	}
+}
+
+// enrollServer confirms every enrollment at once with a new chain.
+type enrollServer struct{ *fake }
+
+func (enrollServer) CreateEnrollment(context.Context, string, ed25519.PrivateKey, string, []byte) (*Enrollment, error) {
+	return &Enrollment{Status: EnrollmentConfirmed, ChainID: "chain_2", CredentialID: "cred_N"}, nil
+}
+
+// A disabled key left from an earlier chain (another credential) does not
+// block enabling the new session: a new key is staged and confirmed
+// without disabledAt.
+func TestLeftoverDisabledKeyDoesNotBlockEnable(t *testing.T) {
+	h := newHarness(t)
+	if !must[bool](t)(h.m.MarkDisabled("cred_S")) {
+		t.Fatal("not recorded")
+	}
+	// A new sign-in stored without ending the old chain's key (as a crash
+	// between the two leaves it).
+	if err := clientctx.SaveCredential(h.server, jsjson.Object{
+		{Key: "token", Value: newToken(t)}, {Key: "credentialId", Value: "cred_N"}, {Key: "signInMethod", Value: SignInBrowser},
+	}, h.env); err != nil {
+		t.Fatal(err)
+	}
+	if st := statusOf(t, h); st.Enrolled || st.Disabled {
+		t.Fatalf("status before: %+v", st)
+	}
+	h.m.API = enrollServer{h.f}
+	res, err := h.m.Enable(ctx())
+	if err != nil || res.Status != EnrollmentConfirmed || res.ChainID != "chain_2" {
+		t.Fatalf("enable: %+v %v", res, err)
+	}
+	k := keyOf(t, h)
+	if k.CredentialID != "cred_N" || k.ChainID != "chain_2" || k.DisabledAt != "" {
+		t.Fatalf("key %+v", k)
+	}
+	if st := statusOf(t, h); !st.Enrolled || st.Disabled {
+		t.Fatalf("status after: %+v", st)
 	}
 }

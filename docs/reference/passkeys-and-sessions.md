@@ -93,21 +93,25 @@ machine must sign in again, 80 expired, 81 cancelled, 69 the server
 cannot be reached (the request is kept: run the command again).
 `varlatch status --json` shows a server's `remoteRenewal` once there is
 something to report: whether the machine is enrolled, `"disabled": true`
-when remote renewal was turned off for its session (left out
-otherwise), a waiting request and its page, the last outcome and whether
-an earlier chain is still being ended. Without it, nothing is enrolled or pending. It never
-contacts a server.
+when remote renewal was turned off for its session (left out otherwise),
+a waiting request and its page, the last outcome and whether an earlier
+chain is still being ended. Without it, nothing is enrolled or pending.
+It never contacts a server.
 
 `varlatch session remote-renewal disable` stops new requests for this
 machine's session (the dashboard's Sessions list does the same) and
-closes a waiting one. The machine remembers it: `status --json` says
-`disabled`, and `remote-renewal enable` and `session renew --remote`
-refuse with the rule `disabled` (exit 79) without contacting the server.
+closes a waiting one on the server. The machine remembers it:
+`status --json` says `disabled`, and `remote-renewal enable` and a new
+`session renew --remote` request refuse with the rule `disabled`
+(exit 79) without contacting the server. A request that was already
+waiting is settled on the next contact instead: `session renew --remote`
+reads its answer, normally `cancelled` with the rule `disabled` (exit
+81), and a renewal approved before it was turned off is still installed.
 When it was turned off in the dashboard, the machine learns it from the
 server's answer to its next request. It cannot be turned on again for
 the same session: sign in again (`varlatch login`), then run
-`remote-renewal enable`. A renewal approved before it was turned off is
-still installed.
+`remote-renewal enable`.
+
 Signing out with `varlatch logout`, or signing in again, ends the
 session and every renewal of it. When the server cannot be reached then,
 the CLI says so and ends them the next time it contacts the server;

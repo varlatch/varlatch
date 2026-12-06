@@ -555,7 +555,8 @@ func (r *Run) remoteRenewalDisable(args []string) error {
 	// Recorded here, so status --json says disabled and enable and renew
 	// refuse without asking the server.
 	if _, err := m.MarkDisabled(id); err != nil {
-		return err
+		return Fail("Remote renewal was turned off on "+shownServer(server)+", but this machine could not record it ("+errText(err)+
+			"); running varlatch session remote-renewal disable again is safe.", ExitFailure)
 	}
 	return r.println("Remote renewal is off for this machine's session on " + shownServer(server) + "; pending requests are closed.")
 }
