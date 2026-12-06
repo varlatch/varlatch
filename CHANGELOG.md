@@ -5,6 +5,19 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### API
+
+- `GET /v1/me/credentials` adds `chainEndsAt` to a session's
+  `remoteRenewal`: the chain's start plus the installation's current
+  chain maximum age, the latest any renewal of it can last.
+
+### Dashboard
+
+- Account, Sessions shows, while a CLI login's renewal chain can still be
+  renewed, when the chain ends (relative, with the exact time on hover).
+
 ## 0.58.0 (2026-12-05)
 
 Renew a machine's CLI session from your phone: the machine asks, you
@@ -70,9 +83,7 @@ a 0.57.0 server can no longer open it. Take a backup before upgrading.
     `DELETE /v1/me/credentials/{credential}` ends the whole chain.
     `POST /v1/me/credentials/{credential}/remote-renewal/disable` turns
     remote renewal off for a machine.
-  - `GET /v1/me/credentials` adds `remoteRenewal` to a session of a chain,
-    with `chainEndsAt`: the chain's start plus the installation's current
-    chain maximum age, the latest any renewal of it can last.
+  - `GET /v1/me/credentials` adds `remoteRenewal` to a session of a chain.
   - `GET` and `PUT /v1/installation/remote-renewal` (Installation Admin)
     read and change whether remote renewal is allowed, the renewal length
     (30 minutes to 24 hours) and the chain's maximum age (1 to 30 days).
@@ -229,10 +240,8 @@ a 0.57.0 server can no longer open it. Take a backup before upgrading.
 - `/me/renewal-enrollments/<id>` confirms a machine's enrollment with a
   trusted passkey, and **Test on this phone** checks that the phone has a
   passkey that works, without confirming anything.
-- Account, Sessions shows whether each CLI login has remote renewal on
-  and, while its chain can still be renewed, when the chain ends
-  (relative, with the exact time on hover). It turns remote renewal off
-  for a machine, and revoking a session of a renewal chain
+- Account, Sessions shows whether each CLI login has remote renewal on,
+  turns it off for a machine, and revoking a session of a renewal chain
   says it revokes the session and its renewals. The notification URL is
   set or changed there with a trusted passkey and cleared without one;
   only its host is shown.
