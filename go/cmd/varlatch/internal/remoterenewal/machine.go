@@ -409,6 +409,8 @@ func (m *Machine) status(ctx context.Context, r *Renewal, signer []byte) (*State
 }
 
 // clear clears the renewal (if it is still the journal's) with its outcome.
+// The rule disabled (a create refused, or the request closed, because
+// remote renewal was turned off for the chain) is recorded on the key.
 func (m *Machine) clear(r *Renewal, outcome, rule string) (Result, error) {
 	res := Result{Outcome: outcome, Rule: rule}
 	err := m.locked(func(s *step) (bool, error) {
@@ -416,10 +418,49 @@ func (m *Machine) clear(r *Renewal, outcome, rule string) (Result, error) {
 			res.Stale = true
 			return false, nil
 		}
+		if rule == RuleDisabled {
+			if err := s.markDisabled(r.ChainID); err != nil {
+				return false, err
+			}
+		}
 		s.clearRenewal(outcome, rule)
 		return true, nil
 	})
 	return res, err
+}
+
+// RuleDisabled is the server's rule for a chain whose remote renewal was
+// turned off (disable, or the dashboard's switch).
+const RuleDisabled = "disabled"
+
+// markDisabled records on the confirmed key that remote renewal is off for
+// chainID; a key of another chain is left alone.
+func (s *step) markDisabled(chainID string) error {
+	k, err := s.files.Key()
+	if err != nil || k == nil || chainID == "" || k.ChainID != chainID || k.DisabledAt != "" {
+		return err
+	}
+	k.DisabledAt = s.m.nowISO()
+	return s.files.WriteKey(k)
+}
+
+// MarkDisabled records that remote renewal was turned off for the chain of
+// the stored credential credentialID (after a successful disable). false
+// when this machine holds no key of that credential's chain.
+func (m *Machine) MarkDisabled(credentialID string) (bool, error) {
+	marked := false
+	err := m.locked(func(s *step) (bool, error) {
+		k, err := s.files.Key()
+		if err != nil || k == nil || k.ChainID == "" {
+			return false, err
+		}
+		if k.CredentialID != credentialID && (s.j.Renewal == nil || s.j.Renewal.ChainID != k.ChainID) {
+			return false, nil
+		}
+		marked = true
+		return false, s.markDisabled(k.ChainID)
+	})
+	return marked, err
 }
 
 // apply is steps 3, 4, 6 and 7 for a status read before any swap.
@@ -725,6 +766,11 @@ func (m *Machine) Start(ctx context.Context) (Result, error) {
 			refusal = ErrNotEnrolled
 			return false, nil
 		}
+		if key.DisabledAt != "" {
+			// Turned off for this chain: the server would refuse it.
+			refusal = ErrDisabled
+			return false, nil
+		}
 		secret, err := m.random(32)
 		if err != nil {
 			return false, err
@@ -797,6 +843,7 @@ var (
 	ErrNotEnrolled           = errors.New("this machine is not enrolled for remote renewal on this server")
 	ErrEnrollmentUnconfirmed = errors.New("this machine's enrollment is not confirmed yet")
 	ErrNotSignedIn           = errors.New("no stored credential for this server")
+	ErrDisabled              = errors.New("remote renewal was turned off for this session")
 )
 
 // Outstanding is the outstanding renewal, nil when none (an offline read).

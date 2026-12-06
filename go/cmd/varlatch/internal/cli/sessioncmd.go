@@ -173,6 +173,10 @@ func (r *Run) sessionRenew(args []string) error {
 		res, err = m.Start(ctx)
 	}
 	cancel()
+	if errors.Is(err, remoterenewal.ErrDisabled) {
+		return r.renewDone(server, asJSON, remoterenewal.Result{Outcome: remoterenewal.OutcomeRefused, Rule: remoterenewal.RuleDisabled},
+			"Remote renewal was turned off for this machine's session on "+shownServer(server)+"; sign in again, then turn it on. Nothing was sent.", ExitRenewalRefused)
+	}
 	if refusal := startRefusal(err); refusal != "" {
 		return r.renewDone(server, asJSON, remoterenewal.Result{Outcome: refusal}, startRefusalText(server, err), ExitRenewalRefused)
 	}
@@ -403,10 +407,15 @@ func (r *Run) remoteRenewalEnable(args []string) error {
 	var refusal *remoterenewal.EnableRefusal
 	if errors.As(err, &refusal) {
 		code := ExitRenewalRefused
-		if refusal.Reason == remoterenewal.RefuseAlreadyEnrolled {
+		res := remoterenewal.EnrollResult{Status: refusal.Reason}
+		switch refusal.Reason {
+		case remoterenewal.RefuseAlreadyEnrolled:
 			code = ExitOK
+		case remoterenewal.RefuseDisabled:
+			// The server's own refusal shape: refused, rule disabled.
+			res = remoterenewal.EnrollResult{Status: remoterenewal.EnrollmentRefused, Rule: remoterenewal.RuleDisabled}
 		}
-		return r.enrollDone(server, asJSON, remoterenewal.EnrollResult{Status: refusal.Reason}, refusal.Message, code)
+		return r.enrollDone(server, asJSON, res, refusal.Message, code)
 	}
 	if err != nil {
 		return err
@@ -568,6 +577,12 @@ func (r *Run) remoteRenewalDisable(args []string) error {
 			return Fail("The stored credential for "+shownServer(server)+" was not accepted; sign in again.", ExitDenied)
 		}
 		return Fail("Remote renewal could not be turned off for "+shownServer(server)+" ("+errText(err)+").", ExitFailure)
+	}
+	// Recorded here, so status --json says disabled and enable and renew
+	// refuse without asking the server.
+	if _, err := m.MarkDisabled(id); err != nil {
+		return Fail("Remote renewal was turned off on "+shownServer(server)+", but this machine could not record it ("+errText(err)+
+			"); running varlatch session remote-renewal disable again is safe.", ExitFailure)
 	}
 	return r.println("Remote renewal is off for this machine's session on " + shownServer(server) + "; pending requests are closed.")
 }

@@ -129,6 +129,12 @@ type Key struct {
 	Fingerprint string `json:"keyFingerprint,omitempty"`
 	CreatedAt   string `json:"createdAt"`
 	ConfirmURL  string `json:"confirmUrl,omitempty"`
+	// DisabledAt is when this machine learned that remote renewal was
+	// turned off for the key's chain (disable here, or the server's rule
+	// disabled after the dashboard's switch). The server has no way to
+	// turn it on again for the chain: only a new sign-in, with a new
+	// chain and key, does.
+	DisabledAt string `json:"disabledAt,omitempty"`
 }
 
 // Signer is the key's private key.

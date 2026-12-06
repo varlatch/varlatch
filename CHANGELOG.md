@@ -26,6 +26,20 @@ fixes.
   varlatch command reading it, a virus scanner, the search indexer). The
   replace is retried for up to 2 seconds, then fails saying another
   program kept the file open.
+- Remote renewal turned off stays off on the machine. After `varlatch
+  session remote-renewal disable`, or once the server refuses a request
+  or closes one because it was turned off in the dashboard,
+  `varlatch status --json` gives the server's `remoteRenewal`
+  `"disabled": true` (`enrolled` keeps its meaning; left out when false,
+  an addition to schema version 1). `remote-renewal enable` then refuses
+  with the rule `disabled` and exit 79 ("Remote renewal was turned off
+  for this session; sign in again, then turn it on.") instead of saying
+  the machine is already enrolled, and `session renew --remote` refuses
+  a new request with the rule `disabled`, exit 79, without contacting
+  the server. A request already waiting is settled on the next contact
+  (normally `cancelled` with the rule `disabled`, exit 81), and one
+  approved before it was turned off is still installed. Signing in again
+  starts a new session that can be enrolled.
 
 ### Dashboard
 

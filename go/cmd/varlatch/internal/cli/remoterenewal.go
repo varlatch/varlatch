@@ -297,13 +297,17 @@ func (r *Run) remoteRenewalStatus(server string, credential any) any {
 			{Key: "url", Value: renewalPageURL(server, p.RequestID)},
 		}
 	}
-	return jsjson.Object{
-		{Key: "enrolled", Value: st.Enrolled},
+	doc := jsjson.Object{{Key: "enrolled", Value: st.Enrolled}}
+	if st.Disabled {
+		// Turned off for the chain (an addition, left out when false).
+		doc = append(doc, jsjson.Member{Key: "disabled", Value: true})
+	}
+	return append(doc, jsjson.Object{
 		{Key: "pending", Value: pending},
 		{Key: "lastOutcome", Value: nullIfEmpty(st.LastOutcome)},
 		{Key: "retryAfter", Value: nullIfEmpty(st.RetryAfter)},
 		{Key: "chainEndPending", Value: st.ChainEndPending},
-	}
+	}...)
 }
 
 // renewalPageURL is the dashboard's request page of a renewal request

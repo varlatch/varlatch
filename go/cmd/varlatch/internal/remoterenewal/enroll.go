@@ -31,13 +31,17 @@ func (e *EnableRefusal) Error() string { return e.Message }
 
 // Enable refusals.
 const (
-	RefuseNotSignedIn      = "not-signed-in"
-	RefuseNoSignInMethod   = "no-sign-in-method"
-	RefuseTokenEntry       = "token-entry"
-	RefuseOIDCEntry        = "oidc-entry"
-	RefuseNoCredentialID   = "no-credential-id"
-	RefuseChainEndPending  = "chain-end-pending"
-	RefuseAlreadyEnrolled  = "already-enrolled"
+	RefuseNotSignedIn     = "not-signed-in"
+	RefuseNoSignInMethod  = "no-sign-in-method"
+	RefuseTokenEntry      = "token-entry"
+	RefuseOIDCEntry       = "oidc-entry"
+	RefuseNoCredentialID  = "no-credential-id"
+	RefuseChainEndPending = "chain-end-pending"
+	RefuseAlreadyEnrolled = "already-enrolled"
+	// RefuseDisabled: enrolled, but remote renewal was turned off for the
+	// chain, which only a new sign-in undoes (the server has no route to
+	// turn it on again).
+	RefuseDisabled         = "disabled"
 	RefuseStagedForAnother = "staged-for-another-session"
 )
 
@@ -99,6 +103,10 @@ func (m *Machine) Enable(ctx context.Context) (EnrollResult, error) {
 			return false, err
 		}
 		if key != nil && (key.CredentialID == id || s.j.Renewal != nil) {
+			if key.DisabledAt != "" {
+				refusal = &EnableRefusal{RefuseDisabled, "Remote renewal was turned off for this session; sign in again, then turn it on."}
+				return false, nil
+			}
 			refusal = &EnableRefusal{RefuseAlreadyEnrolled, "this machine is already enrolled for remote renewal on this server"}
 			return false, nil
 		}
@@ -259,7 +267,9 @@ func (m *Machine) HasChain() (bool, error) {
 // Status is status --json's remoteRenewal (Decision 9), read offline from
 // the confirmed key, its chain id and the journal.
 type Status struct {
-	Enrolled        bool
+	Enrolled bool
+	// Disabled: enrolled, and remote renewal was turned off for the chain.
+	Disabled        bool
 	Pending         *Renewal
 	LastOutcome     string
 	RetryAfter      string
@@ -286,6 +296,7 @@ func ReadStatus(env clientctx.Env, server string, entry any) (Status, error) {
 	}
 	if k != nil && !chainEnding(j, k.ChainID) {
 		out.Enrolled = k.CredentialID == id || j.Renewal != nil && j.Renewal.ChainID == k.ChainID
+		out.Disabled = out.Enrolled && k.DisabledAt != ""
 	}
 	source := id
 	if j.Renewal != nil {
