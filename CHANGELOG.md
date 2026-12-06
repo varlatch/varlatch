@@ -20,6 +20,12 @@ fixes.
   no request waiting it now exits 0 with the outcome `none`. A command
   already waiting with `--wait` for the same server ends with `cancelled`
   on its next check. `--cancel` with `--wait` is a usage error.
+- Windows (Go CLI): saving `credentials.json`, `settings.json`, pending
+  sign-ins and the remote renewal files no longer fails with "Access is
+  denied" while another program has the file open for a moment (another
+  varlatch command reading it, a virus scanner, the search indexer). The
+  replace is retried for up to 2 seconds, then fails saying another
+  program kept the file open.
 
 ### Dashboard
 
