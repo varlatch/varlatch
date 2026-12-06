@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Fast, zero-token pre-PR hygiene and slice-size check.
+# Fast, zero-token pre-PR hygiene, suppression-ivy, rule-ceiling, and slice check.
 # Run before opening a PR or starting a review loop to catch public-repo
-# formatting issues, local path leaks, missing SPDX headers, timing-test
+# formatting issues, local path leaks, unexplained lint/test suppressions,
+# oversized always-loaded rule files, missing SPDX headers, timing-test
 # registration drift, and oversized multi-subsystem diffs in under 2 seconds.
 #
 # Usage:
-#   scripts/pre-pr-check.sh [--base <ref>] [--strict-size]
+#   scripts/pre-pr-check.sh [--base <ref>] [--strict-size] [--check-global]
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -15,6 +16,10 @@ cd "$REPO_ROOT"
 
 BASE_REF=""
 STRICT_SIZE=0
+CHECK_GLOBAL=0
+RULE_MAX_BYTES=${RULE_FILE_MAX_BYTES:-8192}
+GLOBAL_CLAUDE_MAX_BYTES=${GLOBAL_CLAUDE_MAX_BYTES:-2560}
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --base)
@@ -23,6 +28,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --strict-size)
       STRICT_SIZE=1
+      shift
+      ;;
+    --check-global)
+      CHECK_GLOBAL=1
       shift
       ;;
     -h|--help)
@@ -49,15 +58,17 @@ fi
 echo "==> pre-pr-check (base: ${BASE_REF:0:12})"
 failures=0
 
-# 1. Diff hygiene: no em dashes or local home paths in added lines, plus slice size.
+# 1. Diff hygiene: public text rules, suppressions, rule byte ceiling, raw EvalSymlinks, slice size.
 set +e
-python3 - "$BASE_REF" "$STRICT_SIZE" <<'PYEOF'
+python3 - "$BASE_REF" "$STRICT_SIZE" "$RULE_MAX_BYTES" "$CHECK_GLOBAL" "$GLOBAL_CLAUDE_MAX_BYTES" <<'PYEOF'
 import os, re, subprocess, sys
 
 base_ref = sys.argv[1]
 strict_size = sys.argv[2] == "1"
+rule_max_bytes = int(sys.argv[3])
+check_global = sys.argv[4] == "1"
+global_max_bytes = int(sys.argv[5])
 
-# Collect tracked diff against base_ref (working tree included) + untracked files.
 diff_cmd = [
     "git",
     "diff",
@@ -76,6 +87,12 @@ untracked = subprocess.check_output(
 
 EM_DASH = "\u2014"
 HOME_PATH_RE = re.compile(r'(?:/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/)')
+SUPPRESSION_RE = re.compile(
+    r'(?://\s*nolint\b|eslint-disable\b|@ts-ignore\b|@ts-expect-error\b|'
+    r'\b(?:it|describe|test)\.skip\s*\()'
+)
+GO_SKIP_RE = re.compile(r'\bt\.Skip(?:f|Now)?\s*\(')
+ALLOW_SKIP_RE = re.compile(r'(?:runtime\.GOOS|testing\.Short\s*\(\)|pre-pr:allow-skip)')
 
 def is_generated_or_vendor(path: str) -> bool:
     return any(
@@ -101,53 +118,93 @@ def is_test_or_doc(path: str) -> bool:
         or "/test/" in path
     )
 
+def is_self_script(path: str) -> bool:
+    return path == "scripts/pre-pr-check.sh"
+
+def has_skip_guard(path: str, line_no: int) -> bool:
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            lines = f.readlines()
+        start = max(0, line_no - 4)
+        end = min(len(lines), line_no + 1)
+        return bool(ALLOW_SKIP_RE.search("".join(lines[start:end])))
+    except OSError:
+        return False
+
 em_dash_hits = []
 home_path_hits = []
+suppression_hits = []
+allowlist_hits = []
+raw_eval_hits = []
 prod_added = 0
 go_prod_pkgs = set()
-touched_files = set()
+
+def inspect_added_line(path: str, line_no: int, line: str) -> None:
+    global prod_added
+    if not path or is_generated_or_vendor(path) or is_self_script(path):
+        return
+    if EM_DASH in line:
+        em_dash_hits.append((path, line_no, line.strip()[:100]))
+    if HOME_PATH_RE.search(line) and not is_test_or_doc(path):
+        home_path_hits.append((path, line_no, line.strip()[:100]))
+    if SUPPRESSION_RE.search(line) and "pre-pr:allow-suppress" not in line:
+        suppression_hits.append((path, line_no, line.strip()[:100]))
+    elif path.endswith("_test.go") and GO_SKIP_RE.search(line):
+        if not has_skip_guard(path, line_no):
+            suppression_hits.append((path, line_no, line.strip()[:100]))
+    if path == "services/varlatchd/test/helpers/openapi-check.ts" and line.strip():
+        allowlist_hits.append((path, line_no, line.strip()[:100]))
+    if not is_test_or_doc(path):
+        prod_added += 1
+        if path.startswith("go/") and path.endswith(".go"):
+            go_prod_pkgs.add(os.path.dirname(path))
+            if "filepath.EvalSymlinks(" in line and "/pathguard/" not in path:
+                raw_eval_hits.append((path, line_no, line.strip()[:100]))
 
 cur_file = None
 cur_line = 0
 for raw in diff_text.splitlines():
     if raw.startswith("+++ b/"):
         cur_file = raw[6:]
-        touched_files.add(cur_file)
         continue
     if raw.startswith("@@ "):
         m = re.search(r'\+(\d+)', raw)
         cur_line = int(m.group(1)) if m else 0
         continue
     if raw.startswith("+") and not raw.startswith("+++"):
-        line = raw[1:]
-        if cur_file and not is_generated_or_vendor(cur_file):
-            if EM_DASH in line:
-                em_dash_hits.append((cur_file, cur_line, line.strip()[:100]))
-            if HOME_PATH_RE.search(line) and not is_test_or_doc(cur_file):
-                home_path_hits.append((cur_file, cur_line, line.strip()[:100]))
-            if not is_test_or_doc(cur_file):
-                prod_added += 1
-                if cur_file.startswith("go/") and cur_file.endswith(".go"):
-                    go_prod_pkgs.add(os.path.dirname(cur_file))
+        inspect_added_line(cur_file, cur_line, raw[1:])
         cur_line += 1
 
 for path in untracked:
-    if not os.path.isfile(path) or is_generated_or_vendor(path):
+    if not os.path.isfile(path) or is_generated_or_vendor(path) or is_self_script(path):
         continue
-    touched_files.add(path)
     try:
         with open(path, "r", encoding="utf-8", errors="ignore") as f:
             for idx, line in enumerate(f, 1):
-                if EM_DASH in line:
-                    em_dash_hits.append((path, idx, line.strip()[:100]))
-                if HOME_PATH_RE.search(line) and not is_test_or_doc(path):
-                    home_path_hits.append((path, idx, line.strip()[:100]))
-                if not is_test_or_doc(path):
-                    prod_added += 1
-                    if path.startswith("go/") and path.endswith(".go"):
-                        go_prod_pkgs.add(os.path.dirname(path))
+                inspect_added_line(path, idx, line)
     except OSError:
         pass
+
+rule_files = subprocess.check_output(
+    ["git", "ls-files", "*CLAUDE.md", "*AGENTS.md", "CLAUDE.md", "AGENTS.md"], text=True
+).splitlines()
+for u in untracked:
+    if os.path.basename(u) in ("CLAUDE.md", "AGENTS.md"):
+        rule_files.append(u)
+
+rule_over = []
+for rf in sorted(set(rule_files)):
+    if os.path.isfile(rf):
+        sz = os.path.getsize(rf)
+        if sz > rule_max_bytes:
+            rule_over.append((rf, sz, rule_max_bytes))
+
+if check_global:
+    gclaude = os.path.expanduser("~/.claude/CLAUDE.md")
+    if os.path.isfile(gclaude):
+        sz = os.path.getsize(gclaude)
+        if sz > global_max_bytes:
+            rule_over.append((gclaude, sz, global_max_bytes))
 
 failed = False
 if em_dash_hits:
@@ -165,6 +222,30 @@ if home_path_hits:
         print(f"  {p}:{ln}: {txt}")
 else:
     print("[PASS] No local home paths in added non-test code.")
+
+if suppression_hits:
+    failed = True
+    print(f"[FAIL] Found {len(suppression_hits)} unexplained lint/test suppression(s):")
+    for p, ln, txt in suppression_hits[:10]:
+        print(f"  {p}:{ln}: {txt}")
+else:
+    print("[PASS] No unexplained lint/test suppressions added.")
+
+if rule_over:
+    failed = True
+    print("[FAIL] Always-loaded rule file(s) exceed byte ceiling:")
+    for rf, sz, lim in rule_over:
+        print(f"  {rf}: {sz} bytes (max {lim} bytes)")
+else:
+    print(f"[PASS] Always-loaded rule files within byte ceiling (<= {rule_max_bytes} B).")
+
+if allowlist_hits:
+    print(f"[WARN] Modified OpenAPI allowlist ({len(allowlist_hits)} added line(s)); confirm every entry is justified.")
+
+if raw_eval_hits:
+    print(f"[WARN] Added {len(raw_eval_hits)} raw filepath.EvalSymlinks call(s); prefer go/lib/pathguard:")
+    for p, ln, txt in raw_eval_hits[:5]:
+        print(f"  {p}:{ln}: {txt}")
 
 size_warn = prod_added > 600 or len(go_prod_pkgs) > 4
 status_label = "WARN"
