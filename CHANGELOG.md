@@ -50,6 +50,16 @@ fixes.
 - Account, Sessions shows, while a CLI login's renewal chain can still be
   renewed, when the chain ends (relative, with the exact time on hover).
 
+### Documentation
+
+- Added the [Renew from your phone](docs/renew-from-your-phone.md) guide
+  covering phone passkeys, installation settings, enrolling and turning off
+  remote renewal, ntfy notifications, approving and denying requests, desktop
+  apps, scripting exit codes, and troubleshooting, and corrected
+  [Passkeys and sessions](docs/reference/passkeys-and-sessions.md) on pending
+  chain-end retries before `disabled` refusals, `--cancel` outcomes for
+  already-closed requests, and `--wait` behaviour when a fresh request starts.
+
 ## 0.58.0 (2026-12-05)
 
 Renew a machine's CLI session from your phone: the machine asks, you

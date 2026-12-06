@@ -49,6 +49,7 @@ varlatch init
 - [Install the CLI](reference/install-the-cli.md): Linux, macOS, Windows, and signature verification.
 - [Members and access](reference/members.md): inviting people, default roles, and offboarding.
 - [Passkeys and sessions](reference/passkeys-and-sessions.md): trusted passkeys, headless login, and signing out.
+- [Renew from your phone](renew-from-your-phone.md): approve a machine's expiring CLI session from your phone with a passkey and optional ntfy alerts.
 - [Pages, applications and pipes](reference/typed-destinations.md): where a broker that types a value, or hands it to a process, may put it.
 - [Entry links](reference/entry-links.md): a person enters a secret's value on Varlatch's own page, for an application that never sees it.
 - [Notification URL](reference/notification-url.md): where your machines will announce their remote renewal requests, such as an ntfy topic.

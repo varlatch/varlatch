@@ -61,7 +61,11 @@ a command here would use: the repository's, or your default server.
 
 A machine you signed in at with the browser or with a code can ask you to
 renew its CLI session from another device, such as your phone, without
-signing in at the machine again (Go CLI and a varlatchd server only).
+signing in at the machine again (Go CLI and a varlatchd server only). For the
+full step-by-step guide, including passkeys on your phone, ntfy alerts, desktop
+apps, and troubleshooting, see
+[Renew from your phone](../renew-from-your-phone.md).
+
 Enroll the machine once, and confirm it with a passkey on the page it
 prints:
 
@@ -88,7 +92,8 @@ do not have to wait for the command: `varlatch run` also checks every
 minute while its command runs. `--json` prints one document with the
 `outcome`. The exit status tells
 the outcomes apart: 0 renewed (or, without `--wait`, the request was
-sent), 75 still waiting at the end of `--wait`, 77 denied, 79 refused
+sent), 75 still waiting at the end of `--wait`, 77 denied, 78 refused inside
+an agent-safe run, 79 refused
 (the `rule` says why; with `retryAfter` when you can ask again), or this
 machine must sign in again, 80 expired, 81 cancelled, 69 the server
 cannot be reached (the request is kept: run the command again).
@@ -97,8 +102,12 @@ cannot be reached (the request is kept: run the command again).
 the outcome `cancelled`. With no request waiting there is nothing to do:
 exit 0 and the outcome `none`. If the request was approved first, the
 renewed session is installed as usual: exit 0 and the outcome `approved`.
+If the server already closed the request another way, `--cancel` returns that
+outcome and exit status instead, for example `denied` (77) or `expired` (80).
 A command already waiting for the same server with `--wait`, such as a
-desktop app's, ends with `cancelled` (81) on its next check.
+desktop app's, ends with `cancelled` (81) on its next check, unless another
+process started a fresh request in between (in which case it waits for that
+one).
 
 `varlatch status --json` shows a server's `remoteRenewal` once there is
 something to report: whether the machine is enrolled, `"disabled": true`
@@ -112,7 +121,9 @@ machine's session (the dashboard's Sessions list does the same) and
 closes a waiting one on the server. The machine remembers it:
 `status --json` says `disabled`, and `remote-renewal enable` and a new
 `session renew --remote` request refuse with the rule `disabled`
-(exit 79) without contacting the server. A request that was already
+(exit 79), sending no enrollment and no renewal request. Like other commands
+that contact the server, both still retry any pending chain end first, and a
+pending chain end takes precedence over `disabled`. A request that was already
 waiting is settled on the next contact instead: `session renew --remote`
 reads its answer, normally `cancelled` with the rule `disabled` (exit
 81), and a renewal approved before it was turned off is still installed.

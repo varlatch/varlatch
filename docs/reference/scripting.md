@@ -84,13 +84,15 @@ These keep the meanings they always had:
 - `varlatch session renew --remote` and `varlatch session remote-renewal
   enable`: 0 when renewed or enrolled (or, without `--wait`, when the
   request was sent); 75 when `--wait` ends with the request still waiting;
-  77 when it was denied; 79 when the server refused it or this machine
-  must sign in again; 80 when it expired; 81 when it was cancelled; 69
-  when the server cannot be reached (the request is kept). With
-  `--cancel`: 81 once cancelled, 0 with the outcome `none` when no request
-  was waiting (nothing to do), 0 with `approved` when the approval came
-  first. See
-  [Renewing from your phone](passkeys-and-sessions.md#renewing-from-your-phone).
+  77 when it was denied; 78 when run inside an agent-safe run; 79 when the
+  server refused it or this machine must sign in again; 80 when it expired;
+  81 when it was cancelled; 69 when the server cannot be reached (the request
+  is kept). With `--cancel`: 81 once cancelled, 0 with the outcome `none`
+  when no request was waiting (nothing to do), 0 with `approved` when the
+  approval came first, or the server's final outcome if it already closed the
+  request (such as 77 `denied` or 80 `expired`). See
+  [Renew from your phone](../renew-from-your-phone.md#scripting) and
+  [Passkeys and sessions](passkeys-and-sessions.md#renewing-from-your-phone).
 - `varlatch upgrade` and `varlatch self-update`: 69 when GitHub cannot be
   reached in 30 seconds or answers with a server error (5xx); 1 for any
   other failed release lookup, such as a release that does not exist.
