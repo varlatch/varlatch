@@ -40,6 +40,10 @@ fixes.
   (normally `cancelled` with the rule `disabled`, exit 81), and one
   approved before it was turned off is still installed. Signing in again
   starts a new session that can be enrolled.
+- `varlatch browser list` gives Edge profiles their account picture.
+  Edge names it `Edge Profile Picture.png`, not
+  `Google Profile Picture.png`, so signed-in Edge profiles had shown a
+  letter in the menu bar, tray and Omarchy pickers.
 
 ### Dashboard
 

@@ -68,6 +68,36 @@ func TestAvatar(t *testing.T) {
 	}
 }
 
+// TestAvatarEdge: Edge names the account picture "Edge Profile
+// Picture.png" (seen on Windows, 2026-12-06), so an Edge profile has an
+// avatar only under that name, and the Google name is an avatar only for
+// the other browsers.
+func TestAvatarEdge(t *testing.T) {
+	const dir = "/home/u/.config/microsoft-edge"
+	for _, c := range []struct {
+		id, name string
+		want     bool
+	}{
+		{Edge, "Edge Profile Picture.png", true},
+		{Edge, "Google Profile Picture.png", false},
+		{Chrome, "Edge Profile Picture.png", false},
+		{Brave, "Google Profile Picture.png", true},
+	} {
+		s, f := linuxSystem()
+		f.localState(dir, `{"profile":{"info_cache":{"Default":{"gaia_picture_file_name":"`+c.name+`"}}}}`)
+		f.dir(dir + "/Default")
+		at := dir + "/Default/" + c.name
+		f.file(at, png)
+		got := s.Profiles(Installation{ID: c.id, DataDir: dir})
+		if len(got) != 1 {
+			t.Fatalf("%s %s: profiles %+v", c.id, c.name, got)
+		}
+		if want := map[bool]string{true: at, false: ""}[c.want]; got[0].Avatar != want {
+			t.Errorf("%s %s: avatar %q, want %q", c.id, c.name, got[0].Avatar, want)
+		}
+	}
+}
+
 // TestAvatarWindows: the path is joined with the platform's separator.
 func TestAvatarWindows(t *testing.T) {
 	s, f, _ := windowsSystem()

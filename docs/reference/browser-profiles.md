@@ -103,9 +103,9 @@ default server.
 
 - `avatar` is the absolute path of the profile's account picture. It is
   given only when the browser names the picture
-  `Google Profile Picture.png` and that file, directly in the profile's
-  directory, is a regular file (not a symlink) of at most 1 MiB that
-  starts like a PNG file. The CLI never decodes, copies or caches the
+  `Google Profile Picture.png` (Edge: `Edge Profile Picture.png`) and
+  that file, directly in the profile's directory, is a regular file (not
+  a symlink) of at most 1 MiB that starts like a PNG file. The CLI never decodes, copies or caches the
   picture. A profile without an account picture has no `avatar`: the
   browser's built-in avatars are not readable files.
 - `color` is the profile's colour as `#rrggbb`, from the browser's
