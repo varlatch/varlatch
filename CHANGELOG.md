@@ -5,6 +5,17 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### CLI
+
+- Windows (Go CLI): saving `credentials.json`, `settings.json`, pending
+  sign-ins and the remote renewal files no longer fails with "Access is
+  denied" while another program has the file open for a moment (another
+  varlatch command reading it, a virus scanner, the search indexer). The
+  replace is retried for up to 2 seconds, then fails saying another
+  program kept the file open.
+
 ## 0.58.0 (2026-12-05)
 
 Renew a machine's CLI session from your phone: the machine asks, you
@@ -118,12 +129,6 @@ a 0.57.0 server can no longer open it. Take a backup before upgrading.
 
 ### CLI
 
-- Windows (Go CLI): saving `credentials.json`, `settings.json`, pending
-  sign-ins and the remote renewal files no longer fails with "Access is
-  denied" while another program has the file open for a moment (another
-  varlatch command reading it, a virus scanner, the search indexer). The
-  replace is retried for up to 2 seconds, then fails saying another
-  program kept the file open.
 - New `varlatch browser` commands (Go CLI) choose which browser and
   profile opens a server's links: `browser list` shows the Chrome,
   Chromium, Edge and Brave installations found here and their profiles
