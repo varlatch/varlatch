@@ -51,6 +51,7 @@ type fake struct {
 
 	cAct, cExp, cRev               bool
 	sExp, sGrace, sSup, sRev       bool
+	cancelled                      bool              // the closed request was cancelled, not denied
 	unreachable                    bool              // every call fails as unreachable
 	badProof                       bool              // every proofed call answers bad-proof
 	before                         func(call string) // runs before each call is answered
@@ -106,6 +107,9 @@ func (f *fake) state() *State {
 	case model.ReqClosed:
 		if f.sRev {
 			return &State{Status: StatusChainEnded, ID: "rr_1"}
+		}
+		if f.cancelled {
+			return &State{Status: StatusCancelled, ID: "rr_1"}
 		}
 		return &State{Status: StatusDenied, ID: "rr_1"}
 	}
@@ -184,8 +188,28 @@ func (f *fake) RenewalStatus(_ context.Context, bearer string, key ed25519.Priva
 	return f.state(), nil
 }
 
-func (f *fake) CancelRenewal(context.Context, string, ed25519.PrivateKey, string, string) (*State, error) {
-	panic("not in the model")
+// CancelRenewal is the cancel route (outside the model, whose closed
+// request covers a cancellation): a pending request closes as cancelled, a
+// closed or approved one answers its state.
+func (f *fake) CancelRenewal(_ context.Context, bearer string, key ed25519.PrivateKey, op, id string) (*State, error) {
+	if err := f.hook("cancel"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.presented(bearer) == 0 {
+		return nil, &CallError{Kind: KindGeneric, Status: 401}
+	}
+	if err := f.proved(key); err != nil {
+		return nil, err
+	}
+	if f.req == model.ReqNone || op != f.opID || id != "rr_1" {
+		return nil, &CallError{Kind: KindGeneric, Status: 404}
+	}
+	if f.req == model.ReqPending {
+		f.req, f.cancelled = model.ReqClosed, true
+	}
+	return f.state(), nil
 }
 
 // EndChains is the model's endRoute.

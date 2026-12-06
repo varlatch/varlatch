@@ -13,6 +13,14 @@ fixes.
   `remoteRenewal`: the chain's start plus the installation's current
   chain maximum age, the latest any renewal of it can last.
 
+### CLI
+
+- `varlatch session renew --remote --cancel [--server <url>] [--json]`
+  cancels the waiting request (81), with the same `--json` document; with
+  no request waiting it now exits 0 with the outcome `none`. A command
+  already waiting with `--wait` for the same server ends with `cancelled`
+  on its next check. `--cancel` with `--wait` is a usage error.
+
 ### Dashboard
 
 - Account, Sessions shows, while a CLI login's renewal chain can still be
