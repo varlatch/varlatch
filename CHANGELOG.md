@@ -7,8 +7,25 @@ fixes.
 
 ## Unreleased
 
+### API
+
+- `GET /v1/me/credentials` adds `chainEndsAt` to a session's
+  `remoteRenewal`: the chain's start plus the installation's current
+  chain maximum age, the latest any renewal of it can last.
+
 ### CLI
 
+- `varlatch session renew --remote --cancel [--server <url>] [--json]`
+  cancels the waiting request (81), with the same `--json` document; with
+  no request waiting it now exits 0 with the outcome `none`. A command
+  already waiting with `--wait` for the same server ends with `cancelled`
+  on its next check. `--cancel` with `--wait` is a usage error.
+- Windows (Go CLI): saving `credentials.json`, `settings.json`, pending
+  sign-ins and the remote renewal files no longer fails with "Access is
+  denied" while another program has the file open for a moment (another
+  varlatch command reading it, a virus scanner, the search indexer). The
+  replace is retried for up to 2 seconds, then fails saying another
+  program kept the file open.
 - Remote renewal turned off stays off on the machine. After `varlatch
   session remote-renewal disable`, or once the server refuses a request
   or closes one because it was turned off in the dashboard,
@@ -23,6 +40,11 @@ fixes.
   (normally `cancelled` with the rule `disabled`, exit 81), and one
   approved before it was turned off is still installed. Signing in again
   starts a new session that can be enrolled.
+
+### Dashboard
+
+- Account, Sessions shows, while a CLI login's renewal chain can still be
+  renewed, when the chain ends (relative, with the exact time on hover).
 
 ## 0.58.0 (2026-12-05)
 

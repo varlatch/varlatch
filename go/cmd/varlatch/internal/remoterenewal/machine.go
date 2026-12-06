@@ -857,17 +857,28 @@ func (m *Machine) Outstanding() (*Renewal, error) {
 
 // Cancel cancels the outstanding request (DELETE /v1/auth/renewals/<id>):
 // a closed one answers its state, approved when approval won, which is
-// then installed as any approval.
+// then installed as any approval. Result{} when nothing is outstanding.
 func (m *Machine) Cancel(ctx context.Context) (Result, error) {
 	r, err := m.Outstanding()
 	if err != nil || r == nil {
 		return Result{}, err
 	}
+	if r.RequestID == "" {
+		// The create's answer never arrived: one resume pass learns the
+		// request's id (or how it ended) before it can be cancelled.
+		res, err := m.Resume(ctx)
+		if err != nil || res.Stale || res.Outcome != OutcomePending || res.RequestID == "" {
+			return res, err
+		}
+		if r, err = m.Outstanding(); err != nil || r == nil || r.RequestID == "" {
+			return res, err
+		}
+	}
 	key, err := m.files().Key()
 	if err != nil {
 		return Result{}, err
 	}
-	if key == nil || key.ChainID != r.ChainID || r.RequestID == "" {
+	if key == nil || key.ChainID != r.ChainID {
 		return m.Resume(ctx)
 	}
 	signer, err := key.Signer()

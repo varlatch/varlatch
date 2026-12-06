@@ -11,6 +11,6 @@ import (
 
 func statFile(p string) (os.FileInfo, error) { return os.Stat(p) }
 
-func renameFile(from, to string) error { return os.Rename(from, to) }
+func renameFile(from, to string) error { return clientctx.ReplaceFile(from, to) }
 
 func syncParent(p string) error { return clientctx.SyncDir(filepath.Dir(p)) }

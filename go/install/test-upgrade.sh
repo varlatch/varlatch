@@ -78,6 +78,7 @@ case "$FROM" in
   0.55.0) FROM_INSTALL=e79f85c6923e828dc83349baf61bc1ddc5925f4a5c4ad04c2bff7a7bddc92fd6 FROM_JOURNAL=1 FROM_ROLLBACK=1 FROM_HELD=1 ;;
   0.56.0) FROM_INSTALL=01c90a9f0ea957ab8447d5a2b2b28be0f4cf16ae50e6c0b13dd6bdd666da930d FROM_JOURNAL=1 FROM_ROLLBACK=1 FROM_HELD=1 ;;
   0.57.0) FROM_INSTALL=f7026b266dd5ecc76ea3cced7d2cb75bd624df96d046e023afbf951b6a70629b FROM_JOURNAL=1 FROM_ROLLBACK=1 FROM_HELD=1 ;;
+  0.58.0) FROM_INSTALL=8da501b50d74c74fd3c7197ff6641be1d00c674530b9c2cad09d8e24deeab47d FROM_JOURNAL=1 FROM_ROLLBACK=1 FROM_HELD=1 ;;
   *) echo "refusing: this script has no hash of $FROM's install.sh" >&2; exit 2 ;;
 esac
 # The same for an upgrade from $FROM with the candidate's varlatch, run from

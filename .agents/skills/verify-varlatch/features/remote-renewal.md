@@ -116,6 +116,7 @@ Sub-features:
 - `rr-cli-enable-signed` `enable` sends a signed enrollment: the server checks the proof and answers with its session rule (`not-renewable`), exit 79, and the staged key is deleted.
 - `rr-cli-renew-not-enrolled` `session renew --remote` with no key: `not-enrolled` locally, nothing sent; with a key the server does not know: the server's `renewal-refused` / `not-enrolled`, exit 79, recorded as the entry's `lastOutcome`.
 - `rr-cli-disabled` remote renewal recorded as turned off: `status --json` has `"disabled": true` (`enrolled` stays true), and `enable` and `session renew --remote` refuse with the rule `disabled`, exit 79, nothing sent. `rr-cli-disable-not-enrolled`: `disable` of a session the server never enrolled fails and records nothing.
+- `rr-cli-cancel-none` / `rr-cli-cancel-wait` `session renew --remote --cancel` with no request outstanding: outcome `none`, exit 0, nothing sent; with `--wait`: exit 64.
 - `rr-cli-logout-unreachable` / `rr-cli-cleanup-ended` logout of an enrolled entry with the server down keeps a pending chain end; `session cleanup` ends it when the server is back, and the ended bearer gets 77.
 - `rr-cli-logout-ended` logout with the server up ends the chain through the end route; the bearer gets 77.
 - `rr-cli-logout-forget-chain` `logout --forget-chain` removes everything locally without contacting the server; the bearer still works (exit 0).
@@ -148,6 +149,13 @@ each command.
   renewal request for ... (not-enrolled)`, 79; `S show` has the journal's
   `history` with `refused` / `not-enrolled`, and `status --json` says
   `enrolled` true, `lastOutcome` `refused`.
+- **Cancel with nothing outstanding** (the key is still there, the refused
+  request left no journal entry): `varlatch session renew --remote --cancel --json; echo "exit=$?"`
+  (label `rr-cli-cancel-none`): `outcome` `none`, `message` `No remote
+  renewal request is outstanding for ...: nothing to cancel.`, `exit=0`;
+  the server log has no renewal call. `varlatch session renew --remote
+  --cancel --wait; echo "exit=$?"` (label `rr-cli-cancel-wait`): stderr
+  `--cancel does not wait; pass --cancel or --wait, not both`, `exit=64`.
 - **Turned off.** `varlatch session remote-renewal disable; echo "exit=$?"; S show`
   (label `rr-cli-disable-not-enrolled`): the server answers that the
   session is not enrolled, exit 1, and the key has no `disabledAt`. Then
@@ -181,8 +189,9 @@ each command.
 
 Not drivable here (no passkey, and `vv`'s sessions have no expiry, so the
 server refuses to enroll them): a confirmed enrollment, an approval,
-installing and activating the renewed session, `--wait`, and `varlatch
-run`'s minute check. They are covered by `go test
+installing and activating the renewed session, `--wait`, cancelling a
+waiting request (and a `--wait` in another process ending with
+`cancelled`), and `varlatch run`'s minute check. They are covered by `go test
 ./cmd/varlatch/internal/remoterenewal/...` (a fake server that follows the
 ADR's model, including the model's trace replays) and
 `./cmd/varlatch/internal/cli` (`sessioncmd_test.go`).

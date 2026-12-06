@@ -86,7 +86,10 @@ These keep the meanings they always had:
   request was sent); 75 when `--wait` ends with the request still waiting;
   77 when it was denied; 79 when the server refused it or this machine
   must sign in again; 80 when it expired; 81 when it was cancelled; 69
-  when the server cannot be reached (the request is kept). See
+  when the server cannot be reached (the request is kept). With
+  `--cancel`: 81 once cancelled, 0 with the outcome `none` when no request
+  was waiting (nothing to do), 0 with `approved` when the approval came
+  first. See
   [Renewing from your phone](passkeys-and-sessions.md#renewing-from-your-phone).
 - `varlatch upgrade` and `varlatch self-update`: 69 when GitHub cannot be
   reached in 30 seconds or answers with a server error (5xx); 1 for any

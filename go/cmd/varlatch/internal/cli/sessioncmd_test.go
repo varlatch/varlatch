@@ -44,6 +44,11 @@ type rrServer struct {
 	calls   []string
 	bearers [][]string
 	end     string
+	// renewals answers the renewal routes when set: "" (no request yet),
+	// then "pending" after a create and "cancelled" after a cancel.
+	renewals bool
+	request  string
+	proofs   int
 }
 
 func newRRServer(t *testing.T, end string) *rrServer {
@@ -66,6 +71,26 @@ func newRRServer(t *testing.T, end string) *rrServer {
 			_, _ = w.Write([]byte(`{"status":"` + s.end + `"}`))
 		case req.Method == "DELETE" && strings.HasPrefix(req.URL.Path, "/v1/me/credentials/"):
 			w.WriteHeader(http.StatusNoContent)
+		case s.renewals && req.URL.Path == "/v1/meta":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"installationId":"inst_test"}`))
+		case s.renewals && (req.URL.Path == "/v1/auth/renewals" || req.URL.Path == "/v1/auth/renewals/rr_1"):
+			if req.Header.Get(remoterenewal.ProofHeader) != "" {
+				s.proofs++
+			}
+			switch {
+			case req.Method == "POST" && s.request == "":
+				s.request = "pending"
+			case req.Method == "DELETE" && s.request == "pending":
+				s.request = "cancelled"
+			}
+			w.Header().Set("Content-Type", "application/json")
+			switch s.request {
+			case "":
+				_, _ = w.Write([]byte(`{"status":"unknown","canAsk":true}`))
+			default:
+				_, _ = w.Write([]byte(`{"status":"` + s.request + `","id":"rr_1","requestedAt":"2026-12-05T10:00:00.000Z","expiresAt":"2100-01-01T00:00:00.000Z"}`))
+			}
 		default:
 			http.Error(w, "404 Not Found", http.StatusNotFound)
 		}
@@ -162,6 +187,7 @@ func TestSessionRefusedInsideAnAgentSafeRun(t *testing.T) {
 	f.env[clientctx.AgentRunEnv] = "run_1"
 	for _, args := range [][]string{
 		{"session", "renew", "--remote"},
+		{"session", "renew", "--remote", "--cancel"},
 		{"session", "remote-renewal", "enable"},
 		{"session", "remote-renewal", "disable"},
 		{"session", "cleanup"},
@@ -497,5 +523,150 @@ func TestDisableTurnsItOffHere(t *testing.T) {
 	}
 	if got := srv.seen(); len(got) != calls {
 		t.Fatalf("enable or renew contacted the server: %v", got[calls:])
+	}
+}
+
+// renewDoc is session renew's --json document.
+func renewDoc(t *testing.T, out string) map[string]any {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return doc
+}
+
+func newRenewalServer(t *testing.T) *rrServer {
+	srv := newRRServer(t, "ended")
+	srv.renewals = true
+	return srv
+}
+
+func (s *rrServer) signed() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.proofs
+}
+
+func (s *rrServer) count(call string) int {
+	n := 0
+	for _, c := range s.seen() {
+		if c == call {
+			n++
+		}
+	}
+	return n
+}
+
+// --cancel does not wait: with --wait it is a usage error, before anything
+// is read or sent.
+func TestRenewCancelWithWait(t *testing.T) {
+	srv := newRenewalServer(t)
+	f := newRRFixture(t, srv.URL, remoterenewal.SignInBrowser)
+	f.enroll(t)
+	code, _, errs := f.run(t, "session", "renew", "--remote", "--cancel", "--wait", "--server", srv.URL)
+	if code != ExitUsage || !strings.Contains(errs, "pass --cancel or --wait, not both") || len(srv.seen()) != 0 {
+		t.Fatalf("%d %q %v", code, errs, srv.seen())
+	}
+}
+
+// With no request outstanding --cancel has nothing to do: 0 and the
+// outcome "none", nothing sent.
+func TestRenewCancelNothingOutstanding(t *testing.T) {
+	srv := newRenewalServer(t)
+	f := newRRFixture(t, srv.URL, remoterenewal.SignInBrowser)
+	f.enroll(t)
+	code, out, errs := f.run(t, "session", "renew", "--remote", "--cancel", "--server", srv.URL, "--json")
+	doc := renewDoc(t, out)
+	if code != ExitOK || doc["outcome"] != "none" || doc["requestId"] != nil || doc["url"] != nil ||
+		!strings.Contains(doc["message"].(string), "nothing to cancel") || errs != "" {
+		t.Fatalf("%d %v %q", code, doc, errs)
+	}
+	code, out, _ = f.run(t, "session", "renew", "--remote", "--cancel", "--server", srv.URL)
+	if code != ExitOK || !strings.HasPrefix(out, "No remote renewal request is outstanding for ") {
+		t.Fatalf("%d %q", code, out)
+	}
+	if len(srv.seen()) != 0 {
+		t.Fatalf("calls: %v", srv.seen())
+	}
+}
+
+// --cancel cancels the outstanding request with the signed cancel route:
+// 81, the journal clears and status --json records lastOutcome cancelled.
+func TestRenewCancelPending(t *testing.T) {
+	srv := newRenewalServer(t)
+	f := newRRFixture(t, srv.URL, remoterenewal.SignInBrowser)
+	f.enroll(t)
+	code, out, errs := f.run(t, "session", "renew", "--remote", "--server", srv.URL, "--json")
+	if doc := renewDoc(t, out); code != ExitOK || doc["outcome"] != "pending" || doc["requestId"] != "rr_1" {
+		t.Fatalf("renew: %d %v %q", code, doc, errs)
+	}
+	code, out, errs = f.run(t, "session", "renew", "--remote", "--cancel", "--server", srv.URL, "--json")
+	doc := renewDoc(t, out)
+	if code != ExitRenewalCancelled || doc["outcome"] != "cancelled" || doc["requestId"] != nil || doc["version"] != float64(1) {
+		t.Fatalf("cancel: %d %v %q", code, doc, errs)
+	}
+	signed := srv.count("DELETE /v1/auth/renewals/rr_1") + srv.count("POST /v1/auth/renewals") + srv.count("GET /v1/auth/renewals")
+	if srv.count("DELETE /v1/auth/renewals/rr_1") != 1 || srv.signed() != signed {
+		t.Fatalf("calls %v, %d signed", srv.seen(), srv.signed())
+	}
+	if j, err := f.files().Journal(); err != nil || j.Renewal != nil {
+		t.Fatalf("journal: %+v %v", j, err)
+	}
+	if rr := remoteRenewalOf(t, f); rr["lastOutcome"] != "cancelled" || rr["pending"] != nil || rr["enrolled"] != true {
+		t.Fatalf("remoteRenewal: %v", rr)
+	}
+	// Once cancelled there is nothing left to cancel.
+	if code, out, _ := f.run(t, "session", "renew", "--remote", "--cancel", "--server", srv.URL, "--json"); code != ExitOK || renewDoc(t, out)["outcome"] != "none" {
+		t.Fatalf("cancel again: %d %s", code, out)
+	}
+}
+
+// A process waiting with --wait ends with the cancelled outcome on its next
+// pass when another process (the desktop app's Cancel) cancels the request.
+func TestRenewWaitEndsWhenCancelledElsewhere(t *testing.T) {
+	poll, pollMax := sessionPoll, sessionPollMax
+	sessionPoll, sessionPollMax = 10*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { sessionPoll, sessionPollMax = poll, pollMax })
+	srv := newRenewalServer(t)
+	f := newRRFixture(t, srv.URL, remoterenewal.SignInBrowser)
+	f.enroll(t)
+	if code, out, errs := f.run(t, "session", "renew", "--remote", "--server", srv.URL, "--json"); code != ExitOK {
+		t.Fatalf("renew: %d %s %s", code, out, errs)
+	}
+	type result struct {
+		code      int
+		out, errs string
+	}
+	waited := make(chan result, 1)
+	go func() {
+		var stdout, stderr strings.Builder
+		code := Main([]string{"session", "renew", "--remote", "--wait", "--server", srv.URL, "--json"}, f.env,
+			IO{Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr})
+		waited <- result{code, stdout.String(), stderr.String()}
+	}()
+	// The waiting process has read the pending status a few times.
+	deadline := time.Now().Add(20 * time.Second)
+	for srv.count("GET /v1/auth/renewals") < 4 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the waiting process did not poll: %v", srv.seen())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	code, out, errs := f.run(t, "session", "renew", "--remote", "--cancel", "--server", srv.URL, "--json")
+	if code != ExitRenewalCancelled || renewDoc(t, out)["outcome"] != "cancelled" {
+		t.Fatalf("cancel: %d %s %s", code, out, errs)
+	}
+	select {
+	case w := <-waited:
+		doc := renewDoc(t, w.out)
+		if w.code != ExitRenewalCancelled || doc["outcome"] != "cancelled" || !strings.Contains(doc["message"].(string), "was cancelled") {
+			t.Fatalf("waiting process: %d %v %q", w.code, doc, w.errs)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the waiting process did not end")
+	}
+	if n := srv.count("DELETE /v1/auth/renewals/rr_1"); n != 1 {
+		t.Fatalf("%d cancels", n)
 	}
 }

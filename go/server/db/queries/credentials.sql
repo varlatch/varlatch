@@ -54,7 +54,7 @@ SELECT id, kind, auth_session_id, chain_id FROM credentials WHERE id = ? AND ide
 
 -- name: ListCredentialsOfIdentity :many
 SELECT id, kind, name, created_at, expires_at, revoked_at, max_uses, use_count, client,
-       chain_id, renewed_from, activated_at, superseded_at, renewal_disabled_at
+       chain_id, chain_started_at, renewed_from, activated_at, superseded_at, renewal_disabled_at
 FROM credentials WHERE identity_id = ?
 ORDER BY created_at DESC, id DESC;
 
