@@ -5,6 +5,16 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### CLI
+
+- `varlatch session renew --remote --cancel [--server <url>] [--json]`
+  cancels the waiting request (81), with the same `--json` document; with
+  no request waiting it now exits 0 with the outcome `none`. A command
+  already waiting with `--wait` for the same server ends with `cancelled`
+  on its next check. `--cancel` with `--wait` is a usage error.
+
 ## 0.58.0 (2026-12-05)
 
 Renew a machine's CLI session from your phone: the machine asks, you
@@ -155,19 +165,13 @@ a 0.57.0 server can no longer open it. Take a backup before upgrading.
     the page it prints. Only a session signed in at this machine with the
     browser or a code can be enrolled; `login --token` and sessions an
     older CLI stored are refused. `disable` stops new requests.
-  - `varlatch session renew --remote [--server <url>] [--wait] [--json]`
-    asks for the renewal, or resumes the one already sent. The exit status
-    tells approved (0), still waiting at the end of `--wait` (75), denied
-    (77), refused or sign in again (79), expired (80), cancelled (81) and
-    unreachable (69) apart. Every command that contacts the server
-    installs an approved renewal first, and `varlatch run` checks every
-    minute while its command runs.
-  - `varlatch session renew --remote --cancel [--server <url>] [--json]`
-    cancels the waiting request (81), with the same `--json` document;
-    with no request waiting it exits 0 with the outcome `none`. A command
-    already waiting with `--wait` for the same server ends with
-    `cancelled` on its next check. `--cancel` with `--wait` is a usage
-    error.
+  - `varlatch session renew --remote [--server <url>] [--wait] [--cancel]
+    [--json]` asks for the renewal, or resumes the one already sent. The
+    exit status tells approved (0), still waiting at the end of `--wait`
+    (75), denied (77), refused or sign in again (79), expired (80),
+    cancelled (81) and unreachable (69) apart. Every command that contacts
+    the server installs an approved renewal first, and `varlatch run`
+    checks every minute while its command runs.
   - `varlatch logout` and a new sign-in end an enrolled session and every
     renewal of it. When the server cannot be reached the CLI says so and
     retries on its next contact; `varlatch session cleanup` retries at
