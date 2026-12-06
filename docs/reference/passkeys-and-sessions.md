@@ -118,11 +118,11 @@ with `--wait` is a usage error, exit `64`): exit `81` and the outcome
 `cancelled`. With no request waiting there is nothing to do (from **0.59.0**):
 exit `0` and the outcome `none`. If a still-usable approval came first, the
 renewed session is installed as usual: exit `0` and the outcome `approved` (an
-earlier approval that already lapsed returns `lapsed`, exit `79`). From
-**0.59.0**, if the server already closed the request another way, `--cancel`
-returns that outcome and exit status instead, for example `denied` (`77`) or
-`expired` (`80`). A command already waiting for the same server with `--wait`,
-such as a desktop app's, ends with `cancelled` (`81`) on its next check, unless
+earlier approval that already lapsed returns `lapsed`, exit `79`). If
+the server already closed the request another way, `--cancel` returns that outcome and exit status instead, for example `denied` (`77`) or
+`expired` (`80`). From **0.59.0**, a command already waiting for the same server
+with `--wait`, such as a desktop app's, ends with `cancelled` (`81`) on its next
+check (on 0.58.0 it can exit `75` instead), unless
 another process started a fresh request in between (in which case it follows
 that fresh request for the rest of its original deadline).
 

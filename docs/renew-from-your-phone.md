@@ -109,8 +109,11 @@ Confirming enrollment starts a **renewal chain** for this session.
   run.
 - **Remote renewal is blocked on the installation:** ask an Installation Admin
   to set **Installation → Remote renewal** to **Allowed**.
-- **Remote renewal was already turned off for this session:** once off, it
-  stays off until you sign in again (see below).
+- **Remote renewal was already turned off for this session** (from **0.59.0**,
+  once the CLI knows about the turn-off): once off, it stays off until you sign
+  in again (see below). On 0.58.0, or before the CLI has heard about a
+  dashboard turn-off, `enable` can instead report `already-enrolled` (exit `0`)
+  while renewals stay blocked; sign in again in that case too.
 - **An earlier renewal chain is still being ended:** run
   `varlatch session cleanup` first so the CLI can finish ending the old chain.
 
@@ -175,8 +178,9 @@ and Android. You can use `ntfy.sh` or your own public ntfy server:
    generate a long random name (for example, `varlatch-` followed by a random
    string of letters and digits) rather than a guessable word. Or use a
    protected topic on your ntfy server with ntfy's `auth` query parameter:
-   `auth` takes the **base64-encoded `Authorization` header value** (such as
-   `Bearer <token>` encoded in base64, never the raw access token; see
+   `auth` takes the **`Authorization` header value encoded as unpadded
+   base64url** (such as `Bearer <token>` encoded in base64, then `+` replaced
+   by `-`, `/` by `_`, and trailing `=` removed; never the raw access token; see
    [ntfy authentication via query parameter](https://docs.ntfy.sh/publish/#query-param)
    and [What is accepted](reference/notification-url.md#what-is-accepted)).
 2. **Subscribe on your phone.** Install the ntfy app and subscribe to that
@@ -374,7 +378,7 @@ varlatch session renew --remote --server https://vault.example.com --wait --json
 | `75` | `--wait` reached its 10-minute limit while the request is still waiting (`pending`), or another `varlatch` process is handling the request. Run again to keep waiting. |
 | `77` | The request was denied (`denied`). |
 | `78` | Refused because the command ran inside an agent-safe run (`varlatch run --agent-safe`). Nothing was read or sent; no JSON is written. |
-| `79` | Refused by the server (`refused`, `capped`) or locally (`not-enrolled`, `enrollment-unconfirmed`, `chain-end-pending`, `not-signed-in`, `disabled` from **0.59.0**); the machine must sign in again (`lapsed`, `chain-ended`, `sign-in-again`); or `replaced` (this machine already signed in again or signed out while the approval was in flight, so the old chain is being ended and another sign-in may be unnecessary). Check `rule` and `retryAfter` in `--json` output. |
+| `79` | Refused by the server (`refused`, `capped`) or locally (`not-enrolled`, `enrollment-unconfirmed`, `chain-end-pending`, `not-signed-in`, or from **0.59.0** `refused` with the rule `disabled`); the machine must sign in again (`lapsed`, `chain-ended`, `sign-in-again`); or `replaced` (this machine already signed in again or signed out while the approval was in flight, so the old chain is being ended and another sign-in may be unnecessary). Check `rule` and `retryAfter` in `--json` output. |
 | `80` | The request expired before anyone answered it (`expired`). |
 | `81` | The request was cancelled (`cancelled`), either by `--cancel` or because remote renewal was turned off. |
 
@@ -400,11 +404,11 @@ varlatch session renew --remote --cancel --server https://vault.example.com --js
   still usable: installs the renewed session and exits `0` with outcome
   `approved`. (An approval that already expired unused before activation
   returns `lapsed`, exit `79`.)
-- If the server already closed the request another way (from **0.59.0**):
-  reports that final outcome and exit code instead, for example `denied` (`77`)
+- If the server already closed the request another way: reports that final outcome and exit code instead, for example `denied` (`77`)
   or `expired` (`80`).
-- A `--wait` process already running for the same server ends with `cancelled`
-  (`81`) on its next check, unless another process started a fresh request in
+- From **0.59.0**, a `--wait` process already running for the same server ends
+  with `cancelled` (`81`) on its next check (on 0.58.0 it can exit `75`
+  instead), unless another process started a fresh request in
   between, in which case it follows that fresh request for the rest of its
   original 10-minute wait deadline.
 
@@ -455,7 +459,7 @@ receiver's host is listed. If the dashboard says the URL can no longer be read,
 set it again. Verify that your ntfy app is subscribed to the exact topic, that
 the URL uses public `https://` with no redirects and no username or password in
 the URL (for a protected ntfy topic, use the `auth` query parameter with the
-base64-encoded `Authorization` header value, never a raw token), and that your
+`Authorization` header value as unpadded base64url, never a raw token), and that your
 phone allows background notifications for the ntfy app. If you use iOS with a
 self-hosted ntfy server, make sure
 [iOS instant notifications](https://docs.ntfy.sh/config/#ios-instant-notifications)

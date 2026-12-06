@@ -85,14 +85,14 @@ These keep the meanings they always had:
   when the request was sent); 75 when `--wait` ends with the request still
   waiting (or another process is handling it); 77 when it was denied; 78 when
   run inside an agent-safe run; 79 when the server refused it, it was refused
-  locally (including `disabled` from 0.59.0), the machine must sign in again,
+  locally (from 0.59.0 including outcome `refused` with rule `disabled`), the machine must sign in again,
   or `replaced` (signed in again or out while approval was in flight); 80 when
   it expired; 81 when it was cancelled; 69 when the server cannot be reached
   (the request is kept). With `--cancel` (from 0.59.0, `--cancel` with
   `--wait` exits 64): 81 once cancelled, 0 with the outcome `none` when no
   request was waiting (from 0.59.0), 0 with `approved` when a still-usable
-  approval came first, or (from 0.59.0) the server's final outcome if it
-  already closed the request (such as 77 `denied` or 80 `expired`). Early
+  approval came first, or the server's final outcome if it already
+  closed the request (such as 77 `denied` or 80 `expired`). Early
   failures (exit 78 in an agent-safe run, 64 usage error, or 1 when
   `VARLATCH_TOKEN` is set) exit before any `--json` document is written. See
   [Renew from your phone](../renew-from-your-phone.md#scripting) and
