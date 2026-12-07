@@ -98,6 +98,10 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 		log:       log,
 	}
 	machine := newOpMachine(paths, confPath, seedVer, dataDir, eng, snap, starter, hs, log)
+	if dec.mode == config.ReleasesPinned {
+		machine.pinnedMode = true
+		machine.pinnedSeed = dec.seed
+	}
 
 	refuseAndWait := func(code, reason, remedy string, sbErr *sandboxFailureError) int {
 		refusal := &launcherchan.RefusalStatus{
@@ -133,11 +137,23 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 		return exitConfig
 	}
 
-	var child childHandle
+	var (
+		child               childHandle
+		finalizationPending bool
+	)
 	if dec.needsRecovery {
 		var rerr error
 		child, rec, rerr = machine.RecoverAtStart(context.Background())
-		if errors.Is(rerr, errUndoBlocked) {
+		var pinErr *pinnedSeedMismatchError
+		if errors.As(rerr, &pinErr) {
+			return refuseAndWait(
+				"pinned-seed-mismatch",
+				pinErr.Error(),
+				fmt.Sprintf("Deploy the image whose seed is %s, or set `releases = managed` in %s.", pinErr.currentVersion, confPath),
+				nil,
+			)
+		}
+		if errors.Is(rerr, errUndoBlocked) || errors.Is(rerr, errDurabilityUncertain) {
 			log.Error("recovery blocked at start; staying without a child", "error", rerr)
 			fmt.Fprintf(stderr, "launcher: %v\n", rerr)
 			if !paths.ExitOnRefusal {
@@ -145,12 +161,20 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 			}
 			return exitConfig
 		}
-		if rerr != nil {
+		if errors.Is(rerr, errFinalizationPending) && child != nil {
+			finalizationPending = true
+			log.Warn("recovered committed release is serving; record finalization pending retry", "error", rerr)
+		} else if rerr != nil {
+			if child != nil {
+				child.Stop(paths.StopGrace)
+				child = nil
+			}
 			return refuseAndWait("recovery-failed", "recovery at start failed: "+rerr.Error(),
 				"Inspect /var/lib/varlatch-runtime/record.json and container logs, fix the underlying issue, and restart.", nil)
 		}
-		// Decision 2: pinned mode on a managed volume recovers first, then
-		// runs the seed ONLY if it matches the recovered record.current.
+		// Decision 2: pinned mode on a managed volume recovers first (with the
+		// seed already verified before any server started), then runs the seed
+		// only if it matches the recovered record.current.
 		if dec.mode == config.ReleasesPinned {
 			if dec.seed == nil || !releaseFilesMatch(dec.seed, rec.Current) {
 				if child != nil {
@@ -249,12 +273,12 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 		machine.updateServingHealth(rec, child, rep)
 	}
 
-	// Start the UNSIGNED-only dev-op trigger socket in managed mode.
+	// Start the UNSIGNED-only runtime-volume dev-op watcher in managed mode (S5).
 	var devOpCh <-chan devOpCall
 	if dec.mode == config.ReleasesManaged {
-		_, ch, closeDevOp, derr := startDevOpServer(paths, log)
+		ch, closeDevOp, derr := startDevOpWatcher(paths, log)
 		if derr != nil {
-			log.Warn("could not start dev-op trigger socket", "error", derr)
+			log.Warn("could not start dev-op watcher", "error", derr)
 		} else {
 			devOpCh = ch
 			defer closeDevOp()
@@ -265,7 +289,36 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(sigCh)
 
+	const finalizationRetryInterval = 5 * time.Second
+	var (
+		finTicker *time.Ticker
+		finCh     <-chan time.Time
+	)
+	updateFinTicker := func() {
+		if finalizationPending {
+			if finTicker == nil {
+				finTicker = time.NewTicker(finalizationRetryInterval)
+				finCh = finTicker.C
+			}
+		} else if finTicker != nil {
+			finTicker.Stop()
+			finTicker = nil
+			finCh = nil
+		}
+	}
+	defer func() {
+		if finTicker != nil {
+			finTicker.Stop()
+		}
+	}()
+	updateFinTicker()
+
 	for {
+		if child == nil {
+			// Defensive S3 guard: never enter the serving select loop with a nil child.
+			log.Error("serving loop entered without a running child; exiting")
+			return exitFail
+		}
 		var (
 			eofTimer   *time.Timer
 			eofCh      <-chan time.Time
@@ -365,16 +418,37 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 				})
 				return exitFail
 
+			case <-finCh:
+				if finalizationPending {
+					updatedRec, done, ferr := machine.RetryFinalization(context.Background(), child, nil)
+					if ferr != nil {
+						log.Warn("retrying pending operation finalization failed", "error", ferr)
+					}
+					if updatedRec != nil {
+						rec = updatedRec
+					}
+					if done {
+						finalizationPending = false
+						updateFinTicker()
+					}
+				}
+
 			case call := <-devOpCh:
 				stopEOFTimer()
-				nextChild, nextRec, exitNow, code := handleDevOpCall(paths, machine, child, rec, call, sigCh, log, stderr)
+				nextChild, nextRec, finPending, exitNow, code := handleDevOpCall(paths, machine, child, rec, call, sigCh, log, stderr)
 				if exitNow {
 					return code
+				}
+				if nextChild == nil {
+					log.Error("dev-op returned without a running child; exiting")
+					return exitFail
 				}
 				child = nextChild
 				if nextRec != nil {
 					rec = nextRec
 				}
+				finalizationPending = finPending
+				updateFinTicker()
 				// Re-enter inner loop watching the (possibly replaced) child.
 				goto nextChildLoop
 			}
@@ -383,7 +457,7 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 	}
 }
 
-func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Record, call devOpCall, sigCh <-chan os.Signal, log *slog.Logger, stderr io.Writer) (childHandle, *Record, bool, int) {
+func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Record, call devOpCall, sigCh <-chan os.Signal, log *slog.Logger, stderr io.Writer) (childHandle, *Record, bool, bool, int) {
 	replySent := false
 	sendReply := func(resp devOpResponse) {
 		if replySent {
@@ -397,21 +471,23 @@ func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Re
 	unsigned, err := hasUnsignedMarker(paths.SeedDir)
 	if err != nil || !unsigned {
 		sendReply(devOpResponse{OK: false, Error: "dev-op refused on signed image"})
-		return child, rec, false, 0
+		return child, rec, false, false, 0
 	}
 
 	opID, err := generateOpID()
 	if err != nil {
 		sendReply(devOpResponse{OK: false, Error: "generating op id: " + err.Error()})
-		return child, rec, false, 0
+		return child, rec, false, false, 0
 	}
 	reqID, reqSHA := devOpRequestIDAndHash(call.req, paths.now())
 
 	if call.req.Kind == OpKindUpgrade {
-		if err := validatePathInsideRuntime(paths.RuntimeDir, call.req.ReleaseDir); err != nil {
+		rel, err := normalizeRuntimeRelPath(paths.RuntimeDir, call.req.ReleaseDir)
+		if err != nil {
 			sendReply(devOpResponse{OK: false, Error: err.Error()})
-			return child, rec, false, 0
+			return child, rec, false, false, 0
 		}
+		call.req.ReleaseDir = rel
 	}
 
 	machine.crashAfter = call.req.CrashAfter
@@ -475,11 +551,15 @@ func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Re
 		doneCh <- opOutcome{child: c, rec: r, err: err}
 	}()
 
-	var res opOutcome
+	var (
+		res    opOutcome
+		gotSig os.Signal
+	)
 	select {
 	case res = <-doneCh:
 	case sig := <-sigCh:
-		log.Info("signal received during operation; interrupting for recovery on next start", "signal", sig.String(), "opId", opID)
+		gotSig = sig
+		log.Info("signal received during operation; interrupting for shutdown", "signal", sig.String(), "opId", opID)
 		cancelOp()
 		res = <-doneCh
 	}
@@ -489,21 +569,60 @@ func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Re
 		curVer = res.rec.Current.Version
 	}
 
-	if errors.Is(res.err, errOpInterrupted) {
-		sendReply(devOpResponse{OK: false, OperationID: opID, Outcome: "interrupted", Current: curVer, Error: res.err.Error()})
-		return nil, res.rec, true, exitOK
+	// S9: if a shutdown signal arrived during the operation (including during
+	// preflight or racing with completion), ALWAYS stop any child within
+	// StopGrace and exit cleanly instead of returning to the serving loop.
+	if gotSig != nil || errors.Is(res.err, errOpInterrupted) {
+		if res.child != nil {
+			res.child.Stop(paths.StopGrace)
+			res.child = nil
+		}
+		errText := "operation interrupted by signal"
+		if res.err != nil {
+			errText = res.err.Error()
+		}
+		sendReply(devOpResponse{OK: false, OperationID: opID, Outcome: "interrupted", Current: curVer, Error: errText})
+		return nil, res.rec, false, true, exitOK
 	}
 	if errors.Is(res.err, errSimulatedCrash) {
 		sendReply(devOpResponse{OK: false, OperationID: opID, Outcome: "crashed", Current: curVer, Error: res.err.Error()})
-		return nil, res.rec, true, exitFail
+		return nil, res.rec, false, true, exitFail
 	}
-	if errors.Is(res.err, errUndoBlocked) {
+	if errors.Is(res.err, errUndoBlocked) || errors.Is(res.err, errDurabilityUncertain) {
+		if res.child != nil {
+			res.child.Stop(paths.StopGrace)
+			res.child = nil
+		}
 		sendReply(devOpResponse{OK: false, OperationID: opID, Outcome: "blocked", Current: curVer, Error: res.err.Error()})
 		fmt.Fprintf(stderr, "launcher: %v\n", res.err)
 		if !paths.ExitOnRefusal {
-			return nil, res.rec, true, waitRefused(log)
+			return nil, res.rec, false, true, waitRefused(log)
 		}
-		return nil, res.rec, true, exitConfig
+		return nil, res.rec, false, true, exitConfig
+	}
+	// S11: committed release is open and serving, but clearing record.Operation
+	// failed (e.g. ENOSPC). Keep supervising the serving child while retrying
+	// finalization in the serving loop.
+	if errors.Is(res.err, errFinalizationPending) && res.child != nil {
+		sendReply(devOpResponse{OK: false, OperationID: opID, Outcome: "finalization-pending", Current: curVer, Error: res.err.Error()})
+		return res.child, res.rec, true, false, 0
+	}
+	// S3: route EVERY no-child outcome (including undo open failure, where the
+	// completed undo record is preserved on disk) to a controlled exit/refusal,
+	// never returning a nil child to the serving loop.
+	if errors.Is(res.err, errNoChild) || res.child == nil {
+		outcome := "failed"
+		if res.rec != nil && res.rec.LastOperation != nil && res.rec.LastOperation.ID == opID {
+			outcome = res.rec.LastOperation.Outcome
+		}
+		errMsg := "operation completed without a running child"
+		if res.err != nil {
+			errMsg = res.err.Error()
+		}
+		sendReply(devOpResponse{OK: false, OperationID: opID, Outcome: outcome, Current: curVer, Error: errMsg})
+		log.Error("operation ended without a running child; exiting for restart", "opId", opID, "outcome", outcome, "error", errMsg)
+		fmt.Fprintf(stderr, "launcher: %s\n", errMsg)
+		return nil, res.rec, false, true, exitFail
 	}
 	if res.err != nil {
 		outcome := "failed"
@@ -511,7 +630,7 @@ func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Re
 			outcome = res.rec.LastOperation.Outcome
 		}
 		sendReply(devOpResponse{OK: false, OperationID: opID, Outcome: outcome, Current: curVer, Error: res.err.Error()})
-		return res.child, res.rec, false, 0
+		return res.child, res.rec, false, false, 0
 	}
 
 	sendReply(devOpResponse{
@@ -520,5 +639,5 @@ func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Re
 		Outcome:     "committed",
 		Current:     curVer,
 	})
-	return res.child, res.rec, false, 0
+	return res.child, res.rec, false, false, 0
 }

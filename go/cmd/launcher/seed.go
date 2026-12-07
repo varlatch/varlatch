@@ -28,9 +28,12 @@ const (
 
 type verifiedSeed struct {
 	file              *os.File
+	varlatchdFile     *os.File
+	varlatchFile      *os.File
 	version           string
 	signed            bool
 	manifest          release.Manifest
+	manifestBytes     []byte
 	binaries          RecordedBinaries
 	sumsRole          release.SumsRole
 	sumsBytes         []byte
@@ -39,6 +42,22 @@ type verifiedSeed struct {
 	bundleSHA256      string
 	trustedRootBytes  []byte
 	trustedRootSHA256 string
+}
+
+func (v *verifiedSeed) Close() {
+	if v == nil {
+		return
+	}
+	seen := map[*os.File]bool{}
+	for _, f := range []*os.File{v.file, v.varlatchdFile, v.varlatchFile} {
+		if f != nil && !seen[f] {
+			seen[f] = true
+			_ = f.Close()
+		}
+	}
+	v.file = nil
+	v.varlatchdFile = nil
+	v.varlatchFile = nil
 }
 
 func sha256Hex(b []byte) string {

@@ -8,22 +8,23 @@ import (
 )
 
 // TestADRHolds verifies that the ADR-0076 L2b operation machine holds all five
-// invariants (a)-(e) and progress across every reachable crash and hostile
-// data-volume writer interleaving.
+// invariants (a)-(e), lock/no-nil-child/blocked invariants, and progress across
+// every reachable crash, storage/channel fault (S1/S2/S3/S11), fast rollback,
+// and hostile data-volume writer interleaving.
 func TestADRHolds(t *testing.T) {
 	r := Check(Options{})
 	if r.Violation != "" {
 		t.Fatalf("%s after %d states:\n%s", r.Violation, r.States, strings.Join(r.Trace, "\n"))
 	}
-	if r.States < 100 {
+	if r.States < 500 {
 		t.Fatalf("unexpectedly tiny state space (%d states); model may be disconnected", r.States)
 	}
 	t.Logf("%d reachable states explored, all invariants (a)-(e) and progress hold", r.States)
 }
 
-// TestCatchesRemovedFixes proves that removing any of the three core L2b
-// safety mechanisms (durable swap intent, put-back instead of re-swap, or the
-// single atomic commit write) breaks an invariant.
+// TestCatchesRemovedFixes proves that removing any of the four core L2b
+// safety mechanisms (durable swap intent, put-back instead of re-swap, single
+// atomic commit write, or the S1 post-rename durability check) breaks an invariant.
 func TestCatchesRemovedFixes(t *testing.T) {
 	cases := []struct {
 		name string
@@ -44,6 +45,11 @@ func TestCatchesRemovedFixes(t *testing.T) {
 			name: "split single commit write",
 			opts: Options{SplitCommitWrite: true},
 			want: "invariant (d) single-commit-write",
+		},
+		{
+			name: "undo without S1 durability check",
+			opts: Options{UndoWithoutS1Check: true},
+			want: "invariant (a) schema-match",
 		},
 	}
 	for _, tc := range cases {

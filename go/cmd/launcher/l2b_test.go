@@ -146,6 +146,7 @@ type fakeEngine struct {
 	lockFreeErr error
 	killedPIDs  []int
 	hashes      map[string]string
+	hashFileFn  func(relPath string) (string, bool, error)
 }
 
 func newFakeEngine() *fakeEngine {
@@ -215,13 +216,26 @@ func (e *fakeEngine) CheckMigrationWindowEnded(bool, time.Time) (bool, error) {
 	return e.windowEnded, nil
 }
 func (e *fakeEngine) CheckSpace(int64) error { return e.spaceErr }
+func (e *fakeEngine) HashDataFile(relPath string) (string, bool, error) {
+	if e.hashFileFn != nil {
+		return e.hashFileFn(relPath)
+	}
+	if h, ok := e.hashes[relPath]; ok {
+		if h == "" {
+			return "", false, nil
+		}
+		return h, true, nil
+	}
+	if strings.HasSuffix(relPath, "-wal") {
+		return "", false, nil
+	}
+	return sha256Hex([]byte("hash:" + relPath)), true, nil
+}
 func (e *fakeEngine) HashDataFiles(relPaths ...string) map[string]string {
 	out := map[string]string{}
 	for _, p := range relPaths {
-		if h, ok := e.hashes[p]; ok {
+		if h, ok, err := e.HashDataFile(p); err == nil && ok {
 			out[p] = h
-		} else {
-			out[p] = sha256Hex([]byte("hash:" + p))
 		}
 	}
 	return out
@@ -460,14 +474,28 @@ func TestRecoverAtStartFromEveryPhase(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			defer ver61.Close()
 			pub61, err := publishReleaseToRuntime(fx.paths, stagedDir, ver61)
 			if err != nil {
 				t.Fatal(err)
 			}
 
 			now := time.Now().UTC().Format(time.RFC3339)
+			journalID := "op-rec-" + string(tc.phase)
+			origDBRel := filepath.Join("upgrades", journalID, "original", "varlatch.db")
+			var dataSteps []DataStepRecord
+			if tc.swapIntent {
+				dataSteps = []DataStepRecord{{
+					Op:     "swap",
+					Status: "intent",
+					Inputs: map[string]string{
+						origDBRel: sha256Hex([]byte("hash:" + origDBRel)),
+					},
+					StartedAt: now,
+				}}
+			}
 			op := &Operation{
-				ID:              "op-rec-" + string(tc.phase),
+				ID:              journalID,
 				Kind:            OpKindUpgrade,
 				RequestID:       "req-rec",
 				RequestSHA256:   sha256Hex([]byte("req-rec")),
@@ -476,11 +504,12 @@ func TestRecoverAtStartFromEveryPhase(t *testing.T) {
 				ToRelease:       pub61,
 				ToSchemaVersion: 18,
 				Class:           OpClassBounded,
-				EngineJournalID: "op-rec-" + string(tc.phase),
+				EngineJournalID: journalID,
 				Phase:           tc.phase,
 				StartedAt:       now,
 				PhaseStartedAt:  now,
 				SwapIntent:      tc.swapIntent,
+				DataSteps:       dataSteps,
 			}
 			if tc.phase == PhaseCommitted {
 				prev := *rec.Current
@@ -541,9 +570,11 @@ func TestUndoBlockedByFullDiskThenRetried(t *testing.T) {
 	rec := makeAdoptedRecord(t, fx)
 	stagedDir := makeStagedReleaseDir(t, fx.paths.RuntimeDir, "staged-61", "0.61.0", "0.60.0", 18, 18, true, true, nil, []byte("d-61"), []byte("c-61"))
 	ver61, _ := verifyStagedReleaseDir(fx.paths, stagedDir, "")
+	defer ver61.Close()
 	pub61, _ := publishReleaseToRuntime(fx.paths, stagedDir, ver61)
 
 	now := time.Now().UTC().Format(time.RFC3339)
+	origDBRel := filepath.Join("upgrades", "op-diskfull", "original", "varlatch.db")
 	rec.Operation = &Operation{
 		ID:              "op-diskfull",
 		Kind:            OpKindUpgrade,
@@ -559,6 +590,14 @@ func TestUndoBlockedByFullDiskThenRetried(t *testing.T) {
 		StartedAt:       now,
 		PhaseStartedAt:  now,
 		SwapIntent:      true,
+		DataSteps: []DataStepRecord{{
+			Op:     "swap",
+			Status: "intent",
+			Inputs: map[string]string{
+				origDBRel: sha256Hex([]byte("hash:" + origDBRel)),
+			},
+			StartedAt: now,
+		}},
 	}
 	if err := writeRecordDurably(fx.paths.RuntimeDir, rec, "0.1.0", nil); err != nil {
 		t.Fatal(err)
@@ -719,14 +758,14 @@ func TestDevOpRefusedOnSignedImage(t *testing.T) {
 		t.Fatalf("expected signed image refusal message, got %q", errOut.String())
 	}
 
-	// 2. Server never binds dev-op.sock on signed image.
-	ln, ch, cleanup, err := startDevOpServer(fx.paths, nil)
+	// 2. Watcher never creates dev-op/ directory on signed image.
+	ch, cleanup, err := startDevOpWatcher(fx.paths, nil)
 	defer cleanup()
-	if err != nil || ln != nil || ch != nil {
-		t.Fatalf("signed image MUST NOT start dev-op server (ln=%v ch=%v err=%v)", ln, ch, err)
+	if err != nil || ch != nil {
+		t.Fatalf("signed image MUST NOT start dev-op watcher (ch=%v err=%v)", ch, err)
 	}
-	if _, serr := os.Lstat(filepath.Join(fx.paths.RuntimeDir, devOpSocketName)); !os.IsNotExist(serr) {
-		t.Fatalf("dev-op.sock should not exist on signed image")
+	if _, serr := os.Lstat(filepath.Join(fx.paths.RuntimeDir, devOpDirName)); !os.IsNotExist(serr) {
+		t.Fatalf("dev-op directory should not exist on signed image")
 	}
 }
 

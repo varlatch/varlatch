@@ -39,17 +39,28 @@ const (
 
 // Record is /var/lib/varlatch-runtime/record.json (ADR-0076 Decision 5).
 type Record struct {
-	Format         int                 `json:"format"`
-	Launcher       string              `json:"launcher"`
-	Current        *RecordedRelease    `json:"current"`
-	Previous       *RecordedRelease    `json:"previous,omitempty"`
-	Floor          string              `json:"floor"`
-	Undone         []string            `json:"undone,omitempty"`
-	Accepted       []string            `json:"accepted,omitempty"`
-	Operation      *Operation          `json:"operation,omitempty"`
-	LastOperation  *CompletedOperation `json:"lastOperation,omitempty"`
-	SeenOperations []string            `json:"seenOperations,omitempty"`
-	SeenRequests   []string            `json:"seenRequests,omitempty"`
+	Format           int                 `json:"format"`
+	Launcher         string              `json:"launcher"`
+	Current          *RecordedRelease    `json:"current"`
+	Previous         *RecordedRelease    `json:"previous,omitempty"`
+	PreviousSnapshot *PairSnapshot       `json:"previousSnapshot,omitempty"`
+	Floor            string              `json:"floor"`
+	Undone           []string            `json:"undone,omitempty"`
+	Accepted         []string            `json:"accepted,omitempty"`
+	Operation        *Operation          `json:"operation,omitempty"`
+	LastOperation    *CompletedOperation `json:"lastOperation,omitempty"`
+	SeenOperations   []string            `json:"seenOperations,omitempty"`
+	SeenRequests     []string            `json:"seenRequests,omitempty"`
+}
+
+// PairSnapshot records the pre-upgrade snapshot taken by the committed upgrade
+// that established the active current/previous release pair. It stays with the
+// pair across subsequent refused or undone attempts until a newer upgrade or
+// rollback commits.
+type PairSnapshot struct {
+	OperationID string `json:"operationId"`
+	ArchiveID   string `json:"archiveId"`
+	SHA256      string `json:"sha256"`
 }
 
 // OperationKind identifies the kind of launcher operation (ADR-0076 Decision 5).
@@ -128,6 +139,7 @@ type Operation struct {
 	SwapIntent        bool             `json:"swapIntent,omitempty"`
 	DataSteps         []DataStepRecord `json:"dataSteps,omitempty"`
 	UndoReason        string           `json:"undoReason,omitempty"`
+	UndoSkipUndone    bool             `json:"undoSkipUndone,omitempty"`
 	BlockedReason     string           `json:"blockedReason,omitempty"`
 	Interrupted       bool             `json:"interrupted,omitempty"`
 }
@@ -298,6 +310,15 @@ func validateRecord(rec *Record, currentLauncherVersion string) *recordError {
 			return &recordError{
 				code:   "record-invalid",
 				reason: "unusable record: " + err.Error(),
+				remedy: "Inspect /var/lib/varlatch-runtime/record.json.",
+			}
+		}
+	}
+	if rec.PreviousSnapshot != nil {
+		if !validSafeToken(rec.PreviousSnapshot.OperationID) || rec.PreviousSnapshot.ArchiveID == "" || !isHexSHA256(rec.PreviousSnapshot.SHA256) {
+			return &recordError{
+				code:   "record-invalid",
+				reason: "unusable record: invalid previousSnapshot metadata",
 				remedy: "Inspect /var/lib/varlatch-runtime/record.json.",
 			}
 		}
@@ -495,12 +516,11 @@ func readRecord(runtimeDir, currentLauncherVersion string) (*Record, *recordErro
 		}
 	}
 
-	// Peek format/launcher/operation before strict decode so a record written by
+	// Peek format and launcher before strict decode so a record written by
 	// a newer launcher with new fields still reports "newer launcher".
 	var peek struct {
-		Format    int             `json:"format"`
-		Launcher  string          `json:"launcher"`
-		Operation json.RawMessage `json:"operation"`
+		Format   int    `json:"format"`
+		Launcher string `json:"launcher"`
 	}
 	if json.Unmarshal(raw, &peek) == nil {
 		if peek.Format > RecordFormat {
@@ -577,11 +597,33 @@ func summarizeRecord(rec *Record, rerr *recordError) *launcherchan.RecordSummary
 	return s
 }
 
+// recordDurabilityError indicates that os.Rename placed the new record.json on
+// disk, but syncing the parent runtime directory failed afterwards. Until a
+// subsequent directory fsync succeeds and record.json is re-read, whether a
+// power loss preserves the old or new record is uncertain.
+type recordDurabilityError struct {
+	dir string
+	err error
+}
+
+func (e *recordDurabilityError) Error() string {
+	return fmt.Sprintf("syncing runtime directory %s after record rename: %v", e.dir, e.err)
+}
+
+func (e *recordDurabilityError) Unwrap() error { return e.err }
+
 // writeRecordDurably writes <runtimeDir>/record.json atomically: temp file,
 // fsync file, rename, fsync directory (ADR-0076 Decision 5). beforeRename is
 // an optional test hook invoked right after fsyncing and closing the temp file
 // and right before rename; returning an error aborts before rename.
 func writeRecordDurably(runtimeDir string, rec *Record, currentLauncherVersion string, beforeRename func(tmpPath string) error) error {
+	return writeRecordDurablyWithSync(runtimeDir, rec, currentLauncherVersion, beforeRename, fsyncDir)
+}
+
+func writeRecordDurablyWithSync(runtimeDir string, rec *Record, currentLauncherVersion string, beforeRename func(tmpPath string) error, syncDir func(string) error) error {
+	if syncDir == nil {
+		syncDir = fsyncDir
+	}
 	if rec.Format == 0 {
 		rec.Format = RecordFormat
 	}
@@ -630,8 +672,8 @@ func writeRecordDurably(runtimeDir string, rec *Record, currentLauncherVersion s
 		cleanup()
 		return fmt.Errorf("renaming record into place: %w", err)
 	}
-	if err := fsyncDir(runtimeDir); err != nil {
-		return fmt.Errorf("syncing runtime directory %s: %w", runtimeDir, err)
+	if err := syncDir(runtimeDir); err != nil {
+		return &recordDurabilityError{dir: runtimeDir, err: err}
 	}
 	return nil
 }
@@ -901,17 +943,12 @@ func publishReleaseToRuntime(paths Paths, srcDir string, ver *verifiedSeed) (*Re
 	}
 	cleanup := func() { _ = os.RemoveAll(partialDir) }
 
-	copyFile := func(src, dst string, mode os.FileMode) error {
-		in, err := openRegularNoFollow(src)
-		if err != nil {
-			return err
-		}
-		defer in.Close()
+	copyFromReader := func(r io.Reader, dst string, mode os.FileMode) error {
 		out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 		if err != nil {
 			return err
 		}
-		if _, err := io.Copy(out, in); err != nil {
+		if _, err := io.Copy(out, r); err != nil {
 			_ = out.Close()
 			return err
 		}
@@ -926,24 +963,17 @@ func publishReleaseToRuntime(paths Paths, srcDir string, ver *verifiedSeed) (*Re
 		return out.Close()
 	}
 
-	writeFile := func(dst string, data []byte, mode os.FileMode) error {
-		out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	copyFile := func(src, dst string, mode os.FileMode) error {
+		in, err := openRegularNoFollow(src)
 		if err != nil {
 			return err
 		}
-		if _, err := out.Write(data); err != nil {
-			_ = out.Close()
-			return err
-		}
-		if err := out.Chmod(mode); err != nil {
-			_ = out.Close()
-			return err
-		}
-		if err := out.Sync(); err != nil {
-			_ = out.Close()
-			return err
-		}
-		return out.Close()
+		defer in.Close()
+		return copyFromReader(in, dst, mode)
+	}
+
+	writeFile := func(dst string, data []byte, mode os.FileMode) error {
+		return copyFromReader(bytes.NewReader(data), dst, mode)
 	}
 
 	sumsName := "SHA256SUMS"
@@ -951,9 +981,27 @@ func publishReleaseToRuntime(paths Paths, srcDir string, ver *verifiedSeed) (*Re
 		sumsName = "SEED-SHA256SUMS"
 	}
 
-	// Copy binaries: accept either plain name ("varlatchd") or versioned asset
-	// name ("varlatchd-<version>-linux-<arch>") in srcDir.
+	// Copy binaries: when ver carries already-verified open descriptors (staged
+	// release verified through a runtime-relative openat2 directory fd), copy
+	// directly from those fds without ever re-opening a pathname.
 	for _, bin := range []string{"varlatchd", "varlatch"} {
+		var openFD *os.File
+		if bin == "varlatchd" {
+			openFD = ver.varlatchdFile
+		} else {
+			openFD = ver.varlatchFile
+		}
+		if openFD != nil {
+			if _, err := openFD.Seek(0, io.SeekStart); err != nil {
+				cleanup()
+				return nil, fmt.Errorf("rewinding verified %s: %w", bin, err)
+			}
+			if err := copyFromReader(openFD, filepath.Join(partialDir, bin), 0o555); err != nil {
+				cleanup()
+				return nil, fmt.Errorf("copying verified release %s: %w", bin, err)
+			}
+			continue
+		}
 		src := filepath.Join(srcDir, bin)
 		if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
 			src = filepath.Join(srcDir, fmt.Sprintf("%s-%s-linux-%s", bin, ver.version, paths.Arch))
@@ -963,7 +1011,12 @@ func publishReleaseToRuntime(paths Paths, srcDir string, ver *verifiedSeed) (*Re
 			return nil, fmt.Errorf("copying release %s: %w", bin, err)
 		}
 	}
-	if err := copyFile(filepath.Join(srcDir, release.ManifestAsset), filepath.Join(partialDir, release.ManifestAsset), 0o444); err != nil {
+	if len(ver.manifestBytes) > 0 {
+		if err := writeFile(filepath.Join(partialDir, release.ManifestAsset), ver.manifestBytes, 0o444); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("writing verified release %s: %w", release.ManifestAsset, err)
+		}
+	} else if err := copyFile(filepath.Join(srcDir, release.ManifestAsset), filepath.Join(partialDir, release.ManifestAsset), 0o444); err != nil {
 		cleanup()
 		return nil, fmt.Errorf("copying release %s: %w", release.ManifestAsset, err)
 	}
@@ -1029,43 +1082,80 @@ func publishReleaseToRuntime(paths Paths, srcDir string, ver *verifiedSeed) (*Re
 	}, nil
 }
 
-// verifyStagedReleaseDir verifies a release directory (e.g., from dev-op or
-// claims/) using release.RoleRelease (SHA256SUMS, never SEED-SHA256SUMS).
-// Unsigned releases are only accepted when the running image carries UNSIGNED.
+// normalizeRuntimeRelPath lexically converts a release directory path (either
+// runtime-relative or absolute inside runtimeDir) to a clean relative path
+// without following symlinks. Symlink and escape enforcement happen in the
+// kernel via openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS).
+func normalizeRuntimeRelPath(runtimeDir, targetPath string) (string, error) {
+	if runtimeDir == "" || targetPath == "" || strings.ContainsRune(targetPath, 0) {
+		return "", fmt.Errorf("invalid release dir %q", targetPath)
+	}
+	var rel string
+	if filepath.IsAbs(targetPath) {
+		cleanRT := filepath.Clean(runtimeDir)
+		cleanTarget := filepath.Clean(targetPath)
+		var err error
+		rel, err = filepath.Rel(cleanRT, cleanTarget)
+		if err != nil {
+			return "", fmt.Errorf("release dir %s must be a subdirectory inside runtime volume %s", targetPath, runtimeDir)
+		}
+	} else {
+		rel = filepath.Clean(targetPath)
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("release dir %s must be a subdirectory inside runtime volume %s", targetPath, runtimeDir)
+	}
+	return rel, nil
+}
+
+// verifyStagedReleaseDir verifies a release directory inside paths.RuntimeDir
+// through a runtime-relative directory fd (openat2 / RESOLVE_BENEATH |
+// RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS) using release.RoleRelease
+// (SHA256SUMS, never SEED-SHA256SUMS). Unsigned releases are only accepted
+// when the running image carries UNSIGNED. The returned verifiedSeed holds
+// open, already-hashed descriptors for varlatchd and varlatch so publishing
+// never re-opens a pathname; callers must call ver.Close().
 func verifyStagedReleaseDir(paths Paths, relDir, targetBinary string) (*verifiedSeed, error) {
 	if targetBinary != "" && targetBinary != "varlatchd" && targetBinary != "varlatch" {
 		return nil, fmt.Errorf("unknown binary %q", targetBinary)
 	}
-	manifestPath := filepath.Join(relDir, release.ManifestAsset)
-	manifestBytes, err := readRegularFileBounded(manifestPath, maxManifestBytes)
+	relSubdir, err := normalizeRuntimeRelPath(paths.RuntimeDir, relDir)
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", manifestPath, err)
+		return nil, err
+	}
+	stagedDir, err := openSubDirBeneath(paths.RuntimeDir, relSubdir)
+	if err != nil {
+		return nil, fmt.Errorf("opening staged release dir %s beneath %s: %w", relSubdir, paths.RuntimeDir, err)
+	}
+	defer stagedDir.Close()
+
+	manifestBytes, err := stagedDir.readRegular(release.ManifestAsset, maxManifestBytes)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s in %s: %w", release.ManifestAsset, relSubdir, err)
 	}
 	manifest, err := release.ParseManifest(manifestBytes)
 	if err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", manifestPath, err)
+		return nil, fmt.Errorf("parsing %s in %s: %w", release.ManifestAsset, relSubdir, err)
 	}
 	ver := manifest.Version
 
-	sumsPath := filepath.Join(relDir, "SHA256SUMS")
-	sumsBytes, err := readRegularFileBounded(sumsPath, maxSumsBytes)
+	sumsBytes, err := stagedDir.readRegular("SHA256SUMS", maxSumsBytes)
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", sumsPath, err)
+		return nil, fmt.Errorf("reading SHA256SUMS in %s: %w", relSubdir, err)
 	}
 
 	imageUnsigned, err := hasUnsignedMarker(paths.SeedDir)
 	if err != nil {
 		return nil, fmt.Errorf("checking image UNSIGNED marker: %w", err)
 	}
-	relUnsigned, err := hasUnsignedMarker(relDir)
+	_, relUnsigned, err := stagedDir.readOptionalRegular("UNSIGNED", 4<<10)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("checking UNSIGNED marker in %s: %w", relSubdir, err)
 	}
 	if relUnsigned && !imageUnsigned {
 		return nil, fmt.Errorf("staged release %s is unsigned, but this image is signed; refusing unsigned release", ver)
 	}
 
-	bundlePath := filepath.Join(relDir, "SHA256SUMS.sigstore.json")
 	var (
 		sums             release.Sums
 		bundleBytes      []byte
@@ -1073,32 +1163,38 @@ func verifyStagedReleaseDir(paths Paths, relDir, targetBinary string) (*verified
 		signed           bool
 	)
 	if relUnsigned {
-		if _, berr := os.Lstat(bundlePath); berr == nil {
-			return nil, fmt.Errorf("inconsistent release %s: both UNSIGNED marker and %s are present", ver, bundlePath)
-		} else if !errors.Is(berr, fs.ErrNotExist) {
-			return nil, fmt.Errorf("checking %s: %w", bundlePath, berr)
+		_, bundlePresent, berr := stagedDir.readOptionalRegular("SHA256SUMS.sigstore.json", maxBundleBytes)
+		if berr != nil {
+			return nil, fmt.Errorf("checking SHA256SUMS.sigstore.json in %s: %w", relSubdir, berr)
+		}
+		if bundlePresent {
+			return nil, fmt.Errorf("inconsistent release %s: both UNSIGNED marker and SHA256SUMS.sigstore.json are present", ver)
 		}
 		sums, err = release.ParseSumsWithRole(release.RoleRelease, ver, sumsBytes)
 		if err != nil {
-			return nil, fmt.Errorf("parsing %s: %w", sumsPath, err)
+			return nil, fmt.Errorf("parsing SHA256SUMS in %s: %w", relSubdir, err)
 		}
 		signed = false
 	} else {
-		bundleBytes, err = readRegularFileBounded(bundlePath, maxBundleBytes)
+		bundleBytes, err = stagedDir.readRegular("SHA256SUMS.sigstore.json", maxBundleBytes)
 		if err != nil {
-			return nil, fmt.Errorf("missing or unreadable signature bundle %s: %w", bundlePath, err)
+			return nil, fmt.Errorf("missing or unreadable signature bundle in %s: %w", relSubdir, err)
 		}
-		trPath := filepath.Join(relDir, "trusted_root.json")
-		if _, terr := os.Lstat(trPath); errors.Is(terr, fs.ErrNotExist) {
-			trPath = paths.TrustedRoot
+		trBytes, trPresent, trErr := stagedDir.readOptionalRegular("trusted_root.json", maxTrustedRootBytes)
+		if trErr != nil {
+			return nil, fmt.Errorf("reading trusted_root.json in %s: %w", relSubdir, trErr)
 		}
-		trustedRootBytes, err = readRegularFileBounded(trPath, maxTrustedRootBytes)
-		if err != nil {
-			return nil, fmt.Errorf("missing or unreadable Sigstore trusted root %s: %w", trPath, err)
+		if trPresent {
+			trustedRootBytes = trBytes
+		} else {
+			trustedRootBytes, err = readRegularFileBounded(paths.TrustedRoot, maxTrustedRootBytes)
+			if err != nil {
+				return nil, fmt.Errorf("missing or unreadable Sigstore trusted root %s: %w", paths.TrustedRoot, err)
+			}
 		}
 		tr, err := root.NewTrustedRootFromJSON(trustedRootBytes)
 		if err != nil {
-			return nil, fmt.Errorf("parsing trusted root %s: %w", trPath, err)
+			return nil, fmt.Errorf("parsing trusted root: %w", err)
 		}
 		v, err := release.NewVerifier(tr)
 		if err != nil {
@@ -1116,54 +1212,62 @@ func verifyStagedReleaseDir(paths Paths, relDir, targetBinary string) (*verified
 	}
 
 	var (
-		targetFile *os.File
-		bins       = RecordedBinaries{ReleaseJSON: sha256Hex(manifestBytes)}
+		targetFile    *os.File
+		varlatchdFile *os.File
+		varlatchFile  *os.File
+		bins          = RecordedBinaries{ReleaseJSON: sha256Hex(manifestBytes)}
 	)
-	closeTarget := func() {
-		if targetFile != nil {
-			_ = targetFile.Close()
-			targetFile = nil
+	closeFiles := func() {
+		for _, f := range []*os.File{varlatchdFile, varlatchFile} {
+			if f != nil {
+				_ = f.Close()
+			}
 		}
+		varlatchdFile = nil
+		varlatchFile = nil
+		targetFile = nil
 	}
 	for _, bin := range []string{"varlatchd", "varlatch"} {
 		entry := fmt.Sprintf("%s-%s-linux-%s", bin, ver, paths.Arch)
-		binPath := filepath.Join(relDir, bin)
-		if _, serr := os.Lstat(binPath); errors.Is(serr, fs.ErrNotExist) {
-			binPath = filepath.Join(relDir, entry)
+		f, err := stagedDir.openRegular(bin)
+		if errors.Is(err, fs.ErrNotExist) {
+			f, err = stagedDir.openRegular(entry)
 		}
-		f, err := openRegularNoFollow(binPath)
 		if err != nil {
-			closeTarget()
-			return nil, fmt.Errorf("opening %s: %w", binPath, err)
+			closeFiles()
+			return nil, fmt.Errorf("opening %s in %s: %w", bin, relSubdir, err)
 		}
 		digest, err := hashAndCheckFile(f, sums, entry)
 		if err != nil {
 			_ = f.Close()
-			closeTarget()
+			closeFiles()
 			return nil, fmt.Errorf("release %s %s (%s): %w", ver, bin, entry, err)
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			_ = f.Close()
+			closeFiles()
+			return nil, fmt.Errorf("rewinding %s in %s: %w", bin, relSubdir, err)
 		}
 		if bin == "varlatchd" {
 			bins.Varlatchd = digest
+			varlatchdFile = f
 		} else {
 			bins.Varlatch = digest
+			varlatchFile = f
 		}
 		if bin == targetBinary {
-			if _, err := f.Seek(0, io.SeekStart); err != nil {
-				_ = f.Close()
-				closeTarget()
-				return nil, fmt.Errorf("rewinding %s: %w", binPath, err)
-			}
 			targetFile = f
-		} else {
-			_ = f.Close()
 		}
 	}
 
 	out := &verifiedSeed{
 		file:             targetFile,
+		varlatchdFile:    varlatchdFile,
+		varlatchFile:     varlatchFile,
 		version:          ver,
 		signed:           signed,
 		manifest:         manifest,
+		manifestBytes:    manifestBytes,
 		binaries:         bins,
 		sumsRole:         release.RoleRelease,
 		sumsBytes:        sumsBytes,
@@ -1333,6 +1437,9 @@ func pruneRuntimeRetention(runtimeDir string, rec *Record, seedVersion string, n
 	keepSnap := map[string]bool{}
 	keepClaim := map[string]bool{}
 	if rec != nil {
+		if rec.PreviousSnapshot != nil && rec.PreviousSnapshot.OperationID != "" {
+			keepSnap[rec.PreviousSnapshot.OperationID] = true
+		}
 		if rec.LastOperation != nil {
 			if rec.LastOperation.ID != "" {
 				keepSnap[rec.LastOperation.ID] = true

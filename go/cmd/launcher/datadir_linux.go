@@ -40,6 +40,36 @@ func openDataDir(path string) (*dataDirHandle, error) {
 	return &dataDirHandle{fd: fd, path: path}, nil
 }
 
+// openSubDirBeneath opens relPath strictly beneath rootPath using openat2 with
+// RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS, returning a
+// pinned directory handle that never re-resolves pathnames.
+func openSubDirBeneath(rootPath, relPath string) (*dataDirHandle, error) {
+	if relPath == "" || strings.HasPrefix(relPath, "/") || strings.ContainsRune(relPath, 0) {
+		return nil, fmt.Errorf("invalid relative path %q", relPath)
+	}
+	rootFD, err := unix.Open(rootPath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, fmt.Errorf("opening root directory %s: %w", rootPath, err)
+	}
+	defer unix.Close(rootFD)
+	if relPath == "." {
+		dupFD, err := unix.FcntlInt(uintptr(rootFD), unix.F_DUPFD_CLOEXEC, 0)
+		if err != nil {
+			return nil, fmt.Errorf("duplicating directory fd for %s: %w", rootPath, err)
+		}
+		return &dataDirHandle{fd: dupFD, path: rootPath}, nil
+	}
+	how := &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
+	}
+	subFD, err := unix.Openat2(rootFD, relPath, how)
+	if err != nil {
+		return nil, fmt.Errorf("openat2 directory %s beneath %s: %w", relPath, rootPath, err)
+	}
+	return &dataDirHandle{fd: subFD, path: rootPath + "/" + relPath}, nil
+}
+
 func (d *dataDirHandle) Close() error {
 	if d == nil || d.fd < 0 {
 		return nil

@@ -64,6 +64,8 @@ type OperationStatus struct {
 	Blocked              bool   `json:"blocked,omitempty"`
 	BlockedReason        string `json:"blockedReason,omitempty"`
 	UndoReason           string `json:"undoReason,omitempty"`
+	FinalizationPending  bool   `json:"finalizationPending,omitempty"`
+	FinalizationError    string `json:"finalizationError,omitempty"`
 	SnapshotArchiveID    string `json:"snapshotArchiveId,omitempty"`
 }
 

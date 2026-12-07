@@ -154,29 +154,24 @@ func (e *realOpEngine) SchemaUpgradeCopy(ctx context.Context, target *RecordedRe
 }
 
 type migrationJournalView struct {
+	Format      int    `json:"format"`
 	ID          string `json:"id"`
 	Phase       string `json:"phase"`
-	SwitchedAt  string `json:"switchedAt,omitempty"`
 	WindowEnded *struct {
 		Release string `json:"release"`
+		At      string `json:"at"`
 	} `json:"windowEnded,omitempty"`
-	Events []struct {
+	History []struct {
 		Phase string `json:"phase"`
 		At    string `json:"at"`
-	} `json:"events,omitempty"`
+	} `json:"history,omitempty"`
 }
 
 func (j *migrationJournalView) switchedTime() (time.Time, bool) {
-	if j.SwitchedAt != "" {
-		if t, err := time.Parse(time.RFC3339, j.SwitchedAt); err == nil {
-			return t, true
-		}
-	}
-	for _, ev := range j.Events {
-		if ev.Phase == "open" {
-			if t, err := time.Parse(time.RFC3339, ev.At); err == nil {
-				return t, true
-			}
+	for _, s := range j.History {
+		if s.Phase == "switched" {
+			t, err := time.Parse(time.RFC3339Nano, s.At)
+			return t, err == nil
 		}
 	}
 	return time.Time{}, false
@@ -235,7 +230,7 @@ func (e *realOpEngine) CheckGates(now time.Time) error {
 	}
 	if present {
 		var mj migrationJournalView
-		if err := json.Unmarshal(migRaw, &mj); err != nil || mj.Phase == "" {
+		if err := json.Unmarshal(migRaw, &mj); err != nil || mj.Format != 1 || mj.Phase == "" {
 			return errors.New("migration journal migration.json is malformed; refusing operation")
 		}
 		if mj.Phase != "open" && mj.Phase != "finished" {
@@ -260,8 +255,8 @@ func (e *realOpEngine) CheckMigrationWindowEnded(targetEndsWindow bool, now time
 		return false, nil
 	}
 	var mj migrationJournalView
-	if err := json.Unmarshal(migRaw, &mj); err != nil {
-		return false, fmt.Errorf("parsing migration.json: %w", err)
+	if err := json.Unmarshal(migRaw, &mj); err != nil || mj.Format != 1 || mj.Phase == "" {
+		return false, errors.New("parsing migration.json: malformed migration journal")
 	}
 	if mj.Phase != "open" && mj.Phase != "finished" {
 		return false, fmt.Errorf("migration %s is in phase %s", mj.ID, mj.Phase)
@@ -271,9 +266,9 @@ func (e *realOpEngine) CheckMigrationWindowEnded(targetEndsWindow bool, now time
 	}
 	switched, ok := mj.switchedTime()
 	if !ok {
-		return true, nil // conservative: unknown switch time while open
+		return false, fmt.Errorf("migration journal %s does not say when the migration switched", mj.ID)
 	}
-	return !now.After(switched.Add(migrationRollbackWindow)), nil
+	return now.Sub(switched) <= migrationRollbackWindow, nil
 }
 
 func (e *realOpEngine) CheckSpace(dbBytes int64) error {
@@ -296,6 +291,13 @@ func (e *realOpEngine) CheckSpace(dbBytes int64) error {
 		return fmt.Errorf("insufficient free space on runtime volume %s: have %d bytes, need at least %d bytes", e.paths.RuntimeDir, availRT, runtimeMinFreeBytes)
 	}
 	return nil
+}
+
+func (e *realOpEngine) HashDataFile(relPath string) (string, bool, error) {
+	if e.dataDir == nil {
+		return "", false, errors.New("data directory handle is not open")
+	}
+	return e.dataDir.hashOptionalRegular(relPath)
 }
 
 func (e *realOpEngine) HashDataFiles(relPaths ...string) map[string]string {

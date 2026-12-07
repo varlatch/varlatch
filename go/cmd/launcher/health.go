@@ -163,11 +163,13 @@ type healthServer struct {
 	ln     net.Listener
 	fsPath string // non-empty when bound on the filesystem (for cleanup)
 
-	mu        sync.RWMutex
-	report    HealthReport
-	activeOp  *Operation
-	paths     Paths
-	deadlines PhaseDeadlines
+	mu                  sync.RWMutex
+	report              HealthReport
+	activeOp            *Operation
+	finalizationPending bool
+	finalizationErr     string
+	paths               Paths
+	deadlines           PhaseDeadlines
 
 	dataDir *dataDirHandle
 
@@ -217,6 +219,8 @@ func (hs *healthServer) Update(fn func(*HealthReport)) {
 // deadline evaluation, refreshes status fields, and writes launcher-status.json.
 func (hs *healthServer) SetOperation(op *Operation, rec *Record) {
 	hs.mu.Lock()
+	hs.finalizationPending = false
+	hs.finalizationErr = ""
 	if op != nil {
 		opCopy := *op
 		hs.activeOp = &opCopy
@@ -225,6 +229,11 @@ func (hs *healthServer) SetOperation(op *Operation, rec *Record) {
 		hs.report.Healthy = healthy
 		if op.Phase == PhaseUndoBlocked {
 			hs.report.State = "blocked"
+			hs.report.PID = 0
+			hs.report.Child.PID = 0
+			hs.report.Child.State = "none"
+			hs.report.Child.Healthy = false
+			hs.report.Child.ChannelActive = false
 			hs.report.Refusal = &launcherchan.RefusalStatus{
 				Code:   "recovery-blocked",
 				Reason: fmt.Sprintf("undo of operation %s (%s -> %s) is blocked: %s", op.ID, op.From, op.To, op.BlockedReason),
@@ -237,6 +246,83 @@ func (hs *healthServer) SetOperation(op *Operation, rec *Record) {
 	} else {
 		hs.activeOp = nil
 		hs.report.Operation = nil
+	}
+	if rec != nil {
+		hs.report.Record = summarizeRecord(rec, nil)
+		hs.report.LastOperation = summarizeLastOperation(rec.LastOperation)
+	}
+	hs.report.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
+	snap := hs.snapshotLocked()
+	hs.mu.Unlock()
+	hs.persistStatus(snap)
+}
+
+// SetFinalizationPending marks a committed operation whose release is open and
+// serving, but whose post-open record clear could not yet be persisted (e.g.
+// ENOSPC). Health and status keep showing the operation as "finalization
+// pending" until RetryFinalization durably clears record.Operation.
+func (hs *healthServer) SetFinalizationPending(op *Operation, rec *Record, child childHandle, rep *launcherchan.ReadyReport, clearErr error) {
+	hs.mu.Lock()
+	hs.finalizationPending = true
+	if clearErr != nil {
+		hs.finalizationErr = clearErr.Error()
+	} else {
+		hs.finalizationErr = "record clear pending"
+	}
+	if op != nil {
+		opCopy := *op
+		hs.activeOp = &opCopy
+	}
+	hs.report.State = "finalization-pending"
+	hs.report.Refusal = nil
+	if child != nil {
+		hs.report.PID = child.PID()
+		hs.report.Child.PID = child.PID()
+	}
+	hs.report.Child.State = "serving"
+	hs.report.Child.ChannelActive = true
+	if rep != nil {
+		hs.report.Child.Version = rep.Version
+		hs.report.Child.SchemaVersion = rep.SchemaVersion
+		hs.report.Child.Healthy = rep.Healthy
+		hs.report.Child.HealthDetail = "ok (finalization pending)"
+	}
+	if rec != nil {
+		hs.report.Record = summarizeRecord(rec, nil)
+		hs.report.LastOperation = summarizeLastOperation(rec.LastOperation)
+		if rec.Current != nil {
+			hs.report.Signed = rec.Current.Verification.Signed
+			hs.report.Unsigned = !rec.Current.Verification.Signed
+		}
+	}
+	hs.report.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
+	snap := hs.snapshotLocked()
+	hs.mu.Unlock()
+	hs.persistStatus(snap)
+}
+
+// SetDurabilityUncertain records in memory that a record rename succeeded but
+// syncing the runtime directory failed and could not be retried cleanly; no
+// child is running and neither release may be opened until resolved.
+func (hs *healthServer) SetDurabilityUncertain(op *Operation, rec *Record, err error) {
+	hs.mu.Lock()
+	hs.finalizationPending = false
+	hs.finalizationErr = ""
+	if op != nil {
+		opCopy := *op
+		hs.activeOp = &opCopy
+	}
+	hs.report.Healthy = false
+	hs.report.State = "blocked"
+	hs.report.PID = 0
+	hs.report.Child.PID = 0
+	hs.report.Child.State = "none"
+	hs.report.Child.Healthy = false
+	hs.report.Child.ChannelActive = false
+	hs.report.Refusal = &launcherchan.RefusalStatus{
+		Code:   "durability-uncertain",
+		Reason: "record durability is uncertain after rename: " + err.Error(),
+		Remedy: "Inspect runtime volume storage health and /var/lib/varlatch-runtime/record.json, then restart the container to recover from what is durably recorded.",
 	}
 	if rec != nil {
 		hs.report.Record = summarizeRecord(rec, nil)
@@ -269,8 +355,16 @@ func (hs *healthServer) snapshotLocked() HealthReport {
 	r := hs.report
 	if hs.activeOp != nil {
 		healthy, opSt := evaluateOperationHealth(hs.activeOp, hs.paths.now(), hs.deadlines)
+		if hs.finalizationPending {
+			opSt.FinalizationPending = true
+			opSt.FinalizationError = hs.finalizationErr
+		}
 		r.Operation = opSt
-		r.Healthy = healthy
+		if hs.report.State == "blocked" {
+			r.Healthy = false
+		} else {
+			r.Healthy = healthy
+		}
 	}
 	return r
 }
@@ -553,8 +647,14 @@ func writeStatusText(w io.Writer, rep HealthReport, source string) {
 		if op.Blocked {
 			line += ", BLOCKED"
 		}
+		if op.FinalizationPending {
+			line += ", FINALIZATION PENDING"
+		}
 		line += ")"
 		fmt.Fprintln(w, line)
+		if op.FinalizationPending {
+			fmt.Fprintf(w, "pending:   finalization pending (%s); retrying record clear\n", orNone(op.FinalizationError))
+		}
 		if op.BlockedReason != "" {
 			fmt.Fprintf(w, "blocked:   %s\n", op.BlockedReason)
 		} else if op.UndoReason != "" {

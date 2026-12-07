@@ -495,9 +495,34 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 		if adopt != "" {
 			d.warnings = append(d.warnings, fmt.Sprintf("%s=%q is ignored because a record already exists; remove it from the container environment", envReleasesAdopt, adopt))
 		}
-		// Decision 2: before any child, finish or undo an operation in progress
-		// exactly as in managed mode, and only then check seed == current.
+		// Decision 2 / S4: in pinned mode with an in-progress operation, check
+		// that the image seed matches the release recovery will start
+		// (rec.Current on both the finish-forward and undo paths) BEFORE
+		// recovery starts any server.
 		if rec.Operation != nil {
+			if seedErr != nil {
+				d.refusal = &launcherchan.RefusalStatus{
+					Code:   "seed-verification-failed",
+					Reason: "seed verification failed: " + seedErr.Error(),
+					Remedy: "Deploy the image whose seed is " + rec.Current.Version + ".",
+				}
+				return d
+			}
+			if !releaseFilesMatch(seedMeta, rec.Current) {
+				cmp, ok := release.CompareVersions(seedMeta.version, rec.Current.Version)
+				var remedy string
+				if ok && cmp > 0 {
+					remedy = fmt.Sprintf("Deploy the image whose seed is %s, or set `releases = managed` in %s (where a newer seed is an image operation).", rec.Current.Version, confPath)
+				} else {
+					remedy = fmt.Sprintf("Deploy the image whose seed is %s with matching binaries, or set `releases = managed` in %s.", rec.Current.Version, confPath)
+				}
+				d.refusal = &launcherchan.RefusalStatus{
+					Code:   "pinned-seed-mismatch",
+					Reason: fmt.Sprintf("pinned mode with a managed record requires the image seed (%s) to match recorded current (%s) in version and binary hashes", seedMeta.version, rec.Current.Version),
+					Remedy: remedy,
+				}
+				return d
+			}
 			d.needsRecovery = true
 			d.channelRequired = true
 			return d

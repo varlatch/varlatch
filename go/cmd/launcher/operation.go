@@ -10,10 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,20 +25,35 @@ import (
 )
 
 const (
-	devOpSocketName      = "dev-op.sock"
-	devOpMaxRequestBytes = 16 << 10
-	devOpIOBound         = 5 * time.Second
-	envCrashAfter        = "VARLATCH_LAUNCHER_CRASH_AFTER"
+	devOpDirName          = "dev-op"
+	devOpMaxRequestBytes  = 16 << 10
+	devOpPollInterval     = 25 * time.Millisecond
+	devOpAckTimeout       = 10 * time.Second
+	devOpWaitTimeout      = 15 * time.Minute
+	envCrashAfter         = "VARLATCH_LAUNCHER_CRASH_AFTER"
+	durabilitySyncRetries = 3
 
 	// LimitsSince matches go/cmd/varlatch/internal/upgrade/rollback.go.
 	rollbackLimitsSince = "0.51.0"
 )
 
 var (
-	errSimulatedCrash = errors.New("launcher: simulated crash hook triggered")
-	errOpInterrupted  = errors.New("launcher: operation interrupted by signal")
-	errUndoBlocked    = errors.New("launcher: undo blocked; no child started")
+	errSimulatedCrash      = errors.New("launcher: simulated crash hook triggered")
+	errOpInterrupted       = errors.New("launcher: operation interrupted by signal")
+	errUndoBlocked         = errors.New("launcher: undo blocked; no child started")
+	errDurabilityUncertain = errors.New("launcher: record durability uncertain after rename; no child started")
+	errNoChild             = errors.New("launcher: operation ended without a running child")
+	errFinalizationPending = errors.New("launcher: committed release is serving, but clearing operation in record is pending")
 )
+
+type pinnedSeedMismatchError struct {
+	seedVersion    string
+	currentVersion string
+}
+
+func (e *pinnedSeedMismatchError) Error() string {
+	return fmt.Sprintf("pinned mode with a managed record requires the image seed (%s) to match recorded current (%s) in version and binary hashes", e.seedVersion, e.currentVersion)
+}
 
 // dataOpRequest matches go/cmd/varlatch/internal/upgrade/datadir.go's dataOp JSON.
 type dataOpRequest struct {
@@ -118,6 +134,7 @@ type opEngine interface {
 	CheckGates(now time.Time) error
 	CheckMigrationWindowEnded(targetEndsWindow bool, now time.Time) (bool, error)
 	CheckSpace(dbBytes int64) error
+	HashDataFile(relPath string) (string, bool, error)
 	HashDataFiles(relPaths ...string) map[string]string
 	VerifyDataLockFree() error
 	KillAllOtherProcesses(childPID int) error
@@ -158,9 +175,21 @@ type opMachine struct {
 	dataCrash   string
 	phaseDelays map[OperationPhase]time.Duration
 
-	// Optional writeRecord hook for unit tests (e.g. simulating disk full on
-	// record write or verifying commit write count).
-	beforeRecordWrite func(rec *Record) error
+	// Optional writeRecord hooks for unit tests (e.g. simulating disk full on
+	// record write, verifying commit write count, or failing post-rename dir
+	// fsync to exercise S1 uncertain durability).
+	beforeRecordWrite      func(rec *Record) error
+	syncRecordDir          func(dir string) error
+	durabilityRetryBackoff time.Duration
+
+	// Pinned mode recovery check (S4 / Decision 2): when pinnedMode is true,
+	// RecoverAtStart checks that pinnedSeed matches rec.Current BEFORE starting
+	// any server on either the finish-forward or undo path.
+	pinnedMode bool
+	pinnedSeed *verifiedSeed
+
+	// Guard against recursive post-rename durability resolution loops.
+	resolvingDurability bool
 
 	// releaseOpLock releases the exclusive operation.lock early (right after
 	// record.Operation is cleared and before publishing State="serving") so
@@ -211,13 +240,170 @@ func (m *opMachine) writeRecord(rec *Record) error {
 			return err
 		}
 	}
-	if err := writeRecordDurably(m.paths.RuntimeDir, rec, m.paths.LauncherVersion, nil); err != nil {
+	if err := writeRecordDurablyWithSync(m.paths.RuntimeDir, rec, m.paths.LauncherVersion, nil, m.syncRecordDir); err != nil {
 		return err
 	}
 	if m.health != nil {
 		m.health.SetOperation(rec.Operation, rec)
 	}
 	return nil
+}
+
+func isDurabilityError(err error) bool {
+	var durErr *recordDurabilityError
+	return errors.As(err, &durErr)
+}
+
+func (m *opMachine) retrySyncAndReadRecord() (*Record, error) {
+	syncDir := m.syncRecordDir
+	if syncDir == nil {
+		syncDir = fsyncDir
+	}
+	backoff := m.durabilityRetryBackoff
+	if backoff <= 0 {
+		backoff = 50 * time.Millisecond
+	}
+	var lastErr error
+	for attempt := 0; attempt < durabilitySyncRetries; attempt++ {
+		lastErr = syncDir(m.paths.RuntimeDir)
+		if lastErr == nil {
+			break
+		}
+		if attempt+1 < durabilitySyncRetries {
+			time.Sleep(backoff)
+		}
+	}
+	if lastErr != nil {
+		return nil, fmt.Errorf("%w: runtime dir fsync failed after rename: %v", errDurabilityUncertain, lastErr)
+	}
+	diskRec, rerr := readRecord(m.paths.RuntimeDir, m.paths.LauncherVersion)
+	if rerr != nil || diskRec == nil {
+		return nil, fmt.Errorf("%w: re-reading record after dir fsync retry: %v", errDurabilityUncertain, rerr)
+	}
+	return diskRec, nil
+}
+
+// handleUncertainRecordWrite resolves S1 uncertain durability whenever a
+// recovery-relevant record write fails after os.Rename (during parent dir
+// fsync). It ALWAYS stops runningChild immediately, retries the directory
+// fsync, re-reads record.json from disk, and follows whatever is durably
+// recorded. If durability cannot be established, it starts/opens neither
+// release, never undoes, and returns errDurabilityUncertain.
+func (m *opMachine) handleUncertainRecordWrite(ctx context.Context, fallbackRec *Record, runningChild childHandle, writeErr error) (childHandle, *Record, error) {
+	if runningChild != nil {
+		runningChild.Stop(m.paths.StopGrace)
+		runningChild = nil
+	}
+	if m.resolvingDurability {
+		if m.health != nil {
+			var op *Operation
+			if fallbackRec != nil {
+				op = fallbackRec.Operation
+			}
+			m.health.SetDurabilityUncertain(op, fallbackRec, writeErr)
+		}
+		return nil, fallbackRec, fmt.Errorf("%w: %v", errDurabilityUncertain, writeErr)
+	}
+	m.resolvingDurability = true
+	defer func() { m.resolvingDurability = false }()
+
+	diskRec, err := m.retrySyncAndReadRecord()
+	if err != nil {
+		m.log.Error("record durability remains uncertain after rename; starting no child", "error", err)
+		if m.health != nil {
+			var op *Operation
+			if fallbackRec != nil {
+				op = fallbackRec.Operation
+			}
+			m.health.SetDurabilityUncertain(op, fallbackRec, err)
+		}
+		return nil, fallbackRec, err
+	}
+
+	m.log.Warn("resolved uncertain post-rename record write from disk",
+		"hasOp", diskRec.Operation != nil,
+		"current", diskRec.Current.Version,
+	)
+	if m.health != nil {
+		m.health.SetOperation(diskRec.Operation, diskRec)
+	}
+
+	// Follow what is durably recorded on disk.
+	if diskRec.Operation == nil {
+		// Completion/clear write landed durably on disk. Start and open
+		// diskRec.Current fresh (we stopped runningChild while uncertain).
+		return m.startCurrentAfterDurableCompletion(ctx, diskRec, fallbackRec)
+	}
+	if diskRec.Operation.Phase == PhaseCommitted {
+		return m.finishCommitted(ctx, diskRec, nil, nil)
+	}
+	if phaseBeforeStopping(diskRec.Operation.Phase) {
+		cleared := cloneRecord(diskRec)
+		op := diskRec.Operation
+		recordCompletedOperation(cleared, CompletedOperation{
+			ID:            op.ID,
+			Kind:          op.Kind,
+			RequestID:     op.RequestID,
+			RequestSHA256: op.RequestSHA256,
+			From:          op.From,
+			To:            op.To,
+			Outcome:       "interrupted",
+			Reason:        "aborted after uncertain record durability at phase " + string(op.Phase),
+			FinishedAt:    m.nowRFC3339(),
+		})
+		cleared.Operation = nil
+		if cerr := m.writeRecord(cleared); cerr != nil {
+			if m.health != nil {
+				m.health.SetDurabilityUncertain(diskRec.Operation, diskRec, cerr)
+			}
+			return nil, diskRec, fmt.Errorf("%w: clearing pre-stopping operation: %v", errDurabilityUncertain, cerr)
+		}
+		return m.startCurrentAfterDurableCompletion(ctx, cleared, diskRec)
+	}
+	// Between stopping and held (or any undo phase): follow diskRec's durable
+	// SwapIntent and UndoSkipUndone into undo.
+	reason := diskRec.Operation.UndoReason
+	if reason == "" {
+		reason = "resolved post-rename durability uncertainty at phase " + string(diskRec.Operation.Phase) + ": " + writeErr.Error()
+	}
+	child, urec, uerr := m.undoOperation(ctx, diskRec, nil, reason, !diskRec.Operation.UndoSkipUndone)
+	if uerr != nil {
+		return child, urec, uerr
+	}
+	return child, urec, writeErr
+}
+
+// startCurrentAfterDurableCompletion starts and opens diskRec.Current after a
+// completion write (undo or pre-stop clear) was confirmed durable on disk
+// following a post-rename fsync retry.
+func (m *opMachine) startCurrentAfterDurableCompletion(ctx context.Context, diskRec, prevRec *Record) (childHandle, *Record, error) {
+	ctx = context.WithoutCancel(ctx)
+	child, err := m.starter.StartHeld(diskRec.Current, diskRec.Floor, 0, true)
+	if err != nil {
+		return nil, diskRec, fmt.Errorf("%w: starting %s after durable completion: %v", errNoChild, diskRec.Current.Version, err)
+	}
+	heldCtx, cancel := context.WithTimeout(ctx, m.deadlines().Held)
+	rep, rerr := child.WaitReady(heldCtx)
+	cancel()
+	if rerr != nil {
+		child.Stop(m.paths.StopGrace)
+		return nil, diskRec, fmt.Errorf("%w: %s failed ready check after durable completion: %v", errNoChild, diskRec.Current.Version, rerr)
+	}
+	if oerr := child.Open(); oerr != nil {
+		child.Stop(m.paths.StopGrace)
+		return nil, diskRec, fmt.Errorf("%w: opening %s after durable completion: %v", errNoChild, diskRec.Current.Version, oerr)
+	}
+	if prevRec != nil && prevRec.Operation != nil && prevRec.Operation.EngineJournalID != "" && prevRec.Operation.Kind != OpKindRollback {
+		if _, cerr := m.engine.RunDataOp(ctx, diskRec.Current, diskRec.Floor, dataOpRequest{
+			Op: "clean", DataDir: m.paths.DataDir, ID: prevRec.Operation.EngineJournalID,
+		}); cerr != nil {
+			m.log.Warn("could not clean work directory after durable completion", "id", prevRec.Operation.ID, "error", cerr)
+		}
+	}
+	pruneRuntimeRetention(m.paths.RuntimeDir, diskRec, m.seedVersion, m.now())
+	m.releaseOpLock()
+	m.updateServingHealth(diskRec, child, rep)
+	return child, diskRec, nil
 }
 
 // maybeCrash enforces the launcher crash hook after a named durable step.
@@ -529,12 +715,14 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 		return currentChild, rec, fmt.Errorf("request %s has already been processed", req.RequestID)
 	}
 
-	// Verify the target release directory before recording claim (role must be
-	// RoleRelease / SHA256SUMS, never SEED-SHA256SUMS).
+	// Verify the target release directory through a runtime-relative openat2
+	// directory fd before recording claim (role must be RoleRelease / SHA256SUMS,
+	// never SEED-SHA256SUMS).
 	targetVer, err := verifyStagedReleaseDir(m.paths, req.ReleaseDir, "")
 	if err != nil {
 		return currentChild, rec, fmt.Errorf("verifying target release: %w", err)
 	}
+	defer targetVer.Close()
 
 	// Record PhaseClaimed.
 	now := m.nowRFC3339()
@@ -554,6 +742,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	next := cloneRecord(rec)
 	next.Operation = op
 	if err := m.writeRecord(next); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, currentChild, err)
+		}
 		return currentChild, rec, fmt.Errorf("recording claimed operation: %w", err)
 	}
 	rec = next
@@ -566,8 +757,14 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	}
 
 	// Helper for clean refusal BEFORE PhaseStopping: nothing was stopped,
-	// currentChild keeps serving, clear rec.Operation.
+	// currentChild keeps serving, clear rec.Operation. If ctx was cancelled
+	// (SIGTERM during preflight), stop the child and exit instead of continuing
+	// to serve (S9).
 	refuseBeforeStop := func(cause error) (childHandle, *Record, error) {
+		if ctx.Err() != nil {
+			m.markInterrupted(rec, currentChild)
+			return nil, rec, errOpInterrupted
+		}
 		cleared := cloneRecord(rec)
 		recordCompletedOperation(cleared, CompletedOperation{
 			ID:            op.ID,
@@ -581,7 +778,12 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 			FinishedAt:    m.nowRFC3339(),
 		})
 		cleared.Operation = nil
-		_ = m.writeRecord(cleared)
+		if werr := m.writeRecord(cleared); werr != nil {
+			if isDurabilityError(werr) {
+				return m.handleUncertainRecordWrite(ctx, rec, currentChild, werr)
+			}
+			m.log.Warn("could not clear refused pre-stopping operation in record", "id", op.ID, "error", werr)
+		}
 		if m.health != nil {
 			m.health.SetOperation(nil, cleared)
 			m.health.Update(func(r *HealthReport) {
@@ -593,11 +795,16 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	}
 
 	// --- Step 5: Verify and classify (while `from` still serves) ---
+	if ctx.Err() != nil {
+		m.markInterrupted(rec, currentChild)
+		return nil, rec, errOpInterrupted
+	}
 	if err := m.validateUpgradePreStop(ctx, rec, targetVer); err != nil {
 		return refuseBeforeStop(err)
 	}
 
-	// Publish verified release into releases/<version>/.
+	// Publish verified release into releases/<version>/ directly from the
+	// already-verified open binary fds (never re-opening a staged pathname).
 	published, err := publishReleaseToRuntime(m.paths, req.ReleaseDir, targetVer)
 	if err != nil {
 		return refuseBeforeStop(fmt.Errorf("publishing target release: %w", err))
@@ -641,6 +848,10 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	} else if ends {
 		return refuseBeforeStop(fmt.Errorf("upgrade %s -> %s ends an open migration rollback window (irreversible)", rec.Current.Version, targetVer.version))
 	}
+	if ctx.Err() != nil {
+		m.markInterrupted(rec, currentChild)
+		return nil, rec, errOpInterrupted
+	}
 
 	// Record PhaseVerified with published target metadata.
 	next = cloneRecord(rec)
@@ -649,6 +860,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	next.Operation.Phase = PhaseVerified
 	next.Operation.PhaseStartedAt = m.nowRFC3339()
 	if err := m.writeRecord(next); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, currentChild, err)
+		}
 		return refuseBeforeStop(fmt.Errorf("recording verified phase: %w", err))
 	}
 	rec = next
@@ -662,7 +876,10 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 
 	// --- Step 7: Stop ---
 	if err := m.setPhase(rec, PhaseStopping); err != nil {
-		return currentChild, rec, fmt.Errorf("recording stopping phase: %w", err)
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, currentChild, err)
+		}
+		return refuseBeforeStop(fmt.Errorf("recording stopping phase: %w", err))
 	}
 	if err := m.maybeCrash("stopping"); err != nil {
 		return currentChild, rec, err
@@ -681,6 +898,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	currentChild = nil
 
 	if err := m.setPhase(rec, PhaseStopped); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "recording stopped phase failed: "+err.Error(), false)
 		if uerr != nil {
 			return child, urec, uerr
@@ -697,6 +917,10 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 
 	// --- Step 8a: Offline recheck (Decision 6 step 8 & Decision 8) ---
 	if err := m.offlineUpgradeRecheck(ctx, rec, targetVer.manifest); err != nil {
+		if ctx.Err() != nil {
+			m.markInterrupted(rec, nil)
+			return nil, rec, errOpInterrupted
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "offline recheck failed: "+err.Error(), false)
 		if uerr != nil {
 			return child, urec, uerr
@@ -744,6 +968,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	next.Operation.Phase = PhaseBackedUp
 	next.Operation.PhaseStartedAt = m.nowRFC3339()
 	if err := m.writeRecord(next); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "recording backed-up phase failed: "+err.Error(), true)
 		if uerr != nil {
 			return child, urec, uerr
@@ -769,6 +996,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	// 1. copy-database
 	inputs := m.engine.HashDataFiles("varlatch.db", "varlatch.db-wal")
 	if err := m.recordDataStepIntent(rec, "copy-database", inputs, false, ""); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "recording copy-database intent: "+err.Error(), true)
 		if uerr != nil {
 			return child, urec, uerr
@@ -794,6 +1024,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	}
 	outputs := m.engine.HashDataFiles(copyDBRel, copyWALRel)
 	if err := m.recordDataStepResult(rec, outputs, nil, ""); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "recording copy-database result: "+err.Error(), true)
 		if uerr != nil {
 			return child, urec, uerr
@@ -807,6 +1040,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	// 2. schema-upgrade on the copy using the target's verified varlatchd
 	inputs = m.engine.HashDataFiles(copyDBRel, copyWALRel)
 	if err := m.recordDataStepIntent(rec, "schema-upgrade", inputs, false, ""); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "recording schema-upgrade intent: "+err.Error(), true)
 		if uerr != nil {
 			return child, urec, uerr
@@ -838,6 +1074,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	}
 	outputs = m.engine.HashDataFiles(copyDBRel, copyWALRel)
 	if err := m.recordDataStepResult(rec, outputs, nil, ""); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "recording schema-upgrade result: "+err.Error(), true)
 		if uerr != nil {
 			return child, urec, uerr
@@ -851,6 +1090,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	// 3. settle
 	inputs = m.engine.HashDataFiles(copyDBRel, copyWALRel)
 	if err := m.recordDataStepIntent(rec, "settle", inputs, false, ""); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "recording settle intent: "+err.Error(), true)
 		if uerr != nil {
 			return child, urec, uerr
@@ -876,6 +1118,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	}
 	outputs = m.engine.HashDataFiles(copyDBRel)
 	if err := m.recordDataStepResult(rec, outputs, nil, PhaseCopied); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "recording settle result: "+err.Error(), true)
 		if uerr != nil {
 			return child, urec, uerr
@@ -889,6 +1134,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	// 4. keep-original
 	inputs = m.engine.HashDataFiles("varlatch.db", "varlatch.db-wal")
 	if err := m.recordDataStepIntent(rec, "keep-original", inputs, false, ""); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "recording keep-original intent: "+err.Error(), true)
 		if uerr != nil {
 			return child, urec, uerr
@@ -914,6 +1162,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	}
 	outputs = m.engine.HashDataFiles(origDBRel, origWALRel)
 	if err := m.recordDataStepResult(rec, outputs, nil, PhaseKept); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "recording keep-original result: "+err.Error(), true)
 		if uerr != nil {
 			return child, urec, uerr
@@ -925,9 +1176,21 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	}
 
 	// 5. swap — DURABLE SWAP INTENT recorded BEFORE swap runs!
+	// Hash original DB and optional WAL strictly via hostile-path reader so
+	// put-back can verify them before touching the live pair (S6).
+	swapInputs, hashErr := m.hashSwapInputsStrict(copyDBRel, origDBRel, origWALRel)
+	if hashErr != nil {
+		child, urec, uerr := m.undoOperation(ctx, rec, nil, "hashing original before swap: "+hashErr.Error(), true)
+		if uerr != nil {
+			return child, urec, uerr
+		}
+		return child, urec, hashErr
+	}
 	// Once swapIntent=true is durable, recovery NEVER re-runs swap; it runs put-back.
-	inputs = m.engine.HashDataFiles(copyDBRel, origDBRel, origWALRel)
-	if err := m.recordDataStepIntent(rec, "swap", inputs, true, PhaseSwapIntent); err != nil {
+	if err := m.recordDataStepIntent(rec, "swap", swapInputs, true, PhaseSwapIntent); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "recording swap intent: "+err.Error(), true)
 		if uerr != nil {
 			return child, urec, uerr
@@ -960,6 +1223,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	}
 	outputs = m.engine.HashDataFiles("varlatch.db")
 	if err := m.recordDataStepResult(rec, outputs, nil, PhaseSwapped); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "recording swap result: "+err.Error(), true)
 		if uerr != nil {
 			return child, urec, uerr
@@ -1044,11 +1310,19 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 	}
 
 	// Pre-stop gates and schema/identity checks (Decision 8 / rollback.go).
+	if ctx.Err() != nil {
+		m.markInterrupted(rec, currentChild)
+		return nil, rec, errOpInterrupted
+	}
 	if err := m.engine.CheckGates(m.now()); err != nil {
 		return currentChild, rec, fmt.Errorf("pre-stop gate check failed: %w", err)
 	}
 	prevSt, err := m.engine.SchemaStatus(ctx, prev, rec.Floor)
 	if err != nil {
+		if ctx.Err() != nil {
+			m.markInterrupted(rec, currentChild)
+			return nil, rec, errOpInterrupted
+		}
 		return currentChild, rec, fmt.Errorf("checking previous release schema status: %w", err)
 	}
 	if prevSt.Database == nil || !prevSt.Opens {
@@ -1059,10 +1333,18 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 	}
 	preID, err := m.engine.SchemaIdentity(ctx, rec.Current, rec.Floor, filepath.Join(m.paths.DataDir, "varlatch.db"))
 	if err != nil {
+		if ctx.Err() != nil {
+			m.markInterrupted(rec, currentChild)
+			return nil, rec, errOpInterrupted
+		}
 		return currentChild, rec, fmt.Errorf("checking database identity: %w", err)
 	}
 	if err := m.checkIdentityGates(preID, prev.Version, rec.Current.Version); err != nil {
 		return currentChild, rec, err
+	}
+	if ctx.Err() != nil {
+		m.markInterrupted(rec, currentChild)
+		return nil, rec, errOpInterrupted
 	}
 
 	// Record claimed -> verified.
@@ -1086,6 +1368,9 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 	next := cloneRecord(rec)
 	next.Operation = op
 	if err := m.writeRecord(next); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, currentChild, err)
+		}
 		return currentChild, rec, fmt.Errorf("recording rollback operation: %w", err)
 	}
 	rec = next
@@ -1095,6 +1380,9 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 
 	// --- Step 7: Stop ---
 	if err := m.setPhase(rec, PhaseStopping); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, currentChild, err)
+		}
 		return currentChild, rec, err
 	}
 	if err := m.maybeCrash("stopping"); err != nil {
@@ -1110,6 +1398,9 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 	currentChild = nil
 
 	if err := m.setPhase(rec, PhaseStopped); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "recording stopped phase: "+err.Error(), false)
 		if uerr != nil {
 			return child, urec, uerr
@@ -1122,6 +1413,10 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 
 	// --- Step 8: Offline recheck (sameDatabase, opens, gates, limitedBindings) ---
 	if err := m.offlineRollbackRecheck(ctx, rec, prev, preID); err != nil {
+		if ctx.Err() != nil {
+			m.markInterrupted(rec, nil)
+			return nil, rec, errOpInterrupted
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "offline rollback recheck failed: "+err.Error(), false)
 		if uerr != nil {
 			return child, urec, uerr
@@ -1136,16 +1431,104 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 
 func (m *opMachine) rollbackRefusalWithSnapshot(rec *Record, reason string) error {
 	msg := fmt.Sprintf("fast-path rollback refused (%s); the launcher never restores a database automatically", reason)
-	if rec != nil && rec.LastOperation != nil && rec.LastOperation.SnapshotArchiveID != "" {
+	if rec != nil && rec.PreviousSnapshot != nil && rec.PreviousSnapshot.ArchiveID != "" {
 		msg += fmt.Sprintf(". Restore the pre-upgrade snapshot archive %s (SHA-256 %s, kept at %s) with `varlatchd admin backup restore`",
-			rec.LastOperation.SnapshotArchiveID,
-			rec.LastOperation.SnapshotSHA256,
-			filepath.Join(m.paths.RuntimeDir, "snapshots", rec.LastOperation.ID, "snapshot.vltbak"),
+			rec.PreviousSnapshot.ArchiveID,
+			rec.PreviousSnapshot.SHA256,
+			filepath.Join(m.paths.RuntimeDir, "snapshots", rec.PreviousSnapshot.OperationID, "snapshot.vltbak"),
 		)
 	} else {
 		msg += ". To go back, restore a backup archive with `varlatchd admin backup restore`"
 	}
 	return errors.New(msg)
+}
+
+// hashSwapInputsStrict hashes copyDBRel, origDBRel, and optional origWALRel
+// through the hostile-path reader before recording PhaseSwapIntent (S6).
+// Missing copy/original DB or any symlink/non-regular/IO error aborts before
+// swap-intent is recorded.
+func (m *opMachine) hashSwapInputsStrict(copyDBRel, origDBRel, origWALRel string) (map[string]string, error) {
+	copySum, copyOK, err := m.engine.HashDataFile(copyDBRel)
+	if err != nil {
+		return nil, fmt.Errorf("hashing upgraded copy %s: %w", copyDBRel, err)
+	}
+	if !copyOK {
+		return nil, fmt.Errorf("upgraded copy %s is missing before swap", copyDBRel)
+	}
+	origSum, origOK, err := m.engine.HashDataFile(origDBRel)
+	if err != nil {
+		return nil, fmt.Errorf("hashing original database %s: %w", origDBRel, err)
+	}
+	if !origOK {
+		return nil, fmt.Errorf("original database %s is missing before swap", origDBRel)
+	}
+	walSum, walOK, err := m.engine.HashDataFile(origWALRel)
+	if err != nil {
+		return nil, fmt.Errorf("hashing original WAL %s: %w", origWALRel, err)
+	}
+	out := map[string]string{
+		copyDBRel: copySum,
+		origDBRel: origSum,
+	}
+	if walOK {
+		out[origWALRel] = walSum
+	}
+	return out, nil
+}
+
+// verifyOriginalBeforePutBack verifies that upgrades/<id>/original/varlatch.db
+// and upgrades/<id>/original/varlatch.db-wal (including whether a WAL is
+// expected) match the hashes recorded in the swap intent, using the engine's
+// hostile-path reader (S6). If they do not match, undo is blocked and the live
+// pair is never touched.
+func (m *opMachine) verifyOriginalBeforePutBack(op *Operation) error {
+	workRel := filepath.Join("upgrades", op.EngineJournalID)
+	origDBRel := filepath.Join(workRel, "original", "varlatch.db")
+	origWALRel := filepath.Join(workRel, "original", "varlatch.db-wal")
+
+	var swapStep *DataStepRecord
+	for i := len(op.DataSteps) - 1; i >= 0; i-- {
+		if op.DataSteps[i].Op == "swap" {
+			swapStep = &op.DataSteps[i]
+			break
+		}
+	}
+	if swapStep == nil || swapStep.Inputs == nil {
+		return errors.New("swap intent is missing recorded original database hashes; refusing put-back")
+	}
+	wantDB, hasWantDB := swapStep.Inputs[origDBRel]
+	if !hasWantDB || !isHexSHA256(wantDB) {
+		return fmt.Errorf("swap intent is missing valid SHA-256 for %s; refusing put-back", origDBRel)
+	}
+	gotDB, dbPresent, err := m.engine.HashDataFile(origDBRel)
+	if err != nil {
+		return fmt.Errorf("verifying %s before put-back: %w", origDBRel, err)
+	}
+	if !dbPresent {
+		return fmt.Errorf("original database %s is missing before put-back", origDBRel)
+	}
+	if gotDB != wantDB {
+		return fmt.Errorf("original database %s SHA-256 mismatch before put-back (got %s, want %s)", origDBRel, gotDB, wantDB)
+	}
+
+	wantWAL, expectWAL := swapStep.Inputs[origWALRel]
+	if expectWAL && !isHexSHA256(wantWAL) {
+		return fmt.Errorf("swap intent has invalid SHA-256 for %s; refusing put-back", origWALRel)
+	}
+	gotWAL, walPresent, err := m.engine.HashDataFile(origWALRel)
+	if err != nil {
+		return fmt.Errorf("verifying %s before put-back: %w", origWALRel, err)
+	}
+	if expectWAL && !walPresent {
+		return fmt.Errorf("expected original WAL %s is missing before put-back", origWALRel)
+	}
+	if !expectWAL && walPresent {
+		return fmt.Errorf("unexpected original WAL %s is present before put-back (none was recorded in swap intent)", origWALRel)
+	}
+	if expectWAL && gotWAL != wantWAL {
+		return fmt.Errorf("original WAL %s SHA-256 mismatch before put-back (got %s, want %s)", origWALRel, gotWAL, wantWAL)
+	}
+	return nil
 }
 
 func (m *opMachine) validateUpgradePreStop(ctx context.Context, rec *Record, target *verifiedSeed) error {
@@ -1241,6 +1624,9 @@ func (m *opMachine) offlineRollbackRecheck(ctx context.Context, rec *Record, pre
 // atomic commit write, open target, and run cleanup.
 func (m *opMachine) heldStartAndCommit(ctx context.Context, rec *Record) (childHandle, *Record, error) {
 	if err := m.setPhase(rec, PhaseHeld); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		child, urec, uerr := m.undoOperation(ctx, rec, nil, "recording held phase: "+err.Error(), true)
 		if uerr != nil {
 			return child, urec, uerr
@@ -1296,8 +1682,8 @@ func (m *opMachine) heldStartAndCommit(ctx context.Context, rec *Record) (childH
 	}
 
 	// --- Step 10: SINGLE COMMIT POINT (ADR-0076 Decision 5) ---
-	// current, previous, their hashes, the raised floor, and phase=committed
-	// change together in this one atomic write.
+	// current, previous, previousSnapshot, their hashes, the raised floor, and
+	// phase=committed change together in this one atomic write.
 	newFloor, err := computeFloor(rec.Floor, m.paths.MinFloor)
 	if err != nil {
 		child, urec, uerr := m.undoOperation(ctx, rec, targetChild, "computing floor: "+err.Error(), true)
@@ -1320,9 +1706,19 @@ func (m *opMachine) heldStartAndCommit(ctx context.Context, rec *Record) (childH
 	committed := cloneRecord(rec)
 	if rec.Operation.Kind == OpKindRollback {
 		committed.Previous = nil
+		committed.PreviousSnapshot = nil
 	} else {
 		prevCopy := *rec.Current
 		committed.Previous = &prevCopy
+		if rec.Operation.SnapshotArchiveID != "" && isHexSHA256(rec.Operation.SnapshotSHA256) {
+			committed.PreviousSnapshot = &PairSnapshot{
+				OperationID: rec.Operation.ID,
+				ArchiveID:   rec.Operation.SnapshotArchiveID,
+				SHA256:      rec.Operation.SnapshotSHA256,
+			}
+		} else {
+			committed.PreviousSnapshot = nil
+		}
 	}
 	toCopy := *rec.Operation.ToRelease
 	committed.Current = &toCopy
@@ -1331,7 +1727,15 @@ func (m *opMachine) heldStartAndCommit(ctx context.Context, rec *Record) (childH
 	committed.Operation.PhaseStartedAt = m.nowRFC3339()
 
 	if err := m.writeRecord(committed); err != nil {
-		// Commit write did not land: rec is still uncommitted, so undo cleanly.
+		// S1: if os.Rename succeeded and parent dir fsync failed, durability is
+		// uncertain. Stop targetChild, retry dir fsync + re-read disk, and
+		// follow what is durably there. NEVER undo or open either release while
+		// the commit outcome is uncertain.
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, targetChild, err)
+		}
+		// Pre-rename failure (e.g. ENOSPC on temp write): record.json on disk
+		// is untouched and still uncommitted, so undo cleanly.
 		child, urec, uerr := m.undoOperation(ctx, rec, targetChild, "commit record write failed: "+err.Error(), true)
 		if uerr != nil {
 			return child, urec, uerr
@@ -1357,28 +1761,30 @@ func (m *opMachine) heldStartAndCommit(ctx context.Context, rec *Record) (childH
 // starts and opens it on recovery at start), cleans up database copies, prunes
 // retained releases/snapshots/claims/upgrades, and clears rec.Operation.
 func (m *opMachine) finishCommitted(ctx context.Context, rec *Record, child childHandle, readyRep *launcherchan.ReadyReport) (childHandle, *Record, error) {
+	ctx = context.WithoutCancel(ctx)
 	if child == nil {
 		// Recovery at start from PhaseCommitted: start rec.Current held and check it.
 		var err error
 		child, err = m.starter.StartHeld(rec.Current, rec.Floor, rec.Operation.ToSchemaVersion, true)
 		if err != nil {
-			return nil, rec, fmt.Errorf("starting committed release %s: %w", rec.Current.Version, err)
+			return nil, rec, fmt.Errorf("%w: starting committed release %s: %v", errNoChild, rec.Current.Version, err)
 		}
 		heldCtx, cancel := context.WithTimeout(ctx, m.deadlines().Held)
 		rep, rerr := child.WaitReady(heldCtx)
 		cancel()
 		if rerr != nil {
 			child.Stop(m.paths.StopGrace)
-			return nil, rec, fmt.Errorf("committed release %s failed ready check: %w", rec.Current.Version, rerr)
+			return nil, rec, fmt.Errorf("%w: committed release %s failed ready check: %v", errNoChild, rec.Current.Version, rerr)
 		}
 		readyRep = &rep
 	}
 
 	if err := child.Open(); err != nil {
-		return child, rec, fmt.Errorf("sending open to committed release %s: %w", rec.Current.Version, err)
+		child.Stop(m.paths.StopGrace)
+		return nil, rec, fmt.Errorf("%w: sending open to committed release %s: %v", errNoChild, rec.Current.Version, err)
 	}
 
-	// Best-effort cleanup of database copies and retention pruning (as on host).
+	// Best-effort cleanup of database copies (as on host).
 	op := rec.Operation
 	if op.Kind != OpKindRollback && op.EngineJournalID != "" {
 		if _, cerr := m.engine.RunDataOp(ctx, rec.Current, rec.Floor, dataOpRequest{
@@ -1404,11 +1810,25 @@ func (m *opMachine) finishCommitted(ctx context.Context, rec *Record, child chil
 	})
 	finished.Operation = nil
 	if err := m.writeRecord(finished); err != nil {
-		m.log.Warn("committed release is serving, but clearing operation in record failed", "id", op.ID, "error", err)
-	} else {
-		rec = finished
+		if isDurabilityError(err) {
+			if diskRec, rerr := m.retrySyncAndReadRecord(); rerr == nil && diskRec.Operation == nil {
+				rec = diskRec
+				goto finalized
+			}
+		}
+		// S11: the committed release is open and serving, but clearing
+		// record.Operation did not become durable (e.g. ENOSPC). Report
+		// "finalization pending" in health/status and return errFinalizationPending
+		// so the serving loop retries until durable.
+		m.log.Warn("committed release is serving, but clearing operation in record is pending", "id", op.ID, "error", err)
+		if m.health != nil {
+			m.health.SetFinalizationPending(op, rec, child, readyRep, err)
+		}
+		return child, rec, fmt.Errorf("%w: %v", errFinalizationPending, err)
 	}
+	rec = finished
 
+finalized:
 	// Prune releases/, snapshots/, claims/, and upgrades/ per Decision 6 "What is kept".
 	pruneRuntimeRetention(m.paths.RuntimeDir, rec, m.seedVersion, m.now())
 	keepIDs := []string{}
@@ -1428,6 +1848,104 @@ func (m *opMachine) finishCommitted(ctx context.Context, rec *Record, child chil
 	return child, rec, nil
 }
 
+// RetryFinalization retries clearing a pending committed operation in
+// record.json after the committed child is already open and serving (S11).
+// Returns (updatedRec, done, err). When done is true, record.Operation is
+// durably nil and health/status transition back to normal "serving".
+func (m *opMachine) RetryFinalization(ctx context.Context, child childHandle, readyRep *launcherchan.ReadyReport) (*Record, bool, error) {
+	opLock, err := acquireExclusiveOpLock(m.paths.RuntimeDir)
+	if err != nil {
+		return nil, false, err
+	}
+	var unlockOnce sync.Once
+	unlockOp := func() {
+		unlockOnce.Do(func() { _ = opLock.Close() })
+	}
+	m.unlockOp = unlockOp
+	defer func() {
+		m.unlockOp = nil
+		unlockOp()
+	}()
+
+	rec, recErr := readRecord(m.paths.RuntimeDir, m.paths.LauncherVersion)
+	if recErr != nil {
+		return nil, false, recErr
+	}
+	if rec == nil || rec.Operation == nil {
+		if rec != nil {
+			m.releaseOpLock()
+			if readyRep != nil {
+				m.updateServingHealth(rec, child, *readyRep)
+			} else if m.health != nil {
+				m.health.SetOperation(nil, rec)
+				m.health.Update(func(r *HealthReport) {
+					r.State = "serving"
+					r.Healthy = true
+				})
+			}
+		}
+		return rec, true, nil
+	}
+	if rec.Operation.Phase != PhaseCommitted {
+		return rec, false, fmt.Errorf("cannot finalize non-committed operation %s (phase %s)", rec.Operation.ID, rec.Operation.Phase)
+	}
+
+	op := rec.Operation
+	finished := cloneRecord(rec)
+	recordCompletedOperation(finished, CompletedOperation{
+		ID:                op.ID,
+		Kind:              op.Kind,
+		RequestID:         op.RequestID,
+		RequestSHA256:     op.RequestSHA256,
+		From:              op.From,
+		To:                op.To,
+		Outcome:           "committed",
+		SnapshotArchiveID: op.SnapshotArchiveID,
+		SnapshotSHA256:    op.SnapshotSHA256,
+		FinishedAt:        m.nowRFC3339(),
+	})
+	finished.Operation = nil
+	if err := m.writeRecord(finished); err != nil {
+		if isDurabilityError(err) {
+			if diskRec, rerr := m.retrySyncAndReadRecord(); rerr == nil && diskRec.Operation == nil {
+				finished = diskRec
+				goto done
+			}
+		}
+		if m.health != nil {
+			m.health.SetFinalizationPending(op, rec, child, readyRep, err)
+		}
+		return rec, false, err
+	}
+
+done:
+	pruneRuntimeRetention(m.paths.RuntimeDir, finished, m.seedVersion, m.now())
+	keepIDs := []string{}
+	if finished.LastOperation != nil && finished.LastOperation.ID != "" {
+		keepIDs = append(keepIDs, finished.LastOperation.ID)
+	}
+	if _, perr := m.engine.RunDataOp(ctx, finished.Current, finished.Floor, dataOpRequest{
+		Op: "prune", DataDir: m.paths.DataDir, Keep: keepIDs, Before: m.now().Add(-retentionAge),
+	}); perr != nil {
+		m.log.Warn("could not prune old upgrade directories during finalization retry", "error", perr)
+	}
+	m.releaseOpLock()
+	if readyRep != nil {
+		m.updateServingHealth(finished, child, *readyRep)
+	} else if m.health != nil {
+		m.health.SetOperation(nil, finished)
+		m.health.Update(func(r *HealthReport) {
+			r.State = "serving"
+			r.Healthy = true
+			if r.Child.State == "serving" {
+				r.Child.HealthDetail = "ok"
+			}
+		})
+	}
+	m.log.Info("finalized committed operation after retry", "id", op.ID, "current", finished.Current.Version)
+	return finished, true, nil
+}
+
 // undoOperation implements ADR-0076 Decision 6 step 11:
 //   - stop any running target child the same way as step 7;
 //   - run put-back whenever a swap intent was recorded (never re-run swap);
@@ -1441,10 +1959,24 @@ func (m *opMachine) undoOperation(ctx context.Context, rec *Record, runningChild
 	ctx = context.WithoutCancel(ctx)
 	op := rec.Operation
 	if op == nil {
+		if runningChild != nil {
+			runningChild.Stop(m.paths.StopGrace)
+		}
 		return nil, rec, errors.New("undo called with no operation in record")
+	}
+	// S10: reuse persisted undo disposition if already recorded on an earlier
+	// attempt before a crash.
+	if op.UndoSkipUndone {
+		addToUndone = false
 	}
 
 	block := func(blockErr error) (childHandle, *Record, error) {
+		// S2 belt-and-suspenders: never leave a failed target running when
+		// entering undo-blocked.
+		if runningChild != nil {
+			runningChild.Stop(m.paths.StopGrace)
+			runningChild = nil
+		}
 		m.log.Error("operation undo is blocked; starting no child",
 			"id", op.ID,
 			"from", op.From,
@@ -1458,10 +1990,11 @@ func (m *opMachine) undoOperation(ctx context.Context, rec *Record, runningChild
 		if next.Operation.UndoReason == "" {
 			next.Operation.UndoReason = reason
 		}
+		next.Operation.UndoSkipUndone = !addToUndone
 		next.Operation.BlockedReason = blockErr.Error()
 		if werr := m.writeRecord(next); werr != nil {
 			// Even if the runtime volume is full and the record write fails,
-			// publish the blocked state to health/status and start NO child.
+			// publish the blocked state in memory to health/status and start NO child.
 			m.log.Error("could not persist undo-blocked phase to record", "error", werr)
 			if m.health != nil {
 				m.health.SetOperation(next.Operation, rec)
@@ -1472,32 +2005,49 @@ func (m *opMachine) undoOperation(ctx context.Context, rec *Record, runningChild
 		return nil, rec, fmt.Errorf("%w: %s", errUndoBlocked, blockErr.Error())
 	}
 
-	// Step 1: PhaseUndoing + stop target the same way as step 7.
+	// Step 1 (S2): ALWAYS stop and reap any failed target child FIRST, even if
+	// the runtime volume is full and record writes subsequently fail with ENOSPC.
+	// Data-changing recovery (put-back) remains strictly gated on durable record
+	// writes below.
+	if err := m.stopActiveChild(runningChild); err != nil {
+		runningChild = nil
+		return block(fmt.Errorf("stopping target during undo: %w", err))
+	}
+	runningChild = nil
+
+	// Persist PhaseUndoing (including durable S10 undo disposition) before any
+	// data-changing recovery step runs.
 	next := cloneRecord(rec)
 	next.Operation.Phase = PhaseUndoing
 	next.Operation.PhaseStartedAt = m.nowRFC3339()
 	if next.Operation.UndoReason == "" {
 		next.Operation.UndoReason = reason
 	}
+	next.Operation.UndoSkipUndone = !addToUndone
 	next.Operation.BlockedReason = ""
 	if err := m.writeRecord(next); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		return block(fmt.Errorf("recording undoing phase: %w", err))
 	}
 	rec = next
 	op = rec.Operation
 	if err := m.maybeCrash("undoing"); err != nil {
-		return runningChild, rec, err
+		return nil, rec, err
 	}
 
-	if err := m.stopActiveChild(runningChild); err != nil {
-		return block(fmt.Errorf("stopping target during undo: %w", err))
-	}
-	runningChild = nil
-
-	// Step 2: If a swap intent was ever recorded, run put-back (idempotent,
-	// never consumes original/). Never re-run swap!
+	// Step 2: If a swap intent was ever recorded, verify recorded original DB
+	// and WAL hashes through the hostile-path reader (S6), then run put-back
+	// (idempotent, never consumes original/). Never re-run swap!
 	if op.SwapIntent {
+		if err := m.verifyOriginalBeforePutBack(op); err != nil {
+			return block(err)
+		}
 		if err := m.setPhase(rec, PhasePuttingBack); err != nil {
+			if isDurabilityError(err) {
+				return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+			}
 			return block(fmt.Errorf("recording putting-back phase: %w", err))
 		}
 		if _, err := m.engine.RunDataOp(ctx, rec.Current, rec.Floor, dataOpRequest{
@@ -1509,6 +2059,9 @@ func (m *opMachine) undoOperation(ctx context.Context, rec *Record, runningChild
 			return block(fmt.Errorf("put-back failed: %w", err))
 		}
 		if err := m.setPhase(rec, PhasePutBack); err != nil {
+			if isDurabilityError(err) {
+				return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+			}
 			return block(fmt.Errorf("recording put-back phase: %w", err))
 		}
 		if err := m.maybeCrash("put-back"); err != nil {
@@ -1518,6 +2071,9 @@ func (m *opMachine) undoOperation(ctx context.Context, rec *Record, runningChild
 
 	// Step 3: Start `from` (rec.Current) held and check it.
 	if err := m.setPhase(rec, PhaseUndoHeld); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+		}
 		return block(fmt.Errorf("recording undo-held phase: %w", err))
 	}
 	if err := m.maybeCrash("undo-held"); err != nil {
@@ -1556,6 +2112,9 @@ func (m *opMachine) undoOperation(ctx context.Context, rec *Record, runningChild
 	})
 	doneRec.Operation = nil
 	if err := m.writeRecord(doneRec); err != nil {
+		if isDurabilityError(err) {
+			return m.handleUncertainRecordWrite(ctx, rec, fromChild, err)
+		}
 		fromChild.Stop(m.paths.StopGrace)
 		return block(fmt.Errorf("recording undo completion: %w", err))
 	}
@@ -1564,7 +2123,22 @@ func (m *opMachine) undoOperation(ctx context.Context, rec *Record, runningChild
 	// Step 5: Open `from` and now clean `upgrades/<id>/` (safe since record says undo is complete).
 	if err := fromChild.Open(); err != nil {
 		fromChild.Stop(m.paths.StopGrace)
-		return nil, rec, fmt.Errorf("opening %s after undo: %w", rec.Current.Version, err)
+		// S3: undo record is durably complete; keep it, update health to
+		// not-serving, and return errNoChild so the supervisor exits cleanly
+		// rather than dereferencing a nil child.
+		if m.health != nil {
+			m.health.SetOperation(nil, rec)
+			m.health.Update(func(r *HealthReport) {
+				r.Healthy = false
+				r.State = "exited"
+				r.PID = 0
+				r.Child.PID = 0
+				r.Child.State = "exited"
+				r.Child.Healthy = false
+				r.Child.ChannelActive = false
+			})
+		}
+		return nil, rec, fmt.Errorf("%w: opening %s after undo: %v", errNoChild, rec.Current.Version, err)
 	}
 	if op.EngineJournalID != "" && op.Kind != OpKindRollback {
 		if _, cerr := m.engine.RunDataOp(ctx, rec.Current, rec.Floor, dataOpRequest{
@@ -1596,9 +2170,13 @@ func (m *opMachine) undoOperation(ctx context.Context, rec *Record, runningChild
 //   - at `committed`: finish forward (start/open `current`, remove copies,
 //     clear operation).
 //
+// In pinned mode (S4 / Decision 2), RecoverAtStart verifies that the image
+// seed matches rec.Current (the release recovery will start on both the
+// finish-forward and undo paths) BEFORE starting any server.
+//
 // Returns (alreadyStartedChildOrNil, updatedRecord, error). If recovery is
-// blocked (errUndoBlocked), no child is started and caller stays in refused/
-// blocked state.
+// blocked (errUndoBlocked) or durability is uncertain (errDurabilityUncertain),
+// no child is started and caller stays in refused/blocked state.
 func (m *opMachine) RecoverAtStart(ctx context.Context) (childHandle, *Record, error) {
 	opLock, err := acquireExclusiveOpLock(m.paths.RuntimeDir)
 	if err != nil {
@@ -1622,6 +2200,22 @@ func (m *opMachine) RecoverAtStart(ctx context.Context) (childHandle, *Record, e
 		return nil, rec, nil
 	}
 	op := rec.Operation
+	// S4: in pinned mode, check that the image seed matches rec.Current
+	// (the exact release recovery will start on both finish-forward and undo
+	// paths) BEFORE recovery starts any server.
+	if m.pinnedMode {
+		if m.pinnedSeed == nil || !releaseFilesMatch(m.pinnedSeed, rec.Current) {
+			seedV := "unknown"
+			if m.pinnedSeed != nil {
+				seedV = m.pinnedSeed.version
+			}
+			return nil, rec, &pinnedSeedMismatchError{
+				seedVersion:    seedV,
+				currentVersion: rec.Current.Version,
+			}
+		}
+	}
+
 	m.log.Info("recovering operation from record at start",
 		"id", op.ID,
 		"kind", op.Kind,
@@ -1656,6 +2250,9 @@ func (m *opMachine) RecoverAtStart(ctx context.Context) (childHandle, *Record, e
 		})
 		cleared.Operation = nil
 		if err := m.writeRecord(cleared); err != nil {
+			if isDurabilityError(err) {
+				return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+			}
 			return nil, rec, fmt.Errorf("clearing interrupted pre-stopping operation: %w", err)
 		}
 		pruneRuntimeRetention(m.paths.RuntimeDir, cleared, m.seedVersion, m.now())
@@ -1681,7 +2278,7 @@ func (m *opMachine) RecoverAtStart(ctx context.Context) (childHandle, *Record, e
 			reason = fmt.Sprintf("recovered after crash at phase %s", op.Phase)
 		}
 	}
-	return m.undoOperation(ctx, rec, nil, reason, true)
+	return m.undoOperation(ctx, rec, nil, reason, !op.UndoSkipUndone)
 }
 
 // --- `launcher clear-undone <version>` (ADR-0076 Decision 5) ---
@@ -1729,9 +2326,15 @@ func runClearUndone(paths Paths, args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// --- Dev-only operation trigger (UNSIGNED dev images ONLY) ---
+// --- Dev-only operation trigger via runtime-volume request files (UNSIGNED dev images ONLY) ---
+//
+// S5: Landlock grants the sandboxed daemon read+execute ONLY on the runtime
+// volume (never write/create/rename), so varlatchd cannot write request files
+// in <runtimeDir>/dev-op/, while an unsandboxed `docker exec launcher dev-op`
+// can. Signed images never create or watch <runtimeDir>/dev-op/.
 
 type devOpRequest struct {
+	RequestID  string         `json:"requestId,omitempty"`
 	Kind       OperationKind  `json:"kind"`
 	ReleaseDir string         `json:"releaseDir,omitempty"`
 	CrashAfter string         `json:"crashAfter,omitempty"`
@@ -1753,84 +2356,152 @@ type devOpCall struct {
 	reply chan devOpResponse
 }
 
-func startDevOpServer(paths Paths, log *slog.Logger) (net.Listener, <-chan devOpCall, func(), error) {
+func writeDevOpFileAtomic(dir, name string, payload []byte) error {
+	var rnd [6]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return err
+	}
+	tmp := filepath.Join(dir, "."+name+"."+hex.EncodeToString(rnd[:])+".tmp")
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(payload); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return fsyncDir(dir)
+}
+
+func startDevOpWatcher(paths Paths, log *slog.Logger) (<-chan devOpCall, func(), error) {
 	unsigned, err := hasUnsignedMarker(paths.SeedDir)
 	if err != nil || !unsigned {
-		// Signed images NEVER expose the dev-op trigger socket.
-		return nil, nil, func() {}, nil
+		// Signed images NEVER create or watch the dev-op request directory.
+		return nil, func() {}, nil
 	}
-	sockPath := filepath.Join(paths.RuntimeDir, devOpSocketName)
-	if fi, err := os.Lstat(sockPath); err == nil && fi.Mode()&os.ModeSocket != 0 {
-		_ = os.Remove(sockPath)
+	devDir := filepath.Join(paths.RuntimeDir, devOpDirName)
+	if err := os.MkdirAll(devDir, 0o700); err != nil {
+		return nil, func() {}, fmt.Errorf("creating dev-op directory %s: %w", devDir, err)
 	}
-	ln, err := net.Listen("unix", sockPath)
-	if err != nil {
-		return nil, nil, func() {}, fmt.Errorf("binding dev-op socket %s: %w", sockPath, err)
+	if err := ensureNotSymlinkMode(devDir, true, 0o700); err != nil {
+		return nil, func() {}, fmt.Errorf("validating dev-op directory %s: %w", devDir, err)
 	}
-	_ = os.Chmod(sockPath, 0o600)
+	// Clean stale request/response files left by an earlier run.
+	if entries, rerr := os.ReadDir(devDir); rerr == nil {
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".req.json") || strings.HasSuffix(e.Name(), ".resp.json") || strings.HasSuffix(e.Name(), ".tmp") {
+				_ = os.Remove(filepath.Join(devDir, e.Name()))
+			}
+		}
+	}
 
 	calls := make(chan devOpCall, 1)
 	done := make(chan struct{})
+	var stopOnce sync.Once
 	go func() {
+		ticker := time.NewTicker(devOpPollInterval)
+		defer ticker.Stop()
 		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				select {
-				case <-done:
-					return
-				default:
-					if errors.Is(err, net.ErrClosed) {
-						return
-					}
-					continue
-				}
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				pollDevOpDir(paths, devDir, calls, done, log)
 			}
-			go handleDevOpConn(conn, calls, done, log)
 		}
 	}()
 	cleanup := func() {
-		close(done)
-		_ = ln.Close()
-		_ = os.Remove(sockPath)
+		stopOnce.Do(func() {
+			close(done)
+		})
 	}
-	return ln, calls, cleanup, nil
+	return calls, cleanup, nil
 }
 
-func handleDevOpConn(conn net.Conn, calls chan<- devOpCall, done <-chan struct{}, log *slog.Logger) {
-	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(devOpIOBound))
-	raw, err := io.ReadAll(io.LimitReader(conn, devOpMaxRequestBytes+1))
-	_ = conn.SetReadDeadline(time.Time{})
-	if err != nil || len(raw) == 0 || len(raw) > devOpMaxRequestBytes {
-		_ = json.NewEncoder(conn).Encode(devOpResponse{OK: false, Error: "invalid dev-op request"})
+func pollDevOpDir(paths Paths, devDir string, calls chan<- devOpCall, done <-chan struct{}, log *slog.Logger) {
+	entries, err := os.ReadDir(devDir)
+	if err != nil {
 		return
 	}
-	var req devOpRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		_ = json.NewEncoder(conn).Encode(devOpResponse{OK: false, Error: "malformed dev-op request: " + err.Error()})
+	var reqFiles []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".req.json") {
+			reqFiles = append(reqFiles, e.Name())
+		}
+	}
+	if len(reqFiles) == 0 {
 		return
 	}
-	reply := make(chan devOpResponse, 1)
-	select {
-	case calls <- devOpCall{req: req, reply: reply}:
-	case <-done:
-		_ = json.NewEncoder(conn).Encode(devOpResponse{OK: false, Error: "launcher shutting down"})
-		return
-	default:
-		_ = json.NewEncoder(conn).Encode(devOpResponse{OK: false, Error: "another dev-op request is already queued"})
+	sort.Strings(reqFiles)
+
+	dirHandle, err := openSubDirBeneath(paths.RuntimeDir, devOpDirName)
+	if err != nil {
 		return
 	}
-	select {
-	case resp := <-reply:
-		_ = conn.SetWriteDeadline(time.Now().Add(devOpIOBound))
-		_ = json.NewEncoder(conn).Encode(resp)
-	case <-done:
-		log.Info("dev-op connection closed on launcher shutdown")
+	defer dirHandle.Close()
+
+	for _, name := range reqFiles {
+		reqID := strings.TrimSuffix(name, ".req.json")
+		if !validSafeToken(reqID) {
+			_ = os.Remove(filepath.Join(devDir, name))
+			continue
+		}
+		raw, rerr := dirHandle.readRegular(name, devOpMaxRequestBytes)
+		_ = os.Remove(filepath.Join(devDir, name))
+		writeResp := func(resp devOpResponse) {
+			if b, merr := json.Marshal(resp); merr == nil {
+				_ = writeDevOpFileAtomic(devDir, reqID+".resp.json", append(b, '\n'))
+			}
+		}
+		if rerr != nil || len(raw) == 0 {
+			writeResp(devOpResponse{OK: false, Error: "invalid dev-op request file"})
+			continue
+		}
+		var req devOpRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			writeResp(devOpResponse{OK: false, Error: "malformed dev-op request: " + err.Error()})
+			continue
+		}
+		reply := make(chan devOpResponse, 1)
+		select {
+		case calls <- devOpCall{req: req, reply: reply}:
+		case <-done:
+			writeResp(devOpResponse{OK: false, Error: "launcher shutting down"})
+			return
+		default:
+			writeResp(devOpResponse{OK: false, Error: "another dev-op request is already queued"})
+			continue
+		}
+		go func(id string, ch <-chan devOpResponse) {
+			select {
+			case resp := <-ch:
+				if b, merr := json.Marshal(resp); merr == nil {
+					_ = writeDevOpFileAtomic(devDir, id+".resp.json", append(b, '\n'))
+				}
+			case <-done:
+				log.Info("dev-op watcher stopped while waiting for reply", "requestId", id)
+			}
+		}(reqID, reply)
 	}
 }
 
 // runDevOp implements `launcher dev-op upgrade|rollback ...` (UNSIGNED dev
-// images ONLY; signed images refuse with exitConfig).
+// images ONLY; signed images refuse with exitConfig). It writes a request file
+// inside <runtimeDir>/dev-op/, which the Landlocked daemon cannot write to.
 func runDevOp(paths Paths, args []string, stdout, stderr io.Writer) int {
 	unsigned, err := hasUnsignedMarker(paths.SeedDir)
 	if err != nil {
@@ -1914,71 +2585,92 @@ func runDevOp(paths Paths, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "launcher dev-op upgrade: --release-dir is required")
 			return exitUsage
 		}
-		if err := validatePathInsideRuntime(paths.RuntimeDir, req.ReleaseDir); err != nil {
+		rel, err := normalizeRuntimeRelPath(paths.RuntimeDir, req.ReleaseDir)
+		if err != nil {
 			fmt.Fprintf(stderr, "launcher dev-op upgrade: %v\n", err)
 			return exitUsage
 		}
+		// Verify via openat2 that it exists cleanly beneath RuntimeDir (no symlinks).
+		dh, err := openSubDirBeneath(paths.RuntimeDir, rel)
+		if err != nil {
+			fmt.Fprintf(stderr, "launcher dev-op upgrade: %v\n", err)
+			return exitUsage
+		}
+		_ = dh.Close()
+		req.ReleaseDir = rel
 	}
 
-	sockPath := filepath.Join(paths.RuntimeDir, devOpSocketName)
-	conn, err := net.DialTimeout("unix", sockPath, devOpIOBound)
+	reqID, err := generateOpID()
 	if err != nil {
-		fmt.Fprintf(stderr, "launcher dev-op: cannot connect to running launcher (%s): %v\n", sockPath, err)
+		fmt.Fprintf(stderr, "launcher dev-op: generating request id: %v\n", err)
 		return exitFail
 	}
-	defer conn.Close()
+	req.RequestID = reqID
+
+	devDir := filepath.Join(paths.RuntimeDir, devOpDirName)
+	if err := ensureNotSymlinkMode(devDir, true, 0o700); err != nil {
+		fmt.Fprintf(stderr, "launcher dev-op: launcher dev-op directory %s is not ready: %v\n", devDir, err)
+		return exitFail
+	}
 
 	payload, err := json.Marshal(req)
 	if err != nil {
 		fmt.Fprintf(stderr, "launcher dev-op: %v\n", err)
 		return exitFail
 	}
-	if _, err := conn.Write(payload); err != nil {
-		fmt.Fprintf(stderr, "launcher dev-op: sending request: %v\n", err)
+	reqName := reqID + ".req.json"
+	respPath := filepath.Join(devDir, reqID+".resp.json")
+	if err := writeDevOpFileAtomic(devDir, reqName, append(payload, '\n')); err != nil {
+		fmt.Fprintf(stderr, "launcher dev-op: writing request file: %v\n", err)
 		return exitFail
-	}
-	if uc, ok := conn.(*net.UnixConn); ok {
-		_ = uc.CloseWrite()
 	}
 
-	raw, err := io.ReadAll(io.LimitReader(conn, 64<<10))
-	if err != nil {
-		fmt.Fprintf(stderr, "launcher dev-op: reading response: %v\n", err)
-		return exitFail
+	timeout := devOpWaitTimeout
+	if !req.Wait {
+		timeout = devOpAckTimeout
 	}
-	if len(raw) == 0 {
-		fmt.Fprintln(stderr, "launcher dev-op: launcher closed connection without response (crashed or stopped)")
-		return exitFail
+	deadline := time.Now().Add(timeout)
+	var healthFailSince time.Time
+	for time.Now().Before(deadline) {
+		raw, rerr := readRegularFileBounded(respPath, 64<<10)
+		if rerr == nil {
+			_ = os.Remove(respPath)
+			var resp devOpResponse
+			if err := json.Unmarshal(raw, &resp); err != nil {
+				fmt.Fprintf(stderr, "launcher dev-op: invalid response: %v\n", err)
+				return exitFail
+			}
+			out, _ := json.MarshalIndent(resp, "", "  ")
+			fmt.Fprintln(stdout, string(out))
+			if !resp.OK {
+				return exitFail
+			}
+			return exitOK
+		}
+		if !errors.Is(rerr, fs.ErrNotExist) {
+			fmt.Fprintf(stderr, "launcher dev-op: reading response: %v\n", rerr)
+			return exitFail
+		}
+		// If the request was already picked up and the launcher disappeared
+		// (e.g. crash hook or docker stop), exit promptly rather than waiting
+		// for the full timeout.
+		if _, stErr := os.Lstat(filepath.Join(devDir, reqName)); errors.Is(stErr, fs.ErrNotExist) {
+			if _, herr := queryHealth(paths); herr != nil {
+				if healthFailSince.IsZero() {
+					healthFailSince = time.Now()
+				} else if time.Since(healthFailSince) > time.Second {
+					fmt.Fprintln(stderr, "launcher dev-op: launcher stopped or crashed without writing a response")
+					return exitFail
+				}
+			} else {
+				healthFailSince = time.Time{}
+			}
+		}
+		time.Sleep(devOpPollInterval)
 	}
-	var resp devOpResponse
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		fmt.Fprintf(stderr, "launcher dev-op: invalid response: %v\n", err)
-		return exitFail
-	}
-	out, _ := json.MarshalIndent(resp, "", "  ")
-	fmt.Fprintln(stdout, string(out))
-	if !resp.OK {
-		return exitFail
-	}
-	return exitOK
-}
-
-// validatePathInsideRuntime ensures targetPath resolves cleanly inside runtimeDir
-// (rejecting escapes via .. or symlinks pointing outside runtimeDir).
-func validatePathInsideRuntime(runtimeDir, targetPath string) error {
-	cleanRT, err := filepath.EvalSymlinks(runtimeDir)
-	if err != nil {
-		return fmt.Errorf("resolving runtime dir %s: %w", runtimeDir, err)
-	}
-	cleanTarget, err := filepath.EvalSymlinks(targetPath)
-	if err != nil {
-		return fmt.Errorf("resolving release dir %s: %w", targetPath, err)
-	}
-	rel, err := filepath.Rel(cleanRT, cleanTarget)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("release dir %s must be a subdirectory inside runtime volume %s", targetPath, runtimeDir)
-	}
-	return nil
+	_ = os.Remove(filepath.Join(devDir, reqName))
+	fmt.Fprintln(stderr, "launcher dev-op: timed out waiting for launcher response")
+	return exitFail
 }
 
 func devOpRequestIDAndHash(req devOpRequest, now time.Time) (string, string) {
