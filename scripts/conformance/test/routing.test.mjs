@@ -118,7 +118,6 @@ function reached(packageDirs) {
     const step = GO_YML.slice(GO_YML.lastIndexOf("\n      - ", m.index), m.index);
     assert.match(step, /\n        working-directory: ts\n/, `go.yml runs ${m[1]} outside the release checkout, and it is no go-* G3 test`);
   }
-  roots.push("services/varlatchd/vitest.config.ts");
   const seen = new Set();
   const queue = [...roots];
   while (queue.length > 0) {
@@ -144,7 +143,7 @@ test("every file the cells' suites import or load selects the cells", () => {
   const { packages } = workspace();
   const { seen } = reached(packages);
   // The walk reached active suite dependencies.
-  for (const must of ["services/varlatchd/src/enroll/page.ts"]) {
+  for (const must of ["scripts/conformance/suite-kit.mjs"]) {
     assert.ok(seen.has(must), `the walk did not reach ${must}`);
   }
   const unselected = [...seen].filter((f) => !selects(CELLS, f)).sort();

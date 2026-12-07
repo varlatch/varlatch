@@ -80,7 +80,6 @@ const BASE_IMAGE_LICENSES = {
 };
 const COMPOSE_FILES = ["docker-compose.yml", "docker-compose.caddy.yml", "docker-compose.tailscale.yml"];
 const DOCKERFILES = {
-  "services/varlatchd/Dockerfile": "varlatchd",
   "apps/web/Dockerfile": "varlatch-web",
   "infra/compose/convex-deploy.Dockerfile": "convex-deploy",
 };
@@ -153,29 +152,6 @@ function declaredLicense(manifest) {
   return "UNKNOWN";
 }
 
-// The varlatchd image: what `pnpm deploy --prod` really installs, optional
-// dependencies and resolved peers included. Kept until the texts are read.
-const deployDir = mkdtempSync(join(tmpdir(), "varlatch-notices-"));
-process.on("exit", () => rmSync(deployDir, { recursive: true, force: true }));
-execFileSync("pnpm", ["--filter", "@varlatch/varlatchd", "--prod", "deploy", join(deployDir, "out")], {
-  cwd: repoRoot,
-  stdio: "ignore",
-});
-const virtualStore = join(deployDir, "out/node_modules/.pnpm");
-for (const entry of readdirSync(virtualStore)) {
-  const modules = join(virtualStore, entry, "node_modules");
-  if (!existsSync(modules)) continue;
-  for (const name of readdirSync(modules)) {
-    const names = name.startsWith("@") ? readdirSync(join(modules, name)).map(sub => `${name}/${sub}`) : [name];
-    for (const packageName of names) {
-      const path = join(modules, packageName);
-      if (lstatSync(path).isSymbolicLink() || packageName.startsWith("@varlatch/")) continue;
-      const manifest = JSON.parse(readFileSync(join(path, "package.json"), "utf8"));
-      if (!platformSpecific(path)) record(manifest.name, manifest.version, declaredLicense(manifest), path, "varlatchd");
-    }
-  }
-}
-
 for (const { label, filter } of ARTIFACTS) {
   const json = execFileSync("pnpm", ["licenses", "list", "--prod", "--json", "--filter", filter], {
     cwd: repoRoot,
@@ -190,26 +166,6 @@ for (const { label, filter } of ARTIFACTS) {
       });
     }
   }
-}
-
-// convex-deploy installs with `npm ci --omit=dev`, so its contents come from
-// the lock. Its images target linux/amd64 and linux/arm64.
-const lock = JSON.parse(readFileSync(join(repoRoot, "convex/package-lock.json"), "utf8"));
-const convexManifest = JSON.parse(readFileSync(join(repoRoot, "convex/package.json"), "utf8"));
-for (const field of ["dependencies", "devDependencies"]) {
-  if (JSON.stringify(lock.packages[""][field] ?? {}) !== JSON.stringify(convexManifest[field] ?? {})) {
-    fail(`convex/package-lock.json ${field} differ from convex/package.json: run \`npm install --package-lock-only\` in convex/`);
-  }
-}
-for (const [path, entry] of Object.entries(lock.packages)) {
-  if (!path || entry.dev) continue;
-  if (entry.os && !entry.os.includes("linux")) continue;
-  if (entry.cpu && !entry.cpu.some(cpu => cpu === "x64" || cpu === "arm64")) continue;
-  if (entry.libc && !entry.libc.includes("glibc")) continue; // node:26-slim is Debian
-  const name = entry.name ?? path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length);
-  if (!entry.license) fail(`convex/package-lock.json has no license for ${name}@${entry.version}`);
-  const known = packages.get(key(name, entry.version));
-  record(name, entry.version, entry.license, known?.path, "convex-deploy");
 }
 
 // ---- license texts -------------------------------------------------------

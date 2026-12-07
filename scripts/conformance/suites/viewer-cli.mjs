@@ -39,7 +39,7 @@ const repo = mkdtempSync(join(tmpdir(), "viewer-cli-repo-"));
 const config = mkdtempSync(join(tmpdir(), "viewer-cli-cfg-"));
 const org = `e2e-viewer-${randomBytes(4).toString("hex")}`;
 const project = "smoke";
-const ENROLL = fileURLToPath(new URL("../../../services/varlatchd/scripts/e2e-enroll-invitee.mjs", import.meta.url));
+const ENROLL = fileURLToPath(new URL("../../../apps/web/scripts/e2e-enroll-invitee.mjs", import.meta.url));
 const isGoCli = process.env.VARLATCH_CLI_NATIVE === "1";
 
 function cli(args) {
