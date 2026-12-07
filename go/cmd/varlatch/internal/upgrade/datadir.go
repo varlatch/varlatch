@@ -63,6 +63,11 @@ type dataOp struct {
 	// its own.
 	Rollback bool   `json:"rollback,omitempty"`
 	Archive  string `json:"archive,omitempty"`
+	// CopyPutBack (container launcher mode, default false) makes put-back copy
+	// original/ files into independent temp + fsync + rename inodes instead of
+	// hard-linking, so a subsequent SQLite checkpoint on the live database
+	// cannot write through a link and alter original/ hashes (ADR-0076 N2).
+	CopyPutBack bool `json:"copyPutBack,omitempty"`
 	// Keep is prune's: the upgrades' directories that stay.
 	Keep []string `json:"keep,omitempty"`
 	// Before is prune's: directories last changed before it go.
@@ -449,6 +454,12 @@ func (o dataOp) putBack(f fsys) error {
 		tmp := filepath.Join(o.DataDir, "."+name+".back")
 		if err := f.remove(tmp); err != nil {
 			return err
+		}
+		if o.CopyPutBack {
+			if _, err := f.copy(filepath.Join(original, name), tmp, 0o600); err != nil {
+				return err
+			}
+			return f.rename(tmp, filepath.Join(o.DataDir, name))
 		}
 		if err := keepFile(f, filepath.Join(original, name), tmp); err != nil {
 			return err

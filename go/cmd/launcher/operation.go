@@ -57,14 +57,15 @@ func (e *pinnedSeedMismatchError) Error() string {
 
 // dataOpRequest matches go/cmd/varlatch/internal/upgrade/datadir.go's dataOp JSON.
 type dataOpRequest struct {
-	Op       string    `json:"op"`
-	DataDir  string    `json:"dataDir"`
-	ID       string    `json:"id,omitempty"`
-	Rollback bool      `json:"rollback,omitempty"`
-	Archive  string    `json:"archive,omitempty"`
-	Keep     []string  `json:"keep,omitempty"`
-	Before   time.Time `json:"before,omitzero"`
-	Crash    string    `json:"crash,omitempty"`
+	Op          string    `json:"op"`
+	DataDir     string    `json:"dataDir"`
+	ID          string    `json:"id,omitempty"`
+	Rollback    bool      `json:"rollback,omitempty"`
+	Archive     string    `json:"archive,omitempty"`
+	CopyPutBack bool      `json:"copyPutBack,omitempty"`
+	Keep        []string  `json:"keep,omitempty"`
+	Before      time.Time `json:"before,omitzero"`
+	Crash       string    `json:"crash,omitempty"`
 }
 
 // dataOpResult matches go/cmd/varlatch/internal/upgrade/datadir.go's dataResult JSON.
@@ -177,10 +178,19 @@ type opMachine struct {
 
 	// Optional writeRecord hooks for unit tests (e.g. simulating disk full on
 	// record write, verifying commit write count, or failing post-rename dir
-	// fsync to exercise S1 uncertain durability).
+	// fsync to exercise S1/N1/N3 durability checks).
 	beforeRecordWrite      func(rec *Record) error
+	syncRecordFile         func(path string) error
 	syncRecordDir          func(dir string) error
 	durabilityRetryBackoff time.Duration
+
+	// recordConfirmedDurable tracks whether record.json + runtime dir durability
+	// has been confirmed via fsync in this process (N1).
+	recordConfirmedDurable bool
+
+	// finalizationPending tracks whether a committed operation's clear write
+	// still awaits durable persistence (N3/N4).
+	finalizationPending bool
 
 	// Pinned mode recovery check (S4 / Decision 2): when pinnedMode is true,
 	// RecoverAtStart checks that pinnedSeed matches rec.Current BEFORE starting
@@ -209,15 +219,17 @@ func newOpMachine(paths Paths, confPath, seedVersion string, dataDir *dataDirHan
 		log = newLogger(io.Discard)
 	}
 	return &opMachine{
-		paths:       paths,
-		confPath:    confPath,
-		seedVersion: seedVersion,
-		dataDir:     dataDir,
-		engine:      engine,
-		snapshotter: snap,
-		starter:     starter,
-		health:      hs,
-		log:         log,
+		paths:          paths,
+		confPath:       confPath,
+		seedVersion:    seedVersion,
+		dataDir:        dataDir,
+		engine:         engine,
+		snapshotter:    snap,
+		starter:        starter,
+		health:         hs,
+		log:            log,
+		syncRecordFile: paths.SyncRecordFile,
+		syncRecordDir:  paths.SyncRecordDir,
 	}
 }
 
@@ -241,8 +253,12 @@ func (m *opMachine) writeRecord(rec *Record) error {
 		}
 	}
 	if err := writeRecordDurablyWithSync(m.paths.RuntimeDir, rec, m.paths.LauncherVersion, nil, m.syncRecordDir); err != nil {
+		if isDurabilityError(err) {
+			m.recordConfirmedDurable = false
+		}
 		return err
 	}
+	m.recordConfirmedDurable = true
 	if m.health != nil {
 		m.health.SetOperation(rec.Operation, rec)
 	}
@@ -254,27 +270,54 @@ func isDurabilityError(err error) bool {
 	return errors.As(err, &durErr)
 }
 
-func (m *opMachine) retrySyncAndReadRecord() (*Record, error) {
-	syncDir := m.syncRecordDir
-	if syncDir == nil {
-		syncDir = fsyncDir
-	}
+// ensureRecordDurable confirms durability of record.json and the runtime
+// directory by fsyncing both (retrying up to durabilitySyncRetries times).
+// No data-changing step, no child start, and no finalization completion may
+// proceed on a record whose durability has not been confirmed in this process
+// (N1 / N3).
+func (m *opMachine) ensureRecordDurable() error {
 	backoff := m.durabilityRetryBackoff
 	if backoff <= 0 {
 		backoff = 50 * time.Millisecond
 	}
 	var lastErr error
 	for attempt := 0; attempt < durabilitySyncRetries; attempt++ {
-		lastErr = syncDir(m.paths.RuntimeDir)
+		lastErr = syncRecordAndDir(m.paths.RuntimeDir, m.syncRecordFile, m.syncRecordDir)
 		if lastErr == nil {
-			break
+			m.recordConfirmedDurable = true
+			return nil
 		}
 		if attempt+1 < durabilitySyncRetries {
 			time.Sleep(backoff)
 		}
 	}
-	if lastErr != nil {
-		return nil, fmt.Errorf("%w: runtime dir fsync failed after rename: %v", errDurabilityUncertain, lastErr)
+	m.recordConfirmedDurable = false
+	return fmt.Errorf("%w: confirming record durability: %v", errDurabilityUncertain, lastErr)
+}
+
+// ConfirmStartupRecordDurability acquires the exclusive operation lock,
+// confirms durability of record.json and the runtime directory (N1), and
+// returns the durably confirmed record.
+func (m *opMachine) ConfirmStartupRecordDurability() (*Record, error) {
+	opLock, err := acquireExclusiveOpLock(m.paths.RuntimeDir)
+	if err != nil {
+		return nil, fmt.Errorf("taking exclusive operation lock to confirm record durability: %w", err)
+	}
+	defer opLock.Close()
+
+	if err := m.ensureRecordDurable(); err != nil {
+		return nil, err
+	}
+	rec, recErr := readRecord(m.paths.RuntimeDir, m.paths.LauncherVersion)
+	if recErr != nil {
+		return nil, recErr
+	}
+	return rec, nil
+}
+
+func (m *opMachine) retrySyncAndReadRecord() (*Record, error) {
+	if err := m.ensureRecordDurable(); err != nil {
+		return nil, err
 	}
 	diskRec, rerr := readRecord(m.paths.RuntimeDir, m.paths.LauncherVersion)
 	if rerr != nil || diskRec == nil {
@@ -690,6 +733,15 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 		unlockOp()
 	}()
 
+	if m.finalizationPending {
+		rec, _ := readRecord(m.paths.RuntimeDir, m.paths.LauncherVersion)
+		return currentChild, rec, errors.New("operation is already active (finalization pending)")
+	}
+	if !m.recordConfirmedDurable {
+		if err := m.ensureRecordDurable(); err != nil {
+			return currentChild, nil, err
+		}
+	}
 	rec, recErr := readRecord(m.paths.RuntimeDir, m.paths.LauncherVersion)
 	if recErr != nil {
 		return currentChild, nil, fmt.Errorf("reading record: %w", recErr)
@@ -1259,6 +1311,15 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 		unlockOp()
 	}()
 
+	if m.finalizationPending {
+		rec, _ := readRecord(m.paths.RuntimeDir, m.paths.LauncherVersion)
+		return currentChild, rec, errors.New("operation is already active (finalization pending)")
+	}
+	if !m.recordConfirmedDurable {
+		if err := m.ensureRecordDurable(); err != nil {
+			return currentChild, nil, err
+		}
+	}
 	rec, recErr := readRecord(m.paths.RuntimeDir, m.paths.LauncherVersion)
 	if recErr != nil {
 		return currentChild, nil, fmt.Errorf("reading record: %w", recErr)
@@ -1817,9 +1878,10 @@ func (m *opMachine) finishCommitted(ctx context.Context, rec *Record, child chil
 			}
 		}
 		// S11: the committed release is open and serving, but clearing
-		// record.Operation did not become durable (e.g. ENOSPC). Report
-		// "finalization pending" in health/status and return errFinalizationPending
-		// so the serving loop retries until durable.
+		// record.Operation did not become durable (e.g. ENOSPC or failed dir
+		// fsync). Report "finalization pending" in health/status and return
+		// errFinalizationPending so the serving loop retries until durable.
+		m.finalizationPending = true
 		m.log.Warn("committed release is serving, but clearing operation in record is pending", "id", op.ID, "error", err)
 		if m.health != nil {
 			m.health.SetFinalizationPending(op, rec, child, readyRep, err)
@@ -1829,6 +1891,7 @@ func (m *opMachine) finishCommitted(ctx context.Context, rec *Record, child chil
 	rec = finished
 
 finalized:
+	m.finalizationPending = false
 	// Prune releases/, snapshots/, claims/, and upgrades/ per Decision 6 "What is kept".
 	pruneRuntimeRetention(m.paths.RuntimeDir, rec, m.seedVersion, m.now())
 	keepIDs := []string{}
@@ -1867,12 +1930,25 @@ func (m *opMachine) RetryFinalization(ctx context.Context, child childHandle, re
 		unlockOp()
 	}()
 
+	// N3: NEVER report finalization done until record.json AND the runtime
+	// directory have been durably fsynced in this process (even if a prior
+	// clear rename made Operation == nil visible on disk).
+	if err := m.ensureRecordDurable(); err != nil {
+		m.finalizationPending = true
+		if m.health != nil {
+			m.health.SetFinalizationPending(nil, nil, child, readyRep, err)
+		}
+		return nil, false, err
+	}
+
 	rec, recErr := readRecord(m.paths.RuntimeDir, m.paths.LauncherVersion)
 	if recErr != nil {
 		return nil, false, recErr
 	}
 	if rec == nil || rec.Operation == nil {
+		m.finalizationPending = false
 		if rec != nil {
+			pruneRuntimeRetention(m.paths.RuntimeDir, rec, m.seedVersion, m.now())
 			m.releaseOpLock()
 			if readyRep != nil {
 				m.updateServingHealth(rec, child, *readyRep)
@@ -1881,6 +1957,9 @@ func (m *opMachine) RetryFinalization(ctx context.Context, child childHandle, re
 				m.health.Update(func(r *HealthReport) {
 					r.State = "serving"
 					r.Healthy = true
+					if r.Child.State == "serving" {
+						r.Child.HealthDetail = "ok"
+					}
 				})
 			}
 		}
@@ -1912,6 +1991,7 @@ func (m *opMachine) RetryFinalization(ctx context.Context, child childHandle, re
 				goto done
 			}
 		}
+		m.finalizationPending = true
 		if m.health != nil {
 			m.health.SetFinalizationPending(op, rec, child, readyRep, err)
 		}
@@ -1919,6 +1999,7 @@ func (m *opMachine) RetryFinalization(ctx context.Context, child childHandle, re
 	}
 
 done:
+	m.finalizationPending = false
 	pruneRuntimeRetention(m.paths.RuntimeDir, finished, m.seedVersion, m.now())
 	keepIDs := []string{}
 	if finished.LastOperation != nil && finished.LastOperation.ID != "" {
@@ -2051,7 +2132,7 @@ func (m *opMachine) undoOperation(ctx context.Context, rec *Record, runningChild
 			return block(fmt.Errorf("recording putting-back phase: %w", err))
 		}
 		if _, err := m.engine.RunDataOp(ctx, rec.Current, rec.Floor, dataOpRequest{
-			Op: "put-back", DataDir: m.paths.DataDir, ID: op.EngineJournalID, Crash: m.dataCrash,
+			Op: "put-back", DataDir: m.paths.DataDir, ID: op.EngineJournalID, CopyPutBack: true, Crash: m.dataCrash,
 		}); err != nil {
 			if errors.Is(err, errSimulatedCrash) {
 				return nil, rec, err
@@ -2191,6 +2272,15 @@ func (m *opMachine) RecoverAtStart(ctx context.Context) (childHandle, *Record, e
 		m.unlockOp = nil
 		unlockOp()
 	}()
+
+	// N1: Confirm record.json and runtime directory durability BEFORE acting
+	// on any managed record at startup (including one with Operation cleared).
+	if err := m.ensureRecordDurable(); err != nil {
+		if m.health != nil {
+			m.health.SetDurabilityUncertain(nil, nil, err)
+		}
+		return nil, nil, err
+	}
 
 	rec, recErr := readRecord(m.paths.RuntimeDir, m.paths.LauncherVersion)
 	if recErr != nil {

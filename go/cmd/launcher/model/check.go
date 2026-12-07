@@ -14,10 +14,15 @@ import (
 //     PCServing must ALWAYS have a live serving child (S3: never nil child).
 //   - (c) no-double-swap: a swap is never run twice for one operation.
 //   - (lock) offline data steps never run without operation.lock held.
-//   - (blocked) PCBlocked never leaves a child running (S1 & S2).
+//   - (blocked) PCBlocked never leaves a child running (S1/S2/N1).
+//   - (N3 durability) PCServing / released lock must never report finalization
+//     complete while UnsyncedClear is still pending on disk.
 func Invariant(s State) string {
 	if s.PC == PCServing && s.Serving == RelNone {
 		return "invariant (S3) no-nil-child: entered PCServing with Serving == RelNone"
+	}
+	if s.PC == PCServing && s.Unsynced == UnsyncedClear {
+		return "invariant (N3) finalization-durability: reported serving/done while clear rename is still unsynced on disk"
 	}
 	if s.PC == PCBlocked && s.Serving != RelNone {
 		return fmt.Sprintf("invariant (S1/S2) blocked-no-child: PCBlocked still has Serving=%s", relName(s.Serving))
@@ -33,7 +38,6 @@ func Invariant(s State) string {
 	if s.SwapCount > 1 {
 		return fmt.Sprintf("invariant (c) no-double-swap: swap ran %d times for op %d", s.SwapCount, s.OpID)
 	}
-	// Offline data steps must always hold operation.lock.
 	switch s.PC {
 	case PCCopying, PCUpgradingCopy, PCKeepingOrig, PCSwappingDropWAL, PCSwappingRename,
 		PCUndoPutBackDropWAL, PCUndoPutBackDBPartial, PCUndoPutBackDB, PCUndoPutBackWAL:
@@ -47,20 +51,20 @@ func Invariant(s State) string {
 // TransitionInvariant checks invariants over each step (s -> next):
 //
 //   - (b) original-preserved: the launcher never removes original/ before the
-//     record says undo is complete (!OpActive) or commit cleanup is reached
-//     (PhaseCommitted && !DiskCommitPending).
+//     record says undo is complete (!OpActive) or commit is DURABLY recorded
+//     (PhaseCommitted && Unsynced != UnsyncedCommit).
 //   - (d) single-commit-write: current, previous, and floor change ONLY in the
-//     single transition that moves phase from PhaseHeld to PhaseCommitted
-//     (or power-cut revert of an unsynced commit rename).
+//     single transition that moves phase from PhaseHeld to PhaseCommitted.
 //   - (e) no-duplicate-op-id (scoped to the supported bounded SeenOperations
 //     history, 64 entries in production / MaxSeenHistoryModels in the model):
 //     an operation ID present in SeenOps never runs twice.
 func TransitionInvariant(s State, t Labeled) string {
 	next := t.To
 
-	// (b) original-preserved (for launcher steps)
-	if !t.Hostile && s.OpActive && s.SwapIntent && s.Phase != PhaseCommitted && s.OriginalDB != DBNone && next.OriginalDB == DBNone {
-		return fmt.Sprintf("invariant (b) original-preserved: %q removed original/ at phase %s before commit or undo end", t.Label, phaseName(s.Phase))
+	// (b) original-preserved (for launcher steps; also catches N1 removing original/
+	// while commit rename is still unsynced!)
+	if !t.Hostile && s.OpActive && s.SwapIntent && (s.Phase != PhaseCommitted || s.Unsynced == UnsyncedCommit) && s.OriginalDB != DBNone && next.OriginalDB == DBNone {
+		return fmt.Sprintf("invariant (b) original-preserved: %q removed original/ at phase %s (unsynced=%d) before durable commit or undo end", t.Label, phaseName(s.Phase), s.Unsynced)
 	}
 
 	// (d) single-commit-write (skip power-cut revert / broken S1 revert checked by inv a)
@@ -74,7 +78,7 @@ func TransitionInvariant(s State, t Labeled) string {
 	}
 
 	// (e) no-duplicate-op-id (scoped to supported bounded SeenOperations history)
-	if !s.OpActive && next.OpActive && s.opSeen(next.OpID) {
+	if !t.Hostile && !s.OpActive && next.OpActive && s.opSeen(next.OpID) {
 		return fmt.Sprintf("invariant (e) no-duplicate-op-id: operation id %d started again while in supported history", next.OpID)
 	}
 
@@ -91,6 +95,10 @@ func launcherStep(s State, o Options) (State, bool) {
 		if t.Hostile {
 			continue
 		}
+		// Avoid spinning on repeated N4 dev-op refusal probes during progress check.
+		if s.PC == PCCommitRetry && t.To.PC == PCCommitRetry && t.To.RefusedWhilePending && !s.RefusedWhilePending {
+			continue
+		}
 		return t.To, true
 	}
 	return s, false
@@ -100,7 +108,7 @@ func launcherStep(s State, o Options) (State, bool) {
 // stopped, every in-flight operation terminates in bounded steps in either:
 //   - committed-and-serving or undone-and-serving (PCServing, !OpActive, !OpLock), or
 //   - safely blocked with no child serving (PCBlocked) ONLY when a hostile
-//     writer destroyed/tampered original/ or an S1/S2 storage fault blocked it.
+//     writer destroyed/tampered original/ or an S1/N1/S2 storage fault blocked it.
 func Progress(s State, o Options) string {
 	cur := s
 	for steps := 0; steps < 60; steps++ {
@@ -115,8 +123,9 @@ func Progress(s State, o Options) string {
 				return "progress: blocked state still has serving child"
 			}
 			if !cur.HostileDestroyedOrig && !cur.ExpectedBlockOccurred {
-				// Under broken UndoWithoutS1Check, a committed V2 on restored DBV1
-				// lands in PCBlocked without any hostile/expected block -> caught here!
+				if cur.Phase == PhaseUndoBlocked && cur.OriginalDB == DBV1Checkpointed {
+					return fmt.Sprintf("invariant (N2) put-back-hardlink: checkpoint mutated original/ (%s != %s) causing permanent undo-blocked", dbName(cur.OriginalDB), dbName(cur.ExpOrigDB))
+				}
 				return fmt.Sprintf("invariant (a) schema-match / progress: unexpected blocked state (cur=%s live=%s/%s)", relName(cur.Current), dbName(cur.LiveDB), walName(cur.LiveWAL))
 			}
 			return ""
@@ -150,11 +159,11 @@ func Check(o Options) Result {
 	trace := func(s State, extraLabel string, extraState *State) []string {
 		var t []string
 		if extraState != nil {
-			t = append(t, fmt.Sprintf("%-52s -> %s", extraLabel, Describe(*extraState)))
+			t = append(t, fmt.Sprintf("%-56s -> %s", extraLabel, Describe(*extraState)))
 		}
 		for s != start {
 			p := seen[s]
-			t = append(t, fmt.Sprintf("%-52s -> %s", p.label, Describe(s)))
+			t = append(t, fmt.Sprintf("%-56s -> %s", p.label, Describe(s)))
 			s = p.from
 		}
 		for i, j := 0, len(t)-1; i < j; i, j = i+1, j-1 {
@@ -192,7 +201,7 @@ func relName(r Rel) string {
 }
 
 func dbName(d DBState) string {
-	return [...]string{"-", "DBV1", "DBV2", "DBV2Compat", "Partial"}[d]
+	return [...]string{"-", "DBV1", "DBV1Ckpt", "DBV2", "DBV2Compat", "Partial"}[d]
 }
 
 func walName(w WALState) string {
@@ -220,8 +229,11 @@ func Describe(s State) string {
 		fmt.Fprintf(&b, " op#%d(%s->%s ph=%s swapIntent=%v swaps=%d)",
 			s.OpID, relName(s.OpFrom), relName(s.OpTo), phaseName(s.Phase), s.SwapIntent, s.SwapCount)
 	}
-	if s.DiskCommitPending {
+	switch s.Unsynced {
+	case UnsyncedCommit:
 		b.WriteString(" commitUnsynced")
+	case UnsyncedClear:
+		b.WriteString(" clearUnsynced")
 	}
 	if s.FinalizationPending {
 		b.WriteString(" finPending")
@@ -229,8 +241,8 @@ func Describe(s State) string {
 	if s.UndoneV2 {
 		b.WriteString(" undone={V2}")
 	}
-	fmt.Fprintf(&b, "] data[live=%s/%s copy=%s orig=%s/%s] proc[pc=%d lock=%v srv=%s held=%v]",
+	fmt.Fprintf(&b, "] data[live=%s/%s copy=%s orig=%s/%s linked=%v] proc[pc=%d lock=%v dur=%v srv=%s held=%v]",
 		dbName(s.LiveDB), walName(s.LiveWAL), dbName(s.CopyDB), dbName(s.OriginalDB), walName(s.OriginalWAL),
-		s.PC, s.OpLock, relName(s.Serving), s.Held)
+		s.LiveOrigLinked, s.PC, s.OpLock, s.RecordConfirmedDurable, relName(s.Serving), s.Held)
 	return b.String()
 }

@@ -19,6 +19,7 @@ import (
 )
 
 func runManagedServe(paths Paths, confPath string, args []string, dec *startDecision, dataDir *dataDirHandle, seedVer string, signed bool, log *slog.Logger, stderr io.Writer) int {
+	paths = paths.withDefaults(confPath)
 	// Close any fd opened during evaluateStart; realChildStarter re-verifies
 	// and opens a fresh descriptor right before execveat.
 	if dec.target != nil && dec.target.file != nil {
@@ -81,27 +82,43 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 	}
 	defer hs.Close()
 
-	eng := &realOpEngine{
-		paths:    paths,
-		confPath: confPath,
-		dataDir:  dataDir,
-		log:      log,
+	var eng opEngine
+	if paths.Engine != nil {
+		eng = paths.Engine
+	} else {
+		eng = &realOpEngine{
+			paths:    paths,
+			confPath: confPath,
+			dataDir:  dataDir,
+			log:      log,
+		}
 	}
 	snap := paths.Snapshotter
 	if snap == nil {
-		snap = &offlineBackupSnapshotter{engine: eng}
+		if realEng, ok := eng.(*realOpEngine); ok {
+			snap = &offlineBackupSnapshotter{engine: realEng}
+		}
 	}
-	starter := &realChildStarter{
-		paths:     paths,
-		serveArgs: args,
-		health:    hs,
-		log:       log,
+	var starter childStarter
+	if paths.ChildStarter != nil {
+		starter = paths.ChildStarter
+	} else {
+		starter = &realChildStarter{
+			paths:     paths,
+			serveArgs: args,
+			health:    hs,
+			log:       log,
+		}
 	}
 	machine := newOpMachine(paths, confPath, seedVer, dataDir, eng, snap, starter, hs, log)
 	if dec.mode == config.ReleasesPinned {
 		machine.pinnedMode = true
 		machine.pinnedSeed = dec.seed
 	}
+
+	sigCh := make(chan os.Signal, 16)
+	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(sigCh)
 
 	refuseAndWait := func(code, reason, remedy string, sbErr *sandboxFailureError) int {
 		refusal := &launcherchan.RefusalStatus{
@@ -137,6 +154,40 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 		return exitConfig
 	}
 
+	// N1: Before acting on any managed record at startup (including one with
+	// Operation cleared), fsync record.json and the runtime directory. If that
+	// fails: start no child, change no data, refuse with the reason, and retry.
+	if rec != nil {
+		retryInterval := paths.DurabilityRetryInterval
+		if retryInterval <= 0 {
+			retryInterval = 5 * time.Second
+		}
+		for {
+			confirmedRec, durErr := machine.ConfirmStartupRecordDurability()
+			if durErr == nil {
+				if confirmedRec != nil {
+					rec = confirmedRec
+					dec.needsRecovery = rec.Operation != nil
+				}
+				break
+			}
+			hs.SetDurabilityUncertain(rec.Operation, rec, durErr)
+			log.Error("cannot confirm record durability at start; starting no child and retrying", "error", durErr)
+			fmt.Fprintf(stderr, "launcher: %v\n", durErr)
+			if paths.ExitOnRefusal {
+				return exitConfig
+			}
+			t := time.NewTimer(retryInterval)
+			select {
+			case sig := <-sigCh:
+				t.Stop()
+				log.Info("received signal while waiting for record durability; exiting", "signal", sig.String())
+				return exitOK
+			case <-t.C:
+			}
+		}
+	}
+
 	var (
 		child               childHandle
 		finalizationPending bool
@@ -160,6 +211,19 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 				return waitRefused(log)
 			}
 			return exitConfig
+		}
+		// N5: Startup recovery that ends in errNoChild (e.g. undo completed
+		// durably, then channel closed before open) exits cleanly with exitFail
+		// just like the live operation path so Docker's restart policy starts
+		// from the completed record instead of waiting forever in refusal.
+		if errors.Is(rerr, errNoChild) {
+			if child != nil {
+				child.Stop(paths.StopGrace)
+				child = nil
+			}
+			log.Error("recovery at start ended without a running child; exiting for restart", "error", rerr)
+			fmt.Fprintf(stderr, "launcher: %v\n", rerr)
+			return exitFail
 		}
 		if errors.Is(rerr, errFinalizationPending) && child != nil {
 			finalizationPending = true
@@ -284,10 +348,6 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 			defer closeDevOp()
 		}
 	}
-
-	sigCh := make(chan os.Signal, 16)
-	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
-	defer signal.Stop(sigCh)
 
 	const finalizationRetryInterval = 5 * time.Second
 	var (
@@ -447,7 +507,9 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 				if nextRec != nil {
 					rec = nextRec
 				}
-				finalizationPending = finPending
+				// N4: never clear finalizationPending on a refused dev-op call;
+				// only RetryFinalization completing durably clears it.
+				finalizationPending = finalizationPending || finPending
 				updateFinTicker()
 				// Re-enter inner loop watching the (possibly replaced) child.
 				goto nextChildLoop
@@ -455,6 +517,13 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 		}
 	nextChildLoop:
 	}
+}
+
+func isFinalizationStillPending(machine *opMachine, rec *Record) bool {
+	if machine != nil && machine.finalizationPending {
+		return true
+	}
+	return rec != nil && rec.Operation != nil && rec.Operation.Phase == PhaseCommitted
 }
 
 func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Record, call devOpCall, sigCh <-chan os.Signal, log *slog.Logger, stderr io.Writer) (childHandle, *Record, bool, bool, int) {
@@ -471,13 +540,13 @@ func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Re
 	unsigned, err := hasUnsignedMarker(paths.SeedDir)
 	if err != nil || !unsigned {
 		sendReply(devOpResponse{OK: false, Error: "dev-op refused on signed image"})
-		return child, rec, false, false, 0
+		return child, rec, isFinalizationStillPending(machine, rec), false, 0
 	}
 
 	opID, err := generateOpID()
 	if err != nil {
 		sendReply(devOpResponse{OK: false, Error: "generating op id: " + err.Error()})
-		return child, rec, false, false, 0
+		return child, rec, isFinalizationStillPending(machine, rec), false, 0
 	}
 	reqID, reqSHA := devOpRequestIDAndHash(call.req, paths.now())
 
@@ -485,7 +554,7 @@ func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Re
 		rel, err := normalizeRuntimeRelPath(paths.RuntimeDir, call.req.ReleaseDir)
 		if err != nil {
 			sendReply(devOpResponse{OK: false, Error: err.Error()})
-			return child, rec, false, false, 0
+			return child, rec, isFinalizationStillPending(machine, rec), false, 0
 		}
 		call.req.ReleaseDir = rel
 	}
@@ -630,7 +699,7 @@ func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Re
 			outcome = res.rec.LastOperation.Outcome
 		}
 		sendReply(devOpResponse{OK: false, OperationID: opID, Outcome: outcome, Current: curVer, Error: res.err.Error()})
-		return res.child, res.rec, false, false, 0
+		return res.child, res.rec, isFinalizationStillPending(machine, res.rec), false, 0
 	}
 
 	sendReply(devOpResponse{
@@ -639,5 +708,5 @@ func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Re
 		Outcome:     "committed",
 		Current:     curVer,
 	})
-	return res.child, res.rec, false, false, 0
+	return res.child, res.rec, isFinalizationStillPending(machine, res.rec), false, 0
 }

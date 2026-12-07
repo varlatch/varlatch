@@ -38,9 +38,11 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
@@ -96,15 +98,20 @@ type Paths struct {
 	Stdio [3]*os.File
 
 	// Optional overrides for tests (nil in production).
-	StubExeOverride    string
-	StubPrefixArgs     []string
-	ProbeLandlock      func(sandboxPolicy) launcherchan.SandboxStatus
-	CheckRuntimeVolume func(runtimeDir, dataDir string) launcherchan.RuntimeStatus
-	Env                func(string) string
-	Now                func() time.Time
-	KillOtherProcesses func(childPID int) error
-	CrashHook          func(point string) bool
-	Snapshotter        Snapshotter
+	StubExeOverride         string
+	StubPrefixArgs          []string
+	ProbeLandlock           func(sandboxPolicy) launcherchan.SandboxStatus
+	CheckRuntimeVolume      func(runtimeDir, dataDir string) launcherchan.RuntimeStatus
+	Env                     func(string) string
+	Now                     func() time.Time
+	KillOtherProcesses      func(childPID int) error
+	CrashHook               func(point string) bool
+	Snapshotter             Snapshotter
+	Engine                  opEngine
+	ChildStarter            childStarter
+	SyncRecordFile          func(path string) error
+	SyncRecordDir           func(dir string) error
+	DurabilityRetryInterval time.Duration
 	// ExitOnRefusal makes runServe return exitConfig immediately after
 	// recording a refusal instead of staying alive in waitRefused (tests).
 	ExitOnRefusal bool
@@ -927,6 +934,68 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 
 	if dec.mode == config.ReleasesManaged || dec.needsRecovery {
 		return runManagedServe(paths, confPath, args, dec, dataDir, seedVer, signed, log, stderr)
+	}
+
+	// N1: In pinned mode on a managed runtime volume (dec.record != nil, even
+	// with Operation cleared), confirm record.json and runtime dir durability
+	// before starting any child.
+	if dec.record != nil {
+		retryInterval := paths.DurabilityRetryInterval
+		if retryInterval <= 0 {
+			retryInterval = 5 * time.Second
+		}
+		sigCh := make(chan os.Signal, 4)
+		signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+		defer signal.Stop(sigCh)
+		var hsDur *healthServer
+		for {
+			durErr := syncRecordAndDir(paths.RuntimeDir, paths.SyncRecordFile, paths.SyncRecordDir)
+			if durErr == nil {
+				break
+			}
+			log.Error("cannot confirm managed record durability at pinned start; starting no child and retrying", "error", durErr)
+			fmt.Fprintf(stderr, "launcher: %v\n", durErr)
+			if hsDur == nil {
+				rep := HealthReport{
+					Healthy:         false,
+					State:           "blocked",
+					LauncherVersion: paths.LauncherVersion,
+					Mode:            dec.mode,
+					Signed:          dec.target.signed,
+					Unsigned:        !dec.target.signed,
+					SeedVersion:     seedVer,
+					Sandbox:         dec.sandbox,
+					Runtime:         dec.runtime,
+					Record:          dec.recordSummary,
+					Child:           launcherchan.ChildStatus{State: "none"},
+					Refusal: &launcherchan.RefusalStatus{
+						Code:   "durability-uncertain",
+						Reason: "record durability could not be confirmed at start: " + durErr.Error(),
+						Remedy: "Inspect runtime volume storage health and /var/lib/varlatch-runtime/record.json.",
+					},
+				}
+				hsDur, _ = startHealthServer(paths, rep, dataDir)
+			}
+			if paths.ExitOnRefusal {
+				if hsDur != nil {
+					hsDur.Close()
+				}
+				return exitConfig
+			}
+			t := time.NewTimer(retryInterval)
+			select {
+			case <-sigCh:
+				t.Stop()
+				if hsDur != nil {
+					hsDur.Close()
+				}
+				return exitOK
+			case <-t.C:
+			}
+		}
+		if hsDur != nil {
+			hsDur.Close()
+		}
 	}
 
 	if !dec.target.signed {

@@ -690,6 +690,42 @@ func fsyncDir(dir string) error {
 	return nil
 }
 
+func fsyncRecordFile(path string) error {
+	f, err := openRegularNoFollow(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
+		return err
+	}
+	return nil
+}
+
+// syncRecordAndDir confirms durability of an existing <runtimeDir>/record.json
+// by fsyncing both the record file itself and its parent runtime directory (N1/N3).
+func syncRecordAndDir(runtimeDir string, syncFile, syncDir func(string) error) error {
+	if syncFile == nil {
+		syncFile = fsyncRecordFile
+	}
+	if syncDir == nil {
+		syncDir = fsyncDir
+	}
+	recPath := filepath.Join(runtimeDir, RecordFile)
+	if _, err := os.Lstat(recPath); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return &recordDurabilityError{dir: runtimeDir, err: err}
+	}
+	if err := syncFile(recPath); err != nil {
+		return &recordDurabilityError{dir: runtimeDir, err: fmt.Errorf("syncing %s: %w", recPath, err)}
+	}
+	if err := syncDir(runtimeDir); err != nil {
+		return &recordDurabilityError{dir: runtimeDir, err: err}
+	}
+	return nil
+}
+
 // ensureFileMode resets a non-symlink file or directory's permissions when a
 // Landlocked child (same uid) may have changed its mode (ADR-0076 Decision 3:
 // "the launcher treats every file's metadata as untrusted: it re-hashes before
