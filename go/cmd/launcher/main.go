@@ -7,13 +7,13 @@
 //
 //   - launcher serve [--config <file>]   verify the seed, bind the health
 //     socket, and supervise the seed varlatchd as PID 1.
-//   - launcher admin ... | launcher g9a ...  verify the seed, take the
-//     operation lock shared if the runtime volume is mounted, and run the
-//     seed varlatchd as a supervised child.
 //   - launcher health                    query the running launcher's health
 //     socket and exit 0 (healthy) or 1 (unhealthy).
-//   - launcher version | --version       print the launcher's version (and
+//   - launcher version | --launcher-version  print the launcher's version (and
 //     whether the seed is unsigned).
+//   - launcher <other args...>           forward to the verified seed varlatchd
+//     unchanged (e.g. `docker run IMAGE --version` or `admin ...`), taking the
+//     operation lock shared if the runtime volume is mounted.
 //   - varlatchd ...                      shim: take the operation lock shared
 //     (if mounted), verify the seed, and execveat the seed varlatchd keeping
 //     the lock descriptor open across the exec.
@@ -111,7 +111,7 @@ func run(argv []string, paths Paths, stdout, stderr io.Writer) int {
 
 func runLauncher(paths Paths, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "Usage: launcher serve [--config <file>] | launcher health | launcher version | launcher admin ...")
+		fmt.Fprintln(stderr, "Usage: launcher serve [--config <file>] | launcher health | launcher version | launcher <varlatchd args...>")
 		return exitUsage
 	}
 	switch args[0] {
@@ -121,7 +121,7 @@ func runLauncher(paths Paths, args []string, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 		return runHealth(paths, stdout, stderr)
-	case "version", "--version":
+	case "version", "--launcher-version":
 		if len(args) != 1 {
 			fmt.Fprintln(stderr, "Usage: launcher version")
 			return exitUsage
@@ -129,11 +129,11 @@ func runLauncher(paths Paths, args []string, stdout, stderr io.Writer) int {
 		return runVersion(paths, stdout, stderr)
 	case "serve":
 		return runServe(paths, args, stdout, stderr)
-	case "admin", "g9a":
-		return runOneOff(paths, args, stderr)
 	default:
-		fmt.Fprintf(stderr, "launcher: unknown command %q\nUsage: launcher serve [--config <file>] | launcher health | launcher version | launcher admin ...\n", args[0])
-		return exitUsage
+		// Forward all other arguments (including `--version` and `admin ...`)
+		// unchanged to the verified seed varlatchd so `docker run IMAGE ...`
+		// preserves existing container behavior.
+		return runOneOff(paths, args, stderr)
 	}
 }
 
@@ -268,6 +268,11 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 
 	code, err := superviseChild(seed.file, childArgv, os.Environ(), paths.Stdio, paths.StopGrace, log,
 		func(pid int) {
+			// Slice L1 health reports child process liveness (starting -> serving
+			// -> stopping -> exited). Per ADR-0076 Decision 2, the launcher reads
+			// only the `releases` key of varlatchd.conf (not `listen`) and opens no
+			// network connections; slice L2 replaces this with the child's /healthz
+			// result over the private channel.
 			hs.Set(HealthReport{
 				Healthy:         true,
 				State:           "serving",

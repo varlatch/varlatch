@@ -733,6 +733,23 @@ jobs:
           set -euo pipefail
           cosign sign-blob --yes --bundle go-assets/SEED-SHA256SUMS.sigstore.json go-assets/SEED-SHA256SUMS
           (cd go && go run ./release/fetchroot --out ../go-assets/trusted_root.json)
+      # ADR-0076 L1 pre-push gate: build both platform images locally and
+      # verify with check-seed.sh (refusing UNSIGNED, requiring signature
+      # bundle + trusted_root.json, and matching every seed byte to go-assets)
+      # BEFORE publishing the version tag or signing the index. BuildKit
+      # reuses the cached layers for the multi-platform push right after.
+      - name: Check both platform images before pushing
+        env:
+          VERSION: ${{ needs.line.outputs.version }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            preflight="varlatchd-preflight:${VERSION}-${arch}"
+            go/image/build.sh --version "$VERSION" --assets go-assets --tag "$preflight" \
+              --platforms "linux/$arch" --load
+            go/image/check-seed.sh --image "$preflight" --assets go-assets --version "$VERSION" --arch "$arch"
+            docker image rm -f "$preflight"
+          done
       # BuildKit's SBOM scan cannot mount the image inside the self-hosted
       # runner's sandbox, as for the TypeScript images: built there, the
       # image carries provenance only, and go-release attaches its SBOMs as

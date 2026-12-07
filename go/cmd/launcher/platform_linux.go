@@ -105,6 +105,11 @@ func execVerifiedFD(fd int, argv, envv []string) error {
 	if len(argv) == 0 {
 		return errors.New("empty argv")
 	}
+	// Clear FD_CLOEXEC right before execveat so Linux binfmt_misc / QEMU
+	// user-mode emulation can reopen /proc/self/fd/<fd> (arm64 on amd64).
+	if err := clearCloexec(fd); err != nil {
+		return fmt.Errorf("clearing close-on-exec on verified binary fd: %w", err)
+	}
 	empty, err := unix.BytePtrFromString("")
 	if err != nil {
 		return err
@@ -203,8 +208,12 @@ func superviseChild(
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGCHLD)
 	defer signal.Stop(sigCh)
 
-	// Execute the already-hashed open descriptor via /proc/self/fd/<N>. The
-	// kernel resolves the fd before O_CLOEXEC closes it during execve.
+	// Clear FD_CLOEXEC on the verified executable descriptor right before
+	// ForkExec so binfmt_misc / QEMU user-mode emulation can reopen
+	// /proc/self/fd/<N>. We close binaryFile in the parent immediately after.
+	if err := clearCloexec(int(binaryFile.Fd())); err != nil {
+		return exitFail, fmt.Errorf("clearing close-on-exec on verified binary fd: %w", err)
+	}
 	execPath := "/proc/self/fd/" + strconv.Itoa(int(binaryFile.Fd()))
 	childPID, err := syscall.ForkExec(execPath, argv, &syscall.ProcAttr{
 		Env:   env,

@@ -191,6 +191,16 @@ func TestVerifySeedRefusals(t *testing.T) {
 		}
 	})
 
+	t.Run("both UNSIGNED marker and bundle present refuses", func(t *testing.T) {
+		fx := makeSeedFixture(t, "0.60.0", true, nil, nil)
+		if err := os.WriteFile(filepath.Join(fx.paths.SeedDir, "UNSIGNED"), []byte("dev\n"), 0o444); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := verifySeed(fx.paths, "varlatchd"); err == nil || !strings.Contains(err.Error(), "inconsistent seed") {
+			t.Fatalf("got %v, want inconsistent seed refusal", err)
+		}
+	})
+
 	t.Run("bad signature without UNSIGNED marker refuses", func(t *testing.T) {
 		fx := makeSeedFixture(t, "0.60.0", true, nil, nil)
 		other := releasetest.New()
@@ -314,19 +324,21 @@ func TestArgv0DispatchAndVersion(t *testing.T) {
 		t.Fatalf("empty argv: exit %d, want %d", code, exitUsage)
 	}
 
-	// Unknown launcher subcommand refused.
-	if code := run([]string{"launcher", "bogus"}, signedFx.paths, &out, &errBuf); code != exitUsage {
-		t.Fatalf("unknown subcommand: exit %d, want %d", code, exitUsage)
+	// Missing launcher subcommand refused.
+	if code := run([]string{"launcher"}, signedFx.paths, &out, &errBuf); code != exitUsage {
+		t.Fatalf("missing subcommand: exit %d, want %d", code, exitUsage)
 	}
 
-	// Signed launcher version.
-	out.Reset()
-	errBuf.Reset()
-	if code := run([]string{"/opt/varlatch/launcher", "--version"}, signedFx.paths, &out, &errBuf); code != exitOK {
-		t.Fatalf("signed version: exit %d stderr=%q", code, errBuf.String())
-	}
-	if got, want := strings.TrimSpace(out.String()), "launcher "+buildinfo.LauncherVersion; got != want {
-		t.Fatalf("signed version: got %q, want %q", got, want)
+	// Signed launcher version (via `version` and `--launcher-version`).
+	for _, flag := range []string{"version", "--launcher-version"} {
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"/opt/varlatch/launcher", flag}, signedFx.paths, &out, &errBuf); code != exitOK {
+			t.Fatalf("signed %s: exit %d stderr=%q", flag, code, errBuf.String())
+		}
+		if got, want := strings.TrimSpace(out.String()), "launcher "+buildinfo.LauncherVersion; got != want {
+			t.Fatalf("signed %s: got %q, want %q", flag, got, want)
+		}
 	}
 
 	// Unsigned launcher version reports "unsigned".
@@ -441,6 +453,15 @@ func main() {
 	case "exit":
 		code, _ := strconv.Atoi(os.Getenv("FAKE_CHILD_EXIT"))
 		os.Exit(code)
+	case "echo-args":
+		for i, a := range os.Args {
+			if i > 0 {
+				fmt.Print(" ")
+			}
+			fmt.Print(a)
+		}
+		fmt.Println()
+		os.Exit(0)
 	case "catch-term":
 		ch := make(chan os.Signal, 2)
 		signal.Notify(ch, syscall.SIGTERM, syscall.SIGINT)
@@ -597,6 +618,20 @@ func startHelper(t *testing.T, fx seedFixture, argv []string, extraEnv ...string
 
 func TestProcessSupervision(t *testing.T) {
 	fakeBin := buildFakeChild(t)
+
+	t.Run("launcher --version forwards to seed varlatchd unchanged", func(t *testing.T) {
+		fx := makeSeedFixture(t, "0.60.0", true, fakeBin, fakeBin)
+		cmd := startHelper(t, fx, []string{"/opt/varlatch/launcher", "--version"},
+			"FAKE_CHILD_MODE=echo-args",
+		)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("launcher --version: %v", err)
+		}
+		if got, want := strings.TrimSpace(string(out)), "/opt/varlatch/varlatchd --version"; got != want {
+			t.Fatalf("launcher --version forwarded argv = %q, want %q", got, want)
+		}
+	})
 
 	t.Run("exit status passes through", func(t *testing.T) {
 		fx := makeSeedFixture(t, "0.60.0", true, fakeBin, fakeBin)

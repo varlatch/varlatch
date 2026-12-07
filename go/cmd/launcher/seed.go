@@ -88,10 +88,17 @@ func verifySeed(paths Paths, targetBinary string) (*verifiedSeed, error) {
 	}
 
 	var sums release.Sums
+	bundlePath := filepath.Join(paths.SeedDir, "SEED-SHA256SUMS.sigstore.json")
 	if unsigned {
+		// An image carrying both UNSIGNED and a signature bundle is inconsistent:
+		// refuse to start rather than silently ignoring the signature.
+		if _, berr := os.Lstat(bundlePath); berr == nil {
+			return nil, fmt.Errorf("inconsistent seed: both UNSIGNED marker and %s are present", bundlePath)
+		} else if !errors.Is(berr, fs.ErrNotExist) {
+			return nil, fmt.Errorf("checking %s: %w", bundlePath, berr)
+		}
 		sums = parsedSums
 	} else {
-		bundlePath := filepath.Join(paths.SeedDir, "SEED-SHA256SUMS.sigstore.json")
 		bundleBytes, err := readRegularFileBounded(bundlePath, maxBundleBytes)
 		if err != nil {
 			return nil, fmt.Errorf("missing or unreadable signature bundle %s (no UNSIGNED marker): %w", bundlePath, err)

@@ -398,14 +398,14 @@ func readLauncherInfo(ctx context.Context) (LauncherInfo, error) {
 	}
 	lctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(lctx, launcherBinaryPath, "--version").Output()
+	out, err := exec.CommandContext(lctx, launcherBinaryPath, "version").Output()
 	if err != nil {
-		return LauncherInfo{}, fmt.Errorf("running %s --version: %w", launcherBinaryPath, err)
+		return LauncherInfo{}, fmt.Errorf("running %s version: %w", launcherBinaryPath, err)
 	}
 	line := strings.TrimSpace(string(out))
 	rest, ok := strings.CutPrefix(line, "launcher ")
 	if !ok || rest == "" {
-		return LauncherInfo{}, fmt.Errorf("unexpected launcher --version output %q", line)
+		return LauncherInfo{}, fmt.Errorf("unexpected launcher version output %q", line)
 	}
 	version, _, _ := strings.Cut(rest, " ")
 	unsigned := false

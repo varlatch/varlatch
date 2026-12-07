@@ -23,6 +23,11 @@ const (
 )
 
 // HealthReport is what the launcher reports over its read-only health socket.
+// In slice L1, Healthy reflects child process state ("serving" once the seed
+// varlatchd process has started, false before start or once stopping/exited):
+// ADR-0076 Decision 2 restricts the launcher to reading only `releases` from
+// varlatchd.conf (not `listen`), and the /healthz check belongs to slice L2's
+// private channel.
 type HealthReport struct {
 	Healthy         bool   `json:"healthy"`
 	State           string `json:"state"`

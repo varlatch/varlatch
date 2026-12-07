@@ -390,8 +390,9 @@ async function main() {
   assert.ok(cfg.Env.includes(`SQLITE_TMPDIR=${DATA}`), "SQLite's temporary files go to the data directory");
   const version = cfg.Labels?.["org.opencontainers.image.version"];
   assert.ok(version, "the version label");
-  assert.match(once("version-launcher", [image, "--version"]).stdout.trim(), /^launcher \S+/, "the launcher's version");
-  assert.equal(once("version-d", ["--entrypoint", "/opt/varlatch/varlatchd", image, "--version"]).stdout.trim(), `varlatchd ${version}`, "varlatchd's version");
+  assert.equal(once("version-d", [image, "--version"]).stdout.trim(), `varlatchd ${version}`, "varlatchd's version");
+  assert.equal(once("version-d-shim", ["--entrypoint", "/opt/varlatch/varlatchd", image, "--version"]).stdout.trim(), `varlatchd ${version}`, "varlatchd shim's version");
+  assert.match(once("version-launcher", [image, "version"]).stdout.trim(), /^launcher \S+/, "the launcher's version");
   assert.equal(once("version-cli", ["--entrypoint", "/opt/varlatch/varlatch", image, "--version"]).stdout.trim(), `varlatch ${version}`, "the CLI's version");
   console.log("ok 1 the image's configuration");
 
