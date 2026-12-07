@@ -442,22 +442,16 @@ jobs:
           go vet -tags "g5 headscale" ./server/migration/g5/
           go vet -tags verifystages ./server/backups/ ./server/daemon/
 
-      # Keep SQLite PRAGMA synchronous=FULL intact while putting temporary
-      # test databases on tmpfs when /dev/shm has room, avoiding slow
-      # virtual-disk fdatasync contention across hundreds of test DBs.
+      # Keep SQLite PRAGMA synchronous=FULL intact while mounting a real
+      # tmpfs at /t (not a symlink, and shorter than /tmp for 107-byte Unix
+      # socket paths), avoiding virtual-disk fdatasync contention across
+      # hundreds of test DBs.
       - name: Use tmpfs for test temporary directories
         run: |
-          if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(df -Pm /dev/shm | awk 'NR==2 {print $4}')" -ge 2048 ]; then
-            dir=$(mktemp -d /dev/shm/vl-XXXXXX)
-            chmod 0700 "$dir"
-            if sudo -n ln -sfn "$dir" /t 2>/dev/null; then
-              echo "TMPDIR=/t" >> "$GITHUB_ENV"
-              echo "VL_TMPFS_LINK=/t" >> "$GITHUB_ENV"
-              echo "VL_TMPFS_DIR=$dir" >> "$GITHUB_ENV"
-              echo "Using tmpfs TMPDIR=/t -> $dir"
-            else
-              rm -rf "$dir"
-            fi
+          if sudo -n mkdir -p /t 2>/dev/null && sudo -n mount -t tmpfs -o size=4G,mode=1777 tmpfs /t 2>/dev/null; then
+            echo "TMPDIR=/t" >> "$GITHUB_ENV"
+            echo "VL_TMPFS_MOUNT=/t" >> "$GITHUB_ENV"
+            echo "Mounted tmpfs at /t (4G, mode 1777)"
           fi
 
       # Includes go/licensing_test.go: no Apache-2.0 package (the CLI, the
@@ -943,10 +937,10 @@ jobs:
         run: node scripts/check-licenses.mjs
 
       - name: Clean up tmpfs test directory
-        if: always() && env.VL_TMPFS_DIR != ''
+        if: always() && env.VL_TMPFS_MOUNT != ''
         run: |
-          if [ -n "${VL_TMPFS_LINK:-}" ]; then sudo -n rm -f "$VL_TMPFS_LINK" 2>/dev/null || true; fi
-          rm -rf "$VL_TMPFS_DIR"
+          sudo -n umount "$VL_TMPFS_MOUNT" 2>/dev/null || true
+          sudo -n rmdir "$VL_TMPFS_MOUNT" 2>/dev/null || true
 
       - name: Save Go's caches
         if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -1011,17 +1005,10 @@ jobs:
 
       - name: Use tmpfs for test temporary directories
         run: |
-          if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(df -Pm /dev/shm | awk 'NR==2 {print $4}')" -ge 2048 ]; then
-            dir=$(mktemp -d /dev/shm/vl-XXXXXX)
-            chmod 0700 "$dir"
-            if sudo -n ln -sfn "$dir" /t 2>/dev/null; then
-              echo "TMPDIR=/t" >> "$GITHUB_ENV"
-              echo "VL_TMPFS_LINK=/t" >> "$GITHUB_ENV"
-              echo "VL_TMPFS_DIR=$dir" >> "$GITHUB_ENV"
-              echo "Using tmpfs TMPDIR=/t -> $dir"
-            else
-              rm -rf "$dir"
-            fi
+          if sudo -n mkdir -p /t 2>/dev/null && sudo -n mount -t tmpfs -o size=4G,mode=1777 tmpfs /t 2>/dev/null; then
+            echo "TMPDIR=/t" >> "$GITHUB_ENV"
+            echo "VL_TMPFS_MOUNT=/t" >> "$GITHUB_ENV"
+            echo "Mounted tmpfs at /t (4G, mode 1777)"
           fi
 
       - name: Test with the race detector
@@ -1050,10 +1037,10 @@ jobs:
           go test -count=1 -race -p 1 -timeout 20m -run "$TIMING_TESTS" $(go list ./... | grep -v '/go/install$')
 
       - name: Clean up tmpfs test directory
-        if: always() && env.VL_TMPFS_DIR != ''
+        if: always() && env.VL_TMPFS_MOUNT != ''
         run: |
-          if [ -n "${VL_TMPFS_LINK:-}" ]; then sudo -n rm -f "$VL_TMPFS_LINK" 2>/dev/null || true; fi
-          rm -rf "$VL_TMPFS_DIR"
+          sudo -n umount "$VL_TMPFS_MOUNT" 2>/dev/null || true
+          sudo -n rmdir "$VL_TMPFS_MOUNT" 2>/dev/null || true
 
       - name: Save Go's caches
         if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
