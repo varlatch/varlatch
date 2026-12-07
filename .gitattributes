@@ -6,7 +6,7 @@
 #
 # Sources the CLI embeds or generates from: LF everywhere.
 go/cmd/varlatch/internal/cli/usage.txt text eol=lf
-apps/cli/skill/** text eol=lf
+go/cmd/varlatch/internal/agents/skill/** text eol=lf
 # Fixtures compared byte for byte (transcripts, vectors, the inventory,
 # signed release files): never converted.
 go/cmd/varlatch/testdata/** -text
