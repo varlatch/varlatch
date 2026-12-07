@@ -164,6 +164,7 @@ async function serveCompose(name, data, keys) {
     );
     // The configuration is the file's own bind mount, of this host's file.
     const env = { ...process.env, VARLATCH_VARLATCHD_DIGEST: `sha256:${"0".repeat(64)}`, VARLATCH_CONFIG_FILE: conf };
+    volumes.add(`${c}_varlatch-runtime`);
     docker(["compose", "-p", c, "-f", join(REPO, COMPOSE), "-f", override, "up", "-d", "--no-build", "--pull", "never"], { env });
   } finally {
     composeDirs.push(dir);

@@ -73,6 +73,18 @@ replace `coolify-proxy` with your reverse proxy container's name or IP.
 > Coolify always mounts the default host paths (`/srv/varlatch/data`,
 > `/srv/varlatch/keys`, `/srv/varlatch/varlatchd.conf`); custom path env vars in
 > the compose file only work with plain Docker Compose.
+>
+> `varlatchd.compose.yml` also mounts the named volume `varlatch-runtime` at
+> `/var/lib/varlatch-runtime` for the launcher's record, floor, and verified
+> releases (when using `releases = managed`). The named volume persists across
+> Coolify restarts and redeploys, **but Coolify's default resource deletion
+> removes named volumes**. Deleting the resource loses the runtime volume's
+> floor and release history; on the next start in `managed` mode, the launcher
+> refuses to start until you explicitly adopt again with
+> `VARLATCH_RELEASES_ADOPT=seed` (resetting the floor to the seed's minimum).
+> Coolify displays the container `HEALTHCHECK` (`/opt/varlatch/launcher health`)
+> but does not automatically restart unhealthy containers; inspect
+> `docker exec <container> launcher status` when health fails.
 
 ### Option B: Plain Docker
 
@@ -84,10 +96,19 @@ docker run -d --name varlatchd --network <proxy-network> \
   --restart unless-stopped --read-only --cap-drop ALL \
   --security-opt no-new-privileges --stop-timeout 30 \
   -v /srv/varlatch/data:/var/lib/varlatch \
+  -v varlatch-runtime:/var/lib/varlatch-runtime \
   -v /srv/varlatch/keys:/keys:ro \
   -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
   ghcr.io/varlatch/varlatchd@sha256:<verified-release-digest>
 ```
+
+For `releases = managed` (requires Linux 6.2+ with Landlock ABI 3+ and Docker
+Engine 23.0+), add `releases = managed` to `varlatchd.conf` and pass
+`-e VARLATCH_RELEASES_ADOPT=new` once on a fresh empty data directory (or
+`-e VARLATCH_RELEASES_ADOPT=seed` once to adopt an existing database with no
+pending schema migration), then remove `VARLATCH_RELEASES_ADOPT` after the
+record is written. Inspect launcher state at any time with
+`docker exec varlatchd launcher status`.
 
 ## 3. Bootstrap the first administrator
 

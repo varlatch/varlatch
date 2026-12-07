@@ -40,6 +40,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
 	"github.com/varlatch/varlatch/go/lib/diskprobe"
 	"github.com/varlatch/varlatch/go/lib/keyenv"
+	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/config"
@@ -312,6 +313,7 @@ func Run(ctx context.Context, in Inputs) Report {
 	add(latestRelease(in))
 	if keyenv.InImage() {
 		add(launcherVersion(ctx, in))
+		add(launcherSandbox(in))
 	}
 	// What a CA, a network error or a file said may name a URL: never its
 	// user name and password.
@@ -446,6 +448,40 @@ func launcherVersion(ctx context.Context, in Inputs) Check {
 	}
 	c.Status = Pass
 	c.Detail = fmt.Sprintf("launcher %s (seed signed)", info.Version)
+	return c
+}
+
+// launcherSandbox reads launcher-status.json from the data directory for an
+// advisory launcher.sandbox check (ADR-0076 Decision 11).
+func launcherSandbox(in Inputs) Check {
+	c := Check{ID: "launcher.sandbox", Title: "Container launcher sandbox", Status: Unknown, Class: Advisory}
+	st, err := launcherchan.ReadStatusFile(in.Config.DataDir)
+	if err != nil {
+		c.Detail = fmt.Sprintf("%s could not be read (%s)", launcherchan.StatusFile, oneLine(err.Error()))
+		return c
+	}
+	if st == nil {
+		c.Detail = fmt.Sprintf("%s is not present in %s", launcherchan.StatusFile, in.Config.DataDir)
+		return c
+	}
+	if st.Sandbox.Active {
+		if st.Sandbox.ABI >= 3 {
+			c.Status = Pass
+			c.Detail = fmt.Sprintf("Landlock ABI %d active (mode %s)", st.Sandbox.ABI, st.Mode)
+			return c
+		}
+		c.Status = Fail
+		c.Detail = fmt.Sprintf("Landlock ABI %d active (ABI 3 or later is required for managed mode)", st.Sandbox.ABI)
+		c.Remedy = "Run on Linux 6.2 or later with Landlock enabled to use managed mode"
+		return c
+	}
+	c.Status = Fail
+	reason := st.Sandbox.Reason
+	if reason == "" {
+		reason = "unavailable"
+	}
+	c.Detail = fmt.Sprintf("Landlock sandbox inactive (%s)", oneLine(reason))
+	c.Remedy = "Enable Landlock (Linux 6.2+ with landlock LSM and Docker Engine 23.0+) to protect the runtime volume and use managed mode"
 	return c
 }
 

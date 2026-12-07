@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//go:build linux
+
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/varlatch/varlatch/go/lib/launcherchan"
+)
+
+// dataDirHandle performs hostile-path I/O inside the data volume relative to
+// a single open directory descriptor (ADR-0076 Decision 3). Every read uses
+// openat2(RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS|RESOLVE_NO_MAGICLINKS), accepts
+// regular files only, and enforces a size bound. The only write permitted is
+// launcher-status.json, created O_CREAT|O_EXCL under a random name and renamed
+// into place with renameat.
+type dataDirHandle struct {
+	fd   int
+	path string
+}
+
+func openDataDir(path string) (*dataDirHandle, error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, fmt.Errorf("opening data directory %s: %w", path, err)
+	}
+	return &dataDirHandle{fd: fd, path: path}, nil
+}
+
+func (d *dataDirHandle) Close() error {
+	if d == nil || d.fd < 0 {
+		return nil
+	}
+	fd := d.fd
+	d.fd = -1
+	return unix.Close(fd)
+}
+
+func (d *dataDirHandle) openRegular(relPath string) (*os.File, error) {
+	if relPath == "" || strings.HasPrefix(relPath, "/") || strings.ContainsRune(relPath, 0) {
+		return nil, fmt.Errorf("invalid relative data path %q", relPath)
+	}
+	// O_NONBLOCK ensures a hostile FIFO cannot block openat2 waiting for a writer.
+	how := &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NONBLOCK,
+		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
+	}
+	fd, err := unix.Openat2(d.fd, relPath, how)
+	if err != nil {
+		return nil, fmt.Errorf("openat2 %s in %s: %w", relPath, d.path, err)
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("fstat %s in %s: %w", relPath, d.path, err)
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("%s in %s is not a regular file", relPath, d.path)
+	}
+	return os.NewFile(uintptr(fd), relPath), nil
+}
+
+func (d *dataDirHandle) readRegular(relPath string, maxBytes int64) ([]byte, error) {
+	f, err := d.openRegular(relPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	var st unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+		return nil, fmt.Errorf("fstat %s in %s: %w", relPath, d.path, err)
+	}
+	if st.Size > maxBytes {
+		return nil, fmt.Errorf("%s in %s exceeds %d bytes", relPath, d.path, maxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading %s in %s: %w", relPath, d.path, err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%s in %s exceeds %d bytes", relPath, d.path, maxBytes)
+	}
+	return data, nil
+}
+
+// isEmpty reports whether the data directory holds no installation state.
+// A regular launcher-status.json written by a prior refused start of the
+// launcher itself is tolerated so an operator can set VARLATCH_RELEASES_ADOPT=new
+// after seeing a refusal; any other entry (including a symlink or directory at
+// launcher-status.json) makes the directory non-empty.
+func (d *dataDirHandle) isEmpty() (bool, error) {
+	how := &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_BENEATH,
+	}
+	scanFD, err := unix.Openat2(d.fd, ".", how)
+	if err != nil {
+		return false, fmt.Errorf("scanning data directory %s: %w", d.path, err)
+	}
+	f := os.NewFile(uintptr(scanFD), d.path)
+	defer f.Close()
+
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return false, fmt.Errorf("reading data directory %s: %w", d.path, err)
+	}
+	for _, name := range names {
+		if name == launcherchan.StatusFile {
+			var st unix.Stat_t
+			if err := unix.Fstatat(d.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				return false, fmt.Errorf("stat %s in %s: %w", name, d.path, err)
+			}
+			if st.Mode&unix.S_IFMT == unix.S_IFREG {
+				continue
+			}
+		}
+		return false, nil
+	}
+	return true, nil
+}
+
+// writeStatusAtomic writes launcher-status.json into the data directory using
+// O_CREAT|O_EXCL under a random name followed by renameat so a planted symlink
+// is replaced and never followed.
+func (d *dataDirHandle) writeStatusAtomic(data []byte) error {
+	var rnd [16]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return fmt.Errorf("generating random status filename: %w", err)
+	}
+	tmpName := ".launcher-status." + hex.EncodeToString(rnd[:]) + ".tmp"
+	how := &unix.OpenHow{
+		Flags:   unix.O_WRONLY | unix.O_CREAT | unix.O_EXCL | unix.O_CLOEXEC,
+		Mode:    0o644,
+		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
+	}
+	fd, err := unix.Openat2(d.fd, tmpName, how)
+	if err != nil {
+		return fmt.Errorf("creating temp status file in %s: %w", d.path, err)
+	}
+	f := os.NewFile(uintptr(fd), tmpName)
+	cleanup := func() {
+		_ = unix.Unlinkat(d.fd, tmpName, 0)
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		cleanup()
+		return fmt.Errorf("writing temp status file: %w", err)
+	}
+	if err := f.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
+		_ = f.Close()
+		cleanup()
+		return fmt.Errorf("syncing temp status file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		cleanup()
+		return fmt.Errorf("closing temp status file: %w", err)
+	}
+	if err := unix.Renameat(d.fd, tmpName, d.fd, launcherchan.StatusFile); err != nil {
+		cleanup()
+		return fmt.Errorf("renaming %s in %s: %w", launcherchan.StatusFile, d.path, err)
+	}
+	_ = unix.Fsync(d.fd)
+	return nil
+}

@@ -27,6 +27,13 @@ import (
 	"github.com/varlatch/varlatch/go/server/config"
 )
 
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == sandboxSubcommand {
+		os.Exit(runSandboxStub(os.Args[2:], os.Stderr))
+	}
+	os.Exit(m.Run())
+}
+
 func sampleManifest(version string) []byte {
 	return []byte(fmt.Sprintf(`{
   "manifestVersion": 2,
@@ -60,13 +67,25 @@ func shortTempDir(t *testing.T) string {
 func makeSeedFixture(t *testing.T, version string, signed bool, varlatchdBytes, varlatchBytes []byte) seedFixture {
 	t.Helper()
 	rootDir := shortTempDir(t)
-	seedDir := filepath.Join(rootDir, "seed")
+	optDir := filepath.Join(rootDir, "opt")
+	seedDir := filepath.Join(optDir, "seed")
 	runtimeDir := filepath.Join(rootDir, "runtime")
-	if err := os.MkdirAll(seedDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
-		t.Fatal(err)
+	dataDir := filepath.Join(rootDir, "data")
+	confDir := filepath.Join(rootDir, "conf")
+	keysDir := filepath.Join(rootDir, "keys")
+	for _, d := range []struct {
+		p string
+		m os.FileMode
+	}{
+		{seedDir, 0o755},
+		{runtimeDir, 0o700},
+		{dataDir, 0o700},
+		{confDir, 0o755},
+		{keysDir, 0o700},
+	} {
+		if err := os.MkdirAll(d.p, d.m); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if varlatchdBytes == nil {
 		varlatchdBytes = []byte("#!/bin/sh\nexit 0\n")
@@ -94,7 +113,7 @@ func makeSeedFixture(t *testing.T, version string, signed bool, varlatchdBytes, 
 	seedSums := releasetest.SeedSums(version, files)
 	write(filepath.Join(seedDir, "SEED-SHA256SUMS"), seedSums, 0o444)
 
-	trustedPath := filepath.Join(rootDir, "trusted_root.json")
+	trustedPath := filepath.Join(optDir, "trusted_root.json")
 	var sig *releasetest.Sigstore
 	if signed {
 		sig = releasetest.New()
@@ -107,12 +126,17 @@ func makeSeedFixture(t *testing.T, version string, signed bool, varlatchdBytes, 
 
 	return seedFixture{
 		paths: Paths{
-			SeedDir:     seedDir,
-			TrustedRoot: trustedPath,
-			RuntimeDir:  runtimeDir,
-			ConfPath:    filepath.Join(rootDir, "varlatchd.conf"),
-			Arch:        arch,
-			StopGrace:   300 * time.Millisecond,
+			SeedDir:       seedDir,
+			OptDir:        optDir,
+			TrustedRoot:   trustedPath,
+			RuntimeDir:    runtimeDir,
+			DataDir:       dataDir,
+			ConfDir:       confDir,
+			KeysDir:       keysDir,
+			ConfPath:      filepath.Join(confDir, "varlatchd.conf"),
+			Arch:          arch,
+			StopGrace:     300 * time.Millisecond,
+			ExitOnRefusal: true,
 		},
 		sigstore: sig,
 		version:  version,
@@ -235,7 +259,7 @@ func TestVerifySeedRefusals(t *testing.T) {
 func TestReleasesModeHandling(t *testing.T) {
 	dir := t.TempDir()
 	// Absent file -> pinned.
-	mode, err := checkReleasesMode(filepath.Join(dir, "missing.conf"))
+	mode, err := loadReleasesMode(filepath.Join(dir, "missing.conf"))
 	if err != nil || mode != config.ReleasesPinned {
 		t.Fatalf("missing conf: got %q %v, want pinned", mode, err)
 	}
@@ -248,25 +272,25 @@ func TestReleasesModeHandling(t *testing.T) {
 		return p
 	}
 	// Key absent -> pinned.
-	if mode, err := checkReleasesMode(writeConf("absent.conf", "listen = 0.0.0.0:8686\n")); err != nil || mode != config.ReleasesPinned {
+	if mode, err := loadReleasesMode(writeConf("absent.conf", "listen = 0.0.0.0:8686\n")); err != nil || mode != config.ReleasesPinned {
 		t.Fatalf("absent key: got %q %v", mode, err)
 	}
 	// Key pinned -> pinned.
-	if mode, err := checkReleasesMode(writeConf("pinned.conf", "releases = pinned\n")); err != nil || mode != config.ReleasesPinned {
+	if mode, err := loadReleasesMode(writeConf("pinned.conf", "releases = pinned\n")); err != nil || mode != config.ReleasesPinned {
 		t.Fatalf("pinned: got %q %v", mode, err)
 	}
-	// Key managed -> clear refusal.
-	if _, err := checkReleasesMode(writeConf("managed.conf", "releases = managed\n")); err == nil || !strings.Contains(err.Error(), "not supported by this launcher yet") {
-		t.Fatalf("managed: got %v, want clear refusal", err)
+	// Key managed -> managed.
+	if mode, err := loadReleasesMode(writeConf("managed.conf", "releases = managed\n")); err != nil || mode != config.ReleasesManaged {
+		t.Fatalf("managed: got %q %v, want managed", mode, err)
 	}
 	// Garbage -> refused.
-	if _, err := checkReleasesMode(writeConf("garbage.conf", "releases = yolo\n")); err == nil {
+	if _, err := loadReleasesMode(writeConf("garbage.conf", "releases = yolo\n")); err == nil {
 		t.Fatal("garbage releases mode accepted")
 	}
 
-	// Managed mode is refused on serve, admin one-off, and shims alike.
+	// Garbage mode is refused on serve, admin one-off, and shims alike.
 	fx := makeSeedFixture(t, "0.60.0", false, nil, nil)
-	fx.paths.ConfPath = writeConf("managed-all.conf", "releases = managed\n")
+	fx.paths.ConfPath = writeConf("garbage-all.conf", "releases = yolo\n")
 	for _, argv := range [][]string{
 		{"/opt/varlatch/launcher", "serve"},
 		{"/opt/varlatch/launcher", "admin", "status"},
@@ -274,13 +298,13 @@ func TestReleasesModeHandling(t *testing.T) {
 		{"/opt/varlatch/varlatch", "--version"},
 	} {
 		var out, errBuf bytes.Buffer
-		if code := run(argv, fx.paths, &out, &errBuf); code != exitConfig || !strings.Contains(errBuf.String(), "not supported by this launcher yet") {
-			t.Errorf("argv=%v with releases=managed: exit=%d stderr=%q", argv, code, errBuf.String())
+		if code := run(argv, fx.paths, &out, &errBuf); code != exitConfig {
+			t.Errorf("argv=%v with releases=yolo: exit=%d stderr=%q", argv, code, errBuf.String())
 		}
 	}
 }
 
-func TestRecordPresentRefuses(t *testing.T) {
+func TestUnusableRecordRefuses(t *testing.T) {
 	fx := makeSeedFixture(t, "0.60.0", false, nil, nil)
 	recordPath := filepath.Join(fx.paths.RuntimeDir, "record.json")
 	if err := os.WriteFile(recordPath, []byte(`{"current":{"version":"0.60.0"}}`), 0o600); err != nil {
@@ -290,22 +314,19 @@ func TestRecordPresentRefuses(t *testing.T) {
 	var out, errBuf bytes.Buffer
 	code := run([]string{"/opt/varlatch/launcher", "serve"}, fx.paths, &out, &errBuf)
 	if code != exitConfig {
-		t.Fatalf("serve with record.json: exit %d, want %d (stderr=%q)", code, exitConfig, errBuf.String())
-	}
-	if !strings.Contains(errBuf.String(), "record.json") {
-		t.Fatalf("stderr did not name record.json: %q", errBuf.String())
+		t.Fatalf("serve with unusable record.json: exit %d, want %d (stderr=%q)", code, exitConfig, errBuf.String())
 	}
 
-	// Shims must also refuse next to a record.
+	// Shims must also refuse next to an unusable record.
 	errBuf.Reset()
 	code = run([]string{"/opt/varlatch/varlatchd", "--version"}, fx.paths, &out, &errBuf)
-	if code != exitConfig || !strings.Contains(errBuf.String(), "record.json") {
-		t.Fatalf("varlatchd shim with record.json: exit %d stderr=%q", code, errBuf.String())
+	if code != exitConfig {
+		t.Fatalf("varlatchd shim with unusable record.json: exit %d stderr=%q", code, errBuf.String())
 	}
 	errBuf.Reset()
 	code = run([]string{"/opt/varlatch/varlatch", "--version"}, fx.paths, &out, &errBuf)
-	if code != exitConfig || !strings.Contains(errBuf.String(), "record.json") {
-		t.Fatalf("varlatch shim with record.json: exit %d stderr=%q", code, errBuf.String())
+	if code != exitConfig {
+		t.Fatalf("varlatch shim with unusable record.json: exit %d stderr=%q", code, errBuf.String())
 	}
 }
 
@@ -387,7 +408,7 @@ func TestHealthServerAndSubcommand(t *testing.T) {
 				Signed:          false,
 				Unsigned:        true,
 				SeedVersion:     "0.0.0-test.1",
-			})
+			}, nil)
 			if err != nil {
 				t.Fatalf("startHealthServer: %v", err)
 			}
@@ -485,6 +506,7 @@ func main() {
 		// so the grandchild is orphaned and reparented to the subreaper (launcher).
 		exe, _ := os.Executable()
 		cmd := exec.Command(exe)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		cmd.Env = append(os.Environ(), "FAKE_CHILD_MODE=zombie-middle")
 		if err := cmd.Start(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -503,6 +525,7 @@ func main() {
 	case "zombie-middle":
 		exe, _ := os.Executable()
 		cmd := exec.Command(exe)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		cmd.Env = append(os.Environ(), "FAKE_CHILD_MODE=zombie-grandchild")
 		if err := cmd.Start(); err != nil {
 			os.Exit(3)
@@ -576,12 +599,17 @@ func TestLauncherHelperSubprocess(t *testing.T) {
 	grace, _ := time.ParseDuration(os.Getenv("VARLATCH_HELPER_GRACE"))
 	paths := Paths{
 		SeedDir:              os.Getenv("VARLATCH_HELPER_SEED"),
+		OptDir:               os.Getenv("VARLATCH_HELPER_OPT"),
 		TrustedRoot:          os.Getenv("VARLATCH_HELPER_TRUSTED"),
 		RuntimeDir:           os.Getenv("VARLATCH_HELPER_RUNTIME"),
+		DataDir:              os.Getenv("VARLATCH_HELPER_DATA"),
+		ConfDir:              os.Getenv("VARLATCH_HELPER_CONF_DIR"),
+		KeysDir:              os.Getenv("VARLATCH_HELPER_KEYS"),
 		ConfPath:             os.Getenv("VARLATCH_HELPER_CONF"),
 		Arch:                 runtime.GOARCH,
 		StopGrace:            grace,
 		HealthSocketOverride: os.Getenv("VARLATCH_HELPER_HEALTH_SOCK"),
+		ExitOnRefusal:        os.Getenv("VARLATCH_HELPER_EXIT_REFUSAL") == "1",
 	}
 	var argv []string
 	if err := json.Unmarshal([]byte(os.Getenv("VARLATCH_HELPER_ARGV")), &argv); err != nil {
@@ -605,8 +633,12 @@ func startHelper(t *testing.T, fx seedFixture, argv []string, extraEnv ...string
 	cmd.Env = append(os.Environ(),
 		"VARLATCH_LAUNCHER_HELPER=1",
 		"VARLATCH_HELPER_SEED="+fx.paths.SeedDir,
+		"VARLATCH_HELPER_OPT="+fx.paths.OptDir,
 		"VARLATCH_HELPER_TRUSTED="+fx.paths.TrustedRoot,
 		"VARLATCH_HELPER_RUNTIME="+fx.paths.RuntimeDir,
+		"VARLATCH_HELPER_DATA="+fx.paths.DataDir,
+		"VARLATCH_HELPER_CONF_DIR="+fx.paths.ConfDir,
+		"VARLATCH_HELPER_KEYS="+fx.paths.KeysDir,
 		"VARLATCH_HELPER_CONF="+fx.paths.ConfPath,
 		"VARLATCH_HELPER_GRACE="+fx.paths.StopGrace.String(),
 		"VARLATCH_HELPER_HEALTH_SOCK="+fx.paths.HealthSocketOverride,
@@ -657,9 +689,8 @@ func TestProcessSupervision(t *testing.T) {
 
 	t.Run("SIGTERM is forwarded and health reports serving", func(t *testing.T) {
 		fx := makeSeedFixture(t, "0.60.0", true, fakeBin, fakeBin)
-		work := t.TempDir()
-		readyFile := filepath.Join(work, "ready")
-		sigFile := filepath.Join(work, "sig")
+		readyFile := filepath.Join(fx.paths.DataDir, "ready")
+		sigFile := filepath.Join(fx.paths.DataDir, "sig")
 		cmd := startHelper(t, fx, []string{"/opt/varlatch/launcher", "serve"},
 			"FAKE_CHILD_MODE=catch-term",
 			"FAKE_READY_FILE="+readyFile,
@@ -691,8 +722,7 @@ func TestProcessSupervision(t *testing.T) {
 	t.Run("SIGKILL comes after grace period", func(t *testing.T) {
 		fx := makeSeedFixture(t, "0.60.0", false, fakeBin, fakeBin)
 		fx.paths.StopGrace = 250 * time.Millisecond
-		work := t.TempDir()
-		readyFile := filepath.Join(work, "ready")
+		readyFile := filepath.Join(fx.paths.DataDir, "ready")
 		cmd := startHelper(t, fx, []string{"/opt/varlatch/launcher", "serve"},
 			"FAKE_CHILD_MODE=ignore-term",
 			"FAKE_READY_FILE="+readyFile,
@@ -719,10 +749,9 @@ func TestProcessSupervision(t *testing.T) {
 
 	t.Run("zombies are reaped", func(t *testing.T) {
 		fx := makeSeedFixture(t, "0.60.0", false, fakeBin, fakeBin)
-		work := t.TempDir()
-		readyFile := filepath.Join(work, "ready")
-		doneFile := filepath.Join(work, "done")
-		gcPIDFile := filepath.Join(work, "gc.pid")
+		readyFile := filepath.Join(fx.paths.DataDir, "ready")
+		doneFile := filepath.Join(fx.paths.DataDir, "done")
+		gcPIDFile := filepath.Join(fx.paths.DataDir, "gc.pid")
 
 		cmd := startHelper(t, fx, []string{"/opt/varlatch/launcher", "serve"},
 			"VARLATCH_HELPER_SUBREAPER=1",

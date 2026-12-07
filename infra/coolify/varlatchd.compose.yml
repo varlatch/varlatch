@@ -8,11 +8,10 @@
 # it stops before anything starts, naming the variable.
 # VARLATCH_IMAGE_REGISTRY is optional and defaults to ghcr.io/varlatch.
 #
-# The image is distroless (gcr.io/distroless/static-debian13) and has no
-# shell, curl, or HTTP probe subcommand, so no container healthcheck is
-# defined here. Verify readiness externally at GET /readyz (this also
-# avoids marking the container unhealthy while it starts isolated behind
-# a migration barrier).
+# The image carries a built-in container healthcheck (/opt/varlatch/launcher
+# health), so no override is defined here. Verify external readiness at
+# GET /readyz (this also avoids marking the service ready while it starts
+# isolated behind a maintenance or restore gate).
 #
 # Tailnet support runs in-process via tsnet with its state stored under
 # /var/lib/varlatch/tailnet; no Tailscale sidecar, /dev/net/tun device,
@@ -24,6 +23,13 @@
 # varlatchd.conf. Keys never go in Coolify environment variables: mount
 # them as files under /keys (varlatchd refuses to start with exit 78 if
 # a key or key variable name is in its environment).
+#
+# The named volume `varlatch-runtime` holds the launcher's record, floor,
+# and verified releases (/var/lib/varlatch-runtime, ADR-0076). It persists
+# across Coolify restarts and redeploys; deleting the Coolify resource with
+# its default option removes the named volume (resetting the floor and
+# release history and requiring explicit adoption with
+# VARLATCH_RELEASES_ADOPT=seed).
 
 services:
   varlatchd:
@@ -39,17 +45,28 @@ services:
     # default, 10 seconds, would cut that short. The same as the systemd
     # unit's TimeoutStopSec.
     stop_grace_period: 30s
+    # One-shot launcher operator controls (ADR-0076 Decision 2 & 9), passed
+    # through explicitly (empty by default) so Coolify exposes them as fields.
+    # Keys never go here.
+    environment:
+      VARLATCH_RELEASES_ADOPT: ${VARLATCH_RELEASES_ADOPT:-}
+      VARLATCH_RELEASES_PRERELEASE: ${VARLATCH_RELEASES_PRERELEASE:-}
     volumes:
       # Coolify mounts the default paths, whatever the variables below are set
       # to (README.md); they are for plain Docker Compose.
       #
-      # Writable data directory, the only one (no tmpfs is needed): SQLite
-      # database and its temporary files, local backups, control socket,
-      # ACME cache, and in-process tsnet tailnet state. Owned by
-      # 65532:65532 (mode 0700).
+      # Writable data directory (no tmpfs is needed): SQLite database and its
+      # temporary files, local backups, control socket, ACME cache, and
+      # in-process tsnet tailnet state. Owned by 65532:65532 (mode 0700).
       - ${VARLATCH_DATA_DIR:-/srv/varlatch/data}:/var/lib/varlatch
+      # Launcher runtime volume (ADR-0076): separate named volume owned by
+      # 65532:65532 (mode 0700), out of varlatchd's write reach under Landlock.
+      - varlatch-runtime:/var/lib/varlatch-runtime
       # Keys directory (Root KEK, Backup Encryption Key, optional initial
       # tailnet auth key), read-only. Owned by 65532:65532.
       - ${VARLATCH_KEYS_DIR:-/srv/varlatch/keys}:/keys:ro
       # Configuration file, read-only. Readable by 65532:65532.
       - ${VARLATCH_CONFIG_FILE:-/srv/varlatch/varlatchd.conf}:/etc/varlatch/varlatchd.conf:ro
+
+volumes:
+  varlatch-runtime:

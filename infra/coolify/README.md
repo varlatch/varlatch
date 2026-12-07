@@ -356,6 +356,24 @@ pins the published image by digest using Coolify environment variables.
    - `VARLATCH_IMAGE_REGISTRY` (optional, default `ghcr.io/varlatch`): override
      only when pulling from another registry (for example, a lab rehearsal
      registry).
+   - `VARLATCH_RELEASES_ADOPT` (optional, default empty): one-shot adoption
+     control when `releases = managed` is set in `varlatchd.conf` and no record
+     exists yet in the `varlatch-runtime` volume (`new` for a fresh empty data
+     directory, `seed` for an existing database or after losing the runtime
+     volume). Remove it after startup once the record is written.
+   - `VARLATCH_RELEASES_PRERELEASE` (optional, default empty): set to `1` to
+     allow prerelease versions in `managed` mode.
+
+   **Runtime volume (`varlatch-runtime`):** `varlatchd.compose.yml` mounts a
+   Docker named volume `varlatch-runtime` at `/var/lib/varlatch-runtime` for
+   the launcher's record, security floor, and verified releases (ADR-0076).
+   Docker populates it from the image's empty directory (`65532:65532`, mode
+   `0700`), and it persists across Coolify restarts and redeploys.
+   **Warning:** Coolify's default resource deletion removes named volumes
+   (including `varlatch-runtime`). Losing the runtime volume resets the
+   recorded floor and release history to the deployed image's seed; the next
+   start in `managed` mode refuses to start until you explicitly adopt again
+   with `VARLATCH_RELEASES_ADOPT=seed`.
 
    **The host paths are `/srv/varlatch/data`, `/srv/varlatch/keys` and
    `/srv/varlatch/varlatchd.conf`, and cannot be changed in Coolify.** The
@@ -426,7 +444,9 @@ root on the host.
    docker run -d --name varlatchd --network <the proxy's network> \
      --restart unless-stopped --read-only --cap-drop ALL \
      --security-opt no-new-privileges --stop-timeout 30 \
-     -v /srv/varlatch/data:/var/lib/varlatch -v /srv/varlatch/keys:/keys:ro \
+     -v /srv/varlatch/data:/var/lib/varlatch \
+     -v varlatch-runtime:/var/lib/varlatch-runtime \
+     -v /srv/varlatch/keys:/keys:ro \
      -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
      ghcr.io/varlatch/varlatchd@sha256:<the release's digest>
    ```

@@ -8,9 +8,12 @@
  *     default and custom VARLATCH_IMAGE_REGISTRY, user 65532:65532, read-only
  *     root filesystem, unless-stopped restart policy, a 30 s stop grace period
  *     (as the systemd unit's TimeoutStopSec), no published host ports,
- *     no container healthcheck (distroless), no environment block, and the
- *     three bind mounts `varlatch migrate` expects (/var/lib/varlatch, /keys,
- *     /etc/varlatch/varlatchd.conf);
+ *     no container healthcheck (the image defines its own), only the allowed
+ *     one-shot launcher environment variables (VARLATCH_RELEASES_ADOPT and
+ *     VARLATCH_RELEASES_PRERELEASE, empty by default), the three bind mounts
+ *     `varlatch migrate` expects (/var/lib/varlatch, /keys,
+ *     /etc/varlatch/varlatchd.conf), and the named runtime volume
+ *     (varlatch-runtime -> /var/lib/varlatch-runtime);
  *   - custom VARLATCH_DATA_DIR, VARLATCH_KEYS_DIR and VARLATCH_CONFIG_FILE
  *     override the three host bind paths;
  *   - `docker compose config` fails when VARLATCH_VARLATCHD_DIGEST is unset or
@@ -71,26 +74,38 @@ for (const registry of [undefined, "registry.pins.test/fork"]) {
   if (svc.stop_grace_period !== "30s") problems.push(`${FILE}: stop_grace_period is ${svc.stop_grace_period}, expected 30s (varlatchd's stop takes up to 20 s; Docker's default is 10 s)`);
   if ((svc.ports ?? []).length > 0) problems.push(`${FILE}: must not publish host ports by default`);
   if (svc.healthcheck) problems.push(`${FILE}: distroless image must omit container healthcheck`);
-  if (svc.environment && Object.keys(svc.environment).length > 0) {
-    problems.push(`${FILE}: varlatchd must not set environment variables in the compose file`);
+  const expectedEnv = ["VARLATCH_RELEASES_ADOPT", "VARLATCH_RELEASES_PRERELEASE"];
+  const envKeys = Object.keys(svc.environment ?? {}).sort();
+  if (JSON.stringify(envKeys) !== JSON.stringify(expectedEnv)) {
+    problems.push(`${FILE}: environment keys are [${envKeys.join(", ")}], expected [${expectedEnv.join(", ")}]`);
+  } else {
+    for (const k of expectedEnv) {
+      if ((svc.environment[k] ?? "") !== "") {
+        problems.push(`${FILE}: ${k} must default to empty, got ${JSON.stringify(svc.environment[k])}`);
+      }
+    }
   }
 
-  const mounts = (svc.volumes ?? []).map((v) => ({ source: v.source, target: v.target, read_only: Boolean(v.read_only) }));
+  const mounts = (svc.volumes ?? []).map((v) => ({ type: v.type, source: v.source, target: v.target, read_only: Boolean(v.read_only) }));
   const expectedMounts = [
-    { source: "/srv/varlatch/data", target: "/var/lib/varlatch", read_only: false },
-    { source: "/srv/varlatch/keys", target: "/keys", read_only: true },
-    { source: "/srv/varlatch/varlatchd.conf", target: "/etc/varlatch/varlatchd.conf", read_only: true },
+    { type: "bind", source: "/srv/varlatch/data", target: "/var/lib/varlatch", read_only: false },
+    { type: "volume", source: "varlatch-runtime", target: "/var/lib/varlatch-runtime", read_only: false },
+    { type: "bind", source: "/srv/varlatch/keys", target: "/keys", read_only: true },
+    { type: "bind", source: "/srv/varlatch/varlatchd.conf", target: "/etc/varlatch/varlatchd.conf", read_only: true },
   ];
   for (const want of expectedMounts) {
     const found = mounts.find((m) => m.target === want.target);
     if (!found) {
-      problems.push(`${FILE}: missing bind mount for ${want.target}`);
-    } else if (found.source !== want.source || found.read_only !== want.read_only) {
-      problems.push(`${FILE}: mount ${want.target} is ${found.source} (ro=${found.read_only}), expected ${want.source} (ro=${want.read_only})`);
+      problems.push(`${FILE}: missing mount for ${want.target}`);
+    } else if (found.type !== want.type || found.source !== want.source || found.read_only !== want.read_only) {
+      problems.push(`${FILE}: mount ${want.target} is ${found.type}:${found.source} (ro=${found.read_only}), expected ${want.type}:${want.source} (ro=${want.read_only})`);
     }
   }
   if (mounts.length !== expectedMounts.length) {
     problems.push(`${FILE}: has ${mounts.length} mounts, expected ${expectedMounts.length}`);
+  }
+  if (!Object.prototype.hasOwnProperty.call(cfg.volumes ?? {}, "varlatch-runtime")) {
+    problems.push(`${FILE}: missing top-level named volume varlatch-runtime`);
   }
 }
 
@@ -151,6 +166,9 @@ for (const token of [
   "VARLATCH_DATA_DIR",
   "VARLATCH_KEYS_DIR",
   "VARLATCH_CONFIG_FILE",
+  "VARLATCH_RELEASES_ADOPT",
+  "VARLATCH_RELEASES_PRERELEASE",
+  "varlatch-runtime",
 ]) {
   if (!readme.includes(token)) problems.push(`infra/coolify/README.md does not name ${token}`);
 }

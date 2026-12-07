@@ -172,6 +172,8 @@ type hooks struct {
 	// kekEngine observes or instruments the daemon's rotation engine (tests:
 	// deterministic crash points at each step of ADR-0066 1b).
 	kekEngine func(*kek.Engine)
+	// launcherConn overrides VARLATCH_LAUNCHER_FD for tests.
+	launcherConn net.Conn
 }
 
 // productionStorage is the storage engine's options for serving: the
@@ -230,6 +232,13 @@ func serve(opts Options, h *hooks) int {
 	upgrading, err := upgradeStart(configDir, buildinfo.Version)
 	if err != nil {
 		return fail(ExitConfig, "varlatchd does not start: "+err.Error())
+	}
+	launcherConn, err := openLauncherChannel(h.launcherConn)
+	if err != nil {
+		return fail(ExitConfig, "varlatchd does not start: invalid launcher channel: "+err.Error())
+	}
+	if launcherConn != nil {
+		defer launcherConn.Close()
 	}
 	if st, err := os.Stat(cfg.DataDir); err != nil || !st.IsDir() {
 		return fail(ExitFailure, "the data directory is not there", "dir", cfg.DataDir, "error", err)
@@ -444,6 +453,12 @@ func serve(opts Options, h *hooks) int {
 			// went back to (phase 2).
 			noteJournal(ctx, upgraded, j, cfg.DataDir, buildinfo.Version, inst.ID, log)
 		})
+	} else if launcherConn != nil {
+		// Started by the container launcher with a private channel (ADR-0076
+		// Decision 6 step 9): stay held (503 to all except /healthz, no
+		// background work) until the launcher sends open.
+		admission.HoldForUpgrade()
+		log.Info("started held for container launcher; waiting for open over private channel")
 	} else if inst.ID != "" {
 		// An upgrade done since the last start that this database has not
 		// recorded yet (a start after the upgrade's own, or after a crash).
@@ -951,6 +966,16 @@ func serve(opts Options, h *hooks) int {
 	if tn != nil {
 		go tn.serve(ctx, tailnetHandler, browserHandler)
 	}
+	var launcherStop <-chan struct{}
+	if launcherConn != nil {
+		lc, err := startLauncherChannel(ctx, launcherConn, env, upgrading, log)
+		if err != nil {
+			_ = srv.Close()
+			return fail(ExitFailure, "launcher channel handshake failed", "error", err)
+		}
+		defer lc.Close()
+		launcherStop = lc.StopCh()
+	}
 	if opts.Ready != nil {
 		opts.Ready(ln.Addr())
 	}
@@ -967,6 +992,8 @@ func serve(opts Options, h *hooks) int {
 		return fail(ExitFailure, "the listener stopped", "error", err)
 	case sig := <-signals:
 		log.Info("stopping", "signal", sig.String())
+	case <-launcherStop:
+		log.Info("stopping", "reason", "launcher stop")
 	case <-h.stop:
 		log.Info("stopping", "reason", "the run ended")
 	}
