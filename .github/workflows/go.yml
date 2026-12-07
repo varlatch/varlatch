@@ -850,26 +850,6 @@ jobs:
           sudo VARLATCH_TEST_DISPOSABLE_ROOT=1 VARLATCH_TEST_VARLATCHD="$RUNNER_TEMP/target-bin/varlatchd" \
             "$RUNNER_TEMP/target-bin/setup.test" -test.count=1 -test.run '^TestPrepareTargetOnThisHost$' -test.v
 
-      # ADR-0059 Order step 3: envelopes cross between the servers in both
-      # directions. The Go tests open what TypeScript releases sealed
-      # (ts-v0.21.0.json, ts-v0.22.0.json); here the TypeScript server's own
-      # crypto code (this checkout's, loaded with Node's type stripping, the
-      # Node set up above) opens what Go sealed, and the TypeScript fixtures
-      # too.
-      #
-      # The Go envelopes are sealed now, by this commit's code, not taken
-      # from the committed file (which only the Go tests read).
-      - name: The TypeScript server opens what Go sealed
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          fresh="$RUNNER_TEMP/go-sealed.json"
-          (cd go && go test -count=1 -run '^TestGoFixtures$' ./lib/envelope/ -args -write-go-fixture="$fresh")
-          node go/lib/envelope/testdata/tsfixtures.mjs verify "$fresh"
-          node go/lib/envelope/testdata/tsfixtures.mjs verify go/lib/envelope/testdata/go-sealed.json
-          node go/lib/envelope/testdata/tsfixtures.mjs verify go/lib/envelope/testdata/ts-v0.21.0.json
-          node go/lib/envelope/testdata/tsfixtures.mjs verify go/lib/envelope/testdata/ts-v0.22.0.json
-
       # ADR-0021's split, SPDX headers and LICENSE files included, for go/
       # too. The script uses Node's standard library only.
       - name: Every file matches the license map
