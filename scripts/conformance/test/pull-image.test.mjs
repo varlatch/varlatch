@@ -252,7 +252,7 @@ test("the conformance targets' object store pulls its image so, and says why it 
 });
 
 test("CI pulls the MinIO image its tests start", () => {
-  for (const file of [".github/actions/minio-image/action.yml", ".github/workflows/go.yml", "services/varlatchd/test/audit-export.test.ts"]) {
+  for (const file of [".github/actions/minio-image/action.yml", ".github/workflows/go.yml"]) {
     const named = readFileSync(join(REPO, file), "utf8").match(/cgr\.dev\/chainguard\/minio@sha256:[0-9a-f]{64}/g) ?? [];
     assert.deepEqual([...new Set(named)], [OBJECT_STORE_IMAGE], file);
   }

@@ -208,13 +208,12 @@ jobs:
           if [ "$HOSTED" = true ]; then workers=$(( $(nproc) - 1 )); fi
           echo "$(nproc) CPUs: ${workers} test workers."
           if [ "$TESTS" != affected ]; then
-            pnpm -r --workspace-concurrency=1 --filter '!@varlatch/varlatchd' test --maxWorkers="$workers"
+            pnpm -r --workspace-concurrency=1 test --maxWorkers="$workers"
             exit 0
           fi
           packages=$(scripts/ci-changes.sh affected "$BASE")
-          packages=$(grep -vx '@varlatch/varlatchd' <<< "$packages" || true)
           if [ -z "$packages" ]; then
-            echo "No package other than the server changed: no package tests to run here."
+            echo "No workspace package changed: no package tests to run here."
             exit 0
           fi
           filters=()

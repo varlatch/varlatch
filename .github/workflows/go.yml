@@ -44,9 +44,6 @@ on:
     paths:
       - "go/**"
       - ".github/workflows/go.yml"
-      - "services/varlatchd/src/crypto/**"
-      - "services/varlatchd/src/auth/jwt.ts"
-      - "services/varlatchd/src/config.ts"
       - "packages/contract/src/canonical.ts"
       # go/lib/contract runs the package's shared vectors (step 4.1b).
       - "packages/contract/src/**"
@@ -69,13 +66,6 @@ on:
       # Which suites each go-binary shard runs.
       - "scripts/conformance/shard.mjs"
       - "scripts/conformance/shard-weights.json"
-      - "services/varlatchd/test/go-values-fixture.test.ts"
-      - "services/varlatchd/test/go-webhooks-fixture.test.ts"
-      - "services/varlatchd/test/go-fixture-kit.ts"
-      - "services/varlatchd/test/go-audit-export-fixture.test.ts"
-      - "services/varlatchd/test/go-audit-export-worker-fixture.test.ts"
-      - "services/varlatchd/test/helpers/audit-export-fake.ts"
-      - "services/varlatchd/test/go-backup-vectors.test.ts"
       - "packages/backup/src/**"
       # The Go CLI's tests read these, from outside go/: the skill files it
       # embeds (skillfiles.gen.go, go generate) and the TypeScript CLI's
@@ -100,8 +90,6 @@ on:
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - "package.json"
-      - "services/*/package.json"
-      - "convex/package.json"
       - ".npmrc"
       - ".pnpmfile.cjs"
       - "tsconfig.base.json"
@@ -110,12 +98,6 @@ on:
       - "packages/**"
       - "scripts/conformance/**"
       - "scripts/ci-e2e.sh"
-      - "services/varlatchd/scripts/e2e-*.mjs"
-      - "services/varlatchd/src/**"
-      - "services/varlatchd/test/go-*"
-      - "services/varlatchd/test/helpers/**"
-      - "services/varlatchd/vitest.config.ts"
-      - "services/varlatchd/tsconfig.json"
       - "scripts/ci-shell.sh"
       - "scripts/redact-output.mjs"
       - "scripts/redact-tokens.mjs"
@@ -172,9 +154,6 @@ jobs:
           PATTERNS: |
             go/*
             .github/workflows/go.yml
-            services/varlatchd/src/crypto/*
-            services/varlatchd/src/auth/jwt.ts
-            services/varlatchd/src/config.ts
             packages/contract/src/canonical.ts
             packages/contract/src/*
             packages/contract/test/vectors/*
@@ -193,13 +172,6 @@ jobs:
             scripts/conformance/targets/capabilities.json
             scripts/conformance/shard.mjs
             scripts/conformance/shard-weights.json
-            services/varlatchd/test/go-values-fixture.test.ts
-            services/varlatchd/test/go-webhooks-fixture.test.ts
-            services/varlatchd/test/go-fixture-kit.ts
-            services/varlatchd/test/go-audit-export-fixture.test.ts
-            services/varlatchd/test/go-audit-export-worker-fixture.test.ts
-            services/varlatchd/test/helpers/audit-export-fake.ts
-            services/varlatchd/test/go-backup-vectors.test.ts
             packages/backup/src/*
             apps/cli/skill/*
             apps/cli/src/agents/skillFiles.generated.ts
@@ -287,8 +259,6 @@ jobs:
             pnpm-lock.yaml
             pnpm-workspace.yaml
             package.json
-            services/*/package.json
-            convex/package.json
             .npmrc
             .pnpmfile.cjs
             tsconfig.base.json
@@ -297,12 +267,6 @@ jobs:
             packages/*
             scripts/conformance/*
             scripts/ci-e2e.sh
-            services/varlatchd/scripts/e2e-*.mjs
-            services/varlatchd/src/*
-            services/varlatchd/test/go-*
-            services/varlatchd/test/helpers/*
-            services/varlatchd/vitest.config.ts
-            services/varlatchd/tsconfig.json
             scripts/ci-shell.sh
             scripts/redact-output.mjs
             scripts/redact-tokens.mjs
@@ -694,32 +658,6 @@ jobs:
             VARLATCH_TEST_S3_READ_KEY="$rd_key" VARLATCH_TEST_S3_READ_SECRET="$rd_secret" VARLATCH_REQUIRE_S3=1 \
             go test -count=1 -v -run '^TestVerifyRemoteAgainstMinIO$' ./server/backups | tee "$RUNNER_TEMP/remote-keys.log"
           grep -q -- '--- PASS: TestVerifyRemoteAgainstMinIO' "$RUNNER_TEMP/remote-keys.log"
-
-      # Public HTTPS (ADR-0059 step 6, slice 6.3a) against Pebble, Let's
-      # Encrypt's test CA, in containers on the runner's network, pinned by
-      # digest: issuance over HTTP-01 and over TLS-ALPN-01, renewal before
-      # expiry (45-second certificates), a failed challenge reported and
-      # retried with backoff, the store's modes, a restart serving the
-      # stored certificate, and varlatchd serving HTTPS with nothing before
-      # ADR-0059 Order step 3: envelopes cross between the servers in both
-      # directions. The Go tests open what TypeScript releases sealed
-      # (ts-v0.21.0.json, ts-v0.22.0.json); here the TypeScript server's own
-      # crypto code (this checkout's, loaded with Node's type stripping, the
-      # Node set up above) opens what Go sealed, and the TypeScript fixtures
-      # too.
-      #
-      # The Go envelopes are sealed now, by this commit's code, not taken
-      # from the committed file (which only the Go tests read).
-      - name: The TypeScript server opens what Go sealed
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          fresh="$RUNNER_TEMP/go-sealed.json"
-          (cd go && go test -count=1 -run '^TestGoFixtures$' ./lib/envelope/ -args -write-go-fixture="$fresh")
-          node go/lib/envelope/testdata/tsfixtures.mjs verify "$fresh"
-          node go/lib/envelope/testdata/tsfixtures.mjs verify go/lib/envelope/testdata/go-sealed.json
-          node go/lib/envelope/testdata/tsfixtures.mjs verify go/lib/envelope/testdata/ts-v0.21.0.json
-          node go/lib/envelope/testdata/tsfixtures.mjs verify go/lib/envelope/testdata/ts-v0.22.0.json
 
       # ADR-0021's split, SPDX headers and LICENSE files included, for go/
       # too. The script uses Node's standard library only.

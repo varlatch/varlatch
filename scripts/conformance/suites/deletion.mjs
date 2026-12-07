@@ -79,7 +79,7 @@ const ok = (r, what) => {
 };
 
 const suffix = randomBytes(4).toString("hex");
-const ENROLL = fileURLToPath(new URL("../../../services/varlatchd/scripts/e2e-enroll-invitee.mjs", import.meta.url));
+const ENROLL = fileURLToPath(new URL("../../../apps/web/scripts/e2e-enroll-invitee.mjs", import.meta.url));
 
 /** An invitation enrolled in a browser: the new person's short-lived API credential. */
 function enroll(url, name) {

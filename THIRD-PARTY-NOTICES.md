@@ -30,7 +30,7 @@ The release manifest (`varlatch-release.json`) pins each of these by digest.
 | Base image | Used by | License | Contents |
 | --- | --- | --- | --- |
 | `nginx:1.31.9-alpine` | varlatch-web | BSD-2-Clause (nginx) | nginx on Alpine Linux; Alpine packages are under their own licenses |
-| `node:26-slim` | convex-deploy, varlatch-web, varlatchd | MIT (Node.js) | Node.js, whose LICENSE lists the components it bundles, on Debian; Debian packages are under their own licenses |
+| `node:26-slim` | convex-deploy, varlatch-web | MIT (Node.js) | Node.js, whose LICENSE lists the components it bundles, on Debian; Debian packages are under their own licenses |
 
 The convex-deploy image also contains `generate_key` from the Convex
 backend image above, under the same FSL-1.1-Apache-2.0 license.
@@ -46,96 +46,94 @@ what the bundler includes.
 
 | Package | Version | License | Shipped in |
 | --- | --- | --- | --- |
-| @aws-sdk/checksums | 3.1001.0 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/client-s3 | 3.1136.0 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/core | 3.978.0 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/credential-provider-env | 3.972.71 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/credential-provider-http | 3.972.73 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/credential-provider-ini | 3.973.16 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/credential-provider-login | 3.972.78 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/credential-provider-node | 3.972.83 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/credential-provider-process | 3.972.71 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/credential-provider-sso | 3.973.15 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/credential-provider-web-identity | 3.972.77 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/lib-storage | 3.1136.0 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/middleware-sdk-s3 | 3.972.76 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/nested-clients | 3.997.45 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/signature-v4-multi-region | 3.996.46 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/token-providers | 3.1129.0 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/types | 3.974.5 | Apache-2.0 | varlatchd, CLI |
-| @aws-sdk/xml-builder | 3.972.40 | Apache-2.0 | varlatchd, CLI |
-| @aws/lambda-invoke-store | 0.3.0 | Apache-2.0 | varlatchd, CLI |
-| @better-auth/core | 1.7.7 | MIT | varlatchd, dashboard |
-| @better-auth/drizzle-adapter | 1.7.7 | MIT | varlatchd, dashboard |
-| @better-auth/kysely-adapter | 1.7.7 | MIT | varlatchd, dashboard |
-| @better-auth/memory-adapter | 1.7.7 | MIT | varlatchd, dashboard |
-| @better-auth/mongo-adapter | 1.7.7 | MIT | varlatchd, dashboard |
-| @better-auth/passkey | 1.7.7 | MIT | varlatchd, dashboard |
-| @better-auth/prisma-adapter | 1.7.7 | MIT | varlatchd, dashboard |
-| @better-auth/telemetry | 1.7.7 | MIT | varlatchd, dashboard |
-| @better-auth/utils | 0.4.2 | MIT | varlatchd, dashboard |
-| @better-auth/utils | 0.5.0 | MIT | varlatchd, dashboard |
-| @better-fetch/fetch | 1.3.2 | MIT | varlatchd, dashboard |
-| @esbuild/linux-arm64 | 0.27.0 | MIT | convex-deploy |
-| @esbuild/linux-x64 | 0.27.0 | MIT | convex-deploy |
+| @aws-sdk/checksums | 3.1001.0 | Apache-2.0 | CLI |
+| @aws-sdk/client-s3 | 3.1136.0 | Apache-2.0 | CLI |
+| @aws-sdk/core | 3.978.0 | Apache-2.0 | CLI |
+| @aws-sdk/credential-provider-env | 3.972.71 | Apache-2.0 | CLI |
+| @aws-sdk/credential-provider-http | 3.972.73 | Apache-2.0 | CLI |
+| @aws-sdk/credential-provider-ini | 3.973.16 | Apache-2.0 | CLI |
+| @aws-sdk/credential-provider-login | 3.972.78 | Apache-2.0 | CLI |
+| @aws-sdk/credential-provider-node | 3.972.83 | Apache-2.0 | CLI |
+| @aws-sdk/credential-provider-process | 3.972.71 | Apache-2.0 | CLI |
+| @aws-sdk/credential-provider-sso | 3.973.15 | Apache-2.0 | CLI |
+| @aws-sdk/credential-provider-web-identity | 3.972.77 | Apache-2.0 | CLI |
+| @aws-sdk/lib-storage | 3.1136.0 | Apache-2.0 | CLI |
+| @aws-sdk/middleware-sdk-s3 | 3.972.76 | Apache-2.0 | CLI |
+| @aws-sdk/nested-clients | 3.997.45 | Apache-2.0 | CLI |
+| @aws-sdk/signature-v4-multi-region | 3.996.46 | Apache-2.0 | CLI |
+| @aws-sdk/token-providers | 3.1129.0 | Apache-2.0 | CLI |
+| @aws-sdk/types | 3.974.5 | Apache-2.0 | CLI |
+| @aws-sdk/xml-builder | 3.972.40 | Apache-2.0 | CLI |
+| @aws/lambda-invoke-store | 0.3.0 | Apache-2.0 | CLI |
+| @better-auth/core | 1.7.7 | MIT | dashboard |
+| @better-auth/drizzle-adapter | 1.7.7 | MIT | dashboard |
+| @better-auth/kysely-adapter | 1.7.7 | MIT | dashboard |
+| @better-auth/memory-adapter | 1.7.7 | MIT | dashboard |
+| @better-auth/mongo-adapter | 1.7.7 | MIT | dashboard |
+| @better-auth/passkey | 1.7.7 | MIT | dashboard |
+| @better-auth/prisma-adapter | 1.7.7 | MIT | dashboard |
+| @better-auth/telemetry | 1.7.7 | MIT | dashboard |
+| @better-auth/utils | 0.4.2 | MIT | dashboard |
+| @better-auth/utils | 0.5.0 | MIT | dashboard |
+| @better-fetch/fetch | 1.3.2 | MIT | dashboard |
 | @fontsource-variable/inter | 5.3.0 | OFL-1.1 | dashboard |
 | @fontsource-variable/jetbrains-mono | 5.3.0 | OFL-1.1 | dashboard |
-| @hexagon/base64 | 1.1.28 | MIT | varlatchd, dashboard |
-| @hono/node-server | 2.1.6 | MIT | varlatchd, CLI |
-| @levischuck/tiny-cbor | 0.2.11 | MIT | varlatchd, dashboard |
+| @hexagon/base64 | 1.1.28 | MIT | dashboard |
+| @hono/node-server | 2.1.6 | MIT | CLI |
+| @levischuck/tiny-cbor | 0.2.11 | MIT | dashboard |
 | @modelcontextprotocol/sdk | 1.32.2 | MIT | CLI |
-| @noble/ciphers | 2.4.0 | MIT | varlatchd, dashboard |
-| @noble/hashes | 2.4.0 | MIT | varlatchd, dashboard |
-| @opentelemetry/semantic-conventions | 1.43.0 | Apache-2.0 | varlatchd, dashboard |
-| @peculiar/asn1-android | 2.9.4 | MIT | varlatchd, dashboard |
-| @peculiar/asn1-cms | 2.9.4 | MIT | varlatchd, dashboard |
-| @peculiar/asn1-csr | 2.9.4 | MIT | varlatchd, dashboard |
-| @peculiar/asn1-ecc | 2.9.4 | MIT | varlatchd, dashboard |
-| @peculiar/asn1-pfx | 2.9.4 | MIT | varlatchd, dashboard |
-| @peculiar/asn1-pkcs8 | 2.9.4 | MIT | varlatchd, dashboard |
-| @peculiar/asn1-pkcs9 | 2.9.4 | MIT | varlatchd, dashboard |
-| @peculiar/asn1-rsa | 2.9.4 | MIT | varlatchd, dashboard |
-| @peculiar/asn1-schema | 2.9.4 | MIT | varlatchd, dashboard |
-| @peculiar/asn1-x509 | 2.9.4 | MIT | varlatchd, dashboard |
-| @peculiar/asn1-x509-attr | 2.9.4 | MIT | varlatchd, dashboard |
-| @peculiar/utils | 2.0.3 | MIT | varlatchd, dashboard |
-| @peculiar/x509 | 1.14.3 | MIT | varlatchd, dashboard |
-| @simplewebauthn/browser | 13.3.0 | MIT | varlatchd, dashboard |
-| @simplewebauthn/server | 13.3.3 | MIT | varlatchd, dashboard |
-| @smithy/core | 3.34.1 | Apache-2.0 | varlatchd, CLI |
-| @smithy/credential-provider-imds | 4.5.2 | Apache-2.0 | varlatchd, CLI |
-| @smithy/fetch-http-handler | 5.8.0 | Apache-2.0 | varlatchd, CLI |
-| @smithy/node-http-handler | 4.12.1 | Apache-2.0 | varlatchd, CLI |
-| @smithy/signature-v4 | 5.7.3 | Apache-2.0 | varlatchd, CLI |
-| @smithy/types | 4.18.0 | Apache-2.0 | varlatchd, CLI |
-| @standard-schema/spec | 1.1.0 | MIT | varlatchd, dashboard |
+| @noble/ciphers | 2.4.0 | MIT | dashboard |
+| @noble/hashes | 2.4.0 | MIT | dashboard |
+| @opentelemetry/semantic-conventions | 1.43.0 | Apache-2.0 | dashboard |
+| @peculiar/asn1-android | 2.9.4 | MIT | dashboard |
+| @peculiar/asn1-cms | 2.9.4 | MIT | dashboard |
+| @peculiar/asn1-csr | 2.9.4 | MIT | dashboard |
+| @peculiar/asn1-ecc | 2.9.4 | MIT | dashboard |
+| @peculiar/asn1-pfx | 2.9.4 | MIT | dashboard |
+| @peculiar/asn1-pkcs8 | 2.9.4 | MIT | dashboard |
+| @peculiar/asn1-pkcs9 | 2.9.4 | MIT | dashboard |
+| @peculiar/asn1-rsa | 2.9.4 | MIT | dashboard |
+| @peculiar/asn1-schema | 2.9.4 | MIT | dashboard |
+| @peculiar/asn1-x509 | 2.9.4 | MIT | dashboard |
+| @peculiar/asn1-x509-attr | 2.9.4 | MIT | dashboard |
+| @peculiar/utils | 2.0.3 | MIT | dashboard |
+| @peculiar/x509 | 1.14.3 | MIT | dashboard |
+| @simplewebauthn/browser | 13.3.0 | MIT | dashboard |
+| @simplewebauthn/server | 13.3.3 | MIT | dashboard |
+| @smithy/core | 3.34.1 | Apache-2.0 | CLI |
+| @smithy/credential-provider-imds | 4.5.2 | Apache-2.0 | CLI |
+| @smithy/fetch-http-handler | 5.8.0 | Apache-2.0 | CLI |
+| @smithy/node-http-handler | 4.12.1 | Apache-2.0 | CLI |
+| @smithy/signature-v4 | 5.7.3 | Apache-2.0 | CLI |
+| @smithy/types | 4.18.0 | Apache-2.0 | CLI |
+| @standard-schema/spec | 1.1.0 | MIT | dashboard |
 | @tanstack/query-core | 5.87.1 | MIT | dashboard |
 | @tanstack/react-query | 5.87.1 | MIT | dashboard |
 | accepts | 2.0.0 | MIT | CLI |
 | ajv | 8.20.0 | MIT | CLI |
 | ajv-formats | 3.0.1 | MIT | CLI |
-| asn1js | 3.0.10 | BSD-3-Clause | varlatchd, dashboard |
-| base64-js | 1.5.1 | MIT | varlatchd, CLI |
-| better-auth | 1.7.7 | MIT | varlatchd, dashboard |
-| better-call | 1.4.0 | MIT | varlatchd, dashboard |
-| blakejs | 1.2.1 | MIT | varlatchd, CLI |
+| asn1js | 3.0.10 | BSD-3-Clause | dashboard |
+| base64-js | 1.5.1 | MIT | CLI |
+| better-auth | 1.7.7 | MIT | dashboard |
+| better-call | 1.4.0 | MIT | dashboard |
+| blakejs | 1.2.1 | MIT | CLI |
 | body-parser | 2.4.0 | MIT | CLI |
-| bowser | 2.14.1 | MIT | varlatchd, CLI |
-| buffer | 5.6.0 | MIT | varlatchd, CLI |
+| bowser | 2.14.1 | MIT | CLI |
+| buffer | 5.6.0 | MIT | CLI |
 | bytes | 3.1.2 | MIT | CLI |
 | call-bind-apply-helpers | 1.0.2 | MIT | CLI |
 | call-bound | 1.0.4 | MIT | CLI |
 | content-disposition | 1.1.0 | MIT | CLI |
 | content-type | 1.0.5 | MIT | CLI |
 | content-type | 2.1.0 | MIT | CLI |
-| convex | 1.45.0 | Apache-2.0 | dashboard, convex-deploy |
+| convex | 1.45.0 | Apache-2.0 | dashboard |
 | cookie | 0.7.2 | MIT | CLI |
 | cookie | 1.1.1 | MIT | dashboard |
 | cookie-signature | 1.2.2 | MIT | CLI |
 | cors | 2.8.6 | MIT | CLI |
 | cross-spawn | 7.1.2 | MIT | CLI |
 | debug | 4.4.3 | MIT | CLI |
-| defu | 6.1.7 | MIT | varlatchd, dashboard |
+| defu | 6.1.7 | MIT | dashboard |
 | depd | 2.0.0 | MIT | CLI |
 | dunder-proto | 1.0.1 | MIT | CLI |
 | ee-first | 1.1.1 | MIT | CLI |
@@ -143,10 +141,10 @@ what the bundler includes.
 | es-define-property | 1.0.1 | MIT | CLI |
 | es-errors | 1.3.0 | MIT | CLI |
 | es-object-atoms | 1.1.2 | MIT | CLI |
-| esbuild | 0.27.0 | MIT | dashboard, convex-deploy |
+| esbuild | 0.27.0 | MIT | dashboard |
 | escape-html | 1.0.3 | MIT | CLI |
 | etag | 1.8.1 | MIT | CLI |
-| events | 3.3.0 | MIT | varlatchd, CLI |
+| events | 3.3.0 | MIT | CLI |
 | eventsource | 3.0.7 | MIT | CLI |
 | eventsource-parser | 3.1.1 | MIT | CLI |
 | express | 5.2.1 | MIT | CLI |
@@ -162,19 +160,19 @@ what the bundler includes.
 | gopd | 1.2.0 | MIT | CLI |
 | has-symbols | 1.1.0 | MIT | CLI |
 | hasown | 2.0.4 | MIT | CLI |
-| hono | 4.13.16 | MIT | varlatchd, CLI |
+| hono | 4.13.16 | MIT | CLI |
 | http-errors | 2.0.1 | MIT | CLI |
 | iconv-lite | 0.7.3 | MIT | CLI |
-| ieee754 | 1.2.1 | BSD-3-Clause | varlatchd, CLI |
-| inherits | 2.0.4 | ISC | varlatchd, CLI |
+| ieee754 | 1.2.1 | BSD-3-Clause | CLI |
+| inherits | 2.0.4 | ISC | CLI |
 | ip-address | 10.7.4 | MIT | CLI |
 | ipaddr.js | 1.9.1 | MIT | CLI |
 | is-promise | 4.0.0 | MIT | CLI |
 | isexe | 2.0.0 | ISC | CLI |
-| jose | 6.2.12 | MIT | varlatchd, CLI, dashboard |
+| jose | 6.2.12 | MIT | CLI, dashboard |
 | json-schema-traverse | 1.0.0 | MIT | CLI |
 | json-schema-typed | 8.0.2 | BSD-2-Clause | CLI |
-| kysely | 0.29.5 | MIT | varlatchd, dashboard |
+| kysely | 0.29.5 | MIT | dashboard |
 | lucide-react | 0.542.0 | ISC | dashboard |
 | math-intrinsics | 1.1.0 | MIT | CLI |
 | media-typer | 1.1.1 | MIT | CLI |
@@ -182,7 +180,7 @@ what the bundler includes.
 | mime-db | 1.54.0 | MIT | CLI |
 | mime-types | 3.0.2 | MIT | CLI |
 | ms | 2.1.3 | MIT | CLI |
-| nanostores | 1.5.3 | MIT | varlatchd, dashboard |
+| nanostores | 1.5.3 | MIT | dashboard |
 | negotiator | 1.1.0 | MIT | CLI |
 | object-assign | 4.1.1 | MIT | CLI |
 | object-inspect | 1.13.4 | MIT | CLI |
@@ -191,23 +189,11 @@ what the bundler includes.
 | parseurl | 1.3.3 | MIT | CLI |
 | path-key | 3.1.1 | MIT | CLI |
 | path-to-regexp | 8.4.2 | MIT | CLI |
-| pg | 8.16.3 | MIT | varlatchd |
-| pg-cloudflare | 1.4.0 | MIT | varlatchd |
-| pg-connection-string | 2.14.0 | MIT | varlatchd |
-| pg-int8 | 1.0.1 | ISC | varlatchd |
-| pg-pool | 3.14.0 | MIT | varlatchd |
-| pg-protocol | 1.16.0 | MIT | varlatchd |
-| pg-types | 2.2.0 | MIT | varlatchd |
-| pgpass | 1.0.5 | MIT | varlatchd |
 | pkce-challenge | 5.0.1 | MIT | CLI |
-| postgres-array | 2.0.0 | MIT | varlatchd |
-| postgres-bytea | 1.0.1 | MIT | varlatchd |
-| postgres-date | 1.0.7 | MIT | varlatchd |
-| postgres-interval | 1.2.0 | MIT | varlatchd |
-| prettier | 3.9.6 | MIT | dashboard, convex-deploy |
+| prettier | 3.9.6 | MIT | dashboard |
 | proxy-addr | 2.0.8 | MIT | CLI |
-| pvtsutils | 1.3.6 | MIT | varlatchd, dashboard |
-| pvutils | 1.2.0 | MIT | varlatchd, dashboard |
+| pvtsutils | 1.3.6 | MIT | dashboard |
+| pvutils | 1.2.0 | MIT | dashboard |
 | qs | 6.17.0 | BSD-3-Clause | CLI |
 | range-parser | 1.3.0 | MIT | CLI |
 | raw-body | 3.0.2 | MIT | CLI |
@@ -215,18 +201,18 @@ what the bundler includes.
 | react-dom | 19.1.1 | MIT | dashboard |
 | react-router | 7.18.7 | MIT | dashboard |
 | react-router-dom | 7.18.7 | MIT | dashboard |
-| readable-stream | 3.6.2 | MIT | varlatchd, CLI |
-| reflect-metadata | 0.2.2 | Apache-2.0 | varlatchd, dashboard |
+| readable-stream | 3.6.2 | MIT | CLI |
+| reflect-metadata | 0.2.2 | Apache-2.0 | dashboard |
 | require-from-string | 2.0.2 | MIT | CLI |
-| rou3 | 0.9.2 | MIT | varlatchd, dashboard |
+| rou3 | 0.9.2 | MIT | dashboard |
 | router | 2.2.0 | MIT | CLI |
-| safe-buffer | 5.2.1 | MIT | varlatchd, CLI |
+| safe-buffer | 5.2.1 | MIT | CLI |
 | safer-buffer | 2.1.2 | MIT | CLI |
 | scheduler | 0.26.0 | MIT | dashboard |
 | send | 1.2.1 | MIT | CLI |
 | serve-static | 2.2.1 | MIT | CLI |
 | set-cookie-parser | 2.7.2 | MIT | dashboard |
-| set-cookie-parser | 3.1.2 | MIT | varlatchd, dashboard |
+| set-cookie-parser | 3.1.2 | MIT | dashboard |
 | setprototypeof | 1.2.0 | ISC | CLI |
 | shebang-command | 2.0.0 | MIT | CLI |
 | shebang-regex | 3.0.0 | MIT | CLI |
@@ -235,27 +221,23 @@ what the bundler includes.
 | side-channel-map | 1.0.1 | MIT | CLI |
 | side-channel-weakmap | 1.0.2 | MIT | CLI |
 | smol-toml | 1.9.0 | BSD-3-Clause | CLI |
-| split2 | 4.2.0 | ISC | varlatchd |
 | statuses | 2.0.2 | MIT | CLI |
-| stream-browserify | 3.0.0 | MIT | varlatchd, CLI |
-| string_decoder | 1.3.0 | MIT | varlatchd, CLI |
+| stream-browserify | 3.0.0 | MIT | CLI |
+| string_decoder | 1.3.0 | MIT | CLI |
 | toidentifier | 1.0.1 | MIT | CLI |
-| tslib | 1.14.1 | 0BSD | varlatchd, dashboard |
-| tslib | 2.8.1 | 0BSD | varlatchd, CLI, dashboard |
-| tsyringe | 4.10.0 | MIT | varlatchd, dashboard |
-| tweetnacl | 1.0.3 | Unlicense | varlatchd, CLI |
+| tslib | 1.14.1 | 0BSD | dashboard |
+| tslib | 2.8.1 | 0BSD | CLI, dashboard |
+| tsyringe | 4.10.0 | MIT | dashboard |
+| tweetnacl | 1.0.3 | Unlicense | CLI |
 | type-is | 2.1.0 | MIT | CLI |
-| undici | 8.12.4 | MIT | varlatchd |
 | unpipe | 1.0.0 | MIT | CLI |
-| util-deprecate | 1.0.2 | MIT | varlatchd, CLI |
+| util-deprecate | 1.0.2 | MIT | CLI |
 | vary | 1.1.2 | MIT | CLI |
 | which | 2.0.2 | ISC | CLI |
 | wrappy | 1.0.2 | ISC | CLI |
-| ws | 8.23.0 | MIT | convex-deploy |
 | ws | 8.23.1 | MIT | dashboard |
-| xtend | 4.0.2 | MIT | varlatchd |
-| yaml | 2.9.1 | ISC | varlatchd, CLI |
-| zod | 4.6.7 | MIT | varlatchd, CLI, dashboard |
+| yaml | 2.9.1 | ISC | CLI |
+| zod | 4.6.7 | MIT | CLI, dashboard |
 | zod-to-json-schema | 3.25.2 | ISC | CLI |
 
 ## Go modules
@@ -422,8 +404,6 @@ both licenses.
 
 Copied from each package's own license file. Identical texts are listed
 once, with every package that uses them.
-Packages only in the convex-deploy image keep their license files in the
-image, under `/app/node_modules`.
 
 ### @aws-sdk/checksums@3.1001.0, @aws-sdk/credential-provider-process@3.972.71, @aws-sdk/credential-provider-sso@3.973.15, @aws-sdk/credential-provider-web-identity@3.972.77, @aws-sdk/middleware-sdk-s3@3.972.76, @aws-sdk/signature-v4-multi-region@3.996.46, @smithy/core@3.34.1, @smithy/types@4.18.0
 
@@ -3975,102 +3955,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ````
 
-### pg-connection-string@2.14.0
-
-````text
-The MIT License (MIT)
-
-Copyright (c) 2014 Iced Development
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-````
-
-### pg-int8@1.0.1
-
-````text
-Copyright © 2017, Charmander <~@charmander.me>
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED “AS IS” AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
-LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
-OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
-PERFORMANCE OF THIS SOFTWARE.
-````
-
-### pg-pool@3.14.0
-
-````text
-MIT License
-
-Copyright (c) 2017 Brian M. Carlson
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-````
-
-### pg@8.16.3, pg-cloudflare@1.4.0, pg-protocol@1.16.0
-
-````text
-MIT License
-
-Copyright (c) 2010 - 2021 Brian Carlson
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-````
-
 ### pkce-challenge@5.0.1
 
 ````text
@@ -4095,32 +3979,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-````
-
-### postgres-array@2.0.0, postgres-bytea@1.0.1, postgres-date@1.0.7, postgres-interval@1.2.0
-
-````text
-The MIT License (MIT)
-
-Copyright (c) Ben Drucker <bvdrucker@gmail.com> (bendrucker.me)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 ````
 
 ### prettier@3.9.6
@@ -4722,24 +4580,6 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ````
 
-### split2@4.2.0
-
-````text
-Copyright (c) 2014-2018, Matteo Collina <hello@matteocollina.com>
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
-IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-````
-
 ### statuses@2.0.2
 
 ````text
@@ -4890,32 +4730,6 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org>
 ````
 
-### undici@8.12.4
-
-````text
-MIT License
-
-Copyright (c) Matteo Collina and Undici contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-````
-
 ### unpipe@1.0.0
 
 ````text
@@ -4995,31 +4809,6 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-````
-
-### xtend@4.0.2
-
-````text
-The MIT License (MIT)
-Copyright (c) 2012-2014 Raynos.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 ````
 
 ### yaml@2.9.1
@@ -13114,5 +12903,3 @@ These packages declare their license in `package.json` only.
 - @aws-sdk/nested-clients 3.997.45: Apache-2.0
 - @better-auth/utils 0.4.2: MIT
 - @better-auth/utils 0.5.0: MIT
-- pg-types 2.2.0: MIT
-- pgpass 1.0.5: MIT

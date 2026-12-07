@@ -27,7 +27,7 @@ const fix = process.argv.includes("--fix");
 const AGPL = "AGPL-3.0-or-later";
 const APACHE = "Apache-2.0";
 // go/licensing_test.go keeps the Go import graph inside the same map.
-const AGPL_DIRS = ["services/varlatchd/", "apps/web/", "convex/", "go/server/", "go/cmd/varlatchd/", "go/cmd/launcher/"];
+const AGPL_DIRS = ["apps/web/", "go/server/", "go/cmd/varlatchd/", "go/cmd/launcher/"];
 // The Go module has no package.json; these directories carry its LICENSE files.
 const GO_LICENSE_ROOTS = ["go/", "go/server/", "go/cmd/varlatchd/", "go/cmd/launcher/"];
 const licenseOf = path => (AGPL_DIRS.some(dir => path.startsWith(dir)) ? AGPL : APACHE);
@@ -116,7 +116,7 @@ for (const dir of goModule ? GO_LICENSE_ROOTS : []) {
 // The label names Varlatch's own licenses; THIRD-PARTY-NOTICES.md, copied
 // into each image, covers the third-party contents.
 const IMAGE_LICENSES = `${AGPL} AND ${APACHE}`;
-for (const path of ["services/varlatchd/Dockerfile", "apps/web/Dockerfile", "infra/compose/convex-deploy.Dockerfile", "go/image/Dockerfile"]) {
+for (const path of ["apps/web/Dockerfile", "infra/compose/convex-deploy.Dockerfile", "go/image/Dockerfile"]) {
   const label = readFileSync(join(repoRoot, path), "utf8").match(/org\.opencontainers\.image\.licenses="([^"]*)"/);
   if (label?.[1] !== IMAGE_LICENSES) problems.push(`${path}: needs LABEL org.opencontainers.image.licenses="${IMAGE_LICENSES}"`);
 }

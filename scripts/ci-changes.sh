@@ -57,11 +57,6 @@ CHECKED_DOCS='^(CHANGELOG|THIRD-PARTY-NOTICES)\.md$'
 LOCAL_TOOLS='^scripts/(pre-pr-check|fast-check)\.sh$|^\.agents/|^\.claude/'
 # The Go rewrite, which go.yml checks.
 GO='^go/|^\.github/workflows/go\.yml$'
-# Go test data that services/varlatchd's tests produce from the TypeScript
-# server or Node.js, or read (go-authz-vectors, go-audit-vectors, go-write-vectors, go-parity,
-# go-values-fixture, go-core-fixture through the parity kit, go-contract-vectors,
-# go-timestamp-vectors, go-backup-vectors).
-SHARED='^go/server/(authz|audit|write|custody)/testdata/ts-vectors\.json$|^go/lib/(contract|backup)/testdata/ts-vectors\.json$|^go/server/environments/testdata/pg-timestamps\.json$|^go/server/paritytest/testdata/[a-z0-9.-]+\.json$|^go/server/httpserver/testdata/known-differences\.json$|^go/server/values/testdata/values-v[0-9.]+\.json$|^go/lib/whatwg/(nodeidna_table\.go|testdata/node-idna\.json|testdata/nodeidna\.mjs)$'
 # Go test data that packages/sync's tests produce and replay
 # (go-vectors.test.ts).
 SYNC_SHARED='^go/lib/sync/testdata/ts-exchanges\.json$'
@@ -75,8 +70,7 @@ in_package() {
   local top name rest
   IFS=/ read -r top name rest <<< "$1"
   case $top in
-    convex) [ -n "$name" ] ;;
-    packages | services | apps) [ -n "$rest" ] && [ -f "$REPO_ROOT/$top/$name/package.json" ] ;;
+    packages | apps) [ -n "$rest" ] && [ -f "$REPO_ROOT/$top/$name/package.json" ] ;;
     *) return 1 ;;
   esac
 }
@@ -86,7 +80,7 @@ classify() {
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     total=$((total + 1))
-    if [[ $path =~ $SHARED ]] || [[ $path =~ $SYNC_SHARED ]]; then code=$((code + 1)); continue; fi
+    if [[ $path =~ $SYNC_SHARED ]]; then code=$((code + 1)); continue; fi
     if [[ $path =~ $GO ]]; then go=$((go + 1)); continue; fi
     if [[ $path =~ $LOCAL_TOOLS ]]; then continue; fi
     if [[ $path =~ $CHECKED_DOCS ]] || ! [[ $path =~ $DOCS ]]; then code=$((code + 1)); fi
@@ -131,12 +125,6 @@ affected() {
     rest=${rest%%:*}
     names+=("${rest%@*}")
   done <<< "$listing"
-  # varlatchd's tests check the shared Go test data (SHARED) against the
-  # TypeScript server; pnpm sees those files as the workspace root's.
-  if (cd "$REPO_ROOT" && { git diff --name-only "$base"; git ls-files --others --exclude-standard; }) | grep -E "$SHARED" >/dev/null &&
-    [[ " ${names[*]} " != *" @varlatch/varlatchd "* ]]; then
-    names+=("@varlatch/varlatchd")
-  fi
   # packages/sync's tests replay its Go test data (SYNC_SHARED).
   if (cd "$REPO_ROOT" && { git diff --name-only "$base"; git ls-files --others --exclude-standard; }) | grep -E "$SYNC_SHARED" >/dev/null &&
     [[ " ${names[*]} " != *" @varlatch/sync "* ]]; then

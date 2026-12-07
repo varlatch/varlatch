@@ -15,10 +15,12 @@
  * test (scripts/conformance/inventory.json); the target's own enroll page is
  * checked by dashboard.enroll-steps-match-meta in e2e-web.mjs.
  */
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
-import { ENROLL_HTML } from "../../../services/varlatchd/src/enroll/page.ts";
 import { reporter } from "../../../scripts/conformance/suite-kit.mjs";
+
+const ENROLL_HTML = readFileSync(new URL("../../../go/server/httpserver/enroll/enroll.html", import.meta.url), "utf8");
 
 const kit = reporter();
 const { check } = kit;
