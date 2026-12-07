@@ -27,9 +27,9 @@ const fix = process.argv.includes("--fix");
 const AGPL = "AGPL-3.0-or-later";
 const APACHE = "Apache-2.0";
 // go/licensing_test.go keeps the Go import graph inside the same map.
-const AGPL_DIRS = ["apps/web/", "go/server/", "go/cmd/varlatchd/"];
+const AGPL_DIRS = ["apps/web/", "go/server/", "go/cmd/varlatchd/", "go/cmd/launcher/"];
 // The Go module has no package.json; these directories carry its LICENSE files.
-const GO_LICENSE_ROOTS = ["go/", "go/server/", "go/cmd/varlatchd/"];
+const GO_LICENSE_ROOTS = ["go/", "go/server/", "go/cmd/varlatchd/", "go/cmd/launcher/"];
 const licenseOf = path => (AGPL_DIRS.some(dir => path.startsWith(dir)) ? AGPL : APACHE);
 
 // Third-party code ported into a file (scripts/third-party-code.json) keeps

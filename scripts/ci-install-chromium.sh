@@ -11,7 +11,7 @@
 set -euo pipefail
 
 playwright() {
-  pnpm --filter @varlatch/varlatchd exec playwright "$@"
+  pnpm --filter @varlatch/web exec playwright "$@"
 }
 
 playwright install chromium
@@ -30,10 +30,10 @@ const { chromium } = require("playwright");
   process.exit(1);
 });
 '
-if pnpm --filter @varlatch/varlatchd exec node -e "$probe"; then
+if pnpm --filter @varlatch/web exec node -e "$probe"; then
   echo "Chromium starts with the runner image's libraries; no apt packages needed."
 else
   echo "Chromium does not start yet; installing its system dependencies."
   playwright install-deps chromium
-  pnpm --filter @varlatch/varlatchd exec node -e "$probe"
+  pnpm --filter @varlatch/web exec node -e "$probe"
 fi

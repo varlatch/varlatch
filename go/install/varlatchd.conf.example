@@ -167,3 +167,9 @@ tailnet = off
 # run code on the installing machine; the CLI it serves still checks the
 # release signature before it is put in place.
 #serve_cli = off
+
+# Container launcher release mode (ADR-0076), for the single-container
+# image only (ignored on a systemd host): pinned (the default, also when
+# unset) runs the release baked into the image; managed runs the release
+# recorded in the runtime volume.
+#releases = pinned

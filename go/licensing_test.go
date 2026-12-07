@@ -23,7 +23,7 @@ const module = "github.com/varlatch/varlatch/go"
 
 // agplRoots are the AGPL-3.0-or-later package trees; keep them in step with
 // AGPL_DIRS in scripts/check-licenses.mjs.
-var agplRoots = []string{module + "/server", module + "/cmd/varlatchd"}
+var agplRoots = []string{module + "/server", module + "/cmd/varlatchd", module + "/cmd/launcher"}
 
 func isAGPL(importPath string) bool {
 	for _, root := range agplRoots {

@@ -87,6 +87,7 @@ import {
   undoItemText,
 } from "../src/features/moves/model";
 import { approvalOutcomeMessage } from "../src/features/security-controls/approval";
+import { allByTestId, apiError, clickTestId, createTestQueryClient, deferred, flush as flushRender, oneByTestId, textOfNode } from "./harness";
 
 const PROJECT: Project = {
   id: "prj_1",
@@ -184,16 +185,11 @@ const REPORT: SyncMoveUndo = {
   environmentRemovable: true,
 };
 
-const apiError = (status: number, code: string, details?: Record<string, unknown>, message = "Refused") =>
-  new VarlatchApiError(status, { code, message, requestId: "req", ...(details ? { details } : {}) });
-
 let root: ReactTestRenderer;
 let client: QueryClient;
-const flush = async () => {
-  for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
-};
+const flush = () => flushRender(4);
 async function mount(node: React.ReactElement, path: string) {
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = createTestQueryClient();
   await act(async () => {
     root = create(
       <QueryClientProvider client={client}>
@@ -209,19 +205,10 @@ async function mount(node: React.ReactElement, path: string) {
   await flush();
 }
 const openMove = (id = "smv_1") => mount(<MovePage />, `/o/acme/p/api/moves/${id}`);
-const all = (id: string) => root.root.findAll((n) => n.props["data-testid"] === id && typeof n.type === "string");
-const one = (id: string) => {
-  const found = root.root.findAll((n) => n.props["data-testid"] === id);
-  if (found.length === 0) throw new Error(`no ${id}`);
-  return found[0]!;
-};
-const text = (n: ReactTestInstance): string => n.children.map((c) => (typeof c === "string" ? c : text(c))).join("");
-const click = async (id: string) => {
-  await act(async () => {
-    (one(id).props.onClick as () => void)();
-  });
-  await flush();
-};
+const all = (id: string) => allByTestId(root, id);
+const one = (id: string) => oneByTestId(root, id);
+const text = textOfNode;
+const click = (id: string) => clickTestId(root, id, 4);
 /** A realtime signal for `domain`: what every mounted view subscribed to it refetches. */
 const signal = async (domain: string) => {
   await act(async () => {
@@ -231,15 +218,6 @@ const signal = async (domain: string) => {
   });
   await flush();
 };
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (err: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 const refused = () => apiError(403, "PERMISSION_DENIED");
 const linksTo = (to: string) => root.root.findAll((n) => n.props.to === to && typeof n.type !== "string");
 
