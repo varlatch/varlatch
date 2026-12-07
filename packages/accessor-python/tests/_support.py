@@ -121,7 +121,7 @@ def contract_item(name: str, **fields: object) -> dict:
 def generate(*specs: dict) -> "list[str]":
     """Module texts from the real generator: one per {items, id?, semanticsVersion?}."""
     os.environ["CONTRACT_JS"] = "file://" + built("packages/contract/dist/index.js")
-    os.environ["TYPEGEN_JS"] = "file://" + built("apps/cli/dist/typegenPython.js")
+    os.environ["TYPEGEN_JS"] = "file://" + built("packages/accessor-python/dist/typegenPython.js")
     return run_node(_GENERATE, list(specs))  # type: ignore[return-value]
 
 

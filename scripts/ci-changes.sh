@@ -60,10 +60,6 @@ GO='^go/|^\.github/workflows/go\.yml$'
 # Go test data that packages/sync's tests produce and replay
 # (go-vectors.test.ts).
 SYNC_SHARED='^go/lib/sync/testdata/ts-exchanges\.json$'
-# Go CLI test data that apps/cli's tests produce from the TypeScript CLI and
-# compare (go-vectors-*.test.ts, go-transcripts.test.ts, cli-inventory.test.ts;
-# internal docs/design/go-cli.md, decision 3). A stale file fails there.
-CLI_SHARED='^go/cmd/varlatch/testdata/(cli-inventory\.json|built/[^/]+|vectors/[^/]+\.json|transcripts/[^/]+\.json)$|^go/lib/jsjson/testdata/ts-vectors\.json$'
 
 # True when a path lies inside a workspace package (pnpm-workspace.yaml).
 in_package() {
@@ -129,17 +125,6 @@ affected() {
   if (cd "$REPO_ROOT" && { git diff --name-only "$base"; git ls-files --others --exclude-standard; }) | grep -E "$SYNC_SHARED" >/dev/null &&
     [[ " ${names[*]} " != *" @varlatch/sync "* ]]; then
     names+=("@varlatch/sync")
-  fi
-  # apps/cli's tests compare the Go CLI's test data (CLI_SHARED).
-  if (cd "$REPO_ROOT" && { git diff --name-only "$base"; git ls-files --others --exclude-standard; }) | grep -E "$CLI_SHARED" >/dev/null &&
-    [[ " ${names[*]} " != *" @varlatch/cli "* ]]; then
-    names+=("@varlatch/cli")
-  fi
-  # The Python accessor's tests read the contract and accessor vectors and
-  # run the CLI's generator without depending on those packages; each of them
-  # selects the CLI, so the CLI stands in for all three.
-  if [[ " ${names[*]} " == *" @varlatch/cli "* ]] && [[ " ${names[*]} " != *" @varlatch/accessor-python "* ]]; then
-    names+=("@varlatch/accessor-python")
   fi
   if [ "${#names[@]}" -eq 0 ]; then
     echo "No package changed since ${base}." >&2

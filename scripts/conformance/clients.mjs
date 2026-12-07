@@ -269,7 +269,7 @@ function git(repoRoot, args, options = {}) {
  * third-party dependencies. Returns `{ path, commit, sha256 }`.
  */
 export async function buildSdk(cli, { repoRoot, workDir }) {
-  const require = createRequire(join(repoRoot, "apps", "cli", "package.json"));
+  const require = createRequire(join(repoRoot, "packages", "accessor", "package.json"));
   const { build } = require("esbuild");
   let sourceRoot = repoRoot;
   if (cli.commit) {
