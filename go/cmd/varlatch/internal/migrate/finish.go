@@ -160,12 +160,11 @@ func ReverseUnderWay(dir string) (Phase, error) {
 	return "", nil
 }
 
-// EndRollbackWindow records in Go's journal (dataDir's, written through
-// h, beside its running varlatchd) that upgrading to release ends the
-// migration's rollback window, before the upgrade runs: from then
-// --rollback refuses. Done already, or with no window open, it writes
-// nothing.
-func EndRollbackWindow(ctx context.Context, h *Host, dataDir, release string, now time.Time) error {
+// EndRollbackWindow records in Go's journal (dataDir's) that upgrading to
+// release ends the migration's rollback window, before the upgrade runs:
+// from then --rollback refuses. Done already, or with no window open, it
+// writes nothing.
+func EndRollbackWindow(_ context.Context, _ *Host, dataDir, release string, now time.Time) error {
 	j, err := readJournal(dataDir)
 	if err != nil {
 		return fmt.Errorf("the migration journal in %s: %w", dataDir, err)
@@ -174,7 +173,7 @@ func EndRollbackWindow(ctx context.Context, h *Host, dataDir, release string, no
 		return nil
 	}
 	j.WindowEnded = &WindowEndedRecord{Release: release, At: now.UTC().Format(time.RFC3339Nano)}
-	return h.WriteJournal(ctx, j)
+	return writeJournal(dataDir, j)
 }
 
 // Finish is `varlatch migrate --finish`.

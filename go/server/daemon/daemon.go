@@ -225,11 +225,6 @@ func serve(opts Options, h *hooks) int {
 		}
 		return fail(ExitFailure, "cannot read the configuration file", "file", opts.ConfigPath, "error", err)
 	}
-	// Mid-migration, the old installation may still reopen: the new one
-	// does not serve until `varlatch migrate` opens it (go-step7 decision 14).
-	if err := migrationGate(cfg.DataDir); err != nil {
-		return fail(ExitConfig, "varlatchd does not start: "+err.Error())
-	}
 	// Mid-upgrade, only the start the upgrade itself makes, held.
 	configDir := filepath.Dir(opts.ConfigPath)
 	upgrading, err := upgradeStart(configDir, buildinfo.Version)

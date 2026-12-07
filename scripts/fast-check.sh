@@ -117,7 +117,7 @@ if [ -z "$CHANGED_PKGS" ]; then
   echo "No changed Go packages."
 else
   # Multi-minute suites that blow the 5-minute prompt-cache TTL when run unfiltered.
-  SLOW_RE='^\./server/(daemon|httpserver|syncs)$|^\./cmd/varlatch/internal/cli$|^\./test/rehearsal$'
+  SLOW_RE='^\./server/(daemon|httpserver|syncs)$|^\./cmd/varlatch/internal/cli$'
   VET_LIST=()
   FAST_CHANGED=()
   SLOW_CHANGED=()

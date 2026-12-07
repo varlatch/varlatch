@@ -929,3 +929,46 @@ func (l *issuanceFile) End(_ context.Context, id string, outcome tailhandoff.Out
 	entries[i].EndedAt, entries[i].Outcome = &end, outcome
 	return l.write(entries)
 }
+
+// writeDurably writes b to path through a temporary name in its
+// directory, mode 0600, owned by uid when uid >= 0, synced, renamed, the
+// directory synced.
+func writeDurably(path string, b []byte, uid int) error {
+	suffix := make([]byte, 6)
+	if _, err := rand.Read(suffix); err != nil {
+		return err
+	}
+	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+"."+hex.EncodeToString(suffix)+".tmp")
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil && uid >= 0 {
+		err = f.Chown(uid, -1)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return syncFile(filepath.Dir(path))
+}
+
+// syncFile makes a written file or directory durable.
+func syncFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}

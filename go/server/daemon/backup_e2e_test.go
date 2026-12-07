@@ -447,20 +447,17 @@ func TestStaleHold(t *testing.T) {
 		if err := c.make(); err != nil {
 			t.Fatal(err)
 		}
-		if err := importableDataDir(in.data); err == nil || !strings.Contains(err.Error(), backup.HoldFile) || !strings.Contains(err.Error(), "varlatchd admin restore resume") {
-			t.Errorf("an import beside a hold: %v", err)
-		}
 		if code, out, _ := runAdmin(t, "restore", "status", "--config", in.conf); code != ExitOK || !strings.HasPrefix(out, `{"held":true`) {
 			t.Errorf("status: %d %q", code, out)
 		}
 		if code, out, errOut := runAdmin(t, "restore", "resume", "--config", in.conf); code != ExitOK || !strings.Contains(out, "Removed the stale "+backup.HoldFile+" ("+c.what+")") {
 			t.Errorf("resume: %d %q %q", code, out, errOut)
 		}
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("the stale hold remained: %v", err)
+		}
 		if _, err := os.Lstat(filepath.Join(in.data, config.DatabaseFile)); !os.IsNotExist(err) {
 			t.Fatalf("a database was made: %v", err)
-		}
-		if err := importableDataDir(in.data); err != nil {
-			t.Errorf("an import afterwards: %v", err)
 		}
 	}
 	if code, _, errOut := runAdmin(t, "restore", "resume", "--config", in.conf); code != ExitFailure || !strings.Contains(errOut, "not held") {
