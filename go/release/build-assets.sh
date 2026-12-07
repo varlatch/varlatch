@@ -111,6 +111,12 @@ cp "$install_dir/varlatchd.service" "$install_dir/varlatchd.conf.example" "$out/
 (cd "$gomod" && CGO_ENABLED=0 go run ./server/db/releasecheck manifest --version "$version") > "$out/release.json"
 printf 'wrote release.json\n'
 
+# The container image's seed manifest (ADR-0076 Decision 1): lists the seed
+# binaries and release.json for both Linux architectures, signed before the
+# image build and listed in the final SHA256SUMS too.
+"$gomod/image/seed-sums.sh" --version "$version" --dir "$out" --arches amd64,arm64 --out "$out/SEED-SHA256SUMS"
+printf 'wrote SEED-SHA256SUMS\n'
+
 # One line per file, in byte order of the names, as sha256sum writes them.
 (
   cd "$out"

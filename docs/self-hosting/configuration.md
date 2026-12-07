@@ -59,6 +59,7 @@ file, then `sudo systemctl start varlatchd`.
 | [`sync_adapters`](#sync_adapters) | all | the platforms Sync Targets may use |
 | [`audit_export`](#audit_export) | `on` | audit export to a bucket |
 | [`serve_cli`](#serve_cli) | `off` | serving the CLI |
+| [`releases`](#releases) | `pinned` | container launcher release mode |
 | [`access_log`](#access_log) | `stdout` | the access log |
 | [`tailnet`](#tailnet) | `off` | the tailnet node and its listener |
 | [`tailnet_hostname`](#tailnet_hostname) | none | the node's name |
@@ -412,6 +413,15 @@ set up without it, set it here and restart `varlatchd`.
 More dashboards that may use the endpoint: exact origins, comma-separated.
 `public_url`'s origin always may, when it is https or on this machine.
 Wildcards are refused.
+
+## Container launcher
+
+### `releases`
+
+How the container image's launcher chooses which `varlatchd` release runs:
+`pinned` (the default, also when unset) runs the seed release baked into the
+image; `managed` is reserved for launcher-managed upgrades in a container.
+Ignored on a systemd host.
 
 ## Environment
 

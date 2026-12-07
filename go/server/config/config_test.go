@@ -487,3 +487,46 @@ func TestServeCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestReleases(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		conf string
+		want string
+	}{
+		{"absent", "root_kek_file = /k\n", ReleasesPinned},
+		{"empty", "root_kek_file = /k\nreleases =\n", ReleasesPinned},
+		{"pinned", "root_kek_file = /k\nreleases = pinned\n", ReleasesPinned},
+		{"managed", "root_kek_file = /k\nreleases = managed\n", ReleasesManaged},
+	} {
+		c, err := Parse(strings.NewReader(tc.conf), env(nil))
+		if err != nil || c.Releases != tc.want {
+			t.Errorf("Parse(%s): got %+v %v, want %q", tc.name, c, err, tc.want)
+		}
+		got, err := ParseReleases(strings.NewReader(tc.conf))
+		if err != nil || got != tc.want {
+			t.Errorf("ParseReleases(%s): got %q %v, want %q", tc.name, got, err, tc.want)
+		}
+	}
+
+	// ParseReleases ignores unknown keys and does not require root_kek_file,
+	// while still refusing invalid/duplicate releases values and bad syntax.
+	got, err := ParseReleases(strings.NewReader("\uFEFF# comment\nfuture_setting = yes\nreleases = managed\n"))
+	if err != nil || got != ReleasesManaged {
+		t.Fatalf("ParseReleases with future key: got %q %v", got, err)
+	}
+	for name, bad := range map[string]string{
+		"garbage":    "releases = garbage\n",
+		"uppercase":  "releases = PINNED\n",
+		"duplicate":  "releases = pinned\nreleases = pinned\n",
+		"no equals":  "not a setting\n",
+		"extra text": "releases = pinned # comment\n",
+	} {
+		if _, err := ParseReleases(strings.NewReader(bad)); err == nil {
+			t.Errorf("ParseReleases(%s) succeeded", name)
+		}
+		if _, err := Parse(strings.NewReader("root_kek_file = /k\n"+bad), env(nil)); err == nil {
+			t.Errorf("Parse(%s) succeeded", name)
+		}
+	}
+}
