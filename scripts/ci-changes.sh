@@ -51,6 +51,10 @@ REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 # Documentation, and the documentation that CI checks or ships in images.
 DOCS='\.md$|^docs/'
 CHECKED_DOCS='^(CHANGELOG|THIRD-PARTY-NOTICES)\.md$'
+# Local developer and agent helpers outside CI's TypeScript test graph: they
+# still trigger repo-wide checks (license map, notices, secret scan) without
+# forcing a full TypeScript package test run.
+LOCAL_TOOLS='^scripts/(pre-pr-check|fast-check)\.sh$|^\.agents/|^\.claude/'
 # The Go rewrite, which go.yml checks.
 GO='^go/|^\.github/workflows/go\.yml$'
 # Go test data that services/varlatchd's tests produce from the TypeScript
@@ -84,6 +88,7 @@ classify() {
     total=$((total + 1))
     if [[ $path =~ $SHARED ]] || [[ $path =~ $SYNC_SHARED ]]; then code=$((code + 1)); continue; fi
     if [[ $path =~ $GO ]]; then go=$((go + 1)); continue; fi
+    if [[ $path =~ $LOCAL_TOOLS ]]; then continue; fi
     if [[ $path =~ $CHECKED_DOCS ]] || ! [[ $path =~ $DOCS ]]; then code=$((code + 1)); fi
     if ! [[ $path =~ $DOCS ]] && ! in_package "$path"; then global+=("$path"); fi
   done
