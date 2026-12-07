@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -148,10 +149,15 @@ func TestRenewalAlertsEndToEnd(t *testing.T) {
 	k.cancelRenewal(m, b.RequestID)
 
 	// Closed while being sent: the receiver holds the alert until the
-	// machine cancels the request; the delivery is cut short.
+	// machine cancels the request; the delivery is cut short. Wait on a
+	// handler-local channel (not k.recv.arrived, which still holds request
+	// b's earlier delivery) so cancellation runs only once c is in flight.
 	release := make(chan struct{})
+	entered := make(chan struct{})
+	var enterOnce sync.Once
 	k.recv.mu.Lock()
 	k.recv.handle = func(w http.ResponseWriter, r *http.Request) {
+		enterOnce.Do(func() { close(entered) })
 		select {
 		case <-release:
 		case <-r.Context().Done():
@@ -160,7 +166,7 @@ func TestRenewalAlertsEndToEnd(t *testing.T) {
 	k.recv.mu.Unlock()
 	defer close(release)
 	c, _ := k.ask(m, randomID(t), auth.GenerateToken(auth.KindCLI))
-	<-k.recv.arrived
+	<-entered
 	k.cancelRenewal(m, c.RequestID)
 	if o := k.await(c.RequestID); o.result != "dropped" {
 		t.Fatalf("closed while sending: %+v", o)
