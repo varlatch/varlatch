@@ -19,7 +19,6 @@ import (
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/config"
-	"github.com/varlatch/varlatch/go/server/migration/migrationtest"
 )
 
 // TestScaleBackup times a backup of the installation in
@@ -101,7 +100,7 @@ func TestScaleBackup(t *testing.T) {
 		name string
 		o    Options
 	}{{"paced", Options{}}, {"not paced", Options{SealRate: -1, Snapshot: storage.SnapshotOptions{StepPages: 4096, Pause: time.Nanosecond}}}} {
-		c.o.Config, c.o.Store, c.o.RootKEK, c.o.Log = cfg, store, migrationtest.Load(t).RootKEK, slog.New(slog.DiscardHandler)
+		c.o.Config, c.o.Store, c.o.RootKEK, c.o.Log = cfg, store, envelope.GenerateKey(), slog.New(slog.DiscardHandler)
 		stop := make(chan struct{})
 		end := probe(stop)
 		at, start := cpu(), time.Now()

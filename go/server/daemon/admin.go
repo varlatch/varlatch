@@ -71,7 +71,7 @@ func admin(args []string, stdout, stderr io.Writer) int {
 	keys := sub == "kek" || sub == "custody"
 	move := isMoveCommand(sub) || sub == "config"
 	hold := sub == "restore"
-	if sub != "bootstrap" && sub != "recover" && sub != "outbound" && sub != "audit-export" && sub != "tailnet" && sub != "doctor" && sub != "bootstrap-status" && sub != "schema" && sub != "migrate" && sub != "certificate" && sub != "status" && sub != "release-check" && sub != "upgrade-request" && sub != "changes" && !conformance && !operator && !isBackup && !keys && !move && !hold {
+	if sub != "bootstrap" && sub != "recover" && sub != "outbound" && sub != "audit-export" && sub != "tailnet" && sub != "doctor" && sub != "bootstrap-status" && sub != "schema" && sub != "certificate" && sub != "status" && sub != "release-check" && sub != "upgrade-request" && sub != "changes" && !conformance && !operator && !isBackup && !keys && !move && !hold {
 		return adminUsage(stderr, "unknown command "+sub)
 	}
 	// The one probe that needs no installation: nothing stands in front
@@ -182,11 +182,6 @@ func admin(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, msg)
 			return 64
 		}
-	case sub == "migrate":
-		if _, msg := parseMigrate(rest); msg != "" {
-			fmt.Fprintln(stderr, msg)
-			return 64
-		}
 	case sub == "certificate":
 		if _, msg := certificateArgs(rest); msg != "" {
 			fmt.Fprintln(stderr, msg)
@@ -268,9 +263,6 @@ func admin(args []string, stdout, stderr io.Writer) int {
 			rest = stripped
 		}
 	}
-	if status, started := withRootsOutput(cfg, sub, rest, stdout, stderr); started {
-		return status
-	}
 	if !staysRoot(cfg, sub, rest) {
 		if err := becomeOwner(cfg, func() { keepForOwner(cfg, filepath.Dir(path), sub, rest) }, stderr); err != nil {
 			fmt.Fprintf(stderr, "varlatchd admin %s: %v\n", sub, err)
@@ -340,13 +332,6 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		return routeWith(cfg, filepath.Dir(path), append([]string{sub}, rest...), readCreds, stdout, stderr)
 	case sub == "schema":
 		return runSchema(cfg, rest, stdout, stderr)
-	case sub == "migrate" && (rest[0] == "open" || rest[0] == "barrier" || rest[0] == "release"):
-		// The live open, and the reverse's barrier: through the running
-		// daemon, whose admission holds the migration's gate; offline, on
-		// the data directory.
-		return route(cfg, filepath.Dir(path), append([]string{sub}, rest...), stdout, stderr)
-	case sub == "migrate":
-		return runMigrate(cfg, rest, os.Stdin, stdout, stderr)
 	case sub == "status":
 		return statusOnline(cfg, rest, stdout, stderr)
 	case sub == "release-check":
@@ -377,7 +362,6 @@ func adminUsage(stderr io.Writer, msg string) int {
 		"varlatchd admin kek verify|export|restore|split|combine|relabel|rotate | varlatchd admin custody attest|status | varlatchd admin outbound check | "+
 		"varlatchd admin audit-export discard-plan --export <id> --reason <expired|unsupported-format> | varlatchd admin tailnet repin [--yes [--adopt] [--offer <token>]] [--json] | "+
 		"varlatchd admin schema status|upgrade [--json] [--database <file>] | varlatchd admin doctor [--json] | varlatchd admin certificate issuances [--all] [--json]|record --attempts <json> | "+
-		"varlatchd admin migrate import|check|export --reverse|keys|state|discard|open|barrier|release | "+
 		"varlatchd admin status [--json] | varlatchd admin changes --since <time> [--json] | varlatchd admin release-check record --repo <owner/name> (--version <version> [--published-at <time>] | --failed <reason>) | varlatchd admin release-check record-target --version <version> ... | varlatchd admin upgrade-request record|heartbeat ... | "+
 		"varlatchd admin reenroll (--all | --identity <id>...) [--hours <1-168>] [--json] | varlatchd admin public-url-changed --from <url> | "+
 		"varlatchd admin move-facts | varlatchd admin config check  (each with [--config <file>])\n", msg)
@@ -543,10 +527,9 @@ const MaintenanceRefusal = "Installation is in maintenance; ordinary admin opera
 // but the backup and maintenance commands, which take the admission their
 // own way (backup run enters it; maintenance manages it; backup status
 // only reads), restore (resume enters it, status only reads), doctor and
-// status (which only read), migrate (which manages its own gate), and
-// move-facts, which only reads.
+// status (which only read), and move-facts, which only reads.
 func writes(sub string) bool {
-	return sub != "backup" && sub != "restore" && sub != "maintenance" && sub != "doctor" && sub != "status" && sub != "migrate" && sub != "move-facts" && sub != "kek"
+	return sub != "backup" && sub != "restore" && sub != "maintenance" && sub != "doctor" && sub != "status" && sub != "move-facts" && sub != "kek"
 }
 
 // runHost runs one host command, in the daemon or offline, with env. A
@@ -594,12 +577,6 @@ func runHostWith(ctx context.Context, env *hostEnv, args []string, readCreds *ba
 		return runDoctorLive(ctx, env, rest, stdout, stderr)
 	case sub == "status":
 		return runStatus(ctx, env, rest, stdout, stderr)
-	case sub == "migrate" && len(rest) > 0 && rest[0] == "barrier":
-		return runMigrateBarrier(ctx, env, rest, stdout, stderr)
-	case sub == "migrate" && len(rest) > 0 && rest[0] == "release":
-		return runMigrateRelease(env, rest, stdout, stderr)
-	case sub == "migrate":
-		return runMigrateOpen(env, rest, stdout, stderr)
 	case sub == "certificate":
 		return runCertificateRecord(ctx, env, rest, stdout, stderr)
 	case isMoveCommand(sub):

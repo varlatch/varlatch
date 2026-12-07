@@ -239,17 +239,12 @@ func rootsOnlyName(info os.FileInfo) bool {
 	return ok && st.Uid == 0 && st.Nlink == 1
 }
 
-// fileAndDirectory is whether the descriptor f is a regular file's and dir a
-// directory's. Neither is taken over unless both are; then no program this
-// one starts gets them.
-func fileAndDirectory(f, dir int) bool {
-	var fi, di unix.Stat_t
-	if unix.Fstat(f, &fi) != nil || unix.Fstat(dir, &di) != nil || fi.Mode&unix.S_IFMT != unix.S_IFREG || di.Mode&unix.S_IFMT != unix.S_IFDIR {
-		return false
+// statOwner is the owner's uid of a file, -1 when unknown.
+func statOwner(st os.FileInfo) int {
+	if s, ok := st.Sys().(*syscall.Stat_t); ok {
+		return int(s.Uid)
 	}
-	unix.CloseOnExec(f)
-	unix.CloseOnExec(dir)
-	return true
+	return -1
 }
 
 // holdsLock is whether this process inherited, as descriptor 3, the lock file
@@ -270,9 +265,4 @@ func holdsLock(path string) bool {
 	}
 	// Free, it is no upgrade's.
 	return errors.Is(syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB), syscall.EWOULDBLOCK)
-}
-
-// createAlone makes a file that must not be there.
-func createAlone(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 }

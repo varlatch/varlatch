@@ -26,7 +26,6 @@ import (
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/server/config"
-	"github.com/varlatch/varlatch/go/server/migration/migrationtest"
 )
 
 // TestAdminChild is not a test: it is `varlatchd admin` in a process of its
@@ -527,171 +526,6 @@ func TestAdminAsRootTrustsACAOnlyRootReads(t *testing.T) {
 	}
 }
 
-// A migration's target is the owner's after each of its commands, run as
-// root (its keys are root's), so varlatchd starts on it; and what an earlier
-// release's commands left as root's is handed over by the next command.
-func TestMigrateAsRootLeavesTheOwnersFiles(t *testing.T) {
-	h := newRootHost(t)
-	s := migrationtest.Load(t)
-	bundle := filepath.Join(h.private, "bundle")
-	if err := os.WriteFile(bundle, migrationtest.Bundle(t, s, migrationtest.Options{}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(h.private, "root-kek"), []byte(hex.EncodeToString(s.RootKEK)+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if out, status := h.admin("migrate", "import", "--in", bundle); status != ExitOK {
-		t.Fatalf("import: %d %s", status, out)
-	}
-	h.owned("migrate import")
-	if out, status := h.admin("migrate", "state"); status != ExitOK {
-		t.Fatalf("state: %d %s", status, out)
-	}
-	h.owned("migrate state")
-
-	id := "mig_aaaaaaaaaaaaaaaaaaaaaaaaaa"
-	h.stdin = `{"format":1,"id":"` + id + `","phase":"open"}`
-	if out, status := h.admin("migrate", "state", "--write"); status != ExitOK {
-		t.Fatalf("state --write: %d %s", status, out)
-	}
-	h.owned("migrate state --write")
-	h.stdin = ""
-	if out, status := h.admin("migrate", "barrier", "--id", id); status != ExitOK {
-		t.Fatalf("barrier: %d %s", status, out)
-	}
-	h.owned("migrate barrier")
-	if out, status := h.admin("migrate", "release", "--id", id); status != ExitOK {
-		t.Fatalf("release: %d %s", status, out)
-	}
-	h.owned("migrate release")
-
-	// What varlatch migrate stages for the target's user (Options.StageAs),
-	// in a directory of that user's: the dry run's scratch database, and the
-	// reverse bundle with its kept copy.
-	stage := filepath.Join(h.dir, "stage")
-	if err := os.Mkdir(stage, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chown(stage, serviceUID, serviceUID); err != nil {
-		t.Fatal(err)
-	}
-	if out, status := h.admin("migrate", "import", "--in", bundle, "--scratch", filepath.Join(stage, "data")); status != ExitOK {
-		t.Fatalf("import --scratch: %d %s", status, out)
-	}
-	if out, status := h.admin("migrate", "export", "--reverse", "--out", filepath.Join(stage, "reverse.jsonl"), "--keep", filepath.Join(stage, "keep")); status != ExitOK {
-		t.Fatalf("export: %d %s", status, out)
-	}
-	for _, name := range []string{"data/varlatch.db", "reverse.jsonl", "keep/varlatch.db"} {
-		info, err := os.Stat(filepath.Join(stage, name))
-		if err != nil || info.Sys().(*syscall.Stat_t).Uid != serviceUID {
-			t.Errorf("%s: %v %v", name, info, err)
-		}
-	}
-	h.owned("migrate export")
-
-	// A reverse bundle in a directory only root enters is root's, made
-	// before the command becomes the owner, and gone when it fails.
-	out := filepath.Join(h.private, "reverse.jsonl")
-	if text, status := h.admin("migrate", "export", "--reverse", "--out", out, "--keep", filepath.Join(h.private, "keep")); status == ExitOK || !strings.Contains(text, "--keep") {
-		t.Fatalf("a kept copy the owner cannot make: %d %s", status, text)
-	}
-	if _, err := os.Lstat(out); !os.IsNotExist(err) {
-		t.Fatalf("a failed export left its bundle: %v", err)
-	}
-	if text, status := h.admin("migrate", "export", "--reverse", "--out", out); status != ExitOK {
-		t.Fatalf("export to root's directory: %d %s", status, text)
-	}
-	info, err := os.Stat(out)
-	if err != nil || info.Size() == 0 || info.Mode().Perm() != 0o600 || info.Sys().(*syscall.Stat_t).Uid != 0 {
-		t.Errorf("%v %v", info, err)
-	}
-	if text, status := h.admin("migrate", "export", "--reverse", "--out", out); status != ExitFailure || !strings.Contains(text, "new file") {
-		t.Fatalf("over a file: %d %s", status, text)
-	}
-	if again, err := os.Stat(out); err != nil || again.Size() != info.Size() {
-		t.Errorf("the bundle there changed: %v %v", again, err)
-	}
-	h.owned("migrate export to root's directory")
-
-	// The variable that tells a command its output is open says nothing by
-	// itself: the file is made as ever.
-	h.env = append(h.env, outputEnv+"=3")
-	stray := filepath.Join(h.private, "stray.jsonl")
-	if text, status := h.admin("migrate", "export", "--reverse", "--out", stray); status != ExitOK {
-		t.Fatalf("with a stray variable: %d %s", status, text)
-	}
-	if info, err := os.Stat(stray); err != nil || info.Size() == 0 {
-		t.Errorf("%v %v", info, err)
-	}
-}
-
-// The keys are root's, and nothing is made in the data directory for them.
-func TestMigrateKeysAsRoot(t *testing.T) {
-	h := newRootHost(t)
-	kek, bek := filepath.Join(h.private, "root-kek"), filepath.Join(h.private, "backup-key")
-	kekText, _ := os.ReadFile(kek)
-	bekText, _ := os.ReadFile(bek)
-	for _, p := range []string{kek, bek} {
-		if err := os.Remove(p); err != nil {
-			t.Fatal(err)
-		}
-	}
-	in, _ := json.Marshal(map[string][]byte{"rootKek": kekText, "bek": bekText})
-	h.stdin = string(in)
-	out, status := h.admin("migrate", "keys")
-	if status != ExitOK || !strings.Contains(out, "ids 0 0 0 0") {
-		t.Fatalf("%d %s", status, out)
-	}
-	for _, p := range []string{kek, bek} {
-		info, err := os.Stat(p)
-		if err != nil || info.Mode().Perm() != 0o600 || info.Sys().(*syscall.Stat_t).Uid != 0 {
-			t.Errorf("%s: %v %v", p, info, err)
-		}
-	}
-	if entries, _ := os.ReadDir(h.data); len(entries) != 0 {
-		t.Errorf("the data directory holds %v", entries)
-	}
-}
-
-// A key file whose directory another user may change is written as the
-// data directory's owner, never by root at a path that user can lead
-// elsewhere.
-func TestMigrateKeysAsRootBelowTheDataDirectory(t *testing.T) {
-	h := newRootHost(t)
-	keys := filepath.Join(h.data, "keys")
-	if err := os.Mkdir(keys, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chown(keys, serviceUID, serviceUID); err != nil {
-		t.Fatal(err)
-	}
-	kekText, _ := os.ReadFile(filepath.Join(h.private, "root-kek"))
-	in, _ := json.Marshal(map[string][]byte{"rootKek": kekText})
-	h.stdin = string(in)
-	conf, _ := os.ReadFile(h.conf)
-	if err := os.WriteFile(h.conf, []byte(strings.ReplaceAll(string(conf), h.private, keys)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out, status := h.admin("migrate", "keys")
-	if want := fmt.Sprintf("ids %d %d", serviceUID, serviceUID); status != ExitOK || !strings.Contains(out, want) {
-		t.Fatalf("%d %s", status, out)
-	}
-	h.owned("migrate keys")
-	// One of them elsewhere: root's directory is not the owner's to write in.
-	if err := os.Remove(filepath.Join(keys, "root-kek")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(h.private, "taken"), filepath.Join(keys, "root-kek")); err != nil {
-		t.Fatal(err)
-	}
-	if out, status := h.admin("migrate", "keys"); status == ExitOK {
-		t.Fatalf("through a link: %s", out)
-	}
-	if _, err := os.Lstat(filepath.Join(h.private, "taken")); !os.IsNotExist(err) {
-		t.Fatalf("root wrote through a link: %v", err)
-	}
-}
-
 // schema upgrade --database keeps root for root's own database only: what
 // leads to the configured one, by any path, is the owner's work.
 func TestAdminAsRootSchemaOfADatabase(t *testing.T) {
@@ -766,43 +600,14 @@ func TestAdminAsRootWhoseDirectory(t *testing.T) {
 	}
 }
 
-func TestFileAndDirectory(t *testing.T) {
-	dir, err := os.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer dir.Close()
-	f, err := os.Create(filepath.Join(dir.Name(), "f"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	defer w.Close()
-	file, folder, pipe := int(f.Fd()), int(dir.Fd()), int(r.Fd())
-	for _, c := range []struct {
-		f, dir int
-		want   bool
-	}{{file, folder, true}, {folder, file, false}, {file, file, false}, {pipe, folder, false}, {file, pipe, false}, {1 << 20, folder, false}, {file, 1 << 20, false}} {
-		if got := fileAndDirectory(c.f, c.dir); got != c.want {
-			t.Errorf("%+v: %v", c, got)
-		}
-	}
-}
-
 func TestStaysRoot(t *testing.T) {
 	cfg := &config.Config{DataDir: "/var/lib/varlatch"}
-	for _, args := range [][]string{{"kek", "verify"}, {"config", "check"}, {"doctor"}, {"outbound", "check"}, {"migrate", "keys"}, {"tailnet", "reaches"}} {
+	for _, args := range [][]string{{"kek", "verify"}, {"config", "check"}, {"doctor"}, {"outbound", "check"}, {"tailnet", "reaches"}} {
 		if !staysRoot(cfg, args[0], args[1:]) {
 			t.Errorf("%q", args)
 		}
 	}
 	for _, args := range [][]string{{"backup", "restore"}, {"schema", "status"}, {"tailnet", "enroll"}, {"tailnet", "take-name"}, {"maintenance", "begin"}, {"status"},
-		{"migrate", "import", "--in", "x"}, {"migrate", "open"}, {"migrate", "barrier"}, {"migrate", "state"},
 		{"schema", "upgrade"}, {"schema", "upgrade", "--database", "/var/lib/varlatch/upgrades/x/db/varlatch.db"}, {"schema", "upgrade", "--database", "/root/../var/lib/varlatch/x.db"}, {"schema", "upgrade", "--database", "/nowhere/varlatch.db"}} {
 		if staysRoot(cfg, args[0], args[1:]) {
 			t.Errorf("%q", args)

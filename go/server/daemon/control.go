@@ -100,9 +100,6 @@ type hostEnv struct {
 	// endStreams ends the dashboards' live updates, in a running varlatchd;
 	// nil offline.
 	endStreams func()
-	// barrier serializes the reverse's barrier and release commands: one
-	// at a time makes, or removes, the frozen copy and its temporary name.
-	barrier sync.Mutex
 }
 
 type controlRequest struct {
@@ -388,11 +385,10 @@ func daemonConn(cfg *config.Config, owner int, what string, stderr io.Writer) (*
 
 // fileOnly reports whether a host command reads and writes only the data
 // directory's files, never the database: the maintenance commands, backup
-// and restore status, the migration's commands but the barrier (whose frozen copy is
-// the database's), and the tailnet node's handoff commands
-// (tailnetnode.go), which run on a migration's empty data directory too.
+// and restore status, and the tailnet node's handoff commands
+// (tailnetnode.go).
 func fileOnly(args []string) bool {
-	return args[0] == "maintenance" || args[0] == "migrate" && !(len(args) > 1 && args[1] == "barrier") ||
+	return args[0] == "maintenance" ||
 		(args[0] == "backup" || args[0] == "restore") && len(args) > 1 && args[1] == "status" ||
 		args[0] == "tailnet" && isNodeCmd(args[1:])
 }

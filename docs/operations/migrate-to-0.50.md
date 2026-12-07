@@ -1,5 +1,12 @@
 # Migrating an installation to Varlatch 0.50
 
+> **Two-hop upgrade stop for 0.23.1 installations:** Direct migration from
+> 0.23.1 (`varlatchd admin migrate`) was retired after release **0.58.0**.
+> To move a 0.23.1 Compose installation to a newer release, migrate to
+> **0.58.0** first using the 0.58.0 `varlatch` and `varlatchd` binaries,
+> then run `varlatch upgrade` to move to the latest release
+> (`0.23.1 -> 0.58.0 -> latest`).
+
 Varlatch 0.50 is a new server: one `varlatchd` binary with its own
 database, in place of the Compose installation's services (the TypeScript
 server, PostgreSQL and Convex). `varlatch migrate` moves an installation

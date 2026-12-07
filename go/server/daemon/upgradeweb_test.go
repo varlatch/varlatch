@@ -9,7 +9,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -171,46 +170,6 @@ func TestUpgradedRecordedWhenTheHoldEnds(t *testing.T) {
 	start(t, in).stop(t)
 	if events := upgradedEvents(t, in); len(events) != 1 {
 		t.Fatalf("again at the next start: %v", events)
-	}
-}
-
-// The pre-flight's rollback window is `varlatch migrate`'s: an open
-// migration switched no more than 30 days ago whose window no upgrade
-// ended, or a reverse under way.
-func TestMigrationWindowOpen(t *testing.T) {
-	dir := t.TempDir()
-	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	if open, err := migrationWindowOpen(dir, now); open || err != nil {
-		t.Fatalf("never migrated: %v %v", open, err)
-	}
-	write := func(phase string, switched time.Time, ended bool) {
-		t.Helper()
-		j := map[string]any{"format": 1, "id": "mig_" + strings.Repeat("a", 26), "phase": phase,
-			"history": []map[string]string{{"phase": "switched", "at": switched.Format(time.RFC3339Nano)}}}
-		if ended {
-			j["windowEnded"] = map[string]string{"release": "0.51.0"}
-		}
-		b, _ := json.Marshal(j)
-		if err := os.WriteFile(filepath.Join(dir, JournalFile), b, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for name, c := range map[string]struct {
-		phase    string
-		switched time.Duration
-		ended    bool
-		open     bool
-	}{
-		"open, a day after its switch": {"open", 24 * time.Hour, false, true},
-		"open, 31 days after":          {"open", 31 * 24 * time.Hour, false, false},
-		"ended by an upgrade":          {"open", time.Hour, true, false},
-		"finished":                     {"finished", time.Hour, false, false},
-		"a reverse under way":          {"rollback-exported", 40 * 24 * time.Hour, false, true},
-	} {
-		write(c.phase, now.Add(-c.switched), c.ended)
-		if open, err := migrationWindowOpen(dir, now); open != c.open || err != nil {
-			t.Errorf("%s: %v %v", name, open, err)
-		}
 	}
 }
 
