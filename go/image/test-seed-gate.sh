@@ -61,11 +61,13 @@ echo "ok: release gate refused UNSIGNED image"
 # 3. A derived image with one altered byte in the seed binary MUST fail.
 cp "$assets/varlatchd-$version-linux-$arch" "$work/tampered"
 printf '\0' >> "$work/tampered"
-cat > "$work/Dockerfile.tamper" <<EOF
-FROM ${tag}
-COPY --chmod=0555 tampered /opt/varlatch/seed/varlatchd
-EOF
-docker buildx build --file "$work/Dockerfile.tamper" --tag "$tampered_tag" --load "$work" >/dev/null
+chmod 0555 "$work/tampered"
+# Derive the image with create/cp/commit, not a FROM build: a
+# docker-container buildx builder (as in CI) cannot see locally loaded images.
+tamper_ctr=$(docker create "$tag")
+docker cp "$work/tampered" "$tamper_ctr:/opt/varlatch/seed/varlatchd"
+docker commit "$tamper_ctr" "$tampered_tag" >/dev/null
+docker rm -f "$tamper_ctr" >/dev/null
 if "$repo/go/image/check-seed.sh" --image "$tampered_tag" --assets "$assets" --version "$version" --arch "$arch" --allow-unsigned >"$work/tamper.out" 2>&1; then
   echo "test-seed-gate: FAIL: check-seed accepted an image with a tampered seed binary" >&2
   exit 1
