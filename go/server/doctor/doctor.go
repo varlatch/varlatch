@@ -28,6 +28,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -226,6 +227,15 @@ type Inputs struct {
 	Clock func() (synced, known bool)
 	// Stat is os.Stat; Owner the file's owner (false when unknown).
 	Stat func(path string) (fs.FileInfo, error)
+	// Launcher reads the container launcher's version and whether the seed is
+	// signed (only called when keyenv.InImage() is true).
+	Launcher func(ctx context.Context) (LauncherInfo, error)
+}
+
+// LauncherInfo describes the container image's launcher (ADR-0076 Decision 11).
+type LauncherInfo struct {
+	Version string
+	Signed  bool
 }
 
 func (in *Inputs) defaults() {
@@ -245,6 +255,9 @@ func (in *Inputs) defaults() {
 	}
 	if in.Stat == nil {
 		in.Stat = os.Stat
+	}
+	if in.Launcher == nil {
+		in.Launcher = readLauncherInfo
 	}
 }
 
@@ -297,6 +310,9 @@ func Run(ctx context.Context, in Inputs) Report {
 	add(Check{ID: "realtime.browser", Title: "Live updates reach browsers", Status: Unknown, Class: Mandatory,
 		Detail: "only a browser sees whether live updates reach it: open the dashboard and watch a change arrive"})
 	add(latestRelease(in))
+	if keyenv.InImage() {
+		add(launcherVersion(ctx, in))
+	}
 	// What a CA, a network error or a file said may name a URL: never its
 	// user name and password.
 	for i := range r.Checks {
@@ -368,6 +384,68 @@ func latestRelease(in Inputs) Check {
 	}
 	c.Status, c.Remedy = Pass, ""
 	c.Detail = "no release newer than " + buildinfo.Version + " as of " + s.CheckedAt + failed
+	return c
+}
+
+const (
+	launcherBinaryPath = "/opt/varlatch/launcher"
+	launcherSeedDir    = "/opt/varlatch/seed"
+)
+
+func readLauncherInfo(ctx context.Context) (LauncherInfo, error) {
+	if _, err := os.Lstat(launcherBinaryPath); err != nil {
+		return LauncherInfo{}, err
+	}
+	lctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(lctx, launcherBinaryPath, "--version").Output()
+	if err != nil {
+		return LauncherInfo{}, fmt.Errorf("running %s --version: %w", launcherBinaryPath, err)
+	}
+	line := strings.TrimSpace(string(out))
+	rest, ok := strings.CutPrefix(line, "launcher ")
+	if !ok || rest == "" {
+		return LauncherInfo{}, fmt.Errorf("unexpected launcher --version output %q", line)
+	}
+	version, _, _ := strings.Cut(rest, " ")
+	unsigned := false
+	if fi, err := os.Lstat(filepath.Join(launcherSeedDir, "UNSIGNED")); err == nil && fi.Mode().IsRegular() {
+		unsigned = true
+	} else if err == nil {
+		return LauncherInfo{}, fmt.Errorf("%s/UNSIGNED is not a regular file", launcherSeedDir)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return LauncherInfo{}, err
+	} else {
+		bfi, berr := os.Lstat(filepath.Join(launcherSeedDir, "SEED-SHA256SUMS.sigstore.json"))
+		if berr != nil || !bfi.Mode().IsRegular() {
+			return LauncherInfo{}, fmt.Errorf("missing seed signature bundle and no UNSIGNED marker in %s", launcherSeedDir)
+		}
+	}
+	return LauncherInfo{Version: version, Signed: !unsigned}, nil
+}
+
+// launcherVersion reports the container launcher's version and whether the
+// image's seed is signed (ADR-0076 Decision 11). Advisory so unsigned
+// development and CI images do not fail doctor's exit status.
+func launcherVersion(ctx context.Context, in Inputs) Check {
+	c := Check{ID: "launcher.version", Title: "Container launcher", Status: Unknown, Class: Advisory}
+	info, err := in.Launcher(ctx)
+	if err != nil {
+		c.Detail = "the container launcher could not be queried (" + oneLine(err.Error()) + ")"
+		return c
+	}
+	if info.Version == "" {
+		c.Detail = "the container launcher reported no version"
+		return c
+	}
+	if !info.Signed {
+		c.Status = Fail
+		c.Detail = fmt.Sprintf("launcher %s (seed unsigned; development image)", info.Version)
+		c.Remedy = "Deploy a signed release image"
+		return c
+	}
+	c.Status = Pass
+	c.Detail = fmt.Sprintf("launcher %s (seed signed)", info.Version)
 	return c
 }
 

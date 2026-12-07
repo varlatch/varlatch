@@ -12,7 +12,9 @@ from a directory of release assets; `check-image.mjs` checks it.
 | `/var/lib/varlatch` | the data directory: a volume, the image user's |
 | `/etc/varlatch/varlatchd.conf` | the configuration, mounted read-only |
 | `/keys` | the Root KEK and the Backup Encryption Key, mounted as files |
-| `/opt/varlatch/varlatchd`, `/opt/varlatch/varlatch` | the server (the entrypoint) and the CLI |
+| `/opt/varlatch/launcher` | the PID 1 launcher (the entrypoint, multi-call by `argv[0]`) |
+| `/opt/varlatch/varlatchd`, `/opt/varlatch/varlatch` | symlinks to the launcher (shims verifying and exec'ing the seed) |
+| `/opt/varlatch/seed/` | the seed release (`varlatchd`, `varlatch`, `release.json`, `SEED-SHA256SUMS`, `SEED-SHA256SUMS.sigstore.json`) |
 
 The image runs as uid and gid 65532 and listens where the configuration
 says (8686 by convention). A configuration for it:
@@ -83,12 +85,14 @@ unless told otherwise.
 ## Building and checking it
 
 ```
-go/image/build.sh --version <v> --assets <dir> --tag <image> --platforms linux/amd64 --load
+go/image/build.sh --version <v> --assets <dir> --tag <image> --platforms linux/amd64 --load --unsigned
 node go/image/check-image.mjs <image>
 ```
 
 `<dir>` holds `varlatchd-<v>-linux-<arch>` and `varlatch-<v>-linux-<arch>`
-(`go/release/build-assets.sh` writes them). `--check` instead of `--load`
+(`go/release/build-assets.sh` writes them). `--unsigned` produces a
+development image carrying `/opt/varlatch/seed/UNSIGNED` (refused with
+`--push` and by the release gate `go/image/check-seed.sh`). `--check` instead of `--load`
 builds every platform given and keeps nothing. The check uses Docker and its
 compose plugin only, and pulls one published image: 0.50.0's, by digest, for
 its upgrade by digest across a schema change;

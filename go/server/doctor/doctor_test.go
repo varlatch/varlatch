@@ -565,3 +565,60 @@ func TestCredentialMissingOrHidden(t *testing.T) {
 		}
 	}
 }
+
+func TestLauncherVersion(t *testing.T) {
+	// Outside the container image, launcher.version is not emitted.
+	f := newFixture(t, "")
+	r := f.run(t)
+	for _, c := range r.Checks {
+		if c.ID == "launcher.version" {
+			t.Fatalf("launcher.version emitted outside image: %+v", c)
+		}
+	}
+
+	// Inside the container image, report signed, unsigned, and unknown cleanly.
+	t.Setenv("VARLATCH_IMAGE", "varlatchd")
+	for _, tc := range []struct {
+		name   string
+		fn     func(context.Context) (LauncherInfo, error)
+		status string
+		detail string
+		remedy string
+	}{
+		{
+			name:   "signed",
+			fn:     func(context.Context) (LauncherInfo, error) { return LauncherInfo{Version: "0.1.0", Signed: true}, nil },
+			status: Pass,
+			detail: "launcher 0.1.0 (seed signed)",
+		},
+		{
+			name:   "unsigned",
+			fn:     func(context.Context) (LauncherInfo, error) { return LauncherInfo{Version: "0.1.0", Signed: false}, nil },
+			status: Fail,
+			detail: "launcher 0.1.0 (seed unsigned; development image)",
+			remedy: "signed release image",
+		},
+		{
+			name:   "unavailable",
+			fn:     func(context.Context) (LauncherInfo, error) { return LauncherInfo{}, fs.ErrNotExist },
+			status: Unknown,
+			detail: "could not be queried",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, "")
+			f.in.Launcher = tc.fn
+			r := f.run(t)
+			got := checkOf(t, r, "launcher.version")
+			if got.Class != Advisory || got.Status != tc.status || !strings.Contains(got.Detail, tc.detail) {
+				t.Errorf("%s: got %+v", tc.name, got)
+			}
+			if tc.remedy != "" && !strings.Contains(got.Remedy, tc.remedy) {
+				t.Errorf("%s: remedy %q missing %q", tc.name, got.Remedy, tc.remedy)
+			}
+			if r.Failed() {
+				t.Errorf("%s: advisory launcher check failed doctor", tc.name)
+			}
+		})
+	}
+}

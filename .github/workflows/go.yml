@@ -266,6 +266,7 @@ jobs:
           # refusal's Go sources.
           IMAGE_PATTERNS: |
             go/image/*
+            go/cmd/launcher/*
             go/cmd/varlatchd/*
             go/server/daemon/*
             go/server/config/*
@@ -273,6 +274,7 @@ jobs:
             go/lib/backup/*
             go/lib/preread/*
             go/lib/envelope/*
+            go/lib/release/*
             go/lib/storage/*
             go/server/db/*
             go/cmd/varlatch/main.go
@@ -1527,11 +1529,13 @@ jobs:
             done
           done
       - name: Build the image for linux/amd64 and linux/arm64
-        run: go/image/build.sh --version "0.0.0-check.${GITHUB_RUN_NUMBER}" --assets "$RUNNER_TEMP/image-assets" --tag varlatchd-image:check --platforms linux/amd64,linux/arm64 --check
+        run: go/image/build.sh --version "0.0.0-check.${GITHUB_RUN_NUMBER}" --assets "$RUNNER_TEMP/image-assets" --tag varlatchd-image:check --platforms linux/amd64,linux/arm64 --check --unsigned
       - name: Build the image for this runner
-        run: go/image/build.sh --version "0.0.0-check.${GITHUB_RUN_NUMBER}" --assets "$RUNNER_TEMP/image-assets" --tag varlatchd-image:check --platforms linux/amd64 --load
+        run: go/image/build.sh --version "0.0.0-check.${GITHUB_RUN_NUMBER}" --assets "$RUNNER_TEMP/image-assets" --tag varlatchd-image:check --platforms linux/amd64 --load --unsigned
       - name: The image as an operator runs it
         run: node go/image/check-image.mjs varlatchd-image:check
+      - name: Seed manifest and release gate checks
+        run: go/image/test-seed-gate.sh
 
   # The conformance suites against the single-container image (target
   # go-container:<image>, go-binary's expectations), nightly and on a
@@ -1599,7 +1603,7 @@ jobs:
             -ldflags "-s -w -buildid= -X github.com/varlatch/varlatch/go/lib/buildinfo.Version=$version" \
             -o "$RUNNER_TEMP/conformance-assets/varlatchd-$version-linux-amd64" ./cmd/varlatchd)
           cp "$RUNNER_TEMP/release-assets/varlatch-$version-linux-amd64" "$RUNNER_TEMP/conformance-assets/"
-          go/image/build.sh --version "$version" --assets "$RUNNER_TEMP/conformance-assets" --tag varlatchd-image:conformance --platforms linux/amd64 --load
+          go/image/build.sh --version "$version" --assets "$RUNNER_TEMP/conformance-assets" --tag varlatchd-image:conformance --platforms linux/amd64 --load --unsigned
       - name: Install Chromium
         run: scripts/ci-install-chromium.sh
       - name: MinIO's image

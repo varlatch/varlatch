@@ -105,7 +105,16 @@ type Config struct {
 	// ServeCLI is serve_cli (ADR-0058 Decision 3): the installation serves
 	// its release's CLI and installers at its public URL.
 	ServeCLI bool
+	// Releases is the container launcher's release mode (ADR-0076 Decision 2):
+	// ReleasesPinned (the default) or ReleasesManaged.
+	Releases string
 }
+
+// Container launcher release modes (ADR-0076 Decision 2).
+const (
+	ReleasesPinned  = "pinned"
+	ReleasesManaged = "managed"
+)
 
 // PublicHTTPS is varlatchd's own public HTTPS: a certificate for the
 // public URL's host, obtained and renewed over ACME, served on Listen.
@@ -206,7 +215,7 @@ var keys = []string{"listen", "public_url", "data_dir", "root_kek_file", "truste
 	"backup_key_file", "backup_interval", "backup_keep", "backup_destinations_file", "backup_destination",
 	"tailnet", "tailnet_hostname", "tailnet_tags", "tailnet_port", "tailnet_control_url", "tailnet_auth_key_file",
 	"tailnet_https_port", "tailnet_browser_origins",
-	"listen_https", "listen_http_redirect", "acme_email", "acme_ca", "acme_ca_root", "serve_cli"}
+	"listen_https", "listen_http_redirect", "acme_email", "acme_ca", "acme_ca_root", "serve_cli", "releases"}
 
 // Backup defaults: a day between backups, seven archives kept (the
 // TypeScript host backup's LOCAL_KEEP), the destination named offsite
@@ -277,7 +286,7 @@ func parse(r io.Reader, env Env, host bool) (*Config, error) {
 		return &Error{lines[name], fmt.Sprintf(name+": "+msg, args...)}
 	}
 
-	c := &Config{Listen: DefaultListen, DataDir: DefaultDataDir, AccessLog: "stdout", Sync: true, AuditExport: true}
+	c := &Config{Listen: DefaultListen, DataDir: DefaultDataDir, AccessLog: "stdout", Sync: true, AuditExport: true, Releases: ReleasesPinned}
 	if dir := env("STATE_DIRECTORY"); dir != "" {
 		// The unit's StateDirectory; systemd may list several, separated by ':'.
 		c.DataDir, _, _ = strings.Cut(dir, ":")
@@ -447,7 +456,87 @@ func parse(r io.Reader, env Env, host bool) (*Config, error) {
 		return nil, err
 	}
 	c.PublicHTTPS = p
+	if err := parseReleasesValue(values["releases"], &c.Releases); err != nil {
+		return nil, at("releases", "%v", err)
+	}
 	return c, nil
+}
+
+func parseReleasesValue(v string, dst *string) error {
+	switch v {
+	case "", ReleasesPinned:
+		*dst = ReleasesPinned
+		return nil
+	case ReleasesManaged:
+		*dst = ReleasesManaged
+		return nil
+	default:
+		return fmt.Errorf("%q must be pinned or managed", v)
+	}
+}
+
+// ParseReleases reads only the `releases` setting from a varlatchd.conf
+// reader using the same line syntax as Parse (ADR-0076 Decision 2). Other
+// keys are ignored so an older launcher stays compatible with settings
+// added by newer varlatchd releases. Absent or empty returns ReleasesPinned;
+// a duplicate or invalid releases value, or a line without '=', returns a
+// *Error.
+func ParseReleases(r io.Reader) (string, error) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 4096), 64*1024)
+	n := 0
+	seenLine := 0
+	raw := ""
+	for sc.Scan() {
+		n++
+		line := strings.TrimSpace(sc.Text())
+		if n == 1 {
+			line = strings.TrimPrefix(line, "\uFEFF")
+		}
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		name, value, ok := strings.Cut(line, "=")
+		if !ok {
+			return "", &Error{n, fmt.Sprintf("expected name = value, got %q", line)}
+		}
+		name = strings.TrimSpace(name)
+		if name != "releases" {
+			continue
+		}
+		if seenLine > 0 {
+			return "", &Error{n, fmt.Sprintf("releases is already set on line %d", seenLine)}
+		}
+		seenLine = n
+		raw = strings.TrimSpace(value)
+	}
+	if err := sc.Err(); err != nil {
+		return "", &Error{0, fmt.Sprintf("line %d: %v", n+1, err)}
+	}
+	mode := ReleasesPinned
+	if err := parseReleasesValue(raw, &mode); err != nil {
+		return "", &Error{seenLine, "releases: " + err.Error()}
+	}
+	return mode, nil
+}
+
+// LoadReleases opens path and reads only its `releases` setting, bounded to
+// 1 MiB. A file open error is returned as-is (not a *Error).
+func LoadReleases(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	const maxConfBytes = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(f, maxConfBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > maxConfBytes {
+		return "", &Error{0, fmt.Sprintf("%s exceeds %d bytes", path, maxConfBytes)}
+	}
+	return ParseReleases(strings.NewReader(string(data)))
 }
 
 // listenAddress checks a host:port listener setting: an IP address or

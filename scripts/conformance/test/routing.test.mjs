@@ -219,7 +219,7 @@ test("go-image's patterns select every file the image's build and check read, an
   const compose = /^const COMPOSE = "([^"]+)";$/m.exec(readFileSync(join(REPO, "go/image/check-image.mjs"), "utf8"));
   assert.ok(compose, "check-image.mjs names the Compose file it runs");
   files.push(compose[1]);
-  for (const dir of [...goClosure("lib/keyenv"), "lib/storage", "server/config", "server/daemon", "server/db", "cmd/varlatchd"]) files.push(...goFiles(dir));
+  for (const dir of [...goClosure("lib/keyenv"), "lib/release", "lib/storage", "server/config", "server/daemon", "server/db", "cmd/launcher", "cmd/varlatchd"]) files.push(...goFiles(dir));
   files.push("go/cmd/varlatch/main.go");
   const unselected = files.filter((f) => !selects(IMAGE_PATTERNS, f)).sort();
   assert.deepEqual(unselected, [], `files go-image reads that do not select it:\n${unselected.join("\n")}`);
