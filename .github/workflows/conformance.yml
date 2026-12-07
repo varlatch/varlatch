@@ -384,7 +384,7 @@ jobs:
             -o "$RUNNER_TEMP/conformance-assets/varlatchd-$version-linux-amd64" ./cmd/varlatchd)
           cp "$RUNNER_TEMP/release-assets/varlatch-$version-linux-amd64" "$RUNNER_TEMP/conformance-assets/"
           go/image/build.sh --version "$version" --assets "$RUNNER_TEMP/conformance-assets" \
-            --tag varlatchd-image:conformance --platforms linux/amd64 --load
+            --tag varlatchd-image:conformance --platforms linux/amd64 --load --unsigned
       - name: Build the Go CLI
         if: inputs.gate_cli == 'go'
         env:

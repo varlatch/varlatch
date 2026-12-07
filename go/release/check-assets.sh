@@ -54,7 +54,7 @@ for os in linux darwin windows; do
   done
 done
 expected+=("varlatchd-$version-linux-amd64" "varlatchd-$version-linux-arm64"
-  install.sh install.ps1 varlatchd.service varlatchd.conf.example release.json)
+  install.sh install.ps1 varlatchd.service varlatchd.conf.example release.json SEED-SHA256SUMS)
 if [ -n "$image" ]; then
   expected+=(varlatchd-image.txt)
   [ "$sboms" = false ] || expected+=("sbom-varlatchd-$version-linux-amd64.spdx.json" "sbom-varlatchd-$version-linux-arm64.spdx.json")
@@ -138,6 +138,29 @@ if [ -f release.json ]; then
   # then exactly one of the two declarations.
   jq -e 'has("reversibleTo") and has("endsRollbackWindow") and ((.reversibleTo == "0.23.1" and .endsRollbackWindow == false) or (.reversibleTo == null and .endsRollbackWindow == true))' release.json > /dev/null \
     || bad "release.json declares neither reversibleTo 0.23.1 nor endsRollbackWindow: a release keeps the migration's rollback window or says it ends it"
+fi
+
+if [ -f SEED-SHA256SUMS ]; then
+  first_line=$(head -n1 SEED-SHA256SUMS)
+  [ "$first_line" = "# varlatch seed manifest $version" ] \
+    || bad "SEED-SHA256SUMS line 1 is $first_line, want '# varlatch seed manifest $version'"
+  seed_expected=(
+    "release.json"
+    "varlatch-$version-linux-amd64"
+    "varlatch-$version-linux-arm64"
+    "varlatchd-$version-linux-amd64"
+    "varlatchd-$version-linux-arm64"
+  )
+  [ "$(wc -l < SEED-SHA256SUMS)" = "$((${#seed_expected[@]} + 1))" ] \
+    || bad "SEED-SHA256SUMS does not have $((${#seed_expected[@]} + 1)) lines"
+  for sf in "${seed_expected[@]}"; do
+    [ -f "$sf" ] || continue
+    shash=$(awk -v name="seed/$sf" '
+      NR > 1 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && $2 == name { hash = $1; n++ }
+      END { if (n == 1) print hash; else exit 1 }
+    ' SEED-SHA256SUMS) || { bad "SEED-SHA256SUMS does not list seed/$sf exactly once"; continue; }
+    [ "$(sha256sum "$sf" | cut -d' ' -f1)" = "$shash" ] || bad "SEED-SHA256SUMS hash for seed/$sf does not match $sf"
+  done
 fi
 
 [ "$fail" = 0 ] && printf 'check-assets: %s files of %s checked\n' "${#expected[@]}" "$version"

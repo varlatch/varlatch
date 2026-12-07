@@ -290,3 +290,20 @@ func Sums(files map[string][]byte) []byte {
 	}
 	return []byte(b.String())
 }
+
+// SeedSums is SEED-SHA256SUMS for files, with the seed manifest header and
+// "seed/<file>" entries (ADR-0076 Decision 1).
+func SeedSums(version string, files map[string][]byte) []byte {
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	fmt.Fprintf(&b, "# varlatch seed manifest %s\n", version)
+	for _, n := range names {
+		sum := sha256.Sum256(files[n])
+		fmt.Fprintf(&b, "%s  seed/%s\n", hex.EncodeToString(sum[:]), n)
+	}
+	return []byte(b.String())
+}

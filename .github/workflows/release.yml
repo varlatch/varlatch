@@ -183,6 +183,20 @@ jobs:
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.27.4
+          cache: false
+      # Sign SEED-SHA256SUMS with this workflow's identity and fetch Sigstore's
+      # current trusted root before building the image, so the launcher verifies
+      # its seed completely offline (ADR-0076 Decision 1, slice L1).
+      - name: Sign SEED-SHA256SUMS and fetch Sigstore trusted root
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          cosign sign-blob --yes --bundle go-assets/SEED-SHA256SUMS.sigstore.json go-assets/SEED-SHA256SUMS
+          (cd go && go run ./release/fetchroot --out ../go-assets/trusted_root.json)
 
       - name: Build and push varlatchd
         id: varlatchd
@@ -665,6 +679,37 @@ jobs:
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.27.4
+          cache: false
+      # Sign SEED-SHA256SUMS with this workflow's identity and fetch Sigstore's
+      # current trusted root before building the image, so the launcher verifies
+      # its seed completely offline (ADR-0076 Decision 1, slice L1).
+      - name: Sign SEED-SHA256SUMS and fetch Sigstore trusted root
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          cosign sign-blob --yes --bundle go-assets/SEED-SHA256SUMS.sigstore.json go-assets/SEED-SHA256SUMS
+          (cd go && go run ./release/fetchroot --out ../go-assets/trusted_root.json)
+      # ADR-0076 L1 pre-push gate: build both platform images locally and
+      # verify with check-seed.sh (refusing UNSIGNED, requiring signature
+      # bundle + trusted_root.json, and matching every seed byte to go-assets)
+      # BEFORE publishing the version tag or signing the index. BuildKit
+      # reuses the cached layers for the multi-platform push right after.
+      - name: Check both platform images before pushing
+        env:
+          VERSION: ${{ needs.line.outputs.version }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            preflight="varlatchd-preflight:${VERSION}-${arch}"
+            go/image/build.sh --version "$VERSION" --assets go-assets --tag "$preflight" \
+              --platforms "linux/$arch" --load
+            go/image/check-seed.sh --image "$preflight" --assets go-assets --version "$VERSION" --arch "$arch"
+            docker image rm -f "$preflight"
+          done
       # BuildKit's SBOM scan cannot mount the image inside the self-hosted
       # runner's sandbox, as for the TypeScript images: built there, the
       # image carries provenance only, and go-release attaches its SBOMs as
@@ -913,6 +958,24 @@ jobs:
           VERSION: ${{ needs.line.outputs.version }}
           REF: ${{ needs.go-image.outputs.ref }}
         run: go/image/check-attestations.sh "${REF%%:*}@${REF##*@}" "$VERSION" --sbom-dir go-assets --sums go-assets/SHA256SUMS
+
+      # ADR-0076 L1 release gate: verify that the pushed image's seed bytes
+      # equal the release asset bytes for both architectures and carry no
+      # UNSIGNED development marker.
+      - name: The image's seed matches the release assets
+        env:
+          VERSION: ${{ needs.line.outputs.version }}
+          REF: ${{ needs.go-image.outputs.ref }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            digest=$(docker buildx imagetools inspect "$REF" --raw \
+              | jq -r --arg arch "$arch" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest')
+            test -n "$digest"
+            platform_ref="${REF%@*}@${digest}"
+            docker pull -q "$platform_ref"
+            go/image/check-seed.sh --image "$platform_ref" --assets go-assets --version "$VERSION" --arch "$arch"
+          done
 
       # The Go line is always signed: the installers refuse an unsigned
       # release, so SIGN does not apply to it.

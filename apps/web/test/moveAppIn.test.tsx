@@ -76,6 +76,7 @@ vi.mock("../src/features/projects/hooks", async (original) => ({
 }));
 
 import { VarlatchApiError } from "@varlatch/sdk";
+import { allByTestId, clickTestId, createTestQueryClient, flush as flushRender, oneByTestId, textOfNode, typeTestId } from "./harness";
 import { ProjectMoves } from "../src/features/moves/ProjectMoves";
 import { MovePlanView } from "../src/features/moves/MovePlanView";
 import { MovePage } from "../src/features/moves/MovePage";
@@ -194,11 +195,9 @@ const MOVE: SyncMove = {
 
 let root: ReactTestRenderer;
 let client: QueryClient;
-const flush = async () => {
-  for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
-};
+const flush = () => flushRender(4);
 async function mount(node: React.ReactElement, path = "/o/acme/p/api/integrations", page?: React.ReactElement) {
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = createTestQueryClient();
   await act(async () => {
     root = create(
       <QueryClientProvider client={client}>
@@ -213,25 +212,11 @@ async function mount(node: React.ReactElement, path = "/o/acme/p/api/integration
   });
   await flush();
 }
-const all = (id: string) => root.root.findAll((n) => n.props["data-testid"] === id && typeof n.type === "string");
-const one = (id: string) => {
-  const found = root.root.findAll((n) => n.props["data-testid"] === id);
-  if (found.length === 0) throw new Error(`no ${id}`);
-  return found[0]!;
-};
-const text = (n: ReactTestInstance): string => n.children.map((c) => (typeof c === "string" ? c : text(c))).join("");
-const click = async (id: string) => {
-  await act(async () => {
-    (one(id).props.onClick as () => void)();
-  });
-  await flush();
-};
-const type = async (id: string, value: string) => {
-  await act(async () => {
-    (one(id).props.onChange as (e: { target: { value: string } }) => void)({ target: { value } });
-  });
-  await flush();
-};
+const all = (id: string) => allByTestId(root, id);
+const one = (id: string) => oneByTestId(root, id);
+const text = textOfNode;
+const click = (id: string) => clickTestId(root, id, 4);
+const type = (id: string, value: string) => typeTestId(root, id, value, 4);
 
 /** `null`: the organization's connections did not list (no org-wide config.sync.manage). */
 function moves(connections: PlatformConnection[] | null = [COOLIFY]) {

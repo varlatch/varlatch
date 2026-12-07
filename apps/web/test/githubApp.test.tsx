@@ -4,6 +4,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flush } from "./harness";
 import { VarlatchApiError } from "@varlatch/sdk";
 import type { GitHubApp, PlatformConnection, SyncTarget } from "@varlatch/protocol";
 
@@ -120,10 +121,7 @@ async function mount(element: React.ReactElement, path = "/") {
   });
 }
 // A few ticks: a query that starts after another settles (the App check after a refused completion) needs more than one.
-const settle = () =>
-  act(async () => {
-    for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
-  });
+const settle = () => flush(4);
 beforeEach(() => {
   fake.api = {};
   fake.toasts = [];

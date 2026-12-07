@@ -132,15 +132,32 @@ func liveTrustedRoot(ctx context.Context, cacheDir, repositoryURL string, client
 
 // VerifySums checks that sums (a release's SHA256SUMS) is signed, through
 // bundleJSON (its SHA256SUMS.sigstore.json, in either bundle format), by the
-// release workflow for version, and returns the checksums it lists.
+// release workflow for version, and returns the checksums it lists. A seed
+// manifest is refused.
 func (v *Verifier) VerifySums(version string, sums, bundleJSON []byte) (Sums, error) {
+	return v.VerifySumsWithRole(RoleRelease, version, sums, bundleJSON)
+}
+
+// VerifySumsWithRole checks that sums is signed, through bundleJSON, by the
+// release workflow for version, and parses it strictly under role
+// (RoleRelease for SHA256SUMS or RoleSeed for SEED-SHA256SUMS). Presenting a
+// manifest of the opposite role is refused with ErrWrongRole even when its
+// signature is valid.
+func (v *Verifier) VerifySumsWithRole(role SumsRole, version string, sums, bundleJSON []byte) (Sums, error) {
+	if role != RoleRelease && role != RoleSeed {
+		return nil, fmt.Errorf("release: unknown checksum manifest role %q", role)
+	}
 	if err := checkVersion(version); err != nil {
 		return nil, err
 	}
-	if err := v.verifyBlob(sums, bundleJSON, Identity(version), Issuer); err != nil {
-		return nil, fmt.Errorf("release: SHA256SUMS of %s is not signed by %s's release workflow: %w", version, Repository, err)
+	what := "SHA256SUMS"
+	if role == RoleSeed {
+		what = "SEED-SHA256SUMS"
 	}
-	return ParseSums(sums)
+	if err := v.verifyBlob(sums, bundleJSON, Identity(version), Issuer); err != nil {
+		return nil, fmt.Errorf("release: %s of %s is not signed by %s's release workflow: %w", what, version, Repository, err)
+	}
+	return ParseSumsWithRole(role, version, sums)
 }
 
 // verifyBlob checks that bundleJSON signs blob with a certificate for

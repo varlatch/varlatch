@@ -238,6 +238,7 @@ jobs:
           # refusal's Go sources.
           IMAGE_PATTERNS: |
             go/image/*
+            go/cmd/launcher/*
             go/cmd/varlatchd/*
             go/server/daemon/*
             go/server/config/*
@@ -245,6 +246,7 @@ jobs:
             go/lib/backup/*
             go/lib/preread/*
             go/lib/envelope/*
+            go/lib/release/*
             go/lib/storage/*
             go/server/db/*
             go/cmd/varlatch/main.go
@@ -402,6 +404,18 @@ jobs:
           go vet -tags headscale ./server/tailnet/... ./server/daemon/...
           go vet -tags "headscale crashpoint" ./server/daemon/
           go vet -tags verifystages ./server/backups/ ./server/daemon/
+
+      # Keep SQLite PRAGMA synchronous=FULL intact while mounting a real
+      # tmpfs at /t (not a symlink, and shorter than /tmp for 107-byte Unix
+      # socket paths), avoiding virtual-disk fdatasync contention across
+      # hundreds of test DBs.
+      - name: Use tmpfs for test temporary directories
+        run: |
+          if sudo -n mkdir -p /t 2>/dev/null && sudo -n mount -t tmpfs -o size=4G,mode=1777 tmpfs /t 2>/dev/null; then
+            echo "TMPDIR=/t" >> "$GITHUB_ENV"
+            echo "VL_TMPFS_MOUNT=/t" >> "$GITHUB_ENV"
+            echo "Mounted tmpfs at /t (4G, mode 1777)"
+          fi
 
       # Includes go/licensing_test.go: no Apache-2.0 package (the CLI, the
       # shared libraries) may depend on an AGPL-3.0-or-later one (G12), and
@@ -645,18 +659,67 @@ jobs:
             go test -count=1 -v -run '^TestVerifyRemoteAgainstMinIO$' ./server/backups | tee "$RUNNER_TEMP/remote-keys.log"
           grep -q -- '--- PASS: TestVerifyRemoteAgainstMinIO' "$RUNNER_TEMP/remote-keys.log"
 
-      # Public HTTPS (ADR-0059 step 6, slice 6.3a) against Pebble, Let's
-      # Encrypt's test CA, in containers on the runner's network, pinned by
-      # digest: issuance over HTTP-01 and over TLS-ALPN-01, renewal before
-      # expiry (45-second certificates), a failed challenge reported and
-      # retried with backoff, the store's modes, a restart serving the
-      # stored certificate, and varlatchd serving HTTPS with nothing before
-      # a certificate and only a redirect on its plain listener; and a move
-      # to another name (slice 6.9, TestPublicHTTPSMoveAgainstPebble):
-      # `varlatch move` built from this commit, the new name's certificate,
-      # the old passkeys removed, a re-enrollment over HTTPS. No outside
-      # network: every name resolves to 127.0.0.1. Never Let's Encrypt from
-      # CI (its staging only by hand, with the owner).
+      # ADR-0021's split, SPDX headers and LICENSE files included, for go/
+      # too. The script uses Node's standard library only.
+      - name: Every file matches the license map
+        run: node scripts/check-licenses.mjs
+
+      - name: Clean up tmpfs test directory
+        if: always() && env.VL_TMPFS_MOUNT != ''
+        run: |
+          sudo -n umount "$VL_TMPFS_MOUNT" 2>/dev/null || true
+          sudo -n rmdir "$VL_TMPFS_MOUNT" 2>/dev/null || true
+
+      - name: Save Go's caches
+        if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-go-${{ hashFiles('go/go.sum') }}-${{ github.sha }}
+
+  # Host, systemd, Pebble, Docker, and G9a smoke checks split out of `go`
+  # so they run in parallel with the unit test suite instead of after it.
+  go-integration:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.27.4
+          cache: false
+
+      - name: Restore Go's caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-go-${{ hashFiles('go/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-go-${{ hashFiles('go/go.sum') }}-
+            go-${{ runner.os }}-go-
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Build the dashboard varlatchd embeds
+        working-directory: go
+        env:
+          CGO_ENABLED: "0"
+        run: go generate ./server/web
+
+      # Public HTTPS against Pebble (local ACME server, 127.0.0.1 only).
       - name: Public HTTPS against Pebble
         working-directory: go
         env:
@@ -672,9 +735,6 @@ jobs:
       # 7.7b): in its throwaway PostgreSQL's network namespace (--network
       # none), started with the converter's own arguments, a process reaches
       # PostgreSQL on the loopback and nothing else, by address or by name.
-      # With the converter's refusals before any program runs (unit tests),
-      # this is 7.7's pull request half; the conversions are the nightly
-      # converter job's.
       - name: The backup converter's isolation has no network
         working-directory: go
         env:
@@ -682,41 +742,7 @@ jobs:
         run: VARLATCH_REQUIRE_DOCKER=1 go test -count=1 -v -run '^TestArchiveIsolationHasNoNetwork$' ./cmd/varlatch/internal/migrate
 
       # G9a at smoke scale (ADR-0059 step 3.6): 5 % of the profile's
-      # length against varlatchd built with the g9a tag (the production
-      # serve path with the W1 seed, the converge simulation and paced
-      # backups), driven by the harness as a process: k6 (the pinned image)
-      # from 20 loopback addresses, varlatchd under G9's memory limits in a
-      # scope of its own, and the report. A smoke run is reported as smoke
-      # and never counts for the gate: the bound is 512 KiB so the size
-      # trigger fires in two minutes, and backups are slowed so that they
-      # overlap it. The 50/s backup starts from the WAL's size (95 % of that
-      # bound) and must run and hold a size-triggered TRUNCATE off: slowed to
-      # 64 pages a step at the production pause (100 ms), the smoke's small
-      # database (about 1,700 pages) takes about 2.7 s, longer than the
-      # checkpointer's 2 s tick, while the WAL passes 512 KiB within one. Both
-      # are set here: at 256 pages a step and a 100 ms pause the snapshot
-      # takes 0.6 s and holds nothing off. A converge run
-      # alone writes more than twice that bound, so the WAL-peak criterion
-      # is the one failure allowed; the scaled plan is the only reason
-      # allowed for an inconclusive verdict. The g9a build's settings must
-      # be the production build's (the smoke bound aside), every one of the
-      # 20 addresses must carry one identity, and none may come within 20 %
-      # of the request window.
-      # The smoke checks the harness's mechanics, not latency: a hosted
-      # runner's disk stalls on fsync now and then (warm-up p95 3.5 ms on one
-      # run, 60 to 120 ms on another, before any backup or checkpoint), and
-      # G9a's latency verdict holds only on the gate's VPS. So a p95 over the
-      # threshold, for a phase or for a window with no failed request, is
-      # tolerated here; failed, dropped or busy requests are not, nor is any
-      # other failure but the smoke bound's WAL peak.
-      # The run also records where each disclosure's time goes (stages.json,
-      # every stage present) and a 60 s CPU profile from the load's start
-      # (POST /run/start, once k6 is initialized; step 4 decision 7: G9a's
-      # slower baseline is diagnosed from them), kept with the report as an
-      # artifact. The profile must have seen the load: its window (cpu-window.json,
-      # set against the requests' times in the report) overlaps the load, and
-      # it holds samples in the disclosure path. How much CPU went there is
-      # a diagnostic (profile-disclose.txt in the artifact), not a gate.
+      # length against varlatchd built with the g9a tag, driven by k6.
       - name: The G9a harness runs and judges a smoke run
         env:
           CGO_ENABLED: "0"
@@ -774,12 +800,7 @@ jobs:
           if-no-files-found: warn
 
       # The varlatchd unit: systemd accepts it, its exposure score stays at
-      # or under 2.0 (1.6 when written), and the shipped sandbox lets
-      # varlatchd do what it needs and refuses the rest (unitprobe, run as
-      # the unit's ExecStart; the runner is disposable, so the script may
-      # install a unit and a system user).
-      # GitHub-hosted runners only, as the setup step below: it changes the
-      # machine's systemd and users.
+      # or under 2.0, and the shipped sandbox holds.
       - name: The varlatchd unit verifies and its sandbox holds
         if: runner.environment == 'github-hosted' && !vars.CI_RUNNER
         env:
@@ -788,21 +809,7 @@ jobs:
           (cd go && go build -o "$RUNNER_TEMP/unitprobe" ./install/unitprobe)
           sudo VARLATCH_TEST_DISPOSABLE_ROOT=1 go/install/test-unit.sh "$RUNNER_TEMP/unitprobe"
 
-      # `varlatch setup` end to end (ADR-0059 step 6, slice 6.4a; the setup
-      # suite's replacement) on this disposable runner's own systemd, as
-      # the unit's check above: no container (the unit's sandbox needs
-      # namespaces an unprivileged container cannot give). For each ingress
-      # mode (localhost, own proxy, public against Pebble) one command from
-      # an empty host to a ready installation (the first administrator's
-      # passkey enrolled by enrollpasskey, a test tool, the custody attested,
-      # the first backup verified), a rerun changing nothing, setup stopped
-      # after each step and resumed, setup on a pseudo-terminal (what it
-      # shows is enough to finish: setupterminal, a test tool), and no key
-      # in its output, its journal, the configuration, the unit's journal or
-      # a backup.
-      # GitHub-hosted runners only: it changes the machine's systemd, users
-      # and /etc, so it is skipped, never run, on a self-hosted varlatch-ci
-      # VM (long-lived, its systemd ours), whatever runner this job lands on.
+      # `varlatch setup` end to end on this disposable runner's own systemd.
       - name: varlatch setup from an empty host, on this runner's systemd
         if: runner.environment == 'github-hosted' && !vars.CI_RUNNER
         env:
@@ -817,12 +824,7 @@ jobs:
             go/install/test-setup.sh "$RUNNER_TEMP/setup-bin"
 
       # What changes only as root: host commands that become the data
-      # directory's owner, and the host's upgrade. In temporary directories,
-      # nothing of the host's touched; the tests skip for anyone else. Go's
-      # cache, which the builds they make fill, is this user's again after.
-      # TestUnitSandboxLetsVarlatchdDrop runs the web upgrade helper's unit
-      # sandbox on this runner's systemd (transient units, systemd-run), so
-      # it needs VARLATCH_TEST_DISPOSABLE_ROOT, as the systemd steps above.
+      # directory's owner, and the host's upgrade.
       - name: The tests that need root
         if: runner.environment == 'github-hosted' && !vars.CI_RUNNER
         working-directory: go
@@ -843,12 +845,7 @@ jobs:
             grep -q -- "^--- PASS: $name " "$RUNNER_TEMP/root-tests.log" || { echo "::error::$name, which needs root, did not pass as root"; exit 1; }
           done
 
-      # A migration's host target (step 7, slice 7.4e): varlatch migrate
-      # makes it with setup's steps, keys aside, on this runner's systemd,
-      # then undoes it (setup's PrepareTarget and UndoTarget for real:
-      # useradd, /etc/varlatch, the data directory, the unit enabled, not
-      # started; then all of it removed). GitHub-hosted runners only, as the
-      # setup step above: it changes the machine's users, /etc and systemd.
+      # A migration's host target on this runner's systemd.
       - name: varlatch migrate makes and removes its host target, on this runner's systemd
         if: runner.environment == 'github-hosted' && !vars.CI_RUNNER
         working-directory: go
@@ -860,32 +857,19 @@ jobs:
           sudo VARLATCH_TEST_DISPOSABLE_ROOT=1 VARLATCH_TEST_VARLATCHD="$RUNNER_TEMP/target-bin/varlatchd" \
             "$RUNNER_TEMP/target-bin/setup.test" -test.count=1 -test.run '^TestPrepareTargetOnThisHost$' -test.v
 
-      # ADR-0021's split, SPDX headers and LICENSE files included, for go/
-      # too. The script uses Node's standard library only.
-      - name: Every file matches the license map
-        run: node scripts/check-licenses.mjs
-
-      - name: Save Go's caches
-        if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-${{ runner.os }}-go-${{ hashFiles('go/go.sum') }}-${{ github.sha }}
-
   # The storage engine is concurrent (writer, checkpointer, snapshots):
-  # every package but the installer's under the race detector, in a job of
-  # its own so that it runs beside go instead of after it. The race detector
-  # needs cgo, which only this job uses. It embeds the dashboard, as go's
-  # tests do (go generate ./server/web builds it).
+  # every package but the installer's under the race detector, sharded
+  # across parallel runners so heavy packages do not starve one another.
   go-race:
+    name: go-race (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    # A run with an evicted build cache takes about 40 minutes (37 measured
-    # on 2026-11-28); a warm one about 30.
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [daemon, capabilities, server-a, server-b, rest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -894,21 +878,16 @@ jobs:
           go-version: 1.27.4
           cache: false
 
-      # Go's module and build caches, keyed per job (each job compiles
-      # different targets). Pull requests and merge groups only restore; the
-      # nightly run on main saves (main runs no Go push run: the merge queue
-      # already tested each merge commit), so a pull request starts from at
-      # most a day-old build of main. Test results are
-      # never reused: every go test that a cached result could stand in for
-      # runs with -count=1.
       - name: Restore Go's caches
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-race-${{ hashFiles('go/go.sum') }}-${{ github.sha }}
+          key: go-${{ runner.os }}-race-${{ matrix.shard }}-${{ hashFiles('go/go.sum') }}-${{ github.sha }}
           restore-keys: |
+            go-${{ runner.os }}-race-${{ matrix.shard }}-${{ hashFiles('go/go.sum') }}-
+            go-${{ runner.os }}-race-${{ matrix.shard }}-
             go-${{ runner.os }}-race-${{ hashFiles('go/go.sum') }}-
             go-${{ runner.os }}-race-
 
@@ -926,20 +905,47 @@ jobs:
           CGO_ENABLED: "0"
         run: go generate ./server/web
 
+      - name: Use tmpfs for test temporary directories
+        run: |
+          if sudo -n mkdir -p /t 2>/dev/null && sudo -n mount -t tmpfs -o size=4G,mode=1777 tmpfs /t 2>/dev/null; then
+            echo "TMPDIR=/t" >> "$GITHUB_ENV"
+            echo "VL_TMPFS_MOUNT=/t" >> "$GITHUB_ENV"
+            echo "Mounted tmpfs at /t (4G, mode 1777)"
+          fi
+
+      # Disjoint, exhaustive partition of `go list ./... | grep -v '/go/install$'`.
       - name: Test with the race detector
         working-directory: go
         env:
           CGO_ENABLED: "1"
           VARLATCH_REQUIRE_DASHBOARD: "1"
-        # The installer tests run shells, not Go concurrency; go runs them once.
-        # -timeout is per package binary: cmd/varlatch replays every CLI
-        # transcript as a race-instrumented process, and server/daemon (about
-        # 17 minutes with the Root KEK rotation and promote tests) grows with
-        # each slice, so they get 30 minutes rather than go's default 10,
-        # inside the job's limit.
+          SHARD: ${{ matrix.shard }}
         run: |
-          # shellcheck disable=SC2046 # one argument per package
-          go test -count=1 -race -timeout 30m -skip "$TIMING_TESTS" $(go list ./... | grep -v '/go/install$')
+          case "$SHARD" in
+            daemon)
+              pkgs=$(go list ./... | grep -E '/go/server/daemon$')
+              ;;
+            capabilities)
+              pkgs=$(go list ./... | grep -E '/go/server/capabilities$')
+              ;;
+            server-a)
+              pkgs=$(go list ./... | grep -E '/go/server/[a-h]' | grep -vE '/go/server/(daemon|capabilities)$')
+              ;;
+            server-b)
+              pkgs=$(go list ./... | grep '/go/server/' | grep -vE '/go/server/[a-h]' | grep -vE '/go/server/(daemon|capabilities)$')
+              ;;
+            rest)
+              pkgs=$(go list ./... | grep -v '/go/install$' | grep -v '/go/server/')
+              ;;
+            *)
+              echo "unknown shard: $SHARD" >&2
+              exit 1
+              ;;
+          esac
+          [ -n "$pkgs" ] || { echo "shard $SHARD matched no packages" >&2; exit 1; }
+          echo "$pkgs"
+          # shellcheck disable=SC2086 # one argument per package
+          go test -count=1 -race -timeout 30m -skip "$TIMING_TESTS" $pkgs
 
       # The timing tests the step above skipped, alone, with the race
       # detector (TIMING_TESTS says why).
@@ -947,9 +953,33 @@ jobs:
         working-directory: go
         env:
           CGO_ENABLED: "1"
+          SHARD: ${{ matrix.shard }}
         run: |
-          # shellcheck disable=SC2046 # one argument per package
-          go test -count=1 -race -p 1 -timeout 20m -run "$TIMING_TESTS" $(go list ./... | grep -v '/go/install$')
+          case "$SHARD" in
+            daemon)
+              pkgs=$(go list ./... | grep -E '/go/server/daemon$')
+              ;;
+            capabilities)
+              pkgs=$(go list ./... | grep -E '/go/server/capabilities$')
+              ;;
+            server-a)
+              pkgs=$(go list ./... | grep -E '/go/server/[a-h]' | grep -vE '/go/server/(daemon|capabilities)$')
+              ;;
+            server-b)
+              pkgs=$(go list ./... | grep '/go/server/' | grep -vE '/go/server/[a-h]' | grep -vE '/go/server/(daemon|capabilities)$')
+              ;;
+            rest)
+              pkgs=$(go list ./... | grep -v '/go/install$' | grep -v '/go/server/')
+              ;;
+          esac
+          # shellcheck disable=SC2086 # one argument per package
+          go test -count=1 -race -p 1 -timeout 20m -run "$TIMING_TESTS" $pkgs
+
+      - name: Clean up tmpfs test directory
+        if: always() && env.VL_TMPFS_MOUNT != ''
+        run: |
+          sudo -n umount "$VL_TMPFS_MOUNT" 2>/dev/null || true
+          sudo -n rmdir "$VL_TMPFS_MOUNT" 2>/dev/null || true
 
       - name: Save Go's caches
         if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -958,7 +988,7 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-race-${{ hashFiles('go/go.sum') }}-${{ github.sha }}
+          key: go-${{ runner.os }}-race-${{ matrix.shard }}-${{ hashFiles('go/go.sum') }}-${{ github.sha }}
 
   # The cross-platform builds, in their own jobs (one per OS, each for
   # amd64 and arm64) so that they run beside the tests instead of after
@@ -1091,11 +1121,13 @@ jobs:
             done
           done
       - name: Build the image for linux/amd64 and linux/arm64
-        run: go/image/build.sh --version "0.0.0-check.${GITHUB_RUN_NUMBER}" --assets "$RUNNER_TEMP/image-assets" --tag varlatchd-image:check --platforms linux/amd64,linux/arm64 --check
+        run: go/image/build.sh --version "0.0.0-check.${GITHUB_RUN_NUMBER}" --assets "$RUNNER_TEMP/image-assets" --tag varlatchd-image:check --platforms linux/amd64,linux/arm64 --check --unsigned
       - name: Build the image for this runner
-        run: go/image/build.sh --version "0.0.0-check.${GITHUB_RUN_NUMBER}" --assets "$RUNNER_TEMP/image-assets" --tag varlatchd-image:check --platforms linux/amd64 --load
+        run: go/image/build.sh --version "0.0.0-check.${GITHUB_RUN_NUMBER}" --assets "$RUNNER_TEMP/image-assets" --tag varlatchd-image:check --platforms linux/amd64 --load --unsigned
       - name: The image as an operator runs it
         run: node go/image/check-image.mjs varlatchd-image:check
+      - name: Seed manifest and release gate checks
+        run: go/image/test-seed-gate.sh
 
   # The conformance suites against the single-container image (target
   # go-container:<image>, go-binary's expectations), nightly and on a
@@ -1163,7 +1195,7 @@ jobs:
             -ldflags "-s -w -buildid= -X github.com/varlatch/varlatch/go/lib/buildinfo.Version=$version" \
             -o "$RUNNER_TEMP/conformance-assets/varlatchd-$version-linux-amd64" ./cmd/varlatchd)
           cp "$RUNNER_TEMP/release-assets/varlatch-$version-linux-amd64" "$RUNNER_TEMP/conformance-assets/"
-          go/image/build.sh --version "$version" --assets "$RUNNER_TEMP/conformance-assets" --tag varlatchd-image:conformance --platforms linux/amd64 --load
+          go/image/build.sh --version "$version" --assets "$RUNNER_TEMP/conformance-assets" --tag varlatchd-image:conformance --platforms linux/amd64 --load --unsigned
       - name: Install Chromium
         run: scripts/ci-install-chromium.sh
       - name: MinIO's image
@@ -1439,9 +1471,9 @@ jobs:
           go/release/check-assets.sh "$RUNNER_TEMP/release-assets" "$version"
       # The process tests (decision 3): the files go-cli-files.json lists,
       # each spawning the binary VARLATCH_TEST_CLI names instead of the
-      # bundle.
+      # bundle. Run in shard 3 to balance wall time across the three shards.
       - name: The TypeScript process tests against the Go CLI
-        if: matrix.shard == 1
+        if: matrix.shard == 3
         run: |
           mapfile -t files < <(node -e 'for (const f of require("./apps/cli/test/go-cli-files.json").files) console.log(f)')
           [ "${#files[@]}" -gt 0 ] || { echo "apps/cli/test/go-cli-files.json lists no file"; exit 1; }
@@ -1455,7 +1487,8 @@ jobs:
         env:
           VARLATCH_REQUIRE_GO_BINARY: "1"
         run: VARLATCH_GO_BINARY="$RUNNER_TEMP/varlatchd" node --test scripts/conformance/test/go-binary.test.mjs
-      # G6's run (ADR-0059 Decision 8; go/release/g6.sh), in shard 1: the
+      # G6's run (ADR-0059 Decision 8; go/release/g6.sh), in shard 2 to
+      # balance wall time across the three shards: the
       # previous release's varlatchd on a database the new release
       # upgraded, with the conformance suites below, then the new release on
       # what the previous one wrote. The previous release is the one
@@ -1469,7 +1502,7 @@ jobs:
       # run and a dispatched one add sync, deletion and webhooks (about 990
       # seconds a phase).
       - name: G6, the upgrade gate
-        if: matrix.shard == 1
+        if: matrix.shard == 2
         env:
           CGO_ENABLED: "0"
           EVENT: ${{ github.event_name }}
@@ -1627,7 +1660,7 @@ jobs:
     # accepts): listed so that a failed nightly run's go-ok is red too, not
     # green beside a red job.
     if: always()
-    needs: [changes, go, go-upgrade-all, go-race, go-platforms, go-image, go-container, govulncheck, openapi, windows, go-cli-platforms, go-binary-go-cli]
+    needs: [changes, go, go-integration, go-upgrade-all, go-race, go-platforms, go-image, go-container, govulncheck, openapi, windows, go-cli-platforms, go-binary-go-cli]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

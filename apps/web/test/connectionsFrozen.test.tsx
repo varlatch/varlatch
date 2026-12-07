@@ -4,6 +4,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { flush } from "./harness";
 import type { IncidentFreeze } from "@varlatch/sdk";
 
 /**
@@ -99,7 +100,7 @@ async function mount(path = "/o/acme/connections") {
       </QueryClientProvider>,
     );
   });
-  for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  await flush(4);
 }
 const all = (id: string) => root.root.findAll((n) => n.props["data-testid"] === id);
 const menuSelect = (id: string) =>
@@ -181,7 +182,7 @@ describe("a Coolify connection's allowances when access to Connections changes",
   const refreshConnections = async (answer: () => Promise<unknown>) => {
     fake.api.listPlatformConnections = answer;
     await act(async () => void client.invalidateQueries({ queryKey: connectionsKey("acme") }));
-    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    await flush(4);
   };
   const listed = async () => ({ items: [CONNECTION], nextCursor: null });
   const refused = async () => {
@@ -255,7 +256,7 @@ describe("a Coolify connection's allowances when access to Connections changes",
         </QueryClientProvider>,
       );
     });
-    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    await flush(4);
     expect(all("connections-denied").length).toBeGreaterThan(0);
     expect(all(`replace-credential-dialog-${CONNECTION.id}`)).toEqual([]);
   });
@@ -278,7 +279,7 @@ describe("an open allowance form when the Connection's allowance list fails to r
     fake.api.listConnectionImportAllowances = async () => ({ items: [], nextCursor: null });
   });
   const settle = async () => {
-    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    await flush(4);
   };
   const listIs = async (answer: () => Promise<unknown>) => {
     fake.api.listConnectionImportAllowances = answer;

@@ -380,8 +380,9 @@ async function main() {
   // 1. The image's configuration.
   const cfg = JSON.parse(docker(["image", "inspect", "--format", "{{json .Config}}", image]).stdout);
   assert.equal(cfg.User, IMAGE_USER, "the image user");
-  assert.deepEqual(cfg.Entrypoint, ["/opt/varlatch/varlatchd"], "the entrypoint");
+  assert.deepEqual(cfg.Entrypoint, ["/opt/varlatch/launcher"], "the entrypoint");
   assert.deepEqual(cfg.Cmd, ["serve", "--config", CONF], "the command");
+  assert.deepEqual(cfg.Healthcheck?.Test, ["CMD", "/opt/varlatch/launcher", "health"], "the healthcheck");
   assert.deepEqual(Object.keys(cfg.Volumes ?? {}), [DATA], "the data directory is the one volume");
   assert.deepEqual(Object.keys(cfg.ExposedPorts ?? {}), ["8686/tcp"], "the port");
   assert.equal(cfg.Labels?.["org.opencontainers.image.licenses"], "AGPL-3.0-or-later AND Apache-2.0", "the license label");
@@ -390,6 +391,8 @@ async function main() {
   const version = cfg.Labels?.["org.opencontainers.image.version"];
   assert.ok(version, "the version label");
   assert.equal(once("version-d", [image, "--version"]).stdout.trim(), `varlatchd ${version}`, "varlatchd's version");
+  assert.equal(once("version-d-shim", ["--entrypoint", "/opt/varlatch/varlatchd", image, "--version"]).stdout.trim(), `varlatchd ${version}`, "varlatchd shim's version");
+  assert.match(once("version-launcher", [image, "version"]).stdout.trim(), /^launcher \S+/, "the launcher's version");
   assert.equal(once("version-cli", ["--entrypoint", "/opt/varlatch/varlatch", image, "--version"]).stdout.trim(), `varlatch ${version}`, "the CLI's version");
   console.log("ok 1 the image's configuration");
 
@@ -442,8 +445,11 @@ async function main() {
   const stat = busybox("stat", [`${data}:/d:ro`], "stat -c '%u:%g %a' /d").stdout.trim();
   assert.equal(stat, `${IMAGE_USER} 700`, "the data volume is the image user's alone");
   const pidStatus = once("status", ["--pid", `container:${first.c}`, "--user", IMAGE_USER, "--entrypoint", "cat", BUSYBOX, "/proc/1/status"]).stdout;
-  assert.match(pidStatus, /^Uid:\s+65532\s+65532\s+65532\s+65532$/m, "varlatchd runs as the image user");
-  assert.match(pidStatus, /^Gid:\s+65532\s+65532\s+65532\s+65532$/m, "varlatchd runs as the image group");
+  assert.match(pidStatus, /^Uid:\s+65532\s+65532\s+65532\s+65532$/m, "launcher runs as the image user");
+  assert.match(pidStatus, /^Gid:\s+65532\s+65532\s+65532\s+65532$/m, "launcher runs as the image group");
+  const health = JSON.parse(docker(["exec", first.c, "/opt/varlatch/launcher", "health"]).stdout);
+  assert.equal(health.healthy, true, "launcher health reports healthy");
+  assert.equal(health.mode, "pinned", "launcher health reports pinned mode");
   console.log("ok 3 an installation as an operator runs it, as the image user");
 
   // 4. No key in the running container's environment.
