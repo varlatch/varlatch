@@ -125,58 +125,6 @@ importers:
         specifier: ^2.9.1
         version: 2.9.1
 
-  apps/cli:
-    dependencies:
-      '@varlatch/accessor':
-        specifier: workspace:*
-        version: link:../../packages/accessor
-      '@varlatch/accessor-python':
-        specifier: workspace:*
-        version: link:../../packages/accessor-python
-      '@varlatch/backup':
-        specifier: workspace:*
-        version: link:../../packages/backup
-      '@varlatch/context':
-        specifier: workspace:*
-        version: link:../../packages/context
-      '@varlatch/contract':
-        specifier: workspace:*
-        version: link:../../packages/contract
-      '@varlatch/env-schema':
-        specifier: workspace:*
-        version: link:../../packages/env-schema
-      '@varlatch/matcher':
-        specifier: workspace:*
-        version: link:../../packages/matcher
-      '@varlatch/mcp-server':
-        specifier: workspace:*
-        version: link:../../packages/mcp-server
-      '@varlatch/protocol':
-        specifier: workspace:*
-        version: link:../../packages/protocol
-      '@varlatch/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
-      '@varlatch/sync':
-        specifier: workspace:*
-        version: link:../../packages/sync
-      smol-toml:
-        specifier: 1.9.0
-        version: 1.9.0
-    devDependencies:
-      '@types/node':
-        specifier: 26.5.0
-        version: 26.5.0
-      esbuild:
-        specifier: 0.28.2
-        version: 0.28.2
-      typescript:
-        specifier: 5.9.2
-        version: 5.9.2
-      vitest:
-        specifier: 4.1.12
-        version: 4.1.12(@types/node@26.5.0)(vite@7.3.7(@types/node@26.5.0)(jiti@2.7.0)(lightningcss@1.30.1)(yaml@2.9.1))
-
   apps/web:
     dependencies:
       '@better-auth/passkey':
@@ -272,7 +220,14 @@ importers:
         specifier: 4.1.12
         version: 4.1.12(@types/node@26.5.0)(vite@7.3.7(@types/node@26.5.0)(jiti@2.7.0)(lightningcss@1.30.1)(yaml@2.9.1))
 
-  packages/accessor-python: {}
+  packages/accessor-python:
+    devDependencies:
+      '@varlatch/accessor':
+        specifier: workspace:*
+        version: link:../accessor
+      '@varlatch/contract':
+        specifier: workspace:*
+        version: link:../contract
 
   packages/backup:
     dependencies:

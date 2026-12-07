@@ -67,11 +67,7 @@ on:
       - "scripts/conformance/shard.mjs"
       - "scripts/conformance/shard-weights.json"
       - "packages/backup/src/**"
-      # The Go CLI's tests read these, from outside go/: the skill files it
-      # embeds (skillfiles.gen.go, go generate) and the TypeScript CLI's
-      # copy of them, and the features it lacks (client-go.json).
-      - "apps/cli/skill/**"
-      - "apps/cli/src/agents/skillFiles.generated.ts"
+      # The Go CLI's tests read client-go.json from outside go/.
       - "scripts/conformance/client-go.json"
       # Line ends on checkout (the Windows jobs).
       - ".gitattributes"
@@ -94,7 +90,6 @@ on:
       - ".pnpmfile.cjs"
       - "tsconfig.base.json"
       - "apps/web/**"
-      - "apps/cli/**"
       - "packages/**"
       - "scripts/conformance/**"
       - "scripts/ci-e2e.sh"
@@ -173,8 +168,6 @@ jobs:
             scripts/conformance/shard.mjs
             scripts/conformance/shard-weights.json
             packages/backup/src/*
-            apps/cli/skill/*
-            apps/cli/src/agents/skillFiles.generated.ts
             scripts/conformance/client-go.json
             .gitattributes
             packages/accessor/src/*
@@ -196,8 +189,6 @@ jobs:
             go/go.mod
             go/go.sum
             .github/workflows/go.yml
-            apps/cli/skill/*
-            apps/cli/src/agents/skillFiles.generated.ts
             scripts/conformance/client-go.json
             .gitattributes
           # What the conformance cells (go-binary x source and go-binary x
@@ -261,7 +252,6 @@ jobs:
             .pnpmfile.cjs
             tsconfig.base.json
             apps/web/*
-            apps/cli/*
             packages/*
             scripts/conformance/*
             scripts/ci-e2e.sh
@@ -1457,15 +1447,6 @@ jobs:
           version="0.0.0-check.${GITHUB_RUN_NUMBER}"
           go/release/build-assets.sh --version "$version" --out "$RUNNER_TEMP/release-assets"
           go/release/check-assets.sh "$RUNNER_TEMP/release-assets" "$version"
-      # The process tests (decision 3): the files go-cli-files.json lists,
-      # each spawning the binary VARLATCH_TEST_CLI names instead of the
-      # bundle.
-      - name: The TypeScript process tests against the Go CLI
-        if: matrix.shard == 1
-        run: |
-          mapfile -t files < <(node -e 'for (const f of require("./apps/cli/test/go-cli-files.json").files) console.log(f)')
-          [ "${#files[@]}" -gt 0 ] || { echo "apps/cli/test/go-cli-files.json lists no file"; exit 1; }
-          VARLATCH_TEST_CLI="$RUNNER_TEMP/varlatch" pnpm --filter @varlatch/cli exec vitest run "${files[@]}"
       - name: Install Chromium
         run: scripts/ci-install-chromium.sh
       - name: MinIO's image

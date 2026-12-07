@@ -125,7 +125,6 @@ function baseImages() {
 
 // The bundles: each artifact's production dependency closure.
 const ARTIFACTS = [
-  { label: "CLI", filter: "@varlatch/cli..." },
   { label: "dashboard", filter: "@varlatch/web..." },
 ];
 

@@ -15,7 +15,12 @@
     "dist"
   ],
   "scripts": {
-    "build": "node scripts/embed.mjs",
+    "build": "node scripts/embed.mjs && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node scripts/test.mjs"
+  },
+  "devDependencies": {
+    "@varlatch/accessor": "workspace:*",
+    "@varlatch/contract": "workspace:*"
   }
 }
