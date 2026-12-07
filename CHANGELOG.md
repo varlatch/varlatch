@@ -5,7 +5,15 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.59.0 (2026-12-07)
+
+Remote renewal for the desktop apps and the CLI: cancel a waiting request,
+see when a renewal chain ends, and remember on the machine that remote
+renewal was turned off. Edge profiles get their account picture, and
+Windows no longer fails to save CLI files another program has open for a
+moment. This release keeps schema 18 and is rollback-safe from 0.58.0.
+From 0.57.0 or earlier, upgrading includes 0.58.0's database upgrade to
+schema 18, which is NOT rollback-safe: take a backup before upgrading.
 
 ### API
 
