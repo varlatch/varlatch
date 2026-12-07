@@ -87,7 +87,7 @@ func makeSeedFixture(t *testing.T, version string, signed bool, varlatchdBytes, 
 
 	arch := runtime.GOARCH
 	files := map[string][]byte{
-		"release.json":                         manifestBytes,
+		"release.json": manifestBytes,
 		"varlatchd-" + version + "-linux-" + arch: varlatchdBytes,
 		"varlatch-" + version + "-linux-" + arch:  varlatchBytes,
 	}
