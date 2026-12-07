@@ -393,6 +393,19 @@ jobs:
           go vet -tags "headscale crashpoint" ./server/daemon/
           go vet -tags verifystages ./server/backups/ ./server/daemon/
 
+      # Keep SQLite PRAGMA synchronous=FULL intact while putting temporary
+      # test databases on tmpfs when /dev/shm has room, avoiding slow
+      # virtual-disk fdatasync contention across hundreds of test DBs.
+      - name: Use tmpfs for test temporary directories
+        run: |
+          if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(df -Pm /dev/shm | awk 'NR==2 {print $4}')" -ge 2048 ]; then
+            dir=$(mktemp -d /dev/shm/vl-XXXXXX)
+            chmod 0700 "$dir"
+            echo "TMPDIR=$dir" >> "$GITHUB_ENV"
+            echo "VL_TMPFS_DIR=$dir" >> "$GITHUB_ENV"
+            echo "Using tmpfs TMPDIR=$dir"
+          fi
+
       # Includes go/licensing_test.go: no Apache-2.0 package (the CLI, the
       # shared libraries) may depend on an AGPL-3.0-or-later one (G12), and
       # go/server/web's check that the embedded dashboard was built from this
@@ -855,6 +868,10 @@ jobs:
       - name: Every file matches the license map
         run: node scripts/check-licenses.mjs
 
+      - name: Clean up tmpfs test directory
+        if: always() && env.VL_TMPFS_DIR != ''
+        run: rm -rf "$VL_TMPFS_DIR"
+
       - name: Save Go's caches
         if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -916,6 +933,16 @@ jobs:
           CGO_ENABLED: "0"
         run: go generate ./server/web
 
+      - name: Use tmpfs for test temporary directories
+        run: |
+          if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(df -Pm /dev/shm | awk 'NR==2 {print $4}')" -ge 2048 ]; then
+            dir=$(mktemp -d /dev/shm/vl-XXXXXX)
+            chmod 0700 "$dir"
+            echo "TMPDIR=$dir" >> "$GITHUB_ENV"
+            echo "VL_TMPFS_DIR=$dir" >> "$GITHUB_ENV"
+            echo "Using tmpfs TMPDIR=$dir"
+          fi
+
       - name: Test with the race detector
         working-directory: go
         env:
@@ -940,6 +967,10 @@ jobs:
         run: |
           # shellcheck disable=SC2046 # one argument per package
           go test -count=1 -race -p 1 -timeout 20m -run "$TIMING_TESTS" $(go list ./... | grep -v '/go/install$')
+
+      - name: Clean up tmpfs test directory
+        if: always() && env.VL_TMPFS_DIR != ''
+        run: rm -rf "$VL_TMPFS_DIR"
 
       - name: Save Go's caches
         if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
