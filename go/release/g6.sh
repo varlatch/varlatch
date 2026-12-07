@@ -53,6 +53,7 @@ case "${G6_CONFORMANCE:-on}" in
   on | off) conformance=${G6_CONFORMANCE:-on} ;;
   *) echo "g6: G6_CONFORMANCE must be on or off" >&2; exit 2 ;;
 esac
+cli=${G6_CLI:-source}
 command -v jq > /dev/null || { echo "g6: jq is needed" >&2; exit 2; }
 suites=''
 for s in "$@"; do suites="$suites --suite $s"; done
@@ -156,7 +157,7 @@ else
   fi
   # shellcheck disable=SC2086 # one word per --suite and suite name
   VARLATCH_GO_BINARY_FROM="$out/upgraded" VARLATCH_GO_BINARY_KEEP="$out/after-previous" \
-    node scripts/conformance/run.mjs --target "go-binary:$previous" --cli source $suites --report "$out/previous-report.json" \
+    node scripts/conformance/run.mjs --target "go-binary:$previous" --cli "$cli" $suites --report "$out/previous-report.json" \
     || fail "the conformance suites fail with the previous release on the upgraded database"
 
   step "the new release on what the previous release wrote"
@@ -182,7 +183,7 @@ fi
 step "the conformance suites with the new release on the upgraded database"
 # shellcheck disable=SC2086 # one word per --suite and suite name
 VARLATCH_GO_BINARY_FROM="$out/upgraded" \
-  node scripts/conformance/run.mjs --target "go-binary:$new" --cli source $suites --report "$out/new-report.json" \
+  node scripts/conformance/run.mjs --target "go-binary:$new" --cli "$cli" $suites --report "$out/new-report.json" \
   || fail "the conformance suites fail with the new release on the upgraded database"
 
 echo

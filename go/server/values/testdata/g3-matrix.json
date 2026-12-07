@@ -51,21 +51,8 @@
       "release": "v0.22.0",
       "envelopeVersion": 1,
       "direction": "go-to-ts",
-      "level": "database",
-      "tests": [
-        {
-          "go": "server/values/parity_test.go",
-          "test": "TestGoSealedFixture"
-        },
-        {
-          "vitest": "services/varlatchd/test/go-values-fixture.test.ts",
-          "test": "values the Go server sealed open here with the same answers"
-        },
-        {
-          "ci": ".github/workflows/go.yml",
-          "run": "VARLATCH_GO_SEALED_VALUES=\"$RUNNER_TEMP/go-sealed-values.json\" pnpm --filter @varlatch/varlatchd exec vitest run test/go-values-fixture.test.ts"
-        }
-      ]
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
     },
     {
       "purpose": "dek",
@@ -110,21 +97,8 @@
       "release": "v0.22.0",
       "envelopeVersion": 1,
       "direction": "go-to-ts",
-      "level": "database",
-      "tests": [
-        {
-          "go": "server/values/parity_test.go",
-          "test": "TestGoSealedFixture"
-        },
-        {
-          "vitest": "services/varlatchd/test/go-values-fixture.test.ts",
-          "test": "values the Go server sealed open here with the same answers"
-        },
-        {
-          "ci": ".github/workflows/go.yml",
-          "run": "VARLATCH_GO_SEALED_VALUES=\"$RUNNER_TEMP/go-sealed-values.json\" pnpm --filter @varlatch/varlatchd exec vitest run test/go-values-fixture.test.ts"
-        }
-      ]
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
     },
     {
       "purpose": "org-kek",
@@ -169,21 +143,8 @@
       "release": "v0.22.0",
       "envelopeVersion": 1,
       "direction": "go-to-ts",
-      "level": "database",
-      "tests": [
-        {
-          "go": "server/values/parity_test.go",
-          "test": "TestGoSealedFixture"
-        },
-        {
-          "vitest": "services/varlatchd/test/go-values-fixture.test.ts",
-          "test": "values the Go server sealed open here with the same answers"
-        },
-        {
-          "ci": ".github/workflows/go.yml",
-          "run": "VARLATCH_GO_SEALED_VALUES=\"$RUNNER_TEMP/go-sealed-values.json\" pnpm --filter @varlatch/varlatchd exec vitest run test/go-values-fixture.test.ts"
-        }
-      ]
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
     },
     {
       "purpose": "kek-canary",
@@ -236,21 +197,8 @@
       "release": "v0.22.0",
       "envelopeVersion": 1,
       "direction": "go-to-ts",
-      "level": "database",
-      "tests": [
-        {
-          "go": "server/values/parity_test.go",
-          "test": "TestGoSealedFixture"
-        },
-        {
-          "vitest": "services/varlatchd/test/go-values-fixture.test.ts",
-          "test": "values the Go server sealed open here with the same answers"
-        },
-        {
-          "ci": ".github/workflows/go.yml",
-          "run": "VARLATCH_GO_SEALED_VALUES=\"$RUNNER_TEMP/go-sealed-values.json\" pnpm --filter @varlatch/varlatchd exec vitest run test/go-values-fixture.test.ts"
-        }
-      ]
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
     },
     {
       "purpose": "webhook-secret",
@@ -295,21 +243,8 @@
       "release": "v0.22.0",
       "envelopeVersion": 1,
       "direction": "go-to-ts",
-      "level": "database",
-      "tests": [
-        {
-          "go": "server/webhooks/parity_test.go",
-          "test": "TestGoSealedFixture"
-        },
-        {
-          "vitest": "services/varlatchd/test/go-webhooks-fixture.test.ts",
-          "test": "webhook secrets the Go server sealed open here with the same deliveries"
-        },
-        {
-          "ci": ".github/workflows/go.yml",
-          "run": "VARLATCH_GO_SEALED_WEBHOOKS=\"$RUNNER_TEMP/go-sealed-webhooks.json\" pnpm --filter @varlatch/varlatchd exec vitest run test/go-webhooks-fixture.test.ts"
-        }
-      ]
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
     },
     {
       "purpose": "platform-credential",
@@ -354,21 +289,8 @@
       "release": "v0.22.0",
       "envelopeVersion": 1,
       "direction": "go-to-ts",
-      "level": "database",
-      "tests": [
-        {
-          "go": "server/syncs/parity_test.go",
-          "test": "TestGoSealedFixture"
-        },
-        {
-          "vitest": "services/varlatchd/test/go-connections-fixture.test.ts",
-          "test": "Platform Connection credentials the Go server sealed open here with the same exchanges"
-        },
-        {
-          "ci": ".github/workflows/go.yml",
-          "run": "VARLATCH_GO_SEALED_CONNECTIONS=\"$RUNNER_TEMP/go-sealed-connections.json\" pnpm --filter @varlatch/varlatchd exec vitest run test/go-connections-fixture.test.ts"
-        }
-      ]
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
     },
     {
       "purpose": "github-app-key",
@@ -413,21 +335,8 @@
       "release": "v0.22.0",
       "envelopeVersion": 1,
       "direction": "go-to-ts",
-      "level": "database",
-      "tests": [
-        {
-          "go": "server/githubapps/parity_test.go",
-          "test": "TestGoSealedFixture"
-        },
-        {
-          "vitest": "services/varlatchd/test/go-github-app-fixture.test.ts",
-          "test": "GitHub App keys the Go server sealed open here with the same answers and exchanges"
-        },
-        {
-          "ci": ".github/workflows/go.yml",
-          "run": "VARLATCH_GO_SEALED_GITHUB_APP=\"$RUNNER_TEMP/go-sealed-github-app.json\" pnpm --filter @varlatch/varlatchd exec vitest run test/go-github-app-fixture.test.ts"
-        }
-      ]
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
     },
     {
       "purpose": "audit-export-credential",
@@ -469,21 +378,8 @@
       "release": "v0.22.0",
       "envelopeVersion": 1,
       "direction": "go-to-ts",
-      "level": "database",
-      "tests": [
-        {
-          "go": "server/auditexport/parity_test.go",
-          "test": "TestGoSealedFixture"
-        },
-        {
-          "vitest": "services/varlatchd/test/go-audit-export-fixture.test.ts",
-          "test": "audit export credentials the Go server sealed open here with the same exchanges"
-        },
-        {
-          "ci": ".github/workflows/go.yml",
-          "run": "VARLATCH_GO_SEALED_AUDIT_EXPORT=\"$RUNNER_TEMP/go-sealed-audit-export.json\" pnpm --filter @varlatch/varlatchd exec vitest run test/go-audit-export-fixture.test.ts"
-        }
-      ]
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
     },
     {
       "purpose": "audit-export-drain",
@@ -525,21 +421,8 @@
       "release": "v0.22.0",
       "envelopeVersion": 1,
       "direction": "go-to-ts",
-      "level": "database",
-      "tests": [
-        {
-          "go": "server/auditexport/worker_parity_test.go",
-          "test": "TestGoSealedWorkerFixture"
-        },
-        {
-          "vitest": "services/varlatchd/test/go-audit-export-worker-fixture.test.ts",
-          "test": "export credentials and drain copies the Go server sealed open here with the same steps"
-        },
-        {
-          "ci": ".github/workflows/go.yml",
-          "run": "VARLATCH_GO_SEALED_AUDIT_EXPORT_WORKER=\"$RUNNER_TEMP/go-sealed-audit-export-worker.json\" pnpm --filter @varlatch/varlatchd exec vitest run test/go-audit-export-worker-fixture.test.ts"
-        }
-      ]
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
     },
     {
       "purpose": "jwt-signing-key",
@@ -588,18 +471,8 @@
       "release": "v0.22.0",
       "envelopeVersion": 1,
       "direction": "go-to-ts",
-      "level": "envelope",
-      "tests": [
-        {
-          "go": "lib/envelope/envelope_test.go",
-          "test": "TestGoFixtures"
-        },
-        {
-          "ci": ".github/workflows/go.yml",
-          "run": "node go/lib/envelope/testdata/tsfixtures.mjs verify \"$fresh\""
-        }
-      ],
-      "databaseLevelWith": "never: only Convex uses it, and it goes with Convex (step 7)"
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
     },
     {
       "purpose": "totp-seed",

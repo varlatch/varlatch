@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -148,19 +147,14 @@ func TestRenewalAlertsEndToEnd(t *testing.T) {
 	k.cancelRenewal(m, b.RequestID)
 
 	// Closed while being sent: the receiver holds the alert until the
-	// machine cancels the request; the delivery is cut short.
-	release := make(chan struct{})
-	k.recv.mu.Lock()
-	k.recv.handle = func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	}
-	k.recv.mu.Unlock()
-	defer close(release)
+	// machine cancels the request; the delivery is cut short. Using
+	// k.block waits on a handler-local channel (independent of the shared
+	// k.recv.arrived queue) and keeps the receiver silent until release so
+	// a cancelled TLS connection cannot race a 200 OK back to the client.
+	entered, release, _ := k.block()
+	defer release()
 	c, _ := k.ask(m, randomID(t), auth.GenerateToken(auth.KindCLI))
-	<-k.recv.arrived
+	<-entered
 	k.cancelRenewal(m, c.RequestID)
 	if o := k.await(c.RequestID); o.result != "dropped" {
 		t.Fatalf("closed while sending: %+v", o)

@@ -140,14 +140,13 @@ function reached(packageDirs) {
   return { seen, roots };
 }
 
-test("every file the cells' suites and go-binary's G3 steps import or load selects the cells", () => {
+test("every file the cells' suites import or load selects the cells", () => {
   const { packages } = workspace();
-  const { seen, roots } = reached(packages);
-  // The walk reached what it must: the G3 tests, a setup file, the server source a suite imports.
-  for (const must of ["services/varlatchd/test/go-connections-fixture.test.ts", "services/varlatchd/test/helpers/lock-trace-setup.ts", "services/varlatchd/src/enroll/page.ts"]) {
+  const { seen } = reached(packages);
+  // The walk reached active suite dependencies.
+  for (const must of ["services/varlatchd/src/enroll/page.ts"]) {
     assert.ok(seen.has(must), `the walk did not reach ${must}`);
   }
-  assert.ok(roots.filter((r) => r.startsWith("services/varlatchd/test/go-")).length >= 7, "go.yml's G3 steps were not found");
   const unselected = [...seen].filter((f) => !selects(CELLS, f)).sort();
   assert.deepEqual(unselected, [], `files the cells read that select neither cell:\n${unselected.join("\n")}`);
 });
