@@ -78,6 +78,23 @@ func (hs *healthServer) Update(fn func(*HealthReport)) {
 	hs.persistStatus(snap)
 }
 
+// UpdateUnlessStopping applies fn unless shutdown has already published
+// state "stopping"; a channel reply queued before SIGTERM must not report
+// the child healthy again while it is being stopped.
+func (hs *healthServer) UpdateUnlessStopping(fn func(*HealthReport)) bool {
+	hs.mu.Lock()
+	if hs.report.State == "stopping" {
+		hs.mu.Unlock()
+		return false
+	}
+	fn(&hs.report)
+	hs.report.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	snap := hs.report
+	hs.mu.Unlock()
+	hs.persistStatus(snap)
+	return true
+}
+
 func (hs *healthServer) current() HealthReport {
 	hs.mu.RLock()
 	r := hs.report

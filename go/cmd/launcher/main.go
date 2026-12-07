@@ -977,7 +977,7 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 				"schemaVersion", rep.SchemaVersion,
 				"healthy", rep.Healthy,
 			)
-			hs.Update(func(r *HealthReport) {
+			hs.UpdateUnlessStopping(func(r *HealthReport) {
 				r.Healthy = rep.Healthy
 				r.State = "serving"
 				r.Child.State = "serving"
@@ -991,7 +991,7 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 		},
 		OnChannelHealth: func(hc launcherchan.HealthCheck, herr error) {
 			now := time.Now().UTC().Format(time.RFC3339)
-			hs.Update(func(r *HealthReport) {
+			hs.UpdateUnlessStopping(func(r *HealthReport) {
 				r.Healthy = herr == nil && hc.Healthy
 				r.Child.Healthy = r.Healthy
 				r.Child.ChannelActive = true

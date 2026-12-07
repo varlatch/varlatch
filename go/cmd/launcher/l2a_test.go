@@ -2032,3 +2032,20 @@ func TestSSLCertFileDirectoryNotGrantedInLandlock(t *testing.T) {
 		t.Fatalf("regular-file SSL_CERT_FILE should be readable under Landlock, got outsideOpenErr = %q", res2.OutsideOpenErr)
 	}
 }
+
+func TestQueuedHealthReplyDoesNotUndoStopping(t *testing.T) {
+	hs := &healthServer{report: HealthReport{State: "serving", Healthy: true}}
+	hs.Update(func(r *HealthReport) {
+		r.Healthy = false
+		r.State = "stopping"
+	})
+	if hs.UpdateUnlessStopping(func(r *HealthReport) {
+		r.Healthy = true
+		r.State = "serving"
+	}) {
+		t.Fatal("update applied after stopping")
+	}
+	if got := hs.current(); got.Healthy || got.State != "stopping" {
+		t.Fatalf("report = healthy %v state %q, want unhealthy stopping", got.Healthy, got.State)
+	}
+}
