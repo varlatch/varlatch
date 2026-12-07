@@ -4,6 +4,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flush } from "./harness";
 
 /**
  * Who reaches exposure reports from the Members tab and the audit log
@@ -80,7 +81,7 @@ async function mount(element: React.ReactElement) {
   await act(async () => {
     root = create(wrap(element));
   });
-  for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  await flush(4);
 }
 const all = (id: string) => root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === id);
 const text = (node: ReactTestInstance | string): string =>
@@ -135,7 +136,7 @@ describe("reports from the Members tab", () => {
     fake.api.listAuditEvents = vi.fn(async () => ({ items: [], nextCursor: null }));
     const retry = callout!.findAll((n) => n.type === "button" || (typeof n.type !== "string" && typeof n.props.onClick === "function"))[0]!;
     await act(async () => retry.props.onClick());
-    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    await flush(4);
     expect(fake.api.listAuditEvents).toHaveBeenCalled();
     expect(all("audit-access-error")).toHaveLength(0);
     expect(all("exposure-idn_old")).toHaveLength(1);
@@ -158,7 +159,7 @@ describe("the Members tab for someone who may not read or invite", () => {
   const may = (...actions: string[]) => vi.fn(async () => ({ organizationId: "org_a", role: "member", actions }));
   const page = () => text(root.root);
   const settle = async () => {
-    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    await flush(4);
   };
   beforeEach(() => {
     fake.capabilities = ["members.lifecycle", "invitations.manage", "organizations.permissions"];
@@ -290,7 +291,7 @@ describe("reports from the audit log", () => {
     });
     await mount(<ExposureButton org="acme" person={{ id: "idn_old", name: "idn_old" }} />);
     await act(async () => all("audit-exposure")[0]!.props.onClick());
-    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    await flush(4);
     expect(fake.api.memberExposure).toHaveBeenCalledWith("acme", "idn_old");
     // The report names the person, whatever the event knew.
     expect(text(all("exposure-dialog")[0]!)).toContain("What Old received");
@@ -299,7 +300,7 @@ describe("reports from the audit log", () => {
 
 describe("viewer badges and inviting with each role", () => {
   const settle = async () => {
-    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    await flush(4);
   };
 
   it("renders role badges for admin, member and viewer with the viewer help text", async () => {
@@ -468,7 +469,7 @@ describe("viewer badges and inviting with each role", () => {
 
 describe("inviting straight into groups and teams", () => {
   const settle = async () => {
-    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    await flush(4);
   };
   const permissions = (...actions: string[]) => vi.fn(async () => ({ organizationId: "org_a", role: "admin", actions }));
   const group = (id: string, name: string, kind: "group" | "team") => ({ id, name, kind, version: 1, updatedAt: null });

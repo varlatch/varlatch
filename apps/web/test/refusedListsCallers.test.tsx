@@ -4,6 +4,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { MemoryRouter, Outlet, Route, Routes, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flush } from "./harness";
 import type { Environment, Project } from "@varlatch/protocol";
 
 /**
@@ -207,9 +208,7 @@ const listed = (items: unknown[]) => vi.fn(async () => ({ items, nextCursor: nul
 
 let root: ReactTestRenderer;
 let client: QueryClient;
-const settle = async () => {
-  for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
-};
+const settle = () => flush(4);
 async function mount(element: React.ReactElement, path: string) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
