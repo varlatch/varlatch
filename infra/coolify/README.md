@@ -364,16 +364,19 @@ pins the published image by digest using Coolify environment variables.
    - `VARLATCH_RELEASES_PRERELEASE` (optional, default empty): set to `1` to
      allow prerelease versions in `managed` mode.
 
-   **Runtime volume (`varlatch-runtime`):** `varlatchd.compose.yml` mounts a
-   Docker named volume `varlatch-runtime` at `/var/lib/varlatch-runtime` for
-   the launcher's record, security floor, and verified releases (ADR-0076).
-   Docker populates it from the image's empty directory (`65532:65532`, mode
-   `0700`), and it persists across Coolify restarts and redeploys.
-   **Warning:** Coolify's default resource deletion removes named volumes
-   (including `varlatch-runtime`). Losing the runtime volume resets the
-   recorded floor and release history to the deployed image's seed; the next
-   start in `managed` mode refuses to start until you explicitly adopt again
-   with `VARLATCH_RELEASES_ADOPT=seed`.
+   **Runtime volume (`varlatch-runtime`) and release mode:** Fresh installs stay
+   in `pinned` mode by default. `releases = managed` is **not ready for
+   production use yet**: until in-container upgrade operations land, a newer
+   image seed is only reported and cannot be applied automatically.
+   `varlatchd.compose.yml` mounts a Docker named volume `varlatch-runtime` at
+   `/var/lib/varlatch-runtime` for the launcher's record, security floor, and
+   verified releases (ADR-0076). Docker populates it from the image's empty
+   directory (`65532:65532`, mode `0700`), and it persists across Coolify
+   restarts and redeploys. **Warning:** Coolify's default resource deletion
+   removes named volumes (including `varlatch-runtime`). Losing the runtime
+   volume resets the recorded floor and release history to the deployed image's
+   seed; the next start in `managed` mode refuses to start until you explicitly
+   adopt again with `VARLATCH_RELEASES_ADOPT=seed`.
 
    **The host paths are `/srv/varlatch/data`, `/srv/varlatch/keys` and
    `/srv/varlatch/varlatchd.conf`, and cannot be changed in Coolify.** The

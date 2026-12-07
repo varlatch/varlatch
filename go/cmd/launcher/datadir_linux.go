@@ -96,11 +96,39 @@ func (d *dataDirHandle) readRegular(relPath string, maxBytes int64) ([]byte, err
 	return data, nil
 }
 
+const (
+	statusTempPrefix = ".launcher-status."
+	statusTempSuffix = ".tmp"
+	statusTempHexLen = 32 // 16 random bytes hex-encoded
+)
+
+// isLauncherStatusTempName reports whether name matches the exact random
+// temporary filename pattern written by writeStatusAtomic:
+// ".launcher-status.<32 lowercase hex chars>.tmp".
+func isLauncherStatusTempName(name string) bool {
+	if !strings.HasPrefix(name, statusTempPrefix) || !strings.HasSuffix(name, statusTempSuffix) {
+		return false
+	}
+	mid := name[len(statusTempPrefix) : len(name)-len(statusTempSuffix)]
+	if len(mid) != statusTempHexLen {
+		return false
+	}
+	for i := 0; i < len(mid); i++ {
+		c := mid[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
 // isEmpty reports whether the data directory holds no installation state.
-// A regular launcher-status.json written by a prior refused start of the
-// launcher itself is tolerated so an operator can set VARLATCH_RELEASES_ADOPT=new
-// after seeing a refusal; any other entry (including a symlink or directory at
-// launcher-status.json) makes the directory non-empty.
+// Regular launcher-status.json (and any interrupted launcher status temp file
+// matching writeStatusAtomic's exact name pattern) left by a prior refused
+// start of the launcher itself are tolerated so an operator can set
+// VARLATCH_RELEASES_ADOPT=new after seeing a refusal; any other entry
+// (including symlinks or directories at those names) makes the directory
+// non-empty.
 func (d *dataDirHandle) isEmpty() (bool, error) {
 	how := &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
@@ -118,7 +146,7 @@ func (d *dataDirHandle) isEmpty() (bool, error) {
 		return false, fmt.Errorf("reading data directory %s: %w", d.path, err)
 	}
 	for _, name := range names {
-		if name == launcherchan.StatusFile {
+		if name == launcherchan.StatusFile || isLauncherStatusTempName(name) {
 			var st unix.Stat_t
 			if err := unix.Fstatat(d.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 				return false, fmt.Errorf("stat %s in %s: %w", name, d.path, err)
@@ -140,7 +168,7 @@ func (d *dataDirHandle) writeStatusAtomic(data []byte) error {
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return fmt.Errorf("generating random status filename: %w", err)
 	}
-	tmpName := ".launcher-status." + hex.EncodeToString(rnd[:]) + ".tmp"
+	tmpName := statusTempPrefix + hex.EncodeToString(rnd[:]) + statusTempSuffix
 	how := &unix.OpenHow{
 		Flags:   unix.O_WRONLY | unix.O_CREAT | unix.O_EXCL | unix.O_CLOEXEC,
 		Mode:    0o644,

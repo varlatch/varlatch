@@ -10,10 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -1341,6 +1344,16 @@ func TestManagedChannelSupervisionAndStatus(t *testing.T) {
 				HealthPollInterval:  100 * time.Millisecond,
 				StopGrace:           2 * time.Second,
 				Log:                 log,
+				OnSandboxConfirmed: func(c sandboxConfirm) {
+					hs.Update(func(r *HealthReport) {
+						r.Sandbox.Active = c.Active
+						if c.ABI > 0 {
+							r.Sandbox.ABI = c.ABI
+						}
+						r.Sandbox.Available = c.Active
+						r.Sandbox.Reason = c.Error
+					})
+				},
 				OnStarted: func(pid int) {
 					hs.Update(func(r *HealthReport) {
 						r.PID = pid
@@ -1473,5 +1486,549 @@ func TestShimRunsCurrentFromRuntimeInManagedMode(t *testing.T) {
 	}
 	if got := strings.TrimSpace(string(out)); got != "/opt/varlatch/varlatchd admin status" {
 		t.Fatalf("managed shim output = %q, want %q", got, "/opt/varlatch/varlatchd admin status")
+	}
+}
+
+// --- Round 1 review regression tests (S1, S2, S3, S5, S7, SSL_CERT_FILE) ---
+
+func TestPinnedRecordRejectsNonSeparateMount(t *testing.T) {
+	fakeBin := buildFakeChild(t)
+	cases := []struct {
+		name string
+		rt   launcherchan.RuntimeStatus
+	}{
+		{
+			name: "shared filesystem with data",
+			rt:   launcherchan.RuntimeStatus{Mounted: true, Separate: false, Writable: true, Executable: true, Reason: "same filesystem as data"},
+		},
+		{
+			name: "not writable",
+			rt:   launcherchan.RuntimeStatus{Mounted: true, Separate: true, Writable: false, Executable: true, Reason: "mounted read-only"},
+		},
+		{
+			name: "mounted noexec",
+			rt:   launcherchan.RuntimeStatus{Mounted: true, Separate: true, Writable: true, Executable: false, Reason: "mounted noexec"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := makeSeedFixture(t, "0.60.0", true, fakeBin, fakeBin)
+			makeAdoptedRecord(t, fx)
+			p := fx.paths
+			p.ProbeLandlock = okSandboxProbe
+			p.CheckRuntimeVolume = func(string, string) launcherchan.RuntimeStatus { return tc.rt }
+			if err := os.WriteFile(p.ConfPath, []byte("releases = pinned\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			dec := evaluateStart(p, p.ConfPath, nil, newLogger(io.Discard))
+			defer dec.closeFiles()
+			if dec.target != nil {
+				t.Fatalf("pinned record accepted with invalid runtime volume %+v", tc.rt)
+			}
+			if dec.refusal == nil || dec.refusal.Code != "runtime-volume-invalid" {
+				t.Fatalf("refusal = %+v, want runtime-volume-invalid", dec.refusal)
+			}
+		})
+	}
+}
+
+func TestSlowPinnedChildCanFinishHandshake(t *testing.T) {
+	parentConn, childConn := net.Pipe()
+	defer parentConn.Close()
+	defer childConn.Close()
+
+	fallback := make(chan string, 1)
+	readySeen := make(chan launcherchan.ReadyReport, 1)
+	stopReq := make(chan struct{})
+	failCh := make(chan error, 1)
+	done := make(chan struct{})
+	var writeMu sync.Mutex
+
+	go drivePrivateChannel(parentConn, &writeMu, superviseOpts{
+		RequireChannel:      false,
+		ChannelStartTimeout: 20 * time.Millisecond,
+		HealthPollInterval:  50 * time.Millisecond,
+		HealthReplyTimeout:  500 * time.Millisecond,
+		OnChannelFallback: func(reason string) {
+			select {
+			case fallback <- reason:
+			default:
+			}
+		},
+		OnChannelReady: func(rep launcherchan.ReadyReport) {
+			select {
+			case readySeen <- rep:
+			default:
+			}
+		},
+	}, stopReq, failCh, done)
+	defer func() {
+		close(stopReq)
+		_ = parentConn.Close()
+		<-done
+	}()
+
+	select {
+	case <-fallback:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected initial liveness fallback before slow child sent ready")
+	}
+
+	// Child finishes its slow startup (e.g. rollback-safe schema upgrade) and
+	// sends ready after the initial 20 ms fallback fired.
+	_ = childConn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	if err := launcherchan.WriteMessage(childConn, launcherchan.Message{
+		ProtocolVersion: launcherchan.ProtocolVersion,
+		Type:            launcherchan.TypeReady,
+		Ready: &launcherchan.ReadyReport{
+			Version:       "0.60.0",
+			SchemaVersion: 18,
+			Serving:       true,
+			Healthy:       true,
+		},
+	}); err != nil {
+		t.Fatalf("writing late ready: %v", err)
+	}
+
+	_ = childConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	msg, err := launcherchan.ReadMessage(childConn)
+	if err != nil {
+		t.Fatalf("slow pinned child never received open after late ready: %v", err)
+	}
+	if msg.Type != launcherchan.TypeOpen {
+		t.Fatalf("got %q after late ready, want %q", msg.Type, launcherchan.TypeOpen)
+	}
+
+	select {
+	case rep := <-readySeen:
+		if rep.Version != "0.60.0" {
+			t.Fatalf("OnChannelReady version = %q, want 0.60.0", rep.Version)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OnChannelReady did not fire for late ready")
+	}
+}
+
+func TestUnexpectedHealthReplyInvalidatesHealth(t *testing.T) {
+	parentConn, childConn := net.Pipe()
+	defer parentConn.Close()
+	defer childConn.Close()
+
+	healthCh := make(chan launcherchan.HealthCheck, 4)
+	stopReq := make(chan struct{})
+	failCh := make(chan error, 1)
+	done := make(chan struct{})
+	var writeMu sync.Mutex
+
+	go drivePrivateChannel(parentConn, &writeMu, superviseOpts{
+		RequireChannel:      true,
+		ChannelStartTimeout: time.Second,
+		HealthPollInterval:  20 * time.Millisecond,
+		HealthReplyTimeout:  500 * time.Millisecond,
+		OnChannelHealth: func(hc launcherchan.HealthCheck, err error) {
+			if err != nil {
+				hc.Healthy = false
+			}
+			select {
+			case healthCh <- hc:
+			default:
+			}
+		},
+	}, stopReq, failCh, done)
+	defer func() {
+		close(stopReq)
+		_ = parentConn.Close()
+		<-done
+	}()
+
+	_ = childConn.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := launcherchan.WriteMessage(childConn, launcherchan.Message{
+		ProtocolVersion: launcherchan.ProtocolVersion,
+		Type:            launcherchan.TypeReady,
+		Ready:           &launcherchan.ReadyReport{Version: "0.60.0", Serving: true, Healthy: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := launcherchan.ReadMessage(childConn)
+	if err != nil || msg.Type != launcherchan.TypeOpen {
+		t.Fatalf("expected open, got msg=%+v err=%v", msg, err)
+	}
+	msg, err = launcherchan.ReadMessage(childConn)
+	if err != nil || msg.Type != launcherchan.TypeHealthReq {
+		t.Fatalf("expected health_req, got msg=%+v err=%v", msg, err)
+	}
+	// Answer health_req with a valid v1 frame of the wrong type.
+	if err := launcherchan.WriteMessage(childConn, launcherchan.Message{
+		ProtocolVersion: launcherchan.ProtocolVersion,
+		Type:            launcherchan.TypeStopAck,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case hc := <-healthCh:
+		if hc.Healthy {
+			t.Fatalf("wrong health reply type left health true: %+v", hc)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("wrong health reply type did not invalidate health")
+	}
+}
+
+func TestLateHealthReplyRecoversPolling(t *testing.T) {
+	parentConn, childConn := net.Pipe()
+	defer parentConn.Close()
+	defer childConn.Close()
+
+	healthCh := make(chan launcherchan.HealthCheck, 8)
+	stopReq := make(chan struct{})
+	failCh := make(chan error, 1)
+	done := make(chan struct{})
+	var writeMu sync.Mutex
+
+	go drivePrivateChannel(parentConn, &writeMu, superviseOpts{
+		RequireChannel:      true,
+		ChannelStartTimeout: time.Second,
+		HealthPollInterval:  20 * time.Millisecond,
+		HealthReplyTimeout:  40 * time.Millisecond,
+		OnChannelHealth: func(hc launcherchan.HealthCheck, err error) {
+			if err != nil {
+				hc.Healthy = false
+			}
+			select {
+			case healthCh <- hc:
+			default:
+			}
+		},
+	}, stopReq, failCh, done)
+	defer func() {
+		close(stopReq)
+		_ = parentConn.Close()
+		<-done
+	}()
+
+	_ = childConn.SetDeadline(time.Now().Add(3 * time.Second))
+	if err := launcherchan.WriteMessage(childConn, launcherchan.Message{
+		ProtocolVersion: launcherchan.ProtocolVersion,
+		Type:            launcherchan.TypeReady,
+		Ready:           &launcherchan.ReadyReport{Version: "0.60.0", Serving: true, Healthy: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := launcherchan.ReadMessage(childConn); err != nil || msg.Type != launcherchan.TypeOpen {
+		t.Fatalf("expected open, got %+v %v", msg, err)
+	}
+
+	// Poll 1: receive health_req, hold reply past HealthReplyTimeout (40ms).
+	if msg, err := launcherchan.ReadMessage(childConn); err != nil || msg.Type != launcherchan.TypeHealthReq {
+		t.Fatalf("expected first health_req, got %+v %v", msg, err)
+	}
+	select {
+	case hc := <-healthCh:
+		if hc.Healthy {
+			t.Fatalf("expected timeout to report unhealthy, got %+v", hc)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for health timeout callback")
+	}
+
+	// Send the late reply for Poll 1: frame boundaries must remain intact and
+	// health must recover to true.
+	if err := launcherchan.WriteMessage(childConn, launcherchan.Message{
+		ProtocolVersion: launcherchan.ProtocolVersion,
+		Type:            launcherchan.TypeHealthResp,
+		Health:          &launcherchan.HealthCheck{Healthy: true, Serving: true, Version: "0.60.0", Detail: "recovered-late"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case hc := <-healthCh:
+		if !hc.Healthy || hc.Detail != "recovered-late" {
+			t.Fatalf("expected late reply recovery, got %+v", hc)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for late reply to be accepted")
+	}
+
+	// Poll 2 must still be sent after recovery (polling did not stop permanently).
+	if msg, err := launcherchan.ReadMessage(childConn); err != nil || msg.Type != launcherchan.TypeHealthReq {
+		t.Fatalf("expected second health_req after late reply recovery, got %+v %v", msg, err)
+	}
+	if err := launcherchan.WriteMessage(childConn, launcherchan.Message{
+		ProtocolVersion: launcherchan.ProtocolVersion,
+		Type:            launcherchan.TypeHealthResp,
+		Health:          &launcherchan.HealthCheck{Healthy: true, Serving: true, Version: "0.60.0", Detail: "poll-2-ok"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case hc := <-healthCh:
+		if !hc.Healthy || hc.Detail != "poll-2-ok" {
+			t.Fatalf("expected poll-2-ok, got %+v", hc)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for poll-2-ok")
+	}
+
+	select {
+	case err := <-failCh:
+		t.Fatalf("unexpected fatal channel failure during recoverable late reply: %v", err)
+	default:
+	}
+}
+
+func TestBrokenHealthChannelTerminatesChild(t *testing.T) {
+	parentConn, childConn := net.Pipe()
+	defer parentConn.Close()
+	defer childConn.Close()
+
+	healthCh := make(chan launcherchan.HealthCheck, 4)
+	stopReq := make(chan struct{})
+	failCh := make(chan error, 1)
+	done := make(chan struct{})
+	var writeMu sync.Mutex
+
+	go drivePrivateChannel(parentConn, &writeMu, superviseOpts{
+		RequireChannel:      true,
+		ChannelStartTimeout: time.Second,
+		HealthPollInterval:  20 * time.Millisecond,
+		HealthReplyTimeout:  500 * time.Millisecond,
+		OnChannelHealth: func(hc launcherchan.HealthCheck, err error) {
+			if err != nil {
+				hc.Healthy = false
+			}
+			select {
+			case healthCh <- hc:
+			default:
+			}
+		},
+	}, stopReq, failCh, done)
+	defer func() {
+		close(stopReq)
+		_ = parentConn.Close()
+		<-done
+	}()
+
+	_ = childConn.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := launcherchan.WriteMessage(childConn, launcherchan.Message{
+		ProtocolVersion: launcherchan.ProtocolVersion,
+		Type:            launcherchan.TypeReady,
+		Ready:           &launcherchan.ReadyReport{Version: "0.60.0", Serving: true, Healthy: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := launcherchan.ReadMessage(childConn); err != nil || msg.Type != launcherchan.TypeOpen {
+		t.Fatalf("expected open, got %+v %v", msg, err)
+	}
+	if msg, err := launcherchan.ReadMessage(childConn); err != nil || msg.Type != launcherchan.TypeHealthReq {
+		t.Fatalf("expected health_req, got %+v %v", msg, err)
+	}
+
+	// Corrupt the framing with an invalid JSON payload so frame recovery is impossible.
+	if _, err := childConn.Write([]byte{0, 0, 0, 4, '{', 'b', 'a', 'd'}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case hc := <-healthCh:
+		if hc.Healthy {
+			t.Fatalf("corrupt frame left health true: %+v", hc)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("corrupt frame did not mark health failed")
+	}
+
+	select {
+	case err := <-failCh:
+		var broken *channelBrokenError
+		if !errors.As(err, &broken) {
+			t.Fatalf("got failCh err %T (%v), want *channelBrokenError", err, err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("corrupt frame did not signal child termination via failCh")
+	}
+}
+
+func TestSandboxRestrictSelfFailureRefusesWithoutClaimingActive(t *testing.T) {
+	// Write a marker file inside DataDir if the child binary ever executes — it must not.
+	fakeBin := buildFakeChild(t)
+	fx := makeSeedFixture(t, "0.60.0", true, fakeBin, fakeBin)
+	makeAdoptedRecord(t, fx)
+	childRan := filepath.Join(fx.paths.DataDir, "child-ran")
+
+	p := fx.paths
+	p.ProbeLandlock = okSandboxProbe // Probe succeeds (e.g. seccomp allows create_ruleset)
+	p.CheckRuntimeVolume = okRuntimeCheck
+	p.ExitOnRefusal = true
+	if err := os.WriteFile(p.ConfPath, []byte("releases = managed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Force the sandbox stub's landlock_restrict_self to return EPERM.
+	t.Setenv("VARLATCH_TEST_RESTRICT_SELF_FAIL", "1")
+	t.Setenv("FAKE_CHILD_MODE", "catch-term")
+	t.Setenv("FAKE_READY_FILE", childRan)
+
+	var stdout, stderr bytes.Buffer
+	code := runServe(p, []string{"serve", "--config", p.ConfPath}, &stdout, &stderr)
+	if code != exitConfig {
+		t.Fatalf("runServe exit = %d, want %d\nstdout=%s\nstderr=%s", code, exitConfig, stdout.String(), stderr.String())
+	}
+	if _, err := os.Stat(childRan); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("child binary executed despite landlock_restrict_self failure")
+	}
+	if strings.Contains(stdout.String(), "Landlock sandbox active") || strings.Contains(stdout.String(), "Landlock sandbox enabled") {
+		t.Fatalf("logs falsely claimed sandbox active before stub confirmation:\n%s", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "landlock_restrict_self") {
+		t.Fatalf("stderr missing landlock_restrict_self refusal reason:\n%s", stderr.String())
+	}
+
+	st, err := launcherchan.ReadStatusFile(p.DataDir)
+	if err != nil || st == nil {
+		t.Fatalf("ReadStatusFile: st=%+v err=%v", st, err)
+	}
+	if st.Sandbox.Active || st.Sandbox.Available {
+		t.Fatalf("launcher-status.json claimed sandbox active/available after restrict_self failure: %+v", st.Sandbox)
+	}
+	if st.Refusal == nil || st.Refusal.Code != "sandbox-unavailable" {
+		t.Fatalf("launcher-status.json refusal = %+v, want sandbox-unavailable", st.Refusal)
+	}
+	if st.Healthy || st.State != "refused" {
+		t.Fatalf("launcher-status.json state=%q healthy=%v, want refused/false", st.State, st.Healthy)
+	}
+
+	// Verify `launcher status` command formats the sandbox refusal cleanly.
+	var statusBuf, statusErr bytes.Buffer
+	if scode := runStatus(p, nil, &statusBuf, &statusErr); scode != exitOK {
+		t.Fatalf("runStatus exit = %d, err=%q out=%q", scode, statusErr.String(), statusBuf.String())
+	}
+	if strings.Contains(statusBuf.String(), "sandbox:   active") {
+		t.Fatalf("launcher status output claimed active:\n%s", statusBuf.String())
+	}
+	if !strings.Contains(statusBuf.String(), "sandbox-unavailable") {
+		t.Fatalf("launcher status output missing sandbox-unavailable:\n%s", statusBuf.String())
+	}
+}
+
+func TestNewAdoptionAfterInterruptedStatusWrite(t *testing.T) {
+	dir := t.TempDir()
+	// Exact launcher status-temp name pattern (regular file) must be tolerated.
+	tempFile := filepath.Join(dir, ".launcher-status.0123456789abcdef0123456789abcdef.tmp")
+	if err := os.WriteFile(tempFile, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dh, err := openDataDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dh.Close()
+
+	empty, err := dh.isEmpty()
+	if err != nil {
+		t.Fatalf("isEmpty: %v", err)
+	}
+	if !empty {
+		t.Fatal("data dir with only a launcher status temp file should be treated as empty for ADOPT=new")
+	}
+
+	// A non-matching .launcher-status.*.tmp file must NOT be tolerated.
+	badTemp := filepath.Join(dir, ".launcher-status.not-32-hex.tmp")
+	if err := os.WriteFile(badTemp, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if empty, err := dh.isEmpty(); err != nil || empty {
+		t.Fatalf("non-matching temp file should make isEmpty=false, got empty=%v err=%v", empty, err)
+	}
+	_ = os.Remove(badTemp)
+
+	// A symlink with the status-temp name must NOT be tolerated.
+	_ = os.Remove(tempFile)
+	if err := os.Symlink("/etc/passwd", tempFile); err != nil {
+		t.Fatal(err)
+	}
+	if empty, err := dh.isEmpty(); err != nil || empty {
+		t.Fatalf("symlink matching status-temp name should make isEmpty=false, got empty=%v err=%v", empty, err)
+	}
+}
+
+func TestSSLCertFileDirectoryNotGrantedInLandlock(t *testing.T) {
+	abi, err := queryLandlockABI()
+	if err != nil || abi < requiredLandlockABI {
+		t.Skipf("host kernel lacks Landlock ABI >= %d (got abi=%d err=%v)", requiredLandlockABI, abi, err)
+	}
+
+	probeBin := buildSandboxProbeChild(t)
+	fx := makeSeedFixture(t, "0.60.0", true, probeBin, probeBin)
+
+	outsideDir := t.TempDir()
+	outsideSecret := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(outsideSecret, []byte("top-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Point SSL_CERT_FILE at outsideDir (a directory, not a regular file):
+	// Landlock must NOT grant read access to outsideDir!
+	t.Setenv("SSL_CERT_FILE", outsideDir)
+	seed, err := verifySeed(fx.paths, "varlatchd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer seed.file.Close()
+
+	policy := fx.paths.sandboxPolicy(true)
+	policy.IncludeSystemRuntime = true
+
+	env := append(os.Environ(),
+		"PROBE_DATA_DIR="+fx.paths.DataDir,
+		"PROBE_CONF_DIR="+fx.paths.ConfDir,
+		"PROBE_RUNTIME_DIR="+fx.paths.RuntimeDir,
+		"PROBE_OPT_DIR="+fx.paths.OptDir,
+		"PROBE_OUTSIDE_FILE="+outsideSecret,
+	)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	stdout, stderr, code, err := runSandboxedCommand(ctx, fx.paths, seed.file, []string{"/opt/varlatch/varlatchd"}, env, policy, 64<<10)
+	if err != nil || code != 0 {
+		t.Fatalf("runSandboxedCommand: code=%d err=%v stdout=%q stderr=%q", code, err, string(stdout), string(stderr))
+	}
+	var res struct {
+		OutsideOpenErr string `json:"outsideOpenErr"`
+	}
+	if err := json.Unmarshal(stdout, &res); err != nil {
+		t.Fatalf("decoding probe output %q: %v", string(stdout), err)
+	}
+	if !strings.Contains(res.OutsideOpenErr, "permission denied") {
+		t.Fatalf("SSL_CERT_FILE pointing to directory broadened Landlock ruleset: outsideOpenErr = %q, want permission denied", res.OutsideOpenErr)
+	}
+
+	// Conversely, when SSL_CERT_FILE points to a regular file, that specific
+	// file IS readable (while sibling files in the same directory stay denied).
+	t.Setenv("SSL_CERT_FILE", outsideSecret)
+	env2 := append(os.Environ(),
+		"PROBE_DATA_DIR="+fx.paths.DataDir,
+		"PROBE_CONF_DIR="+fx.paths.ConfDir,
+		"PROBE_RUNTIME_DIR="+fx.paths.RuntimeDir,
+		"PROBE_OPT_DIR="+fx.paths.OptDir,
+		"PROBE_OUTSIDE_FILE="+outsideSecret,
+	)
+	seed2, err := verifySeed(fx.paths, "varlatchd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer seed2.file.Close()
+	stdout2, stderr2, code2, err := runSandboxedCommand(ctx, fx.paths, seed2.file, []string{"/opt/varlatch/varlatchd"}, env2, policy, 64<<10)
+	if err != nil || code2 != 0 {
+		t.Fatalf("runSandboxedCommand (regular file): code=%d err=%v stdout=%q stderr=%q", code2, err, string(stdout2), string(stderr2))
+	}
+	var res2 struct {
+		OutsideOpenErr string `json:"outsideOpenErr"`
+	}
+	if err := json.Unmarshal(stdout2, &res2); err != nil {
+		t.Fatalf("decoding probe output 2 %q: %v", string(stdout2), err)
+	}
+	if res2.OutsideOpenErr != "" {
+		t.Fatalf("regular-file SSL_CERT_FILE should be readable under Landlock, got outsideOpenErr = %q", res2.OutsideOpenErr)
 	}
 }

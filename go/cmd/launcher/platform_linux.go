@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -251,22 +252,64 @@ type superviseOpts struct {
 	ExpectedVersion     string
 	ChannelStartTimeout time.Duration
 	HealthPollInterval  time.Duration
+	HealthReplyTimeout  time.Duration
 	StopGrace           time.Duration
 	Log                 *slog.Logger
 	OnStarted           func(pid int)
+	OnSandboxConfirmed  func(c sandboxConfirm)
 	OnChannelReady      func(rep launcherchan.ReadyReport)
 	OnChannelHealth     func(hc launcherchan.HealthCheck, err error)
 	OnChannelFallback   func(reason string)
 	OnStopping          func()
 }
 
-// errChannelFailed is returned when a child in managed (or record-backed) mode
-// fails to speak launcher protocol v1.
+// channelFailureError is returned when a child in managed (or record-backed)
+// mode fails to speak launcher protocol v1 during the initial held start.
 type channelFailureError struct {
 	reason string
 }
 
 func (e *channelFailureError) Error() string { return e.reason }
+
+// channelBrokenError is returned when an established private channel breaks
+// unrecoverably during health polling after open, so the launcher terminates
+// the child and exits non-zero for Docker to restart it.
+type channelBrokenError struct {
+	reason string
+	eof    bool
+}
+
+func (e *channelBrokenError) Error() string { return e.reason }
+
+// sandboxFailureError is returned when the sandbox stub fails to apply
+// Landlock when the sandbox is required.
+type sandboxFailureError struct {
+	abi    int
+	reason string
+}
+
+func (e *sandboxFailureError) Error() string { return e.reason }
+
+func readSandboxConfirm(r *os.File, timeout time.Duration) (sandboxConfirm, error) {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	_ = r.SetReadDeadline(time.Now().Add(timeout))
+	data, err := io.ReadAll(io.LimitReader(r, 4096))
+	_ = r.SetReadDeadline(time.Time{})
+	if err != nil {
+		return sandboxConfirm{}, fmt.Errorf("reading sandbox confirmation from stub: %w", err)
+	}
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 {
+		return sandboxConfirm{}, errors.New("sandbox stub exited before confirming Landlock enforcement")
+	}
+	var c sandboxConfirm
+	if err := json.Unmarshal(data, &c); err != nil {
+		return sandboxConfirm{}, fmt.Errorf("decoding sandbox confirmation from stub: %w", err)
+	}
+	return c, nil
+}
 
 func superviseChild(opts superviseOpts) (int, error) {
 	files := []uintptr{os.Stdin.Fd(), os.Stdout.Fd(), os.Stderr.Fd()}
@@ -300,23 +343,38 @@ func superviseChild(opts superviseOpts) (int, error) {
 		execPath string
 		execArgv []string
 		execEnv  = opts.Env
+		confirmR *os.File
+		confirmW *os.File
 	)
 	if opts.UseSandboxStub {
 		stubExe, prefixArgs, err := stubExecutablePath(opts.Paths)
 		if err != nil {
 			return exitFail, fmt.Errorf("resolving launcher executable for sandbox stub: %w", err)
 		}
-		// fd 3 = verified binary, optional fd 4 = private channel socketpair end.
-		files = append(files, opts.BinaryFile.Fd())
+		confirmR, confirmW, err = os.Pipe()
+		if err != nil {
+			return exitFail, fmt.Errorf("creating sandbox confirmation pipe: %w", err)
+		}
+		defer func() {
+			if confirmR != nil {
+				_ = confirmR.Close()
+			}
+			if confirmW != nil {
+				_ = confirmW.Close()
+			}
+		}()
+		// fd 3 = verified binary, fd 4 = sandbox confirmation pipe write end,
+		// optional fd 5 = private channel socketpair end.
+		files = append(files, opts.BinaryFile.Fd(), confirmW.Fd())
 		var keepFDs []int
 		if childChan != nil {
 			files = append(files, childChan.Fd())
-			keepFDs = append(keepFDs, 4)
-			execEnv = childEnvWithFD(execEnv, "4")
+			keepFDs = append(keepFDs, 5)
+			execEnv = childEnvWithFD(execEnv, "5")
 		} else {
 			execEnv = childEnvWithFD(execEnv, "")
 		}
-		stubArgs, err := buildStubArgs(opts.Sandbox, 3, keepFDs, opts.Argv)
+		stubArgs, err := buildStubArgs(opts.Sandbox, 3, 4, keepFDs, opts.Argv)
 		if err != nil {
 			return exitFail, fmt.Errorf("encoding sandbox stub arguments: %w", err)
 		}
@@ -347,17 +405,97 @@ func superviseChild(opts superviseOpts) (int, error) {
 	})
 	if err != nil {
 		runtime.KeepAlive(opts.BinaryFile)
+		runtime.KeepAlive(confirmW)
 		runtime.KeepAlive(childChan)
 		return exitFail, err
 	}
-	// Close parent copies of the verified binary and child channel end now that
-	// the child has inherited them.
+	// Close parent copies of the verified binary, confirmation pipe write end,
+	// and child channel end now that the child has inherited them.
 	runtime.KeepAlive(opts.BinaryFile)
 	_ = opts.BinaryFile.Close()
+	if confirmW != nil {
+		runtime.KeepAlive(confirmW)
+		_ = confirmW.Close()
+		confirmW = nil
+	}
 	if childChan != nil {
 		runtime.KeepAlive(childChan)
 		_ = childChan.Close()
 		childChan = nil
+	}
+
+	var (
+		childStatus unix.WaitStatus
+		childExited bool
+	)
+	reap := func() {
+		for {
+			var ws unix.WaitStatus
+			wpid, err := unix.Wait4(-1, &ws, unix.WNOHANG, nil)
+			if err == syscall.EINTR {
+				continue
+			}
+			if wpid <= 0 || err != nil {
+				return
+			}
+			if wpid == childPID {
+				childStatus = ws
+				childExited = true
+			}
+		}
+	}
+
+	// Wait for the sandbox stub to confirm it applied Landlock (before execveat)
+	// so nothing reports the sandbox as active until enforcement actually ran.
+	if confirmR != nil {
+		confirm, cerr := readSandboxConfirm(confirmR, 10*time.Second)
+		_ = confirmR.Close()
+		confirmR = nil
+		if cerr != nil {
+			confirm = sandboxConfirm{Active: false, Error: cerr.Error()}
+		}
+		if opts.Sandbox.Required && (!confirm.Active || confirm.ABI < requiredLandlockABI) {
+			if confirm.Error == "" {
+				confirm.Error = fmt.Sprintf("Landlock ABI %d is below required ABI %d", confirm.ABI, requiredLandlockABI)
+			}
+			confirm.Active = false
+			if opts.OnSandboxConfirmed != nil {
+				opts.OnSandboxConfirmed(confirm)
+			}
+			reap()
+			if !childExited {
+				_ = syscall.Kill(childPID, syscall.SIGTERM)
+				deadline := time.NewTimer(2 * time.Second)
+				for !childExited {
+					select {
+					case sig := <-sigCh:
+						if sig == syscall.SIGCHLD {
+							reap()
+						}
+					case <-deadline.C:
+						_ = syscall.Kill(childPID, syscall.SIGKILL)
+						reap()
+						for !childExited {
+							var ws unix.WaitStatus
+							wpid, werr := unix.Wait4(childPID, &ws, 0, nil)
+							if werr == syscall.EINTR {
+								continue
+							}
+							if wpid == childPID {
+								childStatus = ws
+								childExited = true
+							}
+							break
+						}
+					}
+				}
+				deadline.Stop()
+			}
+			return exitConfig, &sandboxFailureError{abi: confirm.ABI, reason: confirm.Error}
+		}
+		if opts.OnSandboxConfirmed != nil {
+			opts.OnSandboxConfirmed(confirm)
+		}
 	}
 
 	if opts.OnStarted != nil {
@@ -386,38 +524,23 @@ func superviseChild(opts superviseOpts) (int, error) {
 		}()
 	}
 
-	var (
-		childStatus unix.WaitStatus
-		childExited bool
-	)
-	reap := func() {
-		for {
-			var ws unix.WaitStatus
-			wpid, err := unix.Wait4(-1, &ws, unix.WNOHANG, nil)
-			if err == syscall.EINTR {
-				continue
-			}
-			if wpid <= 0 || err != nil {
-				return
-			}
-			if wpid == childPID {
-				childStatus = ws
-				childExited = true
-			}
-		}
-	}
-
 	reap()
 
 	var (
 		graceTimer *time.Timer
 		graceCh    <-chan time.Time
+		eofTimer   *time.Timer
+		eofCh      <-chan time.Time
+		pendingEOF error
 		stopping   bool
 		chanErr    error
 	)
 	defer func() {
 		if graceTimer != nil {
 			graceTimer.Stop()
+		}
+		if eofTimer != nil {
+			eofTimer.Stop()
 		}
 	}()
 
@@ -459,8 +582,29 @@ func superviseChild(opts superviseOpts) (int, error) {
 		case err := <-chanFailCh:
 			chanFailCh = nil
 			if err != nil {
+				reap()
+				var broken *channelBrokenError
+				if errors.As(err, &broken) && broken.eof {
+					if childExited {
+						// Child exited on its own and closed its socketpair end.
+						break
+					}
+					// Give SIGCHLD a brief moment in case the child just exited
+					// cleanly; if it stays alive with a closed channel, stop it.
+					pendingEOF = err
+					eofTimer = time.NewTimer(100 * time.Millisecond)
+					eofCh = eofTimer.C
+					break
+				}
 				chanErr = err
 				beginStop(syscall.SIGTERM, "private channel failure: "+err.Error())
+			}
+		case <-eofCh:
+			eofCh = nil
+			reap()
+			if !childExited && pendingEOF != nil {
+				chanErr = pendingEOF
+				beginStop(syscall.SIGTERM, "private channel closed while child still running: "+pendingEOF.Error())
 			}
 		case <-graceCh:
 			graceCh = nil
@@ -472,6 +616,10 @@ func superviseChild(opts superviseOpts) (int, error) {
 	reap()
 
 	if chanErr != nil {
+		var broken *channelBrokenError
+		if errors.As(chanErr, &broken) {
+			return exitFail, chanErr
+		}
 		return exitConfig, chanErr
 	}
 	if childStatus.Exited() {
@@ -481,6 +629,11 @@ func superviseChild(opts superviseOpts) (int, error) {
 		return 128 + int(childStatus.Signal()), nil
 	}
 	return exitFail, nil
+}
+
+type chanReadResult struct {
+	msg launcherchan.Message
+	err error
 }
 
 func drivePrivateChannel(conn net.Conn, writeMu *sync.Mutex, opts superviseOpts, stopReq <-chan struct{}, failCh chan<- error, done chan<- struct{}) {
@@ -503,53 +656,108 @@ func drivePrivateChannel(conn net.Conn, writeMu *sync.Mutex, opts superviseOpts,
 	if pollEvery <= 0 {
 		pollEvery = 5 * time.Second
 	}
+	replyTimeout := opts.HealthReplyTimeout
+	if replyTimeout <= 0 {
+		replyTimeout = 3 * time.Second
+	}
 
-	// Unblock any pending read if stopReq closes.
-	watchDone := make(chan struct{})
-	defer close(watchDone)
+	// Single dedicated reader goroutine so timeouts never interrupt a partial
+	// frame read and frame boundaries remain intact across late replies.
+	readerStop := make(chan struct{})
+	readCh := make(chan chanReadResult, 1)
+	readDone := make(chan struct{})
 	go func() {
-		select {
-		case <-stopReq:
-			_ = conn.SetReadDeadline(time.Now())
-		case <-watchDone:
+		defer close(readDone)
+		for {
+			msg, err := launcherchan.ReadMessage(conn)
+			select {
+			case readCh <- chanReadResult{msg: msg, err: err}:
+			case <-readerStop:
+				return
+			case <-stopReq:
+				return
+			}
+			if err != nil {
+				return
+			}
 		}
+	}()
+	defer func() {
+		close(readerStop)
+		_ = conn.SetReadDeadline(time.Now())
+		<-readDone
 	}()
 
 	// 1. Wait for initial TypeReady from the held child.
-	_ = conn.SetReadDeadline(time.Now().Add(startTimeout))
-	msg, err := launcherchan.ReadMessage(conn)
-	_ = conn.SetReadDeadline(time.Time{})
-	if err != nil {
+	startTimer := time.NewTimer(startTimeout)
+	defer startTimer.Stop()
+	startTimerC := startTimer.C
+
+	var (
+		readyMsg         launcherchan.Message
+		gotReady         bool
+		fallbackNotified bool
+	)
+	for !gotReady {
 		select {
 		case <-stopReq:
 			return
-		default:
-		}
-		if !opts.RequireChannel {
-			if opts.OnChannelFallback != nil {
-				opts.OnChannelFallback(err.Error())
+		case <-startTimerC:
+			startTimerC = nil
+			if opts.RequireChannel {
+				failCh <- &channelFailureError{
+					reason: fmt.Sprintf("server did not speak launcher protocol v%d during held start: timed out after %s", launcherchan.ProtocolVersion, startTimeout),
+				}
+				return
 			}
-			return
+			// Pinned mode without a record: keep liveness health, but keep
+			// reading the channel so a slow channel-aware child (for example
+			// running a rollback-safe schema upgrade) still receives open when
+			// its late ready arrives.
+			if !fallbackNotified && opts.OnChannelFallback != nil {
+				fallbackNotified = true
+				opts.OnChannelFallback(fmt.Sprintf("no ready message within %s; keeping liveness health while waiting", startTimeout))
+			}
+		case res := <-readCh:
+			if res.err != nil {
+				select {
+				case <-stopReq:
+					return
+				default:
+				}
+				if !opts.RequireChannel {
+					if !fallbackNotified && opts.OnChannelFallback != nil {
+						fallbackNotified = true
+						opts.OnChannelFallback(res.err.Error())
+					}
+					return
+				}
+				failCh <- &channelFailureError{
+					reason: fmt.Sprintf("server did not speak launcher protocol v%d during held start: %v", launcherchan.ProtocolVersion, res.err),
+				}
+				return
+			}
+			readyMsg = res.msg
+			gotReady = true
 		}
-		failCh <- &channelFailureError{
-			reason: fmt.Sprintf("server did not speak launcher protocol v%d during held start: %v", launcherchan.ProtocolVersion, err),
-		}
-		return
 	}
-	if msg.Type != launcherchan.TypeReady || msg.Ready == nil {
+	startTimer.Stop()
+
+	if readyMsg.Type != launcherchan.TypeReady || readyMsg.Ready == nil {
 		if !opts.RequireChannel {
-			if opts.OnChannelFallback != nil {
-				opts.OnChannelFallback(fmt.Sprintf("unexpected initial message %q", msg.Type))
+			if !fallbackNotified && opts.OnChannelFallback != nil {
+				fallbackNotified = true
+				opts.OnChannelFallback(fmt.Sprintf("unexpected initial message %q", readyMsg.Type))
 			}
 			return
 		}
 		failCh <- &channelFailureError{
-			reason: fmt.Sprintf("server sent %q instead of ready over launcher channel", msg.Type),
+			reason: fmt.Sprintf("server sent %q instead of ready over launcher channel", readyMsg.Type),
 		}
 		return
 	}
 
-	rep := *msg.Ready
+	rep := *readyMsg.Ready
 	if opts.RequireChannel {
 		if !rep.Serving || !rep.Healthy {
 			failCh <- &channelFailureError{
@@ -566,7 +774,7 @@ func drivePrivateChannel(conn net.Conn, writeMu *sync.Mutex, opts superviseOpts,
 	}
 
 	// Normal (non-operation) start: send open as soon as the report is good.
-	err = writeMsg(launcherchan.Message{
+	err := writeMsg(launcherchan.Message{
 		ProtocolVersion: launcherchan.ProtocolVersion,
 		Type:            launcherchan.TypeOpen,
 	}, 5*time.Second)
@@ -583,44 +791,102 @@ func drivePrivateChannel(conn net.Conn, writeMu *sync.Mutex, opts superviseOpts,
 	// 2. Periodically ask for health over the private channel.
 	ticker := time.NewTicker(pollEvery)
 	defer ticker.Stop()
+
+	var (
+		pendingHealth int
+		replyTimer    *time.Timer
+		replyTimerC   <-chan time.Time
+	)
+	stopReplyTimer := func() {
+		if replyTimer != nil {
+			if !replyTimer.Stop() {
+				select {
+				case <-replyTimer.C:
+				default:
+				}
+			}
+			replyTimer = nil
+		}
+		replyTimerC = nil
+	}
+	defer stopReplyTimer()
+
+	failBroken := func(reason string, cause error, isEOF bool) {
+		if opts.OnChannelHealth != nil {
+			opts.OnChannelHealth(launcherchan.HealthCheck{Healthy: false, Detail: reason}, cause)
+		}
+		select {
+		case failCh <- &channelBrokenError{reason: reason, eof: isEOF}:
+		default:
+		}
+	}
+
 	for {
 		select {
 		case <-stopReq:
 			return
+
 		case <-ticker.C:
+			if pendingHealth > 0 {
+				// Previous health request is still awaiting a reply; avoid
+				// pipelining unbounded requests so correlation stays intact.
+				continue
+			}
 			err := writeMsg(launcherchan.Message{
 				ProtocolVersion: launcherchan.ProtocolVersion,
 				Type:            launcherchan.TypeHealthReq,
-			}, 3*time.Second)
+			}, replyTimeout)
 			if err != nil {
 				select {
 				case <-stopReq:
 					return
 				default:
 				}
-				if opts.OnChannelHealth != nil {
-					opts.OnChannelHealth(launcherchan.HealthCheck{Healthy: false, Detail: err.Error()}, err)
-				}
+				failBroken(fmt.Sprintf("writing health request over launcher channel: %v", err), err, false)
 				return
 			}
-			_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-			resp, err := launcherchan.ReadMessage(conn)
-			_ = conn.SetReadDeadline(time.Time{})
-			if err != nil {
+			pendingHealth++
+			replyTimer = time.NewTimer(replyTimeout)
+			replyTimerC = replyTimer.C
+
+		case <-replyTimerC:
+			replyTimer = nil
+			replyTimerC = nil
+			err := fmt.Errorf("health check timed out after %s", replyTimeout)
+			if opts.OnChannelHealth != nil {
+				opts.OnChannelHealth(launcherchan.HealthCheck{Healthy: false, Detail: err.Error()}, err)
+			}
+			// Keep listening on readCh without touching the socket deadline so
+			// frame boundaries remain intact and a late reply can recover
+			// health polling cleanly.
+
+		case res := <-readCh:
+			if res.err != nil {
 				select {
 				case <-stopReq:
 					return
 				default:
 				}
+				failBroken(fmt.Sprintf("launcher channel read failed during health polling: %v", res.err), res.err, errors.Is(res.err, io.EOF))
+				return
+			}
+			if res.msg.Type != launcherchan.TypeHealthResp || res.msg.Health == nil {
+				stopReplyTimer()
+				if pendingHealth > 0 {
+					pendingHealth--
+				}
+				err := fmt.Errorf("unexpected launcher channel message %q during health polling", res.msg.Type)
 				if opts.OnChannelHealth != nil {
 					opts.OnChannelHealth(launcherchan.HealthCheck{Healthy: false, Detail: err.Error()}, err)
 				}
-				return
+				continue
 			}
-			if resp.Type == launcherchan.TypeHealthResp && resp.Health != nil {
-				if opts.OnChannelHealth != nil {
-					opts.OnChannelHealth(*resp.Health, nil)
-				}
+			stopReplyTimer()
+			if pendingHealth > 0 {
+				pendingHealth--
+			}
+			if opts.OnChannelHealth != nil {
+				opts.OnChannelHealth(*res.msg.Health, nil)
 			}
 		}
 	}
@@ -634,7 +900,7 @@ func runSandboxedCommand(ctx context.Context, paths Paths, binaryFile *os.File, 
 	if err != nil {
 		return nil, nil, exitFail, fmt.Errorf("resolving launcher executable: %w", err)
 	}
-	stubArgs, err := buildStubArgs(policy, 3, nil, argv)
+	stubArgs, err := buildStubArgs(policy, 3, -1, nil, argv)
 	if err != nil {
 		return nil, nil, exitFail, err
 	}

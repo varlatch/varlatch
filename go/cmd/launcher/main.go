@@ -374,13 +374,13 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 	recordPresent := rec != nil || recErr != nil
 
 	// Sandbox is required whenever mode is managed OR a record exists (Decision 2 & 3).
+	// Probe only checks kernel ABI and ruleset creation; sandbox.Active remains
+	// false until the child stub confirms landlock_restrict_self succeeded.
 	d.sandboxRequired = (mode == config.ReleasesManaged) || recordPresent
 	pol := paths.sandboxPolicy(d.sandboxRequired)
 	d.sandbox = paths.probeSandbox(pol)
 	d.sandbox.Required = d.sandboxRequired
-	if d.sandbox.Available && (!d.sandboxRequired || d.sandbox.ABI >= requiredLandlockABI) {
-		d.sandbox.Active = true
-	}
+	d.sandbox.Active = false
 
 	// Best-effort read of the seed for version/signing metadata.
 	seedMeta, seedErr := verifySeed(paths, "")
@@ -436,6 +436,28 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 		d.refusal = &launcherchan.RefusalStatus{
 			Code:   "sandbox-unavailable",
 			Reason: fmt.Sprintf("cannot establish Landlock ABI %d sandbox: %s", requiredLandlockABI, reason),
+			Remedy: remedy,
+		}
+		return d
+	}
+
+	// --- Runtime volume separation/writability/exec gate (required whenever mode is managed OR a record exists) ---
+	if !d.runtime.Mounted || !d.runtime.Separate || !d.runtime.Writable || !d.runtime.Executable {
+		reason := d.runtime.Reason
+		if reason == "" {
+			reason = "runtime volume /var/lib/varlatch-runtime is not ready"
+		}
+		var prefix, remedy string
+		if mode == config.ReleasesPinned && recordPresent {
+			prefix = "pinned mode with a managed record refused: "
+			remedy = "Mount a separate, writable, executable volume at /var/lib/varlatch-runtime (separate from /var/lib/varlatch), or unmount /var/lib/varlatch-runtime accepting that its floor and release history will be lost."
+		} else {
+			prefix = "managed mode refused: "
+			remedy = "Mount a separate, writable, executable volume at /var/lib/varlatch-runtime (for example `-v varlatch-runtime:/var/lib/varlatch-runtime`), or set `releases = pinned` in " + confPath + "."
+		}
+		d.refusal = &launcherchan.RefusalStatus{
+			Code:   "runtime-volume-invalid",
+			Reason: prefix + reason,
 			Remedy: remedy,
 		}
 		return d
@@ -508,19 +530,7 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 	}
 
 	// --- Case 3: mode == managed ---
-	// Runtime volume must be a separate, writable, executable mount.
-	if !d.runtime.Mounted || !d.runtime.Separate || !d.runtime.Writable || !d.runtime.Executable {
-		reason := d.runtime.Reason
-		if reason == "" {
-			reason = "runtime volume /var/lib/varlatch-runtime is not ready"
-		}
-		d.refusal = &launcherchan.RefusalStatus{
-			Code:   "runtime-volume-invalid",
-			Reason: "managed mode refused: " + reason,
-			Remedy: "Mount a separate, writable, executable volume at /var/lib/varlatch-runtime (for example `-v varlatch-runtime:/var/lib/varlatch-runtime`), or set `releases = pinned` in " + confPath + ".",
-		}
-		return d
-	}
+	// Runtime volume was already verified above.
 
 	// --- Case 3a: mode == managed, no record -> requires explicit adoption (Decision 9) ---
 	if rec == nil {
@@ -868,11 +878,6 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 			"mode", dec.mode,
 		)
 	}
-	if dec.sandbox.Active {
-		log.Info("Landlock sandbox enabled for child", "abi", dec.sandbox.ABI, "required", dec.sandbox.Required, "mode", dec.mode)
-	} else {
-		log.Warn("Landlock sandbox unavailable; running best-effort in pinned mode", "reason", dec.sandbox.Reason, "mode", dec.mode)
-	}
 
 	initialHealth := HealthReport{
 		Healthy:         false,
@@ -905,7 +910,7 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 		"version", dec.target.version,
 		"mode", dec.mode,
 		"signed", dec.target.signed,
-		"sandboxABI", dec.sandbox.ABI,
+		"sandboxProbeABI", dec.sandbox.ABI,
 		"channelRequired", dec.channelRequired,
 	)
 
@@ -924,6 +929,28 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 		HealthPollInterval:  paths.HealthPollInterval,
 		StopGrace:           paths.StopGrace,
 		Log:                 log,
+		OnSandboxConfirmed: func(c sandboxConfirm) {
+			hs.Update(func(r *HealthReport) {
+				r.Sandbox.Active = c.Active
+				if c.ABI > 0 {
+					r.Sandbox.ABI = c.ABI
+				}
+				if c.Active {
+					r.Sandbox.Available = true
+					r.Sandbox.Reason = ""
+				} else {
+					r.Sandbox.Available = false
+					if c.Error != "" {
+						r.Sandbox.Reason = c.Error
+					}
+				}
+			})
+			if c.Active {
+				log.Info("Landlock sandbox active for child", "abi", c.ABI, "required", dec.sandboxRequired, "mode", dec.mode)
+			} else if !dec.sandboxRequired {
+				log.Warn("Landlock sandbox unavailable; running best-effort in pinned mode", "reason", c.Error, "abi", c.ABI, "mode", dec.mode)
+			}
+		},
 		OnStarted: func(pid int) {
 			hs.Update(func(r *HealthReport) {
 				r.PID = pid
@@ -995,6 +1022,45 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 		},
 	})
 	dec.target.file = nil // closed by superviseChild
+
+	var sbErr *sandboxFailureError
+	if errors.As(err, &sbErr) {
+		var remedy string
+		if dec.mode == config.ReleasesPinned && dec.record != nil {
+			remedy = "Restore Landlock ABI 3+ enforcement on the host (Linux 6.2+ with landlock LSM and a seccomp profile permitting landlock_restrict_self), or unmount /var/lib/varlatch-runtime accepting that its floor and release history will be lost."
+		} else {
+			remedy = "Switch `releases = pinned` in " + confPath + ", or run on Linux 6.2+ with Landlock LSM enabled and a seccomp profile permitting landlock_restrict_self."
+		}
+		refusal := &launcherchan.RefusalStatus{
+			Code:   "sandbox-unavailable",
+			Reason: fmt.Sprintf("cannot establish Landlock ABI %d sandbox: %s", requiredLandlockABI, sbErr.reason),
+			Remedy: remedy,
+		}
+		hs.Update(func(r *HealthReport) {
+			r.Healthy = false
+			r.State = "refused"
+			r.PID = 0
+			r.Sandbox.Active = false
+			r.Sandbox.Available = false
+			if sbErr.abi > 0 {
+				r.Sandbox.ABI = sbErr.abi
+			}
+			r.Sandbox.Reason = sbErr.reason
+			r.Child.State = "none"
+			r.Child.PID = 0
+			r.Child.Healthy = false
+			r.Refusal = refusal
+		})
+		log.Error(refusal.Reason, "code", refusal.Code, "remedy", refusal.Remedy, "mode", dec.mode)
+		fmt.Fprintf(stderr, "launcher: %s\n", refusal.Reason)
+		if refusal.Remedy != "" {
+			fmt.Fprintf(stderr, "launcher: to do: %s\n", refusal.Remedy)
+		}
+		if !paths.ExitOnRefusal {
+			return waitRefused(log)
+		}
+		return exitConfig
+	}
 
 	var chanErr *channelFailureError
 	if errors.As(err, &chanErr) {

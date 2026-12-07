@@ -25,6 +25,12 @@ type sandboxPolicy struct {
 	IncludeSystemRuntime bool   `json:"includeSystemRuntime"`
 }
 
+type sandboxConfirm struct {
+	Active bool   `json:"active"`
+	ABI    int    `json:"abi"`
+	Error  string `json:"error,omitempty"`
+}
+
 func probeLandlock(sandboxPolicy) launcherchan.SandboxStatus {
 	return launcherchan.SandboxStatus{Available: false, Reason: errLinuxOnly.Error()}
 }

@@ -76,14 +76,16 @@ replace `coolify-proxy` with your reverse proxy container's name or IP.
 >
 > `varlatchd.compose.yml` also mounts the named volume `varlatch-runtime` at
 > `/var/lib/varlatch-runtime` for the launcher's record, floor, and verified
-> releases (when using `releases = managed`). The named volume persists across
-> Coolify restarts and redeploys, **but Coolify's default resource deletion
-> removes named volumes**. Deleting the resource loses the runtime volume's
-> floor and release history; on the next start in `managed` mode, the launcher
-> refuses to start until you explicitly adopt again with
-> `VARLATCH_RELEASES_ADOPT=seed` (resetting the floor to the seed's minimum).
-> Coolify displays the container `HEALTHCHECK` (`/opt/varlatch/launcher health`)
-> but does not automatically restart unhealthy containers; inspect
+> releases (used when `releases = managed` is configured; the default stays
+> `pinned`, and `managed` is not ready for production use until in-container
+> upgrade operations land). The named volume persists across Coolify restarts
+> and redeploys, **but Coolify's default resource deletion removes named
+> volumes**. Deleting the resource loses the runtime volume's floor and release
+> history; on the next start in `managed` mode, the launcher refuses to start
+> until you explicitly adopt again with `VARLATCH_RELEASES_ADOPT=seed`
+> (resetting the floor to the seed's minimum). Coolify displays the container
+> `HEALTHCHECK` (`/opt/varlatch/launcher health`) but does not automatically
+> restart unhealthy containers; inspect
 > `docker exec <container> launcher status` when health fails.
 
 ### Option B: Plain Docker
@@ -102,8 +104,12 @@ docker run -d --name varlatchd --network <proxy-network> \
   ghcr.io/varlatch/varlatchd@sha256:<verified-release-digest>
 ```
 
-For `releases = managed` (requires Linux 6.2+ with Landlock ABI 3+ and Docker
-Engine 23.0+), add `releases = managed` to `varlatchd.conf` and pass
+Fresh installs stay in `pinned` mode by default (upgraded by deploying a newer
+image digest). `releases = managed` (requires Linux 6.2+ with Landlock ABI 3+
+and Docker Engine 23.0+) is **not ready for production use yet**: until the
+upgrade operations land, a newer image seed is only reported and not applied, so
+a managed installation cannot take a newer image. For testing `managed` mode,
+add `releases = managed` to `varlatchd.conf` and pass
 `-e VARLATCH_RELEASES_ADOPT=new` once on a fresh empty data directory (or
 `-e VARLATCH_RELEASES_ADOPT=seed` once to adopt an existing database with no
 pending schema migration), then remove `VARLATCH_RELEASES_ADOPT` after the
@@ -208,6 +214,11 @@ starts **held** until you resume it. Keep clients away until you finish cleanup.
 <summary>Step-by-step container restore procedure</summary>
 
 In Coolify, stop the resource and do not deploy it until step 4.
+
+> **Managed installs only:** If `varlatchd.conf` sets `releases = managed`, also
+> pass `-v varlatch-runtime:/var/lib/varlatch-runtime` on the restore and
+> temporary `docker run` commands below so the launcher can verify the active
+> release record.
 
 1. Place the `.vltbak` archive in `/srv/varlatch/data/backups/`, comment out
    any `tailnet` lines in `/srv/varlatch/varlatchd.conf`, and restore:

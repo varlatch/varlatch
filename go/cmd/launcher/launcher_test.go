@@ -29,6 +29,11 @@ import (
 
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == sandboxSubcommand {
+		if os.Getenv("VARLATCH_TEST_RESTRICT_SELF_FAIL") == "1" {
+			landlockRestrictSelf = func(int) error {
+				return fmt.Errorf("landlock_restrict_self: %w", syscall.EPERM)
+			}
+		}
 		os.Exit(runSandboxStub(os.Args[2:], os.Stderr))
 	}
 	os.Exit(m.Run())

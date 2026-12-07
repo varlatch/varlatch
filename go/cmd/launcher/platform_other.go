@@ -29,9 +29,11 @@ type superviseOpts struct {
 	ExpectedVersion     string
 	ChannelStartTimeout time.Duration
 	HealthPollInterval  time.Duration
+	HealthReplyTimeout  time.Duration
 	StopGrace           time.Duration
 	Log                 *slog.Logger
 	OnStarted           func(pid int)
+	OnSandboxConfirmed  func(c sandboxConfirm)
 	OnChannelReady      func(rep launcherchan.ReadyReport)
 	OnChannelHealth     func(hc launcherchan.HealthCheck, err error)
 	OnChannelFallback   func(reason string)
@@ -43,6 +45,20 @@ type channelFailureError struct {
 }
 
 func (e *channelFailureError) Error() string { return e.reason }
+
+type channelBrokenError struct {
+	reason string
+	eof    bool
+}
+
+func (e *channelBrokenError) Error() string { return e.reason }
+
+type sandboxFailureError struct {
+	abi    int
+	reason string
+}
+
+func (e *sandboxFailureError) Error() string { return e.reason }
 
 func disableDumps() error                             { return errLinuxOnly }
 func openRegularNoFollow(string) (*os.File, error)    { return nil, errLinuxOnly }

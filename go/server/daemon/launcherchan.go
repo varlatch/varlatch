@@ -57,6 +57,7 @@ type launcherChannel struct {
 	conn     net.Conn
 	env      *hostEnv
 	hostHold bool
+	onOpen   func()
 	log      *slog.Logger
 
 	stopCh   chan struct{}
@@ -64,11 +65,12 @@ type launcherChannel struct {
 	done     chan struct{}
 }
 
-func startLauncherChannel(ctx context.Context, conn net.Conn, env *hostEnv, hostHold bool, log *slog.Logger) (*launcherChannel, error) {
+func startLauncherChannel(ctx context.Context, conn net.Conn, env *hostEnv, hostHold bool, onOpen func(), log *slog.Logger) (*launcherChannel, error) {
 	lc := &launcherChannel{
 		conn:     conn,
 		env:      env,
 		hostHold: hostHold,
+		onOpen:   onOpen,
 		log:      log,
 		stopCh:   make(chan struct{}),
 		done:     make(chan struct{}),
@@ -211,6 +213,9 @@ func (lc *launcherChannel) loop(ctx context.Context) {
 		case launcherchan.TypeOpen:
 			if !lc.hostHold && lc.env.admission != nil {
 				lc.env.admission.EndUpgrade()
+				if lc.onOpen != nil {
+					lc.onOpen()
+				}
 				lc.log.Info("launcher lifted start hold: varlatchd answers")
 			}
 		case launcherchan.TypeHealthReq:

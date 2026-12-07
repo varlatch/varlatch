@@ -79,6 +79,24 @@ type sandboxPolicy struct {
 	IncludeSystemRuntime bool   `json:"includeSystemRuntime"`
 }
 
+// sandboxConfirm is written by the sandbox stub to its confirmation pipe right
+// after landlock_restrict_self succeeds (or fails) and before execveat.
+type sandboxConfirm struct {
+	Active bool   `json:"active"`
+	ABI    int    `json:"abi"`
+	Error  string `json:"error,omitempty"`
+}
+
+// landlockRestrictSelf invokes landlock_restrict_self(2); tests override this
+// in TestMain to simulate seccomp blocking restrict_self after create_ruleset.
+var landlockRestrictSelf = func(rulesetFD int) error {
+	_, _, errno := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, uintptr(rulesetFD), 0, 0)
+	if errno != 0 {
+		return fmt.Errorf("landlock_restrict_self: %w", errno)
+	}
+	return nil
+}
+
 func handledMaskForABI(abi int) uint64 {
 	switch {
 	case abi >= 3:
@@ -172,6 +190,50 @@ func buildLandlockRuleset(abi int, policy sandboxPolicy) (int, error) {
 		return nil
 	}
 
+	// addRegularFile grants fileAccess ONLY when path resolves to a regular
+	// file (never a directory, preventing e.g. SSL_CERT_FILE=/etc from
+	// broadening the ruleset).
+	addRegularFile := func(path string, fileAccess uint64) error {
+		if path == "" {
+			return nil
+		}
+		fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return fmt.Errorf("opening %s for landlock rule: %w", path, err)
+		}
+		defer unix.Close(fd)
+
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil {
+			return fmt.Errorf("fstat %s for landlock rule: %w", path, err)
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFREG {
+			return nil
+		}
+		access := fileAccess & handled
+		if access == 0 {
+			return nil
+		}
+		rule := unix.LandlockPathBeneathAttr{
+			Allowed_access: access,
+			Parent_fd:      int32(fd),
+		}
+		_, _, errno := unix.Syscall6(
+			unix.SYS_LANDLOCK_ADD_RULE,
+			uintptr(rulesetFD),
+			unix.LANDLOCK_RULE_PATH_BENEATH,
+			uintptr(unsafe.Pointer(&rule)),
+			0, 0, 0,
+		)
+		if errno != 0 {
+			return fmt.Errorf("landlock_add_rule(%s): %w", path, errno)
+		}
+		return nil
+	}
+
 	// Core ADR-0076 Decision 3 ruleset:
 	// - read+write on /var/lib/varlatch
 	// - read on /etc/varlatch and /keys
@@ -195,6 +257,7 @@ func buildLandlockRuleset(abi int, policy sandboxPolicy) (int, error) {
 	// Narrow read-only system runtime files needed by Go's pure-Go DNS resolver,
 	// TLS root loader (SSL_CERT_FILE), and timezone lookup inside distroless
 	// containers. Never grants write access and never opens /etc as a whole.
+	// SSL_CERT_FILE is granted strictly when it is a regular file, never a dir.
 	if policy.IncludeSystemRuntime {
 		sysReadFiles := []string{
 			"/etc/resolv.conf",
@@ -206,7 +269,7 @@ func buildLandlockRuleset(abi int, policy sandboxPolicy) (int, error) {
 			sysReadFiles = append(sysReadFiles, certFile)
 		}
 		for _, p := range sysReadFiles {
-			_ = addPath(p, landlockReadDirAccess, landlockReadFileAccess, false)
+			_ = addRegularFile(p, landlockReadFileAccess)
 		}
 		for _, p := range []string{"/etc/ssl/certs", "/usr/share/zoneinfo"} {
 			_ = addPath(p, landlockReadDirAccess, landlockReadFileAccess, false)
@@ -263,11 +326,7 @@ func applyLandlockSelf(abi int, policy sandboxPolicy) error {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("PR_SET_NO_NEW_PRIVS: %w", err)
 	}
-	_, _, errno := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, uintptr(rfd), 0, 0)
-	if errno != 0 {
-		return fmt.Errorf("landlock_restrict_self: %w", errno)
-	}
-	return nil
+	return landlockRestrictSelf(rfd)
 }
 
 func markAllExtraFDsCloexec(fallbackFDs []int) error {
@@ -307,11 +366,12 @@ func listOpenFDs() []int {
 //
 // Invocation:
 //
-//	launcher __sandbox-exec --policy <json> --exec-fd <fd> [--keep-fd <fd> ...] -- <child argv...>
+//	launcher __sandbox-exec --policy <json> --exec-fd <fd> [--confirm-fd <fd>] [--keep-fd <fd> ...] -- <child argv...>
 func runSandboxStub(args []string, stderr io.Writer) int {
 	var (
 		policyJSON string
 		execFD     = -1
+		confirmFD  = -1
 		keepFDs    []int
 		childArgv  []string
 	)
@@ -339,6 +399,18 @@ func runSandboxStub(args []string, stderr io.Writer) int {
 			}
 			execFD = n
 			i++
+		case "--confirm-fd":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "launcher sandbox stub: missing --confirm-fd value")
+				return exitUsage
+			}
+			n, err := strconv.Atoi(args[i+1])
+			if err != nil || n < 3 {
+				fmt.Fprintf(stderr, "launcher sandbox stub: invalid --confirm-fd %q\n", args[i+1])
+				return exitUsage
+			}
+			confirmFD = n
+			i++
 		case "--keep-fd":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "launcher sandbox stub: missing --keep-fd value")
@@ -360,8 +432,32 @@ func runSandboxStub(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "launcher sandbox stub: missing required arguments")
 		return exitUsage
 	}
+
+	writeConfirm := func(c sandboxConfirm) {
+		if confirmFD < 0 {
+			return
+		}
+		b, err := json.Marshal(c)
+		if err == nil {
+			b = append(b, '\n')
+			for len(b) > 0 {
+				n, werr := unix.Write(confirmFD, b)
+				if errors.Is(werr, syscall.EINTR) {
+					continue
+				}
+				if werr != nil || n <= 0 {
+					break
+				}
+				b = b[n:]
+			}
+		}
+		_ = unix.Close(confirmFD)
+		confirmFD = -1
+	}
+
 	var policy sandboxPolicy
 	if err := json.Unmarshal([]byte(policyJSON), &policy); err != nil {
+		writeConfirm(sandboxConfirm{Active: false, Error: fmt.Sprintf("invalid policy: %v", err)})
 		fmt.Fprintf(stderr, "launcher sandbox stub: invalid policy: %v\n", err)
 		return exitConfig
 	}
@@ -376,26 +472,37 @@ func runSandboxStub(args []string, stderr io.Writer) int {
 	defer runtime.UnlockOSThread()
 
 	if err := disableDumps(); err != nil {
+		writeConfirm(sandboxConfirm{Active: false, Error: fmt.Sprintf("PR_SET_DUMPABLE: %v", err)})
 		fmt.Fprintf(stderr, "launcher sandbox stub: PR_SET_DUMPABLE: %v\n", err)
 		return exitFail
 	}
 
 	abi, err := queryLandlockABI()
 	if err != nil || abi < 1 {
+		reason := fmt.Sprintf("Landlock unavailable: %v", err)
+		if err == nil {
+			reason = fmt.Sprintf("Landlock ABI %d is unsupported", abi)
+		}
+		writeConfirm(sandboxConfirm{Active: false, ABI: abi, Error: reason})
 		if policy.Required {
-			fmt.Fprintf(stderr, "launcher sandbox stub: Landlock ABI >= %d is required but unavailable: %v\n", requiredLandlockABI, err)
+			fmt.Fprintf(stderr, "launcher sandbox stub: Landlock ABI >= %d is required: %s\n", requiredLandlockABI, reason)
 			return exitConfig
 		}
 	} else if policy.Required && abi < requiredLandlockABI {
-		fmt.Fprintf(stderr, "launcher sandbox stub: Landlock ABI %d is below required ABI %d\n", abi, requiredLandlockABI)
+		reason := fmt.Sprintf("Landlock ABI %d is below required ABI %d", abi, requiredLandlockABI)
+		writeConfirm(sandboxConfirm{Active: false, ABI: abi, Error: reason})
+		fmt.Fprintf(stderr, "launcher sandbox stub: %s\n", reason)
 		return exitConfig
 	} else {
 		if err := applyLandlockSelf(abi, policy); err != nil {
+			writeConfirm(sandboxConfirm{Active: false, ABI: abi, Error: err.Error()})
 			if policy.Required {
 				fmt.Fprintf(stderr, "launcher sandbox stub: applying Landlock sandbox failed: %v\n", err)
 				return exitConfig
 			}
 			fmt.Fprintf(stderr, "launcher sandbox stub: WARNING: best-effort Landlock sandbox failed: %v\n", err)
+		} else {
+			writeConfirm(sandboxConfirm{Active: true, ABI: abi})
 		}
 	}
 
@@ -416,7 +523,7 @@ func runSandboxStub(args []string, stderr io.Writer) int {
 }
 
 // buildStubArgs constructs argv for launching the sandbox stub via /proc/self/exe.
-func buildStubArgs(policy sandboxPolicy, execFD int, keepFDs []int, childArgv []string) ([]string, error) {
+func buildStubArgs(policy sandboxPolicy, execFD, confirmFD int, keepFDs []int, childArgv []string) ([]string, error) {
 	b, err := json.Marshal(policy)
 	if err != nil {
 		return nil, err
@@ -426,6 +533,9 @@ func buildStubArgs(policy sandboxPolicy, execFD int, keepFDs []int, childArgv []
 		sandboxSubcommand,
 		"--policy", string(b),
 		"--exec-fd", strconv.Itoa(execFD),
+	}
+	if confirmFD >= 3 {
+		args = append(args, "--confirm-fd", strconv.Itoa(confirmFD))
 	}
 	for _, kfd := range keepFDs {
 		args = append(args, "--keep-fd", strconv.Itoa(kfd))
