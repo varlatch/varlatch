@@ -450,9 +450,14 @@ jobs:
           if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(df -Pm /dev/shm | awk 'NR==2 {print $4}')" -ge 2048 ]; then
             dir=$(mktemp -d /dev/shm/vl-XXXXXX)
             chmod 0700 "$dir"
-            echo "TMPDIR=$dir" >> "$GITHUB_ENV"
-            echo "VL_TMPFS_DIR=$dir" >> "$GITHUB_ENV"
-            echo "Using tmpfs TMPDIR=$dir"
+            if sudo -n ln -sfn "$dir" /t 2>/dev/null; then
+              echo "TMPDIR=/t" >> "$GITHUB_ENV"
+              echo "VL_TMPFS_LINK=/t" >> "$GITHUB_ENV"
+              echo "VL_TMPFS_DIR=$dir" >> "$GITHUB_ENV"
+              echo "Using tmpfs TMPDIR=/t -> $dir"
+            else
+              rm -rf "$dir"
+            fi
           fi
 
       # Includes go/licensing_test.go: no Apache-2.0 package (the CLI, the
@@ -939,7 +944,9 @@ jobs:
 
       - name: Clean up tmpfs test directory
         if: always() && env.VL_TMPFS_DIR != ''
-        run: rm -rf "$VL_TMPFS_DIR"
+        run: |
+          if [ -n "${VL_TMPFS_LINK:-}" ]; then sudo -n rm -f "$VL_TMPFS_LINK" 2>/dev/null || true; fi
+          rm -rf "$VL_TMPFS_DIR"
 
       - name: Save Go's caches
         if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -1007,9 +1014,14 @@ jobs:
           if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(df -Pm /dev/shm | awk 'NR==2 {print $4}')" -ge 2048 ]; then
             dir=$(mktemp -d /dev/shm/vl-XXXXXX)
             chmod 0700 "$dir"
-            echo "TMPDIR=$dir" >> "$GITHUB_ENV"
-            echo "VL_TMPFS_DIR=$dir" >> "$GITHUB_ENV"
-            echo "Using tmpfs TMPDIR=$dir"
+            if sudo -n ln -sfn "$dir" /t 2>/dev/null; then
+              echo "TMPDIR=/t" >> "$GITHUB_ENV"
+              echo "VL_TMPFS_LINK=/t" >> "$GITHUB_ENV"
+              echo "VL_TMPFS_DIR=$dir" >> "$GITHUB_ENV"
+              echo "Using tmpfs TMPDIR=/t -> $dir"
+            else
+              rm -rf "$dir"
+            fi
           fi
 
       - name: Test with the race detector
@@ -1039,7 +1051,9 @@ jobs:
 
       - name: Clean up tmpfs test directory
         if: always() && env.VL_TMPFS_DIR != ''
-        run: rm -rf "$VL_TMPFS_DIR"
+        run: |
+          if [ -n "${VL_TMPFS_LINK:-}" ]; then sudo -n rm -f "$VL_TMPFS_LINK" 2>/dev/null || true; fi
+          rm -rf "$VL_TMPFS_DIR"
 
       - name: Save Go's caches
         if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
