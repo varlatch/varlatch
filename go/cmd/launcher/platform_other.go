@@ -74,4 +74,9 @@ func superviseChild(superviseOpts) (int, error) { return exitFail, errLinuxOnly 
 func runSandboxedCommand(context.Context, Paths, *os.File, []string, []string, sandboxPolicy, int64) ([]byte, []byte, int, error) {
 	return nil, nil, exitFail, errLinuxOnly
 }
-func waitRefused(*slog.Logger) int { return exitFail }
+func runSandboxedCommandWithStdin(context.Context, Paths, *os.File, []string, []string, sandboxPolicy, []byte, int64) ([]byte, []byte, int, error) {
+	return nil, nil, exitFail, errLinuxOnly
+}
+func killAllOtherProcesses(Paths, int) error { return errLinuxOnly }
+func abruptCrash()                           { os.Exit(137) }
+func waitRefused(*slog.Logger) int           { return exitFail }

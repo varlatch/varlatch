@@ -26,22 +26,59 @@ const MaxStatusBytes = 64 << 10
 // Top-level healthy/state/launcherVersion/mode/signed/unsigned/seedVersion/pid
 // preserve the L1 HealthReport JSON contract.
 type Status struct {
-	Healthy         bool           `json:"healthy"`
-	State           string         `json:"state"`
-	LauncherVersion string         `json:"launcherVersion"`
-	Mode            string         `json:"mode"`
-	Signed          bool           `json:"signed"`
-	Unsigned        bool           `json:"unsigned,omitempty"`
-	SeedVersion     string         `json:"seedVersion,omitempty"`
-	SeedNotice      string         `json:"seedNotice,omitempty"`
-	PID             int            `json:"pid,omitempty"`
-	Sandbox         SandboxStatus  `json:"sandbox"`
-	Runtime         RuntimeStatus  `json:"runtime"`
-	Record          *RecordSummary `json:"record,omitempty"`
-	Child           ChildStatus    `json:"child"`
-	Refusal         *RefusalStatus `json:"refusal,omitempty"`
-	Warnings        []string       `json:"warnings,omitempty"`
-	UpdatedAt       string         `json:"updatedAt,omitempty"`
+	Healthy         bool                  `json:"healthy"`
+	State           string                `json:"state"`
+	LauncherVersion string                `json:"launcherVersion"`
+	Mode            string                `json:"mode"`
+	Signed          bool                  `json:"signed"`
+	Unsigned        bool                  `json:"unsigned,omitempty"`
+	SeedVersion     string                `json:"seedVersion,omitempty"`
+	SeedNotice      string                `json:"seedNotice,omitempty"`
+	PID             int                   `json:"pid,omitempty"`
+	Sandbox         SandboxStatus         `json:"sandbox"`
+	Runtime         RuntimeStatus         `json:"runtime"`
+	Record          *RecordSummary        `json:"record,omitempty"`
+	Child           ChildStatus           `json:"child"`
+	Operation       *OperationStatus      `json:"operation,omitempty"`
+	LastOperation   *LastOperationSummary `json:"lastOperation,omitempty"`
+	Refusal         *RefusalStatus        `json:"refusal,omitempty"`
+	Warnings        []string              `json:"warnings,omitempty"`
+	UpdatedAt       string                `json:"updatedAt,omitempty"`
+}
+
+// OperationStatus reports an active or blocked operation (ADR-0076 Decisions 7 & 11).
+type OperationStatus struct {
+	ID                   string `json:"id"`
+	Kind                 string `json:"kind"`
+	From                 string `json:"from"`
+	To                   string `json:"to"`
+	Class                string `json:"class"`
+	Phase                string `json:"phase"`
+	StartedAt            string `json:"startedAt,omitempty"`
+	PhaseStartedAt       string `json:"phaseStartedAt,omitempty"`
+	AgeSeconds           int64  `json:"ageSeconds"`
+	PhaseAgeSeconds      int64  `json:"phaseAgeSeconds"`
+	PhaseDeadlineSeconds int64  `json:"phaseDeadlineSeconds,omitempty"`
+	Overrun              bool   `json:"overrun,omitempty"`
+	SwapIntent           bool   `json:"swapIntent,omitempty"`
+	Blocked              bool   `json:"blocked,omitempty"`
+	BlockedReason        string `json:"blockedReason,omitempty"`
+	UndoReason           string `json:"undoReason,omitempty"`
+	SnapshotArchiveID    string `json:"snapshotArchiveId,omitempty"`
+}
+
+// LastOperationSummary records the outcome of the most recent completed,
+// undone, or interrupted operation for status display.
+type LastOperationSummary struct {
+	ID                string `json:"id"`
+	Kind              string `json:"kind"`
+	From              string `json:"from"`
+	To                string `json:"to"`
+	Outcome           string `json:"outcome"`
+	Reason            string `json:"reason,omitempty"`
+	SnapshotArchiveID string `json:"snapshotArchiveId,omitempty"`
+	SnapshotSHA256    string `json:"snapshotSha256,omitempty"`
+	FinishedAt        string `json:"finishedAt,omitempty"`
 }
 
 // SandboxStatus reports Landlock availability and enforcement.
@@ -64,17 +101,19 @@ type RuntimeStatus struct {
 
 // RecordSummary is a display summary of /var/lib/varlatch-runtime/record.json.
 type RecordSummary struct {
-	Present   bool     `json:"present"`
-	Usable    bool     `json:"usable"`
-	Format    int      `json:"format,omitempty"`
-	Launcher  string   `json:"launcher,omitempty"`
-	Current   string   `json:"current,omitempty"`
-	Previous  string   `json:"previous,omitempty"`
-	Floor     string   `json:"floor,omitempty"`
-	Undone    []string `json:"undone,omitempty"`
-	Accepted  []string `json:"accepted,omitempty"`
-	Operation bool     `json:"operation,omitempty"`
-	Reason    string   `json:"reason,omitempty"`
+	Present        bool     `json:"present"`
+	Usable         bool     `json:"usable"`
+	Format         int      `json:"format,omitempty"`
+	Launcher       string   `json:"launcher,omitempty"`
+	Current        string   `json:"current,omitempty"`
+	Previous       string   `json:"previous,omitempty"`
+	Floor          string   `json:"floor,omitempty"`
+	Undone         []string `json:"undone,omitempty"`
+	Accepted       []string `json:"accepted,omitempty"`
+	Operation      bool     `json:"operation,omitempty"`
+	OperationID    string   `json:"operationId,omitempty"`
+	OperationPhase string   `json:"operationPhase,omitempty"`
+	Reason         string   `json:"reason,omitempty"`
 }
 
 // ChildStatus reports the supervised server child's state.

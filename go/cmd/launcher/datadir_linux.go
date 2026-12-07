@@ -6,10 +6,12 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"syscall"
@@ -94,6 +96,87 @@ func (d *dataDirHandle) readRegular(relPath string, maxBytes int64) ([]byte, err
 		return nil, fmt.Errorf("%s in %s exceeds %d bytes", relPath, d.path, maxBytes)
 	}
 	return data, nil
+}
+
+// readOptionalRegular reads relPath relative to the data directory using
+// hostile-path openat2. It returns (nil, false, nil) ONLY when the entry does
+// not exist (ENOENT); symlinks, non-regular files, and unreadable files fail
+// closed with an error.
+func (d *dataDirHandle) readOptionalRegular(relPath string, maxBytes int64) ([]byte, bool, error) {
+	data, err := d.readRegular(relPath, maxBytes)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return data, true, nil
+}
+
+// hashOptionalRegular computes the lowercase hex SHA-256 of relPath relative
+// to the data directory via hostile-path openat2. Returns ("", false, nil)
+// when relPath does not exist.
+func (d *dataDirHandle) hashOptionalRegular(relPath string) (string, bool, error) {
+	f, err := d.openRegular(relPath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", true, fmt.Errorf("hashing %s in %s: %w", relPath, d.path, err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), true, nil
+}
+
+// checkDataLockFree takes varlatchd.lock in the data directory once,
+// non-blocking, to prove no process still holds it, and releases it
+// immediately (ADR-0076 Decision 6 step 7). If varlatchd.lock does not exist,
+// no varlatchd holds it and nil is returned.
+func (d *dataDirHandle) checkDataLockFree() error {
+	how := &unix.OpenHow{
+		Flags:   unix.O_RDWR | unix.O_CLOEXEC | unix.O_NONBLOCK,
+		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
+	}
+	fd, err := unix.Openat2(d.fd, "varlatchd.lock", how)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("opening varlatchd.lock in %s: %w", d.path, err)
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return fmt.Errorf("fstat varlatchd.lock in %s: %w", d.path, err)
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return fmt.Errorf("varlatchd.lock in %s is not a regular file", d.path)
+	}
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return fmt.Errorf("varlatchd.lock in %s is still held by another process", d.path)
+		}
+		return fmt.Errorf("locking varlatchd.lock in %s: %w", d.path, err)
+	}
+	_ = unix.Flock(fd, unix.LOCK_UN)
+	return nil
+}
+
+// freeSpaceBytes returns available bytes for unprivileged users on the
+// filesystem containing path.
+func freeSpaceBytes(path string) (uint64, error) {
+	var st unix.Statfs_t
+	if err := unix.Statfs(path, &st); err != nil {
+		return 0, err
+	}
+	if st.Bsize <= 0 {
+		return 0, fmt.Errorf("invalid statfs block size %d on %s", st.Bsize, path)
+	}
+	return st.Bavail * uint64(st.Bsize), nil
 }
 
 const (

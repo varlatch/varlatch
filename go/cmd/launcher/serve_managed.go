@@ -1,0 +1,524 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/varlatch/varlatch/go/lib/launcherchan"
+	"github.com/varlatch/varlatch/go/lib/release"
+	"github.com/varlatch/varlatch/go/server/config"
+)
+
+func runManagedServe(paths Paths, confPath string, args []string, dec *startDecision, dataDir *dataDirHandle, seedVer string, signed bool, log *slog.Logger, stderr io.Writer) int {
+	// Close any fd opened during evaluateStart; realChildStarter re-verifies
+	// and opens a fresh descriptor right before execveat.
+	if dec.target != nil && dec.target.file != nil {
+		_ = dec.target.file.Close()
+		dec.target.file = nil
+	}
+
+	rec := dec.record
+	if rec != nil && rec.Current != nil {
+		signed = rec.Current.Verification.Signed
+	}
+	if !signed {
+		ver := seedVer
+		if rec != nil && rec.Current != nil {
+			ver = rec.Current.Version
+		}
+		log.Warn("running unsigned development release; Sigstore signature verification is disabled because UNSIGNED marker is present",
+			"launcherVersion", paths.LauncherVersion,
+			"version", ver,
+			"mode", dec.mode,
+		)
+	}
+
+	initialState := "starting"
+	if dec.needsRecovery {
+		initialState = "operation"
+	}
+	initialVer := ""
+	if rec != nil && rec.Current != nil {
+		initialVer = rec.Current.Version
+	}
+	initialHealth := HealthReport{
+		Healthy:         false,
+		State:           initialState,
+		LauncherVersion: paths.LauncherVersion,
+		Mode:            dec.mode,
+		Signed:          signed,
+		Unsigned:        !signed,
+		SeedVersion:     seedVer,
+		SeedNotice:      dec.seedNotice,
+		Sandbox:         dec.sandbox,
+		Runtime:         dec.runtime,
+		Record:          dec.recordSummary,
+		Child: launcherchan.ChildStatus{
+			State:   "none",
+			Version: initialVer,
+			Healthy: false,
+		},
+		Warnings: dec.warnings,
+	}
+	if rec != nil {
+		initialHealth.LastOperation = summarizeLastOperation(rec.LastOperation)
+	}
+
+	hs, err := startHealthServer(paths, initialHealth, dataDir)
+	if err != nil {
+		log.Error("could not bind health socket", "error", err)
+		fmt.Fprintf(stderr, "launcher: could not bind health socket: %v\n", err)
+		return exitFail
+	}
+	defer hs.Close()
+
+	eng := &realOpEngine{
+		paths:    paths,
+		confPath: confPath,
+		dataDir:  dataDir,
+		log:      log,
+	}
+	snap := paths.Snapshotter
+	if snap == nil {
+		snap = &offlineBackupSnapshotter{engine: eng}
+	}
+	starter := &realChildStarter{
+		paths:     paths,
+		serveArgs: args,
+		health:    hs,
+		log:       log,
+	}
+	machine := newOpMachine(paths, confPath, seedVer, dataDir, eng, snap, starter, hs, log)
+
+	refuseAndWait := func(code, reason, remedy string, sbErr *sandboxFailureError) int {
+		refusal := &launcherchan.RefusalStatus{
+			Code:   code,
+			Reason: reason,
+			Remedy: remedy,
+		}
+		hs.Update(func(r *HealthReport) {
+			r.Healthy = false
+			r.State = "refused"
+			r.PID = 0
+			r.Child.State = "none"
+			r.Child.PID = 0
+			r.Child.Healthy = false
+			if sbErr != nil {
+				r.Sandbox.Active = false
+				r.Sandbox.Available = false
+				if sbErr.abi > 0 {
+					r.Sandbox.ABI = sbErr.abi
+				}
+				r.Sandbox.Reason = sbErr.reason
+			}
+			r.Refusal = refusal
+		})
+		log.Error(reason, "code", code, "remedy", remedy, "mode", dec.mode)
+		fmt.Fprintf(stderr, "launcher: %s\n", reason)
+		if remedy != "" {
+			fmt.Fprintf(stderr, "launcher: to do: %s\n", remedy)
+		}
+		if !paths.ExitOnRefusal {
+			return waitRefused(log)
+		}
+		return exitConfig
+	}
+
+	var child childHandle
+	if dec.needsRecovery {
+		var rerr error
+		child, rec, rerr = machine.RecoverAtStart(context.Background())
+		if errors.Is(rerr, errUndoBlocked) {
+			log.Error("recovery blocked at start; staying without a child", "error", rerr)
+			fmt.Fprintf(stderr, "launcher: %v\n", rerr)
+			if !paths.ExitOnRefusal {
+				return waitRefused(log)
+			}
+			return exitConfig
+		}
+		if rerr != nil {
+			return refuseAndWait("recovery-failed", "recovery at start failed: "+rerr.Error(),
+				"Inspect /var/lib/varlatch-runtime/record.json and container logs, fix the underlying issue, and restart.", nil)
+		}
+		// Decision 2: pinned mode on a managed volume recovers first, then
+		// runs the seed ONLY if it matches the recovered record.current.
+		if dec.mode == config.ReleasesPinned {
+			if dec.seed == nil || !releaseFilesMatch(dec.seed, rec.Current) {
+				if child != nil {
+					child.Stop(paths.StopGrace)
+					child = nil
+				}
+				seedV := "unknown"
+				if dec.seed != nil {
+					seedV = dec.seed.version
+				}
+				return refuseAndWait(
+					"pinned-seed-mismatch",
+					fmt.Sprintf("pinned mode with a managed record requires the image seed (%s) to match recorded current (%s) in version and binary hashes", seedV, rec.Current.Version),
+					fmt.Sprintf("Deploy the image whose seed is %s, or set `releases = managed` in %s.", rec.Current.Version, confPath),
+					nil,
+				)
+			}
+		}
+		// Update seedNotice after recovery in managed mode.
+		if dec.mode == config.ReleasesManaged && dec.seed != nil && rec != nil && rec.Current != nil {
+			if cmp, ok := release.CompareVersions(dec.seed.version, rec.Current.Version); ok {
+				if cmp > 0 {
+					hs.Update(func(r *HealthReport) {
+						r.SeedNotice = fmt.Sprintf("image seed %s is newer than recorded current %s (image operations are not yet supported by this launcher)", dec.seed.version, rec.Current.Version)
+					})
+				} else if cmp < 0 {
+					hs.Update(func(r *HealthReport) {
+						r.SeedNotice = fmt.Sprintf("image seed %s is older than recorded current %s and is ignored", dec.seed.version, rec.Current.Version)
+					})
+				}
+			}
+		}
+	}
+
+	// Start rec.Current if recovery did not already leave a child serving.
+	if child == nil {
+		hs.Update(func(r *HealthReport) {
+			r.State = "starting"
+			r.Child.State = "starting"
+			r.Child.Version = rec.Current.Version
+		})
+		log.Info("starting varlatchd",
+			"launcherVersion", paths.LauncherVersion,
+			"version", rec.Current.Version,
+			"mode", dec.mode,
+			"signed", rec.Current.Verification.Signed,
+			"sandboxProbeABI", dec.sandbox.ABI,
+			"channelRequired", true,
+		)
+		var serr error
+		child, serr = starter.StartHeld(rec.Current, rec.Floor, 0, false)
+		if serr != nil {
+			var sbErr *sandboxFailureError
+			if errors.As(serr, &sbErr) {
+				remedy := "Switch `releases = pinned` in " + confPath + ", or run on Linux 6.2+ with Landlock LSM enabled and a seccomp profile permitting landlock_restrict_self."
+				if dec.mode == config.ReleasesPinned {
+					remedy = "Restore Landlock ABI 3+ enforcement on the host, or unmount /var/lib/varlatch-runtime accepting that its floor and release history will be lost."
+				}
+				return refuseAndWait("sandbox-unavailable", fmt.Sprintf("cannot establish Landlock ABI %d sandbox: %s", requiredLandlockABI, sbErr.reason), remedy, sbErr)
+			}
+			return refuseAndWait("child-start-failed", "failed to start varlatchd: "+serr.Error(),
+				"Inspect /var/lib/varlatch-runtime and container logs.", nil)
+		}
+
+		hs.Update(func(r *HealthReport) {
+			r.PID = child.PID()
+			r.Child.PID = child.PID()
+			r.State = "held"
+			r.Child.State = "held"
+			r.Healthy = false
+		})
+
+		startCtx, cancel := context.WithTimeout(context.Background(), paths.ChannelStartTimeout)
+		rep, werr := child.WaitReady(startCtx)
+		cancel()
+		if werr != nil {
+			child.Stop(paths.StopGrace)
+			var chanErr *channelFailureError
+			if errors.As(werr, &chanErr) {
+				return refuseAndWait("channel-protocol-failed", chanErr.reason,
+					"Ensure the release supports the launcher v1 private channel protocol, or switch `releases = pinned` in "+confPath+".", nil)
+			}
+			return refuseAndWait("channel-protocol-failed", werr.Error(),
+				"Ensure the release supports the launcher v1 private channel protocol.", nil)
+		}
+		if oerr := child.Open(); oerr != nil {
+			child.Stop(paths.StopGrace)
+			return refuseAndWait("channel-protocol-failed", oerr.Error(),
+				"Ensure the release supports the launcher v1 private channel protocol.", nil)
+		}
+		log.Info("child ready over private channel; sent open",
+			"version", rep.Version,
+			"schemaVersion", rep.SchemaVersion,
+			"healthy", rep.Healthy,
+		)
+		machine.updateServingHealth(rec, child, rep)
+	}
+
+	// Start the UNSIGNED-only dev-op trigger socket in managed mode.
+	var devOpCh <-chan devOpCall
+	if dec.mode == config.ReleasesManaged {
+		_, ch, closeDevOp, derr := startDevOpServer(paths, log)
+		if derr != nil {
+			log.Warn("could not start dev-op trigger socket", "error", derr)
+		} else {
+			devOpCh = ch
+			defer closeDevOp()
+		}
+	}
+
+	sigCh := make(chan os.Signal, 16)
+	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(sigCh)
+
+	for {
+		var (
+			eofTimer   *time.Timer
+			eofCh      <-chan time.Time
+			pendingEOF error
+		)
+		stopEOFTimer := func() {
+			if eofTimer != nil {
+				eofTimer.Stop()
+				eofTimer = nil
+			}
+			eofCh = nil
+			pendingEOF = nil
+		}
+
+		for {
+			select {
+			case sig := <-sigCh:
+				stopEOFTimer()
+				log.Info("stopping child on signal", "signal", sig.String(), "pid", child.PID())
+				hs.Update(func(r *HealthReport) {
+					r.Healthy = false
+					r.State = "stopping"
+					r.Child.State = "stopping"
+					r.Child.Healthy = false
+				})
+				ex := child.Stop(paths.StopGrace)
+				hs.Update(func(r *HealthReport) {
+					r.Healthy = false
+					r.State = "exited"
+					r.PID = 0
+					r.Child.State = "exited"
+					r.Child.PID = 0
+					r.Child.Healthy = false
+				})
+				return ex.Code
+
+			case ex := <-child.ExitCh():
+				stopEOFTimer()
+				child.Stop(paths.StopGrace)
+				hs.Update(func(r *HealthReport) {
+					r.Healthy = false
+					r.State = "exited"
+					r.PID = 0
+					r.Child.State = "exited"
+					r.Child.PID = 0
+					r.Child.Healthy = false
+				})
+				return ex.Code
+
+			case berr := <-child.BrokenCh():
+				var broken *channelBrokenError
+				if errors.As(berr, &broken) && broken.eof {
+					// Give SIGCHLD / Wait4 a brief window in case the child
+					// exited cleanly and closed its socketpair end.
+					pendingEOF = berr
+					eofTimer = time.NewTimer(100 * time.Millisecond)
+					eofCh = eofTimer.C
+					continue
+				}
+				stopEOFTimer()
+				log.Error("private channel broken; stopping child", "error", berr)
+				hs.Update(func(r *HealthReport) {
+					r.Healthy = false
+					r.State = "stopping"
+					r.Child.State = "stopping"
+					r.Child.Healthy = false
+				})
+				child.Stop(paths.StopGrace)
+				hs.Update(func(r *HealthReport) {
+					r.Healthy = false
+					r.State = "exited"
+					r.PID = 0
+					r.Child.State = "exited"
+					r.Child.PID = 0
+					r.Child.Healthy = false
+				})
+				return exitFail
+
+			case <-eofCh:
+				errMsg := pendingEOF
+				stopEOFTimer()
+				log.Error("private channel closed while child still running; stopping child", "error", errMsg)
+				hs.Update(func(r *HealthReport) {
+					r.Healthy = false
+					r.State = "stopping"
+					r.Child.State = "stopping"
+					r.Child.Healthy = false
+				})
+				child.Stop(paths.StopGrace)
+				hs.Update(func(r *HealthReport) {
+					r.Healthy = false
+					r.State = "exited"
+					r.PID = 0
+					r.Child.State = "exited"
+					r.Child.PID = 0
+					r.Child.Healthy = false
+				})
+				return exitFail
+
+			case call := <-devOpCh:
+				stopEOFTimer()
+				nextChild, nextRec, exitNow, code := handleDevOpCall(paths, machine, child, rec, call, sigCh, log, stderr)
+				if exitNow {
+					return code
+				}
+				child = nextChild
+				if nextRec != nil {
+					rec = nextRec
+				}
+				// Re-enter inner loop watching the (possibly replaced) child.
+				goto nextChildLoop
+			}
+		}
+	nextChildLoop:
+	}
+}
+
+func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Record, call devOpCall, sigCh <-chan os.Signal, log *slog.Logger, stderr io.Writer) (childHandle, *Record, bool, int) {
+	replySent := false
+	sendReply := func(resp devOpResponse) {
+		if replySent {
+			return
+		}
+		replySent = true
+		call.reply <- resp
+	}
+
+	// Defense in depth: re-verify UNSIGNED marker before accepting any dev-op.
+	unsigned, err := hasUnsignedMarker(paths.SeedDir)
+	if err != nil || !unsigned {
+		sendReply(devOpResponse{OK: false, Error: "dev-op refused on signed image"})
+		return child, rec, false, 0
+	}
+
+	opID, err := generateOpID()
+	if err != nil {
+		sendReply(devOpResponse{OK: false, Error: "generating op id: " + err.Error()})
+		return child, rec, false, 0
+	}
+	reqID, reqSHA := devOpRequestIDAndHash(call.req, paths.now())
+
+	if call.req.Kind == OpKindUpgrade {
+		if err := validatePathInsideRuntime(paths.RuntimeDir, call.req.ReleaseDir); err != nil {
+			sendReply(devOpResponse{OK: false, Error: err.Error()})
+			return child, rec, false, 0
+		}
+	}
+
+	machine.crashAfter = call.req.CrashAfter
+	machine.dataCrash = call.req.DataCrash
+	if len(call.req.Delays) > 0 {
+		machine.phaseDelays = make(map[OperationPhase]time.Duration, len(call.req.Delays))
+		for k, ms := range call.req.Delays {
+			if ms > 0 {
+				machine.phaseDelays[OperationPhase(k)] = time.Duration(ms) * time.Millisecond
+			}
+		}
+	} else {
+		machine.phaseDelays = nil
+	}
+	defer func() {
+		machine.crashAfter = ""
+		machine.dataCrash = ""
+		machine.phaseDelays = nil
+	}()
+
+	if !call.req.Wait {
+		sendReply(devOpResponse{
+			OK:          true,
+			OperationID: opID,
+			Outcome:     "started",
+		})
+	}
+
+	opCtx, cancelOp := context.WithCancel(context.Background())
+	defer cancelOp()
+
+	type opOutcome struct {
+		child childHandle
+		rec   *Record
+		err   error
+	}
+	doneCh := make(chan opOutcome, 1)
+	go func() {
+		var (
+			c   childHandle
+			r   *Record
+			err error
+		)
+		switch call.req.Kind {
+		case OpKindUpgrade:
+			c, r, err = machine.RunUpgrade(opCtx, child, StartUpgradeRequest{
+				OperationID:   opID,
+				RequestID:     reqID,
+				RequestSHA256: reqSHA,
+				ReleaseDir:    call.req.ReleaseDir,
+			})
+		case OpKindRollback:
+			c, r, err = machine.RunRollback(opCtx, child, StartRollbackRequest{
+				OperationID:   opID,
+				RequestID:     reqID,
+				RequestSHA256: reqSHA,
+			})
+		default:
+			c, r, err = child, rec, fmt.Errorf("unsupported dev-op kind %q", call.req.Kind)
+		}
+		doneCh <- opOutcome{child: c, rec: r, err: err}
+	}()
+
+	var res opOutcome
+	select {
+	case res = <-doneCh:
+	case sig := <-sigCh:
+		log.Info("signal received during operation; interrupting for recovery on next start", "signal", sig.String(), "opId", opID)
+		cancelOp()
+		res = <-doneCh
+	}
+
+	curVer := ""
+	if res.rec != nil && res.rec.Current != nil {
+		curVer = res.rec.Current.Version
+	}
+
+	if errors.Is(res.err, errOpInterrupted) {
+		sendReply(devOpResponse{OK: false, OperationID: opID, Outcome: "interrupted", Current: curVer, Error: res.err.Error()})
+		return nil, res.rec, true, exitOK
+	}
+	if errors.Is(res.err, errSimulatedCrash) {
+		sendReply(devOpResponse{OK: false, OperationID: opID, Outcome: "crashed", Current: curVer, Error: res.err.Error()})
+		return nil, res.rec, true, exitFail
+	}
+	if errors.Is(res.err, errUndoBlocked) {
+		sendReply(devOpResponse{OK: false, OperationID: opID, Outcome: "blocked", Current: curVer, Error: res.err.Error()})
+		fmt.Fprintf(stderr, "launcher: %v\n", res.err)
+		if !paths.ExitOnRefusal {
+			return nil, res.rec, true, waitRefused(log)
+		}
+		return nil, res.rec, true, exitConfig
+	}
+	if res.err != nil {
+		outcome := "failed"
+		if res.rec != nil && res.rec.LastOperation != nil && res.rec.LastOperation.ID == opID {
+			outcome = res.rec.LastOperation.Outcome
+		}
+		sendReply(devOpResponse{OK: false, OperationID: opID, Outcome: outcome, Current: curVer, Error: res.err.Error()})
+		return res.child, res.rec, false, 0
+	}
+
+	sendReply(devOpResponse{
+		OK:          true,
+		OperationID: opID,
+		Outcome:     "committed",
+		Current:     curVer,
+	})
+	return res.child, res.rec, false, 0
+}

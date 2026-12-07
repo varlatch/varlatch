@@ -12,8 +12,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/root"
 
@@ -37,15 +39,118 @@ const (
 
 // Record is /var/lib/varlatch-runtime/record.json (ADR-0076 Decision 5).
 type Record struct {
-	Format    int              `json:"format"`
-	Launcher  string           `json:"launcher"`
-	Current   *RecordedRelease `json:"current"`
-	Previous  *RecordedRelease `json:"previous,omitempty"`
-	Floor     string           `json:"floor"`
-	Undone    []string         `json:"undone,omitempty"`
-	Accepted  []string         `json:"accepted,omitempty"`
-	Operation json.RawMessage  `json:"operation,omitempty"`
+	Format         int                 `json:"format"`
+	Launcher       string              `json:"launcher"`
+	Current        *RecordedRelease    `json:"current"`
+	Previous       *RecordedRelease    `json:"previous,omitempty"`
+	Floor          string              `json:"floor"`
+	Undone         []string            `json:"undone,omitempty"`
+	Accepted       []string            `json:"accepted,omitempty"`
+	Operation      *Operation          `json:"operation,omitempty"`
+	LastOperation  *CompletedOperation `json:"lastOperation,omitempty"`
+	SeenOperations []string            `json:"seenOperations,omitempty"`
+	SeenRequests   []string            `json:"seenRequests,omitempty"`
 }
+
+// OperationKind identifies the kind of launcher operation (ADR-0076 Decision 5).
+type OperationKind string
+
+const (
+	OpKindUpgrade  OperationKind = "upgrade"
+	OpKindRollback OperationKind = "rollback"
+	OpKindImage    OperationKind = "image"
+	OpKindAdopt    OperationKind = "adopt"
+)
+
+// OperationClass identifies whether an operation is bounded or irreversible.
+type OperationClass string
+
+const (
+	OpClassBounded      OperationClass = "bounded"
+	OpClassIrreversible OperationClass = "irreversible"
+)
+
+// OperationPhase is a durable phase in the operation machine (ADR-0076 Decisions 5-7).
+type OperationPhase string
+
+const (
+	PhaseClaimed     OperationPhase = "claimed"
+	PhaseVerified    OperationPhase = "verified"
+	PhaseStopping    OperationPhase = "stopping"
+	PhaseStopped     OperationPhase = "stopped"
+	PhaseBackedUp    OperationPhase = "backed-up"
+	PhaseCopied      OperationPhase = "copied"
+	PhaseKept        OperationPhase = "kept"
+	PhaseSwapIntent  OperationPhase = "swap-intent"
+	PhaseSwapped     OperationPhase = "swapped"
+	PhaseHeld        OperationPhase = "held"
+	PhaseCommitted   OperationPhase = "committed"
+	PhaseUndoing     OperationPhase = "undoing"
+	PhasePuttingBack OperationPhase = "putting-back"
+	PhasePutBack     OperationPhase = "put-back"
+	PhaseUndoHeld    OperationPhase = "undo-held"
+	PhaseUndoBlocked OperationPhase = "undo-blocked"
+)
+
+// DataStepRecord records the intent and result of one engine data operation
+// together with the SHA-256 digests of the database and WAL files it consumes
+// and produces (ADR-0076 Decision 6 step 8).
+type DataStepRecord struct {
+	Op         string            `json:"op"`
+	Status     string            `json:"status"` // "intent", "ok", "error"
+	Inputs     map[string]string `json:"inputs,omitempty"`
+	Outputs    map[string]string `json:"outputs,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	StartedAt  string            `json:"startedAt"`
+	FinishedAt string            `json:"finishedAt,omitempty"`
+}
+
+// Operation is the single active operation stored in record.json (ADR-0076 Decision 5).
+type Operation struct {
+	ID                string           `json:"id"`
+	Kind              OperationKind    `json:"kind"`
+	RequestID         string           `json:"requestId"`
+	RequestSHA256     string           `json:"requestSha256"`
+	From              string           `json:"from"`
+	To                string           `json:"to"`
+	ToRelease         *RecordedRelease `json:"toRelease,omitempty"`
+	ToSchemaVersion   int64            `json:"toSchemaVersion,omitempty"`
+	ToSecurityFloor   string           `json:"toSecurityFloor,omitempty"`
+	Class             OperationClass   `json:"class"`
+	Approval          string           `json:"approval,omitempty"`
+	EngineJournalID   string           `json:"engineJournalId,omitempty"`
+	SnapshotArchiveID string           `json:"snapshotArchiveId,omitempty"`
+	SnapshotSHA256    string           `json:"snapshotSha256,omitempty"`
+	SnapshotNote      string           `json:"snapshotNote,omitempty"`
+	Phase             OperationPhase   `json:"phase"`
+	StartedAt         string           `json:"startedAt"`
+	PhaseStartedAt    string           `json:"phaseStartedAt"`
+	SwapIntent        bool             `json:"swapIntent,omitempty"`
+	DataSteps         []DataStepRecord `json:"dataSteps,omitempty"`
+	UndoReason        string           `json:"undoReason,omitempty"`
+	BlockedReason     string           `json:"blockedReason,omitempty"`
+	Interrupted       bool             `json:"interrupted,omitempty"`
+}
+
+// CompletedOperation records the outcome of the most recent operation.
+type CompletedOperation struct {
+	ID                string        `json:"id"`
+	Kind              OperationKind `json:"kind"`
+	RequestID         string        `json:"requestId,omitempty"`
+	RequestSHA256     string        `json:"requestSha256,omitempty"`
+	From              string        `json:"from"`
+	To                string        `json:"to"`
+	Outcome           string        `json:"outcome"` // "committed", "undone", "interrupted"
+	Reason            string        `json:"reason,omitempty"`
+	SnapshotArchiveID string        `json:"snapshotArchiveId,omitempty"`
+	SnapshotSHA256    string        `json:"snapshotSha256,omitempty"`
+	FinishedAt        string        `json:"finishedAt"`
+}
+
+const (
+	maxSeenHistory = 64
+	retentionAge   = 30 * 24 * time.Hour
+)
 
 // RecordedRelease identifies a release admitted into releases/<version>/.
 type RecordedRelease struct {
@@ -181,13 +286,6 @@ func validateRecord(rec *Record, currentLauncherVersion string) *recordError {
 			}
 		}
 	}
-	if op := bytes.TrimSpace(rec.Operation); len(op) > 0 && !bytes.Equal(op, []byte("null")) {
-		return &recordError{
-			code:   "record-operation-unsupported",
-			reason: "record carries an operation, which requires a newer launcher",
-			remedy: "Deploy a newer Varlatch container image whose launcher supports operations (ADR-0076 L2b+).",
-		}
-	}
 	if err := validateRecordedRelease("current", rec.Current); err != nil {
 		return &recordError{
 			code:   "record-invalid",
@@ -234,6 +332,131 @@ func validateRecord(rec *Record, currentLauncherVersion string) *recordError {
 				reason: fmt.Sprintf("unusable record: invalid accepted version %q", v),
 				remedy: "Inspect /var/lib/varlatch-runtime/record.json.",
 			}
+		}
+	}
+	if rec.Operation != nil {
+		if rerr := validateOperation(rec, rec.Operation); rerr != nil {
+			return rerr
+		}
+	}
+	return nil
+}
+
+func validSafeToken(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func isKnownOperationKind(k OperationKind) bool {
+	switch k {
+	case OpKindUpgrade, OpKindRollback, OpKindImage, OpKindAdopt:
+		return true
+	default:
+		return false
+	}
+}
+
+func isKnownOperationClass(c OperationClass) bool {
+	switch c {
+	case OpClassBounded, OpClassIrreversible:
+		return true
+	default:
+		return false
+	}
+}
+
+func isKnownOperationPhase(p OperationPhase) bool {
+	switch p {
+	case PhaseClaimed, PhaseVerified, PhaseStopping, PhaseStopped, PhaseBackedUp,
+		PhaseCopied, PhaseKept, PhaseSwapIntent, PhaseSwapped, PhaseHeld,
+		PhaseCommitted, PhaseUndoing, PhasePuttingBack, PhasePutBack,
+		PhaseUndoHeld, PhaseUndoBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
+func phaseBeforeStopping(p OperationPhase) bool {
+	return p == PhaseClaimed || p == PhaseVerified
+}
+
+func validateOperation(rec *Record, op *Operation) *recordError {
+	invalid := func(reason string) *recordError {
+		return &recordError{
+			code:   "record-invalid",
+			reason: "unusable record operation: " + reason,
+			remedy: "Inspect /var/lib/varlatch-runtime/record.json.",
+		}
+	}
+	if !validSafeToken(op.ID) {
+		return invalid(fmt.Sprintf("invalid operation id %q", op.ID))
+	}
+	if !isKnownOperationKind(op.Kind) {
+		return &recordError{
+			code:   "record-operation-unsupported",
+			reason: fmt.Sprintf("record carries unknown operation kind %q (requires a newer launcher)", op.Kind),
+			remedy: "Deploy a newer Varlatch container image whose launcher supports this operation kind.",
+		}
+	}
+	if !isKnownOperationClass(op.Class) {
+		return &recordError{
+			code:   "record-operation-unsupported",
+			reason: fmt.Sprintf("record carries unknown operation class %q (requires a newer launcher)", op.Class),
+			remedy: "Deploy a newer Varlatch container image whose launcher supports this operation class.",
+		}
+	}
+	if !isKnownOperationPhase(op.Phase) {
+		return &recordError{
+			code:   "record-operation-unsupported",
+			reason: fmt.Sprintf("record carries unknown operation phase %q (requires a newer launcher)", op.Phase),
+			remedy: "Deploy a newer Varlatch container image whose launcher supports this operation phase.",
+		}
+	}
+	if !release.ValidVersion(op.From) || !release.ValidVersion(op.To) {
+		return invalid(fmt.Sprintf("invalid from=%q or to=%q", op.From, op.To))
+	}
+	if op.RequestSHA256 != "" && !isHexSHA256(op.RequestSHA256) {
+		return invalid("invalid requestSha256")
+	}
+	if op.SnapshotSHA256 != "" && !isHexSHA256(op.SnapshotSHA256) {
+		return invalid("invalid snapshotSha256")
+	}
+	if op.EngineJournalID != "" && !validSafeToken(op.EngineJournalID) {
+		return invalid(fmt.Sprintf("invalid engineJournalId %q", op.EngineJournalID))
+	}
+	if op.ToSecurityFloor != "" && !release.ValidVersion(op.ToSecurityFloor) {
+		return invalid(fmt.Sprintf("invalid toSecurityFloor %q", op.ToSecurityFloor))
+	}
+	if op.ToRelease != nil {
+		if err := validateRecordedRelease("operation.toRelease", op.ToRelease); err != nil {
+			return invalid(err.Error())
+		}
+		if op.ToRelease.Version != op.To {
+			return invalid(fmt.Sprintf("operation.toRelease version %s does not match to %s", op.ToRelease.Version, op.To))
+		}
+	}
+	if (op.Phase == PhaseSwapIntent || op.Phase == PhaseSwapped) && !op.SwapIntent {
+		return invalid(fmt.Sprintf("phase %s requires swapIntent=true", op.Phase))
+	}
+	// Structural commit-point invariant (ADR-0076 Decision 5):
+	// current changes only in the commit write that sets phase=committed.
+	if op.Phase == PhaseCommitted {
+		if rec.Current.Version != op.To {
+			return invalid(fmt.Sprintf("committed operation has to=%s but record current=%s", op.To, rec.Current.Version))
+		}
+	} else {
+		if rec.Current.Version != op.From {
+			return invalid(fmt.Sprintf("uncommitted operation (phase %s) has from=%s but record current=%s", op.Phase, op.From, rec.Current.Version))
 		}
 	}
 	return nil
@@ -342,8 +565,10 @@ func summarizeRecord(rec *Record, rerr *recordError) *launcherchan.RecordSummary
 		}
 		s.Undone = rec.Undone
 		s.Accepted = rec.Accepted
-		if op := bytes.TrimSpace(rec.Operation); len(op) > 0 && !bytes.Equal(op, []byte("null")) {
+		if rec.Operation != nil {
 			s.Operation = true
+			s.OperationID = rec.Operation.ID
+			s.OperationPhase = string(rec.Operation.Phase)
 		}
 	}
 	if rerr != nil {
@@ -453,19 +678,29 @@ func ensureNotSymlinkMode(path string, wantDir bool, mode os.FileMode) error {
 // offline, checking signature (unless both the running image and the recorded
 // release are UNSIGNED dev builds), sums hash, release.json, and both binaries
 // from open file descriptors, returning an open verified descriptor for
-// targetBinary ("varlatchd" or "varlatch").
+// targetBinary ("varlatchd", "varlatch", or "" for verification only).
 func verifyRecordedRelease(paths Paths, rec *Record, targetBinary string) (*verifiedSeed, error) {
-	if targetBinary != "varlatchd" && targetBinary != "varlatch" {
-		return nil, fmt.Errorf("unknown binary %q", targetBinary)
-	}
-	rr := rec.Current
-	if rr == nil {
+	if rec == nil || rec.Current == nil {
 		return nil, errors.New("record has no current release")
 	}
+	return verifyRecordedReleaseByMeta(paths, rec.Current, rec.Floor, targetBinary)
+}
 
-	// Enforce floor on every start and shim invocation.
-	if cmp, ok := release.CompareVersions(rr.Version, rec.Floor); !ok || cmp < 0 {
-		return nil, fmt.Errorf("current release %s is below floor %s", rr.Version, rec.Floor)
+// verifyRecordedReleaseByMeta verifies an arbitrary recorded release (current,
+// previous, or operation target) against floor and its stored evidence.
+func verifyRecordedReleaseByMeta(paths Paths, rr *RecordedRelease, floor, targetBinary string) (*verifiedSeed, error) {
+	if targetBinary != "" && targetBinary != "varlatchd" && targetBinary != "varlatch" {
+		return nil, fmt.Errorf("unknown binary %q", targetBinary)
+	}
+	if rr == nil {
+		return nil, errors.New("release metadata is missing")
+	}
+
+	// Enforce floor on every start, operation, and shim invocation.
+	if floor != "" {
+		if cmp, ok := release.CompareVersions(rr.Version, floor); !ok || cmp < 0 {
+			return nil, fmt.Errorf("release %s is below floor %s", rr.Version, floor)
+		}
 	}
 
 	// Unsigned dev current is ONLY accepted when the running image itself
@@ -640,9 +875,15 @@ func verifyRecordedRelease(paths Paths, rec *Record, targetBinary string) (*veri
 }
 
 // publishSeedToRuntime copies the verified seed release into
-// <runtimeDir>/releases/<version>/ atomically (via <version>.partial + fsync +
-// rename + fsync parent) and returns its RecordedRelease metadata.
+// <runtimeDir>/releases/<version>/ atomically and returns its RecordedRelease.
 func publishSeedToRuntime(paths Paths, seed *verifiedSeed) (*RecordedRelease, error) {
+	return publishReleaseToRuntime(paths, paths.SeedDir, seed)
+}
+
+// publishReleaseToRuntime copies a verified release (seed or staged upgrade)
+// from srcDir into <runtimeDir>/releases/<version>/ atomically via
+// <version>.partial + fsync + rename + fsync parent.
+func publishReleaseToRuntime(paths Paths, srcDir string, ver *verifiedSeed) (*RecordedRelease, error) {
 	relRoot := filepath.Join(paths.RuntimeDir, "releases")
 	if err := os.MkdirAll(relRoot, 0o755); err != nil {
 		return nil, fmt.Errorf("creating %s: %w", relRoot, err)
@@ -650,8 +891,8 @@ func publishSeedToRuntime(paths Paths, seed *verifiedSeed) (*RecordedRelease, er
 	if err := ensureNotSymlinkMode(relRoot, true, 0o755); err != nil {
 		return nil, err
 	}
-	finalDir := filepath.Join(relRoot, seed.version)
-	partialDir := filepath.Join(relRoot, seed.version+".partial")
+	finalDir := filepath.Join(relRoot, ver.version)
+	partialDir := filepath.Join(relRoot, ver.version+".partial")
 
 	// Clean any interrupted partial directory from an earlier crash.
 	_ = os.RemoveAll(partialDir)
@@ -705,36 +946,45 @@ func publishSeedToRuntime(paths Paths, seed *verifiedSeed) (*RecordedRelease, er
 		return out.Close()
 	}
 
-	if err := copyFile(filepath.Join(paths.SeedDir, "varlatchd"), filepath.Join(partialDir, "varlatchd"), 0o555); err != nil {
-		cleanup()
-		return nil, fmt.Errorf("copying seed varlatchd: %w", err)
+	sumsName := "SHA256SUMS"
+	if ver.sumsRole == release.RoleSeed {
+		sumsName = "SEED-SHA256SUMS"
 	}
-	if err := copyFile(filepath.Join(paths.SeedDir, "varlatch"), filepath.Join(partialDir, "varlatch"), 0o555); err != nil {
-		cleanup()
-		return nil, fmt.Errorf("copying seed varlatch: %w", err)
+
+	// Copy binaries: accept either plain name ("varlatchd") or versioned asset
+	// name ("varlatchd-<version>-linux-<arch>") in srcDir.
+	for _, bin := range []string{"varlatchd", "varlatch"} {
+		src := filepath.Join(srcDir, bin)
+		if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
+			src = filepath.Join(srcDir, fmt.Sprintf("%s-%s-linux-%s", bin, ver.version, paths.Arch))
+		}
+		if err := copyFile(src, filepath.Join(partialDir, bin), 0o555); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("copying release %s: %w", bin, err)
+		}
 	}
-	if err := copyFile(filepath.Join(paths.SeedDir, release.ManifestAsset), filepath.Join(partialDir, release.ManifestAsset), 0o444); err != nil {
+	if err := copyFile(filepath.Join(srcDir, release.ManifestAsset), filepath.Join(partialDir, release.ManifestAsset), 0o444); err != nil {
 		cleanup()
-		return nil, fmt.Errorf("copying seed %s: %w", release.ManifestAsset, err)
+		return nil, fmt.Errorf("copying release %s: %w", release.ManifestAsset, err)
 	}
-	if err := writeFile(filepath.Join(partialDir, "SEED-SHA256SUMS"), seed.sumsBytes, 0o444); err != nil {
+	if err := writeFile(filepath.Join(partialDir, sumsName), ver.sumsBytes, 0o444); err != nil {
 		cleanup()
-		return nil, fmt.Errorf("writing SEED-SHA256SUMS: %w", err)
+		return nil, fmt.Errorf("writing %s: %w", sumsName, err)
 	}
 	var evidence VerificationEvidence
-	if seed.signed {
-		if err := writeFile(filepath.Join(partialDir, "SEED-SHA256SUMS.sigstore.json"), seed.bundleBytes, 0o444); err != nil {
+	if ver.signed {
+		if err := writeFile(filepath.Join(partialDir, sumsName+".sigstore.json"), ver.bundleBytes, 0o444); err != nil {
 			cleanup()
-			return nil, fmt.Errorf("writing SEED-SHA256SUMS.sigstore.json: %w", err)
+			return nil, fmt.Errorf("writing %s.sigstore.json: %w", sumsName, err)
 		}
-		if err := writeFile(filepath.Join(partialDir, "trusted_root.json"), seed.trustedRootBytes, 0o444); err != nil {
+		if err := writeFile(filepath.Join(partialDir, "trusted_root.json"), ver.trustedRootBytes, 0o444); err != nil {
 			cleanup()
 			return nil, fmt.Errorf("writing trusted_root.json: %w", err)
 		}
 		evidence = VerificationEvidence{
 			Signed:            true,
-			BundleSHA256:      seed.bundleSHA256,
-			TrustedRootSHA256: seed.trustedRootSHA256,
+			BundleSHA256:      ver.bundleSHA256,
+			TrustedRootSHA256: ver.trustedRootSHA256,
 		}
 	} else {
 		if err := writeFile(filepath.Join(partialDir, "UNSIGNED"), []byte("unsigned development image\n"), 0o444); err != nil {
@@ -752,8 +1002,9 @@ func publishSeedToRuntime(paths Paths, seed *verifiedSeed) (*RecordedRelease, er
 		return nil, fmt.Errorf("syncing %s: %w", partialDir, err)
 	}
 
-	// If an earlier interrupted adoption left a release directory without a
-	// record, remove it before renaming partialDir into place.
+	// Replace any stale directory at finalDir (e.g. from an earlier interrupted
+	// adoption or undone upgrade). If finalDir is already in place for the same
+	// release and not an active dir, swap cleanly.
 	if _, err := os.Lstat(finalDir); err == nil {
 		if err := os.RemoveAll(finalDir); err != nil {
 			cleanup()
@@ -770,12 +1021,355 @@ func publishSeedToRuntime(paths Paths, seed *verifiedSeed) (*RecordedRelease, er
 	_ = fsyncDir(paths.RuntimeDir)
 
 	return &RecordedRelease{
-		Version:      seed.version,
-		Binaries:     seed.binaries,
-		SumsRole:     release.RoleSeed,
-		SumsSHA256:   seed.sumsSHA256,
+		Version:      ver.version,
+		Binaries:     ver.binaries,
+		SumsRole:     ver.sumsRole,
+		SumsSHA256:   ver.sumsSHA256,
 		Verification: evidence,
 	}, nil
+}
+
+// verifyStagedReleaseDir verifies a release directory (e.g., from dev-op or
+// claims/) using release.RoleRelease (SHA256SUMS, never SEED-SHA256SUMS).
+// Unsigned releases are only accepted when the running image carries UNSIGNED.
+func verifyStagedReleaseDir(paths Paths, relDir, targetBinary string) (*verifiedSeed, error) {
+	if targetBinary != "" && targetBinary != "varlatchd" && targetBinary != "varlatch" {
+		return nil, fmt.Errorf("unknown binary %q", targetBinary)
+	}
+	manifestPath := filepath.Join(relDir, release.ManifestAsset)
+	manifestBytes, err := readRegularFileBounded(manifestPath, maxManifestBytes)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", manifestPath, err)
+	}
+	manifest, err := release.ParseManifest(manifestBytes)
+	if err != nil {
+		return nil, fmt.Errorf("parsing %s: %w", manifestPath, err)
+	}
+	ver := manifest.Version
+
+	sumsPath := filepath.Join(relDir, "SHA256SUMS")
+	sumsBytes, err := readRegularFileBounded(sumsPath, maxSumsBytes)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", sumsPath, err)
+	}
+
+	imageUnsigned, err := hasUnsignedMarker(paths.SeedDir)
+	if err != nil {
+		return nil, fmt.Errorf("checking image UNSIGNED marker: %w", err)
+	}
+	relUnsigned, err := hasUnsignedMarker(relDir)
+	if err != nil {
+		return nil, err
+	}
+	if relUnsigned && !imageUnsigned {
+		return nil, fmt.Errorf("staged release %s is unsigned, but this image is signed; refusing unsigned release", ver)
+	}
+
+	bundlePath := filepath.Join(relDir, "SHA256SUMS.sigstore.json")
+	var (
+		sums             release.Sums
+		bundleBytes      []byte
+		trustedRootBytes []byte
+		signed           bool
+	)
+	if relUnsigned {
+		if _, berr := os.Lstat(bundlePath); berr == nil {
+			return nil, fmt.Errorf("inconsistent release %s: both UNSIGNED marker and %s are present", ver, bundlePath)
+		} else if !errors.Is(berr, fs.ErrNotExist) {
+			return nil, fmt.Errorf("checking %s: %w", bundlePath, berr)
+		}
+		sums, err = release.ParseSumsWithRole(release.RoleRelease, ver, sumsBytes)
+		if err != nil {
+			return nil, fmt.Errorf("parsing %s: %w", sumsPath, err)
+		}
+		signed = false
+	} else {
+		bundleBytes, err = readRegularFileBounded(bundlePath, maxBundleBytes)
+		if err != nil {
+			return nil, fmt.Errorf("missing or unreadable signature bundle %s: %w", bundlePath, err)
+		}
+		trPath := filepath.Join(relDir, "trusted_root.json")
+		if _, terr := os.Lstat(trPath); errors.Is(terr, fs.ErrNotExist) {
+			trPath = paths.TrustedRoot
+		}
+		trustedRootBytes, err = readRegularFileBounded(trPath, maxTrustedRootBytes)
+		if err != nil {
+			return nil, fmt.Errorf("missing or unreadable Sigstore trusted root %s: %w", trPath, err)
+		}
+		tr, err := root.NewTrustedRootFromJSON(trustedRootBytes)
+		if err != nil {
+			return nil, fmt.Errorf("parsing trusted root %s: %w", trPath, err)
+		}
+		v, err := release.NewVerifier(tr)
+		if err != nil {
+			return nil, fmt.Errorf("initializing verifier: %w", err)
+		}
+		sums, err = v.VerifySumsWithRole(release.RoleRelease, ver, sumsBytes, bundleBytes)
+		if err != nil {
+			return nil, fmt.Errorf("verifying release %s signature: %w", ver, err)
+		}
+		signed = true
+	}
+
+	if err := sums.Check(release.ManifestAsset, bytes.NewReader(manifestBytes)); err != nil {
+		return nil, fmt.Errorf("release %s %s: %w", ver, release.ManifestAsset, err)
+	}
+
+	var (
+		targetFile *os.File
+		bins       = RecordedBinaries{ReleaseJSON: sha256Hex(manifestBytes)}
+	)
+	closeTarget := func() {
+		if targetFile != nil {
+			_ = targetFile.Close()
+			targetFile = nil
+		}
+	}
+	for _, bin := range []string{"varlatchd", "varlatch"} {
+		entry := fmt.Sprintf("%s-%s-linux-%s", bin, ver, paths.Arch)
+		binPath := filepath.Join(relDir, bin)
+		if _, serr := os.Lstat(binPath); errors.Is(serr, fs.ErrNotExist) {
+			binPath = filepath.Join(relDir, entry)
+		}
+		f, err := openRegularNoFollow(binPath)
+		if err != nil {
+			closeTarget()
+			return nil, fmt.Errorf("opening %s: %w", binPath, err)
+		}
+		digest, err := hashAndCheckFile(f, sums, entry)
+		if err != nil {
+			_ = f.Close()
+			closeTarget()
+			return nil, fmt.Errorf("release %s %s (%s): %w", ver, bin, entry, err)
+		}
+		if bin == "varlatchd" {
+			bins.Varlatchd = digest
+		} else {
+			bins.Varlatch = digest
+		}
+		if bin == targetBinary {
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				_ = f.Close()
+				closeTarget()
+				return nil, fmt.Errorf("rewinding %s: %w", binPath, err)
+			}
+			targetFile = f
+		} else {
+			_ = f.Close()
+		}
+	}
+
+	out := &verifiedSeed{
+		file:             targetFile,
+		version:          ver,
+		signed:           signed,
+		manifest:         manifest,
+		binaries:         bins,
+		sumsRole:         release.RoleRelease,
+		sumsBytes:        sumsBytes,
+		sumsSHA256:       sha256Hex(sumsBytes),
+		bundleBytes:      bundleBytes,
+		trustedRootBytes: trustedRootBytes,
+	}
+	if len(bundleBytes) > 0 {
+		out.bundleSHA256 = sha256Hex(bundleBytes)
+	}
+	if len(trustedRootBytes) > 0 {
+		out.trustedRootSHA256 = sha256Hex(trustedRootBytes)
+	}
+	return out, nil
+}
+
+// cloneRecord returns a deep copy of rec so failed durable writes never leave
+// mutated in-memory state behind.
+func cloneRecord(rec *Record) *Record {
+	if rec == nil {
+		return nil
+	}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return nil
+	}
+	var out Record
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil
+	}
+	return &out
+}
+
+func hasUndone(rec *Record, version string) bool {
+	if rec == nil {
+		return false
+	}
+	return slices.Contains(rec.Undone, version)
+}
+
+func addUndone(rec *Record, version string) {
+	if rec == nil || version == "" || slices.Contains(rec.Undone, version) {
+		return
+	}
+	rec.Undone = append(rec.Undone, version)
+}
+
+func removeUndone(rec *Record, version string) bool {
+	if rec == nil {
+		return false
+	}
+	idx := slices.Index(rec.Undone, version)
+	if idx < 0 {
+		return false
+	}
+	rec.Undone = append(rec.Undone[:idx], rec.Undone[idx+1:]...)
+	return true
+}
+
+func hasSeenOperation(rec *Record, opID string) bool {
+	if rec == nil || opID == "" {
+		return false
+	}
+	if rec.Operation != nil && rec.Operation.ID == opID {
+		return true
+	}
+	if rec.LastOperation != nil && rec.LastOperation.ID == opID {
+		return true
+	}
+	return slices.Contains(rec.SeenOperations, opID)
+}
+
+func hasSeenRequest(rec *Record, reqID, reqSHA string) bool {
+	if rec == nil {
+		return false
+	}
+	if reqID != "" {
+		if rec.Operation != nil && rec.Operation.RequestID == reqID {
+			return true
+		}
+		if rec.LastOperation != nil && rec.LastOperation.RequestID == reqID {
+			return true
+		}
+		if slices.Contains(rec.SeenRequests, "id:"+reqID) {
+			return true
+		}
+	}
+	if reqSHA != "" {
+		if rec.Operation != nil && rec.Operation.RequestSHA256 == reqSHA {
+			return true
+		}
+		if rec.LastOperation != nil && rec.LastOperation.RequestSHA256 == reqSHA {
+			return true
+		}
+		if slices.Contains(rec.SeenRequests, "sha:"+reqSHA) {
+			return true
+		}
+	}
+	return false
+}
+
+func recordCompletedOperation(rec *Record, co CompletedOperation) {
+	if rec == nil {
+		return
+	}
+	rec.LastOperation = &co
+	if co.ID != "" && !slices.Contains(rec.SeenOperations, co.ID) {
+		rec.SeenOperations = append(rec.SeenOperations, co.ID)
+		if len(rec.SeenOperations) > maxSeenHistory {
+			rec.SeenOperations = rec.SeenOperations[len(rec.SeenOperations)-maxSeenHistory:]
+		}
+	}
+	if co.RequestID != "" {
+		key := "id:" + co.RequestID
+		if !slices.Contains(rec.SeenRequests, key) {
+			rec.SeenRequests = append(rec.SeenRequests, key)
+		}
+	}
+	if co.RequestSHA256 != "" {
+		key := "sha:" + co.RequestSHA256
+		if !slices.Contains(rec.SeenRequests, key) {
+			rec.SeenRequests = append(rec.SeenRequests, key)
+		}
+	}
+	if len(rec.SeenRequests) > maxSeenHistory*2 {
+		rec.SeenRequests = rec.SeenRequests[len(rec.SeenRequests)-maxSeenHistory*2:]
+	}
+}
+
+// pruneRuntimeRetention enforces ADR-0076 Decision 6 "What is kept":
+//   - releases/: keep current, previous, and seedVersion; remove the rest;
+//   - snapshots/: keep last operation id and entries younger than 30 days;
+//   - claims/: keep last operation request id and entries younger than 30 days.
+func pruneRuntimeRetention(runtimeDir string, rec *Record, seedVersion string, now time.Time) {
+	keepReleases := map[string]bool{}
+	if rec != nil {
+		if rec.Current != nil && rec.Current.Version != "" {
+			keepReleases[rec.Current.Version] = true
+		}
+		if rec.Previous != nil && rec.Previous.Version != "" {
+			keepReleases[rec.Previous.Version] = true
+		}
+		if rec.Operation != nil {
+			if rec.Operation.From != "" {
+				keepReleases[rec.Operation.From] = true
+			}
+			if rec.Operation.To != "" {
+				keepReleases[rec.Operation.To] = true
+			}
+		}
+	}
+	if seedVersion != "" {
+		keepReleases[seedVersion] = true
+	}
+
+	relRoot := filepath.Join(runtimeDir, "releases")
+	if entries, err := os.ReadDir(relRoot); err == nil {
+		for _, e := range entries {
+			if keepReleases[e.Name()] {
+				continue
+			}
+			_ = os.RemoveAll(filepath.Join(relRoot, e.Name()))
+		}
+	}
+
+	cutoff := now.Add(-retentionAge)
+	keepSnap := map[string]bool{}
+	keepClaim := map[string]bool{}
+	if rec != nil {
+		if rec.LastOperation != nil {
+			if rec.LastOperation.ID != "" {
+				keepSnap[rec.LastOperation.ID] = true
+			}
+			if rec.LastOperation.RequestID != "" {
+				keepClaim[rec.LastOperation.RequestID] = true
+			}
+		}
+		if rec.Operation != nil {
+			if rec.Operation.ID != "" {
+				keepSnap[rec.Operation.ID] = true
+			}
+			if rec.Operation.RequestID != "" {
+				keepClaim[rec.Operation.RequestID] = true
+			}
+		}
+	}
+	pruneDirByAge := func(dir string, keep map[string]bool) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if keep[e.Name()] {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			if info.ModTime().Before(cutoff) {
+				_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	pruneDirByAge(filepath.Join(runtimeDir, "snapshots"), keepSnap)
+	pruneDirByAge(filepath.Join(runtimeDir, "claims"), keepClaim)
 }
 
 // releaseFilesMatch reports whether a verified seed matches a recorded release

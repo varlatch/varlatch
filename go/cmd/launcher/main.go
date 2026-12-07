@@ -89,6 +89,7 @@ type Paths struct {
 	StopGrace            time.Duration
 	ChannelStartTimeout  time.Duration
 	HealthPollInterval   time.Duration
+	Deadlines            PhaseDeadlines
 	HealthSocketOverride string
 	// Stdio is inherited by supervised children; nil entries fall back to
 	// os.Stdin, os.Stdout, os.Stderr.
@@ -100,6 +101,10 @@ type Paths struct {
 	ProbeLandlock      func(sandboxPolicy) launcherchan.SandboxStatus
 	CheckRuntimeVolume func(runtimeDir, dataDir string) launcherchan.RuntimeStatus
 	Env                func(string) string
+	Now                func() time.Time
+	KillOtherProcesses func(childPID int) error
+	CrashHook          func(point string) bool
+	Snapshotter        Snapshotter
 	// ExitOnRefusal makes runServe return exitConfig immediately after
 	// recording a refusal instead of staying alive in waitRefused (tests).
 	ExitOnRefusal bool
@@ -179,6 +184,13 @@ func (p Paths) getenv(key string) string {
 	return os.Getenv(key)
 }
 
+func (p Paths) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
+	}
+	return time.Now()
+}
+
 func (p Paths) probeSandbox(policy sandboxPolicy) launcherchan.SandboxStatus {
 	if p.ProbeLandlock != nil {
 		return p.ProbeLandlock(policy)
@@ -231,7 +243,7 @@ func run(argv []string, paths Paths, stdout, stderr io.Writer) int {
 
 func runLauncher(paths Paths, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "Usage: launcher serve [--config <file>] | launcher health | launcher status [--json] | launcher version | launcher <varlatchd args...>")
+		fmt.Fprintln(stderr, "Usage: launcher serve [--config <file>] | launcher health | launcher status [--json] | launcher clear-undone <version> | launcher version | launcher <varlatchd args...>")
 		return exitUsage
 	}
 	switch args[0] {
@@ -245,6 +257,10 @@ func runLauncher(paths Paths, args []string, stdout, stderr io.Writer) int {
 		return runHealth(paths, stdout, stderr)
 	case "status":
 		return runStatus(paths, args[1:], stdout, stderr)
+	case "clear-undone":
+		return runClearUndone(paths, args[1:], stdout, stderr)
+	case "dev-op":
+		return runDevOp(paths, args[1:], stdout, stderr)
 	case "version", "--launcher-version":
 		if len(args) != 1 {
 			fmt.Fprintln(stderr, "Usage: launcher version")
@@ -331,6 +347,7 @@ type startDecision struct {
 	warnings        []string
 	sandboxRequired bool
 	channelRequired bool
+	needsRecovery   bool
 	refusal         *launcherchan.RefusalStatus
 	stayRefused     bool // true for managed or record-backed refusals (Decision 3/5)
 }
@@ -478,6 +495,13 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 		if adopt != "" {
 			d.warnings = append(d.warnings, fmt.Sprintf("%s=%q is ignored because a record already exists; remove it from the container environment", envReleasesAdopt, adopt))
 		}
+		// Decision 2: before any child, finish or undo an operation in progress
+		// exactly as in managed mode, and only then check seed == current.
+		if rec.Operation != nil {
+			d.needsRecovery = true
+			d.channelRequired = true
+			return d
+		}
 		// Verify that the recorded current itself still verifies (and respects unsigned rule + floor).
 		recCheck, err := verifyRecordedRelease(paths, rec, "varlatchd")
 		if err != nil {
@@ -569,6 +593,11 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 	}
 
 	// --- Case 3b: mode == managed, usable record ---
+	if rec.Operation != nil {
+		d.needsRecovery = true
+		d.channelRequired = true
+		return d
+	}
 	// Compare image seed against recorded current and report newer/older seed.
 	if d.seed != nil {
 		if cmp, ok := release.CompareVersions(d.seed.version, rec.Current.Version); ok {
@@ -871,6 +900,10 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 		return exitConfig
 	}
 
+	if dec.mode == config.ReleasesManaged || dec.needsRecovery {
+		return runManagedServe(paths, confPath, args, dec, dataDir, seedVer, signed, log, stderr)
+	}
+
 	if !dec.target.signed {
 		log.Warn("running unsigned development release; Sigstore signature verification is disabled because UNSIGNED marker is present",
 			"launcherVersion", paths.LauncherVersion,
@@ -1113,6 +1146,9 @@ func resolveShimTarget(paths Paths, confPath, targetBinary string) (*verifiedSee
 	}
 
 	if rec != nil {
+		if rec.Operation != nil && !phaseBeforeStopping(rec.Operation.Phase) {
+			return nil, fmt.Errorf("operation %s is in progress (phase %s); wait for recovery to finish", rec.Operation.ID, rec.Operation.Phase)
+		}
 		if mode == config.ReleasesManaged {
 			return verifyRecordedRelease(paths, rec, targetBinary)
 		}

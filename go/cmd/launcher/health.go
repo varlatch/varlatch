@@ -30,12 +30,144 @@ const (
 // canonical structure while preserving L1's top-level JSON fields.
 type HealthReport = launcherchan.Status
 
+// PhaseDeadlines bounds how long each operation phase may stay healthy
+// before `launcher health` exits 1 (ADR-0076 Decision 7).
+type PhaseDeadlines struct {
+	Claimed   time.Duration
+	Stopping  time.Duration
+	DataSteps time.Duration
+	Held      time.Duration
+	Committed time.Duration
+}
+
+func defaultPhaseDeadlines() PhaseDeadlines {
+	return PhaseDeadlines{
+		Claimed:   2 * time.Minute,
+		Stopping:  30 * time.Second,
+		DataSteps: 15 * time.Minute,
+		Held:      2 * time.Minute,
+		Committed: 2 * time.Minute,
+	}
+}
+
+func (d PhaseDeadlines) withDefaults() PhaseDeadlines {
+	def := defaultPhaseDeadlines()
+	if d.Claimed <= 0 {
+		d.Claimed = def.Claimed
+	}
+	if d.Stopping <= 0 {
+		d.Stopping = def.Stopping
+	}
+	if d.DataSteps <= 0 {
+		d.DataSteps = def.DataSteps
+	}
+	if d.Held <= 0 {
+		d.Held = def.Held
+	}
+	if d.Committed <= 0 {
+		d.Committed = def.Committed
+	}
+	return d
+}
+
+// deadlineForPhase returns the Decision 7 health deadline for phase, or 0 for
+// blocked states (which are immediately unhealthy).
+func (d PhaseDeadlines) deadlineForPhase(phase OperationPhase) time.Duration {
+	d = d.withDefaults()
+	switch phase {
+	case PhaseClaimed, PhaseVerified:
+		return d.Claimed
+	case PhaseStopping, PhaseUndoing:
+		return d.Stopping
+	case PhaseStopped, PhaseBackedUp, PhaseCopied, PhaseKept, PhaseSwapIntent, PhaseSwapped, PhasePuttingBack, PhasePutBack:
+		return d.DataSteps
+	case PhaseHeld, PhaseUndoHeld:
+		return d.Held
+	case PhaseCommitted:
+		return d.Committed
+	case PhaseUndoBlocked:
+		return 0
+	default:
+		return 0
+	}
+}
+
+// evaluateOperationHealth computes the live OperationStatus and whether the
+// operation is still healthy at `now` under Decision 7's phase deadlines.
+func evaluateOperationHealth(op *Operation, now time.Time, deadlines PhaseDeadlines) (bool, *launcherchan.OperationStatus) {
+	if op == nil {
+		return false, nil
+	}
+	now = now.UTC()
+	startedAt, err := time.Parse(time.RFC3339, op.StartedAt)
+	if err != nil {
+		startedAt = now
+	}
+	phaseStartedAt, err := time.Parse(time.RFC3339, op.PhaseStartedAt)
+	if err != nil {
+		phaseStartedAt = startedAt
+	}
+	age := now.Sub(startedAt)
+	if age < 0 {
+		age = 0
+	}
+	phaseAge := now.Sub(phaseStartedAt)
+	if phaseAge < 0 {
+		phaseAge = 0
+	}
+	dl := deadlines.deadlineForPhase(op.Phase)
+	blocked := op.Phase == PhaseUndoBlocked
+	overrun := !blocked && (dl <= 0 || phaseAge > dl)
+	healthy := !blocked && !overrun
+
+	st := &launcherchan.OperationStatus{
+		ID:                   op.ID,
+		Kind:                 string(op.Kind),
+		From:                 op.From,
+		To:                   op.To,
+		Class:                string(op.Class),
+		Phase:                string(op.Phase),
+		StartedAt:            op.StartedAt,
+		PhaseStartedAt:       op.PhaseStartedAt,
+		AgeSeconds:           int64(age / time.Second),
+		PhaseAgeSeconds:      int64(phaseAge / time.Second),
+		PhaseDeadlineSeconds: int64(dl / time.Second),
+		Overrun:              overrun,
+		SwapIntent:           op.SwapIntent,
+		Blocked:              blocked,
+		BlockedReason:        op.BlockedReason,
+		UndoReason:           op.UndoReason,
+		SnapshotArchiveID:    op.SnapshotArchiveID,
+	}
+	return healthy, st
+}
+
+func summarizeLastOperation(co *CompletedOperation) *launcherchan.LastOperationSummary {
+	if co == nil {
+		return nil
+	}
+	return &launcherchan.LastOperationSummary{
+		ID:                co.ID,
+		Kind:              string(co.Kind),
+		From:              co.From,
+		To:                co.To,
+		Outcome:           co.Outcome,
+		Reason:            co.Reason,
+		SnapshotArchiveID: co.SnapshotArchiveID,
+		SnapshotSHA256:    co.SnapshotSHA256,
+		FinishedAt:        co.FinishedAt,
+	}
+}
+
 type healthServer struct {
 	ln     net.Listener
 	fsPath string // non-empty when bound on the filesystem (for cleanup)
 
-	mu     sync.RWMutex
-	report HealthReport
+	mu        sync.RWMutex
+	report    HealthReport
+	activeOp  *Operation
+	paths     Paths
+	deadlines PhaseDeadlines
 
 	dataDir *dataDirHandle
 
@@ -48,13 +180,16 @@ func startHealthServer(paths Paths, initial HealthReport, dataDir *dataDirHandle
 	if err != nil {
 		return nil, err
 	}
-	initial.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	nowFn := paths.now
+	initial.UpdatedAt = nowFn().UTC().Format(time.RFC3339)
 	hs := &healthServer{
-		ln:      ln,
-		fsPath:  fsPath,
-		report:  initial,
-		dataDir: dataDir,
-		done:    make(chan struct{}),
+		ln:        ln,
+		fsPath:    fsPath,
+		report:    initial,
+		paths:     paths,
+		deadlines: paths.Deadlines.withDefaults(),
+		dataDir:   dataDir,
+		done:      make(chan struct{}),
 	}
 	hs.persistStatus(initial)
 	go hs.serve()
@@ -62,7 +197,7 @@ func startHealthServer(paths Paths, initial HealthReport, dataDir *dataDirHandle
 }
 
 func (hs *healthServer) Set(r HealthReport) {
-	r.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	r.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
 	hs.mu.Lock()
 	hs.report = r
 	hs.mu.Unlock()
@@ -72,33 +207,90 @@ func (hs *healthServer) Set(r HealthReport) {
 func (hs *healthServer) Update(fn func(*HealthReport)) {
 	hs.mu.Lock()
 	fn(&hs.report)
-	hs.report.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	snap := hs.report
+	hs.report.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
+	snap := hs.snapshotLocked()
+	hs.mu.Unlock()
+	hs.persistStatus(snap)
+}
+
+// SetOperation updates the active operation tracked for live Decision 7 phase
+// deadline evaluation, refreshes status fields, and writes launcher-status.json.
+func (hs *healthServer) SetOperation(op *Operation, rec *Record) {
+	hs.mu.Lock()
+	if op != nil {
+		opCopy := *op
+		hs.activeOp = &opCopy
+		healthy, opSt := evaluateOperationHealth(&opCopy, hs.paths.now(), hs.deadlines)
+		hs.report.Operation = opSt
+		hs.report.Healthy = healthy
+		if op.Phase == PhaseUndoBlocked {
+			hs.report.State = "blocked"
+			hs.report.Refusal = &launcherchan.RefusalStatus{
+				Code:   "recovery-blocked",
+				Reason: fmt.Sprintf("undo of operation %s (%s -> %s) is blocked: %s", op.ID, op.From, op.To, op.BlockedReason),
+				Remedy: "Fix the underlying issue (for example free disk space or inspect upgrades/" + op.EngineJournalID + "/original) and restart the container to retry recovery.",
+			}
+		} else {
+			hs.report.State = "operation"
+			hs.report.Refusal = nil
+		}
+	} else {
+		hs.activeOp = nil
+		hs.report.Operation = nil
+	}
+	if rec != nil {
+		hs.report.Record = summarizeRecord(rec, nil)
+		hs.report.LastOperation = summarizeLastOperation(rec.LastOperation)
+	}
+	hs.report.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
+	snap := hs.snapshotLocked()
 	hs.mu.Unlock()
 	hs.persistStatus(snap)
 }
 
 // UpdateUnlessStopping applies fn unless shutdown has already published
-// state "stopping"; a channel reply queued before SIGTERM must not report
-// the child healthy again while it is being stopped.
+// state "stopping" or an operation is active; a channel reply queued before
+// SIGTERM or stop must not overwrite operation or stopping state.
 func (hs *healthServer) UpdateUnlessStopping(fn func(*HealthReport)) bool {
 	hs.mu.Lock()
-	if hs.report.State == "stopping" {
+	if hs.report.State == "stopping" || hs.activeOp != nil {
 		hs.mu.Unlock()
 		return false
 	}
 	fn(&hs.report)
-	hs.report.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	snap := hs.report
+	hs.report.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
+	snap := hs.snapshotLocked()
 	hs.mu.Unlock()
 	hs.persistStatus(snap)
 	return true
 }
 
+func (hs *healthServer) snapshotLocked() HealthReport {
+	r := hs.report
+	if hs.activeOp != nil {
+		healthy, opSt := evaluateOperationHealth(hs.activeOp, hs.paths.now(), hs.deadlines)
+		r.Operation = opSt
+		r.Healthy = healthy
+	}
+	return r
+}
+
 func (hs *healthServer) current() HealthReport {
 	hs.mu.RLock()
-	r := hs.report
+	r := hs.snapshotLocked()
+	idle := hs.activeOp == nil && r.Record != nil && r.Record.Present && hs.paths.RuntimeDir != ""
 	hs.mu.RUnlock()
+
+	// Refresh record summary on idle queries so out-of-band operator mutations
+	// such as `launcher clear-undone` appear immediately in `launcher status`.
+	if idle {
+		if rec, rerr := readRecord(hs.paths.RuntimeDir, hs.paths.LauncherVersion); rec != nil || rerr != nil {
+			r.Record = summarizeRecord(rec, rerr)
+			if rec != nil && rerr == nil {
+				r.LastOperation = summarizeLastOperation(rec.LastOperation)
+			}
+		}
+	}
 	return r
 }
 
@@ -348,6 +540,36 @@ func writeStatusText(w io.Writer, rep HealthReport, source string) {
 	}
 	fmt.Fprintln(w, childLine)
 
+	if rep.Operation != nil {
+		op := rep.Operation
+		line := fmt.Sprintf("operation: %s (%s %s -> %s, phase=%s, age=%ds, phaseAge=%ds",
+			op.ID, op.Kind, op.From, op.To, op.Phase, op.AgeSeconds, op.PhaseAgeSeconds)
+		if op.PhaseDeadlineSeconds > 0 {
+			line += fmt.Sprintf("/%ds", op.PhaseDeadlineSeconds)
+		}
+		if op.Overrun {
+			line += ", OVERRUN"
+		}
+		if op.Blocked {
+			line += ", BLOCKED"
+		}
+		line += ")"
+		fmt.Fprintln(w, line)
+		if op.BlockedReason != "" {
+			fmt.Fprintf(w, "blocked:   %s\n", op.BlockedReason)
+		} else if op.UndoReason != "" {
+			fmt.Fprintf(w, "undoing:   %s\n", op.UndoReason)
+		}
+	}
+	if rep.LastOperation != nil {
+		lo := rep.LastOperation
+		line := fmt.Sprintf("last op:   %s (%s %s -> %s, %s", lo.ID, lo.Kind, lo.From, lo.To, lo.Outcome)
+		if lo.Reason != "" {
+			line += ": " + lo.Reason
+		}
+		line += ")"
+		fmt.Fprintln(w, line)
+	}
 	if rep.SeedNotice != "" {
 		fmt.Fprintf(w, "seed:      %s\n", rep.SeedNotice)
 	}

@@ -36,7 +36,11 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(runSandboxStub(os.Args[2:], os.Stderr))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if builtVarlatchPath != "" {
+		_ = os.RemoveAll(filepath.Dir(builtVarlatchPath))
+	}
+	os.Exit(code)
 }
 
 func sampleManifest(version string) []byte {
