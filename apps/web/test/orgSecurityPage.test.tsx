@@ -4,6 +4,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { flush } from "./harness";
 import {
   APPROVAL_HEADER,
   VarlatchApiError,
@@ -262,9 +263,7 @@ async function mount(wrap: (page: React.ReactElement) => React.ReactElement = (p
   });
   await settle();
 }
-const settle = async () => {
-  for (let i = 0; i < 10; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
-};
+const settle = () => flush(5);
 const text = (node: ReactTestInstance | string): string =>
   typeof node === "string" ? node : node.children.map((c) => text(c as ReactTestInstance | string)).join("");
 const byTestId = (id: string) => root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === id);

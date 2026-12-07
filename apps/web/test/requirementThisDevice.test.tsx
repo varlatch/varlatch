@@ -45,6 +45,7 @@ vi.mock("../src/components/Dialog", () => ({
 
 import { RequirementEditor } from "../src/features/access/RequirementEditor";
 import type { Names } from "../src/features/access/model";
+import { allByTestId, createTestQueryClient, oneByTestId, textOfNode } from "./harness";
 
 const ENDPOINT = "https://varlatch.example.ts.net:8688";
 const project = { id: "prj_api", slug: "api", name: "API" } as Project;
@@ -75,7 +76,7 @@ const ui = (props: { base?: Requirement }) => (
 let props: { base?: Requirement } = {};
 async function mount(p: { base?: Requirement }) {
   props = p;
-  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc = createTestQueryClient();
   await act(async () => {
     root = create(ui(props));
   });
@@ -86,20 +87,15 @@ async function connection(next: TailnetConnection) {
   await act(async () => root.update(ui(props)));
 }
 afterEach(async () => {
+  vi.useRealTimers();
   await act(async () => root?.unmount());
   fake.connection = { status: "unavailable" };
 });
-const all = (id: string) => root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === id);
-const one = (id: string): ReactTestInstance => {
-  const found = all(id);
-  if (found.length !== 1) throw new Error(`${found.length} elements with data-testid ${id}`);
-  return found[0]!;
-};
-const text = (node: ReactTestInstance | string): string =>
-  typeof node === "string" ? node : node.children.map((c) => text(c as ReactTestInstance | string)).join("");
+const all = (id: string) => allByTestId(root, id);
+const one = (id: string): ReactTestInstance => oneByTestId(root, id);
+const text = textOfNode;
 const entries = (kind: string) => one(`req-${kind}`).findAll((n) => n.props["data-entry"] !== undefined).map((n) => n.props["data-entry"] as string);
 const tailnetInput = () => one("req-tailnet");
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function clickThisDevice() {
   await act(async () => one("req-this-device").props.onClick());
 }
@@ -151,12 +147,15 @@ describe('"This device"', () => {
   });
 
   it("review: with no current answer in time, nothing is added, not even by a later answer", async () => {
+    vi.useFakeTimers();
     fake.api = { listRequirements: vi.fn().mockResolvedValue({ items: [base], nextCursor: null }) };
     fake.connect = vi.fn();
     fake.connection = connectedAt(Date.now() - 60_000);
     await mount({ base });
     await clickThisDevice();
-    await act(async () => sleep(1_100));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_100);
+    });
     expect(text(one("req-this-device-notice"))).toContain("No current answer");
     await connection(connectedAt(Date.now() + 1));
     expect(entries("nodes")).toEqual(["nAbc123CNTRL"]);

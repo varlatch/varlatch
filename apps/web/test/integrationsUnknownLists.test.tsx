@@ -4,6 +4,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { flush } from "./harness";
 
 /**
  * An environment's and a project's Integrations tabs when a list they read
@@ -101,9 +102,7 @@ const failed = async () => {
 
 let root: ReactTestRenderer;
 let client: QueryClient;
-const settle = async () => {
-  for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
-};
+const settle = () => flush(4);
 async function mount(View: React.ComponentType) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {

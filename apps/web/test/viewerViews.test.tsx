@@ -144,8 +144,9 @@ import { AdvancedTab } from "../src/features/access/AdvancedTab";
 import { ConnectionsPage } from "../src/features/sync/ConnectionsPage";
 import { keys, type EnvironmentContext, type ProjectContext } from "../src/features/projects/hooks";
 import { myPermissionsKey } from "../src/features/security-controls/keys";
+import { allByTestId, createTestQueryClient, deniedError, flush, textOfNode } from "./harness";
 
-const denied = () => new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "Not authorized for this action", requestId: "req_1" });
+const denied = () => deniedError();
 const denyFn = () =>
   vi.fn(async () => {
     throw denied();
@@ -189,7 +190,7 @@ let root: ReactTestRenderer;
 let client: QueryClient;
 
 async function mount(element: React.ReactElement, initialEntries = ["/o/acme/projects"]) {
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = createTestQueryClient();
   await act(async () => {
     root = create(
       <QueryClientProvider client={client}>
@@ -198,12 +199,11 @@ async function mount(element: React.ReactElement, initialEntries = ["/o/acme/pro
       { createNodeMock: () => ({ querySelector: () => null, focus: () => {} }) },
     );
   });
-  for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  await flush(4);
 }
 
-const all = (id: string) => root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === id);
-const text = (node: ReactTestInstance | string): string =>
-  typeof node === "string" ? node : node.children.map((c) => text(c as ReactTestInstance | string)).join("");
+const all = (id: string) => allByTestId(root, id);
+const text = textOfNode;
 
 function viewerPerms() {
   return vi.fn(async () => ({

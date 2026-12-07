@@ -139,8 +139,9 @@ import { useExport } from "../src/features/values/useExport";
 import { keys, type EnvironmentContext, type ProjectContext } from "../src/features/projects/hooks";
 import { projectPermissionsKey } from "../src/features/security-controls/keys";
 import { forgetOrganizationView } from "../src/shell/roleView";
+import { allByTestId, createTestQueryClient, deniedError, flush, textOfNode } from "./harness";
 
-const denied = () => new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "Not authorized for this action", requestId: "req_1" });
+const denied = () => deniedError();
 
 const PROJECT: Project = {
   id: "prj_1",
@@ -291,11 +292,11 @@ let root: ReactTestRenderer;
 let client: QueryClient;
 
 async function settle() {
-  for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  await flush(4);
 }
 
 async function mount(element: React.ReactElement, initialEntries = ["/o/acme/p/api"]) {
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = createTestQueryClient();
   await act(async () => {
     root = create(
       <QueryClientProvider client={client}>
@@ -307,9 +308,8 @@ async function mount(element: React.ReactElement, initialEntries = ["/o/acme/p/a
   await settle();
 }
 
-const all = (id: string) => root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === id);
-const text = (node: ReactTestInstance | string): string =>
-  typeof node === "string" ? node : node.children.map((c) => text(c as ReactTestInstance | string)).join("");
+const all = (id: string) => allByTestId(root, id);
+const text = textOfNode;
 
 function cellMenuLabels(name: string, envName: string): string[] {
   const menus = root.root.findAll((n) => n.type === Menu && n.props.label === `More for ${name} in ${envName}`);
