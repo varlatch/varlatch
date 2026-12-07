@@ -95,9 +95,11 @@ func TestNoURLNoDelivery(t *testing.T) {
 }
 
 // block makes the receiver hold every request until release is called,
-// counting how many it holds at once.
-func (k *kit) block() (release func(), maxInFlight *int32) {
+// signalling entered as each request enters the handler and counting how
+// many it holds at once.
+func (k *kit) block() (entered <-chan struct{}, release func(), maxInFlight *int32) {
 	gate := make(chan struct{})
+	ch := make(chan struct{}, 64)
 	var in, most int32
 	k.recv.mu.Lock()
 	k.recv.handle = func(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +109,10 @@ func (k *kit) block() (release func(), maxInFlight *int32) {
 			if n <= m || atomic.CompareAndSwapInt32(&most, m, n) {
 				break
 			}
+		}
+		select {
+		case ch <- struct{}{}:
+		default:
 		}
 		// Held until released, whatever the client does: an answer
 		// before release would race the test's Drop or URL change.
@@ -118,7 +124,7 @@ func (k *kit) block() (release func(), maxInFlight *int32) {
 	}
 	k.recv.mu.Unlock()
 	var once sync.Once
-	return func() { once.Do(func() { close(gate) }) }, &most
+	return ch, func() { once.Do(func() { close(gate) }) }, &most
 }
 
 // Drop: a waiting alert is removed and never sent, an alert being sent is
@@ -127,10 +133,10 @@ func TestDropOnClose(t *testing.T) {
 	k := newKit(t)
 	k.svc.Concurrency = 1
 	k.mustSet("https://example.com" + topicPath)
-	release, _ := k.block()
+	entered, release, _ := k.block()
 	defer release()
 	k.svc.Enqueue(k.identity, "rnw_flight", alert(1))
-	<-k.recv.arrived // in flight, held by the receiver
+	<-entered // in flight, held by the receiver
 	k.svc.Enqueue(k.identity, "rnw_waiting", alert(2))
 	k.svc.Drop("rnw_waiting")
 	k.svc.Drop("rnw_flight")
@@ -158,10 +164,10 @@ func TestDropOnURLChange(t *testing.T) {
 	k := newKit(t)
 	k.svc.Concurrency = 1
 	k.mustSet("https://example.com" + topicPath)
-	release, _ := k.block()
+	entered, release, _ := k.block()
 	defer release()
 	k.svc.Enqueue(k.identity, "rnw_flight", alert(1))
-	<-k.recv.arrived
+	<-entered
 	k.svc.Enqueue(k.identity, "rnw_waiting", alert(2))
 	k.mustSet("https://example.com/vl-new-topic")
 	if o := k.await("rnw_flight"); o.result != "dropped" {
@@ -181,10 +187,10 @@ func TestDropOnURLChange(t *testing.T) {
 	}
 
 	// Clearing drops too.
-	release2, _ := k.block()
+	entered2, release2, _ := k.block()
 	defer release2()
 	k.svc.Enqueue(k.identity, "rnw_c1", alert(4))
-	<-k.recv.arrived
+	<-entered2
 	k.svc.Enqueue(k.identity, "rnw_c2", alert(5))
 	if err := k.svc.Clear(k.ctx, k.identity, "req_clear"); err != nil {
 		t.Fatal(err)
@@ -202,7 +208,7 @@ func TestTimeout(t *testing.T) {
 	k := newKit(t)
 	k.svc.Timeout = 300 * time.Millisecond
 	k.mustSet("https://example.com" + topicPath)
-	release, _ := k.block()
+	_, release, _ := k.block()
 	start := time.Now()
 	k.svc.Enqueue(k.identity, "rnw_slow", alert(1))
 	if o := k.await("rnw_slow"); o.result != "timeout" {
@@ -219,7 +225,7 @@ func TestConcurrencyCap(t *testing.T) {
 	k := newKit(t)
 	k.svc.Concurrency = 2
 	k.mustSet("https://example.com" + topicPath)
-	release, most := k.block()
+	entered, release, most := k.block()
 	start := time.Now()
 	for i := range 6 {
 		k.svc.Enqueue(k.identity, fmt.Sprintf("rnw_%d", i), alert(i))
@@ -227,10 +233,10 @@ func TestConcurrencyCap(t *testing.T) {
 	if d := time.Since(start); d > 500*time.Millisecond {
 		t.Fatalf("Enqueue blocked for %s", d)
 	}
-	<-k.recv.arrived
-	<-k.recv.arrived
+	<-entered
+	<-entered
 	select {
-	case <-k.recv.arrived:
+	case <-entered:
 		t.Fatal("a third alert in flight")
 	case <-time.After(300 * time.Millisecond):
 	}
@@ -250,9 +256,9 @@ func TestQueueFull(t *testing.T) {
 	k := newKit(t)
 	k.svc.Concurrency, k.svc.QueueSize = 1, 1
 	k.mustSet("https://example.com" + topicPath)
-	release, _ := k.block()
+	entered, release, _ := k.block()
 	k.svc.Enqueue(k.identity, "rnw_a", alert(1))
-	<-k.recv.arrived
+	<-entered
 	k.svc.Enqueue(k.identity, "rnw_b", alert(2))
 	k.svc.Enqueue(k.identity, "rnw_c", alert(3))
 	release()
@@ -387,10 +393,10 @@ func TestUnreadableURL(t *testing.T) {
 func TestClose(t *testing.T) {
 	k := newKit(t)
 	k.mustSet("https://example.com" + topicPath)
-	release, _ := k.block()
+	entered, release, _ := k.block()
 	defer release()
 	k.svc.Enqueue(k.identity, "rnw_1", alert(1))
-	<-k.recv.arrived
+	<-entered
 	done := make(chan struct{})
 	go func() { k.svc.Close(); close(done) }()
 	select {

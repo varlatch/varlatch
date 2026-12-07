@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Approval, ContractRevision, Environment, OrganizationPermissions } from "@varlatch/protocol";
 import { VarlatchApiError } from "@varlatch/sdk";
 import type { EventSourceLike, SignalStreamDeps } from "../src/lib/sse";
+import { flush } from "./harness";
 
 /**
  * One reset when the caller's role in an Organization changes: whatever the
@@ -775,7 +776,7 @@ let router: ReturnType<typeof createMemoryRouter>;
 let events = 0;
 
 async function settle() {
-  for (let i = 0; i < 12; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  await flush(4);
 }
 
 /**
@@ -1010,6 +1011,16 @@ describe.each(DEMOTIONS)("from $from to $to, with the page loaded", ({ from, to 
     const values = byTestId("value").map((n) => textOf(n));
     expect(values.some((v) => v.includes("API_URL") && v.includes(ACCESS[to].production ? `production${after}` : "(withheld)"))).toBe(true);
     if (!ACCESS[to].contract) expect(byTestId("contract-item")).toHaveLength(0);
+  });
+});
+
+describe("from admin to viewer, reset mechanics", () => {
+  const from: Role = "admin";
+  const to: Role = "viewer";
+  const before = `-as-${from}`;
+  const after = `-as-${to}`;
+  beforeEach(() => {
+    server.roles.acme = from;
   });
 
   it("drops the managed Contract editor's unsaved edit and loaded default, and a publish still pending", async () => {
