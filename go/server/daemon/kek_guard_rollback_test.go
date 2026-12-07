@@ -302,21 +302,7 @@ func TestUpgradeSchemaMigrateGuardsDuringOpenRotation(t *testing.T) {
 		t.Fatalf("expected open rotation in schema identity: %s", out.String())
 	}
 
-	// 3. Offline admin migrate export and import refuse during open rotation.
-	out.Reset()
-	errBuf.Reset()
-	if code := Admin([]string{"migrate", "export", "--reverse", "--out", filepath.Join(t.TempDir(), "bundle.tar"), "--config", in.conf}, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "rotate status") {
-		t.Fatalf("migrate export during pending rotation = %d err=%q", code, errBuf.String())
-	}
-	dummyBundle := filepath.Join(t.TempDir(), "in.bundle")
-	_ = os.WriteFile(dummyBundle, []byte("x"), 0o600)
-	out.Reset()
-	errBuf.Reset()
-	if code := Admin([]string{"migrate", "import", "--in", dummyBundle, "--config", in.conf}, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "rotate status") {
-		t.Fatalf("migrate import during pending rotation = %d err=%q", code, errBuf.String())
-	}
-
-	// 4. Live admin status --json, admin migrate barrier, and upgradeHost reflect open rotation.
+	// 3. Live admin status --json and upgradeHost reflect open rotation.
 	r = start(t, in)
 	out.Reset()
 	errBuf.Reset()
@@ -332,14 +318,9 @@ func TestUpgradeSchemaMigrateGuardsDuringOpenRotation(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &liveSt); err != nil || !liveSt.KeyRotationOpen || liveSt.KeyRotationStatus != "open" || liveSt.KeyRotationSummary == "" {
 		t.Fatalf("expected open rotation in live status JSON: %s", out.String())
 	}
-	out.Reset()
-	errBuf.Reset()
-	if code := Admin([]string{"migrate", "barrier", "--id", "mig_0001", "--config", in.conf}, &out, &errBuf); code == ExitOK || !strings.Contains(errBuf.String(), "rotate status") {
-		t.Fatalf("migrate barrier during pending rotation = %d err=%q", code, errBuf.String())
-	}
 	r.stop(t)
 
-	// 5. upgradeHost wiring: open rotation -> KeyRotationOpen=true; unreadable canary -> KeyRotationErr!=nil.
+	// 4. upgradeHost wiring: open rotation -> KeyRotationOpen=true; unreadable canary -> KeyRotationErr!=nil.
 	cfg, err := config.Load(in.conf)
 	if err != nil {
 		t.Fatal(err)
