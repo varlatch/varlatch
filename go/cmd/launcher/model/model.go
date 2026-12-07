@@ -22,19 +22,19 @@ const (
 type DBState uint8
 
 const (
-	DBNone DBState = iota
-	DBV1           // schema 1 (V1)
-	DBV2           // schema 2 (V2, incompatible with V1)
-	DBPartial      // half-written or tampered file
+	DBNone    DBState = iota
+	DBV1              // schema 1 (V1)
+	DBV2              // schema 2 (V2, incompatible with V1)
+	DBPartial         // half-written or tampered file
 )
 
 // WALState models the write-ahead log beside the live database.
 type WALState uint8
 
 const (
-	WALNone WALState = iota
-	WALV1            // V1's WAL belonging to DBV1
-	WALMismatched    // stale or tampered WAL incompatible with live DB
+	WALNone       WALState = iota
+	WALV1                  // V1's WAL belonging to DBV1
+	WALMismatched          // stale or tampered WAL incompatible with live DB
 )
 
 // Phase is the durable operation phase recorded in record.json (runtime volume).
@@ -131,11 +131,11 @@ type State struct {
 	Held    bool
 
 	// Ghost / verification counters (for invariants & bounded hostile faults).
-	SwapCount             uint8 // number of swap executions for the active op
-	HostileActions        uint8 // cap hostile fault count to keep state space finite
-	HostileDestroyedOrig  bool  // true if hostile writer destroyed original/ while needed
-	HostileCorruptedLive  bool  // true if hostile writer corrupted live DB beyond recovery
-	HeldCheckWillFail     bool  // nondeterministic held check outcome for target
+	SwapCount            uint8 // number of swap executions for the active op
+	HostileActions       uint8 // cap hostile fault count to keep state space finite
+	HostileDestroyedOrig bool  // true if hostile writer destroyed original/ while needed
+	HostileCorruptedLive bool  // true if hostile writer corrupted live DB beyond recovery
+	HeldCheckWillFail    bool  // nondeterministic held check outcome for target
 }
 
 // Initial returns the initial adopted state: V1 serving on DBV1 with WALV1.

@@ -21,11 +21,11 @@ import (
 )
 
 const (
-	defaultDataOpTimeout   = 15 * time.Minute
-	defaultBackupTimeout   = 10 * time.Minute
-	maxDataOpOutput        = 256 << 10
-	dataSpaceMarginBytes   = 64 << 20 // 64 MiB (matches host upgrade engine)
-	runtimeMinFreeBytes    = 4 << 20  // 4 MiB headroom for record & metadata
+	defaultDataOpTimeout    = 15 * time.Minute
+	defaultBackupTimeout    = 10 * time.Minute
+	maxDataOpOutput         = 256 << 10
+	dataSpaceMarginBytes    = 64 << 20 // 64 MiB (matches host upgrade engine)
+	runtimeMinFreeBytes     = 4 << 20  // 4 MiB headroom for record & metadata
 	migrationRollbackWindow = 30 * 24 * time.Hour
 )
 

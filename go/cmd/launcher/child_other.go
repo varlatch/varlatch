@@ -36,13 +36,15 @@ type managedChildOpts struct {
 
 type managedChild struct{}
 
-func startManagedChild(managedChildOpts) (*managedChild, error)            { return nil, errLinuxOnly }
-func (*managedChild) PID() int                                            { return 0 }
-func (*managedChild) ExitCh() <-chan childExit                            { return nil }
-func (*managedChild) BrokenCh() <-chan error                              { return nil }
+func startManagedChild(managedChildOpts) (*managedChild, error) { return nil, errLinuxOnly }
+func (*managedChild) PID() int                                  { return 0 }
+func (*managedChild) ExitCh() <-chan childExit                  { return nil }
+func (*managedChild) BrokenCh() <-chan error                    { return nil }
 func (*managedChild) WaitReady(context.Context) (launcherchan.ReadyReport, error) {
 	return launcherchan.ReadyReport{}, errLinuxOnly
 }
-func (*managedChild) Open() error                 { return errLinuxOnly }
-func (*managedChild) Stop(time.Duration) childExit { return childExit{Code: exitFail, Err: errLinuxOnly} }
-func (*managedChild) closeChannel()               {}
+func (*managedChild) Open() error { return errLinuxOnly }
+func (*managedChild) Stop(time.Duration) childExit {
+	return childExit{Code: exitFail, Err: errLinuxOnly}
+}
+func (*managedChild) closeChannel() {}

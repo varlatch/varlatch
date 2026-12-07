@@ -89,10 +89,10 @@ func (c *fakeChild) Stop(time.Duration) childExit {
 }
 
 type fakeStarter struct {
-	mu       sync.Mutex
-	started  []string
-	nextPID  int
-	startFn  func(rel *RecordedRelease, expectedSchema int64) (childHandle, error)
+	mu      sync.Mutex
+	started []string
+	nextPID int
+	startFn func(rel *RecordedRelease, expectedSchema int64) (childHandle, error)
 }
 
 func (s *fakeStarter) StartHeld(rel *RecordedRelease, _ string, expectedSchema int64, _ bool) (childHandle, error) {
@@ -278,9 +278,9 @@ func makeStagedReleaseDir(t *testing.T, runtimeDir, dirName, version, prevVersio
 	}
 	arch := runtime.GOARCH
 	files := map[string][]byte{
-		"release.json":                             manifestBytes,
-		"varlatchd-" + version + "-linux-" + arch:  varlatchdBytes,
-		"varlatch-" + version + "-linux-" + arch:   varlatchBytes,
+		"release.json": manifestBytes,
+		"varlatchd-" + version + "-linux-" + arch: varlatchdBytes,
+		"varlatch-" + version + "-linux-" + arch:  varlatchBytes,
 	}
 	sumsBytes := releasetest.Sums(files)
 
@@ -805,10 +805,10 @@ func TestHealthDeadlinesPerPhaseWithInjectedClock(t *testing.T) {
 	defer hs.Close()
 
 	cases := []struct {
-		phase    OperationPhase
-		okAt     time.Duration
-		failAt   time.Duration
-		always1  bool
+		phase   OperationPhase
+		okAt    time.Duration
+		failAt  time.Duration
+		always1 bool
 	}{
 		{PhaseStopping, 29 * time.Second, 31 * time.Second, false},
 		{PhaseStopped, 14*time.Minute + 59*time.Second, 15*time.Minute + 1*time.Second, false},

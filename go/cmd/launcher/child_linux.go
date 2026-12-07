@@ -243,9 +243,9 @@ func startManagedChild(opts managedChildOpts) (*managedChild, error) {
 	return mc, nil
 }
 
-func (mc *managedChild) PID() int                  { return mc.pid }
-func (mc *managedChild) ExitCh() <-chan childExit  { return mc.exitCh }
-func (mc *managedChild) BrokenCh() <-chan error    { return mc.brokenCh }
+func (mc *managedChild) PID() int                 { return mc.pid }
+func (mc *managedChild) ExitCh() <-chan childExit { return mc.exitCh }
+func (mc *managedChild) BrokenCh() <-chan error   { return mc.brokenCh }
 
 func (mc *managedChild) writeMsg(msg launcherchan.Message, timeout time.Duration) error {
 	mc.writeMu.Lock()
