@@ -50,7 +50,9 @@ const imageUpgradeProcedure = "varlatchd does not apply such an upgrade when it 
 func schemaAtStart(ctx context.Context, store *storage.DB, cfg *config.Config, log *slog.Logger) error {
 	_, err := db.Init(ctx, store, buildinfo.Version)
 	var verr *db.VersionError
-	if !errors.As(err, &verr) || verr.Database >= verr.Binary || !keyenv.InImage() {
+	// In managed mode a target is never started on a database the engine has
+	// not prepared for it (ADR-0076 Decision 8).
+	if !errors.As(err, &verr) || verr.Database >= verr.Binary || !keyenv.InImage() || (cfg != nil && cfg.Releases == config.ReleasesManaged) {
 		return err
 	}
 	// ADR-0066 1e: refuse image schema update at start during an open or

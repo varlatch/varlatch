@@ -10,6 +10,7 @@ from a directory of release assets; `check-image.mjs` checks it.
 | Path | What it holds |
 | --- | --- |
 | `/var/lib/varlatch` | the data directory: a volume, the image user's |
+| `/var/lib/varlatch-runtime` | the launcher's runtime volume (named volume `varlatch-runtime`, separate from the data volume, writable and executable): record, floor, and verified releases (for `releases = managed`, which is not ready for production use until upgrade operations land; default stays `pinned`) |
 | `/etc/varlatch/varlatchd.conf` | the configuration, mounted read-only |
 | `/keys` | the Root KEK and the Backup Encryption Key, mounted as files |
 | `/opt/varlatch/launcher` | the PID 1 launcher (the entrypoint, multi-call by `argv[0]`) |

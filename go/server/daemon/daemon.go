@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -172,6 +173,8 @@ type hooks struct {
 	// kekEngine observes or instruments the daemon's rotation engine (tests:
 	// deterministic crash points at each step of ADR-0066 1b).
 	kekEngine func(*kek.Engine)
+	// launcherConn overrides VARLATCH_LAUNCHER_FD for tests.
+	launcherConn net.Conn
 }
 
 // productionStorage is the storage engine's options for serving: the
@@ -230,6 +233,13 @@ func serve(opts Options, h *hooks) int {
 	upgrading, err := upgradeStart(configDir, buildinfo.Version)
 	if err != nil {
 		return fail(ExitConfig, "varlatchd does not start: "+err.Error())
+	}
+	launcherConn, err := openLauncherChannel(h.launcherConn)
+	if err != nil {
+		return fail(ExitConfig, "varlatchd does not start: invalid launcher channel: "+err.Error())
+	}
+	if launcherConn != nil {
+		defer launcherConn.Close()
 	}
 	if st, err := os.Stat(cfg.DataDir); err != nil || !st.IsDir() {
 		return fail(ExitFailure, "the data directory is not there", "dir", cfg.DataDir, "error", err)
@@ -433,6 +443,11 @@ func serve(opts Options, h *hooks) int {
 	} else if g != nil {
 		log.Warn("installation maintenance is active; varlatchd answers 503 MAINTENANCE until it ends", "kind", g.Kind, "lease", g.ID)
 	}
+	startOpen := make(chan struct{})
+	var startOpenOnce sync.Once
+	markStartOpen := func() {
+		startOpenOnce.Do(func() { close(startOpen) })
+	}
 	if upgrading {
 		admission.HoldForUpgrade()
 		log.Warn("an upgrade is checking this varlatchd: it answers 503 MAINTENANCE and does nothing else until the upgrade is over; when none runs any more, sudo varlatch upgrade finishes or undoes it")
@@ -440,14 +455,24 @@ func serve(opts Options, h *hooks) int {
 		// done (ADR-0065 Decision 7): this release serves after it.
 		upgraded := &write.Writer{Store: store, Gates: gates}
 		go endUpgradeHold(ctx, configDir, admission, log, func(j *upgradejournal.Journal) {
+			markStartOpen()
 			// Or its installation.upgrade_undone, on the release an undo
 			// went back to (phase 2).
 			noteJournal(ctx, upgraded, j, cfg.DataDir, buildinfo.Version, inst.ID, log)
 		})
-	} else if inst.ID != "" {
-		// An upgrade done since the last start that this database has not
-		// recorded yet (a start after the upgrade's own, or after a crash).
-		noteUpgraded(ctx, &write.Writer{Store: store, Gates: gates}, configDir, cfg.DataDir, buildinfo.Version, inst.ID, log)
+	} else if launcherConn != nil {
+		// Started by the container launcher with a private channel (ADR-0076
+		// Decision 6 step 9): stay held (503 to all except /healthz, no
+		// background work) until the launcher sends open.
+		admission.HoldForUpgrade()
+		log.Info("started held for container launcher; waiting for open over private channel")
+	} else {
+		markStartOpen()
+		if inst.ID != "" {
+			// An upgrade done since the last start that this database has not
+			// recorded yet (a start after the upgrade's own, or after a crash).
+			noteUpgraded(ctx, &write.Writer{Store: store, Gates: gates}, configDir, cfg.DataDir, buildinfo.Version, inst.ID, log)
+		}
 	}
 	// A restore's hold (backup.Hold): the workers that deliver or destroy
 	// (below, admission.EnterWork) wait until the host operator resumes.
@@ -850,10 +875,29 @@ func serve(opts Options, h *hooks) int {
 		if conformanceCLIRelease != nil {
 			conformanceCLIRelease(&o, log)
 		}
-		served := servecli.Start(ctx, o, log)
+		var servedCLI atomic.Pointer[servecli.Manager]
+		select {
+		case <-startOpen:
+			servedCLI.Store(servecli.Start(ctx, o, log))
+		default:
+			cliDone := make(chan struct{})
+			go func() {
+				defer close(cliDone)
+				select {
+				case <-startOpen:
+					if ctx.Err() == nil {
+						servedCLI.Store(servecli.Start(ctx, o, log))
+					}
+				case <-ctx.Done():
+				}
+			}()
+			defer func() { cancel(); <-cliDone }()
+		}
 		hopts.CLI = func() http.Handler {
-			if r := served.Current(); r != nil {
-				return r
+			if m := servedCLI.Load(); m != nil {
+				if r := m.Current(); r != nil {
+					return r
+				}
 			}
 			return nil
 		}
@@ -943,13 +987,29 @@ func serve(opts Options, h *hooks) int {
 		publicServers = servers
 		go func() {
 			defer close(publicDone)
-			public.Run(ctx)
+			select {
+			case <-startOpen:
+				if ctx.Err() == nil {
+					public.Run(ctx)
+				}
+			case <-ctx.Done():
+			}
 		}()
 	} else {
 		close(publicDone)
 	}
 	if tn != nil {
 		go tn.serve(ctx, tailnetHandler, browserHandler)
+	}
+	var launcherStop <-chan struct{}
+	if launcherConn != nil {
+		lc, err := startLauncherChannel(ctx, launcherConn, env, upgrading, markStartOpen, log)
+		if err != nil {
+			_ = srv.Close()
+			return fail(ExitFailure, "launcher channel handshake failed", "error", err)
+		}
+		defer lc.Close()
+		launcherStop = lc.StopCh()
 	}
 	if opts.Ready != nil {
 		opts.Ready(ln.Addr())
@@ -967,6 +1027,8 @@ func serve(opts Options, h *hooks) int {
 		return fail(ExitFailure, "the listener stopped", "error", err)
 	case sig := <-signals:
 		log.Info("stopping", "signal", sig.String())
+	case <-launcherStop:
+		log.Info("stopping", "reason", "launcher stop")
 	case <-h.stop:
 		log.Info("stopping", "reason", "the run ended")
 	}

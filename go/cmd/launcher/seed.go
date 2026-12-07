@@ -4,6 +4,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -21,18 +23,49 @@ const (
 	maxBundleBytes      = 1 << 20 // 1 MiB
 	maxManifestBytes    = 1 << 20 // 1 MiB
 	maxTrustedRootBytes = 4 << 20 // 4 MiB
+	maxRecordBytes      = 1 << 20 // 1 MiB
 )
 
 type verifiedSeed struct {
-	file    *os.File
-	version string
-	signed  bool
+	file              *os.File
+	version           string
+	signed            bool
+	manifest          release.Manifest
+	binaries          RecordedBinaries
+	sumsRole          release.SumsRole
+	sumsBytes         []byte
+	sumsSHA256        string
+	bundleBytes       []byte
+	bundleSHA256      string
+	trustedRootBytes  []byte
+	trustedRootSHA256 string
 }
 
-// hasUnsignedMarker reports whether seedDir contains a regular UNSIGNED file.
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func hashAndCheckFile(f *os.File, sums release.Sums, entry string) (string, error) {
+	want, ok := sums[entry]
+	if !ok {
+		return "", fmt.Errorf("%s: %w", entry, release.ErrNotListed)
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", fmt.Errorf("reading %s: %w", entry, err)
+	}
+	got := h.Sum(nil)
+	if !bytes.Equal(got, want[:]) {
+		return "", fmt.Errorf("%w: %s", release.ErrMismatch, entry)
+	}
+	return hex.EncodeToString(got), nil
+}
+
+// hasUnsignedMarker reports whether dir contains a regular UNSIGNED file.
 // A symlink or non-regular file at that path is refused.
-func hasUnsignedMarker(seedDir string) (bool, error) {
-	markerPath := filepath.Join(seedDir, "UNSIGNED")
+func hasUnsignedMarker(dir string) (bool, error) {
+	markerPath := filepath.Join(dir, "UNSIGNED")
 	fi, err := os.Lstat(markerPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -65,9 +98,10 @@ func readRegularFileBounded(path string, maxBytes int64) ([]byte, error) {
 // verifySeed verifies SEED-SHA256SUMS (offline against the baked Sigstore
 // trusted root unless the UNSIGNED marker is present) and SHA-256 checks
 // every seed file (release.json, varlatchd, varlatch) before returning the
-// open verified descriptor of targetBinary ("varlatchd" or "varlatch").
+// open verified descriptor of targetBinary ("varlatchd", "varlatch", or ""
+// when only metadata/hashes are needed).
 func verifySeed(paths Paths, targetBinary string) (*verifiedSeed, error) {
-	if targetBinary != "varlatchd" && targetBinary != "varlatch" {
+	if targetBinary != "" && targetBinary != "varlatchd" && targetBinary != "varlatch" {
 		return nil, fmt.Errorf("unknown seed binary %q", targetBinary)
 	}
 
@@ -87,7 +121,11 @@ func verifySeed(paths Paths, targetBinary string) (*verifiedSeed, error) {
 		return nil, err
 	}
 
-	var sums release.Sums
+	var (
+		sums             release.Sums
+		bundleBytes      []byte
+		trustedRootBytes []byte
+	)
 	bundlePath := filepath.Join(paths.SeedDir, "SEED-SHA256SUMS.sigstore.json")
 	if unsigned {
 		// An image carrying both UNSIGNED and a signature bundle is inconsistent:
@@ -99,15 +137,15 @@ func verifySeed(paths Paths, targetBinary string) (*verifiedSeed, error) {
 		}
 		sums = parsedSums
 	} else {
-		bundleBytes, err := readRegularFileBounded(bundlePath, maxBundleBytes)
+		bundleBytes, err = readRegularFileBounded(bundlePath, maxBundleBytes)
 		if err != nil {
 			return nil, fmt.Errorf("missing or unreadable signature bundle %s (no UNSIGNED marker): %w", bundlePath, err)
 		}
-		trustedBytes, err := readRegularFileBounded(paths.TrustedRoot, maxTrustedRootBytes)
+		trustedRootBytes, err = readRegularFileBounded(paths.TrustedRoot, maxTrustedRootBytes)
 		if err != nil {
 			return nil, fmt.Errorf("missing or unreadable Sigstore trusted root %s: %w", paths.TrustedRoot, err)
 		}
-		tr, err := root.NewTrustedRootFromJSON(trustedBytes)
+		tr, err := root.NewTrustedRootFromJSON(trustedRootBytes)
 		if err != nil {
 			return nil, fmt.Errorf("parsing Sigstore trusted root %s: %w", paths.TrustedRoot, err)
 		}
@@ -140,7 +178,10 @@ func verifySeed(paths Paths, targetBinary string) (*verifiedSeed, error) {
 
 	// Hash-check every seed binary before executing any of them. Keep only
 	// targetBinary's open verified descriptor.
-	var targetFile *os.File
+	var (
+		targetFile *os.File
+		bins       = RecordedBinaries{ReleaseJSON: sha256Hex(manifestBytes)}
+	)
 	closeTarget := func() {
 		if targetFile != nil {
 			_ = targetFile.Close()
@@ -155,10 +196,16 @@ func verifySeed(paths Paths, targetBinary string) (*verifiedSeed, error) {
 			return nil, fmt.Errorf("opening seed %s: %w", bin, err)
 		}
 		entry := fmt.Sprintf("%s%s-%s-linux-%s", release.SeedEntryPrefix, bin, seedVersion, paths.Arch)
-		if err := sums.Check(entry, f); err != nil {
+		digest, err := hashAndCheckFile(f, sums, entry)
+		if err != nil {
 			_ = f.Close()
 			closeTarget()
 			return nil, fmt.Errorf("seed %s (%s): %w", bin, entry, err)
+		}
+		if bin == "varlatchd" {
+			bins.Varlatchd = digest
+		} else {
+			bins.Varlatch = digest
 		}
 		if bin == targetBinary {
 			if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -172,9 +219,23 @@ func verifySeed(paths Paths, targetBinary string) (*verifiedSeed, error) {
 		}
 	}
 
-	return &verifiedSeed{
-		file:    targetFile,
-		version: seedVersion,
-		signed:  !unsigned,
-	}, nil
+	out := &verifiedSeed{
+		file:             targetFile,
+		version:          seedVersion,
+		signed:           !unsigned,
+		manifest:         manifest,
+		binaries:         bins,
+		sumsRole:         release.RoleSeed,
+		sumsBytes:        sumsBytes,
+		sumsSHA256:       sha256Hex(sumsBytes),
+		bundleBytes:      bundleBytes,
+		trustedRootBytes: trustedRootBytes,
+	}
+	if len(bundleBytes) > 0 {
+		out.bundleSHA256 = sha256Hex(bundleBytes)
+	}
+	if len(trustedRootBytes) > 0 {
+		out.trustedRootSHA256 = sha256Hex(trustedRootBytes)
+	}
+	return out, nil
 }

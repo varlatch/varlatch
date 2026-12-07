@@ -19,6 +19,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
 	"github.com/varlatch/varlatch/go/lib/diskprobe"
+	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/config"
@@ -618,6 +619,75 @@ func TestLauncherVersion(t *testing.T) {
 			}
 			if r.Failed() {
 				t.Errorf("%s: advisory launcher check failed doctor", tc.name)
+			}
+		})
+	}
+}
+
+func TestLauncherSandbox(t *testing.T) {
+	// Outside the container image, launcher.sandbox is not emitted.
+	f := newFixture(t, "")
+	r := f.run(t)
+	for _, c := range r.Checks {
+		if c.ID == "launcher.sandbox" {
+			t.Fatalf("launcher.sandbox emitted outside image: %+v", c)
+		}
+	}
+
+	t.Setenv("VARLATCH_IMAGE", "varlatchd")
+
+	t.Run("missing status file reports unknown", func(t *testing.T) {
+		f := newFixture(t, "")
+		f.in.Launcher = func(context.Context) (LauncherInfo, error) { return LauncherInfo{Version: "0.1.0", Signed: true}, nil }
+		r := f.run(t)
+		got := checkOf(t, r, "launcher.sandbox")
+		if got.Class != Advisory || got.Status != Unknown {
+			t.Fatalf("got %+v, want advisory unknown", got)
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		status launcherchan.Status
+		want   string
+		detail string
+	}{
+		{
+			name:   "active ABI 3 passes",
+			status: launcherchan.Status{Mode: "managed", Sandbox: launcherchan.SandboxStatus{Available: true, Active: true, Required: true, ABI: 3}},
+			want:   Pass,
+			detail: "Landlock ABI 3 active",
+		},
+		{
+			name:   "active ABI 2 fails advisory",
+			status: launcherchan.Status{Mode: "pinned", Sandbox: launcherchan.SandboxStatus{Available: true, Active: true, ABI: 2}},
+			want:   Fail,
+			detail: "ABI 3 or later is required",
+		},
+		{
+			name:   "inactive fails advisory",
+			status: launcherchan.Status{Mode: "pinned", Sandbox: launcherchan.SandboxStatus{Available: false, Active: false, Reason: "ENOSYS"}},
+			want:   Fail,
+			detail: "sandbox inactive (ENOSYS)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, "")
+			f.in.Launcher = func(context.Context) (LauncherInfo, error) { return LauncherInfo{Version: "0.1.0", Signed: true}, nil }
+			raw, err := json.Marshal(tc.status)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(f.in.Config.DataDir, launcherchan.StatusFile), raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			r := f.run(t)
+			got := checkOf(t, r, "launcher.sandbox")
+			if got.Class != Advisory || got.Status != tc.want || !strings.Contains(got.Detail, tc.detail) {
+				t.Errorf("got %+v, want status %s containing %q", got, tc.want, tc.detail)
+			}
+			if r.Failed() {
+				t.Errorf("advisory launcher.sandbox check failed doctor")
 			}
 		})
 	}
