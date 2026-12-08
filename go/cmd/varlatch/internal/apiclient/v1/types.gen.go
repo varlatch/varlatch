@@ -658,16 +658,16 @@ func (e CapabilityExerciseItemsKind) Valid() bool {
 
 // Defines values for ContractAuthority.
 const (
-	Git     ContractAuthority = "git"
-	Managed ContractAuthority = "managed"
+	ContractAuthorityGit     ContractAuthority = "git"
+	ContractAuthorityManaged ContractAuthority = "managed"
 )
 
 // Valid indicates whether the value is a known member of the ContractAuthority enum.
 func (e ContractAuthority) Valid() bool {
 	switch e {
-	case Git:
+	case ContractAuthorityGit:
 		return true
-	case Managed:
+	case ContractAuthorityManaged:
 		return true
 	default:
 		return false
@@ -2108,6 +2108,24 @@ const (
 func (e IssuedMachineCredentialKind) Valid() bool {
 	switch e {
 	case IssuedMachineCredentialKindService:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LauncherMode.
+const (
+	LauncherModeManaged LauncherMode = "managed"
+	LauncherModePinned  LauncherMode = "pinned"
+)
+
+// Valid indicates whether the value is a known member of the LauncherMode enum.
+func (e LauncherMode) Valid() bool {
+	switch e {
+	case LauncherModeManaged:
+		return true
+	case LauncherModePinned:
 		return true
 	default:
 		return false
@@ -3813,6 +3831,7 @@ const (
 	Disk         UpgradePreflightLineId = "disk"
 	Helper       UpgradePreflightLineId = "helper"
 	InTheWay     UpgradePreflightLineId = "in-the-way"
+	Launcher     UpgradePreflightLineId = "launcher"
 	ReleaseCheck UpgradePreflightLineId = "release-check"
 	RollbackSafe UpgradePreflightLineId = "rollback-safe"
 )
@@ -3829,6 +3848,8 @@ func (e UpgradePreflightLineId) Valid() bool {
 	case Helper:
 		return true
 	case InTheWay:
+		return true
+	case Launcher:
 		return true
 	case ReleaseCheck:
 		return true
@@ -3854,6 +3875,24 @@ func (e UpgradePreflightLineStatus) Valid() bool {
 	case UpgradePreflightLineStatusPass:
 		return true
 	case UpgradePreflightLineStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpgradeRequestStateRequestKind.
+const (
+	UpgradeRequestStateRequestKindRollback UpgradeRequestStateRequestKind = "rollback"
+	UpgradeRequestStateRequestKindUpgrade  UpgradeRequestStateRequestKind = "upgrade"
+)
+
+// Valid indicates whether the value is a known member of the UpgradeRequestStateRequestKind enum.
+func (e UpgradeRequestStateRequestKind) Valid() bool {
+	switch e {
+	case UpgradeRequestStateRequestKindRollback:
+		return true
+	case UpgradeRequestStateRequestKindUpgrade:
 		return true
 	default:
 		return false
@@ -4160,6 +4199,24 @@ func (e ChangeRemoteRenewalSettingsJSONBodyMode) Valid() bool {
 	case ChangeRemoteRenewalSettingsJSONBodyModeAllowed:
 		return true
 	case ChangeRemoteRenewalSettingsJSONBodyModeBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RequestInstallationUpgradeJSONBodyKind.
+const (
+	RequestInstallationUpgradeJSONBodyKindRollback RequestInstallationUpgradeJSONBodyKind = "rollback"
+	RequestInstallationUpgradeJSONBodyKindUpgrade  RequestInstallationUpgradeJSONBodyKind = "upgrade"
+)
+
+// Valid indicates whether the value is a known member of the RequestInstallationUpgradeJSONBodyKind enum.
+func (e RequestInstallationUpgradeJSONBodyKind) Valid() bool {
+	switch e {
+	case RequestInstallationUpgradeJSONBodyKindRollback:
+		return true
+	case RequestInstallationUpgradeJSONBodyKindUpgrade:
 		return true
 	default:
 		return false
@@ -6083,6 +6140,24 @@ type InstallationRelease struct {
 		Version string `json:"version"`
 	}] `json:"latest"`
 
+	// Launcher Container launcher summary for the Release tab (ADR-0076 Decision 11). Present for container images when the launcher reported status.
+	Launcher nullable.Nullable[struct {
+		Current nullable.Nullable[string] `json:"current"`
+		Floor   nullable.Nullable[string] `json:"floor"`
+
+		// Mode Container launcher release mode (ADR-0076): managed when running under the launcher in managed mode with a usable record over the private channel, pinned otherwise.
+		Mode     LauncherMode              `json:"mode"`
+		Previous nullable.Nullable[string] `json:"previous"`
+		Signed   bool                      `json:"signed"`
+		Trust    nullable.Nullable[string] `json:"trust"`
+		Undone   []string                  `json:"undone"`
+		Version  string                    `json:"version"`
+		Warnings []string                  `json:"warnings"`
+	}] `json:"launcher,omitempty"`
+
+	// LauncherMode Container launcher release mode (ADR-0076): managed when running under the launcher in managed mode with a usable record over the private channel, pinned otherwise.
+	LauncherMode *LauncherMode `json:"launcherMode,omitempty"`
+
 	// Newer Whether the last successful check found a release newer than `running`; null without one. A check's age does not expire true.
 	Newer nullable.Nullable[bool] `json:"newer"`
 
@@ -6248,6 +6323,9 @@ type IssuedOidcCredential struct {
 	// Token Returned exactly once; never retrievable again.
 	Token string `json:"token"`
 }
+
+// LauncherMode Container launcher release mode (ADR-0076): managed when running under the launcher in managed mode with a usable record over the private channel, pinned otherwise.
+type LauncherMode string
 
 // MachineCredentialRequest Another service credential for a machine identity (capability identity.credentials.issue), with the limits identity creation takes.
 type MachineCredentialRequest struct {
@@ -7873,7 +7951,7 @@ type Tier string
 type UpgradePreflightLine struct {
 	Detail string `json:"detail"`
 
-	// Id The line, in the order the tab shows them. helper (the host helper, ADR-0065 phase 2) is only on a systemd host.
+	// Id The line, in the order the tab shows them. helper (the host helper, ADR-0065 phase 2) is only on a systemd host; launcher (ADR-0076) is only in a managed container.
 	Id UpgradePreflightLineId `json:"id"`
 
 	// Remedy What to do; null when the line passes.
@@ -7882,7 +7960,7 @@ type UpgradePreflightLine struct {
 	Title  string                     `json:"title"`
 }
 
-// UpgradePreflightLineId The line, in the order the tab shows them. helper (the host helper, ADR-0065 phase 2) is only on a systemd host.
+// UpgradePreflightLineId The line, in the order the tab shows them. helper (the host helper, ADR-0065 phase 2) is only on a systemd host; launcher (ADR-0076) is only in a managed container.
 type UpgradePreflightLineId string
 
 // UpgradePreflightLineStatus defines model for UpgradePreflightLine.Status.
@@ -7896,23 +7974,33 @@ type UpgradeRequestState struct {
 	// JournalId The id of root's upgrade journal the host ran
 	JournalId nullable.Nullable[string] `json:"journalId"`
 
+	// LauncherPhase Raw container launcher operation phase (managed container mode only)
+	LauncherPhase nullable.Nullable[string] `json:"launcherPhase,omitempty"`
+
 	// NoAnswer The host has not answered for 2 minutes since the request (or since it took it)
 	NoAnswer bool `json:"noAnswer"`
 
 	// Reason The class of a refusal (disabled, expired, not-newer, prerelease, superseded, not-latest, not-rollback-safe, ends-rollback-window, undone, held, pending, maintenance, schema, no-backup-destination, unreachable), of a failure (verification, backup, error, undo) or of an undo (health); never free text.
-	Reason  nullable.Nullable[string] `json:"reason"`
-	Request nullable.Nullable[struct {
+	Reason nullable.Nullable[string] `json:"reason"`
+
+	// ReasonDetail Detailed refusal, failure or undo message from the container launcher or release fetch
+	ReasonDetail nullable.Nullable[string] `json:"reasonDetail,omitempty"`
+	Request      nullable.Nullable[struct {
 		ExpiresAt time.Time `json:"expiresAt"`
 
 		// From The release that served when it was asked for
-		From        string    `json:"from"`
-		Id          string    `json:"id"`
-		RequestedAt time.Time `json:"requestedAt"`
+		From        string                          `json:"from"`
+		Id          string                          `json:"id"`
+		Kind        *UpgradeRequestStateRequestKind `json:"kind,omitempty"`
+		RequestedAt time.Time                       `json:"requestedAt"`
 
 		// RequestedBy The Installation Admin's identity id
 		RequestedBy nullable.Nullable[string] `json:"requestedBy"`
 		Version     string                    `json:"version"`
 	}] `json:"request"`
+
+	// SnapshotArchiveId Pre-upgrade snapshot archive id associated with a launcher operation or rollback refusal
+	SnapshotArchiveId nullable.Nullable[string] `json:"snapshotArchiveId,omitempty"`
 
 	// State waiting: the host has not taken it yet. taken to checking: the host's steps. done, refused, failed (nothing changed unless reason is undo), undone (a health check failed: the previous release serves). interrupted: the host stopped mid-way and finishes or undoes it at its next start or sudo varlatch upgrade. cancelled by an admin, or expired before the host took it.
 	State UpgradeRequestStateState `json:"state"`
@@ -7921,6 +8009,9 @@ type UpgradeRequestState struct {
 	Unreadable []UpgradeRequestStateUnreadable `json:"unreadable"`
 	UpdatedAt  nullable.Nullable[time.Time]    `json:"updatedAt"`
 }
+
+// UpgradeRequestStateRequestKind defines model for UpgradeRequestState.Request.Kind.
+type UpgradeRequestStateRequestKind string
 
 // UpgradeRequestStateState waiting: the host has not taken it yet. taken to checking: the host's steps. done, refused, failed (nothing changed unless reason is undo), undone (a health check failed: the previous release serves). interrupted: the host stopped mid-way and finishes or undoes it at its next start or sudo varlatch upgrade. cancelled by an admin, or expired before the host took it.
 type UpgradeRequestStateState string
@@ -8255,10 +8346,12 @@ type ChangeRemoteRenewalSettingsJSONBodyMode string
 
 // RequestInstallationUpgradeJSONBody defines parameters for RequestInstallationUpgrade.
 type RequestInstallationUpgradeJSONBody struct {
-	RequestId string `json:"requestId"`
+	// Kind upgrade (default) or rollback (CLI-only fast-path step back in container managed mode)
+	Kind      *RequestInstallationUpgradeJSONBodyKind `json:"kind,omitempty"`
+	RequestId string                                  `json:"requestId"`
 
-	// Version The release to upgrade to
-	Version string `json:"version"`
+	// Version The release to upgrade to (required for upgrade; optional for rollback)
+	Version *string `json:"version,omitempty"`
 }
 
 // RequestInstallationUpgradeParams defines parameters for RequestInstallationUpgrade.
@@ -8266,6 +8359,9 @@ type RequestInstallationUpgradeParams struct {
 	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
 	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
+
+// RequestInstallationUpgradeJSONBodyKind defines parameters for RequestInstallationUpgrade.
+type RequestInstallationUpgradeJSONBodyKind string
 
 // ApproveApprovalJSONBody defines parameters for ApproveApproval.
 type ApproveApprovalJSONBody struct {

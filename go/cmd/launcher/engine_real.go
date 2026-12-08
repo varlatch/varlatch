@@ -409,6 +409,7 @@ func (s *realChildStarter) StartHeld(rel *RecordedRelease, floor string, expecte
 		RequireReadyChecks: requireChecks,
 		HealthPollInterval: s.paths.HealthPollInterval,
 		Log:                s.log,
+		Health:             s.health,
 		OnSandboxConfirmed: func(c sandboxConfirm) {
 			if s.health == nil {
 				return

@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/lib/upgradejournal"
@@ -67,11 +68,15 @@ type Last struct {
 	ID          string `json:"id"`
 	From        string `json:"from"`
 	Version     string `json:"version"`
+	Kind        string `json:"kind,omitempty"`
+	StagingID   string `json:"stagingId,omitempty"`
 	RequestedBy string `json:"requestedBy"`
 	RequestedAt string `json:"requestedAt"`
 	ExpiresAt   string `json:"expiresAt"`
 	// Ended is "cancelled" or "expired" when varlatchd removed it.
 	Ended string `json:"ended"`
+	// CancelRequested is true when cancel.json was written after the launcher claimed it.
+	CancelRequested bool `json:"cancelRequested,omitempty"`
 }
 
 // Service files, reads and cancels requests.
@@ -85,12 +90,29 @@ type Service struct {
 	Installation func(ctx context.Context) (string, error)
 	// Preflight is the Release tab's judgement now.
 	Preflight func(ctx context.Context) upgradecheck.Report
+	// ContainerPreflight evaluates pre-flight lines for an explicit version
+	// in container managed mode (even when release-check.json is absent).
+	ContainerPreflight func(ctx context.Context, version string) []upgradecheck.Line
+	// ContainerMode is true when varlatchd runs inside the container image.
+	// The service is active only when LauncherStatus confirms managed mode.
+	ContainerMode bool
+	// LauncherStatus returns the latest launcher-authoritative Status received
+	// over the private channel.
+	LauncherStatus func() *launcherchan.Status
+	// ReleaseSource downloads release assets under the outbound policy.
+	ReleaseSource ReleaseSource
+	// SchemaVersion is this varlatchd's schema version.
+	SchemaVersion int64
+	// Arch is the container's Linux architecture ("amd64" or "arm64").
+	Arch string
 	// Announce, when set, tells every dashboard (realtime.Hub.Announce).
 	Announce func(*realtime.Notice)
 	Now      func() time.Time
 	Log      *slog.Logger
 
 	mu sync.Mutex
+	// fetching is true while a container release download is in flight.
+	fetching bool
 	// seen is the state last acted on (Watch), announced the request whose
 	// restart was announced.
 	seen, announced string
@@ -192,12 +214,15 @@ func (s *Service) writeLast(l Last) error {
 // State is the last request and how far the host got with it, as GET
 // /v1/installation/upgrade-request answers it.
 type State struct {
-	Request   *Last
-	State     string
-	Reason    string
-	JournalID string
-	UpdatedAt string
-	NoAnswer  bool
+	Request           *Last
+	State             string
+	Reason            string
+	ReasonDetail      string
+	LauncherPhase     string
+	SnapshotArchiveID string
+	JournalID         string
+	UpdatedAt         string
+	NoAnswer          bool
 	// Unreadable are the records that are there but cannot be read
 	// (last.json, status.json, request.json): the state is what the rest
 	// says, and a new request may replace them.
@@ -216,13 +241,26 @@ func (st State) JS() jsvalue.Object {
 	}
 	var req any
 	if r := st.Request; r != nil {
-		req = jsvalue.Object{{Key: "id", Value: r.ID}, {Key: "from", Value: r.From}, {Key: "version", Value: r.Version}, {Key: "requestedBy", Value: orNil(r.RequestedBy)},
+		ro := jsvalue.Object{{Key: "id", Value: r.ID}, {Key: "from", Value: r.From}, {Key: "version", Value: r.Version}, {Key: "requestedBy", Value: orNil(r.RequestedBy)},
 			{Key: "requestedAt", Value: r.RequestedAt}, {Key: "expiresAt", Value: r.ExpiresAt}}
+		if r.Kind != "" {
+			ro = append(ro, jsvalue.Member{Key: "kind", Value: r.Kind})
+		}
+		req = ro
 	}
 	unreadable := append([]string{}, st.Unreadable...)
 	o := jsvalue.Object{{Key: "request", Value: req}, {Key: "state", Value: st.State}, {Key: "reason", Value: orNil(st.Reason)},
 		{Key: "journalId", Value: orNil(st.JournalID)}, {Key: "updatedAt", Value: orNil(st.UpdatedAt)}, {Key: "noAnswer", Value: st.NoAnswer},
 		{Key: "unreadable", Value: unreadable}}
+	if st.LauncherPhase != "" {
+		o = append(o, jsvalue.Member{Key: "launcherPhase", Value: st.LauncherPhase})
+	}
+	if st.ReasonDetail != "" {
+		o = append(o, jsvalue.Member{Key: "reasonDetail", Value: st.ReasonDetail})
+	}
+	if st.SnapshotArchiveID != "" {
+		o = append(o, jsvalue.Member{Key: "snapshotArchiveId", Value: st.SnapshotArchiveID})
+	}
 	if st.Cancelled != nil {
 		o = append(o, jsvalue.Member{Key: "cancelled", Value: *st.Cancelled})
 	}
@@ -243,6 +281,10 @@ func (st State) Final() bool {
 // says, with Unreadable naming it, as the pre-flight's helper line treats
 // helper.json.
 func (s *Service) Read(ctx context.Context) (State, error) {
+	if s.ContainerMode {
+		st, _ := s.readContainer()
+		return st, nil
+	}
 	st, _ := s.read()
 	return st, nil
 }
@@ -380,11 +422,21 @@ func Binding(installation, from, to, requestID string) auth.Binding {
 	}
 }
 
-// Request files a request for version, with requestID, by the requester,
-// consuming approvalID ("" asks for one: STEP_UP_REQUIRED). The caller has
-// checked that the requester is an Installation Admin on a dashboard
-// session.
+// Request files a forward upgrade request for version, with requestID, by the
+// requester, consuming approvalID ("" asks for one: STEP_UP_REQUIRED).
 func (s *Service) Request(ctx context.Context, req auth.Requester, version, requestID, approvalID string) (State, error) {
+	return s.RequestWithKind(ctx, req, upgraderequest.KindUpgrade, version, requestID, approvalID)
+}
+
+// RequestWithKind files a request of kind ("upgrade" or "rollback") for
+// version, with requestID, by the requester, consuming approvalID.
+func (s *Service) RequestWithKind(ctx context.Context, req auth.Requester, kind, version, requestID, approvalID string) (State, error) {
+	if s.ContainerMode {
+		return s.requestContainer(ctx, req, kind, version, requestID, approvalID)
+	}
+	if kind != "" && kind != upgraderequest.KindUpgrade {
+		return State{}, stateChanged("not-offered", "Remote rollback is available for launcher-managed container installations only")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !upgraderequest.ValidRequestID(requestID) || !release.ValidVersion(version) {
@@ -484,6 +536,9 @@ func (s *Service) takeBack(requestID string, prev *Last, lastWritten, written bo
 // Cancel removes the pending request, or finds it taken (too late), and
 // records which, by the requester.
 func (s *Service) Cancel(ctx context.Context, req auth.Requester, requestID string) (State, error) {
+	if s.ContainerMode {
+		return s.cancelContainer(ctx, req, requestID)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// A last.json that cannot be read names no request to cancel: a
@@ -576,6 +631,9 @@ func (s *Service) Watch(ctx context.Context, admit func() (leave func(), ok bool
 
 // Pass is one look of Watch.
 func (s *Service) Pass(ctx context.Context) error {
+	if s.ContainerMode {
+		return s.passContainer(ctx)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// A pending request past its expiry is removed, whether last.json names

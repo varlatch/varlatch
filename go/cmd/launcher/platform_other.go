@@ -32,6 +32,7 @@ type superviseOpts struct {
 	HealthReplyTimeout  time.Duration
 	StopGrace           time.Duration
 	Log                 *slog.Logger
+	StatusFunc          func() launcherchan.Status
 	OnStarted           func(pid int)
 	OnSandboxConfirmed  func(c sandboxConfirm)
 	OnChannelReady      func(rep launcherchan.ReadyReport)

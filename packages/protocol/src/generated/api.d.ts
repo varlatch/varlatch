@@ -3119,6 +3119,8 @@ export interface components {
                 /** @description The release that served when it was asked for */
                 from: string;
                 version: string;
+                /** @enum {string} */
+                kind?: "upgrade" | "rollback";
                 /** @description The Installation Admin's identity id */
                 requestedBy: string | null;
                 /** Format: date-time */
@@ -3143,7 +3145,18 @@ export interface components {
             unreadable: ("last.json" | "status.json" | "request.json")[];
             /** @description Only in a cancel's answer, whether it removed the request (false when the host had taken it) */
             cancelled?: boolean;
+            /** @description Raw container launcher operation phase (managed container mode only) */
+            launcherPhase?: string | null;
+            /** @description Detailed refusal, failure or undo message from the container launcher or release fetch */
+            reasonDetail?: string | null;
+            /** @description Pre-upgrade snapshot archive id associated with a launcher operation or rollback refusal */
+            snapshotArchiveId?: string | null;
         };
+        /**
+         * @description Container launcher release mode (ADR-0076): managed when running under the launcher in managed mode with a usable record over the private channel, pinned otherwise.
+         * @enum {string}
+         */
+        LauncherMode: "managed" | "pinned";
         InstallationRelease: {
             /** @description This server's version. */
             running: string;
@@ -3177,6 +3190,19 @@ export interface components {
              * @enum {string}
              */
             deployment?: "systemd" | "image";
+            launcherMode?: components["schemas"]["LauncherMode"];
+            /** @description Container launcher summary for the Release tab (ADR-0076 Decision 11). Present for container images when the launcher reported status. */
+            launcher?: null | {
+                mode: components["schemas"]["LauncherMode"];
+                version: string;
+                signed: boolean;
+                current: string | null;
+                previous: string | null;
+                floor: string | null;
+                undone: string[];
+                trust: string | null;
+                warnings: string[];
+            };
             /** @description This server's database schema version. */
             schemaVersion?: number;
             /** @description What the host's check verified of the newer release (its signed SHA256SUMS, release.json and varlatchd-image.txt), or why it could not; null when no newer release is known or the check recorded no verification of it. Display state: an upgrade verifies the release again. */
@@ -3214,10 +3240,10 @@ export interface components {
         };
         UpgradePreflightLine: {
             /**
-             * @description The line, in the order the tab shows them. helper (the host helper, ADR-0065 phase 2) is only on a systemd host.
+             * @description The line, in the order the tab shows them. helper (the host helper, ADR-0065 phase 2) is only on a systemd host; launcher (ADR-0076) is only in a managed container.
              * @enum {string}
              */
-            id: "release-check" | "backup" | "custody" | "disk" | "in-the-way" | "rollback-safe" | "helper";
+            id: "release-check" | "backup" | "custody" | "disk" | "in-the-way" | "rollback-safe" | "helper" | "launcher";
             /** @enum {string} */
             status: "pass" | "fail" | "unknown";
             title: string;
@@ -6023,8 +6049,13 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The release to upgrade to */
-                    version: string;
+                    /**
+                     * @description upgrade (default) or rollback (CLI-only fast-path step back in container managed mode)
+                     * @enum {string}
+                     */
+                    kind?: "upgrade" | "rollback";
+                    /** @description The release to upgrade to (required for upgrade; optional for rollback) */
+                    version?: string;
                     requestId: string;
                 };
             };

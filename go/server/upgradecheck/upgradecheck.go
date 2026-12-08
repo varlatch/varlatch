@@ -16,6 +16,7 @@ package upgradecheck
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,6 +42,10 @@ const (
 	// FreeMargin is the free space kept beyond the snapshot and the copy
 	// (the doctor's disk check's margin).
 	FreeMargin = 64 << 20
+	// RuntimeReleaseReserve is the space reserved on the container runtime
+	// volume for the verified release binaries (~70 MiB, ADR-0076 "Space")
+	// alongside the snapshot copy.
+	RuntimeReleaseReserve = 70 << 20
 )
 
 // Status is a line's outcome.
@@ -71,6 +76,7 @@ const (
 	LineInTheWay     = "in-the-way"
 	LineRollbackSafe = "rollback-safe"
 	LineHelper       = "helper"
+	LineLauncher     = "launcher"
 )
 
 // HeartbeatSlack is how much earlier than the release check's last attempt
@@ -104,9 +110,45 @@ type Backups struct {
 	Err error
 	// Destination is the configured backup_destination, "" for none.
 	Destination string
+	// HostedOnly is true when the configured destination is hosted-only
+	// (owner decision 11: no one-click in managed container mode).
+	HostedOnly bool
+	// ManagedDestinationErr explains why the destination cannot be used for a
+	// managed container one-click upgrade (e.g. destinations file or credentials
+	// inside the data volume).
+	ManagedDestinationErr string
 	// Last is when the newest backup of this installation was made, zero
 	// for none; Delivered when its upload completed, zero for not.
 	Last, Delivered time.Time
+}
+
+// Launcher is the container launcher's authoritative state received over the
+// private channel (ADR-0076 Decisions 2, 6, 11).
+type Launcher struct {
+	Mode         string // "managed" or "pinned"
+	Version      string
+	Signed       bool
+	SandboxOK    bool
+	SandboxABI   int
+	SandboxWhy   string
+	RuntimeOK    bool
+	RuntimeFree  *uint64
+	RuntimeWhy   string
+	RecordOK     bool
+	RecordWhy    string
+	Current      string
+	Previous     string
+	Floor        string
+	Undone       []string
+	Trust        string
+	OpActive     bool
+	OpKind       string
+	OpFrom       string
+	OpTo         string
+	OpPhase      string
+	OpBlocked    bool
+	OpBlockedWhy string
+	Warnings     []string
 }
 
 // Custody is whether each key has a Custody Attestation (ADR-0035 D9).
@@ -152,6 +194,14 @@ type Host struct {
 	KeyRotationErr     error
 	// Helper is the web upgrade's host helper (systemd only).
 	Helper Helper
+	// Launcher is the container launcher's state (container image only).
+	Launcher *Launcher
+}
+
+// IsManagedContainer reports whether h is a container installation running in
+// launcher-managed mode.
+func (h Host) IsManagedContainer() bool {
+	return h.Deployment == Image && h.Launcher != nil && h.Launcher.Mode == "managed"
 }
 
 // Input is everything Judge reads.
@@ -213,21 +263,104 @@ func Judge(in Input) Report {
 	}
 	if in.Host.Deployment == Systemd {
 		r.Lines = append(r.Lines, helperLine(in))
+	} else if in.Host.IsManagedContainer() {
+		r.Lines = append(r.Lines, launcherLine(in))
 	}
 	return r
 }
 
+// JudgeTarget evaluates the host/container pre-flight lines for an explicit
+// target version (used by `varlatch upgrade --remote <version>` and
+// `--rollback` in managed container mode even when release-check.json is
+// absent or names a different version).
+func JudgeTarget(in Input, version string) []Line {
+	lines := []Line{
+		backupLine(in),
+		custodyLine(in),
+		diskLine(in),
+		inTheWayLine(in, version, in.Target),
+	}
+	if in.Host.IsManagedContainer() {
+		lines = append(lines, launcherLine(in))
+	}
+	return lines
+}
+
 // All is whether the report offers one click: a checklist whose every line
-// passes, the helper's among them (a systemd host).
+// passes, with either the host helper (systemd) or the container launcher
+// (managed container) among them.
 func (r Report) All() bool {
-	helper := false
+	ready := false
 	for _, l := range r.Lines {
 		if l.Status != Pass {
 			return false
 		}
-		helper = helper || l.ID == LineHelper
+		ready = ready || l.ID == LineHelper || l.ID == LineLauncher
 	}
-	return helper && r.Target != nil && r.Target.Verified != nil
+	return ready && r.Target != nil && r.Target.Verified != nil
+}
+
+// Line 7 (container managed mode): the container launcher is ready in managed
+// mode with Landlock ABI 3+, runtime volume, usable record and trust root
+// (ADR-0076 Decision 11).
+func launcherLine(in Input) Line {
+	l := Line{ID: LineLauncher, Title: "The container launcher is ready in managed mode"}
+	la := in.Host.Launcher
+	if la == nil || la.Mode != "managed" {
+		l.Status = Fail
+		l.Detail = "The container launcher is not in managed mode."
+		l.Remedy = "Set releases = managed in varlatchd.conf and adopt the installation (VARLATCH_RELEASES_ADOPT=seed)"
+		return l
+	}
+	var problems, remedies []string
+	if !la.SandboxOK || la.SandboxABI < 3 {
+		why := la.SandboxWhy
+		if why == "" {
+			why = fmt.Sprintf("Landlock ABI %d (ABI 3 or later is required)", la.SandboxABI)
+		}
+		problems = append(problems, "sandbox: "+why)
+		remedies = append(remedies, "Run on Linux 6.2+ with Landlock enabled and Docker Engine 23.0+")
+	}
+	if !la.RuntimeOK {
+		why := la.RuntimeWhy
+		if why == "" {
+			why = "runtime volume not ready"
+		}
+		problems = append(problems, "runtime volume: "+why)
+		remedies = append(remedies, "Mount a writable, executable named volume at /var/lib/varlatch-runtime")
+	}
+	if !la.RecordOK {
+		why := la.RecordWhy
+		if why == "" {
+			why = "record unusable or missing"
+		}
+		problems = append(problems, "record: "+why)
+		remedies = append(remedies, "Inspect `docker exec <container> launcher status` and /var/lib/varlatch-runtime/record.json")
+	}
+	trust := la.Trust
+	if trust == "" {
+		trust = "built-in root"
+	}
+	if len(problems) > 0 {
+		l.Status = Fail
+		l.Detail = "Mode managed (" + strings.Join(problems, "; ") + "); trust " + trust + "."
+		l.Remedy = strings.Join(remedies, "; ")
+		return l
+	}
+	ver := la.Version
+	if ver == "" {
+		ver = "unknown"
+	}
+	recPart := "record current " + la.Current
+	if la.Floor != "" {
+		recPart += " (floor " + la.Floor + ")"
+	}
+	l.Status = Pass
+	l.Detail = fmt.Sprintf("Mode managed (launcher %s), Landlock ABI %d active, runtime volume ready, %s, trust %s.", ver, la.SandboxABI, recPart, trust)
+	if len(la.Warnings) > 0 {
+		l.Detail += " Warning: " + strings.Join(la.Warnings, "; ") + "."
+	}
+	return l
 }
 
 // Line 7: the host helper is installed, accepts requests, could take the
@@ -329,7 +462,11 @@ func checkLine(in Input, newer string, target *release.Target) Line {
 	schedule := "Schedule it on the host: install the release check's timer and service units, or its cron line, from Upgrading (Scheduling the release check), then run " +
 		command(in.Host.Deployment, "varlatch upgrade --check") + " once"
 	if in.Host.Deployment == Image {
-		schedule = "Schedule " + command(Image, "varlatch upgrade --check") + " on the Docker host (a timer or a cron line, Upgrading: Scheduling the release check), then run it once"
+		if in.Host.IsManagedContainer() {
+			schedule = "In managed mode varlatchd runs the release check daily; to run it immediately, run " + command(Image, "varlatch upgrade --check")
+		} else {
+			schedule = "Schedule " + command(Image, "varlatch upgrade --check") + " on the Docker host (a timer or a cron line, Upgrading: Scheduling the release check), then run it once"
+		}
 	}
 	attempt, ok := time.Time{}, false
 	if in.Check != nil {
@@ -375,7 +512,17 @@ func backupLine(in Input) Line {
 	switch {
 	case b.Destination == "":
 		l.Status, l.Detail = Fail, "No backup destination is configured (backup_destination)."
-		l.Remedy = "Configure one, your own S3-compatible bucket or B2 (Backup and recovery: S3-compatible destinations), then restart varlatchd and run " + run
+		if in.Host.IsManagedContainer() {
+			l.Remedy = "One-click upgrades require an S3-compatible destination on the read-only configuration mount (guided path only without one). Configure backup_destinations_file and restart, then run " + run
+		} else {
+			l.Remedy = "Configure one, your own S3-compatible bucket or B2 (Backup and recovery: S3-compatible destinations), then restart varlatchd and run " + run
+		}
+	case in.Host.IsManagedContainer() && b.HostedOnly:
+		l.Status, l.Detail = Fail, "Backup destination "+b.Destination+" is hosted-only: it cannot be verified offline during a managed upgrade."
+		l.Remedy = "Hosted-only destinations use the guided upgrade path (or configure an S3-compatible destination on the read-only configuration mount)"
+	case in.Host.IsManagedContainer() && b.ManagedDestinationErr != "":
+		l.Status, l.Detail = Fail, b.ManagedDestinationErr
+		l.Remedy = "Mount backup_destinations_file and its write credentials file on the read-only configuration mount (/etc/varlatch), outside /var/lib/varlatch, or use the guided upgrade path"
 	case b.Err != nil:
 		l.Status, l.Detail = Unknown, "The backup status cannot be read: "+b.Err.Error()+"."
 	case b.Last.IsZero():
@@ -438,9 +585,27 @@ func diskLine(in Input) Line {
 		return l
 	}
 	need := 2*uint64(k.Database) + FreeMargin
-	l.Detail = fmt.Sprintf("%s free; the database is %s, and an upgrade needs about twice that (the snapshot and the copy, plus %s).", size(k.Free), size(uint64(k.Database)), size(FreeMargin))
+	l.Detail = fmt.Sprintf("%s free on data volume; the database is %s, and an upgrade needs about twice that (the snapshot and the copy, plus %s).", size(k.Free), size(uint64(k.Database)), size(FreeMargin))
+	if !in.Host.IsManagedContainer() {
+		l.Detail = fmt.Sprintf("%s free; the database is %s, and an upgrade needs about twice that (the snapshot and the copy, plus %s).", size(k.Free), size(uint64(k.Database)), size(FreeMargin))
+	}
+	var remedies []string
 	if k.Free < need {
-		l.Status, l.Remedy = Fail, "Free space on the data directory's filesystem, or grow it"
+		remedies = append(remedies, "Free space on the data directory's filesystem, or grow it")
+	}
+	if in.Host.IsManagedContainer() && in.Host.Launcher != nil {
+		if rf := in.Host.Launcher.RuntimeFree; rf != nil {
+			rtNeed := uint64(k.Database) + RuntimeReleaseReserve
+			l.Detail += fmt.Sprintf(" Runtime volume: %s free (needs %s for the release and snapshot copy).", size(*rf), size(rtNeed))
+			if *rf < rtNeed {
+				remedies = append(remedies, "Free space on the runtime volume (/var/lib/varlatch-runtime), or grow it")
+			}
+		} else {
+			l.Detail += " Runtime volume free space is unknown."
+		}
+	}
+	if len(remedies) > 0 {
+		l.Status, l.Remedy = Fail, strings.Join(remedies, "; ")
 		return l
 	}
 	l.Status = Pass
@@ -490,6 +655,32 @@ func inTheWayLine(in Input, newer string, target *release.Target) Line {
 		}
 		details = append(details, what+": an undone version is not offered again from the web.")
 		remedies = append(remedies, "Read why (sudo cat /etc/varlatch/upgrade.json); once it is put right, upgrade by hand: sudo varlatch upgrade "+newer+", which writes a new journal and clears this")
+	}
+	if h.IsManagedContainer() && h.Launcher != nil {
+		la := h.Launcher
+		if la.OpActive {
+			what := la.OpKind
+			if what == "" {
+				what = "operation"
+			}
+			if la.OpBlocked {
+				details = append(details, fmt.Sprintf("A launcher %s (%s -> %s) is blocked: %s.", what, la.OpFrom, la.OpTo, la.OpBlockedWhy))
+				remedies = append(remedies, "Inspect `docker exec <container> launcher status` and fix what blocks recovery")
+			} else {
+				details = append(details, fmt.Sprintf("A launcher %s (%s -> %s) is in progress (phase %s).", what, la.OpFrom, la.OpTo, la.OpPhase))
+				remedies = append(remedies, "Wait for the current launcher operation to finish")
+			}
+		}
+		if newer != "" && slices.Contains(la.Undone, newer) {
+			details = append(details, "The launcher undid an upgrade to "+newer+": an undone version is not offered again until cleared or a newer release is out.")
+			remedies = append(remedies, "Inspect why (`docker exec <container> launcher status`); once put right, run `docker exec <container> launcher clear-undone "+newer+"`, or wait for a newer release")
+		}
+		if newer != "" && la.Floor != "" {
+			if cmp, ok := release.CompareVersions(newer, la.Floor); ok && cmp < 0 {
+				details = append(details, fmt.Sprintf("%s is below the launcher security floor %s.", newer, la.Floor))
+				remedies = append(remedies, "Upgrade to a release at or above "+la.Floor)
+			}
+		}
 	}
 	if h.RestoreHeld {
 		details = append(details, "This installation was restored from an archive and is held.")
@@ -555,10 +746,18 @@ func rollbackLine(in Input, newer string, target *release.Target) Line {
 		l.Remedy = "Upgrade one release at a time, oldest first: each step is rollback-safe where its release declares it"
 	case !v.RollbackSafe:
 		l.Status, l.Detail = Fail, newer+" does not declare itself rollback-safe for "+in.Running+": going back means restoring the pre-upgrade snapshot, which loses every change made after it."
-		l.Remedy = "Read the release notes, and upgrade from the host, which asks you to confirm it"
+		if in.Host.IsManagedContainer() {
+			l.Remedy = "Irreversible upgrades are not offered for one-click in this release; read the release notes and follow the guided procedure below"
+		} else {
+			l.Remedy = "Read the release notes, and upgrade from the host, which asks you to confirm it"
+		}
 	default:
 		l.Status, l.Detail = Fail, fmt.Sprintf("Once upgraded, the database needs a varlatchd of schema %d or later, which %s (schema %d) is not: going back means restoring the pre-upgrade snapshot.", v.CompatibleFrom, in.Running, in.Host.Schema)
-		l.Remedy = "Read the release notes, and upgrade from the host, which asks you to confirm it"
+		if in.Host.IsManagedContainer() {
+			l.Remedy = "Irreversible upgrades are not offered for one-click in this release; read the release notes and follow the guided procedure below"
+		} else {
+			l.Remedy = "Read the release notes, and upgrade from the host, which asks you to confirm it"
+		}
 	}
 	return l
 }

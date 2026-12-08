@@ -258,6 +258,7 @@ type superviseOpts struct {
 	HealthReplyTimeout  time.Duration
 	StopGrace           time.Duration
 	Log                 *slog.Logger
+	StatusFunc          func() launcherchan.Status
 	OnStarted           func(pid int)
 	OnSandboxConfirmed  func(c sandboxConfirm)
 	OnChannelReady      func(rep launcherchan.ReadyReport)
@@ -777,9 +778,15 @@ func drivePrivateChannel(conn net.Conn, writeMu *sync.Mutex, opts superviseOpts,
 	}
 
 	// Normal (non-operation) start: send open as soon as the report is good.
+	var openStatus *launcherchan.Status
+	if opts.StatusFunc != nil {
+		snap := opts.StatusFunc()
+		openStatus = &snap
+	}
 	err := writeMsg(launcherchan.Message{
 		ProtocolVersion: launcherchan.ProtocolVersion,
 		Type:            launcherchan.TypeOpen,
+		Status:          openStatus,
 	}, 5*time.Second)
 	if err != nil {
 		if opts.RequireChannel {

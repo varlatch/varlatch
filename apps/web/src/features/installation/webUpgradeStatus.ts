@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { InstallationRelease, UpgradeRequestState } from "@varlatch/protocol";
-import { verifiedTarget } from "./releaseStatus";
+import { isManagedContainer, verifiedTarget } from "./releaseStatus";
 
 /**
  * The one-click upgrade on a systemd host (ADR-0065 phase 2, capability
@@ -16,8 +16,15 @@ export const DOCS_WEB_UPGRADE_URL = "https://docs.varlatch.com/operations/upgrad
 export function oneClickVersion(r: InstallationRelease): string | null {
   const target = verifiedTarget(r);
   const lines = r.preflight;
-  if (r.deployment !== "systemd" || !r.newer || !target || !lines || lines.length === 0) return null;
-  if (!lines.some((l) => l.id === "helper") || lines.some((l) => l.status !== "pass")) return null;
+  if (!r.newer || !target || !lines || lines.length === 0) return null;
+  if (r.deployment === "systemd") {
+    if (!lines.some((l) => l.id === "helper")) return null;
+  } else if (isManagedContainer(r)) {
+    if (!lines.some((l) => l.id === "launcher")) return null;
+  } else {
+    return null;
+  }
+  if (lines.some((l) => l.status !== "pass")) return null;
   if (r.latest?.version !== target.version || r.rollbackSafe !== true) return null;
   return target.version;
 }
@@ -115,9 +122,144 @@ const FAILED: Record<string, string> = {
   undo: "A health check failed and the undo did not complete. Run sudo varlatch upgrade on the host, which says what is left and goes on with it.",
 };
 
+/** The steps the tab shows while the container launcher works (ADR-0076 Decision 7), in order. */
+export const LAUNCHER_STEPS: { phases: string[]; states: State[]; label: string }[] = [
+  { phases: [], states: ["waiting"], label: "Waiting for the launcher" },
+  { phases: ["claimed"], states: ["taken", "verifying"], label: "Verifying the release signature and hashes" },
+  { phases: ["verified"], states: ["backing-up"], label: "Backing up off-host before stopping Varlatch" },
+  {
+    phases: ["stopping", "stopped", "backed-up", "copied", "kept", "swap-intent", "swapped"],
+    states: ["restarting"],
+    label: "Snapshotting, swapping, and starting the new release",
+  },
+  {
+    phases: ["held", "committed", "undoing", "putting-back", "put-back", "undo-held", "undo-blocked"],
+    states: ["checking"],
+    label: "Checking the new release's health",
+  },
+  { phases: [], states: ["done"], label: "Done" },
+];
+
+/** The index of the step a container launcher request is at; -1 for none. */
+export function launcherStepOf(st: UpgradeRequestState): number {
+  if (st.launcherPhase) {
+    const byPhase = LAUNCHER_STEPS.findIndex((s) => s.phases.includes(st.launcherPhase!));
+    if (byPhase >= 0) return byPhase;
+  }
+  return LAUNCHER_STEPS.findIndex((s) => s.states.includes(st.state));
+}
+
+/** The step a container launcher request that failed or was refused ended at; -1 for none. */
+export function launcherFailedStep(st: UpgradeRequestState): number {
+  switch (st.state) {
+    case "refused":
+      return st.reason === "disabled" || st.reason === "expired" ? 0 : 1;
+    case "failed":
+      return st.reason === "backup" ? 2 : st.reason === "undo" ? 4 : 1;
+    case "undone":
+      return 4;
+  }
+  return -1;
+}
+
+const LAUNCHER_CANCELLABLE_PHASES = new Set(["claimed", "verified"]);
+
+/** Whether the Cancel button is shown for this request. */
+export function canCancelRequest(st: UpgradeRequestState, isManaged: boolean): boolean {
+  if (isOver(st.state)) return false;
+  if (!isManaged) return st.state === "waiting";
+  if (st.state === "waiting") return true;
+  if (st.launcherPhase) return LAUNCHER_CANCELLABLE_PHASES.has(st.launcherPhase);
+  return st.state === "taken" || st.state === "verifying" || st.state === "backing-up";
+}
+
+/** Human-readable label for a raw launcher operation phase (go/cmd/launcher/record.go). */
+export function launcherPhaseLabel(phase: string): string {
+  switch (phase) {
+    case "claimed":
+      return "Claimed request; verifying signature and hashes";
+    case "verified":
+      return "Release verified; taking pre-flight backup";
+    case "stopping":
+      return "Stopping current server";
+    case "stopped":
+      return "Server stopped; taking offline snapshot";
+    case "backed-up":
+      return "Offline snapshot verified";
+    case "copied":
+      return "Migrating database copy";
+    case "kept":
+      return "Setting aside previous database";
+    case "swap-intent":
+      return "Preparing release swap";
+    case "swapped":
+      return "Active release swapped; starting new release";
+    case "held":
+      return "Verifying new release health";
+    case "committed":
+      return "Committing upgrade";
+    case "undoing":
+      return "Undoing upgrade";
+    case "putting-back":
+      return "Restoring previous database";
+    case "put-back":
+      return "Previous database restored";
+    case "undo-held":
+      return "Verifying previous release health";
+    case "undo-blocked":
+      return "Undo blocked; inspect launcher status";
+    default:
+      return phase;
+  }
+}
+
 /** The outcome of a request that is over, in words, with its tone; null while it runs. */
-export function outcomeText(st: UpgradeRequestState, tooLate = false): { tone: "ok" | "warn" | "danger" | "neutral"; text: string } | null {
+export function outcomeText(st: UpgradeRequestState, tooLate = false, isManaged = false): { tone: "ok" | "warn" | "danger" | "neutral"; text: string } | null {
   const v = st.request?.version ?? "the release";
+  if (isManaged) {
+    const detail = st.reasonDetail ? `: ${st.reasonDetail}` : "";
+    const snap = st.snapshotArchiveId ? ` Snapshot archive: ${st.snapshotArchiveId}.` : "";
+    if (tooLate && !isOver(st.state)) {
+      return { tone: "warn", text: "Too late to cancel: the launcher has already begun stopping Varlatch. It finishes or undoes automatically." };
+    }
+    switch (st.state) {
+      case "done":
+        return {
+          tone: "ok",
+          text:
+            st.request?.kind === "rollback"
+              ? `Rolled back to ${v}. The audit log records it as installation.upgraded.${snap}`
+              : `Upgraded to ${v}. The audit log records it as installation.upgraded.${snap}`,
+        };
+      case "refused":
+        return {
+          tone: "warn",
+          text: `The launcher refused: ${st.reasonDetail ?? REFUSED[st.reason ?? ""] ?? "see the container logs"}. Nothing was changed.`,
+        };
+      case "failed":
+        return {
+          tone: "danger",
+          text: st.reasonDetail
+            ? `The upgrade failed (${st.reasonDetail}). Run docker exec <container> launcher status for details.${snap}`
+            : (FAILED[st.reason ?? ""] ?? "The container launcher stopped before anything changed. Run docker exec <container> launcher status for details."),
+        };
+      case "undone":
+        return {
+          tone: "danger",
+          text: `The launcher undid the upgrade to ${v}${detail}. ${st.request?.from ?? "The previous release"} serves again.${snap} ${v} is recorded as undone and is not offered again.`,
+        };
+      case "interrupted":
+        return {
+          tone: "danger",
+          text: `The upgrade was interrupted${detail}. The launcher finishes or undoes it automatically on start; inspect docker exec <container> launcher status.${snap}`,
+        };
+      case "cancelled":
+        return { tone: "neutral", text: "Cancelled before the launcher stopped Varlatch. Nothing was changed." };
+      case "expired":
+        return { tone: "warn", text: "The launcher did not claim the request within 10 minutes, so it expired. Nothing was changed." };
+    }
+    return null;
+  }
   if (tooLate && !isOver(st.state)) {
     return { tone: "warn", text: "Too late to cancel: the host has taken this request. It goes on, or refuses, as the steps below show." };
   }

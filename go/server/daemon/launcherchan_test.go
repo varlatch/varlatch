@@ -6,6 +6,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -468,4 +470,120 @@ func TestLauncherChannelRecordsUpgradedAuditEvent(t *testing.T) {
 			t.Errorf("audit event[%q] = %v, want %v", k, events[0][k], v)
 		}
 	}
+}
+
+// Mode awareness (ADR-0076): varlatchd trusts ONLY the private launcher channel
+// for managed mode, never a forged launcher-status.json in the data volume or
+// the VARLATCH_IMAGE env var alone.
+func TestLauncherModeAwarenessPrivateChannelOnly(t *testing.T) {
+	shortDir, err := os.MkdirTemp("/tmp", "vl-mode-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortDir) })
+	t.Setenv("TMPDIR", shortDir)
+	t.Setenv("VARLATCH_IMAGE", "varlatchd")
+
+	in := newInstall(t, "backup_interval = off\n")
+
+	// Forge a managed launcher-status.json on the data volume.
+	forged, _ := json.Marshal(launcherchan.Status{
+		Mode:   "managed",
+		Record: &launcherchan.RecordSummary{Present: true, Usable: true, Current: buildinfo.Version},
+	})
+	if err := os.WriteFile(filepath.Join(in.data, launcherchan.StatusFile), forged, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	readMetaCaps := func(t *testing.T, base string) []string {
+		t.Helper()
+		resp, err := http.Get(base + "/v1/meta")
+		if err != nil {
+			t.Fatalf("GET /v1/meta: %v", err)
+		}
+		defer resp.Body.Close()
+		var doc struct {
+			Capabilities []string `json:"capabilities"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+			t.Fatalf("decode /v1/meta: %v", err)
+		}
+		return doc.Capabilities
+	}
+
+	// Case 1: pinned channel status (ignoring forged file on data volume).
+	launcherEnd, serverEnd := net.Pipe()
+	t.Cleanup(func() { _ = launcherEnd.Close(); _ = serverEnd.Close() })
+	r := &running{signals: make(chan os.Signal, 1), done: make(chan int, 1), exited: make(chan struct{}), stderr: &syncBuffer{}}
+	readyAddr := make(chan string, 1)
+	go func() {
+		defer close(r.exited)
+		r.done <- serve(Options{
+			ConfigPath: in.conf,
+			Stderr:     r.stderr,
+			Signals:    r.signals,
+			Ready:      func(a net.Addr) { readyAddr <- a.String() },
+		}, &hooks{launcherConn: serverEnd})
+	}()
+	r.stopOnCleanup(t)
+
+	_ = launcherEnd.SetDeadline(time.Now().Add(15 * time.Second))
+	if msg, err := launcherchan.ReadMessage(launcherEnd); err != nil || msg.Type != launcherchan.TypeReady {
+		t.Fatalf("read ready: msg=%+v err=%v", msg, err)
+	}
+	if err := launcherchan.WriteMessage(launcherEnd, launcherchan.Message{
+		ProtocolVersion: launcherchan.ProtocolVersion,
+		Type:            launcherchan.TypeOpen,
+		Status:          &launcherchan.Status{Mode: "pinned", Signed: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	addr := <-readyAddr
+	base := "http://" + addr
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if resp, err := http.Get(base + "/readyz"); err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("/readyz never became 200")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if caps := readMetaCaps(t, base); slices.Contains(caps, "installation.upgrade") {
+		t.Fatalf("forged launcher-status.json enabled installation.upgrade in pinned mode: %v", caps)
+	}
+
+	// Now push authoritative managed status with usable record over the private channel.
+	if err := launcherchan.WriteMessage(launcherEnd, launcherchan.Message{
+		ProtocolVersion: launcherchan.ProtocolVersion,
+		Type:            launcherchan.TypeStatus,
+		Status: &launcherchan.Status{
+			Mode:   "managed",
+			Signed: true,
+			Record: &launcherchan.RecordSummary{Present: true, Usable: true, Current: buildinfo.Version},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		if caps := readMetaCaps(t, base); slices.Contains(caps, "installation.upgrade") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("installation.upgrade not enabled after authoritative managed TypeStatus")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	_ = launcherchan.WriteMessage(launcherEnd, launcherchan.Message{
+		ProtocolVersion: launcherchan.ProtocolVersion,
+		Type:            launcherchan.TypeStop,
+	})
+	_, _ = launcherchan.ReadMessage(launcherEnd)
+	<-r.done
 }

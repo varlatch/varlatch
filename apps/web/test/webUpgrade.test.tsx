@@ -398,3 +398,142 @@ describe("every dashboard's restart notice", () => {
     stream.stop();
   });
 });
+
+const MANAGED_IDS = ["release-check", "backup", "custody", "disk", "in-the-way", "rollback-safe", "launcher"] as const;
+
+const managedRelease = (
+  over: {
+    launcherMode?: "managed" | "pinned";
+    lines?: Line[];
+    rollbackSafe?: boolean;
+    previous?: string;
+    undone?: string[];
+    newer?: boolean;
+  } = {},
+): InstallationRelease => {
+  const mode = over.launcherMode ?? "managed";
+  const base = ready({
+    deployment: "image",
+    previous: over.previous ?? "0.51.0",
+    lines: over.lines ?? MANAGED_IDS.map(pass),
+  });
+  return {
+    ...base,
+    newer: over.newer ?? true,
+    rollbackSafe: over.rollbackSafe ?? (over.previous ?? "0.51.0") === "0.51.0",
+    launcherMode: mode,
+    launcher: {
+      mode,
+      version: "0.51.0",
+      signed: true,
+      current: "0.51.0",
+      previous: "0.50.0",
+      floor: "0.49.0",
+      undone: over.undone ?? [],
+      trust: "built-in root",
+      warnings: [],
+    },
+  };
+};
+
+describe("container launcher Release tab states (ADR-0076)", () => {
+  it("managed: shows managed mode, launcher pre-flight, Upgrade button, CLI remote guide, and daily check note", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    const r = managedRelease();
+    expect(oneClickVersion(r)).toBe("0.52.0");
+    await showTab(r);
+    expect(one("release-deployment")).toBe("Container, managed by the launcher.");
+    expect(all("preflight-launcher")).toHaveLength(1);
+    expect(one("web-upgrade-button")).toBe("Upgrade to 0.52.0");
+    expect(one("release-guide-remote")).toContain("varlatch upgrade --remote 0.52.0");
+    expect(one("release-check-how")).toContain("checks GitHub daily in managed mode");
+    expect(all("release-adopt-managed")).toHaveLength(0);
+  });
+
+  it("pinned: shows pinned mode and adoption guide with no Upgrade button", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    const r = managedRelease({ launcherMode: "pinned" });
+    expect(oneClickVersion(r)).toBeNull();
+    await showTab(r);
+    expect(one("release-deployment")).toBe("Container, pinned image.");
+    expect(all("web-upgrade-button")).toHaveLength(0);
+    expect(one("release-adopt-managed")).toContain("VARLATCH_RELEASES_ADOPT=seed");
+    expect(one("release-adopt-managed")).toContain("/var/lib/varlatch-runtime");
+  });
+
+  it("no destination: refuses one-click and shows the guided backup path", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    const lines = MANAGED_IDS.map((id) =>
+      id === "backup"
+        ? { id, status: "fail" as const, title: "Backup destination", detail: "No off-host backup destination configured.", remedy: "Configure backup_destinations_file" }
+        : pass(id),
+    );
+    const r = managedRelease({ lines });
+    expect(oneClickVersion(r)).toBeNull();
+    await showTab(r);
+    expect(all("web-upgrade-button")).toHaveLength(0);
+    expect(one("release-backup-guided")).toContain("backup_destinations_file");
+    expect(all("release-guide-docker")).toHaveLength(1);
+  });
+
+  it("irreversible: refuses one-click and explains why", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    const lines = MANAGED_IDS.map((id) =>
+      id === "rollback-safe"
+        ? { id, status: "fail" as const, title: "Rollback-safe", detail: "0.52.0 requires restoring a snapshot to roll back.", remedy: "Upgrade one release at a time" }
+        : pass(id),
+    );
+    const r = managedRelease({ rollbackSafe: false, lines });
+    expect(oneClickVersion(r)).toBeNull();
+    await showTab(r);
+    expect(all("web-upgrade-button")).toHaveLength(0);
+    expect(one("release-irreversible")).toContain("not rollback-safe");
+  });
+
+  it("in progress: shows launcher phase progress and allows cancel before stopping, hides cancel at stopping", async () => {
+    fake.api = {
+      getUpgradeRequest: async () =>
+        state({
+          state: "backing-up",
+          launcherPhase: "verified",
+          updatedAt: ago(5_000),
+        }),
+    };
+    await showTab(managedRelease());
+    expect(one("web-upgrade-launcher-phase")).toContain("verified");
+    expect(all("web-upgrade-cancel")).toHaveLength(1);
+    expect(all("web-upgrade-step-2")[0]!.props["data-done"]).toBe(false);
+
+    await act(async () => root?.unmount());
+    fake.api = {
+      getUpgradeRequest: async () =>
+        state({
+          state: "restarting",
+          launcherPhase: "stopping",
+          updatedAt: ago(2_000),
+        }),
+    };
+    await showTab(managedRelease());
+    expect(one("web-upgrade-launcher-phase")).toContain("stopping");
+    expect(all("web-upgrade-cancel")).toHaveLength(0);
+  });
+
+  it("undone: shows undone outcome with reasonDetail, snapshot id, undone versions list, and no button", async () => {
+    fake.api = {
+      getUpgradeRequest: async () =>
+        state({
+          state: "undone",
+          reason: "health",
+          reasonDetail: "new child failed /healthz",
+          snapshotArchiveId: "arc_snap_42",
+          updatedAt: ago(30_000),
+        }),
+    };
+    const r = managedRelease({ undone: ["0.52.0"] });
+    await showTab(r);
+    expect(one("release-undone-versions")).toContain("0.52.0");
+    expect(one("web-upgrade-outcome")).toContain("new child failed /healthz");
+    expect(one("web-upgrade-outcome")).toContain("arc_snap_42");
+    expect(all("web-upgrade-button")).toHaveLength(0);
+  });
+});

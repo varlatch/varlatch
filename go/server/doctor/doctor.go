@@ -310,10 +310,20 @@ func Run(ctx context.Context, in Inputs) Report {
 	add(kekRotation(in))
 	add(Check{ID: "realtime.browser", Title: "Live updates reach browsers", Status: Unknown, Class: Mandatory,
 		Detail: "only a browser sees whether live updates reach it: open the dashboard and watch a change arrive"})
-	add(latestRelease(in))
+	var launcherSt *launcherchan.Status
+	var launcherStErr error
 	if keyenv.InImage() {
+		launcherSt, launcherStErr = launcherchan.ReadStatusFile(in.Config.DataDir)
+	}
+	add(latestRelease(in, launcherSt))
+	if keyenv.InImage() {
+		add(launcherMode(in, launcherSt, launcherStErr))
 		add(launcherVersion(ctx, in))
-		add(launcherSandbox(in))
+		add(launcherSandbox(in, launcherSt, launcherStErr))
+		add(launcherRuntime(in, launcherSt, launcherStErr))
+		add(launcherReleases(in, launcherSt, launcherStErr))
+		add(launcherOperation(in, launcherSt, launcherStErr))
+		add(launcherTrust(in, launcherSt, launcherStErr))
 	}
 	// What a CA, a network error or a file said may name a URL: never its
 	// user name and password.
@@ -338,13 +348,18 @@ const releaseCheckMaxAge = 14 * 24 * time.Hour
 // the host's `varlatch upgrade --check` recorded in the data directory; it
 // contacts nobody. A known newer release fails it however old the check;
 // "none newer" passes only while the check is recent.
-func latestRelease(in Inputs) Check {
+func latestRelease(in Inputs, launcherSt *launcherchan.Status) Check {
 	c := Check{ID: "release.latest", Title: "Newer release check", Status: Unknown, Class: Advisory,
 		Remedy: "Run sudo varlatch upgrade --check, and schedule it (a systemd timer or cron)"}
 	upgradeBy := "Upgrade with sudo varlatch upgrade"
 	if keyenv.InImage() {
-		c.Remedy = "Run varlatch upgrade --check in the container, and schedule it on the host"
-		upgradeBy = "Deploy the new release's image, by its digest"
+		if launcherSt != nil && launcherSt.Mode == "managed" {
+			c.Remedy = "varlatchd checks for a newer release daily in managed mode; run varlatch upgrade --check in the container to check now"
+			upgradeBy = "Upgrade from the web app (Installation settings, Release) or with varlatch upgrade --remote"
+		} else {
+			c.Remedy = "Run varlatch upgrade --check in the container, and schedule it on the host"
+			upgradeBy = "Deploy the new release's image, by its digest"
+		}
 	}
 	rc, err := release.ReadReleaseCheck(in.Config.DataDir)
 	switch {
@@ -392,6 +407,8 @@ func latestRelease(in Inputs) Check {
 const (
 	launcherBinaryPath = "/opt/varlatch/launcher"
 	launcherSeedDir    = "/opt/varlatch/seed"
+	launcherRuntimeDir = "/var/lib/varlatch-runtime"
+	launcherMinFree    = 70 << 20
 )
 
 func readLauncherInfo(ctx context.Context) (LauncherInfo, error) {
@@ -451,17 +468,74 @@ func launcherVersion(ctx context.Context, in Inputs) Check {
 	return c
 }
 
-// launcherSandbox reads launcher-status.json from the data directory for an
-// advisory launcher.sandbox check (ADR-0076 Decision 11).
-func launcherSandbox(in Inputs) Check {
-	c := Check{ID: "launcher.sandbox", Title: "Container launcher sandbox", Status: Unknown, Class: Advisory}
-	st, err := launcherchan.ReadStatusFile(in.Config.DataDir)
-	if err != nil {
-		c.Detail = fmt.Sprintf("%s could not be read (%s)", launcherchan.StatusFile, oneLine(err.Error()))
-		return c
+func launcherStatusMissing(c Check, dataDir string, st *launcherchan.Status, stErr error) (Check, bool) {
+	if stErr != nil {
+		c.Detail = fmt.Sprintf("%s could not be read (%s)", launcherchan.StatusFile, oneLine(stErr.Error()))
+		return c, true
 	}
 	if st == nil {
-		c.Detail = fmt.Sprintf("%s is not present in %s", launcherchan.StatusFile, in.Config.DataDir)
+		c.Detail = fmt.Sprintf("%s is not present in %s", launcherchan.StatusFile, dataDir)
+		return c, true
+	}
+	return c, false
+}
+
+// launcherMode reports the container launcher's mode (managed or pinned),
+// any startup refusal, and any advisory warnings (ADR-0076 Decision 11).
+func launcherMode(in Inputs, st *launcherchan.Status, stErr error) Check {
+	c := Check{ID: "launcher.mode", Title: "Container launcher mode", Status: Unknown, Class: Advisory}
+	if c, missing := launcherStatusMissing(c, in.Config.DataDir, st, stErr); missing {
+		return c
+	}
+	if st.Mode == "" {
+		c.Detail = "the container launcher reported no mode"
+		return c
+	}
+	if st.Refusal != nil {
+		c.Status = Fail
+		reason := oneLine(st.Refusal.Reason)
+		if st.Refusal.Code != "" {
+			c.Detail = fmt.Sprintf("mode %s; refused (%s: %s)", st.Mode, st.Refusal.Code, reason)
+		} else {
+			c.Detail = fmt.Sprintf("mode %s; refused (%s)", st.Mode, reason)
+		}
+		if st.Refusal.Remedy != "" {
+			c.Remedy = oneLine(st.Refusal.Remedy)
+		} else {
+			c.Remedy = "Run docker exec <container> launcher status for details"
+		}
+		return c
+	}
+	if len(st.Warnings) > 0 {
+		c.Status = Fail
+		parts := make([]string, 0, len(st.Warnings))
+		for _, w := range st.Warnings {
+			parts = append(parts, oneLine(w))
+		}
+		c.Detail = fmt.Sprintf("mode %s; warnings: %s", st.Mode, strings.Join(parts, "; "))
+		c.Remedy = "Resolve the launcher warnings (for example remove VARLATCH_RELEASES_ADOPT after adoption)"
+		return c
+	}
+	c.Status = Pass
+	switch st.Mode {
+	case "managed":
+		c.Detail = "managed (in-container upgrades enabled)"
+	case "pinned":
+		c.Detail = "pinned (upgrades deploy a new image by digest)"
+	default:
+		c.Detail = st.Mode
+	}
+	if st.SeedNotice != "" {
+		c.Detail += "; " + oneLine(st.SeedNotice)
+	}
+	return c
+}
+
+// launcherSandbox reads launcher-status.json from the data directory for an
+// advisory launcher.sandbox check (ADR-0076 Decision 11).
+func launcherSandbox(in Inputs, st *launcherchan.Status, stErr error) Check {
+	c := Check{ID: "launcher.sandbox", Title: "Container launcher sandbox", Status: Unknown, Class: Advisory}
+	if c, missing := launcherStatusMissing(c, in.Config.DataDir, st, stErr); missing {
 		return c
 	}
 	if st.Sandbox.Active {
@@ -482,6 +556,228 @@ func launcherSandbox(in Inputs) Check {
 	}
 	c.Detail = fmt.Sprintf("Landlock sandbox inactive (%s)", oneLine(reason))
 	c.Remedy = "Enable Landlock (Linux 6.2+ with landlock LSM and Docker Engine 23.0+) to protect the runtime volume and use managed mode"
+	return c
+}
+
+// launcherRuntime reports the /var/lib/varlatch-runtime volume's mount,
+// separateness, writability, executability and free space (ADR-0076 Decision 11).
+func launcherRuntime(in Inputs, st *launcherchan.Status, stErr error) Check {
+	c := Check{ID: "launcher.runtime", Title: "Container runtime volume", Status: Unknown, Class: Advisory}
+	if c, missing := launcherStatusMissing(c, in.Config.DataDir, st, stErr); missing {
+		return c
+	}
+	rt := st.Runtime
+	if st.Mode == "pinned" && !rt.Mounted {
+		c.Status = Pass
+		c.Detail = "not mounted (not required in pinned mode)"
+		return c
+	}
+	var free uint64
+	freeKnown := false
+	if rt.FreeBytes != nil {
+		free = *rt.FreeBytes
+		freeKnown = true
+	} else if rt.Mounted {
+		if b, err := in.Free(launcherRuntimeDir); err == nil {
+			free = b
+			freeKnown = true
+		}
+	}
+	var problems []string
+	if !rt.Mounted {
+		problems = append(problems, "not mounted")
+	}
+	if !rt.Separate {
+		problems = append(problems, "not on a separate filesystem from the data volume")
+	}
+	if !rt.Writable {
+		problems = append(problems, "not writable")
+	}
+	if !rt.Executable {
+		problems = append(problems, "not executable (mounted noexec)")
+	}
+	if freeKnown && free < launcherMinFree {
+		problems = append(problems, fmt.Sprintf("only %s free (need at least %s for a release)", size(free), size(launcherMinFree)))
+	}
+	if len(problems) > 0 {
+		c.Status = Fail
+		c.Detail = strings.Join(problems, "; ")
+		if rt.Reason != "" {
+			c.Detail += " (" + oneLine(rt.Reason) + ")"
+		}
+		c.Remedy = "Mount a dedicated, writable, executable volume at /var/lib/varlatch-runtime with at least 70 MiB free"
+		return c
+	}
+	c.Status = Pass
+	if freeKnown {
+		c.Detail = fmt.Sprintf("mounted, separate, writable, executable (%s free)", size(free))
+	} else {
+		c.Detail = "mounted, separate, writable, executable"
+	}
+	return c
+}
+
+// launcherReleases reports the launcher's release slots: current, previous,
+// seed, floor, and undone versions (ADR-0076 Decision 11).
+func launcherReleases(in Inputs, st *launcherchan.Status, stErr error) Check {
+	c := Check{ID: "launcher.releases", Title: "Container launcher releases", Status: Unknown, Class: Advisory}
+	if c, missing := launcherStatusMissing(c, in.Config.DataDir, st, stErr); missing {
+		return c
+	}
+	orNone := func(s string) string {
+		if s == "" {
+			return "none"
+		}
+		return s
+	}
+	seed := orNone(st.SeedVersion)
+	if st.Mode == "pinned" && (st.Record == nil || !st.Record.Present) {
+		c.Status = Pass
+		c.Detail = fmt.Sprintf("seed %s (pinned mode; no managed runtime record)", seed)
+		return c
+	}
+	if st.Record == nil || !st.Record.Present || !st.Record.Usable {
+		c.Status = Fail
+		reason := "missing"
+		if st.Record != nil && st.Record.Reason != "" {
+			reason = oneLine(st.Record.Reason)
+		} else if st.Record != nil && st.Record.Present && !st.Record.Usable {
+			reason = "unusable"
+		}
+		c.Detail = fmt.Sprintf("runtime record %s (seed %s)", reason, seed)
+		c.Remedy = "Inspect /var/lib/varlatch-runtime with docker exec <container> launcher status"
+		return c
+	}
+	rec := st.Record
+	undone := "none"
+	if len(rec.Undone) > 0 {
+		undone = strings.Join(rec.Undone, ", ")
+	}
+	c.Detail = fmt.Sprintf("current %s, previous %s, seed %s, floor %s, undone %s",
+		orNone(rec.Current), orNone(rec.Previous), seed, orNone(rec.Floor), undone)
+	if len(rec.Undone) > 0 {
+		c.Status = Fail
+		c.Remedy = "The undone release(s) failed health checks and will not be offered again; wait for a newer release"
+		return c
+	}
+	c.Status = Pass
+	return c
+}
+
+// launcherOperation reports the active or most recent container upgrade or
+// rollback operation (ADR-0076 Decision 11).
+func launcherOperation(in Inputs, st *launcherchan.Status, stErr error) Check {
+	c := Check{ID: "launcher.operation", Title: "Container launcher operation", Status: Unknown, Class: Advisory}
+	if c, missing := launcherStatusMissing(c, in.Config.DataDir, st, stErr); missing {
+		return c
+	}
+	if op := st.Operation; op != nil {
+		kind := op.Kind
+		if kind == "" {
+			kind = "upgrade"
+		}
+		detail := fmt.Sprintf("%s %s -> %s in phase %s (age %ds)", kind, op.From, op.To, op.Phase, op.AgeSeconds)
+		if op.Blocked {
+			if op.BlockedReason != "" {
+				detail += "; blocked: " + oneLine(op.BlockedReason)
+			} else {
+				detail += "; blocked"
+			}
+			c.Status = Fail
+			c.Detail = detail
+			c.Remedy = "Run docker exec <container> launcher status and resolve the blocked operation"
+			return c
+		}
+		if op.Overrun {
+			detail += "; phase deadline overrun"
+		}
+		if op.UndoReason != "" {
+			detail += "; undoing: " + oneLine(op.UndoReason)
+		}
+		if op.FinalizationError != "" {
+			detail += "; finalization pending: " + oneLine(op.FinalizationError)
+		}
+		if op.Overrun || op.FinalizationError != "" {
+			c.Status = Fail
+			c.Detail = detail
+			c.Remedy = "Inspect the container logs and launcher status"
+			return c
+		}
+		c.Status = Pass
+		c.Detail = detail
+		return c
+	}
+	if lo := st.LastOperation; lo != nil {
+		kind := lo.Kind
+		if kind == "" {
+			kind = "upgrade"
+		}
+		detail := fmt.Sprintf("idle; last %s %s -> %s ended %s", kind, lo.From, lo.To, lo.Outcome)
+		if lo.Reason != "" {
+			detail += " (" + oneLine(lo.Reason) + ")"
+		}
+		if lo.SnapshotArchiveID != "" {
+			detail += "; snapshot " + lo.SnapshotArchiveID
+		}
+		c.Detail = detail
+		switch lo.Outcome {
+		case "committed", "done", "cancelled":
+			c.Status = Pass
+		default:
+			c.Status = Fail
+			c.Remedy = "Check the launcher logs and outcome reason before retrying"
+		}
+		return c
+	}
+	c.Status = Pass
+	c.Detail = "idle (no operation recorded)"
+	return c
+}
+
+// launcherTrust reports the launcher's Sigstore verification trust root state
+// (ADR-0076 Decisions 10 & 11). Until L5 adds TUF updates, this reports
+// "built-in root".
+func launcherTrust(in Inputs, st *launcherchan.Status, stErr error) Check {
+	c := Check{ID: "launcher.trust", Title: "Container launcher trust root", Status: Unknown, Class: Advisory}
+	if c, missing := launcherStatusMissing(c, in.Config.DataDir, st, stErr); missing {
+		return c
+	}
+	if st.Unsigned && !st.Signed {
+		c.Status = Fail
+		if st.Trust != nil && st.Trust.Detail != "" {
+			c.Detail = oneLine(st.Trust.Detail)
+		} else {
+			c.Detail = "unsigned development image (signature verification disabled)"
+		}
+		c.Remedy = "Deploy a signed release image"
+		return c
+	}
+	if st.Trust == nil {
+		c.Status = Pass
+		c.Detail = "built-in root"
+		return c
+	}
+	detail := st.Trust.Detail
+	if detail == "" {
+		detail = st.Trust.Source
+	}
+	if detail == "" {
+		detail = "built-in root"
+	}
+	if st.Trust.Version > 0 {
+		detail += fmt.Sprintf(" (TUF v%d)", st.Trust.Version)
+	}
+	if st.Trust.ExpiresAt != "" {
+		detail += ", expires " + st.Trust.ExpiresAt
+		if exp, err := time.Parse(time.RFC3339, st.Trust.ExpiresAt); err == nil && !exp.After(in.Now()) {
+			c.Status = Fail
+			c.Detail = detail + " (expired)"
+			c.Remedy = "Refresh the trust root or deploy a newer image"
+			return c
+		}
+	}
+	c.Status = Pass
+	c.Detail = detail
 	return c
 }
 

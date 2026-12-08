@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 	"github.com/varlatch/varlatch/go/server/api"
 	"github.com/varlatch/varlatch/go/server/auth"
 	"github.com/varlatch/varlatch/go/server/domainerr"
@@ -29,11 +30,13 @@ func (r reply) VisitCancelInstallationUpgradeRequestResponse(w http.ResponseWrit
 }
 
 const upgradeOwnerRefusal = "An upgrade is asked for from the dashboard, by an Installation Admin signed in there with a passkey"
+const containerUpgradeOwnerRefusal = "An upgrade is asked for by a human Installation Admin signed in to the dashboard or the CLI, with a passkey approval"
+const rollbackCLIRefusal = "Fast-path rollback is available from the CLI only (varlatch upgrade --remote --rollback)"
 
 // upgradeRoute is an upgrade request route's checks: served (a systemd
-// host), and an Installation Admin.
+// host or a launcher-managed container), and an Installation Admin.
 func (o *operations) upgradeRoute(ctx context.Context) error {
-	if o.s.opts.UpgradeRequests == nil {
+	if o.s.opts.UpgradeRequests == nil || !o.s.opts.UpgradeRequests.Available() {
 		return domainerr.NotFound("Upgrade request")
 	}
 	return installationAdmin(ctx)
@@ -51,15 +54,27 @@ func (o *operations) GetInstallationUpgradeRequest(ctx context.Context, _ api.Ge
 	return ok(st.JS()), nil
 }
 
-// RequestInstallationUpgrade is POST /v1/installation/upgrade-request: a
-// dashboard session's bearer only, so the approval is a dashboard intent
-// (2 minutes) bound to that session.
+// RequestInstallationUpgrade is POST /v1/installation/upgrade-request: on a
+// systemd host, a dashboard session's bearer only (ADR-0065); in a
+// launcher-managed container (ADR-0076), a human Installation Admin on either
+// a dashboard session (upgrade only) or a CLI credential (upgrade or rollback),
+// always with a passkey step-up approval.
 func (o *operations) RequestInstallationUpgrade(ctx context.Context, req api.RequestInstallationUpgradeRequestObject) (api.RequestInstallationUpgradeResponseObject, error) {
 	if err := o.upgradeRoute(ctx); err != nil {
 		return nil, err
 	}
-	if _, _, err := dashboardSession(ctx, upgradeOwnerRefusal); err != nil {
-		return nil, err
+	managed := o.s.opts.UpgradeRequests.IsContainerManaged()
+	p := principalOf(ctx)
+	if !managed {
+		if _, _, err := dashboardSession(ctx, upgradeOwnerRefusal); err != nil {
+			return nil, err
+		}
+	} else {
+		isDashboard := p.Identity.Kind == "human" && p.Credential.Kind == auth.KindBrowser && p.Credential.AuthSessionID != nil
+		isCLI := p.Identity.Kind == "human" && p.Credential.Kind == auth.KindCLI
+		if !isDashboard && !isCLI {
+			return nil, domainerr.New("PERMISSION_DENIED", containerUpgradeOwnerRefusal)
+		}
 	}
 	approvalID, err := approvalHeader(req.Params.VarlatchApproval)
 	if err != nil {
@@ -71,7 +86,21 @@ func (o *operations) RequestInstallationUpgrade(ctx context.Context, req api.Req
 	if req.Body == nil {
 		return nil, validation("version: Invalid input: expected string, received undefined")
 	}
-	st, err := o.s.opts.UpgradeRequests.Request(ctx, auth.RequesterOf(principalOf(ctx)), req.Body.Version, req.Body.RequestId, approvalID)
+	kind := upgraderequest.KindUpgrade
+	if req.Body.Kind != nil && string(*req.Body.Kind) != "" {
+		kind = string(*req.Body.Kind)
+	}
+	version := ""
+	if req.Body.Version != nil {
+		version = *req.Body.Version
+	}
+	if kind == upgraderequest.KindUpgrade && version == "" {
+		return nil, validation("version: Invalid input: expected string, received undefined")
+	}
+	if kind == upgraderequest.KindRollback && p.Credential.Kind != auth.KindCLI {
+		return nil, domainerr.New("PERMISSION_DENIED", rollbackCLIRefusal)
+	}
+	st, err := o.s.opts.UpgradeRequests.RequestWithKind(ctx, auth.RequesterOf(p), kind, version, req.Body.RequestId, approvalID)
 	if err != nil {
 		return nil, err
 	}

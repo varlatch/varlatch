@@ -143,7 +143,7 @@ func (o *operations) GetMeta(ctx context.Context, _ api.GetMetaRequestObject) (a
 	}
 	caps := slices.DeleteFunc(slices.Clone(Capabilities), func(c string) bool { return hidden[c] })
 	caps = append(caps, "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure")
-	if s.opts.UpgradeRequests != nil {
+	if s.opts.UpgradeRequests != nil && s.opts.UpgradeRequests.Available() {
 		caps = append(caps, "installation.upgrade")
 	}
 	if s.opts.NotifyURL != nil {

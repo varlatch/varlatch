@@ -12,10 +12,12 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
+	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/db"
 )
 
@@ -53,11 +55,52 @@ func openLauncherChannel(override net.Conn) (net.Conn, error) {
 	return conn, nil
 }
 
+// launcherState holds the latest launcher-authoritative Status received over
+// the private channel (ADR-0076 L3b mode awareness). It is NEVER populated
+// from environment variables or files in the data volume.
+type launcherState struct {
+	cur atomic.Pointer[launcherchan.Status]
+}
+
+func (s *launcherState) set(st *launcherchan.Status) {
+	if s == nil || st == nil {
+		return
+	}
+	cp := *st
+	s.cur.Store(&cp)
+}
+
+func (s *launcherState) Status() *launcherchan.Status {
+	if s == nil {
+		return nil
+	}
+	st := s.cur.Load()
+	if st == nil {
+		return nil
+	}
+	cp := *st
+	return &cp
+}
+
+func (s *launcherState) Managed() bool {
+	if s == nil {
+		return false
+	}
+	return isLauncherManaged(s.cur.Load())
+}
+
+// isLauncherManaged reports whether a launcher-authoritative status received
+// over the private channel proves managed mode with a usable record.
+func isLauncherManaged(st *launcherchan.Status) bool {
+	return st != nil && st.Mode == config.ReleasesManaged && st.Record != nil && st.Record.Present && st.Record.Usable
+}
+
 type launcherChannel struct {
 	conn     net.Conn
 	env      *hostEnv
+	state    *launcherState
 	hostHold bool
-	onOpen   func(*launcherchan.UpgradeAudit)
+	onOpen   func(*launcherchan.UpgradeAudit, *launcherchan.Status)
 	log      *slog.Logger
 
 	stopCh   chan struct{}
@@ -66,10 +109,11 @@ type launcherChannel struct {
 	openWG   sync.WaitGroup
 }
 
-func startLauncherChannel(ctx context.Context, conn net.Conn, env *hostEnv, hostHold bool, onOpen func(*launcherchan.UpgradeAudit), log *slog.Logger) (*launcherChannel, error) {
+func startLauncherChannel(ctx context.Context, conn net.Conn, env *hostEnv, state *launcherState, hostHold bool, onOpen func(*launcherchan.UpgradeAudit, *launcherchan.Status), log *slog.Logger) (*launcherChannel, error) {
 	lc := &launcherChannel{
 		conn:     conn,
 		env:      env,
+		state:    state,
 		hostHold: hostHold,
 		onOpen:   onOpen,
 		log:      log,
@@ -213,17 +257,25 @@ func (lc *launcherChannel) loop(ctx context.Context) {
 		}
 		switch msg.Type {
 		case launcherchan.TypeOpen:
+			if msg.Status != nil {
+				lc.state.set(msg.Status)
+			}
 			if !lc.hostHold && lc.env.admission != nil {
 				lc.env.admission.EndUpgrade()
 				if lc.onOpen != nil {
 					auditInfo := msg.UpgradeAudit
+					openStatus := msg.Status
 					lc.openWG.Add(1)
 					go func() {
 						defer lc.openWG.Done()
-						lc.onOpen(auditInfo)
+						lc.onOpen(auditInfo, openStatus)
 					}()
 				}
 				lc.log.Info("launcher lifted start hold: varlatchd answers")
+			}
+		case launcherchan.TypeStatus:
+			if msg.Status != nil {
+				lc.state.set(msg.Status)
 			}
 		case launcherchan.TypeHealthReq:
 			hc := lc.buildHealthCheck(ctx)

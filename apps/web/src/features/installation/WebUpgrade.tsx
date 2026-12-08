@@ -10,12 +10,18 @@ import { Dialog } from "../../components/Dialog";
 import { CodeBlock } from "../../components/CodeBlock";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage } from "../security-controls/approval";
+import { isManagedContainer } from "./releaseStatus";
 import {
   DOCS_WEB_UPGRADE_URL,
+  LAUNCHER_STEPS,
   POLL_MS,
   STEPS,
+  canCancelRequest,
   failedStep,
   isOver,
+  launcherFailedStep,
+  launcherPhaseLabel,
+  launcherStepOf,
   newRequestId,
   offeredAfter,
   oneClickVersion,
@@ -38,6 +44,7 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
   const supported = useCapability("installation.upgrade");
   const { api } = useSession();
   const qc = useQueryClient();
+  const managed = isManagedContainer(release);
   const offered = oneClickVersion(release);
   const state = useQuery({
     queryKey: ["installation-upgrade-request"],
@@ -64,12 +71,12 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
   const again = offeredAfter(offered, st);
   const recent = st.request && Date.now() - Date.parse(st.updatedAt ?? st.request.requestedAt) < SHOW_ENDED_MS;
   if (st.request && (!isOver(st.state) || recent)) {
-    return <UpgradeProgress state={st} running={release.running} offered={again} />;
+    return <UpgradeProgress state={st} running={release.running} offered={again} managed={managed} />;
   }
   if (st.unreadable?.includes("last.json") && !isOver(st.state)) {
     return <UnreadableRequest state={st} />;
   }
-  return again ? <UpgradeButton version={again} running={release.running} /> : null;
+  return again ? <UpgradeButton version={again} running={release.running} managed={managed} /> : null;
 }
 
 /** The states of a request from the stop on: the page reloads once the new release answers. */
@@ -89,7 +96,7 @@ function UnreadableRequest({ state }: { state: UpgradeRequestState }) {
 }
 
 /** "Upgrade to 0.52.0", the confirmation, then the passkey prompt (the session's step-up dialog). */
-export function UpgradeButton({ version, running, label }: { version: string; running: string; label?: string | undefined }) {
+export function UpgradeButton({ version, running, label, managed = false }: { version: string; running: string; label?: string | undefined; managed?: boolean }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const [confirming, setConfirming] = useState(false);
@@ -106,12 +113,16 @@ export function UpgradeButton({ version, running, label }: { version: string; ru
       <Button variant="primary" size="lg" data-testid="web-upgrade-button" onClick={() => (ask.reset(), setConfirming(true))}>
         {label ?? `Upgrade to ${version}`}
       </Button>
-      <p className="text-muted">The host verifies the release again, backs up off the host, and upgrades. You approve with a trusted passkey.</p>
+      <p className="text-muted">
+        {managed
+          ? "The container launcher verifies the release signature, backs up off-host, takes an offline snapshot, and upgrades. You approve with a trusted passkey."
+          : "The host verifies the release again, backs up off the host, and upgrades. You approve with a trusted passkey."}
+      </p>
       <Dialog
         open={confirming}
         onClose={() => !ask.isPending && setConfirming(false)}
         title={`Upgrade Varlatch to ${version}?`}
-        description={`From ${running}. The host does it; this page follows.`}
+        description={managed ? `From ${running}. The container launcher runs the upgrade; this page follows.` : `From ${running}. The host does it; this page follows.`}
         data-testid="web-upgrade-confirm"
         footer={
           <>
@@ -125,10 +136,21 @@ export function UpgradeButton({ version, running, label }: { version: string; ru
         }
       >
         <ol className="list-decimal space-y-1.5 pl-5 text-[13px]" data-testid="web-upgrade-confirm-steps">
-          <li>The host finds {version} again and verifies its signature and files.</li>
-          <li>It takes an encrypted snapshot, delivers it to your backup destination and checks the delivered copy. If that fails, nothing stops.</li>
-          <li>It stops Varlatch, updates a copy of the database, and starts {version}.</li>
-          <li>When {version}'s health checks pass it opens; when one fails, {running} serves again, with every change kept.</li>
+          {managed ? (
+            <>
+              <li>varlatchd stages {version} and the container launcher verifies its signature and SHA-256 hashes again.</li>
+              <li>The launcher backs up to your off-host destination and takes a verified offline snapshot. If that fails, nothing stops.</li>
+              <li>It admits {version} into the runtime volume, stops Varlatch, swaps the release, and starts {version}.</li>
+              <li>When {version}'s health checks pass it commits; when one fails, {running} serves again automatically.</li>
+            </>
+          ) : (
+            <>
+              <li>The host finds {version} again and verifies its signature and files.</li>
+              <li>It takes an encrypted snapshot, delivers it to your backup destination and checks the delivered copy. If that fails, nothing stops.</li>
+              <li>It stops Varlatch, updates a copy of the database, and starts {version}.</li>
+              <li>When {version}'s health checks pass it opens; when one fails, {running} serves again, with every change kept.</li>
+            </>
+          )}
         </ol>
         <Callout tone="warn" icon={<TriangleAlert size={16} />} className="mt-3" data-testid="web-upgrade-downtime">
           Varlatch is unavailable for about a minute while it restarts. CLI commands, Brokers and syncs that run then fail or wait; webhooks and syncs catch
@@ -144,8 +166,8 @@ export function UpgradeButton({ version, running, label }: { version: string; ru
   );
 }
 
-/** The request's steps, its outcome, and the cancel while the host has not taken it. */
-export function UpgradeProgress({ state, running, offered }: { state: UpgradeRequestState; running: string; offered: string | null }) {
+/** The request's steps, its outcome, and the cancel while cancellable. */
+export function UpgradeProgress({ state, running, offered, managed = false }: { state: UpgradeRequestState; running: string; offered: string | null; managed?: boolean }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const [tooLate, setTooLate] = useState(false);
@@ -156,16 +178,25 @@ export function UpgradeProgress({ state, running, offered }: { state: UpgradeReq
       qc.setQueryData(["installation-upgrade-request"], st);
     },
   });
-  const at = stepOf(state.state);
-  const failAt = failedStep(state);
-  const outcome = outcomeText(state, tooLate);
+  const steps = managed ? LAUNCHER_STEPS : STEPS;
+  const at = managed ? launcherStepOf(state) : stepOf(state.state);
+  const failAt = managed ? launcherFailedStep(state) : failedStep(state);
+  const outcome = outcomeText(state, tooLate, managed);
   const over = isOver(state.state);
   const version = state.request?.version ?? "";
+  const title = state.request?.kind === "rollback" ? `Rollback to ${version}` : `Upgrade to ${version}`;
   return (
     <div className="space-y-3 rounded-lg border border-bd px-4 py-3" data-testid="web-upgrade-progress" data-state={state.state}>
-      <p className="font-medium">Upgrade to {version}</p>
-      <ol className="space-y-1.5" aria-live="polite" aria-label="The host's steps" data-testid="web-upgrade-steps">
-        {STEPS.map((step, i) => {
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-medium">{title}</p>
+        {managed && state.launcherPhase && !over && (
+          <span className="font-mono text-xs text-muted" data-testid="web-upgrade-launcher-phase">
+            Phase: {launcherPhaseLabel(state.launcherPhase)} ({state.launcherPhase})
+          </span>
+        )}
+      </div>
+      <ol className="space-y-1.5" aria-live="polite" aria-label={managed ? "The launcher's steps" : "The host's steps"} data-testid="web-upgrade-steps">
+        {steps.map((step, i) => {
           const done = state.state === "done" || (failAt >= 0 ? i < failAt : at > i);
           const current = at === i && !over;
           const failedHere = failAt === i;
@@ -186,9 +217,18 @@ export function UpgradeProgress({ state, running, offered }: { state: UpgradeReq
         })}
       </ol>
       {state.noAnswer && !over && (
-        <Callout tone="warn" icon={<TriangleAlert size={16} />} data-testid="web-upgrade-no-answer" title="The host helper did not answer">
-          Nothing happened on the host for 2 minutes. See whether its units run, on the host:
-          <CodeBlock lines={["sudo systemctl status varlatch-upgrade.path varlatch-upgrade.service", "sudo journalctl -u varlatch-upgrade.service"]} />
+        <Callout tone="warn" icon={<TriangleAlert size={16} />} data-testid="web-upgrade-no-answer" title={managed ? "The launcher did not answer" : "The host helper did not answer"}>
+          {managed ? (
+            <>
+              The launcher phase has exceeded its expected time. Inspect its status in the container:
+              <CodeBlock lines={["docker exec <container> launcher status"]} />
+            </>
+          ) : (
+            <>
+              Nothing happened on the host for 2 minutes. See whether its units run, on the host:
+              <CodeBlock lines={["sudo systemctl status varlatch-upgrade.path varlatch-upgrade.service", "sudo journalctl -u varlatch-upgrade.service"]} />
+            </>
+          )}
         </Callout>
       )}
       {outcome && (
@@ -202,12 +242,12 @@ export function UpgradeProgress({ state, running, offered }: { state: UpgradeReq
         </Callout>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        {state.state === "waiting" && !tooLate && (
+        {canCancelRequest(state, managed) && !tooLate && (
           <Button variant="danger" loading={cancel.isPending} data-testid="web-upgrade-cancel" onClick={() => cancel.mutate()}>
             Cancel the request
           </Button>
         )}
-        {over && offered && <UpgradeButton version={offered} running={running} label={offered === version ? `Upgrade to ${offered} again` : undefined} />}
+        {over && offered && <UpgradeButton version={offered} running={running} managed={managed} label={offered === version ? `Upgrade to ${offered} again` : undefined} />}
         <a href={DOCS_WEB_UPGRADE_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
           Upgrading from the web app
           <ArrowUpRight size={13} />

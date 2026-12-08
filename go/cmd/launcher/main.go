@@ -1074,6 +1074,7 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 		HealthPollInterval:  paths.HealthPollInterval,
 		StopGrace:           paths.StopGrace,
 		Log:                 log,
+		StatusFunc:          hs.current,
 		OnSandboxConfirmed: func(c sandboxConfirm) {
 			hs.Update(func(r *HealthReport) {
 				r.Sandbox.Active = c.Active

@@ -35,6 +35,7 @@ const (
 const (
 	TypeReady      = "ready"         // child -> launcher: started held, reporting version/schema/checks
 	TypeOpen       = "open"          // launcher -> child: lift the hold and serve normally
+	TypeStatus     = "status"        // launcher -> child: updated authoritative launcher status
 	TypeHealthReq  = "health"        // launcher -> child: request current health status
 	TypeHealthResp = "health_result" // child -> launcher: health check result
 	TypeStop       = "stop"          // launcher -> child: graceful shutdown request
@@ -61,6 +62,7 @@ type Message struct {
 	Ready           *ReadyReport  `json:"ready,omitempty"`
 	Health          *HealthCheck  `json:"health,omitempty"`
 	UpgradeAudit    *UpgradeAudit `json:"upgradeAudit,omitempty"`
+	Status          *Status       `json:"status,omitempty"`
 }
 
 // UpgradeAudit carries launcher-authoritative facts from runtime/record.json
@@ -175,12 +177,15 @@ func ReadMessage(r io.Reader) (Message, error) {
 	if msg.Type == TypeHealthResp && msg.Health == nil {
 		return Message{}, fmt.Errorf("%w: health_result message missing health payload", ErrProtocol)
 	}
+	if msg.Type == TypeStatus && msg.Status == nil {
+		return Message{}, fmt.Errorf("%w: status message missing status payload", ErrProtocol)
+	}
 	return msg, nil
 }
 
 func validType(t string) bool {
 	switch t {
-	case TypeReady, TypeOpen, TypeHealthReq, TypeHealthResp, TypeStop, TypeStopAck:
+	case TypeReady, TypeOpen, TypeStatus, TypeHealthReq, TypeHealthResp, TypeStop, TypeStopAck:
 		return true
 	default:
 		return false

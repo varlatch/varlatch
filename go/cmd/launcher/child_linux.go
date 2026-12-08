@@ -39,6 +39,7 @@ type managedChildOpts struct {
 	HealthPollInterval time.Duration
 	HealthReplyTimeout time.Duration
 	Log                *slog.Logger
+	Health             *healthServer
 	OnSandboxConfirmed func(c sandboxConfirm)
 	OnHealth           func(hc launcherchan.HealthCheck, err error)
 }
@@ -55,10 +56,12 @@ type managedChild struct {
 	healthPoll      time.Duration
 	healthTimeout   time.Duration
 	log             *slog.Logger
+	health          *healthServer
 	onHealth        func(launcherchan.HealthCheck, error)
 
 	conn          net.Conn
 	writeMu       sync.Mutex
+	statusPushCh  chan launcherchan.Status
 	readCh        chan chanReadResult
 	readerStarted bool
 	readerStop    chan struct{}
@@ -155,8 +158,10 @@ func startManagedChild(opts managedChildOpts) (*managedChild, error) {
 		healthPoll:      opts.HealthPollInterval,
 		healthTimeout:   opts.HealthReplyTimeout,
 		log:             opts.Log,
+		health:          opts.Health,
 		onHealth:        opts.OnHealth,
 		conn:            parentConn,
+		statusPushCh:    make(chan launcherchan.Status, 1),
 		readCh:          make(chan chanReadResult, 1),
 		readerStop:      make(chan struct{}),
 		readerDone:      make(chan struct{}),
@@ -305,22 +310,50 @@ func (mc *managedChild) WaitReady(ctx context.Context) (launcherchan.ReadyReport
 	}
 }
 
-// Open sends TypeOpen over the private channel (optionally carrying
-// launcher-authoritative UpgradeAudit facts from runtime/record.json) and
-// starts periodic health polling in the background.
+// Open sends TypeOpen over the private channel (carrying launcher-authoritative
+// Status and optional UpgradeAudit facts from runtime/record.json) and starts
+// periodic health polling and live status pushes in the background.
 func (mc *managedChild) Open(audit *launcherchan.UpgradeAudit) error {
+	var st *launcherchan.Status
+	if mc.health != nil {
+		snap := mc.health.current()
+		st = &snap
+	}
 	if err := mc.writeMsg(launcherchan.Message{
 		ProtocolVersion: launcherchan.ProtocolVersion,
 		Type:            launcherchan.TypeOpen,
 		UpgradeAudit:    audit,
+		Status:          st,
 	}, 5*time.Second); err != nil {
 		return &channelFailureError{reason: fmt.Sprintf("sending open over launcher channel: %v", err)}
+	}
+	if mc.health != nil {
+		mc.health.SetStatusPush(mc.enqueueStatusPush)
 	}
 	mc.startHealthPolling()
 	return nil
 }
 
+func (mc *managedChild) enqueueStatusPush(st launcherchan.Status) {
+	// Coalesce latest status so a slow child can never block healthServer.
+	select {
+	case mc.statusPushCh <- st:
+	default:
+		select {
+		case <-mc.statusPushCh:
+		default:
+		}
+		select {
+		case mc.statusPushCh <- st:
+		default:
+		}
+	}
+}
+
 func (mc *managedChild) startHealthPolling() {
+	if mc.health != nil {
+		mc.health.SetStatusPush(nil)
+	}
 	mc.pollMu.Lock()
 	if mc.pollStarted {
 		mc.pollMu.Unlock()
@@ -369,7 +402,22 @@ func (mc *managedChild) startHealthPolling() {
 			select {
 			case <-mc.pollStop:
 				return
+			case st := <-mc.statusPushCh:
+				snap := st
+				_ = mc.writeMsg(launcherchan.Message{
+					ProtocolVersion: launcherchan.ProtocolVersion,
+					Type:            launcherchan.TypeStatus,
+					Status:          &snap,
+				}, mc.healthTimeout)
 			case <-ticker.C:
+				if mc.health != nil {
+					snap := mc.health.current()
+					_ = mc.writeMsg(launcherchan.Message{
+						ProtocolVersion: launcherchan.ProtocolVersion,
+						Type:            launcherchan.TypeStatus,
+						Status:          &snap,
+					}, mc.healthTimeout)
+				}
 				if pendingHealth > 0 {
 					continue
 				}
@@ -439,6 +487,9 @@ func (mc *managedChild) Stop(grace time.Duration) childExit {
 		grace = defaultStopGrace
 	}
 
+	if mc.health != nil {
+		mc.health.SetStatusPush(nil)
+	}
 	mc.pollMu.Lock()
 	started := mc.pollStarted
 	pollStop := mc.pollStop
