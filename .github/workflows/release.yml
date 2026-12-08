@@ -132,6 +132,7 @@ jobs:
     needs: [validation, hosted-runner, line]
     if: needs.line.outputs.line == 'ts'
     runs-on: ${{ vars.RELEASE_RUNNER || (needs.hosted-runner.outputs.available == 'true' && 'ubuntu-latest') || 'varlatch-ci' }}
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write
@@ -353,6 +354,7 @@ jobs:
   release:
     needs: [images, arm64-e2e]
     runs-on: ${{ vars.RELEASE_RUNNER || (needs.images.outputs.hosted == 'true' && 'ubuntu-latest') || 'varlatch-ci' }}
+    timeout-minutes: 30
     permissions:
       contents: write
       packages: read # SBOM files read the pushed images

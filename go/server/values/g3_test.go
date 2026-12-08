@@ -16,18 +16,20 @@ import (
 )
 
 // goTestAll matches go.yml running every package's tests, unfiltered: go
-// test ./..., optionally with -count=1 (no cached results) and nothing else.
+// test ./..., optionally with -json, -count=1 (no cached results), and a
+// pipe into scripts/go-test-summary.py (which requires set -o pipefail).
 // A -run, -list or -tags flag, before or after ./..., would select fewer or other tests, so it does
 // not match (TestGoTestAllPattern).
-var goTestAll = regexp.MustCompile(`go test (-count=1 )?\./\.\.\.[ \t]*(\n|$)`)
+var goTestAll = regexp.MustCompile(`go test (-json )?(-count=1 )?\./\.\.\.( \| python3 \.\./scripts/go-test-summary\.py[^\n]*)?[ \t]*(\n|$)`)
 
 // go.yml's timing tests (TIMING_TESTS): the step 'Test' may set them aside
 // with -skip "$TIMING_TESTS", but only when the step right after it,
 // 'Timing tests, alone', runs exactly those over the same packages, so
 // between the two every test under go/ still runs.
 var (
-	goTestAllSkipping = regexp.MustCompile(`go test (-count=1 )?-skip "\$TIMING_TESTS" \./\.\.\.[ \t]*(\n|$)`)
+	goTestAllSkipping = regexp.MustCompile(`go test (-json )?(-count=1 )?-skip "\$TIMING_TESTS" \./\.\.\.( \| python3 \.\./scripts/go-test-summary\.py[^\n]*)?[ \t]*(\n|$)`)
 	goTestTimingAlone = regexp.MustCompile(`go test -count=1 -p 1 -run "\$TIMING_TESTS" \./\.\.\.[ \t]*(\n|$)`)
+	pipefailLine      = regexp.MustCompile(`(?m)^\s*set -o pipefail\b`)
 	timingTestsValue  = regexp.MustCompile(`(?m)^  TIMING_TESTS: "([^"]+)"$`)
 )
 
@@ -48,6 +50,9 @@ func everyTestRuns(workflow string) (*regexp.Regexp, error) {
 	test, after := rest[:end+1], rest[end+1:]
 	if !strings.Contains(test, "working-directory: go\n") {
 		return nil, fmt.Errorf("go.yml's step 'Test' does not run in go/")
+	}
+	if strings.Contains(test, "| python3 ../scripts/go-test-summary.py") && !pipefailLine.MatchString(test) {
+		return nil, fmt.Errorf("go.yml's step 'Test' pipes go test without set -o pipefail")
 	}
 	if goTestAll.MatchString(test) {
 		return nil, nil
@@ -75,9 +80,11 @@ func everyTestRuns(workflow string) (*regexp.Regexp, error) {
 
 func TestGoTestAllPattern(t *testing.T) {
 	for line, want := range map[string]bool{
-		"go test ./...":                   true,
-		"go test -count=1 ./...":          true,
+		"go test ./...":          true,
+		"go test -count=1 ./...": true,
+		"go test -json -count=1 ./... | python3 ../scripts/go-test-summary.py --title \"go\"": true,
 		"run: go test -count=1 ./...\n":   true,
+		"go test -count=1 ./... | true":   false,
 		"go test -run=^$ ./...":           false,
 		"go test -run=TestG3Matrix ./...": false,
 		"go test -list=. ./...":           false,
@@ -110,6 +117,8 @@ func TestEveryTestRunsPattern(t *testing.T) {
 		ok, timing     bool
 	}{
 		{"unfiltered", step("go test -count=1 ./...") + next, true, false},
+		{"summary pipe with pipefail", step("|\n          set -o pipefail\n          go test -json -count=1 ./... | python3 ../scripts/go-test-summary.py --title \"go\"") + next, true, false},
+		{"summary pipe without pipefail", step(`go test -json -count=1 ./... | python3 ../scripts/go-test-summary.py --title "go"`) + next, false, false},
 		{"skipping, then alone", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + aloneOK + next, true, true},
 		{"skipping, then alone, as the last step", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + aloneOK, true, true},
 		{"skipping, no step alone", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + next, false, false},
