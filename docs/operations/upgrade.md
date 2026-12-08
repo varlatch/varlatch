@@ -1,7 +1,9 @@
 # Upgrading
 
-This page is for Linux systemd installations (`install.sh --server`). On
-Docker or Coolify, upgrade by changing the pinned image digest:
+This page covers upgrading Linux systemd installations (`install.sh --server`)
+and container installations run by the launcher in
+[managed mode](#upgrading-a-container-managed-mode). On a container in `pinned`
+mode, upgrade by changing the pinned image digest:
 [Upgrading by digest](../self-hosting/docker-and-coolify.md#upgrading-by-digest).
 Still on 0.23.1? [Migrate to 0.50](migrate-to-0.50.md) first.
 
@@ -329,13 +331,19 @@ does):
 17 4 * * * root /usr/local/bin/varlatch upgrade --check > /dev/null
 ```
 
-For the container image, schedule the same check on the Docker host, in the
-running container, with the same cron file (or a Coolify scheduled task
+For a container in `pinned` mode, schedule the same check on the Docker host,
+in the running container, with the same cron file (or a Coolify scheduled task
 that runs `varlatch upgrade --check` in it):
 
 ```text
 17 4 * * * root docker exec <container> varlatch upgrade --check > /dev/null
 ```
+
+In a container running in [`managed` mode](#upgrading-a-container-managed-mode),
+`varlatchd` runs the daily release check automatically under the
+[outbound policy](../reference/outbound-policy.md), so no host cron job is
+needed. You can still run `docker exec <container> varlatch upgrade --check`
+on demand.
 
 ## The pre-flight checklist
 
@@ -352,14 +360,22 @@ unknown, and each failure says what to do:
    [verify it by hand](verify-release.md).
 2. **A backup destination** is configured (`backup_destination`), and the
    last backup was delivered there in the last 24 hours
-   ([S3-compatible destinations](backup.md#s3-compatible-destinations)).
+   ([S3-compatible destinations](backup.md#s3-compatible-destinations)). In
+   container `managed` mode, `backup_destinations_file` and its write
+   credentials must live on the read-only configuration mount (`/etc/varlatch`;
+   credentials may also live under `/keys`), outside `/var/lib/varlatch`, and
+   hosted-only or upload-only destinations stay on the guided upgrade path.
 3. **Both keys** have a Custody Attestation
    (`varlatchd admin custody attest`).
 4. **Free space** in the data directory for the snapshot and the database
-   copy: about twice the database, plus 64 MiB.
+   copy: about twice the database, plus 64 MiB. In container `managed` mode,
+   the runtime volume (`/var/lib/varlatch-runtime`) also needs space for the
+   release and snapshot copy (the database size plus 70 MiB).
 5. **Nothing in the way:** no upgrade or rollback that is not over, no
-   restore hold, no maintenance, and no open migration rollback window that
-   the release would end.
+   restore hold, no maintenance, no open Root KEK rotation, and no open
+   migration rollback window that the release would end. In container `managed`
+   mode, this also checks that the target is not in `undone` and not below the
+   launcher's `floor`.
 6. **Rollback-safe for this release:** the release declares itself
    rollback-safe, checked against exactly the release this installation
    runs, and this release opens the upgraded database. A release declares
@@ -367,12 +383,17 @@ unknown, and each failure says what to do:
    release behind fails this line ("0.52.0 was checked against 0.51.1, not
    0.51.0: upgrade one release at a time"). Going one release at a time,
    `sudo varlatch upgrade <version>` for each, oldest first, keeps each step
-   rollback-safe where each release declares it.
-
-7. **The host helper** is installed
+   rollback-safe where each release declares it. In container `managed` mode,
+   an irreversible step can pass this line once
+   [`VARLATCH_RELEASES_ACCEPT=<version>`](#approving-an-irreversible-upgrade)
+   is set and unused.
+7. **The host helper or container launcher:** on a systemd host, the host
+   helper is installed
    ([`sudo varlatch upgrade --enable-web`](#upgrading-from-the-web-app)),
-   accepts requests, and its heartbeat comes from the last release check.
-   This line is only on systemd hosts.
+   accepts requests, and its heartbeat comes from the last release check. On a
+   container in `managed` mode, the `launcher` line takes its place and checks
+   the mode, Landlock ABI 3+ sandbox, runtime volume, record,
+   `minimumLauncher`, and trust state.
 
 The checklist judges; it starts nothing. `varlatch upgrade` refuses for
 itself what it must, whatever the checklist says.
@@ -529,6 +550,447 @@ session gets less: every request needs a fresh passkey approval for it.
 The actor recorded with a request is as trustworthy as `varlatchd`; the
 releases, the outcome and the snapshot in `installation.upgraded` and
 `installation.upgrade_undone` come from root's journal.
+
+## Upgrading a container (managed mode)
+
+The single-container image (`ghcr.io/varlatch/varlatchd`) runs a small PID 1
+**launcher** (`/opt/varlatch/launcher`) that verifies and supervises
+`varlatchd`. In `managed` mode, the launcher keeps verified releases, its
+record, its security floor, and its pre-upgrade snapshots on a separate
+runtime volume (`/var/lib/varlatch-runtime`) that `varlatchd` cannot write to
+under Landlock. You can then upgrade from the Release tab or with
+`varlatch upgrade --remote` without editing image digests, touching the Docker
+socket, or running commands on the host for each release.
+
+### Pinned versus managed mode
+
+Set the mode in `varlatchd.conf` (mounted read-only at
+`/etc/varlatch/varlatchd.conf`):
+
+```ini
+releases = managed   # or pinned (the default when unset)
+```
+
+- **`pinned`** (default when `releases` is unset): the launcher verifies and
+  runs the seed release baked into the container image. Upgrades deploy a new
+  image by digest
+  ([Upgrading by digest](../self-hosting/docker-and-coolify.md#upgrading-by-digest)).
+- **`managed`**: the launcher runs the release recorded in
+  `/var/lib/varlatch-runtime/record.json` and accepts upgrade and rollback
+  requests from inside Varlatch. It requires:
+  - Linux 6.2 or later with the Landlock LSM active (Landlock ABI 3 or later)
+    and Docker Engine 23.0 or later;
+  - a separate, writable, executable volume mounted at
+    `/var/lib/varlatch-runtime` (not `noexec`, separate from `/var/lib/varlatch`,
+    supporting directory `fsync`).
+
+If the sandbox or runtime volume is missing in `managed` mode, the launcher
+refuses to start `varlatchd` and stays up so you can inspect the reason; it
+never silently falls back to `pinned`. Inside the container,
+`/opt/varlatch/varlatchd` and `/opt/varlatch/varlatch` are shims to the
+launcher that verify and run the active release while taking the operation lock
+shared. The image's `HEALTHCHECK` runs `/opt/varlatch/launcher health`.
+
+To check which mode a container runs:
+
+- **Dashboard:** open **Installation settings**, then **Release**. It shows
+  `Container, managed by the launcher.` or `Container, pinned image.`.
+- **API:** `GET /v1/installation/release` returns `launcherMode` (`"managed"`
+  or `"pinned"`) and a `launcher` summary.
+- **Launcher status** (works even when `varlatchd` is stopped or refused):
+
+  ```sh
+  docker exec <container> launcher status
+  docker exec <container> launcher status --json
+  ```
+
+- **Doctor** (reports `launcher.mode`, `launcher.version`, `launcher.sandbox`,
+  `launcher.runtime`, `launcher.releases`, `launcher.operation`, and
+  `launcher.trust`):
+
+  ```sh
+  docker exec <container> varlatchd admin doctor
+  ```
+
+### Upgrading from the Release tab or with `varlatch upgrade --remote`
+
+Before a managed upgrade can run:
+
+- **Off-host backup destination:** `backup_destinations_file` and the write
+  credentials file it names must live on the read-only configuration mount
+  (`/etc/varlatch`; credentials may also live under `/keys`), outside
+  `/var/lib/varlatch` and `/var/lib/varlatch-runtime`. Hosted-only and
+  upload-only destinations cannot be verified offline and stay on the guided
+  upgrade path.
+- **Custody Attestations:** both `root-kek` and `backup-key` must be attested
+  (`docker exec <container> varlatchd admin custody attest --key <root-kek|backup-key> --method <copy|passphrase-escrow|shamir-split>`).
+- **Free space:** about twice the database plus 64 MiB on `/var/lib/varlatch`,
+  and the database size plus 70 MiB on `/var/lib/varlatch-runtime`.
+- **Nothing in the way:** no restore hold, maintenance gate, open Root KEK
+  rotation, or active launcher operation.
+
+**From the Release tab:** open **Installation settings**, then **Release**.
+When every pre-flight line passes (including the `launcher` line), click
+**Upgrade to `<version>`**, confirm, and approve with a trusted passkey (user
+verification).
+
+**From the CLI on any signed-in machine:**
+
+```sh
+varlatch upgrade --remote                # to the latest release known by the server
+varlatch upgrade --remote 0.61.0         # to a specific release
+varlatch upgrade --remote --server https://vault.example.com --json
+```
+
+The CLI prints a one-time passkey approval link (opening it on a phone works),
+files the request once approved, and follows the launcher's phases across the
+server restart until the new release opens. A request expires after 10 minutes
+if not claimed and can be cancelled until the launcher enters `stopping`. To
+allow prereleases, set `VARLATCH_RELEASES_PRERELEASE=1` on the container.
+
+**Phases you see** (in the Release tab, CLI output, and `launcher status`):
+
+1. **Before stopping (still serving, cancellable):**
+   - `claimed`: the launcher copies the staged files into the runtime volume
+     and verifies the Sigstore signature, `SHA256SUMS`, hashes, floor,
+     `minimumLauncher`, and schema gates.
+   - `verified`: the launcher runs a pre-flight backup to your off-host
+     destination while Varlatch still serves, so a broken destination fails
+     with no downtime.
+   - `awaiting-approval` (irreversible steps only): pauses before stopping for
+     a second passkey approval.
+2. **Downtime (server stopped):**
+   - `stopping`: tells `varlatchd` to stop (up to 20 seconds grace), stops any
+     remaining container processes, and verifies `varlatchd.lock` is free.
+   - `stopped`: re-runs the gates offline, takes a fresh trusted offline
+     snapshot (`admin backup run --json --verify-remote`), copies it into
+     `/var/lib/varlatch-runtime/snapshots/<operation-id>/snapshot.vltbak`,
+     verifies that the remote read-back is byte-equal to the local copy, and
+     checks it with `admin backup restore --check`.
+   - `backed-up`, `copied`, `kept`, `swap-intent`, `swapped`: copies the
+     database, migrates the copy with the target binary, sets aside the
+     original, and swaps the active database into place.
+3. **Held start and commit:**
+   - `held`: starts the target held (`503` to all requests except `/healthz`)
+     and checks its version, schema, and health over the private channel.
+   - `committed`: commits `current`, `previous`, and `floor` in one atomic
+     record write, opens traffic, and records `installation.upgraded` in the
+     audit log (`source: launcher`).
+4. **Automatic undo (if a check fails or the container crashes before `committed`):**
+   - `undoing`, `putting-back`, `put-back`, `undo-held`: puts the previous
+     database back, starts and checks the previous release, and records the
+     failed target in `undone` so it is not offered again.
+   - `undo-blocked`: undo could not finish (for example a full disk). No child
+     starts; inspect `docker exec <container> launcher status`, fix the cause,
+     and restart the container to retry recovery.
+
+To retry a version that was previously undone after fixing the cause, clear it
+(or wait for a newer release):
+
+```sh
+docker exec <container> launcher clear-undone <version>
+```
+
+**Expected downtime:** Varlatch is unavailable from `stopping` until the new
+release passes its held checks and opens. Because the trusted offline snapshot,
+remote upload, and byte-equal read-back run while `varlatchd` is stopped,
+expect about a minute (or longer for a large database or slow bucket). During
+that window, `/readyz` fails and CLI commands, Brokers, and syncs fail or wait;
+webhooks and syncs catch up afterwards.
+
+### Bounded versus irreversible steps
+
+The launcher classifies every request as **bounded** or **irreversible**:
+
+- **Bounded:** a single step forward to a newer signed release whose
+  `release.json` declares itself rollback-safe for the exact installed release
+  (`previous.version` matches `current` and `compatibleFrom` lets the installed
+  binary open the upgraded database), does not end an open migration rollback
+  window, and does not raise the security floor above `current`; or a single
+  fast-path rollback step back to the recorded `previous` release at or above
+  the floor. One passkey approval is enough.
+- **Irreversible:** any upgrade step where at least one of these is true:
+  1. **Skips releases:** the target was checked against a different release
+     than the installed one. Going one release at a time keeps each step
+     bounded where each release declares itself rollback-safe for its
+     predecessor.
+  2. **Not rollback-safe:** the target's `release.json` sets
+     `rollbackSafe: false` or raises `compatibleFrom` above the installed
+     binary's schema version, so the installed release can no longer open the
+     database after the upgrade.
+  3. **Ends an open migration rollback window:** the target sets
+     `endsRollbackWindow: true` while a migration rollback window is still open.
+  4. **Raises the security floor above the installed release:** the target's
+     `securityFloor` (or the launcher's minimum floor) is higher than the
+     installed release, so committing it forbids rolling back to that release.
+
+### Approving an irreversible upgrade
+
+Because `varlatchd` itself checks passkeys, the launcher requires an operator
+approval outside `varlatchd`'s reach for any irreversible upgrade:
+
+1. Set `VARLATCH_RELEASES_ACCEPT=<version>` (matching the exact target version)
+   as a Coolify environment field or a Compose / `docker run` environment
+   variable, then restart the container so the launcher reads it at startup:
+
+   ```sh
+   VARLATCH_RELEASES_ACCEPT=0.61.0
+   ```
+
+2. Request the upgrade from the Release tab or with
+   `varlatch upgrade --remote <version>` and complete the first passkey
+   approval.
+3. The launcher verifies the release and runs the pre-flight backup while
+   Varlatch still serves.
+4. Once the pre-flight backup succeeds, the launcher pauses in phase
+   `awaiting-approval` (up to 10 minutes, still serving and cancellable with no
+   downtime) and asks for a **second passkey approval** bound to the operation
+   id and the verified `from` and `to` release digests:
+
+   > Going back means restoring the backup taken during this upgrade; every
+   > change after it would be lost.
+
+   Approve in the Release tab (**Approve with a passkey and continue**) or via
+   the second approval link printed by `varlatch upgrade --remote`.
+5. After the second approval, the launcher stops Varlatch, takes the verified
+   offline snapshot, re-checks `VARLATCH_RELEASES_ACCEPT` and the kept snapshot
+   before swapping, upgrades, checks health, and commits.
+6. Remove `VARLATCH_RELEASES_ACCEPT` from the container environment after the
+   upgrade.
+
+`VARLATCH_RELEASES_ACCEPT=<version>` is **used once**: the launcher records it
+as spent in `/var/lib/varlatch-runtime/record.json`, so restarts or retries
+never reuse it. Leaving a spent variable in the container environment triggers
+a warning in `launcher status` and `varlatchd admin doctor`.
+
+If an irreversible attempt ended **before** `stopping` (for example the
+pre-flight backup failed, the request was cancelled, or the second approval
+timed out), you can re-arm that version once you fix the cause:
+
+```sh
+docker exec <container> launcher clear-accept <version>
+```
+
+If an attempt already reached `stopping` (or committed), `launcher clear-accept`
+refuses to clear it; remove the variable and wait for a newer release.
+
+### Rolling back a managed container
+
+Fast-path rollback is available from the CLI on any signed-in machine:
+
+```sh
+varlatch upgrade --remote --rollback
+```
+
+Pass `--server <url>` if you are signed in to more than one server, or `--json`
+for machine-readable output.
+
+When the last upgrade was bounded and the recorded `previous` release can still
+open the database as it stands, the launcher stops Varlatch, checks the
+database offline, starts `previous` held, checks its health, and commits
+(`current` becomes `previous`, and `previous` becomes empty). Every change made
+since the upgrade stays; nothing is restored. There is one step back.
+
+**When the launcher refuses:** the launcher never restores a database
+automatically. It refuses fast-path rollback when no `previous` release is
+recorded, when the last upgrade was irreversible, when `previous` is below
+`floor` or in `undone`, when `previous` cannot open the database as it is now,
+or when a gate blocks it (restore hold, maintenance gate, open Root KEK
+rotation, or live limited OIDC bindings when rolling back to a release before
+`0.51.0`).
+
+**How to read the refusal:** the CLI error, the Release tab callout, and
+`launcher status` name the pre-upgrade snapshot taken during the last upgrade:
+
+- the **snapshot archive id** (`snapshotArchiveId`),
+- its **SHA-256** (`snapshotSha256`), and
+- its **path** inside the runtime volume:
+  `snapshots/<operation-id>/snapshot.vltbak`
+  (`/var/lib/varlatch-runtime/snapshots/<operation-id>/snapshot.vltbak`).
+
+**Manual restore steps** (every change made after the snapshot is lost, and
+credentials revoked since then become valid again; read
+[Backup and recovery](backup.md#restore-on-a-fresh-host-or-retry-an-interrupted-restore)
+and [Keep clients away](backup.md#keep-clients-away) first):
+
+1. Stop the container (in Coolify, stop the resource).
+2. Restore the named snapshot archive (or the copy delivered to your off-host
+   backup destination) using a one-off container with the runtime volume
+   mounted:
+
+   ```sh
+   docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+     -v /srv/varlatch/data:/var/lib/varlatch \
+     -v /srv/varlatch/keys:/keys:ro \
+     -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+     -v varlatch-runtime:/var/lib/varlatch-runtime \
+     <image> admin backup restore --in /var/lib/varlatch-runtime/snapshots/<operation-id>/snapshot.vltbak
+   ```
+
+3. Start the restored container on an isolated network (loopback only), inspect
+   and revoke credentials or changes made after the snapshot as shown in
+   [Restoring a backup in a container](../self-hosting/docker-and-coolify.md#restoring-a-backup-in-a-container).
+4. Resume background jobs and start Varlatch normally:
+
+   ```sh
+   docker exec varlatch-restore varlatchd admin restore resume
+   ```
+
+### `minimumLauncher` and `securityFloor`
+
+A release's signed `release.json` (format 3) can declare two fields that the
+launcher enforces:
+
+- **`minimumLauncher`:** the oldest launcher version that can run the release.
+  If the container's launcher is older, the Release tab pre-flight fails with
+  an **Update the container image** notice showing the verified image reference
+  and `VARLATCH_VARLATCHD_DIGEST`, and `varlatch upgrade --remote` refuses with
+  the same message and digest hint. Deploy the newer container image by digest
+  first to update `/opt/varlatch/launcher` (in `managed` mode, the container
+  keeps serving the recorded `current` release on the new launcher), then run
+  the upgrade from the Release tab or with `varlatch upgrade --remote`.
+- **`securityFloor`:** the lowest Varlatch release an installation that commits
+  this release may ever run again. The launcher tracks a `floor` in
+  `/var/lib/varlatch-runtime/record.json`, raised atomically at commit to the
+  highest of the existing floor, the launcher's built-in minimum (`0.60.0-0`),
+  and the committed release's `securityFloor`. A release below `floor` never
+  runs (not on upgrade, rollback, restart, through a shim, or as a `pinned`
+  seed next to a managed record). If a target raises `floor` above the
+  currently running release, that upgrade counts as **irreversible** and
+  requires `VARLATCH_RELEASES_ACCEPT=<version>` and two passkey approvals.
+
+`record.json` is not stored inside database backups (because `varlatchd` writes
+backups). If the runtime volume is deleted, adopting with
+`VARLATCH_RELEASES_ADOPT=seed` resets `floor` to the highest of the built-in
+minimum and the seed's `securityFloor`; floor history above that is lost.
+
+### Offline and outbound-restricted installs
+
+When the container has no internet access or the
+[outbound policy](../reference/outbound-policy.md) denies GitHub, the Release
+tab shows an **Offline or outbound-restricted container** notice
+(`outboundGitHubDenied: true` in `GET /v1/installation/release`), and
+`varlatch upgrade --remote` without `--from-dir` refuses and directs you to
+upload the release offline.
+
+Download the release on a machine that can reach GitHub (matching the files in
+[Verifying a release](verify-release.md#release-assets)) into one directory:
+
+- `release.json`
+- `SHA256SUMS`
+- `SHA256SUMS.sigstore.json`
+- `varlatchd-<version>-linux-<arch>` (`amd64` or `arm64`, matching the container)
+- `varlatch-<version>-linux-<arch>` (`amd64` or `arm64`, matching the container)
+- optionally `varlatchd-image.txt` (used locally by the CLI to print the image
+  digest hint if `minimumLauncher` is not met)
+- optionally a `tuf/` subdirectory (or `tuf/targets/`) containing current
+  Sigstore TUF metadata files (`<N>.root.json`, `timestamp.json`,
+  `[<N>.]snapshot.json`, `[<N>.]targets.json`, and
+  `[<hex-hash>.]trusted_root.json`; up to 32 files, 4 MiB each, 16 MiB total)
+  when Sigstore has rotated keys or the launcher's stored TUF metadata has
+  expired.
+
+Then upload and run the upgrade from any signed-in machine:
+
+```sh
+varlatch upgrade --remote --from-dir ./varlatch-0.61.0
+```
+
+You can also pass `<version>`, `--server <url>`, or `--json` (`--from-dir`
+cannot be combined with `--rollback`). The CLI checks `release.json`,
+`minimumLauncher`, `SHA256SUMS`, and every file hash locally before uploading.
+`varlatchd` stages the uploaded files, the launcher verifies them offline
+against its trust state, and the same passkey approval flow (and
+`VARLATCH_RELEASES_ACCEPT` for irreversible steps) applies.
+
+### Moving an existing container to managed mode
+
+Follow these steps to switch an existing container installation from `pinned`
+to `managed` mode.
+
+**Before you start:**
+
+- Confirm the Docker host runs Linux 6.2 or later with the Landlock LSM enabled
+  (ABI 3 or later) and Docker Engine 23.0 or later.
+- Confirm your off-host backup destination is configured in a read-only
+  `backup_destinations_file` under `/etc/varlatch` (not inside
+  `/var/lib/varlatch`) and that both `root-kek` and `backup-key` have Custody
+  Attestations.
+
+**Switch to managed mode:**
+
+1. Take a fresh backup and verify it was delivered off-host:
+
+   ```sh
+   docker exec <container> varlatchd admin backup run
+   ```
+
+2. Deploy a launcher-capable release image (0.60.0 or later) in `pinned` mode
+   first, with the separate named runtime volume mounted at
+   `/var/lib/varlatch-runtime` (`varlatch-runtime:/var/lib/varlatch-runtime` in
+   Compose/Coolify, or `-v varlatch-runtime:/var/lib/varlatch-runtime` in
+   `docker run`). Wait for `/readyz` to return `200`, and confirm no schema
+   migration is pending:
+
+   ```sh
+   curl -fsS https://vault.example.com/readyz
+   docker exec <container> varlatchd admin schema status
+   ```
+
+   Adoption never runs a schema migration and refuses if `admin schema status`
+   says one is needed.
+3. On the Docker host (as `root`), add `releases = managed` to
+   `/srv/varlatch/varlatchd.conf` (keeping ownership `root:65532` and mode
+   `0640`):
+
+   ```ini
+   releases = managed
+   ```
+
+4. Set `VARLATCH_RELEASES_ADOPT=seed` in your Coolify environment fields,
+   Compose variables, or `docker run -e`, then redeploy or recreate the
+   container. The launcher verifies the seed, checks that it opens the database
+   as it is, copies the seed into `/var/lib/varlatch-runtime/releases/`, writes
+   `record.json`, and starts `varlatchd`.
+5. Confirm the installation is healthy, then **remove `VARLATCH_RELEASES_ADOPT`**
+   from the container environment and restart or redeploy once more so no
+   stale-variable warning remains.
+
+**Verify managed mode:**
+
+```sh
+curl -fsS https://vault.example.com/readyz
+docker exec <container> launcher status
+docker exec <container> varlatchd admin doctor
+```
+
+Check that:
+
+- `launcher status` reports `managed`, `state: serving (healthy: true)`,
+  `sandbox: active (Landlock ABI 3+, required: true)`,
+  `runtime: mounted, separate, writable, executable`,
+  `record: current=<version> previous=none floor=<floor>`, and no warnings.
+- `varlatchd admin doctor` passes `launcher.mode`, `launcher.version`,
+  `launcher.sandbox`, `launcher.runtime`, `launcher.releases`,
+  `launcher.operation`, and `launcher.trust`.
+- In the dashboard, **Installation settings -> Release** shows
+  `Container, managed by the launcher.` and the `launcher` pre-flight check
+  passes.
+
+**Going back to `pinned` mode:**
+
+1. Change `releases = managed` to `releases = pinned` (or remove the `releases`
+   line) in `varlatchd.conf`.
+2. Deploy the container image whose seed matches the recorded `current` version
+   (pin its verified digest from `varlatchd-image.txt`). While the runtime
+   volume stays mounted with `record.json`, `pinned` mode runs the seed only
+   when it matches `current` in version and binary hashes, and still requires
+   Landlock ABI 3+.
+3. If you want to return to upgrading future releases by digest in `pinned`
+   mode, stop the container and unmount `/var/lib/varlatch-runtime` (or remove
+   the `varlatch-runtime` volume) once you are on the matching pinned image,
+   then start the container again. Unmounting or removing the runtime volume
+   discards its recorded `floor` and release history.
 
 ## The CLI on other machines
 

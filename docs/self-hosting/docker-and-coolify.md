@@ -30,6 +30,7 @@ trusted_proxies = coolify-proxy
 data_dir = /var/lib/varlatch
 root_kek_file = /keys/root-kek
 backup_key_file = /keys/backup-key
+releases = managed
 EOF
 
 chown root:65532 /srv/varlatch/varlatchd.conf
@@ -63,10 +64,17 @@ replace `coolify-proxy` with your reverse proxy container's name or IP.
    - **Docker Compose Location:** `/infra/coolify/varlatchd.compose.yml`
    - **Disable automatic deployments** (stateful installation).
 2. Add the environment variable pinning the verified release digest (from the
-   release's `varlatchd-image.txt`, see [Verifying a release](../operations/verify-release.md)):
+   release's `varlatchd-image.txt`, see [Verifying a release](../operations/verify-release.md)),
+   and for the first deploy in `managed` mode set `VARLATCH_RELEASES_ADOPT=new`
+   (or `seed` when adopting an existing database):
    ```sh
    VARLATCH_VARLATCHD_DIGEST=sha256:<64-lowercase-hex-digest>
+   VARLATCH_RELEASES_ADOPT=new
    ```
+   Once `/readyz` returns `200`, remove `VARLATCH_RELEASES_ADOPT` from Coolify
+   and restart. (If you prefer digest-pinned upgrades instead of managed mode,
+   set `releases = pinned` or omit `releases` in `varlatchd.conf`, and leave
+   `VARLATCH_RELEASES_ADOPT` unset.)
 3. Assign your public domain (matching `public_url`) to the `varlatchd` service
    on port **`8686`**, then click **Deploy**.
 
@@ -74,19 +82,19 @@ replace `coolify-proxy` with your reverse proxy container's name or IP.
 > `/srv/varlatch/keys`, `/srv/varlatch/varlatchd.conf`); custom path env vars in
 > the compose file only work with plain Docker Compose.
 >
-> `varlatchd.compose.yml` also mounts the named volume `varlatch-runtime` at
-> `/var/lib/varlatch-runtime` for the launcher's record, floor, and verified
-> releases (used when `releases = managed` is configured; the default stays
-> `pinned`, and `managed` is not ready for production use until in-container
-> upgrade operations land). The named volume persists across Coolify restarts
-> and redeploys, **but Coolify's default resource deletion removes named
-> volumes**. Deleting the resource loses the runtime volume's floor and release
-> history; on the next start in `managed` mode, the launcher refuses to start
-> until you explicitly adopt again with `VARLATCH_RELEASES_ADOPT=seed`
-> (resetting the floor to the seed's minimum). Coolify displays the container
-> `HEALTHCHECK` (`/opt/varlatch/launcher health`) but does not automatically
-> restart unhealthy containers; inspect
-> `docker exec <container> launcher status` when health fails.
+> `varlatchd.compose.yml` mounts the named volume `varlatch-runtime` at
+> `/var/lib/varlatch-runtime` for the launcher's record, floor, verified
+> releases, and pre-upgrade snapshots (used in `managed` mode; requires Linux
+> 6.2+ with Landlock ABI 3+ and Docker Engine 23.0+). The named volume persists
+> across Coolify restarts and redeploys, **but Coolify's default resource
+> deletion removes named volumes**. Deleting the resource loses the runtime
+> volume's floor and release history; on the next start in `managed` mode, the
+> launcher refuses to start until you explicitly adopt again with
+> `VARLATCH_RELEASES_ADOPT=seed` (resetting the floor to the seed's minimum).
+> Coolify displays the container `HEALTHCHECK` (`/opt/varlatch/launcher health`)
+> but does not automatically restart unhealthy containers; inspect
+> `docker exec <container> launcher status` when health fails. See
+> [Upgrading a container (managed mode)](../operations/upgrade.md#upgrading-a-container-managed-mode).
 
 ### Option B: Plain Docker
 
@@ -97,6 +105,7 @@ domain to `varlatchd:8686`:
 docker run -d --name varlatchd --network <proxy-network> \
   --restart unless-stopped --read-only --cap-drop ALL \
   --security-opt no-new-privileges --stop-timeout 30 \
+  -e VARLATCH_RELEASES_ADOPT=new \
   -v /srv/varlatch/data:/var/lib/varlatch \
   -v varlatch-runtime:/var/lib/varlatch-runtime \
   -v /srv/varlatch/keys:/keys:ro \
@@ -104,17 +113,18 @@ docker run -d --name varlatchd --network <proxy-network> \
   ghcr.io/varlatch/varlatchd@sha256:<verified-release-digest>
 ```
 
-Fresh installs stay in `pinned` mode by default (upgraded by deploying a newer
-image digest). `releases = managed` (requires Linux 6.2+ with Landlock ABI 3+
-and Docker Engine 23.0+) is **not ready for production use yet**: until the
-upgrade operations land, a newer image seed is only reported and not applied, so
-a managed installation cannot take a newer image. For testing `managed` mode,
-add `releases = managed` to `varlatchd.conf` and pass
-`-e VARLATCH_RELEASES_ADOPT=new` once on a fresh empty data directory (or
-`-e VARLATCH_RELEASES_ADOPT=seed` once to adopt an existing database with no
-pending schema migration), then remove `VARLATCH_RELEASES_ADOPT` after the
-record is written. Inspect launcher state at any time with
-`docker exec varlatchd launcher status`.
+`releases = managed` requires Linux 6.2+ with Landlock ABI 3+ and Docker Engine
+23.0+, plus the separate writable, executable `varlatch-runtime` volume at
+`/var/lib/varlatch-runtime`. Pass `-e VARLATCH_RELEASES_ADOPT=new` once on a
+fresh empty data directory (or `-e VARLATCH_RELEASES_ADOPT=seed` once to adopt
+an existing database with no pending schema migration), then recreate the
+container without `VARLATCH_RELEASES_ADOPT` after `/readyz` answers `200`. If
+`releases` is unset or set to `pinned` in `varlatchd.conf`, the container stays
+in `pinned` mode (upgraded by deploying a newer image digest; leave
+`VARLATCH_RELEASES_ADOPT` unset). Inspect launcher state at any time with
+`docker exec varlatchd launcher status`. See
+[Upgrading a container (managed mode)](../operations/upgrade.md#upgrading-a-container-managed-mode)
+and [Moving an existing container to managed mode](../operations/upgrade.md#moving-an-existing-container-to-managed-mode).
 
 ## 3. Bootstrap the first administrator
 
@@ -147,8 +157,16 @@ the Root KEK later, see
 
 ## Upgrading by digest
 
-In a container deployment, the pinned image digest **is** the version (`varlatch upgrade`
-is for systemd hosts only):
+For containers in `managed` mode, upgrade from the Release tab or with
+`varlatch upgrade --remote` instead: see
+[Upgrading a container (managed mode)](../operations/upgrade.md#upgrading-a-container-managed-mode)
+(and [Moving an existing container to managed mode](../operations/upgrade.md#moving-an-existing-container-to-managed-mode)
+to switch from `pinned` to `managed`).
+
+In `pinned` mode, the pinned image digest **is** the version. (In `managed` mode,
+you only update the image digest when a newer launcher is needed, for example
+when a release sets `minimumLauncher`, then run the release upgrade from the
+Release tab or `varlatch upgrade --remote`.)
 
 1. Look up and verify the new release's digest ([Verifying a release](../operations/verify-release.md)).
 2. Take a fresh backup (`docker exec <container> varlatchd admin backup run`) and
@@ -161,7 +179,7 @@ is for systemd hosts only):
 `varlatchd` upgrades it when the container starts, before it serves, and logs
 `upgraded the database's schema` with the old and new versions. It does this
 only when the upgrade is **rollback-safe**: the release you came from can still
-open the upgraded database. Every release so far is. Check before you deploy
+open the upgraded database. Check before you deploy
 by running the new image once, with the running container left as it is:
 
 ```sh
@@ -205,6 +223,8 @@ To go back after such an upgrade, restore the backup from step 1 with the
 previous image ([Restoring a backup in a container](#restoring-a-backup-in-a-container)).
 
 ## Restoring a backup in a container
+
+<a id="restoring-from-a-backup"></a>
 
 Read [Backup and recovery](../operations/backup.md#restore-on-a-fresh-host-or-retry-an-interrupted-restore)
 first: a restored installation revives credentials revoked since the backup and

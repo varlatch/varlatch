@@ -6,7 +6,9 @@ Docker, no database server, and no other services.
 
 > Someone on your team already runs a server? Skip this page and go to
 > [Join a team](join-a-team.md). Prefer containers? Use
-> [Docker and Coolify](self-hosting/docker-and-coolify.md).
+> [Docker and Coolify](self-hosting/docker-and-coolify.md) (and see
+> [Upgrading a container (managed mode)](operations/upgrade.md#upgrading-a-container-managed-mode)
+> for in-container upgrades run by the launcher).
 
 ## Install
 

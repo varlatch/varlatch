@@ -217,6 +217,12 @@ A refusal never loses anything:
   private addresses for them; plain http never is.
 - **GitHub** is refused only if `api.github.com` resolves to a non-public
   address on the host.
+- **Managed container upgrade fetches** (daily release checks, GitHub release
+  downloads, and Sigstore TUF metadata in container `managed` mode) go through
+  the outbound policy under the `github` purpose; if the policy or network
+  blocks GitHub, upload a release offline with
+  `varlatch upgrade --remote --from-dir <dir>`
+  ([Offline and outbound-restricted installs](../operations/upgrade.md#offline-and-outbound-restricted-installs)).
 
 Each refusal is recorded as the audit event `outbound.refused` (decision
 `deny`) with the purpose, the host, port and scheme, and the reason, never
