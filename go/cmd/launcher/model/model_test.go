@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package model
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestADRHolds verifies that the ADR-0076 L2b operation machine holds all five
+// invariants (a)-(e), lock/no-nil-child/blocked/durability invariants, and
+// progress across every reachable crash, process-only soft restart, host power
+// loss, SQLite checkpoint, storage/channel fault (S1/S2/S3/S11/N1-N5), fast
+// rollback, and hostile data-volume writer interleaving.
+func TestADRHolds(t *testing.T) {
+	r := Check(Options{})
+	if r.Violation != "" {
+		t.Fatalf("%s after %d states:\n%s", r.Violation, r.States, strings.Join(r.Trace, "\n"))
+	}
+	if r.States < 1000 {
+		t.Fatalf("unexpectedly tiny state space (%d states); model may be disconnected", r.States)
+	}
+	t.Logf("%d reachable states explored, all invariants (a)-(e) and progress hold", r.States)
+}
+
+// TestCatchesRemovedFixes proves that removing any of the nine core L2b
+// safety mechanisms breaks an invariant with a concrete counterexample trace.
+func TestCatchesRemovedFixes(t *testing.T) {
+	cases := []struct {
+		name string
+		opts Options
+		want string
+	}{
+		{
+			name: "remove durable swap intent",
+			opts: Options{NoSwapIntent: true},
+			want: "invariant (a) schema-match",
+		},
+		{
+			name: "re-swap instead of put-back",
+			opts: Options{ReSwapInsteadOfPutBack: true},
+			want: "invariant (c) no-double-swap",
+		},
+		{
+			name: "split single commit write",
+			opts: Options{SplitCommitWrite: true},
+			want: "invariant (d) single-commit-write",
+		},
+		{
+			name: "undo without S1 durability check",
+			opts: Options{UndoWithoutS1Check: true},
+			want: "invariant (a) schema-match",
+		},
+		{
+			name: "N1 no startup sync on process-only restart",
+			opts: Options{NoStartupSync: true},
+			want: "invariant (b) original-preserved",
+		},
+		{
+			name: "N2 keep put-back hard links across SQLite checkpoint",
+			opts: Options{KeepPutBackHardLinks: true},
+			want: "invariant (N2) put-back-hardlink",
+		},
+		{
+			name: "N3 finalization done without directory fsync",
+			opts: Options{FinalizationDoneWithoutFsync: true},
+			want: "invariant (N3) finalization-durability",
+		},
+		{
+			name: "G1 swallow EINVAL/ENOTSUP from fsync",
+			opts: Options{SwallowSyncErrors: true},
+			want: "invariant (b) original-preserved",
+		},
+		{
+			name: "G3 trust ambiguous rename error and undo",
+			opts: Options{TrustRenameError: true},
+			want: "invariant (a) schema-match",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := Check(tc.opts)
+			if r.Violation == "" {
+				t.Fatalf("removed fix %q was NOT caught (%d states)", tc.name, r.States)
+			}
+			if !strings.Contains(r.Violation, tc.want) {
+				t.Fatalf("violation = %q, want substring %q\n%s", r.Violation, tc.want, strings.Join(r.Trace, "\n"))
+			}
+			t.Logf("caught after %d states: %s\n%s", r.States, r.Violation, strings.Join(r.Trace, "\n"))
+		})
+	}
+}

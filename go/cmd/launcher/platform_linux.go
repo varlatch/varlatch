@@ -95,6 +95,9 @@ func acquireSharedOpLock(runtimeDir string) (*os.File, error) {
 	if err := unix.Flock(fd, unix.LOCK_SH|unix.LOCK_NB); err != nil {
 		_ = unix.Close(fd)
 		if errors.Is(err, syscall.EWOULDBLOCK) {
+			if rec, _ := readRecord(runtimeDir, ""); rec != nil && rec.Operation != nil {
+				return nil, fmt.Errorf("operation %s is in progress (phase %s); retry after it finishes", rec.Operation.ID, rec.Operation.Phase)
+			}
 			return nil, fmt.Errorf("an operation holds %s; retry after it finishes", lockPath)
 		}
 		return nil, fmt.Errorf("locking %s: %w", lockPath, err)
@@ -896,6 +899,13 @@ func drivePrivateChannel(conn net.Conn, writeMu *sync.Mutex, opts superviseOpts,
 // with bounded stdout/stderr capture and a timeout (used for e.g. ADOPT=seed's
 // `admin schema status --json`).
 func runSandboxedCommand(ctx context.Context, paths Paths, binaryFile *os.File, argv, env []string, policy sandboxPolicy, maxOutput int64) (stdout, stderr []byte, exitCode int, err error) {
+	return runSandboxedCommandWithStdin(ctx, paths, binaryFile, argv, env, policy, nil, maxOutput)
+}
+
+// runSandboxedCommandWithStdin executes a verified binary fd through the
+// sandbox stub, optionally feeding stdinData to standard input (used for the
+// installed varlatch's `__upgrade-data` data ops).
+func runSandboxedCommandWithStdin(ctx context.Context, paths Paths, binaryFile *os.File, argv, env []string, policy sandboxPolicy, stdinData []byte, maxOutput int64) (stdout, stderr []byte, exitCode int, err error) {
 	stubExe, prefixArgs, err := stubExecutablePath(paths)
 	if err != nil {
 		return nil, nil, exitFail, fmt.Errorf("resolving launcher executable: %w", err)
@@ -924,11 +934,27 @@ func runSandboxedCommand(ctx context.Context, paths Paths, binaryFile *os.File, 
 	}
 	defer errR.Close()
 
-	devNull, err := os.Open(os.DevNull)
-	stdinFD := os.Stdin.Fd()
-	if err == nil {
-		defer devNull.Close()
-		stdinFD = devNull.Fd()
+	var (
+		stdinFD uintptr
+		inR     *os.File
+		inW     *os.File
+		devNull *os.File
+	)
+	if len(stdinData) > 0 {
+		inR, inW, err = os.Pipe()
+		if err != nil {
+			_ = outW.Close()
+			_ = errW.Close()
+			return nil, nil, exitFail, err
+		}
+		stdinFD = inR.Fd()
+	} else {
+		devNull, err = os.Open(os.DevNull)
+		stdinFD = os.Stdin.Fd()
+		if err == nil {
+			defer devNull.Close()
+			stdinFD = devNull.Fd()
+		}
 	}
 
 	files := []uintptr{stdinFD, outW.Fd(), errW.Fd(), binaryFile.Fd()}
@@ -938,9 +964,21 @@ func runSandboxedCommand(ctx context.Context, paths Paths, binaryFile *os.File, 
 	})
 	_ = outW.Close()
 	_ = errW.Close()
+	if inR != nil {
+		_ = inR.Close()
+	}
 	runtime.KeepAlive(binaryFile)
 	if err != nil {
+		if inW != nil {
+			_ = inW.Close()
+		}
 		return nil, nil, exitFail, err
+	}
+	if inW != nil {
+		go func() {
+			_, _ = inW.Write(stdinData)
+			_ = inW.Close()
+		}()
 	}
 
 	var outBuf, errBuf bytes.Buffer
@@ -1027,4 +1065,52 @@ func waitRefused(log *slog.Logger) int {
 			return exitOK
 		}
 	}
+}
+
+// killAllOtherProcesses enforces ADR-0076 Decision 6 step 7: from PID 1,
+// kill(-1, SIGKILL) reaches every other process in the container namespace
+// (varlatchd, docker exec shells, shims) and reaps until no child is left.
+// Outside PID 1 (unit tests), it signals only childPID (never kill(-1)) and
+// honors Paths.KillOtherProcesses if injected.
+func killAllOtherProcesses(paths Paths, childPID int) error {
+	if paths.KillOtherProcesses != nil {
+		return paths.KillOtherProcesses(childPID)
+	}
+	if os.Getpid() == 1 {
+		if err := unix.Kill(-1, unix.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return fmt.Errorf("kill(-1, SIGKILL): %w", err)
+		}
+		for {
+			var ws unix.WaitStatus
+			wpid, err := unix.Wait4(-1, &ws, 0, nil)
+			if err == syscall.EINTR {
+				continue
+			}
+			if errors.Is(err, syscall.ECHILD) || wpid <= 0 {
+				break
+			}
+		}
+		return nil
+	}
+	if childPID > 0 {
+		_ = unix.Kill(childPID, unix.SIGKILL)
+		for {
+			var ws unix.WaitStatus
+			wpid, err := unix.Wait4(childPID, &ws, 0, nil)
+			if err == syscall.EINTR {
+				continue
+			}
+			if wpid == childPID || err != nil {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// abruptCrash terminates the process immediately without running defers or
+// flushing buffers, simulating SIGKILL even when running as Linux PID 1
+// (where kill(1, SIGKILL) is ignored by the kernel).
+func abruptCrash() {
+	unix.Exit(137)
 }

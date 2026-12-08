@@ -1,0 +1,1164 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Package model is an explicit-state model checker for the ADR-0076 L2b
+// launcher operation machine: record.json phases, exclusive operation.lock,
+// durable swap intent, S6 original hash verification, independent-inode
+// copy-mode put-back (N2) vs hard-link aliasing with SQLite checkpoints,
+// idempotent put-back with partial data-op effects, split rename vs directory
+// fsync (S1), process-only soft restarts with startup record+dir fsync (N1),
+// ENOSPC undo blocking (S2), no-child open failure exit on both live and
+// startup recovery (S3/N5), post-open finalization pending & retry surviving
+// refused dev requests and requiring dir fsync (S11/N3/N4), fast-path rollback,
+// recovery at start, and a hostile data-volume writer.
+//
+// Hostile data-volume writer scope (ADR-0076 Decisions 3 & 6):
+// Hostile writes to /var/lib/varlatch are modeled ONLY while a child process
+// is running (before `stopping` or while `held`) or between launcher restarts
+// before `operation.lock` is re-acquired. Hostile writes during offline data
+// steps are intentionally declined: in `stopping` the launcher kills every
+// other process in the container (`kill(-1, SIGKILL)` from PID 1), proves
+// `varlatchd.lock` free, and shims refuse under `operation.lock`, so no other
+// writer exists during offline data steps.
+//
+// In the style of ADR-0074's explicit-state model, Check explores every
+// reachable state breadth first and verifies invariants (a)-(e) and progress.
+package model
+
+// Rel identifies a verified release version in the runtime volume.
+type Rel uint8
+
+const (
+	RelNone Rel = iota
+	RelV1       // initial release (from)
+	RelV2       // target release (to)
+)
+
+// OpKind distinguishes forward upgrades from fast-path rollback.
+type OpKind uint8
+
+const (
+	OpNone          OpKind = iota
+	OpUpgradeStrict        // V1 -> V2 producing DBV2 (V1 rejects DBV2; V2 rejects DBV1)
+	OpUpgradeCompat        // V1 -> V2 producing DBV2Compat (V1 and V2 both open it; V2 rejects DBV1)
+	OpRollback             // V2 -> V1 fast-path without DB restore (requires DBV2Compat)
+)
+
+// DBState models the schema/integrity of a SQLite database file on disk.
+type DBState uint8
+
+const (
+	DBNone           DBState = iota
+	DBV1                     // schema 1 (V1 only; V2 rejects)
+	DBV1Checkpointed         // schema 1 after SQLite WAL checkpoint (valid V1, different SHA-256 than DBV1!)
+	DBV2                     // schema 2 strict (V2 only; V1 rejects)
+	DBV2Compat               // schema 2 rollback-safe (both V1 and V2 accept; V2 still rejects DBV1)
+	DBPartial                // half-written or tampered file
+)
+
+// WALState models the write-ahead log beside the live database or in original/.
+type WALState uint8
+
+const (
+	WALNone       WALState = iota
+	WALV1                  // V1's WAL belonging to DBV1
+	WALMismatched          // stale, tampered, or unexpectedly planted WAL
+)
+
+// UnsyncedKind tracks a record.json rename that is visible on disk (including
+// across a process-only soft restart) but whose runtime dir fsync has not yet
+// succeeded, so a host power loss at any later step may revert it.
+type UnsyncedKind uint8
+
+const (
+	UnsyncedNone   UnsyncedKind = iota
+	UnsyncedCommit              // commit rename visible, dir fsync not yet confirmed (S1/N1)
+	UnsyncedClear               // finalization clear rename visible, dir fsync not yet confirmed (N3)
+)
+
+// Phase is the durable operation phase recorded in record.json (runtime volume).
+type Phase uint8
+
+const (
+	PhaseNone Phase = iota
+	PhaseClaimed
+	PhaseVerified
+	PhaseStopping
+	PhaseStopped
+	PhaseBackedUp
+	PhaseCopied
+	PhaseKept
+	PhaseSwapIntent
+	PhaseSwapped
+	PhaseHeld
+	PhaseCommitted
+	PhaseUndoing
+	PhasePuttingBack
+	PhasePutBack
+	PhaseUndoHeld
+	PhaseUndoBlocked
+)
+
+// PC is the volatile program counter of the launcher process (lost on crash).
+type PC uint8
+
+const (
+	PCBoot PC = iota
+	PCServing
+	PCBlocked       // blocked with NO child running (undo-blocked or S1/N1 durability uncertain)
+	PCExitedNoChild // controlled exit without a child (S3/N5); next boot restarts cleanly
+	PCClaimed
+	PCVerified
+	PCStopping
+	PCStopped
+	PCBackedUp
+	PCCopying
+	PCUpgradingCopy
+	PCKeepingOrig
+	PCSwapIntent
+	PCSwappingDropWAL
+	PCSwappingRename
+	PCRecordSwapped
+	PCHeldStart
+	PCCommitSplit   // only reachable under Options.SplitCommitWrite
+	PCCommitRenamed // S1: os.Rename landed on disk, runtime dir fsync not yet done
+	PCCommitResolve // S1: held child stopped after dir fsync error; retrying dir fsync
+	PCCommitOpen    // split commit step 1: start (if boot) and send `open`
+	PCCommitClean   // split commit step 2: remove upgrades/<id> copies
+	PCCommitClear   // split commit step 3: clear rec.Operation (may hit S11 ENOSPC or N3 unsynced clear)
+	PCCommitRetry   // S11/N3/N4: serving committed child while retrying record clear/dir fsync
+	PCUndoStop
+	PCUndoCheckOrig // S6: verify recorded original DB/WAL hashes before put-back
+	PCUndoPutBackDropWAL
+	PCUndoPutBackDBPartial // partial DB copy during put-back (crashable!)
+	PCUndoPutBackDB
+	PCUndoPutBackWAL
+	PCUndoHeld
+	PCUndoRecordDone // split undo step 1: write undo completion BEFORE open/clean (inv b)
+	PCUndoOpen       // split undo step 2: send `open` to `from` (may hit S3/N5 open fail)
+	PCUndoClean      // split undo step 3: remove upgrades/<id> after undo completion
+	PCReleaseLock    // explicit operation.lock release before returning to PCServing
+)
+
+// Options toggles individual ADR-0076 L2b safety mechanisms off to prove the
+// model checker catches removing each fix.
+type Options struct {
+	// NoSwapIntent skips recording SwapIntent durably before running swap.
+	NoSwapIntent bool
+	// ReSwapInsteadOfPutBack re-runs swap instead of put-back when recovering
+	// after a swap intent before committed.
+	ReSwapInsteadOfPutBack bool
+	// SplitCommitWrite updates current/previous/floor in one durable write and
+	// sets phase=committed in a second write.
+	SplitCommitWrite bool
+	// UndoWithoutS1Check ignores uncertain post-rename commit durability on
+	// dir fsync failure and undoes from the in-memory `held` record instead of
+	// stopping the child, retrying dir fsync, and following disk state.
+	UndoWithoutS1Check bool
+	// NoStartupSync (N1 removed fix) skips fsyncing record.json and the runtime
+	// directory at startup before acting on a visible-but-unsynced record.
+	NoStartupSync bool
+	// KeepPutBackHardLinks (N2 removed fix) hard-links original/ into the live
+	// pair during put-back instead of copying into independent inodes, allowing
+	// a SQLite checkpoint on the live DB to mutate original/ and break S6 hashes.
+	KeepPutBackHardLinks bool
+	// FinalizationDoneWithoutFsync (N3 removed fix) lets RetryFinalization see
+	// a visible-but-unsynced Operation == nil and report done without confirming
+	// a runtime directory fsync.
+	FinalizationDoneWithoutFsync bool
+	// SwallowSyncErrors (G1 removed fix) treats EINVAL/ENOTSUP from file or
+	// directory fsync as success while the rename remains unsynced on disk.
+	SwallowSyncErrors bool
+	// TrustRenameError (G3 removed fix) assumes any os.Rename error left the
+	// old record untouched on disk and undoes from in-memory state even when
+	// the rename actually took effect.
+	TrustRenameError bool
+}
+
+// MaxSeenHistoryModels mirrors record.go's bounded SeenOperations window
+// (64 entries in production; bounded to 3 op IDs in the finite model).
+// Invariant (e) is scoped to operation IDs within this supported history.
+const MaxSeenHistoryModels = 3
+
+// State is one complete comparable global state for BFS exploration.
+type State struct {
+	// Durable (or visible-pending-sync) runtime-volume record.
+	Current    Rel
+	Previous   Rel
+	Floor      Rel
+	OpActive   bool
+	OpKind     OpKind
+	OpID       uint8 // 1..3
+	OpFrom     Rel
+	OpTo       Rel
+	Phase      Phase
+	SwapIntent bool
+	// Expected original DB/WAL hashes recorded at swap-intent (S6).
+	ExpOrigDB  DBState
+	ExpOrigWAL WALState
+	UndoneV2   bool
+	SeenOps    uint8 // bitmask of op IDs in the supported bounded history
+
+	// S1/N1/N3 split rename vs dir fsync durability state.
+	Unsynced       UnsyncedKind
+	PreCommitCur   Rel
+	PreCommitPrev  Rel
+	PreCommitFloor Rel
+	// Saved op metadata while UnsyncedClear is pending so power loss can revert to PhaseCommitted.
+	PreClearOpKind OpKind
+	PreClearOpID   uint8
+	PreClearOpFrom Rel
+	PreClearOpTo   Rel
+
+	// Data volume (writable by running varlatchd / hostile writer only before
+	// stopping, while held, or between restarts).
+	LiveDB      DBState
+	LiveWAL     WALState
+	CopyDB      DBState
+	OriginalDB  DBState
+	OriginalWAL WALState
+	// N2: true while live DB/WAL share hard-link inodes with original/.
+	LiveOrigLinked bool
+
+	// Volatile launcher / child / lock state (reset on crash or soft restart).
+	PC                     PC
+	OpLock                 bool
+	RecordConfirmedDurable bool // N1: true once this process confirmed fsync(record)+fsync(dir)
+	Serving                Rel
+	Held                   bool
+	HeldCheckWillFail      bool
+	FinalizationPending    bool // S11/N3/N4: committed child serving while clear/sync retries
+	RefusedWhilePending    bool // N4: tracks exercising a refused dev request while pending
+	UndoBlockedInMem       bool // S2: ENOSPC prevented writing undo-blocked to disk
+
+	// Ghost / verification counters (for invariants & bounded fault budgets).
+	SwapCount             uint8 // swap executions for the active op
+	HostileActions        uint8 // cap hostile fault count (<= 1)
+	FaultActions          uint8 // cap storage/channel/checkpoint faults (<= 1)
+	HostileDestroyedOrig  bool  // hostile writer destroyed/tampered original/
+	ExpectedBlockOccurred bool  // S1/N1 uncertain / S2 ENOSPC / S6 hostile tamper
+}
+
+// Initial returns the initial adopted state: V1 serving on DBV1 with WALV1.
+func Initial() State {
+	return State{
+		Current:                RelV1,
+		Previous:               RelNone,
+		Floor:                  RelV1,
+		LiveDB:                 DBV1,
+		LiveWAL:                WALV1,
+		PC:                     PCServing,
+		RecordConfirmedDurable: true,
+		Serving:                RelV1,
+	}
+}
+
+// Labeled is one named transition out of a state.
+type Labeled struct {
+	Label   string
+	Hostile bool // true for environment/crash/hostile-writer/storage-fault transitions
+	To      State
+}
+
+// relAcceptsDB reports whether release r opens (db, wal) cleanly.
+func relAcceptsDB(r Rel, db DBState, wal WALState) bool {
+	if wal == WALMismatched {
+		return false
+	}
+	switch r {
+	case RelV1:
+		return db == DBV1 || (db == DBV1Checkpointed && wal == WALNone) || (db == DBV2Compat && wal == WALNone)
+	case RelV2:
+		return (db == DBV2 || db == DBV2Compat) && wal == WALNone
+	default:
+		return false
+	}
+}
+
+func (s State) opSeen(id uint8) bool {
+	if id == 0 || id > MaxSeenHistoryModels {
+		return false
+	}
+	return s.SeenOps&(1<<id) != 0
+}
+
+func (s *State) markOpSeen(id uint8) {
+	if id > 0 && id <= MaxSeenHistoryModels {
+		s.SeenOps |= 1 << id
+	}
+}
+
+func (s *State) clearUnsynced() {
+	s.Unsynced = UnsyncedNone
+	s.PreCommitCur = RelNone
+	s.PreCommitPrev = RelNone
+	s.PreCommitFloor = RelNone
+	s.PreClearOpKind = OpNone
+	s.PreClearOpID = 0
+	s.PreClearOpFrom = RelNone
+	s.PreClearOpTo = RelNone
+}
+
+func (s *State) clearOpFields() {
+	s.OpActive = false
+	s.OpKind = OpNone
+	s.OpID = 0
+	s.OpFrom = RelNone
+	s.OpTo = RelNone
+	s.Phase = PhaseNone
+	s.SwapIntent = false
+	s.ExpOrigDB = DBNone
+	s.ExpOrigWAL = WALNone
+	s.SwapCount = 0
+	s.FinalizationPending = false
+	s.RefusedWhilePending = false
+}
+
+func (s *State) clearVolatile() {
+	s.PC = PCBoot
+	s.OpLock = false
+	s.RecordConfirmedDurable = false
+	s.Serving = RelNone
+	s.Held = false
+	s.HeldCheckWillFail = false
+	s.FinalizationPending = false
+	s.RefusedWhilePending = false
+	s.UndoBlockedInMem = false
+}
+
+// applyPowerLoss models a host power cut while s.Unsynced != UnsyncedNone:
+// returns the two nondeterministic post-power-loss disk states (rename kept vs
+// rename lost/reverted).
+func applyPowerLoss(s State, o Options) (kept State, lost State) {
+	kept = s
+	if s.Unsynced == UnsyncedCommit && (o.UndoWithoutS1Check || o.TrustRenameError) {
+		kept.Current = s.OpTo
+		kept.Previous = s.PreCommitCur
+		kept.Floor = s.OpTo
+		kept.Phase = PhaseCommitted
+		kept.OpActive = true
+	}
+	kept.clearUnsynced()
+	kept.clearVolatile()
+
+	lost = s
+	switch s.Unsynced {
+	case UnsyncedCommit:
+		lost.Current = s.PreCommitCur
+		lost.Previous = s.PreCommitPrev
+		lost.Floor = s.PreCommitFloor
+		lost.OpActive = true
+		if lost.Phase == PhaseCommitted || lost.Phase == PhaseNone {
+			lost.Phase = PhaseHeld
+		}
+	case UnsyncedClear:
+		lost.OpActive = true
+		lost.OpKind = s.PreClearOpKind
+		lost.OpID = s.PreClearOpID
+		lost.OpFrom = s.PreClearOpFrom
+		lost.OpTo = s.PreClearOpTo
+		lost.Phase = PhaseCommitted
+		if s.PreClearOpID > 0 && s.PreClearOpID <= MaxSeenHistoryModels {
+			lost.SeenOps &^= 1 << s.PreClearOpID
+		}
+	}
+	lost.clearUnsynced()
+	lost.clearVolatile()
+	return kept, lost
+}
+
+// Succ returns every reachable successor of s under options o.
+func Succ(s State, o Options) []Labeled {
+	var out []Labeled
+	add := func(label string, hostile bool, n State) {
+		out = append(out, Labeled{Label: label, Hostile: hostile, To: n})
+	}
+
+	// --- Environment: crash / power-loss / process-only soft restart ---
+	if s.PC != PCBoot {
+		if s.Unsynced != UnsyncedNone {
+			// 1. Process-only soft restart (no host reboot): the latest rename
+			// remains visible on disk, STILL unsynced (N1/N3)!
+			nSoft := s
+			nSoft.clearVolatile()
+			add("soft-restart (unsynced rename still visible)", true, nSoft)
+
+			// 2. Host power loss at ANY later step while Unsynced != UnsyncedNone:
+			// nondeterministically preserves or reverts the unsynced rename.
+			nKept, nLost := applyPowerLoss(s, o)
+			add("power-loss (unsynced rename persisted)", true, nKept)
+			add("power-loss (unsynced rename reverted)", true, nLost)
+		} else {
+			n := s
+			n.clearVolatile()
+			add("crash", true, n)
+		}
+	}
+
+	// --- Environment: SQLite checkpoint by any running/stopping release on live pair (N2) ---
+	// Whenever a V1 child is running (serving or held) on a WAL-bearing V1 DB,
+	// SQLite may checkpoint the WAL into the live DB (e.g. on open or graceful
+	// shutdown). If LiveOrigLinked is true (hard-link aliasing), the checkpoint
+	// writes THROUGH the link and mutates OriginalDB/OriginalWAL!
+	if s.Serving == RelV1 && s.LiveDB == DBV1 && s.LiveWAL == WALV1 && s.FaultActions < 1 {
+		n := s
+		n.LiveDB = DBV1Checkpointed
+		n.LiveWAL = WALNone
+		if s.LiveOrigLinked {
+			n.OriginalDB = DBV1Checkpointed
+			n.OriginalWAL = WALNone
+		}
+		n.FaultActions++
+		add("sqlite: checkpoint live V1 DB/WAL (N2)", true, n)
+	}
+
+	// --- Environment: hostile writer of the data volume ---
+	// Active ONLY when a child runs (before stopping or while held) or between
+	// restarts before operation.lock is acquired (PCBoot && !OpLock).
+	// Declined during offline data steps (every other process is killed in
+	// stopping, varlatchd.lock is proved free, and shims refuse under OpLock).
+	hostileAllowed := s.HostileActions < 1 && (s.Serving != RelNone || (s.PC == PCBoot && !s.OpLock && s.OpActive))
+	if hostileAllowed {
+		if s.CopyDB != DBPartial && s.CopyDB != DBNone {
+			n := s
+			n.CopyDB = DBPartial
+			n.HostileActions++
+			add("hostile: tamper copy db", true, n)
+		}
+		if s.OriginalDB != DBNone && (s.Held || s.PC == PCBoot) {
+			nDel := s
+			nDel.OriginalDB = DBNone
+			nDel.OriginalWAL = WALNone
+			nDel.LiveOrigLinked = false
+			nDel.HostileActions++
+			nDel.HostileDestroyedOrig = true
+			add("hostile: delete original/", true, nDel)
+
+			if s.OriginalDB != DBPartial {
+				nTamper := s
+				nTamper.OriginalDB = DBPartial
+				nTamper.HostileActions++
+				nTamper.HostileDestroyedOrig = true
+				add("hostile: tamper original db (S6)", true, nTamper)
+			}
+			if s.OriginalWAL != WALMismatched {
+				nWal := s
+				nWal.OriginalWAL = WALMismatched
+				nWal.HostileActions++
+				nWal.HostileDestroyedOrig = true
+				add("hostile: tamper original wal (S6)", true, nWal)
+			}
+		}
+	}
+
+	// --- Launcher transitions ---
+	switch s.PC {
+	case PCBoot:
+		// N1: At startup, BEFORE acting on ANY managed record (including one
+		// with Operation cleared), fsync record.json and the runtime directory!
+		if !s.RecordConfirmedDurable && !o.NoStartupSync {
+			// Success: record.json + runtime dir fsynced -> any visible rename is now durable!
+			nSync := s
+			nSync.RecordConfirmedDurable = true
+			nSync.clearUnsynced()
+			add("boot(N1): fsync record.json + runtime dir (confirmed durable)", false, nSync)
+
+			// Fault: startup fsync fails while an unsynced rename is visible ->
+			// refuse with no child and no data changes, and retry (stays blocked
+			// until retry succeeds or power loss occurs).
+			if s.Unsynced != UnsyncedNone {
+				if o.SwallowSyncErrors && s.FaultActions < 1 {
+					nSwallow := s
+					nSwallow.FaultActions++
+					nSwallow.RecordConfirmedDurable = true
+					add("boot(broken G1): startup fsync EINVAL/ENOTSUP swallowed", true, nSwallow)
+				}
+				nFail := s
+				nFail.Serving = RelNone
+				nFail.Held = false
+				nFail.OpLock = false
+				nFail.ExpectedBlockOccurred = true
+				nFail.PC = PCBlocked
+				add("boot(N1): startup fsync failed -> refuse (no child, no data change)", true, nFail)
+			}
+			return out
+		}
+
+		// Recovery at start reads ONLY record.json under operation.lock before
+		// starting any child.
+		if !s.OpActive {
+			n := s
+			if relAcceptsDB(s.Current, s.LiveDB, s.LiveWAL) {
+				n.Serving = s.Current
+				n.Held = false
+				n.PC = PCServing
+				add("boot: start current", false, n)
+			} else {
+				n.Serving = RelNone
+				n.PC = PCBlocked
+				add("boot: current cannot open db -> blocked", false, n)
+			}
+			return out
+		}
+		switch s.Phase {
+		case PhaseClaimed, PhaseVerified:
+			n := s
+			n.OpLock = true
+			n.markOpSeen(s.OpID)
+			n.clearOpFields()
+			n.OpLock = false
+			n.PC = PCBoot
+			add("recover: clear pre-stopping op", false, n)
+
+		case PhaseCommitted:
+			n := s
+			n.OpLock = true
+			n.PC = PCCommitOpen
+			add("recover: finish committed", false, n)
+
+		default:
+			if o.ReSwapInsteadOfPutBack && s.SwapIntent {
+				n := s
+				n.OpLock = true
+				n.PC = PCSwappingDropWAL
+				add("recover(broken): re-swap instead of put-back", false, n)
+				return out
+			}
+			n := s
+			n.OpLock = true
+			n.PC = PCUndoStop
+			add("recover: begin undo", false, n)
+		}
+
+	case PCServing:
+		if s.OpActive {
+			return out
+		}
+		if s.Current == RelV1 {
+			if s.UndoneV2 {
+				n := s
+				n.UndoneV2 = false
+				add("operator: clear-undone V2", false, n)
+				return out
+			}
+			var nextID uint8
+			if !s.opSeen(1) {
+				nextID = 1
+			} else if !s.opSeen(2) {
+				nextID = 2
+			}
+			if nextID != 0 {
+				for _, kind := range []OpKind{OpUpgradeStrict, OpUpgradeCompat} {
+					if kind == OpUpgradeCompat && nextID != 1 {
+						continue
+					}
+					n := s
+					n.OpLock = true
+					n.OpActive = true
+					n.OpKind = kind
+					n.OpID = nextID
+					n.OpFrom = RelV1
+					n.OpTo = RelV2
+					n.Phase = PhaseClaimed
+					n.SwapIntent = false
+					n.SwapCount = 0
+					n.PC = PCClaimed
+					label := "op: claim V1->V2 (strict)"
+					if kind == OpUpgradeCompat {
+						label = "op: claim V1->V2 (compat)"
+					}
+					add(label, false, n)
+				}
+			}
+		}
+		if s.Current == RelV2 && s.Previous == RelV1 && relAcceptsDB(RelV1, s.LiveDB, s.LiveWAL) && !s.opSeen(3) {
+			n := s
+			n.OpLock = true
+			n.OpActive = true
+			n.OpKind = OpRollback
+			n.OpID = 3
+			n.OpFrom = RelV2
+			n.OpTo = RelV1
+			n.Phase = PhaseVerified
+			n.SwapIntent = false
+			n.SwapCount = 0
+			n.PC = PCVerified
+			add("op: claim+verify fast rollback V2->V1", false, n)
+		}
+
+	case PCBlocked:
+		// Blocked with no child running; waits for operator intervention / retry.
+		// Note: if blocked only on startup durability (N1), a retry or power loss
+		// can still happen (already modeled via soft-restart / power-loss above).
+
+	case PCExitedNoChild:
+		// Controlled exit without a child (S3/N5); Docker restart re-enters PCBoot.
+		n := s
+		n.clearVolatile()
+		add("restart after controlled no-child exit (S3/N5)", false, n)
+
+	case PCClaimed:
+		n := s
+		n.Phase = PhaseVerified
+		n.PC = PCVerified
+		add("op: verify", false, n)
+
+	case PCVerified:
+		n := s
+		n.Phase = PhaseStopping
+		n.PC = PCStopping
+		add("op: phase stopping", false, n)
+
+	case PCStopping:
+		n := s
+		n.Serving = RelNone
+		n.Held = false
+		n.Phase = PhaseStopped
+		if s.OpKind == OpRollback {
+			n.PC = PCHeldStart
+			add("op: stop child -> stopped (fast rollback)", false, n)
+		} else {
+			n.PC = PCStopped
+			add("op: stop child -> stopped", false, n)
+		}
+
+	case PCStopped:
+		n := s
+		n.Phase = PhaseBackedUp
+		n.PC = PCBackedUp
+		add("op: snapshot -> backed-up", false, n)
+
+	case PCBackedUp:
+		n := s
+		n.CopyDB = DBPartial
+		n.PC = PCCopying
+		add("data: copy-database (making)", false, n)
+
+	case PCCopying:
+		n := s
+		n.CopyDB = s.LiveDB
+		n.PC = PCUpgradingCopy
+		add("data: copy-database (done)", false, n)
+
+	case PCUpgradingCopy:
+		if s.CopyDB == DBV1 || s.CopyDB == DBV1Checkpointed {
+			n := s
+			if s.OpKind == OpUpgradeCompat {
+				n.CopyDB = DBV2Compat
+			} else {
+				n.CopyDB = DBV2
+			}
+			n.Phase = PhaseCopied
+			n.PC = PCKeepingOrig
+			add("data: schema-upgrade + settle -> copied", false, n)
+		} else {
+			n := s
+			n.PC = PCUndoStop
+			add("data: schema-upgrade failed -> undo", false, n)
+		}
+
+	case PCKeepingOrig:
+		// keep-original hard-links live -> original/ (LiveOrigLinked = true).
+		n := s
+		n.OriginalDB = s.LiveDB
+		n.OriginalWAL = s.LiveWAL
+		n.LiveOrigLinked = true
+		n.Phase = PhaseKept
+		n.PC = PCSwapIntent
+		add("data: keep-original -> kept", false, n)
+
+	case PCSwapIntent:
+		n := s
+		if !o.NoSwapIntent {
+			n.SwapIntent = true
+			n.ExpOrigDB = s.OriginalDB
+			n.ExpOrigWAL = s.OriginalWAL
+			n.Phase = PhaseSwapIntent
+			n.PC = PCSwappingDropWAL
+			add("record: write swap-intent (with orig hashes)", false, n)
+		} else {
+			n.PC = PCSwappingDropWAL
+			add("record(broken): skip swap-intent", false, n)
+		}
+
+	case PCSwappingDropWAL:
+		if s.OriginalDB == DBNone {
+			n := s
+			n.PC = PCUndoStop
+			add("data: swap refused (no original) -> undo", false, n)
+			return out
+		}
+		n := s
+		n.SwapCount++
+		n.LiveWAL = WALNone
+		n.PC = PCSwappingRename
+		add("data: swap dropLog", false, n)
+
+	case PCSwappingRename:
+		if s.CopyDB == DBNone {
+			n := s
+			n.PC = PCUndoStop
+			add("data: swap failed (copy consumed) -> undo", false, n)
+			return out
+		}
+		// Rename replaces live DB with copy's independent inode (breaks link!).
+		n := s
+		n.LiveDB = s.CopyDB
+		n.CopyDB = DBNone
+		n.LiveOrigLinked = false
+		n.PC = PCRecordSwapped
+		add("data: swap rename (before record)", false, n)
+
+	case PCRecordSwapped:
+		n := s
+		n.Phase = PhaseSwapped
+		n.PC = PCHeldStart
+		add("record: write swapped", false, n)
+
+	case PCHeldStart:
+		if !s.Held {
+			n := s
+			n.Phase = PhaseHeld
+			n.Serving = s.OpTo
+			n.Held = true
+			nPass := n
+			nPass.HeldCheckWillFail = false
+			add("held: start target (will pass)", false, nPass)
+
+			nFail := n
+			nFail.HeldCheckWillFail = true
+			add("held: start target (will fail)", false, nFail)
+			return out
+		}
+
+		if s.HeldCheckWillFail || !relAcceptsDB(s.OpTo, s.LiveDB, s.LiveWAL) {
+			n := s
+			n.HeldCheckWillFail = false
+			n.PC = PCUndoStop
+			add("held: target check failed -> undo", false, n)
+			return out
+		}
+
+		if o.SplitCommitWrite {
+			n := s
+			if s.OpKind == OpRollback {
+				n.Previous = RelNone
+			} else {
+				n.Previous = s.Current
+			}
+			n.Current = s.OpTo
+			if s.OpKind != OpRollback {
+				n.Floor = s.OpTo
+			}
+			n.PC = PCCommitSplit
+			add("commit(broken): write current/floor before phase", false, n)
+			return out
+		}
+
+		// S1 split: Step 1 of atomic commit write is os.Rename (record on disk
+		// has Current/Previous/Floor/PhaseCommitted, dir fsync still pending).
+		n := s
+		n.PreCommitCur = s.Current
+		n.PreCommitPrev = s.Previous
+		n.PreCommitFloor = s.Floor
+		if s.OpKind == OpRollback {
+			n.Previous = RelNone
+		} else {
+			n.Previous = s.Current
+		}
+		n.Current = s.OpTo
+		if s.OpKind != OpRollback {
+			n.Floor = s.OpTo
+		}
+		n.Phase = PhaseCommitted
+		n.Unsynced = UnsyncedCommit
+		n.RecordConfirmedDurable = false
+		n.PC = PCCommitRenamed
+		add("commit: rename record into place", false, n)
+
+		// G3 fault: os.Rename returns an error (e.g. NFS EIO) even though the
+		// rename actually took effect on disk. Normal path treats any rename
+		// error as uncertain durability (stop held child, resolve under lock).
+		if s.FaultActions < 1 {
+			if o.TrustRenameError {
+				nBroken := s
+				nBroken.FaultActions++
+				nBroken.PreCommitCur = s.Current
+				nBroken.PreCommitPrev = s.Previous
+				nBroken.PreCommitFloor = s.Floor
+				nBroken.Unsynced = UnsyncedCommit
+				nBroken.RecordConfirmedDurable = false
+				nBroken.PC = PCUndoStop
+				add("commit(broken G3): rename returned err (applied) -> undo from held", true, nBroken)
+			} else {
+				nAmbig := n
+				nAmbig.FaultActions++
+				nAmbig.Serving = RelNone
+				nAmbig.Held = false
+				nAmbig.PC = PCCommitResolve
+				add("commit(G3): ambiguous rename err (applied) -> stop child, resolve", true, nAmbig)
+			}
+		}
+
+	case PCCommitSplit:
+		n := s
+		n.Phase = PhaseCommitted
+		n.PC = PCCommitOpen
+		add("commit(broken): write phase=committed", false, n)
+
+	case PCCommitRenamed:
+		// Normal path: runtime dir fsync succeeds -> commit is durable!
+		nOK := s
+		nOK.clearUnsynced()
+		nOK.RecordConfirmedDurable = true
+		nOK.PC = PCCommitOpen
+		add("commit: fsync runtime dir (durable)", false, nOK)
+
+		// S1/G1 fault path: dir fsync fails after rename!
+		if s.FaultActions < 1 {
+			if o.SwallowSyncErrors {
+				nSwallow := s
+				nSwallow.FaultActions++
+				nSwallow.RecordConfirmedDurable = true
+				nSwallow.PC = PCCommitOpen
+				add("commit(broken G1): dir fsync EINVAL/ENOTSUP swallowed as durable", true, nSwallow)
+			}
+			if o.UndoWithoutS1Check {
+				nBroken := s
+				nBroken.FaultActions++
+				nBroken.Current = s.PreCommitCur
+				nBroken.Previous = s.PreCommitPrev
+				nBroken.Floor = s.PreCommitFloor
+				nBroken.Phase = PhaseHeld
+				nBroken.PC = PCUndoStop
+				add("commit(broken): dir fsync failed -> undo without S1 check", true, nBroken)
+			} else {
+				nResolve := s
+				nResolve.FaultActions++
+				nResolve.Serving = RelNone
+				nResolve.Held = false
+				nResolve.PC = PCCommitResolve
+				add("commit(S1): dir fsync failed -> stop held child, retry", true, nResolve)
+			}
+		}
+
+	case PCCommitResolve:
+		nRetryOK := s
+		nRetryOK.clearUnsynced()
+		nRetryOK.RecordConfirmedDurable = true
+		nRetryOK.PC = PCCommitOpen
+		add("commit(S1): fsync retry succeeded -> follow committed", false, nRetryOK)
+
+		nUncertain := s
+		nUncertain.Serving = RelNone
+		nUncertain.Held = false
+		nUncertain.OpLock = false
+		nUncertain.ExpectedBlockOccurred = true
+		nUncertain.PC = PCBlocked
+		add("commit(S1): fsync retry failed -> durability uncertain (blocked)", true, nUncertain)
+
+	case PCCommitOpen:
+		if !relAcceptsDB(s.Current, s.LiveDB, s.LiveWAL) {
+			n := s
+			n.Serving = RelNone
+			n.Held = false
+			n.OpLock = false
+			n.PC = PCBlocked
+			add("commit-open: committed release cannot open db -> blocked", false, n)
+			return out
+		}
+		n := s
+		n.Serving = s.Current
+		n.Held = false
+		n.PC = PCCommitClean
+		add("commit-open: open committed release", false, n)
+
+		// S3/N5 open failure on committed release (live or startup recovery):
+		// stop child, controlled exit (record stays PhaseCommitted so next boot finishes forward).
+		if s.FaultActions < 1 {
+			nFail := s
+			nFail.FaultActions++
+			nFail.Serving = RelNone
+			nFail.Held = false
+			nFail.OpLock = false
+			nFail.PC = PCExitedNoChild
+			add("commit-open: open failed -> controlled exit", true, nFail)
+		}
+
+	case PCCommitClean:
+		// Split commit step 2: remove upgrades/<id> copies (safe ONLY if commit is durable!).
+		n := s
+		n.CopyDB = DBNone
+		n.OriginalDB = DBNone
+		n.OriginalWAL = WALNone
+		n.LiveOrigLinked = false
+		n.PC = PCCommitClear
+		add("commit-clean: remove work copies", false, n)
+
+	case PCCommitClear:
+		// Normal path: rename + dir fsync succeed durably!
+		nOK := s
+		nOK.markOpSeen(s.OpID)
+		nOK.clearOpFields()
+		nOK.clearUnsynced()
+		nOK.RecordConfirmedDurable = true
+		nOK.PC = PCReleaseLock
+		add("commit-clear: clear operation in record", false, nOK)
+
+		if s.FaultActions < 1 {
+			// S11 fault: ENOSPC before rename -> Operation stays PhaseCommitted,
+			// child keeps serving, status reports finalization-pending.
+			nENOSPC := s
+			nENOSPC.FaultActions++
+			nENOSPC.FinalizationPending = true
+			nENOSPC.PC = PCCommitRetry
+			add("commit-clear(S11): ENOSPC -> finalization pending", true, nENOSPC)
+
+			// N3 fault: clear rename succeeds (Operation == nil visible on disk),
+			// but runtime dir fsync fails -> must keep finalization pending until
+			// dir fsync succeeds!
+			nUnsynced := s
+			nUnsynced.FaultActions++
+			nUnsynced.PreClearOpKind = s.OpKind
+			nUnsynced.PreClearOpID = s.OpID
+			nUnsynced.PreClearOpFrom = s.OpFrom
+			nUnsynced.PreClearOpTo = s.OpTo
+			nUnsynced.markOpSeen(s.OpID)
+			nUnsynced.clearOpFields()
+			nUnsynced.Unsynced = UnsyncedClear
+			nUnsynced.RecordConfirmedDurable = false
+			nUnsynced.FinalizationPending = true
+			nUnsynced.PC = PCCommitRetry
+			add("commit-clear(N3): rename ok, dir fsync failed -> finalization pending", true, nUnsynced)
+		}
+
+	case PCCommitRetry:
+		// N4: dev request arrives while finalization is pending -> MUST be
+		// refused while preserving FinalizationPending and the retry loop!
+		if !s.RefusedWhilePending {
+			nRefuse := s
+			nRefuse.RefusedWhilePending = true
+			add("dev-op(N4): request refused while finalization pending (retry survives)", false, nRefuse)
+		}
+
+		if s.Unsynced == UnsyncedClear {
+			if o.FinalizationDoneWithoutFsync {
+				// Broken N3 variant: sees visible Operation == nil, marks done
+				// WITHOUT confirming directory fsync (UnsyncedClear still true!).
+				nBroken := s
+				nBroken.FinalizationPending = false
+				nBroken.RefusedWhilePending = false
+				nBroken.PC = PCReleaseLock
+				add("commit-retry(broken N3): done without dir fsync", false, nBroken)
+				return out
+			}
+			if o.SwallowSyncErrors && s.FaultActions < 1 {
+				nSwallow := s
+				nSwallow.FaultActions++
+				nSwallow.RecordConfirmedDurable = true
+				nSwallow.FinalizationPending = false
+				nSwallow.RefusedWhilePending = false
+				nSwallow.PC = PCReleaseLock
+				add("commit-retry(broken G1): dir fsync EINVAL/ENOTSUP swallowed", true, nSwallow)
+			}
+			// N3 fix: confirm fsync(record.json) + fsync(runtimeDir) before done!
+			nSyncOK := s
+			nSyncOK.clearUnsynced()
+			nSyncOK.RecordConfirmedDurable = true
+			nSyncOK.FinalizationPending = false
+			nSyncOK.RefusedWhilePending = false
+			nSyncOK.PC = PCReleaseLock
+			add("commit-retry(N3): dir fsync succeeded -> finalization done", false, nSyncOK)
+			return out
+		}
+
+		// S11 ENOSPC retry: write clear durably -> clear op -> release lock.
+		n := s
+		n.markOpSeen(s.OpID)
+		n.clearOpFields()
+		n.clearUnsynced()
+		n.RecordConfirmedDurable = true
+		n.PC = PCReleaseLock
+		add("commit-retry(S11): clear operation succeeded", false, n)
+
+	case PCUndoStop:
+		// S2: ALWAYS stop & reap any failed target FIRST, even if writing
+		// PhaseUndoing subsequently fails with ENOSPC.
+		nStopped := s
+		nStopped.Serving = RelNone
+		nStopped.Held = false
+
+		if s.FaultActions < 1 && s.Serving != RelNone {
+			nENOSPC := nStopped
+			nENOSPC.FaultActions++
+			nENOSPC.OpLock = false
+			nENOSPC.UndoBlockedInMem = true
+			nENOSPC.ExpectedBlockOccurred = true
+			nENOSPC.PC = PCBlocked
+			add("undo(S2): target stopped, ENOSPC on undoing -> blocked in memory", true, nENOSPC)
+		}
+
+		n := nStopped
+		n.Phase = PhaseUndoing
+		needPutBack := s.SwapIntent
+		if o.NoSwapIntent {
+			needPutBack = s.Phase == PhaseSwapped || s.Phase == PhaseHeld || s.Phase == PhasePuttingBack || s.Phase == PhasePutBack
+		}
+		if needPutBack {
+			n.PC = PCUndoCheckOrig
+			add("undo: stop target + write undoing -> verify original", false, n)
+		} else {
+			n.Phase = PhaseUndoHeld
+			n.PC = PCUndoHeld
+			add("undo: stop target + write undoing (no swap intent) -> undo-held", false, n)
+		}
+
+	case PCUndoCheckOrig:
+		// S6: verify recorded original DB & WAL hashes (and expected WAL presence)
+		// BEFORE invoking put-back. On mismatch, block without touching live pair!
+		if s.OriginalDB == DBNone || s.OriginalDB != s.ExpOrigDB || s.OriginalWAL != s.ExpOrigWAL {
+			n := s
+			n.Phase = PhaseUndoBlocked
+			n.OpLock = false
+			// Only an external hostile tamper is an expected block; if the
+			// launcher's own hard-link checkpoint mutated original/ (N2 broken),
+			// HostileDestroyedOrig is false and Progress flags it!
+			if s.HostileDestroyedOrig {
+				n.ExpectedBlockOccurred = true
+			}
+			n.PC = PCBlocked
+			add("undo(S6): original hash mismatch -> blocked (live untouched)", false, n)
+			return out
+		}
+		n := s
+		n.Phase = PhasePuttingBack
+		n.PC = PCUndoPutBackDropWAL
+		add("undo(S6): original hashes verified -> putting-back", false, n)
+
+	case PCUndoPutBackDropWAL:
+		if s.OriginalDB == DBNone {
+			n := s
+			n.Phase = PhaseUndoBlocked
+			n.OpLock = false
+			if s.HostileDestroyedOrig {
+				n.ExpectedBlockOccurred = true
+			}
+			n.PC = PCBlocked
+			add("undo: put-back missing original/ -> blocked", false, n)
+			return out
+		}
+		n := s
+		n.LiveWAL = WALNone
+		n.PC = PCUndoPutBackDBPartial
+		add("undo: put-back dropLog", false, n)
+
+	case PCUndoPutBackDBPartial:
+		n := s
+		n.LiveDB = DBPartial
+		n.LiveOrigLinked = false
+		n.PC = PCUndoPutBackDB
+		add("undo: put-back partial DB", false, n)
+
+	case PCUndoPutBackDB:
+		if s.OriginalDB == DBNone {
+			n := s
+			n.Phase = PhaseUndoBlocked
+			n.OpLock = false
+			if s.HostileDestroyedOrig {
+				n.ExpectedBlockOccurred = true
+			}
+			n.PC = PCBlocked
+			add("undo: put-back missing original/ -> blocked", false, n)
+			return out
+		}
+		n := s
+		n.LiveDB = s.OriginalDB
+		// N2: container mode copies into independent inodes (LiveOrigLinked = false);
+		// broken KeepPutBackHardLinks keeps hard-link aliasing (LiveOrigLinked = true).
+		n.LiveOrigLinked = o.KeepPutBackHardLinks
+		n.PC = PCUndoPutBackWAL
+		add("undo: put-back restore DB", false, n)
+
+	case PCUndoPutBackWAL:
+		n := s
+		n.LiveWAL = s.OriginalWAL
+		n.Phase = PhasePutBack
+		n.PC = PCUndoHeld
+		add("undo: put-back restore WAL -> put-back", false, n)
+
+	case PCUndoHeld:
+		if o.NoSwapIntent || o.SplitCommitWrite {
+			n := s
+			n.Serving = s.Current
+			n.Held = true
+			n.PC = PCUndoRecordDone
+			add("undo: start current held (broken option)", false, n)
+			return out
+		}
+		if !relAcceptsDB(s.Current, s.LiveDB, s.LiveWAL) {
+			n := s
+			n.Serving = RelNone
+			n.Held = false
+			n.Phase = PhaseUndoBlocked
+			n.OpLock = false
+			if s.HostileDestroyedOrig {
+				n.ExpectedBlockOccurred = true
+			}
+			n.PC = PCBlocked
+			add("undo: from failed check -> blocked", false, n)
+			return out
+		}
+		n := s
+		n.Serving = s.Current
+		n.Held = true
+		n.PC = PCUndoRecordDone
+		add("undo: start from held + ready", false, n)
+
+	case PCUndoRecordDone:
+		// Split undo step 1: durably record undo completion BEFORE opening or
+		// removing original/ (invariant b).
+		n := s
+		if s.OpTo == RelV2 {
+			n.UndoneV2 = true
+		}
+		n.markOpSeen(s.OpID)
+		n.clearOpFields()
+		n.PC = PCUndoOpen
+		add("undo: record undo completion", false, n)
+
+	case PCUndoOpen:
+		nOK := s
+		nOK.Held = false
+		nOK.PC = PCUndoClean
+		add("undo: open from", false, nOK)
+
+		// S3/N5 fault (both live and startup recovery!): channel closed before
+		// open -> stop `from`, KEEP completed undo record (!OpActive), release
+		// lock, controlled exit (never nil-child serving, never stuck in refusal).
+		if s.FaultActions < 1 {
+			nFail := s
+			nFail.FaultActions++
+			nFail.Serving = RelNone
+			nFail.Held = false
+			nFail.OpLock = false
+			nFail.PC = PCExitedNoChild
+			add("undo(S3/N5): open failed -> stop from, keep undo record, controlled exit", true, nFail)
+		}
+
+	case PCUndoClean:
+		n := s
+		n.CopyDB = DBNone
+		n.OriginalDB = DBNone
+		n.OriginalWAL = WALNone
+		n.LiveOrigLinked = false
+		n.PC = PCReleaseLock
+		add("undo: clean work dirs", false, n)
+
+	case PCReleaseLock:
+		n := s
+		n.OpLock = false
+		n.PC = PCServing
+		add("lock: release operation.lock -> serving", false, n)
+	}
+
+	return out
+}

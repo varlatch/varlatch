@@ -63,6 +63,11 @@ type dataOp struct {
 	// its own.
 	Rollback bool   `json:"rollback,omitempty"`
 	Archive  string `json:"archive,omitempty"`
+	// CopyPutBack (container launcher mode, default false) makes put-back copy
+	// original/ files into independent temp + fsync + rename inodes instead of
+	// hard-linking, so a subsequent SQLite checkpoint on the live database
+	// cannot write through a link and alter original/ hashes (ADR-0076 N2).
+	CopyPutBack bool `json:"copyPutBack,omitempty"`
 	// Keep is prune's: the upgrades' directories that stay.
 	Keep []string `json:"keep,omitempty"`
 	// Before is prune's: directories last changed before it go.
@@ -78,6 +83,45 @@ type dataResult struct {
 }
 
 func (o dataOp) work() string { return filepath.Join(o.DataDir, "upgrades", o.ID) }
+
+func validWorkID(id string) error {
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\\x00") {
+		return fmt.Errorf("invalid upgrade work id %q", id)
+	}
+	return nil
+}
+
+func requireRealDir(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory (a link or another file): an upgrade works only in a real directory there", path)
+	}
+	return nil
+}
+
+func requireRegularFile(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", path)
+	}
+	return nil
+}
+
+func (o dataOp) requireWorkDir() error {
+	if err := validWorkID(o.ID); err != nil {
+		return err
+	}
+	if err := requireRealDir(filepath.Join(o.DataDir, "upgrades")); err != nil {
+		return err
+	}
+	return requireRealDir(o.work())
+}
 
 // run runs the op with f, as this process's user.
 func (o dataOp) run(f fsys) (dataResult, error) {
@@ -178,7 +222,16 @@ func (o dataOp) begin(f fsys) error {
 	if o.ID == "" {
 		return nil
 	}
-	if err := f.mkdir(o.work(), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := validWorkID(o.ID); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(o.work()); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("%s is not a directory (a link or another file): an upgrade works only in a real directory there", o.work())
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	} else if err := f.mkdir(o.work(), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	if err := f.syncDir(upgrades); err != nil {
@@ -190,6 +243,9 @@ func (o dataOp) begin(f fsys) error {
 // set makes dir, a directory of the upgrade's, with fill's files in it: it
 // has its name only once they are all there and durable.
 func (o dataOp) set(f fsys, name string, fill func(dir string) error) error {
+	if err := o.requireWorkDir(); err != nil {
+		return err
+	}
 	dir, making := filepath.Join(o.work(), name), filepath.Join(o.work(), name+makingDir)
 	for _, d := range []string{making, dir} {
 		if err := f.removeAll(d); err != nil {
@@ -234,8 +290,13 @@ func (o dataOp) eachFile(fn func(name string) error) error {
 	if err := fn(databaseFile); err != nil {
 		return err
 	}
-	if exists(filepath.Join(o.DataDir, databaseFile+walSuffix)) {
+	if info, err := os.Lstat(filepath.Join(o.DataDir, databaseFile+walSuffix)); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", filepath.Join(o.DataDir, databaseFile+walSuffix))
+		}
 		return fn(databaseFile + walSuffix)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	return nil
 }
@@ -244,9 +305,31 @@ func (o dataOp) eachFile(fn func(name string) error) error {
 // file: its log empty or gone (the update's last connection wrote it back),
 // so one rename puts it in place.
 func (o dataOp) settle(f fsys) error {
+	if err := o.requireWorkDir(); err != nil {
+		return err
+	}
 	dir := filepath.Join(o.work(), copyDir)
-	if info, err := os.Lstat(filepath.Join(dir, databaseFile+walSuffix)); err == nil && info.Size() > 0 {
-		return errors.New("the updated copy's write-ahead log is not written back into it")
+	if err := requireRealDir(dir); err != nil {
+		return err
+	}
+	if err := requireRegularFile(filepath.Join(dir, databaseFile)); err != nil {
+		return err
+	}
+	for _, suffix := range []string{walSuffix, shmSuffix} {
+		p := filepath.Join(dir, databaseFile+suffix)
+		info, err := os.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", p)
+		}
+		if suffix == walSuffix && info.Size() > 0 {
+			return errors.New("the updated copy's write-ahead log is not written back into it")
+		}
 	}
 	for _, suffix := range []string{walSuffix, shmSuffix} {
 		if err := f.remove(filepath.Join(dir, databaseFile+suffix)); err != nil {
@@ -288,13 +371,33 @@ func keepFile(f fsys, from, to string) error {
 // swap puts the updated copy in the database's place. The original's log,
 // which is not the copy's, goes first; its set holds it.
 func (o dataOp) swap(f fsys) error {
-	if !exists(filepath.Join(o.work(), originalDir, databaseFile)) {
-		return fmt.Errorf("the original database is not in %s", filepath.Join(o.work(), originalDir))
+	if err := o.requireWorkDir(); err != nil {
+		return err
+	}
+	origDir := filepath.Join(o.work(), originalDir)
+	if err := requireRealDir(origDir); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("the original database is not in %s", origDir)
+		}
+		return err
+	}
+	if err := requireRegularFile(filepath.Join(origDir, databaseFile)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("the original database is not in %s", origDir)
+		}
+		return err
+	}
+	cDir := filepath.Join(o.work(), copyDir)
+	if err := requireRealDir(cDir); err != nil {
+		return err
+	}
+	if err := requireRegularFile(filepath.Join(cDir, databaseFile)); err != nil {
+		return err
 	}
 	if err := o.dropLog(f); err != nil {
 		return err
 	}
-	if err := f.rename(filepath.Join(o.work(), copyDir, databaseFile), filepath.Join(o.DataDir, databaseFile)); err != nil {
+	if err := f.rename(filepath.Join(cDir, databaseFile), filepath.Join(o.DataDir, databaseFile)); err != nil {
 		return err
 	}
 	return f.syncDir(o.DataDir)
@@ -319,9 +422,30 @@ var errNoOriginal = errors.New("the original database is gone")
 // which stays. Whatever is beside the database there is not the
 // original's: its log goes first, and the original's comes after it.
 func (o dataOp) putBack(f fsys) error {
+	if err := o.requireWorkDir(); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%w: %s must hold it and does not. Nothing was put in its place", errNoOriginal, filepath.Join(o.work(), originalDir))
+		}
+		return err
+	}
 	original := filepath.Join(o.work(), originalDir)
-	if !exists(filepath.Join(original, databaseFile)) {
-		return fmt.Errorf("%w: %s must hold it and does not. Nothing was put in its place", errNoOriginal, original)
+	if err := requireRealDir(original); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%w: %s must hold it and does not. Nothing was put in its place", errNoOriginal, original)
+		}
+		return err
+	}
+	if err := requireRegularFile(filepath.Join(original, databaseFile)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%w: %s must hold it and does not. Nothing was put in its place", errNoOriginal, original)
+		}
+		return err
+	}
+	hasOrigWAL := false
+	if err := requireRegularFile(filepath.Join(original, databaseFile+walSuffix)); err == nil {
+		hasOrigWAL = true
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	if err := o.dropLog(f); err != nil {
 		return err
@@ -330,6 +454,12 @@ func (o dataOp) putBack(f fsys) error {
 		tmp := filepath.Join(o.DataDir, "."+name+".back")
 		if err := f.remove(tmp); err != nil {
 			return err
+		}
+		if o.CopyPutBack {
+			if _, err := f.copy(filepath.Join(original, name), tmp, 0o600); err != nil {
+				return err
+			}
+			return f.rename(tmp, filepath.Join(o.DataDir, name))
 		}
 		if err := keepFile(f, filepath.Join(original, name), tmp); err != nil {
 			return err
@@ -346,7 +476,7 @@ func (o dataOp) putBack(f fsys) error {
 	if err := f.syncDir(o.DataDir); err != nil {
 		return err
 	}
-	if exists(filepath.Join(original, databaseFile+walSuffix)) {
+	if hasOrigWAL {
 		if err := back(databaseFile + walSuffix); err != nil {
 			return err
 		}
@@ -385,7 +515,24 @@ var restoreLeftovers = []string{backup.HoldFile, ".restore-work", databaseFile +
 // stops at the first file it cannot move: a log never goes back without its
 // database.
 func (o dataOp) putBackFormatOne(f fsys) error {
+	if err := o.requireWorkDir(); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return f.remove(filepath.Join(o.DataDir, databaseFile+shmSuffix))
+		}
+		return err
+	}
 	original := filepath.Join(o.work(), originalDir)
+	if err := requireRealDir(original); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return f.remove(filepath.Join(o.DataDir, databaseFile+shmSuffix))
+		}
+		return err
+	}
+	for _, name := range []string{databaseFile, databaseFile + walSuffix} {
+		if err := requireRegularFile(filepath.Join(original, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
 	if o.another() {
 		if err := o.dropLog(f); err != nil {
 			return err
@@ -428,6 +575,21 @@ func sameFile(a, b string) bool {
 
 // clean removes what an ended upgrade leaves; its snapshot stays.
 func (o dataOp) clean(f fsys) error {
+	if err := validWorkID(o.ID); err != nil {
+		return err
+	}
+	if err := requireRealDir(filepath.Join(o.DataDir, "upgrades")); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if err := requireRealDir(o.work()); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
 	for _, name := range workDirs {
 		if o.Rollback && name == originalDir {
 			continue // what the rollback lost

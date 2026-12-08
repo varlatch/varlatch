@@ -36,7 +36,11 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(runSandboxStub(os.Args[2:], os.Stderr))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if builtVarlatchPath != "" {
+		_ = os.RemoveAll(filepath.Dir(builtVarlatchPath))
+	}
+	os.Exit(code)
 }
 
 func sampleManifest(version string) []byte {
@@ -706,8 +710,20 @@ func TestProcessSupervision(t *testing.T) {
 		}
 		waitForFile(t, readyFile, 5*time.Second)
 
-		// Verify health reports healthy while child serves.
-		rep, err := queryHealth(fx.paths)
+		// Verify health reports healthy while child serves. The child writes
+		// its ready file before the launcher records "serving", so poll.
+		var rep HealthReport
+		var err error
+		for deadline := time.Now().Add(10 * time.Second); ; {
+			rep, err = queryHealth(fx.paths)
+			if err == nil && rep.Healthy && rep.State == "serving" {
+				break
+			}
+			if time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 		if err != nil || !rep.Healthy || rep.State != "serving" || !rep.Signed {
 			t.Fatalf("queryHealth while serving: rep=%+v err=%v", rep, err)
 		}

@@ -187,11 +187,18 @@ func TestUnusableRecordCases(t *testing.T) {
 				wantCode: "record-newer-launcher",
 			},
 			{
-				name: "operation present requires newer launcher",
+				name: "unknown operation phase requires newer launcher",
 				mutate: func(dir string) {
 					var m map[string]any
 					_ = json.Unmarshal(goodBytes, &m)
-					m["operation"] = map[string]any{"id": "op_1", "kind": "upgrade", "phase": "claimed"}
+					m["operation"] = map[string]any{
+						"id":    "op_1",
+						"kind":  "upgrade",
+						"class": "bounded",
+						"from":  "0.60.0",
+						"to":    "0.61.0",
+						"phase": "future-phase",
+					}
 					b, _ := json.Marshal(m)
 					writeRaw(t, dir, string(b))
 				},
