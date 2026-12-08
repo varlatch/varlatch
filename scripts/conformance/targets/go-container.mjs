@@ -50,7 +50,11 @@ export * from "./go-binary.mjs";
 
 export const name = "go-container";
 
-const VARLATCHD = "/opt/varlatch/varlatchd";
+// The seed's varlatchd itself. Since the launcher (ADR-0076 L1),
+// /opt/varlatch/varlatchd is a symlink to the launcher's shim, which takes the
+// runtime volume's operation lock and so cannot run as this user. The
+// launcher has its own image checks (go/image/check-image.mjs).
+const VARLATCHD = "/opt/varlatch/seed/varlatchd";
 /** The container of an installation, by its directory. */
 export const containerName = (dir) => `vl-conformance-${basename(dir).toLowerCase().replace(/[^a-z0-9_.-]/g, "")}`;
 
