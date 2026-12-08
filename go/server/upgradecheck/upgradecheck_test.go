@@ -408,8 +408,11 @@ func TestManagedContainerIrreversibleAcceptFlow(t *testing.T) {
 			t.Fatal("expected r.All() == false when ACCEPT already used")
 		}
 		l := line(t, r, LineRollbackSafe)
-		if l.Status != Fail || !strings.Contains(l.Detail, "already used by operation op_used1") {
+		if l.Status != Fail || !strings.Contains(l.Detail, "already used by operation op_used1") || !strings.Contains(l.Detail, "stays spent") {
 			t.Fatalf("rollback line: %+v", l)
+		}
+		if !strings.Contains(l.Remedy, "launcher clear-accept 0.52.0") {
+			t.Fatalf("expected clear-accept remedy, got: %+v", l)
 		}
 	})
 

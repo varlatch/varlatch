@@ -406,9 +406,15 @@ func (m *opMachine) handleUncertainRecordWrite(ctx context.Context, fallbackRec 
 	if phaseBeforeStopping(diskRec.Operation.Phase) {
 		cleared := cloneRecord(diskRec)
 		op := diskRec.Operation
+		if op.Class == OpClassIrreversible && op.AcceptVersion != "" {
+			setAcceptedOutcome(cleared, op.AcceptVersion, op.ID, AcceptedOutcomeAbortedPreStop)
+		}
 		recordCompletedOperation(cleared, CompletedOperation{
 			ID:            op.ID,
 			Kind:          op.Kind,
+			Class:         op.Class,
+			AcceptVersion: op.AcceptVersion,
+			AcceptUsedAt:  op.AcceptUsedAt,
 			RequestID:     op.RequestID,
 			RequestSHA256: op.RequestSHA256,
 			From:          op.From,
@@ -528,6 +534,9 @@ func (m *opMachine) setPhase(rec *Record, phase OperationPhase) error {
 	next := cloneRecord(rec)
 	next.Operation.Phase = phase
 	next.Operation.PhaseStartedAt = m.nowRFC3339()
+	if phase == PhaseStopping && next.Operation.Class == OpClassIrreversible && next.Operation.AcceptVersion != "" {
+		setAcceptedOutcome(next, next.Operation.AcceptVersion, next.Operation.ID, AcceptedOutcomeReachedStopping)
+	}
 	if err := m.writeRecord(next); err != nil {
 		return err
 	}
@@ -1023,6 +1032,9 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 		if curOp == nil {
 			curOp = op
 		}
+		if curOp.Class == OpClassIrreversible && curOp.AcceptVersion != "" {
+			setAcceptedOutcome(cleared, curOp.AcceptVersion, curOp.ID, AcceptedOutcomeAbortedPreStop)
+		}
 		recordCompletedOperation(cleared, CompletedOperation{
 			ID:            curOp.ID,
 			Kind:          curOp.Kind,
@@ -1044,6 +1056,10 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 				return m.handleUncertainRecordWrite(ctx, rec, currentChild, werr)
 			}
 			m.log.Warn("could not clear pre-stopping operation in record", "id", op.ID, "outcome", outcome, "error", werr)
+		} else if curOp.Class == OpClassIrreversible && curOp.AcceptVersion != "" {
+			if cerr := m.maybeCrash("accept-outcome-recorded"); cerr != nil {
+				return currentChild, cleared, cerr
+			}
 		}
 		pruneRuntimeRetention(m.paths.RuntimeDir, cleared, m.seedVersion, m.now())
 		if m.health != nil {
@@ -2224,8 +2240,12 @@ func (m *opMachine) checkAcceptPreStop(rec *Record, targetVersion string, reason
 			rec.Current.Version, targetVersion, why, envReleasesAccept, m.acceptEnv, targetVersion, envReleasesAccept, targetVersion)
 	}
 	if prev := findAcceptedUse(rec, targetVersion); prev != nil {
-		return fmt.Errorf("%s=%s was already used by operation %s at %s and cannot be reused (irreversible upgrade %s -> %s refused); remove it from the container environment",
-			envReleasesAccept, targetVersion, orNone(prev.OperationID), orNone(prev.UsedAt), rec.Current.Version, targetVersion)
+		if prev.Outcome == AcceptedOutcomeAbortedPreStop {
+			return fmt.Errorf("%s=%s was already used by operation %s at %s and stays spent (removing the variable does not retry it); because that attempt ended before stopping, run `docker exec <container> launcher clear-accept %s` to re-arm it, or wait for a newer release",
+				envReleasesAccept, targetVersion, orNone(prev.OperationID), orNone(prev.UsedAt), targetVersion)
+		}
+		return fmt.Errorf("%s=%s was already used by operation %s at %s and stays spent (removing the variable does not retry it, and `launcher clear-accept` cannot clear an attempt that reached stopping); wait for a newer release",
+			envReleasesAccept, targetVersion, orNone(prev.OperationID), orNone(prev.UsedAt))
 	}
 	return nil
 }
@@ -3071,6 +3091,9 @@ func (m *opMachine) RecoverAtStart(ctx context.Context) (childHandle, *Record, e
 			reason = "interrupted by stop signal before stopping"
 		}
 		cleared := cloneRecord(rec)
+		if op.Class == OpClassIrreversible && op.AcceptVersion != "" {
+			setAcceptedOutcome(cleared, op.AcceptVersion, op.ID, AcceptedOutcomeAbortedPreStop)
+		}
 		recordCompletedOperation(cleared, CompletedOperation{
 			ID:                op.ID,
 			Kind:              op.Kind,
@@ -3163,6 +3186,68 @@ func runClearUndone(paths Paths, args []string, stdout, stderr io.Writer) int {
 		return exitFail
 	}
 	fmt.Fprintf(stdout, "cleared %s from undone\n", version)
+	return exitOK
+}
+
+// --- `launcher clear-accept <version>` (ADR-0076 Decision 4 Option A, L4) ---
+
+func runClearAccept(paths Paths, args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 || !release.ValidVersion(args[0]) {
+		fmt.Fprintln(stderr, "Usage: launcher clear-accept <version>")
+		return exitUsage
+	}
+	version := args[0]
+
+	opLock, err := acquireExclusiveOpLock(paths.RuntimeDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "launcher clear-accept: %v\n", err)
+		return exitFail
+	}
+	var unlockOnce sync.Once
+	unlockOp := func() {
+		unlockOnce.Do(func() { _ = opLock.Close() })
+	}
+	defer unlockOp()
+
+	rec, recErr := readRecord(paths.RuntimeDir, paths.LauncherVersion)
+	if recErr != nil {
+		fmt.Fprintf(stderr, "launcher clear-accept: %v\n", recErr)
+		return exitConfig
+	}
+	if rec == nil {
+		fmt.Fprintln(stderr, "launcher clear-accept: no record.json in runtime volume")
+		return exitConfig
+	}
+	if rec.Operation != nil {
+		fmt.Fprintf(stderr, "launcher clear-accept: operation %s is in progress (phase %s); retry after it finishes\n", rec.Operation.ID, rec.Operation.Phase)
+		return exitFail
+	}
+	prev := findAcceptedUse(rec, version)
+	if prev == nil {
+		fmt.Fprintf(stdout, "version %s is not in accepted\n", version)
+		return exitOK
+	}
+	if prev.Outcome != AcceptedOutcomeAbortedPreStop {
+		why := "reached stopping or committed"
+		if prev.Outcome != "" {
+			why = string(prev.Outcome)
+		}
+		fmt.Fprintf(stderr, "launcher clear-accept: cannot clear %s (operation %s %s); only an attempt that ended before stopping can be cleared — upgrade to a newer release instead\n",
+			version, orNone(prev.OperationID), why)
+		return exitFail
+	}
+	removeAcceptedUse(rec, version)
+	if err := writeRecordDurably(paths.RuntimeDir, rec, paths.LauncherVersion, nil); err != nil {
+		fmt.Fprintf(stderr, "launcher clear-accept: writing record: %v\n", err)
+		return exitFail
+	}
+	newLogger(stderr).Info("cleared accepted entry from record",
+		"event", "launcher.clear_accept",
+		"version", version,
+		"operationId", prev.OperationID,
+		"previousOutcome", string(prev.Outcome),
+	)
+	fmt.Fprintf(stdout, "cleared %s from accepted (previous operation %s ended before stopping)\n", version, orNone(prev.OperationID))
 	return exitOK
 }
 

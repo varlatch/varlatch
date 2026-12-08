@@ -265,7 +265,7 @@ func StageRelease(ctx context.Context, o StageOptions) (release.Manifest, error)
 					if o.AcceptUsedOpID != "" {
 						return release.Manifest{}, &FetchError{
 							Reason:  "accept-used",
-							Message: fmt.Sprintf("VARLATCH_RELEASES_ACCEPT=%s was already used by operation %s and cannot be reused; remove it or set it to a newer release in a Coolify field or Compose variable, then restart", o.Version, o.AcceptUsedOpID),
+							Message: fmt.Sprintf("VARLATCH_RELEASES_ACCEPT=%s was already used by operation %s and stays spent (removing the variable does not retry it). If that attempt ended before stopping, run `docker exec <container> launcher clear-accept %s` to re-arm it; otherwise wait for a newer release", o.Version, o.AcceptUsedOpID, o.Version),
 						}
 					}
 					return release.Manifest{}, &FetchError{

@@ -596,18 +596,24 @@ const containerRestoreDocURL = "https://docs.varlatch.com/self-hosting/docker-an
 
 func rollbackRefusalMessage(reason string, snap *launcherchan.PreviousSnapshotSummary) string {
 	if snap == nil || snap.ArchiveID == "" {
-		return reason
+		return fmt.Sprintf("%s; the launcher never restores a database automatically. To go back, stop the container and restore a backup archive with `docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -v /srv/varlatch/data:/var/lib/varlatch -v /srv/varlatch/keys:/keys:ro -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro -v varlatch-runtime:/var/lib/varlatch-runtime <image> admin backup restore --in <archive.vltbak>`, then run `varlatchd admin restore resume` (see %s).",
+			reason, containerRestoreDocURL)
 	}
-	path := snap.Path
-	if path == "" {
-		path = "snapshots/<operation>/" + snap.ArchiveID + ".vlbk"
+	relPath := snap.Path
+	if relPath == "" {
+		if snap.OperationID != "" {
+			relPath = "snapshots/" + snap.OperationID + "/snapshot.vltbak"
+		} else {
+			relPath = "snapshots/<operation>/snapshot.vltbak"
+		}
 	}
+	absPath := "/var/lib/varlatch-runtime/" + strings.TrimLeft(relPath, "/")
 	sha := snap.SHA256
 	if sha == "" {
 		sha = "(see snapshot archive manifest)"
 	}
-	return fmt.Sprintf("%s; restore the pre-upgrade snapshot archive %s (SHA-256 %s, path %s under /var/lib/varlatch-runtime) by hand: stop the container or run `docker exec <container> varlatchd admin backup restore --archive <path>` (see %s). Varlatch never restores automatically.",
-		reason, snap.ArchiveID, sha, path, containerRestoreDocURL)
+	return fmt.Sprintf("%s; the launcher never restores a database automatically. To go back, restore the pre-upgrade snapshot archive %s (SHA-256 %s, kept at %s / %s): stop the container, run `docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -v /srv/varlatch/data:/var/lib/varlatch -v /srv/varlatch/keys:/keys:ro -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro -v varlatch-runtime:/var/lib/varlatch-runtime <image> admin backup restore --in %s` (or use the copy delivered to your backup destination), then run `varlatchd admin restore resume` (see %s).",
+		reason, snap.ArchiveID, sha, relPath, absPath, absPath, containerRestoreDocURL)
 }
 
 func (s *Service) checkContainerRollbackOffered(ctx context.Context, req auth.Requester, ls *launcherchan.Status, version, requestID string) (string, error) {

@@ -670,7 +670,7 @@ func launcherReleases(in Inputs, st *launcherchan.Status, stErr error) Check {
 				c.Detail += fmt.Sprintf(", accept %s (used)", oneLine(a.Version))
 			}
 			acceptProblem = "used"
-			acceptRemedy = "Remove VARLATCH_RELEASES_ACCEPT after the irreversible upgrade (it is single-use)"
+			acceptRemedy = fmt.Sprintf("VARLATCH_RELEASES_ACCEPT=%s stays spent (removing it does not retry); if the attempt ended before stopping, run `docker exec <container> launcher clear-accept %s` to re-arm it, otherwise remove the variable and wait for a newer release", oneLine(a.Version), oneLine(a.Version))
 		default:
 			c.Detail += fmt.Sprintf(", accept %s (armed, unused)", oneLine(a.Version))
 		}

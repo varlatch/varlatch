@@ -52,16 +52,28 @@ type Record struct {
 	SeenRequests     []string            `json:"seenRequests,omitempty"`
 }
 
+// AcceptedOutcome classifies whether an irreversible operation that consumed
+// VARLATCH_RELEASES_ACCEPT ended before PhaseStopping (safe for an operator to
+// clear with `launcher clear-accept <version>`) or reached PhaseStopping
+// (never clearable).
+type AcceptedOutcome string
+
+const (
+	AcceptedOutcomeAbortedPreStop  AcceptedOutcome = "aborted-pre-stop"
+	AcceptedOutcomeReachedStopping AcceptedOutcome = "reached-stopping"
+)
+
 // AcceptedUse records that VARLATCH_RELEASES_ACCEPT=<Version> was consumed
 // once by an irreversible operation (ADR-0076 Decision 4 Option A, L4).
 // Persisted in record.json so a restart, a second request, or a crash never
 // reuses the operator's env var.
 type AcceptedUse struct {
-	Version           string `json:"version"`
-	OperationID       string `json:"operationId,omitempty"`
-	UsedAt            string `json:"usedAt,omitempty"`
-	SnapshotArchiveID string `json:"snapshotArchiveId,omitempty"`
-	SnapshotSHA256    string `json:"snapshotSha256,omitempty"`
+	Version           string          `json:"version"`
+	OperationID       string          `json:"operationId,omitempty"`
+	UsedAt            string          `json:"usedAt,omitempty"`
+	Outcome           AcceptedOutcome `json:"outcome,omitempty"`
+	SnapshotArchiveID string          `json:"snapshotArchiveId,omitempty"`
+	SnapshotSHA256    string          `json:"snapshotSha256,omitempty"`
 }
 
 // UnmarshalJSON accepts both the L4 structured object and legacy string entries
@@ -420,6 +432,13 @@ func validateRecord(rec *Record, currentLauncherVersion string) *recordError {
 			return &recordError{
 				code:   "record-invalid",
 				reason: fmt.Sprintf("unusable record: invalid accepted snapshotSha256 for %s", a.Version),
+				remedy: "Inspect /var/lib/varlatch-runtime/record.json.",
+			}
+		}
+		if a.Outcome != "" && a.Outcome != AcceptedOutcomeAbortedPreStop && a.Outcome != AcceptedOutcomeReachedStopping {
+			return &recordError{
+				code:   "record-invalid",
+				reason: fmt.Sprintf("unusable record: invalid accepted outcome %q for %s", a.Outcome, a.Version),
 				remedy: "Inspect /var/lib/varlatch-runtime/record.json.",
 			}
 		}
@@ -1715,6 +1734,38 @@ func bindAcceptedSnapshot(rec *Record, version, opID, archiveID, sha string) boo
 		if rec.Accepted[i].Version == version && rec.Accepted[i].OperationID == opID {
 			rec.Accepted[i].SnapshotArchiveID = archiveID
 			rec.Accepted[i].SnapshotSHA256 = sha
+			return true
+		}
+	}
+	return false
+}
+
+// setAcceptedOutcome records whether the operation that consumed version ended
+// before stopping or reached PhaseStopping. ReachedStopping is sticky and is
+// never downgraded to AbortedPreStop.
+func setAcceptedOutcome(rec *Record, version, opID string, outcome AcceptedOutcome) bool {
+	if rec == nil || version == "" || opID == "" || outcome == "" {
+		return false
+	}
+	for i := range rec.Accepted {
+		if rec.Accepted[i].Version == version && rec.Accepted[i].OperationID == opID {
+			if rec.Accepted[i].Outcome == AcceptedOutcomeReachedStopping {
+				return true
+			}
+			rec.Accepted[i].Outcome = outcome
+			return true
+		}
+	}
+	return false
+}
+
+func removeAcceptedUse(rec *Record, version string) bool {
+	if rec == nil || version == "" {
+		return false
+	}
+	for i := range rec.Accepted {
+		if rec.Accepted[i].Version == version {
+			rec.Accepted = append(rec.Accepted[:i], rec.Accepted[i+1:]...)
 			return true
 		}
 	}

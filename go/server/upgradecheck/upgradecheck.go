@@ -829,8 +829,8 @@ func rollbackLine(in Input, newer string, target *release.Target) Line {
 		if la.AcceptOpID != "" {
 			used = "already used by operation " + la.AcceptOpID
 		}
-		l.Detail = why + " VARLATCH_RELEASES_ACCEPT=" + newer + " was " + used + " and cannot be reused."
-		l.Remedy = "Remove VARLATCH_RELEASES_ACCEPT, or set it to a newer release in a Coolify field or Compose variable, then restart the container"
+		l.Detail = why + " VARLATCH_RELEASES_ACCEPT=" + newer + " was " + used + " and stays spent (removing the variable does not retry it)."
+		l.Remedy = fmt.Sprintf("If the earlier attempt ended before stopping, run `docker exec <container> launcher clear-accept %s` to re-arm it; otherwise remove VARLATCH_RELEASES_ACCEPT and wait for a newer release", newer)
 	default:
 		l.Status = Fail
 		l.Detail = why + " This upgrade is irreversible and requires VARLATCH_RELEASES_ACCEPT=" + newer + "."

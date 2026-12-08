@@ -260,7 +260,7 @@ func run(argv []string, paths Paths, stdout, stderr io.Writer) int {
 
 func runLauncher(paths Paths, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "Usage: launcher serve [--config <file>] | launcher health | launcher status [--json] | launcher clear-undone <version> | launcher version | launcher <varlatchd args...>")
+		fmt.Fprintln(stderr, "Usage: launcher serve [--config <file>] | launcher health | launcher status [--json] | launcher clear-undone <version> | launcher clear-accept <version> | launcher version | launcher <varlatchd args...>")
 		return exitUsage
 	}
 	switch args[0] {
@@ -276,6 +276,8 @@ func runLauncher(paths Paths, args []string, stdout, stderr io.Writer) int {
 		return runStatus(paths, args[1:], stdout, stderr)
 	case "clear-undone":
 		return runClearUndone(paths, args[1:], stdout, stderr)
+	case "clear-accept":
+		return runClearAccept(paths, args[1:], stdout, stderr)
 	case "dev-op":
 		return runDevOp(paths, args[1:], stdout, stderr)
 	case "version", "--launcher-version":

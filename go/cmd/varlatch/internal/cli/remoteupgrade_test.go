@@ -467,10 +467,10 @@ func TestUpgradeRemoteRollbackAndUndoneAndAssisted(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"state":             "refused",
 					"reason":            "rollback-refused",
-					"reasonDetail":      "fast-path rollback refused; run docker exec <container> varlatchd admin backup restore",
+					"reasonDetail":      "fast-path rollback refused; stop the container, run docker run ... admin backup restore --in /var/lib/varlatch-runtime/snapshots/op_1/snapshot.vltbak, then varlatchd admin restore resume",
 					"snapshotArchiveId": "arc_snap_rb",
 					"snapshotSha256":    strings.Repeat("d", 64),
-					"snapshotPath":      "snapshots/op_1/arc_snap_rb.vlbk",
+					"snapshotPath":      "snapshots/op_1/snapshot.vltbak",
 					"request":           map[string]any{"id": "upr_bbbbbbbbbbbbbbbbbbbbbbbbbb", "kind": "rollback", "version": "0.59.0"},
 				})
 			}
@@ -481,7 +481,7 @@ func TestUpgradeRemoteRollbackAndUndoneAndAssisted(t *testing.T) {
 		if code != ExitFailure {
 			t.Fatalf("expected failure, got %d", code)
 		}
-		for _, want := range []string{"arc_snap_rb", strings.Repeat("d", 64), "snapshots/op_1/arc_snap_rb.vlbk", "admin backup restore"} {
+		for _, want := range []string{"arc_snap_rb", strings.Repeat("d", 64), "snapshots/op_1/snapshot.vltbak", "admin backup restore --in", "admin restore resume"} {
 			if !strings.Contains(errs, want) {
 				t.Errorf("stderr missing %q:\n%s", want, errs)
 			}

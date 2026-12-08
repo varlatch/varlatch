@@ -765,3 +765,296 @@ func TestL4RollbackRefusalNamesSnapshotAndWarnings(t *testing.T) {
 		}
 	})
 }
+
+func TestL4ClearAccept(t *testing.T) {
+	setupIrrev := func(t *testing.T, timeout time.Duration) (seedFixture, *dataDirHandle, *fakeEngine, *fakeSnapshotter, *fakeStarter, *fakeChild, *healthServer, *opMachine) {
+		t.Helper()
+		fx, _, dh, eng, snap, starter, curChild, hs := setupL3aFixture(t, false)
+		fx.paths.Now = time.Now
+		setAcceptEnv(&fx.paths, "0.61.0")
+		hs.acceptEnv = "0.61.0"
+		fx.paths.Deadlines.AwaitingApproval = timeout
+		eng.schemaStFn = func(rel *RecordedRelease) (schemaStatusReport, error) {
+			var st schemaStatusReport
+			if rel.Version == "0.61.0" {
+				st.Binary.SchemaVersion = 19
+				st.Binary.CompatibleFrom = 19
+			} else {
+				st.Binary.SchemaVersion = 18
+				st.Binary.CompatibleFrom = 18
+			}
+			st.Database = &struct {
+				SchemaVersion    int64  `json:"schemaVersion"`
+				CompatibleFrom   int64  `json:"compatibleFrom"`
+				CreatedByRelease string `json:"createdByRelease"`
+				UpdatedByRelease string `json:"updatedByRelease"`
+			}{SchemaVersion: 18, CompatibleFrom: 18}
+			st.Opens = true
+			st.KeyRotationStatus = "idle"
+			return st, nil
+		}
+		eng.upgradeFn = func(*RecordedRelease, string) (int64, error) { return 19, nil }
+		m := newOpMachine(fx.paths, fx.paths.ConfPath, "0.60.0", dh, eng, snap, starter, hs, nil)
+		m.confirmPollInterval = 5 * time.Millisecond
+		return fx, dh, eng, snap, starter, curChild, hs, m
+	}
+
+	t.Run("clear_after_pre_stop_abort_then_retry_commits", func(t *testing.T) {
+		fx, _, _, _, _, curChild, hs, m := setupIrrev(t, 80*time.Millisecond)
+		stageContainerUpgrade(t, fx.paths.DataDir, stageReleaseOpts{
+			version: "0.61.0", schema: 18, compatFrom: 18, rollbackSafe: false, unsigned: true, now: fx.paths.now(),
+		})
+		// Attempt 1: times out waiting for second approval before stopping.
+		_, recAfter, err := m.RunClaimedRequest(context.Background(), curChild)
+		if err == nil || !strings.Contains(err.Error(), "timed out waiting for second approval") {
+			t.Fatalf("expected timeout refusal, got: %v", err)
+		}
+		used := findAcceptedUse(recAfter, "0.61.0")
+		if used == nil || used.Outcome != AcceptedOutcomeAbortedPreStop {
+			t.Fatalf("accepted use after pre-stop abort = %+v, want outcome=%s", used, AcceptedOutcomeAbortedPreStop)
+		}
+
+		// Retrying before clear-accept MUST be refused and explain clear-accept.
+		stageContainerUpgrade(t, fx.paths.DataDir, stageReleaseOpts{
+			version: "0.61.0", schema: 18, compatFrom: 18, rollbackSafe: false, unsigned: true, now: fx.paths.now(),
+		})
+		_, _, retryErr := m.RunClaimedRequest(context.Background(), curChild)
+		if retryErr == nil {
+			t.Fatal("expected retry before clear-accept to be refused")
+		}
+		for _, want := range []string{"stays spent", "removing the variable does not retry", "launcher clear-accept 0.61.0"} {
+			if !strings.Contains(retryErr.Error(), want) {
+				t.Fatalf("refusal %q missing %q", retryErr.Error(), want)
+			}
+		}
+
+		// Clear the pre-stop aborted entry via `launcher clear-accept 0.61.0`.
+		var stdout, stderr bytes.Buffer
+		if code := runLauncher(fx.paths, []string{"clear-accept", "0.61.0"}, &stdout, &stderr); code != exitOK {
+			t.Fatalf("clear-accept exited %d: stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "cleared 0.61.0 from accepted") {
+			t.Fatalf("unexpected clear-accept stdout: %q", stdout.String())
+		}
+		if !strings.Contains(stderr.String(), `"event":"launcher.clear_accept"`) {
+			t.Fatalf("expected structured audit log on stderr, got: %q", stderr.String())
+		}
+		if rep := hs.current(); rep.Accept == nil || rep.Accept.Used {
+			t.Fatalf("expected health report Accept.Used=false immediately after clear-accept, got: %+v", rep.Accept)
+		}
+
+		// Attempt 2: same version is accepted again and commits when approved.
+		fx.paths.Deadlines.AwaitingApproval = 5 * time.Second
+		m.paths = fx.paths
+		stageContainerUpgrade(t, fx.paths.DataDir, stageReleaseOpts{
+			version: "0.61.0", schema: 18, compatFrom: 18, rollbackSafe: false, unsigned: true, now: fx.paths.now(),
+		})
+		confirmDone := writeMatchingConfirmAsync(t, fx.paths.DataDir, hs, fx.paths.now())
+		_, recCommitted, err := m.RunClaimedRequest(context.Background(), curChild)
+		<-confirmDone
+		if err != nil {
+			t.Fatalf("retry after clear-accept failed: %v", err)
+		}
+		if recCommitted.Current.Version != "0.61.0" {
+			t.Fatalf("current = %s, want 0.61.0", recCommitted.Current.Version)
+		}
+		usedAfterCommit := findAcceptedUse(recCommitted, "0.61.0")
+		if usedAfterCommit == nil || usedAfterCommit.Outcome != AcceptedOutcomeReachedStopping {
+			t.Fatalf("accepted use after commit = %+v, want outcome=%s", usedAfterCommit, AcceptedOutcomeReachedStopping)
+		}
+	})
+
+	t.Run("clear_refused_after_commit", func(t *testing.T) {
+		fx, _, _, _, _, curChild, hs, m := setupIrrev(t, 5*time.Second)
+		stageContainerUpgrade(t, fx.paths.DataDir, stageReleaseOpts{
+			version: "0.61.0", schema: 18, compatFrom: 18, rollbackSafe: false, unsigned: true, now: fx.paths.now(),
+		})
+		confirmDone := writeMatchingConfirmAsync(t, fx.paths.DataDir, hs, fx.paths.now())
+		_, recCommitted, err := m.RunClaimedRequest(context.Background(), curChild)
+		<-confirmDone
+		if err != nil {
+			t.Fatalf("commit failed: %v", err)
+		}
+		if recCommitted.Current.Version != "0.61.0" {
+			t.Fatalf("current = %s, want 0.61.0", recCommitted.Current.Version)
+		}
+
+		var stdout, stderr bytes.Buffer
+		if code := runLauncher(fx.paths, []string{"clear-accept", "0.61.0"}, &stdout, &stderr); code != exitFail {
+			t.Fatalf("expected clear-accept after commit to fail (exitFail), got %d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "cannot clear 0.61.0") || !strings.Contains(stderr.String(), string(AcceptedOutcomeReachedStopping)) {
+			t.Fatalf("unexpected stderr: %q", stderr.String())
+		}
+		diskRec, rerr := readRecord(fx.paths.RuntimeDir, fx.paths.LauncherVersion)
+		if rerr != nil || findAcceptedUse(diskRec, "0.61.0") == nil {
+			t.Fatalf("expected 0.61.0 to remain in accepted after refused clear-accept: rec=%+v err=%v", diskRec, rerr)
+		}
+	})
+
+	t.Run("clear_refused_after_post_stop_undo_and_legacy_empty_outcome", func(t *testing.T) {
+		fx, _, eng, _, _, curChild, hs, m := setupIrrev(t, 5*time.Second)
+		eng.upgradeFn = func(*RecordedRelease, string) (int64, error) {
+			return 0, errors.New("simulated schema failure after stopping")
+		}
+		stageContainerUpgrade(t, fx.paths.DataDir, stageReleaseOpts{
+			version: "0.61.0", schema: 18, compatFrom: 18, rollbackSafe: false, unsigned: true, now: fx.paths.now(),
+		})
+		confirmDone := writeMatchingConfirmAsync(t, fx.paths.DataDir, hs, fx.paths.now())
+		_, recUndone, err := m.RunClaimedRequest(context.Background(), curChild)
+		<-confirmDone
+		if err == nil {
+			t.Fatal("expected schema failure undo error")
+		}
+		used := findAcceptedUse(recUndone, "0.61.0")
+		if used == nil || used.Outcome != AcceptedOutcomeReachedStopping {
+			t.Fatalf("accepted use after post-stop undo = %+v, want outcome=%s", used, AcceptedOutcomeReachedStopping)
+		}
+
+		var stdout, stderr bytes.Buffer
+		if code := runLauncher(fx.paths, []string{"clear-accept", "0.61.0"}, &stdout, &stderr); code != exitFail {
+			t.Fatalf("expected clear-accept after post-stop undo to fail, got %d stderr=%q", code, stderr.String())
+		}
+
+		// Legacy record without Outcome ("") must also fail closed.
+		recUndone.Accepted[0].Outcome = ""
+		if err := writeRecordDurably(fx.paths.RuntimeDir, recUndone, fx.paths.LauncherVersion, nil); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if code := runLauncher(fx.paths, []string{"clear-accept", "0.61.0"}, &stdout, &stderr); code != exitFail {
+			t.Fatalf("expected clear-accept on legacy empty outcome to fail closed, got %d stderr=%q", code, stderr.String())
+		}
+	})
+
+	t.Run("clear_refused_during_operation", func(t *testing.T) {
+		fx, _, _, _, _, _, _, _ := setupIrrev(t, 5*time.Second)
+		rec, rerr := readRecord(fx.paths.RuntimeDir, fx.paths.LauncherVersion)
+		if rerr != nil || rec == nil {
+			t.Fatalf("readRecord: %v", rerr)
+		}
+		recordAcceptedUse(rec, AcceptedUse{
+			Version:     "0.61.0",
+			OperationID: "op-in-flight",
+			UsedAt:      fx.paths.now().UTC().Format(time.RFC3339),
+			Outcome:     AcceptedOutcomeAbortedPreStop,
+		})
+		rec.Operation = &Operation{
+			ID:             "op-in-flight",
+			Kind:           OpKindUpgrade,
+			RequestID:      "req-1",
+			From:           rec.Current.Version,
+			To:             "0.61.0",
+			Class:          OpClassIrreversible,
+			Phase:          PhaseAwaitingApproval,
+			StartedAt:      fx.paths.now().UTC().Format(time.RFC3339),
+			PhaseStartedAt: fx.paths.now().UTC().Format(time.RFC3339),
+		}
+		if err := writeRecordDurably(fx.paths.RuntimeDir, rec, fx.paths.LauncherVersion, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		// 1. Refused when rec.Operation != nil.
+		var stdout, stderr bytes.Buffer
+		if code := runLauncher(fx.paths, []string{"clear-accept", "0.61.0"}, &stdout, &stderr); code != exitFail {
+			t.Fatalf("expected clear-accept while op active to fail, got %d stderr=%q", code, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "is in progress") {
+			t.Fatalf("expected 'is in progress' error, got: %q", stderr.String())
+		}
+
+		// 2. Clear rec.Operation but hold operation.lock -> still refused.
+		rec.Operation = nil
+		if err := writeRecordDurably(fx.paths.RuntimeDir, rec, fx.paths.LauncherVersion, nil); err != nil {
+			t.Fatal(err)
+		}
+		lock, err := acquireExclusiveOpLock(fx.paths.RuntimeDir)
+		if err != nil {
+			t.Fatalf("acquireExclusiveOpLock: %v", err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		code := runLauncher(fx.paths, []string{"clear-accept", "0.61.0"}, &stdout, &stderr)
+		_ = lock.Close()
+		if code != exitFail {
+			t.Fatalf("expected clear-accept while operation.lock held to fail, got %d stderr=%q", code, stderr.String())
+		}
+		diskRec, rerr := readRecord(fx.paths.RuntimeDir, fx.paths.LauncherVersion)
+		if rerr != nil || findAcceptedUse(diskRec, "0.61.0") == nil {
+			t.Fatalf("expected accepted row preserved while lock held")
+		}
+
+		// 3. After lock release, clear-accept succeeds.
+		stdout.Reset()
+		stderr.Reset()
+		if code := runLauncher(fx.paths, []string{"clear-accept", "0.61.0"}, &stdout, &stderr); code != exitOK {
+			t.Fatalf("expected clear-accept after lock release to succeed, got %d stderr=%q", code, stderr.String())
+		}
+	})
+
+	t.Run("crash_after_accept_outcome_recorded", func(t *testing.T) {
+		fx, dh, eng, snap, starter, curChild, hs, m := setupIrrev(t, 80*time.Millisecond)
+		var once sync.Once
+		fx.paths.CrashHook = func(pt string) bool {
+			if pt == "accept-outcome-recorded" {
+				hit := false
+				once.Do(func() { hit = true })
+				return hit
+			}
+			return false
+		}
+		m.paths = fx.paths
+
+		stageContainerUpgrade(t, fx.paths.DataDir, stageReleaseOpts{
+			version: "0.61.0", schema: 18, compatFrom: 18, rollbackSafe: false, unsigned: true, now: fx.paths.now(),
+		})
+		_, _, err := m.RunClaimedRequest(context.Background(), curChild)
+		if !errors.Is(err, errSimulatedCrash) {
+			t.Fatalf("expected errSimulatedCrash at accept-outcome-recorded, got: %v", err)
+		}
+
+		// Restart: RecoverAtStart recovers cleanly to 0.60.0 with Outcome=aborted-pre-stop intact.
+		fx.paths.CrashHook = nil
+		fx.paths.Deadlines.AwaitingApproval = 5 * time.Second
+		m2 := newOpMachine(fx.paths, fx.paths.ConfPath, "0.60.0", dh, eng, snap, starter, hs, nil)
+		m2.confirmPollInterval = 5 * time.Millisecond
+		_, recAfter, rerr := m2.RecoverAtStart(context.Background())
+		if rerr != nil {
+			t.Fatalf("RecoverAtStart failed: %v", rerr)
+		}
+		if recAfter.Operation != nil || recAfter.Current.Version != "0.60.0" {
+			t.Fatalf("unexpected record after crash recovery: op=%+v cur=%s", recAfter.Operation, recAfter.Current.Version)
+		}
+		used := findAcceptedUse(recAfter, "0.61.0")
+		if used == nil || used.Outcome != AcceptedOutcomeAbortedPreStop {
+			t.Fatalf("accepted use after crash recovery = %+v, want outcome=%s", used, AcceptedOutcomeAbortedPreStop)
+		}
+
+		// Retry before clear-accept is still refused.
+		stageContainerUpgrade(t, fx.paths.DataDir, stageReleaseOpts{
+			version: "0.61.0", schema: 18, compatFrom: 18, rollbackSafe: false, unsigned: true, now: fx.paths.now(),
+		})
+		if _, _, retryErr := m2.RunClaimedRequest(context.Background(), curChild); retryErr == nil || !strings.Contains(retryErr.Error(), "launcher clear-accept 0.61.0") {
+			t.Fatalf("expected refusal naming clear-accept after crash recovery, got: %v", retryErr)
+		}
+
+		// Clear-accept re-arms 0.61.0, and retry commits.
+		var stdout, stderr bytes.Buffer
+		if code := runLauncher(fx.paths, []string{"clear-accept", "0.61.0"}, &stdout, &stderr); code != exitOK {
+			t.Fatalf("clear-accept failed: code=%d stderr=%q", code, stderr.String())
+		}
+		stageContainerUpgrade(t, fx.paths.DataDir, stageReleaseOpts{
+			version: "0.61.0", schema: 18, compatFrom: 18, rollbackSafe: false, unsigned: true, now: fx.paths.now(),
+		})
+		confirmDone := writeMatchingConfirmAsync(t, fx.paths.DataDir, hs, fx.paths.now())
+		_, recCommitted, err := m2.RunClaimedRequest(context.Background(), curChild)
+		<-confirmDone
+		if err != nil {
+			t.Fatalf("retry after crash + clear-accept failed: %v", err)
+		}
+		if recCommitted.Current.Version != "0.61.0" {
+			t.Fatalf("current = %s, want 0.61.0", recCommitted.Current.Version)
+		}
+	})
+}

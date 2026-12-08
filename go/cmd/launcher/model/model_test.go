@@ -106,6 +106,11 @@ func TestCatchesRemovedFixes(t *testing.T) {
 			opts: Options{SkipStep8Recheck: true},
 			want: "invariant (L4-step8-recheck)",
 		},
+		{
+			name: "L4 clear ACCEPT after stopping",
+			opts: Options{ClearAcceptAfterStopping: true},
+			want: "invariant (L4-clear-accept)",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

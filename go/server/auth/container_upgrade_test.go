@@ -415,7 +415,7 @@ func TestContainerUpgradeIrreversibleTwoApprovalsAndRollbackRefusal(t *testing.T
 		AcceptVersion:     "0.52.0",
 		SnapshotArchiveID: "arc_pre_1",
 		SnapshotSHA256:    strings.Repeat("c", 64),
-		SnapshotPath:      "snapshots/op_irr_1/arc_pre_1.vlbk",
+		SnapshotPath:      "snapshots/op_irr_1/snapshot.vltbak",
 	}
 	w.status.Record.Current = "0.52.0"
 	w.status.Record.Previous = "0.51.0"
@@ -423,7 +423,7 @@ func TestContainerUpgradeIrreversibleTwoApprovalsAndRollbackRefusal(t *testing.T
 		OperationID: "op_irr_1",
 		ArchiveID:   "arc_pre_1",
 		SHA256:      strings.Repeat("c", 64),
-		Path:        "snapshots/op_irr_1/arc_pre_1.vlbk",
+		Path:        "snapshots/op_irr_1/snapshot.vltbak",
 		Class:       "irreversible",
 	}
 	if err := w.svc.Pass(w.e.ctx); err != nil {
@@ -440,13 +440,32 @@ func TestContainerUpgradeIrreversibleTwoApprovalsAndRollbackRefusal(t *testing.T
 	if err == nil {
 		t.Fatal("expected rollback refusal after irreversible upgrade")
 	}
-	for _, want := range []string{"arc_pre_1", strings.Repeat("c", 64), "snapshots/op_irr_1/arc_pre_1.vlbk", "admin backup restore"} {
+	for _, want := range []string{
+		"arc_pre_1",
+		strings.Repeat("c", 64),
+		"snapshots/op_irr_1/snapshot.vltbak",
+		"stop the container",
+		"docker run",
+		"admin backup restore --in /var/lib/varlatch-runtime/snapshots/op_irr_1/snapshot.vltbak",
+		"varlatchd admin restore resume",
+	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("rollback refusal missing %q: %v", want, err)
 		}
 	}
-	if w.events(upgraderequests.RefusedEvent) != 2 {
-		t.Fatalf("expected 2 upgrade_refused events (accept + rollback), got %d", w.events(upgraderequests.RefusedEvent))
+	for _, bad := range []string{"--archive", "docker exec", ".vlbk"} {
+		if strings.Contains(err.Error(), bad) {
+			t.Errorf("rollback refusal unexpectedly contains %q: %v", bad, err)
+		}
+	}
+	// Empty Path falls back to snapshots/<operationId>/snapshot.vltbak.
+	w.status.Record.PreviousSnapshot.Path = ""
+	_, errFallback := w.svc.RequestWithKind(w.e.ctx, w.req(), upgraderequest.KindRollback, "", requestID("i"), "")
+	if errFallback == nil || !strings.Contains(errFallback.Error(), "admin backup restore --in /var/lib/varlatch-runtime/snapshots/op_irr_1/snapshot.vltbak") {
+		t.Fatalf("empty-path rollback refusal fallback: %v", errFallback)
+	}
+	if w.events(upgraderequests.RefusedEvent) != 3 {
+		t.Fatalf("expected 3 upgrade_refused events (accept + 2 rollbacks), got %d", w.events(upgraderequests.RefusedEvent))
 	}
 }
 

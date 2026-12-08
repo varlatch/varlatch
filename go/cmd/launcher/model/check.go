@@ -27,6 +27,9 @@ func Invariant(s State) string {
 	if s.AcceptConsumeCount > 1 || s.AcceptReused {
 		return fmt.Sprintf("invariant (L4-accept-once) accept-use-once: VARLATCH_RELEASES_ACCEPT consumed %d times (reused=%v)", s.AcceptConsumeCount, s.AcceptReused)
 	}
+	if s.AcceptClearedAfterStop {
+		return "invariant (L4-clear-accept) clear-accept-pre-stop-only: launcher clear-accept cleared a VARLATCH_RELEASES_ACCEPT row after the operation reached stopping"
+	}
 	if s.OpActive && s.OpKind == OpUpgradeStrict && s.Phase >= PhaseStopping && s.Phase <= PhaseCommitted && !s.SecondApproved {
 		return fmt.Sprintf("invariant (L4-second-approval) second-approval-before-stop: irreversible op entered phase %s without second approval", phaseName(s.Phase))
 	}

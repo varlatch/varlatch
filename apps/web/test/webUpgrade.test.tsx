@@ -570,10 +570,10 @@ describe("container launcher Release tab states (ADR-0076)", () => {
           request: { id: "upr_" + "r".repeat(26), kind: "rollback", from: "0.52.0", version: "0.51.0", requestedBy: "idn_a", requestedAt: ago(10_000), expiresAt: ago(-590_000) },
           state: "refused",
           reason: "rollback-refused",
-          reasonDetail: `fast-path rollback refused; restore snapshot arc_snap_7 (SHA-256 ${sha}, path snapshots/op_7/arc_snap_7.vlbk) with docker exec <container> varlatchd admin backup restore`,
+          reasonDetail: `fast-path rollback refused; restore snapshot arc_snap_7 (SHA-256 ${sha}, kept at snapshots/op_7/snapshot.vltbak): stop the container, run docker run ... admin backup restore --in /var/lib/varlatch-runtime/snapshots/op_7/snapshot.vltbak, then varlatchd admin restore resume`,
           snapshotArchiveId: "arc_snap_7",
           snapshotSha256: sha,
-          snapshotPath: "snapshots/op_7/arc_snap_7.vlbk",
+          snapshotPath: "snapshots/op_7/snapshot.vltbak",
           updatedAt: ago(5_000),
         }),
     };
@@ -583,16 +583,22 @@ describe("container launcher Release tab states (ADR-0076)", () => {
         operationId: "op_7",
         archiveId: "arc_snap_7",
         sha256: sha,
-        path: "snapshots/op_7/arc_snap_7.vlbk",
+        path: "snapshots/op_7/snapshot.vltbak",
         class: "irreversible",
       },
     });
     await showTab(r);
-    expect(one("release-rollback-refused")).toContain("arc_snap_7");
-    expect(one("release-rollback-refused")).toContain(sha);
-    expect(one("release-rollback-refused")).toContain("snapshots/op_7/arc_snap_7.vlbk");
-    expect(one("release-rollback-refused")).toContain("admin backup restore");
+    const tabRefusal = one("release-rollback-refused");
+    expect(tabRefusal).toContain("arc_snap_7");
+    expect(tabRefusal).toContain(sha);
+    expect(tabRefusal).toContain("snapshots/op_7/snapshot.vltbak");
+    expect(tabRefusal).toContain("stop the container");
+    expect(tabRefusal).toContain("admin backup restore --in /var/lib/varlatch-runtime/snapshots/op_7/snapshot.vltbak");
+    expect(tabRefusal).toContain("varlatchd admin restore resume");
+    expect(tabRefusal).not.toContain("--archive");
+    expect(tabRefusal).not.toContain("docker exec");
     expect(one("web-upgrade-outcome")).toContain("arc_snap_7");
+    expect(one("web-upgrade-outcome")).toContain("admin backup restore --in");
     expect(one("web-upgrade-outcome")).toContain("Restoring from a backup");
   });
 
