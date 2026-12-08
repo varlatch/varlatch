@@ -1193,8 +1193,10 @@ jobs:
         run: scripts/ci-install-chromium.sh
       - name: MinIO's image
         uses: ./.github/actions/minio-image
+      # The Go CLI from this commit's release assets (the TypeScript CLI that
+      # --cli source named was retired in #576).
       - name: Run the conformance suites against the image
-        run: node scripts/conformance/run.mjs --target go-container:varlatchd-image:conformance --cli source --report conformance-report.json
+        run: node scripts/conformance/run.mjs --target go-container:varlatchd-image:conformance --cli "go:$RUNNER_TEMP/release-assets/varlatch-0.50.0-check.${GITHUB_RUN_NUMBER}-linux-amd64" --report conformance-report.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
