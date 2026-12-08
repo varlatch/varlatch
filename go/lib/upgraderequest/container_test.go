@@ -124,12 +124,12 @@ func TestCancelMarkerRoundTrip(t *testing.T) {
 func TestStagedReleaseFilesBounds(t *testing.T) {
 	files := StagedReleaseFiles("0.61.0", "amd64")
 	wantNames := map[string]bool{
-		"SHA256SUMS":                  false,
-		"SHA256SUMS.sigstore.json":    true,
-		"release.json":                false,
+		"SHA256SUMS":                   false,
+		"SHA256SUMS.sigstore.json":     true,
+		"release.json":                 false,
 		"varlatchd-0.61.0-linux-amd64": false,
 		"varlatch-0.61.0-linux-amd64":  false,
-		"UNSIGNED":                    true,
+		"UNSIGNED":                     true,
 	}
 	if len(files) != len(wantNames) {
 		t.Fatalf("got %d specs, want %d", len(files), len(wantNames))

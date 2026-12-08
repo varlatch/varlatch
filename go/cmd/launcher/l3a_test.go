@@ -144,7 +144,7 @@ func stageContainerUpgrade(t *testing.T, dataDir string, opts stageReleaseOpts) 
 
 	arch := runtime.GOARCH
 	files := map[string][]byte{
-		"release.json":                               manifestBytes,
+		"release.json": manifestBytes,
 		"varlatchd-" + opts.version + "-linux-" + arch: varlatchdBytes,
 		"varlatch-" + opts.version + "-linux-" + arch:  varlatchBytes,
 	}
@@ -1514,8 +1514,8 @@ func TestL3aRetentionAndStatusSurface(t *testing.T) {
 
 func TestL3aCrashRecoveryAtNewDurableSteps(t *testing.T) {
 	crashPoints := []struct {
-		point      string
-		preStop    bool
+		point   string
+		preStop bool
 	}{
 		{"claimed", true},
 		{"published", true},
