@@ -450,34 +450,50 @@ func (f *fileBackedTUFFetcher) DownloadFile(urlPath string, maxLength int64, _ t
 	if err != nil {
 		return nil, fmt.Errorf("reading staged TUF file %s: %w", rel, err)
 	}
+	if !present && strings.HasSuffix(rel, ".trusted_root.json") {
+		// go-tuf picks a hash prefix (sha256 vs sha512) from a map in random
+		// order; fall back to unprefixed trusted_root.json (go-tuf still
+		// verifies all hashes from targets.json against the returned bytes).
+		data, present, err = f.dir.readOptionalRegular("trusted_root.json", limit)
+		if err != nil {
+			return nil, fmt.Errorf("reading staged TUF file trusted_root.json: %w", err)
+		}
+	}
 	if !present {
 		return nil, &metadata.ErrDownloadHTTP{StatusCode: http.StatusNotFound, URL: urlPath}
 	}
 	return data, nil
 }
 
-// admitTrustForClaimedRelease handles ADR-0076 Decision 10 trust admission for
-// a claimed release directory:
+// admitTrustForRelease handles ADR-0076 Decision 10 trust admission for both
+// claimed releases (allowStagedTrustedRoot=false) and dev-op staged releases
+// (allowStagedTrustedRoot=true):
 //
-//  1. If claims/<id>/tuf/ is present, it runs an offline TUF update using
-//     sigstore-go/pkg/tuf with a file-backed fetcher reading ONLY the claimed
+//  1. If <relDir>/tuf/ is present, it runs an offline TUF update using
+//     sigstore-go/pkg/tuf with a file-backed fetcher reading ONLY the staged
 //     tuf/ directory, starting from existing trust/state.json (never falling
 //     back to the built-in root once trust/ is non-empty) or the built-in TUF
 //     root when trust/ is empty. On success it atomically writes
 //     <runtimeDir>/trust/state.json and returns the verified trusted_root.json
 //     bytes plus an accepted TrustUpdateRecord. On failure it leaves trust/
 //     untouched and returns a refused TrustUpdateRecord and error.
-//  2. If claims/<id>/tuf/ is absent:
+//  2. If <relDir>/tuf/ is absent:
 //     - On unsigned dev images with unsigned releases, returns nil bytes (no
 //     Sigstore root required).
-//     - Otherwise, if trust/ is populated, checks expiry at now and returns
-//     the stored trusted_root.json (NEVER falling back to the built-in root).
-//     - Only when trust/ is empty does it read built-in paths.TrustedRoot.
-func admitTrustForClaimedRelease(
+//     - Otherwise, if trust/ is corrupt or unexpected, fails closed.
+//     - If trust/ is populated (state.json or legacy trusted_root.json),
+//     refuses any planted trusted_root.json, checks expiry at now, and
+//     returns ONLY the stored trusted_root.json (NEVER falling back to a
+//     planted or built-in root).
+//     - Only when trust/ is empty: if allowStagedTrustedRoot is true (dev-op
+//     test/local trigger path) and stagedDir contains trusted_root.json,
+//     uses it; otherwise reads built-in paths.TrustedRoot.
+func admitTrustForRelease(
 	paths Paths,
+	stagedDir *dataDirHandle,
 	claimRelDir string,
 	opID, reqID string,
-	imageUnsigned, relUnsigned bool,
+	imageUnsigned, relUnsigned, allowStagedTrustedRoot bool,
 	now time.Time,
 	crashFn func(string) error,
 ) ([]byte, *TrustUpdateRecord, error) {
@@ -489,7 +505,7 @@ func admitTrustForClaimedRelease(
 		hasStagedTUF = true
 		defer tufDir.Close()
 	} else if !errors.Is(tufErr, fs.ErrNotExist) {
-		return nil, nil, fmt.Errorf("opening claimed %s directory: %w", upgraderequest.StagedTUFDir, tufErr)
+		return nil, nil, fmt.Errorf("opening staged %s directory: %w", upgraderequest.StagedTUFDir, tufErr)
 	}
 
 	existingState, legacyRoot, empty, loadErr := loadStoredTrust(paths.RuntimeDir)
@@ -565,12 +581,23 @@ func admitTrustForClaimedRelease(
 		return newState.TrustedRootJSON, accepted, nil
 	}
 
-	// No staged TUF update in claims/<id>/tuf/.
+	// No staged TUF update in <relDir>/tuf/.
 	if relUnsigned {
 		return nil, nil, nil
 	}
 	if loadErr != nil {
 		return nil, nil, loadErr
+	}
+	if existingState != nil || len(legacyRoot) > 0 || !empty {
+		if allowStagedTrustedRoot && stagedDir != nil {
+			_, trPresent, trErr := stagedDir.readOptionalRegular("trusted_root.json", maxTrustedRootBytes)
+			if trErr != nil {
+				return nil, nil, fmt.Errorf("checking planted trusted_root.json in %s: %w", claimRelDir, trErr)
+			}
+			if trPresent {
+				return nil, nil, fmt.Errorf("refusing planted trusted_root.json in %s once runtime trust state is populated", claimRelDir)
+			}
+		}
 	}
 	if existingState != nil {
 		if err := checkTrustStateFresh(existingState, now); err != nil {
@@ -583,6 +610,18 @@ func admitTrustForClaimedRelease(
 	}
 	if !empty {
 		return nil, nil, errors.New("runtime trust directory is non-empty; refusing to fall back to built-in root")
+	}
+	// trust/ is empty: on the dev-op trigger path only, allow a staged
+	// trusted_root.json so L2b dev-op tests without a TUF repo continue to
+	// work before any runtime trust state is accepted.
+	if allowStagedTrustedRoot && stagedDir != nil {
+		trBytes, trPresent, trErr := stagedDir.readOptionalRegular("trusted_root.json", maxTrustedRootBytes)
+		if trErr != nil {
+			return nil, nil, fmt.Errorf("reading trusted_root.json in %s: %w", claimRelDir, trErr)
+		}
+		if trPresent {
+			return trBytes, nil, nil
+		}
 	}
 	b, err := readRegularFileBounded(paths.TrustedRoot, maxTrustedRootBytes)
 	if err != nil {

@@ -142,6 +142,24 @@ if [ -f release.json ]; then
   if jq -e '.manifestVersion == 3' release.json > /dev/null; then
     jq -e 'has("securityFloor") and has("minimumLauncher") and (.securityFloor == null or (.securityFloor | type) == "string") and (.minimumLauncher == null or (.minimumLauncher | type) == "string")' release.json > /dev/null \
       || bad "format-3 release.json must include securityFloor and minimumLauncher (version string or null)"
+    jq -e --arg v "$version" '
+      def is_ver:
+        type == "string" and test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\\.[0-9A-Za-z]+)*)?$");
+      def num_val:
+        (sub("^0+"; "") | if . == "" then 0 else tonumber end);
+      def pre_id:
+        if test("^[0-9]+$") then [0, num_val] else [1, .] end;
+      def ver_key:
+        (index("-")) as $i |
+        (if $i then .[:$i] else . end | split(".") | map(tonumber)) as $core |
+        if $i then [$core, 0, (.[$i+1:] | split(".") | map(pre_id))] else [$core, 1, []] end;
+      (.securityFloor == null or ((.securityFloor | is_ver) and ((.securityFloor | ver_key) <= ($v | ver_key)))) and
+      (.minimumLauncher == null or (.minimumLauncher | is_ver))
+    ' release.json > /dev/null \
+      || bad "format-3 release.json has invalid securityFloor or minimumLauncher (must be valid release versions and securityFloor <= $version)"
+  else
+    jq -e '(has("securityFloor") | not) and (has("minimumLauncher") | not)' release.json > /dev/null \
+      || bad "format-2 release.json must not include securityFloor or minimumLauncher"
   fi
 fi
 

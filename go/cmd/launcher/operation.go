@@ -977,12 +977,27 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 	}
 
 	var targetVer *verifiedSeed
+	var devTrustRec *TrustUpdateRecord
 	toVersion := req.ExpectedVersion
 	if !req.Claimed {
 		// Dev-op / direct trigger path: verify target dir before PhaseClaimed
-		// to discover its version (role must be RoleRelease / SHA256SUMS).
-		targetVer, err = verifyStagedReleaseDir(m.paths, req.ReleaseDir, "")
+		// to discover its version (role must be RoleRelease / SHA256SUMS)
+		// using the launcher's runtime trust state.
+		targetVer, devTrustRec, err = verifyStagedReleaseDirWithTrust(m.paths, req.ReleaseDir, "", opID, req.RequestID, m.now(), m.maybeCrash)
+		if devTrustRec != nil {
+			rec.LastTrustUpdate = devTrustRec
+		}
 		if err != nil {
+			if errors.Is(err, errSimulatedCrash) {
+				return currentChild, rec, err
+			}
+			if devTrustRec != nil {
+				updated := cloneRecord(rec)
+				updated.LastTrustUpdate = devTrustRec
+				if werr := m.writeRecord(updated); werr == nil {
+					rec = updated
+				}
+			}
 			return currentChild, rec, fmt.Errorf("verifying target release: %w", err)
 		}
 		defer targetVer.Close()

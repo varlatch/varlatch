@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -671,4 +672,227 @@ func TestL5TUFTrustUpdatesNoFallbackAndOfflineStart(t *testing.T) {
 	}
 	var unused json.RawMessage
 	_ = unused
+}
+
+func TestL5MinimumLauncherEnforcedOnStartAndShim(t *testing.T) {
+	fx, _, dh, eng, snap, starter, curChild, hs := setupL3aFixture(t, false)
+	if err := os.WriteFile(fx.paths.ConfPath, []byte("releases = managed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := fx.paths.now()
+	fx.paths.LauncherVersion = "0.70.0"
+
+	stageFormat3ContainerUpgrade(t, fx.paths.DataDir, stageV3Opts{
+		version:         "0.70.0",
+		prevVersion:     "0.60.0",
+		schema:          18,
+		compatFrom:      18,
+		rollbackSafe:    true,
+		minimumLauncher: "0.70.0",
+		unsigned:        true,
+		now:             now,
+	})
+	m := newOpMachine(fx.paths, "", "0.60.0", dh, eng, snap, starter, hs, nil)
+	_, rec, err := m.RunClaimedRequest(context.Background(), curChild)
+	if err != nil {
+		t.Fatalf("expected upgrade to 0.70.0 with launcher 0.70.0 to succeed: %v", err)
+	}
+	if rec.Current.Version != "0.70.0" {
+		t.Fatalf("got current=%s, want 0.70.0", rec.Current.Version)
+	}
+
+	// Simulate an image rollback to launcher 0.61.0 while keeping the runtime
+	// volume (rewrite rec.Launcher to 0.61.0 so readRecord itself succeeds and
+	// verifyRecordedReleaseByMeta is specifically what enforces minimumLauncher).
+	rec.Launcher = "0.61.0"
+	if err := writeRecordDurably(fx.paths.RuntimeDir, rec, "0.61.0", nil); err != nil {
+		t.Fatalf("writing record with launcher 0.61.0: %v", err)
+	}
+	fx.paths.LauncherVersion = "0.61.0"
+
+	// 1. Direct recorded-release verification refuses with "update the image" + digest hint.
+	if ver, verr := verifyRecordedRelease(fx.paths, rec, "varlatchd"); verr == nil {
+		ver.Close()
+		t.Fatal("expected verifyRecordedRelease to refuse recorded release with minimumLauncher 0.70.0 on launcher 0.61.0")
+	} else if !errors.Is(verr, errMinimumLauncher) || !strings.Contains(verr.Error(), "update the image") || !strings.Contains(verr.Error(), "varlatchd-image.txt") {
+		t.Fatalf("unexpected verifyRecordedRelease error: %v", verr)
+	}
+
+	// 2. Startup evaluation refuses and exposes the reason on refusal + recordSummary (status/doctor/health).
+	dec := evaluateStart(fx.paths, fx.paths.ConfPath, dh, newLogger(io.Discard))
+	defer dec.closeFiles()
+	if dec.refusal == nil {
+		t.Fatal("expected evaluateStart to refuse when recorded release minimumLauncher > running launcher")
+	}
+	if dec.refusal.Code != "minimum-launcher" {
+		t.Fatalf("got refusal code %q, want minimum-launcher", dec.refusal.Code)
+	}
+	if !strings.Contains(dec.refusal.Reason, "update the image") || !strings.Contains(dec.refusal.Reason, "0.70.0") {
+		t.Fatalf("unexpected refusal reason: %s", dec.refusal.Reason)
+	}
+	if !strings.Contains(dec.refusal.Remedy, "varlatchd-image.txt") {
+		t.Fatalf("expected digest hint in refusal remedy, got: %s", dec.refusal.Remedy)
+	}
+	if dec.recordSummary == nil || dec.recordSummary.Usable || !strings.Contains(dec.recordSummary.Reason, "0.70.0") {
+		t.Fatalf("expected recordSummary to mark unusable with minimumLauncher reason, got %+v", dec.recordSummary)
+	}
+
+	// 3. Shim path refuses both varlatchd and varlatch.
+	for _, bin := range []string{"varlatchd", "varlatch"} {
+		if target, serr := resolveShimTarget(fx.paths, fx.paths.ConfPath, bin); serr == nil {
+			target.Close()
+			t.Fatalf("expected shim %s to refuse when minimumLauncher > running launcher", bin)
+		} else if !errors.Is(serr, errMinimumLauncher) || !strings.Contains(serr.Error(), "update the image") {
+			t.Fatalf("unexpected shim %s error: %v", bin, serr)
+		}
+	}
+
+	// 4. Restoring launcher 0.70.0 allows both start verification and shims to succeed again.
+	fx.paths.LauncherVersion = "0.70.0"
+	ver, verr := verifyRecordedRelease(fx.paths, rec, "varlatchd")
+	if verr != nil {
+		t.Fatalf("expected verifyRecordedRelease to succeed on launcher 0.70.0: %v", verr)
+	}
+	ver.Close()
+	target, serr := resolveShimTarget(fx.paths, fx.paths.ConfPath, "varlatch")
+	if serr != nil {
+		t.Fatalf("expected shim to succeed on launcher 0.70.0: %v", serr)
+	}
+	target.Close()
+}
+
+func TestL5DevOpAdmissionHonorsTrustStateJSON(t *testing.T) {
+	// Unsigned image (dev-op enabled) with a runtime-built TUF repo v1 matching
+	// the baked root, rotated to v2 via a claimed upgrade so trust/state.json is populated.
+	now := time.Now().UTC()
+	fx, _, dh, eng, snap, starter, curChild, hs := setupL3aFixture(t, false)
+	fx.paths.Now = func() time.Time { return now }
+	sig1 := releasetest.New()
+	if err := os.WriteFile(fx.paths.TrustedRoot, sig1.TrustedRootJSON(), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	repo := releasetest.NewTUF(sig1.TrustedRootJSON(), now)
+	fx.paths.TUFRoot = repo.RootV1()
+	fx.paths.TUFRepoURL = "https://tuf.releasetest.invalid"
+
+	// Rotate TUF v1 -> v2 pointing to sig2 and admit 0.61.0 via claimed request.
+	sig2 := releasetest.New()
+	repo.RotateRoot(now)
+	repo.PublishTrustedRoot(sig2.TrustedRootJSON(), now)
+
+	stageFormat3ContainerUpgrade(t, fx.paths.DataDir, stageV3Opts{
+		version:      "0.61.0",
+		prevVersion:  "0.60.0",
+		schema:       18,
+		compatFrom:   18,
+		rollbackSafe: true,
+		sig:          sig2,
+		now:          now,
+		tufFiles:     repo.Files(),
+	})
+	m := newOpMachine(fx.paths, "", "0.60.0", dh, eng, snap, starter, hs, nil)
+	child61, rec, err := m.RunClaimedRequest(context.Background(), curChild)
+	if err != nil {
+		t.Fatalf("claimed upgrade with TUF v1->v2 failed: %v", err)
+	}
+	if rec.Current.Version != "0.61.0" {
+		t.Fatalf("got current=%s, want 0.61.0", rec.Current.Version)
+	}
+
+	// Helper to stage a dev-op directory directly inside RuntimeDir signed by sig,
+	// optionally planting a trusted_root.json file inside it.
+	stageDevOp := func(name string, sig *releasetest.Sigstore, plantRoot []byte) string {
+		t.Helper()
+		dir := filepath.Join(fx.paths.RuntimeDir, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		arch := runtime.GOARCH
+		m62, err := release.NewManifestV3("0.62.0", release.Declaration{
+			SchemaVersion:      18,
+			CompatibleFrom:     18,
+			RollbackSafe:       true,
+			Previous:           &release.Previous{Version: "0.61.0", SchemaVersion: 18},
+			EndsRollbackWindow: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mb, _ := m62.Bytes()
+		vd := []byte("devop-varlatchd-0.62.0")
+		vl := []byte("devop-varlatch-0.62.0")
+		sums := releasetest.Sums(map[string][]byte{
+			release.ManifestAsset:            mb,
+			"varlatchd-0.62.0-linux-" + arch: vd,
+			"varlatch-0.62.0-linux-" + arch:  vl,
+		})
+		bundle := sig.Sign(sums, release.Identity("0.62.0"), release.Issuer)
+		writeF := func(leaf string, data []byte, mode os.FileMode) {
+			if err := os.WriteFile(filepath.Join(dir, leaf), data, mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeF(release.ManifestAsset, mb, 0o444)
+		writeF("SHA256SUMS", sums, 0o444)
+		writeF("SHA256SUMS.sigstore.json", bundle, 0o444)
+		writeF("varlatchd", vd, 0o555)
+		writeF("varlatch", vl, 0o555)
+		if len(plantRoot) > 0 {
+			writeF("trusted_root.json", plantRoot, 0o444)
+		}
+		return dir
+	}
+
+	// 1. After trust/state.json rotation to sig2, dev-op with baked v1 root + planted trusted_root.json is REFUSED.
+	dirPlanted := stageDevOp("devop-planted", sig1, sig1.TrustedRootJSON())
+	if ver, verr := verifyStagedReleaseDir(fx.paths, dirPlanted, ""); verr == nil {
+		ver.Close()
+		t.Fatal("expected dev-op verifyStagedReleaseDir to refuse planted trusted_root.json after state.json rotation")
+	} else if !strings.Contains(verr.Error(), "planted trusted_root.json") {
+		t.Fatalf("expected planted trusted_root.json refusal, got: %v", verr)
+	}
+	_, _, err = m.RunUpgrade(context.Background(), child61, StartUpgradeRequest{
+		ReleaseDir: dirPlanted,
+		Claimed:    false,
+	})
+	if err == nil {
+		t.Fatal("expected dev-op RunUpgrade with planted trusted_root.json to be refused")
+	}
+
+	// 2. After trust/state.json rotation to sig2, dev-op signed by baked v1 root ONLY (no planted root) is REFUSED.
+	dirBakedOnly := stageDevOp("devop-baked-only", sig1, nil)
+	if ver, verr := verifyStagedReleaseDir(fx.paths, dirBakedOnly, ""); verr == nil {
+		ver.Close()
+		t.Fatal("expected dev-op verifyStagedReleaseDir to refuse baked v1 root after state.json rotation")
+	}
+	_, _, err = m.RunUpgrade(context.Background(), child61, StartUpgradeRequest{
+		ReleaseDir: dirBakedOnly,
+		Claimed:    false,
+	})
+	if err == nil {
+		t.Fatal("expected dev-op RunUpgrade with baked v1 root only to be refused")
+	}
+
+	// 3. Dev-op signed by rotated v2 root (sig2) with no planted root succeeds against trust/state.json.
+	dirRotated := stageDevOp("devop-rotated-v2", sig2, nil)
+	ver, verr := verifyStagedReleaseDir(fx.paths, dirRotated, "")
+	if verr != nil {
+		t.Fatalf("expected dev-op signed by rotated v2 root to verify against trust/state.json: %v", verr)
+	}
+	ver.Close()
+
+	// 4. Corrupt trust/state.json fails closed even on dev-op with a planted trusted_root.json.
+	statePath := filepath.Join(fx.paths.RuntimeDir, trustDirName, trustStateFile)
+	if err := os.Chmod(statePath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, []byte("{corrupt"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if ver, verr := verifyStagedReleaseDir(fx.paths, dirPlanted, ""); verr == nil {
+		ver.Close()
+		t.Fatal("expected dev-op to fail closed when trust/state.json is corrupt")
+	} else if !strings.Contains(verr.Error(), "refusing to fall back to built-in root") {
+		t.Fatalf("expected fail-closed refusal on corrupt trust/state.json, got: %v", verr)
+	}
 }

@@ -4,6 +4,9 @@ package release
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -173,6 +176,32 @@ func FetchTUFBundle(ctx context.Context, client *http.Client, o StagedTUFFetchOp
 	defer rec.mu.Unlock()
 	if rec.recordErr != nil {
 		return nil, rec.recordErr
+	}
+	// go-tuf iterates target hashes (a Go map of sha256/sha512) in random order
+	// when constructing consistent-snapshot target URLs (<hash>.trusted_root.json).
+	// Record the verified trusted_root.json under both hash prefixes and the
+	// unprefixed name so offline go-tuf verification never 404s on map order.
+	sum256 := sha256.Sum256(trBytes)
+	sum512 := sha512.Sum512(trBytes)
+	aliases := []string{
+		"trusted_root.json",
+		hex.EncodeToString(sum256[:]) + ".trusted_root.json",
+		hex.EncodeToString(sum512[:]) + ".trusted_root.json",
+	}
+	for _, alias := range aliases {
+		if _, exists := rec.files[alias]; exists {
+			continue
+		}
+		if len(rec.files)+1 > rec.maxFiles {
+			return nil, fmt.Errorf("release: TUF metadata exceeds %d files", rec.maxFiles)
+		}
+		if rec.total+int64(len(trBytes)) > rec.maxTotalBytes {
+			return nil, fmt.Errorf("release: total TUF metadata exceeds %d bytes", rec.maxTotalBytes)
+		}
+		cp := make([]byte, len(trBytes))
+		copy(cp, trBytes)
+		rec.files[alias] = cp
+		rec.total += int64(len(cp))
 	}
 	out := make(map[string][]byte, len(rec.files))
 	for k, v := range rec.files {
