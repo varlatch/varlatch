@@ -820,7 +820,9 @@ func TestLauncherChecks(t *testing.T) {
 
 	t.Run("degraded managed state reports advisory failures cleanly", func(t *testing.T) {
 		f := newFixture(t, "")
-		f.in.Launcher = func(context.Context) (LauncherInfo, error) { return LauncherInfo{Version: "0.99.0", Signed: false}, nil }
+		f.in.Launcher = func(context.Context) (LauncherInfo, error) {
+			return LauncherInfo{Version: "0.99.0", Signed: false}, nil
+		}
 		lowFree := uint64(10 << 20)
 		writeStatus(t, f.in.Config.DataDir, launcherchan.Status{
 			Healthy:         false,
