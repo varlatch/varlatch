@@ -72,6 +72,9 @@ type Message struct {
 type UpgradeAudit struct {
 	OperationID       string `json:"operationId"`
 	RequestID         string `json:"requestId,omitempty"`
+	Class             string `json:"class,omitempty"`
+	AcceptVersion     string `json:"acceptVersion,omitempty"`
+	AcceptUsedAt      string `json:"acceptUsedAt,omitempty"`
 	From              string `json:"from"`
 	To                string `json:"to"`
 	VarlatchSHA256    string `json:"varlatchSha256"`

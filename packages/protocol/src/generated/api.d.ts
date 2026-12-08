@@ -105,6 +105,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/installation/upgrade-request/{upgradeRequest}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Installation Admin only, submit the second passkey approval for an irreversible container upgrade
+         * @description Confirms an irreversible container upgrade after the pre-flight backup succeeded and while the launcher waits in phase `awaiting-approval` before stopping Varlatch (ADR-0076 Decision 4, L4). Requires a fresh trusted passkey approval with user verification (operation `installation.upgrade`, STEP_UP_REQUIRED, then the same request with `Varlatch-Approval`), bound to the launcher's operation id and the from and to release digests, consumed once. Requires capability `installation.upgrade` in launcher-managed container mode.
+         */
+        post: operations["confirmInstallationUpgradeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/installation/remote-renewal": {
         parameters: {
             query?: never;
@@ -3132,7 +3152,7 @@ export interface components {
              * @description waiting: the host has not taken it yet. taken to checking: the host's steps. done, refused, failed (nothing changed unless reason is undo), undone (a health check failed: the previous release serves). interrupted: the host stopped mid-way and finishes or undoes it at its next start or sudo varlatch upgrade. cancelled by an admin, or expired before the host took it.
              * @enum {string}
              */
-            state: "none" | "waiting" | "taken" | "verifying" | "backing-up" | "restarting" | "checking" | "done" | "refused" | "failed" | "undone" | "interrupted" | "cancelled" | "expired";
+            state: "none" | "waiting" | "taken" | "verifying" | "backing-up" | "awaiting-approval" | "restarting" | "checking" | "done" | "refused" | "failed" | "undone" | "interrupted" | "cancelled" | "expired";
             /** @description The class of a refusal (disabled, expired, not-newer, prerelease, superseded, not-latest, not-rollback-safe, ends-rollback-window, undone, held, pending, maintenance, schema, no-backup-destination, unreachable), of a failure (verification, backup, error, undo) or of an undo (health); never free text. */
             reason: string | null;
             /** @description The id of root's upgrade journal the host ran */
@@ -3151,6 +3171,30 @@ export interface components {
             reasonDetail?: string | null;
             /** @description Pre-upgrade snapshot archive id associated with a launcher operation or rollback refusal */
             snapshotArchiveId?: string | null;
+            /** @description Pre-upgrade snapshot archive SHA-256 digest associated with a launcher operation or rollback refusal */
+            snapshotSha256?: string | null;
+            /** @description Relative path under snapshots/ in the runtime volume for the pre-upgrade snapshot archive */
+            snapshotPath?: string | null;
+            /** @description Container launcher operation id (managed container mode only) */
+            operationId?: string | null;
+            /**
+             * @description Operation classification (bounded or irreversible)
+             * @enum {string|null}
+             */
+            class?: "bounded" | "irreversible" | null;
+            /** @description Reasons why the container launcher classified this operation as irreversible */
+            irreversibleReasons?: string[];
+            /** @description SHA-256 digest of the installed release binary bound to the second approval */
+            fromDigest?: string | null;
+            /** @description SHA-256 digest of the target release binary bound to the second approval */
+            toDigest?: string | null;
+            /**
+             * Format: date-time
+             * @description Deadline for the second approval before the launcher aborts cleanly with no downtime
+             */
+            approvalDeadline?: string | null;
+            /** @description Non-fatal operational warning (such as Root KEK rotation warning past schema 10) */
+            warning?: string | null;
         };
         /**
          * @description Container launcher release mode (ADR-0076): managed when running under the launcher in managed mode with a usable record over the private channel, pinned otherwise.
@@ -3202,6 +3246,24 @@ export interface components {
                 undone: string[];
                 trust: string | null;
                 warnings: string[];
+                /** @description Whether VARLATCH_RELEASES_ACCEPT is configured in the launcher environment and whether it was already consumed (ADR-0076 Decision 4 Option A). */
+                accept?: null | {
+                    version: string;
+                    valid: boolean;
+                    used: boolean;
+                    operationId?: string | null;
+                    /** Format: date-time */
+                    usedAt?: string | null;
+                };
+                /** @description Pre-upgrade snapshot recorded for the active current/previous release pair, named on rollback refusal. */
+                previousSnapshot?: null | {
+                    operationId: string;
+                    archiveId: string;
+                    sha256: string;
+                    path: string;
+                    /** @enum {string|null} */
+                    class?: "bounded" | "irreversible" | null;
+                };
             };
             /** @description This server's database schema version. */
             schemaVersion?: number;
@@ -6095,6 +6157,34 @@ export interface operations {
                     "application/json": components["schemas"]["UpgradeRequestState"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    confirmInstallationUpgradeRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path: {
+                upgradeRequest: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Second approval recorded; the launcher proceeds to stopping */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequestState"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
             429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };

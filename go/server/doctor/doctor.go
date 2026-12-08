@@ -655,9 +655,34 @@ func launcherReleases(in Inputs, st *launcherchan.Status, stErr error) Check {
 	}
 	c.Detail = fmt.Sprintf("current %s, previous %s, seed %s, floor %s, undone %s",
 		orNone(rec.Current), orNone(rec.Previous), seed, orNone(rec.Floor), undone)
+	var acceptProblem string
+	var acceptRemedy string
+	if a := st.Accept; a != nil && a.Version != "" {
+		switch {
+		case !a.Valid:
+			c.Detail += fmt.Sprintf(", accept %s (invalid)", oneLine(a.Version))
+			acceptProblem = "invalid"
+			acceptRemedy = "Remove VARLATCH_RELEASES_ACCEPT or set it to a valid release version and restart"
+		case a.Used:
+			if a.OperationID != "" {
+				c.Detail += fmt.Sprintf(", accept %s (used by %s)", oneLine(a.Version), oneLine(a.OperationID))
+			} else {
+				c.Detail += fmt.Sprintf(", accept %s (used)", oneLine(a.Version))
+			}
+			acceptProblem = "used"
+			acceptRemedy = "Remove VARLATCH_RELEASES_ACCEPT after the irreversible upgrade (it is single-use)"
+		default:
+			c.Detail += fmt.Sprintf(", accept %s (armed, unused)", oneLine(a.Version))
+		}
+	}
 	if len(rec.Undone) > 0 {
 		c.Status = Fail
 		c.Remedy = "The undone release(s) failed health checks and will not be offered again; wait for a newer release"
+		return c
+	}
+	if acceptProblem != "" {
+		c.Status = Fail
+		c.Remedy = acceptRemedy
 		return c
 	}
 	c.Status = Pass

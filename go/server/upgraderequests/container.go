@@ -37,6 +37,34 @@ func RollbackBinding(installation, from, to, requestID string) auth.Binding {
 	}
 }
 
+// ConfirmBinding is the second passkey step-up approval for an irreversible
+// container upgrade after its pre-flight backup has succeeded (ADR-0076
+// Decisions 4 & 6). Bound to the operation id and verified from/to digests so
+// it can only be consumed once for this exact upgrade operation.
+func ConfirmBinding(installation, operationID, requestID, from, to, fromDigest, toDigest string) auth.Binding {
+	return auth.Binding{
+		Operation: Operation,
+		Target:    map[string]string{"installationId": installation},
+		Body: jsvalue.Object{
+			{Key: "from", Value: from},
+			{Key: "fromDigest", Value: fromDigest},
+			{Key: "kind", Value: "irreversible-confirm"},
+			{Key: "operationId", Value: operationID},
+			{Key: "requestId", Value: requestID},
+			{Key: "to", Value: to},
+			{Key: "toDigest", Value: toDigest},
+		},
+		Query: map[string]string{},
+		Summary: auth.ApprovalSummary{
+			Title: "Confirm irreversible upgrade from " + from + " to " + to + " (operation " + operationID + "): pre-flight backup succeeded. Going back means restoring the backup taken during this upgrade; every change after it would be lost.",
+			Changes: []auth.ApprovalChange{
+				{Field: "version", From: &from, To: &to},
+				{Field: "varlatchd", From: &fromDigest, To: &toDigest},
+			},
+		},
+	}
+}
+
 // Available reports whether upgrade requests are served on this installation:
 // always true on a systemd host, and in a container image ONLY when the
 // launcher reported managed mode with a usable record over the private channel.
@@ -81,6 +109,8 @@ func mapLauncherPhase(phase string) (state, reason string) {
 		return string(upgraderequest.Verifying), ""
 	case "verified":
 		return string(upgraderequest.BackingUp), ""
+	case "awaiting-approval":
+		return "awaiting-approval", ""
 	case "stopping", "stopped", "backed-up", "copied", "kept", "swap-intent", "swapped",
 		"undoing", "putting-back", "put-back", "undo-held":
 		return string(upgraderequest.Restart), ""
@@ -96,7 +126,7 @@ func mapLauncherPhase(phase string) (state, reason string) {
 // phaseBeforeStopping reports whether a launcher operation phase still honours
 // cancellation via cancel.json (ADR-0076 Decision 6 step 4).
 func phaseBeforeStopping(phase string) bool {
-	return phase == "claimed" || phase == "verified"
+	return phase == "claimed" || phase == "verified" || phase == "awaiting-approval"
 }
 
 // classifyLauncherRefusal maps a launcher refusal reason string to one of the
@@ -111,6 +141,12 @@ func classifyLauncherRefusal(reason string) string {
 		return "undone"
 	case strings.Contains(low, "prerelease"):
 		return "prerelease"
+	case strings.Contains(low, "varlatch_releases_accept") && strings.Contains(low, "already used"):
+		return "accept-used"
+	case strings.Contains(low, "varlatch_releases_accept"):
+		return "accept-required"
+	case strings.Contains(low, "cannot open the upgraded database") || strings.Contains(low, "previous upgrade was irreversible") || strings.Contains(low, "fast-path rollback refused"):
+		return "rollback-refused"
 	case strings.Contains(low, "not newer") || strings.Contains(low, "older") || strings.Contains(low, "floor"):
 		return "not-newer"
 	case strings.Contains(low, "rollback window"):
@@ -160,9 +196,16 @@ func (s *Service) readContainer() (State, errs) {
 			st.State = phase
 			st.Reason = reason
 			st.LauncherPhase = ls.Operation.Phase
+			st.OperationID = ls.Operation.ID
 			st.JournalID = ls.Operation.ID
 			st.UpdatedAt = ls.Operation.PhaseStartedAt
 			st.SnapshotArchiveID = ls.Operation.SnapshotArchiveID
+			st.Class = ls.Operation.Class
+			st.IrreversibleReasons = append([]string(nil), ls.Operation.IrreversibleReasons...)
+			st.FromDigest = ls.Operation.FromDigest
+			st.ToDigest = ls.Operation.ToDigest
+			st.ApprovalDeadline = ls.Operation.ApprovalDeadline
+			st.Warning = ls.Operation.Warning
 			if ls.Operation.Blocked {
 				st.ReasonDetail = ls.Operation.BlockedReason
 			}
@@ -183,9 +226,19 @@ func (s *Service) readContainer() (State, errs) {
 		st.State = phase
 		st.Reason = reason
 		st.LauncherPhase = ls.Operation.Phase
+		st.OperationID = ls.Operation.ID
 		st.JournalID = ls.Operation.ID
 		st.UpdatedAt = ls.Operation.PhaseStartedAt
 		st.SnapshotArchiveID = ls.Operation.SnapshotArchiveID
+		st.Class = ls.Operation.Class
+		if st.Class == "" {
+			st.Class = last.Class
+		}
+		st.IrreversibleReasons = append([]string(nil), ls.Operation.IrreversibleReasons...)
+		st.FromDigest = ls.Operation.FromDigest
+		st.ToDigest = ls.Operation.ToDigest
+		st.ApprovalDeadline = ls.Operation.ApprovalDeadline
+		st.Warning = ls.Operation.Warning
 		if ls.Operation.Blocked {
 			st.ReasonDetail = ls.Operation.BlockedReason
 		} else if ls.Operation.UndoReason != "" {
@@ -199,9 +252,17 @@ func (s *Service) readContainer() (State, errs) {
 	// 2. Completed operation in the launcher matching this request.
 	if ls != nil && ls.LastOperation != nil && ls.LastOperation.RequestID == last.ID {
 		lo := ls.LastOperation
+		st.OperationID = lo.ID
 		st.JournalID = lo.ID
 		st.UpdatedAt = lo.FinishedAt
 		st.SnapshotArchiveID = lo.SnapshotArchiveID
+		st.SnapshotSHA256 = lo.SnapshotSHA256
+		st.SnapshotPath = lo.SnapshotPath
+		st.Class = lo.Class
+		if st.Class == "" {
+			st.Class = last.Class
+		}
+		st.Warning = lo.Warning
 		st.ReasonDetail = lo.Reason
 		switch lo.Outcome {
 		case "committed":
@@ -304,7 +365,7 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 		}
 		binding = Binding(installation, s.Version, version, requestID)
 	case upgraderequest.KindRollback:
-		target, err := s.checkContainerRollbackOffered(ctx, ls, version)
+		target, err := s.checkContainerRollbackOffered(ctx, req, ls, version, requestID)
 		if err != nil {
 			return State{}, err
 		}
@@ -325,6 +386,7 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 	// Step 2: Fetch & stage release files for forward upgrades (outside s.mu
 	// and outside any DB transaction, guarded by s.fetching).
 	var stagingID string
+	var reqClass string
 	if kind == upgraderequest.KindUpgrade {
 		s.mu.Lock()
 		if s.fetching {
@@ -348,24 +410,62 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 			return State{}, serr
 		}
 		allowUnsigned := ls.Unsigned && !ls.Signed
-		if _, ferr := StageRelease(ctx, StageOptions{
-			DataDir:        s.DataDir,
-			StagingID:      sid,
-			Version:        version,
-			Arch:           s.arch(),
-			RunningVersion: s.Version,
-			RunningSchema:  s.SchemaVersion,
-			AllowUnsigned:  allowUnsigned,
-			Source:         s.ReleaseSource,
-		}); ferr != nil {
+		allowIrreversible := ls.Accept != nil && ls.Accept.Valid && !ls.Accept.Used && ls.Accept.Version == version
+		acceptUsedOpID := ""
+		if ls.Accept != nil && ls.Accept.Used && ls.Accept.Version == version {
+			acceptUsedOpID = ls.Accept.OperationID
+			if acceptUsedOpID == "" {
+				acceptUsedOpID = "an earlier operation"
+			}
+		}
+		manifest, ferr := StageRelease(ctx, StageOptions{
+			DataDir:           s.DataDir,
+			StagingID:         sid,
+			Version:           version,
+			Arch:              s.arch(),
+			RunningVersion:    s.Version,
+			RunningSchema:     s.SchemaVersion,
+			AllowUnsigned:     allowUnsigned,
+			AllowIrreversible: allowIrreversible,
+			AcceptUsedOpID:    acceptUsedOpID,
+			Source:            s.ReleaseSource,
+		})
+		if ferr != nil {
 			_ = RemoveStagingDir(s.DataDir, sid)
 			var fe *FetchError
 			if errors.As(ferr, &fe) {
+				if (fe.Reason == "irreversible" || fe.Reason == "accept-used") && s.Writer != nil {
+					actor := req.IdentityID
+					auditReason := "accept-required"
+					if fe.Reason == "accept-used" {
+						auditReason = "accept-used"
+					}
+					meta := jsvalue.Object{
+						{Key: "requestId", Value: requestID},
+						{Key: "from", Value: s.Version},
+						{Key: "to", Value: version},
+						{Key: "class", Value: "irreversible"},
+						{Key: "reason", Value: auditReason},
+						{Key: "detail", Value: fe.Message},
+					}
+					if ls.Accept != nil && ls.Accept.Version != "" {
+						meta = append(meta, jsvalue.Member{Key: "acceptVersion", Value: ls.Accept.Version})
+					}
+					_, _ = s.recordOnce(ctx, requestID, audit.Event{Type: RefusedEvent, Decision: audit.Info, ActorIdentityID: &actor, Metadata: meta})
+				}
 				return State{}, stateChanged(fe.Reason, fe.Message)
 			}
 			return State{}, ferr
 		}
 		stagingID = sid
+		reqClass = "bounded"
+		if s.Version != "" && s.SchemaVersion > 0 && !manifest.Declaration.SafeFor(s.Version, s.SchemaVersion) {
+			reqClass = "irreversible"
+		} else if ls.Record != nil && ls.Record.Floor != "" {
+			if cmp, ok := release.CompareVersions(s.Version, ls.Record.Floor); ok && cmp < 0 {
+				reqClass = "irreversible"
+			}
+		}
 	}
 
 	s.mu.Lock()
@@ -379,9 +479,9 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 		return State{}, stateChanged("pending", "Another upgrade request is pending or running")
 	}
 
-	// Clear any leftover finished request.json / cancel.json from a prior
-	// request that the launcher already processed (the launcher never deletes
-	// files in the data volume).
+	// Clear any leftover finished request.json / cancel.json / confirm.json
+	// from a prior request that the launcher already processed (the launcher
+	// never deletes files in the data volume).
 	s.clearFinishedContainerFiles()
 
 	now := s.now()
@@ -396,6 +496,7 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 		From:        s.Version,
 		Version:     version,
 		Kind:        kind,
+		Class:       reqClass,
 		StagingID:   stagingID,
 		RequestedBy: req.IdentityID,
 		RequestedAt: file.RequestedAt,
@@ -415,10 +516,14 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 			return err
 		}
 		actor := req.IdentityID
-		if _, err := audit.Record(ctx, tx, audit.Event{Type: RequestedEvent, Decision: audit.Info, ActorIdentityID: &actor, Metadata: jsvalue.Object{
+		meta := jsvalue.Object{
 			{Key: "from", Value: s.Version}, {Key: "to", Value: version}, {Key: "kind", Value: kind}, {Key: "requestId", Value: requestID}, {Key: "expiresAt", Value: file.ExpiresAt},
 			{Key: "approvalId", Value: approval.ID}, {Key: "passkeyId", Value: approval.PasskeyID}, {Key: "userVerified", Value: approval.UserVerified},
-		}}); err != nil {
+		}
+		if reqClass != "" {
+			meta = append(meta, jsvalue.Member{Key: "class", Value: reqClass})
+		}
+		if _, err := audit.Record(ctx, tx, audit.Event{Type: RequestedEvent, Decision: audit.Info, ActorIdentityID: &actor, Metadata: meta}); err != nil {
 			return err
 		}
 		if err := s.writeLast(last); err != nil {
@@ -487,7 +592,25 @@ func (s *Service) checkContainerUpgradeOffered(ctx context.Context, ls *launcher
 	return nil
 }
 
-func (s *Service) checkContainerRollbackOffered(ctx context.Context, ls *launcherchan.Status, version string) (string, error) {
+const containerRestoreDocURL = "https://docs.varlatch.com/self-hosting/docker-and-coolify/#restoring-from-a-backup"
+
+func rollbackRefusalMessage(reason string, snap *launcherchan.PreviousSnapshotSummary) string {
+	if snap == nil || snap.ArchiveID == "" {
+		return reason
+	}
+	path := snap.Path
+	if path == "" {
+		path = "snapshots/<operation>/" + snap.ArchiveID + ".vlbk"
+	}
+	sha := snap.SHA256
+	if sha == "" {
+		sha = "(see snapshot archive manifest)"
+	}
+	return fmt.Sprintf("%s; restore the pre-upgrade snapshot archive %s (SHA-256 %s, path %s under /var/lib/varlatch-runtime) by hand: stop the container or run `docker exec <container> varlatchd admin backup restore --archive <path>` (see %s). Varlatch never restores automatically.",
+		reason, snap.ArchiveID, sha, path, containerRestoreDocURL)
+}
+
+func (s *Service) checkContainerRollbackOffered(ctx context.Context, req auth.Requester, ls *launcherchan.Status, version, requestID string) (string, error) {
 	if ls.Record == nil || ls.Record.Previous == "" {
 		return "", stateChanged("no-previous", "No previous release is recorded in the launcher; fast-path rollback is unavailable")
 	}
@@ -495,9 +618,35 @@ func (s *Service) checkContainerRollbackOffered(ctx context.Context, ls *launche
 	if version != "" && version != prev {
 		return "", stateChanged("not-offered", fmt.Sprintf("Fast-path rollback can only return to the recorded previous release %s, not %s", prev, version))
 	}
+	if snap := ls.Record.PreviousSnapshot; snap != nil && snap.Class == "irreversible" {
+		msg := rollbackRefusalMessage(
+			fmt.Sprintf("fast-path rollback from %s to %s refused: the previous upgrade was irreversible", s.Version, prev),
+			snap,
+		)
+		s.auditRollbackRefused(ctx, req, requestID, prev, snap, msg)
+		return "", stateChanged("rollback-refused", msg,
+			jsvalue.Member{Key: "snapshotArchiveId", Value: snap.ArchiveID},
+			jsvalue.Member{Key: "snapshotSha256", Value: snap.SHA256},
+			jsvalue.Member{Key: "snapshotPath", Value: snap.Path},
+		)
+	}
 	if ls.Record.Floor != "" {
 		if cmp, ok := release.CompareVersions(prev, ls.Record.Floor); ok && cmp < 0 {
-			return "", stateChanged("not-offered", fmt.Sprintf("Recorded previous release %s is below the launcher security floor %s", prev, ls.Record.Floor))
+			snap := ls.Record.PreviousSnapshot
+			msg := rollbackRefusalMessage(
+				fmt.Sprintf("Recorded previous release %s is below the launcher security floor %s", prev, ls.Record.Floor),
+				snap,
+			)
+			s.auditRollbackRefused(ctx, req, requestID, prev, snap, msg)
+			var extra []jsvalue.Member
+			if snap != nil && snap.ArchiveID != "" {
+				extra = append(extra,
+					jsvalue.Member{Key: "snapshotArchiveId", Value: snap.ArchiveID},
+					jsvalue.Member{Key: "snapshotSha256", Value: snap.SHA256},
+					jsvalue.Member{Key: "snapshotPath", Value: snap.Path},
+				)
+			}
+			return "", stateChanged("rollback-refused", msg, extra...)
 		}
 	}
 	var lines []upgradecheck.Line
@@ -524,9 +673,132 @@ func (s *Service) checkContainerRollbackOffered(ctx context.Context, ls *launche
 	return prev, nil
 }
 
+func (s *Service) auditRollbackRefused(ctx context.Context, req auth.Requester, requestID, to string, snap *launcherchan.PreviousSnapshotSummary, detail string) {
+	if s.Writer == nil {
+		return
+	}
+	actor := req.IdentityID
+	meta := jsvalue.Object{
+		{Key: "requestId", Value: requestID},
+		{Key: "kind", Value: upgraderequest.KindRollback},
+		{Key: "from", Value: s.Version},
+		{Key: "to", Value: to},
+		{Key: "reason", Value: "rollback-refused"},
+		{Key: "detail", Value: detail},
+	}
+	if snap != nil {
+		if snap.Class != "" {
+			meta = append(meta, jsvalue.Member{Key: "class", Value: snap.Class})
+		}
+		if snap.ArchiveID != "" {
+			meta = append(meta, jsvalue.Member{Key: "snapshotArchiveId", Value: snap.ArchiveID})
+		}
+		if snap.SHA256 != "" {
+			meta = append(meta, jsvalue.Member{Key: "snapshotSha256", Value: snap.SHA256})
+		}
+		if snap.Path != "" {
+			meta = append(meta, jsvalue.Member{Key: "snapshotPath", Value: snap.Path})
+		}
+	}
+	_, _ = s.recordOnce(ctx, requestID, audit.Event{Type: RefusedEvent, Decision: audit.Info, ActorIdentityID: &actor, Metadata: meta})
+}
+
+func (s *Service) confirmContainer(ctx context.Context, req auth.Requester, requestID, approvalID string) (State, error) {
+	if !s.isManaged() {
+		return State{}, domainerr.NotFound("Upgrade request")
+	}
+	if !upgraderequest.ValidRequestID(requestID) {
+		return State{}, &domainerr.Error{Code: "VALIDATION_FAILED", Message: "requestId must be a valid upr_ id"}
+	}
+	installation, err := s.Installation(ctx)
+	if err != nil {
+		return State{}, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	last, _ := s.readLast()
+	if last == nil || last.ID != requestID {
+		return State{}, domainerr.NotFound("Upgrade request")
+	}
+	var ls *launcherchan.Status
+	if s.LauncherStatus != nil {
+		ls = s.LauncherStatus()
+	}
+	if ls == nil || ls.Operation == nil || ls.Operation.RequestID != requestID {
+		return State{}, stateChanged("not-awaiting-approval", "This upgrade request is not waiting for second-passkey confirmation")
+	}
+	op := ls.Operation
+	if op.Phase != "awaiting-approval" {
+		return State{}, stateChanged("not-awaiting-approval", fmt.Sprintf("This upgrade is in phase %s, not awaiting second-passkey confirmation", op.Phase))
+	}
+	if op.ID == "" || op.FromDigest == "" || op.ToDigest == "" {
+		return State{}, stateChanged("not-awaiting-approval", "The launcher has not reported the operation id and verified digests needed for confirmation")
+	}
+	if last.ConfirmedOperationID == op.ID {
+		return State{}, stateChanged("already-confirmed", "This irreversible upgrade has already been confirmed")
+	}
+
+	binding := ConfirmBinding(installation, op.ID, requestID, op.From, op.To, op.FromDigest, op.ToDigest)
+	if approvalID == "" {
+		return State{}, s.Approvals.StepUpRequired(ctx, req, binding)
+	}
+
+	now := s.now()
+	marker := upgraderequest.NewConfirmMarker(requestID, op.ID, op.From, op.To, op.FromDigest, op.ToDigest, req.IdentityID, now)
+	written := false
+	err = s.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+		var used int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type = ? AND json_extract(metadata, '$.operationId') = ?`, ConfirmedEvent, op.ID).Scan(&used); err != nil {
+			return err
+		}
+		if used > 0 {
+			return stateChanged("already-confirmed", "This irreversible upgrade has already been confirmed")
+		}
+		approval, err := s.Approvals.ConsumeApproval(ctx, tx, req, approvalID, binding)
+		if err != nil {
+			return err
+		}
+		actor := req.IdentityID
+		meta := jsvalue.Object{
+			{Key: "requestId", Value: requestID},
+			{Key: "operationId", Value: op.ID},
+			{Key: "from", Value: op.From},
+			{Key: "to", Value: op.To},
+			{Key: "fromDigest", Value: op.FromDigest},
+			{Key: "toDigest", Value: op.ToDigest},
+			{Key: "class", Value: "irreversible"},
+			{Key: "snapshotArchiveId", Value: op.SnapshotArchiveID},
+			{Key: "approvalId", Value: approval.ID},
+			{Key: "passkeyId", Value: approval.PasskeyID},
+			{Key: "userVerified", Value: approval.UserVerified},
+		}
+		if _, err := audit.Record(ctx, tx, audit.Event{Type: ConfirmedEvent, Decision: audit.Info, ActorIdentityID: &actor, Metadata: meta}); err != nil {
+			return err
+		}
+		if err := upgraderequest.WriteConfirmMarker(s.DataDir, marker); err != nil {
+			return err
+		}
+		written = true
+		last.ConfirmedOperationID = op.ID
+		return s.writeLast(*last)
+	})
+	if err != nil {
+		if written {
+			_ = upgraderequest.RemoveConfirmMarker(s.DataDir)
+		}
+		return State{}, err
+	}
+	return s.Read(ctx)
+}
+
 func containerNotOfferedMessage(version string, lines []upgradecheck.Line) string {
 	for _, l := range lines {
 		if l.Status != upgradecheck.Pass {
+			if l.Remedy != "" {
+				return fmt.Sprintf("An upgrade to %s is not offered now: %s (%s) %s", version, l.Title, l.Detail, l.Remedy)
+			}
 			return fmt.Sprintf("An upgrade to %s is not offered now: %s (%s)", version, l.Title, l.Detail)
 		}
 	}
@@ -538,6 +810,7 @@ func (s *Service) clearFinishedContainerFiles() {
 		_ = upgraderequest.CancelContainerRequest(s.DataDir, pending.ID)
 	}
 	_ = upgraderequest.RemoveCancelMarker(s.DataDir)
+	_ = upgraderequest.RemoveConfirmMarker(s.DataDir)
 }
 
 func (s *Service) takeBackContainer(requestID string, prev *Last, lastWritten, written bool) {
@@ -736,6 +1009,7 @@ func (s *Service) passContainer(ctx context.Context) error {
 	}
 	if st.Final() {
 		_ = upgraderequest.RemoveCancelMarker(s.DataDir)
+		_ = upgraderequest.RemoveConfirmMarker(s.DataDir)
 	}
 
 	id := st.Request.ID
@@ -758,6 +1032,26 @@ func (s *Service) passContainer(ctx context.Context) error {
 	switch st.State {
 	case string(upgraderequest.Refused):
 		meta := jsvalue.Object{{Key: "requestId", Value: id}, {Key: "to", Value: st.Request.Version}, {Key: "reason", Value: st.Reason}}
+		if st.Request.Kind != "" {
+			meta = append(meta, jsvalue.Member{Key: "kind", Value: st.Request.Kind})
+		}
+		if st.Class != "" {
+			meta = append(meta, jsvalue.Member{Key: "class", Value: st.Class})
+		}
+		if ls != nil && ls.LastOperation != nil && ls.LastOperation.RequestID == id && ls.LastOperation.AcceptVersion != "" {
+			meta = append(meta, jsvalue.Member{Key: "acceptVersion", Value: ls.LastOperation.AcceptVersion})
+		} else if ls != nil && ls.Accept != nil && ls.Accept.Version != "" {
+			meta = append(meta, jsvalue.Member{Key: "acceptVersion", Value: ls.Accept.Version})
+		}
+		if st.SnapshotArchiveID != "" {
+			meta = append(meta, jsvalue.Member{Key: "snapshotArchiveId", Value: st.SnapshotArchiveID})
+		}
+		if st.SnapshotSHA256 != "" {
+			meta = append(meta, jsvalue.Member{Key: "snapshotSha256", Value: st.SnapshotSHA256})
+		}
+		if st.SnapshotPath != "" {
+			meta = append(meta, jsvalue.Member{Key: "snapshotPath", Value: st.SnapshotPath})
+		}
 		if st.ReasonDetail != "" {
 			meta = append(meta, jsvalue.Member{Key: "detail", Value: st.ReasonDetail})
 		}
@@ -791,6 +1085,18 @@ func (s *Service) recordLauncherUndone(ctx context.Context, lo *launcherchan.Las
 			{Key: "from", Value: lo.From},
 			{Key: "to", Value: lo.To},
 			{Key: "reason", Value: lo.Reason},
+		}
+		if lo.Class != "" {
+			meta = append(meta, jsvalue.Member{Key: "class", Value: lo.Class})
+		}
+		if lo.AcceptVersion != "" {
+			meta = append(meta, jsvalue.Member{Key: "acceptVersion", Value: lo.AcceptVersion})
+		}
+		if lo.SnapshotArchiveID != "" {
+			meta = append(meta, jsvalue.Member{Key: "snapshotArchiveId", Value: lo.SnapshotArchiveID})
+		}
+		if lo.SnapshotSHA256 != "" {
+			meta = append(meta, jsvalue.Member{Key: "snapshotSha256", Value: lo.SnapshotSHA256})
 		}
 		_, err := audit.Record(ctx, tx, audit.Event{Type: UndoneEvent, Decision: audit.Info, Metadata: meta})
 		return err

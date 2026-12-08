@@ -24,6 +24,15 @@ func Invariant(s State) string {
 	if s.OpActive && s.OpKind != OpRollback && s.Phase >= PhaseBackedUp && s.Phase <= PhaseCommitted && !s.SnapshotVerified {
 		return fmt.Sprintf("invariant (L3a-snapshot) byte-equal-readback: entered phase %s without a byte-equal verified snapshot", phaseName(s.Phase))
 	}
+	if s.AcceptConsumeCount > 1 || s.AcceptReused {
+		return fmt.Sprintf("invariant (L4-accept-once) accept-use-once: VARLATCH_RELEASES_ACCEPT consumed %d times (reused=%v)", s.AcceptConsumeCount, s.AcceptReused)
+	}
+	if s.OpActive && s.OpKind == OpUpgradeStrict && s.Phase >= PhaseStopping && s.Phase <= PhaseCommitted && !s.SecondApproved {
+		return fmt.Sprintf("invariant (L4-second-approval) second-approval-before-stop: irreversible op entered phase %s without second approval", phaseName(s.Phase))
+	}
+	if s.OpActive && s.OpKind == OpUpgradeStrict && s.Phase >= PhaseSwapIntent && s.Phase <= PhaseCommitted && (!s.Step8RecheckPassed || s.ArchiveCorruptedAfterBackup) {
+		return fmt.Sprintf("invariant (L4-step8-recheck) step8-recheck-before-swap: irreversible op entered phase %s without passing step-8 ACCEPT+archive recheck (corrupted=%v)", phaseName(s.Phase), s.ArchiveCorruptedAfterBackup)
+	}
 	if s.PC == PCServing && s.Serving == RelNone {
 		return "invariant (S3) no-nil-child: entered PCServing with Serving == RelNone"
 	}
@@ -216,7 +225,7 @@ func walName(w WALState) string {
 
 func phaseName(p Phase) string {
 	names := [...]string{
-		"none", "claimed", "verified", "stopping", "stopped",
+		"none", "claimed", "verified", "awaiting-approval", "stopping", "stopped",
 		"backed-up", "copied", "kept", "swap-intent", "swapped",
 		"held", "committed", "undoing", "putting-back", "put-back",
 		"undo-held", "undo-blocked",

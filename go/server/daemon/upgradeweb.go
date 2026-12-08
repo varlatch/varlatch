@@ -101,6 +101,7 @@ func upgradeHost(env *hostEnv, configDir string) func(ctx context.Context) upgra
 			h.KeyRotationOpen = true
 			h.KeyRotationSummary = kst.NextAction
 		}
+		h.WindowOpen, h.WindowErr = readMigrationWindowOpen(env.cfg.DataDir, time.Now())
 		// The host helper's record of itself (phase 2): display state.
 		if rec, err := upgraderequest.ReadHelper(env.cfg.DataDir); err != nil {
 			h.Helper.Err = err
@@ -178,6 +179,22 @@ func launcherPreflightOf(ls *launcherState) *upgradecheck.Launcher {
 		out.Previous = st.Record.Previous
 		out.Floor = st.Record.Floor
 		out.Undone = append([]string(nil), st.Record.Undone...)
+		if ps := st.Record.PreviousSnapshot; ps != nil {
+			out.PreviousSnapshot = &upgradecheck.PreviousSnapshot{
+				OperationID: ps.OperationID,
+				ArchiveID:   ps.ArchiveID,
+				SHA256:      ps.SHA256,
+				Path:        ps.Path,
+				Class:       ps.Class,
+			}
+		}
+	}
+	if st.Accept != nil {
+		out.AcceptVersion = st.Accept.Version
+		out.AcceptValid = st.Accept.Valid
+		out.AcceptUsed = st.Accept.Used
+		out.AcceptOpID = st.Accept.OperationID
+		out.AcceptUsedAt = st.Accept.UsedAt
 	}
 	if st.Operation != nil {
 		out.OpActive = true
@@ -467,6 +484,15 @@ func recordLauncherUpgraded(ctx context.Context, w *write.Writer, a *launchercha
 			{Key: "startedAt", Value: orNil(a.StartedAt)},
 			{Key: "finishedAt", Value: orNil(a.FinishedAt)},
 		}
+		if a.Class != "" {
+			meta = append(meta, jsvalue.Member{Key: "class", Value: a.Class})
+		}
+		if a.AcceptVersion != "" {
+			meta = append(meta, jsvalue.Member{Key: "acceptVersion", Value: a.AcceptVersion})
+		}
+		if a.AcceptUsedAt != "" {
+			meta = append(meta, jsvalue.Member{Key: "acceptUsedAt", Value: a.AcceptUsedAt})
+		}
 		if _, err := audit.Record(ctx, tx, audit.Event{Type: UpgradedEvent, Decision: audit.Info, Metadata: meta}); err != nil {
 			return err
 		}
@@ -487,4 +513,59 @@ func noteLauncherUpgraded(ctx context.Context, w *write.Writer, a *launcherchan.
 	case recorded:
 		log.Info("recorded the launcher upgrade in the audit log", "event", UpgradedEvent, "from", a.From, "to", a.To, "operationId", a.OperationID)
 	}
+}
+
+const migrationRollbackWindow = 30 * 24 * time.Hour
+
+// readMigrationWindowOpen reports whether <dataDir>/migration.json shows an
+// open migration rollback window (matching the container launcher's check).
+func readMigrationWindowOpen(dataDir string, now time.Time) (bool, error) {
+	const maxMigrationJournalBytes = 256 << 10
+	f, err := os.Open(filepath.Join(dataDir, "migration.json"))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxMigrationJournalBytes+1))
+	if err != nil {
+		return false, err
+	}
+	if len(raw) > maxMigrationJournalBytes {
+		return false, fmt.Errorf("migration.json exceeds %d bytes", maxMigrationJournalBytes)
+	}
+	var mj struct {
+		Format      int    `json:"format"`
+		ID          string `json:"id"`
+		Phase       string `json:"phase"`
+		WindowEnded *struct {
+			Release string `json:"release"`
+			At      string `json:"at"`
+		} `json:"windowEnded,omitempty"`
+		History []struct {
+			Phase string `json:"phase"`
+			At    string `json:"at"`
+		} `json:"history,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &mj); err != nil || mj.Format != 1 || mj.Phase == "" {
+		return false, fmt.Errorf("malformed migration.json")
+	}
+	if mj.Phase == "finished" || mj.WindowEnded != nil {
+		return false, nil
+	}
+	if mj.Phase != "open" {
+		return false, nil
+	}
+	for _, s := range mj.History {
+		if s.Phase == "switched" {
+			t, err := time.Parse(time.RFC3339Nano, s.At)
+			if err != nil {
+				return false, fmt.Errorf("migration.json switched timestamp invalid: %w", err)
+			}
+			return now.Sub(t) <= migrationRollbackWindow, nil
+		}
+	}
+	return false, fmt.Errorf("migration.json missing switched timestamp")
 }

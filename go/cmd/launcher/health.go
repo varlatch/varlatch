@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
+	"github.com/varlatch/varlatch/go/lib/release"
 )
 
 const (
@@ -33,20 +34,22 @@ type HealthReport = launcherchan.Status
 // PhaseDeadlines bounds how long each operation phase may stay healthy
 // before `launcher health` exits 1 (ADR-0076 Decision 7).
 type PhaseDeadlines struct {
-	Claimed   time.Duration
-	Stopping  time.Duration
-	DataSteps time.Duration
-	Held      time.Duration
-	Committed time.Duration
+	Claimed          time.Duration
+	AwaitingApproval time.Duration
+	Stopping         time.Duration
+	DataSteps        time.Duration
+	Held             time.Duration
+	Committed        time.Duration
 }
 
 func defaultPhaseDeadlines() PhaseDeadlines {
 	return PhaseDeadlines{
-		Claimed:   2 * time.Minute,
-		Stopping:  30 * time.Second,
-		DataSteps: 15 * time.Minute,
-		Held:      2 * time.Minute,
-		Committed: 2 * time.Minute,
+		Claimed:          2 * time.Minute,
+		AwaitingApproval: 10 * time.Minute,
+		Stopping:         30 * time.Second,
+		DataSteps:        15 * time.Minute,
+		Held:             2 * time.Minute,
+		Committed:        2 * time.Minute,
 	}
 }
 
@@ -54,6 +57,9 @@ func (d PhaseDeadlines) withDefaults() PhaseDeadlines {
 	def := defaultPhaseDeadlines()
 	if d.Claimed <= 0 {
 		d.Claimed = def.Claimed
+	}
+	if d.AwaitingApproval <= 0 {
+		d.AwaitingApproval = def.AwaitingApproval
 	}
 	if d.Stopping <= 0 {
 		d.Stopping = def.Stopping
@@ -77,6 +83,8 @@ func (d PhaseDeadlines) deadlineForPhase(phase OperationPhase) time.Duration {
 	switch phase {
 	case PhaseClaimed, PhaseVerified:
 		return d.Claimed
+	case PhaseAwaitingApproval:
+		return d.AwaitingApproval
 	case PhaseStopping, PhaseUndoing:
 		return d.Stopping
 	case PhaseStopped, PhaseBackedUp, PhaseCopied, PhaseKept, PhaseSwapIntent, PhaseSwapped, PhasePuttingBack, PhasePutBack:
@@ -90,6 +98,29 @@ func (d PhaseDeadlines) deadlineForPhase(phase OperationPhase) time.Duration {
 	default:
 		return 0
 	}
+}
+
+// acceptStatusOf builds the launcherchan.AcceptStatus for the launcher's
+// start-time VARLATCH_RELEASES_ACCEPT env value and the current record.
+func acceptStatusOf(acceptEnv string, rec *Record) *launcherchan.AcceptStatus {
+	v := strings.TrimSpace(acceptEnv)
+	if v == "" {
+		return nil
+	}
+	st := &launcherchan.AcceptStatus{
+		Version: v,
+		Valid:   release.ValidVersion(v),
+	}
+	if st.Valid {
+		if u := findAcceptedUse(rec, v); u != nil {
+			st.Used = true
+			st.OperationID = u.OperationID
+			st.UsedAt = u.UsedAt
+			st.SnapshotArchiveID = u.SnapshotArchiveID
+			st.SnapshotSHA256 = u.SnapshotSHA256
+		}
+	}
+	return st
 }
 
 // evaluateOperationHealth computes the live OperationStatus and whether the
@@ -128,6 +159,11 @@ func evaluateOperationHealth(op *Operation, now time.Time, deadlines PhaseDeadli
 		From:                 op.From,
 		To:                   op.To,
 		Class:                string(op.Class),
+		IrreversibleReasons:  append([]string(nil), op.IrreversibleReasons...),
+		AcceptVersion:        op.AcceptVersion,
+		FromDigest:           op.FromDigest,
+		ToDigest:             op.ToDigest,
+		ApprovalDeadline:     op.ApprovalDeadline,
 		Phase:                string(op.Phase),
 		StartedAt:            op.StartedAt,
 		PhaseStartedAt:       op.PhaseStartedAt,
@@ -140,6 +176,7 @@ func evaluateOperationHealth(op *Operation, now time.Time, deadlines PhaseDeadli
 		BlockedReason:        op.BlockedReason,
 		UndoReason:           op.UndoReason,
 		SnapshotArchiveID:    op.SnapshotArchiveID,
+		Warning:              op.Warning,
 	}
 	return healthy, st
 }
@@ -151,14 +188,19 @@ func summarizeLastOperation(co *CompletedOperation) *launcherchan.LastOperationS
 	return &launcherchan.LastOperationSummary{
 		ID:                co.ID,
 		Kind:              string(co.Kind),
+		Class:             string(co.Class),
+		AcceptVersion:     co.AcceptVersion,
+		AcceptUsedAt:      co.AcceptUsedAt,
 		RequestID:         co.RequestID,
 		RequestSHA256:     co.RequestSHA256,
 		From:              co.From,
 		To:                co.To,
 		Outcome:           co.Outcome,
 		Reason:            co.Reason,
+		Warning:           co.Warning,
 		SnapshotArchiveID: co.SnapshotArchiveID,
 		SnapshotSHA256:    co.SnapshotSHA256,
+		SnapshotPath:      co.SnapshotPath,
 		StartedAt:         co.StartedAt,
 		FinishedAt:        co.FinishedAt,
 	}
@@ -175,6 +217,7 @@ type healthServer struct {
 	finalizationErr     string
 	paths               Paths
 	deadlines           PhaseDeadlines
+	acceptEnv           string
 
 	dataDir *dataDirHandle
 
@@ -206,12 +249,19 @@ func startHealthServer(paths Paths, initial HealthReport, dataDir *dataDirHandle
 	}
 	nowFn := paths.now
 	initial.UpdatedAt = nowFn().UTC().Format(time.RFC3339)
+	acceptEnv := ""
+	if initial.Accept != nil {
+		acceptEnv = initial.Accept.Version
+	} else {
+		acceptEnv = strings.TrimSpace(paths.getenv(envReleasesAccept))
+	}
 	hs := &healthServer{
 		ln:        ln,
 		fsPath:    fsPath,
 		report:    initial,
 		paths:     paths,
 		deadlines: paths.Deadlines.withDefaults(),
+		acceptEnv: acceptEnv,
 		dataDir:   dataDir,
 		done:      make(chan struct{}),
 	}
@@ -297,6 +347,7 @@ func (hs *healthServer) SetOperation(op *Operation, rec *Record) {
 	}
 	if rec != nil {
 		hs.report.Record = summarizeRecord(rec, nil)
+		hs.report.Accept = acceptStatusOf(hs.acceptEnv, rec)
 		hs.report.LastOperation = summarizeLastOperation(rec.LastOperation)
 	}
 	hs.report.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
@@ -338,6 +389,7 @@ func (hs *healthServer) SetFinalizationPending(op *Operation, rec *Record, child
 	}
 	if rec != nil {
 		hs.report.Record = summarizeRecord(rec, nil)
+		hs.report.Accept = acceptStatusOf(hs.acceptEnv, rec)
 		hs.report.LastOperation = summarizeLastOperation(rec.LastOperation)
 		if rec.Current != nil {
 			hs.report.Signed = rec.Current.Verification.Signed
@@ -376,6 +428,7 @@ func (hs *healthServer) SetDurabilityUncertain(op *Operation, rec *Record, err e
 	}
 	if rec != nil {
 		hs.report.Record = summarizeRecord(rec, nil)
+		hs.report.Accept = acceptStatusOf(hs.acceptEnv, rec)
 		hs.report.LastOperation = summarizeLastOperation(rec.LastOperation)
 	}
 	hs.report.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
@@ -431,6 +484,7 @@ func (hs *healthServer) current() HealthReport {
 		if rec, rerr := readRecord(hs.paths.RuntimeDir, hs.paths.LauncherVersion); rec != nil || rerr != nil {
 			r.Record = summarizeRecord(rec, rerr)
 			if rec != nil && rerr == nil {
+				r.Accept = acceptStatusOf(hs.acceptEnv, rec)
 				r.LastOperation = summarizeLastOperation(rec.LastOperation)
 			}
 		}
@@ -666,6 +720,23 @@ func writeStatusText(w io.Writer, rep HealthReport, source string) {
 		}
 		if len(rep.Record.Accepted) > 0 {
 			fmt.Fprintf(w, "accepted:  %s\n", strings.Join(rep.Record.Accepted, ", "))
+		}
+	}
+	if rep.Accept != nil {
+		switch {
+		case !rep.Accept.Valid:
+			fmt.Fprintf(w, "accept:    %s=%q (invalid version)\n", envReleasesAccept, rep.Accept.Version)
+		case rep.Accept.Used:
+			detail := fmt.Sprintf("used by operation %s", orNone(rep.Accept.OperationID))
+			if rep.Accept.UsedAt != "" {
+				detail += " at " + rep.Accept.UsedAt
+			}
+			if rep.Accept.SnapshotArchiveID != "" {
+				detail += ", snapshot " + rep.Accept.SnapshotArchiveID
+			}
+			fmt.Fprintf(w, "accept:    %s=%s (%s)\n", envReleasesAccept, rep.Accept.Version, detail)
+		default:
+			fmt.Fprintf(w, "accept:    %s=%s (unused)\n", envReleasesAccept, rep.Accept.Version)
 		}
 	}
 

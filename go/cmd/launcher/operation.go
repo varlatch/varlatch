@@ -35,6 +35,12 @@ const (
 
 	// LimitsSince matches go/cmd/varlatch/internal/upgrade/rollback.go.
 	rollbackLimitsSince = "0.51.0"
+
+	// containerRestoreDocsURL points operators at the container backup restore
+	// procedure when fast-path rollback is refused (ADR-0076 Decision 6, L4).
+	containerRestoreDocsURL = "https://docs.varlatch.com/self-hosting/docker-and-coolify/#restoring-from-a-backup"
+
+	defaultConfirmPollInterval = 250 * time.Millisecond
 )
 
 var (
@@ -143,6 +149,7 @@ type opEngine interface {
 	HashDataFiles(relPaths ...string) map[string]string
 	BreakLiveHardLinks(journalID string) error
 	VerifyDataLockFree() error
+	VerifyKeptSnapshot(opID, wantArchiveID, wantSHA256 string) error
 	KillAllOtherProcesses(childPID int) error
 }
 
@@ -175,6 +182,14 @@ type opMachine struct {
 	starter     childStarter
 	health      *healthServer
 	log         *slog.Logger
+
+	// acceptEnv is VARLATCH_RELEASES_ACCEPT captured once from the launcher's
+	// own environment at start (never read from the data volume or varlatchd).
+	acceptEnv string
+
+	// confirmPollInterval controls how often PhaseAwaitingApproval polls
+	// confirm.json / cancel.json (defaults to defaultConfirmPollInterval).
+	confirmPollInterval time.Duration
 
 	// Optional per-run test/dev hooks (UNSIGNED dev images or unit tests only).
 	crashAfter  string
@@ -234,6 +249,7 @@ func newOpMachine(paths Paths, confPath, seedVersion string, dataDir *dataDirHan
 		starter:        starter,
 		health:         hs,
 		log:            log,
+		acceptEnv:      strings.TrimSpace(paths.getenv(envReleasesAccept)),
 		syncRecordFile: paths.SyncRecordFile,
 		syncRecordDir:  paths.SyncRecordDir,
 	}
@@ -715,6 +731,9 @@ func upgradeAuditFromRecord(rec *Record) *launcherchan.UpgradeAudit {
 		return &launcherchan.UpgradeAudit{
 			OperationID:       op.ID,
 			RequestID:         op.RequestID,
+			Class:             string(op.Class),
+			AcceptVersion:     op.AcceptVersion,
+			AcceptUsedAt:      op.AcceptUsedAt,
 			From:              op.From,
 			To:                op.To,
 			VarlatchSHA256:    rec.Current.Binaries.Varlatch,
@@ -733,6 +752,9 @@ func upgradeAuditFromRecord(rec *Record) *launcherchan.UpgradeAudit {
 		return &launcherchan.UpgradeAudit{
 			OperationID:       lo.ID,
 			RequestID:         lo.RequestID,
+			Class:             string(lo.Class),
+			AcceptVersion:     lo.AcceptVersion,
+			AcceptUsedAt:      lo.AcceptUsedAt,
 			From:              lo.From,
 			To:                lo.To,
 			VarlatchSHA256:    rec.Current.Binaries.Varlatch,
@@ -997,16 +1019,23 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 			return nil, rec, errOpInterrupted
 		}
 		cleared := cloneRecord(rec)
+		curOp := rec.Operation
+		if curOp == nil {
+			curOp = op
+		}
 		recordCompletedOperation(cleared, CompletedOperation{
-			ID:            op.ID,
-			Kind:          op.Kind,
-			RequestID:     op.RequestID,
-			RequestSHA256: op.RequestSHA256,
-			From:          op.From,
-			To:            op.To,
+			ID:            curOp.ID,
+			Kind:          curOp.Kind,
+			Class:         curOp.Class,
+			AcceptVersion: curOp.AcceptVersion,
+			AcceptUsedAt:  curOp.AcceptUsedAt,
+			RequestID:     curOp.RequestID,
+			RequestSHA256: curOp.RequestSHA256,
+			From:          curOp.From,
+			To:            curOp.To,
 			Outcome:       outcome,
 			Reason:        cause.Error(),
-			StartedAt:     op.StartedAt,
+			StartedAt:     curOp.StartedAt,
 			FinishedAt:    m.nowRFC3339(),
 		})
 		cleared.Operation = nil
@@ -1079,14 +1108,22 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 		return refuseBeforeStop(fmt.Errorf("target schema %d is below database schema %d",
 			targetVer.manifest.SchemaVersion, installedSt.Database.SchemaVersion))
 	}
-	if !targetVer.manifest.Declaration.SafeFor(rec.Current.Version, installedSt.Binary.SchemaVersion) {
-		return refuseBeforeStop(fmt.Errorf("upgrade %s -> %s is not rollback-safe (irreversible steps require ADR-0076 L4 approval)",
-			rec.Current.Version, targetVer.version))
-	}
-	if ends, err := m.engine.CheckMigrationWindowEnded(targetVer.manifest.EndsRollbackWindow(), m.now()); err != nil {
+	windowEnded, err := m.engine.CheckMigrationWindowEnded(targetVer.manifest.EndsRollbackWindow(), m.now())
+	if err != nil {
 		return refuseBeforeStop(fmt.Errorf("checking migration rollback window: %w", err))
-	} else if ends {
-		return refuseBeforeStop(fmt.Errorf("upgrade %s -> %s ends an open migration rollback window (irreversible)", rec.Current.Version, targetVer.version))
+	}
+	toSecurityFloor := ""
+	if rec.Operation != nil {
+		toSecurityFloor = rec.Operation.ToSecurityFloor
+	}
+	opClass, irrReasons, err := classifyUpgradeStep(rec.Current.Version, installedSt.Binary.SchemaVersion, targetVer.manifest, windowEnded, toSecurityFloor, rec.Floor, m.paths.MinFloor)
+	if err != nil {
+		return refuseBeforeStop(err)
+	}
+	if opClass == OpClassIrreversible {
+		if err := m.checkAcceptPreStop(rec, targetVer.version, irrReasons); err != nil {
+			return refuseBeforeStop(err)
+		}
 	}
 
 	// Space check BEFORE publishing and BEFORE PhaseVerified (ADR-0076 "Space"):
@@ -1137,12 +1174,30 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 		return c, r, e
 	}
 
-	// Record PhaseVerified with published target metadata.
+	// Record PhaseVerified with published target metadata. For irreversible
+	// steps, durably record VARLATCH_RELEASES_ACCEPT as used for this exact
+	// operation in the same record write so a restart, a second request, or a
+	// crash can never reuse it (ADR-0076 Decision 4 Option A).
 	next = cloneRecord(rec)
+	verifiedAt := m.nowRFC3339()
+	next.Operation.Class = opClass
+	next.Operation.IrreversibleReasons = irrReasons
+	next.Operation.FromDigest = rec.Current.Binaries.Varlatchd
+	next.Operation.ToDigest = published.Binaries.Varlatchd
 	next.Operation.ToRelease = published
 	next.Operation.ToSchemaVersion = targetVer.manifest.SchemaVersion
 	next.Operation.Phase = PhaseVerified
-	next.Operation.PhaseStartedAt = m.nowRFC3339()
+	next.Operation.PhaseStartedAt = verifiedAt
+	if opClass == OpClassIrreversible {
+		next.Operation.Approval = "env:" + envReleasesAccept + "=" + targetVer.version
+		next.Operation.AcceptVersion = targetVer.version
+		next.Operation.AcceptUsedAt = verifiedAt
+		recordAcceptedUse(next, AcceptedUse{
+			Version:     targetVer.version,
+			OperationID: next.Operation.ID,
+			UsedAt:      verifiedAt,
+		})
+	}
 	if err := m.writeRecord(next); err != nil {
 		if isDurabilityError(err) {
 			return m.handleUncertainRecordWrite(ctx, rec, currentChild, err)
@@ -1150,6 +1205,16 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 		return refuseBeforeStop(fmt.Errorf("recording verified phase: %w", err))
 	}
 	rec = next
+	if opClass == OpClassIrreversible {
+		m.log.Info("recorded VARLATCH_RELEASES_ACCEPT as used for irreversible operation",
+			"id", rec.Operation.ID,
+			"version", targetVer.version,
+			"reasons", irrReasons,
+		)
+		if err := m.maybeCrash("accept-recorded"); err != nil {
+			return currentChild, rec, err
+		}
+	}
 	if err := m.maybeCrash("verified"); err != nil {
 		return currentChild, rec, err
 	}
@@ -1174,6 +1239,50 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 		}
 		if cancelled, c, r, e := checkCancelled(); cancelled {
 			return c, r, e
+		}
+	}
+
+	// --- Second approval wait (irreversible claimed upgrades, before stopping) ---
+	// UX for an honest server: after pre-flight backup succeeds, enter durable
+	// phase `awaiting-approval` while varlatchd still serves and wait up to
+	// Deadlines.AwaitingApproval for a matching confirm.json (bound to
+	// operationId and from/to digests). Timeout or cancel aborts cleanly with
+	// zero downtime; ACCEPT remains recorded as used in record.json.
+	if opClass == OpClassIrreversible && req.Claimed {
+		approvalDeadline := m.now().Add(m.deadlines().AwaitingApproval)
+		next = cloneRecord(rec)
+		next.Operation.Phase = PhaseAwaitingApproval
+		next.Operation.PhaseStartedAt = m.nowRFC3339()
+		next.Operation.ApprovalDeadline = approvalDeadline.UTC().Format(time.RFC3339)
+		if err := m.writeRecord(next); err != nil {
+			if isDurabilityError(err) {
+				return m.handleUncertainRecordWrite(ctx, rec, currentChild, err)
+			}
+			return refuseBeforeStop(fmt.Errorf("recording awaiting-approval phase: %w", err))
+		}
+		rec = next
+		if err := m.maybeCrash("awaiting-approval"); err != nil {
+			return currentChild, rec, err
+		}
+		if err := m.maybeDelay(ctx, PhaseAwaitingApproval); err != nil {
+			m.markInterrupted(rec, currentChild)
+			return nil, rec, errOpInterrupted
+		}
+		outcome, waitErr := m.waitForSecondApproval(ctx, rec, approvalDeadline)
+		switch outcome {
+		case "confirmed":
+			m.log.Info("received second approval for irreversible operation; proceeding to stop",
+				"id", rec.Operation.ID,
+				"from", rec.Operation.From,
+				"to", rec.Operation.To,
+			)
+		case "cancelled":
+			return endBeforeStop("cancelled", waitErr)
+		case "interrupted":
+			m.markInterrupted(rec, currentChild)
+			return nil, rec, errOpInterrupted
+		default:
+			return refuseBeforeStop(waitErr)
 		}
 	}
 
@@ -1483,6 +1592,27 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 		return nil, rec, err
 	}
 
+	// 4b. Step-8 irreversible re-check BEFORE swap (ADR-0076 Decision 4 & 6 step 8):
+	// Re-verify VARLATCH_RELEASES_ACCEPT against THIS operation id, version, and
+	// its verified offline archive id and SHA-256 (re-hashing the kept snapshot
+	// copy on disk), and durably bind the archive into rec.Accepted. Any mismatch
+	// aborts before PhaseSwapIntent so the live database is untouched.
+	if rec.Operation.Class == OpClassIrreversible {
+		if err := m.recheckIrreversibleBeforeSwap(rec); err != nil {
+			if isDurabilityError(err) {
+				return m.handleUncertainRecordWrite(ctx, rec, nil, err)
+			}
+			child, urec, uerr := m.undoOperation(ctx, rec, nil, "step-8 irreversible re-check failed: "+err.Error(), true)
+			if uerr != nil {
+				return child, urec, uerr
+			}
+			return child, urec, fmt.Errorf("step-8 irreversible re-check failed: %w", err)
+		}
+		if err := m.maybeCrash("step8-recheck"); err != nil {
+			return nil, rec, err
+		}
+	}
+
 	// 5. swap — DURABLE SWAP INTENT recorded BEFORE swap runs!
 	// Hash original DB and optional WAL strictly via hostile-path reader so
 	// put-back can verify them before touching the live pair (S6).
@@ -1622,6 +1752,11 @@ func (m *opMachine) runRollbackLocked(ctx context.Context, currentChild childHan
 			StartedAt:     now,
 			FinishedAt:    now,
 		}
+		if rec.PreviousSnapshot != nil {
+			co.SnapshotArchiveID = rec.PreviousSnapshot.ArchiveID
+			co.SnapshotSHA256 = rec.PreviousSnapshot.SHA256
+			co.SnapshotPath = snapshotRelPath(rec.PreviousSnapshot.OperationID)
+		}
 		updated := cloneRecord(rec)
 		recordCompletedOperation(updated, co)
 		if werr := m.writeRecord(updated); werr != nil {
@@ -1689,7 +1824,7 @@ func (m *opMachine) runRollbackLocked(ctx context.Context, currentChild childHan
 		if rec.Operation != nil && rec.Operation.StartedAt != "" {
 			startedAt = rec.Operation.StartedAt
 		}
-		recordCompletedOperation(cleared, CompletedOperation{
+		co := CompletedOperation{
 			ID:            opID,
 			Kind:          OpKindRollback,
 			RequestID:     req.RequestID,
@@ -1700,7 +1835,13 @@ func (m *opMachine) runRollbackLocked(ctx context.Context, currentChild childHan
 			Reason:        cause.Error(),
 			StartedAt:     startedAt,
 			FinishedAt:    m.nowRFC3339(),
-		})
+		}
+		if rec.PreviousSnapshot != nil {
+			co.SnapshotArchiveID = rec.PreviousSnapshot.ArchiveID
+			co.SnapshotSHA256 = rec.PreviousSnapshot.SHA256
+			co.SnapshotPath = snapshotRelPath(rec.PreviousSnapshot.OperationID)
+		}
+		recordCompletedOperation(cleared, co)
 		cleared.Operation = nil
 		if werr := m.writeRecord(cleared); werr != nil {
 			if isDurabilityError(werr) {
@@ -1747,6 +1888,9 @@ func (m *opMachine) runRollbackLocked(ctx context.Context, currentChild childHan
 	if err != nil {
 		return endRollbackBeforeStop("refused", m.rollbackRefusalWithSnapshot(rec, fmt.Sprintf("previous release %s failed verification: %v", prev.Version, err)))
 	}
+	if rec.PreviousSnapshot != nil && rec.PreviousSnapshot.Class == OpClassIrreversible {
+		return endRollbackBeforeStop("refused", m.rollbackRefusalWithSnapshot(rec, fmt.Sprintf("the upgrade from %s to %s was irreversible", prev.Version, rec.Current.Version)))
+	}
 	if !curVer.manifest.Declaration.DeclaredFor(prev.Version) {
 		return endRollbackBeforeStop("refused", m.rollbackRefusalWithSnapshot(rec, fmt.Sprintf("%s's release.json does not declare itself rollback-safe for %s", rec.Current.Version, prev.Version)))
 	}
@@ -1784,6 +1928,20 @@ func (m *opMachine) runRollbackLocked(ctx context.Context, currentChild childHan
 	if err := m.checkIdentityGates(preID, prev.Version, rec.Current.Version); err != nil {
 		return endRollbackBeforeStop("refused", err)
 	}
+	var rotatedWarning string
+	if preID.RootKEKVersion > 1 && prevSt.Binary.SchemaVersion > 0 && prevSt.Binary.SchemaVersion < release.RootKEKRotationSchemaVersion {
+		rotatedWarning = fmt.Sprintf(
+			"this installation has rotated its Root KEK (version %d); %s (schema %d) opens existing data under version %d, "+
+				"but any new Organization it creates will be labelled version 1, which blocks %s's backups (and pre-upgrade snapshot) "+
+				"until a rotation-aware release starts once or `varlatchd admin kek relabel` is run offline",
+			preID.RootKEKVersion, prev.Version, prevSt.Binary.SchemaVersion, preID.RootKEKVersion, prev.Version,
+		)
+		m.log.Warn("rolling back past Root KEK rotation schema on a rotated installation",
+			"rootKekVersion", preID.RootKEKVersion,
+			"to", prev.Version,
+			"toSchema", prevSt.Binary.SchemaVersion,
+		)
+	}
 	if ctx.Err() != nil {
 		m.markInterrupted(rec, currentChild)
 		return nil, rec, errOpInterrupted
@@ -1807,6 +1965,7 @@ func (m *opMachine) runRollbackLocked(ctx context.Context, currentChild childHan
 		EngineJournalID: opID,
 		DevTrigger:      !req.Claimed,
 		Phase:           PhaseVerified,
+		Warning:         rotatedWarning,
 		StartedAt:       now,
 		PhaseStartedAt:  m.nowRFC3339(),
 	}
@@ -1880,13 +2039,18 @@ func (m *opMachine) runRollbackLocked(ctx context.Context, currentChild childHan
 func (m *opMachine) rollbackRefusalWithSnapshot(rec *Record, reason string) error {
 	msg := fmt.Sprintf("fast-path rollback refused (%s); the launcher never restores a database automatically", reason)
 	if rec != nil && rec.PreviousSnapshot != nil && rec.PreviousSnapshot.ArchiveID != "" {
-		msg += fmt.Sprintf(". Restore the pre-upgrade snapshot archive %s (SHA-256 %s, kept at %s) with `varlatchd admin backup restore`",
+		relPath := snapshotRelPath(rec.PreviousSnapshot.OperationID)
+		absPath := filepath.Join(m.paths.RuntimeDir, relPath)
+		msg += fmt.Sprintf(". To go back, restore the pre-upgrade snapshot archive %s (SHA-256 %s, kept at %s / %s): stop the container, run `docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -v /srv/varlatch/data:/var/lib/varlatch -v /srv/varlatch/keys:/keys:ro -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro -v varlatch-runtime:/var/lib/varlatch-runtime <image> admin backup restore --in %s` (or use the copy delivered to your backup destination), inspect and revoke post-backup credentials on an isolated network, then run `varlatchd admin restore resume` (see %s)",
 			rec.PreviousSnapshot.ArchiveID,
 			rec.PreviousSnapshot.SHA256,
-			filepath.Join(m.paths.RuntimeDir, "snapshots", rec.PreviousSnapshot.OperationID, "snapshot.vltbak"),
+			relPath,
+			absPath,
+			absPath,
+			containerRestoreDocsURL,
 		)
 	} else {
-		msg += ". To go back, restore a backup archive with `varlatchd admin backup restore`"
+		msg += fmt.Sprintf(". To go back, stop the container and restore a backup archive with `admin backup restore --in <archive.vltbak>`, then run `varlatchd admin restore resume` (see %s)", containerRestoreDocsURL)
 	}
 	return errors.New(msg)
 }
@@ -1996,14 +2160,153 @@ func (m *opMachine) validateUpgradePreStop(ctx context.Context, rec *Record, tar
 	if hasUndone(rec, target.version) {
 		return fmt.Errorf("target %s was previously undone; clear it with `launcher clear-undone %s` or upgrade to a newer release", target.version, target.version)
 	}
-	if !target.manifest.Declaration.DeclaredFor(rec.Current.Version) {
-		return fmt.Errorf("target %s does not declare itself rollback-safe for %s (irreversible steps require ADR-0076 L4 approval)", target.version, rec.Current.Version)
+	return nil
+}
+
+// classifyUpgradeStep implements ADR-0076 Decision 4 & 8 classification using
+// the existing release.Declaration checks (DeclaredFor / SafeFor), the engine's
+// migration window check, and the floor calculation:
+//   - skips releases (target's previous != installed release);
+//   - not DeclaredFor / SafeFor the installed release;
+//   - endsRollbackWindow while a migration rollback window is open;
+//   - raises the security floor above from.
+func classifyUpgradeStep(fromVersion string, fromSchema int64, target release.Manifest, migrationWindowEnded bool, toSecurityFloor, curFloor, minFloor string) (OperationClass, []string, error) {
+	var reasons []string
+	d := target.Declaration
+	switch {
+	case d.Previous == nil || d.Previous.Version != fromVersion:
+		prev := "no earlier release"
+		if d.Previous != nil {
+			prev = d.Previous.Version
+		}
+		reasons = append(reasons, fmt.Sprintf("skips releases (target %s was checked against %s, not %s; not rollback-safe)", target.Version, prev, fromVersion))
+	case !d.DeclaredFor(fromVersion):
+		reasons = append(reasons, fmt.Sprintf("target %s does not declare itself rollback-safe for %s", target.Version, fromVersion))
+	case !d.SafeFor(fromVersion, fromSchema):
+		reasons = append(reasons, fmt.Sprintf("target %s is not rollback-safe for %s (compatibleFrom %d > installed schema %d)", target.Version, fromVersion, d.CompatibleFrom, fromSchema))
 	}
-	if rec.Operation != nil && rec.Operation.ToSecurityFloor != "" {
-		if cmp, ok := release.CompareVersions(rec.Operation.ToSecurityFloor, rec.Current.Version); ok && cmp > 0 {
-			return fmt.Errorf("target %s raises securityFloor to %s above current %s (irreversible steps require ADR-0076 L4 approval)", target.version, rec.Operation.ToSecurityFloor, rec.Current.Version)
+	if migrationWindowEnded {
+		reasons = append(reasons, fmt.Sprintf("target %s ends an open migration rollback window", target.Version))
+	}
+	newFloor, err := computeFloor(curFloor, minFloor)
+	if err != nil {
+		return "", nil, fmt.Errorf("computing floor during classification: %w", err)
+	}
+	if toSecurityFloor != "" {
+		newFloor, err = computeFloor(newFloor, toSecurityFloor)
+		if err != nil {
+			return "", nil, fmt.Errorf("computing security floor during classification: %w", err)
 		}
 	}
+	if cmp, ok := release.CompareVersions(newFloor, fromVersion); ok && cmp > 0 {
+		reasons = append(reasons, fmt.Sprintf("target %s raises security floor to %s above current %s", target.Version, newFloor, fromVersion))
+	}
+	if len(reasons) > 0 {
+		return OpClassIrreversible, reasons, nil
+	}
+	return OpClassBounded, nil, nil
+}
+
+// checkAcceptPreStop verifies VARLATCH_RELEASES_ACCEPT (read from the
+// launcher's own environment at start, never from the data volume or varlatchd)
+// matches targetVersion exactly and has not already been consumed in record.json.
+func (m *opMachine) checkAcceptPreStop(rec *Record, targetVersion string, reasons []string) error {
+	why := strings.Join(reasons, "; ")
+	if why == "" {
+		why = "irreversible step"
+	}
+	if m.acceptEnv == "" {
+		return fmt.Errorf("upgrade %s -> %s is irreversible (%s); set %s=%s (a Coolify field or Compose variable, then restart)",
+			rec.Current.Version, targetVersion, why, envReleasesAccept, targetVersion)
+	}
+	if !release.ValidVersion(m.acceptEnv) || m.acceptEnv != targetVersion {
+		return fmt.Errorf("upgrade %s -> %s is irreversible (%s); %s is set to %q, not %s — set %s=%s (a Coolify field or Compose variable, then restart)",
+			rec.Current.Version, targetVersion, why, envReleasesAccept, m.acceptEnv, targetVersion, envReleasesAccept, targetVersion)
+	}
+	if prev := findAcceptedUse(rec, targetVersion); prev != nil {
+		return fmt.Errorf("%s=%s was already used by operation %s at %s and cannot be reused (irreversible upgrade %s -> %s refused); remove it from the container environment",
+			envReleasesAccept, targetVersion, orNone(prev.OperationID), orNone(prev.UsedAt), rec.Current.Version, targetVersion)
+	}
+	return nil
+}
+
+// waitForSecondApproval waits while varlatchd still serves (phase
+// `awaiting-approval`, strictly before `stopping`) for either a matching
+// confirm.json (bound to operationId and from/to digests), cancel.json,
+// timeout, or shutdown signal. Timeout and cancel abort cleanly with zero downtime.
+func (m *opMachine) waitForSecondApproval(ctx context.Context, rec *Record, deadline time.Time) (string, error) {
+	poll := m.confirmPollInterval
+	if poll <= 0 {
+		poll = defaultConfirmPollInterval
+	}
+	op := rec.Operation
+	for {
+		if ctx.Err() != nil {
+			return "interrupted", errOpInterrupted
+		}
+		if checkCancelMarkerHostile(m.dataDir, op.RequestID) {
+			return "cancelled", fmt.Errorf("%w (request %s)", errRequestCancelled, op.RequestID)
+		}
+		now := m.now()
+		if _, ok := checkConfirmMarkerHostile(m.dataDir, op, now); ok {
+			return "confirmed", nil
+		}
+		if !now.Before(deadline) {
+			return "refused", fmt.Errorf("timed out waiting for second approval before stopping for irreversible upgrade %s -> %s (operation %s); aborted cleanly with no downtime",
+				op.From, op.To, op.ID)
+		}
+		rem := deadline.Sub(now)
+		wait := poll
+		if rem < wait {
+			wait = rem
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return "interrupted", errOpInterrupted
+		case <-t.C:
+		}
+	}
+}
+
+// recheckIrreversibleBeforeSwap runs at step 8 right before PhaseSwapIntent /
+// swap (ADR-0076 Decision 4 & 6 step 8): re-verifies VARLATCH_RELEASES_ACCEPT
+// against this exact operation and its verified offline snapshot archive id
+// and SHA-256 (re-hashing the kept copy on disk), and durably records the
+// archive on the consumed rec.Accepted entry.
+func (m *opMachine) recheckIrreversibleBeforeSwap(rec *Record) error {
+	op := rec.Operation
+	if op == nil {
+		return errors.New("no active operation for step-8 re-check")
+	}
+	if m.acceptEnv == "" || m.acceptEnv != op.To {
+		return fmt.Errorf("%s=%q does not match irreversible target %s at step 8", envReleasesAccept, m.acceptEnv, op.To)
+	}
+	used := findAcceptedUseForOp(rec, op.To, op.ID)
+	if used == nil {
+		return fmt.Errorf("%s=%s is not recorded as consumed by operation %s in record.json", envReleasesAccept, op.To, op.ID)
+	}
+	if op.SnapshotArchiveID == "" || !isHexSHA256(op.SnapshotSHA256) {
+		return errors.New("irreversible upgrade is missing a verified offline snapshot archive id or SHA-256 before swap")
+	}
+	if err := m.engine.VerifyKeptSnapshot(op.ID, op.SnapshotArchiveID, op.SnapshotSHA256); err != nil {
+		return err
+	}
+	next := cloneRecord(rec)
+	if !bindAcceptedSnapshot(next, op.To, op.ID, op.SnapshotArchiveID, op.SnapshotSHA256) {
+		return fmt.Errorf("could not bind archive %s to accepted entry for %s (operation %s)", op.SnapshotArchiveID, op.To, op.ID)
+	}
+	if err := m.writeRecord(next); err != nil {
+		return err
+	}
+	*rec = *next
+	m.log.Info("step-8 irreversible ACCEPT and archive re-check passed",
+		"id", op.ID,
+		"to", op.To,
+		"archiveId", op.SnapshotArchiveID,
+		"snapshotSha256", op.SnapshotSHA256,
+	)
 	return nil
 }
 
@@ -2035,10 +2338,20 @@ func (m *opMachine) offlineUpgradeRecheck(ctx context.Context, rec *Record, targ
 	if targetSt.Binary.SchemaVersion != targetManifest.SchemaVersion {
 		return fmt.Errorf("target binary schema %d does not match manifest %d", targetSt.Binary.SchemaVersion, targetManifest.SchemaVersion)
 	}
-	if ends, err := m.engine.CheckMigrationWindowEnded(targetManifest.EndsRollbackWindow(), m.now()); err != nil {
+	ends, err := m.engine.CheckMigrationWindowEnded(targetManifest.EndsRollbackWindow(), m.now())
+	if err != nil {
 		return err
-	} else if ends {
-		return errors.New("upgrade ends an open migration rollback window")
+	}
+	toSecurityFloor := ""
+	if rec.Operation != nil {
+		toSecurityFloor = rec.Operation.ToSecurityFloor
+	}
+	offClass, offReasons, err := classifyUpgradeStep(rec.Current.Version, instSt.Binary.SchemaVersion, targetManifest, ends, toSecurityFloor, rec.Floor, m.paths.MinFloor)
+	if err != nil {
+		return err
+	}
+	if rec.Operation != nil && rec.Operation.Class == OpClassBounded && offClass == OpClassIrreversible {
+		return fmt.Errorf("offline classification became irreversible (%s) after stop; bounded operation cannot proceed", strings.Join(offReasons, "; "))
 	}
 	// Capture the installation id offline so Step 8b's `admin backup restore
 	// --check` proves the snapshot belongs to this exact installation.
@@ -2184,6 +2497,7 @@ func (m *opMachine) heldStartAndCommit(ctx context.Context, rec *Record) (childH
 				OperationID: rec.Operation.ID,
 				ArchiveID:   rec.Operation.SnapshotArchiveID,
 				SHA256:      rec.Operation.SnapshotSHA256,
+				Class:       rec.Operation.Class,
 			}
 		} else {
 			committed.PreviousSnapshot = nil
@@ -2269,13 +2583,18 @@ func (m *opMachine) finishCommitted(ctx context.Context, rec *Record, child chil
 	recordCompletedOperation(finished, CompletedOperation{
 		ID:                op.ID,
 		Kind:              op.Kind,
+		Class:             op.Class,
+		AcceptVersion:     op.AcceptVersion,
+		AcceptUsedAt:      op.AcceptUsedAt,
 		RequestID:         op.RequestID,
 		RequestSHA256:     op.RequestSHA256,
 		From:              op.From,
 		To:                op.To,
 		Outcome:           "committed",
+		Warning:           op.Warning,
 		SnapshotArchiveID: op.SnapshotArchiveID,
 		SnapshotSHA256:    op.SnapshotSHA256,
+		SnapshotPath:      snapshotRelPath(op.ID),
 		StartedAt:         op.StartedAt,
 		FinishedAt:        m.nowRFC3339(),
 	})
@@ -2384,13 +2703,18 @@ func (m *opMachine) RetryFinalization(ctx context.Context, child childHandle, re
 	recordCompletedOperation(finished, CompletedOperation{
 		ID:                op.ID,
 		Kind:              op.Kind,
+		Class:             op.Class,
+		AcceptVersion:     op.AcceptVersion,
+		AcceptUsedAt:      op.AcceptUsedAt,
 		RequestID:         op.RequestID,
 		RequestSHA256:     op.RequestSHA256,
 		From:              op.From,
 		To:                op.To,
 		Outcome:           "committed",
+		Warning:           op.Warning,
 		SnapshotArchiveID: op.SnapshotArchiveID,
 		SnapshotSHA256:    op.SnapshotSHA256,
+		SnapshotPath:      snapshotRelPath(op.ID),
 		StartedAt:         op.StartedAt,
 		FinishedAt:        m.nowRFC3339(),
 	})
@@ -2597,14 +2921,19 @@ func (m *opMachine) undoOperation(ctx context.Context, rec *Record, runningChild
 	recordCompletedOperation(doneRec, CompletedOperation{
 		ID:                op.ID,
 		Kind:              op.Kind,
+		Class:             op.Class,
+		AcceptVersion:     op.AcceptVersion,
+		AcceptUsedAt:      op.AcceptUsedAt,
 		RequestID:         op.RequestID,
 		RequestSHA256:     op.RequestSHA256,
 		From:              op.From,
 		To:                op.To,
 		Outcome:           "undone",
 		Reason:            op.UndoReason,
+		Warning:           op.Warning,
 		SnapshotArchiveID: op.SnapshotArchiveID,
 		SnapshotSHA256:    op.SnapshotSHA256,
+		SnapshotPath:      snapshotRelPath(op.ID),
 		StartedAt:         op.StartedAt,
 		FinishedAt:        m.nowRFC3339(),
 	})
@@ -2745,6 +3074,9 @@ func (m *opMachine) RecoverAtStart(ctx context.Context) (childHandle, *Record, e
 		recordCompletedOperation(cleared, CompletedOperation{
 			ID:                op.ID,
 			Kind:              op.Kind,
+			Class:             op.Class,
+			AcceptVersion:     op.AcceptVersion,
+			AcceptUsedAt:      op.AcceptUsedAt,
 			RequestID:         op.RequestID,
 			RequestSHA256:     op.RequestSHA256,
 			From:              op.From,
@@ -2753,6 +3085,7 @@ func (m *opMachine) RecoverAtStart(ctx context.Context) (childHandle, *Record, e
 			Reason:            reason,
 			SnapshotArchiveID: op.SnapshotArchiveID,
 			SnapshotSHA256:    op.SnapshotSHA256,
+			StartedAt:         op.StartedAt,
 			FinishedAt:        m.nowRFC3339(),
 		})
 		cleared.Operation = nil

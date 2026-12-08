@@ -79,6 +79,34 @@ func checkCancelMarkerHostile(dataDir *dataDirHandle, requestID string) bool {
 	return cm.RequestID == requestID
 }
 
+// checkConfirmMarkerHostile checks whether <dataDir>/upgrade-request/confirm.json
+// exists and validly confirms op (bound to requestId, operationId, from/to
+// versions, and from/to digests, and unexpired at now). Treated as hostile-path
+// UX input; the launcher's security gates remain ACCEPT and the offline archive.
+func checkConfirmMarkerHostile(dataDir *dataDirHandle, op *Operation, now time.Time) (upgraderequest.ConfirmMarker, bool) {
+	if dataDir == nil || op == nil || op.RequestID == "" || op.ID == "" {
+		return upgraderequest.ConfirmMarker{}, false
+	}
+	rel := filepath.Join(upgraderequest.Dir, upgraderequest.ConfirmFile)
+	raw, present, err := dataDir.readOptionalRegular(rel, upgraderequest.MaxBytes)
+	if err != nil || !present {
+		return upgraderequest.ConfirmMarker{}, false
+	}
+	cm, err := upgraderequest.ParseConfirmMarker(raw)
+	if err != nil {
+		return upgraderequest.ConfirmMarker{}, false
+	}
+	if !cm.Current(now) {
+		return upgraderequest.ConfirmMarker{}, false
+	}
+	if cm.RequestID != op.RequestID || cm.OperationID != op.ID ||
+		cm.From != op.From || cm.To != op.To ||
+		cm.FromDigest != op.FromDigest || cm.ToDigest != op.ToDigest {
+		return upgraderequest.ConfirmMarker{}, false
+	}
+	return cm, true
+}
+
 // claimStagedRequest inspects <dataDir>/upgrade-request/request.json under the
 // caller's exclusive operation lock, rejects duplicates/expired/hostile files,
 // and copies the request and all staged files through hostile-path I/O into a

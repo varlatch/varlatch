@@ -37,6 +37,12 @@ const (
 	// (and before stopping), the launcher honours cancel.json.
 	CancelFile = "cancel.json"
 
+	// ConfirmFile is written by varlatchd in upgrade-request/ after the second
+	// dashboard/CLI passkey approval for an irreversible container upgrade
+	// succeeds (ADR-0076 Decision 4, L4). Bound to the operation id and from/to
+	// digests; the launcher treats it as hostile-path UX input before stopping.
+	ConfirmFile = "confirm.json"
+
 	KindUpgrade  = "upgrade"
 	KindRollback = "rollback"
 )
@@ -251,6 +257,137 @@ func RemoveCancelMarker(dataDir string) error {
 	}
 	err := os.Remove(filepath.Join(dataDir, Dir, CancelFile))
 	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// RemoveConfirmMarker removes <dataDir>/upgrade-request/confirm.json if present.
+func RemoveConfirmMarker(dataDir string) error {
+	if err := checkDirToRead(dataDir); err != nil {
+		return err
+	}
+	err := os.Remove(filepath.Join(dataDir, Dir, ConfirmFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// ConfirmMarker is written to <dataDir>/upgrade-request/confirm.json when an
+// Installation Admin completes the second passkey approval for an irreversible
+// container upgrade after the pre-flight backup succeeded (ADR-0076 Decision 4).
+// It is bound to the launcher's operation id and the from/to release digests.
+type ConfirmMarker struct {
+	Format      int    `json:"format"`
+	RequestID   string `json:"requestId"`
+	OperationID string `json:"operationId"`
+	From        string `json:"from"`
+	To          string `json:"to"`
+	FromDigest  string `json:"fromDigest"`
+	ToDigest    string `json:"toDigest"`
+	ConfirmedBy string `json:"confirmedBy,omitempty"`
+	ConfirmedAt string `json:"confirmedAt"`
+	ExpiresAt   string `json:"expiresAt"`
+}
+
+var (
+	operationIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+	hexSHA256Pattern   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+// NewConfirmMarker builds a second-approval confirmation marker expiring after Lifetime.
+func NewConfirmMarker(requestID, operationID, from, to, fromDigest, toDigest, identityID string, now time.Time) ConfirmMarker {
+	return ConfirmMarker{
+		Format:      ContainerFormat,
+		RequestID:   requestID,
+		OperationID: operationID,
+		From:        from,
+		To:          to,
+		FromDigest:  fromDigest,
+		ToDigest:    toDigest,
+		ConfirmedBy: identityID,
+		ConfirmedAt: now.UTC().Format(TimeLayout),
+		ExpiresAt:   now.Add(Lifetime).UTC().Format(TimeLayout),
+	}
+}
+
+// Expires is when the confirmation marker expires.
+func (c ConfirmMarker) Expires() time.Time {
+	t, _ := time.Parse(TimeLayout, c.ExpiresAt)
+	return t
+}
+
+// Current reports whether c is valid at now (not expired and not future-skewed).
+func (c ConfirmMarker) Current(now time.Time) bool {
+	at, err := time.Parse(TimeLayout, c.ConfirmedAt)
+	return err == nil && now.Before(c.Expires()) && !at.After(now.Add(MaxSkew))
+}
+
+// Check validates c's strict schema.
+func (c ConfirmMarker) Check() error {
+	if c.Format != ContainerFormat {
+		return fmt.Errorf("confirm marker: format %d, not %d", c.Format, ContainerFormat)
+	}
+	if !ValidRequestID(c.RequestID) {
+		return errors.New("confirm marker: invalid requestId")
+	}
+	if !operationIDPattern.MatchString(c.OperationID) {
+		return errors.New("confirm marker: invalid operationId")
+	}
+	if !release.ValidVersion(c.From) || !release.ValidVersion(c.To) {
+		return errors.New("confirm marker: invalid from or to version")
+	}
+	if !hexSHA256Pattern.MatchString(c.FromDigest) || !hexSHA256Pattern.MatchString(c.ToDigest) {
+		return errors.New("confirm marker: invalid fromDigest or toDigest")
+	}
+	if c.ConfirmedBy != "" && !identityIDPattern.MatchString(c.ConfirmedBy) {
+		return errors.New("confirm marker: invalid confirmedBy")
+	}
+	at, err1 := time.Parse(TimeLayout, c.ConfirmedAt)
+	until, err2 := time.Parse(TimeLayout, c.ExpiresAt)
+	if err1 != nil || err2 != nil || !until.After(at) || until.Sub(at) > Lifetime {
+		return errors.New("confirm marker: invalid timestamps or expiry")
+	}
+	return nil
+}
+
+// ParseConfirmMarker strictly parses a confirm.json file bounded to MaxBytes.
+func ParseConfirmMarker(b []byte) (ConfirmMarker, error) {
+	var c ConfirmMarker
+	if len(b) > MaxBytes {
+		return c, fmt.Errorf("confirm marker: more than %d bytes", MaxBytes)
+	}
+	if err := strictObject(b, &c, []string{"format", "requestId", "operationId", "from", "to", "fromDigest", "toDigest", "confirmedAt", "expiresAt"}); err != nil {
+		return ConfirmMarker{}, fmt.Errorf("confirm marker: %w", err)
+	}
+	return c, c.Check()
+}
+
+// Encode serializes c after validating it.
+func (c ConfirmMarker) Encode() ([]byte, error) {
+	if err := c.Check(); err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+// WriteConfirmMarker atomically writes c into <dataDir>/upgrade-request/confirm.json.
+func WriteConfirmMarker(dataDir string, c ConfirmMarker) error {
+	b, err := c.Encode()
+	if err != nil {
+		return err
+	}
+	if err := MakeDir(dataDir); err != nil {
+		return err
+	}
+	path := filepath.Join(dataDir, Dir, ConfirmFile)
+	err = release.WriteDurably(path, b, 0o600)
+	if errors.Is(err, release.ErrNotDurable) {
 		return nil
 	}
 	return err

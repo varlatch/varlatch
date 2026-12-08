@@ -4,9 +4,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -381,6 +384,43 @@ func (e *realOpEngine) BreakLiveHardLinks(journalID string) error {
 
 func (e *realOpEngine) KillAllOtherProcesses(childPID int) error {
 	return killAllOtherProcesses(e.paths, childPID)
+}
+
+// VerifyKeptSnapshot re-hashes <runtimeDir>/snapshots/<opID>/snapshot.vltbak
+// via openRegularNoFollow and proves it still matches wantSHA256 before step 8
+// runs swap on an irreversible upgrade (ADR-0076 Decision 6 step 8, L4).
+func (e *realOpEngine) VerifyKeptSnapshot(opID, wantArchiveID, wantSHA256 string) error {
+	if !validSafeToken(opID) {
+		return fmt.Errorf("invalid snapshot operation id %q", opID)
+	}
+	if wantArchiveID == "" || !isHexSHA256(wantSHA256) {
+		return errors.New("operation is missing verified snapshot archiveId or sha256")
+	}
+	snapPath := filepath.Join(e.paths.RuntimeDir, "snapshots", opID, "snapshot.vltbak")
+	f, err := openRegularNoFollow(snapPath)
+	if err != nil {
+		return fmt.Errorf("opening kept snapshot %s: %w", snapPath, err)
+	}
+	defer f.Close()
+	got, err := hashFileSHA256(f)
+	if err != nil {
+		return fmt.Errorf("hashing kept snapshot %s: %w", snapPath, err)
+	}
+	if got != wantSHA256 {
+		return fmt.Errorf("kept snapshot %s (archive %s) SHA-256 changed before swap (got %s, want %s)", snapPath, wantArchiveID, got, wantSHA256)
+	}
+	return nil
+}
+
+func hashFileSHA256(f *os.File) (string, error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // realChildStarter starts verified, Landlocked varlatchd children using managedChild.

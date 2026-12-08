@@ -351,9 +351,6 @@ func (mc *managedChild) enqueueStatusPush(st launcherchan.Status) {
 }
 
 func (mc *managedChild) startHealthPolling() {
-	if mc.health != nil {
-		mc.health.SetStatusPush(nil)
-	}
 	mc.pollMu.Lock()
 	if mc.pollStarted {
 		mc.pollMu.Unlock()

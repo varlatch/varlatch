@@ -2078,6 +2078,15 @@ export class VarlatchClient {
   }
 
   /**
+   * Installation Admin only: submit the second passkey step-up approval for an
+   * irreversible container upgrade after its pre-flight backup succeeds
+   * (ADR-0076 Decisions 4 and 6).
+   */
+  confirmUpgradeRequest(requestId: string): Promise<UpgradeRequestState> {
+    return this.request("POST", `/v1/installation/upgrade-request/${encodeURIComponent(requestId)}/confirm`);
+  }
+
+  /**
    * Installation Admin only: VARLATCH_OUTBOUND_ALLOW as parsed, with
    * doctor's warnings, and every refused destination by Organization, with
    * the value that would allow the refused names (capability

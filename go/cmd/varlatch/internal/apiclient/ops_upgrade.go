@@ -33,3 +33,11 @@ func (c *Client) RequestInstallationUpgrade(ctx context.Context, body jsjson.Obj
 func (c *Client) CancelInstallationUpgradeRequest(ctx context.Context, requestID string) (any, error) {
 	return c.Request(ctx, "POST", "/v1/installation/upgrade-request/"+EncodeURIComponent(requestID)+"/cancel", jsjson.Object{}, nil)
 }
+
+// ConfirmInstallationUpgradeRequest is POST
+// /v1/installation/upgrade-request/<id>/confirm. Submits the second passkey
+// step-up approval for an irreversible container upgrade once its pre-flight
+// backup has succeeded (ADR-0076 Decisions 4 & 6).
+func (c *Client) ConfirmInstallationUpgradeRequest(ctx context.Context, requestID string) (any, error) {
+	return c.Request(ctx, "POST", "/v1/installation/upgrade-request/"+EncodeURIComponent(requestID)+"/confirm", jsjson.Object{}, nil)
+}

@@ -195,4 +195,16 @@ func TestContainerUpgradeRequestAuthz(t *testing.T) {
 			t.Errorf("cli rollback step-up: %s", w.Body.String())
 		}
 	}
+
+	// Confirm route authz: refuses non-admin, agent-run, and machine credentials.
+	confirmPath := "/v1/installation/upgrade-request/upr_" + strings.Repeat("b", 26) + "/confirm"
+	for name, hdr := range map[string]map[string]string{
+		"non-admin": nonAdminHdr,
+		"agent-run": agentHdr,
+		"machine":   machineHdr,
+	} {
+		if w := do(s, "POST", confirmPath, "", hdr); w.Code != 403 || !strings.Contains(w.Body.String(), "PERMISSION_DENIED") {
+			t.Errorf("%s POST confirm: got %d %s, want 403 PERMISSION_DENIED", name, w.Code, w.Body.String())
+		}
+	}
 }

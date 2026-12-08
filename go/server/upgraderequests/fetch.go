@@ -100,14 +100,16 @@ func (d DevBaseURLSource) Get(ctx context.Context, version, name string, limit i
 
 // StageOptions configures StageRelease (ADR-0076 Decision 6 step 2).
 type StageOptions struct {
-	DataDir        string
-	StagingID      string
-	Version        string
-	Arch           string
-	RunningVersion string
-	RunningSchema  int64
-	AllowUnsigned  bool
-	Source         ReleaseSource
+	DataDir           string
+	StagingID         string
+	Version           string
+	Arch              string
+	RunningVersion    string
+	RunningSchema     int64
+	AllowUnsigned     bool
+	AllowIrreversible bool
+	AcceptUsedOpID    string
+	Source            ReleaseSource
 }
 
 // FetchError classifies an early staging failure so callers can surface clear
@@ -259,10 +261,16 @@ func StageRelease(ctx context.Context, o StageOptions) (release.Manifest, error)
 				}
 			}
 			if o.RunningVersion != "" && o.RunningSchema > 0 {
-				if !m.Declaration.SafeFor(o.RunningVersion, o.RunningSchema) {
+				if !m.Declaration.SafeFor(o.RunningVersion, o.RunningSchema) && !o.AllowIrreversible {
+					if o.AcceptUsedOpID != "" {
+						return release.Manifest{}, &FetchError{
+							Reason:  "accept-used",
+							Message: fmt.Sprintf("VARLATCH_RELEASES_ACCEPT=%s was already used by operation %s and cannot be reused; remove it or set it to a newer release in a Coolify field or Compose variable, then restart", o.Version, o.AcceptUsedOpID),
+						}
+					}
 					return release.Manifest{}, &FetchError{
 						Reason:  "irreversible",
-						Message: fmt.Sprintf("upgrade %s -> %s is not rollback-safe for this installation; irreversible upgrades are not offered in this release", o.RunningVersion, o.Version),
+						Message: fmt.Sprintf("upgrade %s -> %s is not rollback-safe for this installation; set VARLATCH_RELEASES_ACCEPT=%s as a Coolify field or Compose variable, then restart the container", o.RunningVersion, o.Version, o.Version),
 					}
 				}
 			}

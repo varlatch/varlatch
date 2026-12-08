@@ -45,11 +45,49 @@ type Record struct {
 	PreviousSnapshot *PairSnapshot       `json:"previousSnapshot,omitempty"`
 	Floor            string              `json:"floor"`
 	Undone           []string            `json:"undone,omitempty"`
-	Accepted         []string            `json:"accepted,omitempty"`
+	Accepted         []AcceptedUse       `json:"accepted,omitempty"`
 	Operation        *Operation          `json:"operation,omitempty"`
 	LastOperation    *CompletedOperation `json:"lastOperation,omitempty"`
 	SeenOperations   []string            `json:"seenOperations,omitempty"`
 	SeenRequests     []string            `json:"seenRequests,omitempty"`
+}
+
+// AcceptedUse records that VARLATCH_RELEASES_ACCEPT=<Version> was consumed
+// once by an irreversible operation (ADR-0076 Decision 4 Option A, L4).
+// Persisted in record.json so a restart, a second request, or a crash never
+// reuses the operator's env var.
+type AcceptedUse struct {
+	Version           string `json:"version"`
+	OperationID       string `json:"operationId,omitempty"`
+	UsedAt            string `json:"usedAt,omitempty"`
+	SnapshotArchiveID string `json:"snapshotArchiveId,omitempty"`
+	SnapshotSHA256    string `json:"snapshotSha256,omitempty"`
+}
+
+// UnmarshalJSON accepts both the L4 structured object and legacy string entries
+// written before L4.
+func (a *AcceptedUse) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] == '"' {
+		var ver string
+		if err := json.Unmarshal(trimmed, &ver); err != nil {
+			return err
+		}
+		*a = AcceptedUse{Version: ver}
+		return nil
+	}
+	type alias AcceptedUse
+	var raw alias
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("trailing data in accepted entry")
+	}
+	*a = AcceptedUse(raw)
+	return nil
 }
 
 // PairSnapshot records the pre-upgrade snapshot taken by the committed upgrade
@@ -57,9 +95,10 @@ type Record struct {
 // pair across subsequent refused or undone attempts until a newer upgrade or
 // rollback commits.
 type PairSnapshot struct {
-	OperationID string `json:"operationId"`
-	ArchiveID   string `json:"archiveId"`
-	SHA256      string `json:"sha256"`
+	OperationID string         `json:"operationId"`
+	ArchiveID   string         `json:"archiveId"`
+	SHA256      string         `json:"sha256"`
+	Class       OperationClass `json:"class,omitempty"`
 }
 
 // OperationKind identifies the kind of launcher operation (ADR-0076 Decision 5).
@@ -84,22 +123,23 @@ const (
 type OperationPhase string
 
 const (
-	PhaseClaimed     OperationPhase = "claimed"
-	PhaseVerified    OperationPhase = "verified"
-	PhaseStopping    OperationPhase = "stopping"
-	PhaseStopped     OperationPhase = "stopped"
-	PhaseBackedUp    OperationPhase = "backed-up"
-	PhaseCopied      OperationPhase = "copied"
-	PhaseKept        OperationPhase = "kept"
-	PhaseSwapIntent  OperationPhase = "swap-intent"
-	PhaseSwapped     OperationPhase = "swapped"
-	PhaseHeld        OperationPhase = "held"
-	PhaseCommitted   OperationPhase = "committed"
-	PhaseUndoing     OperationPhase = "undoing"
-	PhasePuttingBack OperationPhase = "putting-back"
-	PhasePutBack     OperationPhase = "put-back"
-	PhaseUndoHeld    OperationPhase = "undo-held"
-	PhaseUndoBlocked OperationPhase = "undo-blocked"
+	PhaseClaimed          OperationPhase = "claimed"
+	PhaseVerified         OperationPhase = "verified"
+	PhaseAwaitingApproval OperationPhase = "awaiting-approval"
+	PhaseStopping         OperationPhase = "stopping"
+	PhaseStopped          OperationPhase = "stopped"
+	PhaseBackedUp         OperationPhase = "backed-up"
+	PhaseCopied           OperationPhase = "copied"
+	PhaseKept             OperationPhase = "kept"
+	PhaseSwapIntent       OperationPhase = "swap-intent"
+	PhaseSwapped          OperationPhase = "swapped"
+	PhaseHeld             OperationPhase = "held"
+	PhaseCommitted        OperationPhase = "committed"
+	PhaseUndoing          OperationPhase = "undoing"
+	PhasePuttingBack      OperationPhase = "putting-back"
+	PhasePutBack          OperationPhase = "put-back"
+	PhaseUndoHeld         OperationPhase = "undo-held"
+	PhaseUndoBlocked      OperationPhase = "undo-blocked"
 )
 
 // DataStepRecord records the intent and result of one engine data operation
@@ -117,48 +157,60 @@ type DataStepRecord struct {
 
 // Operation is the single active operation stored in record.json (ADR-0076 Decision 5).
 type Operation struct {
-	ID                string           `json:"id"`
-	Kind              OperationKind    `json:"kind"`
-	RequestID         string           `json:"requestId"`
-	RequestSHA256     string           `json:"requestSha256"`
-	From              string           `json:"from"`
-	To                string           `json:"to"`
-	ToRelease         *RecordedRelease `json:"toRelease,omitempty"`
-	ToSchemaVersion   int64            `json:"toSchemaVersion,omitempty"`
-	ToSecurityFloor   string           `json:"toSecurityFloor,omitempty"`
-	Class             OperationClass   `json:"class"`
-	Approval          string           `json:"approval,omitempty"`
-	EngineJournalID   string           `json:"engineJournalId,omitempty"`
-	InstallationID    string           `json:"installationId,omitempty"`
-	DevTrigger        bool             `json:"devTrigger,omitempty"`
-	SnapshotArchiveID string           `json:"snapshotArchiveId,omitempty"`
-	SnapshotSHA256    string           `json:"snapshotSha256,omitempty"`
-	SnapshotNote      string           `json:"snapshotNote,omitempty"`
-	Phase             OperationPhase   `json:"phase"`
-	StartedAt         string           `json:"startedAt"`
-	PhaseStartedAt    string           `json:"phaseStartedAt"`
-	SwapIntent        bool             `json:"swapIntent,omitempty"`
-	DataSteps         []DataStepRecord `json:"dataSteps,omitempty"`
-	UndoReason        string           `json:"undoReason,omitempty"`
-	UndoSkipUndone    bool             `json:"undoSkipUndone,omitempty"`
-	BlockedReason     string           `json:"blockedReason,omitempty"`
-	Interrupted       bool             `json:"interrupted,omitempty"`
+	ID                  string           `json:"id"`
+	Kind                OperationKind    `json:"kind"`
+	RequestID           string           `json:"requestId"`
+	RequestSHA256       string           `json:"requestSha256"`
+	From                string           `json:"from"`
+	To                  string           `json:"to"`
+	ToRelease           *RecordedRelease `json:"toRelease,omitempty"`
+	ToSchemaVersion     int64            `json:"toSchemaVersion,omitempty"`
+	ToSecurityFloor     string           `json:"toSecurityFloor,omitempty"`
+	Class               OperationClass   `json:"class"`
+	IrreversibleReasons []string         `json:"irreversibleReasons,omitempty"`
+	Approval            string           `json:"approval,omitempty"`
+	AcceptVersion       string           `json:"acceptVersion,omitempty"`
+	AcceptUsedAt        string           `json:"acceptUsedAt,omitempty"`
+	FromDigest          string           `json:"fromDigest,omitempty"`
+	ToDigest            string           `json:"toDigest,omitempty"`
+	ApprovalDeadline    string           `json:"approvalDeadline,omitempty"`
+	EngineJournalID     string           `json:"engineJournalId,omitempty"`
+	InstallationID      string           `json:"installationId,omitempty"`
+	DevTrigger          bool             `json:"devTrigger,omitempty"`
+	SnapshotArchiveID   string           `json:"snapshotArchiveId,omitempty"`
+	SnapshotSHA256      string           `json:"snapshotSha256,omitempty"`
+	SnapshotNote        string           `json:"snapshotNote,omitempty"`
+	Phase               OperationPhase   `json:"phase"`
+	StartedAt           string           `json:"startedAt"`
+	PhaseStartedAt      string           `json:"phaseStartedAt"`
+	SwapIntent          bool             `json:"swapIntent,omitempty"`
+	DataSteps           []DataStepRecord `json:"dataSteps,omitempty"`
+	UndoReason          string           `json:"undoReason,omitempty"`
+	UndoSkipUndone      bool             `json:"undoSkipUndone,omitempty"`
+	BlockedReason       string           `json:"blockedReason,omitempty"`
+	Warning             string           `json:"warning,omitempty"`
+	Interrupted         bool             `json:"interrupted,omitempty"`
 }
 
 // CompletedOperation records the outcome of the most recent operation.
 type CompletedOperation struct {
-	ID                string        `json:"id"`
-	Kind              OperationKind `json:"kind"`
-	RequestID         string        `json:"requestId,omitempty"`
-	RequestSHA256     string        `json:"requestSha256,omitempty"`
-	From              string        `json:"from"`
-	To                string        `json:"to"`
-	Outcome           string        `json:"outcome"` // "committed", "undone", "refused", "cancelled", "interrupted"
-	Reason            string        `json:"reason,omitempty"`
-	SnapshotArchiveID string        `json:"snapshotArchiveId,omitempty"`
-	SnapshotSHA256    string        `json:"snapshotSha256,omitempty"`
-	StartedAt         string        `json:"startedAt,omitempty"`
-	FinishedAt        string        `json:"finishedAt"`
+	ID                string         `json:"id"`
+	Kind              OperationKind  `json:"kind"`
+	Class             OperationClass `json:"class,omitempty"`
+	AcceptVersion     string         `json:"acceptVersion,omitempty"`
+	AcceptUsedAt      string         `json:"acceptUsedAt,omitempty"`
+	RequestID         string         `json:"requestId,omitempty"`
+	RequestSHA256     string         `json:"requestSha256,omitempty"`
+	From              string         `json:"from"`
+	To                string         `json:"to"`
+	Outcome           string         `json:"outcome"` // "committed", "undone", "refused", "cancelled", "interrupted"
+	Reason            string         `json:"reason,omitempty"`
+	Warning           string         `json:"warning,omitempty"`
+	SnapshotArchiveID string         `json:"snapshotArchiveId,omitempty"`
+	SnapshotSHA256    string         `json:"snapshotSha256,omitempty"`
+	SnapshotPath      string         `json:"snapshotPath,omitempty"`
+	StartedAt         string         `json:"startedAt,omitempty"`
+	FinishedAt        string         `json:"finishedAt"`
 }
 
 const (
@@ -317,7 +369,8 @@ func validateRecord(rec *Record, currentLauncherVersion string) *recordError {
 		}
 	}
 	if rec.PreviousSnapshot != nil {
-		if !validSafeToken(rec.PreviousSnapshot.OperationID) || rec.PreviousSnapshot.ArchiveID == "" || !isHexSHA256(rec.PreviousSnapshot.SHA256) {
+		if !validSafeToken(rec.PreviousSnapshot.OperationID) || rec.PreviousSnapshot.ArchiveID == "" || !isHexSHA256(rec.PreviousSnapshot.SHA256) ||
+			(rec.PreviousSnapshot.Class != "" && !isKnownOperationClass(rec.PreviousSnapshot.Class)) {
 			return &recordError{
 				code:   "record-invalid",
 				reason: "unusable record: invalid previousSnapshot metadata",
@@ -348,11 +401,25 @@ func validateRecord(rec *Record, currentLauncherVersion string) *recordError {
 			}
 		}
 	}
-	for _, v := range rec.Accepted {
-		if !release.ValidVersion(v) {
+	for _, a := range rec.Accepted {
+		if !release.ValidVersion(a.Version) {
 			return &recordError{
 				code:   "record-invalid",
-				reason: fmt.Sprintf("unusable record: invalid accepted version %q", v),
+				reason: fmt.Sprintf("unusable record: invalid accepted version %q", a.Version),
+				remedy: "Inspect /var/lib/varlatch-runtime/record.json.",
+			}
+		}
+		if a.OperationID != "" && !validSafeToken(a.OperationID) {
+			return &recordError{
+				code:   "record-invalid",
+				reason: fmt.Sprintf("unusable record: invalid accepted operationId %q", a.OperationID),
+				remedy: "Inspect /var/lib/varlatch-runtime/record.json.",
+			}
+		}
+		if a.SnapshotSHA256 != "" && !isHexSHA256(a.SnapshotSHA256) {
+			return &recordError{
+				code:   "record-invalid",
+				reason: fmt.Sprintf("unusable record: invalid accepted snapshotSha256 for %s", a.Version),
 				remedy: "Inspect /var/lib/varlatch-runtime/record.json.",
 			}
 		}
@@ -399,7 +466,7 @@ func isKnownOperationClass(c OperationClass) bool {
 
 func isKnownOperationPhase(p OperationPhase) bool {
 	switch p {
-	case PhaseClaimed, PhaseVerified, PhaseStopping, PhaseStopped, PhaseBackedUp,
+	case PhaseClaimed, PhaseVerified, PhaseAwaitingApproval, PhaseStopping, PhaseStopped, PhaseBackedUp,
 		PhaseCopied, PhaseKept, PhaseSwapIntent, PhaseSwapped, PhaseHeld,
 		PhaseCommitted, PhaseUndoing, PhasePuttingBack, PhasePutBack,
 		PhaseUndoHeld, PhaseUndoBlocked:
@@ -410,7 +477,7 @@ func isKnownOperationPhase(p OperationPhase) bool {
 }
 
 func phaseBeforeStopping(p OperationPhase) bool {
-	return p == PhaseClaimed || p == PhaseVerified
+	return p == PhaseClaimed || p == PhaseVerified || p == PhaseAwaitingApproval
 }
 
 func validateOperation(rec *Record, op *Operation) *recordError {
@@ -585,8 +652,22 @@ func summarizeRecord(rec *Record, rerr *recordError) *launcherchan.RecordSummary
 		if rec.Previous != nil {
 			s.Previous = rec.Previous.Version
 		}
+		if rec.PreviousSnapshot != nil {
+			s.PreviousSnapshot = &launcherchan.PreviousSnapshotSummary{
+				OperationID: rec.PreviousSnapshot.OperationID,
+				ArchiveID:   rec.PreviousSnapshot.ArchiveID,
+				SHA256:      rec.PreviousSnapshot.SHA256,
+				Path:        snapshotRelPath(rec.PreviousSnapshot.OperationID),
+				Class:       string(rec.PreviousSnapshot.Class),
+			}
+		}
 		s.Undone = rec.Undone
-		s.Accepted = rec.Accepted
+		if len(rec.Accepted) > 0 {
+			s.Accepted = make([]string, 0, len(rec.Accepted))
+			for _, a := range rec.Accepted {
+				s.Accepted = append(s.Accepted, a.Version)
+			}
+		}
 		if rec.Operation != nil {
 			s.Operation = true
 			s.OperationID = rec.Operation.ID
@@ -1588,19 +1669,80 @@ func releaseFilesMatch(seed *verifiedSeed, rr *RecordedRelease) bool {
 		seed.binaries.ReleaseJSON == rr.Binaries.ReleaseJSON
 }
 
-// cleanEnv strips VARLATCH_RELEASES_ADOPT (and any previous VARLATCH_LAUNCHER_FD)
-// if desired, or replaces VARLATCH_LAUNCHER_FD with fdStr when non-empty.
+func findAcceptedUse(rec *Record, version string) *AcceptedUse {
+	if rec == nil || version == "" {
+		return nil
+	}
+	for i := range rec.Accepted {
+		if rec.Accepted[i].Version == version {
+			cp := rec.Accepted[i]
+			return &cp
+		}
+	}
+	return nil
+}
+
+func findAcceptedUseForOp(rec *Record, version, opID string) *AcceptedUse {
+	if rec == nil || version == "" || opID == "" {
+		return nil
+	}
+	for i := range rec.Accepted {
+		if rec.Accepted[i].Version == version && rec.Accepted[i].OperationID == opID {
+			cp := rec.Accepted[i]
+			return &cp
+		}
+	}
+	return nil
+}
+
+func recordAcceptedUse(rec *Record, use AcceptedUse) {
+	if rec == nil || use.Version == "" {
+		return
+	}
+	for i := range rec.Accepted {
+		if rec.Accepted[i].Version == use.Version {
+			return
+		}
+	}
+	rec.Accepted = append(rec.Accepted, use)
+}
+
+func bindAcceptedSnapshot(rec *Record, version, opID, archiveID, sha string) bool {
+	if rec == nil || version == "" || opID == "" {
+		return false
+	}
+	for i := range rec.Accepted {
+		if rec.Accepted[i].Version == version && rec.Accepted[i].OperationID == opID {
+			rec.Accepted[i].SnapshotArchiveID = archiveID
+			rec.Accepted[i].SnapshotSHA256 = sha
+			return true
+		}
+	}
+	return false
+}
+
+func snapshotRelPath(opID string) string {
+	if opID == "" {
+		return ""
+	}
+	return filepath.Join("snapshots", opID, "snapshot.vltbak")
+}
+
+// cleanEnv strips VARLATCH_RELEASES_ADOPT, VARLATCH_RELEASES_ACCEPT, and any
+// previous VARLATCH_LAUNCHER_FD, and sets VARLATCH_LAUNCHER_FD when non-empty.
 func childEnvWithFD(base []string, launcherFD string) []string {
-	prefix := launcherchan.EnvFD + "="
+	fdPrefix := launcherchan.EnvFD + "="
+	adoptPrefix := envReleasesAdopt + "="
+	acceptPrefix := envReleasesAccept + "="
 	out := make([]string, 0, len(base)+1)
 	for _, kv := range base {
-		if strings.HasPrefix(kv, prefix) {
+		if strings.HasPrefix(kv, fdPrefix) || strings.HasPrefix(kv, adoptPrefix) || strings.HasPrefix(kv, acceptPrefix) {
 			continue
 		}
 		out = append(out, kv)
 	}
 	if launcherFD != "" {
-		out = append(out, prefix+launcherFD)
+		out = append(out, fdPrefix+launcherFD)
 	}
 	return out
 }

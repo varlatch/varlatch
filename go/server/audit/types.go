@@ -61,6 +61,7 @@ var GoOnlyEventTypes = []string{
 	// health check (from root's journal, by the release that serves again).
 	"installation.upgrade_cancel_too_late",
 	"installation.upgrade_cancelled",
+	"installation.upgrade_confirmed",
 	"installation.upgrade_refused",
 	"installation.upgrade_requested",
 	"installation.upgrade_undone",

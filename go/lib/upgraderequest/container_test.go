@@ -121,6 +121,48 @@ func TestCancelMarkerRoundTrip(t *testing.T) {
 	}
 }
 
+func TestConfirmMarkerRoundTrip(t *testing.T) {
+	now := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	reqID := "upr_" + strings.Repeat("e", 26)
+	idnID := "idn_" + strings.Repeat("f", 26)
+	fromDig := strings.Repeat("a", 64)
+	toDig := strings.Repeat("b", 64)
+
+	cm := NewConfirmMarker(reqID, "op12345678", "0.60.0", "0.61.0", fromDig, toDig, idnID, now)
+	dir := t.TempDir()
+	if err := WriteConfirmMarker(dir, cm); err != nil {
+		t.Fatalf("WriteConfirmMarker: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, Dir, ConfirmFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParseConfirmMarker(raw)
+	if err != nil {
+		t.Fatalf("ParseConfirmMarker: %v", err)
+	}
+	if got != cm {
+		t.Fatalf("got %+v, want %+v", got, cm)
+	}
+	if !got.Current(now.Add(5 * time.Minute)) {
+		t.Fatal("expected confirm marker current at +5m")
+	}
+	if got.Current(now.Add(Lifetime)) {
+		t.Fatal("expected confirm marker expired at +Lifetime")
+	}
+	bad := cm
+	bad.FromDigest = "not-hex"
+	if err := bad.Check(); err == nil {
+		t.Fatal("invalid digest passed Check")
+	}
+	if err := RemoveConfirmMarker(dir); err != nil {
+		t.Fatalf("RemoveConfirmMarker: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, Dir, ConfirmFile)); !os.IsNotExist(err) {
+		t.Fatalf("expected confirm.json removed, got %v", err)
+	}
+}
+
 func TestStagedReleaseFilesBounds(t *testing.T) {
 	files := StagedReleaseFiles("0.61.0", "amd64")
 	wantNames := map[string]bool{

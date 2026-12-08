@@ -299,9 +299,10 @@ var noStore = map[string]bool{
 	"DELETE /v1/me/notification-url":       true,
 	"POST /v1/me/notification-url/options": true,
 	// The web upgrade's request (ADR-0065 phase 2).
-	"GET /v1/installation/upgrade-request":                          true,
-	"POST /v1/installation/upgrade-request":                         true,
-	"POST /v1/installation/upgrade-request/{upgradeRequest}/cancel": true,
+	"GET /v1/installation/upgrade-request":                           true,
+	"POST /v1/installation/upgrade-request":                          true,
+	"POST /v1/installation/upgrade-request/{upgradeRequest}/cancel":  true,
+	"POST /v1/installation/upgrade-request/{upgradeRequest}/confirm": true,
 }
 
 // ignoresQuery are the operations whose query the TypeScript server never

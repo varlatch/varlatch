@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { InstallationRelease, UpgradeRequestState } from "@varlatch/protocol";
-import { isManagedContainer, verifiedTarget } from "./releaseStatus";
+import { isManagedContainer, launcherAccepts, verifiedTarget } from "./releaseStatus";
 
 /**
  * The one-click upgrade on a systemd host (ADR-0065 phase 2, capability
@@ -25,7 +25,10 @@ export function oneClickVersion(r: InstallationRelease): string | null {
     return null;
   }
   if (lines.some((l) => l.status !== "pass")) return null;
-  if (r.latest?.version !== target.version || r.rollbackSafe !== true) return null;
+  if (r.latest?.version !== target.version) return null;
+  if (r.rollbackSafe !== true) {
+    if (!isManagedContainer(r) || !launcherAccepts(r, target.version)) return null;
+  }
   return target.version;
 }
 
@@ -105,6 +108,9 @@ const REFUSED: Record<string, string> = {
   superseded: "a newer release was published since: the next release check offers it",
   "not-latest": "the version is not the newest release",
   "not-rollback-safe": "the release is not rollback-safe for the installed one: upgrade one release at a time, with the commands",
+  "accept-required": "this irreversible upgrade requires VARLATCH_RELEASES_ACCEPT set to the target version in a Coolify field or Compose variable, then restart",
+  "accept-used": "VARLATCH_RELEASES_ACCEPT was already used by an earlier operation and cannot be reused",
+  "rollback-refused": "fast-path rollback cannot run; restore the pre-upgrade snapshot by hand",
   "ends-rollback-window": "the release would end the migration's rollback window",
   undone: "this host already undid an upgrade to this version: read why, then upgrade by hand with sudo varlatch upgrade",
   held: "the installation is held after a restore: resume it first (sudo varlatch admin restore resume)",
@@ -140,29 +146,42 @@ export const LAUNCHER_STEPS: { phases: string[]; states: State[]; label: string 
   { phases: [], states: ["done"], label: "Done" },
 ];
 
+const LAUNCHER_IRREVERSIBLE_STEPS: { phases: string[]; states: State[]; label: string }[] = [
+  ...LAUNCHER_STEPS.slice(0, 3),
+  { phases: ["awaiting-approval"], states: ["awaiting-approval"], label: "Confirming irreversible upgrade with a second passkey approval" },
+  ...LAUNCHER_STEPS.slice(3),
+];
+
+/** Steps for a container launcher request (adds second-approval step for irreversible upgrades). */
+export function launcherStepsFor(st: UpgradeRequestState): { phases: string[]; states: State[]; label: string }[] {
+  return st.class === "irreversible" || st.state === "awaiting-approval" ? LAUNCHER_IRREVERSIBLE_STEPS : LAUNCHER_STEPS;
+}
+
 /** The index of the step a container launcher request is at; -1 for none. */
 export function launcherStepOf(st: UpgradeRequestState): number {
+  const steps = launcherStepsFor(st);
   if (st.launcherPhase) {
-    const byPhase = LAUNCHER_STEPS.findIndex((s) => s.phases.includes(st.launcherPhase!));
+    const byPhase = steps.findIndex((s) => s.phases.includes(st.launcherPhase!));
     if (byPhase >= 0) return byPhase;
   }
-  return LAUNCHER_STEPS.findIndex((s) => s.states.includes(st.state));
+  return steps.findIndex((s) => s.states.includes(st.state));
 }
 
 /** The step a container launcher request that failed or was refused ended at; -1 for none. */
 export function launcherFailedStep(st: UpgradeRequestState): number {
+  const offset = st.class === "irreversible" ? 1 : 0;
   switch (st.state) {
     case "refused":
       return st.reason === "disabled" || st.reason === "expired" ? 0 : 1;
     case "failed":
-      return st.reason === "backup" ? 2 : st.reason === "undo" ? 4 : 1;
+      return st.reason === "backup" ? 2 : st.reason === "undo" ? 4 + offset : 1;
     case "undone":
-      return 4;
+      return 4 + offset;
   }
   return -1;
 }
 
-const LAUNCHER_CANCELLABLE_PHASES = new Set(["claimed", "verified"]);
+const LAUNCHER_CANCELLABLE_PHASES = new Set(["claimed", "verified", "awaiting-approval"]);
 
 /** Whether the Cancel button is shown for this request. */
 export function canCancelRequest(st: UpgradeRequestState, isManaged: boolean): boolean {
@@ -170,7 +189,7 @@ export function canCancelRequest(st: UpgradeRequestState, isManaged: boolean): b
   if (!isManaged) return st.state === "waiting";
   if (st.state === "waiting") return true;
   if (st.launcherPhase) return LAUNCHER_CANCELLABLE_PHASES.has(st.launcherPhase);
-  return st.state === "taken" || st.state === "verifying" || st.state === "backing-up";
+  return st.state === "taken" || st.state === "verifying" || st.state === "backing-up" || st.state === "awaiting-approval";
 }
 
 /** Human-readable label for a raw launcher operation phase (go/cmd/launcher/record.go). */
@@ -180,6 +199,8 @@ export function launcherPhaseLabel(phase: string): string {
       return "Claimed request; verifying signature and hashes";
     case "verified":
       return "Release verified; taking pre-flight backup";
+    case "awaiting-approval":
+      return "Pre-flight backup succeeded; awaiting second passkey approval";
     case "stopping":
       return "Stopping current server";
     case "stopped":
@@ -218,7 +239,13 @@ export function outcomeText(st: UpgradeRequestState, tooLate = false, isManaged 
   const v = st.request?.version ?? "the release";
   if (isManaged) {
     const detail = st.reasonDetail ? `: ${st.reasonDetail}` : "";
-    const snap = st.snapshotArchiveId ? ` Snapshot archive: ${st.snapshotArchiveId}.` : "";
+    const snapParts = [
+      st.snapshotArchiveId ? `Snapshot archive: ${st.snapshotArchiveId}` : "",
+      st.snapshotSha256 ? `SHA-256 ${st.snapshotSha256}` : "",
+      st.snapshotPath ? `path ${st.snapshotPath}` : "",
+    ].filter(Boolean);
+    const snap = snapParts.length > 0 ? ` ${snapParts.join(" (").replace(" (", " — ")}.` : "";
+    const warn = st.warning ? ` Warning: ${st.warning}` : "";
     if (tooLate && !isOver(st.state)) {
       return { tone: "warn", text: "Too late to cancel: the launcher has already begun stopping Varlatch. It finishes or undoes automatically." };
     }
@@ -228,14 +255,17 @@ export function outcomeText(st: UpgradeRequestState, tooLate = false, isManaged 
           tone: "ok",
           text:
             st.request?.kind === "rollback"
-              ? `Rolled back to ${v}. The audit log records it as installation.upgraded.${snap}`
-              : `Upgraded to ${v}. The audit log records it as installation.upgraded.${snap}`,
+              ? `Rolled back to ${v}. The audit log records it as installation.upgraded.${snap}${warn}`
+              : `Upgraded to ${v}. The audit log records it as installation.upgraded.${snap}${warn}`,
         };
-      case "refused":
+      case "refused": {
+        const why = st.reasonDetail ?? REFUSED[st.reason ?? ""] ?? "see the container logs";
+        const extraSnap = st.snapshotArchiveId && !why.includes(st.snapshotArchiveId) ? snap : "";
         return {
           tone: "warn",
-          text: `The launcher refused: ${st.reasonDetail ?? REFUSED[st.reason ?? ""] ?? "see the container logs"}. Nothing was changed.`,
+          text: `The launcher refused: ${why}.${extraSnap} Nothing was changed.`,
         };
+      }
       case "failed":
         return {
           tone: "danger",

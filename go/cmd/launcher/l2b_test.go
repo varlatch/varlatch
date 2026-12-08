@@ -159,6 +159,8 @@ type fakeEngine struct {
 	windowEnded    bool
 	spaceErr       error
 	lockFreeErr    error
+	verifySnapFn   func(opID, archiveID, sha256 string) error
+	verifySnapErr  error
 	killedPIDs     []int
 	hashes         map[string]string
 	hashFileFn     func(relPath string) (string, bool, error)
@@ -251,8 +253,8 @@ func (e *fakeEngine) PreFlightBackup(_ context.Context, rel *RecordedRelease, _ 
 }
 
 func (e *fakeEngine) CheckGates(time.Time) error { return e.gateErr }
-func (e *fakeEngine) CheckMigrationWindowEnded(bool, time.Time) (bool, error) {
-	return e.windowEnded, nil
+func (e *fakeEngine) CheckMigrationWindowEnded(targetEndsWindow bool, _ time.Time) (bool, error) {
+	return targetEndsWindow && e.windowEnded, nil
 }
 func (e *fakeEngine) CheckSpace(dbBytes, releaseBytes int64) error {
 	if e.spaceFn != nil {
@@ -285,6 +287,12 @@ func (e *fakeEngine) HashDataFiles(relPaths ...string) map[string]string {
 	return out
 }
 func (e *fakeEngine) VerifyDataLockFree() error { return e.lockFreeErr }
+func (e *fakeEngine) VerifyKeptSnapshot(opID, archiveID, sha256 string) error {
+	if e.verifySnapFn != nil {
+		return e.verifySnapFn(opID, archiveID, sha256)
+	}
+	return e.verifySnapErr
+}
 func (e *fakeEngine) BreakLiveHardLinks(string) error {
 	return nil
 }

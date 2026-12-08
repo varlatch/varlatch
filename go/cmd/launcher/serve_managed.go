@@ -63,6 +63,7 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 		Sandbox:         dec.sandbox,
 		Runtime:         dec.runtime,
 		Record:          dec.recordSummary,
+		Accept:          acceptStatusOf(dec.acceptEnv, rec),
 		Child: launcherchan.ChildStatus{
 			State:   "none",
 			Version: initialVer,
@@ -111,6 +112,7 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 		}
 	}
 	machine := newOpMachine(paths, confPath, seedVer, dataDir, eng, snap, starter, hs, log)
+	machine.acceptEnv = dec.acceptEnv
 	if dec.mode == config.ReleasesPinned {
 		machine.pinnedMode = true
 		machine.pinnedSeed = dec.seed
