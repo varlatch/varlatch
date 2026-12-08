@@ -206,7 +206,57 @@ if check_global:
         if sz > global_max_bytes:
             rule_over.append((gclaude, sz, global_max_bytes))
 
+# Check GitHub Actions workflow hygiene: pull_request concurrency + job timeout-minutes.
+wf_issues = []
+wf_dir = ".github/workflows"
+if os.path.isdir(wf_dir):
+    for name in sorted(os.listdir(wf_dir)):
+        if not (name.endswith(".yml") or name.endswith(".yaml")):
+            continue
+        wf_path = os.path.join(wf_dir, name)
+        try:
+            with open(wf_path, "r", encoding="utf-8", errors="ignore") as f:
+                wf_txt = f.read()
+        except OSError:
+            continue
+        has_pr = bool(re.search(r"^\s*pull_request(?:_target)?\s*:", wf_txt, re.M))
+        has_conc = bool(re.search(r"^concurrency\s*:", wf_txt, re.M))
+        has_cancel = "cancel-in-progress:" in wf_txt
+        if has_pr and not (has_conc and has_cancel):
+            wf_issues.append(f"{wf_path}: pull_request workflow missing concurrency cancel-in-progress")
+        in_jobs = False
+        cur_job = None
+        jobs = {}
+        for line in wf_txt.splitlines():
+            if re.match(r"^jobs\s*:", line):
+                in_jobs = True
+                continue
+            if in_jobs and re.match(r"^\S", line) and not line.startswith("#"):
+                in_jobs = False
+                continue
+            if not in_jobs:
+                continue
+            m = re.match(r"^  ([A-Za-z0-9_-]+)\s*:", line)
+            if m:
+                cur_job = m.group(1)
+                jobs[cur_job] = {"timeout": False, "uses": False}
+            elif cur_job:
+                if re.match(r"^    timeout-minutes\s*:", line):
+                    jobs[cur_job]["timeout"] = True
+                if re.match(r"^    uses\s*:", line):
+                    jobs[cur_job]["uses"] = True
+        missing_to = [j for j, v in jobs.items() if not v["timeout"] and not v["uses"]]
+        if missing_to:
+            wf_issues.append(f"{wf_path}: job(s) missing timeout-minutes: {', '.join(missing_to)}")
+
 failed = False
+if wf_issues:
+    failed = True
+    print("[FAIL] GitHub Actions workflow hygiene issues:")
+    for item in wf_issues:
+        print(f"  {item}")
+else:
+    print("[PASS] GitHub Actions workflows set PR concurrency and job timeouts.")
 if em_dash_hits:
     failed = True
     print(f"[FAIL] Found {len(em_dash_hits)} em dash(es) in added lines (public repo rule):")

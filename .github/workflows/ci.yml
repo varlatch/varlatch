@@ -71,6 +71,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ${{ vars.CI_RUNNER || needs.changes.outputs.runner }}
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17.6
@@ -205,6 +206,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ vars.CI_RUNNER || needs.changes.outputs.runner }}
+    timeout-minutes: 15
     env:
       VARLATCH_REQUIRE_NODE: "1"
       ADA_URL: ada-url==4.0.0
@@ -245,6 +247,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ${{ vars.CI_RUNNER || needs.changes.outputs.runner }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -273,6 +276,7 @@ jobs:
     needs: hosted-runner
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ vars.CI_RUNNER || (needs.hosted-runner.outputs.available == 'true' && 'ubuntu-latest') || 'varlatch-ci' }}
+    timeout-minutes: 5
     outputs:
       runner: ${{ steps.runner.outputs.runner }}
       hosted: ${{ steps.runner.outputs.hosted }}

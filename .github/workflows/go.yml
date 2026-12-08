@@ -416,7 +416,9 @@ jobs:
         env:
           CGO_ENABLED: "0"
           VARLATCH_REQUIRE_DASHBOARD: "1"
-        run: VARLATCH_DASHBOARD_COMMIT=$(git rev-parse HEAD) go test -count=1 -skip "$TIMING_TESTS" ./...
+        run: |
+          set -o pipefail
+          VARLATCH_DASHBOARD_COMMIT=$(git rev-parse HEAD) go test -json -count=1 -skip "$TIMING_TESTS" ./... | python3 ../scripts/go-test-summary.py --title "go"
 
       # The timing tests the step above skipped, alone: one test binary at a
       # time (TIMING_TESTS says why).
@@ -935,7 +937,8 @@ jobs:
           [ -n "$pkgs" ] || { echo "shard $SHARD matched no packages" >&2; exit 1; }
           echo "$pkgs"
           # shellcheck disable=SC2086 # one argument per package
-          go test -count=1 -race -timeout 30m -skip "$TIMING_TESTS" $pkgs
+          set -o pipefail
+          go test -json -count=1 -race -timeout 30m -skip "$TIMING_TESTS" $pkgs | python3 ../scripts/go-test-summary.py --title "go-race ($SHARD)"
 
       # The timing tests the step above skipped, alone, with the race
       # detector (TIMING_TESTS says why).
