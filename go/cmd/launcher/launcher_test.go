@@ -65,7 +65,11 @@ type seedFixture struct {
 
 func shortTempDir(t *testing.T) string {
 	t.Helper()
-	d, err := os.MkdirTemp("/tmp", "vl-l-")
+	base := "/tmp"
+	if td := os.TempDir(); td != "" && len(td) <= 40 {
+		base = td
+	}
+	d, err := os.MkdirTemp(base, "vl-l-")
 	if err != nil {
 		t.Fatal(err)
 	}

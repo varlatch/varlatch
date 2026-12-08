@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package upgraderequest
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"time"
+
+	"github.com/varlatch/varlatch/go/lib/release"
+)
+
+// Container request and staging constants (ADR-0076 Decision 6 steps 2-4).
+//
+// Container requests use ContainerFormat (2) so a host upgrade helper (which
+// strictly accepts Format 1 with no unknown fields) always refuses them.
+const (
+	ContainerFormat = 2
+
+	// StagingDir is the untrusted staging directory in varlatchd's data volume
+	// where downloads or uploads are placed under upgrade-staging/<stagingId>/.
+	StagingDir = "upgrade-staging"
+
+	// StagedTUFDir is the optional subdirectory inside upgrade-staging/<id>/
+	// holding staged Sigstore TUF metadata files.
+	StagedTUFDir = "tuf"
+
+	// CancelFile is written by varlatchd in upgrade-request/ when an admin
+	// cancels a request that the container launcher may already have claimed.
+	// Before claiming, varlatchd removes request.json directly; after claiming
+	// (and before stopping), the launcher honours cancel.json.
+	CancelFile = "cancel.json"
+
+	KindUpgrade  = "upgrade"
+	KindRollback = "rollback"
+)
+
+// Size bounds for staged files in upgrade-staging/<id>/ (ADR-0076 Decision 6).
+const (
+	MaxSumsBytes           int64 = 1 << 20   // 1 MiB for SHA256SUMS
+	MaxBundleBytes         int64 = 1 << 20   // 1 MiB for SHA256SUMS.sigstore.json
+	MaxManifestBytes       int64 = 1 << 20   // 1 MiB for release.json
+	MaxBinaryBytes         int64 = 256 << 20 // 256 MiB per Linux binary
+	MaxUnsignedMarkerBytes int64 = 4 << 10   // 4 KiB for UNSIGNED dev marker
+	MaxTUFFileBytes        int64 = 4 << 20   // 4 MiB per TUF metadata file
+	MaxTUFTotalBytes       int64 = 16 << 20  // 16 MiB total across TUF metadata files
+	MaxTUFFiles                  = 32
+)
+
+var stagingIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+
+// ValidStagingID reports whether id is a valid staging directory name (no path
+// separators, dots, or traversal).
+func ValidStagingID(id string) bool { return stagingIDPattern.MatchString(id) }
+
+// StagedFileSpec describes one file inside upgrade-staging/<id>/ and its
+// maximum allowed byte size.
+type StagedFileSpec struct {
+	Name     string
+	MaxBytes int64
+	Optional bool
+}
+
+// StagedReleaseFiles returns the expected staged file set and size bounds for a
+// Linux container release of version and arch (e.g. "amd64", "arm64").
+func StagedReleaseFiles(version, arch string) []StagedFileSpec {
+	return []StagedFileSpec{
+		{Name: "SHA256SUMS", MaxBytes: MaxSumsBytes, Optional: false},
+		{Name: "SHA256SUMS.sigstore.json", MaxBytes: MaxBundleBytes, Optional: true},
+		{Name: release.ManifestAsset, MaxBytes: MaxManifestBytes, Optional: false},
+		{Name: fmt.Sprintf("varlatchd-%s-linux-%s", version, arch), MaxBytes: MaxBinaryBytes, Optional: false},
+		{Name: fmt.Sprintf("varlatch-%s-linux-%s", version, arch), MaxBytes: MaxBinaryBytes, Optional: false},
+		{Name: "UNSIGNED", MaxBytes: MaxUnsignedMarkerBytes, Optional: true},
+	}
+}
+
+// ContainerRequest is one upgrade or rollback request written by varlatchd for
+// the container launcher (ADR-0076 Decision 6 step 3).
+//
+// Format is ContainerFormat (2), so a systemd host helper calling ParseRequest
+// refuses it cleanly.
+type ContainerRequest struct {
+	Format      int    `json:"format"`
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	Version     string `json:"version,omitempty"`
+	StagingID   string `json:"stagingId,omitempty"`
+	RequestedBy string `json:"requestedBy"`
+	RequestedAt string `json:"requestedAt"`
+	ExpiresAt   string `json:"expiresAt"`
+}
+
+// NewContainerUpgradeRequest builds a container upgrade request expiring after
+// Lifetime.
+func NewContainerUpgradeRequest(id, version, stagingID, identityID string, now time.Time) ContainerRequest {
+	return ContainerRequest{
+		Format:      ContainerFormat,
+		ID:          id,
+		Kind:        KindUpgrade,
+		Version:     version,
+		StagingID:   stagingID,
+		RequestedBy: identityID,
+		RequestedAt: now.UTC().Format(TimeLayout),
+		ExpiresAt:   now.Add(Lifetime).UTC().Format(TimeLayout),
+	}
+}
+
+// NewContainerRollbackRequest builds a container fast-path rollback request
+// expiring after Lifetime. targetVersion may be empty (roll back to recorded
+// previous) or name the expected previous version.
+func NewContainerRollbackRequest(id, targetVersion, identityID string, now time.Time) ContainerRequest {
+	return ContainerRequest{
+		Format:      ContainerFormat,
+		ID:          id,
+		Kind:        KindRollback,
+		Version:     targetVersion,
+		RequestedBy: identityID,
+		RequestedAt: now.UTC().Format(TimeLayout),
+		ExpiresAt:   now.Add(Lifetime).UTC().Format(TimeLayout),
+	}
+}
+
+// Expires is when the container request expires.
+func (r ContainerRequest) Expires() time.Time {
+	t, _ := time.Parse(TimeLayout, r.ExpiresAt)
+	return t
+}
+
+// Current reports whether the container request may be acted on at now: not
+// expired and not dated more than MaxSkew ahead of now.
+func (r ContainerRequest) Current(now time.Time) bool {
+	at, err := time.Parse(TimeLayout, r.RequestedAt)
+	return err == nil && now.Before(r.Expires()) && !at.After(now.Add(MaxSkew))
+}
+
+// Check validates r's strict container request schema.
+func (r ContainerRequest) Check() error {
+	if r.Format != ContainerFormat {
+		return fmt.Errorf("container upgrade request: format %d, not %d", r.Format, ContainerFormat)
+	}
+	if !ValidRequestID(r.ID) || !identityIDPattern.MatchString(r.RequestedBy) {
+		return errors.New("container upgrade request: invalid id or identity")
+	}
+	switch r.Kind {
+	case KindUpgrade:
+		if !release.ValidVersion(r.Version) {
+			return fmt.Errorf("container upgrade request: invalid target version %q", r.Version)
+		}
+		if !ValidStagingID(r.StagingID) {
+			return fmt.Errorf("container upgrade request: invalid stagingId %q", r.StagingID)
+		}
+	case KindRollback:
+		if r.StagingID != "" {
+			return errors.New("container upgrade request: rollback request must not set stagingId")
+		}
+		if r.Version != "" && !release.ValidVersion(r.Version) {
+			return fmt.Errorf("container upgrade request: invalid rollback version %q", r.Version)
+		}
+	default:
+		return fmt.Errorf("container upgrade request: unknown kind %q", r.Kind)
+	}
+	at, err1 := time.Parse(TimeLayout, r.RequestedAt)
+	until, err2 := time.Parse(TimeLayout, r.ExpiresAt)
+	if err1 != nil || err2 != nil || !until.After(at) || until.Sub(at) > Lifetime {
+		return errors.New("container upgrade request: invalid timestamps or expiry")
+	}
+	return nil
+}
+
+// ParseContainerRequest strictly parses a container request file bounded to
+// MaxBytes, rejecting unknown fields, trailing data, and invalid fields.
+func ParseContainerRequest(b []byte) (ContainerRequest, error) {
+	var r ContainerRequest
+	if len(b) > MaxBytes {
+		return r, fmt.Errorf("container upgrade request: more than %d bytes", MaxBytes)
+	}
+	if err := strictObject(b, &r, []string{"format", "id", "kind", "requestedBy", "requestedAt", "expiresAt"}); err != nil {
+		return ContainerRequest{}, fmt.Errorf("container upgrade request: %w", err)
+	}
+	return r, r.Check()
+}
+
+// Encode serializes r after validating it.
+func (r ContainerRequest) Encode() ([]byte, error) {
+	if err := r.Check(); err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+// WriteContainerRequest atomically writes r into <dataDir>/upgrade-request/request.json,
+// refusing if request.json already exists.
+func WriteContainerRequest(dataDir string, r ContainerRequest) error {
+	b, err := r.Encode()
+	if err != nil {
+		return err
+	}
+	if err := MakeDir(dataDir); err != nil {
+		return err
+	}
+	path := filepath.Join(dataDir, Dir, RequestFile)
+	if _, err := os.Lstat(path); err == nil {
+		return ErrPending
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	err = release.WriteDurably(path, b, 0o600)
+	if errors.Is(err, release.ErrNotDurable) {
+		return nil
+	}
+	return err
+}
+
+// CancelMarker is written to <dataDir>/upgrade-request/cancel.json to request
+// cancellation of an already-claimed container operation before it enters
+// `stopping` (ADR-0076 Decision 6 step 4).
+type CancelMarker struct {
+	Format      int    `json:"format"`
+	RequestID   string `json:"requestId"`
+	RequestedBy string `json:"requestedBy,omitempty"`
+	RequestedAt string `json:"requestedAt"`
+}
+
+// NewCancelMarker builds a cancellation marker for requestID.
+func NewCancelMarker(requestID, identityID string, now time.Time) CancelMarker {
+	return CancelMarker{
+		Format:      ContainerFormat,
+		RequestID:   requestID,
+		RequestedBy: identityID,
+		RequestedAt: now.UTC().Format(TimeLayout),
+	}
+}
+
+// Check validates a CancelMarker.
+func (c CancelMarker) Check() error {
+	if c.Format != ContainerFormat {
+		return fmt.Errorf("cancel marker: format %d, not %d", c.Format, ContainerFormat)
+	}
+	if !ValidRequestID(c.RequestID) {
+		return errors.New("cancel marker: invalid requestId")
+	}
+	if c.RequestedBy != "" && !identityIDPattern.MatchString(c.RequestedBy) {
+		return errors.New("cancel marker: invalid requestedBy")
+	}
+	if _, err := time.Parse(TimeLayout, c.RequestedAt); err != nil {
+		return errors.New("cancel marker: invalid requestedAt")
+	}
+	return nil
+}
+
+// ParseCancelMarker strictly parses a cancel.json file bounded to MaxBytes.
+func ParseCancelMarker(b []byte) (CancelMarker, error) {
+	var c CancelMarker
+	if len(b) > MaxBytes {
+		return c, fmt.Errorf("cancel marker: more than %d bytes", MaxBytes)
+	}
+	if err := strictObject(b, &c, []string{"format", "requestId", "requestedAt"}); err != nil {
+		return CancelMarker{}, fmt.Errorf("cancel marker: %w", err)
+	}
+	return c, c.Check()
+}
+
+// Encode serializes c after validating it.
+func (c CancelMarker) Encode() ([]byte, error) {
+	if err := c.Check(); err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+// WriteCancelMarker atomically writes c into <dataDir>/upgrade-request/cancel.json.
+func WriteCancelMarker(dataDir string, c CancelMarker) error {
+	b, err := c.Encode()
+	if err != nil {
+		return err
+	}
+	if err := MakeDir(dataDir); err != nil {
+		return err
+	}
+	path := filepath.Join(dataDir, Dir, CancelFile)
+	err = release.WriteDurably(path, b, 0o600)
+	if errors.Is(err, release.ErrNotDurable) {
+		return nil
+	}
+	return err
+}
+
+func strictObject(b []byte, v any, required []string) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("more than one JSON value")
+	}
+	var given map[string]json.RawMessage
+	if err := json.Unmarshal(b, &given); err != nil {
+		return err
+	}
+	for _, k := range required {
+		if _, ok := given[k]; !ok {
+			return fmt.Errorf("no member %q", k)
+		}
+	}
+	return nil
+}

@@ -50,6 +50,8 @@ type Status struct {
 type OperationStatus struct {
 	ID                   string `json:"id"`
 	Kind                 string `json:"kind"`
+	RequestID            string `json:"requestId,omitempty"`
+	RequestSHA256        string `json:"requestSha256,omitempty"`
 	From                 string `json:"from"`
 	To                   string `json:"to"`
 	Class                string `json:"class"`
@@ -70,16 +72,19 @@ type OperationStatus struct {
 }
 
 // LastOperationSummary records the outcome of the most recent completed,
-// undone, or interrupted operation for status display.
+// undone, refused, cancelled, or interrupted operation for status display.
 type LastOperationSummary struct {
 	ID                string `json:"id"`
 	Kind              string `json:"kind"`
+	RequestID         string `json:"requestId,omitempty"`
+	RequestSHA256     string `json:"requestSha256,omitempty"`
 	From              string `json:"from"`
 	To                string `json:"to"`
 	Outcome           string `json:"outcome"`
 	Reason            string `json:"reason,omitempty"`
 	SnapshotArchiveID string `json:"snapshotArchiveId,omitempty"`
 	SnapshotSHA256    string `json:"snapshotSha256,omitempty"`
+	StartedAt         string `json:"startedAt,omitempty"`
 	FinishedAt        string `json:"finishedAt,omitempty"`
 }
 

@@ -36,11 +36,12 @@ type fakeChild struct {
 	readyReport launcherchan.ReadyReport
 	openErr     error
 
-	mu      sync.Mutex
-	opened  bool
-	stopped bool
-	exitCh  chan childExit
-	broken  chan error
+	mu        sync.Mutex
+	opened    bool
+	openAudit *launcherchan.UpgradeAudit
+	stopped   bool
+	exitCh    chan childExit
+	broken    chan error
 }
 
 func newFakeChild(pid int, version string, schema int64) *fakeChild {
@@ -72,12 +73,13 @@ func (c *fakeChild) WaitReady(ctx context.Context) (launcherchan.ReadyReport, er
 	}
 	return c.readyReport, nil
 }
-func (c *fakeChild) Open() error {
+func (c *fakeChild) Open(audit *launcherchan.UpgradeAudit) error {
 	if c.openErr != nil {
 		return c.openErr
 	}
 	c.mu.Lock()
 	c.opened = true
+	c.openAudit = audit
 	c.mu.Unlock()
 	return nil
 }
@@ -116,12 +118,21 @@ type fakeSnapshotter struct {
 	called int
 	res    SnapshotResult
 	err    error
+	fn     func(ctx context.Context, rel *RecordedRelease, dataDir string, op *Operation, onCopied func() error) (SnapshotResult, error)
 }
 
-func (s *fakeSnapshotter) TakeSnapshot(_ context.Context, _ *RecordedRelease, _ string, _ *Operation) (SnapshotResult, error) {
+func (s *fakeSnapshotter) TakeSnapshot(ctx context.Context, rel *RecordedRelease, dataDir string, op *Operation, onCopied func() error) (SnapshotResult, error) {
 	s.called++
+	if s.fn != nil {
+		return s.fn(ctx, rel, dataDir, op, onCopied)
+	}
 	if s.err != nil {
 		return SnapshotResult{}, s.err
+	}
+	if onCopied != nil {
+		if err := onCopied(); err != nil {
+			return SnapshotResult{}, err
+		}
 	}
 	if s.res.ArchiveID == "" {
 		return SnapshotResult{
@@ -134,19 +145,23 @@ func (s *fakeSnapshotter) TakeSnapshot(_ context.Context, _ *RecordedRelease, _ 
 }
 
 type fakeEngine struct {
-	mu          sync.Mutex
-	dataOps     []dataOpRequest
-	dataOpFn    func(req dataOpRequest) (dataOpResult, error)
-	schemaStFn  func(rel *RecordedRelease) (schemaStatusReport, error)
-	identityFn  func(rel *RecordedRelease, dbPath string) (schemaIdentityReport, error)
-	upgradeFn   func(target *RecordedRelease, copyPath string) (int64, error)
-	gateErr     error
-	windowEnded bool
-	spaceErr    error
-	lockFreeErr error
-	killedPIDs  []int
-	hashes      map[string]string
-	hashFileFn  func(relPath string) (string, bool, error)
+	mu             sync.Mutex
+	dataOps        []dataOpRequest
+	dataOpFn       func(req dataOpRequest) (dataOpResult, error)
+	schemaStFn     func(rel *RecordedRelease) (schemaStatusReport, error)
+	identityFn     func(rel *RecordedRelease, dbPath string) (schemaIdentityReport, error)
+	upgradeFn      func(target *RecordedRelease, copyPath string) (int64, error)
+	custodyFn      func(rel *RecordedRelease) (custodyStatusReport, error)
+	preflightFn    func(rel *RecordedRelease) error
+	preflightCalls int
+	spaceFn        func(dbBytes, releaseBytes int64) error
+	gateErr        error
+	windowEnded    bool
+	spaceErr       error
+	lockFreeErr    error
+	killedPIDs     []int
+	hashes         map[string]string
+	hashFileFn     func(relPath string) (string, bool, error)
 }
 
 func newFakeEngine() *fakeEngine {
@@ -211,11 +226,40 @@ func (e *fakeEngine) SchemaUpgradeCopy(_ context.Context, target *RecordedReleas
 	return 18, nil
 }
 
+func (e *fakeEngine) CustodyStatus(_ context.Context, rel *RecordedRelease, _ string) (custodyStatusReport, error) {
+	if e.custodyFn != nil {
+		return e.custodyFn(rel)
+	}
+	return custodyStatusReport{
+		RootKEKVersion: 1,
+		Attestations: map[string]json.RawMessage{
+			"root-kek":   json.RawMessage(`{"method":"copy"}`),
+			"backup-key": json.RawMessage(`{"method":"copy"}`),
+		},
+	}, nil
+}
+
+func (e *fakeEngine) PreFlightBackup(_ context.Context, rel *RecordedRelease, _ string) error {
+	e.mu.Lock()
+	e.preflightCalls++
+	fn := e.preflightFn
+	e.mu.Unlock()
+	if fn != nil {
+		return fn(rel)
+	}
+	return nil
+}
+
 func (e *fakeEngine) CheckGates(time.Time) error { return e.gateErr }
 func (e *fakeEngine) CheckMigrationWindowEnded(bool, time.Time) (bool, error) {
 	return e.windowEnded, nil
 }
-func (e *fakeEngine) CheckSpace(int64) error { return e.spaceErr }
+func (e *fakeEngine) CheckSpace(dbBytes, releaseBytes int64) error {
+	if e.spaceFn != nil {
+		return e.spaceFn(dbBytes, releaseBytes)
+	}
+	return e.spaceErr
+}
 func (e *fakeEngine) HashDataFile(relPath string) (string, bool, error) {
 	if e.hashFileFn != nil {
 		return e.hashFileFn(relPath)
@@ -419,7 +463,9 @@ func TestOperationMachinePhaseTransitionsAndSingleCommitWrite(t *testing.T) {
 		t.Fatalf("recorded phase sequence:\n got: %v\nwant: %v", phases, wantPhases)
 	}
 
-	wantOps := []string{"size", "begin", "copy-database", "settle", "keep-original", "swap", "clean", "prune"}
+	// Two "size" checks: once before PhaseVerified (L3a space check for release +
+	// snapshot + 2× DB + 64 MiB) and once during the offline recheck after stopping.
+	wantOps := []string{"size", "size", "begin", "copy-database", "settle", "keep-original", "swap", "clean", "prune"}
 	if !slices.Equal(eng.opNames(), wantOps) {
 		t.Fatalf("data ops = %v, want %v", eng.opNames(), wantOps)
 	}

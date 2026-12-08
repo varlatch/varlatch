@@ -43,7 +43,7 @@ func (*managedChild) BrokenCh() <-chan error                    { return nil }
 func (*managedChild) WaitReady(context.Context) (launcherchan.ReadyReport, error) {
 	return launcherchan.ReadyReport{}, errLinuxOnly
 }
-func (*managedChild) Open() error { return errLinuxOnly }
+func (*managedChild) Open(*launcherchan.UpgradeAudit) error { return errLinuxOnly }
 func (*managedChild) Stop(time.Duration) childExit {
 	return childExit{Code: exitFail, Err: errLinuxOnly}
 }

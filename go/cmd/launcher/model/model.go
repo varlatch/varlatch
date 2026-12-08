@@ -107,9 +107,11 @@ const (
 	PCBlocked       // blocked with NO child running (undo-blocked or S1/N1 durability uncertain)
 	PCExitedNoChild // controlled exit without a child (S3/N5); next boot restarts cleanly
 	PCClaimed
+	PCPublished // L3a: release published to releases/<ver>/ before PhaseVerified (crashable!)
 	PCVerified
 	PCStopping
 	PCStopped
+	PCSnapshotCopied // L3a: offline archive copied to snapshots/<op>/ before byte-equal check + PhaseBackedUp (crashable!)
 	PCBackedUp
 	PCCopying
 	PCUpgradingCopy
@@ -172,6 +174,17 @@ type Options struct {
 	// old record untouched on disk and undoes from in-memory state even when
 	// the rename actually took effect.
 	TrustRenameError bool
+	// VerifyStagingDirectly (L3a removed fix) verifies/publishes directly from
+	// the data volume's upgrade-staging/ instead of the runtime-volume copy in
+	// claims/, letting a hostile writer swap files after claim.
+	VerifyStagingDirectly bool
+	// SkipByteEqualReadBack (L3a removed fix) records PhaseBackedUp without
+	// comparing the downloaded remote archive's SHA-256 against the protected
+	// local snapshot copy in snapshots/.
+	SkipByteEqualReadBack bool
+	// AllowCancelAfterStop (L3a removed fix) honours a cancel marker after
+	// PhaseStopping by clearing the operation instead of running undo.
+	AllowCancelAfterStop bool
 }
 
 // MaxSeenHistoryModels mirrors record.go's bounded SeenOperations window
@@ -229,6 +242,13 @@ type State struct {
 	FinalizationPending    bool // S11/N3/N4: committed child serving while clear/sync retries
 	RefusedWhilePending    bool // N4: tracks exercising a refused dev request while pending
 	UndoBlockedInMem       bool // S2: ENOSPC prevented writing undo-blocked to disk
+
+	// L3a claim, publish, and trusted offline snapshot state.
+	StagedTampered         bool // hostile writer swapped data-volume staging files after claim
+	PublishedTampered      bool // only reachable under Options.VerifyStagingDirectly
+	SnapshotCopied         bool // archive copied to runtime snapshots/<op>/
+	SnapshotVerified       bool // byte-equal remote read-back + restore --check passed
+	RemoteSnapshotTampered bool // remote copy bytes differed from protected local copy
 
 	// Ghost / verification counters (for invariants & bounded fault budgets).
 	SwapCount             uint8 // swap executions for the active op
@@ -309,6 +329,11 @@ func (s *State) clearOpFields() {
 	s.ExpOrigDB = DBNone
 	s.ExpOrigWAL = WALNone
 	s.SwapCount = 0
+	s.StagedTampered = false
+	s.PublishedTampered = false
+	s.SnapshotCopied = false
+	s.SnapshotVerified = false
+	s.RemoteSnapshotTampered = false
 	s.FinalizationPending = false
 	s.RefusedWhilePending = false
 }
@@ -357,6 +382,10 @@ func applyPowerLoss(s State, o Options) (kept State, lost State) {
 		lost.OpFrom = s.PreClearOpFrom
 		lost.OpTo = s.PreClearOpTo
 		lost.Phase = PhaseCommitted
+		if s.PreClearOpKind != OpRollback {
+			lost.SnapshotCopied = true
+			lost.SnapshotVerified = true
+		}
 		if s.PreClearOpID > 0 && s.PreClearOpID <= MaxSeenHistoryModels {
 			lost.SeenOps &^= 1 << s.PreClearOpID
 		}
@@ -418,6 +447,12 @@ func Succ(s State, o Options) []Labeled {
 	// stopping, varlatchd.lock is proved free, and shims refuse under OpLock).
 	hostileAllowed := s.HostileActions < 1 && (s.Serving != RelNone || (s.PC == PCBoot && !s.OpLock && s.OpActive))
 	if hostileAllowed {
+		if s.OpActive && s.OpKind != OpRollback && (s.PC == PCClaimed || s.PC == PCPublished || s.PC == PCVerified) && !s.StagedTampered {
+			nSwap := s
+			nSwap.StagedTampered = true
+			nSwap.HostileActions++
+			add("hostile: swap data-volume staging files after claim (L3a)", true, nSwap)
+		}
 		if s.CopyDB != DBPartial && s.CopyDB != DBNone {
 			n := s
 			n.CopyDB = DBPartial
@@ -597,18 +632,65 @@ func Succ(s State, o Options) []Labeled {
 		add("restart after controlled no-child exit (S3/N5)", false, n)
 
 	case PCClaimed:
+		// Cancel before stopping: cleanly aborts, marks request/op seen, releases lock.
+		if s.FaultActions < 1 {
+			nCancel := s
+			nCancel.FaultActions++
+			nCancel.markOpSeen(s.OpID)
+			nCancel.clearOpFields()
+			nCancel.PC = PCReleaseLock
+			add("op(L3a): cancel after claim (before stopping)", true, nCancel)
+		}
+		// Verify claimed copy and publish into releases/<version>/ (crashable before PhaseVerified).
+		n := s
+		if o.VerifyStagingDirectly && s.StagedTampered {
+			n.PublishedTampered = true
+		}
+		n.PC = PCPublished
+		add("op(L3a): verify + publish release", false, n)
+
+	case PCPublished:
+		// Cancel before stopping after publish.
+		if s.FaultActions < 1 {
+			nCancel := s
+			nCancel.FaultActions++
+			nCancel.markOpSeen(s.OpID)
+			nCancel.clearOpFields()
+			nCancel.PC = PCReleaseLock
+			add("op(L3a): cancel after publish (before stopping)", true, nCancel)
+		}
 		n := s
 		n.Phase = PhaseVerified
 		n.PC = PCVerified
-		add("op: verify", false, n)
+		add("op: record phase verified", false, n)
 
 	case PCVerified:
+		// Pre-flight backup refusal or cancel before stopping leaves serving child untouched.
+		if s.FaultActions < 1 && s.OpKind != OpRollback {
+			nRefuse := s
+			nRefuse.FaultActions++
+			nRefuse.markOpSeen(s.OpID)
+			nRefuse.clearOpFields()
+			nRefuse.PC = PCReleaseLock
+			add("op(L3a): pre-flight backup refused or cancelled before stop", true, nRefuse)
+		}
 		n := s
 		n.Phase = PhaseStopping
 		n.PC = PCStopping
 		add("op: phase stopping", false, n)
 
 	case PCStopping:
+		if o.AllowCancelAfterStop && s.FaultActions < 1 {
+			nBroken := s
+			nBroken.FaultActions++
+			nBroken.Serving = RelNone
+			nBroken.Held = false
+			nBroken.OpLock = false
+			nBroken.markOpSeen(s.OpID)
+			nBroken.clearOpFields()
+			nBroken.PC = PCServing
+			add("op(broken L3a): cancel honoured after stopping", true, nBroken)
+		}
 		n := s
 		n.Serving = RelNone
 		n.Held = false
@@ -622,10 +704,44 @@ func Succ(s State, o Options) []Labeled {
 		}
 
 	case PCStopped:
+		// Step 8b part 1: offline backup run + copy into runtime snapshots/<op>/ (crashable!).
 		n := s
+		n.SnapshotCopied = true
+		n.RemoteSnapshotTampered = false
+		n.PC = PCSnapshotCopied
+		add("op(L3a): offline snapshot copied to runtime", false, n)
+
+		// Fault: remote S3 copy bytes differ from protected local snapshot copy.
+		if s.FaultActions < 1 {
+			nTampered := s
+			nTampered.FaultActions++
+			nTampered.SnapshotCopied = true
+			nTampered.RemoteSnapshotTampered = true
+			nTampered.PC = PCSnapshotCopied
+			add("op(L3a): offline snapshot copied (remote bytes differ)", true, nTampered)
+		}
+
+	case PCSnapshotCopied:
+		// Step 8b part 2: byte-equal read-back + restore --check -> PhaseBackedUp (or undo on mismatch).
+		if s.RemoteSnapshotTampered {
+			if o.SkipByteEqualReadBack {
+				nBroken := s
+				nBroken.SnapshotVerified = false
+				nBroken.Phase = PhaseBackedUp
+				nBroken.PC = PCBackedUp
+				add("op(broken L3a): skip byte-equal read-back -> backed-up", false, nBroken)
+				return out
+			}
+			nUndo := s
+			nUndo.PC = PCUndoStop
+			add("op(L3a): byte-equal read-back mismatch -> undo", false, nUndo)
+			return out
+		}
+		n := s
+		n.SnapshotVerified = true
 		n.Phase = PhaseBackedUp
 		n.PC = PCBackedUp
-		add("op: snapshot -> backed-up", false, n)
+		add("op(L3a): byte-equal read-back + restore check -> backed-up", false, n)
 
 	case PCBackedUp:
 		n := s

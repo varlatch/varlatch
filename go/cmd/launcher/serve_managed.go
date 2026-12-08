@@ -96,7 +96,7 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 	snap := paths.Snapshotter
 	if snap == nil {
 		if realEng, ok := eng.(*realOpEngine); ok {
-			snap = &offlineBackupSnapshotter{engine: realEng}
+			snap = &trustedBackupSnapshotter{engine: realEng}
 		}
 	}
 	var starter childStarter
@@ -324,7 +324,7 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 			return refuseAndWait("channel-protocol-failed", werr.Error(),
 				"Ensure the release supports the launcher v1 private channel protocol.", nil)
 		}
-		if oerr := child.Open(); oerr != nil {
+		if oerr := child.Open(upgradeAuditFromRecord(rec)); oerr != nil {
 			child.Stop(paths.StopGrace)
 			return refuseAndWait("channel-protocol-failed", oerr.Error(),
 				"Ensure the release supports the launcher v1 private channel protocol.", nil)
@@ -337,8 +337,12 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 		machine.updateServingHealth(rec, child, rep)
 	}
 
-	// Start the UNSIGNED-only runtime-volume dev-op watcher in managed mode (S5).
-	var devOpCh <-chan devOpCall
+	// Start the UNSIGNED-only runtime-volume dev-op watcher and the production
+	// inotify + 30s staged-request watcher in managed mode (ADR-0076 Decision 6 step 4).
+	var (
+		devOpCh    <-chan devOpCall
+		reqWatchCh <-chan struct{}
+	)
 	if dec.mode == config.ReleasesManaged {
 		ch, closeDevOp, derr := startDevOpWatcher(paths, log)
 		if derr != nil {
@@ -347,7 +351,17 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 			devOpCh = ch
 			defer closeDevOp()
 		}
+		if dataDir != nil {
+			rch, closeReqWatch, rerr := startRequestWatcher(paths.DataDir, paths.RequestRescanInterval, log)
+			if rerr != nil {
+				log.Warn("could not start upgrade-request watcher", "error", rerr)
+			} else {
+				reqWatchCh = rch
+				defer closeReqWatch()
+			}
+		}
 	}
+	var lastUnhashedRefusal string
 
 	const finalizationRetryInterval = 5 * time.Second
 	var (
@@ -513,6 +527,30 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 				updateFinTicker()
 				// Re-enter inner loop watching the (possibly replaced) child.
 				goto nextChildLoop
+
+			case <-reqWatchCh:
+				if finalizationPending {
+					continue
+				}
+				stopEOFTimer()
+				nextChild, nextRec, finPending, exitNow, code := handleStagedRequest(paths, machine, child, rec, sigCh, &lastUnhashedRefusal, log, stderr)
+				if exitNow {
+					return code
+				}
+				if nextChild == nil {
+					log.Error("staged request returned without a running child; exiting")
+					return exitFail
+				}
+				replaced := nextChild != child
+				child = nextChild
+				if nextRec != nil {
+					rec = nextRec
+				}
+				finalizationPending = finalizationPending || finPending
+				updateFinTicker()
+				if replaced {
+					goto nextChildLoop
+				}
 			}
 		}
 	nextChildLoop:
@@ -708,5 +746,88 @@ func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Re
 		Outcome:     "committed",
 		Current:     curVer,
 	})
+	return res.child, res.rec, isFinalizationStillPending(machine, res.rec), false, 0
+}
+
+func handleStagedRequest(paths Paths, machine *opMachine, child childHandle, rec *Record, sigCh <-chan os.Signal, lastUnhashedRefusal *string, log *slog.Logger, stderr io.Writer) (childHandle, *Record, bool, bool, int) {
+	opCtx, cancelOp := context.WithCancel(context.Background())
+	defer cancelOp()
+
+	type opOutcome struct {
+		child childHandle
+		rec   *Record
+		err   error
+	}
+	doneCh := make(chan opOutcome, 1)
+	go func() {
+		c, r, err := machine.RunClaimedRequest(opCtx, child)
+		doneCh <- opOutcome{child: c, rec: r, err: err}
+	}()
+
+	var (
+		res    opOutcome
+		gotSig os.Signal
+	)
+	select {
+	case res = <-doneCh:
+	case sig := <-sigCh:
+		gotSig = sig
+		log.Info("signal received during staged request; interrupting for shutdown", "signal", sig.String())
+		cancelOp()
+		res = <-doneCh
+	}
+
+	if errors.Is(res.err, errNoPendingRequest) || errors.Is(res.err, errRequestAlreadySeen) {
+		*lastUnhashedRefusal = ""
+		return child, rec, isFinalizationStillPending(machine, rec), false, 0
+	}
+
+	if gotSig != nil || errors.Is(res.err, errOpInterrupted) {
+		if res.child != nil {
+			res.child.Stop(paths.StopGrace)
+			res.child = nil
+		}
+		return nil, res.rec, false, true, exitOK
+	}
+	if errors.Is(res.err, errSimulatedCrash) {
+		return nil, res.rec, false, true, exitFail
+	}
+	if errors.Is(res.err, errUndoBlocked) || errors.Is(res.err, errDurabilityUncertain) {
+		if res.child != nil {
+			res.child.Stop(paths.StopGrace)
+			res.child = nil
+		}
+		fmt.Fprintf(stderr, "launcher: %v\n", res.err)
+		if !paths.ExitOnRefusal {
+			return nil, res.rec, false, true, waitRefused(log)
+		}
+		return nil, res.rec, false, true, exitConfig
+	}
+	if errors.Is(res.err, errFinalizationPending) && res.child != nil {
+		return res.child, res.rec, true, false, 0
+	}
+	if errors.Is(res.err, errNoChild) || res.child == nil {
+		errMsg := "staged operation ended without a running child"
+		if res.err != nil {
+			errMsg = res.err.Error()
+		}
+		log.Error("staged operation ended without a running child; exiting for restart", "error", errMsg)
+		fmt.Fprintf(stderr, "launcher: %s\n", errMsg)
+		return nil, res.rec, false, true, exitFail
+	}
+	if res.err != nil {
+		var ref *claimRefusal
+		if errors.As(res.err, &ref) && ref.RequestID == "" && ref.RequestSHA256 == "" {
+			if *lastUnhashedRefusal != ref.Reason {
+				*lastUnhashedRefusal = ref.Reason
+				log.Warn("refused staged upgrade request", "reason", ref.Reason)
+			}
+		} else {
+			*lastUnhashedRefusal = ""
+			log.Warn("staged upgrade request ended without commit", "error", res.err)
+		}
+		return res.child, res.rec, isFinalizationStillPending(machine, res.rec), false, 0
+	}
+	*lastUnhashedRefusal = ""
 	return res.child, res.rec, isFinalizationStillPending(machine, res.rec), false, 0
 }

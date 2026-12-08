@@ -539,6 +539,83 @@ func LoadReleases(path string) (string, error) {
 	return ParseReleases(strings.NewReader(string(data)))
 }
 
+// BackupDestinationConfig holds the backup destination paths parsed from
+// varlatchd.conf by the container launcher without reading key files.
+type BackupDestinationConfig struct {
+	DestinationsFile string
+	Destination      string
+}
+
+// ParseBackupDestinations reads only `backup_destinations_file` and
+// `backup_destination` from a varlatchd.conf reader using the same line syntax
+// as Parse, ignoring unknown keys for forward compatibility.
+func ParseBackupDestinations(r io.Reader) (BackupDestinationConfig, error) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 4096), 64*1024)
+	n := 0
+	seen := map[string]int{}
+	vals := map[string]string{}
+	for sc.Scan() {
+		n++
+		line := strings.TrimSpace(sc.Text())
+		if n == 1 {
+			line = strings.TrimPrefix(line, "\uFEFF")
+		}
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		name, value, ok := strings.Cut(line, "=")
+		if !ok {
+			return BackupDestinationConfig{}, &Error{n, fmt.Sprintf("expected name = value, got %q", line)}
+		}
+		name = strings.TrimSpace(name)
+		if name != "backup_destinations_file" && name != "backup_destination" {
+			continue
+		}
+		if first := seen[name]; first > 0 {
+			return BackupDestinationConfig{}, &Error{n, fmt.Sprintf("%s is already set on line %d", name, first)}
+		}
+		seen[name] = n
+		vals[name] = strings.TrimSpace(value)
+	}
+	if err := sc.Err(); err != nil {
+		return BackupDestinationConfig{}, &Error{0, fmt.Sprintf("line %d: %v", n+1, err)}
+	}
+	out := BackupDestinationConfig{Destination: DefaultBackupDestination}
+	if v := vals["backup_destinations_file"]; v != "" {
+		if !filepath.IsAbs(v) {
+			return BackupDestinationConfig{}, &Error{seen["backup_destinations_file"], fmt.Sprintf("backup_destinations_file %q must be an absolute path", v)}
+		}
+		out.DestinationsFile = filepath.Clean(v)
+	}
+	if v := vals["backup_destination"]; v != "" {
+		if !backupDestinationName.MatchString(v) {
+			return BackupDestinationConfig{}, &Error{seen["backup_destination"], fmt.Sprintf("backup_destination %q is not a destination name (letters, digits, - and _)", v)}
+		}
+		out.Destination = v
+	}
+	return out, nil
+}
+
+// LoadBackupDestinations opens path and reads only `backup_destinations_file`
+// and `backup_destination`, bounded to 1 MiB.
+func LoadBackupDestinations(path string) (BackupDestinationConfig, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return BackupDestinationConfig{}, err
+	}
+	defer f.Close()
+	const maxConfBytes = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(f, maxConfBytes+1))
+	if err != nil {
+		return BackupDestinationConfig{}, err
+	}
+	if len(data) > maxConfBytes {
+		return BackupDestinationConfig{}, &Error{0, fmt.Sprintf("%s exceeds %d bytes", path, maxConfBytes)}
+	}
+	return ParseBackupDestinations(strings.NewReader(string(data)))
+}
+
 // listenAddress checks a host:port listener setting: an IP address or
 // nothing (every address), and a port from 1 (from 0 when zero is true:
 // any free port). Public HTTPS's listeners need a real port: the ACME

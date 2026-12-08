@@ -56,10 +56,30 @@ var (
 
 // Message is one length-prefixed JSON frame on the private channel.
 type Message struct {
-	ProtocolVersion int          `json:"v"`
-	Type            string       `json:"type"`
-	Ready           *ReadyReport `json:"ready,omitempty"`
-	Health          *HealthCheck `json:"health,omitempty"`
+	ProtocolVersion int           `json:"v"`
+	Type            string        `json:"type"`
+	Ready           *ReadyReport  `json:"ready,omitempty"`
+	Health          *HealthCheck  `json:"health,omitempty"`
+	UpgradeAudit    *UpgradeAudit `json:"upgradeAudit,omitempty"`
+}
+
+// UpgradeAudit carries launcher-authoritative facts from runtime/record.json
+// over TypeOpen so the newly committed varlatchd records `installation.upgraded`
+// with source "launcher" without trusting anything in the data volume
+// (ADR-0076 Decision 6 step 10).
+type UpgradeAudit struct {
+	OperationID       string `json:"operationId"`
+	RequestID         string `json:"requestId,omitempty"`
+	From              string `json:"from"`
+	To                string `json:"to"`
+	VarlatchSHA256    string `json:"varlatchSha256"`
+	VarlatchdSHA256   string `json:"varlatchdSha256"`
+	ReleaseJSONSHA256 string `json:"releaseJsonSha256,omitempty"`
+	SumsSHA256        string `json:"sumsSha256,omitempty"`
+	SnapshotArchiveID string `json:"snapshotArchiveId,omitempty"`
+	SnapshotSHA256    string `json:"snapshotSha256,omitempty"`
+	StartedAt         string `json:"startedAt,omitempty"`
+	FinishedAt        string `json:"finishedAt,omitempty"`
 }
 
 // ReadyChecks is the set of readiness checks varlatchd reports.

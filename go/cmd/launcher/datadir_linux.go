@@ -105,6 +105,93 @@ func (d *dataDirHandle) openRegular(relPath string) (*os.File, error) {
 	return os.NewFile(uintptr(fd), relPath), nil
 }
 
+// openSubDir opens relPath beneath d using openat2 with RESOLVE_BENEATH |
+// RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS, rejecting symlinks, non-dirs,
+// and traversal outside d.
+func (d *dataDirHandle) openSubDir(relPath string) (*dataDirHandle, error) {
+	if relPath == "" || strings.HasPrefix(relPath, "/") || strings.ContainsRune(relPath, 0) {
+		return nil, fmt.Errorf("invalid relative directory path %q", relPath)
+	}
+	how := &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
+	}
+	fd, err := unix.Openat2(d.fd, relPath, how)
+	if err != nil {
+		return nil, fmt.Errorf("openat2 directory %s in %s: %w", relPath, d.path, err)
+	}
+	return &dataDirHandle{fd: fd, path: d.path + "/" + relPath}, nil
+}
+
+// readDirNames returns all entry names in d without re-resolving pathnames.
+func (d *dataDirHandle) readDirNames() ([]string, error) {
+	how := &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_BENEATH,
+	}
+	scanFD, err := unix.Openat2(d.fd, ".", how)
+	if err != nil {
+		return nil, fmt.Errorf("scanning directory %s: %w", d.path, err)
+	}
+	f := os.NewFile(uintptr(scanFD), d.path)
+	defer f.Close()
+	return f.Readdirnames(-1)
+}
+
+// copyRegularBounded copies a regular file at relPath beneath d into a fresh
+// dstPath (O_CREAT|O_EXCL), enforcing maxBytes via both fstat and streaming
+// LimitReader, fsyncing dstPath before closing, and returning the byte count
+// and lowercase hex SHA-256 digest.
+func (d *dataDirHandle) copyRegularBounded(relPath, dstPath string, maxBytes int64, mode os.FileMode) (int64, string, error) {
+	in, err := d.openRegular(relPath)
+	if err != nil {
+		return 0, "", err
+	}
+	defer in.Close()
+
+	var st unix.Stat_t
+	if err := unix.Fstat(int(in.Fd()), &st); err != nil {
+		return 0, "", fmt.Errorf("fstat %s in %s: %w", relPath, d.path, err)
+	}
+	if st.Size > maxBytes {
+		return 0, "", fmt.Errorf("%s in %s exceeds %d bytes", relPath, d.path, maxBytes)
+	}
+
+	out, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return 0, "", fmt.Errorf("creating %s: %w", dstPath, err)
+	}
+	cleanup := func() { _ = os.Remove(dstPath) }
+
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, maxBytes+1))
+	if err != nil {
+		_ = out.Close()
+		cleanup()
+		return 0, "", fmt.Errorf("copying %s: %w", relPath, err)
+	}
+	if n > maxBytes {
+		_ = out.Close()
+		cleanup()
+		return 0, "", fmt.Errorf("%s in %s exceeds %d bytes", relPath, d.path, maxBytes)
+	}
+	if err := out.Chmod(mode); err != nil {
+		_ = out.Close()
+		cleanup()
+		return 0, "", fmt.Errorf("chmod %s: %w", dstPath, err)
+	}
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		cleanup()
+		return 0, "", fmt.Errorf("syncing %s: %w", dstPath, err)
+	}
+	if err := out.Close(); err != nil {
+		cleanup()
+		return 0, "", fmt.Errorf("closing %s: %w", dstPath, err)
+	}
+	return n, hex.EncodeToString(h.Sum(nil)), nil
+}
+
 func (d *dataDirHandle) readRegular(relPath string, maxBytes int64) ([]byte, error) {
 	f, err := d.openRegular(relPath)
 	if err != nil {

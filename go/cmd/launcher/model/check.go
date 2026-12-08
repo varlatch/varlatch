@@ -18,6 +18,12 @@ import (
 //   - (N3 durability) PCServing / released lock must never report finalization
 //     complete while UnsyncedClear is still pending on disk.
 func Invariant(s State) string {
+	if s.PublishedTampered {
+		return "invariant (L3a-claim) no-tampered-publish: published release was tampered by a data-volume swap after claim"
+	}
+	if s.OpActive && s.OpKind != OpRollback && s.Phase >= PhaseBackedUp && s.Phase <= PhaseCommitted && !s.SnapshotVerified {
+		return fmt.Sprintf("invariant (L3a-snapshot) byte-equal-readback: entered phase %s without a byte-equal verified snapshot", phaseName(s.Phase))
+	}
 	if s.PC == PCServing && s.Serving == RelNone {
 		return "invariant (S3) no-nil-child: entered PCServing with Serving == RelNone"
 	}

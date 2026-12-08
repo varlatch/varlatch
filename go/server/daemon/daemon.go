@@ -31,6 +31,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/keyenv"
+	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/lib/upgradejournal"
@@ -1003,7 +1004,13 @@ func serve(opts Options, h *hooks) int {
 	}
 	var launcherStop <-chan struct{}
 	if launcherConn != nil {
-		lc, err := startLauncherChannel(ctx, launcherConn, env, upgrading, markStartOpen, log)
+		onLauncherOpen := func(auditInfo *launcherchan.UpgradeAudit) {
+			markStartOpen()
+			if auditInfo != nil && inst.ID != "" {
+				noteLauncherUpgraded(ctx, writer, auditInfo, buildinfo.Version, inst.ID, log)
+			}
+		}
+		lc, err := startLauncherChannel(ctx, launcherConn, env, upgrading, onLauncherOpen, log)
 		if err != nil {
 			_ = srv.Close()
 			return fail(ExitFailure, "launcher channel handshake failed", "error", err)

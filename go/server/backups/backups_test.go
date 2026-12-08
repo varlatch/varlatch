@@ -2105,3 +2105,41 @@ func TestHeldKeepsEveryArchive(t *testing.T) {
 		t.Errorf("removed %v once resumed, want 3", removed)
 	}
 }
+
+// TestVerifyRemoteExactByteEqual proves ADR-0076 Decision 6 step 8's byte-equal
+// read-back: VerifyRemoteExact passes when the downloaded object's SHA-256
+// equals the local copy's SHA-256 and fails when the remote object's bytes
+// differ (even if another valid archive or mutated bytes are served).
+func TestVerifyRemoteExactByteEqual(t *testing.T) {
+	f, s, fake, up, readKey := remoteFixture(t, nil)
+	if len(up.SHA256) != 64 {
+		t.Fatalf("expected 64-char hex SHA256 from Run, got %q", up.SHA256)
+	}
+
+	// Exact match passes and returns the matching SHA256.
+	res, err := s.VerifyRemoteExact(context.Background(), up.ArchiveID, readKey, up.SHA256)
+	if err != nil || !res.Passed() {
+		t.Fatalf("VerifyRemoteExact matching copy: res=%+v err=%v", res, err)
+	}
+	if res.SHA256 != up.SHA256 {
+		t.Fatalf("VerifyRemoteExact SHA256 = %q, want %q", res.SHA256, up.SHA256)
+	}
+
+	// Mutate the remote object by 1 byte -> byte-equal check MUST fail.
+	fake.mu.Lock()
+	for k, v := range fake.objects {
+		mut := append([]byte(nil), v...)
+		mut[len(mut)-1] ^= 0xff
+		fake.objects[k] = mut
+	}
+	fake.mu.Unlock()
+
+	f.add(time.Minute)
+	failRes, failErr := s.VerifyRemoteExact(context.Background(), up.ArchiveID, readKey, up.SHA256)
+	if failErr == nil || !strings.Contains(failErr.Error(), "does not match the local copy") {
+		t.Fatalf("VerifyRemoteExact mutated copy = (%+v, %v), want SHA-256 mismatch error", failRes, failErr)
+	}
+	if failRes.Passed() || failRes.SHA256 == up.SHA256 {
+		t.Fatalf("expected failed verification with different SHA256, got %+v", failRes)
+	}
+}

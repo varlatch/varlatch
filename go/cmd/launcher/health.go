@@ -123,6 +123,8 @@ func evaluateOperationHealth(op *Operation, now time.Time, deadlines PhaseDeadli
 	st := &launcherchan.OperationStatus{
 		ID:                   op.ID,
 		Kind:                 string(op.Kind),
+		RequestID:            op.RequestID,
+		RequestSHA256:        op.RequestSHA256,
 		From:                 op.From,
 		To:                   op.To,
 		Class:                string(op.Class),
@@ -149,12 +151,15 @@ func summarizeLastOperation(co *CompletedOperation) *launcherchan.LastOperationS
 	return &launcherchan.LastOperationSummary{
 		ID:                co.ID,
 		Kind:              string(co.Kind),
+		RequestID:         co.RequestID,
+		RequestSHA256:     co.RequestSHA256,
 		From:              co.From,
 		To:                co.To,
 		Outcome:           co.Outcome,
 		Reason:            co.Reason,
 		SnapshotArchiveID: co.SnapshotArchiveID,
 		SnapshotSHA256:    co.SnapshotSHA256,
+		StartedAt:         co.StartedAt,
 		FinishedAt:        co.FinishedAt,
 	}
 }
@@ -636,8 +641,12 @@ func writeStatusText(w io.Writer, rep HealthReport, source string) {
 
 	if rep.Operation != nil {
 		op := rep.Operation
-		line := fmt.Sprintf("operation: %s (%s %s -> %s, phase=%s, age=%ds, phaseAge=%ds",
-			op.ID, op.Kind, op.From, op.To, op.Phase, op.AgeSeconds, op.PhaseAgeSeconds)
+		reqPart := ""
+		if op.RequestID != "" {
+			reqPart = ", request=" + op.RequestID
+		}
+		line := fmt.Sprintf("operation: %s (%s %s -> %s%s, phase=%s, age=%ds, phaseAge=%ds",
+			op.ID, op.Kind, op.From, op.To, reqPart, op.Phase, op.AgeSeconds, op.PhaseAgeSeconds)
 		if op.PhaseDeadlineSeconds > 0 {
 			line += fmt.Sprintf("/%ds", op.PhaseDeadlineSeconds)
 		}
@@ -663,7 +672,11 @@ func writeStatusText(w io.Writer, rep HealthReport, source string) {
 	}
 	if rep.LastOperation != nil {
 		lo := rep.LastOperation
-		line := fmt.Sprintf("last op:   %s (%s %s -> %s, %s", lo.ID, lo.Kind, lo.From, lo.To, lo.Outcome)
+		reqPart := ""
+		if lo.RequestID != "" {
+			reqPart = ", request=" + lo.RequestID
+		}
+		line := fmt.Sprintf("last op:   %s (%s %s -> %s%s, %s", lo.ID, lo.Kind, lo.From, lo.To, reqPart, lo.Outcome)
 		if lo.Reason != "" {
 			line += ": " + lo.Reason
 		}

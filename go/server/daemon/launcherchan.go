@@ -57,15 +57,16 @@ type launcherChannel struct {
 	conn     net.Conn
 	env      *hostEnv
 	hostHold bool
-	onOpen   func()
+	onOpen   func(*launcherchan.UpgradeAudit)
 	log      *slog.Logger
 
 	stopCh   chan struct{}
 	stopOnce sync.Once
 	done     chan struct{}
+	openWG   sync.WaitGroup
 }
 
-func startLauncherChannel(ctx context.Context, conn net.Conn, env *hostEnv, hostHold bool, onOpen func(), log *slog.Logger) (*launcherChannel, error) {
+func startLauncherChannel(ctx context.Context, conn net.Conn, env *hostEnv, hostHold bool, onOpen func(*launcherchan.UpgradeAudit), log *slog.Logger) (*launcherChannel, error) {
 	lc := &launcherChannel{
 		conn:     conn,
 		env:      env,
@@ -96,6 +97,7 @@ func (lc *launcherChannel) StopCh() <-chan struct{} { return lc.stopCh }
 func (lc *launcherChannel) Close() {
 	_ = lc.conn.Close()
 	<-lc.done
+	lc.openWG.Wait()
 }
 
 func (lc *launcherChannel) triggerStop() {
@@ -214,7 +216,12 @@ func (lc *launcherChannel) loop(ctx context.Context) {
 			if !lc.hostHold && lc.env.admission != nil {
 				lc.env.admission.EndUpgrade()
 				if lc.onOpen != nil {
-					lc.onOpen()
+					auditInfo := msg.UpgradeAudit
+					lc.openWG.Add(1)
+					go func() {
+						defer lc.openWG.Done()
+						lc.onOpen(auditInfo)
+					}()
 				}
 				lc.log.Info("launcher lifted start hold: varlatchd answers")
 			}

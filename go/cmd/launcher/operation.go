@@ -114,14 +114,16 @@ type SnapshotResult struct {
 	Note      string
 }
 
-// Snapshotter is the L2b->L3 seam for the trusted offline pre-upgrade snapshot
-// (ADR-0076 Decision 6 step 8). L2b provides offlineBackupSnapshotter (offline
-// `admin backup run --json` without `--verify-remote`, copied into
-// snapshots/<op.ID>/ and verified with `admin backup restore --check`); L3
-// replaces this with the destinations-file rule, `--verify-remote`, and
-// byte-equal read-back.
+// Snapshotter is the seam for the trusted offline pre-upgrade snapshot
+// (ADR-0076 Decision 6 step 8). L3a provides trustedBackupSnapshotter (offline
+// `admin backup run --json --verify-remote`, destinations-file rule, custody
+// attestations, hosted-only refusal, copy into snapshots/<op.ID>/, byte-equal
+// remote read-back, and `admin backup restore --check` confirming archiveId
+// and installation). onCopied, when non-nil, is called right after the archive
+// copy is fsynced into snapshots/<op.ID>/ so crash tests can inject a crash
+// between copy and PhaseBackedUp.
 type Snapshotter interface {
-	TakeSnapshot(ctx context.Context, installed *RecordedRelease, floor string, op *Operation) (SnapshotResult, error)
+	TakeSnapshot(ctx context.Context, installed *RecordedRelease, floor string, op *Operation, onCopied func() error) (SnapshotResult, error)
 }
 
 // opEngine abstracts the sandboxed installed/target release binaries and
@@ -132,9 +134,11 @@ type opEngine interface {
 	SchemaStatus(ctx context.Context, rel *RecordedRelease, floor string) (schemaStatusReport, error)
 	SchemaIdentity(ctx context.Context, rel *RecordedRelease, floor string, dbPath string) (schemaIdentityReport, error)
 	SchemaUpgradeCopy(ctx context.Context, target *RecordedRelease, floor string, copyPath string) (int64, error)
+	CustodyStatus(ctx context.Context, rel *RecordedRelease, floor string) (custodyStatusReport, error)
+	PreFlightBackup(ctx context.Context, rel *RecordedRelease, floor string) error
 	CheckGates(now time.Time) error
 	CheckMigrationWindowEnded(targetEndsWindow bool, now time.Time) (bool, error)
-	CheckSpace(dbBytes int64) error
+	CheckSpace(dbBytes, releaseBytes int64) error
 	HashDataFile(relPath string) (string, bool, error)
 	HashDataFiles(relPaths ...string) map[string]string
 	BreakLiveHardLinks(journalID string) error
@@ -147,7 +151,7 @@ type opEngine interface {
 type childHandle interface {
 	PID() int
 	WaitReady(ctx context.Context) (launcherchan.ReadyReport, error)
-	Open() error
+	Open(audit *launcherchan.UpgradeAudit) error
 	Stop(grace time.Duration) childExit
 	ExitCh() <-chan childExit
 	BrokenCh() <-chan error
@@ -435,7 +439,7 @@ func (m *opMachine) startCurrentAfterDurableCompletion(ctx context.Context, disk
 		child.Stop(m.paths.StopGrace)
 		return nil, diskRec, fmt.Errorf("%w: %s failed ready check after durable completion: %v", errNoChild, diskRec.Current.Version, rerr)
 	}
-	if oerr := child.Open(); oerr != nil {
+	if oerr := child.Open(upgradeAuditFromRecord(diskRec)); oerr != nil {
 		child.Stop(m.paths.StopGrace)
 		return nil, diskRec, fmt.Errorf("%w: opening %s after durable completion: %v", errNoChild, diskRec.Current.Version, oerr)
 	}
@@ -699,20 +703,183 @@ func generateOpID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
+// upgradeAuditFromRecord builds the launcher-authoritative UpgradeAudit payload
+// strictly from runtime/record.json so varlatchd can record `installation.upgraded`
+// with source "launcher" without trusting anything in the data volume (ADR-0076
+// Decision 6 step 10). Returns nil when no committed upgrade matches rec.Current.
+func upgradeAuditFromRecord(rec *Record) *launcherchan.UpgradeAudit {
+	if rec == nil || rec.Current == nil {
+		return nil
+	}
+	if op := rec.Operation; op != nil && op.Phase == PhaseCommitted && op.Kind == OpKindUpgrade && op.To == rec.Current.Version {
+		return &launcherchan.UpgradeAudit{
+			OperationID:       op.ID,
+			RequestID:         op.RequestID,
+			From:              op.From,
+			To:                op.To,
+			VarlatchSHA256:    rec.Current.Binaries.Varlatch,
+			VarlatchdSHA256:   rec.Current.Binaries.Varlatchd,
+			ReleaseJSONSHA256: rec.Current.Binaries.ReleaseJSON,
+			SumsSHA256:        rec.Current.SumsSHA256,
+			SnapshotArchiveID: op.SnapshotArchiveID,
+			SnapshotSHA256:    op.SnapshotSHA256,
+			StartedAt:         op.StartedAt,
+			FinishedAt:        op.PhaseStartedAt,
+		}
+	}
+	if rec.Operation == nil && rec.LastOperation != nil && rec.LastOperation.Outcome == "committed" &&
+		rec.LastOperation.Kind == OpKindUpgrade && rec.LastOperation.To == rec.Current.Version {
+		lo := rec.LastOperation
+		return &launcherchan.UpgradeAudit{
+			OperationID:       lo.ID,
+			RequestID:         lo.RequestID,
+			From:              lo.From,
+			To:                lo.To,
+			VarlatchSHA256:    rec.Current.Binaries.Varlatch,
+			VarlatchdSHA256:   rec.Current.Binaries.Varlatchd,
+			ReleaseJSONSHA256: rec.Current.Binaries.ReleaseJSON,
+			SumsSHA256:        rec.Current.SumsSHA256,
+			SnapshotArchiveID: lo.SnapshotArchiveID,
+			SnapshotSHA256:    lo.SnapshotSHA256,
+			StartedAt:         lo.StartedAt,
+			FinishedAt:        lo.FinishedAt,
+		}
+	}
+	return nil
+}
+
 // StartUpgradeRequest describes a validated upgrade trigger (from dev-op in L2b,
-// or from a claimed request in L3).
+// or from a claimed request in L3a).
 type StartUpgradeRequest struct {
-	OperationID   string // optional; generated if empty
-	RequestID     string
-	RequestSHA256 string
-	ReleaseDir    string // directory containing release files (inside RuntimeDir in L2b)
+	OperationID     string // optional; generated if empty
+	RequestID       string
+	RequestSHA256   string
+	ReleaseDir      string // directory containing release files (inside RuntimeDir)
+	ExpectedVersion string // when non-empty, verified manifest.Version must match
+	Claimed         bool   // true for staged requests from upgrade-request/request.json
+	ReleaseBytes    int64  // pre-measured release bytes for pre-verified space check
 }
 
 // StartRollbackRequest describes a fast-path rollback trigger.
 type StartRollbackRequest struct {
-	OperationID   string // optional; generated if empty
-	RequestID     string
-	RequestSHA256 string
+	OperationID     string // optional; generated if empty
+	RequestID       string
+	RequestSHA256   string
+	ExpectedVersion string // optional; when non-empty must match rec.Previous.Version
+	Claimed         bool   // true for staged requests from upgrade-request/request.json
+}
+
+// RunClaimedRequest inspects <dataDir>/upgrade-request/request.json under the
+// exclusive operation lock, claims a fresh request into claims/<id>/, and runs
+// either a bounded forward upgrade or a fast-path rollback (ADR-0076 Decision 6
+// steps 4-11). Returns errNoPendingRequest or errRequestAlreadySeen when there
+// is nothing new to process.
+func (m *opMachine) RunClaimedRequest(ctx context.Context, currentChild childHandle) (childHandle, *Record, error) {
+	opLock, err := acquireExclusiveOpLock(m.paths.RuntimeDir)
+	if err != nil {
+		return currentChild, nil, fmt.Errorf("taking exclusive operation lock: %w", err)
+	}
+	var unlockOnce sync.Once
+	unlockOp := func() {
+		unlockOnce.Do(func() { _ = opLock.Close() })
+	}
+	m.unlockOp = unlockOp
+	defer func() {
+		m.unlockOp = nil
+		unlockOp()
+	}()
+
+	if m.finalizationPending {
+		rec, _ := readRecord(m.paths.RuntimeDir, m.paths.LauncherVersion)
+		return currentChild, rec, errors.New("operation is already active (finalization pending)")
+	}
+	if !m.recordConfirmedDurable {
+		if err := m.ensureRecordDurable(); err != nil {
+			return currentChild, nil, err
+		}
+	}
+	rec, recErr := readRecord(m.paths.RuntimeDir, m.paths.LauncherVersion)
+	if recErr != nil {
+		return currentChild, nil, fmt.Errorf("reading record: %w", recErr)
+	}
+	if rec == nil || rec.Current == nil {
+		return currentChild, nil, errors.New("no adopted record in runtime volume")
+	}
+	if rec.Operation != nil {
+		return currentChild, rec, fmt.Errorf("operation %s is already active (phase %s)", rec.Operation.ID, rec.Operation.Phase)
+	}
+
+	claimed, refusal, err := claimStagedRequest(m.paths, m.dataDir, rec, m.now())
+	if err != nil {
+		return currentChild, rec, err
+	}
+	if refusal != nil {
+		return m.recordPreClaimRefusal(ctx, currentChild, rec, refusal)
+	}
+
+	opID, err := generateOpID()
+	if err != nil {
+		return currentChild, rec, fmt.Errorf("generating operation id: %w", err)
+	}
+	if claimed.Req.Kind == "rollback" {
+		return m.runRollbackLocked(ctx, currentChild, rec, StartRollbackRequest{
+			OperationID:     opID,
+			RequestID:       claimed.Req.ID,
+			RequestSHA256:   claimed.RequestSHA256,
+			ExpectedVersion: claimed.Req.Version,
+			Claimed:         true,
+		})
+	}
+	return m.runUpgradeLocked(ctx, currentChild, rec, StartUpgradeRequest{
+		OperationID:     opID,
+		RequestID:       claimed.Req.ID,
+		RequestSHA256:   claimed.RequestSHA256,
+		ReleaseDir:      claimed.ClaimRelDir,
+		ExpectedVersion: claimed.Req.Version,
+		Claimed:         true,
+		ReleaseBytes:    claimed.ReleaseBytes,
+	})
+}
+
+func (m *opMachine) recordPreClaimRefusal(ctx context.Context, currentChild childHandle, rec *Record, refusal *claimRefusal) (childHandle, *Record, error) {
+	now := m.nowRFC3339()
+	opID, _ := generateOpID()
+	kind := refusal.Kind
+	if kind == "" {
+		kind = OpKindUpgrade
+	}
+	co := CompletedOperation{
+		ID:            opID,
+		Kind:          kind,
+		RequestID:     refusal.RequestID,
+		RequestSHA256: refusal.RequestSHA256,
+		From:          rec.Current.Version,
+		To:            refusal.To,
+		Outcome:       refusal.Outcome,
+		Reason:        refusal.Reason,
+		StartedAt:     now,
+		FinishedAt:    now,
+	}
+	if refusal.RequestID != "" || refusal.RequestSHA256 != "" {
+		updated := cloneRecord(rec)
+		recordCompletedOperation(updated, co)
+		if werr := m.writeRecord(updated); werr != nil {
+			if isDurabilityError(werr) {
+				return m.handleUncertainRecordWrite(ctx, rec, currentChild, werr)
+			}
+			m.log.Warn("could not record pre-claim refusal", "requestId", refusal.RequestID, "error", werr)
+		} else {
+			rec = updated
+		}
+		pruneRuntimeRetention(m.paths.RuntimeDir, rec, m.seedVersion, m.now())
+	}
+	if m.health != nil {
+		m.health.SetOperation(nil, rec)
+		m.health.Update(func(r *HealthReport) {
+			r.LastOperation = summarizeLastOperation(&co)
+		})
+	}
+	return currentChild, rec, refusal
 }
 
 // RunUpgrade executes ADR-0076 Decision 6 steps 4-11 for a bounded forward
@@ -755,7 +922,11 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	if rec.Operation != nil {
 		return currentChild, rec, fmt.Errorf("operation %s is already active (phase %s)", rec.Operation.ID, rec.Operation.Phase)
 	}
+	return m.runUpgradeLocked(ctx, currentChild, rec, req)
+}
 
+func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHandle, rec *Record, req StartUpgradeRequest) (childHandle, *Record, error) {
+	var err error
 	opID := req.OperationID
 	if opID == "" {
 		opID, err = generateOpID()
@@ -770,16 +941,20 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 		return currentChild, rec, fmt.Errorf("request %s has already been processed", req.RequestID)
 	}
 
-	// Verify the target release directory through a runtime-relative openat2
-	// directory fd before recording claim (role must be RoleRelease / SHA256SUMS,
-	// never SEED-SHA256SUMS).
-	targetVer, err := verifyStagedReleaseDir(m.paths, req.ReleaseDir, "")
-	if err != nil {
-		return currentChild, rec, fmt.Errorf("verifying target release: %w", err)
+	var targetVer *verifiedSeed
+	toVersion := req.ExpectedVersion
+	if !req.Claimed {
+		// Dev-op / direct trigger path: verify target dir before PhaseClaimed
+		// to discover its version (role must be RoleRelease / SHA256SUMS).
+		targetVer, err = verifyStagedReleaseDir(m.paths, req.ReleaseDir, "")
+		if err != nil {
+			return currentChild, rec, fmt.Errorf("verifying target release: %w", err)
+		}
+		defer targetVer.Close()
+		toVersion = targetVer.version
 	}
-	defer targetVer.Close()
 
-	// Record PhaseClaimed.
+	// Record PhaseClaimed (ADR-0076 Decision 6 step 4).
 	now := m.nowRFC3339()
 	op := &Operation{
 		ID:              opID,
@@ -787,9 +962,10 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 		RequestID:       req.RequestID,
 		RequestSHA256:   req.RequestSHA256,
 		From:            rec.Current.Version,
-		To:              targetVer.version,
+		To:              toVersion,
 		Class:           OpClassBounded,
 		EngineJournalID: opID,
+		DevTrigger:      !req.Claimed,
 		Phase:           PhaseClaimed,
 		StartedAt:       now,
 		PhaseStartedAt:  now,
@@ -811,11 +987,11 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 		return nil, rec, errOpInterrupted
 	}
 
-	// Helper for clean refusal BEFORE PhaseStopping: nothing was stopped,
-	// currentChild keeps serving, clear rec.Operation. If ctx was cancelled
-	// (SIGTERM during preflight), stop the child and exit instead of continuing
-	// to serve (S9).
-	refuseBeforeStop := func(cause error) (childHandle, *Record, error) {
+	// Helper for clean refusal or cancellation BEFORE PhaseStopping: nothing
+	// was stopped, currentChild keeps serving, clear rec.Operation. If ctx was
+	// cancelled (SIGTERM during preflight), stop the child and exit instead of
+	// continuing to serve (S9).
+	endBeforeStop := func(outcome string, cause error) (childHandle, *Record, error) {
 		if ctx.Err() != nil {
 			m.markInterrupted(rec, currentChild)
 			return nil, rec, errOpInterrupted
@@ -828,8 +1004,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 			RequestSHA256: op.RequestSHA256,
 			From:          op.From,
 			To:            op.To,
-			Outcome:       "refused",
+			Outcome:       outcome,
 			Reason:        cause.Error(),
+			StartedAt:     op.StartedAt,
 			FinishedAt:    m.nowRFC3339(),
 		})
 		cleared.Operation = nil
@@ -837,8 +1014,9 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 			if isDurabilityError(werr) {
 				return m.handleUncertainRecordWrite(ctx, rec, currentChild, werr)
 			}
-			m.log.Warn("could not clear refused pre-stopping operation in record", "id", op.ID, "error", werr)
+			m.log.Warn("could not clear pre-stopping operation in record", "id", op.ID, "outcome", outcome, "error", werr)
 		}
+		pruneRuntimeRetention(m.paths.RuntimeDir, cleared, m.seedVersion, m.now())
 		if m.health != nil {
 			m.health.SetOperation(nil, cleared)
 			m.health.Update(func(r *HealthReport) {
@@ -848,35 +1026,42 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 		}
 		return currentChild, cleared, cause
 	}
+	refuseBeforeStop := func(cause error) (childHandle, *Record, error) {
+		return endBeforeStop("refused", cause)
+	}
+	checkCancelled := func() (bool, childHandle, *Record, error) {
+		if req.Claimed && checkCancelMarkerHostile(m.dataDir, op.RequestID) {
+			c, r, e := endBeforeStop("cancelled", fmt.Errorf("%w (request %s)", errRequestCancelled, op.RequestID))
+			return true, c, r, e
+		}
+		return false, nil, nil, nil
+	}
+
+	if cancelled, c, r, e := checkCancelled(); cancelled {
+		return c, r, e
+	}
 
 	// --- Step 5: Verify and classify (while `from` still serves) ---
 	if ctx.Err() != nil {
 		m.markInterrupted(rec, currentChild)
 		return nil, rec, errOpInterrupted
 	}
+	if req.Claimed {
+		// Verify claimed copy strictly against the launcher's own trust root
+		// (runtime/trust/ if present, else built-in root; never a
+		// trusted_root.json planted in claims/).
+		targetVer, err = verifyClaimedReleaseDir(m.paths, req.ReleaseDir, req.ExpectedVersion)
+		if err != nil {
+			return refuseBeforeStop(fmt.Errorf("verifying claimed release: %w", err))
+		}
+		defer targetVer.Close()
+	}
 	if err := m.validateUpgradePreStop(ctx, rec, targetVer); err != nil {
 		return refuseBeforeStop(err)
 	}
 
-	// Publish verified release into releases/<version>/ directly from the
-	// already-verified open binary fds (never re-opening a staged pathname).
-	published, err := publishReleaseToRuntime(m.paths, req.ReleaseDir, targetVer)
-	if err != nil {
-		return refuseBeforeStop(fmt.Errorf("publishing target release: %w", err))
-	}
-
-	// Ask target binary for its schema version and verify it matches its signed
-	// release.json (ADR-0076 Decision 6 step 5).
-	targetSchemaSt, err := m.engine.SchemaStatus(ctx, published, rec.Floor)
-	if err != nil {
-		return refuseBeforeStop(fmt.Errorf("querying target binary schema status: %w", err))
-	}
-	if targetSchemaSt.Binary.SchemaVersion != targetVer.manifest.SchemaVersion {
-		return refuseBeforeStop(fmt.Errorf("target binary reports schema %d, but signed release.json declares %d",
-			targetSchemaSt.Binary.SchemaVersion, targetVer.manifest.SchemaVersion))
-	}
-
-	// Re-check gates under exclusive lock before stopping.
+	// Re-check gates and installed schema/KEK/forward classification under
+	// exclusive lock BEFORE publishing or stopping.
 	if err := m.engine.CheckGates(m.now()); err != nil {
 		return refuseBeforeStop(fmt.Errorf("pre-stop gate check failed: %w", err))
 	}
@@ -903,9 +1088,53 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	} else if ends {
 		return refuseBeforeStop(fmt.Errorf("upgrade %s -> %s ends an open migration rollback window (irreversible)", rec.Current.Version, targetVer.version))
 	}
+
+	// Space check BEFORE publishing and BEFORE PhaseVerified (ADR-0076 "Space"):
+	// runtime volume needs release + snapshot copy; data volume needs 2× DB + 64 MiB.
+	sizeRes, err := m.engine.RunDataOp(ctx, rec.Current, rec.Floor, dataOpRequest{Op: "size", DataDir: m.paths.DataDir})
+	if err != nil {
+		return refuseBeforeStop(fmt.Errorf("measuring database size before verify: %w", err))
+	}
+	releaseBytes := req.ReleaseBytes
+	if releaseBytes <= 0 {
+		releaseBytes = targetVer.totalBytes
+	}
+	if err := m.engine.CheckSpace(sizeRes.Bytes, releaseBytes); err != nil {
+		return refuseBeforeStop(err)
+	}
+	if cancelled, c, r, e := checkCancelled(); cancelled {
+		return c, r, e
+	}
+
+	// Publish verified release into releases/<version>/ directly from the
+	// already-verified open binary fds (never re-opening a staged pathname).
+	published, err := publishReleaseToRuntime(m.paths, req.ReleaseDir, targetVer)
+	if err != nil {
+		return refuseBeforeStop(fmt.Errorf("publishing target release: %w", err))
+	}
+	if err := m.maybeCrash("published"); err != nil {
+		return currentChild, rec, err
+	}
+
+	// Ask target binary for its schema version and verify it matches its signed
+	// release.json (ADR-0076 Decision 6 step 5). On mismatch/error, remove the
+	// unpublished release directory before refusing.
+	targetSchemaSt, err := m.engine.SchemaStatus(ctx, published, rec.Floor)
+	if err != nil {
+		_ = os.RemoveAll(filepath.Join(m.paths.RuntimeDir, "releases", published.Version))
+		return refuseBeforeStop(fmt.Errorf("querying target binary schema status: %w", err))
+	}
+	if targetSchemaSt.Binary.SchemaVersion != targetVer.manifest.SchemaVersion {
+		_ = os.RemoveAll(filepath.Join(m.paths.RuntimeDir, "releases", published.Version))
+		return refuseBeforeStop(fmt.Errorf("target binary reports schema %d, but signed release.json declares %d",
+			targetSchemaSt.Binary.SchemaVersion, targetVer.manifest.SchemaVersion))
+	}
 	if ctx.Err() != nil {
 		m.markInterrupted(rec, currentChild)
 		return nil, rec, errOpInterrupted
+	}
+	if cancelled, c, r, e := checkCancelled(); cancelled {
+		return c, r, e
 	}
 
 	// Record PhaseVerified with published target metadata.
@@ -927,6 +1156,25 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 	if err := m.maybeDelay(ctx, PhaseVerified); err != nil {
 		m.markInterrupted(rec, currentChild)
 		return nil, rec, errOpInterrupted
+	}
+	if cancelled, c, r, e := checkCancelled(); cancelled {
+		return c, r, e
+	}
+
+	// --- Step 6: Pre-flight backup (while varlatchd still serves) ---
+	// Runs only for real claimed requests (!DevTrigger). Result is treated as
+	// the server's word only; failures end the upgrade before any downtime.
+	if req.Claimed {
+		if err := m.engine.PreFlightBackup(ctx, rec.Current, rec.Floor); err != nil {
+			return refuseBeforeStop(err)
+		}
+		if ctx.Err() != nil {
+			m.markInterrupted(rec, currentChild)
+			return nil, rec, errOpInterrupted
+		}
+		if cancelled, c, r, e := checkCancelled(); cancelled {
+			return c, r, e
+		}
 	}
 
 	// --- Step 7: Stop ---
@@ -1004,8 +1252,13 @@ func (m *opMachine) RunUpgrade(ctx context.Context, currentChild childHandle, re
 		}
 		return child, urec, errors.New("snapshotter not configured")
 	}
-	snap, err := m.snapshotter.TakeSnapshot(ctx, rec.Current, rec.Floor, rec.Operation)
+	snap, err := m.snapshotter.TakeSnapshot(ctx, rec.Current, rec.Floor, rec.Operation, func() error {
+		return m.maybeCrash("snapshot-copied")
+	})
 	if err != nil {
+		if errors.Is(err, errSimulatedCrash) {
+			return nil, rec, err
+		}
 		if ctx.Err() != nil {
 			m.markInterrupted(rec, nil)
 			return nil, rec, errOpInterrupted
@@ -1333,19 +1586,11 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 	if rec.Operation != nil {
 		return currentChild, rec, fmt.Errorf("operation %s is already active (phase %s)", rec.Operation.ID, rec.Operation.Phase)
 	}
-	if rec.Previous == nil {
-		return currentChild, rec, m.rollbackRefusalWithSnapshot(rec, "no previous release is recorded")
-	}
-	prev := rec.Previous
+	return m.runRollbackLocked(ctx, currentChild, rec, req)
+}
 
-	// Enforce floor on previous (Decision 3: never run below floor, not as previous).
-	if cmp, ok := release.CompareVersions(prev.Version, rec.Floor); !ok || cmp < 0 {
-		return currentChild, rec, m.rollbackRefusalWithSnapshot(rec, fmt.Sprintf("previous release %s is below floor %s", prev.Version, rec.Floor))
-	}
-	if hasUndone(rec, prev.Version) {
-		return currentChild, rec, fmt.Errorf("previous release %s is in undone; run `launcher clear-undone %s` first", prev.Version, prev.Version)
-	}
-
+func (m *opMachine) runRollbackLocked(ctx context.Context, currentChild childHandle, rec *Record, req StartRollbackRequest) (childHandle, *Record, error) {
+	var err error
 	opID := req.OperationID
 	if opID == "" {
 		opID, err = generateOpID()
@@ -1360,17 +1605,150 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 		return currentChild, rec, fmt.Errorf("request %s has already been processed", req.RequestID)
 	}
 
+	refuseRollbackPreClaim := func(cause error) (childHandle, *Record, error) {
+		if !req.Claimed {
+			return currentChild, rec, cause
+		}
+		now := m.nowRFC3339()
+		co := CompletedOperation{
+			ID:            opID,
+			Kind:          OpKindRollback,
+			RequestID:     req.RequestID,
+			RequestSHA256: req.RequestSHA256,
+			From:          rec.Current.Version,
+			To:            req.ExpectedVersion,
+			Outcome:       "refused",
+			Reason:        cause.Error(),
+			StartedAt:     now,
+			FinishedAt:    now,
+		}
+		updated := cloneRecord(rec)
+		recordCompletedOperation(updated, co)
+		if werr := m.writeRecord(updated); werr != nil {
+			if isDurabilityError(werr) {
+				return m.handleUncertainRecordWrite(ctx, rec, currentChild, werr)
+			}
+			m.log.Warn("could not record refused rollback request", "id", opID, "error", werr)
+		} else {
+			rec = updated
+		}
+		pruneRuntimeRetention(m.paths.RuntimeDir, rec, m.seedVersion, m.now())
+		if m.health != nil {
+			m.health.SetOperation(nil, rec)
+		}
+		return currentChild, rec, cause
+	}
+
+	if rec.Previous == nil {
+		return refuseRollbackPreClaim(m.rollbackRefusalWithSnapshot(rec, "no previous release is recorded"))
+	}
+	prev := rec.Previous
+	if req.ExpectedVersion != "" && req.ExpectedVersion != prev.Version {
+		return refuseRollbackPreClaim(m.rollbackRefusalWithSnapshot(rec, fmt.Sprintf("requested rollback version %s does not match recorded previous %s", req.ExpectedVersion, prev.Version)))
+	}
+
+	now := m.nowRFC3339()
+	if req.Claimed {
+		op := &Operation{
+			ID:              opID,
+			Kind:            OpKindRollback,
+			RequestID:       req.RequestID,
+			RequestSHA256:   req.RequestSHA256,
+			From:            rec.Current.Version,
+			To:              prev.Version,
+			Class:           OpClassBounded,
+			EngineJournalID: opID,
+			Phase:           PhaseClaimed,
+			StartedAt:       now,
+			PhaseStartedAt:  now,
+		}
+		next := cloneRecord(rec)
+		next.Operation = op
+		if err := m.writeRecord(next); err != nil {
+			if isDurabilityError(err) {
+				return m.handleUncertainRecordWrite(ctx, rec, currentChild, err)
+			}
+			return currentChild, rec, fmt.Errorf("recording claimed rollback: %w", err)
+		}
+		rec = next
+		if err := m.maybeCrash("claimed"); err != nil {
+			return currentChild, rec, err
+		}
+	}
+
+	endRollbackBeforeStop := func(outcome string, cause error) (childHandle, *Record, error) {
+		if ctx.Err() != nil {
+			m.markInterrupted(rec, currentChild)
+			return nil, rec, errOpInterrupted
+		}
+		if !req.Claimed {
+			return currentChild, rec, cause
+		}
+		cleared := cloneRecord(rec)
+		startedAt := now
+		if rec.Operation != nil && rec.Operation.StartedAt != "" {
+			startedAt = rec.Operation.StartedAt
+		}
+		recordCompletedOperation(cleared, CompletedOperation{
+			ID:            opID,
+			Kind:          OpKindRollback,
+			RequestID:     req.RequestID,
+			RequestSHA256: req.RequestSHA256,
+			From:          rec.Current.Version,
+			To:            prev.Version,
+			Outcome:       outcome,
+			Reason:        cause.Error(),
+			StartedAt:     startedAt,
+			FinishedAt:    m.nowRFC3339(),
+		})
+		cleared.Operation = nil
+		if werr := m.writeRecord(cleared); werr != nil {
+			if isDurabilityError(werr) {
+				return m.handleUncertainRecordWrite(ctx, rec, currentChild, werr)
+			}
+			m.log.Warn("could not clear pre-stopping rollback in record", "id", opID, "outcome", outcome, "error", werr)
+		}
+		pruneRuntimeRetention(m.paths.RuntimeDir, cleared, m.seedVersion, m.now())
+		if m.health != nil {
+			m.health.SetOperation(nil, cleared)
+			m.health.Update(func(r *HealthReport) {
+				r.State = "serving"
+				r.Healthy = true
+			})
+		}
+		return currentChild, cleared, cause
+	}
+	checkRollbackCancelled := func() (bool, childHandle, *Record, error) {
+		if req.Claimed && checkCancelMarkerHostile(m.dataDir, req.RequestID) {
+			c, r, e := endRollbackBeforeStop("cancelled", fmt.Errorf("%w (request %s)", errRequestCancelled, req.RequestID))
+			return true, c, r, e
+		}
+		return false, nil, nil, nil
+	}
+
+	if cancelled, c, r, e := checkRollbackCancelled(); cancelled {
+		return c, r, e
+	}
+
+	// Enforce floor on previous (Decision 3: never run below floor, not as previous).
+	if cmp, ok := release.CompareVersions(prev.Version, rec.Floor); !ok || cmp < 0 {
+		return endRollbackBeforeStop("refused", m.rollbackRefusalWithSnapshot(rec, fmt.Sprintf("previous release %s is below floor %s", prev.Version, rec.Floor)))
+	}
+	if hasUndone(rec, prev.Version) {
+		return endRollbackBeforeStop("refused", fmt.Errorf("previous release %s is in undone; run `launcher clear-undone %s` first", prev.Version, prev.Version))
+	}
+
 	// Verify both current and previous releases and check rollback-safety declaration.
 	curVer, err := verifyRecordedReleaseByMeta(m.paths, rec.Current, rec.Floor, "")
 	if err != nil {
-		return currentChild, rec, fmt.Errorf("verifying current release: %w", err)
+		return endRollbackBeforeStop("refused", fmt.Errorf("verifying current release: %w", err))
 	}
 	prevVer, err := verifyRecordedReleaseByMeta(m.paths, prev, rec.Floor, "")
 	if err != nil {
-		return currentChild, rec, m.rollbackRefusalWithSnapshot(rec, fmt.Sprintf("previous release %s failed verification: %v", prev.Version, err))
+		return endRollbackBeforeStop("refused", m.rollbackRefusalWithSnapshot(rec, fmt.Sprintf("previous release %s failed verification: %v", prev.Version, err)))
 	}
 	if !curVer.manifest.Declaration.DeclaredFor(prev.Version) {
-		return currentChild, rec, m.rollbackRefusalWithSnapshot(rec, fmt.Sprintf("%s's release.json does not declare itself rollback-safe for %s", rec.Current.Version, prev.Version))
+		return endRollbackBeforeStop("refused", m.rollbackRefusalWithSnapshot(rec, fmt.Sprintf("%s's release.json does not declare itself rollback-safe for %s", rec.Current.Version, prev.Version)))
 	}
 
 	// Pre-stop gates and schema/identity checks (Decision 8 / rollback.go).
@@ -1379,7 +1757,7 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 		return nil, rec, errOpInterrupted
 	}
 	if err := m.engine.CheckGates(m.now()); err != nil {
-		return currentChild, rec, fmt.Errorf("pre-stop gate check failed: %w", err)
+		return endRollbackBeforeStop("refused", fmt.Errorf("pre-stop gate check failed: %w", err))
 	}
 	prevSt, err := m.engine.SchemaStatus(ctx, prev, rec.Floor)
 	if err != nil {
@@ -1387,13 +1765,13 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 			m.markInterrupted(rec, currentChild)
 			return nil, rec, errOpInterrupted
 		}
-		return currentChild, rec, fmt.Errorf("checking previous release schema status: %w", err)
+		return endRollbackBeforeStop("refused", fmt.Errorf("checking previous release schema status: %w", err))
 	}
 	if prevSt.Database == nil || !prevSt.Opens {
-		return currentChild, rec, m.rollbackRefusalWithSnapshot(rec, fmt.Sprintf("previous release %s cannot open the database as it is", prev.Version))
+		return endRollbackBeforeStop("refused", m.rollbackRefusalWithSnapshot(rec, fmt.Sprintf("previous release %s cannot open the database as it is", prev.Version)))
 	}
 	if err := m.checkOpenKEKRotation(prevSt); err != nil {
-		return currentChild, rec, err
+		return endRollbackBeforeStop("refused", err)
 	}
 	preID, err := m.engine.SchemaIdentity(ctx, rec.Current, rec.Floor, filepath.Join(m.paths.DataDir, "varlatch.db"))
 	if err != nil {
@@ -1401,18 +1779,20 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 			m.markInterrupted(rec, currentChild)
 			return nil, rec, errOpInterrupted
 		}
-		return currentChild, rec, fmt.Errorf("checking database identity: %w", err)
+		return endRollbackBeforeStop("refused", fmt.Errorf("checking database identity: %w", err))
 	}
 	if err := m.checkIdentityGates(preID, prev.Version, rec.Current.Version); err != nil {
-		return currentChild, rec, err
+		return endRollbackBeforeStop("refused", err)
 	}
 	if ctx.Err() != nil {
 		m.markInterrupted(rec, currentChild)
 		return nil, rec, errOpInterrupted
 	}
+	if cancelled, c, r, e := checkRollbackCancelled(); cancelled {
+		return c, r, e
+	}
 
-	// Record claimed -> verified.
-	now := m.nowRFC3339()
+	// Record verified phase.
 	prevCopy := *prev
 	op := &Operation{
 		ID:              opID,
@@ -1425,9 +1805,10 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 		ToSchemaVersion: prevVer.manifest.SchemaVersion,
 		Class:           OpClassBounded,
 		EngineJournalID: opID,
+		DevTrigger:      !req.Claimed,
 		Phase:           PhaseVerified,
 		StartedAt:       now,
-		PhaseStartedAt:  now,
+		PhaseStartedAt:  m.nowRFC3339(),
 	}
 	next := cloneRecord(rec)
 	next.Operation = op
@@ -1435,11 +1816,14 @@ func (m *opMachine) RunRollback(ctx context.Context, currentChild childHandle, r
 		if isDurabilityError(err) {
 			return m.handleUncertainRecordWrite(ctx, rec, currentChild, err)
 		}
-		return currentChild, rec, fmt.Errorf("recording rollback operation: %w", err)
+		return endRollbackBeforeStop("refused", fmt.Errorf("recording rollback operation: %w", err))
 	}
 	rec = next
 	if err := m.maybeCrash("verified"); err != nil {
 		return currentChild, rec, err
+	}
+	if cancelled, c, r, e := checkRollbackCancelled(); cancelled {
+		return c, r, e
 	}
 
 	// --- Step 7: Stop ---
@@ -1606,11 +1990,19 @@ func (m *opMachine) validateUpgradePreStop(ctx context.Context, rec *Record, tar
 	if cmp, ok := release.CompareVersions(target.version, rec.Floor); !ok || cmp < 0 {
 		return fmt.Errorf("target %s is below floor %s", target.version, rec.Floor)
 	}
+	if err := checkMinimumLauncher(target.minimumLauncher, m.paths.LauncherVersion); err != nil {
+		return err
+	}
 	if hasUndone(rec, target.version) {
 		return fmt.Errorf("target %s was previously undone; clear it with `launcher clear-undone %s` or upgrade to a newer release", target.version, target.version)
 	}
 	if !target.manifest.Declaration.DeclaredFor(rec.Current.Version) {
 		return fmt.Errorf("target %s does not declare itself rollback-safe for %s (irreversible steps require ADR-0076 L4 approval)", target.version, rec.Current.Version)
+	}
+	if rec.Operation != nil && rec.Operation.ToSecurityFloor != "" {
+		if cmp, ok := release.CompareVersions(rec.Operation.ToSecurityFloor, rec.Current.Version); ok && cmp > 0 {
+			return fmt.Errorf("target %s raises securityFloor to %s above current %s (irreversible steps require ADR-0076 L4 approval)", target.version, rec.Operation.ToSecurityFloor, rec.Current.Version)
+		}
 	}
 	return nil
 }
@@ -1648,11 +2040,24 @@ func (m *opMachine) offlineUpgradeRecheck(ctx context.Context, rec *Record, targ
 	} else if ends {
 		return errors.New("upgrade ends an open migration rollback window")
 	}
+	// Capture the installation id offline so Step 8b's `admin backup restore
+	// --check` proves the snapshot belongs to this exact installation.
+	if rec.Operation != nil && !rec.Operation.DevTrigger {
+		idRep, idErr := m.engine.SchemaIdentity(ctx, rec.Current, rec.Floor, filepath.Join(m.paths.DataDir, "varlatch.db"))
+		if idErr != nil {
+			return fmt.Errorf("reading offline database identity: %w", idErr)
+		}
+		if idRep.Installation == "" {
+			return errors.New("offline database identity returned empty installation id")
+		}
+		rec.Operation.InstallationID = idRep.Installation
+	}
 	sizeRes, err := m.engine.RunDataOp(ctx, rec.Current, rec.Floor, dataOpRequest{Op: "size", DataDir: m.paths.DataDir})
 	if err != nil {
 		return fmt.Errorf("measuring database size: %w", err)
 	}
-	if err := m.engine.CheckSpace(sizeRes.Bytes); err != nil {
+	// Release is already published; runtime volume still needs room for the snapshot copy.
+	if err := m.engine.CheckSpace(sizeRes.Bytes, 0); err != nil {
 		return err
 	}
 	return nil
@@ -1844,7 +2249,7 @@ func (m *opMachine) finishCommitted(ctx context.Context, rec *Record, child chil
 		readyRep = &rep
 	}
 
-	if err := child.Open(); err != nil {
+	if err := child.Open(upgradeAuditFromRecord(rec)); err != nil {
 		child.Stop(m.paths.StopGrace)
 		return nil, rec, fmt.Errorf("%w: sending open to committed release %s: %v", errNoChild, rec.Current.Version, err)
 	}
@@ -1871,6 +2276,7 @@ func (m *opMachine) finishCommitted(ctx context.Context, rec *Record, child chil
 		Outcome:           "committed",
 		SnapshotArchiveID: op.SnapshotArchiveID,
 		SnapshotSHA256:    op.SnapshotSHA256,
+		StartedAt:         op.StartedAt,
 		FinishedAt:        m.nowRFC3339(),
 	})
 	finished.Operation = nil
@@ -1985,6 +2391,7 @@ func (m *opMachine) RetryFinalization(ctx context.Context, child childHandle, re
 		Outcome:           "committed",
 		SnapshotArchiveID: op.SnapshotArchiveID,
 		SnapshotSHA256:    op.SnapshotSHA256,
+		StartedAt:         op.StartedAt,
 		FinishedAt:        m.nowRFC3339(),
 	})
 	finished.Operation = nil
@@ -2198,6 +2605,7 @@ func (m *opMachine) undoOperation(ctx context.Context, rec *Record, runningChild
 		Reason:            op.UndoReason,
 		SnapshotArchiveID: op.SnapshotArchiveID,
 		SnapshotSHA256:    op.SnapshotSHA256,
+		StartedAt:         op.StartedAt,
 		FinishedAt:        m.nowRFC3339(),
 	})
 	doneRec.Operation = nil
@@ -2211,7 +2619,7 @@ func (m *opMachine) undoOperation(ctx context.Context, rec *Record, runningChild
 	rec = doneRec
 
 	// Step 5: Open `from` and now clean `upgrades/<id>/` (safe since record says undo is complete).
-	if err := fromChild.Open(); err != nil {
+	if err := fromChild.Open(nil); err != nil {
 		fromChild.Stop(m.paths.StopGrace)
 		// S3: undo record is durably complete; keep it, update health to
 		// not-serving, and return errNoChild so the supervisor exits cleanly
