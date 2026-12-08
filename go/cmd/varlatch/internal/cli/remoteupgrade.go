@@ -26,7 +26,14 @@ import (
 
 var (
 	remoteUpgradePollInterval = time.Second
-	remoteUpgradeTimeout      = 15 * time.Minute
+	// remoteUpgradeTimeout bounds asking for and filing the request,
+	// passkey approval included (an approval is valid for 10 minutes).
+	remoteUpgradeTimeout = 15 * time.Minute
+	// remoteUpgradeWaitTimeout bounds waiting for the launcher after the
+	// request is filed. It starts at filing and outlasts the launcher's own
+	// budgets (pre-flight backup, data steps up to 15 minutes, held start),
+	// as the host upgrade's 30 minutes do.
+	remoteUpgradeWaitTimeout  = 30 * time.Minute
 	remoteUpgradeNewRequestID = func() (string, error) {
 		const alphabet = "abcdefghijklmnopqrstuvwxyz234567"
 		var b [26]byte
@@ -219,7 +226,9 @@ func (r *Run) upgradeRemote(opts remoteUpgradeOptions) error {
 		Env:              r.Env,
 	})
 
-	return r.waitRemoteUpgrade(ctx, poller, kind, reqID, targetVersion, filed, opts.JSON)
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), remoteUpgradeWaitTimeout)
+	defer waitCancel()
+	return r.waitRemoteUpgrade(waitCtx, poller, kind, reqID, targetVersion, filed, opts.JSON)
 }
 
 func (r *Run) waitRemoteUpgrade(ctx context.Context, poller *apiclient.Client, kind, reqID, targetVersion string, current any, asJSON bool) error {
@@ -276,7 +285,7 @@ func (r *Run) waitRemoteUpgrade(ctx context.Context, poller *apiclient.Client, k
 				_ = r.warn("Stopped waiting (request " + reqID + " remains on the server).")
 				return ExitWith(ExitInterrupted)
 			default:
-				return Fail("varlatch upgrade --remote: timed out waiting for request "+reqID+" to finish.", ExitTempfail)
+				return Fail("varlatch upgrade --remote: stopped waiting for request "+reqID+" after "+remoteUpgradeWaitTimeout.String()+"; it may still be running on the server (see the Release tab, or run varlatch upgrade --remote again to follow it).", ExitTempfail)
 			}
 		case <-time.After(remoteUpgradePollInterval):
 		}
