@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -343,5 +344,128 @@ func TestLauncherChannelHoldGatesServeCLIAndPublicTLS(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("varlatchd did not exit after channel stop")
+	}
+}
+
+// TestLauncherChannelRecordsUpgradedAuditEvent verifies ADR-0076 Decision 6
+// step 10: after commit, TypeOpen carrying launcher-authoritative UpgradeAudit
+// facts from runtime/record.json causes the newly serving varlatchd to record
+// `installation.upgraded` with source "launcher", binary/release hashes,
+// archive id/hash, and operationId, idempotently across restarts, ignoring
+// forged files in the data volume.
+func TestLauncherChannelRecordsUpgradedAuditEvent(t *testing.T) {
+	shortDir, err := os.MkdirTemp("/tmp", "vl-lcaud-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortDir) })
+	t.Setenv("TMPDIR", shortDir)
+	in := newInstall(t, "backup_interval = off\n")
+
+	// Plant a forged launcher-status.json in the data volume claiming a
+	// completely different operationId and hashes; varlatchd must ignore it.
+	forgedStatus := `{"healthy":true,"state":"serving","launcherVersion":"0.1.0","mode":"managed","signed":true,"sandbox":{},"runtime":{},"child":{"state":"serving","healthy":true},"lastOperation":{"id":"forged-op","kind":"upgrade","from":"0.0.1","to":"` + buildinfo.Version + `","outcome":"committed","snapshotArchiveId":"forged-arc","snapshotSha256":"` + strings.Repeat("f", 64) + `"}}`
+	if err := os.WriteFile(filepath.Join(in.data, launcherchan.StatusFile), []byte(forgedStatus), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	auditPayload := &launcherchan.UpgradeAudit{
+		OperationID:       "0123456789abcdef",
+		RequestID:         "upr_" + strings.Repeat("a", 26),
+		From:              "0.60.0",
+		To:                buildinfo.Version,
+		VarlatchSHA256:    strings.Repeat("1", 64),
+		VarlatchdSHA256:   strings.Repeat("2", 64),
+		ReleaseJSONSHA256: strings.Repeat("3", 64),
+		SumsSHA256:        strings.Repeat("4", 64),
+		SnapshotArchiveID: "arc-trusted-1",
+		SnapshotSHA256:    strings.Repeat("5", 64),
+		StartedAt:         "2026-12-08T09:00:00Z",
+		FinishedAt:        "2026-12-08T09:00:12Z",
+	}
+
+	runOnce := func() {
+		launcherEnd, serverEnd := net.Pipe()
+		defer launcherEnd.Close()
+		defer serverEnd.Close()
+
+		r := &running{signals: make(chan os.Signal, 1), done: make(chan int, 1), exited: make(chan struct{}), stderr: &syncBuffer{}}
+		go func() {
+			defer close(r.exited)
+			r.done <- serve(Options{
+				ConfigPath: in.conf,
+				Stderr:     r.stderr,
+				Signals:    r.signals,
+			}, &hooks{launcherConn: serverEnd})
+		}()
+
+		_ = launcherEnd.SetDeadline(time.Now().Add(15 * time.Second))
+		msg, err := launcherchan.ReadMessage(launcherEnd)
+		if err != nil || msg.Type != launcherchan.TypeReady {
+			t.Fatalf("read ready: msg=%+v err=%v\nstderr:\n%s", msg, err, r.stderr.String())
+		}
+		if err := launcherchan.WriteMessage(launcherEnd, launcherchan.Message{
+			ProtocolVersion: launcherchan.ProtocolVersion,
+			Type:            launcherchan.TypeOpen,
+			UpgradeAudit:    auditPayload,
+		}); err != nil {
+			t.Fatalf("write open: %v", err)
+		}
+		// Give open handler time to write the audit event before stopping.
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+			if strings.Contains(r.stderr.String(), "recorded the launcher upgrade in the audit log") {
+				break
+			}
+			// On the second run it is idempotent and does not log again; wait briefly.
+			if len(upgradedEvents(t, in)) > 0 {
+				break
+			}
+		}
+		if err := launcherchan.WriteMessage(launcherEnd, launcherchan.Message{
+			ProtocolVersion: launcherchan.ProtocolVersion,
+			Type:            launcherchan.TypeStop,
+		}); err != nil {
+			t.Fatalf("write stop: %v", err)
+		}
+		if _, err := launcherchan.ReadMessage(launcherEnd); err != nil {
+			t.Fatalf("read stop ack: %v", err)
+		}
+		select {
+		case code := <-r.done:
+			if code != ExitOK {
+				t.Fatalf("exit code = %d, want %d\nstderr:\n%s", code, ExitOK, r.stderr.String())
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("varlatchd did not exit after channel stop")
+		}
+	}
+
+	// Run twice with the same operationId: audit event must be written exactly once.
+	runOnce()
+	runOnce()
+
+	events := upgradedEvents(t, in)
+	if len(events) != 1 {
+		t.Fatalf("got %d installation.upgraded events, want 1: %+v", len(events), events)
+	}
+	want := map[string]any{
+		"source":            "launcher",
+		"operationId":       auditPayload.OperationID,
+		"requestId":         auditPayload.RequestID,
+		"from":              auditPayload.From,
+		"to":                auditPayload.To,
+		"varlatchSha256":    auditPayload.VarlatchSHA256,
+		"varlatchdSha256":   auditPayload.VarlatchdSHA256,
+		"releaseJsonSha256": auditPayload.ReleaseJSONSHA256,
+		"sumsSha256":        auditPayload.SumsSHA256,
+		"snapshotArchiveId": auditPayload.SnapshotArchiveID,
+		"snapshotSha256":    auditPayload.SnapshotSHA256,
+		"startedAt":         auditPayload.StartedAt,
+		"finishedAt":        auditPayload.FinishedAt,
+	}
+	for k, v := range want {
+		if events[0][k] != v {
+			t.Errorf("audit event[%q] = %v, want %v", k, events[0][k], v)
+		}
 	}
 }

@@ -111,7 +111,9 @@ type Paths struct {
 	ChildStarter            childStarter
 	SyncRecordFile          func(path string) error
 	SyncRecordDir           func(dir string) error
+	FreeSpace               func(path string) (uint64, error)
 	DurabilityRetryInterval time.Duration
+	RequestRescanInterval   time.Duration
 	// ExitOnRefusal makes runServe return exitConfig immediately after
 	// recording a refusal instead of staying alive in waitRefused (tests).
 	ExitOnRefusal bool
@@ -210,6 +212,13 @@ func (p Paths) checkRuntime() launcherchan.RuntimeStatus {
 		return p.CheckRuntimeVolume(p.RuntimeDir, p.DataDir)
 	}
 	return checkRuntimeVolume(p.RuntimeDir, p.DataDir)
+}
+
+func (p Paths) freeSpace(path string) (uint64, error) {
+	if p.FreeSpace != nil {
+		return p.FreeSpace(path)
+	}
+	return freeSpaceBytes(path)
 }
 
 func (p Paths) sandboxPolicy(required bool) sandboxPolicy {

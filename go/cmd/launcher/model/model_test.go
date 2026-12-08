@@ -76,6 +76,21 @@ func TestCatchesRemovedFixes(t *testing.T) {
 			opts: Options{TrustRenameError: true},
 			want: "invariant (a) schema-match",
 		},
+		{
+			name: "L3a verify staging directly instead of runtime claim copy",
+			opts: Options{VerifyStagingDirectly: true},
+			want: "invariant (L3a-claim) no-tampered-publish",
+		},
+		{
+			name: "L3a skip byte-equal remote snapshot read-back",
+			opts: Options{SkipByteEqualReadBack: true},
+			want: "invariant (L3a-snapshot) byte-equal-readback",
+		},
+		{
+			name: "L3a allow cancel after stopping",
+			opts: Options{AllowCancelAfterStop: true},
+			want: "invariant (S3) no-nil-child",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -466,12 +466,13 @@ func runBackupCommand(ctx context.Context, env *hostEnv, sub string, rest []stri
 	}
 	res, err := env.backups.Run(ctx)
 	if runOpts.verifyRemote && err == nil {
-		// --verify-remote: the uploaded copy downloaded back and checked
-		// (varlatch migrate --finish's final archive, which it trusts only
-		// once its remote copy opens).
+		// --verify-remote: the uploaded copy downloaded back, checked
+		// byte-for-byte against the local archive SHA-256, and verified to
+		// restore (varlatch migrate --finish and ADR-0076 container upgrades).
 		vctx, stop := remoteCheckContext(ctx)
-		rres, verr := env.backups.VerifyRemoteWith(vctx, res.ArchiveID, readCreds)
+		rres, verr := env.backups.VerifyRemoteExact(vctx, res.ArchiveID, readCreds, res.SHA256)
 		stop()
+		res.RemoteSHA256 = rres.SHA256
 		if rres.Recorded && res.Delivery != nil {
 			v := rres.Verification
 			res.Delivery.RemoteVerification = &v
@@ -481,6 +482,8 @@ func runBackupCommand(ctx context.Context, env *hostEnv, sub string, rest []stri
 			err = fmt.Errorf("the archive %s's remote copy could not be verified: %w", res.ArchiveID, verr)
 		case !rres.Passed():
 			err = fmt.Errorf("the archive %s's remote copy failed its check (integrity %t, compatibility %t, Root KEK match %t)", res.ArchiveID, rres.Verification.Integrity, rres.Verification.Compatibility, rres.Verification.KeyMatch)
+		case res.SHA256 == "" || rres.SHA256 != res.SHA256:
+			err = fmt.Errorf("the archive %s's remote copy SHA-256 (%s) does not match the local copy (%s)", res.ArchiveID, rres.SHA256, res.SHA256)
 		}
 	}
 	if runOpts.asJSON {

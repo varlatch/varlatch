@@ -4,12 +4,9 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -153,6 +150,44 @@ func (e *realOpEngine) SchemaUpgradeCopy(ctx context.Context, target *RecordedRe
 	return up.To, nil
 }
 
+func (e *realOpEngine) CustodyStatus(ctx context.Context, rel *RecordedRelease, floor string) (custodyStatusReport, error) {
+	out, err := e.runVarlatchdAdmin(ctx, rel, floor, defaultAdminStepTimeout, "admin", "custody", "status")
+	if err != nil {
+		return custodyStatusReport{}, err
+	}
+	var st custodyStatusReport
+	if err := json.Unmarshal(out, &st); err != nil {
+		return custodyStatusReport{}, fmt.Errorf("parsing admin custody status: %w", err)
+	}
+	return st, nil
+}
+
+// PreFlightBackup executes ADR-0076 Decision 6 step 6 while varlatchd still
+// serves: checks the managed backup destination rules and custody attestations,
+// then runs `admin backup run --json --verify-remote` through the running
+// server's path so a broken destination ends the upgrade before any downtime.
+// The result is treated as the server's word only; the trusted offline snapshot
+// still runs in step 8 after the server stops.
+func (e *realOpEngine) PreFlightBackup(ctx context.Context, rel *RecordedRelease, floor string) error {
+	if _, err := validateManagedBackupDestinations(e.paths, e.confPath); err != nil {
+		return err
+	}
+	cust, err := e.CustodyStatus(ctx, rel, floor)
+	if err != nil {
+		return fmt.Errorf("checking custody attestations before backup: %w", err)
+	}
+	if err := checkCustodyAttestations(cust); err != nil {
+		return err
+	}
+	if _, err := e.runVarlatchdAdmin(ctx, rel, floor, defaultBackupTimeout, "admin", "backup", "run", "--json", "--verify-remote"); err != nil {
+		if isUploadOnlyRemoteError(err) {
+			return fmt.Errorf("pre-flight remote backup check refused (upload-only or hosted-only destination requires guided upgrade path): %w", err)
+		}
+		return fmt.Errorf("pre-flight backup check failed (before stopping server): %w", err)
+	}
+	return nil
+}
+
 type migrationJournalView struct {
 	Format      int    `json:"format"`
 	ID          string `json:"id"`
@@ -271,24 +306,28 @@ func (e *realOpEngine) CheckMigrationWindowEnded(targetEndsWindow bool, now time
 	return now.Sub(switched) <= migrationRollbackWindow, nil
 }
 
-func (e *realOpEngine) CheckSpace(dbBytes int64) error {
+func (e *realOpEngine) CheckSpace(dbBytes, releaseBytes int64) error {
 	if dbBytes < 0 {
 		dbBytes = 0
 	}
+	if releaseBytes < 0 {
+		releaseBytes = 0
+	}
 	needData := uint64(2*dbBytes) + dataSpaceMarginBytes
-	availData, err := freeSpaceBytes(e.paths.DataDir)
+	availData, err := e.paths.freeSpace(e.paths.DataDir)
 	if err != nil {
 		return fmt.Errorf("checking free space on data volume %s: %w", e.paths.DataDir, err)
 	}
 	if availData < needData {
 		return fmt.Errorf("insufficient free space on data volume %s: have %d bytes, need %d bytes (2× database + 64 MiB)", e.paths.DataDir, availData, needData)
 	}
-	availRT, err := freeSpaceBytes(e.paths.RuntimeDir)
+	needRT := uint64(releaseBytes) + uint64(dbBytes) + runtimeMinFreeBytes
+	availRT, err := e.paths.freeSpace(e.paths.RuntimeDir)
 	if err != nil {
 		return fmt.Errorf("checking free space on runtime volume %s: %w", e.paths.RuntimeDir, err)
 	}
-	if availRT < runtimeMinFreeBytes {
-		return fmt.Errorf("insufficient free space on runtime volume %s: have %d bytes, need at least %d bytes", e.paths.RuntimeDir, availRT, runtimeMinFreeBytes)
+	if availRT < needRT {
+		return fmt.Errorf("insufficient free space on runtime volume %s: have %d bytes, need %d bytes (release %d + snapshot %d + metadata headroom)", e.paths.RuntimeDir, availRT, needRT, releaseBytes, dbBytes)
 	}
 	return nil
 }
@@ -342,94 +381,6 @@ func (e *realOpEngine) BreakLiveHardLinks(journalID string) error {
 
 func (e *realOpEngine) KillAllOtherProcesses(childPID int) error {
 	return killAllOtherProcesses(e.paths, childPID)
-}
-
-// offlineBackupSnapshotter is L2b's Snapshotter implementation: it runs the
-// installed release's offline `varlatchd admin backup run --json` (without
-// `--verify-remote`), copies the resulting archive through hostile-path I/O
-// into <runtimeDir>/snapshots/<op.ID>/snapshot.vltbak (fsynced), and checks
-// that copy with `varlatchd admin backup restore --check --json`.
-type offlineBackupSnapshotter struct {
-	engine *realOpEngine
-}
-
-func (s *offlineBackupSnapshotter) TakeSnapshot(ctx context.Context, installed *RecordedRelease, floor string, op *Operation) (SnapshotResult, error) {
-	out, err := s.engine.runVarlatchdAdmin(ctx, installed, floor, defaultBackupTimeout, "admin", "backup", "run", "--json")
-	if err != nil {
-		return SnapshotResult{}, fmt.Errorf("offline admin backup run: %w", err)
-	}
-	var res struct {
-		Path      string `json:"path"`
-		ArchiveID string `json:"archiveId"`
-		CreatedAt string `json:"createdAt"`
-	}
-	if err := json.Unmarshal(out, &res); err != nil || res.Path == "" || res.ArchiveID == "" {
-		return SnapshotResult{}, errors.New("offline admin backup run did not return archive path and archiveId")
-	}
-
-	// Read archive relative to DataDir via hostile-path openat2 so symlinks
-	// inside the data volume can never lead the launcher elsewhere.
-	relArchive, err := filepath.Rel(s.engine.paths.DataDir, res.Path)
-	if err != nil || strings.HasPrefix(relArchive, "..") || filepath.IsAbs(relArchive) {
-		return SnapshotResult{}, fmt.Errorf("backup archive path %q is outside data directory %s", res.Path, s.engine.paths.DataDir)
-	}
-	in, err := s.engine.dataDir.openRegular(relArchive)
-	if err != nil {
-		return SnapshotResult{}, fmt.Errorf("opening backup archive %s: %w", relArchive, err)
-	}
-	defer in.Close()
-
-	snapsRoot := filepath.Join(s.engine.paths.RuntimeDir, "snapshots")
-	opSnapDir := filepath.Join(snapsRoot, op.ID)
-	if err := os.MkdirAll(opSnapDir, 0o700); err != nil {
-		return SnapshotResult{}, fmt.Errorf("creating snapshot directory %s: %w", opSnapDir, err)
-	}
-	keptPath := filepath.Join(opSnapDir, "snapshot.vltbak")
-	_ = os.Remove(keptPath)
-	outFile, err := os.OpenFile(keptPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o400)
-	if err != nil {
-		return SnapshotResult{}, fmt.Errorf("creating %s: %w", keptPath, err)
-	}
-	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(outFile, h), in); err != nil {
-		_ = outFile.Close()
-		_ = os.Remove(keptPath)
-		return SnapshotResult{}, fmt.Errorf("copying snapshot into runtime volume: %w", err)
-	}
-	if err := outFile.Sync(); err != nil {
-		_ = outFile.Close()
-		_ = os.Remove(keptPath)
-		return SnapshotResult{}, fmt.Errorf("syncing %s: %w", keptPath, err)
-	}
-	if err := outFile.Close(); err != nil {
-		_ = os.Remove(keptPath)
-		return SnapshotResult{}, fmt.Errorf("closing %s: %w", keptPath, err)
-	}
-	if err := fsyncDir(opSnapDir); err != nil {
-		return SnapshotResult{}, fmt.Errorf("syncing %s: %w", opSnapDir, err)
-	}
-	if err := fsyncDir(snapsRoot); err != nil {
-		return SnapshotResult{}, fmt.Errorf("syncing %s: %w", snapsRoot, err)
-	}
-	sum := hex.EncodeToString(h.Sum(nil))
-
-	// Check the runtime-volume copy with the installed verified varlatchd.
-	chkOut, err := s.engine.runVarlatchdAdmin(ctx, installed, floor, defaultBackupTimeout, "admin", "backup", "restore", "--check", "--json", "--in", keptPath)
-	if err != nil {
-		return SnapshotResult{}, fmt.Errorf("verifying snapshot copy with admin backup restore --check: %w", err)
-	}
-	var chk struct {
-		ArchiveID string `json:"archiveId"`
-	}
-	if err := json.Unmarshal(chkOut, &chk); err != nil || chk.ArchiveID != res.ArchiveID {
-		return SnapshotResult{}, fmt.Errorf("snapshot copy check archiveId=%q does not match backup archiveId=%q", chk.ArchiveID, res.ArchiveID)
-	}
-
-	return SnapshotResult{
-		ArchiveID: res.ArchiveID,
-		SHA256:    sum,
-		Note:      "offline local snapshot verified (L2b; remote verification is L3)",
-	}, nil
 }
 
 // realChildStarter starts verified, Landlocked varlatchd children using managedChild.

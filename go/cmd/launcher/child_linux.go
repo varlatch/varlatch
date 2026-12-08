@@ -305,12 +305,14 @@ func (mc *managedChild) WaitReady(ctx context.Context) (launcherchan.ReadyReport
 	}
 }
 
-// Open sends TypeOpen over the private channel and starts periodic health
-// polling in the background.
-func (mc *managedChild) Open() error {
+// Open sends TypeOpen over the private channel (optionally carrying
+// launcher-authoritative UpgradeAudit facts from runtime/record.json) and
+// starts periodic health polling in the background.
+func (mc *managedChild) Open(audit *launcherchan.UpgradeAudit) error {
 	if err := mc.writeMsg(launcherchan.Message{
 		ProtocolVersion: launcherchan.ProtocolVersion,
 		Type:            launcherchan.TypeOpen,
+		UpgradeAudit:    audit,
 	}, 5*time.Second); err != nil {
 		return &channelFailureError{reason: fmt.Sprintf("sending open over launcher channel: %v", err)}
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/keyenv"
+	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/lib/upgradejournal"
@@ -230,4 +231,61 @@ func noteUpgraded(ctx context.Context, w *write.Writer, configDir, dataDir, vers
 		return
 	}
 	noteJournal(ctx, w, j, dataDir, version, installation, log)
+}
+
+// recordLauncherUpgraded records `installation.upgraded` with source "launcher"
+// from the launcher-authoritative UpgradeAudit facts received over the private
+// channel on TypeOpen (ADR-0076 Decision 6 step 10). Nothing is read from the
+// data volume. Idempotent per operationId in the same write job.
+func recordLauncherUpgraded(ctx context.Context, w *write.Writer, a *launcherchan.UpgradeAudit, version, installation string) (bool, error) {
+	if a == nil || a.OperationID == "" || a.To != version || installation == "" {
+		return false, nil
+	}
+	recorded := false
+	err := w.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type = ? AND json_extract(metadata, '$.operationId') = ?`, UpgradedEvent, a.OperationID).Scan(&n); err != nil || n > 0 {
+			return err
+		}
+		orNil := func(s string) any {
+			if s == "" {
+				return nil
+			}
+			return s
+		}
+		meta := jsvalue.Object{
+			{Key: "source", Value: "launcher"},
+			{Key: "operationId", Value: a.OperationID},
+			{Key: "requestId", Value: orNil(a.RequestID)},
+			{Key: "from", Value: a.From},
+			{Key: "to", Value: a.To},
+			{Key: "varlatchSha256", Value: orNil(a.VarlatchSHA256)},
+			{Key: "varlatchdSha256", Value: orNil(a.VarlatchdSHA256)},
+			{Key: "releaseJsonSha256", Value: orNil(a.ReleaseJSONSHA256)},
+			{Key: "sumsSha256", Value: orNil(a.SumsSHA256)},
+			{Key: "snapshotArchiveId", Value: orNil(a.SnapshotArchiveID)},
+			{Key: "snapshotSha256", Value: orNil(a.SnapshotSHA256)},
+			{Key: "startedAt", Value: orNil(a.StartedAt)},
+			{Key: "finishedAt", Value: orNil(a.FinishedAt)},
+		}
+		if _, err := audit.Record(ctx, tx, audit.Event{Type: UpgradedEvent, Decision: audit.Info, Metadata: meta}); err != nil {
+			return err
+		}
+		recorded = true
+		return nil
+	})
+	return recorded, err
+}
+
+func noteLauncherUpgraded(ctx context.Context, w *write.Writer, a *launcherchan.UpgradeAudit, version, installation string, log *slog.Logger) {
+	if a == nil || w == nil {
+		return
+	}
+	recorded, err := recordLauncherUpgraded(ctx, w, a, version, installation)
+	switch {
+	case err != nil:
+		log.Warn("the launcher upgrade could not be recorded in the audit log; the next start records it", "event", UpgradedEvent, "operationId", a.OperationID, "error", err)
+	case recorded:
+		log.Info("recorded the launcher upgrade in the audit log", "event", UpgradedEvent, "from", a.From, "to", a.To, "operationId", a.OperationID)
+	}
 }

@@ -41,10 +41,13 @@ package backups
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -222,6 +225,8 @@ type Result struct {
 	ArchiveID    string               `json:"archiveId"`
 	Path         string               `json:"path"`
 	Bytes        int64                `json:"bytes"`
+	SHA256       string               `json:"sha256,omitempty"`
+	RemoteSHA256 string               `json:"remoteSha256,omitempty"`
 	CreatedAt    string               `json:"createdAt"`
 	Verification *backup.Verification `json:"verification"`
 	Capture      backup.CaptureStats  `json:"capture"`
@@ -475,7 +480,11 @@ func (s *Service) Run(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	res := Result{ArchiveID: id, Path: archive, Bytes: info.Size(), CreatedAt: createdAt, Verification: &verification, Capture: stats, Removed: []string{}, Snapshot: st}
+	archiveSHA, err := sha256File(staged)
+	if err != nil {
+		return Result{}, err
+	}
+	res := Result{ArchiveID: id, Path: archive, Bytes: info.Size(), SHA256: archiveSHA, CreatedAt: createdAt, Verification: &verification, Capture: stats, Removed: []string{}, Snapshot: st}
 	if !verification.Integrity || !verification.Compatibility || !verification.KeyMatch {
 		// Not published: the staged archive goes with the work directory.
 		res.Path = ""
@@ -1151,6 +1160,7 @@ var RemoteVerifyTimeout = 6 * time.Hour
 type RemoteResult struct {
 	ArchiveID    string              `json:"archiveId"`
 	Destination  string              `json:"destination"`
+	SHA256       string              `json:"sha256,omitempty"`
 	Verification backup.Verification `json:"verification"`
 	// Recorded: the outcome was saved as the archive's remote
 	// verification.
@@ -1310,6 +1320,17 @@ const MaxRemoteDownloads = 3
 // It runs as its own admitted work under maintenance admission, holds the
 // backup lock, and ends within RemoteVerifyTimeout or when ctx ends.
 func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readKey *backup.ReadKey) (RemoteResult, error) {
+	return s.verifyRemoteWith(ctx, id, readKey, "")
+}
+
+// VerifyRemoteExact is VerifyRemoteWith with an additional byte-equal SHA-256
+// check: when expectedSHA256 is non-empty, the downloaded remote archive bytes
+// must hash to expectedSHA256 (ADR-0076 Decision 6 step 8).
+func (s *Service) VerifyRemoteExact(ctx context.Context, id string, readKey *backup.ReadKey, expectedSHA256 string) (RemoteResult, error) {
+	return s.verifyRemoteWith(ctx, id, readKey, expectedSHA256)
+}
+
+func (s *Service) verifyRemoteWith(ctx context.Context, id string, readKey *backup.ReadKey, expectedSHA256 string) (RemoteResult, error) {
 	if !s.HasDestination() {
 		return RemoteResult{}, ErrNoDestination
 	}
@@ -1385,7 +1406,7 @@ func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readKey *back
 		if len(skipped) == MaxRemoteDownloads {
 			return RemoteResult{}, &OlderSchemaError{Archives: skipped, Default: true, More: true}
 		}
-		res, older, err := s.checkRemoteCopy(ctx, client, d, bek, backupsDir, record)
+		res, older, err := s.checkRemoteCopy(ctx, client, d, bek, backupsDir, record, expectedSHA256)
 		if older == nil {
 			if res.ArchiveID != "" {
 				res.Skipped = skipped
@@ -1401,7 +1422,7 @@ func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readKey *back
 // its own scratch directory, removed before it returns, within its own
 // free-space budget. older is the archive when its copy holds only an older
 // database schema: nothing was recorded for it.
-func (s *Service) checkRemoteCopy(ctx context.Context, client *backup.Client, d backup.Destination, bek backup.BEK, backupsDir string, record *backup.StatusRecord) (RemoteResult, *OlderArchive, error) {
+func (s *Service) checkRemoteCopy(ctx context.Context, client *backup.Client, d backup.Destination, bek backup.BEK, backupsDir string, record *backup.StatusRecord, expectedSHA256 string) (RemoteResult, *OlderArchive, error) {
 	id := record.ArchiveID
 	key, err := backup.ObjectKey(d, id)
 	if err != nil {
@@ -1470,6 +1491,15 @@ func (s *Service) checkRemoteCopy(ctx context.Context, client *backup.Client, d 
 	}
 	if fi, err := os.Stat(downloaded); err == nil {
 		budget.used = fi.Size()
+	}
+	gotSHA, err := sha256File(downloaded)
+	if err != nil {
+		return RemoteResult{}, nil, &LocalError{Err: fmt.Errorf("hashing downloaded archive: %w", err)}
+	}
+	res.SHA256 = gotSHA
+	if expectedSHA256 != "" && gotSHA != expectedSHA256 {
+		return save(backup.Verification{TargetRelease: buildinfo.Version, CheckedAt: iso(s.o.Now())},
+			fmt.Errorf("the archive %s's remote copy SHA-256 (%s) does not match the local copy (%s)", id, gotSHA, expectedSHA256))
 	}
 	v, older, err := s.verifyIn(ctx, id, downloaded, bek, work, &backup.KeyCache{}, true, budget, record)
 	if err != nil {
@@ -1640,3 +1670,16 @@ func (s *Service) tick(ctx context.Context) time.Duration {
 }
 
 func iso(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+func sha256File(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}

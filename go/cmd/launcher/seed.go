@@ -34,6 +34,8 @@ type verifiedSeed struct {
 	signed            bool
 	manifest          release.Manifest
 	manifestBytes     []byte
+	minimumLauncher   string
+	totalBytes        int64
 	binaries          RecordedBinaries
 	sumsRole          release.SumsRole
 	sumsBytes         []byte
