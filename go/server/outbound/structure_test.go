@@ -71,6 +71,7 @@ var serverExceptions = []exception{
 	{"server/daemon/doctor.go", "net.DialTimeout", 1, "doctor asks the running varlatchd for its live part through the data directory's control socket (its own Unix socket, never a destination), the server's peer checked as route checks it"},
 	{"server/clientaddr/clientaddr.go", "net.DefaultResolver", 1, "the names in the host's trusted_proxies, looked up every 30 seconds (the host's configuration, never an Organization's)"},
 	{"server/auditexport/probe.go", "backup.NewClient", 1, "the audit export's destination, on the outbound policy's audit_export client (ADR-0057 Decision 9: the S3 client takes the policy's transport)"},
+	{"server/upgraderequests/fetch.go", "http.Client", 1, "DevBaseURLSource, for unsigned development images only (ADR-0076 L3b): the host's VARLATCH_DEV_RELEASE_BASE_URL, used only when the launcher reports an unsigned image, on the outbound policy's GitHub transport passed in, redirects refused"},
 	{"server/backups/backups.go", "backup.NewClient", 1, "the host's backup destination, for uploads and the bucket test (ADR-0057 Decision 1: 4.14's uploads are an exception by name)"},
 }
 
