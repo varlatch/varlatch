@@ -722,8 +722,10 @@ func TestL3aVerifyAndClassifyRefusals(t *testing.T) {
 		})
 		m := newOpMachine(fx.paths, fx.paths.ConfPath, "0.60.0", dh, eng, snap, starter, hs, nil)
 		_, _, err := m.RunClaimedRequest(context.Background(), curChild)
-		if err == nil || !strings.Contains(err.Error(), "minimumLauncher") {
-			t.Fatalf("expected minimumLauncher refusal, got: %v", err)
+		// Manifest format 2 has no minimumLauncher key, so the manifest is
+		// refused as unknown until format 3 (slice L5) defines it.
+		if err == nil || !strings.Contains(err.Error(), `unknown key "minimumLauncher"`) {
+			t.Fatalf("expected unknown-key refusal for minimumLauncher, got: %v", err)
 		}
 	})
 
@@ -788,13 +790,14 @@ func TestL3aVerifyAndClassifyRefusals(t *testing.T) {
 			t.Fatalf("expected not-rollback-safe refusal, got: %v", err)
 		}
 
-		// 2. securityFloor above current.
+		// 2. securityFloor: not a format 2 key, refused as unknown until
+		// format 3 (slice L5).
 		stageContainerUpgrade(t, fx.paths.DataDir, stageReleaseOpts{
 			version: "0.61.0", rollbackSafe: true, securityFloor: "0.61.0", unsigned: true, now: fx.paths.now(),
 		})
 		_, _, err = m.RunClaimedRequest(context.Background(), curChild)
-		if err == nil || !strings.Contains(err.Error(), "securityFloor") {
-			t.Fatalf("expected securityFloor refusal, got: %v", err)
+		if err == nil || !strings.Contains(err.Error(), `unknown key "securityFloor"`) {
+			t.Fatalf("expected unknown-key refusal for securityFloor, got: %v", err)
 		}
 
 		// 3. Ends an open migration rollback window.
