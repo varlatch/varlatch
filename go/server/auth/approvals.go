@@ -514,6 +514,75 @@ func (s *Service) consumeApproval(ctx context.Context, tx query.DBTX, req Reques
 	return err
 }
 
+// CheckApproval verifies (read-only, without consuming) that approvalID is an
+// approved, unexpired intent matching req and b, with live session and
+// credential. Callers performing slow work (such as downloading a release)
+// before the atomic ConsumeApproval write job call this first so an unapproved
+// or mismatched approval never triggers outbound I/O.
+func (s *Service) CheckApproval(ctx context.Context, req Requester, approvalID string, b Binding) error {
+	db := s.store.Reader()
+	q := query.New(db)
+	now := s.micros()
+	verifyKeys := s.rootKeys.HMACVerifyKeys()
+	if len(verifyKeys) == 0 {
+		return errors.New("auth: no Root KEK loaded to verify approval intent")
+	}
+	r, err := s.intentOf(ctx, db, approvalID, req.IdentityID)
+	if err != nil {
+		return err
+	}
+	if r == nil {
+		return ApprovalInvalid("not-found", &approvalID)
+	}
+	if st := stateOf(*r, now); st != "approved" {
+		return ApprovalInvalid(st, &approvalID)
+	}
+	sameRequester := r.Origin == "cli" && r.CredentialID == req.CredentialID ||
+		r.Origin == "dashboard" && req.CredentialKind == KindBrowser && req.AuthSessionID != nil && r.AuthSessionID.Valid && r.AuthSessionID.String == *req.AuthSessionID
+	sameOrg := r.OrganizationID.Valid == (b.OrganizationID != nil) && (b.OrganizationID == nil || r.OrganizationID.String == *b.OrganizationID)
+	sameTarget := false
+	if v, err := jsvalue.Parse([]byte(r.Target)); err == nil {
+		sameTarget = canonicalJSON(v) == canonicalJSON(b.Target)
+	}
+	sameHashes := false
+	for _, key := range verifyKeys {
+		bh := approvalHash(key, "body", b.Body)
+		qh := approvalHash(key, "query", b.Query)
+		if hmac.Equal([]byte(r.BodyHash), []byte(bh)) && hmac.Equal([]byte(r.QueryHash), []byte(qh)) {
+			sameHashes = true
+			break
+		}
+	}
+	sameVersion := r.ExpectedVersion.Valid == (b.ExpectedVersion != nil) && (b.ExpectedVersion == nil || r.ExpectedVersion.Int64 == *b.ExpectedVersion)
+	if !(sameRequester && r.Operation == b.Operation && sameOrg && sameTarget && sameHashes) {
+		return ApprovalInvalid("mismatch", &approvalID)
+	}
+	if !sameVersion {
+		return ApprovalInvalid("stale", &approvalID)
+	}
+	if r.AuthSessionID.Valid {
+		if _, err := q.LiveSessionOfIdentity(ctx, query.LiveSessionOfIdentityParams{ID: r.AuthSessionID.String, IdentityID: req.IdentityID, Now: now}); errors.Is(err, sql.ErrNoRows) {
+			return ApprovalInvalid("session-ended", &approvalID)
+		} else if err != nil {
+			return err
+		}
+	}
+	var session any
+	if r.AuthSessionID.Valid {
+		session = r.AuthSessionID.String
+	}
+	n, err := q.LiveRequesterCredential(ctx, query.LiveRequesterCredentialParams{
+		ID: req.CredentialID, IdentityID: req.IdentityID, Now: sql.NullInt64{Int64: now, Valid: true}, AuthSessionID: session,
+	})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return domainerr.New("INVALID_CREDENTIAL", "Credential is invalid, revoked, or expired")
+	}
+	return nil
+}
+
 // ConsumeApproval is consumeApproval for an operation's write job: the
 // approval it used, or the refusal (the job then rolls back).
 func (s *Service) ConsumeApproval(ctx context.Context, tx query.DBTX, req Requester, approvalID string, b Binding) (UsedApproval, error) {

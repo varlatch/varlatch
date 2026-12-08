@@ -9,12 +9,17 @@ import { errorMessage } from "../../shell/Shell";
 import { useInstallationRelease } from "./releaseNotice";
 import {
   DEFAULT_RELEASE_REPO,
+  DOCS_BACKUP_URL,
   DOCS_CHECK_URL,
   DOCS_DIGEST_URL,
   DOCS_PREFLIGHT_URL,
   DOCS_SCHEDULE_URL,
   DOCS_UPGRADE_URL,
   checkLines,
+  deploymentLabel,
+  hasFailingBackupLine,
+  isManagedContainer,
+  isPinnedContainer,
   lastFailure,
   preflightDocs,
   preflightTone,
@@ -112,19 +117,64 @@ export function ReleaseReport({ release, now, oneClick }: { release: Installatio
 
       {reported ? (
         <p className="text-[13px] text-muted" data-testid="release-deployment">
-          varlatchd runs {reported === "host" ? "as a service (the systemd unit)" : "in a container (the image)"}.
+          {deploymentLabel(release, reported)}
         </p>
       ) : (
         <DeploymentChoice value={deployment} onChange={setDeployment} />
       )}
 
-      {latest && release.newer && <UpgradeCard release={release} deployment={deployment} repo={repo} oneClick={oneClick} />}
+      {isManagedContainer(release) && release.launcher && release.launcher.undone.length > 0 && (
+        <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Undone releases" data-testid="release-undone-versions">
+          The launcher previously undid: <span className="font-mono">{release.launcher.undone.join(", ")}</span>. Those versions are not offered again;
+          wait for a newer release or clear an entry with{" "}
+          <code className="font-mono text-xs">docker exec &lt;container&gt; launcher clear-undone &lt;version&gt;</code>.
+        </Callout>
+      )}
 
-      <SectionCard title="Checking for releases" description="The host checks GitHub; this server and your browser never do." data-testid="release-check-how">
+      {latest && release.newer ? (
+        <UpgradeCard release={release} deployment={deployment} repo={repo} oneClick={oneClick} />
+      ) : (
+        isManagedContainer(release) && oneClick
+      )}
+
+      {isPinnedContainer(release) && (
+        <SectionCard
+          title="Adopt managed container upgrades"
+          description="This container runs in pinned mode. Upgrades deploy a new image by digest until you adopt managed mode."
+          data-testid="release-adopt-managed"
+        >
+          <div className="space-y-3 px-5 py-4 text-[13px]">
+            <ol className="list-decimal space-y-2 pl-5 text-muted">
+              <li>Mount a dedicated, writable, executable volume at <code className="font-mono text-xs">/var/lib/varlatch-runtime</code> (separate from the data volume).</li>
+              <li>Set <code className="font-mono text-xs">releases = managed</code> in <code className="font-mono text-xs">varlatchd.conf</code> (requires Linux 6.2+ with Landlock ABI 3+).</li>
+              <li>Start once with <code className="font-mono text-xs">VARLATCH_RELEASES_ADOPT=seed</code>, then remove that environment variable after adoption completes.</li>
+            </ol>
+            <CodeBlock
+              lines={[
+                "# In varlatchd.conf:",
+                "releases = managed",
+                "# First start only:",
+                "VARLATCH_RELEASES_ADOPT=seed",
+              ]}
+            />
+          </div>
+        </SectionCard>
+      )}
+
+      <SectionCard
+        title="Checking for releases"
+        description={
+          isManagedContainer(release)
+            ? "varlatchd checks GitHub daily in managed mode; your browser never does."
+            : "The host checks GitHub; this server and your browser never do."
+        }
+        data-testid="release-check-how"
+      >
         <div className="space-y-3 px-5 py-4 text-[13px]">
           <p className="text-muted">
-            Run the check on the host, so this page stays current, and schedule it there once a day: it also verifies the newer release, as an
-            upgrade would, for the checklist above.
+            {isManagedContainer(release)
+              ? "In managed mode, varlatchd runs the daily release check automatically under your outbound policy, so no host cron job is needed. You can also run a check on demand:"
+              : "Run the check on the host, so this page stays current, and schedule it there once a day: it also verifies the newer release, as an upgrade would, for the checklist above."}
           </p>
           <CodeBlock lines={checkLines(deployment)} data-testid="release-check-command" />
           <p className="flex flex-wrap gap-4 text-muted">
@@ -150,10 +200,17 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
   const latest = release.latest!;
   const rollback = rollbackSentence(release);
   const guide = upgradeGuide(release, deployment);
+  const managed = isManagedContainer(release);
+  const noDest = managed && hasFailingBackupLine(release);
+  const irreversible = managed && release.rollbackSafe === false;
   return (
     <SectionCard
       title={`Upgrade to ${latest.version}`}
-      description="Upgrading replaces varlatchd itself, so the host does it: from here when its helper is installed, or with the commands below."
+      description={
+        managed
+          ? "The container launcher verifies, snapshots, and upgrades from here or via varlatch upgrade --remote."
+          : "Upgrading replaces varlatchd itself, so the host does it: from here when its helper is installed, or with the commands below."
+      }
       data-testid="release-upgrade"
     >
       <div className="space-y-4 px-5 py-4 text-[13px]">
@@ -167,6 +224,20 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
           </span>
         </div>
         {release.preflight && <Preflight lines={release.preflight} />}
+        {irreversible && (
+          <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Irreversible upgrade not offered in one click" data-testid="release-irreversible">
+            {latest.version} is not rollback-safe for {release.running}: going back would require restoring a pre-upgrade snapshot. One-click upgrades
+            cover rollback-safe single steps only; upgrade one release at a time or deploy the target image by digest after taking a backup.
+          </Callout>
+        )}
+        {noDest && (
+          <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Configure an off-host backup destination for one-click upgrades" data-testid="release-backup-guided">
+            One-click upgrades require an off-host S3-compatible backup destination mounted read-only via{" "}
+            <code className="font-mono text-xs">backup_destinations_file</code> (not a hosted-only destination). Configure a destination first, or take
+            a manual backup and follow the image-by-digest steps below.{" "}
+            <DocsLink href={DOCS_BACKUP_URL}>S3-compatible destinations</DocsLink>
+          </Callout>
+        )}
         {oneClick}
         {guide && <Guide guide={guide} repo={repo} />}
         <p className="text-muted">

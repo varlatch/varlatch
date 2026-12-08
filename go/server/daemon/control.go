@@ -92,6 +92,9 @@ type hostEnv struct {
 	// public is public HTTPS's certificate manager, in a running varlatchd
 	// with listen_https; nil otherwise.
 	public *publictls.Manager
+	// launcher holds the launcher-authoritative Status received over the
+	// private channel (ADR-0076 L3b); nil when not started by the launcher.
+	launcher *launcherState
 	// serving is set once the HTTP listener serves, in a running
 	// varlatchd; nil offline. admin status reports it.
 	serving *atomic.Bool

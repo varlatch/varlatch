@@ -5,6 +5,27 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### API
+
+- `GET /v1/installation/release` can return the preflight check id
+  `launcher` (in place of the host helper's line) for the single-container
+  image run by the launcher, and adds `launcherMode` (`managed` or
+  `pinned`) and a `launcher` summary. Upgrade requests add `kind`
+  (`upgrade` or `rollback`), `launcherPhase`, `reasonDetail` and
+  `snapshotArchiveId`; `version` is no longer required when `kind` is
+  `rollback`. Clients that switch on preflight ids should treat an
+  unknown id as a generic check.
+
+### CLI
+
+- `varlatch upgrade --remote [<version>] [--rollback]` upgrades a
+  container managed by the launcher from a machine signed in to the
+  installation: it files the request, prints the approval link for a
+  passkey approval (a phone works), and follows the upgrade to its result.
+  `--rollback` steps back to the previous release.
+
 ## 0.59.0 (2026-12-07)
 
 Remote renewal for the desktop apps and the CLI: cancel a waiting request,

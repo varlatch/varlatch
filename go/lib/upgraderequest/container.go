@@ -221,6 +221,41 @@ func WriteContainerRequest(dataDir string, r ContainerRequest) error {
 	return err
 }
 
+// ReadContainerRequest reads dataDir's pending container request (format 2):
+// nil when there is none.
+func ReadContainerRequest(dataDir string) (*ContainerRequest, error) {
+	if err := checkDirToRead(dataDir); err != nil {
+		return nil, err
+	}
+	b, err := readSmall(filepath.Join(dataDir, Dir, RequestFile))
+	if b == nil || err != nil {
+		return nil, err
+	}
+	r, err := ParseContainerRequest(b)
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// CancelContainerRequest removes dataDir's container request.json when it holds
+// format-2 request id: returns ErrTaken when absent or holding another id.
+func CancelContainerRequest(dataDir, id string) error {
+	return cancelContainerRequest(dataDir, id)
+}
+
+// RemoveCancelMarker removes <dataDir>/upgrade-request/cancel.json if present.
+func RemoveCancelMarker(dataDir string) error {
+	if err := checkDirToRead(dataDir); err != nil {
+		return err
+	}
+	err := os.Remove(filepath.Join(dataDir, Dir, CancelFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 // CancelMarker is written to <dataDir>/upgrade-request/cancel.json to request
 // cancellation of an already-claimed container operation before it enters
 // `stopping` (ADR-0076 Decision 6 step 4).

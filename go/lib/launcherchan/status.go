@@ -42,8 +42,19 @@ type Status struct {
 	Operation       *OperationStatus      `json:"operation,omitempty"`
 	LastOperation   *LastOperationSummary `json:"lastOperation,omitempty"`
 	Refusal         *RefusalStatus        `json:"refusal,omitempty"`
+	Trust           *TrustStatus          `json:"trust,omitempty"`
 	Warnings        []string              `json:"warnings,omitempty"`
 	UpdatedAt       string                `json:"updatedAt,omitempty"`
+}
+
+// TrustStatus reports the launcher's Sigstore verification trust root state
+// (ADR-0076 Decisions 10 & 11). Until L5 adds TUF updates, Source is
+// "built-in-root" and Detail is "built-in root".
+type TrustStatus struct {
+	Source    string `json:"source"`
+	Version   int    `json:"version,omitempty"`
+	ExpiresAt string `json:"expiresAt,omitempty"`
+	Detail    string `json:"detail,omitempty"`
 }
 
 // OperationStatus reports an active or blocked operation (ADR-0076 Decisions 7 & 11).
@@ -99,11 +110,12 @@ type SandboxStatus struct {
 
 // RuntimeStatus reports the state of /var/lib/varlatch-runtime.
 type RuntimeStatus struct {
-	Mounted    bool   `json:"mounted"`
-	Separate   bool   `json:"separate"`
-	Writable   bool   `json:"writable"`
-	Executable bool   `json:"executable"`
-	Reason     string `json:"reason,omitempty"`
+	Mounted    bool    `json:"mounted"`
+	Separate   bool    `json:"separate"`
+	Writable   bool    `json:"writable"`
+	Executable bool    `json:"executable"`
+	FreeBytes  *uint64 `json:"freeBytes,omitempty"`
+	Reason     string  `json:"reason,omitempty"`
 }
 
 // RecordSummary is a display summary of /var/lib/varlatch-runtime/record.json.

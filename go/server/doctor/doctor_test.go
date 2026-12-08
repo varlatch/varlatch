@@ -692,3 +692,179 @@ func TestLauncherSandbox(t *testing.T) {
 		})
 	}
 }
+
+func TestLauncherChecks(t *testing.T) {
+	allIDs := []string{
+		"launcher.mode",
+		"launcher.version",
+		"launcher.sandbox",
+		"launcher.runtime",
+		"launcher.releases",
+		"launcher.operation",
+		"launcher.trust",
+	}
+
+	// Outside the container image, none of the launcher.* checks are emitted.
+	f := newFixture(t, "")
+	r := f.run(t)
+	for _, c := range r.Checks {
+		if strings.HasPrefix(c.ID, "launcher.") {
+			t.Fatalf("%s emitted outside image: %+v", c.ID, c)
+		}
+	}
+
+	t.Setenv("VARLATCH_IMAGE", "varlatchd")
+
+	writeStatus := func(t *testing.T, dir string, st launcherchan.Status) {
+		t.Helper()
+		raw, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, launcherchan.StatusFile), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("healthy managed installation passes all 7 checks", func(t *testing.T) {
+		f := newFixture(t, "")
+		f.in.Launcher = func(context.Context) (LauncherInfo, error) { return LauncherInfo{Version: "0.99.0", Signed: true}, nil }
+		free := uint64(512 << 20)
+		writeStatus(t, f.in.Config.DataDir, launcherchan.Status{
+			Healthy:         true,
+			State:           "serving",
+			LauncherVersion: "0.99.0",
+			Mode:            "managed",
+			Signed:          true,
+			SeedVersion:     "0.99.0",
+			Sandbox:         launcherchan.SandboxStatus{Available: true, Active: true, Required: true, ABI: 4},
+			Runtime:         launcherchan.RuntimeStatus{Mounted: true, Separate: true, Writable: true, Executable: true, FreeBytes: &free},
+			Record: &launcherchan.RecordSummary{
+				Present:  true,
+				Usable:   true,
+				Current:  "0.99.1",
+				Previous: "0.99.0",
+				Floor:    "0.98.0",
+			},
+			LastOperation: &launcherchan.LastOperationSummary{
+				ID:      "op_1",
+				Kind:    "upgrade",
+				From:    "0.99.0",
+				To:      "0.99.1",
+				Outcome: "committed",
+			},
+			Trust: &launcherchan.TrustStatus{Source: "built-in-root", Detail: "built-in root"},
+		})
+		if _, err := release.RecordReleaseCheck(f.cfg.DataDir, release.CheckOutcome{
+			Repo:       release.Repository,
+			Latest:     &release.Latest{Version: "99.0.0"},
+			ReleaseSet: true,
+		}, f.now); err != nil {
+			t.Fatal(err)
+		}
+
+		r := f.run(t)
+		for _, id := range allIDs {
+			got := checkOf(t, r, id)
+			if got.Class != Advisory || got.Status != Pass {
+				t.Errorf("%s: got %+v, want advisory pass", id, got)
+			}
+		}
+		if got := checkOf(t, r, "launcher.releases"); !strings.Contains(got.Detail, "current 0.99.1") || !strings.Contains(got.Detail, "previous 0.99.0") || !strings.Contains(got.Detail, "seed 0.99.0") || !strings.Contains(got.Detail, "floor 0.98.0") || !strings.Contains(got.Detail, "undone none") {
+			t.Errorf("launcher.releases detail: %q", got.Detail)
+		}
+		if got := checkOf(t, r, "launcher.runtime"); !strings.Contains(got.Detail, "512.0 MiB free") {
+			t.Errorf("launcher.runtime detail: %q", got.Detail)
+		}
+		if got := checkOf(t, r, "launcher.trust"); !strings.Contains(got.Detail, "built-in root") {
+			t.Errorf("launcher.trust detail: %q", got.Detail)
+		}
+		if got := checkOf(t, r, "release.latest"); got.Status != Fail || !strings.Contains(got.Remedy, "varlatch upgrade --remote") {
+			t.Errorf("release.latest in managed mode: %+v", got)
+		}
+		if r.Failed() {
+			t.Errorf("healthy managed installation failed doctor")
+		}
+	})
+
+	t.Run("pinned mode passes runtime and releases without managed record", func(t *testing.T) {
+		f := newFixture(t, "")
+		f.in.Launcher = func(context.Context) (LauncherInfo, error) { return LauncherInfo{Version: "0.99.0", Signed: true}, nil }
+		writeStatus(t, f.in.Config.DataDir, launcherchan.Status{
+			Healthy:         true,
+			State:           "serving",
+			LauncherVersion: "0.99.0",
+			Mode:            "pinned",
+			Signed:          true,
+			SeedVersion:     "0.99.0",
+			Sandbox:         launcherchan.SandboxStatus{Available: true, Active: true, ABI: 4},
+			Runtime:         launcherchan.RuntimeStatus{Mounted: false},
+		})
+		r := f.run(t)
+		if got := checkOf(t, r, "launcher.mode"); got.Status != Pass || !strings.Contains(got.Detail, "pinned") {
+			t.Errorf("launcher.mode: %+v", got)
+		}
+		if got := checkOf(t, r, "launcher.runtime"); got.Status != Pass || !strings.Contains(got.Detail, "not required in pinned mode") {
+			t.Errorf("launcher.runtime: %+v", got)
+		}
+		if got := checkOf(t, r, "launcher.releases"); got.Status != Pass || !strings.Contains(got.Detail, "seed 0.99.0") {
+			t.Errorf("launcher.releases: %+v", got)
+		}
+		if got := checkOf(t, r, "launcher.operation"); got.Status != Pass || !strings.Contains(got.Detail, "idle") {
+			t.Errorf("launcher.operation: %+v", got)
+		}
+		if got := checkOf(t, r, "launcher.trust"); got.Status != Pass || got.Detail != "built-in root" {
+			t.Errorf("launcher.trust: %+v", got)
+		}
+	})
+
+	t.Run("degraded managed state reports advisory failures cleanly", func(t *testing.T) {
+		f := newFixture(t, "")
+		f.in.Launcher = func(context.Context) (LauncherInfo, error) {
+			return LauncherInfo{Version: "0.99.0", Signed: false}, nil
+		}
+		lowFree := uint64(10 << 20)
+		writeStatus(t, f.in.Config.DataDir, launcherchan.Status{
+			Healthy:         false,
+			State:           "refused",
+			LauncherVersion: "0.99.0",
+			Mode:            "managed",
+			Unsigned:        true,
+			SeedVersion:     "0.99.0",
+			Refusal:         &launcherchan.RefusalStatus{Code: "noexec", Reason: "runtime volume is noexec", Remedy: "Remove noexec"},
+			Sandbox:         launcherchan.SandboxStatus{Available: false, Active: false, Reason: "ENOSYS"},
+			Runtime:         launcherchan.RuntimeStatus{Mounted: true, Separate: true, Writable: true, Executable: false, FreeBytes: &lowFree},
+			Record: &launcherchan.RecordSummary{
+				Present: true,
+				Usable:  true,
+				Current: "0.99.0",
+				Undone:  []string{"0.99.1"},
+			},
+			Operation: &launcherchan.OperationStatus{
+				ID:            "op_2",
+				Kind:          "upgrade",
+				From:          "0.99.0",
+				To:            "0.99.1",
+				Phase:         "verifying-new",
+				Blocked:       true,
+				BlockedReason: "child exited",
+			},
+		})
+		r := f.run(t)
+		for _, id := range allIDs {
+			got := checkOf(t, r, id)
+			if got.Class != Advisory || got.Status != Fail {
+				t.Errorf("%s: got %+v, want advisory fail", id, got)
+			}
+		}
+		if got := checkOf(t, r, "launcher.releases"); !strings.Contains(got.Detail, "undone 0.99.1") {
+			t.Errorf("launcher.releases detail: %q", got.Detail)
+		}
+		if got := checkOf(t, r, "launcher.operation"); !strings.Contains(got.Detail, "blocked: child exited") {
+			t.Errorf("launcher.operation detail: %q", got.Detail)
+		}
+		if r.Failed() {
+			t.Errorf("advisory launcher failures should not fail doctor exit code")
+		}
+	})
+}

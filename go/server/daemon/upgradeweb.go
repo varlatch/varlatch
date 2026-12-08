@@ -4,12 +4,19 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/keyenv"
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
+	"github.com/varlatch/varlatch/go/lib/pathguard"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/lib/upgradejournal"
@@ -20,6 +27,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/doctor"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
 	"github.com/varlatch/varlatch/go/server/kek"
+	"github.com/varlatch/varlatch/go/server/outbound"
 	"github.com/varlatch/varlatch/go/server/upgradecheck"
 	"github.com/varlatch/varlatch/go/server/upgraderequests"
 	"github.com/varlatch/varlatch/go/server/write"
@@ -41,10 +49,16 @@ func upgradeHost(env *hostEnv, configDir string) func(ctx context.Context) upgra
 		h := upgradecheck.Host{Deployment: upgradecheck.Systemd, Schema: db.SchemaVersion}
 		if keyenv.InImage() {
 			h.Deployment = upgradecheck.Image
+			h.Launcher = launcherPreflightOf(env.launcher)
 		}
 		installation, _ := (&backend{store: env.store, rootKEK: env.rootKEK, rootKeys: env.rootKeys}).InstallationID(ctx)
 		if env.backups.HasDestination() {
 			h.Backups.Destination = env.cfg.BackupDestination
+			if h.IsManagedContainer() {
+				hostedOnly, destErr := checkManagedDestinationForPreflight(env.cfg.DataDir, configDir, env.cfg.RootKEKFile, env.cfg.BackupDestinationsFile, env.cfg.BackupDestination)
+				h.Backups.HostedOnly = hostedOnly
+				h.Backups.ManagedDestinationErr = destErr
+			}
 		}
 		if st, err := env.backups.Status(); err != nil {
 			h.Backups.Err = err
@@ -110,6 +124,191 @@ func preflightOf(env *hostEnv, configDir string, version string) func(ctx contex
 		in.Target, in.TargetErr = release.ReadReleaseTarget(env.cfg.DataDir)
 		return upgradecheck.Judge(in)
 	}
+}
+
+// containerPreflightOf evaluates the host/container pre-flight lines for an
+// explicit target version (used by `varlatch upgrade --remote <version>` and
+// `--rollback` in container managed mode).
+func containerPreflightOf(env *hostEnv, configDir string, version string) func(ctx context.Context, targetVersion string) []upgradecheck.Line {
+	host := upgradeHost(env, configDir)
+	return func(ctx context.Context, targetVersion string) []upgradecheck.Line {
+		in := upgradecheck.Input{Now: time.Now(), Running: version, Host: host(ctx)}
+		if check, err := release.ReadReleaseCheck(env.cfg.DataDir); err == nil {
+			in.Check = check
+		}
+		in.Target, in.TargetErr = release.ReadReleaseTarget(env.cfg.DataDir)
+		return upgradecheck.JudgeTarget(in, targetVersion)
+	}
+}
+
+// launcherPreflightOf converts the private-channel launcher Status into the
+// pre-flight Launcher view. Never reads env vars or the data volume.
+func launcherPreflightOf(ls *launcherState) *upgradecheck.Launcher {
+	st := ls.Status()
+	if st == nil {
+		return &upgradecheck.Launcher{Mode: "pinned"}
+	}
+	mode := "pinned"
+	if isLauncherManaged(st) {
+		mode = "managed"
+	}
+	trust := "built-in root"
+	if st.Trust != nil && st.Trust.Detail != "" {
+		trust = st.Trust.Detail
+	} else if !st.Signed {
+		trust = "built-in root (unsigned development image)"
+	}
+	out := &upgradecheck.Launcher{
+		Mode:        mode,
+		Version:     st.LauncherVersion,
+		Signed:      st.Signed,
+		SandboxOK:   st.Sandbox.Active && st.Sandbox.ABI >= 3,
+		SandboxABI:  st.Sandbox.ABI,
+		SandboxWhy:  st.Sandbox.Reason,
+		RuntimeOK:   st.Runtime.Mounted && st.Runtime.Separate && st.Runtime.Writable && st.Runtime.Executable,
+		RuntimeFree: st.Runtime.FreeBytes,
+		RuntimeWhy:  st.Runtime.Reason,
+		Trust:       trust,
+		Warnings:    append([]string(nil), st.Warnings...),
+	}
+	if st.Record != nil {
+		out.RecordOK = st.Record.Present && st.Record.Usable
+		out.RecordWhy = st.Record.Reason
+		out.Current = st.Record.Current
+		out.Previous = st.Record.Previous
+		out.Floor = st.Record.Floor
+		out.Undone = append([]string(nil), st.Record.Undone...)
+	}
+	if st.Operation != nil {
+		out.OpActive = true
+		out.OpKind = st.Operation.Kind
+		out.OpFrom = st.Operation.From
+		out.OpTo = st.Operation.To
+		out.OpPhase = st.Operation.Phase
+		out.OpBlocked = st.Operation.Blocked
+		out.OpBlockedWhy = st.Operation.BlockedReason
+	}
+	return out
+}
+
+const defaultContainerRuntimeDir = "/var/lib/varlatch-runtime"
+
+// checkManagedDestinationForPreflight mirrors the container launcher's L3a
+// destinations-file and hosted-only checks (ADR-0076 Decision 6 step 8, owner
+// decision 11) so the Release tab pre-flight refuses early before approval.
+func checkManagedDestinationForPreflight(dataDir, confDir, rootKEKFile, destinationsFile, destination string) (hostedOnly bool, errMsg string) {
+	if destinationsFile == "" {
+		return false, ""
+	}
+	if ok, err := pathguard.DisjointFromDir(dataDir, destinationsFile); err != nil || !ok {
+		return false, fmt.Sprintf("backup_destinations_file (%s) is inside the data volume %s; in managed mode it must live on the read-only configuration mount (%s).", destinationsFile, dataDir, confDir)
+	}
+	if ok, err := pathguard.DisjointFromDir(defaultContainerRuntimeDir, destinationsFile); err != nil || !ok {
+		return false, fmt.Sprintf("backup_destinations_file (%s) must not be inside the runtime volume.", destinationsFile)
+	}
+	if confDir != "" {
+		if ok, err := pathguard.WithinDir(confDir, destinationsFile); err != nil || !ok {
+			return false, fmt.Sprintf("backup_destinations_file (%s) must be on the read-only configuration mount (%s).", destinationsFile, confDir)
+		}
+	}
+	resolvedDest, err := pathguard.Resolve(destinationsFile)
+	if err != nil {
+		return false, fmt.Sprintf("backup_destinations_file (%s) cannot be resolved: %v.", destinationsFile, err)
+	}
+	f, err := os.Open(resolvedDest)
+	if err != nil {
+		return false, fmt.Sprintf("backup_destinations_file (%s) cannot be read: %v.", destinationsFile, err)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, 256<<10))
+	_ = f.Close()
+	if err != nil {
+		return false, fmt.Sprintf("backup_destinations_file (%s) cannot be read: %v.", destinationsFile, err)
+	}
+	if isHostedDestinationForPreflight(raw, destination) {
+		return true, ""
+	}
+	dest, err := backup.ReadDestination(resolvedDest, destination)
+	if err != nil {
+		return false, fmt.Sprintf("backup destination %q cannot be read: %v.", destination, err)
+	}
+	credPath := dest.WriteCredentialsFile
+	if !filepath.IsAbs(credPath) {
+		credPath = filepath.Join(filepath.Dir(destinationsFile), credPath)
+	}
+	if ok, err := pathguard.DisjointFromDir(dataDir, credPath); err != nil || !ok {
+		return false, fmt.Sprintf("backup destination %q credentials file (%s) is inside the data volume %s; in managed mode it must live on the read-only configuration or keys mount.", destination, credPath, dataDir)
+	}
+	if ok, err := pathguard.DisjointFromDir(defaultContainerRuntimeDir, credPath); err != nil || !ok {
+		return false, fmt.Sprintf("backup destination %q credentials file (%s) must not be inside the runtime volume.", destination, credPath)
+	}
+	inConf := confDir != "" && func() bool { ok, err := pathguard.WithinDir(confDir, credPath); return err == nil && ok }()
+	keysDir := ""
+	if rootKEKFile != "" {
+		keysDir = filepath.Dir(rootKEKFile)
+	}
+	inKeys := keysDir != "" && func() bool {
+		disj, derr := pathguard.DisjointDirs(dataDir, keysDir)
+		ok, kerr := pathguard.WithinDir(keysDir, credPath)
+		return derr == nil && disj && kerr == nil && ok
+	}()
+	if !inConf && !inKeys {
+		return false, fmt.Sprintf("backup destination %q credentials file (%s) must live on the read-only configuration or keys mount.", destination, credPath)
+	}
+	return false, ""
+}
+
+func isHostedDestinationForPreflight(raw []byte, name string) bool {
+	var all map[string]map[string]any
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return false
+	}
+	entry, ok := all[name]
+	if !ok {
+		return false
+	}
+	if t, ok := entry["type"].(string); ok && strings.EqualFold(strings.TrimSpace(t), "hosted") {
+		return true
+	}
+	if h, ok := entry["hosted"].(bool); ok && h {
+		return true
+	}
+	if u, ok := entry["uploadOnly"].(bool); ok && u {
+		return true
+	}
+	if _, hasDelivery := entry["deliveryCredentialFile"]; hasDelivery {
+		return true
+	}
+	return false
+}
+
+// managedReleaseSource routes release downloads through varlatchd's outbound
+// policy (ADR-0057). On signed images it ALWAYS uses release.GitHubHosts;
+// on unsigned development images (confirmed over the private launcher channel),
+// VARLATCH_DEV_RELEASE_BASE_URL may point at a local test server (still under
+// the outbound policy).
+type managedReleaseSource struct {
+	state     *launcherState
+	policy    *outbound.Policy
+	userAgent string
+}
+
+func (m managedReleaseSource) Get(ctx context.Context, version, name string, limit int64) ([]byte, error) {
+	if st := m.state.Status(); st != nil && st.Unsigned && !st.Signed {
+		if base := strings.TrimSpace(os.Getenv("VARLATCH_DEV_RELEASE_BASE_URL")); base != "" {
+			return upgraderequests.DevBaseURLSource{
+				BaseURL:   base,
+				Transport: m.policy.Transport(outbound.GitHub),
+				UserAgent: m.userAgent,
+			}.Get(ctx, version, name, limit)
+		}
+	}
+	return upgraderequests.GitHubSource{
+		Downloader: release.Downloader{
+			Hosts:     release.GitHubHosts,
+			Transport: m.policy.Transport(outbound.GitHub),
+			UserAgent: m.userAgent,
+		},
+	}.Get(ctx, version, name, limit)
 }
 
 // UpgradedEvent is the audit event of an upgrade the host made (ADR-0065

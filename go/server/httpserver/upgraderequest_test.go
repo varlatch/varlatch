@@ -9,7 +9,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/release"
+	"github.com/varlatch/varlatch/go/lib/storage"
+	"github.com/varlatch/varlatch/go/server/auth"
+	"github.com/varlatch/varlatch/go/server/db/query"
 	"github.com/varlatch/varlatch/go/server/upgradecheck"
 	"github.com/varlatch/varlatch/go/server/upgraderequests"
 	"github.com/varlatch/varlatch/go/server/write"
@@ -61,5 +65,134 @@ func TestUpgradeRequestRoutes(t *testing.T) {
 	}
 	if w := do(s, "POST", "/v1/installation/upgrade-request/upr_"+strings.Repeat("a", 26)+"/cancel", "", cli); w.Code != 404 {
 		t.Fatalf("cancel of no request: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// Container mode authz (ADR-0076): pinned containers return 404 and omit
+// installation.upgrade; managed containers allow only human Installation Admins
+// with passkey approval (browser for upgrade only; CLI for upgrade and
+// fast-path rollback), refusing non-admins, agent-run, and machine credentials.
+func TestContainerUpgradeRequestAuthz(t *testing.T) {
+	status := &launcherchan.Status{
+		Mode: "pinned",
+	}
+	svc := &upgraderequests.Service{
+		DataDir:       t.TempDir(),
+		Version:       "0.51.0",
+		ContainerMode: true,
+		LauncherStatus: func() *launcherchan.Status {
+			return status
+		},
+		Installation: func(context.Context) (string, error) { return "inst_test", nil },
+		Preflight: func(context.Context) upgradecheck.Report {
+			return upgradecheck.Report{
+				Target: &release.Target{Version: "0.52.0", Verified: &release.VerifiedTarget{}},
+				Lines:  []upgradecheck.Line{{ID: upgradecheck.LineLauncher, Status: upgradecheck.Pass}},
+			}
+		},
+		ContainerPreflight: func(context.Context, string) []upgradecheck.Line {
+			return []upgradecheck.Line{{ID: upgradecheck.LineLauncher, Status: upgradecheck.Pass}}
+		},
+	}
+	s, _, _, _, ta := newTestServerAuth(t, func(o *Options) { o.UpgradeRequests = svc })
+	svc.Writer, svc.Approvals = &write.Writer{Store: ta.store, Gates: write.NewGates()}, ta.svc
+
+	// Add a non-admin human credential and a machine credential.
+	var nonAdminToken, machineToken string
+	err := ta.store.Write(context.Background(), func(tx *storage.Tx) error {
+		q := query.New(tx)
+		if err := q.InsertHumanIdentity(context.Background(), query.InsertHumanIdentityParams{
+			ID: "idn_nonadmin", Name: "Member", InstallationAdmin: false, CreatedAt: 1,
+		}); err != nil {
+			return err
+		}
+		issuedHuman, err := auth.IssueCredential(context.Background(), tx, 1, auth.Issue{IdentityID: "idn_nonadmin", Kind: auth.KindCLI})
+		if err != nil {
+			return err
+		}
+		nonAdminToken = issuedHuman.Token
+		issuedMach, err := auth.IssueCredential(context.Background(), tx, 1, auth.Issue{IdentityID: "idn_parity", Kind: auth.KindService})
+		if err != nil {
+			return err
+		}
+		machineToken = issuedMach.Token
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cliHdr := map[string]string{"Authorization": "Bearer " + ta.tokens["valid"], "Content-Type": "application/json"}
+	browserHdr := map[string]string{"Authorization": "Bearer " + ta.tokens["browser"], "Content-Type": "application/json"}
+	agentHdr := map[string]string{"Authorization": "Bearer " + ta.tokens["agent-run"], "Content-Type": "application/json"}
+	nonAdminHdr := map[string]string{"Authorization": "Bearer " + nonAdminToken, "Content-Type": "application/json"}
+	machineHdr := map[string]string{"Authorization": "Bearer " + machineToken, "Content-Type": "application/json"}
+
+	// Pinned mode: capability absent and routes return 404.
+	if caps := metaCapabilities(t, s); slices.Contains(caps, "installation.upgrade") {
+		t.Fatalf("installation.upgrade listed in pinned mode: %v", caps)
+	}
+	if w := do(s, "GET", "/v1/installation/upgrade-request", "", cliHdr); w.Code != 404 {
+		t.Fatalf("pinned GET: %d %s", w.Code, w.Body.String())
+	}
+
+	// Switch to managed mode with usable record.
+	status = &launcherchan.Status{
+		Mode: "managed",
+		Record: &launcherchan.RecordSummary{
+			Present:  true,
+			Usable:   true,
+			Current:  "0.51.0",
+			Previous: "0.50.0",
+		},
+	}
+	if caps := metaCapabilities(t, s); !slices.Contains(caps, "installation.upgrade") {
+		t.Fatalf("installation.upgrade missing in managed mode: %v", caps)
+	}
+
+	upgradeBody := `{"version":"0.52.0","requestId":"upr_` + strings.Repeat("b", 26) + `"}`
+	rollbackBody := `{"kind":"rollback","requestId":"upr_` + strings.Repeat("c", 26) + `"}`
+
+	// Non-admin, agent-run, and machine credentials are all refused.
+	for name, hdr := range map[string]map[string]string{
+		"non-admin": nonAdminHdr,
+		"agent-run": agentHdr,
+		"machine":   machineHdr,
+	} {
+		if w := do(s, "POST", "/v1/installation/upgrade-request", upgradeBody, hdr); w.Code != 403 || !strings.Contains(w.Body.String(), "PERMISSION_DENIED") {
+			t.Errorf("%s POST upgrade: got %d %s, want 403 PERMISSION_DENIED", name, w.Code, w.Body.String())
+		}
+	}
+
+	// Browser admin: upgrade requires passkey step-up, rollback is refused (CLI only).
+	var e envelope
+	if w := do(s, "POST", "/v1/installation/upgrade-request", upgradeBody, browserHdr); w.Code != 403 {
+		t.Fatalf("browser upgrade: %d %s", w.Code, w.Body.String())
+	} else {
+		_ = json.Unmarshal(w.Body.Bytes(), &e)
+		if e.Error.Code != "STEP_UP_REQUIRED" {
+			t.Errorf("browser upgrade code = %q, want STEP_UP_REQUIRED", e.Error.Code)
+		}
+	}
+	if w := do(s, "POST", "/v1/installation/upgrade-request", rollbackBody, browserHdr); w.Code != 403 || !strings.Contains(w.Body.String(), "PERMISSION_DENIED") {
+		t.Errorf("browser rollback: got %d %s, want 403 PERMISSION_DENIED", w.Code, w.Body.String())
+	}
+
+	// CLI human admin: both upgrade and rollback require passkey step-up.
+	if w := do(s, "POST", "/v1/installation/upgrade-request", upgradeBody, cliHdr); w.Code != 403 {
+		t.Fatalf("cli upgrade: %d %s", w.Code, w.Body.String())
+	} else {
+		_ = json.Unmarshal(w.Body.Bytes(), &e)
+		if e.Error.Code != "STEP_UP_REQUIRED" || !strings.Contains(w.Body.String(), `"operation":"installation.upgrade"`) {
+			t.Errorf("cli upgrade step-up: %s", w.Body.String())
+		}
+	}
+	if w := do(s, "POST", "/v1/installation/upgrade-request", rollbackBody, cliHdr); w.Code != 403 {
+		t.Fatalf("cli rollback: %d %s", w.Code, w.Body.String())
+	} else {
+		_ = json.Unmarshal(w.Body.Bytes(), &e)
+		if e.Error.Code != "STEP_UP_REQUIRED" || !strings.Contains(w.Body.String(), `"operation":"installation.upgrade"`) || !strings.Contains(w.Body.String(), "Roll back Varlatch from 0.51.0 to 0.50.0") {
+			t.Errorf("cli rollback step-up: %s", w.Body.String())
+		}
 	}
 }

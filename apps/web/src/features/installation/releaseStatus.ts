@@ -76,6 +76,29 @@ export function reportedDeployment(r: InstallationRelease): Deployment | null {
   return null;
 }
 
+/** Whether this installation runs as a launcher-managed container (ADR-0076). */
+export function isManagedContainer(r: InstallationRelease): boolean {
+  return r.deployment === "image" && r.launcherMode === "managed";
+}
+
+/** Whether this installation runs as a pinned container image (ADR-0076). */
+export function isPinnedContainer(r: InstallationRelease): boolean {
+  return r.deployment === "image" && r.launcherMode === "pinned";
+}
+
+/** How the installation runs, shown below the summary card. */
+export function deploymentLabel(r: InstallationRelease, reported: Deployment): string {
+  if (reported === "host") return "varlatchd runs as a service (the systemd unit).";
+  if (r.launcherMode === "managed") return "Container, managed by the launcher.";
+  if (r.launcherMode === "pinned") return "Container, pinned image.";
+  return "varlatchd runs in a container (the image).";
+}
+
+/** Whether the pre-flight backup line is present and not passing (no destination or hosted-only). */
+export function hasFailingBackupLine(r: InstallationRelease): boolean {
+  return !!r.preflight?.some((l) => l.id === "backup" && l.status !== "pass");
+}
+
 /** The verified target, when the host's check verified the newer release. */
 export function verifiedTarget(r: InstallationRelease): (ReleaseTarget & { verified: NonNullable<ReleaseTarget["verified"]> }) | null {
   const t = r.target;
@@ -169,27 +192,41 @@ export function upgradeGuide(r: InstallationRelease, deployment: Deployment): Up
     ],
   };
   const ready: GuideStep = { title: "Confirm it serves", note: "GET /readyz answers 200." };
+  const sections: UpgradeGuide["sections"] = [];
+  if (isManagedContainer(r) && r.rollbackSafe === true && !jump) {
+    sections.push({
+      title: "From the CLI (remote)",
+      testId: "release-guide-remote",
+      steps: [
+        {
+          title: "Request the upgrade from any signed-in machine (prints a passkey approval link)",
+          lines: [`varlatch upgrade --remote ${version}`],
+        },
+      ],
+    });
+  }
+  sections.push(
+    {
+      title: "Coolify",
+      testId: "release-guide-coolify",
+      steps: [backup, schema, { title: "Set the digest on the application, then redeploy it", lines: [`VARLATCH_VARLATCHD_DIGEST=${digest}`] }, ready],
+    },
+    {
+      title: "Docker Compose or docker run",
+      testId: "release-guide-docker",
+      steps: [
+        backup,
+        schema,
+        {
+          title: "Deploy the new image by its digest: with the Compose file, set the digest and recreate the service; with docker run, recreate the container from it",
+          lines: [`VARLATCH_VARLATCHD_DIGEST=${digest} docker compose up -d`, `# or: ${pinned}`],
+        },
+        ready,
+      ],
+    },
+  );
   return {
-    sections: [
-      {
-        title: "Coolify",
-        testId: "release-guide-coolify",
-        steps: [backup, schema, { title: "Set the digest on the application, then redeploy it", lines: [`VARLATCH_VARLATCHD_DIGEST=${digest}`] }, ready],
-      },
-      {
-        title: "Docker Compose or docker run",
-        testId: "release-guide-docker",
-        steps: [
-          backup,
-          schema,
-          {
-            title: "Deploy the new image by its digest: with the Compose file, set the digest and recreate the service; with docker run, recreate the container from it",
-            lines: [`VARLATCH_VARLATCHD_DIGEST=${digest} docker compose up -d`, `# or: ${pinned}`],
-          },
-          ready,
-        ],
-      },
-    ],
+    sections,
     oneAtATime,
   };
 }
@@ -210,6 +247,8 @@ export function preflightDocs(line: UpgradePreflightLine): { href: string; label
       return { href: DOCS_BACKUP_URL, label: "S3-compatible destinations" };
     case "helper":
       return { href: "https://docs.varlatch.com/operations/upgrade/#upgrading-from-the-web-app", label: "Upgrading from the web app" };
+    case "launcher":
+      return { href: DOCS_DIGEST_URL, label: "Container launcher" };
     default:
       return null;
   }

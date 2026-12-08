@@ -178,14 +178,31 @@ type healthServer struct {
 
 	dataDir *dataDirHandle
 
+	pushMu     sync.RWMutex
+	statusPush func(HealthReport)
+
 	done chan struct{}
 	once sync.Once
+}
+
+func defaultTrustStatus(signed bool) *launcherchan.TrustStatus {
+	detail := "built-in root"
+	if !signed {
+		detail = "built-in root (unsigned development image)"
+	}
+	return &launcherchan.TrustStatus{Source: "built-in-root", Detail: detail}
 }
 
 func startHealthServer(paths Paths, initial HealthReport, dataDir *dataDirHandle) (*healthServer, error) {
 	ln, fsPath, err := listenHealthSocket(paths)
 	if err != nil {
 		return nil, err
+	}
+	if initial.Trust == nil {
+		initial.Trust = defaultTrustStatus(initial.Signed)
+	}
+	if initial.Runtime.Mounted && initial.Runtime.FreeBytes == nil && paths.RuntimeDir != "" {
+		initial.Runtime.FreeBytes = runtimeFreeBytes(paths.RuntimeDir)
 	}
 	nowFn := paths.now
 	initial.UpdatedAt = nowFn().UTC().Format(time.RFC3339)
@@ -203,21 +220,47 @@ func startHealthServer(paths Paths, initial HealthReport, dataDir *dataDirHandle
 	return hs, nil
 }
 
+func (hs *healthServer) SetStatusPush(fn func(HealthReport)) {
+	if hs == nil {
+		return
+	}
+	hs.pushMu.Lock()
+	hs.statusPush = fn
+	hs.pushMu.Unlock()
+}
+
+func (hs *healthServer) notifyPush(r HealthReport) {
+	hs.pushMu.RLock()
+	fn := hs.statusPush
+	hs.pushMu.RUnlock()
+	if fn != nil {
+		fn(r)
+	}
+}
+
 func (hs *healthServer) Set(r HealthReport) {
+	if r.Trust == nil {
+		r.Trust = defaultTrustStatus(r.Signed)
+	}
 	r.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
 	hs.mu.Lock()
 	hs.report = r
 	hs.mu.Unlock()
 	hs.persistStatus(r)
+	hs.notifyPush(r)
 }
 
 func (hs *healthServer) Update(fn func(*HealthReport)) {
 	hs.mu.Lock()
 	fn(&hs.report)
+	if hs.report.Trust == nil {
+		hs.report.Trust = defaultTrustStatus(hs.report.Signed)
+	}
 	hs.report.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
 	snap := hs.snapshotLocked()
 	hs.mu.Unlock()
 	hs.persistStatus(snap)
+	hs.notifyPush(snap)
 }
 
 // SetOperation updates the active operation tracked for live Decision 7 phase
@@ -260,6 +303,7 @@ func (hs *healthServer) SetOperation(op *Operation, rec *Record) {
 	snap := hs.snapshotLocked()
 	hs.mu.Unlock()
 	hs.persistStatus(snap)
+	hs.notifyPush(snap)
 }
 
 // SetFinalizationPending marks a committed operation whose release is open and
@@ -304,6 +348,7 @@ func (hs *healthServer) SetFinalizationPending(op *Operation, rec *Record, child
 	snap := hs.snapshotLocked()
 	hs.mu.Unlock()
 	hs.persistStatus(snap)
+	hs.notifyPush(snap)
 }
 
 // SetDurabilityUncertain records in memory that a record rename succeeded but
@@ -389,6 +434,14 @@ func (hs *healthServer) current() HealthReport {
 				r.LastOperation = summarizeLastOperation(rec.LastOperation)
 			}
 		}
+	}
+	if r.Runtime.Mounted && hs.paths.RuntimeDir != "" {
+		if fb := runtimeFreeBytes(hs.paths.RuntimeDir); fb != nil {
+			r.Runtime.FreeBytes = fb
+		}
+	}
+	if r.Trust == nil {
+		r.Trust = defaultTrustStatus(r.Signed)
 	}
 	return r
 }

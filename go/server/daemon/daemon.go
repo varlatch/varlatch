@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -513,7 +514,8 @@ func serve(opts Options, h *hooks) int {
 		defer public.Close()
 	}
 	capRepair := &capabilities.Repair{}
-	env := &hostEnv{cfg: cfg, store: store, rootKEK: rootKEK, rootKeys: rootKeys, kekLoad: kekLoad, relabelled: relabelled, gates: gates, admission: admission, capabilityRepair: capRepair, log: log, tune: h.backups, public: public,
+	lstate := &launcherState{}
+	env := &hostEnv{cfg: cfg, store: store, rootKEK: rootKEK, rootKeys: rootKeys, kekLoad: kekLoad, relabelled: relabelled, gates: gates, admission: admission, capabilityRepair: capRepair, log: log, tune: h.backups, public: public, launcher: lstate,
 		serving: &atomic.Bool{}, ready: (&backend{store: store, rootKeys: rootKeys}).Ready,
 		// Host commands are served before the hub is made.
 		endStreams: func() {
@@ -813,9 +815,10 @@ func serve(opts Options, h *hooks) int {
 	if u := cfg.PublicURL; u != nil && net.ParseIP(u.Hostname()) != nil {
 		log.Warn("public_url names an IP address, which browsers refuse as a passkey's relying party: the dashboard cannot sign in at it. Use a host name, such as http://localhost:8686 on this machine", "publicUrl", u.String())
 	}
-	// Upgrades asked for in the web app (ADR-0065 phase 2), on a systemd
-	// host only: the request route, and its watch (expiry, the helper's
-	// refusals, the restart notice to every dashboard).
+	// Upgrades asked for in the web app (ADR-0065 phase 2) on a systemd host,
+	// or in a launcher-managed container (ADR-0076 L3b): on a container image,
+	// Available() stays false until the launcher confirms managed mode with a
+	// usable record over the private channel.
 	var upgradeRequests *upgraderequests.Service
 	if !keyenv.InImage() {
 		upgradeRequests = &upgraderequests.Service{
@@ -823,10 +826,64 @@ func serve(opts Options, h *hooks) int {
 			Installation: (&backend{store: store, rootKEK: rootKEK, rootKeys: rootKeys}).InstallationID, Preflight: preflightOf(env, configDir, buildinfo.Version),
 			Announce: hub.Announce, Now: time.Now, Log: log,
 		}
-		watchDone := make(chan struct{})
-		go func() { defer close(watchDone); upgradeRequests.Watch(ctx, admission.Enter) }()
-		defer func() { cancel(); <-watchDone }()
+	} else {
+		relSrc := managedReleaseSource{state: lstate, policy: policy, userAgent: "varlatchd/" + buildinfo.Version}
+		upgradeRequests = &upgraderequests.Service{
+			DataDir: cfg.DataDir, ConfigDir: configDir, Version: buildinfo.Version, SchemaVersion: db.SchemaVersion, Writer: writer, Approvals: approvals,
+			Installation:       (&backend{store: store, rootKEK: rootKEK, rootKeys: rootKeys}).InstallationID,
+			Preflight:          preflightOf(env, configDir, buildinfo.Version),
+			ContainerPreflight: containerPreflightOf(env, configDir, buildinfo.Version),
+			ContainerMode:      true,
+			LauncherStatus:     lstate.Status,
+			ReleaseSource:      relSrc,
+			Announce:           hub.Announce, Now: time.Now, Log: log,
+		}
+		// Daily release check inside varlatchd in managed mode (ADR-0076 Decision 11).
+		// Waits for startOpen and exits immediately if not in managed mode.
+		checkDone := make(chan struct{})
+		go func() {
+			defer close(checkDone)
+			listURL := ""
+			checker := &upgraderequests.ReleaseChecker{
+				DataDir:          cfg.DataDir,
+				Running:          buildinfo.Version,
+				AllowPrereleases: os.Getenv("VARLATCH_RELEASES_PRERELEASE") == "1",
+				Source:           relSrc,
+				ListClient:       policy.Client(outbound.GitHub),
+				UserAgent:        "varlatchd/" + buildinfo.Version,
+				Trusted: func(ctx context.Context) (root.TrustedMaterial, error) {
+					return release.LiveTrustedRootWith(ctx, filepath.Join(cfg.DataDir, "sigstore"), policy.Client(outbound.GitHub))
+				},
+				AllowUnsigned: func() bool {
+					st := lstate.Status()
+					return st != nil && st.Unsigned && !st.Signed
+				},
+				Enabled: lstate.Managed,
+				Now:     time.Now,
+				Log:     log,
+			}
+			// Wait for open first so unsigned-dev check uses authoritative channel state.
+			select {
+			case <-startOpen:
+			case <-ctx.Done():
+				return
+			}
+			if !lstate.Managed() {
+				return
+			}
+			if checker.AllowUnsigned() {
+				listURL = strings.TrimSpace(os.Getenv("VARLATCH_DEV_RELEASES_API_URL"))
+			}
+			checker.ListURL = listURL
+			openNow := make(chan struct{})
+			close(openNow)
+			checker.RunLoop(ctx, upgraderequests.DailyCheckInterval, 15*time.Second, openNow, admission.EnterWork)
+		}()
+		defer func() { cancel(); <-checkDone }()
 	}
+	watchDone := make(chan struct{})
+	go func() { defer close(watchDone); upgradeRequests.Watch(ctx, admission.Enter) }()
+	defer func() { cancel(); <-watchDone }()
 	hopts := httpserver.Options{
 		Outbound:        policy,
 		Version:         buildinfo.Version,
@@ -1004,13 +1061,13 @@ func serve(opts Options, h *hooks) int {
 	}
 	var launcherStop <-chan struct{}
 	if launcherConn != nil {
-		onLauncherOpen := func(auditInfo *launcherchan.UpgradeAudit) {
+		onLauncherOpen := func(auditInfo *launcherchan.UpgradeAudit, _ *launcherchan.Status) {
 			markStartOpen()
 			if auditInfo != nil && inst.ID != "" {
 				noteLauncherUpgraded(ctx, writer, auditInfo, buildinfo.Version, inst.ID, log)
 			}
 		}
-		lc, err := startLauncherChannel(ctx, launcherConn, env, upgrading, onLauncherOpen, log)
+		lc, err := startLauncherChannel(ctx, launcherConn, env, lstate, upgrading, onLauncherOpen, log)
 		if err != nil {
 			_ = srv.Close()
 			return fail(ExitFailure, "launcher channel handshake failed", "error", err)

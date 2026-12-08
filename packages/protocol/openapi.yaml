@@ -174,9 +174,10 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [version, requestId]
+              required: [requestId]
               properties:
-                version: { type: string, description: The release to upgrade to, the one the Release tab offers }
+                kind: { type: string, enum: [upgrade, rollback], description: "upgrade (default) or rollback (CLI-only fast-path step back in container managed mode)" }
+                version: { type: string, description: The release to upgrade to (required for upgrade; optional for rollback) }
                 requestId: { type: string, pattern: "^upr_[a-z2-7]{26}$" }
       responses:
         "201":
@@ -7483,6 +7484,7 @@ components:
                 id: { type: string }
                 from: { type: string, description: The release that served when it was asked for }
                 version: { type: string }
+                kind: { type: string, enum: [upgrade, rollback] }
                 requestedBy: { type: [string, "null"], description: The Installation Admin's identity id }
                 requestedAt: { type: string, format: date-time }
                 expiresAt: { type: string, format: date-time }
@@ -7524,7 +7526,23 @@ components:
         cancelled:
           type: boolean
           description: Only in a cancel's answer, whether it removed the request (false when the host had taken it)
+        launcherPhase:
+          type: [string, "null"]
+          description: Raw container launcher operation phase (managed container mode only)
+        reasonDetail:
+          type: [string, "null"]
+          description: Detailed refusal, failure or undo message from the container launcher or release fetch
+        snapshotArchiveId:
+          type: [string, "null"]
+          description: Pre-upgrade snapshot archive id associated with a launcher operation or rollback refusal
 
+    LauncherMode:
+      type: string
+      enum: [managed, pinned]
+      description: >
+        Container launcher release mode (ADR-0076): managed when running under
+        the launcher in managed mode with a usable record over the private
+        channel, pinned otherwise.
     InstallationRelease:
       type: object
       required: [running, newer, latest, lastAttempt, unreadable]
@@ -7579,6 +7597,31 @@ components:
             How varlatchd runs: from the systemd unit `install.sh --server`
             installs, or as the single-container image. Known, not chosen.
             The Go server only, as the members below.
+        launcherMode:
+          $ref: "#/components/schemas/LauncherMode"
+        launcher:
+          description: >
+            Container launcher summary for the Release tab (ADR-0076 Decision 11).
+            Present for container images when the launcher reported status.
+          oneOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required: [mode, version, signed, current, previous, floor, undone, trust, warnings]
+              properties:
+                mode: { $ref: "#/components/schemas/LauncherMode" }
+                version: { type: string }
+                signed: { type: boolean }
+                current: { type: [string, "null"] }
+                previous: { type: [string, "null"] }
+                floor: { type: [string, "null"] }
+                undone:
+                  type: array
+                  items: { type: string }
+                trust: { type: [string, "null"] }
+                warnings:
+                  type: array
+                  items: { type: string }
         schemaVersion:
           type: integer
           description: This server's database schema version.
@@ -7654,8 +7697,9 @@ components:
           type: string
           description: >
             The line, in the order the tab shows them. helper (the host
-            helper, ADR-0065 phase 2) is only on a systemd host.
-          enum: [release-check, backup, custody, disk, in-the-way, rollback-safe, helper]
+            helper, ADR-0065 phase 2) is only on a systemd host; launcher
+            (ADR-0076) is only in a managed container.
+          enum: [release-check, backup, custody, disk, in-the-way, rollback-safe, helper, launcher]
         status:
           type: string
           enum: [pass, fail, unknown]

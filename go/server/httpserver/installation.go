@@ -128,10 +128,45 @@ func (o *operations) upgradePreflight(ctx context.Context, check *release.Releas
 		}
 		lines = list
 	}
-	return jsvalue.Object{
+	out := jsvalue.Object{
 		{Key: "deployment", Value: string(host.Deployment)}, {Key: "schemaVersion", Value: host.Schema},
 		{Key: "target", Value: target}, {Key: "rollbackSafe", Value: safe}, {Key: "preflight", Value: lines},
 	}
+	if host.Deployment == upgradecheck.Image {
+		mode := "pinned"
+		if host.Launcher != nil && host.Launcher.Mode == "managed" {
+			mode = "managed"
+		}
+		out = append(out, jsvalue.Member{Key: "launcherMode", Value: mode})
+		if la := host.Launcher; la != nil {
+			orNil := func(s string) any {
+				if s == "" {
+					return nil
+				}
+				return s
+			}
+			undone := make([]any, 0, len(la.Undone))
+			for _, u := range la.Undone {
+				undone = append(undone, u)
+			}
+			warnings := make([]any, 0, len(la.Warnings))
+			for _, w := range la.Warnings {
+				warnings = append(warnings, w)
+			}
+			out = append(out, jsvalue.Member{Key: "launcher", Value: jsvalue.Object{
+				{Key: "mode", Value: mode},
+				{Key: "version", Value: la.Version},
+				{Key: "signed", Value: la.Signed},
+				{Key: "current", Value: orNil(la.Current)},
+				{Key: "previous", Value: orNil(la.Previous)},
+				{Key: "floor", Value: orNil(la.Floor)},
+				{Key: "undone", Value: undone},
+				{Key: "trust", Value: orNil(la.Trust)},
+				{Key: "warnings", Value: warnings},
+			}})
+		}
+	}
+	return out
 }
 
 // GetInstallationBackups is GET /v1/installation/backups (backupStatus):

@@ -9,3 +9,5 @@ import "github.com/varlatch/varlatch/go/lib/launcherchan"
 func checkRuntimeVolume(string, string) launcherchan.RuntimeStatus {
 	return launcherchan.RuntimeStatus{Reason: errLinuxOnly.Error()}
 }
+
+func runtimeFreeBytes(string) *uint64 { return nil }

@@ -32,6 +32,7 @@ const upgradeUsage = `Usage:
   varlatch upgrade --check [--prerelease] [--json] [--config <file>]
   varlatch upgrade --rollback [--yes] [--accept-data-loss] [--config <file>]
   varlatch upgrade --enable-web | --disable-web | --from-request | --recover [--config <file>]
+  varlatch upgrade --remote [<version>] [--rollback] [--server <url>] [--json]
                (a Go installation's upgrade, on its host, as root: downloads the release's varlatch, varlatchd and
                 release.json, checks that SHA256SUMS is signed by the release workflow of varlatch/varlatch for that
                 version, takes an encrypted snapshot kept 30 days, updates a copy of the database, swaps the binaries
@@ -45,7 +46,9 @@ const upgradeUsage = `Usage:
                 (--accept-data-loss, for scripts). --enable-web installs the units that let Installation Admins ask
                 for a one-click upgrade to the next release in the web app, which this host verifies, backs up off
                 the host and runs as varlatch upgrade does (--disable-web removes them); --from-request is what they
-                run, and --recover, at boot, finishes or undoes an interrupted upgrade and nothing else. A Compose
+                run, and --recover, at boot, finishes or undoes an interrupted upgrade and nothing else. --remote
+                requests an upgrade or fast-path --rollback on a launcher-managed container installation from any
+                signed-in machine, prints the passkey approval link, and waits for the result. A Compose
                 installation's upgrade is varlatch-ts upgrade)`
 
 // UpgradeHelp is upgradeUsage, for the transcripts' accepted difference.
@@ -82,12 +85,42 @@ func upgradeCommand(r *Run) (bool, error) {
 
 func (r *Run) upgrade() error {
 	parsed, err := strictOptions("upgrade", r.Args, OptionSpec{
-		Values:      []string{"--config", "--repo"},
-		Booleans:    []string{"--check", "--json", "--yes", "--prerelease", "--accept-not-rollback-safe", "--end-rollback-window", "--rollback", "--accept-data-loss", "--enable-web", "--disable-web", "--from-request", "--recover"},
+		Values:      []string{"--config", "--repo", "--server", "--request-id"},
+		Booleans:    []string{"--check", "--json", "--yes", "--prerelease", "--accept-not-rollback-safe", "--end-rollback-window", "--rollback", "--accept-data-loss", "--enable-web", "--disable-web", "--from-request", "--recover", "--remote"},
 		Positionals: 1,
 	}, upgradeUsage)
 	if err != nil {
 		return err
+	}
+	remote := parsed.Has("--remote")
+	serverFlag, hasServer := parsed.Value("--server")
+	reqIDFlag, hasReqID := parsed.Value("--request-id")
+	if !remote && (hasServer || hasReqID) {
+		return UsageErrorWithUsage("varlatch upgrade: --server and --request-id go with --remote", "\n"+upgradeUsage)
+	}
+	if remote {
+		for _, opt := range []string{"--check", "--prerelease", "--yes", "--accept-not-rollback-safe", "--end-rollback-window", "--accept-data-loss", "--enable-web", "--disable-web", "--from-request", "--recover"} {
+			if parsed.Has(opt) {
+				return UsageErrorWithUsage("varlatch upgrade --remote: "+opt+" is a host upgrade option and cannot be used with --remote", "\n"+upgradeUsage)
+			}
+		}
+		if _, hasConfig := parsed.Value("--config"); hasConfig {
+			return UsageErrorWithUsage("varlatch upgrade --remote: --config is a host upgrade option and cannot be used with --remote", "\n"+upgradeUsage)
+		}
+		if _, hasRepo := parsed.Value("--repo"); hasRepo {
+			return UsageErrorWithUsage("varlatch upgrade --remote: --repo is a host upgrade option and cannot be used with --remote", "\n"+upgradeUsage)
+		}
+		version := ""
+		if len(parsed.Positionals) > 0 {
+			version = parsed.Positionals[0]
+		}
+		return r.upgradeRemote(remoteUpgradeOptions{
+			Version:   version,
+			Rollback:  parsed.Has("--rollback"),
+			Server:    serverFlag,
+			RequestID: reqIDFlag,
+			JSON:      parsed.Has("--json"),
+		})
 	}
 	repo, given := parsed.Value("--repo")
 	if !given {
@@ -109,7 +142,7 @@ func (r *Run) upgrade() error {
 		return UsageErrorWithUsage("varlatch upgrade: --accept-data-loss goes with --rollback", "\n"+upgradeUsage)
 	}
 	if parsed.Has("--json") && !check {
-		return UsageErrorWithUsage("varlatch upgrade: --json goes with --check", "\n"+upgradeUsage)
+		return UsageErrorWithUsage("varlatch upgrade: --json goes with --check or --remote", "\n"+upgradeUsage)
 	}
 	if check && (parsed.Has("--accept-not-rollback-safe") || parsed.Has("--yes") || parsed.Has("--end-rollback-window")) {
 		return UsageErrorWithUsage("varlatch upgrade: --check upgrades nothing: it takes no --yes, --accept-not-rollback-safe or --end-rollback-window", "\n"+upgradeUsage)

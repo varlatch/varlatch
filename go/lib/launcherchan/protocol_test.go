@@ -23,7 +23,19 @@ func TestRoundTripMessages(t *testing.T) {
 				Checks:        ReadyChecks{Schema: true, RootKEK: true, Installation: true},
 			},
 		},
-		{ProtocolVersion: ProtocolVersion, Type: TypeOpen},
+		{ProtocolVersion: ProtocolVersion, Type: TypeOpen, Status: &Status{
+			Mode:            "managed",
+			LauncherVersion: "0.1.0",
+			Signed:          true,
+			Record:          &RecordSummary{Present: true, Usable: true, Current: "0.60.0", Floor: "0.60.0-0"},
+			Trust:           &TrustStatus{Source: "built-in-root", Detail: "built-in root"},
+		}},
+		{ProtocolVersion: ProtocolVersion, Type: TypeStatus, Status: &Status{
+			Mode:            "managed",
+			LauncherVersion: "0.1.0",
+			Signed:          true,
+			Operation:       &OperationStatus{ID: "op1", Kind: "upgrade", Phase: "claimed", From: "0.60.0", To: "0.61.0"},
+		}},
 		{ProtocolVersion: ProtocolVersion, Type: TypeHealthReq},
 		{
 			ProtocolVersion: ProtocolVersion,
@@ -110,6 +122,7 @@ func TestProtocolErrorHandling(t *testing.T) {
 			[]byte(`{"v":1,"type":"bogus"}`),
 			[]byte(`{"v":1,"type":"ready"}`),
 			[]byte(`{"v":1,"type":"health_result"}`),
+			[]byte(`{"v":1,"type":"status"}`),
 			[]byte(`{"v":1,"type":"open"}{"v":1,"type":"open"}`),
 		} {
 			if _, err := ReadMessage(bytes.NewReader(frame(bad))); !errors.Is(err, ErrProtocol) {

@@ -203,6 +203,8 @@ func checkRuntimeVolume(runtimeDir, dataDir string) launcherchan.RuntimeStatus {
 		st.Reason = fmt.Sprintf("statfs %s: %v", absRuntime, err)
 		return st
 	}
+	free := sfs.Bavail * uint64(sfs.Bsize)
+	st.FreeBytes = &free
 	noexec := (sfs.Flags&unix.ST_NOEXEC != 0) || hasMountOption(rtMount, "noexec")
 	st.Executable = !noexec
 
@@ -228,6 +230,18 @@ func checkRuntimeVolume(runtimeDir, dataDir string) launcherchan.RuntimeStatus {
 		st.Reason = fmt.Sprintf("%s does not support directory fsync (required for durable release records): %v", runtimeDir, syncErr)
 	}
 	return st
+}
+
+func runtimeFreeBytes(runtimeDir string) *uint64 {
+	if runtimeDir == "" {
+		return nil
+	}
+	var sfs unix.Statfs_t
+	if err := unix.Statfs(runtimeDir, &sfs); err != nil {
+		return nil
+	}
+	free := sfs.Bavail * uint64(sfs.Bsize)
+	return &free
 }
 
 func probeWritableDir(dir string) error {

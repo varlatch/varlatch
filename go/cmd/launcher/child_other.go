@@ -30,6 +30,7 @@ type managedChildOpts struct {
 	HealthPollInterval time.Duration
 	HealthReplyTimeout time.Duration
 	Log                *slog.Logger
+	Health             *healthServer
 	OnSandboxConfirmed func(c sandboxConfirm)
 	OnHealth           func(hc launcherchan.HealthCheck, err error)
 }
