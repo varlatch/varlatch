@@ -46,10 +46,10 @@ func TestVersion18AddsRemoteRenewal(t *testing.T) {
 	if err != nil || !up.Changed || up.From != 17 || up.To != 18 || up.CompatibleFrom != 18 {
 		t.Fatalf("schema 18's upgrade = %+v, %v", up, err)
 	}
-	if changes, err := schemadiff.Diff(ctx, schemaSQL, schemaOf(t, older)); err != nil || len(changes) != 0 {
+	if changes, err := schemadiff.Diff(ctx, schemaOf(t, newAt(t, v18Marker)), schemaOf(t, older)); err != nil || len(changes) != 0 {
 		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
 	}
-	changes, err := schemadiff.Diff(ctx, schemaBefore(t, v17Marker), schemaSQL)
+	changes, err := schemadiff.Diff(ctx, schemaBefore(t, v17Marker), schemaBefore(t, v18Marker))
 	if err != nil || schemadiff.Breaks(changes) {
 		t.Fatalf("version 18's change breaks: %v, %v", changes, err)
 	}

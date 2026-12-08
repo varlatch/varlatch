@@ -826,4 +826,11 @@ CREATE TABLE renewal_challenges (
 ) STRICT;
 CREATE INDEX renewal_challenges_target_idx ON renewal_challenges (target_id, identity_id, auth_session_id);
 `},
+	// 19: indexes on organizations for Root KEK version and non-idle rotation
+	// state checks (snapshot backup check and Root KEK rotation). Pure index
+	// additions, rollback-safe from 18.
+	{To: 19, CompatibleFrom: 18, SQL: `
+CREATE INDEX organizations_root_kek_version_idx ON organizations (root_kek_version);
+CREATE INDEX organizations_non_idle_idx ON organizations (key_rotation_state) WHERE key_rotation_state <> 'idle';
+`},
 }

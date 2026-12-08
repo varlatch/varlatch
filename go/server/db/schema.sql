@@ -1876,3 +1876,7 @@ CREATE TABLE renewal_challenges (
     AND (kind = 'approval') = (quoted_expires_at IS NOT NULL) AND (kind = 'approval') = (settings_version IS NOT NULL))
 ) STRICT;
 CREATE INDEX renewal_challenges_target_idx ON renewal_challenges (target_id, identity_id, auth_session_id);
+
+-- Organization Root KEK version and non-idle rotation state indexes: Go only, schema version 19
+CREATE INDEX organizations_root_kek_version_idx ON organizations (root_kek_version);
+CREATE INDEX organizations_non_idle_idx ON organizations (key_rotation_state) WHERE key_rotation_state <> 'idle';

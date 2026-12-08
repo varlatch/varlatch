@@ -336,7 +336,11 @@ func TestRefusals(t *testing.T) {
 	f.exec(t, "UPDATE installation SET key_rotation_state = 'idle'")
 	f.exec(t, "INSERT INTO organizations (id, slug, name, wrapped_org_kek, root_kek_version) VALUES ('org_1', 'acme', 'Acme', '{}', 2)")
 	if _, err := f.service(nil).Run(ctx); !errors.Is(err, ErrRewraps) {
-		t.Errorf("with an Organization on another key version: %v", err)
+		t.Errorf("with an Organization on a newer key version: %v", err)
+	}
+	f.exec(t, "UPDATE organizations SET root_kek_version = 1, key_rotation_state = 'rewrapping' WHERE id = 'org_1'")
+	if _, err := f.service(nil).Run(ctx); !errors.Is(err, ErrRewraps) {
+		t.Errorf("with a non-idle Organization on the active key version: %v", err)
 	}
 	f.exec(t, "DELETE FROM organizations")
 	if _, err := f.service(func(o *Options) { o.RootKEK = envelope.GenerateKey() }).Run(ctx); err == nil {
@@ -358,6 +362,57 @@ func TestRefusals(t *testing.T) {
 			t.Errorf("%s: kept %t, %v", name, kept, err)
 		}
 	}
+}
+
+// An idle installation at Root KEK version 2 still refuses a backup when any
+// organization remains on an older Root KEK version (the < branch of the
+// bounded existence check), and succeeds once every organization matches.
+func TestRefusesIdleInstallationWithOlderOrgVersion(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+
+	f.exec(t, "UPDATE installation SET root_kek_version = 2, key_rotation_state = 'idle'")
+	f.exec(t, "INSERT INTO organizations (id, slug, name, wrapped_org_kek, root_kek_version, key_rotation_state) VALUES ('org_cur', 'cur', 'Cur', '{}', 2, 'idle')")
+	f.exec(t, "INSERT INTO organizations (id, slug, name, wrapped_org_kek, root_kek_version, key_rotation_state) VALUES ('org_old', 'old', 'Old', '{}', 1, 'idle')")
+
+	svc := f.service(func(o *Options) { o.RootKeys = envelope.NewKeyRing(2, f.rootKEK) })
+
+	if _, err := svc.Run(ctx); !errors.Is(err, ErrRewraps) {
+		t.Fatalf("with an Organization on an older key version: got %v, want ErrRewraps", err)
+	}
+
+	f.exec(t, "UPDATE organizations SET root_kek_version = 2 WHERE id = 'org_old'")
+	if _, err := svc.Run(ctx); err != nil {
+		t.Fatalf("after bringing the older Organization to version 2: %v", err)
+	}
+
+	rows, err := f.store.Reader().QueryContext(ctx, "EXPLAIN QUERY PLAN "+outstandingOrganizationsQuery, 2, 2)
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN: %v", err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+		if detail == "SCAN organizations" || (strings.HasPrefix(detail, "SCAN organizations") && !strings.Contains(detail, "USING ")) {
+			t.Errorf("unexpected table scan in query plan: %q", detail)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(plan, "; ")
+	for _, wantIdx := range []string{"organizations_root_kek_version_idx", "organizations_non_idle_idx"} {
+		if !strings.Contains(joined, wantIdx) {
+			t.Errorf("query plan %q does not use %s", joined, wantIdx)
+		}
+	}
+	t.Logf("outstandingOrganizationsQuery plan: %s", joined)
 }
 
 // One run at a time, and a stop ends a run without leaving an archive.
