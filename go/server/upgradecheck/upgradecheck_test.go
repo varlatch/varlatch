@@ -323,3 +323,117 @@ func TestTheHelperLine(t *testing.T) {
 		t.Fatal("one click for a jump")
 	}
 }
+
+func TestManagedContainerIrreversibleAcceptFlow(t *testing.T) {
+	managedReady := func() Input {
+		free := uint64(5 << 30)
+		in := ready()
+		in.Host.Deployment = Image
+		in.Host.Helper = Helper{}
+		in.Host.Launcher = &Launcher{
+			Mode:        "managed",
+			Version:     "0.51.0",
+			Signed:      true,
+			SandboxOK:   true,
+			SandboxABI:  5,
+			RuntimeOK:   true,
+			RuntimeFree: &free,
+			RecordOK:    true,
+			Current:     "0.51.0",
+			Previous:    "0.50.0",
+			Trust:       "built-in root",
+		}
+		in.Target.Verified.RollbackSafe = false
+		in.Target.Verified.CompatibleFrom = 8
+		return in
+	}
+
+	t.Run("irreversible without ACCEPT fails with Coolify/Compose instructions and no one-click", func(t *testing.T) {
+		in := managedReady()
+		r := Judge(in)
+		if r.All() {
+			t.Fatal("expected r.All() == false without ACCEPT")
+		}
+		if r.RollbackSafe == nil || *r.RollbackSafe {
+			t.Fatalf("expected RollbackSafe=false, got %v", r.RollbackSafe)
+		}
+		l := line(t, r, LineRollbackSafe)
+		if l.Status != Fail || !strings.Contains(l.Remedy, "VARLATCH_RELEASES_ACCEPT=0.52.0") || !strings.Contains(l.Remedy, "Coolify field or Compose variable") {
+			t.Fatalf("rollback line: %+v", l)
+		}
+	})
+
+	t.Run("irreversible with matching unused ACCEPT passes with two-approval warning", func(t *testing.T) {
+		in := managedReady()
+		in.Host.Launcher.AcceptVersion = "0.52.0"
+		in.Host.Launcher.AcceptValid = true
+		r := Judge(in)
+		if !r.All() {
+			t.Fatalf("expected r.All() == true with matching ACCEPT and backup dest; lines: %+v", r.Lines)
+		}
+		if r.RollbackSafe == nil || *r.RollbackSafe {
+			t.Fatalf("expected RollbackSafe=false even with ACCEPT, got %v", r.RollbackSafe)
+		}
+		l := line(t, r, LineRollbackSafe)
+		if l.Status != Pass || !strings.Contains(l.Detail, "two passkey approvals") || !strings.Contains(l.Detail, "Going back means restoring the backup taken during this upgrade; every change after it would be lost") {
+			t.Fatalf("rollback line: %+v", l)
+		}
+	})
+
+	t.Run("irreversible with ACCEPT still stays guided when backup dest missing or hosted-only", func(t *testing.T) {
+		in := managedReady()
+		in.Host.Launcher.AcceptVersion = "0.52.0"
+		in.Host.Launcher.AcceptValid = true
+		in.Host.Backups.Destination = ""
+		if Judge(in).All() {
+			t.Fatal("expected r.All() == false when no backup destination")
+		}
+		in = managedReady()
+		in.Host.Launcher.AcceptVersion = "0.52.0"
+		in.Host.Launcher.AcceptValid = true
+		in.Host.Backups.HostedOnly = true
+		if Judge(in).All() {
+			t.Fatal("expected r.All() == false when backup destination is hosted-only")
+		}
+	})
+
+	t.Run("irreversible with already-used ACCEPT fails", func(t *testing.T) {
+		in := managedReady()
+		in.Host.Launcher.AcceptVersion = "0.52.0"
+		in.Host.Launcher.AcceptValid = true
+		in.Host.Launcher.AcceptUsed = true
+		in.Host.Launcher.AcceptOpID = "op_used1"
+		r := Judge(in)
+		if r.All() {
+			t.Fatal("expected r.All() == false when ACCEPT already used")
+		}
+		l := line(t, r, LineRollbackSafe)
+		if l.Status != Fail || !strings.Contains(l.Detail, "already used by operation op_used1") || !strings.Contains(l.Detail, "stays spent") {
+			t.Fatalf("rollback line: %+v", l)
+		}
+		if !strings.Contains(l.Remedy, "launcher clear-accept 0.52.0") {
+			t.Fatalf("expected clear-accept remedy, got: %+v", l)
+		}
+	})
+
+	t.Run("endsRollbackWindow with open window requires ACCEPT in managed mode", func(t *testing.T) {
+		in := managedReady()
+		in.Target.Verified.RollbackSafe = true
+		in.Target.Verified.CompatibleFrom = 7
+		in.Target.Verified.EndsRollbackWindow = true
+		in.Host.WindowOpen = true
+		r := Judge(in)
+		if r.All() {
+			t.Fatal("expected r.All() == false without ACCEPT when ending open rollback window")
+		}
+		if r.RollbackSafe == nil || *r.RollbackSafe {
+			t.Fatalf("expected RollbackSafe=false when ending open rollback window")
+		}
+		in.Host.Launcher.AcceptVersion = "0.52.0"
+		in.Host.Launcher.AcceptValid = true
+		r2 := Judge(in)
+		if !r2.All() {
+			t.Fatalf("expected r.All() == true with ACCEPT for open rollback window; lines: %+v", r2.Lines)
+		}
+	})
+}

@@ -320,3 +320,188 @@ func TestContainerRequestLifecycleOneAtATimeExpiryAndCancel(t *testing.T) {
 		t.Fatalf("rollback request.json on disk: %+v %v", rbDisk, err)
 	}
 }
+
+func TestContainerUpgradeIrreversibleTwoApprovalsAndRollbackRefusal(t *testing.T) {
+	w := newContainerWorld(t)
+
+	// Make the staged release irreversible (schema 8, compatibleFrom 8, rollbackSafe false).
+	w.source.files = makeIrreversibleReleaseFiles(t, "0.52.0", "0.51.0", 7, 8, 8)
+	// Without matching ACCEPT, staging refuses and audits upgrade_refused.
+	reqNoAccept := requestID("f")
+	apNoAccept := w.askAndApprove(t, upgraderequest.KindUpgrade, "0.52.0", reqNoAccept)
+	if _, err := w.svc.RequestWithKind(w.e.ctx, w.req(), upgraderequest.KindUpgrade, "0.52.0", reqNoAccept, apNoAccept); err == nil || !strings.Contains(err.Error(), "VARLATCH_RELEASES_ACCEPT=0.52.0") {
+		t.Fatalf("expected irreversible refusal without ACCEPT, got: %v", err)
+	}
+	if w.events(upgraderequests.RefusedEvent) != 1 {
+		t.Fatalf("expected 1 upgrade_refused event, got %d", w.events(upgraderequests.RefusedEvent))
+	}
+
+	// Now arm VARLATCH_RELEASES_ACCEPT=0.52.0 in launcher status.
+	w.status.Accept = &launcherchan.AcceptStatus{
+		Version: "0.52.0",
+		Valid:   true,
+		Used:    false,
+	}
+	reqIrr := requestID("g")
+	ap1 := w.askAndApprove(t, upgraderequest.KindUpgrade, "0.52.0", reqIrr)
+	stFiled, err := w.svc.RequestWithKind(w.e.ctx, w.req(), upgraderequest.KindUpgrade, "0.52.0", reqIrr, ap1)
+	if err != nil || stFiled.Request == nil || stFiled.Request.Class != "irreversible" {
+		t.Fatalf("filing irreversible request: %+v %v", stFiled, err)
+	}
+
+	// Launcher claims, runs pre-flight backup, and enters awaiting-approval.
+	fromDigest := strings.Repeat("a", 64)
+	toDigest := strings.Repeat("b", 64)
+	w.status.Operation = &launcherchan.OperationStatus{
+		ID:                  "op_irr_1",
+		Kind:                upgraderequest.KindUpgrade,
+		Class:               "irreversible",
+		RequestID:           reqIrr,
+		From:                "0.51.0",
+		To:                  "0.52.0",
+		Phase:               "awaiting-approval",
+		SnapshotArchiveID:   "arc_pre_1",
+		FromDigest:          fromDigest,
+		ToDigest:            toDigest,
+		IrreversibleReasons: []string{"0.52.0 does not declare itself rollback-safe for 0.51.0"},
+		ApprovalDeadline:    w.e.clock.now().Add(10 * time.Minute).UTC().Format(time.RFC3339),
+	}
+
+	stWait, err := w.svc.Read(w.e.ctx)
+	if err != nil || stWait.State != "awaiting-approval" || stWait.OperationID != "op_irr_1" || stWait.FromDigest != fromDigest || stWait.ToDigest != toDigest {
+		t.Fatalf("awaiting-approval state: %+v %v", stWait, err)
+	}
+
+	// Confirm without approval returns STEP_UP_REQUIRED with backup restore warning.
+	_, err = w.svc.Confirm(w.e.ctx, w.req(), reqIrr, "")
+	var de *domainerr.Error
+	if !errors.As(err, &de) || de.Code != "STEP_UP_REQUIRED" {
+		t.Fatalf("confirm without approval: want STEP_UP_REQUIRED, got %v", err)
+	}
+	ap2, _ := approvalOf(t, err)
+	w.approve(t, ap2)
+
+	// Confirm with second passkey approval writes confirm.json and audits installation.upgrade_confirmed.
+	if _, err := w.svc.Confirm(w.e.ctx, w.req(), reqIrr, ap2); err != nil {
+		t.Fatalf("Confirm with second approval: %v", err)
+	}
+	if w.events(upgraderequests.ConfirmedEvent) != 1 {
+		t.Fatalf("confirmed audit events = %d, want 1", w.events(upgraderequests.ConfirmedEvent))
+	}
+	confirmPath := filepath.Join(w.data, upgraderequest.Dir, upgraderequest.ConfirmFile)
+	cb, err := os.ReadFile(confirmPath)
+	if err != nil {
+		t.Fatalf("reading confirm.json: %v", err)
+	}
+	if cm, err := upgraderequest.ParseConfirmMarker(cb); err != nil || cm.OperationID != "op_irr_1" || cm.FromDigest != fromDigest || cm.ToDigest != toDigest {
+		t.Fatalf("confirm.json on disk: %+v %v", cm, err)
+	}
+
+	// Repeating Confirm for the same operation is refused (consumed once).
+	if _, err := w.svc.Confirm(w.e.ctx, w.req(), reqIrr, ap2); err == nil || !strings.Contains(err.Error(), "already been confirmed") {
+		t.Fatalf("second Confirm should be refused, got: %v", err)
+	}
+
+	// Simulate committed irreversible upgrade with PreviousSnapshot recorded.
+	w.status.Operation = nil
+	w.status.LastOperation = &launcherchan.LastOperationSummary{
+		ID:                "op_irr_1",
+		Kind:              upgraderequest.KindUpgrade,
+		Class:             "irreversible",
+		RequestID:         reqIrr,
+		From:              "0.51.0",
+		To:                "0.52.0",
+		Outcome:           "committed",
+		AcceptVersion:     "0.52.0",
+		SnapshotArchiveID: "arc_pre_1",
+		SnapshotSHA256:    strings.Repeat("c", 64),
+		SnapshotPath:      "snapshots/op_irr_1/snapshot.vltbak",
+	}
+	w.status.Record.Current = "0.52.0"
+	w.status.Record.Previous = "0.51.0"
+	w.status.Record.PreviousSnapshot = &launcherchan.PreviousSnapshotSummary{
+		OperationID: "op_irr_1",
+		ArchiveID:   "arc_pre_1",
+		SHA256:      strings.Repeat("c", 64),
+		Path:        "snapshots/op_irr_1/snapshot.vltbak",
+		Class:       "irreversible",
+	}
+	if err := w.svc.Pass(w.e.ctx); err != nil {
+		t.Fatalf("Pass after commit: %v", err)
+	}
+	// confirm.json should be cleaned up once final.
+	if _, err := os.Stat(confirmPath); !os.IsNotExist(err) {
+		t.Fatalf("expected confirm.json removed after commit, got err %v", err)
+	}
+
+	// Rollback request after irreversible upgrade refuses and names snapshot + restore steps, and audits upgrade_refused.
+	reqRB := requestID("h")
+	_, err = w.svc.RequestWithKind(w.e.ctx, w.req(), upgraderequest.KindRollback, "", reqRB, "")
+	if err == nil {
+		t.Fatal("expected rollback refusal after irreversible upgrade")
+	}
+	for _, want := range []string{
+		"arc_pre_1",
+		strings.Repeat("c", 64),
+		"snapshots/op_irr_1/snapshot.vltbak",
+		"stop the container",
+		"docker run",
+		"admin backup restore --in /var/lib/varlatch-runtime/snapshots/op_irr_1/snapshot.vltbak",
+		"varlatchd admin restore resume",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("rollback refusal missing %q: %v", want, err)
+		}
+	}
+	for _, bad := range []string{"--archive", "docker exec", ".vlbk"} {
+		if strings.Contains(err.Error(), bad) {
+			t.Errorf("rollback refusal unexpectedly contains %q: %v", bad, err)
+		}
+	}
+	// Empty Path falls back to snapshots/<operationId>/snapshot.vltbak.
+	w.status.Record.PreviousSnapshot.Path = ""
+	_, errFallback := w.svc.RequestWithKind(w.e.ctx, w.req(), upgraderequest.KindRollback, "", requestID("i"), "")
+	if errFallback == nil || !strings.Contains(errFallback.Error(), "admin backup restore --in /var/lib/varlatch-runtime/snapshots/op_irr_1/snapshot.vltbak") {
+		t.Fatalf("empty-path rollback refusal fallback: %v", errFallback)
+	}
+	if w.events(upgraderequests.RefusedEvent) != 3 {
+		t.Fatalf("expected 3 upgrade_refused events (accept + 2 rollbacks), got %d", w.events(upgraderequests.RefusedEvent))
+	}
+}
+
+func makeIrreversibleReleaseFiles(t *testing.T, version, prevVersion string, prevSchema, schema, compatFrom int64) map[string][]byte {
+	t.Helper()
+	rev := release.LastTypeScriptRelease
+	m, err := release.NewManifest(version, release.Declaration{
+		SchemaVersion:  schema,
+		CompatibleFrom: compatFrom,
+		RollbackSafe:   false,
+		Previous:       &release.Previous{Version: prevVersion, SchemaVersion: prevSchema},
+		ReversibleTo:   &rev,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestBytes, err := m.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliBytes := []byte("#!/bin/sh\necho varlatch " + version + "\n")
+	srvBytes := []byte("#!/bin/sh\necho varlatchd " + version + "\n")
+	sum := func(name string, data []byte) string {
+		h := sha256.Sum256(data)
+		return fmt.Sprintf("%s  %s\n", hex.EncodeToString(h[:]), name)
+	}
+	cliName := "varlatch-" + version + "-linux-amd64"
+	srvName := "varlatchd-" + version + "-linux-amd64"
+	sums := sum(release.ManifestAsset, manifestBytes) +
+		sum(cliName, cliBytes) +
+		sum(srvName, srvBytes)
+	return map[string][]byte{
+		version + "/SHA256SUMS":               []byte(sums),
+		version + "/UNSIGNED":                 []byte("dev\n"),
+		version + "/" + release.ManifestAsset: manifestBytes,
+		version + "/" + cliName:               cliBytes,
+		version + "/" + srvName:               srvBytes,
+	}
+}

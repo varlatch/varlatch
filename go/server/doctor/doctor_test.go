@@ -867,4 +867,41 @@ func TestLauncherChecks(t *testing.T) {
 			t.Errorf("advisory launcher failures should not fail doctor exit code")
 		}
 	})
+
+	t.Run("accept env state surfaced in launcher.releases", func(t *testing.T) {
+		free := uint64(512 << 20)
+		f := newFixture(t, "")
+		f.in.Launcher = func(context.Context) (LauncherInfo, error) { return LauncherInfo{Version: "0.99.0", Signed: true}, nil }
+		writeStatus(t, f.in.Config.DataDir, launcherchan.Status{
+			LauncherVersion: "0.99.0",
+			Mode:            "managed",
+			Signed:          true,
+			SeedVersion:     "0.99.0",
+			Sandbox:         launcherchan.SandboxStatus{Available: true, Active: true, ABI: 5},
+			Runtime:         launcherchan.RuntimeStatus{Mounted: true, Separate: true, Writable: true, Executable: true, FreeBytes: &free},
+			Record:          &launcherchan.RecordSummary{Present: true, Usable: true, Current: "0.99.0"},
+			Accept:          &launcherchan.AcceptStatus{Version: "0.99.1", Valid: true, Used: false},
+		})
+		r := f.run(t)
+		got := checkOf(t, r, "launcher.releases")
+		if got.Status != Pass || !strings.Contains(got.Detail, "accept 0.99.1 (armed, unused)") {
+			t.Errorf("armed accept: %+v", got)
+		}
+
+		writeStatus(t, f.in.Config.DataDir, launcherchan.Status{
+			LauncherVersion: "0.99.0",
+			Mode:            "managed",
+			Signed:          true,
+			SeedVersion:     "0.99.0",
+			Sandbox:         launcherchan.SandboxStatus{Available: true, Active: true, ABI: 5},
+			Runtime:         launcherchan.RuntimeStatus{Mounted: true, Separate: true, Writable: true, Executable: true, FreeBytes: &free},
+			Record:          &launcherchan.RecordSummary{Present: true, Usable: true, Current: "0.99.1"},
+			Accept:          &launcherchan.AcceptStatus{Version: "0.99.1", Valid: true, Used: true, OperationID: "op_9"},
+		})
+		r2 := f.run(t)
+		got2 := checkOf(t, r2, "launcher.releases")
+		if got2.Status != Fail || !strings.Contains(got2.Detail, "accept 0.99.1 (used by op_9)") {
+			t.Errorf("used accept: %+v", got2)
+		}
+	})
 }

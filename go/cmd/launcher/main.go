@@ -71,6 +71,7 @@ const (
 	maxAdminStepOutput         = 256 << 10
 
 	envReleasesAdopt      = "VARLATCH_RELEASES_ADOPT"
+	envReleasesAccept     = "VARLATCH_RELEASES_ACCEPT"
 	envReleasesPrerelease = "VARLATCH_RELEASES_PRERELEASE"
 )
 
@@ -259,7 +260,7 @@ func run(argv []string, paths Paths, stdout, stderr io.Writer) int {
 
 func runLauncher(paths Paths, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "Usage: launcher serve [--config <file>] | launcher health | launcher status [--json] | launcher clear-undone <version> | launcher version | launcher <varlatchd args...>")
+		fmt.Fprintln(stderr, "Usage: launcher serve [--config <file>] | launcher health | launcher status [--json] | launcher clear-undone <version> | launcher clear-accept <version> | launcher version | launcher <varlatchd args...>")
 		return exitUsage
 	}
 	switch args[0] {
@@ -275,6 +276,8 @@ func runLauncher(paths Paths, args []string, stdout, stderr io.Writer) int {
 		return runStatus(paths, args[1:], stdout, stderr)
 	case "clear-undone":
 		return runClearUndone(paths, args[1:], stdout, stderr)
+	case "clear-accept":
+		return runClearAccept(paths, args[1:], stdout, stderr)
 	case "dev-op":
 		return runDevOp(paths, args[1:], stdout, stderr)
 	case "version", "--launcher-version":
@@ -353,6 +356,7 @@ func newLogger(w io.Writer) *slog.Logger {
 // sandbox × runtime volume before any child starts.
 type startDecision struct {
 	mode            string
+	acceptEnv       string
 	sandbox         launcherchan.SandboxStatus
 	runtime         launcherchan.RuntimeStatus
 	record          *Record
@@ -404,6 +408,8 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 	d.recordSummary = summarizeRecord(rec, recErr)
 
 	adopt := strings.TrimSpace(paths.getenv(envReleasesAdopt))
+	accept := strings.TrimSpace(paths.getenv(envReleasesAccept))
+	d.acceptEnv = accept
 	recordPresent := rec != nil || recErr != nil
 
 	// Sandbox is required whenever mode is managed OR a record exists (Decision 2 & 3).
@@ -429,6 +435,9 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 	if mode == config.ReleasesPinned && !recordPresent {
 		if adopt != "" {
 			d.warnings = append(d.warnings, fmt.Sprintf("%s=%q is ignored in pinned mode; remove it from the container environment", envReleasesAdopt, adopt))
+		}
+		if accept != "" {
+			d.warnings = append(d.warnings, fmt.Sprintf("%s=%q is ignored in pinned mode; remove it from the container environment", envReleasesAccept, accept))
 		}
 		if seedErr != nil {
 			d.refusal = &launcherchan.RefusalStatus{
@@ -519,6 +528,9 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 	if mode == config.ReleasesPinned && rec != nil {
 		if adopt != "" {
 			d.warnings = append(d.warnings, fmt.Sprintf("%s=%q is ignored because a record already exists; remove it from the container environment", envReleasesAdopt, adopt))
+		}
+		if accept != "" {
+			d.warnings = append(d.warnings, fmt.Sprintf("%s=%q is ignored in pinned mode; remove it from the container environment", envReleasesAccept, accept))
 		}
 		// Decision 2 / S4: in pinned mode with an in-progress operation, check
 		// that the image seed matches the release recovery will start
@@ -640,6 +652,13 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 		}
 	} else if adopt != "" {
 		d.warnings = append(d.warnings, fmt.Sprintf("%s=%q is ignored because a record already exists; remove it from the container environment", envReleasesAdopt, adopt))
+	}
+	if accept != "" {
+		if !release.ValidVersion(accept) {
+			d.warnings = append(d.warnings, fmt.Sprintf("%s=%q is not a valid release version and will be refused for irreversible upgrades", envReleasesAccept, accept))
+		} else if used := findAcceptedUse(rec, accept); used != nil {
+			d.warnings = append(d.warnings, fmt.Sprintf("%s=%s was already used (operation %s); remove it from the container environment", envReleasesAccept, accept, orNone(used.OperationID)))
+		}
 	}
 
 	// --- Case 3b: mode == managed, usable record ---
@@ -917,6 +936,7 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 			Sandbox:         dec.sandbox,
 			Runtime:         dec.runtime,
 			Record:          dec.recordSummary,
+			Accept:          acceptStatusOf(dec.acceptEnv, dec.record),
 			Child:           launcherchan.ChildStatus{State: "none", Healthy: false},
 			Refusal:         dec.refusal,
 			Warnings:        dec.warnings,
@@ -1036,6 +1056,7 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 		Sandbox:         dec.sandbox,
 		Runtime:         dec.runtime,
 		Record:          dec.recordSummary,
+		Accept:          acceptStatusOf(dec.acceptEnv, dec.record),
 		Child: launcherchan.ChildStatus{
 			State:   "starting",
 			Version: dec.target.version,

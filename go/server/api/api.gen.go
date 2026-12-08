@@ -1963,6 +1963,27 @@ func (e InstallationReleaseDeployment) Valid() bool {
 	}
 }
 
+// Defines values for InstallationReleaseLauncherPreviousSnapshotClass.
+const (
+	InstallationReleaseLauncherPreviousSnapshotClassBounded      InstallationReleaseLauncherPreviousSnapshotClass = "bounded"
+	InstallationReleaseLauncherPreviousSnapshotClassIrreversible InstallationReleaseLauncherPreviousSnapshotClass = "irreversible"
+	InstallationReleaseLauncherPreviousSnapshotClassLessThannil  InstallationReleaseLauncherPreviousSnapshotClass = "<nil>"
+)
+
+// Valid indicates whether the value is a known member of the InstallationReleaseLauncherPreviousSnapshotClass enum.
+func (e InstallationReleaseLauncherPreviousSnapshotClass) Valid() bool {
+	switch e {
+	case InstallationReleaseLauncherPreviousSnapshotClassBounded:
+		return true
+	case InstallationReleaseLauncherPreviousSnapshotClassIrreversible:
+		return true
+	case InstallationReleaseLauncherPreviousSnapshotClassLessThannil:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InvitationOrgRole.
 const (
 	InvitationOrgRoleAdmin  InvitationOrgRole = "admin"
@@ -3889,6 +3910,27 @@ func (e UpgradePreflightLineStatus) Valid() bool {
 	}
 }
 
+// Defines values for UpgradeRequestStateClass.
+const (
+	UpgradeRequestStateClassBounded      UpgradeRequestStateClass = "bounded"
+	UpgradeRequestStateClassIrreversible UpgradeRequestStateClass = "irreversible"
+	UpgradeRequestStateClassLessThannil  UpgradeRequestStateClass = "<nil>"
+)
+
+// Valid indicates whether the value is a known member of the UpgradeRequestStateClass enum.
+func (e UpgradeRequestStateClass) Valid() bool {
+	switch e {
+	case UpgradeRequestStateClassBounded:
+		return true
+	case UpgradeRequestStateClassIrreversible:
+		return true
+	case UpgradeRequestStateClassLessThannil:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpgradeRequestStateRequestKind.
 const (
 	UpgradeRequestStateRequestKindRollback UpgradeRequestStateRequestKind = "rollback"
@@ -3909,25 +3951,28 @@ func (e UpgradeRequestStateRequestKind) Valid() bool {
 
 // Defines values for UpgradeRequestStateState.
 const (
-	UpgradeRequestStateStateBackingUp   UpgradeRequestStateState = "backing-up"
-	UpgradeRequestStateStateCancelled   UpgradeRequestStateState = "cancelled"
-	UpgradeRequestStateStateChecking    UpgradeRequestStateState = "checking"
-	UpgradeRequestStateStateDone        UpgradeRequestStateState = "done"
-	UpgradeRequestStateStateExpired     UpgradeRequestStateState = "expired"
-	UpgradeRequestStateStateFailed      UpgradeRequestStateState = "failed"
-	UpgradeRequestStateStateInterrupted UpgradeRequestStateState = "interrupted"
-	UpgradeRequestStateStateNone        UpgradeRequestStateState = "none"
-	UpgradeRequestStateStateRefused     UpgradeRequestStateState = "refused"
-	UpgradeRequestStateStateRestarting  UpgradeRequestStateState = "restarting"
-	UpgradeRequestStateStateTaken       UpgradeRequestStateState = "taken"
-	UpgradeRequestStateStateUndone      UpgradeRequestStateState = "undone"
-	UpgradeRequestStateStateVerifying   UpgradeRequestStateState = "verifying"
-	UpgradeRequestStateStateWaiting     UpgradeRequestStateState = "waiting"
+	UpgradeRequestStateStateAwaitingApproval UpgradeRequestStateState = "awaiting-approval"
+	UpgradeRequestStateStateBackingUp        UpgradeRequestStateState = "backing-up"
+	UpgradeRequestStateStateCancelled        UpgradeRequestStateState = "cancelled"
+	UpgradeRequestStateStateChecking         UpgradeRequestStateState = "checking"
+	UpgradeRequestStateStateDone             UpgradeRequestStateState = "done"
+	UpgradeRequestStateStateExpired          UpgradeRequestStateState = "expired"
+	UpgradeRequestStateStateFailed           UpgradeRequestStateState = "failed"
+	UpgradeRequestStateStateInterrupted      UpgradeRequestStateState = "interrupted"
+	UpgradeRequestStateStateNone             UpgradeRequestStateState = "none"
+	UpgradeRequestStateStateRefused          UpgradeRequestStateState = "refused"
+	UpgradeRequestStateStateRestarting       UpgradeRequestStateState = "restarting"
+	UpgradeRequestStateStateTaken            UpgradeRequestStateState = "taken"
+	UpgradeRequestStateStateUndone           UpgradeRequestStateState = "undone"
+	UpgradeRequestStateStateVerifying        UpgradeRequestStateState = "verifying"
+	UpgradeRequestStateStateWaiting          UpgradeRequestStateState = "waiting"
 )
 
 // Valid indicates whether the value is a known member of the UpgradeRequestStateState enum.
 func (e UpgradeRequestStateState) Valid() bool {
 	switch e {
+	case UpgradeRequestStateStateAwaitingApproval:
+		return true
 	case UpgradeRequestStateStateBackingUp:
 		return true
 	case UpgradeRequestStateStateCancelled:
@@ -6150,12 +6195,29 @@ type InstallationRelease struct {
 
 	// Launcher Container launcher summary for the Release tab (ADR-0076 Decision 11). Present for container images when the launcher reported status.
 	Launcher nullable.Nullable[struct {
+		// Accept Whether VARLATCH_RELEASES_ACCEPT is configured in the launcher environment and whether it was already consumed (ADR-0076 Decision 4 Option A).
+		Accept nullable.Nullable[struct {
+			OperationId nullable.Nullable[string]    `json:"operationId,omitempty"`
+			Used        bool                         `json:"used"`
+			UsedAt      nullable.Nullable[time.Time] `json:"usedAt,omitempty"`
+			Valid       bool                         `json:"valid"`
+			Version     string                       `json:"version"`
+		}] `json:"accept,omitempty"`
 		Current nullable.Nullable[string] `json:"current"`
 		Floor   nullable.Nullable[string] `json:"floor"`
 
 		// Mode Container launcher release mode (ADR-0076): managed when running under the launcher in managed mode with a usable record over the private channel, pinned otherwise.
 		Mode     LauncherMode              `json:"mode"`
 		Previous nullable.Nullable[string] `json:"previous"`
+
+		// PreviousSnapshot Pre-upgrade snapshot recorded for the active current/previous release pair, named on rollback refusal.
+		PreviousSnapshot nullable.Nullable[struct {
+			ArchiveId   string                                                              `json:"archiveId"`
+			Class       nullable.Nullable[InstallationReleaseLauncherPreviousSnapshotClass] `json:"class,omitempty"`
+			OperationId string                                                              `json:"operationId"`
+			Path        string                                                              `json:"path"`
+			Sha256      string                                                              `json:"sha256"`
+		}] `json:"previousSnapshot,omitempty"`
 		Signed   bool                      `json:"signed"`
 		Trust    nullable.Nullable[string] `json:"trust"`
 		Undone   []string                  `json:"undone"`
@@ -6190,6 +6252,9 @@ type InstallationRelease struct {
 
 // InstallationReleaseDeployment How varlatchd runs: from the systemd unit `install.sh --server` installs, or as the single-container image. Known, not chosen. The Go server only, as the members below.
 type InstallationReleaseDeployment string
+
+// InstallationReleaseLauncherPreviousSnapshotClass defines model for InstallationRelease.Launcher.PreviousSnapshot.Class.
+type InstallationReleaseLauncherPreviousSnapshotClass string
 
 // Invitation An organization invitation (capability invitations.manage). Never contains the invitation's token or anything derived from it: the token is returned once, at creation, and stored only hashed.
 type Invitation struct {
@@ -7976,8 +8041,20 @@ type UpgradePreflightLineStatus string
 
 // UpgradeRequestState An upgrade request from the web app and what the host did with it (ADR-0065). Display state, written by varlatchd and by the host helper through it; root's upgrade journal says whether an upgrade it ran is done or undone. A record that cannot be read is named in unreadable, never an error.
 type UpgradeRequestState struct {
+	// ApprovalDeadline Deadline for the second approval before the launcher aborts cleanly with no downtime
+	ApprovalDeadline nullable.Nullable[time.Time] `json:"approvalDeadline,omitempty"`
+
 	// Cancelled Only in a cancel's answer, whether it removed the request (false when the host had taken it)
 	Cancelled *bool `json:"cancelled,omitempty"`
+
+	// Class Operation classification (bounded or irreversible)
+	Class nullable.Nullable[UpgradeRequestStateClass] `json:"class,omitempty"`
+
+	// FromDigest SHA-256 digest of the installed release binary bound to the second approval
+	FromDigest nullable.Nullable[string] `json:"fromDigest,omitempty"`
+
+	// IrreversibleReasons Reasons why the container launcher classified this operation as irreversible
+	IrreversibleReasons *[]string `json:"irreversibleReasons,omitempty"`
 
 	// JournalId The id of root's upgrade journal the host ran
 	JournalId nullable.Nullable[string] `json:"journalId"`
@@ -7987,6 +8064,9 @@ type UpgradeRequestState struct {
 
 	// NoAnswer The host has not answered for 2 minutes since the request (or since it took it)
 	NoAnswer bool `json:"noAnswer"`
+
+	// OperationId Container launcher operation id (managed container mode only)
+	OperationId nullable.Nullable[string] `json:"operationId,omitempty"`
 
 	// Reason The class of a refusal (disabled, expired, not-newer, prerelease, superseded, not-latest, not-rollback-safe, ends-rollback-window, undone, held, pending, maintenance, schema, no-backup-destination, unreachable), of a failure (verification, backup, error, undo) or of an undo (health); never free text.
 	Reason nullable.Nullable[string] `json:"reason"`
@@ -8010,13 +8090,28 @@ type UpgradeRequestState struct {
 	// SnapshotArchiveId Pre-upgrade snapshot archive id associated with a launcher operation or rollback refusal
 	SnapshotArchiveId nullable.Nullable[string] `json:"snapshotArchiveId,omitempty"`
 
+	// SnapshotPath Relative path under snapshots/ in the runtime volume for the pre-upgrade snapshot archive
+	SnapshotPath nullable.Nullable[string] `json:"snapshotPath,omitempty"`
+
+	// SnapshotSha256 Pre-upgrade snapshot archive SHA-256 digest associated with a launcher operation or rollback refusal
+	SnapshotSha256 nullable.Nullable[string] `json:"snapshotSha256,omitempty"`
+
 	// State waiting: the host has not taken it yet. taken to checking: the host's steps. done, refused, failed (nothing changed unless reason is undo), undone (a health check failed: the previous release serves). interrupted: the host stopped mid-way and finishes or undoes it at its next start or sudo varlatch upgrade. cancelled by an admin, or expired before the host took it.
 	State UpgradeRequestStateState `json:"state"`
+
+	// ToDigest SHA-256 digest of the target release binary bound to the second approval
+	ToDigest nullable.Nullable[string] `json:"toDigest,omitempty"`
 
 	// Unreadable The records in the data directory's upgrade-request directory that are there but cannot be read. The state is what the others say: with last.json among them, which request it was is not known (request is null), and a new request may replace it once nothing is waiting or running.
 	Unreadable []UpgradeRequestStateUnreadable `json:"unreadable"`
 	UpdatedAt  nullable.Nullable[time.Time]    `json:"updatedAt"`
+
+	// Warning Non-fatal operational warning (such as Root KEK rotation warning past schema 10)
+	Warning nullable.Nullable[string] `json:"warning,omitempty"`
 }
+
+// UpgradeRequestStateClass Operation classification (bounded or irreversible)
+type UpgradeRequestStateClass string
 
 // UpgradeRequestStateRequestKind defines model for UpgradeRequestState.Request.Kind.
 type UpgradeRequestStateRequestKind string
@@ -8370,6 +8465,12 @@ type RequestInstallationUpgradeParams struct {
 
 // RequestInstallationUpgradeJSONBodyKind defines parameters for RequestInstallationUpgrade.
 type RequestInstallationUpgradeJSONBodyKind string
+
+// ConfirmInstallationUpgradeRequestParams defines parameters for ConfirmInstallationUpgradeRequest.
+type ConfirmInstallationUpgradeRequestParams struct {
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
+}
 
 // ApproveApprovalJSONBody defines parameters for ApproveApproval.
 type ApproveApprovalJSONBody struct {
@@ -10724,6 +10825,9 @@ type ServerInterface interface {
 	// CancelInstallationUpgradeRequest Installation Admin only, cancel the pending upgrade request
 	// (POST /installation/upgrade-request/{upgradeRequest}/cancel)
 	CancelInstallationUpgradeRequest(w http.ResponseWriter, r *http.Request, upgradeRequest string)
+	// ConfirmInstallationUpgradeRequest Installation Admin only, submit the second passkey approval for an irreversible container upgrade
+	// (POST /installation/upgrade-request/{upgradeRequest}/confirm)
+	ConfirmInstallationUpgradeRequest(w http.ResponseWriter, r *http.Request, upgradeRequest string, params ConfirmInstallationUpgradeRequestParams)
 	// Whoami Who the caller is (capability identity.whoami): the identity this request authenticated as, its organization, the credential it presented, and the listener it came in on. Any authenticated caller, human or machine, with no Grant; it describes the caller only, never another identity or another credential.
 	// (GET /me)
 	Whoami(w http.ResponseWriter, r *http.Request)
@@ -11966,6 +12070,56 @@ func (siw *ServerInterfaceWrapper) CancelInstallationUpgradeRequest(w http.Respo
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CancelInstallationUpgradeRequest(w, r, upgradeRequest)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConfirmInstallationUpgradeRequest operation middleware
+func (siw *ServerInterfaceWrapper) ConfirmInstallationUpgradeRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "upgradeRequest" -------------
+	var upgradeRequest string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "upgradeRequest", r.PathValue("upgradeRequest"), &upgradeRequest, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "upgradeRequest", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ConfirmInstallationUpgradeRequestParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Approval" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Approval")]; found {
+		var VarlatchApproval ApprovalHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Approval", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Approval", valueList[0], &VarlatchApproval, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Approval", Err: err})
+			return
+		}
+
+		params.VarlatchApproval = &VarlatchApproval
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConfirmInstallationUpgradeRequest(w, r, upgradeRequest, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -20302,6 +20456,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/upgrade-request", wrapper.GetInstallationUpgradeRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-request", wrapper.RequestInstallationUpgrade)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-request/{upgradeRequest}/cancel", wrapper.CancelInstallationUpgradeRequest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-request/{upgradeRequest}/confirm", wrapper.ConfirmInstallationUpgradeRequest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/remote-renewal", wrapper.GetRemoteRenewalSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/installation/remote-renewal", wrapper.ChangeRemoteRenewalSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/outbound", wrapper.GetInstallationOutbound)
@@ -22128,6 +22283,77 @@ type CancelInstallationUpgradeRequestdefaultJSONResponse struct {
 }
 
 func (response CancelInstallationUpgradeRequestdefaultJSONResponse) VisitCancelInstallationUpgradeRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmInstallationUpgradeRequestRequestObject struct {
+	UpgradeRequest string `json:"upgradeRequest"`
+	Params         ConfirmInstallationUpgradeRequestParams
+}
+
+type ConfirmInstallationUpgradeRequestResponseObject interface {
+	VisitConfirmInstallationUpgradeRequestResponse(w http.ResponseWriter) error
+}
+
+type ConfirmInstallationUpgradeRequest200JSONResponse UpgradeRequestState
+
+func (response ConfirmInstallationUpgradeRequest200JSONResponse) VisitConfirmInstallationUpgradeRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmInstallationUpgradeRequest403JSONResponse struct{ StepUpRequiredJSONResponse }
+
+func (response ConfirmInstallationUpgradeRequest403JSONResponse) VisitConfirmInstallationUpgradeRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmInstallationUpgradeRequest429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ConfirmInstallationUpgradeRequest429JSONResponse) VisitConfirmInstallationUpgradeRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmInstallationUpgradeRequestdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ConfirmInstallationUpgradeRequestdefaultJSONResponse) VisitConfirmInstallationUpgradeRequestResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -34034,6 +34260,9 @@ type StrictServerInterface interface {
 	// CancelInstallationUpgradeRequest Installation Admin only, cancel the pending upgrade request
 	// (POST /installation/upgrade-request/{upgradeRequest}/cancel)
 	CancelInstallationUpgradeRequest(ctx context.Context, request CancelInstallationUpgradeRequestRequestObject) (CancelInstallationUpgradeRequestResponseObject, error)
+	// ConfirmInstallationUpgradeRequest Installation Admin only, submit the second passkey approval for an irreversible container upgrade
+	// (POST /installation/upgrade-request/{upgradeRequest}/confirm)
+	ConfirmInstallationUpgradeRequest(ctx context.Context, request ConfirmInstallationUpgradeRequestRequestObject) (ConfirmInstallationUpgradeRequestResponseObject, error)
 	// Whoami Who the caller is (capability identity.whoami): the identity this request authenticated as, its organization, the credential it presented, and the listener it came in on. Any authenticated caller, human or machine, with no Grant; it describes the caller only, never another identity or another credential.
 	// (GET /me)
 	Whoami(ctx context.Context, request WhoamiRequestObject) (WhoamiResponseObject, error)
@@ -35373,6 +35602,33 @@ func (sh *strictHandler) CancelInstallationUpgradeRequest(w http.ResponseWriter,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CancelInstallationUpgradeRequestResponseObject); ok {
 		if err := validResponse.VisitCancelInstallationUpgradeRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ConfirmInstallationUpgradeRequest operation middleware
+func (sh *strictHandler) ConfirmInstallationUpgradeRequest(w http.ResponseWriter, r *http.Request, upgradeRequest string, params ConfirmInstallationUpgradeRequestParams) {
+	var request ConfirmInstallationUpgradeRequestRequestObject
+
+	request.UpgradeRequest = upgradeRequest
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ConfirmInstallationUpgradeRequest(ctx, request.(ConfirmInstallationUpgradeRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConfirmInstallationUpgradeRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConfirmInstallationUpgradeRequestResponseObject); ok {
+		if err := validResponse.VisitConfirmInstallationUpgradeRequestResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

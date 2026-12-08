@@ -49,6 +49,7 @@ services:
     # through explicitly (empty by default) so Coolify exposes them as fields.
     # Keys never go here.
     environment:
+      VARLATCH_RELEASES_ACCEPT: ${VARLATCH_RELEASES_ACCEPT:-}
       VARLATCH_RELEASES_ADOPT: ${VARLATCH_RELEASES_ADOPT:-}
       VARLATCH_RELEASES_PRERELEASE: ${VARLATCH_RELEASES_PRERELEASE:-}
     volumes:

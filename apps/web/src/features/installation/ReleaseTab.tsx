@@ -13,6 +13,7 @@ import {
   DOCS_CHECK_URL,
   DOCS_DIGEST_URL,
   DOCS_PREFLIGHT_URL,
+  DOCS_RESTORE_URL,
   DOCS_SCHEDULE_URL,
   DOCS_UPGRADE_URL,
   checkLines,
@@ -21,6 +22,7 @@ import {
   isManagedContainer,
   isPinnedContainer,
   lastFailure,
+  launcherAccepts,
   preflightDocs,
   preflightTone,
   releaseSummary,
@@ -131,6 +133,29 @@ export function ReleaseReport({ release, now, oneClick }: { release: Installatio
         </Callout>
       )}
 
+      {isManagedContainer(release) && release.launcher?.previousSnapshot?.class === "irreversible" && (() => {
+        const snap = release.launcher.previousSnapshot;
+        const relPath = snap.path || (snap.operationId ? `snapshots/${snap.operationId}/snapshot.vltbak` : "snapshots/<operation>/snapshot.vltbak");
+        const absPath = `/var/lib/varlatch-runtime/${relPath.replace(/^\/+/, "")}`;
+        return (
+          <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Fast-path rollback is unavailable" data-testid="release-rollback-refused">
+            The last upgrade ({release.launcher.previous ?? "previous"} → {release.running}) was irreversible, so{" "}
+            <code className="font-mono text-xs">varlatch upgrade --remote --rollback</code> cannot run. Varlatch never restores automatically. To go
+            back, restore the pre-upgrade snapshot archive{" "}
+            <code className="font-mono text-xs">{snap.archiveId}</code> (SHA-256{" "}
+            <code className="font-mono text-xs">{snap.sha256}</code>, kept at{" "}
+            <code className="font-mono text-xs">{relPath}</code>): stop the container, run{" "}
+            <code className="font-mono text-xs">
+              docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -v /srv/varlatch/data:/var/lib/varlatch -v
+              /srv/varlatch/keys:/keys:ro -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro -v
+              varlatch-runtime:/var/lib/varlatch-runtime &lt;image&gt; admin backup restore --in {absPath}
+            </code>
+            , then run <code className="font-mono text-xs">varlatchd admin restore resume</code>.{" "}
+            <DocsLink href={DOCS_RESTORE_URL}>Restoring from a backup</DocsLink>
+          </Callout>
+        );
+      })()}
+
       {latest && release.newer ? (
         <UpgradeCard release={release} deployment={deployment} repo={repo} oneClick={oneClick} />
       ) : (
@@ -203,6 +228,9 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
   const managed = isManagedContainer(release);
   const noDest = managed && hasFailingBackupLine(release);
   const irreversible = managed && release.rollbackSafe === false;
+  const acceptMatched = irreversible && launcherAccepts(release, latest.version);
+  const acceptUsed =
+    irreversible && release.launcher?.accept?.version === latest.version && release.launcher?.accept?.used === true;
   return (
     <SectionCard
       title={`Upgrade to ${latest.version}`}
@@ -224,10 +252,44 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
           </span>
         </div>
         {release.preflight && <Preflight lines={release.preflight} />}
-        {irreversible && (
-          <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Irreversible upgrade not offered in one click" data-testid="release-irreversible">
-            {latest.version} is not rollback-safe for {release.running}: going back would require restoring a pre-upgrade snapshot. One-click upgrades
-            cover rollback-safe single steps only; upgrade one release at a time or deploy the target image by digest after taking a backup.
+        {irreversible && !acceptMatched && (
+          <Callout
+            tone="warn"
+            icon={<TriangleAlert size={17} />}
+            title={acceptUsed ? "Irreversible upgrade acceptance already used" : "Irreversible upgrade requires container acceptance"}
+            data-testid="release-irreversible"
+          >
+            <p>
+              {rollback.text}{" "}
+              {acceptUsed ? (
+                <>
+                  <code className="font-mono text-xs">VARLATCH_RELEASES_ACCEPT={latest.version}</code> was already used
+                  {release.launcher?.accept?.operationId ? ` by operation ${release.launcher.accept.operationId}` : ""} and stays spent; removing the
+                  variable does not retry it. If the earlier attempt ended before stopping, run{" "}
+                  <code className="font-mono text-xs">docker exec &lt;container&gt; launcher clear-accept {latest.version}</code> to re-arm it;
+                  otherwise wait for a newer release.
+                </>
+              ) : (
+                <>
+                  To run this irreversible upgrade from the dashboard or CLI, set{" "}
+                  <code className="font-mono text-xs">VARLATCH_RELEASES_ACCEPT={latest.version}</code> in a Coolify field or Compose variable, then
+                  restart the container. Remove it after the upgrade.
+                </>
+              )}
+            </p>
+            {!acceptUsed && <CodeBlock lines={[`VARLATCH_RELEASES_ACCEPT=${latest.version}`]} />}
+          </Callout>
+        )}
+        {irreversible && acceptMatched && (
+          <Callout
+            tone="warn"
+            icon={<TriangleAlert size={17} />}
+            title="Irreversible upgrade accepted — two passkey approvals required"
+            data-testid="release-irreversible"
+          >
+            {rollback.text} <code className="font-mono text-xs">VARLATCH_RELEASES_ACCEPT={latest.version}</code> is set and unused. Upgrading
+            requires two passkey approvals (one before the pre-flight backup and one after it succeeds, before Varlatch stops). Going back means
+            restoring the backup taken during this upgrade; every change after it would be lost.
           </Callout>
         )}
         {noDest && (

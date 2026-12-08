@@ -28,6 +28,9 @@ func (r reply) VisitRequestInstallationUpgradeResponse(w http.ResponseWriter) er
 func (r reply) VisitCancelInstallationUpgradeRequestResponse(w http.ResponseWriter) error {
 	return r.visit(w)
 }
+func (r reply) VisitConfirmInstallationUpgradeRequestResponse(w http.ResponseWriter) error {
+	return r.visit(w)
+}
 
 const upgradeOwnerRefusal = "An upgrade is asked for from the dashboard, by an Installation Admin signed in there with a passkey"
 const containerUpgradeOwnerRefusal = "An upgrade is asked for by a human Installation Admin signed in to the dashboard or the CLI, with a passkey approval"
@@ -115,6 +118,34 @@ func (o *operations) CancelInstallationUpgradeRequest(ctx context.Context, req a
 		return nil, err
 	}
 	st, err := o.s.opts.UpgradeRequests.Cancel(ctx, auth.RequesterOf(principalOf(ctx)), req.UpgradeRequest)
+	if err != nil {
+		return nil, err
+	}
+	return ok(st.JS()), nil
+}
+
+// ConfirmInstallationUpgradeRequest is POST
+// /v1/installation/upgrade-request/{upgradeRequest}/confirm: submits the
+// second passkey step-up approval for an irreversible container upgrade waiting
+// in awaiting-approval after its pre-flight backup succeeded (ADR-0076 L4).
+func (o *operations) ConfirmInstallationUpgradeRequest(ctx context.Context, req api.ConfirmInstallationUpgradeRequestRequestObject) (api.ConfirmInstallationUpgradeRequestResponseObject, error) {
+	if err := o.upgradeRoute(ctx); err != nil {
+		return nil, err
+	}
+	if !o.s.opts.UpgradeRequests.IsContainerManaged() {
+		return nil, domainerr.NotFound("Upgrade request")
+	}
+	p := principalOf(ctx)
+	isDashboard := p.Identity.Kind == "human" && p.Credential.Kind == auth.KindBrowser && p.Credential.AuthSessionID != nil
+	isCLI := p.Identity.Kind == "human" && p.Credential.Kind == auth.KindCLI
+	if !isDashboard && !isCLI {
+		return nil, domainerr.New("PERMISSION_DENIED", containerUpgradeOwnerRefusal)
+	}
+	approvalID, err := approvalHeader(req.Params.VarlatchApproval)
+	if err != nil {
+		return nil, err
+	}
+	st, err := o.s.opts.UpgradeRequests.Confirm(ctx, auth.RequesterOf(p), req.UpgradeRequest, approvalID)
 	if err != nil {
 		return nil, err
 	}

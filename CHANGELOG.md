@@ -12,11 +12,17 @@ fixes.
 - `GET /v1/installation/release` can return the preflight check id
   `launcher` (in place of the host helper's line) for the single-container
   image run by the launcher, and adds `launcherMode` (`managed` or
-  `pinned`) and a `launcher` summary. Upgrade requests add `kind`
-  (`upgrade` or `rollback`), `launcherPhase`, `reasonDetail` and
-  `snapshotArchiveId`; `version` is no longer required when `kind` is
-  `rollback`. Clients that switch on preflight ids should treat an
-  unknown id as a generic check.
+  `pinned`) and a `launcher` summary (including `accept` for
+  `VARLATCH_RELEASES_ACCEPT` state and `previousSnapshot` for rollback
+  refusal details). Upgrade requests add `kind` (`upgrade` or `rollback`),
+  the `awaiting-approval` state for the second passkey approval of an
+  irreversible container upgrade, `POST /v1/installation/upgrade-request/{upgradeRequest}/confirm`,
+  and optional fields `launcherPhase`, `reasonDetail`, `snapshotArchiveId`,
+  `snapshotSha256`, `snapshotPath`, `operationId`, `class`,
+  `irreversibleReasons`, `fromDigest`, `toDigest`, `approvalDeadline`, and
+  `warning`; `version` is no longer required when `kind` is `rollback`.
+  Clients that switch on preflight ids or upgrade request states should
+  treat unknown values gracefully.
 
 ### CLI
 
@@ -24,7 +30,11 @@ fixes.
   container managed by the launcher from a machine signed in to the
   installation: it files the request, prints the approval link for a
   passkey approval (a phone works), and follows the upgrade to its result.
-  `--rollback` steps back to the previous release.
+  Irreversible upgrades require `VARLATCH_RELEASES_ACCEPT=<version>` on the
+  container (single-use) and a second passkey approval after the pre-flight
+  backup succeeds, before Varlatch stops. `--rollback` steps back to the
+  previous release when safe, or refuses and names the pre-upgrade snapshot
+  archive, SHA-256, path, and manual restore steps.
 
 ## 0.59.0 (2026-12-07)
 

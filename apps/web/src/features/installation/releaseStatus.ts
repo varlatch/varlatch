@@ -21,6 +21,7 @@ export const DOCS_PREFLIGHT_URL = "https://docs.varlatch.com/operations/upgrade/
 export const DOCS_DIGEST_URL = "https://docs.varlatch.com/self-hosting/docker-and-coolify/#upgrading-by-digest";
 export const DOCS_VERIFY_URL = "https://docs.varlatch.com/operations/verify-release/";
 export const DOCS_BACKUP_URL = "https://docs.varlatch.com/operations/backup/#s3-compatible-destinations";
+export const DOCS_RESTORE_URL = "https://docs.varlatch.com/self-hosting/docker-and-coolify/#restoring-from-a-backup";
 
 export const FAILURE_TEXT: Record<ReleaseCheckFailure, string> = {
   unreachable: "GitHub could not be reached",
@@ -84,6 +85,12 @@ export function isManagedContainer(r: InstallationRelease): boolean {
 /** Whether this installation runs as a pinned container image (ADR-0076). */
 export function isPinnedContainer(r: InstallationRelease): boolean {
   return r.deployment === "image" && r.launcherMode === "pinned";
+}
+
+/** Whether VARLATCH_RELEASES_ACCEPT is set to version, valid, and unused on a managed container. */
+export function launcherAccepts(r: InstallationRelease, version: string): boolean {
+  const a = r.launcher?.accept;
+  return isManagedContainer(r) && !!a && a.valid && !a.used && a.version === version;
 }
 
 /** How the installation runs, shown below the summary card. */
@@ -193,13 +200,16 @@ export function upgradeGuide(r: InstallationRelease, deployment: Deployment): Up
   };
   const ready: GuideStep = { title: "Confirm it serves", note: "GET /readyz answers 200." };
   const sections: UpgradeGuide["sections"] = [];
-  if (isManagedContainer(r) && r.rollbackSafe === true && !jump) {
+  if (isManagedContainer(r) && ((r.rollbackSafe === true && !jump) || launcherAccepts(r, version))) {
     sections.push({
       title: "From the CLI (remote)",
       testId: "release-guide-remote",
       steps: [
         {
-          title: "Request the upgrade from any signed-in machine (prints a passkey approval link)",
+          title:
+            r.rollbackSafe === false
+              ? "Request the irreversible upgrade from any signed-in machine (prints two passkey approval links: one before backup and one after)"
+              : "Request the upgrade from any signed-in machine (prints a passkey approval link)",
           lines: [`varlatch upgrade --remote ${version}`],
         },
       ],

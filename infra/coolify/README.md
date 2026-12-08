@@ -356,6 +356,10 @@ pins the published image by digest using Coolify environment variables.
    - `VARLATCH_IMAGE_REGISTRY` (optional, default `ghcr.io/varlatch`): override
      only when pulling from another registry (for example, a lab rehearsal
      registry).
+   - `VARLATCH_RELEASES_ACCEPT` (optional, default empty): one-shot acceptance
+     for a single irreversible managed upgrade (set to the exact target version,
+     for example `0.60.0`, then restart). Consumed once by that upgrade and
+     cannot be reused; remove it after the upgrade completes.
    - `VARLATCH_RELEASES_ADOPT` (optional, default empty): one-shot adoption
      control when `releases = managed` is set in `varlatchd.conf` and no record
      exists yet in the `varlatch-runtime` volume (`new` for a fresh empty data

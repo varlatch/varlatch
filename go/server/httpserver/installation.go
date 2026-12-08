@@ -153,7 +153,7 @@ func (o *operations) upgradePreflight(ctx context.Context, check *release.Releas
 			for _, w := range la.Warnings {
 				warnings = append(warnings, w)
 			}
-			out = append(out, jsvalue.Member{Key: "launcher", Value: jsvalue.Object{
+			launcherObj := jsvalue.Object{
 				{Key: "mode", Value: mode},
 				{Key: "version", Value: la.Version},
 				{Key: "signed", Value: la.Signed},
@@ -163,7 +163,34 @@ func (o *operations) upgradePreflight(ctx context.Context, check *release.Releas
 				{Key: "undone", Value: undone},
 				{Key: "trust", Value: orNil(la.Trust)},
 				{Key: "warnings", Value: warnings},
-			}})
+			}
+			if la.AcceptVersion != "" {
+				acceptObj := jsvalue.Object{
+					{Key: "version", Value: la.AcceptVersion},
+					{Key: "valid", Value: la.AcceptValid},
+					{Key: "used", Value: la.AcceptUsed},
+				}
+				if la.AcceptOpID != "" {
+					acceptObj = append(acceptObj, jsvalue.Member{Key: "operationId", Value: la.AcceptOpID})
+				}
+				if la.AcceptUsedAt != "" {
+					acceptObj = append(acceptObj, jsvalue.Member{Key: "usedAt", Value: la.AcceptUsedAt})
+				}
+				launcherObj = append(launcherObj, jsvalue.Member{Key: "accept", Value: acceptObj})
+			}
+			if ps := la.PreviousSnapshot; ps != nil {
+				psObj := jsvalue.Object{
+					{Key: "operationId", Value: ps.OperationID},
+					{Key: "archiveId", Value: ps.ArchiveID},
+					{Key: "sha256", Value: ps.SHA256},
+					{Key: "path", Value: ps.Path},
+				}
+				if ps.Class != "" {
+					psObj = append(psObj, jsvalue.Member{Key: "class", Value: ps.Class})
+				}
+				launcherObj = append(launcherObj, jsvalue.Member{Key: "previousSnapshot", Value: psObj})
+			}
+			out = append(out, jsvalue.Member{Key: "launcher", Value: launcherObj})
 		}
 	}
 	return out

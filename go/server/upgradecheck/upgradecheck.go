@@ -122,33 +122,55 @@ type Backups struct {
 	Last, Delivered time.Time
 }
 
+// PreviousSnapshot is the pre-upgrade snapshot from the last committed
+// container upgrade, surfaced when rollback cannot run (ADR-0076 L4).
+type PreviousSnapshot struct {
+	OperationID string
+	ArchiveID   string
+	SHA256      string
+	Path        string
+	Class       string
+}
+
 // Launcher is the container launcher's authoritative state received over the
 // private channel (ADR-0076 Decisions 2, 6, 11).
 type Launcher struct {
-	Mode         string // "managed" or "pinned"
-	Version      string
-	Signed       bool
-	SandboxOK    bool
-	SandboxABI   int
-	SandboxWhy   string
-	RuntimeOK    bool
-	RuntimeFree  *uint64
-	RuntimeWhy   string
-	RecordOK     bool
-	RecordWhy    string
-	Current      string
-	Previous     string
-	Floor        string
-	Undone       []string
-	Trust        string
-	OpActive     bool
-	OpKind       string
-	OpFrom       string
-	OpTo         string
-	OpPhase      string
-	OpBlocked    bool
-	OpBlockedWhy string
-	Warnings     []string
+	Mode             string // "managed" or "pinned"
+	Version          string
+	Signed           bool
+	SandboxOK        bool
+	SandboxABI       int
+	SandboxWhy       string
+	RuntimeOK        bool
+	RuntimeFree      *uint64
+	RuntimeWhy       string
+	RecordOK         bool
+	RecordWhy        string
+	Current          string
+	Previous         string
+	Floor            string
+	Undone           []string
+	Trust            string
+	AcceptVersion    string
+	AcceptValid      bool
+	AcceptUsed       bool
+	AcceptOpID       string
+	AcceptUsedAt     string
+	PreviousSnapshot *PreviousSnapshot
+	OpActive         bool
+	OpKind           string
+	OpFrom           string
+	OpTo             string
+	OpPhase          string
+	OpBlocked        bool
+	OpBlockedWhy     string
+	Warnings         []string
+}
+
+// Accepts reports whether VARLATCH_RELEASES_ACCEPT is set to version, valid,
+// and not yet consumed by an irreversible upgrade.
+func (la *Launcher) Accepts(version string) bool {
+	return la != nil && la.Mode == "managed" && version != "" && la.AcceptValid && !la.AcceptUsed && la.AcceptVersion == version
 }
 
 // Custody is whether each key has a Custody Attestation (ADR-0035 D9).
@@ -250,6 +272,16 @@ func Judge(in Input) Report {
 		r.Target = t
 		if t.Verified != nil {
 			safe := t.Verified.Declaration().SafeFor(in.Running, in.Host.Schema)
+			if safe && in.Host.IsManagedContainer() {
+				if t.Verified.EndsRollbackWindow && in.Host.WindowOpen {
+					safe = false
+				}
+				if la := in.Host.Launcher; la != nil && la.Floor != "" {
+					if cmp, ok := release.CompareVersions(in.Running, la.Floor); ok && cmp < 0 {
+						safe = false
+					}
+				}
+			}
 			r.RollbackSafe = &safe
 		}
 	}
@@ -707,8 +739,16 @@ func inTheWayLine(in Input, newer string, target *release.Target) Line {
 			unknown = true
 			details = append(details, "The migration journal cannot be read, so it is not known whether "+target.Version+" ends an open rollback window.")
 		case h.WindowOpen:
-			details = append(details, target.Version+" ends the migration's rollback window, which is still open.")
-			remedies = append(remedies, "Upgrade from the host, which asks you to confirm it, or end the window first: sudo varlatch migrate --finish")
+			if h.IsManagedContainer() && h.Launcher.Accepts(target.Version) {
+				// Accepted via VARLATCH_RELEASES_ACCEPT; rollbackLine surfaces
+				// the irreversibility and two-approval warning.
+			} else if h.IsManagedContainer() {
+				details = append(details, target.Version+" ends the migration's rollback window, which is still open.")
+				remedies = append(remedies, fmt.Sprintf("Set VARLATCH_RELEASES_ACCEPT=%s as a Coolify field or Compose variable, then restart the container, or end the window first: %s", target.Version, command(h.Deployment, "varlatch migrate --finish")))
+			} else {
+				details = append(details, target.Version+" ends the migration's rollback window, which is still open.")
+				remedies = append(remedies, "Upgrade from the host, which asks you to confirm it, or end the window first: sudo varlatch migrate --finish")
+			}
 		}
 	}
 	switch {
@@ -725,7 +765,9 @@ func inTheWayLine(in Input, newer string, target *release.Target) Line {
 }
 
 // Line 6: the target declares itself rollback-safe for the installed
-// release (Decision 4), as `varlatch upgrade` judges it.
+// release (Decision 4), as `varlatch upgrade` judges it. In launcher-managed
+// container mode, an irreversible step may proceed once VARLATCH_RELEASES_ACCEPT
+// names the target version and is unused (ADR-0076 Decisions 4 & 6).
 func rollbackLine(in Input, newer string, target *release.Target) Line {
 	l := Line{ID: LineRollbackSafe, Title: newer + " is rollback-safe for " + in.Running}
 	if target == nil || target.Verified == nil {
@@ -734,30 +776,65 @@ func rollbackLine(in Input, newer string, target *release.Target) Line {
 	}
 	v := target.Verified
 	d := v.Declaration()
-	switch {
-	case d.SafeFor(in.Running, in.Host.Schema):
+	floorAboveFrom := false
+	if in.Host.IsManagedContainer() && in.Host.Launcher != nil && in.Host.Launcher.Floor != "" {
+		if cmp, ok := release.CompareVersions(in.Running, in.Host.Launcher.Floor); ok && cmp < 0 {
+			floorAboveFrom = true
+		}
+	}
+	endsOpenWindow := in.Host.IsManagedContainer() && v.EndsRollbackWindow && in.Host.WindowOpen
+
+	if d.SafeFor(in.Running, in.Host.Schema) && !floorAboveFrom && !endsOpenWindow {
 		l.Status, l.Detail = Pass, newer+" declares itself rollback-safe for "+in.Running+", which opens the upgraded database: going back needs no restore."
+		return l
+	}
+
+	var why string
+	var nonManagedRemedy string
+	switch {
 	case v.Previous == nil || v.Previous.Version != in.Running:
 		checked := "no earlier release"
 		if v.Previous != nil {
 			checked = v.Previous.Version
 		}
-		l.Status, l.Detail = Fail, newer+" was checked against "+checked+", not "+in.Running+": upgrade one release at a time."
-		l.Remedy = "Upgrade one release at a time, oldest first: each step is rollback-safe where its release declares it"
+		why = newer + " was checked against " + checked + ", not " + in.Running + ": upgrade one release at a time."
+		nonManagedRemedy = "Upgrade one release at a time, oldest first: each step is rollback-safe where its release declares it"
 	case !v.RollbackSafe:
-		l.Status, l.Detail = Fail, newer+" does not declare itself rollback-safe for "+in.Running+": going back means restoring the pre-upgrade snapshot, which loses every change made after it."
-		if in.Host.IsManagedContainer() {
-			l.Remedy = "Irreversible upgrades are not offered for one-click in this release; read the release notes and follow the guided procedure below"
-		} else {
-			l.Remedy = "Read the release notes, and upgrade from the host, which asks you to confirm it"
-		}
+		why = newer + " does not declare itself rollback-safe for " + in.Running + ": going back means restoring the pre-upgrade snapshot, which loses every change made after it."
+		nonManagedRemedy = "Read the release notes, and upgrade from the host, which asks you to confirm it"
+	case v.CompatibleFrom > in.Host.Schema:
+		why = fmt.Sprintf("Once upgraded, the database needs a varlatchd of schema %d or later, which %s (schema %d) is not: going back means restoring the pre-upgrade snapshot.", v.CompatibleFrom, in.Running, in.Host.Schema)
+		nonManagedRemedy = "Read the release notes, and upgrade from the host, which asks you to confirm it"
+	case endsOpenWindow:
+		why = newer + " ends the migration's rollback window, which is still open: going back means restoring the pre-upgrade snapshot."
+		nonManagedRemedy = "Read the release notes, and upgrade from the host, which asks you to confirm it"
 	default:
-		l.Status, l.Detail = Fail, fmt.Sprintf("Once upgraded, the database needs a varlatchd of schema %d or later, which %s (schema %d) is not: going back means restoring the pre-upgrade snapshot.", v.CompatibleFrom, in.Running, in.Host.Schema)
-		if in.Host.IsManagedContainer() {
-			l.Remedy = "Irreversible upgrades are not offered for one-click in this release; read the release notes and follow the guided procedure below"
-		} else {
-			l.Remedy = "Read the release notes, and upgrade from the host, which asks you to confirm it"
+		why = fmt.Sprintf("The security floor (%s) is above %s, so going back cannot run %s without restoring a backup.", in.Host.Launcher.Floor, in.Running, in.Running)
+		nonManagedRemedy = "Read the release notes, and upgrade from the host, which asks you to confirm it"
+	}
+
+	if !in.Host.IsManagedContainer() {
+		l.Status, l.Detail, l.Remedy = Fail, why, nonManagedRemedy
+		return l
+	}
+
+	la := in.Host.Launcher
+	switch {
+	case la.Accepts(newer):
+		l.Status = Pass
+		l.Detail = why + " VARLATCH_RELEASES_ACCEPT=" + newer + " is set and unused; upgrading requires two passkey approvals (one before the pre-flight backup and one after it succeeds). Going back means restoring the backup taken during this upgrade; every change after it would be lost."
+	case la != nil && la.AcceptVersion == newer && la.AcceptUsed:
+		l.Status = Fail
+		used := "already used"
+		if la.AcceptOpID != "" {
+			used = "already used by operation " + la.AcceptOpID
 		}
+		l.Detail = why + " VARLATCH_RELEASES_ACCEPT=" + newer + " was " + used + " and stays spent (removing the variable does not retry it)."
+		l.Remedy = fmt.Sprintf("If the earlier attempt ended before stopping, run `docker exec <container> launcher clear-accept %s` to re-arm it; otherwise remove VARLATCH_RELEASES_ACCEPT and wait for a newer release", newer)
+	default:
+		l.Status = Fail
+		l.Detail = why + " This upgrade is irreversible and requires VARLATCH_RELEASES_ACCEPT=" + newer + "."
+		l.Remedy = fmt.Sprintf("Set VARLATCH_RELEASES_ACCEPT=%s in a Coolify field or Compose variable, then restart the container. Remove it after the upgrade.", newer)
 	}
 	return l
 }

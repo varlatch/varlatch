@@ -212,6 +212,33 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /installation/upgrade-request/{upgradeRequest}/confirm:
+    post:
+      tags: [meta]
+      operationId: confirmInstallationUpgradeRequest
+      summary: Installation Admin only, submit the second passkey approval for an irreversible container upgrade
+      description: >
+        Confirms an irreversible container upgrade after the pre-flight backup
+        succeeded and while the launcher waits in phase `awaiting-approval`
+        before stopping Varlatch (ADR-0076 Decision 4, L4). Requires a fresh
+        trusted passkey approval with user verification (operation
+        `installation.upgrade`, STEP_UP_REQUIRED, then the same request with
+        `Varlatch-Approval`), bound to the launcher's operation id and the from
+        and to release digests, consumed once. Requires capability
+        `installation.upgrade` in launcher-managed container mode.
+      parameters:
+        - { name: upgradeRequest, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/approvalHeader"
+      responses:
+        "200":
+          description: Second approval recorded; the launcher proceeds to stopping
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpgradeRequestState" }
+        "403": { $ref: "#/components/responses/StepUpRequired" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /installation/remote-renewal:
     get:
       tags: [meta]
@@ -7490,7 +7517,7 @@ components:
                 expiresAt: { type: string, format: date-time }
         state:
           type: string
-          enum: [none, waiting, taken, verifying, backing-up, restarting, checking, done, refused, failed, undone, interrupted, cancelled, expired]
+          enum: [none, waiting, taken, verifying, backing-up, awaiting-approval, restarting, checking, done, refused, failed, undone, interrupted, cancelled, expired]
           description: >
             waiting: the host has not taken it yet. taken to checking: the
             host's steps. done, refused, failed (nothing changed unless
@@ -7535,6 +7562,36 @@ components:
         snapshotArchiveId:
           type: [string, "null"]
           description: Pre-upgrade snapshot archive id associated with a launcher operation or rollback refusal
+        snapshotSha256:
+          type: [string, "null"]
+          description: Pre-upgrade snapshot archive SHA-256 digest associated with a launcher operation or rollback refusal
+        snapshotPath:
+          type: [string, "null"]
+          description: Relative path under snapshots/ in the runtime volume for the pre-upgrade snapshot archive
+        operationId:
+          type: [string, "null"]
+          description: Container launcher operation id (managed container mode only)
+        class:
+          type: [string, "null"]
+          enum: [bounded, irreversible, null]
+          description: Operation classification (bounded or irreversible)
+        irreversibleReasons:
+          type: array
+          items: { type: string }
+          description: Reasons why the container launcher classified this operation as irreversible
+        fromDigest:
+          type: [string, "null"]
+          description: SHA-256 digest of the installed release binary bound to the second approval
+        toDigest:
+          type: [string, "null"]
+          description: SHA-256 digest of the target release binary bound to the second approval
+        approvalDeadline:
+          type: [string, "null"]
+          format: date-time
+          description: Deadline for the second approval before the launcher aborts cleanly with no downtime
+        warning:
+          type: [string, "null"]
+          description: Non-fatal operational warning (such as Root KEK rotation warning past schema 10)
 
     LauncherMode:
       type: string
@@ -7622,6 +7679,37 @@ components:
                 warnings:
                   type: array
                   items: { type: string }
+                accept:
+                  description: >
+                    Whether VARLATCH_RELEASES_ACCEPT is configured in the
+                    launcher environment and whether it was already consumed
+                    (ADR-0076 Decision 4 Option A).
+                  oneOf:
+                    - type: "null"
+                    - type: object
+                      additionalProperties: false
+                      required: [version, valid, used]
+                      properties:
+                        version: { type: string }
+                        valid: { type: boolean }
+                        used: { type: boolean }
+                        operationId: { type: [string, "null"] }
+                        usedAt: { type: [string, "null"], format: date-time }
+                previousSnapshot:
+                  description: >
+                    Pre-upgrade snapshot recorded for the active current/previous
+                    release pair, named on rollback refusal.
+                  oneOf:
+                    - type: "null"
+                    - type: object
+                      additionalProperties: false
+                      required: [operationId, archiveId, sha256, path]
+                      properties:
+                        operationId: { type: string }
+                        archiveId: { type: string }
+                        sha256: { type: string }
+                        path: { type: string }
+                        class: { type: [string, "null"], enum: [bounded, irreversible, null] }
         schemaVersion:
           type: integer
           description: This server's database schema version.

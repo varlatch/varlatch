@@ -912,6 +912,8 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
     }
     case "installation.upgrade_requested":
       return { icon: "upload", title: "Upgrade requested", segments: [`asked the host to upgrade Varlatch from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"}, approved with a passkey`] };
+    case "installation.upgrade_confirmed":
+      return { icon: "upload", title: "Irreversible upgrade confirmed", segments: [`confirmed the irreversible upgrade from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"} with a second passkey approval after pre-flight backup`] };
     case "installation.upgrade_cancelled":
       return str(m.reason) === "expired"
         ? { icon: "pause", title: "Upgrade request expired", segments: [`the request to upgrade to ${str(m.to) ?? "?"} expired before the host took it`] }

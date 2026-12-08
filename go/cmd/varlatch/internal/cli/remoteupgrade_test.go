@@ -335,4 +335,156 @@ func TestUpgradeRemoteRollbackAndUndoneAndAssisted(t *testing.T) {
 			t.Errorf("assisted rerun missing --approval or --request-id:\n%s", errs)
 		}
 	})
+
+	t.Run("irreversible upgrade triggers second passkey approval after backup and surfaces warning", func(t *testing.T) {
+		var confirmCalls atomic.Int32
+		var getCalls atomic.Int32
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == "GET" && r.URL.Path == "/v1/installation/release":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"deployment":   "image",
+					"launcherMode": "managed",
+					"running":      "0.59.0",
+					"latest":       map[string]any{"version": "0.60.0", "checkedAt": "2026-12-08T10:00:00Z"},
+					"rollbackSafe": false,
+					"launcher": map[string]any{
+						"mode":    "managed",
+						"version": "0.59.0",
+						"signed":  true,
+						"current": "0.59.0",
+						"accept":  map[string]any{"version": "0.60.0", "valid": true, "used": false},
+					},
+				})
+			case r.Method == "POST" && r.URL.Path == "/v1/installation/upgrade-request":
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"state":   "waiting",
+					"class":   "irreversible",
+					"request": map[string]any{"id": "upr_bbbbbbbbbbbbbbbbbbbbbbbbbb", "kind": "upgrade", "version": "0.60.0"},
+				})
+			case r.Method == "GET" && r.URL.Path == "/v1/installation/upgrade-request":
+				switch getCalls.Add(1) {
+				case 1:
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"state":         "awaiting-approval",
+						"launcherPhase": "awaiting-approval",
+						"operationId":   "op_irr_cli",
+						"class":         "irreversible",
+						"fromDigest":    strings.Repeat("a", 64),
+						"toDigest":      strings.Repeat("b", 64),
+						"request":       map[string]any{"id": "upr_bbbbbbbbbbbbbbbbbbbbbbbbbb", "kind": "upgrade", "version": "0.60.0"},
+					})
+				default:
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"state":   "done",
+						"class":   "irreversible",
+						"warning": "Root KEK warning: rotated past schema 10",
+						"request": map[string]any{"id": "upr_bbbbbbbbbbbbbbbbbbbbbbbbbb", "kind": "upgrade", "version": "0.60.0"},
+					})
+				}
+			case r.Method == "POST" && r.URL.Path == "/v1/installation/upgrade-request/upr_bbbbbbbbbbbbbbbbbbbbbbbbbb/confirm":
+				n := confirmCalls.Add(1)
+				if r.Header.Get("Varlatch-Approval") == "" {
+					w.WriteHeader(http.StatusForbidden)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"error": map[string]any{
+							"code":    "STEP_UP_REQUIRED",
+							"message": "Second passkey approval required",
+							"details": map[string]any{
+								"approval": map[string]any{
+									"id":        "apr_second_1",
+									"state":     "pending",
+									"url":       srv.URL + "/approve/apr_second_1",
+									"interval":  0.01,
+									"expiresAt": time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339),
+									"summary":   map[string]any{"title": "Confirm irreversible upgrade", "changes": []any{}},
+								},
+							},
+						},
+					})
+					return
+				}
+				if n < 2 || r.Header.Get("Varlatch-Approval") != "apr_second_1" {
+					t.Errorf("unexpected second approval header %q on call %d", r.Header.Get("Varlatch-Approval"), n)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"state":         "awaiting-approval",
+					"launcherPhase": "awaiting-approval",
+					"operationId":   "op_irr_cli",
+					"request":       map[string]any{"id": "upr_bbbbbbbbbbbbbbbbbbbbbbbbbb", "kind": "upgrade", "version": "0.60.0"},
+				})
+			case r.Method == "GET" && r.URL.Path == "/v1/me/approvals/apr_second_1":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"id":        "apr_second_1",
+					"state":     "approved",
+					"expiresAt": time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339),
+				})
+			default:
+				t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		code, out, errs := runUpgrade(t, MapEnv{"VARLATCH_TOKEN": "test-bearer-token"}, "--remote", "0.60.0", "--server", srv.URL)
+		if code != ExitOK {
+			t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errs)
+		}
+		for _, want := range []string{
+			"Going back means restoring the backup taken during this upgrade; every change after it would be lost.",
+			"op_irr_cli",
+			"Second approval confirmed",
+			"Upgrade to 0.60.0 complete.",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("stdout missing %q:\n%s", want, out)
+			}
+		}
+		if !strings.Contains(errs, "/approve/apr_second_1") {
+			t.Errorf("stderr missing second approval URL:\n%s", errs)
+		}
+		if !strings.Contains(errs, "Root KEK warning") {
+			t.Errorf("stderr missing Root KEK warning:\n%s", errs)
+		}
+	})
+
+	t.Run("rollback refusal displays snapshot archive id, SHA-256, and path", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == "GET" && r.URL.Path == "/v1/installation/release":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"deployment":   "image",
+					"launcherMode": "managed",
+					"running":      "0.60.0",
+					"launcher":     map[string]any{"mode": "managed", "current": "0.60.0", "previous": "0.59.0"},
+				})
+			case r.Method == "POST" && r.URL.Path == "/v1/installation/upgrade-request":
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"state":             "refused",
+					"reason":            "rollback-refused",
+					"reasonDetail":      "fast-path rollback refused; stop the container, run docker run ... admin backup restore --in /var/lib/varlatch-runtime/snapshots/op_1/snapshot.vltbak, then varlatchd admin restore resume",
+					"snapshotArchiveId": "arc_snap_rb",
+					"snapshotSha256":    strings.Repeat("d", 64),
+					"snapshotPath":      "snapshots/op_1/snapshot.vltbak",
+					"request":           map[string]any{"id": "upr_bbbbbbbbbbbbbbbbbbbbbbbbbb", "kind": "rollback", "version": "0.59.0"},
+				})
+			}
+		}))
+		defer srv.Close()
+
+		code, _, errs := runUpgrade(t, MapEnv{"VARLATCH_TOKEN": "test-bearer-token"}, "--remote", "--rollback", "--server", srv.URL)
+		if code != ExitFailure {
+			t.Fatalf("expected failure, got %d", code)
+		}
+		for _, want := range []string{"arc_snap_rb", strings.Repeat("d", 64), "snapshots/op_1/snapshot.vltbak", "admin backup restore --in", "admin restore resume"} {
+			if !strings.Contains(errs, want) {
+				t.Errorf("stderr missing %q:\n%s", want, errs)
+			}
+		}
+	})
 }

@@ -82,6 +82,7 @@ const (
 	PhaseNone Phase = iota
 	PhaseClaimed
 	PhaseVerified
+	PhaseAwaitingApproval
 	PhaseStopping
 	PhaseStopped
 	PhaseBackedUp
@@ -107,8 +108,10 @@ const (
 	PCBlocked       // blocked with NO child running (undo-blocked or S1/N1 durability uncertain)
 	PCExitedNoChild // controlled exit without a child (S3/N5); next boot restarts cleanly
 	PCClaimed
-	PCPublished // L3a: release published to releases/<ver>/ before PhaseVerified (crashable!)
+	PCPublished      // L3a: release published to releases/<ver>/ before PhaseVerified (crashable!)
+	PCAcceptRecorded // L4: VARLATCH_RELEASES_ACCEPT durably recorded as used in record.Accepted (crashable!)
 	PCVerified
+	PCAwaitingApproval // L4: pre-flight backup succeeded; waiting boundedly for second approval before stopping (crashable!)
 	PCStopping
 	PCStopped
 	PCSnapshotCopied // L3a: offline archive copied to snapshots/<op>/ before byte-equal check + PhaseBackedUp (crashable!)
@@ -116,6 +119,8 @@ const (
 	PCCopying
 	PCUpgradingCopy
 	PCKeepingOrig
+	PCStep8Recheck   // L4: step-8 ACCEPT + archive re-check before PhaseSwapIntent (crashable!)
+	PCStep8Rechecked // L4: step-8 archive bound into record.Accepted before PhaseSwapIntent (crashable!)
 	PCSwapIntent
 	PCSwappingDropWAL
 	PCSwappingRename
@@ -185,7 +190,32 @@ type Options struct {
 	// AllowCancelAfterStop (L3a removed fix) honours a cancel marker after
 	// PhaseStopping by clearing the operation instead of running undo.
 	AllowCancelAfterStop bool
+	// ReuseAcceptAcrossRestart (L4 removed fix) clears the consumed
+	// VARLATCH_RELEASES_ACCEPT record on undo/interrupt/timeout so a second
+	// irreversible request or restart can reuse ACCEPT.
+	ReuseAcceptAcrossRestart bool
+	// SkipSecondApproval (L4 removed fix) skips PhaseAwaitingApproval for
+	// irreversible upgrades and enters PhaseStopping without the second approval.
+	SkipSecondApproval bool
+	// SkipStep8Recheck (L4 removed fix) skips re-verifying ACCEPT and the
+	// kept snapshot archive at step 8 before PhaseSwapIntent.
+	SkipStep8Recheck bool
+	// ClearAcceptAfterStopping (L4 removed fix) lets `launcher clear-accept`
+	// clear a consumed VARLATCH_RELEASES_ACCEPT row even after the operation
+	// reached PhaseStopping (instead of only after a pre-stop abort).
+	ClearAcceptAfterStopping bool
 }
+
+// AcceptOutcome records whether the irreversible operation that consumed
+// VARLATCH_RELEASES_ACCEPT ended before PhaseStopping (clearable via
+// `launcher clear-accept`) or reached PhaseStopping (never clearable).
+type AcceptOutcome uint8
+
+const (
+	AcceptOutcomeNone AcceptOutcome = iota
+	AcceptOutcomeAbortedPreStop
+	AcceptOutcomeReachedStopping
+)
 
 // MaxSeenHistoryModels mirrors record.go's bounded SeenOperations window
 // (64 entries in production; bounded to 3 op IDs in the finite model).
@@ -250,6 +280,17 @@ type State struct {
 	SnapshotVerified       bool // byte-equal remote read-back + restore --check passed
 	RemoteSnapshotTampered bool // remote copy bytes differed from protected local copy
 
+	// L4 irreversible ACCEPT use-once, second approval, and step-8 re-check state.
+	AcceptEnvV2                 bool          // VARLATCH_RELEASES_ACCEPT=V2 set in launcher env (persists across restarts)
+	AcceptUsedOpID              uint8         // op ID recorded in record.Accepted (durable, persists across restarts/undos)
+	AcceptOutcome               AcceptOutcome // durable outcome on record.Accepted (none, aborted-pre-stop, reached-stopping)
+	AcceptConsumeCount          uint8         // ghost: how many distinct ops consumed ACCEPT (invariant <= 1)
+	AcceptReused                bool          // ghost: true if ACCEPT was reused by a second op
+	AcceptClearedAfterStop      bool          // ghost: true if clear-accept cleared an entry that reached stopping
+	SecondApproved              bool          // second dashboard approval received before stopping
+	ArchiveCorruptedAfterBackup bool          // kept snapshot archive changed between backed-up and step-8 recheck
+	Step8RecheckPassed          bool          // step-8 ACCEPT + archive re-check passed before swap-intent
+
 	// Ghost / verification counters (for invariants & bounded fault budgets).
 	SwapCount             uint8 // swap executions for the active op
 	HostileActions        uint8 // cap hostile fault count (<= 1)
@@ -258,7 +299,8 @@ type State struct {
 	ExpectedBlockOccurred bool  // S1/N1 uncertain / S2 ENOSPC / S6 hostile tamper
 }
 
-// Initial returns the initial adopted state: V1 serving on DBV1 with WALV1.
+// Initial returns the initial adopted state: V1 serving on DBV1 with WALV1,
+// with VARLATCH_RELEASES_ACCEPT=V2 set in the launcher's environment (unused).
 func Initial() State {
 	return State{
 		Current:                RelV1,
@@ -269,6 +311,7 @@ func Initial() State {
 		PC:                     PCServing,
 		RecordConfirmedDurable: true,
 		Serving:                RelV1,
+		AcceptEnvV2:            true,
 	}
 }
 
@@ -334,6 +377,9 @@ func (s *State) clearOpFields() {
 	s.SnapshotCopied = false
 	s.SnapshotVerified = false
 	s.RemoteSnapshotTampered = false
+	s.SecondApproved = false
+	s.ArchiveCorruptedAfterBackup = false
+	s.Step8RecheckPassed = false
 	s.FinalizationPending = false
 	s.RefusedWhilePending = false
 }
@@ -385,6 +431,10 @@ func applyPowerLoss(s State, o Options) (kept State, lost State) {
 		if s.PreClearOpKind != OpRollback {
 			lost.SnapshotCopied = true
 			lost.SnapshotVerified = true
+		}
+		if s.PreClearOpKind == OpUpgradeStrict {
+			lost.SecondApproved = true
+			lost.Step8RecheckPassed = true
 		}
 		if s.PreClearOpID > 0 && s.PreClearOpID <= MaxSeenHistoryModels {
 			lost.SeenOps &^= 1 << s.PreClearOpID
@@ -535,10 +585,18 @@ func Succ(s State, o Options) []Labeled {
 			return out
 		}
 		switch s.Phase {
-		case PhaseClaimed, PhaseVerified:
+		case PhaseClaimed, PhaseVerified, PhaseAwaitingApproval:
 			n := s
 			n.OpLock = true
 			n.markOpSeen(s.OpID)
+			if s.OpKind == OpUpgradeStrict {
+				if o.ReuseAcceptAcrossRestart {
+					n.AcceptUsedOpID = 0
+					n.AcceptOutcome = AcceptOutcomeNone
+				} else if s.AcceptUsedOpID == s.OpID && s.AcceptOutcome != AcceptOutcomeReachedStopping {
+					n.AcceptOutcome = AcceptOutcomeAbortedPreStop
+				}
+			}
 			n.clearOpFields()
 			n.OpLock = false
 			n.PC = PCBoot
@@ -567,6 +625,21 @@ func Succ(s State, o Options) []Labeled {
 	case PCServing:
 		if s.OpActive {
 			return out
+		}
+		if s.AcceptUsedOpID != 0 {
+			if s.AcceptOutcome == AcceptOutcomeAbortedPreStop {
+				n := s
+				n.AcceptUsedOpID = 0
+				n.AcceptOutcome = AcceptOutcomeNone
+				n.AcceptConsumeCount = 0
+				add("operator(L4): clear-accept V2 (after pre-stop abort)", false, n)
+			} else if o.ClearAcceptAfterStopping && s.AcceptOutcome == AcceptOutcomeReachedStopping {
+				n := s
+				n.AcceptUsedOpID = 0
+				n.AcceptOutcome = AcceptOutcomeNone
+				n.AcceptClearedAfterStop = true
+				add("operator(broken L4): clear-accept V2 after stopping", false, n)
+			}
 		}
 		if s.Current == RelV1 {
 			if s.UndoneV2 {
@@ -641,6 +714,16 @@ func Succ(s State, o Options) []Labeled {
 			nCancel.PC = PCReleaseLock
 			add("op(L3a): cancel after claim (before stopping)", true, nCancel)
 		}
+		// L4 ACCEPT check at classify time (step 5): irreversible op requires
+		// VARLATCH_RELEASES_ACCEPT=V2 unused in record.Accepted.
+		if s.OpKind == OpUpgradeStrict && (!s.AcceptEnvV2 || s.AcceptUsedOpID != 0) {
+			nRefuse := s
+			nRefuse.markOpSeen(s.OpID)
+			nRefuse.clearOpFields()
+			nRefuse.PC = PCReleaseLock
+			add("op(L4): irreversible refused (ACCEPT missing or already used)", false, nRefuse)
+			return out
+		}
 		// Verify claimed copy and publish into releases/<version>/ (crashable before PhaseVerified).
 		n := s
 		if o.VerifyStagingDirectly && s.StagedTampered {
@@ -659,10 +742,30 @@ func Succ(s State, o Options) []Labeled {
 			nCancel.PC = PCReleaseLock
 			add("op(L3a): cancel after publish (before stopping)", true, nCancel)
 		}
+		if s.OpKind == OpUpgradeStrict {
+			// Durably record ACCEPT as used in record.Accepted alongside PhaseVerified (crashable!).
+			n := s
+			if s.AcceptUsedOpID != 0 && s.AcceptUsedOpID != s.OpID {
+				n.AcceptReused = true
+			}
+			n.AcceptUsedOpID = s.OpID
+			n.AcceptOutcome = AcceptOutcomeNone
+			n.AcceptConsumeCount++
+			n.Phase = PhaseVerified
+			n.PC = PCAcceptRecorded
+			add("op(L4): record ACCEPT used + phase verified", false, n)
+			return out
+		}
 		n := s
 		n.Phase = PhaseVerified
 		n.PC = PCVerified
 		add("op: record phase verified", false, n)
+
+	case PCAcceptRecorded:
+		// Crashable right after ACCEPT was durably recorded in record.Accepted!
+		n := s
+		n.PC = PCVerified
+		add("op(L4): ACCEPT recorded -> pre-flight backup", false, n)
 
 	case PCVerified:
 		// Pre-flight backup refusal or cancel before stopping leaves serving child untouched.
@@ -670,14 +773,63 @@ func Succ(s State, o Options) []Labeled {
 			nRefuse := s
 			nRefuse.FaultActions++
 			nRefuse.markOpSeen(s.OpID)
+			if s.OpKind == OpUpgradeStrict {
+				if o.ReuseAcceptAcrossRestart {
+					nRefuse.AcceptUsedOpID = 0
+					nRefuse.AcceptOutcome = AcceptOutcomeNone
+				} else if s.AcceptUsedOpID == s.OpID && s.AcceptOutcome != AcceptOutcomeReachedStopping {
+					nRefuse.AcceptOutcome = AcceptOutcomeAbortedPreStop
+				}
+			}
 			nRefuse.clearOpFields()
 			nRefuse.PC = PCReleaseLock
 			add("op(L3a): pre-flight backup refused or cancelled before stop", true, nRefuse)
+		}
+		if s.OpKind == OpUpgradeStrict {
+			if o.SkipSecondApproval {
+				nBroken := s
+				nBroken.AcceptOutcome = AcceptOutcomeReachedStopping
+				nBroken.Phase = PhaseStopping
+				nBroken.PC = PCStopping
+				add("op(broken L4): skip second approval -> stopping", false, nBroken)
+				return out
+			}
+			nWait := s
+			nWait.Phase = PhaseAwaitingApproval
+			nWait.PC = PCAwaitingApproval
+			add("op(L4): pre-flight backup ok -> awaiting-approval", false, nWait)
+			return out
 		}
 		n := s
 		n.Phase = PhaseStopping
 		n.PC = PCStopping
 		add("op: phase stopping", false, n)
+
+	case PCAwaitingApproval:
+		// Second approval received -> proceed to stopping (sticky outcome).
+		nApprove := s
+		nApprove.SecondApproved = true
+		nApprove.AcceptOutcome = AcceptOutcomeReachedStopping
+		nApprove.Phase = PhaseStopping
+		nApprove.PC = PCStopping
+		add("op(L4): second approval confirmed -> stopping", false, nApprove)
+
+		// Timeout or cancel before stopping -> abort cleanly with zero downtime;
+		// ACCEPT stays recorded as used in record.Accepted with aborted-pre-stop!
+		if s.FaultActions < 1 {
+			nTimeout := s
+			nTimeout.FaultActions++
+			nTimeout.markOpSeen(s.OpID)
+			if o.ReuseAcceptAcrossRestart {
+				nTimeout.AcceptUsedOpID = 0
+				nTimeout.AcceptOutcome = AcceptOutcomeNone
+			} else if s.AcceptUsedOpID == s.OpID && s.AcceptOutcome != AcceptOutcomeReachedStopping {
+				nTimeout.AcceptOutcome = AcceptOutcomeAbortedPreStop
+			}
+			nTimeout.clearOpFields()
+			nTimeout.PC = PCReleaseLock
+			add("op(L4): second approval timed out (no downtime)", true, nTimeout)
+		}
 
 	case PCStopping:
 		if o.AllowCancelAfterStop && s.FaultActions < 1 {
@@ -779,8 +931,44 @@ func Succ(s State, o Options) []Labeled {
 		n.OriginalWAL = s.LiveWAL
 		n.LiveOrigLinked = true
 		n.Phase = PhaseKept
+		if s.OpKind == OpUpgradeStrict {
+			n.PC = PCStep8Recheck
+			add("data: keep-original -> kept (to step-8 recheck)", false, n)
+			// Fault: kept snapshot archive changed/corrupted between backed-up and step-8 recheck.
+			if s.FaultActions < 1 {
+				nCorrupt := n
+				nCorrupt.FaultActions++
+				nCorrupt.ArchiveCorruptedAfterBackup = true
+				add("fault(L4): kept snapshot archive changed before step-8 recheck", true, nCorrupt)
+			}
+			return out
+		}
 		n.PC = PCSwapIntent
 		add("data: keep-original -> kept", false, n)
+
+	case PCStep8Recheck:
+		if o.SkipStep8Recheck {
+			nBroken := s
+			nBroken.PC = PCSwapIntent
+			add("op(broken L4): skip step-8 ACCEPT/archive re-check -> swap-intent", false, nBroken)
+			return out
+		}
+		if !s.AcceptEnvV2 || s.AcceptUsedOpID != s.OpID || !s.SnapshotVerified || s.ArchiveCorruptedAfterBackup {
+			nUndo := s
+			nUndo.PC = PCUndoStop
+			add("op(L4): step-8 ACCEPT/archive re-check failed -> undo (before swap)", false, nUndo)
+			return out
+		}
+		n := s
+		n.Step8RecheckPassed = true
+		n.PC = PCStep8Rechecked
+		add("op(L4): step-8 ACCEPT + archive re-check passed & bound", false, n)
+
+	case PCStep8Rechecked:
+		// Crashable right after step-8 recheck bound archive into record.Accepted, before swap-intent!
+		n := s
+		n.PC = PCSwapIntent
+		add("op(L4): step-8 recheck -> swap-intent", false, n)
 
 	case PCSwapIntent:
 		n := s
@@ -1235,6 +1423,10 @@ func Succ(s State, o Options) []Labeled {
 		n := s
 		if s.OpTo == RelV2 {
 			n.UndoneV2 = true
+		}
+		if o.ReuseAcceptAcrossRestart && s.OpKind == OpUpgradeStrict {
+			n.AcceptUsedOpID = 0
+			n.AcceptOutcome = AcceptOutcomeNone
 		}
 		n.markOpSeen(s.OpID)
 		n.clearOpFields()

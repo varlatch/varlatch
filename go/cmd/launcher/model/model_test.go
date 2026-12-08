@@ -91,6 +91,26 @@ func TestCatchesRemovedFixes(t *testing.T) {
 			opts: Options{AllowCancelAfterStop: true},
 			want: "invariant (S3) no-nil-child",
 		},
+		{
+			name: "L4 reuse ACCEPT across restart or undo",
+			opts: Options{ReuseAcceptAcrossRestart: true},
+			want: "invariant (L4-accept-once)",
+		},
+		{
+			name: "L4 skip second approval before stopping",
+			opts: Options{SkipSecondApproval: true},
+			want: "invariant (L4-second-approval)",
+		},
+		{
+			name: "L4 skip step-8 ACCEPT and archive re-check before swap",
+			opts: Options{SkipStep8Recheck: true},
+			want: "invariant (L4-step8-recheck)",
+		},
+		{
+			name: "L4 clear ACCEPT after stopping",
+			opts: Options{ClearAcceptAfterStopping: true},
+			want: "invariant (L4-clear-accept)",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

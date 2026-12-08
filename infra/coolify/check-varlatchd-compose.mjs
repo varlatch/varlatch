@@ -74,7 +74,7 @@ for (const registry of [undefined, "registry.pins.test/fork"]) {
   if (svc.stop_grace_period !== "30s") problems.push(`${FILE}: stop_grace_period is ${svc.stop_grace_period}, expected 30s (varlatchd's stop takes up to 20 s; Docker's default is 10 s)`);
   if ((svc.ports ?? []).length > 0) problems.push(`${FILE}: must not publish host ports by default`);
   if (svc.healthcheck) problems.push(`${FILE}: distroless image must omit container healthcheck`);
-  const expectedEnv = ["VARLATCH_RELEASES_ADOPT", "VARLATCH_RELEASES_PRERELEASE"];
+  const expectedEnv = ["VARLATCH_RELEASES_ACCEPT", "VARLATCH_RELEASES_ADOPT", "VARLATCH_RELEASES_PRERELEASE"];
   const envKeys = Object.keys(svc.environment ?? {}).sort();
   if (JSON.stringify(envKeys) !== JSON.stringify(expectedEnv)) {
     problems.push(`${FILE}: environment keys are [${envKeys.join(", ")}], expected [${expectedEnv.join(", ")}]`);
@@ -166,6 +166,7 @@ for (const token of [
   "VARLATCH_DATA_DIR",
   "VARLATCH_KEYS_DIR",
   "VARLATCH_CONFIG_FILE",
+  "VARLATCH_RELEASES_ACCEPT",
   "VARLATCH_RELEASES_ADOPT",
   "VARLATCH_RELEASES_PRERELEASE",
   "varlatch-runtime",

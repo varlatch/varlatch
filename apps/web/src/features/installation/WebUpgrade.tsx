@@ -10,10 +10,9 @@ import { Dialog } from "../../components/Dialog";
 import { CodeBlock } from "../../components/CodeBlock";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage } from "../security-controls/approval";
-import { isManagedContainer } from "./releaseStatus";
+import { DOCS_RESTORE_URL, isManagedContainer } from "./releaseStatus";
 import {
   DOCS_WEB_UPGRADE_URL,
-  LAUNCHER_STEPS,
   POLL_MS,
   STEPS,
   canCancelRequest,
@@ -22,6 +21,7 @@ import {
   launcherFailedStep,
   launcherPhaseLabel,
   launcherStepOf,
+  launcherStepsFor,
   newRequestId,
   offeredAfter,
   oneClickVersion,
@@ -69,14 +69,15 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
   }, [ended, qc]);
   if (!supported || !st) return null;
   const again = offeredAfter(offered, st);
+  const irreversible = managed && release.rollbackSafe === false;
   const recent = st.request && Date.now() - Date.parse(st.updatedAt ?? st.request.requestedAt) < SHOW_ENDED_MS;
   if (st.request && (!isOver(st.state) || recent)) {
-    return <UpgradeProgress state={st} running={release.running} offered={again} managed={managed} />;
+    return <UpgradeProgress state={st} running={release.running} offered={again} managed={managed} irreversible={irreversible} />;
   }
   if (st.unreadable?.includes("last.json") && !isOver(st.state)) {
     return <UnreadableRequest state={st} />;
   }
-  return again ? <UpgradeButton version={again} running={release.running} managed={managed} /> : null;
+  return again ? <UpgradeButton version={again} running={release.running} managed={managed} irreversible={irreversible} /> : null;
 }
 
 /** The states of a request from the stop on: the page reloads once the new release answers. */
@@ -96,7 +97,19 @@ function UnreadableRequest({ state }: { state: UpgradeRequestState }) {
 }
 
 /** "Upgrade to 0.52.0", the confirmation, then the passkey prompt (the session's step-up dialog). */
-export function UpgradeButton({ version, running, label, managed = false }: { version: string; running: string; label?: string | undefined; managed?: boolean }) {
+export function UpgradeButton({
+  version,
+  running,
+  label,
+  managed = false,
+  irreversible = false,
+}: {
+  version: string;
+  running: string;
+  label?: string | undefined;
+  managed?: boolean;
+  irreversible?: boolean;
+}) {
   const { api } = useSession();
   const qc = useQueryClient();
   const [confirming, setConfirming] = useState(false);
@@ -115,7 +128,9 @@ export function UpgradeButton({ version, running, label, managed = false }: { ve
       </Button>
       <p className="text-muted">
         {managed
-          ? "The container launcher verifies the release signature, backs up off-host, takes an offline snapshot, and upgrades. You approve with a trusted passkey."
+          ? irreversible
+            ? "This upgrade is irreversible: you approve once with a trusted passkey before the pre-flight backup, and a second time after the backup succeeds before Varlatch stops."
+            : "The container launcher verifies the release signature, backs up off-host, takes an offline snapshot, and upgrades. You approve with a trusted passkey."
           : "The host verifies the release again, backs up off the host, and upgrades. You approve with a trusted passkey."}
       </p>
       <Dialog
@@ -140,8 +155,18 @@ export function UpgradeButton({ version, running, label, managed = false }: { ve
             <>
               <li>varlatchd stages {version} and the container launcher verifies its signature and SHA-256 hashes again.</li>
               <li>The launcher backs up to your off-host destination and takes a verified offline snapshot. If that fails, nothing stops.</li>
+              {irreversible && (
+                <li>
+                  After the pre-flight backup succeeds, the launcher pauses before stopping Varlatch and asks for a second passkey approval bound to
+                  this operation and its verified binary digests.
+                </li>
+              )}
               <li>It admits {version} into the runtime volume, stops Varlatch, swaps the release, and starts {version}.</li>
-              <li>When {version}'s health checks pass it commits; when one fails, {running} serves again automatically.</li>
+              <li>
+                {irreversible
+                  ? `When ${version}'s health checks pass it commits. Going back means restoring the backup taken during this upgrade; every change after it would be lost.`
+                  : `When ${version}'s health checks pass it commits; when one fails, ${running} serves again automatically.`}
+              </li>
             </>
           ) : (
             <>
@@ -152,6 +177,11 @@ export function UpgradeButton({ version, running, label, managed = false }: { ve
             </>
           )}
         </ol>
+        {irreversible && (
+          <Callout tone="warn" icon={<TriangleAlert size={16} />} className="mt-3" data-testid="web-upgrade-irreversible-warning">
+            Going back means restoring the backup taken during this upgrade; every change after it would be lost.
+          </Callout>
+        )}
         <Callout tone="warn" icon={<TriangleAlert size={16} />} className="mt-3" data-testid="web-upgrade-downtime">
           Varlatch is unavailable for about a minute while it restarts. CLI commands, Brokers and syncs that run then fail or wait; webhooks and syncs catch
           up after.
@@ -167,7 +197,19 @@ export function UpgradeButton({ version, running, label, managed = false }: { ve
 }
 
 /** The request's steps, its outcome, and the cancel while cancellable. */
-export function UpgradeProgress({ state, running, offered, managed = false }: { state: UpgradeRequestState; running: string; offered: string | null; managed?: boolean }) {
+export function UpgradeProgress({
+  state,
+  running,
+  offered,
+  managed = false,
+  irreversible = false,
+}: {
+  state: UpgradeRequestState;
+  running: string;
+  offered: string | null;
+  managed?: boolean;
+  irreversible?: boolean;
+}) {
   const { api } = useSession();
   const qc = useQueryClient();
   const [tooLate, setTooLate] = useState(false);
@@ -178,13 +220,21 @@ export function UpgradeProgress({ state, running, offered, managed = false }: { 
       qc.setQueryData(["installation-upgrade-request"], st);
     },
   });
-  const steps = managed ? LAUNCHER_STEPS : STEPS;
+  const confirm = useMutation({
+    mutationFn: () => api.confirmUpgradeRequest(state.request!.id),
+    onSuccess: (st) => {
+      qc.setQueryData(["installation-upgrade-request"], st);
+    },
+  });
+  const confirmProblem = confirm.error ? (approvalOutcomeMessage(confirm.error) ?? errorMessage(confirm.error)) : null;
+  const steps = managed ? launcherStepsFor(state) : STEPS;
   const at = managed ? launcherStepOf(state) : stepOf(state.state);
   const failAt = managed ? launcherFailedStep(state) : failedStep(state);
   const outcome = outcomeText(state, tooLate, managed);
   const over = isOver(state.state);
   const version = state.request?.version ?? "";
   const title = state.request?.kind === "rollback" ? `Rollback to ${version}` : `Upgrade to ${version}`;
+  const isRollbackRefusal = managed && state.state === "refused" && (state.reason === "rollback-refused" || state.request?.kind === "rollback");
   return (
     <div className="space-y-3 rounded-lg border border-bd px-4 py-3" data-testid="web-upgrade-progress" data-state={state.state}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -216,6 +266,43 @@ export function UpgradeProgress({ state, running, offered, managed = false }: { 
           );
         })}
       </ol>
+      {managed && state.state === "awaiting-approval" && state.request && (
+        <Callout tone="warn" icon={<TriangleAlert size={16} />} title="Second passkey approval required" data-testid="web-upgrade-second-approval">
+          <div className="space-y-2">
+            <p>
+              Pre-flight backup succeeded{state.snapshotArchiveId ? ` (archive ${state.snapshotArchiveId})` : ""}. Going back means restoring the
+              backup taken during this upgrade; every change after it would be lost.
+            </p>
+            {(state.operationId || (state.fromDigest && state.toDigest)) && (
+              <p className="font-mono text-xs text-muted">
+                {state.operationId && <>Operation {state.operationId}</>}
+                {state.operationId && state.fromDigest && state.toDigest && " · "}
+                {state.fromDigest && state.toDigest && (
+                  <>
+                    Digests {state.fromDigest.slice(0, 12)}… → {state.toDigest.slice(0, 12)}…
+                  </>
+                )}
+              </p>
+            )}
+            <div className="pt-1">
+              <Button
+                variant="primary"
+                icon={<Fingerprint size={16} />}
+                loading={confirm.isPending}
+                data-testid="web-upgrade-second-approval-button"
+                onClick={() => confirm.mutate()}
+              >
+                Approve with a passkey and continue
+              </Button>
+            </div>
+            {confirmProblem && (
+              <p className="text-danger" role="alert" data-testid="web-upgrade-second-approval-error">
+                {confirmProblem}
+              </p>
+            )}
+          </div>
+        </Callout>
+      )}
       {state.noAnswer && !over && (
         <Callout tone="warn" icon={<TriangleAlert size={16} />} data-testid="web-upgrade-no-answer" title={managed ? "The launcher did not answer" : "The host helper did not answer"}>
           {managed ? (
@@ -239,6 +326,15 @@ export function UpgradeProgress({ state, running, offered, managed = false }: { 
           data-reason={state.reason ?? ""}
         >
           {outcome.text}
+          {isRollbackRefusal && (
+            <>
+              {" "}
+              <a href={DOCS_RESTORE_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
+                Restoring from a backup
+                <ArrowUpRight size={13} />
+              </a>
+            </>
+          )}
         </Callout>
       )}
       <div className="flex flex-wrap items-center gap-3">
@@ -247,7 +343,15 @@ export function UpgradeProgress({ state, running, offered, managed = false }: { 
             Cancel the request
           </Button>
         )}
-        {over && offered && <UpgradeButton version={offered} running={running} managed={managed} label={offered === version ? `Upgrade to ${offered} again` : undefined} />}
+        {over && offered && (
+          <UpgradeButton
+            version={offered}
+            running={running}
+            managed={managed}
+            irreversible={irreversible}
+            label={offered === version ? `Upgrade to ${offered} again` : undefined}
+          />
+        )}
         <a href={DOCS_WEB_UPGRADE_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
           Upgrading from the web app
           <ArrowUpRight size={13} />

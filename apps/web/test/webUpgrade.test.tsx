@@ -409,6 +409,8 @@ const managedRelease = (
     previous?: string;
     undone?: string[];
     newer?: boolean;
+    accept?: NonNullable<InstallationRelease["launcher"]>["accept"];
+    previousSnapshot?: NonNullable<InstallationRelease["launcher"]>["previousSnapshot"];
   } = {},
 ): InstallationRelease => {
   const mode = over.launcherMode ?? "managed";
@@ -432,6 +434,8 @@ const managedRelease = (
       undone: over.undone ?? [],
       trust: "built-in root",
       warnings: [],
+      ...(over.accept ? { accept: over.accept } : {}),
+      ...(over.previousSnapshot ? { previousSnapshot: over.previousSnapshot } : {}),
     },
   };
 };
@@ -476,18 +480,126 @@ describe("container launcher Release tab states (ADR-0076)", () => {
     expect(all("release-guide-docker")).toHaveLength(1);
   });
 
-  it("irreversible: refuses one-click and explains why", async () => {
+  it("irreversible without ACCEPT: refuses one-click, explains why, and shows VARLATCH_RELEASES_ACCEPT", async () => {
     fake.api = { getUpgradeRequest: async () => none };
     const lines = MANAGED_IDS.map((id) =>
       id === "rollback-safe"
-        ? { id, status: "fail" as const, title: "Rollback-safe", detail: "0.52.0 requires restoring a snapshot to roll back.", remedy: "Upgrade one release at a time" }
+        ? { id, status: "fail" as const, title: "Rollback-safe", detail: "0.52.0 requires restoring a snapshot to roll back.", remedy: "Set VARLATCH_RELEASES_ACCEPT=0.52.0" }
         : pass(id),
     );
     const r = managedRelease({ rollbackSafe: false, lines });
     expect(oneClickVersion(r)).toBeNull();
     await showTab(r);
     expect(all("web-upgrade-button")).toHaveLength(0);
-    expect(one("release-irreversible")).toContain("not rollback-safe");
+    expect(one("release-irreversible")).toContain("Not rollback-safe");
+    expect(one("release-irreversible")).toContain("VARLATCH_RELEASES_ACCEPT=0.52.0");
+    expect(one("release-irreversible")).toContain("Coolify field or Compose variable");
+  });
+
+  it("irreversible with matching ACCEPT: offers Upgrade with two-approval and backup warning (still guided if no backup dest)", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    const r = managedRelease({
+      rollbackSafe: false,
+      accept: { version: "0.52.0", valid: true, used: false },
+    });
+    expect(oneClickVersion(r)).toBe("0.52.0");
+    await showTab(r);
+    expect(one("release-irreversible")).toContain("VARLATCH_RELEASES_ACCEPT=0.52.0");
+    expect(one("release-irreversible")).toContain("Going back means restoring the backup taken during this upgrade; every change after it would be lost");
+    expect(one("web-upgrade-button")).toBe("Upgrade to 0.52.0");
+    await click("web-upgrade-button");
+    expect(one("web-upgrade-irreversible-warning")).toContain("Going back means restoring the backup taken during this upgrade; every change after it would be lost");
+
+    // No backup destination stays guided even with ACCEPT set.
+    await act(async () => root?.unmount());
+    const noBackupLines = MANAGED_IDS.map((id) =>
+      id === "backup" ? { id, status: "fail" as const, title: "Backup", detail: "No destination.", remedy: "Configure one" } : pass(id),
+    );
+    const rNoDest = managedRelease({
+      rollbackSafe: false,
+      lines: noBackupLines,
+      accept: { version: "0.52.0", valid: true, used: false },
+    });
+    expect(oneClickVersion(rNoDest)).toBeNull();
+    await showTab(rNoDest);
+    expect(all("web-upgrade-button")).toHaveLength(0);
+  });
+
+  it("waiting for second approval: shows backup warning, digests, cancel, and submits confirmUpgradeRequest", async () => {
+    const confirmed: string[] = [];
+    const reqId = "upr_" + "a".repeat(26);
+    fake.api = {
+      getUpgradeRequest: async () =>
+        state({
+          state: "awaiting-approval",
+          launcherPhase: "awaiting-approval",
+          class: "irreversible",
+          operationId: "op_irr_web",
+          snapshotArchiveId: "arc_pre_9",
+          fromDigest: "a".repeat(64),
+          toDigest: "b".repeat(64),
+          updatedAt: ago(5_000),
+        }),
+      confirmUpgradeRequest: async (id: string) => {
+        confirmed.push(id);
+        return state({
+          state: "restarting",
+          launcherPhase: "stopping",
+          class: "irreversible",
+          operationId: "op_irr_web",
+          updatedAt: ago(1_000),
+        });
+      },
+    };
+    await showTab(managedRelease({ rollbackSafe: false, accept: { version: "0.52.0", valid: true, used: false } }));
+    expect(one("web-upgrade-second-approval")).toContain("Going back means restoring the backup taken during this upgrade; every change after it would be lost");
+    expect(one("web-upgrade-second-approval")).toContain("op_irr_web");
+    expect(one("web-upgrade-second-approval")).toContain("arc_pre_9");
+    expect(all("web-upgrade-cancel")).toHaveLength(1);
+    await click("web-upgrade-second-approval-button");
+    await flush();
+    expect(confirmed).toEqual([reqId]);
+    expect(all("web-upgrade-second-approval")).toHaveLength(0);
+  });
+
+  it("rollback refusal with snapshot: shows snapshot archive id, SHA-256, path, and restore steps in Release tab and outcome", async () => {
+    const sha = "c".repeat(64);
+    fake.api = {
+      getUpgradeRequest: async () =>
+        state({
+          request: { id: "upr_" + "r".repeat(26), kind: "rollback", from: "0.52.0", version: "0.51.0", requestedBy: "idn_a", requestedAt: ago(10_000), expiresAt: ago(-590_000) },
+          state: "refused",
+          reason: "rollback-refused",
+          reasonDetail: `fast-path rollback refused; restore snapshot arc_snap_7 (SHA-256 ${sha}, kept at snapshots/op_7/snapshot.vltbak): stop the container, run docker run ... admin backup restore --in /var/lib/varlatch-runtime/snapshots/op_7/snapshot.vltbak, then varlatchd admin restore resume`,
+          snapshotArchiveId: "arc_snap_7",
+          snapshotSha256: sha,
+          snapshotPath: "snapshots/op_7/snapshot.vltbak",
+          updatedAt: ago(5_000),
+        }),
+    };
+    const r = managedRelease({
+      newer: false,
+      previousSnapshot: {
+        operationId: "op_7",
+        archiveId: "arc_snap_7",
+        sha256: sha,
+        path: "snapshots/op_7/snapshot.vltbak",
+        class: "irreversible",
+      },
+    });
+    await showTab(r);
+    const tabRefusal = one("release-rollback-refused");
+    expect(tabRefusal).toContain("arc_snap_7");
+    expect(tabRefusal).toContain(sha);
+    expect(tabRefusal).toContain("snapshots/op_7/snapshot.vltbak");
+    expect(tabRefusal).toContain("stop the container");
+    expect(tabRefusal).toContain("admin backup restore --in /var/lib/varlatch-runtime/snapshots/op_7/snapshot.vltbak");
+    expect(tabRefusal).toContain("varlatchd admin restore resume");
+    expect(tabRefusal).not.toContain("--archive");
+    expect(tabRefusal).not.toContain("docker exec");
+    expect(one("web-upgrade-outcome")).toContain("arc_snap_7");
+    expect(one("web-upgrade-outcome")).toContain("admin backup restore --in");
+    expect(one("web-upgrade-outcome")).toContain("Restoring from a backup");
   });
 
   it("in progress: shows launcher phase progress and allows cancel before stopping, hides cancel at stopping", async () => {

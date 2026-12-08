@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/apiclient"
@@ -225,13 +226,31 @@ func (r *Run) upgradeRemote(opts remoteUpgradeOptions) error {
 		MaintenanceRetry: &zero,
 		Env:              r.Env,
 	})
+	// Second-approval client for irreversible upgrades: fresh step-up handler,
+	// never reusing the first request's --approval id.
+	var stepPoller *apiclient.Client
+	stepPolling := func() *apiclient.Client {
+		if stepPoller == nil {
+			stepPoller = r.plainClient(server, token)
+		}
+		return stepPoller
+	}
+	confirmer := r.newClient(apiclient.Options{
+		Server:              server,
+		Token:               token,
+		UserAgent:           r.UserAgent(),
+		OnMaintenance:       r.maintenanceNotice,
+		OnCredentialExpires: r.credentialExpiryNotice(server, token),
+		OnStepUp:            r.stepUpHandler(stepPolling),
+		Env:                 r.Env,
+	})
 
 	waitCtx, waitCancel := context.WithTimeout(context.Background(), remoteUpgradeWaitTimeout)
 	defer waitCancel()
-	return r.waitRemoteUpgrade(waitCtx, poller, kind, reqID, targetVersion, filed, opts.JSON)
+	return r.waitRemoteUpgrade(waitCtx, poller, confirmer, kind, reqID, targetVersion, filed, opts.JSON)
 }
 
-func (r *Run) waitRemoteUpgrade(ctx context.Context, poller *apiclient.Client, kind, reqID, targetVersion string, current any, asJSON bool) error {
+func (r *Run) waitRemoteUpgrade(ctx context.Context, poller, confirmer *apiclient.Client, kind, reqID, targetVersion string, current any, asJSON bool) error {
 	signals, stop := interrupts()
 	defer stop()
 	waitCtx, cancel := context.WithCancel(ctx)
@@ -259,6 +278,7 @@ func (r *Run) waitRemoteUpgrade(ctx context.Context, poller *apiclient.Client, k
 
 	lastPrinted := ""
 	restartingPrinted := false
+	confirmedOpID := ""
 	printProgress := func(stateVal any) {
 		if asJSON {
 			return
@@ -269,12 +289,52 @@ func (r *Run) waitRemoteUpgrade(ctx context.Context, poller *apiclient.Client, k
 			_ = r.println(msg)
 		}
 	}
+	maybeConfirm := func(stateVal any) error {
+		if strField(stateVal, "state") != "awaiting-approval" || confirmer == nil {
+			return nil
+		}
+		opID := strField(stateVal, "operationId")
+		if opID == "" {
+			opID = strField(stateVal, "journalId")
+		}
+		if opID == "" {
+			opID = reqID
+		}
+		if confirmedOpID == opID {
+			return nil
+		}
+		if !asJSON {
+			_ = r.println("Pre-flight backup succeeded. This upgrade is irreversible and requires a second passkey approval before stopping Varlatch.")
+			_ = r.println("Going back means restoring the backup taken during this upgrade; every change after it would be lost.")
+			if opID != "" {
+				_ = r.println("  Operation: " + Printable(opID))
+			}
+			fromDigest := strField(stateVal, "fromDigest")
+			toDigest := strField(stateVal, "toDigest")
+			if fromDigest != "" && toDigest != "" {
+				_ = r.println("  Digests:   " + Printable(fromDigest) + " -> " + Printable(toDigest))
+			}
+		}
+		if _, err := confirmer.ConfirmInstallationUpgradeRequest(waitCtx, reqID); err != nil {
+			return err
+		}
+		confirmedOpID = opID
+		if !asJSON {
+			_ = r.println("Second approval confirmed; waiting for launcher to continue...")
+		}
+		return nil
+	}
 
 	if current != nil {
 		if isTerminalUpgradeState(strField(current, "state")) && nestedStrField(current, "request", "id") == reqID {
 			return r.finishRemoteUpgrade(kind, reqID, targetVersion, current, asJSON)
 		}
 		printProgress(current)
+		if nestedStrField(current, "request", "id") == reqID {
+			if err := maybeConfirm(current); err != nil {
+				return err
+			}
+		}
 	}
 
 	for {
@@ -314,6 +374,9 @@ func (r *Run) waitRemoteUpgrade(ctx context.Context, poller *apiclient.Client, k
 				return r.finishRemoteUpgrade(kind, reqID, targetVersion, st, asJSON)
 			}
 			printProgress(st)
+			if err := maybeConfirm(st); err != nil {
+				return err
+			}
 			continue
 		}
 
@@ -342,6 +405,9 @@ func (r *Run) finishRemoteUpgrade(kind, reqID, targetVersion string, st any, asJ
 	reason := strField(st, "reason")
 	detail := strField(st, "reasonDetail")
 	snapshotID := strField(st, "snapshotArchiveId")
+	snapshotSHA := strField(st, "snapshotSha256")
+	snapshotPath := strField(st, "snapshotPath")
+	warning := strField(st, "warning")
 	if v := nestedStrField(st, "request", "version"); v != "" {
 		targetVersion = v
 	}
@@ -368,12 +434,22 @@ func (r *Run) finishRemoteUpgrade(kind, reqID, targetVersion string, st any, asJ
 	if why != "" {
 		suffix = " (" + Printable(why) + ")"
 	}
-	if snapshotID != "" {
-		suffix += "; snapshot " + Printable(snapshotID)
+	if snapshotID != "" && !strings.Contains(why, snapshotID) {
+		snap := "snapshot " + Printable(snapshotID)
+		if snapshotSHA != "" {
+			snap += " (SHA-256 " + Printable(snapshotSHA) + ")"
+		}
+		if snapshotPath != "" {
+			snap += ", path " + Printable(snapshotPath)
+		}
+		suffix += "; " + snap
 	}
 
 	switch stateName {
 	case "done":
+		if warning != "" {
+			_ = r.warn(Printable(warning))
+		}
 		return r.println(fmt.Sprintf("%s to %s complete.", label, targetVersion))
 	case "undone":
 		return Fail(fmt.Sprintf("%s to %s was undone by the launcher%s.", label, targetVersion, suffix), ExitFailure)
@@ -411,6 +487,8 @@ func describeRemoteProgress(st any) string {
 		return "Phase: verifying release"
 	case "backing-up":
 		return "Phase: taking pre-upgrade backup and snapshot"
+	case "awaiting-approval":
+		return "Phase: pre-flight backup succeeded; awaiting second passkey approval"
 	case "upgrading":
 		return "Phase: swapping release and restarting server"
 	case "checking":
@@ -426,6 +504,8 @@ func launcherPhaseLabel(phase string) string {
 		return "claimed request; verifying release signature and hashes"
 	case "verified":
 		return "release verified; taking pre-flight backup"
+	case "awaiting-approval":
+		return "pre-flight backup succeeded; awaiting second passkey approval"
 	case "stopping":
 		return "stopping current server"
 	case "stopped":

@@ -42,6 +42,7 @@ import (
 // root's journal; it names the request when the status does.
 const (
 	RequestedEvent = "installation.upgrade_requested"
+	ConfirmedEvent = "installation.upgrade_confirmed"
 	CancelledEvent = "installation.upgrade_cancelled"
 	TooLateEvent   = "installation.upgrade_cancel_too_late"
 	RefusedEvent   = "installation.upgrade_refused"
@@ -69,6 +70,7 @@ type Last struct {
 	From        string `json:"from"`
 	Version     string `json:"version"`
 	Kind        string `json:"kind,omitempty"`
+	Class       string `json:"class,omitempty"`
 	StagingID   string `json:"stagingId,omitempty"`
 	RequestedBy string `json:"requestedBy"`
 	RequestedAt string `json:"requestedAt"`
@@ -77,6 +79,9 @@ type Last struct {
 	Ended string `json:"ended"`
 	// CancelRequested is true when cancel.json was written after the launcher claimed it.
 	CancelRequested bool `json:"cancelRequested,omitempty"`
+	// ConfirmedOperationID is set once the second passkey approval for an
+	// irreversible upgrade has been consumed and written to confirm.json.
+	ConfirmedOperationID string `json:"confirmedOperationId,omitempty"`
 }
 
 // Service files, reads and cancels requests.
@@ -214,15 +219,24 @@ func (s *Service) writeLast(l Last) error {
 // State is the last request and how far the host got with it, as GET
 // /v1/installation/upgrade-request answers it.
 type State struct {
-	Request           *Last
-	State             string
-	Reason            string
-	ReasonDetail      string
-	LauncherPhase     string
-	SnapshotArchiveID string
-	JournalID         string
-	UpdatedAt         string
-	NoAnswer          bool
+	Request             *Last
+	State               string
+	Reason              string
+	ReasonDetail        string
+	LauncherPhase       string
+	SnapshotArchiveID   string
+	SnapshotSHA256      string
+	SnapshotPath        string
+	OperationID         string
+	Class               string
+	IrreversibleReasons []string
+	FromDigest          string
+	ToDigest            string
+	ApprovalDeadline    string
+	Warning             string
+	JournalID           string
+	UpdatedAt           string
+	NoAnswer            bool
 	// Unreadable are the records that are there but cannot be read
 	// (last.json, status.json, request.json): the state is what the rest
 	// says, and a new request may replace them.
@@ -260,6 +274,37 @@ func (st State) JS() jsvalue.Object {
 	}
 	if st.SnapshotArchiveID != "" {
 		o = append(o, jsvalue.Member{Key: "snapshotArchiveId", Value: st.SnapshotArchiveID})
+	}
+	if st.SnapshotSHA256 != "" {
+		o = append(o, jsvalue.Member{Key: "snapshotSha256", Value: st.SnapshotSHA256})
+	}
+	if st.SnapshotPath != "" {
+		o = append(o, jsvalue.Member{Key: "snapshotPath", Value: st.SnapshotPath})
+	}
+	if st.OperationID != "" {
+		o = append(o, jsvalue.Member{Key: "operationId", Value: st.OperationID})
+	}
+	if st.Class != "" {
+		o = append(o, jsvalue.Member{Key: "class", Value: st.Class})
+	}
+	if len(st.IrreversibleReasons) > 0 {
+		reasons := make([]any, 0, len(st.IrreversibleReasons))
+		for _, r := range st.IrreversibleReasons {
+			reasons = append(reasons, r)
+		}
+		o = append(o, jsvalue.Member{Key: "irreversibleReasons", Value: reasons})
+	}
+	if st.FromDigest != "" {
+		o = append(o, jsvalue.Member{Key: "fromDigest", Value: st.FromDigest})
+	}
+	if st.ToDigest != "" {
+		o = append(o, jsvalue.Member{Key: "toDigest", Value: st.ToDigest})
+	}
+	if st.ApprovalDeadline != "" {
+		o = append(o, jsvalue.Member{Key: "approvalDeadline", Value: st.ApprovalDeadline})
+	}
+	if st.Warning != "" {
+		o = append(o, jsvalue.Member{Key: "warning", Value: st.Warning})
 	}
 	if st.Cancelled != nil {
 		o = append(o, jsvalue.Member{Key: "cancelled", Value: *st.Cancelled})
@@ -531,6 +576,15 @@ func (s *Service) takeBack(requestID string, prev *Last, lastWritten, written bo
 			s.Log.Warn("the record of an upgrade request whose filing failed could not be taken back", "request", requestID, "error", err)
 		}
 	}
+}
+
+// Confirm submits the second passkey step-up approval for an irreversible
+// container upgrade waiting in awaiting-approval (ADR-0076 Decisions 4 & 6).
+func (s *Service) Confirm(ctx context.Context, req auth.Requester, requestID, approvalID string) (State, error) {
+	if !s.ContainerMode {
+		return State{}, domainerr.NotFound("Upgrade request")
+	}
+	return s.confirmContainer(ctx, req, requestID, approvalID)
 }
 
 // Cancel removes the pending request, or finds it taken (too late), and
