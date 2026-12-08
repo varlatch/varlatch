@@ -165,6 +165,13 @@ type Options struct {
 	// a visible-but-unsynced Operation == nil and report done without confirming
 	// a runtime directory fsync.
 	FinalizationDoneWithoutFsync bool
+	// SwallowSyncErrors (G1 removed fix) treats EINVAL/ENOTSUP from file or
+	// directory fsync as success while the rename remains unsynced on disk.
+	SwallowSyncErrors bool
+	// TrustRenameError (G3 removed fix) assumes any os.Rename error left the
+	// old record untouched on disk and undoes from in-memory state even when
+	// the rename actually took effect.
+	TrustRenameError bool
 }
 
 // MaxSeenHistoryModels mirrors record.go's bounded SeenOperations window
@@ -323,7 +330,7 @@ func (s *State) clearVolatile() {
 // rename lost/reverted).
 func applyPowerLoss(s State, o Options) (kept State, lost State) {
 	kept = s
-	if s.Unsynced == UnsyncedCommit && o.UndoWithoutS1Check {
+	if s.Unsynced == UnsyncedCommit && (o.UndoWithoutS1Check || o.TrustRenameError) {
 		kept.Current = s.OpTo
 		kept.Previous = s.PreCommitCur
 		kept.Floor = s.OpTo
@@ -459,6 +466,12 @@ func Succ(s State, o Options) []Labeled {
 			// refuse with no child and no data changes, and retry (stays blocked
 			// until retry succeeds or power loss occurs).
 			if s.Unsynced != UnsyncedNone {
+				if o.SwallowSyncErrors && s.FaultActions < 1 {
+					nSwallow := s
+					nSwallow.FaultActions++
+					nSwallow.RecordConfirmedDurable = true
+					add("boot(broken G1): startup fsync EINVAL/ENOTSUP swallowed", true, nSwallow)
+				}
 				nFail := s
 				nFail.Serving = RelNone
 				nFail.Held = false
@@ -762,6 +775,30 @@ func Succ(s State, o Options) []Labeled {
 		n.PC = PCCommitRenamed
 		add("commit: rename record into place", false, n)
 
+		// G3 fault: os.Rename returns an error (e.g. NFS EIO) even though the
+		// rename actually took effect on disk. Normal path treats any rename
+		// error as uncertain durability (stop held child, resolve under lock).
+		if s.FaultActions < 1 {
+			if o.TrustRenameError {
+				nBroken := s
+				nBroken.FaultActions++
+				nBroken.PreCommitCur = s.Current
+				nBroken.PreCommitPrev = s.Previous
+				nBroken.PreCommitFloor = s.Floor
+				nBroken.Unsynced = UnsyncedCommit
+				nBroken.RecordConfirmedDurable = false
+				nBroken.PC = PCUndoStop
+				add("commit(broken G3): rename returned err (applied) -> undo from held", true, nBroken)
+			} else {
+				nAmbig := n
+				nAmbig.FaultActions++
+				nAmbig.Serving = RelNone
+				nAmbig.Held = false
+				nAmbig.PC = PCCommitResolve
+				add("commit(G3): ambiguous rename err (applied) -> stop child, resolve", true, nAmbig)
+			}
+		}
+
 	case PCCommitSplit:
 		n := s
 		n.Phase = PhaseCommitted
@@ -776,8 +813,15 @@ func Succ(s State, o Options) []Labeled {
 		nOK.PC = PCCommitOpen
 		add("commit: fsync runtime dir (durable)", false, nOK)
 
-		// S1 fault path: dir fsync fails after rename!
+		// S1/G1 fault path: dir fsync fails after rename!
 		if s.FaultActions < 1 {
+			if o.SwallowSyncErrors {
+				nSwallow := s
+				nSwallow.FaultActions++
+				nSwallow.RecordConfirmedDurable = true
+				nSwallow.PC = PCCommitOpen
+				add("commit(broken G1): dir fsync EINVAL/ENOTSUP swallowed as durable", true, nSwallow)
+			}
 			if o.UndoWithoutS1Check {
 				nBroken := s
 				nBroken.FaultActions++
@@ -906,6 +950,15 @@ func Succ(s State, o Options) []Labeled {
 				nBroken.PC = PCReleaseLock
 				add("commit-retry(broken N3): done without dir fsync", false, nBroken)
 				return out
+			}
+			if o.SwallowSyncErrors && s.FaultActions < 1 {
+				nSwallow := s
+				nSwallow.FaultActions++
+				nSwallow.RecordConfirmedDurable = true
+				nSwallow.FinalizationPending = false
+				nSwallow.RefusedWhilePending = false
+				nSwallow.PC = PCReleaseLock
+				add("commit-retry(broken G1): dir fsync EINVAL/ENOTSUP swallowed", true, nSwallow)
 			}
 			// N3 fix: confirm fsync(record.json) + fsync(runtimeDir) before done!
 			nSyncOK := s

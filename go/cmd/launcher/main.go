@@ -465,8 +465,17 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 		return d
 	}
 
-	// --- Runtime volume separation/writability/exec gate (required whenever mode is managed OR a record exists) ---
-	if !d.runtime.Mounted || !d.runtime.Separate || !d.runtime.Writable || !d.runtime.Executable {
+	// --- Runtime volume separation/writability/exec/fsync gate (required whenever mode is managed OR a record exists) ---
+	if d.runtime.Mounted && d.runtime.Separate && d.runtime.Writable && d.runtime.Executable && d.runtime.Reason == "" {
+		syncDir := paths.SyncRecordDir
+		if syncDir == nil {
+			syncDir = fsyncDir
+		}
+		if err := syncDir(paths.RuntimeDir); err != nil {
+			d.runtime.Reason = fmt.Sprintf("%s does not support directory fsync (required for durable release records): %v", paths.RuntimeDir, err)
+		}
+	}
+	if !d.runtime.Mounted || !d.runtime.Separate || !d.runtime.Writable || !d.runtime.Executable || d.runtime.Reason != "" {
 		reason := d.runtime.Reason
 		if reason == "" {
 			reason = "runtime volume /var/lib/varlatch-runtime is not ready"

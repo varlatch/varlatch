@@ -207,8 +207,12 @@ func checkRuntimeVolume(runtimeDir, dataDir string) launcherchan.RuntimeStatus {
 	st.Executable = !noexec
 
 	ro := (sfs.Flags&unix.ST_RDONLY != 0) || hasMountOption(rtMount, "ro")
+	var syncErr error
 	if !ro {
 		st.Writable = probeWritableDir(absRuntime) == nil
+		if st.Writable {
+			syncErr = fsyncDir(absRuntime)
+		}
 	}
 
 	switch {
@@ -220,6 +224,8 @@ func checkRuntimeVolume(runtimeDir, dataDir string) launcherchan.RuntimeStatus {
 		st.Reason = fmt.Sprintf("%s is not writable by uid %d", runtimeDir, os.Getuid())
 	case !st.Executable:
 		st.Reason = fmt.Sprintf("%s is mounted noexec; managed releases must be executable from the runtime volume", runtimeDir)
+	case syncErr != nil:
+		st.Reason = fmt.Sprintf("%s does not support directory fsync (required for durable release records): %v", runtimeDir, syncErr)
 	}
 	return st
 }

@@ -324,6 +324,22 @@ func (e *realOpEngine) VerifyDataLockFree() error {
 	return e.dataDir.checkDataLockFree()
 }
 
+func (e *realOpEngine) BreakLiveHardLinks(journalID string) error {
+	if e.dataDir == nil {
+		return errors.New("data directory handle is not open")
+	}
+	if journalID == "" {
+		return nil
+	}
+	origDir := filepath.Join("upgrades", journalID, "original")
+	for _, name := range []string{"varlatch.db", "varlatch.db-wal"} {
+		if err := e.dataDir.breakHardLinkIfShared(name, filepath.Join(origDir, name)); err != nil {
+			return fmt.Errorf("breaking hard link for %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
 func (e *realOpEngine) KillAllOtherProcesses(childPID int) error {
 	return killAllOtherProcesses(e.paths, childPID)
 }

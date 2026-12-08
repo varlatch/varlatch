@@ -24,9 +24,10 @@ import (
 // dataDirHandle performs hostile-path I/O inside the data volume relative to
 // a single open directory descriptor (ADR-0076 Decision 3). Every read uses
 // openat2(RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS|RESOLVE_NO_MAGICLINKS), accepts
-// regular files only, and enforces a size bound. The only write permitted is
-// launcher-status.json, created O_CREAT|O_EXCL under a random name and renamed
-// into place with renameat.
+// regular files only, and enforces a size bound. Writes are limited to
+// launcher-status.json and breaking shared hard links on live database files
+// after undo put-back, each created O_CREAT|O_EXCL under a random name and
+// renamed into place with renameat.
 type dataDirHandle struct {
 	fd   int
 	path string
@@ -314,5 +315,91 @@ func (d *dataDirHandle) writeStatusAtomic(data []byte) error {
 		return fmt.Errorf("renaming %s in %s: %w", launcherchan.StatusFile, d.path, err)
 	}
 	_ = unix.Fsync(d.fd)
+	return nil
+}
+
+// breakHardLinkIfShared ensures liveName in the data directory does not share
+// an inode with origRelPath (or carry extra hard links) after undo put-back.
+// An older installed `varlatch` helper that ignores copyPutBack hard-links
+// original/ into the live directory; breaking those links here via hostile-path
+// openat2 + copy + fsync + renameat + dir fsync guarantees original/ stays
+// immutable even if SQLite later checkpoints the live DB before undo completes.
+func (d *dataDirHandle) breakHardLinkIfShared(liveName, origRelPath string) error {
+	if liveName == "" || liveName == "." || liveName == ".." || strings.ContainsRune(liveName, '/') || strings.ContainsRune(liveName, 0) {
+		return fmt.Errorf("invalid live filename %q", liveName)
+	}
+	liveFile, err := d.openRegular(liveName)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer liveFile.Close()
+
+	origFile, err := d.openRegular(origRelPath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer origFile.Close()
+
+	var liveSt, origSt unix.Stat_t
+	if err := unix.Fstat(int(liveFile.Fd()), &liveSt); err != nil {
+		return fmt.Errorf("fstat %s in %s: %w", liveName, d.path, err)
+	}
+	if err := unix.Fstat(int(origFile.Fd()), &origSt); err != nil {
+		return fmt.Errorf("fstat %s in %s: %w", origRelPath, d.path, err)
+	}
+	// Fast path: already an independent inode with no extra hard links.
+	if (liveSt.Dev != origSt.Dev || liveSt.Ino != origSt.Ino) && liveSt.Nlink <= 1 {
+		return nil
+	}
+
+	var rnd [16]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return fmt.Errorf("generating random temp filename: %w", err)
+	}
+	tmpName := ".launcher-unlink." + hex.EncodeToString(rnd[:]) + ".tmp"
+	mode := uint64(liveSt.Mode & 0o777)
+	if mode == 0 {
+		mode = 0o600
+	}
+	how := &unix.OpenHow{
+		Flags:   unix.O_WRONLY | unix.O_CREAT | unix.O_EXCL | unix.O_CLOEXEC,
+		Mode:    mode,
+		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
+	}
+	fd, err := unix.Openat2(d.fd, tmpName, how)
+	if err != nil {
+		return fmt.Errorf("creating temp copy %s in %s: %w", tmpName, d.path, err)
+	}
+	tmpFile := os.NewFile(uintptr(fd), tmpName)
+	cleanup := func() {
+		_ = unix.Unlinkat(d.fd, tmpName, 0)
+	}
+	if _, err := io.Copy(tmpFile, liveFile); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return fmt.Errorf("copying %s to independent inode: %w", liveName, err)
+	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return fmt.Errorf("syncing independent copy of %s: %w", liveName, err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		cleanup()
+		return fmt.Errorf("closing independent copy of %s: %w", liveName, err)
+	}
+	if err := unix.Renameat(d.fd, tmpName, d.fd, liveName); err != nil {
+		cleanup()
+		return fmt.Errorf("replacing %s with independent copy: %w", liveName, err)
+	}
+	if err := unix.Fsync(d.fd); err != nil {
+		return fmt.Errorf("syncing data directory %s after breaking hard link for %s: %w", d.path, liveName, err)
+	}
 	return nil
 }

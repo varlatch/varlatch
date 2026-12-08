@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/root"
@@ -597,17 +596,18 @@ func summarizeRecord(rec *Record, rerr *recordError) *launcherchan.RecordSummary
 	return s
 }
 
-// recordDurabilityError indicates that os.Rename placed the new record.json on
-// disk, but syncing the parent runtime directory failed afterwards. Until a
-// subsequent directory fsync succeeds and record.json is re-read, whether a
-// power loss preserves the old or new record is uncertain.
+// recordDurabilityError indicates that a record.json write reached os.Rename
+// and either the rename itself or the subsequent parent directory fsync
+// returned an error. Until record.json and the runtime directory are synced
+// and record.json is re-read under operation.lock, whether the old or new
+// record is on disk (or survives a power loss) is uncertain.
 type recordDurabilityError struct {
 	dir string
 	err error
 }
 
 func (e *recordDurabilityError) Error() string {
-	return fmt.Sprintf("syncing runtime directory %s after record rename: %v", e.dir, e.err)
+	return fmt.Sprintf("uncertain record durability in %s: %v", e.dir, e.err)
 }
 
 func (e *recordDurabilityError) Unwrap() error { return e.err }
@@ -617,10 +617,13 @@ func (e *recordDurabilityError) Unwrap() error { return e.err }
 // an optional test hook invoked right after fsyncing and closing the temp file
 // and right before rename; returning an error aborts before rename.
 func writeRecordDurably(runtimeDir string, rec *Record, currentLauncherVersion string, beforeRename func(tmpPath string) error) error {
-	return writeRecordDurablyWithSync(runtimeDir, rec, currentLauncherVersion, beforeRename, fsyncDir)
+	return writeRecordDurablyWithOps(runtimeDir, rec, currentLauncherVersion, beforeRename, os.Rename, fsyncDir)
 }
 
-func writeRecordDurablyWithSync(runtimeDir string, rec *Record, currentLauncherVersion string, beforeRename func(tmpPath string) error, syncDir func(string) error) error {
+func writeRecordDurablyWithOps(runtimeDir string, rec *Record, currentLauncherVersion string, beforeRename func(tmpPath string) error, renameFn func(oldpath, newpath string) error, syncDir func(string) error) error {
+	if renameFn == nil {
+		renameFn = os.Rename
+	}
 	if syncDir == nil {
 		syncDir = fsyncDir
 	}
@@ -668,9 +671,12 @@ func writeRecordDurablyWithSync(runtimeDir string, rec *Record, currentLauncherV
 		}
 	}
 	dest := filepath.Join(runtimeDir, RecordFile)
-	if err := os.Rename(tmpPath, dest); err != nil {
+	if err := renameFn(tmpPath, dest); err != nil {
 		cleanup()
-		return fmt.Errorf("renaming record into place: %w", err)
+		return &recordDurabilityError{
+			dir: runtimeDir,
+			err: fmt.Errorf("renaming record into place (outcome uncertain): %w", err),
+		}
 	}
 	if err := syncDir(runtimeDir); err != nil {
 		return &recordDurabilityError{dir: runtimeDir, err: err}
@@ -684,10 +690,7 @@ func fsyncDir(dir string) error {
 		return err
 	}
 	defer d.Close()
-	if err := d.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
-		return err
-	}
-	return nil
+	return d.Sync()
 }
 
 func fsyncRecordFile(path string) error {
@@ -696,10 +699,7 @@ func fsyncRecordFile(path string) error {
 		return err
 	}
 	defer f.Close()
-	if err := f.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
-		return err
-	}
-	return nil
+	return f.Sync()
 }
 
 // syncRecordAndDir confirms durability of an existing <runtimeDir>/record.json

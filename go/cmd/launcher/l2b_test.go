@@ -241,6 +241,9 @@ func (e *fakeEngine) HashDataFiles(relPaths ...string) map[string]string {
 	return out
 }
 func (e *fakeEngine) VerifyDataLockFree() error { return e.lockFreeErr }
+func (e *fakeEngine) BreakLiveHardLinks(string) error {
+	return nil
+}
 func (e *fakeEngine) KillAllOtherProcesses(pid int) error {
 	e.mu.Lock()
 	e.killedPIDs = append(e.killedPIDs, pid)

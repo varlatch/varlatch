@@ -23,7 +23,7 @@ func TestADRHolds(t *testing.T) {
 	t.Logf("%d reachable states explored, all invariants (a)-(e) and progress hold", r.States)
 }
 
-// TestCatchesRemovedFixes proves that removing any of the seven core L2b
+// TestCatchesRemovedFixes proves that removing any of the nine core L2b
 // safety mechanisms breaks an invariant with a concrete counterexample trace.
 func TestCatchesRemovedFixes(t *testing.T) {
 	cases := []struct {
@@ -65,6 +65,16 @@ func TestCatchesRemovedFixes(t *testing.T) {
 			name: "N3 finalization done without directory fsync",
 			opts: Options{FinalizationDoneWithoutFsync: true},
 			want: "invariant (N3) finalization-durability",
+		},
+		{
+			name: "G1 swallow EINVAL/ENOTSUP from fsync",
+			opts: Options{SwallowSyncErrors: true},
+			want: "invariant (b) original-preserved",
+		},
+		{
+			name: "G3 trust ambiguous rename error and undo",
+			opts: Options{TrustRenameError: true},
+			want: "invariant (a) schema-match",
 		},
 	}
 	for _, tc := range cases {

@@ -137,6 +137,7 @@ type opEngine interface {
 	CheckSpace(dbBytes int64) error
 	HashDataFile(relPath string) (string, bool, error)
 	HashDataFiles(relPaths ...string) map[string]string
+	BreakLiveHardLinks(journalID string) error
 	VerifyDataLockFree() error
 	KillAllOtherProcesses(childPID int) error
 }
@@ -180,6 +181,7 @@ type opMachine struct {
 	// record write, verifying commit write count, or failing post-rename dir
 	// fsync to exercise S1/N1/N3 durability checks).
 	beforeRecordWrite      func(rec *Record) error
+	renameRecord           func(oldpath, newpath string) error
 	syncRecordFile         func(path string) error
 	syncRecordDir          func(dir string) error
 	durabilityRetryBackoff time.Duration
@@ -252,7 +254,7 @@ func (m *opMachine) writeRecord(rec *Record) error {
 			return err
 		}
 	}
-	if err := writeRecordDurablyWithSync(m.paths.RuntimeDir, rec, m.paths.LauncherVersion, nil, m.syncRecordDir); err != nil {
+	if err := writeRecordDurablyWithOps(m.paths.RuntimeDir, rec, m.paths.LauncherVersion, nil, m.renameRecord, m.syncRecordDir); err != nil {
 		if isDurabilityError(err) {
 			m.recordConfirmedDurable = false
 		}
@@ -326,12 +328,13 @@ func (m *opMachine) retrySyncAndReadRecord() (*Record, error) {
 	return diskRec, nil
 }
 
-// handleUncertainRecordWrite resolves S1 uncertain durability whenever a
-// recovery-relevant record write fails after os.Rename (during parent dir
-// fsync). It ALWAYS stops runningChild immediately, retries the directory
-// fsync, re-reads record.json from disk, and follows whatever is durably
-// recorded. If durability cannot be established, it starts/opens neither
-// release, never undoes, and returns errDurabilityUncertain.
+// handleUncertainRecordWrite resolves S1/G3 uncertain durability whenever a
+// recovery-relevant record write fails at os.Rename (which may still have taken
+// effect on disk) or during parent dir fsync. It ALWAYS stops runningChild
+// immediately, retries syncing record.json and the runtime directory under
+// operation.lock, re-reads record.json from disk, and follows whatever is
+// durably recorded. If durability cannot be established, it starts/opens
+// neither release, never undoes, and returns errDurabilityUncertain.
 func (m *opMachine) handleUncertainRecordWrite(ctx context.Context, fallbackRec *Record, runningChild childHandle, writeErr error) (childHandle, *Record, error) {
 	if runningChild != nil {
 		runningChild.Stop(m.paths.StopGrace)
@@ -1788,10 +1791,11 @@ func (m *opMachine) heldStartAndCommit(ctx context.Context, rec *Record) (childH
 	committed.Operation.PhaseStartedAt = m.nowRFC3339()
 
 	if err := m.writeRecord(committed); err != nil {
-		// S1: if os.Rename succeeded and parent dir fsync failed, durability is
-		// uncertain. Stop targetChild, retry dir fsync + re-read disk, and
-		// follow what is durably there. NEVER undo or open either release while
-		// the commit outcome is uncertain.
+		// S1/G3: if os.Rename itself returns an error (it may still have taken
+		// effect) or parent dir fsync fails after rename, durability is
+		// uncertain. Stop targetChild, retry sync + re-read disk under
+		// operation.lock, and follow what is durably there. NEVER undo or open
+		// either release while the commit outcome is uncertain.
 		if isDurabilityError(err) {
 			return m.handleUncertainRecordWrite(ctx, rec, targetChild, err)
 		}
@@ -2138,6 +2142,11 @@ func (m *opMachine) undoOperation(ctx context.Context, rec *Record, runningChild
 				return nil, rec, err
 			}
 			return block(fmt.Errorf("put-back failed: %w", err))
+		}
+		// G2: Break any hard links left by an older installed `varlatch` helper
+		// that ignored copyPutBack, before starting `from` on the live DB.
+		if err := m.engine.BreakLiveHardLinks(op.EngineJournalID); err != nil {
+			return block(fmt.Errorf("isolating restored database from original/: %w", err))
 		}
 		if err := m.setPhase(rec, PhasePutBack); err != nil {
 			if isDurabilityError(err) {
