@@ -49,25 +49,45 @@ func ValidImageReference(version, ref string) bool {
 }
 
 // VerifiedTarget is what a verified release declares: its release.json's
-// declaration (format 1's reads as ending nothing) and its image.
+// declaration (format 1's reads as ending nothing; format 3 adds optional
+// securityFloor and minimumLauncher) and its image.
 type VerifiedTarget struct {
 	SchemaVersion      int64     `json:"schemaVersion"`
 	CompatibleFrom     int64     `json:"compatibleFrom"`
 	RollbackSafe       bool      `json:"rollbackSafe"`
 	Previous           *Previous `json:"previous"`
 	EndsRollbackWindow bool      `json:"endsRollbackWindow"`
+	SecurityFloor      *string   `json:"securityFloor,omitempty"`
+	MinimumLauncher    *string   `json:"minimumLauncher,omitempty"`
 	Image              string    `json:"image"`
 }
 
 // Declaration is the target's declaration, for DeclaredFor and SafeFor.
 func (v VerifiedTarget) Declaration() Declaration {
-	return Declaration{SchemaVersion: v.SchemaVersion, CompatibleFrom: v.CompatibleFrom, RollbackSafe: v.RollbackSafe, Previous: v.Previous, EndsRollbackWindow: v.EndsRollbackWindow}
+	return Declaration{
+		SchemaVersion:      v.SchemaVersion,
+		CompatibleFrom:     v.CompatibleFrom,
+		RollbackSafe:       v.RollbackSafe,
+		Previous:           v.Previous,
+		EndsRollbackWindow: v.EndsRollbackWindow,
+		SecurityFloor:      v.SecurityFloor,
+		MinimumLauncher:    v.MinimumLauncher,
+	}
 }
 
 // VerifiedTargetOf is what manifest m and image reference image (verified
 // against the same signed SHA256SUMS) declare.
 func VerifiedTargetOf(m Manifest, image string) VerifiedTarget {
-	return VerifiedTarget{SchemaVersion: m.SchemaVersion, CompatibleFrom: m.CompatibleFrom, RollbackSafe: m.RollbackSafe, Previous: m.Previous, EndsRollbackWindow: m.EndsRollbackWindow(), Image: image}
+	return VerifiedTarget{
+		SchemaVersion:      m.SchemaVersion,
+		CompatibleFrom:     m.CompatibleFrom,
+		RollbackSafe:       m.RollbackSafe,
+		Previous:           m.Previous,
+		EndsRollbackWindow: m.EndsRollbackWindow(),
+		SecurityFloor:      m.SecurityFloor,
+		MinimumLauncher:    m.MinimumLauncher,
+		Image:              image,
+	}
 }
 
 // Target is the record: the release, when it was checked, and either what
@@ -105,6 +125,17 @@ func (t Target) check() error {
 	}
 	if v.RollbackSafe && v.Previous == nil {
 		return errors.New("release target: rollbackSafe without a previous release")
+	}
+	if v.SecurityFloor != nil {
+		if !ValidVersion(*v.SecurityFloor) {
+			return fmt.Errorf("release target: securityFloor %q is not a release version", *v.SecurityFloor)
+		}
+		if cmp, ok := CompareVersions(*v.SecurityFloor, t.Version); !ok || cmp > 0 {
+			return fmt.Errorf("release target: securityFloor %s is above version %s", *v.SecurityFloor, t.Version)
+		}
+	}
+	if v.MinimumLauncher != nil && !ValidVersion(*v.MinimumLauncher) {
+		return fmt.Errorf("release target: minimumLauncher %q is not a valid launcher version", *v.MinimumLauncher)
 	}
 	if !ValidImageReference(t.Version, v.Image) {
 		return fmt.Errorf("release target: %q is not a varlatchd image of %s", v.Image, t.Version)

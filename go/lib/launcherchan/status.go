@@ -29,6 +29,7 @@ type Status struct {
 	Healthy         bool                  `json:"healthy"`
 	State           string                `json:"state"`
 	LauncherVersion string                `json:"launcherVersion"`
+	Arch            string                `json:"arch,omitempty"`
 	Mode            string                `json:"mode"`
 	Signed          bool                  `json:"signed"`
 	Unsigned        bool                  `json:"unsigned,omitempty"`
@@ -44,6 +45,7 @@ type Status struct {
 	LastOperation   *LastOperationSummary `json:"lastOperation,omitempty"`
 	Refusal         *RefusalStatus        `json:"refusal,omitempty"`
 	Trust           *TrustStatus          `json:"trust,omitempty"`
+	LastTrustUpdate *TrustUpdateSummary   `json:"lastTrustUpdate,omitempty"`
 	Warnings        []string              `json:"warnings,omitempty"`
 	UpdatedAt       string                `json:"updatedAt,omitempty"`
 }
@@ -72,13 +74,28 @@ type PreviousSnapshotSummary struct {
 }
 
 // TrustStatus reports the launcher's Sigstore verification trust root state
-// (ADR-0076 Decisions 10 & 11). Until L5 adds TUF updates, Source is
-// "built-in-root" and Detail is "built-in root".
+// (ADR-0076 Decisions 10 & 11). Source is "built-in-root" while runtime
+// trust/ is empty and "tuf" once a staged TUF update has been accepted.
 type TrustStatus struct {
 	Source    string `json:"source"`
 	Version   int    `json:"version,omitempty"`
 	ExpiresAt string `json:"expiresAt,omitempty"`
 	Detail    string `json:"detail,omitempty"`
+}
+
+// TrustUpdateSummary records the most recent TUF trust update attempt
+// (accepted or refused) so varlatchd can audit it once connected.
+type TrustUpdateSummary struct {
+	ID                string `json:"id"`
+	OperationID       string `json:"operationId,omitempty"`
+	RequestID         string `json:"requestId,omitempty"`
+	Outcome           string `json:"outcome"` // "accepted" | "refused"
+	OldVersion        int    `json:"oldVersion"`
+	NewVersion        int    `json:"newVersion,omitempty"`
+	ExpiresAt         string `json:"expiresAt,omitempty"`
+	TrustedRootSHA256 string `json:"trustedRootSha256,omitempty"`
+	Reason            string `json:"reason,omitempty"`
+	At                string `json:"at"`
 }
 
 // OperationStatus reports an active or blocked operation (ADR-0076 Decisions 7 & 11).

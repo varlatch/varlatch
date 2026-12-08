@@ -242,7 +242,10 @@ func startHealthServer(paths Paths, initial HealthReport, dataDir *dataDirHandle
 		return nil, err
 	}
 	if initial.Trust == nil {
-		initial.Trust = defaultTrustStatus(initial.Signed)
+		initial.Trust = inspectTrustStatus(paths, initial.Signed)
+	}
+	if initial.Arch == "" {
+		initial.Arch = paths.Arch
 	}
 	if initial.Runtime.Mounted && initial.Runtime.FreeBytes == nil && paths.RuntimeDir != "" {
 		initial.Runtime.FreeBytes = runtimeFreeBytes(paths.RuntimeDir)
@@ -290,7 +293,10 @@ func (hs *healthServer) notifyPush(r HealthReport) {
 
 func (hs *healthServer) Set(r HealthReport) {
 	if r.Trust == nil {
-		r.Trust = defaultTrustStatus(r.Signed)
+		r.Trust = inspectTrustStatus(hs.paths, r.Signed)
+	}
+	if r.Arch == "" {
+		r.Arch = hs.paths.Arch
 	}
 	r.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
 	hs.mu.Lock()
@@ -304,7 +310,10 @@ func (hs *healthServer) Update(fn func(*HealthReport)) {
 	hs.mu.Lock()
 	fn(&hs.report)
 	if hs.report.Trust == nil {
-		hs.report.Trust = defaultTrustStatus(hs.report.Signed)
+		hs.report.Trust = inspectTrustStatus(hs.paths, hs.report.Signed)
+	}
+	if hs.report.Arch == "" {
+		hs.report.Arch = hs.paths.Arch
 	}
 	hs.report.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
 	snap := hs.snapshotLocked()
@@ -349,7 +358,9 @@ func (hs *healthServer) SetOperation(op *Operation, rec *Record) {
 		hs.report.Record = summarizeRecord(rec, nil)
 		hs.report.Accept = acceptStatusOf(hs.acceptEnv, rec)
 		hs.report.LastOperation = summarizeLastOperation(rec.LastOperation)
+		hs.report.LastTrustUpdate = summarizeTrustUpdate(rec.LastTrustUpdate)
 	}
+	hs.report.Trust = inspectTrustStatus(hs.paths, hs.report.Signed)
 	hs.report.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
 	snap := hs.snapshotLocked()
 	hs.mu.Unlock()
@@ -430,7 +441,9 @@ func (hs *healthServer) SetDurabilityUncertain(op *Operation, rec *Record, err e
 		hs.report.Record = summarizeRecord(rec, nil)
 		hs.report.Accept = acceptStatusOf(hs.acceptEnv, rec)
 		hs.report.LastOperation = summarizeLastOperation(rec.LastOperation)
+		hs.report.LastTrustUpdate = summarizeTrustUpdate(rec.LastTrustUpdate)
 	}
+	hs.report.Trust = inspectTrustStatus(hs.paths, hs.report.Signed)
 	hs.report.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
 	snap := hs.snapshotLocked()
 	hs.mu.Unlock()
@@ -737,6 +750,22 @@ func writeStatusText(w io.Writer, rep HealthReport, source string) {
 			fmt.Fprintf(w, "accept:    %s=%s (%s)\n", envReleasesAccept, rep.Accept.Version, detail)
 		default:
 			fmt.Fprintf(w, "accept:    %s=%s (unused)\n", envReleasesAccept, rep.Accept.Version)
+		}
+	}
+
+	// Trust
+	if rep.Trust != nil {
+		switch {
+		case rep.Trust.Source == "tuf" && rep.Trust.Version > 0:
+			line := fmt.Sprintf("trust:     TUF root v%d", rep.Trust.Version)
+			if rep.Trust.ExpiresAt != "" {
+				line += ", expires " + rep.Trust.ExpiresAt
+			}
+			fmt.Fprintln(w, line)
+		case rep.Trust.Detail != "":
+			fmt.Fprintf(w, "trust:     %s\n", rep.Trust.Detail)
+		default:
+			fmt.Fprintf(w, "trust:     %s\n", orNone(rep.Trust.Source))
 		}
 	}
 

@@ -121,6 +121,10 @@ type Paths struct {
 	// DisableSystemRuntimeInSandbox omits read-only system runtime files from
 	// the Landlock ruleset when testing strict path denial (tests).
 	DisableSystemRuntimeInSandbox bool
+	// TUFRoot and TUFRepoURL override the built-in Sigstore TUF root and mirror
+	// URL in unit tests (never set in production).
+	TUFRoot    []byte
+	TUFRepoURL string
 }
 
 func defaultPaths() Paths {
@@ -564,11 +568,19 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 			d.channelRequired = true
 			return d
 		}
-		// Verify that the recorded current itself still verifies (and respects unsigned rule + floor).
+		// Verify that the recorded current itself still verifies (and respects unsigned rule, floor, and minimumLauncher).
 		recCheck, err := verifyRecordedRelease(paths, rec, "varlatchd")
 		if err != nil {
 			d.recordSummary.Usable = false
 			d.recordSummary.Reason = err.Error()
+			if errors.Is(err, errMinimumLauncher) {
+				d.refusal = &launcherchan.RefusalStatus{
+					Code:   "minimum-launcher",
+					Reason: err.Error(),
+					Remedy: "Update the image to a release whose launcher satisfies minimumLauncher using the verified digest in varlatchd-image.txt or the Release tab.",
+				}
+				return d
+			}
 			d.refusal = &launcherchan.RefusalStatus{
 				Code:   "record-unverified",
 				Reason: "recorded current release failed verification: " + err.Error(),
@@ -682,6 +694,14 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 	if err != nil {
 		d.recordSummary.Usable = false
 		d.recordSummary.Reason = err.Error()
+		if errors.Is(err, errMinimumLauncher) {
+			d.refusal = &launcherchan.RefusalStatus{
+				Code:   "minimum-launcher",
+				Reason: err.Error(),
+				Remedy: "Update the image to a release whose launcher satisfies minimumLauncher using the verified digest in varlatchd-image.txt or the Release tab.",
+			}
+			return d
+		}
 		d.refusal = &launcherchan.RefusalStatus{
 			Code:   "record-unverified",
 			Reason: "recorded current release failed verification: " + err.Error(),
@@ -747,9 +767,16 @@ func performAdoption(paths Paths, confPath, adopt string, dataDir *dataDirHandle
 		}
 	}()
 
+	if err := checkMinimumLauncher(seed.minimumLauncher, paths.LauncherVersion); err != nil {
+		return nil, &launcherchan.RefusalStatus{
+			Code:   "adoption-minimum-launcher",
+			Reason: "cannot adopt seed " + seed.version + ": " + err.Error(),
+			Remedy: "Update the image to a release whose launcher is at least " + seed.minimumLauncher + ".",
+		}
+	}
+
 	// Compute floor = max(built-in minimum, seed's securityFloor if present).
-	// Manifest format 2 carries no securityFloor yet (manifest format 3 is L5).
-	floor, err := computeFloor(paths.MinFloor, "")
+	floor, err := computeFloor(paths.MinFloor, derefString(seed.manifest.SecurityFloor))
 	if err != nil {
 		return nil, &launcherchan.RefusalStatus{
 			Code:   "adoption-floor-error",
@@ -1048,6 +1075,7 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 		Healthy:         false,
 		State:           "starting",
 		LauncherVersion: paths.LauncherVersion,
+		Arch:            paths.Arch,
 		Mode:            dec.mode,
 		Signed:          dec.target.signed,
 		Unsigned:        !dec.target.signed,

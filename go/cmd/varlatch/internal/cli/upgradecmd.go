@@ -32,7 +32,7 @@ const upgradeUsage = `Usage:
   varlatch upgrade --check [--prerelease] [--json] [--config <file>]
   varlatch upgrade --rollback [--yes] [--accept-data-loss] [--config <file>]
   varlatch upgrade --enable-web | --disable-web | --from-request | --recover [--config <file>]
-  varlatch upgrade --remote [<version>] [--rollback] [--server <url>] [--json]
+  varlatch upgrade --remote [--from-dir <dir>] [<version>] [--rollback] [--server <url>] [--json]
                (a Go installation's upgrade, on its host, as root: downloads the release's varlatch, varlatchd and
                 release.json, checks that SHA256SUMS is signed by the release workflow of varlatch/varlatch for that
                 version, takes an encrypted snapshot kept 30 days, updates a copy of the database, swaps the binaries
@@ -85,7 +85,7 @@ func upgradeCommand(r *Run) (bool, error) {
 
 func (r *Run) upgrade() error {
 	parsed, err := strictOptions("upgrade", r.Args, OptionSpec{
-		Values:      []string{"--config", "--repo", "--server", "--request-id"},
+		Values:      []string{"--config", "--repo", "--server", "--request-id", "--from-dir"},
 		Booleans:    []string{"--check", "--json", "--yes", "--prerelease", "--accept-not-rollback-safe", "--end-rollback-window", "--rollback", "--accept-data-loss", "--enable-web", "--disable-web", "--from-request", "--recover", "--remote"},
 		Positionals: 1,
 	}, upgradeUsage)
@@ -95,8 +95,9 @@ func (r *Run) upgrade() error {
 	remote := parsed.Has("--remote")
 	serverFlag, hasServer := parsed.Value("--server")
 	reqIDFlag, hasReqID := parsed.Value("--request-id")
-	if !remote && (hasServer || hasReqID) {
-		return UsageErrorWithUsage("varlatch upgrade: --server and --request-id go with --remote", "\n"+upgradeUsage)
+	fromDirFlag, hasFromDir := parsed.Value("--from-dir")
+	if !remote && (hasServer || hasReqID || hasFromDir) {
+		return UsageErrorWithUsage("varlatch upgrade: --server, --request-id, and --from-dir go with --remote", "\n"+upgradeUsage)
 	}
 	if remote {
 		for _, opt := range []string{"--check", "--prerelease", "--yes", "--accept-not-rollback-safe", "--end-rollback-window", "--accept-data-loss", "--enable-web", "--disable-web", "--from-request", "--recover"} {
@@ -117,6 +118,7 @@ func (r *Run) upgrade() error {
 		return r.upgradeRemote(remoteUpgradeOptions{
 			Version:   version,
 			Rollback:  parsed.Has("--rollback"),
+			FromDir:   fromDirFlag,
 			Server:    serverFlag,
 			RequestID: reqIDFlag,
 			JSON:      parsed.Has("--json"),
@@ -473,6 +475,12 @@ func (r *Run) recordReleaseTarget(ctx context.Context, u *upgrade.Upgrader, src 
 			args = append(args, "--previous", p.Version, "--previous-schema", fmt.Sprint(p.SchemaVersion))
 		}
 		args = append(args, "--ends-rollback-window", fmt.Sprint(t.EndsRollbackWindow), "--image", t.Image)
+		if t.SecurityFloor != nil {
+			args = append(args, "--security-floor", *t.SecurityFloor)
+		}
+		if t.MinimumLauncher != nil {
+			args = append(args, "--minimum-launcher", *t.MinimumLauncher)
+		}
 	}
 	if rerr := runQuiet(ctx, filepath.Join(u.BinDir, "varlatchd"), append(args, "--config", u.ConfigPath)...); rerr != nil {
 		return r.warn("varlatch upgrade --check: the verified release is not recorded for the dashboard: " + rerr.Error())

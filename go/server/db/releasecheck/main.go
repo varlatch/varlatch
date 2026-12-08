@@ -163,15 +163,30 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if err := matches(); err != nil {
 			return fail("%v", err)
 		}
-		fmt.Fprintf(stdout, "%s holds: schema %d, compatible from %d, rollback-safe %v, previous %s, %s\n",
-			*declPath, decl.SchemaVersion, decl.CompatibleFrom, decl.RollbackSafe, previousName(decl), windowName(decl))
+		extra := ""
+		if decl.SecurityFloor != nil {
+			extra += ", securityFloor " + *decl.SecurityFloor
+		}
+		if decl.MinimumLauncher != nil {
+			extra += ", minimumLauncher " + *decl.MinimumLauncher
+		}
+		fmt.Fprintf(stdout, "%s holds: schema %d, compatible from %d, rollback-safe %v, previous %s, %s%s\n",
+			*declPath, decl.SchemaVersion, decl.CompatibleFrom, decl.RollbackSafe, previousName(decl), windowName(decl), extra)
 		return exitOK
 
 	case "manifest":
 		if err := matches(); err != nil {
 			return fail("%v", err)
 		}
-		m, err := release.NewManifest(*version, decl)
+		var (
+			m   release.Manifest
+			err error
+		)
+		if decl.SecurityFloor != nil || decl.MinimumLauncher != nil {
+			m, err = release.NewManifestV3(*version, decl)
+		} else {
+			m, err = release.NewManifest(*version, decl)
+		}
 		if err != nil {
 			return fail("%v", err)
 		}

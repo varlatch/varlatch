@@ -77,6 +77,8 @@ type UpgradeAudit struct {
 	AcceptUsedAt      string `json:"acceptUsedAt,omitempty"`
 	From              string `json:"from"`
 	To                string `json:"to"`
+	FloorBefore       string `json:"floorBefore,omitempty"`
+	FloorAfter        string `json:"floorAfter,omitempty"`
 	VarlatchSHA256    string `json:"varlatchSha256"`
 	VarlatchdSHA256   string `json:"varlatchdSha256"`
 	ReleaseJSONSHA256 string `json:"releaseJsonSha256,omitempty"`

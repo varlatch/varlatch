@@ -338,7 +338,7 @@ func copyStagedTUFDir(src *dataDirHandle, dstDir string) error {
 	}
 	var total int64
 	for _, name := range names {
-		if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') || strings.ContainsRune(name, 0) {
+		if !release.IsValidStagedTUFFile(name) {
 			return fmt.Errorf("invalid TUF metadata filename %q", name)
 		}
 		n, _, err := src.copyRegularBounded(name, filepath.Join(dstDir, name), upgraderequest.MaxTUFFileBytes, 0o444)
@@ -353,6 +353,8 @@ func copyStagedTUFDir(src *dataDirHandle, dstDir string) error {
 	return fsyncDir(dstDir)
 }
 
+var errMinimumLauncher = errors.New("minimum launcher requirement not satisfied")
+
 // checkMinimumLauncher enforces manifest.minimumLauncher when present
 // (ADR-0076 Decision 8). Returns nil when minLauncher is empty.
 func checkMinimumLauncher(minLauncher, currentLauncher string) error {
@@ -360,14 +362,14 @@ func checkMinimumLauncher(minLauncher, currentLauncher string) error {
 		return nil
 	}
 	if !release.ValidVersion(minLauncher) {
-		return fmt.Errorf("invalid minimumLauncher version %q", minLauncher)
+		return fmt.Errorf("%w: invalid minimumLauncher version %q", errMinimumLauncher, minLauncher)
 	}
 	if !release.ValidVersion(currentLauncher) {
-		return fmt.Errorf("launcher version %q is invalid; cannot satisfy minimumLauncher %s", currentLauncher, minLauncher)
+		return fmt.Errorf("%w: launcher version %q is invalid; cannot satisfy minimumLauncher %s", errMinimumLauncher, currentLauncher, minLauncher)
 	}
 	cmp, ok := release.CompareVersions(currentLauncher, minLauncher)
 	if !ok || cmp < 0 {
-		return fmt.Errorf("release requires launcher %s or newer (running %s); update the container image first", minLauncher, currentLauncher)
+		return fmt.Errorf("%w: release requires launcher %s or newer (running %s); update the image using the verified digest in varlatchd-image.txt or the Release tab", errMinimumLauncher, minLauncher, currentLauncher)
 	}
 	return nil
 }

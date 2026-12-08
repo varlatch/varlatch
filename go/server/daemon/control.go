@@ -95,6 +95,10 @@ type hostEnv struct {
 	// launcher holds the launcher-authoritative Status received over the
 	// private channel (ADR-0076 L3b); nil when not started by the launcher.
 	launcher *launcherState
+	// outboundGitHubDenied is set when varlatchd's outbound policy refuses a
+	// GitHub release check or download so the Release tab points to offline
+	// `--from-dir` upload or a newer image.
+	outboundGitHubDenied atomic.Bool
 	// serving is set once the HTTP listener serves, in a running
 	// varlatchd; nil offline. admin status reports it.
 	serving *atomic.Bool

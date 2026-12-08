@@ -5,9 +5,16 @@ package cli
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -52,6 +59,7 @@ var (
 type remoteUpgradeOptions struct {
 	Version   string
 	Rollback  bool
+	FromDir   string
 	Server    string
 	RequestID string
 	JSON      bool
@@ -92,6 +100,9 @@ func (r *Run) remoteUpgradeServer(flag string) (string, error) {
 func (r *Run) upgradeRemote(opts remoteUpgradeOptions) error {
 	if opts.Rollback && opts.Version != "" {
 		return UsageErrorWithUsage("varlatch upgrade --remote --rollback: returns to the previous release and takes no version", "\n"+upgradeUsage)
+	}
+	if opts.Rollback && opts.FromDir != "" {
+		return UsageErrorWithUsage("varlatch upgrade --remote: --from-dir cannot be used with --rollback", "\n"+upgradeUsage)
 	}
 	if opts.Version != "" && !release.ValidVersion(opts.Version) {
 		return UsageErrorWithUsage("varlatch upgrade --remote: "+shownArgument(opts.Version)+" is not a release version", "\n"+upgradeUsage)
@@ -143,32 +154,17 @@ func (r *Run) upgradeRemote(opts remoteUpgradeOptions) error {
 
 	kind := upgraderequest.KindUpgrade
 	targetVersion := opts.Version
-	if opts.Rollback {
-		kind = upgraderequest.KindRollback
-		prev := nestedStrField(rel, "launcher", "previous")
-		if prev == "" {
-			return Fail("varlatch upgrade --remote --rollback: no previous release is recorded in the launcher; fast-path rollback is unavailable.", ExitFailure)
+	runningLauncher := nestedStrField(rel, "launcher", "version")
+	launcherArch := nestedStrField(rel, "launcher", "arch")
+
+	var filed any
+	if opts.FromDir != "" {
+		prepared, perr := prepareFromDirUpload(opts.FromDir, opts.Version, launcherArch, runningLauncher)
+		if perr != nil {
+			return Fail("varlatch upgrade --remote --from-dir: "+perr.Error(), ExitFailure)
 		}
-		targetVersion = prev
-	} else {
-		if targetVersion == "" {
-			latest := nestedStrField(rel, "latest", "version")
-			if latest == "" {
-				return Fail("varlatch upgrade --remote: no newer release is recorded on the server yet; pass a version explicitly (varlatch upgrade --remote <version>).", ExitFailure)
-			}
-			if runningVersion != "" {
-				if cmp, ok := release.CompareVersions(latest, runningVersion); ok && cmp <= 0 {
-					if opts.JSON {
-						return r.printJSON(jsjson.Object{
-							{Key: "status", Value: "up-to-date"},
-							{Key: "version", Value: runningVersion},
-						})
-					}
-					return r.println("varlatchd " + runningVersion + " is up to date.")
-				}
-			}
-			targetVersion = latest
-		} else if runningVersion != "" && targetVersion == runningVersion {
+		targetVersion = prepared.Version
+		if runningVersion != "" && targetVersion == runningVersion {
 			if opts.JSON {
 				return r.printJSON(jsjson.Object{
 					{Key: "status", Value: "up-to-date"},
@@ -177,19 +173,90 @@ func (r *Run) upgradeRemote(opts remoteUpgradeOptions) error {
 			}
 			return r.println("varlatchd " + runningVersion + " is already running.")
 		}
-	}
+		if !opts.JSON {
+			tufNote := ""
+			if prepared.TUFFiles > 0 {
+				tufNote = fmt.Sprintf(" (+ %d TUF metadata files)", prepared.TUFFiles)
+			}
+			_ = r.println(fmt.Sprintf("Uploading release %s (%s)%s from %s…", targetVersion, prepared.Arch, tufNote, opts.FromDir))
+		}
+		filed, err = api.UploadInstallationUpgradeRequest(ctx, targetVersion, reqID, prepared.SumsSHA256, prepared.Parts)
+		if err != nil {
+			return err
+		}
+	} else {
+		if opts.Rollback {
+			kind = upgraderequest.KindRollback
+			prev := nestedStrField(rel, "launcher", "previous")
+			if prev == "" {
+				return Fail("varlatch upgrade --remote --rollback: no previous release is recorded in the launcher; fast-path rollback is unavailable.", ExitFailure)
+			}
+			targetVersion = prev
+		} else {
+			if targetVersion == "" {
+				latest := nestedStrField(rel, "latest", "version")
+				if latest == "" {
+					if boolField(rel, "outboundGitHubDenied") || nestedStrField(rel, "lastAttempt", "failed") == "unreachable" {
+						return Fail("varlatch upgrade --remote: the server cannot reach GitHub (denied by outbound policy or offline). Download the release elsewhere and run `varlatch upgrade --remote --from-dir <dir>`, or deploy a newer container image.", ExitFailure)
+					}
+					return Fail("varlatch upgrade --remote: no newer release is recorded on the server yet; pass a version explicitly (varlatch upgrade --remote <version>) or use --from-dir <dir>.", ExitFailure)
+				}
+				if runningVersion != "" {
+					if cmp, ok := release.CompareVersions(latest, runningVersion); ok && cmp <= 0 {
+						if opts.JSON {
+							return r.printJSON(jsjson.Object{
+								{Key: "status", Value: "up-to-date"},
+								{Key: "version", Value: runningVersion},
+							})
+						}
+						return r.println("varlatchd " + runningVersion + " is up to date.")
+					}
+				}
+				targetVersion = latest
+			} else if runningVersion != "" && targetVersion == runningVersion {
+				if opts.JSON {
+					return r.printJSON(jsjson.Object{
+						{Key: "status", Value: "up-to-date"},
+						{Key: "version", Value: runningVersion},
+					})
+				}
+				return r.println("varlatchd " + runningVersion + " is already running.")
+			}
 
-	body := jsjson.Object{
-		{Key: "kind", Value: kind},
-		{Key: "requestId", Value: reqID},
-	}
-	if kind == upgraderequest.KindUpgrade {
-		body = append(body, jsjson.Member{Key: "version", Value: targetVersion})
-	}
+			// Surface minimumLauncher early as a guided image update with digest hint.
+			if nestedStrField(rel, "target", "version") == targetVersion {
+				if minL := nestedStrField(rel, "target", "verified", "minimumLauncher"); minL != "" && runningLauncher != "" {
+					if cmp, ok := release.CompareVersions(runningLauncher, minL); !ok || cmp < 0 {
+						img := nestedStrField(rel, "target", "verified", "image")
+						msg := fmt.Sprintf("varlatch upgrade --remote: release %s requires launcher %s or newer (running %s); update the image instead.", targetVersion, minL, runningLauncher)
+						if d := imageDigestHint(img); d != "" {
+							msg += " Digest " + d + "."
+						}
+						return Fail(msg, ExitFailure)
+					}
+				}
+			}
+		}
 
-	filed, err := api.RequestInstallationUpgrade(ctx, body)
-	if err != nil {
-		return err
+		body := jsjson.Object{
+			{Key: "kind", Value: kind},
+			{Key: "requestId", Value: reqID},
+		}
+		if kind == upgraderequest.KindUpgrade {
+			body = append(body, jsjson.Member{Key: "version", Value: targetVersion})
+		}
+
+		filed, err = api.RequestInstallationUpgrade(ctx, body)
+		if err != nil {
+			var apiErr *apiclient.APIError
+			if errors.As(err, &apiErr) && apiErr.CodeIs("STATE_CHANGED") {
+				reason := strField(apiErr.Details, "reason")
+				if reason == "outbound-refused" || reason == "unreachable" {
+					return Fail("varlatch upgrade --remote: "+apiErr.Message+". Use `varlatch upgrade --remote --from-dir <dir>` to upload release files offline, or deploy a newer container image.", ExitFailure)
+				}
+			}
+			return err
+		}
 	}
 
 	if reqVersion := nestedStrField(filed, "request", "version"); reqVersion != "" {
@@ -575,4 +642,264 @@ func nestedStrField(v any, keys ...string) string {
 	}
 	s, _ := cur.(string)
 	return s
+}
+
+func boolField(v any, key string) bool {
+	got, ok := jsval.Get(v, key)
+	if !ok || got == nil {
+		return false
+	}
+	b, _ := got.(bool)
+	return b
+}
+
+type preparedFromDir struct {
+	Version    string
+	Arch       string
+	SumsSHA256 string
+	Parts      []apiclient.UploadPart
+	TUFFiles   int
+}
+
+// prepareFromDirUpload validates a local offline release directory (release.json,
+// SHA256SUMS, signature bundle or UNSIGNED, Linux binaries for arch, and optional
+// tuf/ metadata), verifying hashes, bounds, and minimumLauncher before upload.
+func prepareFromDirUpload(dir, wantVersion, wantArch, runningLauncher string) (*preparedFromDir, error) {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory", dir)
+	}
+
+	readSmallRegular := func(path string, maxBytes int64) ([]byte, error) {
+		fi, err := os.Lstat(path)
+		if err != nil {
+			return nil, err
+		}
+		if !fi.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s must be a regular file", path)
+		}
+		if fi.Size() > maxBytes {
+			return nil, fmt.Errorf("%s exceeds %d bytes", path, maxBytes)
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(b)) > maxBytes {
+			return nil, fmt.Errorf("%s exceeds %d bytes", path, maxBytes)
+		}
+		return b, nil
+	}
+
+	manifestPath := filepath.Join(dir, release.ManifestAsset)
+	manifestBytes, err := readSmallRegular(manifestPath, upgraderequest.MaxManifestBytes)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", release.ManifestAsset, err)
+	}
+	manifest, err := release.ParseManifest(manifestBytes)
+	if err != nil {
+		return nil, fmt.Errorf("parsing %s: %w", release.ManifestAsset, err)
+	}
+	version := manifest.Version
+	if wantVersion != "" && version != wantVersion {
+		return nil, fmt.Errorf("%s declares version %s, but %s was requested", release.ManifestAsset, version, wantVersion)
+	}
+
+	if manifest.MinimumLauncher != nil && runningLauncher != "" {
+		if cmp, ok := release.CompareVersions(runningLauncher, *manifest.MinimumLauncher); !ok || cmp < 0 {
+			msg := fmt.Sprintf("release %s requires launcher %s or newer (running %s); update the image instead.", version, *manifest.MinimumLauncher, runningLauncher)
+			if imgBytes, ierr := readSmallRegular(filepath.Join(dir, "varlatchd-image.txt"), 4<<10); ierr == nil {
+				if d := imageDigestHint(strings.TrimSpace(string(imgBytes))); d != "" {
+					msg += " Digest " + d + "."
+				}
+			}
+			return nil, errors.New(msg)
+		}
+	}
+
+	arch := wantArch
+	if arch == "" {
+		hasAMD64 := isRegularFile(filepath.Join(dir, "varlatchd-"+version+"-linux-amd64"))
+		hasARM64 := isRegularFile(filepath.Join(dir, "varlatchd-"+version+"-linux-arm64"))
+		switch {
+		case hasAMD64 && !hasARM64:
+			arch = "amd64"
+		case hasARM64 && !hasAMD64:
+			arch = "arm64"
+		case hasAMD64:
+			arch = "amd64"
+		default:
+			return nil, fmt.Errorf("missing Linux server binary varlatchd-%s-linux-amd64 (or arm64) in %s", version, dir)
+		}
+	}
+
+	sumsPath := filepath.Join(dir, "SHA256SUMS")
+	sumsBytes, err := readSmallRegular(sumsPath, upgraderequest.MaxSumsBytes)
+	if err != nil {
+		return nil, fmt.Errorf("reading SHA256SUMS: %w", err)
+	}
+	sums, err := release.ParseSumsWithRole(release.RoleRelease, version, sumsBytes)
+	if err != nil {
+		return nil, fmt.Errorf("invalid SHA256SUMS: %w", err)
+	}
+	sumsHash := sha256.Sum256(sumsBytes)
+
+	var parts []apiclient.UploadPart
+	parts = append(parts, apiclient.UploadPart{Name: "SHA256SUMS", Path: sumsPath})
+
+	bundlePath := filepath.Join(dir, "SHA256SUMS.sigstore.json")
+	unsignedPath := filepath.Join(dir, "UNSIGNED")
+	hasBundle := isRegularFile(bundlePath)
+	hasUnsigned := isRegularFile(unsignedPath)
+	if hasBundle && hasUnsigned {
+		return nil, errors.New("directory contains both SHA256SUMS.sigstore.json and UNSIGNED")
+	}
+	if !hasBundle && !hasUnsigned {
+		return nil, errors.New("missing SHA256SUMS.sigstore.json in " + dir)
+	}
+	if hasBundle {
+		if _, err := readSmallRegular(bundlePath, upgraderequest.MaxBundleBytes); err != nil {
+			return nil, err
+		}
+		parts = append(parts, apiclient.UploadPart{Name: "SHA256SUMS.sigstore.json", Path: bundlePath})
+	} else {
+		if _, err := readSmallRegular(unsignedPath, upgraderequest.MaxUnsignedMarkerBytes); err != nil {
+			return nil, err
+		}
+		parts = append(parts, apiclient.UploadPart{Name: "UNSIGNED", Path: unsignedPath})
+	}
+
+	// Verify release.json and both binaries against SHA256SUMS and size bounds before upload.
+	for _, spec := range upgraderequest.StagedReleaseFiles(version, arch) {
+		if spec.Name == "SHA256SUMS" || spec.Name == "SHA256SUMS.sigstore.json" || spec.Name == "UNSIGNED" {
+			continue
+		}
+		p := filepath.Join(dir, spec.Name)
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return nil, fmt.Errorf("missing required file %s: %w", spec.Name, err)
+		}
+		if !fi.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s must be a regular file", p)
+		}
+		if fi.Size() > spec.MaxBytes {
+			return nil, fmt.Errorf("%s exceeds %d bytes", spec.Name, spec.MaxBytes)
+		}
+		wantSum, listed := sums[spec.Name]
+		if !listed {
+			return nil, fmt.Errorf("SHA256SUMS does not list %s", spec.Name)
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return nil, err
+		}
+		h := sha256.New()
+		n, copyErr := io.Copy(h, io.LimitReader(f, spec.MaxBytes+1))
+		_ = f.Close()
+		if copyErr != nil {
+			return nil, fmt.Errorf("hashing %s: %w", spec.Name, copyErr)
+		}
+		if n > spec.MaxBytes {
+			return nil, fmt.Errorf("%s exceeds %d bytes", spec.Name, spec.MaxBytes)
+		}
+		var got [32]byte
+		copy(got[:], h.Sum(nil))
+		if got != wantSum {
+			return nil, fmt.Errorf("%s does not match SHA256SUMS (got %x, expected %x)", spec.Name, got, wantSum)
+		}
+		parts = append(parts, apiclient.UploadPart{Name: spec.Name, Path: p})
+	}
+
+	// Optional TUF metadata directory (`tuf/` and optional `tuf/targets/`).
+	tufFiles := 0
+	var tufTotal int64
+	tufSeen := map[string]bool{}
+	tufDir := filepath.Join(dir, upgraderequest.StagedTUFDir)
+	if tfi, err := os.Lstat(tufDir); err == nil {
+		if !tfi.IsDir() {
+			return nil, fmt.Errorf("%s must be a directory", tufDir)
+		}
+		scanDirs := []string{tufDir}
+		if subInfo, serr := os.Lstat(filepath.Join(tufDir, "targets")); serr == nil && subInfo.IsDir() {
+			scanDirs = append(scanDirs, filepath.Join(tufDir, "targets"))
+		}
+		var tufParts []apiclient.UploadPart
+		for _, sd := range scanDirs {
+			entries, rerr := os.ReadDir(sd)
+			if rerr != nil {
+				return nil, fmt.Errorf("reading %s: %w", sd, rerr)
+			}
+			for _, e := range entries {
+				if e.IsDir() && sd == tufDir && e.Name() == "targets" {
+					continue
+				}
+				name := e.Name()
+				if !release.IsValidStagedTUFFile(name) {
+					return nil, fmt.Errorf("disallowed TUF file %q in %s", name, sd)
+				}
+				if tufSeen[name] {
+					continue
+				}
+				p := filepath.Join(sd, name)
+				fi, lerr := os.Lstat(p)
+				if lerr != nil {
+					return nil, lerr
+				}
+				if !fi.Mode().IsRegular() {
+					return nil, fmt.Errorf("TUF file %s must be a regular file", p)
+				}
+				if fi.Size() > upgraderequest.MaxTUFFileBytes {
+					return nil, fmt.Errorf("TUF file %s exceeds %d bytes", name, upgraderequest.MaxTUFFileBytes)
+				}
+				tufFiles++
+				if tufFiles > upgraderequest.MaxTUFFiles {
+					return nil, fmt.Errorf("TUF directory contains more than %d files", upgraderequest.MaxTUFFiles)
+				}
+				tufTotal += fi.Size()
+				if tufTotal > upgraderequest.MaxTUFTotalBytes {
+					return nil, fmt.Errorf("TUF directory exceeds %d bytes", upgraderequest.MaxTUFTotalBytes)
+				}
+				tufSeen[name] = true
+				tufParts = append(tufParts, apiclient.UploadPart{
+					Name: upgraderequest.StagedTUFDir + "/" + name,
+					Path: p,
+				})
+			}
+		}
+		sort.Slice(tufParts, func(i, j int) bool { return tufParts[i].Name < tufParts[j].Name })
+		parts = append(parts, tufParts...)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("inspecting %s: %w", tufDir, err)
+	}
+
+	return &preparedFromDir{
+		Version:    version,
+		Arch:       arch,
+		SumsSHA256: hex.EncodeToString(sumsHash[:]),
+		Parts:      parts,
+		TUFFiles:   tufFiles,
+	}, nil
+}
+
+func isRegularFile(path string) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// imageDigestHint extracts the "sha256:<hex>" digest from an image reference
+// (e.g. "ghcr.io/varlatch/varlatchd:0.61.0@sha256:...") so CLI error output
+// never contains a ":...@" sequence that trips the URL-credential redactor.
+func imageDigestHint(img string) string {
+	if _, after, ok := strings.Cut(img, "@"); ok && after != "" {
+		return after
+	}
+	return ""
 }

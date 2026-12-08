@@ -745,6 +745,8 @@ func upgradeAuditFromRecord(rec *Record) *launcherchan.UpgradeAudit {
 			AcceptUsedAt:      op.AcceptUsedAt,
 			From:              op.From,
 			To:                op.To,
+			FloorBefore:       op.FloorBefore,
+			FloorAfter:        rec.Floor,
 			VarlatchSHA256:    rec.Current.Binaries.Varlatch,
 			VarlatchdSHA256:   rec.Current.Binaries.Varlatchd,
 			ReleaseJSONSHA256: rec.Current.Binaries.ReleaseJSON,
@@ -766,6 +768,8 @@ func upgradeAuditFromRecord(rec *Record) *launcherchan.UpgradeAudit {
 			AcceptUsedAt:      lo.AcceptUsedAt,
 			From:              lo.From,
 			To:                lo.To,
+			FloorBefore:       lo.FloorBefore,
+			FloorAfter:        lo.FloorAfter,
 			VarlatchSHA256:    rec.Current.Binaries.Varlatch,
 			VarlatchdSHA256:   rec.Current.Binaries.Varlatchd,
 			ReleaseJSONSHA256: rec.Current.Binaries.ReleaseJSON,
@@ -973,12 +977,27 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 	}
 
 	var targetVer *verifiedSeed
+	var devTrustRec *TrustUpdateRecord
 	toVersion := req.ExpectedVersion
 	if !req.Claimed {
 		// Dev-op / direct trigger path: verify target dir before PhaseClaimed
-		// to discover its version (role must be RoleRelease / SHA256SUMS).
-		targetVer, err = verifyStagedReleaseDir(m.paths, req.ReleaseDir, "")
+		// to discover its version (role must be RoleRelease / SHA256SUMS)
+		// using the launcher's runtime trust state.
+		targetVer, devTrustRec, err = verifyStagedReleaseDirWithTrust(m.paths, req.ReleaseDir, "", opID, req.RequestID, m.now(), m.maybeCrash)
+		if devTrustRec != nil {
+			rec.LastTrustUpdate = devTrustRec
+		}
 		if err != nil {
+			if errors.Is(err, errSimulatedCrash) {
+				return currentChild, rec, err
+			}
+			if devTrustRec != nil {
+				updated := cloneRecord(rec)
+				updated.LastTrustUpdate = devTrustRec
+				if werr := m.writeRecord(updated); werr == nil {
+					rec = updated
+				}
+			}
 			return currentChild, rec, fmt.Errorf("verifying target release: %w", err)
 		}
 		defer targetVer.Close()
@@ -1091,12 +1110,20 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 		m.markInterrupted(rec, currentChild)
 		return nil, rec, errOpInterrupted
 	}
+	var trustRec *TrustUpdateRecord
 	if req.Claimed {
 		// Verify claimed copy strictly against the launcher's own trust root
-		// (runtime/trust/ if present, else built-in root; never a
-		// trusted_root.json planted in claims/).
-		targetVer, err = verifyClaimedReleaseDir(m.paths, req.ReleaseDir, req.ExpectedVersion)
+		// (runtime/trust/ updated offline via TUF if staged, else runtime/trust/
+		// if populated, else built-in root; never a trusted_root.json planted
+		// directly in claims/).
+		targetVer, trustRec, err = verifyClaimedReleaseDirWithTrust(m.paths, req.ReleaseDir, req.ExpectedVersion, op.ID, req.RequestID, m.now(), m.maybeCrash)
+		if trustRec != nil {
+			rec.LastTrustUpdate = trustRec
+		}
 		if err != nil {
+			if errors.Is(err, errSimulatedCrash) {
+				return currentChild, rec, err
+			}
 			return refuseBeforeStop(fmt.Errorf("verifying claimed release: %w", err))
 		}
 		defer targetVer.Close()
@@ -1128,8 +1155,8 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 	if err != nil {
 		return refuseBeforeStop(fmt.Errorf("checking migration rollback window: %w", err))
 	}
-	toSecurityFloor := ""
-	if rec.Operation != nil {
+	toSecurityFloor := derefString(targetVer.manifest.SecurityFloor)
+	if toSecurityFloor == "" && rec.Operation != nil {
 		toSecurityFloor = rec.Operation.ToSecurityFloor
 	}
 	opClass, irrReasons, err := classifyUpgradeStep(rec.Current.Version, installedSt.Binary.SchemaVersion, targetVer.manifest, windowEnded, toSecurityFloor, rec.Floor, m.paths.MinFloor)
@@ -1202,6 +1229,8 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 	next.Operation.ToDigest = published.Binaries.Varlatchd
 	next.Operation.ToRelease = published
 	next.Operation.ToSchemaVersion = targetVer.manifest.SchemaVersion
+	next.Operation.ToSecurityFloor = toSecurityFloor
+	next.Operation.FloorBefore = rec.Floor
 	next.Operation.Phase = PhaseVerified
 	next.Operation.PhaseStartedAt = verifiedAt
 	if opClass == OpClassIrreversible {
@@ -2362,8 +2391,8 @@ func (m *opMachine) offlineUpgradeRecheck(ctx context.Context, rec *Record, targ
 	if err != nil {
 		return err
 	}
-	toSecurityFloor := ""
-	if rec.Operation != nil {
+	toSecurityFloor := derefString(targetManifest.SecurityFloor)
+	if toSecurityFloor == "" && rec.Operation != nil {
 		toSecurityFloor = rec.Operation.ToSecurityFloor
 	}
 	offClass, offReasons, err := classifyUpgradeStep(rec.Current.Version, instSt.Binary.SchemaVersion, targetManifest, ends, toSecurityFloor, rec.Floor, m.paths.MinFloor)
@@ -2506,6 +2535,9 @@ func (m *opMachine) heldStartAndCommit(ctx context.Context, rec *Record) (childH
 	}
 
 	committed := cloneRecord(rec)
+	if committed.Operation.FloorBefore == "" {
+		committed.Operation.FloorBefore = rec.Floor
+	}
 	if rec.Operation.Kind == OpKindRollback {
 		committed.Previous = nil
 		committed.PreviousSnapshot = nil
@@ -2610,6 +2642,8 @@ func (m *opMachine) finishCommitted(ctx context.Context, rec *Record, child chil
 		RequestSHA256:     op.RequestSHA256,
 		From:              op.From,
 		To:                op.To,
+		FloorBefore:       op.FloorBefore,
+		FloorAfter:        rec.Floor,
 		Outcome:           "committed",
 		Warning:           op.Warning,
 		SnapshotArchiveID: op.SnapshotArchiveID,
@@ -2730,6 +2764,8 @@ func (m *opMachine) RetryFinalization(ctx context.Context, child childHandle, re
 		RequestSHA256:     op.RequestSHA256,
 		From:              op.From,
 		To:                op.To,
+		FloorBefore:       op.FloorBefore,
+		FloorAfter:        rec.Floor,
 		Outcome:           "committed",
 		Warning:           op.Warning,
 		SnapshotArchiveID: op.SnapshotArchiveID,

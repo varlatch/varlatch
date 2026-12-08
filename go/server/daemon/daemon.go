@@ -827,7 +827,9 @@ func serve(opts Options, h *hooks) int {
 			Announce: hub.Announce, Now: time.Now, Log: log,
 		}
 	} else {
-		relSrc := managedReleaseSource{state: lstate, policy: policy, userAgent: "varlatchd/" + buildinfo.Version}
+		onDeny := func() { env.outboundGitHubDenied.Store(true) }
+		relSrc := managedReleaseSource{state: lstate, policy: policy, userAgent: "varlatchd/" + buildinfo.Version, onOutboundDeny: onDeny}
+		tufSrc := managedTUFSource{state: lstate, policy: policy, onOutboundDeny: onDeny}
 		upgradeRequests = &upgraderequests.Service{
 			DataDir: cfg.DataDir, ConfigDir: configDir, Version: buildinfo.Version, SchemaVersion: db.SchemaVersion, Writer: writer, Approvals: approvals,
 			Installation:       (&backend{store: store, rootKEK: rootKEK, rootKeys: rootKeys}).InstallationID,
@@ -836,6 +838,7 @@ func serve(opts Options, h *hooks) int {
 			ContainerMode:      true,
 			LauncherStatus:     lstate.Status,
 			ReleaseSource:      relSrc,
+			TUFSource:          tufSrc,
 			Announce:           hub.Announce, Now: time.Now, Log: log,
 		}
 		// Daily release check inside varlatchd in managed mode (ADR-0076 Decision 11).

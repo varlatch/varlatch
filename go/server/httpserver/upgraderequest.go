@@ -25,6 +25,9 @@ func (r reply) VisitGetInstallationUpgradeRequestResponse(w http.ResponseWriter)
 func (r reply) VisitRequestInstallationUpgradeResponse(w http.ResponseWriter) error {
 	return r.visit(w)
 }
+func (r reply) VisitUploadInstallationUpgradeRequestResponse(w http.ResponseWriter) error {
+	return r.visit(w)
+}
 func (r reply) VisitCancelInstallationUpgradeRequestResponse(w http.ResponseWriter) error {
 	return r.visit(w)
 }
@@ -104,6 +107,43 @@ func (o *operations) RequestInstallationUpgrade(ctx context.Context, req api.Req
 		return nil, domainerr.New("PERMISSION_DENIED", rollbackCLIRefusal)
 	}
 	st, err := o.s.opts.UpgradeRequests.RequestWithKind(ctx, auth.RequesterOf(p), kind, version, req.Body.RequestId, approvalID)
+	if err != nil {
+		return nil, err
+	}
+	return reply{status: http.StatusCreated, body: st.JS()}, nil
+}
+
+// UploadInstallationUpgradeRequest is POST /v1/installation/upgrade-request/upload:
+// offline release upload (`varlatch upgrade --remote --from-dir`) into a
+// launcher-managed container with the same authorization as
+// RequestInstallationUpgrade (human Installation Admin on a dashboard session
+// or CLI credential, always with a passkey step-up approval).
+func (o *operations) UploadInstallationUpgradeRequest(ctx context.Context, req api.UploadInstallationUpgradeRequestRequestObject) (api.UploadInstallationUpgradeRequestResponseObject, error) {
+	if err := o.upgradeRoute(ctx); err != nil {
+		return nil, err
+	}
+	if !o.s.opts.UpgradeRequests.IsContainerManaged() {
+		return nil, domainerr.NotFound("Upgrade request")
+	}
+	p := principalOf(ctx)
+	isDashboard := p.Identity.Kind == "human" && p.Credential.Kind == auth.KindBrowser && p.Credential.AuthSessionID != nil
+	isCLI := p.Identity.Kind == "human" && p.Credential.Kind == auth.KindCLI
+	if !isDashboard && !isCLI {
+		return nil, domainerr.New("PERMISSION_DENIED", containerUpgradeOwnerRefusal)
+	}
+	approvalID, err := approvalHeader(req.Params.VarlatchApproval)
+	if err != nil {
+		return nil, err
+	}
+	st, err := o.s.opts.UpgradeRequests.UploadContainer(
+		ctx,
+		auth.RequesterOf(p),
+		req.Params.Version,
+		req.Params.RequestId,
+		req.Params.SumsSha256,
+		approvalID,
+		req.Body,
+	)
 	if err != nil {
 		return nil, err
 	}

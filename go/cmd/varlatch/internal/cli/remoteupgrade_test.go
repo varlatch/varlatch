@@ -4,14 +4,20 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 )
 
@@ -32,8 +38,10 @@ func TestUpgradeRemoteFlags(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--server", "https://v.example"}, "--server and --request-id go with --remote"},
-		{[]string{"--request-id", "upr_aaaaaaaaaaaaaaaaaaaaaaaaaa"}, "--server and --request-id go with --remote"},
+		{[]string{"--server", "https://v.example"}, "--server, --request-id, and --from-dir go with --remote"},
+		{[]string{"--request-id", "upr_aaaaaaaaaaaaaaaaaaaaaaaaaa"}, "--server, --request-id, and --from-dir go with --remote"},
+		{[]string{"--from-dir", "/tmp/rel"}, "--server, --request-id, and --from-dir go with --remote"},
+		{[]string{"--remote", "--rollback", "--from-dir", "/tmp/rel"}, "--from-dir cannot be used with --rollback"},
 		{[]string{"--remote", "--check"}, "--check is a host upgrade option"},
 		{[]string{"--remote", "--config", "/etc/varlatch/varlatchd.conf"}, "--config is a host upgrade option"},
 		{[]string{"--remote", "--rollback", "0.60.0"}, "takes no version"},
@@ -485,6 +493,204 @@ func TestUpgradeRemoteRollbackAndUndoneAndAssisted(t *testing.T) {
 			if !strings.Contains(errs, want) {
 				t.Errorf("stderr missing %q:\n%s", want, errs)
 			}
+		}
+	})
+}
+
+func TestUpgradeRemoteFromDirAndL5Guidance(t *testing.T) {
+	origPoll := remoteUpgradePollInterval
+	origID := remoteUpgradeNewRequestID
+	remoteUpgradePollInterval = 5 * time.Millisecond
+	remoteUpgradeNewRequestID = func() (string, error) { return "upr_cccccccccccccccccccccccccc", nil }
+	defer func() {
+		remoteUpgradePollInterval = origPoll
+		remoteUpgradeNewRequestID = origID
+	}()
+
+	makeDir := func(t *testing.T, ver, minLauncher string, withTUF bool) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		decl := release.Declaration{
+			SchemaVersion:      18,
+			CompatibleFrom:     18,
+			RollbackSafe:       true,
+			Previous:           &release.Previous{Version: "0.60.0", SchemaVersion: 18},
+			EndsRollbackWindow: true,
+		}
+		if minLauncher != "" {
+			ml := minLauncher
+			decl.MinimumLauncher = &ml
+		}
+		m, err := release.NewManifestV3(ver, decl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mb, err := m.Bytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		vd := []byte("#!/bin/sh\necho varlatchd\n")
+		vl := []byte("#!/bin/sh\necho varlatch\n")
+		h := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+		sums := h(mb) + "  release.json\n" +
+			h(vd) + "  varlatchd-" + ver + "-linux-amd64\n" +
+			h(vl) + "  varlatch-" + ver + "-linux-amd64\n"
+		write := func(rel string, data []byte) {
+			p := filepath.Join(dir, rel)
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("release.json", mb)
+		write("varlatchd-"+ver+"-linux-amd64", vd)
+		write("varlatch-"+ver+"-linux-amd64", vl)
+		write("SHA256SUMS", []byte(sums))
+		write("UNSIGNED", []byte("dev\n"))
+		write("varlatchd-image.txt", []byte("ghcr.io/varlatch/varlatchd:"+ver+"@sha256:"+strings.Repeat("1", 64)+"\n"))
+		if withTUF {
+			write("tuf/2.root.json", []byte(`{"signed":{}}`))
+			write("tuf/timestamp.json", []byte(`{"signed":{}}`))
+		}
+		return dir, h([]byte(sums))
+	}
+
+	t.Run("from_dir_step_up_streams_release_and_tuf", func(t *testing.T) {
+		dir, wantSumsHex := makeDir(t, "0.61.0", "0.60.0", true)
+		var uploadCalls atomic.Int32
+		var gotParts []string
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == "GET" && r.URL.Path == "/v1/installation/release":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"deployment":           "image",
+					"launcherMode":         "managed",
+					"running":              "0.60.0",
+					"outboundGitHubDenied": true,
+					"launcher":             map[string]any{"mode": "managed", "version": "0.60.0", "arch": "amd64", "current": "0.60.0"},
+				})
+			case r.Method == "POST" && r.URL.Path == "/v1/installation/upgrade-request/upload":
+				n := uploadCalls.Add(1)
+				if got := r.URL.Query().Get("sumsSha256"); got != wantSumsHex {
+					t.Errorf("sumsSha256 = %q, want %q", got, wantSumsHex)
+				}
+				if got := r.URL.Query().Get("version"); got != "0.61.0" {
+					t.Errorf("version = %q, want 0.61.0", got)
+				}
+				mr, err := r.MultipartReader()
+				if err != nil {
+					t.Fatalf("MultipartReader: %v", err)
+				}
+				var names []string
+				for {
+					p, perr := mr.NextPart()
+					if perr == io.EOF {
+						break
+					}
+					if perr != nil {
+						t.Fatalf("NextPart: %v", perr)
+					}
+					names = append(names, p.FormName())
+					_, _ = io.Copy(io.Discard, p)
+					_ = p.Close()
+				}
+				if r.Header.Get("Varlatch-Approval") == "" {
+					if len(names) != 0 {
+						t.Errorf("step-up preflight call must not upload files, got %v", names)
+					}
+					w.WriteHeader(http.StatusForbidden)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"error": map[string]any{
+							"code":    "STEP_UP_REQUIRED",
+							"message": "Passkey approval required",
+							"details": map[string]any{
+								"approval": map[string]any{
+									"id":        "apr_up1",
+									"state":     "pending",
+									"url":       srv.URL + "/approve/apr_up1",
+									"interval":  0.01,
+									"expiresAt": time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339),
+									"summary":   map[string]any{"title": "Upload and upgrade Varlatch from 0.60.0 to 0.61.0", "changes": []any{}},
+								},
+							},
+						},
+					})
+					return
+				}
+				if n < 2 || r.Header.Get("Varlatch-Approval") != "apr_up1" {
+					t.Errorf("unexpected approval %q on call %d", r.Header.Get("Varlatch-Approval"), n)
+				}
+				gotParts = names
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"state":   "done",
+					"request": map[string]any{"id": "upr_cccccccccccccccccccccccccc", "kind": "upgrade", "version": "0.61.0"},
+				})
+			case r.Method == "GET" && r.URL.Path == "/v1/me/approvals/apr_up1":
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": "apr_up1", "state": "approved"})
+			case r.Method == "GET" && r.URL.Path == "/v1/installation/upgrade-request":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"state":   "done",
+					"request": map[string]any{"id": "upr_cccccccccccccccccccccccccc", "kind": "upgrade", "version": "0.61.0"},
+				})
+			}
+		}))
+		defer srv.Close()
+
+		code, out, errs := runUpgrade(t, MapEnv{"VARLATCH_TOKEN": "test-bearer-token"}, "--remote", "--from-dir", dir, "--server", srv.URL)
+		if code != ExitOK {
+			t.Fatalf("from-dir upload exited %d\nstdout:\n%s\nstderr:\n%s", code, out, errs)
+		}
+		if uploadCalls.Load() != 2 {
+			t.Fatalf("expected 2 upload calls (step-up + upload), got %d", uploadCalls.Load())
+		}
+		joined := strings.Join(gotParts, ",")
+		for _, want := range []string{"SHA256SUMS", "UNSIGNED", "release.json", "varlatchd-0.61.0-linux-amd64", "varlatch-0.61.0-linux-amd64", "tuf/2.root.json", "tuf/timestamp.json"} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("missing uploaded part %q in %v", want, gotParts)
+			}
+		}
+	})
+
+	t.Run("from_dir_refuses_minimum_launcher_with_digest_hint", func(t *testing.T) {
+		dir, _ := makeDir(t, "0.61.0", "0.61.0", false)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"deployment":   "image",
+				"launcherMode": "managed",
+				"running":      "0.60.0",
+				"launcher":     map[string]any{"mode": "managed", "version": "0.60.0", "arch": "amd64", "current": "0.60.0"},
+			})
+		}))
+		defer srv.Close()
+
+		code, _, errs := runUpgrade(t, MapEnv{"VARLATCH_TOKEN": "test-bearer-token"}, "--remote", "--from-dir", dir, "--server", srv.URL)
+		if code != ExitFailure || !strings.Contains(errs, "update the image") || !strings.Contains(errs, "sha256:"+strings.Repeat("1", 64)) {
+			t.Fatalf("expected update the image + digest hint, got code=%d stderr=%q", code, errs)
+		}
+	})
+
+	t.Run("outbound_github_denied_points_to_from_dir", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"deployment":           "image",
+				"launcherMode":         "managed",
+				"running":              "0.60.0",
+				"outboundGitHubDenied": true,
+				"launcher":             map[string]any{"mode": "managed", "version": "0.60.0", "arch": "amd64", "current": "0.60.0"},
+			})
+		}))
+		defer srv.Close()
+
+		code, _, errs := runUpgrade(t, MapEnv{"VARLATCH_TOKEN": "test-bearer-token"}, "--remote", "--server", srv.URL)
+		if code != ExitFailure || !strings.Contains(errs, "--from-dir") {
+			t.Fatalf("expected --from-dir guidance when outbound GitHub is denied, got code=%d stderr=%q", code, errs)
 		}
 	})
 }

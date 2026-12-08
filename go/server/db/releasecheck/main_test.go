@@ -4,11 +4,14 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -320,5 +323,217 @@ func TestPreviousIsTheLastRelease(t *testing.T) {
 	}
 	if code, _, _ := runIt(t, "previous"); code != exitUsage {
 		t.Errorf("previous without --tags: %d", code)
+	}
+}
+
+func TestFormat3FieldsInG6Gate(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	valid := write("valid.json", fmt.Sprintf(`{"schemaVersion": %d, "compatibleFrom": %d, "rollbackSafe": false, "previous": null, "reversibleTo": null, "endsRollbackWindow": true, "securityFloor": "0.60.0", "minimumLauncher": "0.1.0"}`, db.SchemaVersion, db.CompatibleFrom))
+	if code, out, errs := runIt(t, "declaration", "--declaration", valid); code != exitOK || !strings.Contains(out, "securityFloor 0.60.0") || !strings.Contains(out, "minimumLauncher 0.1.0") {
+		t.Fatalf("valid declaration: %d %q %q", code, out, errs)
+	}
+	if code, out, errs := runIt(t, "manifest", "--version", "0.61.0", "--declaration", valid); code != exitOK {
+		t.Fatalf("valid format-3 manifest: %d %q %q", code, out, errs)
+	} else if m, err := release.ParseManifest([]byte(out)); err != nil || m.ManifestVersion != 3 || m.SecurityFloor == nil || *m.SecurityFloor != "0.60.0" || m.MinimumLauncher == nil || *m.MinimumLauncher != "0.1.0" {
+		t.Fatalf("parsed format-3 manifest: %+v, %v", m, err)
+	}
+	if code, _, errs := runIt(t, "manifest", "--version", "0.59.0", "--declaration", valid); code != exitFailed || !strings.Contains(errs, "securityFloor 0.60.0 is above version 0.59.0") {
+		t.Fatalf("securityFloor > version must fail: %d %q", code, errs)
+	}
+	badLauncher := write("bad-launcher.json", fmt.Sprintf(`{"schemaVersion": %d, "compatibleFrom": %d, "rollbackSafe": false, "previous": null, "reversibleTo": null, "endsRollbackWindow": true, "securityFloor": null, "minimumLauncher": "v0.1"}`, db.SchemaVersion, db.CompatibleFrom))
+	if code, _, errs := runIt(t, "declaration", "--declaration", badLauncher); code != exitFailed || !strings.Contains(errs, "minimumLauncher") {
+		t.Fatalf("bad minimumLauncher must fail: %d %q", code, errs)
+	}
+}
+
+func TestCheckAssetsFormat3Gate(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("check-assets.sh gate test runs on Linux")
+	}
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq not installed")
+	}
+	script, err := filepath.Abs(filepath.Join("..", "..", "..", "release", "check-assets.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Build one tiny ELF stub binary that prints "<tool> <version>" from its own basename.
+	stubSrcDir := t.TempDir()
+	stubSrc := `package main
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+func main() {
+	base := filepath.Base(os.Args[0])
+	parts := strings.Split(base, "-")
+	// <tool>-<version...>-linux-<arch>
+	fmt.Printf("%s %s\n", parts[0], strings.Join(parts[1:len(parts)-2], "-"))
+}
+`
+	if err := os.WriteFile(filepath.Join(stubSrcDir, "main.go"), []byte(stubSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stubBin := filepath.Join(stubSrcDir, "stub")
+	buildCmd := exec.Command("go", "build", "-o", stubBin, filepath.Join(stubSrcDir, "main.go"))
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("building ELF stub: %v\n%s", err, out)
+	}
+	elfBytes, err := os.ReadFile(stubBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	machoBytes := []byte{0xcf, 0xfa, 0xed, 0xfe, 0x00, 0x00, 0x00, 0x00}
+	peBytes := []byte{0x4d, 0x5a, 0x00, 0x00}
+
+	makeAssetDir := func(t *testing.T, version, manifestJSON string) string {
+		t.Helper()
+		dir := t.TempDir()
+		files := map[string][]byte{
+			"varlatch-" + version + "-linux-amd64":       elfBytes,
+			"varlatch-" + version + "-linux-arm64":       elfBytes,
+			"varlatch-" + version + "-darwin-amd64":      machoBytes,
+			"varlatch-" + version + "-darwin-arm64":      machoBytes,
+			"varlatch-" + version + "-windows-amd64.exe": peBytes,
+			"varlatch-" + version + "-windows-arm64.exe": peBytes,
+			"varlatchd-" + version + "-linux-amd64":      elfBytes,
+			"varlatchd-" + version + "-linux-arm64":      elfBytes,
+			"install.sh":                                 []byte("#!/bin/sh\nVARLATCH_RELEASE='" + version + "'\n"),
+			"install.ps1":                                []byte("$VarlatchRelease = '" + version + "'\n"),
+			"varlatchd.service":                          []byte("[Unit]\n"),
+			"varlatchd.conf.example":                     []byte("# conf\n"),
+			"release.json":                               []byte(manifestJSON + "\n"),
+		}
+		for name, data := range files {
+			mode := os.FileMode(0o644)
+			if strings.HasPrefix(name, "varlatch") {
+				mode = 0o755
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), data, mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		shaHex := func(b []byte) string {
+			s := sha256.Sum256(b)
+			return hex.EncodeToString(s[:])
+		}
+		var seedBuf strings.Builder
+		fmt.Fprintf(&seedBuf, "# varlatch seed manifest %s\n", version)
+		for _, sf := range []string{
+			"release.json",
+			"varlatch-" + version + "-linux-amd64",
+			"varlatch-" + version + "-linux-arm64",
+			"varlatchd-" + version + "-linux-amd64",
+			"varlatchd-" + version + "-linux-arm64",
+		} {
+			fmt.Fprintf(&seedBuf, "%s  seed/%s\n", shaHex(files[sf]), sf)
+		}
+		seedBytes := []byte(seedBuf.String())
+		if err := os.WriteFile(filepath.Join(dir, "SEED-SHA256SUMS"), seedBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		files["SEED-SHA256SUMS"] = seedBytes
+
+		var sumsBuf strings.Builder
+		for name, data := range files {
+			fmt.Fprintf(&sumsBuf, "%s  %s\n", shaHex(data), name)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(sumsBuf.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	cases := []struct {
+		name     string
+		version  string
+		manifest string
+		wantOK   bool
+		wantErr  string
+	}{
+		{
+			name:     "valid_format3_versions",
+			version:  "0.70.0",
+			manifest: `{"manifestVersion":3,"version":"0.70.0","schemaVersion":19,"compatibleFrom":19,"rollbackSafe":true,"previous":{"version":"0.69.0","schemaVersion":19},"reversibleTo":null,"endsRollbackWindow":true,"securityFloor":"0.60.0","minimumLauncher":"0.60.0"}`,
+			wantOK:   true,
+		},
+		{
+			name:     "valid_format3_nulls",
+			version:  "0.70.0",
+			manifest: `{"manifestVersion":3,"version":"0.70.0","schemaVersion":19,"compatibleFrom":19,"rollbackSafe":true,"previous":{"version":"0.69.0","schemaVersion":19},"reversibleTo":null,"endsRollbackWindow":true,"securityFloor":null,"minimumLauncher":null}`,
+			wantOK:   true,
+		},
+		{
+			name:     "valid_format3_prerelease_floor_below_release",
+			version:  "0.70.0",
+			manifest: `{"manifestVersion":3,"version":"0.70.0","schemaVersion":19,"compatibleFrom":19,"rollbackSafe":true,"previous":{"version":"0.69.0","schemaVersion":19},"reversibleTo":null,"endsRollbackWindow":true,"securityFloor":"0.70.0-rc.1","minimumLauncher":"0.60.0-rc.2"}`,
+			wantOK:   true,
+		},
+		{
+			name:     "invalid_securityFloor_not_version",
+			version:  "0.70.0",
+			manifest: `{"manifestVersion":3,"version":"0.70.0","schemaVersion":19,"compatibleFrom":19,"rollbackSafe":true,"previous":{"version":"0.69.0","schemaVersion":19},"reversibleTo":null,"endsRollbackWindow":true,"securityFloor":"v0.60.0","minimumLauncher":null}`,
+			wantOK:   false,
+			wantErr:  "invalid securityFloor or minimumLauncher",
+		},
+		{
+			name:     "invalid_minimumLauncher_leading_zero",
+			version:  "0.70.0",
+			manifest: `{"manifestVersion":3,"version":"0.70.0","schemaVersion":19,"compatibleFrom":19,"rollbackSafe":true,"previous":{"version":"0.69.0","schemaVersion":19},"reversibleTo":null,"endsRollbackWindow":true,"securityFloor":null,"minimumLauncher":"01.2.3"}`,
+			wantOK:   false,
+			wantErr:  "invalid securityFloor or minimumLauncher",
+		},
+		{
+			name:     "securityFloor_above_version",
+			version:  "0.70.0",
+			manifest: `{"manifestVersion":3,"version":"0.70.0","schemaVersion":19,"compatibleFrom":19,"rollbackSafe":true,"previous":{"version":"0.69.0","schemaVersion":19},"reversibleTo":null,"endsRollbackWindow":true,"securityFloor":"0.71.0","minimumLauncher":"0.60.0"}`,
+			wantOK:   false,
+			wantErr:  "invalid securityFloor or minimumLauncher",
+		},
+		{
+			name:     "securityFloor_release_above_prerelease_version",
+			version:  "0.70.0-rc.1",
+			manifest: `{"manifestVersion":3,"version":"0.70.0-rc.1","schemaVersion":19,"compatibleFrom":19,"rollbackSafe":true,"previous":{"version":"0.69.0","schemaVersion":19},"reversibleTo":null,"endsRollbackWindow":true,"securityFloor":"0.70.0","minimumLauncher":null}`,
+			wantOK:   false,
+			wantErr:  "invalid securityFloor or minimumLauncher",
+		},
+		{
+			name:     "format2_rejects_securityFloor",
+			version:  "0.70.0",
+			manifest: `{"manifestVersion":2,"version":"0.70.0","schemaVersion":19,"compatibleFrom":19,"rollbackSafe":true,"previous":{"version":"0.69.0","schemaVersion":19},"reversibleTo":null,"endsRollbackWindow":true,"securityFloor":"0.60.0"}`,
+			wantOK:   false,
+			wantErr:  "format-2 release.json must not include securityFloor or minimumLauncher",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := makeAssetDir(t, tc.version, tc.manifest)
+			cmd := exec.Command("bash", script, dir, tc.version)
+			out, err := cmd.CombinedOutput()
+			if tc.wantOK {
+				if err != nil {
+					t.Fatalf("expected check-assets.sh to pass, got err=%v\n%s", err, out)
+				}
+			} else {
+				if err == nil {
+					t.Fatalf("expected check-assets.sh to fail, got pass:\n%s", out)
+				}
+				if tc.wantErr != "" && !strings.Contains(string(out), tc.wantErr) {
+					t.Fatalf("expected output to contain %q, got:\n%s", tc.wantErr, out)
+				}
+			}
+		})
 	}
 }

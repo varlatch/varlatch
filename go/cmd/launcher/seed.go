@@ -245,6 +245,7 @@ func verifySeed(paths Paths, targetBinary string) (*verifiedSeed, error) {
 		version:          seedVersion,
 		signed:           !unsigned,
 		manifest:         manifest,
+		minimumLauncher:  derefString(manifest.MinimumLauncher),
 		binaries:         bins,
 		sumsRole:         release.RoleSeed,
 		sumsBytes:        sumsBytes,
@@ -259,4 +260,11 @@ func verifySeed(paths Paths, targetBinary string) (*verifiedSeed, error) {
 		out.trustedRootSHA256 = sha256Hex(trustedRootBytes)
 	}
 	return out, nil
+}
+
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }

@@ -48,6 +48,7 @@ type Record struct {
 	Accepted         []AcceptedUse       `json:"accepted,omitempty"`
 	Operation        *Operation          `json:"operation,omitempty"`
 	LastOperation    *CompletedOperation `json:"lastOperation,omitempty"`
+	LastTrustUpdate  *TrustUpdateRecord  `json:"lastTrustUpdate,omitempty"`
 	SeenOperations   []string            `json:"seenOperations,omitempty"`
 	SeenRequests     []string            `json:"seenRequests,omitempty"`
 }
@@ -178,6 +179,7 @@ type Operation struct {
 	ToRelease           *RecordedRelease `json:"toRelease,omitempty"`
 	ToSchemaVersion     int64            `json:"toSchemaVersion,omitempty"`
 	ToSecurityFloor     string           `json:"toSecurityFloor,omitempty"`
+	FloorBefore         string           `json:"floorBefore,omitempty"`
 	Class               OperationClass   `json:"class"`
 	IrreversibleReasons []string         `json:"irreversibleReasons,omitempty"`
 	Approval            string           `json:"approval,omitempty"`
@@ -215,6 +217,8 @@ type CompletedOperation struct {
 	RequestSHA256     string         `json:"requestSha256,omitempty"`
 	From              string         `json:"from"`
 	To                string         `json:"to"`
+	FloorBefore       string         `json:"floorBefore,omitempty"`
+	FloorAfter        string         `json:"floorAfter,omitempty"`
 	Outcome           string         `json:"outcome"` // "committed", "undone", "refused", "cancelled", "interrupted"
 	Reason            string         `json:"reason,omitempty"`
 	Warning           string         `json:"warning,omitempty"`
@@ -545,6 +549,9 @@ func validateOperation(rec *Record, op *Operation) *recordError {
 	}
 	if op.ToSecurityFloor != "" && !release.ValidVersion(op.ToSecurityFloor) {
 		return invalid(fmt.Sprintf("invalid toSecurityFloor %q", op.ToSecurityFloor))
+	}
+	if op.FloorBefore != "" && !release.ValidVersion(op.FloorBefore) {
+		return invalid(fmt.Sprintf("invalid floorBefore %q", op.FloorBefore))
 	}
 	if op.ToRelease != nil {
 		if err := validateRecordedRelease("operation.toRelease", op.ToRelease); err != nil {
@@ -996,6 +1003,9 @@ func verifyRecordedReleaseByMeta(paths Paths, rr *RecordedRelease, floor, target
 	if manifest.Version != rr.Version {
 		return nil, fmt.Errorf("%s declares version %s, record has %s", manifestPath, manifest.Version, rr.Version)
 	}
+	if err := checkMinimumLauncher(derefString(manifest.MinimumLauncher), paths.LauncherVersion); err != nil {
+		return nil, err
+	}
 
 	// Re-hash both binaries from open fds before executing either.
 	var targetFile *os.File
@@ -1247,156 +1257,137 @@ func normalizeRuntimeRelPath(runtimeDir, targetPath string) (string, error) {
 	return rel, nil
 }
 
-// loadAdmissionTrustedRoot returns the Sigstore trusted_root.json bytes the
-// launcher uses to admit a newly staged release (ADR-0076 Decision 10).
-// If <runtimeDir>/trust/trusted_root.json exists, it is authoritative and the
-// launcher never falls back to the built-in root; if unreadable or a symlink,
-// admission fails closed. Only when trust/trusted_root.json is absent does it
-// read the built-in paths.TrustedRoot.
-func loadAdmissionTrustedRoot(paths Paths) ([]byte, error) {
-	trustDir := filepath.Join(paths.RuntimeDir, "trust")
-	fi, err := os.Lstat(trustDir)
-	if err == nil {
-		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-			return nil, fmt.Errorf("runtime trust path %s must be a directory, not a symlink or file", trustDir)
-		}
-		trPath := filepath.Join(trustDir, "trusted_root.json")
-		tfi, terr := os.Lstat(trPath)
-		if terr == nil {
-			if tfi.Mode()&os.ModeSymlink != 0 || !tfi.Mode().IsRegular() {
-				return nil, fmt.Errorf("runtime trust root %s must be a regular file", trPath)
-			}
-			return readRegularFileBounded(trPath, maxTrustedRootBytes)
-		}
-		if !errors.Is(terr, fs.ErrNotExist) {
-			return nil, fmt.Errorf("inspecting %s: %w", trPath, terr)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("inspecting %s: %w", trustDir, err)
-	}
-	return readRegularFileBounded(paths.TrustedRoot, maxTrustedRootBytes)
-}
-
 // verifyStagedReleaseDir verifies a release directory inside paths.RuntimeDir
 // through a runtime-relative directory fd (openat2 / RESOLVE_BENEATH |
 // RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS) using release.RoleRelease
 // (SHA256SUMS, never SEED-SHA256SUMS). Unsigned releases are only accepted
-// when the running image carries UNSIGNED. The returned verifiedSeed holds
-// open, already-hashed descriptors for varlatchd and varlatch so publishing
-// never re-opens a pathname; callers must call ver.Close().
+// when the running image carries UNSIGNED. Trust resolution routes through
+// admitTrustForRelease (once trust/ is populated, only trust/ is used and both
+// planted and baked roots are refused; a planted trusted_root.json is allowed
+// only while trust/ is empty). The returned verifiedSeed holds open,
+// already-hashed descriptors for varlatchd and varlatch so publishing never
+// re-opens a pathname; callers must call ver.Close().
 func verifyStagedReleaseDir(paths Paths, relDir, targetBinary string) (*verifiedSeed, error) {
-	return verifyStagedReleaseDirWithOpts(paths, relDir, targetBinary, "", true)
+	ver, _, err := verifyStagedReleaseDirWithTrust(paths, relDir, targetBinary, "", "", paths.now(), nil)
+	return ver, err
+}
+
+func verifyStagedReleaseDirWithTrust(paths Paths, relDir, targetBinary, opID, reqID string, now time.Time, crashFn func(string) error) (*verifiedSeed, *TrustUpdateRecord, error) {
+	return verifyStagedReleaseDirWithOpts(paths, relDir, targetBinary, "", true, opID, reqID, now, crashFn)
 }
 
 // verifyClaimedReleaseDir verifies a claimed release copy in claims/<reqId>/
-// strictly against the launcher's own trust root (runtime/trust/ if present,
-// else built-in paths.TrustedRoot; never a trusted_root.json inside the
-// claimed directory) and checks that the verified manifest version equals
-// expectedVersion.
+// strictly against the launcher's own trust root (runtime/trust/ updated via
+// offline TUF if claims/<reqId>/tuf/ is staged, else runtime/trust/ if
+// non-empty, else built-in paths.TrustedRoot; never a trusted_root.json
+// planted directly in the claimed directory) and checks that the verified
+// manifest version equals expectedVersion.
 func verifyClaimedReleaseDir(paths Paths, relDir, expectedVersion string) (*verifiedSeed, error) {
-	return verifyStagedReleaseDirWithOpts(paths, relDir, "", expectedVersion, false)
+	ver, _, err := verifyClaimedReleaseDirWithTrust(paths, relDir, expectedVersion, "", "", paths.now(), nil)
+	return ver, err
 }
 
-func verifyStagedReleaseDirWithOpts(paths Paths, relDir, targetBinary, expectedVersion string, allowStagedTrustedRoot bool) (*verifiedSeed, error) {
+func verifyClaimedReleaseDirWithTrust(paths Paths, relDir, expectedVersion, opID, reqID string, now time.Time, crashFn func(string) error) (*verifiedSeed, *TrustUpdateRecord, error) {
+	return verifyStagedReleaseDirWithOpts(paths, relDir, "", expectedVersion, false, opID, reqID, now, crashFn)
+}
+
+func verifyStagedReleaseDirWithOpts(paths Paths, relDir, targetBinary, expectedVersion string, allowStagedTrustedRoot bool, opID, reqID string, now time.Time, crashFn func(string) error) (*verifiedSeed, *TrustUpdateRecord, error) {
 	if targetBinary != "" && targetBinary != "varlatchd" && targetBinary != "varlatch" {
-		return nil, fmt.Errorf("unknown binary %q", targetBinary)
+		return nil, nil, fmt.Errorf("unknown binary %q", targetBinary)
 	}
 	relSubdir, err := normalizeRuntimeRelPath(paths.RuntimeDir, relDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	stagedDir, err := openSubDirBeneath(paths.RuntimeDir, relSubdir)
 	if err != nil {
-		return nil, fmt.Errorf("opening staged release dir %s beneath %s: %w", relSubdir, paths.RuntimeDir, err)
+		return nil, nil, fmt.Errorf("opening staged release dir %s beneath %s: %w", relSubdir, paths.RuntimeDir, err)
 	}
 	defer stagedDir.Close()
 
 	manifestBytes, err := stagedDir.readRegular(release.ManifestAsset, maxManifestBytes)
 	if err != nil {
-		return nil, fmt.Errorf("reading %s in %s: %w", release.ManifestAsset, relSubdir, err)
+		return nil, nil, fmt.Errorf("reading %s in %s: %w", release.ManifestAsset, relSubdir, err)
 	}
 	manifest, err := release.ParseManifest(manifestBytes)
 	if err != nil {
-		return nil, fmt.Errorf("parsing %s in %s: %w", release.ManifestAsset, relSubdir, err)
+		return nil, nil, fmt.Errorf("parsing %s in %s: %w", release.ManifestAsset, relSubdir, err)
 	}
 	ver := manifest.Version
 	if expectedVersion != "" && ver != expectedVersion {
-		return nil, fmt.Errorf("claimed %s declares version %s, but request asked for %s", release.ManifestAsset, ver, expectedVersion)
+		return nil, nil, fmt.Errorf("claimed %s declares version %s, but request asked for %s", release.ManifestAsset, ver, expectedVersion)
 	}
 
 	sumsBytes, err := stagedDir.readRegular("SHA256SUMS", maxSumsBytes)
 	if err != nil {
-		return nil, fmt.Errorf("reading SHA256SUMS in %s: %w", relSubdir, err)
+		return nil, nil, fmt.Errorf("reading SHA256SUMS in %s: %w", relSubdir, err)
 	}
 
 	imageUnsigned, err := hasUnsignedMarker(paths.SeedDir)
 	if err != nil {
-		return nil, fmt.Errorf("checking image UNSIGNED marker: %w", err)
+		return nil, nil, fmt.Errorf("checking image UNSIGNED marker: %w", err)
 	}
 	_, relUnsigned, err := stagedDir.readOptionalRegular("UNSIGNED", 4<<10)
 	if err != nil {
-		return nil, fmt.Errorf("checking UNSIGNED marker in %s: %w", relSubdir, err)
+		return nil, nil, fmt.Errorf("checking UNSIGNED marker in %s: %w", relSubdir, err)
 	}
 	if relUnsigned && !imageUnsigned {
-		return nil, fmt.Errorf("staged release %s is unsigned, but this image is signed; refusing unsigned release", ver)
+		return nil, nil, fmt.Errorf("staged release %s is unsigned, but this image is signed; refusing unsigned release", ver)
 	}
 
 	var (
 		sums             release.Sums
 		bundleBytes      []byte
 		trustedRootBytes []byte
+		trustRec         *TrustUpdateRecord
 		signed           bool
 	)
+	// Release trust admission (ADR-0076 Decision 10): route both claimed and
+	// dev-op admission through admitTrustForRelease so trust/state.json is
+	// always authoritative once populated and corrupt/expired trust/ fails
+	// closed without falling back to a planted or built-in root.
+	trBytes, trec, terr := admitTrustForRelease(paths, stagedDir, relSubdir, opID, reqID, imageUnsigned, relUnsigned, allowStagedTrustedRoot, now, crashFn)
+	trustRec = trec
+	if terr != nil {
+		return nil, trustRec, terr
+	}
+	trustedRootBytes = trBytes
+
 	if relUnsigned {
 		_, bundlePresent, berr := stagedDir.readOptionalRegular("SHA256SUMS.sigstore.json", maxBundleBytes)
 		if berr != nil {
-			return nil, fmt.Errorf("checking SHA256SUMS.sigstore.json in %s: %w", relSubdir, berr)
+			return nil, trustRec, fmt.Errorf("checking SHA256SUMS.sigstore.json in %s: %w", relSubdir, berr)
 		}
 		if bundlePresent {
-			return nil, fmt.Errorf("inconsistent release %s: both UNSIGNED marker and SHA256SUMS.sigstore.json are present", ver)
+			return nil, trustRec, fmt.Errorf("inconsistent release %s: both UNSIGNED marker and SHA256SUMS.sigstore.json are present", ver)
 		}
 		sums, err = release.ParseSumsWithRole(release.RoleRelease, ver, sumsBytes)
 		if err != nil {
-			return nil, fmt.Errorf("parsing SHA256SUMS in %s: %w", relSubdir, err)
+			return nil, trustRec, fmt.Errorf("parsing SHA256SUMS in %s: %w", relSubdir, err)
 		}
 		signed = false
 	} else {
 		bundleBytes, err = stagedDir.readRegular("SHA256SUMS.sigstore.json", maxBundleBytes)
 		if err != nil {
-			return nil, fmt.Errorf("missing or unreadable signature bundle in %s: %w", relSubdir, err)
-		}
-		if allowStagedTrustedRoot {
-			trBytes, trPresent, trErr := stagedDir.readOptionalRegular("trusted_root.json", maxTrustedRootBytes)
-			if trErr != nil {
-				return nil, fmt.Errorf("reading trusted_root.json in %s: %w", relSubdir, trErr)
-			}
-			if trPresent {
-				trustedRootBytes = trBytes
-			}
-		}
-		if len(trustedRootBytes) == 0 {
-			trustedRootBytes, err = loadAdmissionTrustedRoot(paths)
-			if err != nil {
-				return nil, fmt.Errorf("loading Sigstore trusted root: %w", err)
-			}
+			return nil, trustRec, fmt.Errorf("missing or unreadable signature bundle in %s: %w", relSubdir, err)
 		}
 		tr, err := root.NewTrustedRootFromJSON(trustedRootBytes)
 		if err != nil {
-			return nil, fmt.Errorf("parsing trusted root: %w", err)
+			return nil, trustRec, fmt.Errorf("parsing trusted root: %w", err)
 		}
 		v, err := release.NewVerifier(tr)
 		if err != nil {
-			return nil, fmt.Errorf("initializing verifier: %w", err)
+			return nil, trustRec, fmt.Errorf("initializing verifier: %w", err)
 		}
 		sums, err = v.VerifySumsWithRole(release.RoleRelease, ver, sumsBytes, bundleBytes)
 		if err != nil {
-			return nil, fmt.Errorf("verifying release %s signature: %w", ver, err)
+			return nil, trustRec, fmt.Errorf("verifying release %s signature: %w", ver, err)
 		}
 		signed = true
 	}
 
 	if err := sums.Check(release.ManifestAsset, bytes.NewReader(manifestBytes)); err != nil {
-		return nil, fmt.Errorf("release %s %s: %w", ver, release.ManifestAsset, err)
+		return nil, trustRec, fmt.Errorf("release %s %s: %w", ver, release.ManifestAsset, err)
 	}
 
 	var (
@@ -1424,7 +1415,7 @@ func verifyStagedReleaseDirWithOpts(paths Paths, relDir, targetBinary, expectedV
 		}
 		if err != nil {
 			closeFiles()
-			return nil, fmt.Errorf("opening %s in %s: %w", bin, relSubdir, err)
+			return nil, trustRec, fmt.Errorf("opening %s in %s: %w", bin, relSubdir, err)
 		}
 		if fi, serr := f.Stat(); serr == nil && fi.Size() > 0 {
 			totalBytes += fi.Size()
@@ -1433,12 +1424,12 @@ func verifyStagedReleaseDirWithOpts(paths Paths, relDir, targetBinary, expectedV
 		if err != nil {
 			_ = f.Close()
 			closeFiles()
-			return nil, fmt.Errorf("release %s %s (%s): %w", ver, bin, entry, err)
+			return nil, trustRec, fmt.Errorf("release %s %s (%s): %w", ver, bin, entry, err)
 		}
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
 			_ = f.Close()
 			closeFiles()
-			return nil, fmt.Errorf("rewinding %s in %s: %w", bin, relSubdir, err)
+			return nil, trustRec, fmt.Errorf("rewinding %s in %s: %w", bin, relSubdir, err)
 		}
 		if bin == "varlatchd" {
 			bins.Varlatchd = digest
@@ -1460,6 +1451,7 @@ func verifyStagedReleaseDirWithOpts(paths Paths, relDir, targetBinary, expectedV
 		signed:           signed,
 		manifest:         manifest,
 		manifestBytes:    manifestBytes,
+		minimumLauncher:  derefString(manifest.MinimumLauncher),
 		totalBytes:       totalBytes,
 		binaries:         bins,
 		sumsRole:         release.RoleRelease,
@@ -1474,7 +1466,7 @@ func verifyStagedReleaseDirWithOpts(paths Paths, relDir, targetBinary, expectedV
 	if len(trustedRootBytes) > 0 {
 		out.trustedRootSHA256 = sha256Hex(trustedRootBytes)
 	}
-	return out, nil
+	return out, trustRec, nil
 }
 
 // cloneRecord returns a deep copy of rec so failed durable writes never leave

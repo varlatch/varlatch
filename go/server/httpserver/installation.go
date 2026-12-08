@@ -107,10 +107,17 @@ func (o *operations) upgradePreflight(ctx context.Context, check *release.Releas
 			if p := v.Previous; p != nil {
 				previous = jsvalue.Object{{Key: "version", Value: p.Version}, {Key: "schemaVersion", Value: p.SchemaVersion}}
 			}
-			verified = jsvalue.Object{
+			verifiedObj := jsvalue.Object{
 				{Key: "schemaVersion", Value: v.SchemaVersion}, {Key: "compatibleFrom", Value: v.CompatibleFrom}, {Key: "rollbackSafe", Value: v.RollbackSafe},
 				{Key: "previous", Value: previous}, {Key: "endsRollbackWindow", Value: v.EndsRollbackWindow}, {Key: "image", Value: v.Image},
 			}
+			if v.SecurityFloor != nil {
+				verifiedObj = append(verifiedObj, jsvalue.Member{Key: "securityFloor", Value: *v.SecurityFloor})
+			}
+			if v.MinimumLauncher != nil {
+				verifiedObj = append(verifiedObj, jsvalue.Member{Key: "minimumLauncher", Value: *v.MinimumLauncher})
+			}
+			verified = verifiedObj
 		}
 		target = jsvalue.Object{{Key: "version", Value: t.Version}, {Key: "checkedAt", Value: t.CheckedAt}, {Key: "failed", Value: failed}, {Key: "verified", Value: verified}}
 	}
@@ -131,6 +138,9 @@ func (o *operations) upgradePreflight(ctx context.Context, check *release.Releas
 	out := jsvalue.Object{
 		{Key: "deployment", Value: string(host.Deployment)}, {Key: "schemaVersion", Value: host.Schema},
 		{Key: "target", Value: target}, {Key: "rollbackSafe", Value: safe}, {Key: "preflight", Value: lines},
+	}
+	if host.OutboundGitHubRefused {
+		out = append(out, jsvalue.Member{Key: "outboundGitHubDenied", Value: true})
 	}
 	if host.Deployment == upgradecheck.Image {
 		mode := "pinned"
@@ -163,6 +173,22 @@ func (o *operations) upgradePreflight(ctx context.Context, check *release.Releas
 				{Key: "undone", Value: undone},
 				{Key: "trust", Value: orNil(la.Trust)},
 				{Key: "warnings", Value: warnings},
+			}
+			if la.Arch != "" {
+				launcherObj = append(launcherObj, jsvalue.Member{Key: "arch", Value: la.Arch})
+			}
+			if la.TrustSource != "" {
+				var ver any
+				if la.TrustVersion > 0 {
+					ver = la.TrustVersion
+				}
+				trustObj := jsvalue.Object{
+					{Key: "source", Value: la.TrustSource},
+					{Key: "version", Value: ver},
+					{Key: "expiresAt", Value: orNil(la.TrustExpiresAt)},
+					{Key: "detail", Value: orNil(la.Trust)},
+				}
+				launcherObj = append(launcherObj, jsvalue.Member{Key: "trustState", Value: trustObj})
 			}
 			if la.AcceptVersion != "" {
 				acceptObj := jsvalue.Object{

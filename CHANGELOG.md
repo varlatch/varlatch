@@ -17,19 +17,27 @@ fixes.
   refusal details). Upgrade requests add `kind` (`upgrade` or `rollback`),
   the `awaiting-approval` state for the second passkey approval of an
   irreversible container upgrade, `POST /v1/installation/upgrade-request/{upgradeRequest}/confirm`,
+  `POST /v1/installation/upgrade-request/upload` (offline `--from-dir`
+  release upload into a launcher-managed container),
   and optional fields `launcherPhase`, `reasonDetail`, `snapshotArchiveId`,
   `snapshotSha256`, `snapshotPath`, `operationId`, `class`,
   `irreversibleReasons`, `fromDigest`, `toDigest`, `approvalDeadline`, and
   `warning`; `version` is no longer required when `kind` is `rollback`.
+  `GET /v1/installation/release` also adds optional `launcher.arch`,
+  `launcher.trustState` (TUF root version and expiry or built-in root),
+  `outboundGitHubDenied`, and format-3 `target.verified.securityFloor` and
+  `target.verified.minimumLauncher`.
   Clients that switch on preflight ids or upgrade request states should
   treat unknown values gracefully.
 
 ### CLI
 
-- `varlatch upgrade --remote [<version>] [--rollback]` upgrades a
+- `varlatch upgrade --remote [--from-dir <dir>] [<version>] [--rollback]` upgrades a
   container managed by the launcher from a machine signed in to the
   installation: it files the request, prints the approval link for a
   passkey approval (a phone works), and follows the upgrade to its result.
+  `--from-dir <dir>` uploads release files (and optional Sigstore TUF
+  metadata under `tuf/`) offline for installations without GitHub access.
   Irreversible upgrades require `VARLATCH_RELEASES_ACCEPT=<version>` on the
   container (single-use) and a second passkey approval after the pre-flight
   backup succeeds, before Varlatch stops. `--rollback` steps back to the

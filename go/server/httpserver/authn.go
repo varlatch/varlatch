@@ -301,6 +301,7 @@ var noStore = map[string]bool{
 	// The web upgrade's request (ADR-0065 phase 2).
 	"GET /v1/installation/upgrade-request":                           true,
 	"POST /v1/installation/upgrade-request":                          true,
+	"POST /v1/installation/upgrade-request/upload":                   true,
 	"POST /v1/installation/upgrade-request/{upgradeRequest}/cancel":  true,
 	"POST /v1/installation/upgrade-request/{upgradeRequest}/confirm": true,
 }

@@ -648,4 +648,59 @@ describe("container launcher Release tab states (ADR-0076)", () => {
     expect(one("web-upgrade-outcome")).toContain("arc_snap_42");
     expect(all("web-upgrade-button")).toHaveLength(0);
   });
+
+  it("L5: displays launcher TUF root version and expiry or built-in root, minimumLauncher image update callout, and offline --from-dir guidance", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+
+    // Built-in root by default
+    await showTab(managedRelease());
+    expect(one("release-launcher-trust")).toContain("built-in root");
+
+    await act(async () => root?.unmount());
+
+    // TUF root v15 + minimumLauncher > running launcher + outboundGitHubDenied
+    const base = managedRelease({
+      lines: MANAGED_IDS.map((i) =>
+        i === "launcher"
+          ? {
+              id: "launcher",
+              status: "fail" as const,
+              title: "The container launcher is ready in managed mode",
+              detail: "Mode managed (release 0.52.0 requires launcher 0.52.0 or newer (running 0.51.0)); trust TUF root v15.",
+              remedy: "update the image to 0.52.0 (ghcr.io/varlatch/varlatchd:0.52.0@sha256:" + "a".repeat(64) + ")",
+            }
+          : pass(i),
+      ),
+    });
+    const l5Release: InstallationRelease = {
+      ...base,
+      outboundGitHubDenied: true,
+      launcher: {
+        ...base.launcher!,
+        version: "0.51.0",
+        trust: "TUF root v15, expires 2027-06-01T00:00:00Z",
+        trustState: {
+          source: "tuf",
+          version: 15,
+          expiresAt: "2027-06-01T00:00:00Z",
+          detail: "TUF root v15, expires 2027-06-01T00:00:00Z",
+        },
+      },
+      target: {
+        ...base.target!,
+        verified: {
+          ...base.target!.verified!,
+          minimumLauncher: "0.52.0",
+          securityFloor: "0.52.0",
+          image: "ghcr.io/varlatch/varlatchd:0.52.0@sha256:" + "a".repeat(64),
+        },
+      },
+    };
+    await showTab(l5Release);
+    expect(one("release-launcher-trust")).toContain("TUF root v15");
+    expect(one("release-minimum-launcher")).toContain("Update the container image");
+    expect(one("release-minimum-launcher")).toContain("VARLATCH_VARLATCHD_DIGEST=sha256:" + "a".repeat(64));
+    expect(one("release-offline-upload")).toContain("--from-dir");
+    expect(all("web-upgrade-button")).toHaveLength(0);
+  });
 });

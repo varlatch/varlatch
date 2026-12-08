@@ -85,6 +85,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/installation/upgrade-request/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Installation Admin only, upload release files offline for a container upgrade
+         * @description Stages release files (SHA256SUMS, SHA256SUMS.sigstore.json, release.json, varlatchd and varlatch Linux binaries, and optional TUF metadata under `tuf/`) from a local directory (`varlatch upgrade --remote --from-dir`) into a launcher-managed container without GitHub access (ADR-0076 Decision 9). Same authorization as POST /installation/upgrade-request: human Installation Admin on a dashboard session or CLI credential with a trusted passkey approval bound to `version`, `requestId`, and `sumsSha256`. Call once without `Varlatch-Approval` and with an empty body to receive `STEP_UP_REQUIRED`, then upload the `multipart/form-data` body with `Varlatch-Approval`. Requires capability `installation.upgrade`.
+         */
+        post: operations["uploadInstallationUpgradeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/installation/upgrade-request/{upgradeRequest}/cancel": {
         parameters: {
             query?: never;
@@ -3239,12 +3259,21 @@ export interface components {
             launcher?: null | {
                 mode: components["schemas"]["LauncherMode"];
                 version: string;
+                arch?: string | null;
                 signed: boolean;
                 current: string | null;
                 previous: string | null;
                 floor: string | null;
                 undone: string[];
                 trust: string | null;
+                /** @description Structured Sigstore trust state (built-in root or TUF root version and expiry) reported by the launcher (ADR-0076 Decisions 10 & 11). */
+                trustState?: null | {
+                    source: string;
+                    version?: number | null;
+                    /** Format: date-time */
+                    expiresAt?: string | null;
+                    detail?: string | null;
+                };
                 warnings: string[];
                 /** @description Whether VARLATCH_RELEASES_ACCEPT is configured in the launcher environment and whether it was already consumed (ADR-0076 Decision 4 Option A). */
                 accept?: null | {
@@ -3267,6 +3296,8 @@ export interface components {
             };
             /** @description This server's database schema version. */
             schemaVersion?: number;
+            /** @description True when varlatchd's outbound policy refused a GitHub release check or download; offline `--from-dir` upload or deploying a newer image is the guided path. */
+            outboundGitHubDenied?: boolean;
             /** @description What the host's check verified of the newer release (its signed SHA256SUMS, release.json and varlatchd-image.txt), or why it could not; null when no newer release is known or the check recorded no verification of it. Display state: an upgrade verifies the release again. */
             target?: null | components["schemas"]["ReleaseTarget"];
             /** @description Whether the target is rollback-safe for this release, as `varlatch upgrade` judges it: it declares itself rollback-safe, checked against exactly this release, and its compatibleFrom is at or below this server's schema. Null until the target is verified. */
@@ -3296,6 +3327,10 @@ export interface components {
                     schemaVersion: number;
                 };
                 endsRollbackWindow: boolean;
+                /** @description Format-3 manifest security floor version, when declared. */
+                securityFloor?: string | null;
+                /** @description Format-3 manifest minimum container launcher version, when declared. */
+                minimumLauncher?: string | null;
                 /** @description The release's container image, by its tag and index digest. */
                 image: string;
             };
@@ -6124,6 +6159,42 @@ export interface operations {
         };
         responses: {
             /** @description Filed; the host takes it */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequestState"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    uploadInstallationUpgradeRequest: {
+        parameters: {
+            query: {
+                version: string;
+                requestId: string;
+                sumsSha256: string;
+            };
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "multipart/form-data": {
+                    [key: string]: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Uploaded and filed; the launcher verifies offline */
             201: {
                 headers: {
                     [name: string]: unknown;

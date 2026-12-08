@@ -185,19 +185,101 @@ func TestEndsRollbackWindow(t *testing.T) {
 func TestParseManifestRefuses(t *testing.T) {
 	const tail = `, "reversibleTo": "0.23.1", "endsRollbackWindow": false}`
 	for _, c := range []struct{ name, json, want string }{
-		{"a later format", `{"manifestVersion": 3, "version": "0.50.0", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null` + tail, "not of manifest format 1 or 2"},
-		{"no format", `{"version": "0.50.0", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null` + tail, "not of manifest format 1 or 2"},
+		{"a later format", `{"manifestVersion": 4, "version": "0.50.0", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null` + tail, "not of manifest format 1, 2 or 3"},
+		{"no format", `{"version": "0.50.0", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null` + tail, "not of manifest format 1, 2 or 3"},
 		{"no version", `{"manifestVersion": 2, "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null` + tail, `no "version"`},
 		{"a bad version", `{"manifestVersion": 2, "version": "0.50", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null` + tail, `"0.50" is not a release version`},
 		{"itself as previous", `{"manifestVersion": 2, "version": "0.50.1", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": true, "previous": {"version": "0.50.1", "schemaVersion": 1}` + tail, "the previous release is this one"},
 		{"an unknown key", `{"manifestVersion": 2, "version": "0.50.0", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null, "images": {}` + tail, `unknown key "images"`},
+		{"format 2 with securityFloor", `{"manifestVersion": 2, "version": "0.61.0", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null, "securityFloor": "0.61.0"` + tail, `unknown key "securityFloor"`},
+		{"format 2 with minimumLauncher", `{"manifestVersion": 2, "version": "0.61.0", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null, "minimumLauncher": "0.1.0"` + tail, `unknown key "minimumLauncher"`},
 		{"format 2 without the window", `{"manifestVersion": 2, "version": "0.50.0", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null}`, `no "reversibleTo"`},
 		{"format 2 declaring neither", `{"manifestVersion": 2, "version": "0.50.0", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null, "reversibleTo": null, "endsRollbackWindow": false}`, "neither reversibleTo nor endsRollbackWindow"},
 		{"a broken rule", `{"manifestVersion": 2, "version": "0.50.1", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": {"version": "0.50.0", "schemaVersion": 1}` + tail, "not rollbackSafe, but compatibleFrom 1"},
+		{"format 3 missing securityFloor", `{"manifestVersion": 3, "version": "0.61.0", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null, "reversibleTo": null, "endsRollbackWindow": true, "minimumLauncher": null}`, `no "securityFloor"`},
+		{"format 3 missing minimumLauncher", `{"manifestVersion": 3, "version": "0.61.0", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null, "reversibleTo": null, "endsRollbackWindow": true, "securityFloor": null}`, `no "minimumLauncher"`},
+		{"format 3 securityFloor above version", `{"manifestVersion": 3, "version": "0.61.0", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null, "reversibleTo": null, "endsRollbackWindow": true, "securityFloor": "0.62.0", "minimumLauncher": null}`, "securityFloor 0.62.0 is above version 0.61.0"},
+		{"format 3 bad securityFloor", `{"manifestVersion": 3, "version": "0.61.0", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null, "reversibleTo": null, "endsRollbackWindow": true, "securityFloor": "v0.61.0", "minimumLauncher": null}`, `securityFloor "v0.61.0" is not a release version`},
+		{"format 3 bad minimumLauncher", `{"manifestVersion": 3, "version": "0.61.0", "schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": false, "previous": null, "reversibleTo": null, "endsRollbackWindow": true, "securityFloor": null, "minimumLauncher": "bad"}`, `minimumLauncher "bad" is not a valid launcher version`},
 		{"not JSON", `release`, "invalid character"},
 	} {
 		if _, err := ParseManifest([]byte(c.json)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", c.name, err)
 		}
+	}
+}
+
+func TestManifestV3RoundTrip(t *testing.T) {
+	sf := "0.61.0"
+	ml := "0.2.0"
+	d := decl(2, 1, true, &Previous{"0.60.0", 1})
+	d.ReversibleTo = nil
+	d.EndsRollbackWindow = true
+	d.SecurityFloor = &sf
+	d.MinimumLauncher = &ml
+
+	// NewManifest keeps writing format 2 and refuses format-3 fields.
+	if _, err := NewManifest("0.61.0", d); err == nil || !strings.Contains(err.Error(), "format 2 does not support") {
+		t.Fatalf("NewManifest with format-3 fields: %v", err)
+	}
+
+	m, err := NewManifestV3("0.61.0", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := m.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{
+  "manifestVersion": 3,
+  "version": "0.61.0",
+  "schemaVersion": 2,
+  "compatibleFrom": 1,
+  "rollbackSafe": true,
+  "previous": {
+    "version": "0.60.0",
+    "schemaVersion": 1
+  },
+  "reversibleTo": null,
+  "endsRollbackWindow": true,
+  "securityFloor": "0.61.0",
+  "minimumLauncher": "0.2.0"
+}
+`
+	if string(b) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", b, want)
+	}
+	back, err := ParseManifest(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.ManifestVersion != 3 || back.SecurityFloor == nil || *back.SecurityFloor != sf || back.MinimumLauncher == nil || *back.MinimumLauncher != ml {
+		t.Fatalf("round-trip mismatch: %+v", back)
+	}
+
+	// Format 3 with nulls for both new fields.
+	dNull := d
+	dNull.SecurityFloor = nil
+	dNull.MinimumLauncher = nil
+	mNull, err := NewManifestV3("0.61.0", dNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bNull, err := mNull.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(bNull), `"securityFloor": null`) || !strings.Contains(string(bNull), `"minimumLauncher": null`) {
+		t.Fatalf("expected explicit nulls in format 3: %s", bNull)
+	}
+	if _, err := ParseManifest(bNull); err != nil {
+		t.Fatalf("parse null format 3: %v", err)
+	}
+
+	// Declaration parsing accepts optional securityFloor and minimumLauncher.
+	pd, err := ParseDeclaration([]byte(`{"schemaVersion": 2, "compatibleFrom": 1, "rollbackSafe": true, "previous": {"version": "0.60.0", "schemaVersion": 1}, "reversibleTo": null, "endsRollbackWindow": true, "securityFloor": "0.61.0", "minimumLauncher": "0.2.0"}`))
+	if err != nil || pd.SecurityFloor == nil || *pd.SecurityFloor != "0.61.0" || pd.MinimumLauncher == nil || *pd.MinimumLauncher != "0.2.0" {
+		t.Fatalf("ParseDeclaration with format-3 fields: %+v, %v", pd, err)
 	}
 }

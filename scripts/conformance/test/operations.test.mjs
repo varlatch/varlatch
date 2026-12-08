@@ -232,8 +232,8 @@ test("expect/go-binary.json lacks every operation but the ones the Go server has
     "listEntryLinks", "createEntryLink", "getEntryLink", "cancelEntryLink", "lookupEntryLink", "submitEntryLink",
     // ADR-0065 phase 2: upgrades asked for in the web app, which only the Go server has.
     "getInstallationUpgradeRequest", "requestInstallationUpgrade", "cancelInstallationUpgradeRequest",
-    // ADR-0076 L4: the second approval of an irreversible container upgrade.
-    "confirmInstallationUpgradeRequest",
+    // ADR-0076 L4/L5: second approval of an irreversible container upgrade and offline upload.
+    "confirmInstallationUpgradeRequest", "uploadInstallationUpgradeRequest",
     // ADR-0068: per-project caller permissions, which only the Go server has.
     "myProjectPermissions",
     // Moving an app in: the plan, the handover, Undo and discarding, which

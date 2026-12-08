@@ -6195,6 +6195,7 @@ type InstallationRelease struct {
 			Valid       bool                         `json:"valid"`
 			Version     string                       `json:"version"`
 		}] `json:"accept,omitempty"`
+		Arch    nullable.Nullable[string] `json:"arch,omitempty"`
 		Current nullable.Nullable[string] `json:"current"`
 		Floor   nullable.Nullable[string] `json:"floor"`
 
@@ -6210,11 +6211,19 @@ type InstallationRelease struct {
 			Path        string                                                              `json:"path"`
 			Sha256      string                                                              `json:"sha256"`
 		}] `json:"previousSnapshot,omitempty"`
-		Signed   bool                      `json:"signed"`
-		Trust    nullable.Nullable[string] `json:"trust"`
-		Undone   []string                  `json:"undone"`
-		Version  string                    `json:"version"`
-		Warnings []string                  `json:"warnings"`
+		Signed bool                      `json:"signed"`
+		Trust  nullable.Nullable[string] `json:"trust"`
+
+		// TrustState Structured Sigstore trust state (built-in root or TUF root version and expiry) reported by the launcher (ADR-0076 Decisions 10 & 11).
+		TrustState nullable.Nullable[struct {
+			Detail    nullable.Nullable[string]    `json:"detail,omitempty"`
+			ExpiresAt nullable.Nullable[time.Time] `json:"expiresAt,omitempty"`
+			Source    string                       `json:"source"`
+			Version   nullable.Nullable[int]       `json:"version,omitempty"`
+		}] `json:"trustState,omitempty"`
+		Undone   []string `json:"undone"`
+		Version  string   `json:"version"`
+		Warnings []string `json:"warnings"`
 	}] `json:"launcher,omitempty"`
 
 	// LauncherMode Container launcher release mode (ADR-0076): managed when running under the launcher in managed mode with a usable record over the private channel, pinned otherwise.
@@ -6222,6 +6231,9 @@ type InstallationRelease struct {
 
 	// Newer Whether the last successful check found a release newer than `running`; null without one. A check's age does not expire true.
 	Newer nullable.Nullable[bool] `json:"newer"`
+
+	// OutboundGitHubDenied True when varlatchd's outbound policy refused a GitHub release check or download; offline `--from-dir` upload or deploying a newer image is the guided path.
+	OutboundGitHubDenied *bool `json:"outboundGitHubDenied,omitempty"`
 
 	// Preflight The upgrade's pre-flight checklist for the newer release, in order; null when no newer release is known.
 	Preflight nullable.Nullable[[]UpgradePreflightLine] `json:"preflight,omitempty"`
@@ -7244,6 +7256,9 @@ type ReleaseTarget struct {
 		// Image The release's container image, by its tag and index digest.
 		Image string `json:"image"`
 
+		// MinimumLauncher Format-3 manifest minimum container launcher version, when declared.
+		MinimumLauncher nullable.Nullable[string] `json:"minimumLauncher,omitempty"`
+
 		// Previous The release the declaration was checked against.
 		Previous nullable.Nullable[struct {
 			SchemaVersion int    `json:"schemaVersion"`
@@ -7253,6 +7268,9 @@ type ReleaseTarget struct {
 		// RollbackSafe The release's own declaration, checked against `previous` only.
 		RollbackSafe  bool `json:"rollbackSafe"`
 		SchemaVersion int  `json:"schemaVersion"`
+
+		// SecurityFloor Format-3 manifest security floor version, when declared.
+		SecurityFloor nullable.Nullable[string] `json:"securityFloor,omitempty"`
 	}] `json:"verified"`
 	Version string `json:"version"`
 }
@@ -8457,6 +8475,19 @@ type RequestInstallationUpgradeParams struct {
 
 // RequestInstallationUpgradeJSONBodyKind defines parameters for RequestInstallationUpgrade.
 type RequestInstallationUpgradeJSONBodyKind string
+
+// UploadInstallationUpgradeRequestMultipartBody defines parameters for UploadInstallationUpgradeRequest.
+type UploadInstallationUpgradeRequestMultipartBody map[string]openapi_types.File
+
+// UploadInstallationUpgradeRequestParams defines parameters for UploadInstallationUpgradeRequest.
+type UploadInstallationUpgradeRequestParams struct {
+	Version    string `form:"version" json:"version"`
+	RequestId  string `form:"requestId" json:"requestId"`
+	SumsSha256 string `form:"sumsSha256" json:"sumsSha256"`
+
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
+}
 
 // ConfirmInstallationUpgradeRequestParams defines parameters for ConfirmInstallationUpgradeRequest.
 type ConfirmInstallationUpgradeRequestParams struct {
@@ -9665,6 +9696,9 @@ type ChangeRemoteRenewalSettingsJSONRequestBody ChangeRemoteRenewalSettingsJSONB
 
 // RequestInstallationUpgradeJSONRequestBody defines body for RequestInstallationUpgrade for application/json ContentType.
 type RequestInstallationUpgradeJSONRequestBody RequestInstallationUpgradeJSONBody
+
+// UploadInstallationUpgradeRequestMultipartRequestBody defines body for UploadInstallationUpgradeRequest for multipart/form-data ContentType.
+type UploadInstallationUpgradeRequestMultipartRequestBody UploadInstallationUpgradeRequestMultipartBody
 
 // ApproveApprovalJSONRequestBody defines body for ApproveApproval for application/json ContentType.
 type ApproveApprovalJSONRequestBody ApproveApprovalJSONBody

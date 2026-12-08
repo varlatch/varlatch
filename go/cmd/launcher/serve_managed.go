@@ -55,6 +55,7 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 		Healthy:         false,
 		State:           initialState,
 		LauncherVersion: paths.LauncherVersion,
+		Arch:            paths.Arch,
 		Mode:            dec.mode,
 		Signed:          signed,
 		Unsigned:        !signed,
@@ -73,6 +74,7 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 	}
 	if rec != nil {
 		initialHealth.LastOperation = summarizeLastOperation(rec.LastOperation)
+		initialHealth.LastTrustUpdate = summarizeTrustUpdate(rec.LastTrustUpdate)
 	}
 
 	hs, err := startHealthServer(paths, initialHealth, dataDir)

@@ -20,13 +20,16 @@ import {
   deploymentLabel,
   hasFailingBackupLine,
   isManagedContainer,
+  isOutboundGitHubBlocked,
   isPinnedContainer,
   lastFailure,
   launcherAccepts,
+  launcherTrustLabel,
   preflightDocs,
   preflightTone,
   releaseSummary,
   reportedDeployment,
+  requiresNewerLauncher,
   rollbackSentence,
   upgradeGuide,
   type UpgradeGuide,
@@ -108,11 +111,29 @@ export function ReleaseReport({ release, now, oneClick }: { release: Installatio
           </dd>
           <dt className="text-muted">Checked in</dt>
           <dd className="font-mono text-[13px]" data-testid="release-repo">{repo}</dd>
+          {release.launcher && (
+            <>
+              <dt className="text-muted">Trust root</dt>
+              <dd
+                className="font-mono text-[13px]"
+                data-testid="release-launcher-trust"
+                title={release.launcher.trustState?.expiresAt ? formatDateTime(release.launcher.trustState.expiresAt) : undefined}
+              >
+                {launcherTrustLabel(release)}
+              </dd>
+            </>
+          )}
         </dl>
         {failure && (
           <Callout tone="warn" icon={<TriangleAlert size={17} />} className="mx-5 mb-4" data-testid="release-failure">
             {failure}
             {latest ? " The result above is from the last check that succeeded." : ""}
+          </Callout>
+        )}
+        {isOutboundGitHubBlocked(release) && (
+          <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Offline or outbound-restricted container" className="mx-5 mb-4" data-testid="release-offline-upload">
+            This container cannot reach GitHub under the current network or outbound policy. Download a release on another machine and upload it offline
+            with <code className="font-mono text-xs">varlatch upgrade --remote --from-dir &lt;dir&gt;</code>, or deploy a newer container image by digest.
           </Callout>
         )}
       </SectionCard>
@@ -227,6 +248,7 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
   const guide = upgradeGuide(release, deployment);
   const managed = isManagedContainer(release);
   const noDest = managed && hasFailingBackupLine(release);
+  const minLauncher = requiresNewerLauncher(release);
   const irreversible = managed && release.rollbackSafe === false;
   const acceptMatched = irreversible && launcherAccepts(release, latest.version);
   const acceptUsed =
@@ -252,6 +274,25 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
           </span>
         </div>
         {release.preflight && <Preflight lines={release.preflight} />}
+        {minLauncher && (
+          <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Update the container image" data-testid="release-minimum-launcher">
+            <p>
+              Release <span className="font-mono">{latest.version}</span> requires launcher{" "}
+              <span className="font-mono">{minLauncher.required}</span> or newer (running{" "}
+              <span className="font-mono">{minLauncher.running}</span>). Update the image by digest instead of upgrading in place.
+            </p>
+            {minLauncher.image && (
+              <CodeBlock
+                lines={[
+                  minLauncher.image,
+                  ...(minLauncher.image.includes("@sha256:")
+                    ? [`VARLATCH_VARLATCHD_DIGEST=${minLauncher.image.slice(minLauncher.image.indexOf("@") + 1)}`]
+                    : []),
+                ]}
+              />
+            )}
+          </Callout>
+        )}
         {irreversible && !acceptMatched && (
           <Callout
             tone="warn"

@@ -18,10 +18,16 @@ const ManifestAsset = "release.json"
 // ManifestVersion is the manifest format this package writes. Format 2
 // adds what a release declares about the migration's rollback window
 // (reversibleTo, endsRollbackWindow; internal docs/design/go-step7.md
-// decision 17). Format 1 (0.50.0-rc.1 and rc.2, before any migration
-// existed) is still read, as declaring nothing about the window. A
-// manifest of a later format is refused: a newer CLI reads it.
+// decision 17). Format 3 (ADR-0076 Decision 8, L5) adds securityFloor and
+// minimumLauncher; this release reads format 3 while still writing format 2
+// so existing readers can upgrade before a future release switches to format 3.
+// Format 1 (0.50.0-rc.1 and rc.2, before any migration existed) is still read,
+// as declaring nothing about the window. A manifest of a later format is
+// refused: a newer CLI reads it.
 const ManifestVersion = 2
+
+// MaxManifestVersion is the highest manifest format this reader accepts.
+const MaxManifestVersion = 3
 
 // LastTypeScriptRelease is the TypeScript release a migration starts from,
 // and the only one a reverse migration returns to (ADR-0059 Decision 9 and
@@ -53,6 +59,10 @@ type Declaration struct {
 	Previous           *Previous `json:"previous"`
 	ReversibleTo       *string   `json:"reversibleTo"`
 	EndsRollbackWindow bool      `json:"endsRollbackWindow"`
+	// Format 3 (ADR-0076 Decision 8): optional in go/release/release.json and
+	// required (as version string or null) in a format-3 release.json manifest.
+	SecurityFloor   *string `json:"securityFloor,omitempty"`
+	MinimumLauncher *string `json:"minimumLauncher,omitempty"`
 }
 
 // DeclaredFor is whether the declaration says its release is rollback-safe
@@ -87,7 +97,7 @@ type Manifest struct {
 	Declaration
 }
 
-// manifestJSON fixes the key order of the asset.
+// manifestJSON fixes the key order of the format-2 asset.
 type manifestJSON struct {
 	ManifestVersion    int       `json:"manifestVersion"`
 	Version            string    `json:"version"`
@@ -97,6 +107,20 @@ type manifestJSON struct {
 	Previous           *Previous `json:"previous"`
 	ReversibleTo       *string   `json:"reversibleTo"`
 	EndsRollbackWindow bool      `json:"endsRollbackWindow"`
+}
+
+// manifestV3JSON fixes the key order of the format-3 asset (ADR-0076 Decision 8).
+type manifestV3JSON struct {
+	ManifestVersion    int       `json:"manifestVersion"`
+	Version            string    `json:"version"`
+	SchemaVersion      int64     `json:"schemaVersion"`
+	CompatibleFrom     int64     `json:"compatibleFrom"`
+	RollbackSafe       bool      `json:"rollbackSafe"`
+	Previous           *Previous `json:"previous"`
+	ReversibleTo       *string   `json:"reversibleTo"`
+	EndsRollbackWindow bool      `json:"endsRollbackWindow"`
+	SecurityFloor      *string   `json:"securityFloor"`
+	MinimumLauncher    *string   `json:"minimumLauncher"`
 }
 
 // manifestV1JSON is format 1, read for releases before format 2.
@@ -110,19 +134,22 @@ type manifestV1JSON struct {
 }
 
 var (
-	declarationKeys = []string{"schemaVersion", "compatibleFrom", "rollbackSafe", "previous", "reversibleTo", "endsRollbackWindow"}
-	manifestV1Keys  = []string{"manifestVersion", "version", "schemaVersion", "compatibleFrom", "rollbackSafe", "previous"}
-	manifestKeys    = append([]string{"manifestVersion", "version"}, declarationKeys...)
+	declarationKeys         = []string{"schemaVersion", "compatibleFrom", "rollbackSafe", "previous", "reversibleTo", "endsRollbackWindow"}
+	declarationOptionalKeys = []string{"securityFloor", "minimumLauncher"}
+	manifestV1Keys          = []string{"manifestVersion", "version", "schemaVersion", "compatibleFrom", "rollbackSafe", "previous"}
+	manifestKeys            = append([]string{"manifestVersion", "version"}, declarationKeys...)
+	manifestV3Keys          = append(append([]string(nil), manifestKeys...), "securityFloor", "minimumLauncher")
 )
 
-// ParseDeclaration reads go/release/release.json: exactly the declaration's
-// keys, each present, and the rules Check holds.
+// ParseDeclaration reads go/release/release.json: the required declaration
+// keys, optional format-3 keys (securityFloor, minimumLauncher), no unknown
+// keys, and the rules Check holds.
 func ParseDeclaration(data []byte) (Declaration, error) {
 	var raw map[string]json.RawMessage
 	if err := strictDecode(data, &raw); err != nil {
 		return Declaration{}, fmt.Errorf("release: the declaration: %w", err)
 	}
-	if err := keysExactly(raw, declarationKeys...); err != nil {
+	if err := keysRequiredAndOptional(raw, declarationKeys, declarationOptionalKeys); err != nil {
 		return Declaration{}, fmt.Errorf("release: the declaration: %w", err)
 	}
 	var d Declaration
@@ -135,19 +162,21 @@ func ParseDeclaration(data []byte) (Declaration, error) {
 	return d, nil
 }
 
-// ParseManifest reads a release's release.json, refusing any other format,
-// a missing or unknown key, and a manifest that breaks Check's rules.
+// ParseManifest reads a release's release.json (format 1, 2, or 3), refusing
+// any other format, a missing or unknown key, and a manifest that breaks
+// Check's rules. Format 2 continues to reject securityFloor and minimumLauncher.
 func ParseManifest(data []byte) (Manifest, error) {
 	var raw map[string]json.RawMessage
 	if err := strictDecode(data, &raw); err != nil {
 		return Manifest{}, fmt.Errorf("release: %s: %w", ManifestAsset, err)
 	}
 	var format int
-	if v, ok := raw["manifestVersion"]; !ok || json.Unmarshal(v, &format) != nil || (format != 1 && format != ManifestVersion) {
-		return Manifest{}, fmt.Errorf("release: %s is not of manifest format 1 or %d", ManifestAsset, ManifestVersion)
+	if v, ok := raw["manifestVersion"]; !ok || json.Unmarshal(v, &format) != nil || (format != 1 && format != ManifestVersion && format != MaxManifestVersion) {
+		return Manifest{}, fmt.Errorf("release: %s is not of manifest format 1, %d or %d", ManifestAsset, ManifestVersion, MaxManifestVersion)
 	}
 	var out Manifest
-	if format == 1 {
+	switch format {
+	case 1:
 		if err := keysExactly(raw, manifestV1Keys...); err != nil {
 			return Manifest{}, fmt.Errorf("release: %s: %w", ManifestAsset, err)
 		}
@@ -158,7 +187,7 @@ func ParseManifest(data []byte) (Manifest, error) {
 		out = Manifest{ManifestVersion: 1, Version: m.Version, Declaration: Declaration{
 			SchemaVersion: m.SchemaVersion, CompatibleFrom: m.CompatibleFrom, RollbackSafe: m.RollbackSafe, Previous: m.Previous,
 		}}
-	} else {
+	case ManifestVersion:
 		if err := keysExactly(raw, manifestKeys...); err != nil {
 			return Manifest{}, fmt.Errorf("release: %s: %w", ManifestAsset, err)
 		}
@@ -170,6 +199,19 @@ func ParseManifest(data []byte) (Manifest, error) {
 			SchemaVersion: m.SchemaVersion, CompatibleFrom: m.CompatibleFrom, RollbackSafe: m.RollbackSafe, Previous: m.Previous,
 			ReversibleTo: m.ReversibleTo, EndsRollbackWindow: m.EndsRollbackWindow,
 		}}
+	case MaxManifestVersion:
+		if err := keysExactly(raw, manifestV3Keys...); err != nil {
+			return Manifest{}, fmt.Errorf("release: %s: %w", ManifestAsset, err)
+		}
+		var m manifestV3JSON
+		if err := strictDecode(data, &m); err != nil {
+			return Manifest{}, fmt.Errorf("release: %s: %w", ManifestAsset, err)
+		}
+		out = Manifest{ManifestVersion: m.ManifestVersion, Version: m.Version, Declaration: Declaration{
+			SchemaVersion: m.SchemaVersion, CompatibleFrom: m.CompatibleFrom, RollbackSafe: m.RollbackSafe, Previous: m.Previous,
+			ReversibleTo: m.ReversibleTo, EndsRollbackWindow: m.EndsRollbackWindow,
+			SecurityFloor: m.SecurityFloor, MinimumLauncher: m.MinimumLauncher,
+		}}
 	}
 	if err := out.Check(); err != nil {
 		return Manifest{}, err
@@ -177,7 +219,7 @@ func ParseManifest(data []byte) (Manifest, error) {
 	return out, nil
 }
 
-// NewManifest is the manifest of release version with declaration d.
+// NewManifest is the format-2 manifest of release version with declaration d.
 func NewManifest(version string, d Declaration) (Manifest, error) {
 	m := Manifest{ManifestVersion: ManifestVersion, Version: version, Declaration: d}
 	if err := m.Check(); err != nil {
@@ -186,11 +228,25 @@ func NewManifest(version string, d Declaration) (Manifest, error) {
 	return m, nil
 }
 
-func (m Manifest) asJSON() any {
-	if m.ManifestVersion == 1 {
-		return manifestV1JSON{m.ManifestVersion, m.Version, m.SchemaVersion, m.CompatibleFrom, m.RollbackSafe, m.Previous}
+// NewManifestV3 is the format-3 manifest of release version with declaration d
+// (carrying securityFloor and minimumLauncher, ADR-0076 Decision 8).
+func NewManifestV3(version string, d Declaration) (Manifest, error) {
+	m := Manifest{ManifestVersion: MaxManifestVersion, Version: version, Declaration: d}
+	if err := m.Check(); err != nil {
+		return Manifest{}, err
 	}
-	return manifestJSON{m.ManifestVersion, m.Version, m.SchemaVersion, m.CompatibleFrom, m.RollbackSafe, m.Previous, m.ReversibleTo, m.Declaration.EndsRollbackWindow}
+	return m, nil
+}
+
+func (m Manifest) asJSON() any {
+	switch m.ManifestVersion {
+	case 1:
+		return manifestV1JSON{m.ManifestVersion, m.Version, m.SchemaVersion, m.CompatibleFrom, m.RollbackSafe, m.Previous}
+	case MaxManifestVersion:
+		return manifestV3JSON{m.ManifestVersion, m.Version, m.SchemaVersion, m.CompatibleFrom, m.RollbackSafe, m.Previous, m.ReversibleTo, m.Declaration.EndsRollbackWindow, m.SecurityFloor, m.MinimumLauncher}
+	default:
+		return manifestJSON{m.ManifestVersion, m.Version, m.SchemaVersion, m.CompatibleFrom, m.RollbackSafe, m.Previous, m.ReversibleTo, m.Declaration.EndsRollbackWindow}
+	}
 }
 
 // MarshalJSON writes the asset: its keys in a fixed order.
@@ -216,10 +272,11 @@ func (m Manifest) EndsRollbackWindow() bool {
 }
 
 // Check holds the manifest's rules: its format and version, then the
-// declaration's (format 1: the schema's only, as it predates the window).
+// declaration's (format 1: the schema's only, as it predates the window;
+// format 3: securityFloor <= version and valid minimumLauncher).
 func (m Manifest) Check() error {
-	if m.ManifestVersion != 1 && m.ManifestVersion != ManifestVersion {
-		return fmt.Errorf("release: %s is not of manifest format 1 or %d", ManifestAsset, ManifestVersion)
+	if m.ManifestVersion != 1 && m.ManifestVersion != ManifestVersion && m.ManifestVersion != MaxManifestVersion {
+		return fmt.Errorf("release: %s is not of manifest format 1, %d or %d", ManifestAsset, ManifestVersion, MaxManifestVersion)
 	}
 	if !versionPattern.MatchString(m.Version) {
 		return fmt.Errorf("release: %s: %q is not a release version", ManifestAsset, m.Version)
@@ -227,19 +284,35 @@ func (m Manifest) Check() error {
 	if m.Previous != nil && m.Previous.Version == m.Version {
 		return fmt.Errorf("release: %s: the previous release is this one (%s)", ManifestAsset, m.Version)
 	}
+	if m.ManifestVersion < MaxManifestVersion {
+		if m.SecurityFloor != nil || m.MinimumLauncher != nil {
+			return fmt.Errorf("release: %s: format %d does not support securityFloor or minimumLauncher", ManifestAsset, m.ManifestVersion)
+		}
+	}
 	if m.ManifestVersion == 1 {
 		if m.ReversibleTo != nil || m.Declaration.EndsRollbackWindow {
 			return fmt.Errorf("release: %s: format 1 declares nothing about the rollback window", ManifestAsset)
 		}
 		return m.Declaration.checkSchema()
 	}
-	return m.Declaration.Check()
+	if err := m.Declaration.Check(); err != nil {
+		return err
+	}
+	if m.SecurityFloor != nil {
+		cmp, ok := CompareVersions(*m.SecurityFloor, m.Version)
+		if !ok || cmp > 0 {
+			return fmt.Errorf("release: %s: securityFloor %s is above version %s", ManifestAsset, *m.SecurityFloor, m.Version)
+		}
+	}
+	return nil
 }
 
 // Check holds the declaration's rules: the schema's (checkSchema), and the
 // rollback window's: exactly one of reversibleTo, naming
 // LastTypeScriptRelease, and endsRollbackWindow. A release that declares
-// neither fails, so no release ends the window without saying so.
+// neither fails, so no release ends the window without saying so. When
+// present, securityFloor and minimumLauncher must be valid release/launcher
+// versions.
 func (d Declaration) Check() error {
 	if err := d.checkSchema(); err != nil {
 		return err
@@ -251,6 +324,12 @@ func (d Declaration) Check() error {
 		return fmt.Errorf("release: the declaration: neither reversibleTo nor endsRollbackWindow: declare reversibleTo %q if a reverse migration of this release's data returns to it (G5 checks it), or endsRollbackWindow true", LastTypeScriptRelease)
 	case d.ReversibleTo != nil && *d.ReversibleTo != LastTypeScriptRelease:
 		return fmt.Errorf("release: the declaration: reversibleTo %q is not the last TypeScript release, %s", *d.ReversibleTo, LastTypeScriptRelease)
+	}
+	if d.SecurityFloor != nil && !versionPattern.MatchString(*d.SecurityFloor) {
+		return fmt.Errorf("release: the declaration: securityFloor %q is not a release version", *d.SecurityFloor)
+	}
+	if d.MinimumLauncher != nil && !versionPattern.MatchString(*d.MinimumLauncher) {
+		return fmt.Errorf("release: the declaration: minimumLauncher %q is not a valid launcher version", *d.MinimumLauncher)
 	}
 	return nil
 }
@@ -310,20 +389,25 @@ func strictDecode(data []byte, v any) error {
 }
 
 func keysExactly(raw map[string]json.RawMessage, want ...string) error {
-	for _, k := range want {
+	return keysRequiredAndOptional(raw, want, nil)
+}
+
+func keysRequiredAndOptional(raw map[string]json.RawMessage, required, optional []string) error {
+	for _, k := range required {
 		if _, ok := raw[k]; !ok {
 			return fmt.Errorf("no %q", k)
 		}
 	}
-	if len(raw) != len(want) {
-		for k := range raw {
-			found := false
-			for _, w := range want {
-				found = found || k == w
-			}
-			if !found {
-				return fmt.Errorf("an unknown key %q", k)
-			}
+	for k := range raw {
+		found := false
+		for _, w := range required {
+			found = found || k == w
+		}
+		for _, w := range optional {
+			found = found || k == w
+		}
+		if !found {
+			return fmt.Errorf("an unknown key %q", k)
 		}
 	}
 	return nil
