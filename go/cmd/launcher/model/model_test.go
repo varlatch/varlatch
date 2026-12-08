@@ -111,6 +111,16 @@ func TestCatchesRemovedFixes(t *testing.T) {
 			opts: Options{ClearAcceptAfterStopping: true},
 			want: "invariant (L4-clear-accept)",
 		},
+		{
+			name: "L5 fall back to built-in trust root after trust/ populated",
+			opts: Options{FallbackToBuiltinTrust: true},
+			want: "invariant (L5-trust-no-fallback)",
+		},
+		{
+			name: "L5 allow rollback below security floor",
+			opts: Options{RollbackBelowFloor: true},
+			want: "invariant (L5-floor-monotonic)",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

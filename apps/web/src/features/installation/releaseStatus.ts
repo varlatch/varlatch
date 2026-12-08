@@ -101,6 +101,33 @@ export function deploymentLabel(r: InstallationRelease, reported: Deployment): s
   return "varlatchd runs in a container (the image).";
 }
 
+/** Whether the target's minimumLauncher is newer than the running launcher. */
+export function requiresNewerLauncher(r: InstallationRelease): { required: string; running: string; image?: string | undefined } | null {
+  if (!isManagedContainer(r)) return null;
+  const minL = r.target?.verified?.minimumLauncher;
+  const running = r.launcher?.version;
+  if (!minL || !running) return null;
+  const launcherFailed = r.preflight?.some((l) => l.id === "launcher" && l.status === "fail" && l.detail.includes("requires launcher"));
+  if (!launcherFailed) return null;
+  return { required: minL, running, image: r.target?.verified?.image };
+}
+
+/** Human-readable launcher trust root summary (TUF root version & expiry, or "built-in root"). */
+export function launcherTrustLabel(r: InstallationRelease): string | null {
+  const la = r.launcher;
+  if (!la) return null;
+  const ts = la.trustState;
+  if (ts?.source === "tuf" && ts.version) {
+    return ts.expiresAt ? `TUF root v${ts.version}, expires ${formatDate(ts.expiresAt)}` : `TUF root v${ts.version}`;
+  }
+  return la.trust ?? "built-in root";
+}
+
+/** Whether the container cannot reach GitHub (outbound policy denied or offline). */
+export function isOutboundGitHubBlocked(r: InstallationRelease): boolean {
+  return isManagedContainer(r) && (r.outboundGitHubDenied === true || r.lastAttempt?.failed === "unreachable");
+}
+
 /** Whether the pre-flight backup line is present and not passing (no destination or hosted-only). */
 export function hasFailingBackupLine(r: InstallationRelease): boolean {
   return !!r.preflight?.some((l) => l.id === "backup" && l.status !== "pass");

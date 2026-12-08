@@ -189,6 +189,46 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /installation/upgrade-request/upload:
+    post:
+      tags: [meta]
+      operationId: uploadInstallationUpgradeRequest
+      summary: Installation Admin only, upload release files offline for a container upgrade
+      description: >
+        Stages release files (SHA256SUMS, SHA256SUMS.sigstore.json, release.json,
+        varlatchd and varlatch Linux binaries, and optional TUF metadata under
+        `tuf/`) from a local directory (`varlatch upgrade --remote --from-dir`)
+        into a launcher-managed container without GitHub access (ADR-0076
+        Decision 9). Same authorization as POST /installation/upgrade-request:
+        human Installation Admin on a dashboard session or CLI credential with a
+        trusted passkey approval bound to `version`, `requestId`, and
+        `sumsSha256`. Call once without `Varlatch-Approval` and with an empty
+        body to receive `STEP_UP_REQUIRED`, then upload the `multipart/form-data`
+        body with `Varlatch-Approval`. Requires capability `installation.upgrade`.
+      parameters:
+        - { name: version, in: query, required: true, schema: { type: string } }
+        - { name: requestId, in: query, required: true, schema: { type: string, pattern: "^upr_[a-z2-7]{26}$" } }
+        - { name: sumsSha256, in: query, required: true, schema: { type: string, pattern: "^[0-9a-f]{64}$" } }
+        - $ref: "#/components/parameters/approvalHeader"
+      requestBody:
+        required: false
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties:
+                type: string
+                format: binary
+      responses:
+        "201":
+          description: Uploaded and filed; the launcher verifies offline
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpgradeRequestState" }
+        "403": { $ref: "#/components/responses/StepUpRequired" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /installation/upgrade-request/{upgradeRequest}/cancel:
     post:
       tags: [meta]
@@ -7668,6 +7708,7 @@ components:
               properties:
                 mode: { $ref: "#/components/schemas/LauncherMode" }
                 version: { type: string }
+                arch: { type: [string, "null"] }
                 signed: { type: boolean }
                 current: { type: [string, "null"] }
                 previous: { type: [string, "null"] }
@@ -7676,6 +7717,20 @@ components:
                   type: array
                   items: { type: string }
                 trust: { type: [string, "null"] }
+                trustState:
+                  description: >
+                    Structured Sigstore trust state (built-in root or TUF root
+                    version and expiry) reported by the launcher (ADR-0076 Decisions 10 & 11).
+                  oneOf:
+                    - type: "null"
+                    - type: object
+                      additionalProperties: false
+                      required: [source]
+                      properties:
+                        source: { type: string }
+                        version: { type: [integer, "null"] }
+                        expiresAt: { type: [string, "null"], format: date-time }
+                        detail: { type: [string, "null"] }
                 warnings:
                   type: array
                   items: { type: string }
@@ -7713,6 +7768,12 @@ components:
         schemaVersion:
           type: integer
           description: This server's database schema version.
+        outboundGitHubDenied:
+          type: boolean
+          description: >
+            True when varlatchd's outbound policy refused a GitHub release
+            check or download; offline `--from-dir` upload or deploying a newer
+            image is the guided path.
         target:
           description: >
             What the host's check verified of the newer release (its signed
@@ -7774,6 +7835,12 @@ components:
                         version: { type: string }
                         schemaVersion: { type: integer }
                 endsRollbackWindow: { type: boolean }
+                securityFloor:
+                  type: [string, "null"]
+                  description: Format-3 manifest security floor version, when declared.
+                minimumLauncher:
+                  type: [string, "null"]
+                  description: Format-3 manifest minimum container launcher version, when declared.
                 image:
                   type: string
                   description: The release's container image, by its tag and index digest.

@@ -338,7 +338,7 @@ func copyStagedTUFDir(src *dataDirHandle, dstDir string) error {
 	}
 	var total int64
 	for _, name := range names {
-		if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') || strings.ContainsRune(name, 0) {
+		if !release.IsValidStagedTUFFile(name) {
 			return fmt.Errorf("invalid TUF metadata filename %q", name)
 		}
 		n, _, err := src.copyRegularBounded(name, filepath.Join(dstDir, name), upgraderequest.MaxTUFFileBytes, 0o444)
@@ -367,7 +367,7 @@ func checkMinimumLauncher(minLauncher, currentLauncher string) error {
 	}
 	cmp, ok := release.CompareVersions(currentLauncher, minLauncher)
 	if !ok || cmp < 0 {
-		return fmt.Errorf("release requires launcher %s or newer (running %s); update the container image first", minLauncher, currentLauncher)
+		return fmt.Errorf("release requires launcher %s or newer (running %s); update the image using the verified digest in varlatchd-image.txt or the Release tab", minLauncher, currentLauncher)
 	}
 	return nil
 }

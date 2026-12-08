@@ -39,6 +39,7 @@ import (
 	"time"
 
 	kekenv "github.com/varlatch/varlatch/go/lib/envelope"
+	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 	"github.com/varlatch/varlatch/go/server/api"
 	"github.com/varlatch/varlatch/go/server/audit"
 	"github.com/varlatch/varlatch/go/server/auth"
@@ -257,6 +258,7 @@ var BuiltOperations = []string{
 	// ADR-0065 phase 2: upgrades asked for in the web app (upgraderequest.go).
 	"GET /v1/installation/upgrade-request",
 	"POST /v1/installation/upgrade-request",
+	"POST /v1/installation/upgrade-request/upload",
 	"POST /v1/installation/upgrade-request/{upgradeRequest}/cancel",
 	"POST /v1/installation/upgrade-request/{upgradeRequest}/confirm",
 	// Step 4.1d: the writes of values (valuewrites.go).
@@ -671,8 +673,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// @hono/node-server gives a GET, HEAD or TRACE request no body at
 		// all, so bodyLimit never looks at what one carries: it is neither
 		// read nor limited here, and handlers never see it.
+		isUpload := r.Method == http.MethodPost && r.URL.Path == "/v1/installation/upgrade-request/upload"
 		if bodyless(r.Method) {
 			r.Body = http.NoBody
+		} else if isUpload {
+			if r.ContentLength > upgraderequest.MaxUploadTotalBytes {
+				writeError(rec, r, http.StatusRequestEntityTooLarge, "VALIDATION_FAILED", "Upload body exceeds maximum release size")
+				return
+			}
+			// Extend the read deadline for offline release uploads and bound
+			// the stream without buffering the payload into memory.
+			if rc := http.NewResponseController(rec); rc != nil {
+				_ = rc.SetReadDeadline(time.Now().Add(15 * time.Minute))
+			}
+			r.Body = http.MaxBytesReader(rec, r.Body, upgraderequest.MaxUploadTotalBytes)
 		} else if r.ContentLength > MaxBody {
 			writeError(rec, r, http.StatusRequestEntityTooLarge, "VALIDATION_FAILED", "Request body exceeds 1 MiB")
 			return
@@ -689,8 +703,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
+			r.Body = http.MaxBytesReader(rec, r.Body, MaxBody)
+		} else {
+			r.Body = http.MaxBytesReader(rec, r.Body, MaxBody)
 		}
-		r.Body = http.MaxBytesReader(rec, r.Body, MaxBody)
 	}
 	if counted {
 		windowed = true

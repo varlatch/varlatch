@@ -137,6 +137,7 @@ type PreviousSnapshot struct {
 type Launcher struct {
 	Mode             string // "managed" or "pinned"
 	Version          string
+	Arch             string
 	Signed           bool
 	SandboxOK        bool
 	SandboxABI       int
@@ -151,6 +152,9 @@ type Launcher struct {
 	Floor            string
 	Undone           []string
 	Trust            string
+	TrustSource      string
+	TrustVersion     int
+	TrustExpiresAt   string
 	AcceptVersion    string
 	AcceptValid      bool
 	AcceptUsed       bool
@@ -218,6 +222,10 @@ type Host struct {
 	Helper Helper
 	// Launcher is the container launcher's state (container image only).
 	Launcher *Launcher
+	// OutboundGitHubRefused is true when varlatchd's outbound policy denies
+	// reaching GitHub for release checks/downloads (so offline `--from-dir`
+	// upload or a newer image is the guided path).
+	OutboundGitHubRefused bool
 }
 
 // IsManagedContainer reports whether h is a container installation running in
@@ -281,6 +289,11 @@ func Judge(in Input) Report {
 						safe = false
 					}
 				}
+				if t.Verified.SecurityFloor != nil {
+					if cmp, ok := release.CompareVersions(*t.Verified.SecurityFloor, in.Running); ok && cmp > 0 {
+						safe = false
+					}
+				}
 			}
 			r.RollbackSafe = &safe
 		}
@@ -296,7 +309,7 @@ func Judge(in Input) Report {
 	if in.Host.Deployment == Systemd {
 		r.Lines = append(r.Lines, helperLine(in))
 	} else if in.Host.IsManagedContainer() {
-		r.Lines = append(r.Lines, launcherLine(in))
+		r.Lines = append(r.Lines, launcherLine(in, r.Target))
 	}
 	return r
 }
@@ -313,7 +326,11 @@ func JudgeTarget(in Input, version string) []Line {
 		inTheWayLine(in, version, in.Target),
 	}
 	if in.Host.IsManagedContainer() {
-		lines = append(lines, launcherLine(in))
+		var tgt *release.Target
+		if in.Target != nil && in.Target.Version == version {
+			tgt = in.Target
+		}
+		lines = append(lines, launcherLine(in, tgt))
 	}
 	return lines
 }
@@ -334,8 +351,8 @@ func (r Report) All() bool {
 
 // Line 7 (container managed mode): the container launcher is ready in managed
 // mode with Landlock ABI 3+, runtime volume, usable record and trust root
-// (ADR-0076 Decision 11).
-func launcherLine(in Input) Line {
+// (ADR-0076 Decisions 8, 10, 11).
+func launcherLine(in Input, target *release.Target) Line {
 	l := Line{ID: LineLauncher, Title: "The container launcher is ready in managed mode"}
 	la := in.Host.Launcher
 	if la == nil || la.Mode != "managed" {
@@ -369,8 +386,24 @@ func launcherLine(in Input) Line {
 		problems = append(problems, "record: "+why)
 		remedies = append(remedies, "Inspect `docker exec <container> launcher status` and /var/lib/varlatch-runtime/record.json")
 	}
+	if target != nil && target.Verified != nil && target.Verified.MinimumLauncher != nil {
+		minL := *target.Verified.MinimumLauncher
+		if cmp, ok := release.CompareVersions(la.Version, minL); !ok || cmp < 0 {
+			problems = append(problems, fmt.Sprintf("release %s requires launcher %s or newer (running %s)", target.Version, minL, la.Version))
+			hint := "update the image to " + target.Version
+			if target.Verified.Image != "" {
+				hint = fmt.Sprintf("update the image to %s (%s)", target.Version, target.Verified.Image)
+			}
+			remedies = append(remedies, hint)
+		}
+	}
 	trust := la.Trust
-	if trust == "" {
+	if la.TrustSource == "tuf" && la.TrustVersion > 0 {
+		trust = fmt.Sprintf("TUF root v%d", la.TrustVersion)
+		if la.TrustExpiresAt != "" {
+			trust += " (expires " + la.TrustExpiresAt + ")"
+		}
+	} else if trust == "" {
 		trust = "built-in root"
 	}
 	if len(problems) > 0 {
@@ -511,6 +544,9 @@ func checkLine(in Input, newer string, target *release.Target) Line {
 		l.Status, l.Detail, l.Remedy = Fail, "The release check last ran "+Ago(in.Now, attempt)+".", schedule
 	case in.Check.LastAttempt.Failed != nil:
 		l.Status, l.Detail, l.Remedy = Fail, "The last release check, "+Ago(in.Now, attempt)+", failed: "+failureText[*in.Check.LastAttempt.Failed]+".", again
+		if in.Host.IsManagedContainer() && (in.Host.OutboundGitHubRefused || *in.Check.LastAttempt.Failed == "unreachable") {
+			l.Remedy = "GitHub is unreachable or denied by the outbound policy. Stage an offline release with `varlatch upgrade --remote --from-dir <dir>` or deploy a newer container image"
+		}
 	case in.TargetErr != nil:
 		l.Status, l.Detail, l.Remedy = Fail, "The record of the release check's verification cannot be read.", again
 	case target == nil:
@@ -777,9 +813,22 @@ func rollbackLine(in Input, newer string, target *release.Target) Line {
 	v := target.Verified
 	d := v.Declaration()
 	floorAboveFrom := false
-	if in.Host.IsManagedContainer() && in.Host.Launcher != nil && in.Host.Launcher.Floor != "" {
-		if cmp, ok := release.CompareVersions(in.Running, in.Host.Launcher.Floor); ok && cmp < 0 {
-			floorAboveFrom = true
+	effectiveFloor := ""
+	if in.Host.IsManagedContainer() {
+		if in.Host.Launcher != nil && in.Host.Launcher.Floor != "" {
+			effectiveFloor = in.Host.Launcher.Floor
+		}
+		if v.SecurityFloor != nil {
+			if effectiveFloor == "" {
+				effectiveFloor = *v.SecurityFloor
+			} else if cmp, ok := release.CompareVersions(*v.SecurityFloor, effectiveFloor); ok && cmp > 0 {
+				effectiveFloor = *v.SecurityFloor
+			}
+		}
+		if effectiveFloor != "" {
+			if cmp, ok := release.CompareVersions(effectiveFloor, in.Running); ok && cmp > 0 {
+				floorAboveFrom = true
+			}
 		}
 	}
 	endsOpenWindow := in.Host.IsManagedContainer() && v.EndsRollbackWindow && in.Host.WindowOpen
@@ -809,7 +858,7 @@ func rollbackLine(in Input, newer string, target *release.Target) Line {
 		why = newer + " ends the migration's rollback window, which is still open: going back means restoring the pre-upgrade snapshot."
 		nonManagedRemedy = "Read the release notes, and upgrade from the host, which asks you to confirm it"
 	default:
-		why = fmt.Sprintf("The security floor (%s) is above %s, so going back cannot run %s without restoring a backup.", in.Host.Launcher.Floor, in.Running, in.Running)
+		why = fmt.Sprintf("The security floor (%s) is above %s, so going back cannot run %s without restoring a backup.", effectiveFloor, in.Running, in.Running)
 		nonManagedRemedy = "Read the release notes, and upgrade from the host, which asks you to confirm it"
 	}
 

@@ -322,3 +322,31 @@ func TestPreviousIsTheLastRelease(t *testing.T) {
 		t.Errorf("previous without --tags: %d", code)
 	}
 }
+
+func TestFormat3FieldsInG6Gate(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	valid := write("valid.json", fmt.Sprintf(`{"schemaVersion": %d, "compatibleFrom": %d, "rollbackSafe": false, "previous": null, "reversibleTo": null, "endsRollbackWindow": true, "securityFloor": "0.60.0", "minimumLauncher": "0.1.0"}`, db.SchemaVersion, db.CompatibleFrom))
+	if code, out, errs := runIt(t, "declaration", "--declaration", valid); code != exitOK || !strings.Contains(out, "securityFloor 0.60.0") || !strings.Contains(out, "minimumLauncher 0.1.0") {
+		t.Fatalf("valid declaration: %d %q %q", code, out, errs)
+	}
+	if code, out, errs := runIt(t, "manifest", "--version", "0.61.0", "--declaration", valid); code != exitOK {
+		t.Fatalf("valid format-3 manifest: %d %q %q", code, out, errs)
+	} else if m, err := release.ParseManifest([]byte(out)); err != nil || m.ManifestVersion != 3 || m.SecurityFloor == nil || *m.SecurityFloor != "0.60.0" || m.MinimumLauncher == nil || *m.MinimumLauncher != "0.1.0" {
+		t.Fatalf("parsed format-3 manifest: %+v, %v", m, err)
+	}
+	if code, _, errs := runIt(t, "manifest", "--version", "0.59.0", "--declaration", valid); code != exitFailed || !strings.Contains(errs, "securityFloor 0.60.0 is above version 0.59.0") {
+		t.Fatalf("securityFloor > version must fail: %d %q", code, errs)
+	}
+	badLauncher := write("bad-launcher.json", fmt.Sprintf(`{"schemaVersion": %d, "compatibleFrom": %d, "rollbackSafe": false, "previous": null, "reversibleTo": null, "endsRollbackWindow": true, "securityFloor": null, "minimumLauncher": "v0.1"}`, db.SchemaVersion, db.CompatibleFrom))
+	if code, _, errs := runIt(t, "declaration", "--declaration", badLauncher); code != exitFailed || !strings.Contains(errs, "minimumLauncher") {
+		t.Fatalf("bad minimumLauncher must fail: %d %q", code, errs)
+	}
+}

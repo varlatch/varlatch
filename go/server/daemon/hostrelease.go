@@ -189,7 +189,7 @@ func pairs(rest []string, names ...string) (map[string]string, bool) {
 
 // releaseTargetArgs reads `admin release-check record-target`'s arguments.
 func releaseTargetArgs(rest []string) (release.Target, string) {
-	v, ok := pairs(rest, "--version", "--schema-version", "--compatible-from", "--rollback-safe", "--previous", "--previous-schema", "--ends-rollback-window", "--image", "--failed")
+	v, ok := pairs(rest, "--version", "--schema-version", "--compatible-from", "--rollback-safe", "--previous", "--previous-schema", "--ends-rollback-window", "--security-floor", "--minimum-launcher", "--image", "--failed")
 	if !ok || v["--version"] == "" {
 		return release.Target{}, releaseCheckUsage
 	}
@@ -235,6 +235,12 @@ func releaseTargetArgs(rest []string) (release.Target, string) {
 			return release.Target{}, releaseCheckUsage
 		}
 		vt.Previous = &release.Previous{Version: v["--previous"], SchemaVersion: n}
+	}
+	if sf, ok := v["--security-floor"]; ok {
+		vt.SecurityFloor = &sf
+	}
+	if ml, ok := v["--minimum-launcher"]; ok {
+		vt.MinimumLauncher = &ml
 	}
 	t.Verified = &vt
 	return t, ""

@@ -135,6 +135,10 @@ func phaseBeforeStopping(phase string) bool {
 func classifyLauncherRefusal(reason string) string {
 	low := strings.ToLower(reason)
 	switch {
+	case strings.Contains(low, "update the image") || strings.Contains(low, "minimumlauncher") || strings.Contains(low, "requires launcher"):
+		return "minimum-launcher"
+	case strings.Contains(low, "tuf") || strings.Contains(low, "trust update") || strings.Contains(low, "trust state"):
+		return "trust-update"
 	case strings.Contains(low, "expired"):
 		return "expired"
 	case strings.Contains(low, "undone"):
@@ -418,6 +422,10 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 				acceptUsedOpID = "an earlier operation"
 			}
 		}
+		currentFloor := ""
+		if ls.Record != nil {
+			currentFloor = ls.Record.Floor
+		}
 		manifest, ferr := StageRelease(ctx, StageOptions{
 			DataDir:           s.DataDir,
 			StagingID:         sid,
@@ -425,10 +433,13 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 			Arch:              s.arch(),
 			RunningVersion:    s.Version,
 			RunningSchema:     s.SchemaVersion,
+			RunningLauncher:   ls.LauncherVersion,
+			CurrentFloor:      currentFloor,
 			AllowUnsigned:     allowUnsigned,
 			AllowIrreversible: allowIrreversible,
 			AcceptUsedOpID:    acceptUsedOpID,
 			Source:            s.ReleaseSource,
+			TUFSource:         s.TUFSource,
 		})
 		if ferr != nil {
 			_ = RemoveStagingDir(s.DataDir, sid)
@@ -461,7 +472,13 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 		reqClass = "bounded"
 		if s.Version != "" && s.SchemaVersion > 0 && !manifest.Declaration.SafeFor(s.Version, s.SchemaVersion) {
 			reqClass = "irreversible"
-		} else if ls.Record != nil && ls.Record.Floor != "" {
+		}
+		if reqClass == "bounded" && manifest.SecurityFloor != nil {
+			if cmp, ok := release.CompareVersions(*manifest.SecurityFloor, s.Version); ok && cmp > 0 {
+				reqClass = "irreversible"
+			}
+		}
+		if reqClass == "bounded" && ls.Record != nil && ls.Record.Floor != "" {
 			if cmp, ok := release.CompareVersions(s.Version, ls.Record.Floor); ok && cmp < 0 {
 				reqClass = "irreversible"
 			}
@@ -1005,6 +1022,14 @@ func (s *Service) passContainer(ctx context.Context) error {
 		}
 	}
 
+	// Audit the most recent launcher TUF trust update attempt (accepted or refused),
+	// idempotently keyed by trustUpdateId (ADR-0076 Decision 10).
+	if ls != nil && ls.LastTrustUpdate != nil && ls.LastTrustUpdate.ID != "" {
+		if err := s.recordLauncherTrustUpdate(ctx, ls.LastTrustUpdate); err != nil {
+			return err
+		}
+	}
+
 	st, bad := s.readContainer()
 	for _, f := range []string{unreadableLast, unreadableRequest} {
 		s.warnOnce(f, bad[f])
@@ -1105,6 +1130,49 @@ func (s *Service) recordLauncherUndone(ctx context.Context, lo *launcherchan.Las
 			meta = append(meta, jsvalue.Member{Key: "snapshotSha256", Value: lo.SnapshotSHA256})
 		}
 		_, err := audit.Record(ctx, tx, audit.Event{Type: UndoneEvent, Decision: audit.Info, Metadata: meta})
+		return err
+	})
+}
+
+func (s *Service) recordLauncherTrustUpdate(ctx context.Context, tu *launcherchan.TrustUpdateSummary) error {
+	if s.Writer == nil || tu == nil || tu.ID == "" {
+		return nil
+	}
+	evType := TrustUpdatedEvent
+	if tu.Outcome != "accepted" {
+		evType = TrustUpdateRefusedEvent
+	}
+	return s.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type = ? AND json_extract(metadata, '$.trustUpdateId') = ?`, evType, tu.ID).Scan(&n); err != nil || n > 0 {
+			return err
+		}
+		meta := jsvalue.Object{
+			{Key: "source", Value: "launcher"},
+			{Key: "trustUpdateId", Value: tu.ID},
+			{Key: "oldVersion", Value: tu.OldVersion},
+			{Key: "outcome", Value: tu.Outcome},
+			{Key: "at", Value: tu.At},
+		}
+		if tu.NewVersion > 0 {
+			meta = append(meta, jsvalue.Member{Key: "newVersion", Value: tu.NewVersion})
+		}
+		if tu.ExpiresAt != "" {
+			meta = append(meta, jsvalue.Member{Key: "expiresAt", Value: tu.ExpiresAt})
+		}
+		if tu.TrustedRootSHA256 != "" {
+			meta = append(meta, jsvalue.Member{Key: "trustedRootSha256", Value: tu.TrustedRootSHA256})
+		}
+		if tu.OperationID != "" {
+			meta = append(meta, jsvalue.Member{Key: "operationId", Value: tu.OperationID})
+		}
+		if tu.RequestID != "" {
+			meta = append(meta, jsvalue.Member{Key: "requestId", Value: tu.RequestID})
+		}
+		if tu.Reason != "" {
+			meta = append(meta, jsvalue.Member{Key: "reason", Value: tu.Reason})
+		}
+		_, err := audit.Record(ctx, tx, audit.Event{Type: evType, Decision: audit.Info, Metadata: meta})
 		return err
 	})
 }

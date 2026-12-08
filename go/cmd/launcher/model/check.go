@@ -18,6 +18,15 @@ import (
 //   - (N3 durability) PCServing / released lock must never report finalization
 //     complete while UnsyncedClear is still pending on disk.
 func Invariant(s State) string {
+	if s.TrustFellBackToBuiltin {
+		return "invariant (L5-trust-no-fallback) trust-no-builtin-fallback: fell back to built-in root after trust/ accepted TUF state"
+	}
+	if s.Current < s.Floor || (s.Serving != RelNone && s.Serving < s.Floor) {
+		return fmt.Sprintf("invariant (L5-floor-monotonic) no-below-floor: current=%s serving=%s below floor=%s", relName(s.Current), relName(s.Serving), relName(s.Floor))
+	}
+	if s.OpActive && s.OpKind == OpRollback && s.OpTo < s.Floor {
+		return fmt.Sprintf("invariant (L5-floor-monotonic) no-rollback-below-floor: rollback target %s is below floor %s", relName(s.OpTo), relName(s.Floor))
+	}
 	if s.PublishedTampered {
 		return "invariant (L3a-claim) no-tampered-publish: published release was tampered by a data-volume swap after claim"
 	}
@@ -30,10 +39,10 @@ func Invariant(s State) string {
 	if s.AcceptClearedAfterStop {
 		return "invariant (L4-clear-accept) clear-accept-pre-stop-only: launcher clear-accept cleared a VARLATCH_RELEASES_ACCEPT row after the operation reached stopping"
 	}
-	if s.OpActive && s.OpKind == OpUpgradeStrict && s.Phase >= PhaseStopping && s.Phase <= PhaseCommitted && !s.SecondApproved {
+	if s.OpActive && s.OpKind.isIrreversible() && s.Phase >= PhaseStopping && s.Phase <= PhaseCommitted && !s.SecondApproved {
 		return fmt.Sprintf("invariant (L4-second-approval) second-approval-before-stop: irreversible op entered phase %s without second approval", phaseName(s.Phase))
 	}
-	if s.OpActive && s.OpKind == OpUpgradeStrict && s.Phase >= PhaseSwapIntent && s.Phase <= PhaseCommitted && (!s.Step8RecheckPassed || s.ArchiveCorruptedAfterBackup) {
+	if s.OpActive && s.OpKind.isIrreversible() && s.Phase >= PhaseSwapIntent && s.Phase <= PhaseCommitted && (!s.Step8RecheckPassed || s.ArchiveCorruptedAfterBackup) {
 		return fmt.Sprintf("invariant (L4-step8-recheck) step8-recheck-before-swap: irreversible op entered phase %s without passing step-8 ACCEPT+archive recheck (corrupted=%v)", phaseName(s.Phase), s.ArchiveCorruptedAfterBackup)
 	}
 	if s.PC == PCServing && s.Serving == RelNone {
@@ -83,6 +92,13 @@ func TransitionInvariant(s State, t Labeled) string {
 	// while commit rename is still unsynced!)
 	if !t.Hostile && s.OpActive && s.SwapIntent && (s.Phase != PhaseCommitted || s.Unsynced == UnsyncedCommit) && s.OriginalDB != DBNone && next.OriginalDB == DBNone {
 		return fmt.Sprintf("invariant (b) original-preserved: %q removed original/ at phase %s (unsynced=%d) before durable commit or undo end", t.Label, phaseName(s.Phase), s.Unsynced)
+	}
+
+	if !t.Hostile && next.Floor < s.Floor {
+		return fmt.Sprintf("invariant (L5-floor-monotonic) floor-never-decreases: floor lowered from %s to %s on %q", relName(s.Floor), relName(next.Floor), t.Label)
+	}
+	if !t.Hostile && next.TrustRootVer < s.TrustRootVer {
+		return fmt.Sprintf("invariant (L5-trust-no-fallback) trust-never-decreases: trust version lowered from %d to %d on %q", s.TrustRootVer, next.TrustRootVer, t.Label)
 	}
 
 	// (d) single-commit-write (skip power-cut revert / broken S1 revert checked by inv a)

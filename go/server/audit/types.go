@@ -54,6 +54,12 @@ var GoOnlyEventTypes = []string{
 	// The host operator ended a restore's hold (`varlatchd admin restore
 	// resume`).
 	"installation.restore_resumed",
+	// Container launcher L5 (ADR-0076 Decisions 8, 9, 10): security floor
+	// raised at commit, offline TUF trust root update accepted or refused, and
+	// offline release upload staged via `--from-dir`.
+	"installation.security_floor_raised",
+	"installation.trust_update_refused",
+	"installation.trust_updated",
 	// An upgrade asked for in the web app (ADR-0065 Decision 7): a cancel
 	// that found it taken by the host; cancelled by an admin or expired;
 	// refused by the host helper (from its status record); filed by an
@@ -65,6 +71,7 @@ var GoOnlyEventTypes = []string{
 	"installation.upgrade_refused",
 	"installation.upgrade_requested",
 	"installation.upgrade_undone",
+	"installation.upgrade_uploaded",
 	// An upgrade the host made (`varlatch upgrade`), recorded once per
 	// journal id by the release it upgraded to, from root's upgrade journal
 	// (ADR-0065 Decision 7).

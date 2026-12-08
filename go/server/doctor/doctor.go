@@ -769,11 +769,17 @@ func launcherTrust(in Inputs, st *launcherchan.Status, stErr error) Check {
 	}
 	if st.Unsigned && !st.Signed {
 		c.Status = Fail
+		detail := "unsigned development image (signature verification disabled)"
 		if st.Trust != nil && st.Trust.Detail != "" {
-			c.Detail = oneLine(st.Trust.Detail)
-		} else {
-			c.Detail = "unsigned development image (signature verification disabled)"
+			detail = oneLine(st.Trust.Detail)
 		}
+		if st.Trust != nil && st.Trust.Version > 0 {
+			detail += fmt.Sprintf(" (TUF v%d)", st.Trust.Version)
+		}
+		if st.Trust != nil && st.Trust.ExpiresAt != "" {
+			detail += ", expires " + st.Trust.ExpiresAt
+		}
+		c.Detail = detail
 		c.Remedy = "Deploy a signed release image"
 		return c
 	}
@@ -788,6 +794,12 @@ func launcherTrust(in Inputs, st *launcherchan.Status, stErr error) Check {
 	}
 	if detail == "" {
 		detail = "built-in root"
+	}
+	if strings.HasPrefix(detail, "unusable trust state:") {
+		c.Status = Fail
+		c.Detail = oneLine(detail)
+		c.Remedy = "Inspect /var/lib/varlatch-runtime/trust or deploy a newer image with a clean runtime volume"
+		return c
 	}
 	if st.Trust.Version > 0 {
 		detail += fmt.Sprintf(" (TUF v%d)", st.Trust.Version)

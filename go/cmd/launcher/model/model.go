@@ -38,10 +38,15 @@ type OpKind uint8
 
 const (
 	OpNone          OpKind = iota
-	OpUpgradeStrict        // V1 -> V2 producing DBV2 (V1 rejects DBV2; V2 rejects DBV1)
-	OpUpgradeCompat        // V1 -> V2 producing DBV2Compat (V1 and V2 both open it; V2 rejects DBV1)
-	OpRollback             // V2 -> V1 fast-path without DB restore (requires DBV2Compat)
+	OpUpgradeStrict        // V1 -> V2 producing DBV2 (V1 rejects DBV2; V2 rejects DBV1; irreversible)
+	OpUpgradeCompat        // V1 -> V2 producing DBV2Compat (V1 and V2 both open it; bounded, floor stays V1)
+	OpUpgradeFloor         // L5: V1 -> V2 producing DBV2Compat with securityFloor=V2 (irreversible, raises floor to V2)
+	OpRollback             // V2 -> V1 fast-path without DB restore (requires DBV2Compat and floor <= V1)
 )
+
+func (k OpKind) isIrreversible() bool {
+	return k == OpUpgradeStrict || k == OpUpgradeFloor
+}
 
 // DBState models the schema/integrity of a SQLite database file on disk.
 type DBState uint8
@@ -108,6 +113,7 @@ const (
 	PCBlocked       // blocked with NO child running (undo-blocked or S1/N1 durability uncertain)
 	PCExitedNoChild // controlled exit without a child (S3/N5); next boot restarts cleanly
 	PCClaimed
+	PCTrustWritten   // L5: TUF trust/state.json written atomically during verify (crashable!)
 	PCPublished      // L3a: release published to releases/<ver>/ before PhaseVerified (crashable!)
 	PCAcceptRecorded // L4: VARLATCH_RELEASES_ACCEPT durably recorded as used in record.Accepted (crashable!)
 	PCVerified
@@ -204,6 +210,12 @@ type Options struct {
 	// clear a consumed VARLATCH_RELEASES_ACCEPT row even after the operation
 	// reached PhaseStopping (instead of only after a pre-stop abort).
 	ClearAcceptAfterStopping bool
+	// FallbackToBuiltinTrust (L5 removed fix) falls back to the built-in trust
+	// root when runtime/trust/ has already accepted a TUF state but fails or expires.
+	FallbackToBuiltinTrust bool
+	// RollbackBelowFloor (L5 removed fix) allows fast-path rollback to a
+	// release below record.Floor.
+	RollbackBelowFloor bool
 }
 
 // AcceptOutcome records whether the irreversible operation that consumed
@@ -290,6 +302,10 @@ type State struct {
 	SecondApproved              bool          // second dashboard approval received before stopping
 	ArchiveCorruptedAfterBackup bool          // kept snapshot archive changed between backed-up and step-8 recheck
 	Step8RecheckPassed          bool          // step-8 ACCEPT + archive re-check passed before swap-intent
+
+	// L5 durable TUF trust state & floor invariants.
+	TrustRootVer           uint8 // 0 = empty (built-in root), 1 = TUF trust state accepted
+	TrustFellBackToBuiltin bool  // ghost: true if built-in root was used after TrustRootVer > 0
 
 	// Ghost / verification counters (for invariants & bounded fault budgets).
 	SwapCount             uint8 // swap executions for the active op
@@ -432,7 +448,7 @@ func applyPowerLoss(s State, o Options) (kept State, lost State) {
 			lost.SnapshotCopied = true
 			lost.SnapshotVerified = true
 		}
-		if s.PreClearOpKind == OpUpgradeStrict {
+		if s.PreClearOpKind.isIrreversible() {
 			lost.SecondApproved = true
 			lost.Step8RecheckPassed = true
 		}
@@ -589,7 +605,7 @@ func Succ(s State, o Options) []Labeled {
 			n := s
 			n.OpLock = true
 			n.markOpSeen(s.OpID)
-			if s.OpKind == OpUpgradeStrict {
+			if s.OpKind.isIrreversible() {
 				if o.ReuseAcceptAcrossRestart {
 					n.AcceptUsedOpID = 0
 					n.AcceptOutcome = AcceptOutcomeNone
@@ -655,8 +671,8 @@ func Succ(s State, o Options) []Labeled {
 				nextID = 2
 			}
 			if nextID != 0 {
-				for _, kind := range []OpKind{OpUpgradeStrict, OpUpgradeCompat} {
-					if kind == OpUpgradeCompat && nextID != 1 {
+				for _, kind := range []OpKind{OpUpgradeStrict, OpUpgradeCompat, OpUpgradeFloor} {
+					if (kind == OpUpgradeCompat || kind == OpUpgradeFloor) && nextID != 1 {
 						continue
 					}
 					n := s
@@ -673,12 +689,14 @@ func Succ(s State, o Options) []Labeled {
 					label := "op: claim V1->V2 (strict)"
 					if kind == OpUpgradeCompat {
 						label = "op: claim V1->V2 (compat)"
+					} else if kind == OpUpgradeFloor {
+						label = "op(L5): claim V1->V2 (securityFloor=V2)"
 					}
 					add(label, false, n)
 				}
 			}
 		}
-		if s.Current == RelV2 && s.Previous == RelV1 && relAcceptsDB(RelV1, s.LiveDB, s.LiveWAL) && !s.opSeen(3) {
+		if s.Current == RelV2 && s.Previous == RelV1 && relAcceptsDB(RelV1, s.LiveDB, s.LiveWAL) && !s.opSeen(3) && (s.Floor <= RelV1 || o.RollbackBelowFloor) {
 			n := s
 			n.OpLock = true
 			n.OpActive = true
@@ -690,7 +708,11 @@ func Succ(s State, o Options) []Labeled {
 			n.SwapIntent = false
 			n.SwapCount = 0
 			n.PC = PCVerified
-			add("op: claim+verify fast rollback V2->V1", false, n)
+			label := "op: claim+verify fast rollback V2->V1"
+			if s.Floor > RelV1 {
+				label = "op(broken L5): claim+verify fast rollback below floor V2->V1"
+			}
+			add(label, false, n)
 		}
 
 	case PCBlocked:
@@ -716,13 +738,50 @@ func Succ(s State, o Options) []Labeled {
 		}
 		// L4 ACCEPT check at classify time (step 5): irreversible op requires
 		// VARLATCH_RELEASES_ACCEPT=V2 unused in record.Accepted.
-		if s.OpKind == OpUpgradeStrict && (!s.AcceptEnvV2 || s.AcceptUsedOpID != 0) {
+		if s.OpKind.isIrreversible() && (!s.AcceptEnvV2 || s.AcceptUsedOpID != 0) {
 			nRefuse := s
 			nRefuse.markOpSeen(s.OpID)
 			nRefuse.clearOpFields()
 			nRefuse.PC = PCReleaseLock
 			add("op(L4): irreversible refused (ACCEPT missing or already used)", false, nRefuse)
 			return out
+		}
+		// L5 TUF trust update / admission check before publish:
+		// If trust/ is empty (TrustRootVer == 0), a staged TUF update writes
+		// trust/state.json atomically (crashable at PCTrustWritten). If trust/
+		// already holds TUF state (TrustRootVer > 0) and is expired/corrupt,
+		// admission refuses without falling back to built-in root.
+		if s.TrustRootVer == 0 {
+			nTrust := s
+			nTrust.TrustRootVer = 1
+			nTrust.PC = PCTrustWritten
+			add("op(L5): atomic TUF trust update -> trust/state.json", false, nTrust)
+			// Failed staged TUF update leaves trust/ untouched and refuses before stop.
+			if s.FaultActions < 1 {
+				nTrustFail := s
+				nTrustFail.FaultActions++
+				nTrustFail.markOpSeen(s.OpID)
+				nTrustFail.clearOpFields()
+				nTrustFail.PC = PCReleaseLock
+				add("op(L5): failed/expired TUF update refused (trust/ unchanged)", true, nTrustFail)
+			}
+			return out
+		}
+		if s.TrustRootVer > 0 && s.FaultActions < 1 {
+			if o.FallbackToBuiltinTrust {
+				nBroken := s
+				nBroken.FaultActions++
+				nBroken.TrustFellBackToBuiltin = true
+				nBroken.PC = PCTrustWritten
+				add("op(broken L5): trust/ expired/corrupt -> fell back to built-in root", true, nBroken)
+			} else {
+				nRefuseTrust := s
+				nRefuseTrust.FaultActions++
+				nRefuseTrust.markOpSeen(s.OpID)
+				nRefuseTrust.clearOpFields()
+				nRefuseTrust.PC = PCReleaseLock
+				add("op(L5): trust/ expired/corrupt -> refused (no built-in fallback)", true, nRefuseTrust)
+			}
 		}
 		// Verify claimed copy and publish into releases/<version>/ (crashable before PhaseVerified).
 		n := s
@@ -731,6 +790,15 @@ func Succ(s State, o Options) []Labeled {
 		}
 		n.PC = PCPublished
 		add("op(L3a): verify + publish release", false, n)
+
+	case PCTrustWritten:
+		// Crashable right after trust/state.json was atomically written!
+		n := s
+		if o.VerifyStagingDirectly && s.StagedTampered {
+			n.PublishedTampered = true
+		}
+		n.PC = PCPublished
+		add("op(L5): trust written -> verify + publish release", false, n)
 
 	case PCPublished:
 		// Cancel before stopping after publish.
@@ -742,7 +810,7 @@ func Succ(s State, o Options) []Labeled {
 			nCancel.PC = PCReleaseLock
 			add("op(L3a): cancel after publish (before stopping)", true, nCancel)
 		}
-		if s.OpKind == OpUpgradeStrict {
+		if s.OpKind.isIrreversible() {
 			// Durably record ACCEPT as used in record.Accepted alongside PhaseVerified (crashable!).
 			n := s
 			if s.AcceptUsedOpID != 0 && s.AcceptUsedOpID != s.OpID {
@@ -773,7 +841,7 @@ func Succ(s State, o Options) []Labeled {
 			nRefuse := s
 			nRefuse.FaultActions++
 			nRefuse.markOpSeen(s.OpID)
-			if s.OpKind == OpUpgradeStrict {
+			if s.OpKind.isIrreversible() {
 				if o.ReuseAcceptAcrossRestart {
 					nRefuse.AcceptUsedOpID = 0
 					nRefuse.AcceptOutcome = AcceptOutcomeNone
@@ -785,7 +853,7 @@ func Succ(s State, o Options) []Labeled {
 			nRefuse.PC = PCReleaseLock
 			add("op(L3a): pre-flight backup refused or cancelled before stop", true, nRefuse)
 		}
-		if s.OpKind == OpUpgradeStrict {
+		if s.OpKind.isIrreversible() {
 			if o.SkipSecondApproval {
 				nBroken := s
 				nBroken.AcceptOutcome = AcceptOutcomeReachedStopping
@@ -910,7 +978,7 @@ func Succ(s State, o Options) []Labeled {
 	case PCUpgradingCopy:
 		if s.CopyDB == DBV1 || s.CopyDB == DBV1Checkpointed {
 			n := s
-			if s.OpKind == OpUpgradeCompat {
+			if s.OpKind == OpUpgradeCompat || s.OpKind == OpUpgradeFloor {
 				n.CopyDB = DBV2Compat
 			} else {
 				n.CopyDB = DBV2
@@ -931,7 +999,7 @@ func Succ(s State, o Options) []Labeled {
 		n.OriginalWAL = s.LiveWAL
 		n.LiveOrigLinked = true
 		n.Phase = PhaseKept
-		if s.OpKind == OpUpgradeStrict {
+		if s.OpKind.isIrreversible() {
 			n.PC = PCStep8Recheck
 			add("data: keep-original -> kept (to step-8 recheck)", false, n)
 			// Fault: kept snapshot archive changed/corrupted between backed-up and step-8 recheck.
@@ -1050,7 +1118,7 @@ func Succ(s State, o Options) []Labeled {
 				n.Previous = s.Current
 			}
 			n.Current = s.OpTo
-			if s.OpKind != OpRollback {
+			if s.OpKind.isIrreversible() {
 				n.Floor = s.OpTo
 			}
 			n.PC = PCCommitSplit
@@ -1070,7 +1138,7 @@ func Succ(s State, o Options) []Labeled {
 			n.Previous = s.Current
 		}
 		n.Current = s.OpTo
-		if s.OpKind != OpRollback {
+		if s.OpKind.isIrreversible() {
 			n.Floor = s.OpTo
 		}
 		n.Phase = PhaseCommitted
@@ -1424,7 +1492,7 @@ func Succ(s State, o Options) []Labeled {
 		if s.OpTo == RelV2 {
 			n.UndoneV2 = true
 		}
-		if o.ReuseAcceptAcrossRestart && s.OpKind == OpUpgradeStrict {
+		if o.ReuseAcceptAcrossRestart && s.OpKind.isIrreversible() {
 			n.AcceptUsedOpID = 0
 			n.AcceptOutcome = AcceptOutcomeNone
 		}

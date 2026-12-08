@@ -50,6 +50,7 @@ func upgradeHost(env *hostEnv, configDir string) func(ctx context.Context) upgra
 		if keyenv.InImage() {
 			h.Deployment = upgradecheck.Image
 			h.Launcher = launcherPreflightOf(env.launcher)
+			h.OutboundGitHubRefused = env.outboundGitHubDenied.Load()
 		}
 		installation, _ := (&backend{store: env.store, rootKEK: env.rootKEK, rootKeys: env.rootKeys}).InstallationID(ctx)
 		if env.backups.HasDestination() {
@@ -154,23 +155,43 @@ func launcherPreflightOf(ls *launcherState) *upgradecheck.Launcher {
 		mode = "managed"
 	}
 	trust := "built-in root"
-	if st.Trust != nil && st.Trust.Detail != "" {
-		trust = st.Trust.Detail
+	trustSource := "built-in-root"
+	trustVer := 0
+	trustExp := ""
+	if st.Trust != nil {
+		if st.Trust.Source != "" {
+			trustSource = st.Trust.Source
+		}
+		trustVer = st.Trust.Version
+		trustExp = st.Trust.ExpiresAt
+		switch {
+		case st.Trust.Source == "tuf" && st.Trust.Version > 0:
+			trust = fmt.Sprintf("TUF root v%d", st.Trust.Version)
+			if st.Trust.ExpiresAt != "" {
+				trust += ", expires " + st.Trust.ExpiresAt
+			}
+		case st.Trust.Detail != "":
+			trust = st.Trust.Detail
+		}
 	} else if !st.Signed {
 		trust = "built-in root (unsigned development image)"
 	}
 	out := &upgradecheck.Launcher{
-		Mode:        mode,
-		Version:     st.LauncherVersion,
-		Signed:      st.Signed,
-		SandboxOK:   st.Sandbox.Active && st.Sandbox.ABI >= 3,
-		SandboxABI:  st.Sandbox.ABI,
-		SandboxWhy:  st.Sandbox.Reason,
-		RuntimeOK:   st.Runtime.Mounted && st.Runtime.Separate && st.Runtime.Writable && st.Runtime.Executable,
-		RuntimeFree: st.Runtime.FreeBytes,
-		RuntimeWhy:  st.Runtime.Reason,
-		Trust:       trust,
-		Warnings:    append([]string(nil), st.Warnings...),
+		Mode:           mode,
+		Version:        st.LauncherVersion,
+		Arch:           st.Arch,
+		Signed:         st.Signed,
+		SandboxOK:      st.Sandbox.Active && st.Sandbox.ABI >= 3,
+		SandboxABI:     st.Sandbox.ABI,
+		SandboxWhy:     st.Sandbox.Reason,
+		RuntimeOK:      st.Runtime.Mounted && st.Runtime.Separate && st.Runtime.Writable && st.Runtime.Executable,
+		RuntimeFree:    st.Runtime.FreeBytes,
+		RuntimeWhy:     st.Runtime.Reason,
+		Trust:          trust,
+		TrustSource:    trustSource,
+		TrustVersion:   trustVer,
+		TrustExpiresAt: trustExp,
+		Warnings:       append([]string(nil), st.Warnings...),
 	}
 	if st.Record != nil {
 		out.RecordOK = st.Record.Present && st.Record.Usable
@@ -304,28 +325,79 @@ func isHostedDestinationForPreflight(raw []byte, name string) bool {
 // VARLATCH_DEV_RELEASE_BASE_URL may point at a local test server (still under
 // the outbound policy).
 type managedReleaseSource struct {
-	state     *launcherState
-	policy    *outbound.Policy
-	userAgent string
+	state          *launcherState
+	policy         *outbound.Policy
+	userAgent      string
+	onOutboundDeny func()
 }
 
 func (m managedReleaseSource) Get(ctx context.Context, version, name string, limit int64) ([]byte, error) {
+	var (
+		b   []byte
+		err error
+	)
 	if st := m.state.Status(); st != nil && st.Unsigned && !st.Signed {
 		if base := strings.TrimSpace(os.Getenv("VARLATCH_DEV_RELEASE_BASE_URL")); base != "" {
-			return upgraderequests.DevBaseURLSource{
+			b, err = upgraderequests.DevBaseURLSource{
 				BaseURL:   base,
 				Transport: m.policy.Transport(outbound.GitHub),
 				UserAgent: m.userAgent,
 			}.Get(ctx, version, name, limit)
+			if err != nil && outbound.RefusalOf(err) != nil && m.onOutboundDeny != nil {
+				m.onOutboundDeny()
+			}
+			return b, err
 		}
 	}
-	return upgraderequests.GitHubSource{
+	b, err = upgraderequests.GitHubSource{
 		Downloader: release.Downloader{
 			Hosts:     release.GitHubHosts,
 			Transport: m.policy.Transport(outbound.GitHub),
 			UserAgent: m.userAgent,
 		},
 	}.Get(ctx, version, name, limit)
+	if err != nil && outbound.RefusalOf(err) != nil && m.onOutboundDeny != nil {
+		m.onOutboundDeny()
+	}
+	return b, err
+}
+
+// managedTUFSource fetches Sigstore TUF metadata and trusted_root.json under
+// varlatchd's outbound policy (policy.Client(outbound.GitHub), never
+// http.DefaultClient) to stage into upgrade-staging/<id>/tuf/ for offline
+// verification by the container launcher (ADR-0076 Decisions 6 & 10).
+type managedTUFSource struct {
+	state          *launcherState
+	policy         *outbound.Policy
+	onOutboundDeny func()
+}
+
+func (m managedTUFSource) Fetch(ctx context.Context) (map[string][]byte, error) {
+	opts := release.StagedTUFFetchOptions{
+		MaxFiles:      upgraderequest.MaxTUFFiles,
+		MaxFileBytes:  upgraderequest.MaxTUFFileBytes,
+		MaxTotalBytes: upgraderequest.MaxTUFTotalBytes,
+	}
+	if st := m.state.Status(); st != nil && st.Unsigned && !st.Signed {
+		base := strings.TrimSpace(os.Getenv("VARLATCH_DEV_TUF_BASE_URL"))
+		if base == "" {
+			// Unsigned development images without a dev TUF server skip TUF staging.
+			return nil, nil
+		}
+		opts.RepositoryURL = base
+		if rootPath := strings.TrimSpace(os.Getenv("VARLATCH_DEV_TUF_ROOT_FILE")); rootPath != "" {
+			b, err := os.ReadFile(rootPath)
+			if err != nil {
+				return nil, fmt.Errorf("reading VARLATCH_DEV_TUF_ROOT_FILE: %w", err)
+			}
+			opts.AnchorRoot = b
+		}
+	}
+	files, err := release.FetchTUFBundle(ctx, m.policy.Client(outbound.GitHub), opts)
+	if err != nil && outbound.RefusalOf(err) != nil && m.onOutboundDeny != nil {
+		m.onOutboundDeny()
+	}
+	return files, err
 }
 
 // UpgradedEvent is the audit event of an upgrade the host made (ADR-0065
@@ -493,8 +565,35 @@ func recordLauncherUpgraded(ctx context.Context, w *write.Writer, a *launchercha
 		if a.AcceptUsedAt != "" {
 			meta = append(meta, jsvalue.Member{Key: "acceptUsedAt", Value: a.AcceptUsedAt})
 		}
+		if a.FloorBefore != "" {
+			meta = append(meta, jsvalue.Member{Key: "floorBefore", Value: a.FloorBefore})
+		}
+		if a.FloorAfter != "" {
+			meta = append(meta, jsvalue.Member{Key: "floorAfter", Value: a.FloorAfter})
+		}
 		if _, err := audit.Record(ctx, tx, audit.Event{Type: UpgradedEvent, Decision: audit.Info, Metadata: meta}); err != nil {
 			return err
+		}
+		if a.FloorAfter != "" && a.FloorBefore != "" {
+			if cmp, ok := release.CompareVersions(a.FloorAfter, a.FloorBefore); ok && cmp > 0 {
+				var fn int
+				if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type = ? AND json_extract(metadata, '$.operationId') = ?`, upgraderequests.SecurityFloorRaisedEvent, a.OperationID).Scan(&fn); err != nil {
+					return err
+				}
+				if fn == 0 {
+					floorMeta := jsvalue.Object{
+						{Key: "source", Value: "launcher"},
+						{Key: "operationId", Value: a.OperationID},
+						{Key: "requestId", Value: orNil(a.RequestID)},
+						{Key: "from", Value: a.FloorBefore},
+						{Key: "to", Value: a.FloorAfter},
+						{Key: "release", Value: a.To},
+					}
+					if _, err := audit.Record(ctx, tx, audit.Event{Type: upgraderequests.SecurityFloorRaisedEvent, Decision: audit.Info, Metadata: floorMeta}); err != nil {
+						return err
+					}
+				}
+			}
 		}
 		recorded = true
 		return nil

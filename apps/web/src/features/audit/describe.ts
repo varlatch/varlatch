@@ -903,15 +903,48 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       return { icon: "login", title: "Recovery completed", segments: ["recovered access"] };
     // ---- upgrades (ADR-0065): the host's, and those asked for in the web app
     case "installation.upgraded": {
-      const web = str(m.source) === "web";
+      const src = str(m.source);
+      const how = src === "web" ? ", as asked in the web app" : src === "launcher" ? " via the container launcher" : " on the host";
       return {
         icon: "upload",
         title: "Varlatch upgraded",
-        segments: [`upgraded Varlatch from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"}`, web ? ", as asked in the web app" : " on the host"],
+        segments: [`upgraded Varlatch from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"}`, how],
       };
     }
     case "installation.upgrade_requested":
-      return { icon: "upload", title: "Upgrade requested", segments: [`asked the host to upgrade Varlatch from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"}, approved with a passkey`] };
+      return {
+        icon: "upload",
+        title: "Upgrade requested",
+        segments: [
+          str(m.source) === "upload"
+            ? `uploaded and requested an offline upgrade from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"}, approved with a passkey`
+            : `asked the host to upgrade Varlatch from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"}, approved with a passkey`,
+        ],
+      };
+    case "installation.upgrade_uploaded":
+      return {
+        icon: "upload",
+        title: "Release uploaded offline",
+        segments: [`uploaded release ${str(m.to) ?? "?"} for an offline upgrade from ${str(m.from) ?? "?"}`],
+      };
+    case "installation.security_floor_raised":
+      return {
+        icon: "shield",
+        title: "Security floor raised",
+        segments: [`raised the launcher security floor from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"} on release ${str(m.release) ?? "?"}`],
+      };
+    case "installation.trust_updated":
+      return {
+        icon: "shield",
+        title: "Trust root updated",
+        segments: [`updated Sigstore TUF trust root from v${String(m.oldVersion ?? "?")} to v${String(m.newVersion ?? "?")}`],
+      };
+    case "installation.trust_update_refused":
+      return {
+        icon: "alert",
+        title: "Trust root update refused",
+        segments: [`refused Sigstore TUF trust update from v${String(m.oldVersion ?? "?")}: ${str(m.reason) ?? "verification failed"}`],
+      };
     case "installation.upgrade_confirmed":
       return { icon: "upload", title: "Irreversible upgrade confirmed", segments: [`confirmed the irreversible upgrade from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"} with a second passkey approval after pre-flight backup`] };
     case "installation.upgrade_cancelled":

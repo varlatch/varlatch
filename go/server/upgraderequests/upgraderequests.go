@@ -41,12 +41,16 @@ import (
 // The audit events (Decision 7). installation.upgraded is daemon's, from
 // root's journal; it names the request when the status does.
 const (
-	RequestedEvent = "installation.upgrade_requested"
-	ConfirmedEvent = "installation.upgrade_confirmed"
-	CancelledEvent = "installation.upgrade_cancelled"
-	TooLateEvent   = "installation.upgrade_cancel_too_late"
-	RefusedEvent   = "installation.upgrade_refused"
-	UndoneEvent    = "installation.upgrade_undone"
+	RequestedEvent           = "installation.upgrade_requested"
+	UploadedEvent            = "installation.upgrade_uploaded"
+	ConfirmedEvent           = "installation.upgrade_confirmed"
+	CancelledEvent           = "installation.upgrade_cancelled"
+	TooLateEvent             = "installation.upgrade_cancel_too_late"
+	RefusedEvent             = "installation.upgrade_refused"
+	UndoneEvent              = "installation.upgrade_undone"
+	TrustUpdatedEvent        = "installation.trust_updated"
+	TrustUpdateRefusedEvent  = "installation.trust_update_refused"
+	SecurityFloorRaisedEvent = "installation.security_floor_raised"
 )
 
 // Operation is the step-up approval's operation.
@@ -106,6 +110,9 @@ type Service struct {
 	LauncherStatus func() *launcherchan.Status
 	// ReleaseSource downloads release assets under the outbound policy.
 	ReleaseSource ReleaseSource
+	// TUFSource fetches Sigstore TUF metadata under the outbound policy for
+	// offline verification by the container launcher.
+	TUFSource TUFSource
 	// SchemaVersion is this varlatchd's schema version.
 	SchemaVersion int64
 	// Arch is the container's Linux architecture ("amd64" or "arm64").

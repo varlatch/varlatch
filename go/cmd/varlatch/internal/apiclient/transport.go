@@ -175,10 +175,11 @@ func latin1(s string) string {
 // Request is one request: method, absolute URL (as the client joins the
 // server and the path), headers and an optional JSON body.
 type Request struct {
-	Method  string
-	URL     string
-	Headers [][2]string // in order; a later one replaces an earlier one of the same name
-	Body    []byte      // nil for none
+	Method     string
+	URL        string
+	Headers    [][2]string // in order; a later one replaces an earlier one of the same name
+	Body       []byte      // nil for none
+	BodyReader io.Reader   // optional streaming body (mutually exclusive with Body)
 	// Manual is fetch's redirect: "manual": a redirect is the answer, never
 	// followed (device sign-in sends a bearer in its body).
 	Manual bool
@@ -191,7 +192,7 @@ func (t *Transport) Do(ctx context.Context, req Request) (*Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	method, body := req.Method, req.Body
+	method, body, bodyReader := req.Method, req.Body, req.BodyReader
 	headers := http.Header{}
 	for _, h := range req.Headers {
 		headers.Set(h[0], h[1])
@@ -200,7 +201,7 @@ func (t *Transport) Do(ctx context.Context, req Request) (*Response, error) {
 		headers.Set("Accept", "*/*")
 	}
 	for redirects := 0; ; redirects++ {
-		res, err := t.once(ctx, method, target, headers, body)
+		res, err := t.once(ctx, method, target, headers, body, bodyReader)
 		if err != nil {
 			return nil, err
 		}
@@ -226,7 +227,7 @@ func (t *Transport) Do(ctx context.Context, req Request) (*Response, error) {
 			return nil, fetchFailed("network error", errors.New("redirect count exceeded"))
 		}
 		if res.StatusCode == 303 && method != "GET" && method != "HEAD" || (res.StatusCode == 301 || res.StatusCode == 302) && method == "POST" {
-			method, body = "GET", nil
+			method, body, bodyReader = "GET", nil, nil
 			for _, name := range []string{"Content-Encoding", "Content-Language", "Content-Location", "Content-Type"} {
 				headers.Del(name)
 			}
@@ -301,7 +302,7 @@ func hasScheme(s string) bool {
 }
 
 // once sends one request, without following a redirect.
-func (t *Transport) once(ctx context.Context, method string, target whatwg.URL, headers http.Header, body []byte) (*http.Response, error) {
+func (t *Transport) once(ctx context.Context, method string, target whatwg.URL, headers http.Header, body []byte, bodyReader io.Reader) (*http.Response, error) {
 	scheme := strings.TrimSuffix(target.Protocol, ":")
 	if scheme != "http" && scheme != "https" {
 		return nil, fetchFailed("network error", errors.New("unknown scheme"))
@@ -316,7 +317,9 @@ func (t *Transport) once(ctx context.Context, method string, target whatwg.URL, 
 		u = &url.URL{Scheme: scheme, Host: target.Host, Path: path, RawQuery: query}
 	}
 	var reader io.Reader
-	if body != nil {
+	if bodyReader != nil {
+		reader = bodyReader
+	} else if body != nil {
 		reader = bytes.NewReader(body)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://localhost/", reader)
@@ -325,7 +328,7 @@ func (t *Transport) once(ctx context.Context, method string, target whatwg.URL, 
 	}
 	req.URL, req.Host = u, target.Host
 	req.Header = headers.Clone()
-	if body != nil {
+	if bodyReader == nil && body != nil {
 		req.ContentLength = int64(len(body))
 		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 	}

@@ -57,6 +57,9 @@ const (
 	MaxTUFFileBytes        int64 = 4 << 20   // 4 MiB per TUF metadata file
 	MaxTUFTotalBytes       int64 = 16 << 20  // 16 MiB total across TUF metadata files
 	MaxTUFFiles                  = 32
+	// MaxUploadTotalBytes bounds an entire multipart/form-data offline release
+	// upload (L3a per-file limits plus multipart framing overhead).
+	MaxUploadTotalBytes int64 = MaxSumsBytes + MaxBundleBytes + MaxManifestBytes + 2*MaxBinaryBytes + MaxUnsignedMarkerBytes + MaxTUFTotalBytes + (1 << 20)
 )
 
 var stagingIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
@@ -84,6 +87,34 @@ func StagedReleaseFiles(version, arch string) []StagedFileSpec {
 		{Name: fmt.Sprintf("varlatch-%s-linux-%s", version, arch), MaxBytes: MaxBinaryBytes, Optional: false},
 		{Name: "UNSIGNED", MaxBytes: MaxUnsignedMarkerBytes, Optional: true},
 	}
+}
+
+// ValidateUploadPartName checks whether a multipart part name (form field or
+// filename) belongs to the strict allowed set for a Linux container release of
+// version and arch: either a top-level file from StagedReleaseFiles or
+// "tuf/<valid-tuf-filename>". Returns whether it is a TUF file, its clean
+// basename, its byte bound, and whether it is allowed.
+func ValidateUploadPartName(name, version, arch string) (isTUF bool, cleanName string, maxBytes int64, ok bool) {
+	if name == "" || name == "." || name == ".." {
+		return false, "", 0, false
+	}
+	if len(name) > 256 {
+		return false, "", 0, false
+	}
+	const tufPrefix = StagedTUFDir + "/"
+	if len(name) > len(tufPrefix) && name[:len(tufPrefix)] == tufPrefix {
+		leaf := name[len(tufPrefix):]
+		if release.IsValidStagedTUFFile(leaf) {
+			return true, leaf, MaxTUFFileBytes, true
+		}
+		return false, "", 0, false
+	}
+	for _, spec := range StagedReleaseFiles(version, arch) {
+		if name == spec.Name {
+			return false, spec.Name, spec.MaxBytes, true
+		}
+	}
+	return false, "", 0, false
 }
 
 // ContainerRequest is one upgrade or rollback request written by varlatchd for

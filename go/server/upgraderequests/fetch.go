@@ -29,6 +29,13 @@ type ReleaseSource interface {
 	Get(ctx context.Context, version, name string, limit int64) ([]byte, error)
 }
 
+// TUFSource fetches current Sigstore TUF metadata and trusted_root.json target
+// under the outbound policy for offline verification by the container launcher
+// (ADR-0076 Decisions 6 & 10).
+type TUFSource interface {
+	Fetch(ctx context.Context) (map[string][]byte, error)
+}
+
 // GitHubSource downloads release assets from GitHub through release.Downloader
 // and varlatchd's outbound policy.
 type GitHubSource struct {
@@ -106,10 +113,13 @@ type StageOptions struct {
 	Arch              string
 	RunningVersion    string
 	RunningSchema     int64
+	RunningLauncher   string
+	CurrentFloor      string
 	AllowUnsigned     bool
 	AllowIrreversible bool
 	AcceptUsedOpID    string
 	Source            ReleaseSource
+	TUFSource         TUFSource
 }
 
 // FetchError classifies an early staging failure so callers can surface clear
@@ -166,8 +176,10 @@ func classifyDownloadErr(asset string, err error) *FetchError {
 // every file's SHA-256 against SHA256SUMS, checks size bounds and bounded
 // rollback-safety, and atomically publishes the staging directory.
 //
-// TUF metadata is skipped (ADR-0076 L5). The staged files are untrusted input
-// to the container launcher, which re-verifies signatures and hashes itself.
+// When o.TUFSource is set, StageRelease also stages bounded Sigstore TUF
+// metadata into <stagingDir>/tuf/ (ADR-0076 L5). The staged files are untrusted
+// input to the container launcher, which re-verifies signatures, TUF metadata,
+// and hashes itself offline.
 func StageRelease(ctx context.Context, o StageOptions) (release.Manifest, error) {
 	if !release.ValidVersion(o.Version) {
 		return release.Manifest{}, &FetchError{Reason: "invalid-release", Message: fmt.Sprintf("invalid release version %q", o.Version)}
@@ -260,8 +272,30 @@ func StageRelease(ctx context.Context, o StageOptions) (release.Manifest, error)
 					Message: fmt.Sprintf("release.json declares version %q, expected %q", m.Version, o.Version),
 				}
 			}
+			if m.MinimumLauncher != nil && o.RunningLauncher != "" {
+				if cmp, ok := release.CompareVersions(o.RunningLauncher, *m.MinimumLauncher); !ok || cmp < 0 {
+					return release.Manifest{}, &FetchError{
+						Reason:  "minimum-launcher",
+						Message: fmt.Sprintf("release %s requires launcher %s or newer (running %s); update the image using the verified digest in varlatchd-image.txt or the Release tab", o.Version, *m.MinimumLauncher, o.RunningLauncher),
+					}
+				}
+			}
 			if o.RunningVersion != "" && o.RunningSchema > 0 {
-				if !m.Declaration.SafeFor(o.RunningVersion, o.RunningSchema) && !o.AllowIrreversible {
+				irr := !m.Declaration.SafeFor(o.RunningVersion, o.RunningSchema)
+				irrReason := fmt.Sprintf("upgrade %s -> %s is not rollback-safe for this installation", o.RunningVersion, o.Version)
+				if !irr && m.SecurityFloor != nil {
+					if cmp, ok := release.CompareVersions(*m.SecurityFloor, o.RunningVersion); ok && cmp > 0 {
+						irr = true
+						irrReason = fmt.Sprintf("upgrade %s -> %s raises the security floor to %s above %s", o.RunningVersion, o.Version, *m.SecurityFloor, o.RunningVersion)
+					}
+				}
+				if !irr && o.CurrentFloor != "" {
+					if cmp, ok := release.CompareVersions(o.CurrentFloor, o.RunningVersion); ok && cmp > 0 {
+						irr = true
+						irrReason = fmt.Sprintf("security floor %s is above %s", o.CurrentFloor, o.RunningVersion)
+					}
+				}
+				if irr && !o.AllowIrreversible {
 					if o.AcceptUsedOpID != "" {
 						return release.Manifest{}, &FetchError{
 							Reason:  "accept-used",
@@ -270,7 +304,7 @@ func StageRelease(ctx context.Context, o StageOptions) (release.Manifest, error)
 					}
 					return release.Manifest{}, &FetchError{
 						Reason:  "irreversible",
-						Message: fmt.Sprintf("upgrade %s -> %s is not rollback-safe for this installation; set VARLATCH_RELEASES_ACCEPT=%s as a Coolify field or Compose variable, then restart the container", o.RunningVersion, o.Version, o.Version),
+						Message: fmt.Sprintf("%s; set VARLATCH_RELEASES_ACCEPT=%s as a Coolify field or Compose variable, then restart the container", irrReason, o.Version),
 					}
 				}
 			}
@@ -279,10 +313,54 @@ func StageRelease(ctx context.Context, o StageOptions) (release.Manifest, error)
 		files[spec.Name] = data
 	}
 
-	if err := writeStagingDir(o.DataDir, o.StagingID, files); err != nil {
+	var tufFiles map[string][]byte
+	if o.TUFSource != nil {
+		fetchedTUF, terr := o.TUFSource.Fetch(ctx)
+		if terr != nil {
+			return release.Manifest{}, classifyDownloadErr("Sigstore TUF metadata", terr)
+		}
+		if err := validateStagedTUFMap(fetchedTUF); err != nil {
+			return release.Manifest{}, err
+		}
+		tufFiles = fetchedTUF
+	}
+
+	if err := writeStagingDir(o.DataDir, o.StagingID, files, tufFiles); err != nil {
 		return release.Manifest{}, fmt.Errorf("staging release %s: %w", o.Version, err)
 	}
 	return manifest, nil
+}
+
+func validateStagedTUFMap(tufFiles map[string][]byte) *FetchError {
+	if len(tufFiles) > upgraderequest.MaxTUFFiles {
+		return &FetchError{
+			Reason:  "oversize",
+			Message: fmt.Sprintf("TUF metadata contains %d files (max %d)", len(tufFiles), upgraderequest.MaxTUFFiles),
+		}
+	}
+	var total int64
+	for name, data := range tufFiles {
+		if !release.IsValidStagedTUFFile(name) {
+			return &FetchError{
+				Reason:  "invalid-release",
+				Message: fmt.Sprintf("disallowed TUF metadata filename %q", name),
+			}
+		}
+		if int64(len(data)) > upgraderequest.MaxTUFFileBytes {
+			return &FetchError{
+				Reason:  "oversize",
+				Message: fmt.Sprintf("TUF metadata file %s is %d bytes (max %d)", name, len(data), upgraderequest.MaxTUFFileBytes),
+			}
+		}
+		total += int64(len(data))
+		if total > upgraderequest.MaxTUFTotalBytes {
+			return &FetchError{
+				Reason:  "oversize",
+				Message: fmt.Sprintf("total TUF metadata exceeds %d bytes", upgraderequest.MaxTUFTotalBytes),
+			}
+		}
+	}
+	return nil
 }
 
 func stagingRootDir(dataDir string) string {
@@ -309,7 +387,7 @@ func makeStagingRoot(dataDir string) (string, error) {
 	return checkStagingRoot(dataDir)
 }
 
-func writeStagingDir(dataDir, stagingID string, files map[string][]byte) error {
+func writeStagingDir(dataDir, stagingID string, files, tufFiles map[string][]byte) error {
 	root, err := makeStagingRoot(dataDir)
 	if err != nil {
 		return err
@@ -331,30 +409,51 @@ func writeStagingDir(dataDir, stagingID string, files map[string][]byte) error {
 	}
 	cleanup := func() { _ = os.RemoveAll(tmpDir) }
 
-	for name, data := range files {
+	writeOne := func(dir, name string, data []byte) error {
 		if name != filepath.Base(name) || name == "" || name == "." || name == ".." {
-			cleanup()
 			return fmt.Errorf("invalid staged filename %q", name)
 		}
-		p := filepath.Join(tmpDir, name)
+		p := filepath.Join(dir, name)
 		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
-			cleanup()
 			return err
 		}
 		if _, err := f.Write(data); err != nil {
 			_ = f.Close()
-			cleanup()
 			return err
 		}
 		if err := f.Sync(); err != nil {
 			_ = f.Close()
+			return err
+		}
+		return f.Close()
+	}
+
+	for name, data := range files {
+		if err := writeOne(tmpDir, name, data); err != nil {
 			cleanup()
 			return err
 		}
-		if err := f.Close(); err != nil {
+	}
+	if len(tufFiles) > 0 {
+		tufDir := filepath.Join(tmpDir, upgraderequest.StagedTUFDir)
+		if err := os.Mkdir(tufDir, 0o700); err != nil {
 			cleanup()
 			return err
+		}
+		for name, data := range tufFiles {
+			if !release.IsValidStagedTUFFile(name) {
+				cleanup()
+				return fmt.Errorf("invalid staged TUF filename %q", name)
+			}
+			if err := writeOne(tufDir, name, data); err != nil {
+				cleanup()
+				return err
+			}
+		}
+		if df, err := os.Open(tufDir); err == nil {
+			_ = df.Sync()
+			_ = df.Close()
 		}
 	}
 	if dirF, err := os.Open(tmpDir); err == nil {

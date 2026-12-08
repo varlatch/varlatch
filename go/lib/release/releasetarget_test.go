@@ -70,6 +70,9 @@ func TestReleaseTargetRefuses(t *testing.T) {
 		"another version's image": func(t *Target) { t.Verified.Image = strings.Replace(testImage, ":0.52.0@", ":0.51.0@", 1) },
 		"an image by tag only":    func(t *Target) { t.Verified.Image = "ghcr.io/varlatch/varlatchd:0.52.0" },
 		"another registry":        func(t *Target) { t.Verified.Image = strings.Replace(testImage, "ghcr.io", "example.com", 1) },
+		"securityFloor above":     func(t *Target) { sf := "0.53.0"; t.Verified.SecurityFloor = &sf },
+		"bad securityFloor":       func(t *Target) { sf := "v0.52.0"; t.Verified.SecurityFloor = &sf },
+		"bad minimumLauncher":     func(t *Target) { ml := "v0.1"; t.Verified.MinimumLauncher = &ml },
 	} {
 		tg := verifiedTarget()
 		mutate(&tg)

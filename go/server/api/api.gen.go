@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"time"
 
@@ -6203,6 +6204,7 @@ type InstallationRelease struct {
 			Valid       bool                         `json:"valid"`
 			Version     string                       `json:"version"`
 		}] `json:"accept,omitempty"`
+		Arch    nullable.Nullable[string] `json:"arch,omitempty"`
 		Current nullable.Nullable[string] `json:"current"`
 		Floor   nullable.Nullable[string] `json:"floor"`
 
@@ -6218,11 +6220,19 @@ type InstallationRelease struct {
 			Path        string                                                              `json:"path"`
 			Sha256      string                                                              `json:"sha256"`
 		}] `json:"previousSnapshot,omitempty"`
-		Signed   bool                      `json:"signed"`
-		Trust    nullable.Nullable[string] `json:"trust"`
-		Undone   []string                  `json:"undone"`
-		Version  string                    `json:"version"`
-		Warnings []string                  `json:"warnings"`
+		Signed bool                      `json:"signed"`
+		Trust  nullable.Nullable[string] `json:"trust"`
+
+		// TrustState Structured Sigstore trust state (built-in root or TUF root version and expiry) reported by the launcher (ADR-0076 Decisions 10 & 11).
+		TrustState nullable.Nullable[struct {
+			Detail    nullable.Nullable[string]    `json:"detail,omitempty"`
+			ExpiresAt nullable.Nullable[time.Time] `json:"expiresAt,omitempty"`
+			Source    string                       `json:"source"`
+			Version   nullable.Nullable[int]       `json:"version,omitempty"`
+		}] `json:"trustState,omitempty"`
+		Undone   []string `json:"undone"`
+		Version  string   `json:"version"`
+		Warnings []string `json:"warnings"`
 	}] `json:"launcher,omitempty"`
 
 	// LauncherMode Container launcher release mode (ADR-0076): managed when running under the launcher in managed mode with a usable record over the private channel, pinned otherwise.
@@ -6230,6 +6240,9 @@ type InstallationRelease struct {
 
 	// Newer Whether the last successful check found a release newer than `running`; null without one. A check's age does not expire true.
 	Newer nullable.Nullable[bool] `json:"newer"`
+
+	// OutboundGitHubDenied True when varlatchd's outbound policy refused a GitHub release check or download; offline `--from-dir` upload or deploying a newer image is the guided path.
+	OutboundGitHubDenied *bool `json:"outboundGitHubDenied,omitempty"`
 
 	// Preflight The upgrade's pre-flight checklist for the newer release, in order; null when no newer release is known.
 	Preflight nullable.Nullable[[]UpgradePreflightLine] `json:"preflight,omitempty"`
@@ -7252,6 +7265,9 @@ type ReleaseTarget struct {
 		// Image The release's container image, by its tag and index digest.
 		Image string `json:"image"`
 
+		// MinimumLauncher Format-3 manifest minimum container launcher version, when declared.
+		MinimumLauncher nullable.Nullable[string] `json:"minimumLauncher,omitempty"`
+
 		// Previous The release the declaration was checked against.
 		Previous nullable.Nullable[struct {
 			SchemaVersion int    `json:"schemaVersion"`
@@ -7261,6 +7277,9 @@ type ReleaseTarget struct {
 		// RollbackSafe The release's own declaration, checked against `previous` only.
 		RollbackSafe  bool `json:"rollbackSafe"`
 		SchemaVersion int  `json:"schemaVersion"`
+
+		// SecurityFloor Format-3 manifest security floor version, when declared.
+		SecurityFloor nullable.Nullable[string] `json:"securityFloor,omitempty"`
 	}] `json:"verified"`
 	Version string `json:"version"`
 }
@@ -8465,6 +8484,19 @@ type RequestInstallationUpgradeParams struct {
 
 // RequestInstallationUpgradeJSONBodyKind defines parameters for RequestInstallationUpgrade.
 type RequestInstallationUpgradeJSONBodyKind string
+
+// UploadInstallationUpgradeRequestMultipartBody defines parameters for UploadInstallationUpgradeRequest.
+type UploadInstallationUpgradeRequestMultipartBody map[string]openapi_types.File
+
+// UploadInstallationUpgradeRequestParams defines parameters for UploadInstallationUpgradeRequest.
+type UploadInstallationUpgradeRequestParams struct {
+	Version    string `form:"version" json:"version"`
+	RequestId  string `form:"requestId" json:"requestId"`
+	SumsSha256 string `form:"sumsSha256" json:"sumsSha256"`
+
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
+}
 
 // ConfirmInstallationUpgradeRequestParams defines parameters for ConfirmInstallationUpgradeRequest.
 type ConfirmInstallationUpgradeRequestParams struct {
@@ -9674,6 +9706,9 @@ type ChangeRemoteRenewalSettingsJSONRequestBody ChangeRemoteRenewalSettingsJSONB
 // RequestInstallationUpgradeJSONRequestBody defines body for RequestInstallationUpgrade for application/json ContentType.
 type RequestInstallationUpgradeJSONRequestBody RequestInstallationUpgradeJSONBody
 
+// UploadInstallationUpgradeRequestMultipartRequestBody defines body for UploadInstallationUpgradeRequest for multipart/form-data ContentType.
+type UploadInstallationUpgradeRequestMultipartRequestBody UploadInstallationUpgradeRequestMultipartBody
+
 // ApproveApprovalJSONRequestBody defines body for ApproveApproval for application/json ContentType.
 type ApproveApprovalJSONRequestBody ApproveApprovalJSONBody
 
@@ -10822,6 +10857,9 @@ type ServerInterface interface {
 	// RequestInstallationUpgrade Installation Admin only, ask the host to upgrade to the next release
 	// (POST /installation/upgrade-request)
 	RequestInstallationUpgrade(w http.ResponseWriter, r *http.Request, params RequestInstallationUpgradeParams)
+	// UploadInstallationUpgradeRequest Installation Admin only, upload release files offline for a container upgrade
+	// (POST /installation/upgrade-request/upload)
+	UploadInstallationUpgradeRequest(w http.ResponseWriter, r *http.Request, params UploadInstallationUpgradeRequestParams)
 	// CancelInstallationUpgradeRequest Installation Admin only, cancel the pending upgrade request
 	// (POST /installation/upgrade-request/{upgradeRequest}/cancel)
 	CancelInstallationUpgradeRequest(w http.ResponseWriter, r *http.Request, upgradeRequest string)
@@ -12044,6 +12082,86 @@ func (siw *ServerInterfaceWrapper) RequestInstallationUpgrade(w http.ResponseWri
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RequestInstallationUpgrade(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UploadInstallationUpgradeRequest operation middleware
+func (siw *ServerInterfaceWrapper) UploadInstallationUpgradeRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UploadInstallationUpgradeRequestParams
+
+	// ------------- Required query parameter "version" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "version", r.URL.Query(), &params.Version, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "version"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "requestId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "requestId", r.URL.Query(), &params.RequestId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "requestId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "requestId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "sumsSha256" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "sumsSha256", r.URL.Query(), &params.SumsSha256, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "sumsSha256"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sumsSha256", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Approval" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Approval")]; found {
+		var VarlatchApproval ApprovalHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Approval", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Approval", valueList[0], &VarlatchApproval, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Approval", Err: err})
+			return
+		}
+
+		params.VarlatchApproval = &VarlatchApproval
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UploadInstallationUpgradeRequest(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -20455,6 +20573,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/release", wrapper.GetInstallationRelease)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/upgrade-request", wrapper.GetInstallationUpgradeRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-request", wrapper.RequestInstallationUpgrade)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-request/upload", wrapper.UploadInstallationUpgradeRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-request/{upgradeRequest}/cancel", wrapper.CancelInstallationUpgradeRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-request/{upgradeRequest}/confirm", wrapper.ConfirmInstallationUpgradeRequest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/remote-renewal", wrapper.GetRemoteRenewalSettings)
@@ -22227,6 +22346,77 @@ type RequestInstallationUpgradedefaultJSONResponse struct {
 }
 
 func (response RequestInstallationUpgradedefaultJSONResponse) VisitRequestInstallationUpgradeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadInstallationUpgradeRequestRequestObject struct {
+	Params UploadInstallationUpgradeRequestParams
+	Body   *multipart.Reader
+}
+
+type UploadInstallationUpgradeRequestResponseObject interface {
+	VisitUploadInstallationUpgradeRequestResponse(w http.ResponseWriter) error
+}
+
+type UploadInstallationUpgradeRequest201JSONResponse UpgradeRequestState
+
+func (response UploadInstallationUpgradeRequest201JSONResponse) VisitUploadInstallationUpgradeRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadInstallationUpgradeRequest403JSONResponse struct{ StepUpRequiredJSONResponse }
+
+func (response UploadInstallationUpgradeRequest403JSONResponse) VisitUploadInstallationUpgradeRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadInstallationUpgradeRequest429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response UploadInstallationUpgradeRequest429JSONResponse) VisitUploadInstallationUpgradeRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadInstallationUpgradeRequestdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response UploadInstallationUpgradeRequestdefaultJSONResponse) VisitUploadInstallationUpgradeRequestResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -34257,6 +34447,9 @@ type StrictServerInterface interface {
 	// RequestInstallationUpgrade Installation Admin only, ask the host to upgrade to the next release
 	// (POST /installation/upgrade-request)
 	RequestInstallationUpgrade(ctx context.Context, request RequestInstallationUpgradeRequestObject) (RequestInstallationUpgradeResponseObject, error)
+	// UploadInstallationUpgradeRequest Installation Admin only, upload release files offline for a container upgrade
+	// (POST /installation/upgrade-request/upload)
+	UploadInstallationUpgradeRequest(ctx context.Context, request UploadInstallationUpgradeRequestRequestObject) (UploadInstallationUpgradeRequestResponseObject, error)
 	// CancelInstallationUpgradeRequest Installation Admin only, cancel the pending upgrade request
 	// (POST /installation/upgrade-request/{upgradeRequest}/cancel)
 	CancelInstallationUpgradeRequest(ctx context.Context, request CancelInstallationUpgradeRequestRequestObject) (CancelInstallationUpgradeRequestResponseObject, error)
@@ -35576,6 +35769,39 @@ func (sh *strictHandler) RequestInstallationUpgrade(w http.ResponseWriter, r *ht
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RequestInstallationUpgradeResponseObject); ok {
 		if err := validResponse.VisitRequestInstallationUpgradeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UploadInstallationUpgradeRequest operation middleware
+func (sh *strictHandler) UploadInstallationUpgradeRequest(w http.ResponseWriter, r *http.Request, params UploadInstallationUpgradeRequestParams) {
+	var request UploadInstallationUpgradeRequestRequestObject
+
+	request.Params = params
+
+	if reader, err := r.MultipartReader(); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode multipart body: %w", err))
+		return
+	} else {
+		request.Body = reader
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UploadInstallationUpgradeRequest(ctx, request.(UploadInstallationUpgradeRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UploadInstallationUpgradeRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UploadInstallationUpgradeRequestResponseObject); ok {
+		if err := validResponse.VisitUploadInstallationUpgradeRequestResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

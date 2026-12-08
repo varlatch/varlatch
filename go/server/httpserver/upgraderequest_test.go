@@ -207,4 +207,34 @@ func TestContainerUpgradeRequestAuthz(t *testing.T) {
 			t.Errorf("%s POST confirm: got %d %s, want 403 PERMISSION_DENIED", name, w.Code, w.Body.String())
 		}
 	}
+
+	// Offline upload route authz & step-up: same authz as upgrade-request
+	// (human Installation Admin on dashboard or CLI, passkey step-up bound to
+	// version + requestId + sumsSha256).
+	uploadPath := "/v1/installation/upgrade-request/upload?version=0.52.0&requestId=upr_" + strings.Repeat("c", 26) + "&sumsSha256=" + strings.Repeat("a", 64)
+	emptyMultipart := "--empty--\r\n"
+	withMP := func(base map[string]string) map[string]string {
+		out := map[string]string{"Content-Type": "multipart/form-data; boundary=empty"}
+		for k, v := range base {
+			out[k] = v
+		}
+		return out
+	}
+	for name, hdr := range map[string]map[string]string{
+		"non-admin": withMP(nonAdminHdr),
+		"agent-run": withMP(agentHdr),
+		"machine":   withMP(machineHdr),
+	} {
+		if w := do(s, "POST", uploadPath, emptyMultipart, hdr); w.Code != 403 || !strings.Contains(w.Body.String(), "PERMISSION_DENIED") {
+			t.Errorf("%s POST upload: got %d %s, want 403 PERMISSION_DENIED", name, w.Code, w.Body.String())
+		}
+	}
+	if w := do(s, "POST", uploadPath, emptyMultipart, withMP(cliHdr)); w.Code != 403 {
+		t.Fatalf("cli upload step-up: %d %s", w.Code, w.Body.String())
+	} else {
+		_ = json.Unmarshal(w.Body.Bytes(), &e)
+		if e.Error.Code != "STEP_UP_REQUIRED" || !strings.Contains(w.Body.String(), `"operation":"installation.upgrade"`) || !strings.Contains(w.Body.String(), "Upload and upgrade Varlatch from 0.51.0 to 0.52.0") {
+			t.Errorf("cli upload step-up body: %s", w.Body.String())
+		}
+	}
 }

@@ -126,18 +126,23 @@ if [ -n "$image" ]; then
   fi
 fi
 
-# The manifest names this version (go/lib/release's format 2; its rules are
-# releasecheck's, which wrote it), and says what the release does to a
-# migration's rollback window (internal docs/design/go-step7.md decision
-# 17): reversible to the last TypeScript release, or ending the window.
-# A release that says neither fails here, so none ends the window unsaid.
+# The manifest names this version (go/lib/release's format 2 or 3; its rules
+# are releasecheck's, which wrote it), and says what the release does to a
+# migration's rollback window (internal docs/design/go-step7.md decision 17):
+# reversible to the last TypeScript release, or ending the window. A release
+# that says neither fails here, so none ends the window unsaid. Format 3 also
+# carries securityFloor and minimumLauncher (ADR-0076 Decision 8).
 if [ -f release.json ]; then
-  jq -e --arg v "$version" '.manifestVersion == 2 and .version == $v and (.schemaVersion | type) == "number" and (.rollbackSafe | type) == "boolean"' release.json > /dev/null \
-    || bad "release.json is not a manifest of format 2 for $version"
+  jq -e --arg v "$version" '(.manifestVersion == 2 or .manifestVersion == 3) and .version == $v and (.schemaVersion | type) == "number" and (.rollbackSafe | type) == "boolean"' release.json > /dev/null \
+    || bad "release.json is not a manifest of format 2 or 3 for $version"
   # Both keys present (jq reads a missing key as null, which Go refuses),
   # then exactly one of the two declarations.
   jq -e 'has("reversibleTo") and has("endsRollbackWindow") and ((.reversibleTo == "0.23.1" and .endsRollbackWindow == false) or (.reversibleTo == null and .endsRollbackWindow == true))' release.json > /dev/null \
     || bad "release.json declares neither reversibleTo 0.23.1 nor endsRollbackWindow: a release keeps the migration's rollback window or says it ends it"
+  if jq -e '.manifestVersion == 3' release.json > /dev/null; then
+    jq -e 'has("securityFloor") and has("minimumLauncher") and (.securityFloor == null or (.securityFloor | type) == "string") and (.minimumLauncher == null or (.minimumLauncher | type) == "string")' release.json > /dev/null \
+      || bad "format-3 release.json must include securityFloor and minimumLauncher (version string or null)"
+  fi
 fi
 
 if [ -f SEED-SHA256SUMS ]; then
