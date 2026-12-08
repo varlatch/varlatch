@@ -8,7 +8,7 @@ package db
 // the released schema may still open the database (version_g6fixture.go).
 // It is the released schema itself: that is at or above its own
 // compatibility (schemas 14 to 17, moving an app in and notification
-// URLs, are compatible from 13, the marker; schema 18, remote renewal, is
-// compatible from 18 alone), and compatibility never goes down from one
-// step to the next.
+// URLs, are compatible from 13, the marker; schema 18, remote renewal, and
+// schema 19, organization Root KEK indexes, are compatible from 18), and
+// compatibility never goes down from one step to the next.
 const CompatibleFrom = releaseVersion

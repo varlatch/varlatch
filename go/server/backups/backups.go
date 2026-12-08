@@ -627,6 +627,10 @@ type metadata struct {
 	schemaVersion  int
 }
 
+const outstandingOrganizationsQuery = `SELECT EXISTS(SELECT 1 FROM organizations WHERE root_kek_version < ?)
+	OR EXISTS(SELECT 1 FROM organizations WHERE root_kek_version > ?)
+	OR EXISTS(SELECT 1 FROM organizations WHERE key_rotation_state <> 'idle')`
+
 // readMetadata reads the snapshot (read-only): the installation, its Root
 // KEK version and canary, refusing an incomplete rotation as
 // archiveMetadata does, and the schema version.
@@ -645,7 +649,7 @@ func readMetadata(ctx context.Context, path string) (metadata, error) {
 		return m, ErrRotation
 	}
 	var outstanding int
-	if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM organizations WHERE root_kek_version <> ? OR key_rotation_state <> 'idle'", m.keyVersion).Scan(&outstanding); err != nil {
+	if err := conn.QueryRowContext(ctx, outstandingOrganizationsQuery, m.keyVersion, m.keyVersion).Scan(&outstanding); err != nil {
 		return m, err
 	}
 	if outstanding > 0 {
