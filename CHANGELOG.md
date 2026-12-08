@@ -5,7 +5,27 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.60.0 (2026-12-09)
+
+The single-container image can now upgrade itself from inside. A launcher
+runs `varlatchd` in the container, and in managed mode it takes an upgrade
+requested from the Release tab or with `varlatch upgrade --remote`, after a
+passkey approval. It verifies the release, takes a backup, swaps, and goes
+back on its own when the new release does not come up. Irreversible steps
+need `VARLATCH_RELEASES_ACCEPT` and a second approval. Installations without
+GitHub access can upload a release with `--from-dir`. This release moves the
+database to schema 19, which is rollback-safe from 0.59.0.
+
+### Upgrading
+
+- Schema 19 adds indexes on organizations (Root KEK version and rotation
+  state). 0.59.0 opens a schema 19 database, so going back to 0.59.0 stays
+  possible.
+- Direct migration from a 0.23.1 Compose installation is removed. To move a
+  0.23.1 installation, migrate to 0.58.0 or 0.59.0 first, then upgrade (see
+  [Migrating an installation to Varlatch 0.50](docs/operations/migrate-to-0.50.md)).
+- The 0.23.x TypeScript server, the TypeScript CLI and their Convex
+  backend are no longer part of the repository.
 
 ### API
 
