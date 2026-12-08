@@ -214,10 +214,12 @@ func TestContainerUpgradeRequestAuthz(t *testing.T) {
 	uploadPath := "/v1/installation/upgrade-request/upload?version=0.52.0&requestId=upr_" + strings.Repeat("c", 26) + "&sumsSha256=" + strings.Repeat("a", 64)
 	emptyMultipart := "--empty--\r\n"
 	withMP := func(base map[string]string) map[string]string {
-		out := map[string]string{"Content-Type": "multipart/form-data; boundary=empty"}
+		out := map[string]string{}
 		for k, v := range base {
 			out[k] = v
 		}
+		// Set last: the credential headers may carry a JSON Content-Type.
+		out["Content-Type"] = "multipart/form-data; boundary=empty"
 		return out
 	}
 	for name, hdr := range map[string]map[string]string{
