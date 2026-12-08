@@ -586,10 +586,19 @@ releases = managed   # or pinned (the default when unset)
 
 If the sandbox or runtime volume is missing in `managed` mode, the launcher
 refuses to start `varlatchd` and stays up so you can inspect the reason; it
-never silently falls back to `pinned`. Inside the container,
-`/opt/varlatch/varlatchd` and `/opt/varlatch/varlatch` are shims to the
-launcher that verify and run the active release while taking the operation lock
-shared. The image's `HEALTHCHECK` runs `/opt/varlatch/launcher health`.
+never silently falls back to `pinned`. Because the launcher waits instead of
+exiting on a refusal, Docker's `restart: unless-stopped` never fires. The
+launcher also reads environment variables and `varlatchd.conf` only at start,
+and `docker restart` does not remount a single-file bind of `varlatchd.conf`:
+after changing any environment variable or `varlatchd.conf`, **recreate** the
+container (Coolify: **Redeploy**; Compose:
+`docker compose up -d --force-recreate`; plain Docker: remove and recreate with
+`docker run`), rather than running `docker restart`.
+
+Inside the container, `/opt/varlatch/varlatchd` and `/opt/varlatch/varlatch`
+are shims to the launcher that verify and run the active release while taking
+the operation lock shared. The image's `HEALTHCHECK` runs
+`/opt/varlatch/launcher health`.
 
 To check which mode a container runs:
 
@@ -731,7 +740,10 @@ approval outside `varlatchd`'s reach for any irreversible upgrade:
 
 1. Set `VARLATCH_RELEASES_ACCEPT=<version>` (matching the exact target version)
    as a Coolify environment field or a Compose / `docker run` environment
-   variable, then restart the container so the launcher reads it at startup:
+   variable, then **recreate** the container so the launcher reads it at
+   startup (Coolify: **Redeploy**; Compose:
+   `docker compose up -d --force-recreate`; a plain `docker restart` does not
+   apply new environment variables):
 
    ```sh
    VARLATCH_RELEASES_ACCEPT=0.61.0
@@ -755,8 +767,8 @@ approval outside `varlatchd`'s reach for any irreversible upgrade:
 5. After the second approval, the launcher stops Varlatch, takes the verified
    offline snapshot, re-checks `VARLATCH_RELEASES_ACCEPT` and the kept snapshot
    before swapping, upgrades, checks health, and commits.
-6. Remove `VARLATCH_RELEASES_ACCEPT` from the container environment after the
-   upgrade.
+6. Remove `VARLATCH_RELEASES_ACCEPT` from the container environment and
+   recreate the container after the upgrade.
 
 `VARLATCH_RELEASES_ACCEPT=<version>` is **used once**: the launcher records it
 as spent in `/var/lib/varlatch-runtime/record.json`, so restarts or retries
@@ -813,28 +825,56 @@ credentials revoked since then become valid again; read
 [Backup and recovery](backup.md#restore-on-a-fresh-host-or-retry-an-interrupted-restore)
 and [Keep clients away](backup.md#keep-clients-away) first):
 
-1. Stop the container (in Coolify, stop the resource).
-2. Restore the named snapshot archive (or the copy delivered to your off-host
-   backup destination) using a one-off container with the runtime volume
-   mounted:
+After a committed upgrade, `record.json` on the runtime volume points at the
+new release, so a one-off container with `/var/lib/varlatch-runtime` mounted
+would run the new release instead of the previous one. Conversely, a container
+with `releases = managed` and no runtime volume refuses with
+`adoption-required`, and `managed` mode never upgrades or downgrades schema at
+start. Restore with the previous release's image in `pinned` mode and without
+the runtime volume:
+
+1. Stop the container (in Coolify, stop the resource). Put the pre-upgrade
+   snapshot `.vltbak` archive in `/srv/varlatch/data/backups/` (use the
+   verified copy from your off-host backup destination, or copy
+   `snapshots/<operation-id>/snapshot.vltbak` out of the `varlatch-runtime`
+   volume).
+2. Edit `/srv/varlatch/varlatchd.conf` so it does not set `releases = managed`:
+   change it to `releases = pinned`, or **delete the `releases` line** if the
+   snapshot's release is older than `0.60.0` (images before `0.60.0` exit with
+   status `78` on any `releases` line). Then restore the archive using the
+   **previous release's image** (the snapshot's release, pinned by digest) on
+   the data directory, **without** mounting `/var/lib/varlatch-runtime`:
 
    ```sh
    docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
      -v /srv/varlatch/data:/var/lib/varlatch \
      -v /srv/varlatch/keys:/keys:ro \
      -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
-     -v varlatch-runtime:/var/lib/varlatch-runtime \
-     <image> admin backup restore --in /var/lib/varlatch-runtime/snapshots/<operation-id>/snapshot.vltbak
+     ghcr.io/varlatch/varlatchd@sha256:<previous-release-digest> \
+     admin backup restore --in /var/lib/varlatch/backups/<archive>.vltbak
    ```
 
-3. Start the restored container on an isolated network (loopback only), inspect
-   and revoke credentials or changes made after the snapshot as shown in
-   [Restoring a backup in a container](../self-hosting/docker-and-coolify.md#restoring-a-backup-in-a-container).
-4. Resume background jobs and start Varlatch normally:
+3. Start that previous release's image in `pinned` mode (without
+   `/var/lib/varlatch-runtime`) on an isolated loopback-only network as shown
+   in [Restoring a backup in a container](../self-hosting/docker-and-coolify.md#restoring-a-backup-in-a-container),
+   inspect and revoke credentials or changes made after the snapshot, then
+   resume background jobs:
 
    ```sh
    docker exec varlatch-restore varlatchd admin restore resume
    ```
+
+   Tear down the temporary restore container, start that previous image pinned
+   (without the runtime volume), and confirm `/readyz` returns `200`.
+4. Later, to move back to `managed` mode (on `0.60.0` or later), recreate the
+   installation with a **new, empty** `/var/lib/varlatch-runtime` volume,
+   `releases = managed` in `varlatchd.conf`, and
+   `VARLATCH_RELEASES_ADOPT=seed` for the first start, then remove
+   `VARLATCH_RELEASES_ADOPT` and recreate again.
+
+This manual restore resets the launcher's `floor` (to the higher of `0.60.0-0`
+and the adopted seed's `securityFloor`) and discards its previous release
+history.
 
 ### `minimumLauncher` and `securityFloor`
 
@@ -929,16 +969,21 @@ to `managed` mode.
    first, with the separate named runtime volume mounted at
    `/var/lib/varlatch-runtime` (`varlatch-runtime:/var/lib/varlatch-runtime` in
    Compose/Coolify, or `-v varlatch-runtime:/var/lib/varlatch-runtime` in
-   `docker run`). Wait for `/readyz` to return `200`, and confirm no schema
-   migration is pending:
+   `docker run`). Wait for `/readyz` to return `200`, confirm no schema
+   migration is pending, and check `launcher status` **while still in `pinned`
+   mode**:
 
    ```sh
    curl -fsS https://vault.example.com/readyz
    docker exec <container> varlatchd admin schema status
+   docker exec <container> launcher status
    ```
 
-   Adoption never runs a schema migration and refuses if `admin schema status`
-   says one is needed.
+   Before continuing, verify in `launcher status` that `sandbox:` reports
+   `active (Landlock ABI <n>, required: false)` with `<n>` of 3 or higher, and
+   `runtime:` reports `mounted, separate, writable, executable`. Adoption never
+   runs a schema migration and refuses if `admin schema status` says one is
+   needed.
 3. On the Docker host (as `root`), add `releases = managed` to
    `/srv/varlatch/varlatchd.conf` (keeping ownership `root:65532` and mode
    `0640`):
@@ -948,12 +993,29 @@ to `managed` mode.
    ```
 
 4. Set `VARLATCH_RELEASES_ADOPT=seed` in your Coolify environment fields,
-   Compose variables, or `docker run -e`, then redeploy or recreate the
-   container. The launcher verifies the seed, checks that it opens the database
-   as it is, copies the seed into `/var/lib/varlatch-runtime/releases/`, writes
-   `record.json`, and starts `varlatchd`.
+   Compose variables, or `docker run -e`, then **recreate** the container
+   (Coolify: **Redeploy**; Compose: `docker compose up -d --force-recreate`).
+   The launcher verifies the seed, checks under Landlock that it opens the
+   database as it is, copies the seed into `/var/lib/varlatch-runtime/releases/`,
+   writes `record.json`, and starts `varlatchd`.
+
+   Note that adoption writes `record.json` before the supervised `varlatchd`
+   child finishes proving its sandbox and private channel (for `ADOPT=seed`,
+   `admin schema status` checks Landlock first, while the child's channel and
+   sandbox come after; for `ADOPT=new`, both come after). A `record.json` can
+   therefore exist on `/var/lib/varlatch-runtime` even after a start that never
+   became healthy. Once a record is present, **even `pinned` mode** requires
+   Landlock ABI 3 or later, the runtime volume gates, a verifying recorded
+   release, the private channel, and an image seed matching recorded `current`
+   in version and binary hashes. Switching back to `releases = pinned` alone
+   therefore does not recover a failed adoption: to recover, recreate the
+   container in `pinned` mode **without** `/var/lib/varlatch-runtime` mounted
+   (pinned with no record), which drops the runtime volume's floor and release
+   history.
 5. Confirm the installation is healthy, then **remove `VARLATCH_RELEASES_ADOPT`**
-   from the container environment and restart or redeploy once more so no
+   from the container environment and **recreate** the container once more
+   (Coolify: **Redeploy**; Compose: `docker compose up -d --force-recreate`; a
+   plain `docker restart` does not clear the environment variable) so no
    stale-variable warning remains.
 
 **Verify managed mode:**
@@ -966,10 +1028,10 @@ docker exec <container> varlatchd admin doctor
 
 Check that:
 
-- `launcher status` reports `managed`, `state: serving (healthy: true)`,
-  `sandbox: active (Landlock ABI 3+, required: true)`,
-  `runtime: mounted, separate, writable, executable`,
-  `record: current=<version> previous=none floor=<floor>`, and no warnings.
+- `launcher status` reports `managed`, `state:     serving (healthy: true)`,
+  `sandbox:   active (Landlock ABI <n>, required: true)` with `<n>` of 3 or
+  higher, `runtime:   mounted, separate, writable, executable`,
+  `record:    current=<version> previous=none floor=<floor>`, and no warnings.
 - `varlatchd admin doctor` passes `launcher.mode`, `launcher.version`,
   `launcher.sandbox`, `launcher.runtime`, `launcher.releases`,
   `launcher.operation`, and `launcher.trust`.
@@ -979,18 +1041,23 @@ Check that:
 
 **Going back to `pinned` mode:**
 
-1. Change `releases = managed` to `releases = pinned` (or remove the `releases`
-   line) in `varlatchd.conf`.
-2. Deploy the container image whose seed matches the recorded `current` version
-   (pin its verified digest from `varlatchd-image.txt`). While the runtime
-   volume stays mounted with `record.json`, `pinned` mode runs the seed only
-   when it matches `current` in version and binary hashes, and still requires
-   Landlock ABI 3+.
-3. If you want to return to upgrading future releases by digest in `pinned`
-   mode, stop the container and unmount `/var/lib/varlatch-runtime` (or remove
-   the `varlatch-runtime` volume) once you are on the matching pinned image,
-   then start the container again. Unmounting or removing the runtime volume
-   discards its recorded `floor` and release history.
+1. Change `releases = managed` to `releases = pinned` in `varlatchd.conf`, or
+   **delete the `releases` line**. If you plan to run an image older than
+   `0.60.0`, you **must delete the `releases` line**: images before `0.60.0`
+   reject any `releases` line (including `releases = pinned`) and exit with
+   status `78` (`unknown setting`). `releases = pinned` and deleting the line
+   are equivalent only on `0.60.0` and later.
+2. Recreate the container with the image whose seed matches the recorded
+   `current` version (pin its verified digest from `varlatchd-image.txt`).
+   While `/var/lib/varlatch-runtime` stays mounted with `record.json`, `pinned`
+   mode requires Landlock ABI 3 or later, the runtime volume gates, a verifying
+   recorded release, the private channel, and a seed matching recorded `current`
+   in version and binary hashes.
+3. To return to upgrading future releases by digest in `pinned` mode (or to
+   recover from a failed adoption), stop the container and recreate it
+   **without** `/var/lib/varlatch-runtime` mounted (pinned with no record).
+   Unmounting or removing the runtime volume discards its recorded `floor` and
+   release history.
 
 ## The CLI on other machines
 
