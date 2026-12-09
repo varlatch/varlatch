@@ -399,6 +399,8 @@ vi.mock("../src/features/installation/releaseNotice", () => ({
   NewerReleaseDot: () => null,
   RELEASE_TAB_PATH: "/",
   useInstallationRelease: () => ({ data: undefined }),
+  useAdminRelease: () => ({ admin: false, release: undefined }),
+  UpdateAvailableLink: () => null,
 }));
 vi.mock("../src/components/PageHeader", () => ({ PageHeader: ({ actions }: { actions?: React.ReactNode }) => <div>{actions}</div> }));
 vi.mock("../src/features/audit/WebhooksSection", () => ({ WebhooksSection: () => null }));
