@@ -13,10 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/keyenv"
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
-	"github.com/varlatch/varlatch/go/lib/pathguard"
+	"github.com/varlatch/varlatch/go/lib/managedbackup"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/lib/upgradejournal"
@@ -55,11 +54,9 @@ func upgradeHost(env *hostEnv, configDir string) func(ctx context.Context) upgra
 		installation, _ := (&backend{store: env.store, rootKEK: env.rootKEK, rootKeys: env.rootKeys}).InstallationID(ctx)
 		if env.backups.HasDestination() {
 			h.Backups.Destination = env.cfg.BackupDestination
-			if h.IsManagedContainer() {
-				hostedOnly, destErr := checkManagedDestinationForPreflight(env.cfg.DataDir, configDir, env.cfg.RootKEKFile, env.cfg.BackupDestinationsFile, env.cfg.BackupDestination)
-				h.Backups.HostedOnly = hostedOnly
-				h.Backups.ManagedDestinationErr = destErr
-			}
+		}
+		if h.IsManagedContainer() {
+			h.Backups.Offsite, h.Backups.ManagedDestinationErr = managedOffsiteForPreflight(preflightMounts, env.cfg.BackupDestinationsFile, h.Backups.Destination)
 		}
 		if st, err := env.backups.Status(); err != nil {
 			h.Backups.Err = err
@@ -229,94 +226,30 @@ func launcherPreflightOf(ls *launcherState) *upgradecheck.Launcher {
 	return out
 }
 
-const defaultContainerRuntimeDir = "/var/lib/varlatch-runtime"
+// preflightMounts are the mounts the Release tab's pre-flight checks the
+// backup destination against: the managed container's, the same constants
+// the launcher's defaults use (its production paths are these constants,
+// whatever --config names). The keys mount is never derived from
+// root_kek_file, which can name a subdirectory of /keys. Tests replace them
+// with a temporary layout.
+var preflightMounts = managedbackup.ContainerMounts
 
-// checkManagedDestinationForPreflight mirrors the container launcher's L3a
-// destinations-file and hosted-only checks (ADR-0076 Decision 6 step 8, owner
-// decision 11) so the Release tab pre-flight refuses early before approval.
-func checkManagedDestinationForPreflight(dataDir, confDir, rootKEKFile, destinationsFile, destination string) (hostedOnly bool, errMsg string) {
-	if destinationsFile == "" {
-		return false, ""
-	}
-	if ok, err := pathguard.DisjointFromDir(dataDir, destinationsFile); err != nil || !ok {
-		return false, fmt.Sprintf("backup_destinations_file (%s) is inside the data volume %s; in managed mode it must live on the read-only configuration mount (%s).", destinationsFile, dataDir, confDir)
-	}
-	if ok, err := pathguard.DisjointFromDir(defaultContainerRuntimeDir, destinationsFile); err != nil || !ok {
-		return false, fmt.Sprintf("backup_destinations_file (%s) must not be inside the runtime volume.", destinationsFile)
-	}
-	if confDir != "" {
-		if ok, err := pathguard.WithinDir(confDir, destinationsFile); err != nil || !ok {
-			return false, fmt.Sprintf("backup_destinations_file (%s) must be on the read-only configuration mount (%s).", destinationsFile, confDir)
+// managedOffsiteForPreflight applies the shared managed-mode backup
+// destination rule (go/lib/managedbackup, the rule the container launcher
+// enforces, with the same mounts and the same file reader) so the Release tab
+// shows before any approval what the launcher will do: a usable off-site
+// destination, none or an unverifiable one, or a configuration error to
+// correct (errMsg).
+func managedOffsiteForPreflight(m managedbackup.Mounts, destinationsFile, destination string) (off managedbackup.Offsite, errMsg string) {
+	off, err := managedbackup.Classify(m, destinationsFile, destination, managedbackup.ContainerFiles)
+	if err != nil {
+		msg := err.Error()
+		if !strings.HasSuffix(msg, ".") {
+			msg += "."
 		}
+		return "", strings.ToUpper(msg[:1]) + msg[1:]
 	}
-	resolvedDest, err := pathguard.Resolve(destinationsFile)
-	if err != nil {
-		return false, fmt.Sprintf("backup_destinations_file (%s) cannot be resolved: %v.", destinationsFile, err)
-	}
-	f, err := os.Open(resolvedDest)
-	if err != nil {
-		return false, fmt.Sprintf("backup_destinations_file (%s) cannot be read: %v.", destinationsFile, err)
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, 256<<10))
-	_ = f.Close()
-	if err != nil {
-		return false, fmt.Sprintf("backup_destinations_file (%s) cannot be read: %v.", destinationsFile, err)
-	}
-	if isHostedDestinationForPreflight(raw, destination) {
-		return true, ""
-	}
-	dest, err := backup.ReadDestination(resolvedDest, destination)
-	if err != nil {
-		return false, fmt.Sprintf("backup destination %q cannot be read: %v.", destination, err)
-	}
-	credPath := dest.WriteCredentialsFile
-	if !filepath.IsAbs(credPath) {
-		credPath = filepath.Join(filepath.Dir(destinationsFile), credPath)
-	}
-	if ok, err := pathguard.DisjointFromDir(dataDir, credPath); err != nil || !ok {
-		return false, fmt.Sprintf("backup destination %q credentials file (%s) is inside the data volume %s; in managed mode it must live on the read-only configuration or keys mount.", destination, credPath, dataDir)
-	}
-	if ok, err := pathguard.DisjointFromDir(defaultContainerRuntimeDir, credPath); err != nil || !ok {
-		return false, fmt.Sprintf("backup destination %q credentials file (%s) must not be inside the runtime volume.", destination, credPath)
-	}
-	inConf := confDir != "" && func() bool { ok, err := pathguard.WithinDir(confDir, credPath); return err == nil && ok }()
-	keysDir := ""
-	if rootKEKFile != "" {
-		keysDir = filepath.Dir(rootKEKFile)
-	}
-	inKeys := keysDir != "" && func() bool {
-		disj, derr := pathguard.DisjointDirs(dataDir, keysDir)
-		ok, kerr := pathguard.WithinDir(keysDir, credPath)
-		return derr == nil && disj && kerr == nil && ok
-	}()
-	if !inConf && !inKeys {
-		return false, fmt.Sprintf("backup destination %q credentials file (%s) must live on the read-only configuration or keys mount.", destination, credPath)
-	}
-	return false, ""
-}
-
-func isHostedDestinationForPreflight(raw []byte, name string) bool {
-	var all map[string]map[string]any
-	if err := json.Unmarshal(raw, &all); err != nil {
-		return false
-	}
-	entry, ok := all[name]
-	if !ok {
-		return false
-	}
-	if t, ok := entry["type"].(string); ok && strings.EqualFold(strings.TrimSpace(t), "hosted") {
-		return true
-	}
-	if h, ok := entry["hosted"].(bool); ok && h {
-		return true
-	}
-	if u, ok := entry["uploadOnly"].(bool); ok && u {
-		return true
-	}
-	if _, hasDelivery := entry["deliveryCredentialFile"]; hasDelivery {
-		return true
-	}
-	return false
+	return off, ""
 }
 
 // managedReleaseSource routes release downloads through varlatchd's outbound

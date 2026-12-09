@@ -12,11 +12,9 @@ import (
 	"strings"
 
 	"github.com/varlatch/varlatch/go/lib/backup"
-	"github.com/varlatch/varlatch/go/lib/pathguard"
+	"github.com/varlatch/varlatch/go/lib/managedbackup"
 	"github.com/varlatch/varlatch/go/server/config"
 )
-
-const maxDestinationsFileBytes = 256 << 10
 
 // custodyStatusReport matches `varlatchd admin custody status` JSON output.
 type custodyStatusReport struct {
@@ -49,156 +47,57 @@ func checkCustodyAttestations(st custodyStatusReport) error {
 	return nil
 }
 
-// validateManagedBackupDestinations enforces ADR-0076 Decision 6 step 8's
-// backup destination rules for managed one-click upgrades:
-//   - a backup destination must be configured (otherwise guided path only);
-//   - the destinations file and the write credentials file it names must both
-//     resolve outside the data volume and runtime volume, on the read-only
-//     configuration mount (credentials may also live on the read-only keys mount);
-//   - hosted-only destinations are refused for one-click (guided path only).
+// classifyManagedOffsite applies the shared managed-mode backup destination
+// rule (go/lib/managedbackup, the same rule varlatchd's Release tab pre-flight
+// shows) to this launcher's mounts: where backup_destinations_file and its
+// write credentials may live (the read-only configuration mount or the keys
+// mount, outside the data and runtime volumes), and whether the destination
+// can be written to and read back offline. A refused location or an
+// unreadable file is an error: a configuration to correct, never waivable.
 //
 // The launcher never reads the credentials file bytes; it only checks its
 // resolved location and file type.
-func validateManagedBackupDestinations(paths Paths, confPath string) (config.BackupDestinationConfig, error) {
+func classifyManagedOffsite(paths Paths, confPath string) (config.BackupDestinationConfig, managedbackup.Offsite, error) {
 	paths = paths.withDefaults(confPath)
 	bcfg, err := config.LoadBackupDestinations(confPath)
 	if err != nil {
-		return config.BackupDestinationConfig{}, fmt.Errorf("reading backup destination configuration from %s: %w", confPath, err)
+		return config.BackupDestinationConfig{}, "", fmt.Errorf("reading backup destination configuration from %s: %w", confPath, err)
 	}
-	if bcfg.DestinationsFile == "" {
-		return config.BackupDestinationConfig{}, errors.New("no backup destination is configured (backup_destinations_file is unset); one-click upgrades require a backup destination on the read-only configuration mount (guided upgrade path only)")
-	}
-
-	// ConfDir must itself be disjoint from DataDir so a misconfigured mount
-	// cannot place the configuration mount inside the writable data volume.
-	disjointConf, err := pathguard.DisjointDirs(paths.DataDir, paths.ConfDir)
+	off, err := managedbackup.Classify(managedMounts(paths), bcfg.DestinationsFile, bcfg.Destination, managedbackup.ContainerFiles)
 	if err != nil {
-		return config.BackupDestinationConfig{}, fmt.Errorf("checking config and data directories: %w", err)
-	}
-	if !disjointConf {
-		return config.BackupDestinationConfig{}, fmt.Errorf("configuration directory %s overlaps data directory %s; refusing managed upgrade", paths.ConfDir, paths.DataDir)
-	}
-
-	// Destinations file must resolve outside DataDir and RuntimeDir, and inside ConfDir.
-	outsideData, err := pathguard.DisjointFromDir(paths.DataDir, bcfg.DestinationsFile)
-	if err != nil {
-		return config.BackupDestinationConfig{}, fmt.Errorf("resolving backup_destinations_file %s: %w", bcfg.DestinationsFile, err)
-	}
-	if !outsideData {
-		return config.BackupDestinationConfig{}, fmt.Errorf("backup_destinations_file (%s) is inside the data volume %s; in managed mode it must live on the read-only configuration mount %s (guided upgrade path only)", bcfg.DestinationsFile, paths.DataDir, paths.ConfDir)
-	}
-	if paths.RuntimeDir != "" {
-		outsideRT, err := pathguard.DisjointFromDir(paths.RuntimeDir, bcfg.DestinationsFile)
-		if err != nil {
-			return config.BackupDestinationConfig{}, fmt.Errorf("resolving backup_destinations_file against runtime dir: %w", err)
+		if managedbackup.IsLocationError(err) {
+			return bcfg, "", fmt.Errorf("%w (guided upgrade path only)", err)
 		}
-		if !outsideRT {
-			return config.BackupDestinationConfig{}, fmt.Errorf("backup_destinations_file (%s) must not be inside the runtime volume %s", bcfg.DestinationsFile, paths.RuntimeDir)
-		}
+		return bcfg, "", err
 	}
-	inConf, err := pathguard.WithinDir(paths.ConfDir, bcfg.DestinationsFile)
-	if err != nil {
-		return config.BackupDestinationConfig{}, fmt.Errorf("checking backup_destinations_file %s against %s: %w", bcfg.DestinationsFile, paths.ConfDir, err)
-	}
-	if !inConf {
-		return config.BackupDestinationConfig{}, fmt.Errorf("backup_destinations_file (%s) must be on the read-only configuration mount %s (guided upgrade path only)", bcfg.DestinationsFile, paths.ConfDir)
-	}
-
-	resolvedDestFile, err := pathguard.Resolve(bcfg.DestinationsFile)
-	if err != nil {
-		return config.BackupDestinationConfig{}, fmt.Errorf("resolving backup_destinations_file %s: %w", bcfg.DestinationsFile, err)
-	}
-	destBytes, err := readRegularFileBounded(resolvedDestFile, maxDestinationsFileBytes)
-	if err != nil {
-		return config.BackupDestinationConfig{}, fmt.Errorf("reading backup_destinations_file %s: %w", bcfg.DestinationsFile, err)
-	}
-
-	// Detect hosted-only destinations explicitly before S3 parsing so the
-	// refusal message names the guided-path rule clearly (owner decision 11).
-	if isHostedDestinationJSON(destBytes, bcfg.Destination) {
-		return config.BackupDestinationConfig{}, fmt.Errorf("backup destination %q is a hosted-only destination; hosted-only destinations cannot be verified offline and require the guided upgrade path", bcfg.Destination)
-	}
-
-	dest, err := backup.ReadDestination(resolvedDestFile, bcfg.Destination)
-	if err != nil {
-		return config.BackupDestinationConfig{}, fmt.Errorf("reading backup destination %q from %s: %w", bcfg.Destination, bcfg.DestinationsFile, err)
-	}
-
-	credPath := dest.WriteCredentialsFile
-	if !filepath.IsAbs(credPath) {
-		credPath = filepath.Join(filepath.Dir(bcfg.DestinationsFile), credPath)
-	}
-	credOutsideData, err := pathguard.DisjointFromDir(paths.DataDir, credPath)
-	if err != nil {
-		return config.BackupDestinationConfig{}, fmt.Errorf("resolving destination credentials path %s: %w", credPath, err)
-	}
-	if !credOutsideData {
-		return config.BackupDestinationConfig{}, fmt.Errorf("backup destination %q credentials file (%s) is inside the data volume %s; in managed mode credentials must live on the read-only configuration mount %s (guided upgrade path only)", bcfg.Destination, credPath, paths.DataDir, paths.ConfDir)
-	}
-	if paths.RuntimeDir != "" {
-		credOutsideRT, err := pathguard.DisjointFromDir(paths.RuntimeDir, credPath)
-		if err != nil {
-			return config.BackupDestinationConfig{}, fmt.Errorf("resolving destination credentials path against runtime dir: %w", err)
-		}
-		if !credOutsideRT {
-			return config.BackupDestinationConfig{}, fmt.Errorf("backup destination %q credentials file (%s) must not be inside the runtime volume %s", bcfg.Destination, credPath, paths.RuntimeDir)
-		}
-	}
-	credInConf, err := pathguard.WithinDir(paths.ConfDir, credPath)
-	if err != nil {
-		return config.BackupDestinationConfig{}, fmt.Errorf("checking credentials file %s against %s: %w", credPath, paths.ConfDir, err)
-	}
-	credInKeys := false
-	if paths.KeysDir != "" {
-		if ok, kerr := pathguard.WithinDir(paths.KeysDir, credPath); kerr == nil && ok {
-			// Ensure KeysDir itself is disjoint from DataDir.
-			if disj, derr := pathguard.DisjointDirs(paths.DataDir, paths.KeysDir); derr == nil && disj {
-				credInKeys = true
-			}
-		}
-	}
-	if !credInConf && !credInKeys {
-		return config.BackupDestinationConfig{}, fmt.Errorf("backup destination %q credentials file (%s) must be on the read-only configuration mount %s (guided upgrade path only)", bcfg.Destination, credPath, paths.ConfDir)
-	}
-	resolvedCred, err := pathguard.Resolve(credPath)
-	if err != nil {
-		return config.BackupDestinationConfig{}, fmt.Errorf("resolving credentials file %s: %w", credPath, err)
-	}
-	cfi, err := os.Stat(resolvedCred)
-	if err != nil {
-		return config.BackupDestinationConfig{}, fmt.Errorf("backup destination %q credentials file %s is inaccessible: %w", bcfg.Destination, credPath, err)
-	}
-	if !cfi.Mode().IsRegular() {
-		return config.BackupDestinationConfig{}, fmt.Errorf("backup destination %q credentials file %s is not a regular file", bcfg.Destination, credPath)
-	}
-
-	return bcfg, nil
+	return bcfg, off, nil
 }
 
-// isHostedDestinationJSON reports whether destinations.json declares the named
-// destination as hosted-only (e.g. `"type": "hosted"` or `"hosted": true`).
-func isHostedDestinationJSON(raw []byte, name string) bool {
-	var all map[string]map[string]any
-	if err := json.Unmarshal(raw, &all); err != nil {
-		return false
+// managedMounts is the launcher's view of the container mounts for the shared
+// managed-mode backup destination rule.
+func managedMounts(paths Paths) managedbackup.Mounts {
+	return managedbackup.Mounts{DataDir: paths.DataDir, RuntimeDir: paths.RuntimeDir, ConfDir: paths.ConfDir, KeysDir: paths.KeysDir}
+}
+
+// validateManagedBackupDestinations enforces ADR-0076 Decision 6 step 8's
+// backup destination rules for managed one-click upgrades: the destination
+// must be usable (classifyManagedOffsite); none, hosted-only and upload-only
+// destinations stay on the guided upgrade path.
+func validateManagedBackupDestinations(paths Paths, confPath string) (config.BackupDestinationConfig, error) {
+	bcfg, off, err := classifyManagedOffsite(paths, confPath)
+	if err != nil {
+		return bcfg, err
 	}
-	entry, ok := all[name]
-	if !ok {
-		return false
+	switch off {
+	case managedbackup.Usable:
+		return bcfg, nil
+	case managedbackup.None:
+		return bcfg, errors.New("no backup destination is configured (backup_destinations_file is unset); one-click upgrades require a backup destination on the read-only configuration or keys mount (guided upgrade path only)")
+	case managedbackup.HostedOnly:
+		return bcfg, fmt.Errorf("backup destination %q is a hosted-only destination; hosted-only destinations cannot be verified offline and require the guided upgrade path", bcfg.Destination)
+	default:
+		return bcfg, fmt.Errorf("backup destination %q is an upload-only destination; its copy cannot be read back offline (hosted-only or upload-only destinations require the guided upgrade path)", bcfg.Destination)
 	}
-	if t, ok := entry["type"].(string); ok && strings.EqualFold(strings.TrimSpace(t), "hosted") {
-		return true
-	}
-	if h, ok := entry["hosted"].(bool); ok && h {
-		return true
-	}
-	if u, ok := entry["uploadOnly"].(bool); ok && u {
-		return true
-	}
-	if _, hasDelivery := entry["deliveryCredentialFile"]; hasDelivery {
-		return true
-	}
-	return false
 }
 
 // isUploadOnlyRemoteError detects an S3/hosted upload-only write key refusal

@@ -75,6 +75,12 @@ func ReadDestination(path, name string) (Destination, error) {
 	if err != nil {
 		return Destination{}, err
 	}
+	return ParseDestination(raw, name)
+}
+
+// ParseDestination is ReadDestination on a destinations file's bytes already
+// read (so a caller that bounded and checked them parses exactly those).
+func ParseDestination(raw []byte, name string) (Destination, error) {
 	var all map[string]map[string]any
 	if err := decodeStrict(raw, &all); err != nil {
 		return Destination{}, &Error{"The destinations file is not valid"}

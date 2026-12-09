@@ -362,9 +362,10 @@ unknown, and each failure says what to do:
    last backup was delivered there in the last 24 hours
    ([S3-compatible destinations](backup.md#s3-compatible-destinations)). In
    container `managed` mode, `backup_destinations_file` and its write
-   credentials must live on the read-only configuration mount (`/etc/varlatch`;
-   credentials may also live under `/keys`), outside `/var/lib/varlatch`, and
-   hosted-only or upload-only destinations stay on the guided upgrade path.
+   credentials must each live on a read-only mount, the configuration mount
+   (`/etc/varlatch`) or the keys mount (`/keys`), never on `/var/lib/varlatch`
+   or `/var/lib/varlatch-runtime`, and hosted-only or upload-only destinations
+   stay on the guided upgrade path.
 3. **Both keys** have a Custody Attestation
    (`varlatchd admin custody attest`).
 4. **Free space** in the data directory for the snapshot and the database
@@ -626,9 +627,14 @@ To check which mode a container runs:
 Before a managed upgrade can run:
 
 - **Off-host backup destination:** `backup_destinations_file` and the write
-  credentials file it names must live on the read-only configuration mount
-  (`/etc/varlatch`; credentials may also live under `/keys`), outside
-  `/var/lib/varlatch` and `/var/lib/varlatch-runtime`. Hosted-only and
+  credentials file it names must each live on a read-only mount: the
+  configuration mount (`/etc/varlatch`) or the keys mount (`/keys`, as in
+  [Docker and Coolify](../self-hosting/docker-and-coolify.md)), never on
+  `/var/lib/varlatch` or `/var/lib/varlatch-runtime`. Give absolute paths.
+  A symlink may point from one read-only mount to another, but no path on the
+  way (a parent directory, a link, a link's target) may be on either writable
+  volume. Both must be regular files. The mounts checked are always
+  `/etc/varlatch` and `/keys`, wherever `root_kek_file` points. Hosted-only and
   upload-only destinations cannot be verified offline and stay on the guided
   upgrade path.
 - **Custody Attestations:** both `root-kek` and `backup-key` must be attested

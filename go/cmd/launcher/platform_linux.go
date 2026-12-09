@@ -34,7 +34,10 @@ func disableDumps() error {
 }
 
 func openRegularNoFollow(path string) (*os.File, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	// O_NONBLOCK: a named pipe with no writer must not stall the launcher
+	// (the open returns at once and fstat refuses it); a regular file reads
+	// the same either way.
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}

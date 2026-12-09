@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/managedbackup"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/upgradejournal"
 )
@@ -110,9 +111,10 @@ type Backups struct {
 	Err error
 	// Destination is the configured backup_destination, "" for none.
 	Destination string
-	// HostedOnly is true when the configured destination is hosted-only
-	// (owner decision 11: no one-click in managed container mode).
-	HostedOnly bool
+	// Offsite is what a managed container upgrade can do with the off-site
+	// destination (go/lib/managedbackup, the launcher's own rule). "" outside
+	// a managed container, or when ManagedDestinationErr is set.
+	Offsite managedbackup.Offsite
 	// ManagedDestinationErr explains why the destination cannot be used for a
 	// managed container one-click upgrade (e.g. destinations file or credentials
 	// inside the data volume).
@@ -581,16 +583,16 @@ func backupLine(in Input) Line {
 	case b.Destination == "":
 		l.Status, l.Detail = Fail, "No backup destination is configured (backup_destination)."
 		if in.Host.IsManagedContainer() {
-			l.Remedy = "One-click upgrades require an S3-compatible destination on the read-only configuration mount (guided path only without one). Configure backup_destinations_file and restart, then run " + run
+			l.Remedy = "One-click upgrades require an S3-compatible destination on the read-only configuration or keys mount (guided path only without one). Configure backup_destinations_file and restart, then run " + run
 		} else {
 			l.Remedy = "Configure one, your own S3-compatible bucket or B2 (Backup and recovery: S3-compatible destinations), then restart varlatchd and run " + run
 		}
-	case in.Host.IsManagedContainer() && b.HostedOnly:
-		l.Status, l.Detail = Fail, "Backup destination "+b.Destination+" is hosted-only: it cannot be verified offline during a managed upgrade."
-		l.Remedy = "Hosted-only destinations use the guided upgrade path (or configure an S3-compatible destination on the read-only configuration mount)"
+	case in.Host.IsManagedContainer() && (b.Offsite == managedbackup.HostedOnly || b.Offsite == managedbackup.UploadOnly):
+		l.Status, l.Detail = Fail, "Backup destination "+b.Destination+" is "+string(b.Offsite)+": it cannot be verified offline during a managed upgrade."
+		l.Remedy = "Hosted-only and upload-only destinations use the guided upgrade path (or configure an S3-compatible destination on the read-only configuration or keys mount)"
 	case in.Host.IsManagedContainer() && b.ManagedDestinationErr != "":
 		l.Status, l.Detail = Fail, b.ManagedDestinationErr
-		l.Remedy = "Mount backup_destinations_file and its write credentials file on the read-only configuration mount (/etc/varlatch), outside /var/lib/varlatch, or use the guided upgrade path"
+		l.Remedy = "Put backup_destinations_file and its write credentials file on the read-only configuration mount (/etc/varlatch) or the keys mount (/keys), outside /var/lib/varlatch and /var/lib/varlatch-runtime, then recreate the container"
 	case b.Err != nil:
 		l.Status, l.Detail = Unknown, "The backup status cannot be read: "+b.Err.Error()+"."
 	case b.Last.IsZero():

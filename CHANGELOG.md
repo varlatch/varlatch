@@ -5,6 +5,23 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Self-hosting
+
+- Managed container upgrades now accept a `backup_destinations_file` on the
+  read-only keys mount (`/keys`), as well as on the configuration mount
+  (`/etc/varlatch`). An installation set up as
+  [Docker and Coolify](docs/self-hosting/docker-and-coolify.md) describes
+  (keys on `/keys`, only `varlatchd.conf` mounted under `/etc/varlatch`)
+  could not upgrade from the Release tab: the pre-flight and the launcher
+  refused a destinations file on `/keys`. Both now apply one shared rule:
+  the destinations file and its write credentials may live on either
+  read-only mount, never on the data volume or the runtime volume, given as
+  absolute paths, as regular files, and reached through no path on either
+  writable volume. The
+  launcher change needs the 0.62.0 image; recreate the container with it.
+
 ## 0.61.0 (2026-12-09)
 
 Follow-ups to the managed launcher in 0.60.0. Installation Admins now see a
