@@ -46,7 +46,7 @@ vi.mock("../src/shell/ShortcutsDialog", () => ({ ShortcutsDialog: () => null }))
 vi.mock("../src/components/Dialog", () => ({ Dialog: () => null, useConfirm: () => async () => true }));
 vi.mock("../src/components/Toast", () => ({ useToast: () => ({ success: () => {}, error: () => {} }) }));
 vi.mock("../src/features/settings/OrganizationDeletion", () => ({ DeletionBanner: () => null }));
-vi.mock("../src/features/installation/releaseNotice", () => ({ NewerReleaseDot: () => null, RELEASE_TAB_PATH: "/", useInstallationRelease: () => ({ data: undefined }) }));
+vi.mock("../src/features/installation/releaseNotice", () => ({ NewerReleaseDot: () => null, UpdateAvailableLink: () => null, RELEASE_TAB_PATH: "/", useAdminRelease: () => ({ admin: false, release: undefined }) }));
 
 import { Shell } from "../src/shell/Shell";
 import { NotFoundPage } from "../src/shell/RouteScreens";
