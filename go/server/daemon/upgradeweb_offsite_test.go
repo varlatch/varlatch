@@ -13,8 +13,7 @@ import (
 )
 
 // The Release tab's pre-flight applies the launcher's own rule
-// (go/lib/managedbackup) to varlatchd's view of the mounts: the keys mount is
-// the Root KEK file's directory, the runtime volume the container default.
+// (go/lib/managedbackup) and shares the managed container mount defaults.
 // Regression for the documented layout (docs/self-hosting/docker-and-coolify.md:
 // /keys read-only and only the conf FILE at /etc/varlatch/varlatchd.conf),
 // whose destinations file on /keys was refused before 0.62.0.

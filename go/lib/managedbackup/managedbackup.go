@@ -114,13 +114,12 @@ func (e *LocationError) Error() string { return e.msg }
 const maxLinkHops = 40
 
 // walk resolves path one component at a time, as the kernel does, and
-// returns every path it visits on the way (each component as reached, and
-// each symlink's target) and the fully resolved path. A path that does not
-// exist ends the walk with the error.
+// returns every component as reached and the fully resolved path. Keep ".."
+// in the pending components until earlier symlinks have been followed.
 func walk(path string) (visited []string, resolved string, err error) {
-	vol := filepath.VolumeName(path)
-	root := vol + string(filepath.Separator)
-	rest := strings.Split(strings.TrimPrefix(filepath.Clean(path), root), string(filepath.Separator))
+	sep := string(filepath.Separator)
+	root := filepath.VolumeName(path) + sep
+	rest := strings.Split(strings.TrimPrefix(path, root), sep)
 	cur := root
 	hops := 0
 	for len(rest) > 0 {
@@ -140,6 +139,9 @@ func walk(path string) (visited []string, resolved string, err error) {
 			return visited, "", err
 		}
 		if fi.Mode()&os.ModeSymlink == 0 {
+			if len(rest) > 0 && !fi.IsDir() {
+				return visited, "", fmt.Errorf("%s is not a directory", next)
+			}
 			cur = next
 			continue
 		}
@@ -150,13 +152,11 @@ func walk(path string) (visited []string, resolved string, err error) {
 		if err != nil {
 			return visited, "", err
 		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(cur, target)
+		if filepath.IsAbs(target) {
+			cur = filepath.VolumeName(target) + sep
+			target = strings.TrimPrefix(target, cur)
 		}
-		target = filepath.Clean(target)
-		visited = append(visited, target)
-		rest = append(strings.Split(strings.TrimPrefix(target, filepath.VolumeName(target)+string(filepath.Separator)), string(filepath.Separator)), rest...)
-		cur = filepath.VolumeName(target) + string(filepath.Separator)
+		rest = append(strings.Split(target, sep), rest...)
 	}
 	return visited, cur, nil
 }
