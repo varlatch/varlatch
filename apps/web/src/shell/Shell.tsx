@@ -38,7 +38,7 @@ import { PaletteDialogs } from "../components/PaletteDialogs";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { BrandMark } from "./BrandMark";
 import { TAILNET_ONLY_GUIDANCE, isTailnetDenial } from "../lib/tailnet";
-import { NewerReleaseDot, RELEASE_TAB_PATH, useInstallationRelease } from "../features/installation/releaseNotice";
+import { NewerReleaseDot, RELEASE_TAB_PATH, UpdateAvailableLink, useAdminRelease } from "../features/installation/releaseNotice";
 import { DeletionBanner } from "../features/settings/OrganizationDeletion";
 import { RenewalBanner } from "../features/renewal/RenewalRequests";
 import { FreezeGate } from "../features/security-controls/IncidentFreeze";
@@ -103,6 +103,8 @@ export function Shell() {
   const narrow = useNarrow();
   const [pinnedCollapsed, setPinnedCollapsed] = useState(() => localStorage.getItem(SIDEBAR_KEY) === "collapsed");
   const collapsed = narrow || pinnedCollapsed;
+  // Installation Admins only (ADR-0049): members never ask for the release.
+  const update = useAdminRelease().release;
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   useEffect(() => {
@@ -139,14 +141,20 @@ export function Shell() {
         )}
       >
         <div className={cn("flex items-center pt-4", collapsed ? "justify-center px-2" : "justify-between px-4")}>
-          <Link
-            to={org ? `/o/${org}/projects` : "/"}
-            className="flex items-center gap-2.5 rounded-md"
-            aria-label="Varlatch home"
-          >
-            <BrandMark size={collapsed ? 30 : 28} />
-            {!collapsed && <span className="text-[17px] font-semibold tracking-[-0.01em]">Varlatch</span>}
-          </Link>
+          <div className="relative flex min-w-0 items-center gap-2">
+            <Link
+              to={org ? `/o/${org}/projects` : "/"}
+              className="flex items-center gap-2.5 rounded-md"
+              aria-label="Varlatch home"
+            >
+              <BrandMark size={collapsed ? 30 : 28} />
+              {!collapsed && <span className="text-[17px] font-semibold tracking-[-0.01em]">Varlatch</span>}
+            </Link>
+            {/* Collapsed, it sits on the mark's corner so it still fits. */}
+            {update?.newer === true && (
+              <UpdateAvailableLink release={update} className={collapsed ? "absolute -right-2 -top-2 ring-2 ring-raised" : undefined} />
+            )}
+          </div>
           {!collapsed && !narrow && (
             <button
               type="button"
@@ -305,13 +313,9 @@ function OrgSwitcher({ org, collapsed }: { org: string | undefined; collapsed: b
   const navigate = useNavigate();
   const qc = useQueryClient();
   const orgs = useQuery({ queryKey: ["orgs"], queryFn: () => api.listOrganizations() });
-  const installation = useQuery({
-    queryKey: ["installation-backups"],
-    queryFn: () => api.getInstallationBackups(),
-    retry: false,
-  });
   // Asked only once the admin-only backups read succeeded (ADR-0049).
-  const newerRelease = useInstallationRelease(Boolean(installation.data)).data?.newer === true;
+  const { admin, release } = useAdminRelease();
+  const newerRelease = release?.newer === true;
   const current = orgs.data?.items.find((o) => o.slug === org);
   const [creating, setCreating] = useState(false);
 
@@ -343,7 +347,7 @@ function OrgSwitcher({ org, collapsed }: { org: string | undefined; collapsed: b
             onSelect: () => setCreating(true),
             "data-testid": "org-create",
           },
-          ...(installation.data
+          ...(admin
             ? [
                 {
                   label: "Installation settings",
