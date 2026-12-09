@@ -81,6 +81,34 @@ echo "verified $image"
 
 Then pull and run the image by that exact verified digest.
 
+### Container launcher trust state
+
+The single-container image's launcher verifies every release offline against
+Sigstore's trust root without opening any network connection of its own. Its
+trust state is either:
+
+- **`built-in root`:** the Sigstore trusted root baked into the image
+  (`/opt/varlatch/trusted_root.json`), used before any TUF update has been
+  accepted; or
+- **TUF root version and expiry** (for example `TUF root v<N>, expires <date>`):
+  once the launcher accepts a TUF update (staged by `varlatchd` or uploaded via
+  `varlatch upgrade --remote --from-dir <dir>` with a `tuf/` directory), it
+  stores the verified metadata in `/var/lib/varlatch-runtime/trust/state.json`
+  and never falls back to the built-in root. Already-admitted releases keep
+  their verification evidence in the runtime volume so an offline container
+  still starts.
+
+Trust state appears in four places:
+
+- `docker exec <container> launcher status` (`trust:` line, or `trust` in `--json`)
+- `docker exec <container> varlatchd admin doctor` (`launcher.trust` check)
+- the dashboard Release tab (**Trust root** in **This installation**, and the
+  `launcher` pre-flight check)
+- `GET /v1/installation/release` (`launcher.trustState`)
+
+See [Upgrading a container (managed mode)](upgrade.md#upgrading-a-container-managed-mode)
+and [Offline and outbound-restricted installs](upgrade.md#offline-and-outbound-restricted-installs).
+
 ## Signed and unsigned releases
 
 - Releases **after 0.15.0** are published from the public repository and are

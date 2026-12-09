@@ -2,7 +2,8 @@
 
 > This guide moved to **[Install Varlatch](self-hosting.md)**, which has the
 > full setup walkthrough, ingress choices, and local trial instructions. For
-> containers, see **[Docker and Coolify](self-hosting/docker-and-coolify.md)**.
+> containers, see **[Docker and Coolify](self-hosting/docker-and-coolify.md)**
+> and **[Upgrading a container (managed mode)](operations/upgrade.md#upgrading-a-container-managed-mode)**.
 
 ## Install
 

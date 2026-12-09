@@ -420,7 +420,9 @@ Wildcards are refused.
 
 How the container image's launcher chooses which `varlatchd` release runs:
 `pinned` (the default, also when unset) runs the seed release baked into the
-image; `managed` is reserved for launcher-managed upgrades in a container.
+image; `managed` enables launcher-managed upgrades from the Release tab or
+`varlatch upgrade --remote`
+([Upgrading a container (managed mode)](../operations/upgrade.md#upgrading-a-container-managed-mode)).
 Ignored on a systemd host.
 
 ## Environment
