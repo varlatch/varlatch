@@ -65,7 +65,12 @@ export function updateAvailableText(release: InstallationRelease): { tooltip: st
 export function UpdateAvailableLink({ release, className }: { release: InstallationRelease; className?: string | undefined }) {
   const { tooltip, label } = updateAvailableText(release);
   const ref = useRef<HTMLAnchorElement>(null);
-  const [open, setOpen] = useState(false);
+  // Hover and focus are tracked apart, so leaving one keeps the text while the
+  // other still holds; Escape hides it until the next hover or focus.
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const open = (hovered || focused) && !dismissed;
   return (
     <>
       <Link
@@ -73,11 +78,17 @@ export function UpdateAvailableLink({ release, className }: { release: Installat
         to={RELEASE_TAB_PATH}
         aria-label={label}
         data-testid="sidebar-update-available"
-        onMouseEnter={() => setOpen(true)}
-        onMouseLeave={() => setOpen(false)}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
-        onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+        onMouseEnter={() => {
+          setHovered(true);
+          setDismissed(false);
+        }}
+        onMouseLeave={() => setHovered(false)}
+        onFocus={() => {
+          setFocused(true);
+          setDismissed(false);
+        }}
+        onBlur={() => setFocused(false)}
+        onKeyDown={(e) => e.key === "Escape" && setDismissed(true)}
         className={cn(
           "inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-raised text-warn transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
           className,

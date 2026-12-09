@@ -131,6 +131,16 @@ describe("the sidebar's update icon", () => {
     expect(tooltip()).toEqual([]);
     await act(async () => icon!.props.onMouseEnter());
     expect(tooltip()).toHaveLength(1);
+    // Focus still holds after the pointer leaves; only losing both hides it.
+    await act(async () => icon!.props.onMouseLeave());
+    expect(tooltip()).toHaveLength(1);
+    await act(async () => icon!.props.onBlur());
+    expect(tooltip()).toEqual([]);
+    // And the other way round: hover still holds after blur.
+    await act(async () => icon!.props.onMouseEnter());
+    await act(async () => icon!.props.onFocus());
+    await act(async () => icon!.props.onBlur());
+    expect(tooltip()).toHaveLength(1);
     await act(async () => icon!.props.onMouseLeave());
     expect(tooltip()).toEqual([]);
   });
