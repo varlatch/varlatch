@@ -154,7 +154,7 @@ with its own SQLite database, dashboard, HTTPS certificates, and encrypted
 backups:
 
 ```sh
-V=0.60.0  # latest release
+V=0.61.0  # latest release
 curl -fsSL -o install.sh https://github.com/varlatch/varlatch/releases/download/v$V/install.sh
 sudo sh install.sh --server
 ```
