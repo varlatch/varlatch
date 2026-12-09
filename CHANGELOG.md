@@ -17,7 +17,9 @@ fixes.
   could not upgrade from the Release tab: the pre-flight and the launcher
   refused a destinations file on `/keys`. Both now apply one shared rule:
   the destinations file and its write credentials may live on either
-  read-only mount, never on the data volume or the runtime volume. The
+  read-only mount, never on the data volume or the runtime volume, given as
+  absolute paths, as regular files, and reached through no path on either
+  writable volume. The
   launcher change needs the 0.62.0 image; recreate the container with it.
 
 ## 0.61.0 (2026-12-09)

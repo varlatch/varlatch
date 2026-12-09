@@ -16,8 +16,6 @@ import (
 	"github.com/varlatch/varlatch/go/server/config"
 )
 
-const maxDestinationsFileBytes = 256 << 10
-
 // custodyStatusReport matches `varlatchd admin custody status` JSON output.
 type custodyStatusReport struct {
 	RootKEKVersion int64                      `json:"rootKekVersion"`
@@ -65,19 +63,7 @@ func classifyManagedOffsite(paths Paths, confPath string) (config.BackupDestinat
 	if err != nil {
 		return config.BackupDestinationConfig{}, "", fmt.Errorf("reading backup destination configuration from %s: %w", confPath, err)
 	}
-	off, err := managedbackup.Classify(managedMounts(paths), bcfg.DestinationsFile, bcfg.Destination, managedbackup.Files{
-		Read: func(path string) ([]byte, error) { return readRegularFileBounded(path, maxDestinationsFileBytes) },
-		CheckCredentials: func(path string) error {
-			fi, err := os.Stat(path)
-			if err != nil {
-				return fmt.Errorf("is inaccessible: %w", err)
-			}
-			if !fi.Mode().IsRegular() {
-				return errors.New("is not a regular file")
-			}
-			return nil
-		},
-	})
+	off, err := managedbackup.Classify(managedMounts(paths), bcfg.DestinationsFile, bcfg.Destination, managedbackup.ContainerFiles)
 	if err != nil {
 		if managedbackup.IsLocationError(err) {
 			return bcfg, "", fmt.Errorf("%w (guided upgrade path only)", err)

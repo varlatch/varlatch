@@ -5,14 +5,16 @@
 // off-site backup destination (ADR-0076 Decision 6 step 8): where the
 // destinations file and its write credentials may live, and whether the
 // configured destination can be written to and read back offline during an
-// upgrade. Sharing it keeps the launcher, which decides, and the pre-flight,
-// which only shows, from drifting apart.
+// upgrade. Sharing it, with the same mounts (ContainerMounts) and the same
+// file reader (ContainerFiles), keeps the launcher, which decides, and the
+// pre-flight, which only shows, from drifting apart.
 package managedbackup
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -20,10 +22,10 @@ import (
 	"github.com/varlatch/varlatch/go/lib/pathguard"
 )
 
-// Mounts are the container's mount points as the caller knows them. ConfDir
-// is the read-only configuration mount (/etc/varlatch), KeysDir the read-only
-// keys mount (/keys). DataDir (/var/lib/varlatch) is writable by varlatchd;
-// RuntimeDir (/var/lib/varlatch-runtime) is the launcher's.
+// Mounts are the container's mount points. ConfDir is the read-only
+// configuration mount (/etc/varlatch), KeysDir the read-only keys mount
+// (/keys). DataDir (/var/lib/varlatch) is writable by varlatchd; RuntimeDir
+// (/var/lib/varlatch-runtime) is the launcher's.
 type Mounts struct {
 	DataDir    string
 	RuntimeDir string
@@ -31,40 +33,73 @@ type Mounts struct {
 	KeysDir    string
 }
 
-// readOnlyMounts are the mounts a managed-mode backup configuration file may
-// live on: ConfDir and KeysDir, each only when it is itself disjoint from the
-// data and runtime volumes (a misconfigured mount must not place either inside
-// a writable volume).
-func (m Mounts) readOnlyMounts() []string {
-	var out []string
-	for _, dir := range []string{m.ConfDir, m.KeysDir} {
-		if dir == "" {
+// ContainerMounts are the managed container's mounts
+// (docs/self-hosting/docker-and-coolify.md). The launcher's defaults and
+// varlatchd's pre-flight both use them, so the keys mount is /keys whatever
+// root_kek_file names.
+var ContainerMounts = Mounts{
+	DataDir:    ContainerDataDir,
+	RuntimeDir: ContainerRuntimeDir,
+	ConfDir:    ContainerConfDir,
+	KeysDir:    ContainerKeysDir,
+}
+
+// The managed container's mount points, one by one.
+const (
+	ContainerDataDir    = "/var/lib/varlatch"
+	ContainerRuntimeDir = "/var/lib/varlatch-runtime"
+	ContainerConfDir    = "/etc/varlatch"
+	ContainerKeysDir    = "/keys"
+)
+
+// readOnlyMount is one of ConfDir and KeysDir, and why it is not accepted
+// ("" when it is).
+type readOnlyMount struct {
+	label, dir, overlap string
+}
+
+// readOnlyMounts are ConfDir and KeysDir. Each is accepted only when it is
+// disjoint from the data and runtime volumes: a mount that contains a
+// writable volume, or is inside one, is not a read-only place.
+func (m Mounts) readOnlyMounts() []readOnlyMount {
+	var out []readOnlyMount
+	for _, rm := range []readOnlyMount{{label: "configuration mount", dir: m.ConfDir}, {label: "keys mount", dir: m.KeysDir}} {
+		if rm.dir == "" {
 			continue
 		}
-		if ok, err := pathguard.DisjointDirs(m.DataDir, dir); err != nil || !ok {
-			continue
-		}
-		if m.RuntimeDir != "" {
-			if ok, err := pathguard.DisjointDirs(m.RuntimeDir, dir); err != nil || !ok {
+		for _, vol := range []struct{ name, dir string }{{"data volume", m.DataDir}, {"runtime volume", m.RuntimeDir}} {
+			if vol.dir == "" || rm.overlap != "" {
 				continue
 			}
+			if ok, err := pathguard.DisjointDirs(vol.dir, rm.dir); err != nil || !ok {
+				rm.overlap = fmt.Sprintf("the %s %s overlaps the %s %s, so it is not a read-only place", rm.label, rm.dir, vol.name, vol.dir)
+			}
 		}
-		out = append(out, dir)
+		out = append(out, rm)
 	}
 	return out
 }
 
-// Places names the places a file may live, for error text: "the read-only
-// configuration mount (/etc/varlatch) or the keys mount (/keys)".
+// Places names the places a file may live, for error text ("the read-only
+// configuration mount (/etc/varlatch) or the keys mount (/keys)"), followed
+// by why a mount that overlaps a writable volume is not one of them.
 func (m Mounts) Places() string {
-	switch {
-	case m.ConfDir != "" && m.KeysDir != "":
-		return fmt.Sprintf("the read-only configuration mount (%s) or the keys mount (%s)", m.ConfDir, m.KeysDir)
-	case m.KeysDir != "":
-		return fmt.Sprintf("the read-only keys mount (%s)", m.KeysDir)
-	default:
-		return fmt.Sprintf("the read-only configuration mount (%s)", m.ConfDir)
+	var ok, notes []string
+	for _, rm := range m.readOnlyMounts() {
+		if rm.overlap != "" {
+			notes = append(notes, rm.overlap)
+			continue
+		}
+		ok = append(ok, fmt.Sprintf("the read-only %s (%s)", rm.label, rm.dir))
 	}
+	out := strings.Join(ok, " or ")
+	if out == "" {
+		out = "a read-only configuration or keys mount"
+	}
+	if len(notes) > 0 {
+		out += " (" + strings.Join(notes, "; ") + ")"
+	}
+	return out
 }
 
 // LocationError is a backup configuration file in a place managed mode
@@ -74,28 +109,116 @@ type LocationError struct{ msg string }
 
 func (e *LocationError) Error() string { return e.msg }
 
+// maxLinkHops bounds the symlinks followed resolving one path (as the
+// kernel's own limit does).
+const maxLinkHops = 40
+
+// walk resolves path one component at a time, as the kernel does, and
+// returns every path it visits on the way (each component as reached, and
+// each symlink's target) and the fully resolved path. A path that does not
+// exist ends the walk with the error.
+func walk(path string) (visited []string, resolved string, err error) {
+	vol := filepath.VolumeName(path)
+	root := vol + string(filepath.Separator)
+	rest := strings.Split(strings.TrimPrefix(filepath.Clean(path), root), string(filepath.Separator))
+	cur := root
+	hops := 0
+	for len(rest) > 0 {
+		c := rest[0]
+		rest = rest[1:]
+		switch c {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, c)
+		visited = append(visited, next)
+		fi, err := os.Lstat(next)
+		if err != nil {
+			return visited, "", err
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			cur = next
+			continue
+		}
+		if hops++; hops > maxLinkHops {
+			return visited, "", fmt.Errorf("more than %d symbolic links", maxLinkHops)
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return visited, "", err
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(cur, target)
+		}
+		target = filepath.Clean(target)
+		visited = append(visited, target)
+		rest = append(strings.Split(strings.TrimPrefix(target, filepath.VolumeName(target)+string(filepath.Separator)), string(filepath.Separator)), rest...)
+		cur = filepath.VolumeName(target) + string(filepath.Separator)
+	}
+	return visited, cur, nil
+}
+
+// lexicallyWithin reports whether p is dir or below it, comparing the paths
+// as written.
+func lexicallyWithin(dir, p string) bool {
+	dir, p = filepath.Clean(dir), filepath.Clean(p)
+	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
+}
+
+// volumeForms are a volume's path as configured and as resolved: a path is
+// in the volume when it is lexically within either.
+func volumeForms(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	forms := []string{filepath.Clean(dir)}
+	if r, err := pathguard.Resolve(dir); err == nil && r != forms[0] {
+		forms = append(forms, r)
+	}
+	return forms
+}
+
 // CheckLocation enforces the location rule on one file (label names it in
-// the error, for example "backup_destinations_file"): it must resolve outside
-// the data volume and the runtime volume, and inside ConfDir or KeysDir.
-func CheckLocation(m Mounts, label, path string) error {
-	if ok, err := pathguard.DisjointFromDir(m.DataDir, path); err != nil {
-		return &LocationError{fmt.Sprintf("%s (%s) cannot be resolved: %v", label, path, err)}
-	} else if !ok {
-		return &LocationError{fmt.Sprintf("%s (%s) is inside the data volume %s; in managed mode it must live on %s", label, path, m.DataDir, m.Places())}
+// the error, for example "backup_destinations_file") and returns the file's
+// resolved path. The path must be absolute; neither it nor any path its
+// resolution passes through (a parent directory, a symlink, a symlink's
+// target) may be in the data volume or the runtime volume, which the
+// launcher's and varlatchd's processes can change between this check and
+// the backup that reopens the path; and it must resolve inside ConfDir or
+// KeysDir.
+func CheckLocation(m Mounts, label, path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", &LocationError{fmt.Sprintf("%s (%s) must be an absolute path on %s", label, path, m.Places())}
 	}
-	if m.RuntimeDir != "" {
-		if ok, err := pathguard.DisjointFromDir(m.RuntimeDir, path); err != nil {
-			return &LocationError{fmt.Sprintf("%s (%s) cannot be resolved against the runtime volume: %v", label, path, err)}
-		} else if !ok {
-			return &LocationError{fmt.Sprintf("%s (%s) must not be inside the runtime volume %s; in managed mode it must live on %s", label, path, m.RuntimeDir, m.Places())}
+	visited, resolved, err := walk(path)
+	for _, v := range visited {
+		for _, vol := range []struct{ name, dir string }{{"data volume", m.DataDir}, {"runtime volume", m.RuntimeDir}} {
+			for _, form := range volumeForms(vol.dir) {
+				if lexicallyWithin(form, v) {
+					how := "is inside"
+					if v != filepath.Clean(path) {
+						how = "reaches " + v + ", inside"
+					}
+					return "", &LocationError{fmt.Sprintf("%s (%s) %s the %s %s; in managed mode it must live on %s", label, path, how, vol.name, vol.dir, m.Places())}
+				}
+			}
 		}
 	}
-	for _, dir := range m.readOnlyMounts() {
-		if ok, err := pathguard.WithinDir(dir, path); err == nil && ok {
-			return nil
+	if err != nil {
+		return "", &LocationError{fmt.Sprintf("%s (%s) cannot be resolved: %v", label, path, err)}
+	}
+	for _, rm := range m.readOnlyMounts() {
+		if rm.overlap != "" {
+			continue
+		}
+		if ok, err := pathguard.WithinDir(rm.dir, resolved); err == nil && ok {
+			return resolved, nil
 		}
 	}
-	return &LocationError{fmt.Sprintf("%s (%s) must be on %s, outside the data volume and the runtime volume", label, path, m.Places())}
+	return "", &LocationError{fmt.Sprintf("%s (%s) must be on %s, outside the data volume and the runtime volume", label, path, m.Places())}
 }
 
 // Offsite is what a managed upgrade can do with the configured off-site
@@ -138,7 +261,7 @@ func (o Offsite) Reason(destination string) string {
 
 // Unverifiable reports whether the named entry of a destinations file is a
 // hosted-only or an upload-only destination ("" when it is neither, or the
-// file does not parse: backup.ReadDestination then says why).
+// file does not parse: backup.ParseDestination then says why).
 func Unverifiable(destinationsJSON []byte, name string) Offsite {
 	var all map[string]map[string]any
 	if err := json.Unmarshal(destinationsJSON, &all); err != nil {
@@ -163,8 +286,10 @@ func Unverifiable(destinationsJSON []byte, name string) Offsite {
 	return ""
 }
 
-// Files reads a destinations file and checks a credentials file. The launcher
-// and varlatchd pass their own bounded, regular-file-only readers.
+// MaxDestinationsFileBytes bounds a destinations file.
+const MaxDestinationsFileBytes = 256 << 10
+
+// Files reads a destinations file and checks a credentials file.
 type Files struct {
 	// Read returns the destinations file's bytes (bounded, regular file only).
 	Read func(path string) ([]byte, error)
@@ -173,22 +298,40 @@ type Files struct {
 	CheckCredentials func(path string) error
 }
 
+// ContainerFiles is the reader both the launcher and varlatchd use: the
+// destinations file is opened without following a final symlink and without
+// blocking (a named pipe with no writer cannot stall it), checked to be a
+// regular file on the open descriptor, and read up to
+// MaxDestinationsFileBytes; the credentials file is only checked, with
+// lstat, to be a regular file.
+var ContainerFiles = Files{
+	Read: func(path string) ([]byte, error) { return readRegularBounded(path, MaxDestinationsFileBytes) },
+	CheckCredentials: func(path string) error {
+		fi, err := os.Lstat(path)
+		if err != nil {
+			return fmt.Errorf("is inaccessible: %w", err)
+		}
+		if !fi.Mode().IsRegular() {
+			return errors.New("is not a regular file")
+		}
+		return nil
+	},
+}
+
 // Classify applies the whole rule: no destination is None; a destinations
 // file or credentials file in a refused place is a *LocationError; a
 // hosted-only or upload-only destination is HostedOnly or UploadOnly; an
 // S3-compatible destination whose files are in place is Usable. Any other
 // error (an unreadable file, an unknown destination) is returned as is: a
-// configuration to correct, not waivable.
+// configuration to correct, not waivable. The destination is parsed from
+// the bounded bytes read once, never from a second read of the file.
 func Classify(m Mounts, destinationsFile, destination string, f Files) (Offsite, error) {
 	if destinationsFile == "" || destination == "" {
 		return None, nil
 	}
-	if err := CheckLocation(m, "backup_destinations_file", destinationsFile); err != nil {
-		return "", err
-	}
-	resolved, err := pathguard.Resolve(destinationsFile)
+	resolved, err := CheckLocation(m, "backup_destinations_file", destinationsFile)
 	if err != nil {
-		return "", fmt.Errorf("resolving backup_destinations_file %s: %w", destinationsFile, err)
+		return "", err
 	}
 	raw, err := f.Read(resolved)
 	if err != nil {
@@ -197,7 +340,7 @@ func Classify(m Mounts, destinationsFile, destination string, f Files) (Offsite,
 	if kind := Unverifiable(raw, destination); kind != "" {
 		return kind, nil
 	}
-	dest, err := backup.ReadDestination(resolved, destination)
+	dest, err := backup.ParseDestination(raw, destination)
 	if err != nil {
 		return "", fmt.Errorf("reading backup destination %q from %s: %w", destination, destinationsFile, err)
 	}
@@ -208,12 +351,9 @@ func Classify(m Mounts, destinationsFile, destination string, f Files) (Offsite,
 	if !filepath.IsAbs(credPath) {
 		credPath = filepath.Join(filepath.Dir(destinationsFile), credPath)
 	}
-	if err := CheckLocation(m, fmt.Sprintf("backup destination %q credentials file", destination), credPath); err != nil {
-		return "", err
-	}
-	resolvedCred, err := pathguard.Resolve(credPath)
+	resolvedCred, err := CheckLocation(m, fmt.Sprintf("backup destination %q credentials file", destination), credPath)
 	if err != nil {
-		return "", fmt.Errorf("resolving credentials file %s: %w", credPath, err)
+		return "", err
 	}
 	if f.CheckCredentials != nil {
 		if err := f.CheckCredentials(resolvedCred); err != nil {

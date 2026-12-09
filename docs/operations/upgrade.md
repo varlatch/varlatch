@@ -630,7 +630,11 @@ Before a managed upgrade can run:
   credentials file it names must each live on a read-only mount: the
   configuration mount (`/etc/varlatch`) or the keys mount (`/keys`, as in
   [Docker and Coolify](../self-hosting/docker-and-coolify.md)), never on
-  `/var/lib/varlatch` or `/var/lib/varlatch-runtime`. Hosted-only and
+  `/var/lib/varlatch` or `/var/lib/varlatch-runtime`. Give absolute paths.
+  A symlink may point from one read-only mount to another, but no path on the
+  way (a parent directory, a link, a link's target) may be on either writable
+  volume. Both must be regular files. The mounts checked are always
+  `/etc/varlatch` and `/keys`, wherever `root_kek_file` points. Hosted-only and
   upload-only destinations cannot be verified offline and stay on the guided
   upgrade path.
 - **Custody Attestations:** both `root-kek` and `backup-key` must be attested

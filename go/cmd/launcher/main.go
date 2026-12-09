@@ -52,6 +52,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
+	"github.com/varlatch/varlatch/go/lib/managedbackup"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/server/config"
 )
@@ -65,10 +66,10 @@ const (
 	defaultSeedDir             = "/opt/varlatch/seed"
 	defaultOptDir              = "/opt/varlatch"
 	defaultTrustedRoot         = "/opt/varlatch/trusted_root.json"
-	defaultRuntimeDir          = "/var/lib/varlatch-runtime"
-	defaultDataDir             = "/var/lib/varlatch"
-	defaultConfDir             = "/etc/varlatch"
-	defaultKeysDir             = "/keys"
+	defaultRuntimeDir          = managedbackup.ContainerRuntimeDir
+	defaultDataDir             = managedbackup.ContainerDataDir
+	defaultConfDir             = managedbackup.ContainerConfDir
+	defaultKeysDir             = managedbackup.ContainerKeysDir
 	defaultStopGrace           = 20 * time.Second
 	defaultChannelStartTimeout = 30 * time.Second
 	defaultHealthPollInterval  = 5 * time.Second

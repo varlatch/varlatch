@@ -5,7 +5,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -57,7 +56,7 @@ func upgradeHost(env *hostEnv, configDir string) func(ctx context.Context) upgra
 			h.Backups.Destination = env.cfg.BackupDestination
 		}
 		if h.IsManagedContainer() {
-			h.Backups.Offsite, h.Backups.ManagedDestinationErr = managedOffsiteForPreflight(env.cfg.DataDir, configDir, env.cfg.RootKEKFile, env.cfg.BackupDestinationsFile, h.Backups.Destination)
+			h.Backups.Offsite, h.Backups.ManagedDestinationErr = managedOffsiteForPreflight(preflightMounts, env.cfg.BackupDestinationsFile, h.Backups.Destination)
 		}
 		if st, err := env.backups.Status(); err != nil {
 			h.Backups.Err = err
@@ -227,54 +226,22 @@ func launcherPreflightOf(ls *launcherState) *upgradecheck.Launcher {
 	return out
 }
 
-const defaultContainerRuntimeDir = "/var/lib/varlatch-runtime"
+// preflightMounts are the mounts the Release tab's pre-flight checks the
+// backup destination against: the managed container's, the same constants
+// the launcher's defaults use (its production paths are these constants,
+// whatever --config names). The keys mount is never derived from
+// root_kek_file, which can name a subdirectory of /keys. Tests replace them
+// with a temporary layout.
+var preflightMounts = managedbackup.ContainerMounts
 
 // managedOffsiteForPreflight applies the shared managed-mode backup
 // destination rule (go/lib/managedbackup, the rule the container launcher
-// enforces) so the Release tab shows before any approval what the launcher
-// will do: a usable off-site destination, none or an unverifiable one (an
-// upgrade then needs the admin's confirmation to go without an off-site
-// copy), or a configuration error to correct (errMsg). keysDir is the
-// directory of the Root KEK file (/keys in the documented layout).
-func managedOffsiteForPreflight(dataDir, confDir, rootKEKFile, destinationsFile, destination string) (off managedbackup.Offsite, errMsg string) {
-	keysDir := ""
-	if rootKEKFile != "" {
-		keysDir = filepath.Dir(rootKEKFile)
-	}
-	m := managedbackup.Mounts{DataDir: dataDir, RuntimeDir: defaultContainerRuntimeDir, ConfDir: confDir, KeysDir: keysDir}
-	off, err := managedbackup.Classify(m, destinationsFile, destination, managedbackup.Files{
-		Read: func(path string) ([]byte, error) {
-			f, err := os.Open(path)
-			if err != nil {
-				return nil, err
-			}
-			defer f.Close()
-			if fi, err := f.Stat(); err != nil {
-				return nil, err
-			} else if !fi.Mode().IsRegular() {
-				return nil, errors.New("not a regular file")
-			}
-			const maxDestinationsFileBytes = 256 << 10
-			raw, err := io.ReadAll(io.LimitReader(f, maxDestinationsFileBytes+1))
-			if err != nil {
-				return nil, err
-			}
-			if len(raw) > maxDestinationsFileBytes {
-				return nil, fmt.Errorf("larger than %d bytes", maxDestinationsFileBytes)
-			}
-			return raw, nil
-		},
-		CheckCredentials: func(path string) error {
-			fi, err := os.Stat(path)
-			if err != nil {
-				return fmt.Errorf("is inaccessible: %w", err)
-			}
-			if !fi.Mode().IsRegular() {
-				return errors.New("is not a regular file")
-			}
-			return nil
-		},
-	})
+// enforces, with the same mounts and the same file reader) so the Release tab
+// shows before any approval what the launcher will do: a usable off-site
+// destination, none or an unverifiable one, or a configuration error to
+// correct (errMsg).
+func managedOffsiteForPreflight(m managedbackup.Mounts, destinationsFile, destination string) (off managedbackup.Offsite, errMsg string) {
+	off, err := managedbackup.Classify(m, destinationsFile, destination, managedbackup.ContainerFiles)
 	if err != nil {
 		msg := err.Error()
 		if !strings.HasSuffix(msg, ".") {
