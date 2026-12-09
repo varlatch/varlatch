@@ -208,7 +208,7 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 				nil,
 			)
 		}
-		if errors.Is(rerr, errUndoBlocked) || errors.Is(rerr, errDurabilityUncertain) {
+		if errors.Is(rerr, errUndoBlocked) || errors.Is(rerr, errDurabilityUncertain) || errors.Is(rerr, errRestoreIncomplete) {
 			log.Error("recovery blocked at start; staying without a child", "error", rerr)
 			fmt.Fprintf(stderr, "launcher: %v\n", rerr)
 			if !paths.ExitOnRefusal {

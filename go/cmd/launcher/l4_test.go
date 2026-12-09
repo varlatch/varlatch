@@ -635,7 +635,7 @@ func TestL4RollbackRefusalNamesSnapshotAndWarnings(t *testing.T) {
 		}
 
 		// Now file a rollback request: MUST refuse and name snapshot archive id,
-		// SHA-256, snapshots/ path, and container admin backup restore steps!
+		// SHA-256, snapshots/ path, and launcher restore <opID>!
 		rbReq := upgraderequest.NewContainerRollbackRequest(nextL3aReqID(), "", l3aTestIdentity, fx.paths.now())
 		_ = os.Remove(filepath.Join(fx.paths.DataDir, upgraderequest.Dir, upgraderequest.RequestFile))
 		if err := upgraderequest.WriteContainerRequest(fx.paths.DataDir, rbReq); err != nil {
@@ -649,7 +649,7 @@ func TestL4RollbackRefusalNamesSnapshotAndWarnings(t *testing.T) {
 			rec.PreviousSnapshot.ArchiveID,
 			rec.PreviousSnapshot.SHA256,
 			"snapshots/" + rec.PreviousSnapshot.OperationID + "/snapshot.vltbak",
-			"admin backup restore",
+			"launcher restore " + rec.PreviousSnapshot.OperationID,
 			containerRestoreDocsURL,
 		} {
 			if !strings.Contains(err.Error(), want) {

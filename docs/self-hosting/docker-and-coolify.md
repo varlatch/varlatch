@@ -261,20 +261,44 @@ starts **held** until you resume it. Keep clients away until you finish cleanup.
 
 In Coolify, stop the resource and do not deploy it until step 4.
 
-> **Managed installs:** Do **not** mount `/var/lib/varlatch-runtime` when
-> restoring a backup from a previous release (its `record.json` points at the
-> newer `current` release, so a one-off container with the runtime volume runs
-> the newer binary instead of `<image>`), and do not leave `releases = managed`
-> in `varlatchd.conf` without the runtime volume (that refuses with
+> **Managed installs (after an irreversible upgrade):** When restoring the
+> pre-upgrade snapshot kept on `/var/lib/varlatch-runtime` (and its `from`
+> release files are still in `/var/lib/varlatch-runtime/releases/` at or above
+> `record.floor`), stop the container and run the launcher's own restore
+> command with the **same image** and the same data, keys, config, and runtime
+> volumes mounted:
+>
+> ```sh
+> docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+>   -v /srv/varlatch/data:/var/lib/varlatch -v /srv/varlatch/keys:/keys:ro \
+>   -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+>   -v varlatch-runtime:/var/lib/varlatch-runtime <image> \
+>   launcher restore <operation-id>
+> ```
+>
+> That runs the `from` release's verified binary under Landlock to restore the
+> snapshot, updates `record.current` to `from`, marks the restored-from release
+> as `undone`, and keeps the launcher floor and release history. Then start the
+> container (Coolify: **Deploy** or **Redeploy**; Compose:
+> `docker compose up -d`, or on an isolated network as in steps 2-4 below),
+> review post-snapshot changes, and run
+> `docker exec <container> varlatchd admin restore resume`.
+>
+> **Fallback when the `from` release files are gone (or for another archive):**
+> Do **not** mount `/var/lib/varlatch-runtime` when running
+> `admin backup restore` directly (its `record.json` points at the newer
+> `current` release, so a one-off container with the runtime volume runs the
+> newer binary instead of `<image>`), and do not leave `releases = managed` in
+> `varlatchd.conf` without the runtime volume (that refuses with
 > `adoption-required`). Instead, change `releases = managed` to
 > `releases = pinned` (or **delete the `releases` line** if `<image>` is older
-> than `0.60.0`), run the steps below with the **snapshot's release image**
+> than `0.60.0`), run steps 1-4 below with the **snapshot's release image**
 > (pinned by digest) and **without** `/var/lib/varlatch-runtime`, start that
 > image pinned and verify `/readyz` returns `200`, and later move back to
 > `managed` mode with a **new, empty** runtime volume and
-> `VARLATCH_RELEASES_ADOPT=seed`. That resets the launcher floor (to the higher
-> of `0.60.0-0` and the adopted seed's `securityFloor`) and discards its
-> previous release history.
+> `VARLATCH_RELEASES_ADOPT=seed`. That manual fallback resets the launcher
+> floor (to the higher of `0.60.0-0` and the adopted seed's `securityFloor`)
+> and discards its previous release history.
 
 1. Place the `.vltbak` archive in `/srv/varlatch/data/backups/`, comment out
    any `tailnet` lines in `/srv/varlatch/varlatchd.conf`, and restore:

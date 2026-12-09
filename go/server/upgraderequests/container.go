@@ -114,10 +114,12 @@ func mapLauncherPhase(phase string) (state, reason string) {
 	case "stopping", "stopped", "backed-up", "copied", "kept", "swap-intent", "swapped",
 		"undoing", "putting-back", "put-back", "undo-held":
 		return string(upgraderequest.Restart), ""
-	case "held", "committed":
+	case "held", "restored", "committed":
 		return string(upgraderequest.Checking), ""
 	case "undo-blocked":
 		return string(upgraderequest.Failed), "undo"
+	case "restoring":
+		return string(upgraderequest.Failed), "restore"
 	default:
 		return string(upgraderequest.Taken), ""
 	}
@@ -613,8 +615,12 @@ const containerRestoreDocURL = "https://docs.varlatch.com/self-hosting/docker-an
 
 func rollbackRefusalMessage(reason string, snap *launcherchan.PreviousSnapshotSummary) string {
 	if snap == nil || snap.ArchiveID == "" {
-		return fmt.Sprintf("%s; the launcher never restores a database automatically. To go back, stop the container and restore a backup archive with `docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -v /srv/varlatch/data:/var/lib/varlatch -v /srv/varlatch/keys:/keys:ro -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro -v varlatch-runtime:/var/lib/varlatch-runtime <image> admin backup restore --in <archive.vltbak>`, then run `varlatchd admin restore resume` (see %s).",
+		return fmt.Sprintf("%s; the launcher never restores a database automatically. To go back, stop the container and restore a backup archive using the previous release's image in pinned mode (without /var/lib/varlatch-runtime) with `admin backup restore --in <archive.vltbak>`, then run `varlatchd admin restore resume` (see %s).",
 			reason, containerRestoreDocURL)
+	}
+	opID := snap.OperationID
+	if opID == "" {
+		opID = "<opID>"
 	}
 	relPath := snap.Path
 	if relPath == "" {
@@ -629,8 +635,8 @@ func rollbackRefusalMessage(reason string, snap *launcherchan.PreviousSnapshotSu
 	if sha == "" {
 		sha = "(see snapshot archive manifest)"
 	}
-	return fmt.Sprintf("%s; the launcher never restores a database automatically. To go back, restore the pre-upgrade snapshot archive %s (SHA-256 %s, kept at %s / %s): stop the container, run `docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -v /srv/varlatch/data:/var/lib/varlatch -v /srv/varlatch/keys:/keys:ro -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro -v varlatch-runtime:/var/lib/varlatch-runtime <image> admin backup restore --in %s` (or use the copy delivered to your backup destination), then run `varlatchd admin restore resume` (see %s).",
-		reason, snap.ArchiveID, sha, relPath, absPath, absPath, containerRestoreDocURL)
+	return fmt.Sprintf("%s; the launcher never restores a database automatically. To go back, restore the pre-upgrade snapshot archive %s (SHA-256 %s, kept at %s / %s): stop the container, run `docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -v /srv/varlatch/data:/var/lib/varlatch -v /srv/varlatch/keys:/keys:ro -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro -v varlatch-runtime:/var/lib/varlatch-runtime <image> launcher restore %s` (or follow the manual fallback with the copy delivered to your backup destination), start the container, then run `varlatchd admin restore resume` (see %s).",
+		reason, snap.ArchiveID, sha, relPath, absPath, opID, containerRestoreDocURL)
 }
 
 func (s *Service) checkContainerRollbackOffered(ctx context.Context, req auth.Requester, ls *launcherchan.Status, version, requestID string) (string, error) {

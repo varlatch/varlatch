@@ -820,18 +820,64 @@ rotation, or live limited OIDC bindings when rolling back to a release before
   `snapshots/<operation-id>/snapshot.vltbak`
   (`/var/lib/varlatch-runtime/snapshots/<operation-id>/snapshot.vltbak`).
 
-**Manual restore steps** (every change made after the snapshot is lost, and
-credentials revoked since then become valid again; read
+**Restoring the pre-upgrade snapshot (`launcher restore <opID>`):** every
+change made after the snapshot is lost, and credentials revoked since then
+become valid again; read
 [Backup and recovery](backup.md#restore-on-a-fresh-host-or-retry-an-interrupted-restore)
-and [Keep clients away](backup.md#keep-clients-away) first):
+and [Keep clients away](backup.md#keep-clients-away) first.
 
-After a committed upgrade, `record.json` on the runtime volume points at the
-new release, so a one-off container with `/var/lib/varlatch-runtime` mounted
-would run the new release instead of the previous one. Conversely, a container
-with `releases = managed` and no runtime volume refuses with
-`adoption-required`, and `managed` mode never upgrades or downgrades schema at
-start. Restore with the previous release's image in `pinned` mode and without
-the runtime volume:
+When the pre-upgrade snapshot's `from` release is still in
+`/var/lib/varlatch-runtime/releases/` and is at or above `record.floor`, use
+the launcher's own restore command with the container **stopped** and the same
+volumes mounted. It keeps the launcher's `floor` and release history:
+
+1. Stop the container (in Coolify, stop the resource; in Compose,
+   `docker compose stop`).
+2. Run `launcher restore <operation-id>` once with the **same image** and the
+   same data, keys, config, and runtime volumes mounted:
+
+   ```sh
+   docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+     -v /srv/varlatch/data:/var/lib/varlatch \
+     -v /srv/varlatch/keys:/keys:ro \
+     -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro \
+     -v varlatch-runtime:/var/lib/varlatch-runtime \
+     ghcr.io/varlatch/varlatchd@sha256:<same-image-digest> \
+     launcher restore <operation-id>
+   ```
+
+   The command takes the exclusive operation lock, refuses if a server or
+   another operation is running, verifies the snapshot and its `from` release,
+   enforces `record.floor` (never lowering it), writes a durable `restore`
+   operation entry before touching the database, runs `from`'s verified binary
+   under Landlock for `admin backup restore --in <snapshot>`, and then commits
+   `record.current = from` while marking the restored-from release in `undone`
+   (so it is not offered again until you run `launcher clear-undone <version>`).
+   If interrupted mid-restore, starting the container refuses cleanly
+   (`restore-incomplete`) and never serves a half-restored database; stop the
+   container and re-run `launcher restore <operation-id>` to finish it.
+3. Start the container (Coolify: **Deploy** or **Redeploy**; Compose:
+   `docker compose up -d`; plain Docker: `docker start <container>`). To keep
+   clients away while you review post-snapshot changes, start it on an isolated
+   loopback-only network first as shown in
+   [Restoring a backup in a container](../self-hosting/docker-and-coolify.md#restoring-a-backup-in-a-container).
+   The launcher starts `from` from `record.json` with the restore hold active
+   (`restore-hold.json`).
+4. Inspect and revoke credentials or changes made after the snapshot, end the
+   restore hold, and take a fresh backup:
+
+   ```sh
+   docker exec <container> varlatchd admin restore resume
+   docker exec <container> varlatchd admin backup run
+   ```
+
+**Manual fallback (when the `from` release files are gone or older than
+`0.60.0`):** if `releases/<from>` is no longer on the runtime volume (or you
+are restoring an archive from before `0.60.0`), `launcher restore` refuses and
+names the image to use instead. Because `record.json` on the runtime volume
+points at the newer `current` release (and `managed` mode without a runtime
+volume refuses with `adoption-required`), restore with the previous release's
+image in `pinned` mode without `/var/lib/varlatch-runtime`:
 
 1. Stop the container (in Coolify, stop the resource). Put the pre-upgrade
    snapshot `.vltbak` archive in `/srv/varlatch/data/backups/` (use the
@@ -872,7 +918,7 @@ the runtime volume:
    `VARLATCH_RELEASES_ADOPT=seed` for the first start, then remove
    `VARLATCH_RELEASES_ADOPT` and recreate again.
 
-This manual restore resets the launcher's `floor` (to the higher of `0.60.0-0`
+This manual fallback resets the launcher's `floor` (to the higher of `0.60.0-0`
 and the adopted seed's `securityFloor`) and discards its previous release
 history.
 

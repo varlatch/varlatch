@@ -156,8 +156,8 @@ export function ReleaseReport({ release, now, oneClick }: { release: Installatio
 
       {isManagedContainer(release) && release.launcher?.previousSnapshot?.class === "irreversible" && (() => {
         const snap = release.launcher.previousSnapshot;
+        const opId = snap.operationId || "<opID>";
         const relPath = snap.path || (snap.operationId ? `snapshots/${snap.operationId}/snapshot.vltbak` : "snapshots/<operation>/snapshot.vltbak");
-        const absPath = `/var/lib/varlatch-runtime/${relPath.replace(/^\/+/, "")}`;
         return (
           <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Fast-path rollback is unavailable" data-testid="release-rollback-refused">
             The last upgrade ({release.launcher.previous ?? "previous"} → {release.running}) was irreversible, so{" "}
@@ -169,9 +169,9 @@ export function ReleaseReport({ release, now, oneClick }: { release: Installatio
             <code className="font-mono text-xs">
               docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -v /srv/varlatch/data:/var/lib/varlatch -v
               /srv/varlatch/keys:/keys:ro -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro -v
-              varlatch-runtime:/var/lib/varlatch-runtime &lt;image&gt; admin backup restore --in {absPath}
+              varlatch-runtime:/var/lib/varlatch-runtime &lt;image&gt; launcher restore {opId}
             </code>
-            , then run <code className="font-mono text-xs">varlatchd admin restore resume</code>.{" "}
+            , start the container, then run <code className="font-mono text-xs">varlatchd admin restore resume</code>.{" "}
             <DocsLink href={DOCS_RESTORE_URL}>Restoring from a backup</DocsLink>
           </Callout>
         );

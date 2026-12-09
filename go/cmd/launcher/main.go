@@ -13,6 +13,10 @@
 //     socket and exit 0 (healthy) or 1 (unhealthy).
 //   - launcher status [--json]           print mode, sandbox, runtime volume,
 //     record summary, child state, and any refusal with what to do.
+//   - launcher restore [--config <file>] <opID>  with the container stopped,
+//     restore the pre-upgrade snapshot for <opID> using its verified release,
+//     rewrite record.current under the exclusive lock, mark the restored-from
+//     release undone, and preserve the floor and history.
 //   - launcher version | --launcher-version  print the launcher's version (and
 //     whether the seed is unsigned).
 //   - launcher __sandbox-exec ...        internal child stub mode: apply
@@ -264,7 +268,7 @@ func run(argv []string, paths Paths, stdout, stderr io.Writer) int {
 
 func runLauncher(paths Paths, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "Usage: launcher serve [--config <file>] | launcher health | launcher status [--json] | launcher clear-undone <version> | launcher clear-accept <version> | launcher version | launcher <varlatchd args...>")
+		fmt.Fprintln(stderr, "Usage: launcher serve [--config <file>] | launcher health | launcher status [--json] | launcher restore [--config <file>] <opID> | launcher clear-undone <version> | launcher clear-accept <version> | launcher version | launcher <varlatchd args...>")
 		return exitUsage
 	}
 	switch args[0] {
@@ -278,6 +282,8 @@ func runLauncher(paths Paths, args []string, stdout, stderr io.Writer) int {
 		return runHealth(paths, stdout, stderr)
 	case "status":
 		return runStatus(paths, args[1:], stdout, stderr)
+	case "restore":
+		return runRestore(paths, args[1:], stdout, stderr)
 	case "clear-undone":
 		return runClearUndone(paths, args[1:], stdout, stderr)
 	case "clear-accept":
@@ -541,25 +547,29 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 		// (rec.Current on both the finish-forward and undo paths) BEFORE
 		// recovery starts any server.
 		if rec.Operation != nil {
+			wantRel := rec.Current
+			if rec.Operation.Kind == OpKindRestore && rec.Operation.Phase == PhaseRestored && rec.Operation.ToRelease != nil {
+				wantRel = rec.Operation.ToRelease
+			}
 			if seedErr != nil {
 				d.refusal = &launcherchan.RefusalStatus{
 					Code:   "seed-verification-failed",
 					Reason: "seed verification failed: " + seedErr.Error(),
-					Remedy: "Deploy the image whose seed is " + rec.Current.Version + ".",
+					Remedy: "Deploy the image whose seed is " + wantRel.Version + ".",
 				}
 				return d
 			}
-			if !releaseFilesMatch(seedMeta, rec.Current) {
-				cmp, ok := release.CompareVersions(seedMeta.version, rec.Current.Version)
+			if !releaseFilesMatch(seedMeta, wantRel) {
+				cmp, ok := release.CompareVersions(seedMeta.version, wantRel.Version)
 				var remedy string
 				if ok && cmp > 0 {
-					remedy = fmt.Sprintf("Deploy the image whose seed is %s, or set `releases = managed` in %s (where a newer seed is an image operation).", rec.Current.Version, confPath)
+					remedy = fmt.Sprintf("Deploy the image whose seed is %s, or set `releases = managed` in %s (where a newer seed is an image operation).", wantRel.Version, confPath)
 				} else {
-					remedy = fmt.Sprintf("Deploy the image whose seed is %s with matching binaries, or set `releases = managed` in %s.", rec.Current.Version, confPath)
+					remedy = fmt.Sprintf("Deploy the image whose seed is %s with matching binaries, or set `releases = managed` in %s.", wantRel.Version, confPath)
 				}
 				d.refusal = &launcherchan.RefusalStatus{
 					Code:   "pinned-seed-mismatch",
-					Reason: fmt.Sprintf("pinned mode with a managed record requires the image seed (%s) to match recorded current (%s) in version and binary hashes", seedMeta.version, rec.Current.Version),
+					Reason: fmt.Sprintf("pinned mode with a managed record requires the image seed (%s) to match recorded current (%s) in version and binary hashes", seedMeta.version, wantRel.Version),
 					Remedy: remedy,
 				}
 				return d
