@@ -17,6 +17,12 @@ import (
 //   - (blocked) PCBlocked never leaves a child running (S1/S2/N1).
 //   - (N3 durability) PCServing / released lock must never report finalization
 //     complete while UnsyncedClear is still pending on disk.
+//   - (W, 0.62.0 upgrade without an off-site copy) no upgrade reaches
+//     backed-up or later without a local snapshot that passed restore --check
+//     (W-local-snapshot); none skips the off-site copy without a waiver
+//     (L3a-snapshot) or while the destination is usable (W-offsite-usable);
+//     and a waiver is honoured past stopping only when the passkey approval
+//     was bound to it (W-waiver-bound).
 func Invariant(s State) string {
 	if s.TrustFellBackToBuiltin {
 		return "invariant (L5-trust-no-fallback) trust-no-builtin-fallback: fell back to built-in root after trust/ accepted TUF state"
@@ -42,8 +48,19 @@ func Invariant(s State) string {
 	if s.PublishedTampered {
 		return "invariant (L3a-claim) no-tampered-publish: published release was tampered by a data-volume swap after claim"
 	}
-	if s.OpActive && s.OpKind != OpRollback && s.OpKind != OpRestore && s.Phase >= PhaseBackedUp && s.Phase <= PhaseCommitted && !s.SnapshotVerified {
-		return fmt.Sprintf("invariant (L3a-snapshot) byte-equal-readback: entered phase %s without a byte-equal verified snapshot", phaseName(s.Phase))
+	upgrading := s.OpActive && s.OpKind != OpRollback && s.OpKind != OpRestore
+	pastBackup := upgrading && s.Phase >= PhaseBackedUp && s.Phase <= PhaseCommitted
+	if pastBackup && !s.SnapshotVerified {
+		return fmt.Sprintf("invariant (W-local-snapshot) local-snapshot-before-swap: entered phase %s without a local snapshot that passed restore --check (waiver=%v)", phaseName(s.Phase), s.OpWaiver)
+	}
+	if pastBackup && !s.RemoteVerified && !s.OpWaiver {
+		return fmt.Sprintf("invariant (L3a-snapshot) byte-equal-readback: entered phase %s without a byte-equal verified off-site copy and without a waiver", phaseName(s.Phase))
+	}
+	if pastBackup && !s.RemoteVerified && s.OffsiteUsable {
+		return fmt.Sprintf("invariant (W-offsite-usable) offsite-when-usable: entered phase %s without an off-site copy although the destination is usable", phaseName(s.Phase))
+	}
+	if upgrading && s.OpWaiver && !s.WaiverApproved && s.Phase >= PhaseStopping && s.Phase <= PhaseCommitted {
+		return fmt.Sprintf("invariant (W-waiver-bound) waiver-bound-to-approval: honoured a waiver in phase %s that no passkey approval was bound to", phaseName(s.Phase))
 	}
 	if s.AcceptConsumeCount > 1 || s.AcceptReused {
 		return fmt.Sprintf("invariant (L4-accept-once) accept-use-once: VARLATCH_RELEASES_ACCEPT consumed %d times (reused=%v)", s.AcceptConsumeCount, s.AcceptReused)

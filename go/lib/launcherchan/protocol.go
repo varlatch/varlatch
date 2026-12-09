@@ -87,7 +87,15 @@ type UpgradeAudit struct {
 	SnapshotSHA256    string `json:"snapshotSha256,omitempty"`
 	StartedAt         string `json:"startedAt,omitempty"`
 	FinishedAt        string `json:"finishedAt,omitempty"`
+	// Offsite is "waived" when the admin confirmed upgrading without an
+	// off-site copy (0.62.0); empty otherwise, so an older varlatchd that
+	// decodes strictly never sees it unless it filed the waiver itself.
+	Offsite string `json:"offsite,omitempty"`
 }
+
+// OffsiteWaived is the Offsite value of an operation the admin confirmed
+// without an off-site copy.
+const OffsiteWaived = "waived"
 
 // ReadyChecks is the set of readiness checks varlatchd reports.
 type ReadyChecks struct {

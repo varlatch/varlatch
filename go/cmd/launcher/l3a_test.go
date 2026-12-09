@@ -47,6 +47,7 @@ type stageReleaseOpts struct {
 	expiresAt          *time.Time
 	extraTUF           map[string][]byte
 	plantTrustedRoot   []byte
+	withoutOffsite     bool
 }
 
 var l3aReqSeq int
@@ -84,6 +85,7 @@ func stageContainerUpgrade(t *testing.T, dataDir string, opts stageReleaseOpts) 
 	}
 	reqID := nextL3aReqID()
 	req := upgraderequest.NewContainerUpgradeRequest(reqID, opts.version, reqID, l3aTestIdentity, opts.now)
+	req.WithoutOffsiteBackup = opts.withoutOffsite
 	if opts.requestedAt != nil {
 		req.RequestedAt = opts.requestedAt.UTC().Format(upgraderequest.TimeLayout)
 	}
@@ -1108,8 +1110,8 @@ func TestL3aDestinationsRuleAndCustodyAttestation(t *testing.T) {
 			if err := os.WriteFile(confPath, []byte("backup_destinations_file = "+confDest+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := validateManagedBackupDestinations(p, confPath); err == nil || !strings.Contains(err.Error(), "hosted") {
-				t.Fatalf("spec %s: expected hosted-only refusal, got: %v", spec, err)
+			if _, err := validateManagedBackupDestinations(p, confPath); err == nil || !(strings.Contains(err.Error(), "hosted-only") || strings.Contains(err.Error(), "upload-only")) || !strings.Contains(err.Error(), "--without-offsite-backup") {
+				t.Fatalf("spec %s: expected hosted-only or upload-only refusal naming the waiver, got: %v", spec, err)
 			}
 		}
 

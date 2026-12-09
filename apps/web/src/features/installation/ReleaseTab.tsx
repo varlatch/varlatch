@@ -334,10 +334,10 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
           </Callout>
         )}
         {noDest && (
-          <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Configure an off-host backup destination for one-click upgrades" data-testid="release-backup-guided">
-            One-click upgrades require an off-host S3-compatible backup destination mounted read-only via{" "}
-            <code className="font-mono text-xs">backup_destinations_file</code> (not a hosted-only destination). Configure a destination first, or take
-            a manual backup and follow the image-by-digest steps below.{" "}
+          <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Put the off-host backup destination right" data-testid="release-backup-guided">
+            The backup line above says what is wrong. <code className="font-mono text-xs">backup_destinations_file</code> and its credentials belong on
+            the read-only configuration mount (<code className="font-mono text-xs">/etc/varlatch</code>) or the keys mount (
+            <code className="font-mono text-xs">/keys</code>). Put it right first, or take a manual backup and follow the image-by-digest steps below.{" "}
             <DocsLink href={DOCS_BACKUP_URL}>S3-compatible destinations</DocsLink>
           </Callout>
         )}

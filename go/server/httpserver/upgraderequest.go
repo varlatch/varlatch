@@ -10,6 +10,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/api"
 	"github.com/varlatch/varlatch/go/server/auth"
 	"github.com/varlatch/varlatch/go/server/domainerr"
+	"github.com/varlatch/varlatch/go/server/upgraderequests"
 )
 
 // Upgrades asked for in the web app (ADR-0065 phase 2, capability
@@ -106,7 +107,8 @@ func (o *operations) RequestInstallationUpgrade(ctx context.Context, req api.Req
 	if kind == upgraderequest.KindRollback && p.Credential.Kind != auth.KindCLI {
 		return nil, domainerr.New("PERMISSION_DENIED", rollbackCLIRefusal)
 	}
-	st, err := o.s.opts.UpgradeRequests.RequestWithKind(ctx, auth.RequesterOf(p), kind, version, req.Body.RequestId, approvalID)
+	opts := upgraderequests.RequestOptions{WithoutOffsiteBackup: req.Body.WithoutOffsiteBackup != nil && *req.Body.WithoutOffsiteBackup}
+	st, err := o.s.opts.UpgradeRequests.RequestWithOptions(ctx, auth.RequesterOf(p), kind, version, req.Body.RequestId, approvalID, opts)
 	if err != nil {
 		return nil, err
 	}

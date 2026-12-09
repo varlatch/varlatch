@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { InstallationRelease, UpgradeRequestState } from "@varlatch/protocol";
-import { isManagedContainer, launcherAccepts, verifiedTarget } from "./releaseStatus";
+import { isManagedContainer, launcherAccepts, offsiteWarning, verifiedTarget } from "./releaseStatus";
 
 /**
  * The one-click upgrade on a systemd host (ADR-0065 phase 2, capability
@@ -24,7 +24,10 @@ export function oneClickVersion(r: InstallationRelease): string | null {
   } else {
     return null;
   }
-  if (lines.some((l) => l.status !== "pass")) return null;
+  // The backup line may warn (no usable off-site destination, managed only):
+  // the upgrade button then asks the admin to confirm going without one.
+  const waivable = offsiteWarning(r);
+  if (lines.some((l) => l.status !== "pass" && l !== waivable)) return null;
   if (r.latest?.version !== target.version) return null;
   if (r.rollbackSafe !== true) {
     if (!isManagedContainer(r) || !launcherAccepts(r, target.version)) return null;
@@ -42,6 +45,18 @@ export function offeredAfter(version: string | null, st: UpgradeRequestState | u
   if (!version || st?.request?.version !== version) return version;
   const undone = st.state === "undone" || (st.state === "refused" && st.reason === "undone");
   return undone || st.state === "done" ? null : version;
+}
+
+/**
+ * What the admin types to confirm an upgrade without an off-site copy, in
+ * the Release tab and in `varlatch upgrade --remote --without-offsite-backup`
+ * alike (a fixed phrase: the installation has no name to type).
+ */
+export const OFFSITE_CONFIRM_PHRASE = "no off-site copy";
+
+/** Whether typed matches the confirmation phrase (case and outer spaces ignored). */
+export function offsiteConfirmed(typed: string): boolean {
+  return typed.trim().toLowerCase() === OFFSITE_CONFIRM_PHRASE;
 }
 
 /** A fresh request id: upr_ and 26 base32 characters, from the browser's random source. */
@@ -152,9 +167,18 @@ const LAUNCHER_IRREVERSIBLE_STEPS: { phases: string[]; states: State[]; label: s
   ...LAUNCHER_STEPS.slice(3),
 ];
 
-/** Steps for a container launcher request (adds second-approval step for irreversible upgrades). */
+/** The pre-stop step's label when the admin confirmed upgrading without an off-site copy. */
+const NO_OFFSITE_LABEL = "Checking before stopping Varlatch (no off-site copy; a local snapshot follows)";
+
+/**
+ * Steps for a container launcher request (adds second-approval step for
+ * irreversible upgrades; renames the pre-stop backup step of an upgrade
+ * without an off-site copy).
+ */
 export function launcherStepsFor(st: UpgradeRequestState): { phases: string[]; states: State[]; label: string }[] {
-  return st.class === "irreversible" || st.state === "awaiting-approval" ? LAUNCHER_IRREVERSIBLE_STEPS : LAUNCHER_STEPS;
+  const steps = st.class === "irreversible" || st.state === "awaiting-approval" ? LAUNCHER_IRREVERSIBLE_STEPS : LAUNCHER_STEPS;
+  if (!st.request?.withoutOffsiteBackup) return steps;
+  return steps.map((s) => (s.phases.includes("verified") ? { ...s, label: NO_OFFSITE_LABEL } : s));
 }
 
 /** The index of the step a container launcher request is at; -1 for none. */

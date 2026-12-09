@@ -22,6 +22,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
+	"github.com/varlatch/varlatch/go/lib/managedbackup"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/release/releasetest"
 )
@@ -145,6 +146,13 @@ func (s *fakeSnapshotter) TakeSnapshot(ctx context.Context, rel *RecordedRelease
 }
 
 type fakeEngine struct {
+	// offsite is what ManagedOffsite reports ("" is usable); offsiteErr a
+	// misplaced configuration. preflightWaived records each PreFlightBackup's
+	// waived argument.
+	offsite         managedbackup.Offsite
+	offsiteErr      error
+	preflightWaived []bool
+
 	mu                sync.Mutex
 	dataOps           []dataOpRequest
 	dataOpFn          func(req dataOpRequest) (dataOpResult, error)
@@ -244,15 +252,29 @@ func (e *fakeEngine) CustodyStatus(_ context.Context, rel *RecordedRelease, _ st
 	}, nil
 }
 
-func (e *fakeEngine) PreFlightBackup(_ context.Context, rel *RecordedRelease, _ string) error {
+func (e *fakeEngine) PreFlightBackup(_ context.Context, rel *RecordedRelease, _ string, waived bool) error {
 	e.mu.Lock()
 	e.preflightCalls++
+	e.preflightWaived = append(e.preflightWaived, waived)
 	fn := e.preflightFn
 	e.mu.Unlock()
 	if fn != nil {
 		return fn(rel)
 	}
 	return nil
+}
+
+// ManagedOffsite is offsite ("" is a usable destination) or offsiteErr.
+func (e *fakeEngine) ManagedOffsite() (managedbackup.Offsite, string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.offsiteErr != nil {
+		return "", "", e.offsiteErr
+	}
+	if e.offsite == "" {
+		return managedbackup.Usable, "offsite", nil
+	}
+	return e.offsite, "offsite", nil
 }
 
 func (e *fakeEngine) CheckGates(time.Time) error { return e.gateErr }

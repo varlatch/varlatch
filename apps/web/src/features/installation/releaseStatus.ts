@@ -128,9 +128,24 @@ export function isOutboundGitHubBlocked(r: InstallationRelease): boolean {
   return isManagedContainer(r) && (r.outboundGitHubDenied === true || r.lastAttempt?.failed === "unreachable");
 }
 
-/** Whether the pre-flight backup line is present and not passing (no destination or hosted-only). */
+/**
+ * Whether the pre-flight backup line is present and blocks the upgrade (a
+ * misplaced or undelivered destination). A warning (no usable off-site
+ * destination in managed mode) does not block: see offsiteWarning.
+ */
 export function hasFailingBackupLine(r: InstallationRelease): boolean {
-  return !!r.preflight?.some((l) => l.id === "backup" && l.status !== "pass");
+  return !!r.preflight?.some((l) => l.id === "backup" && (l.status === "fail" || l.status === "unknown"));
+}
+
+/**
+ * The backup line when it warns: a managed container without a usable
+ * off-site destination (none, hosted-only or upload-only). The upgrade then
+ * goes ahead only after the admin confirms upgrading without an off-site
+ * copy. Null otherwise.
+ */
+export function offsiteWarning(r: InstallationRelease): UpgradePreflightLine | null {
+  if (!isManagedContainer(r)) return null;
+  return r.preflight?.find((l) => l.id === "backup" && l.status === "warn") ?? null;
 }
 
 /** The verified target, when the host's check verified the newer release. */
@@ -269,8 +284,8 @@ export function upgradeGuide(r: InstallationRelease, deployment: Deployment): Up
 }
 
 /** A pre-flight line's tone. */
-export function preflightTone(line: UpgradePreflightLine): "ok" | "error" | "muted" {
-  return line.status === "pass" ? "ok" : line.status === "fail" ? "error" : "muted";
+export function preflightTone(line: UpgradePreflightLine): "ok" | "warn" | "error" | "muted" {
+  return line.status === "pass" ? "ok" : line.status === "warn" ? "warn" : line.status === "fail" ? "error" : "muted";
 }
 
 /** The docs page a failing line's fix is on, when there is one. */

@@ -3161,6 +3161,8 @@ export interface components {
                 version: string;
                 /** @enum {string} */
                 kind?: "upgrade" | "rollback";
+                /** @description Present and true when the admin confirmed upgrading without an off-site copy */
+                withoutOffsiteBackup?: boolean;
                 /** @description The Installation Admin's identity id */
                 requestedBy: string | null;
                 /** Format: date-time */
@@ -3341,8 +3343,11 @@ export interface components {
              * @enum {string}
              */
             id: "release-check" | "backup" | "custody" | "disk" | "in-the-way" | "rollback-safe" | "helper" | "launcher";
-            /** @enum {string} */
-            status: "pass" | "fail" | "unknown";
+            /**
+             * @description warn is only the backup line of a managed container without a usable off-site destination: the upgrade can go ahead without an off-site copy once the admin confirms it (withoutOffsiteBackup).
+             * @enum {string}
+             */
+            status: "pass" | "fail" | "unknown" | "warn";
             title: string;
             detail: string;
             /** @description What to do; null when the line passes. */
@@ -6154,6 +6159,8 @@ export interface operations {
                     /** @description The release to upgrade to (required for upgrade; optional for rollback) */
                     version?: string;
                     requestId: string;
+                    /** @description Container managed mode, upgrade only: the admin confirmed upgrading without an off-site copy. Accepted only when the pre-flight's backup line warns (no usable off-site destination: none, hosted-only or upload-only), and refused (STATE_CHANGED, details.reason offsite-usable) when the destination is usable; without it, such an upgrade is STATE_CHANGED with details.reason offsite-confirmation-required. The passkey approval is bound to the flag. The launcher still takes and checks its local offline snapshot and still undoes the upgrade on its own when the new release does not come up. */
+                    withoutOffsiteBackup?: boolean;
                 };
             };
         };

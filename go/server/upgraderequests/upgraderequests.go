@@ -86,6 +86,9 @@ type Last struct {
 	// ConfirmedOperationID is set once the second passkey approval for an
 	// irreversible upgrade has been consumed and written to confirm.json.
 	ConfirmedOperationID string `json:"confirmedOperationId,omitempty"`
+	// WithoutOffsiteBackup is true when the admin confirmed upgrading
+	// without an off-site copy (container managed mode, 0.62.0).
+	WithoutOffsiteBackup bool `json:"withoutOffsiteBackup,omitempty"`
 }
 
 // Service files, reads and cancels requests.
@@ -266,6 +269,9 @@ func (st State) JS() jsvalue.Object {
 			{Key: "requestedAt", Value: r.RequestedAt}, {Key: "expiresAt", Value: r.ExpiresAt}}
 		if r.Kind != "" {
 			ro = append(ro, jsvalue.Member{Key: "kind", Value: r.Kind})
+		}
+		if r.WithoutOffsiteBackup {
+			ro = append(ro, jsvalue.Member{Key: "withoutOffsiteBackup", Value: true})
 		}
 		req = ro
 	}
@@ -483,8 +489,24 @@ func (s *Service) Request(ctx context.Context, req auth.Requester, version, requ
 // RequestWithKind files a request of kind ("upgrade" or "rollback") for
 // version, with requestID, by the requester, consuming approvalID.
 func (s *Service) RequestWithKind(ctx context.Context, req auth.Requester, kind, version, requestID, approvalID string) (State, error) {
+	return s.RequestWithOptions(ctx, req, kind, version, requestID, approvalID, RequestOptions{})
+}
+
+// RequestOptions are a request's choices beyond its kind and version.
+type RequestOptions struct {
+	// WithoutOffsiteBackup is the admin's confirmation to upgrade a managed
+	// container without an off-site copy: accepted only when the pre-flight
+	// finds no usable off-site destination, and bound to the approval.
+	WithoutOffsiteBackup bool
+}
+
+// RequestWithOptions is RequestWithKind with opts.
+func (s *Service) RequestWithOptions(ctx context.Context, req auth.Requester, kind, version, requestID, approvalID string, opts RequestOptions) (State, error) {
 	if s.ContainerMode {
-		return s.requestContainer(ctx, req, kind, version, requestID, approvalID)
+		return s.requestContainer(ctx, req, kind, version, requestID, approvalID, opts.WithoutOffsiteBackup)
+	}
+	if opts.WithoutOffsiteBackup {
+		return State{}, &domainerr.Error{Code: "VALIDATION_FAILED", Message: "withoutOffsiteBackup is for a launcher-managed container: a host upgrade always backs up off the host"}
 	}
 	if kind != "" && kind != upgraderequest.KindUpgrade {
 		return State{}, stateChanged("not-offered", "Remote rollback is available for launcher-managed container installations only")

@@ -56,6 +56,10 @@ const (
 	Pass    Status = "pass"
 	Fail    Status = "fail"
 	Unknown Status = "unknown"
+	// Warn is a line that does not block once the admin confirms it: only
+	// the backup line of a managed container without a usable off-site
+	// destination (the upgrade then goes without an off-site copy).
+	Warn Status = "warn"
 )
 
 // Line is one line of the checklist.
@@ -112,12 +116,15 @@ type Backups struct {
 	// Destination is the configured backup_destination, "" for none.
 	Destination string
 	// Offsite is what a managed container upgrade can do with the off-site
-	// destination (go/lib/managedbackup, the launcher's own rule). "" outside
+	// destination (go/lib/managedbackup, the launcher's own rule): usable,
+	// or none, hosted-only or upload-only, when the upgrade goes ahead only
+	// after the admin confirms upgrading without an off-site copy. "" outside
 	// a managed container, or when ManagedDestinationErr is set.
 	Offsite managedbackup.Offsite
-	// ManagedDestinationErr explains why the destination cannot be used for a
-	// managed container one-click upgrade (e.g. destinations file or credentials
-	// inside the data volume).
+	// ManagedDestinationErr explains why the destination's configuration
+	// cannot be used for a managed container upgrade (for example a
+	// destinations file or credentials inside the data volume): a mistake to
+	// correct, never waived.
 	ManagedDestinationErr string
 	// Last is when the newest backup of this installation was made, zero
 	// for none; Delivered when its upload completed, zero for not.
@@ -341,14 +348,44 @@ func JudgeTarget(in Input, version string) []Line {
 // passes, with either the host helper (systemd) or the container launcher
 // (managed container) among them.
 func (r Report) All() bool {
+	return r.AllWith(false)
+}
+
+// AllWith is All for a request that does or does not carry the admin's
+// confirmation to upgrade without an off-site copy: with it, the backup
+// line must warn (no usable off-site destination) and every other line
+// pass; without it, every line must pass.
+func (r Report) AllWith(withoutOffsite bool) bool {
 	ready := false
 	for _, l := range r.Lines {
-		if l.Status != Pass {
+		if !LinePasses(l, withoutOffsite) {
 			return false
 		}
 		ready = ready || l.ID == LineHelper || l.ID == LineLauncher
 	}
 	return ready && r.Target != nil && r.Target.Verified != nil
+}
+
+// LinePasses reports whether l lets an upgrade through: it passes, or it is
+// the backup line warning that there is no usable off-site destination and
+// the request confirms upgrading without an off-site copy.
+func LinePasses(l Line, withoutOffsite bool) bool {
+	if l.ID == LineBackup && withoutOffsite {
+		return l.Status == Warn
+	}
+	return l.Status == Pass
+}
+
+// OffsiteWaivable reports whether lines carry the backup line's warning: no
+// usable off-site destination, so an upgrade goes ahead only with the
+// admin's confirmation to go without an off-site copy.
+func OffsiteWaivable(lines []Line) bool {
+	for _, l := range lines {
+		if l.ID == LineBackup {
+			return l.Status == Warn
+		}
+	}
+	return false
 }
 
 // Line 7 (container managed mode): the container launcher is ready in managed
@@ -572,27 +609,33 @@ func checkLine(in Input, newer string, target *release.Target) Line {
 	return l
 }
 
-// Line 2: a backup destination is configured, and its last delivery
-// succeeded in the last 24 hours.
+// OffsiteWarning is what the backup line says, and the Release tab's
+// confirmation repeats, when a managed upgrade would go without an off-site
+// copy: what is still protected, and what is not.
+const OffsiteWarning = managedbackup.OffsiteWarning
+
+// Line 2: an off-site backup destination is configured, and its last
+// delivery succeeded in the last 24 hours. In a managed container without a
+// usable off-site destination (none, hosted-only or upload-only) the line
+// warns instead: the upgrade can go ahead without an off-site copy once the
+// admin confirms it.
 func backupLine(in Input) Line {
 	b := in.Host.Backups
 	d := in.Host.Deployment
-	l := Line{ID: LineBackup, Title: "A backup destination is configured, and its last delivery succeeded in the last 24 hours"}
+	l := Line{ID: LineBackup, Title: "Off-site backup: a destination, and a delivery in the last 24 hours"}
 	run := command(d, adminCommand(d, "admin backup run"))
+	managed := in.Host.IsManagedContainer()
 	switch {
-	case b.Destination == "":
-		l.Status, l.Detail = Fail, "No backup destination is configured (backup_destination)."
-		if in.Host.IsManagedContainer() {
-			l.Remedy = "One-click upgrades require an S3-compatible destination on the read-only configuration or keys mount (guided path only without one). Configure backup_destinations_file and restart, then run " + run
-		} else {
-			l.Remedy = "Configure one, your own S3-compatible bucket or B2 (Backup and recovery: S3-compatible destinations), then restart varlatchd and run " + run
-		}
-	case in.Host.IsManagedContainer() && (b.Offsite == managedbackup.HostedOnly || b.Offsite == managedbackup.UploadOnly):
-		l.Status, l.Detail = Fail, "Backup destination "+b.Destination+" is "+string(b.Offsite)+": it cannot be verified offline during a managed upgrade."
-		l.Remedy = "Hosted-only and upload-only destinations use the guided upgrade path (or configure an S3-compatible destination on the read-only configuration or keys mount)"
-	case in.Host.IsManagedContainer() && b.ManagedDestinationErr != "":
+	case managed && b.ManagedDestinationErr != "":
 		l.Status, l.Detail = Fail, b.ManagedDestinationErr
 		l.Remedy = "Put backup_destinations_file and its write credentials file on the read-only configuration mount (/etc/varlatch) or the keys mount (/keys), outside /var/lib/varlatch and /var/lib/varlatch-runtime, then recreate the container"
+	case managed && b.Offsite.Waivable():
+		l.Status = Warn
+		l.Detail = b.Offsite.Reason(b.Destination) + ". The upgrade can go ahead without an off-site copy once you confirm it. " + OffsiteWarning
+		l.Remedy = "To keep an off-site copy, configure an S3-compatible destination whose key can read back (backup_destinations_file on the read-only configuration or keys mount) and recreate the container; or confirm the upgrade without one"
+	case b.Destination == "":
+		l.Status, l.Detail = Fail, "No backup destination is configured (backup_destination)."
+		l.Remedy = "Configure one, your own S3-compatible bucket or B2 (Backup and recovery: S3-compatible destinations), then restart varlatchd and run " + run
 	case b.Err != nil:
 		l.Status, l.Detail = Unknown, "The backup status cannot be read: "+b.Err.Error()+"."
 	case b.Last.IsZero():

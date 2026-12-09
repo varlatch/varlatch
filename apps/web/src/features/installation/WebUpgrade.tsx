@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, CheckCircle2, Circle, Fingerprint, Loader2, TriangleAlert, XCircle } from "lucide-react";
-import type { InstallationRelease, UpgradeRequestState } from "@varlatch/protocol";
+import { ArrowUpRight, Check, CheckCircle2, Circle, Fingerprint, Loader2, TriangleAlert, XCircle } from "lucide-react";
+import type { InstallationRelease, UpgradePreflightLine, UpgradeRequestState } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { useCapability } from "../projects/hooks";
-import { Button, Callout, cn } from "../../components/ui";
+import { Button, Callout, Input, cn } from "../../components/ui";
 import { Dialog } from "../../components/Dialog";
 import { CodeBlock } from "../../components/CodeBlock";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage } from "../security-controls/approval";
-import { DOCS_RESTORE_URL, isManagedContainer } from "./releaseStatus";
+import { DOCS_RESTORE_URL, isManagedContainer, offsiteWarning } from "./releaseStatus";
 import {
   DOCS_WEB_UPGRADE_URL,
+  OFFSITE_CONFIRM_PHRASE,
   POLL_MS,
   STEPS,
   canCancelRequest,
@@ -24,6 +25,7 @@ import {
   launcherStepsFor,
   newRequestId,
   offeredAfter,
+  offsiteConfirmed,
   oneClickVersion,
   opened,
   outcomeText,
@@ -70,14 +72,15 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
   if (!supported || !st) return null;
   const again = offeredAfter(offered, st);
   const irreversible = managed && release.rollbackSafe === false;
+  const offsite = offsiteWarning(release);
   const recent = st.request && Date.now() - Date.parse(st.updatedAt ?? st.request.requestedAt) < SHOW_ENDED_MS;
   if (st.request && (!isOver(st.state) || recent)) {
-    return <UpgradeProgress state={st} running={release.running} offered={again} managed={managed} irreversible={irreversible} />;
+    return <UpgradeProgress state={st} running={release.running} offered={again} managed={managed} irreversible={irreversible} offsite={offsite} />;
   }
   if (st.unreadable?.includes("last.json") && !isOver(st.state)) {
     return <UnreadableRequest state={st} />;
   }
-  return again ? <UpgradeButton version={again} running={release.running} managed={managed} irreversible={irreversible} /> : null;
+  return again ? <UpgradeButton version={again} running={release.running} managed={managed} irreversible={irreversible} offsite={offsite} /> : null;
 }
 
 /** The states of a request from the stop on: the page reloads once the new release answers. */
@@ -96,25 +99,49 @@ function UnreadableRequest({ state }: { state: UpgradeRequestState }) {
   );
 }
 
-/** "Upgrade to 0.52.0", the confirmation, then the passkey prompt (the session's step-up dialog). */
+/** The fixed warning of an upgrade without an off-site copy (server/upgradecheck OffsiteWarning). */
+const OFFSITE_TEXT =
+  "Varlatch keeps a backup on this server and goes back on its own if the new release does not come up. If this server's disk fails during the upgrade, there is no copy elsewhere.";
+
+/** The first sentence of the backup line's detail: why there is no usable off-site destination. */
+function offsiteReason(line: UpgradePreflightLine): string {
+  const cut = line.detail.indexOf(". ");
+  return cut >= 0 ? line.detail.slice(0, cut + 1) : line.detail;
+}
+
+/**
+ * "Upgrade to 0.52.0", the confirmation, then the passkey prompt (the
+ * session's step-up dialog). With `offsite` (the backup line's warning: no
+ * usable off-site destination, managed only), the confirmation also says
+ * what an upgrade without an off-site copy keeps and loses, and the passkey
+ * step opens only once the admin types the confirmation phrase; the request
+ * then carries withoutOffsiteBackup, which the approval is bound to.
+ */
 export function UpgradeButton({
   version,
   running,
   label,
   managed = false,
   irreversible = false,
+  offsite = null,
 }: {
   version: string;
   running: string;
   label?: string | undefined;
   managed?: boolean;
   irreversible?: boolean;
+  offsite?: UpgradePreflightLine | null;
 }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const [confirming, setConfirming] = useState(false);
+  const [typed, setTyped] = useState("");
+  const typedId = useId();
+  const typedHelpId = useId();
+  const withoutOffsite = managed && !!offsite;
+  const ready = !withoutOffsite || offsiteConfirmed(typed);
   const ask = useMutation({
-    mutationFn: () => api.requestUpgrade(version, newRequestId()),
+    mutationFn: () => api.requestUpgrade(version, newRequestId(), withoutOffsite ? { withoutOffsiteBackup: true } : {}),
     onSuccess: (st) => {
       qc.setQueryData(["installation-upgrade-request"], st);
       setConfirming(false);
@@ -123,14 +150,16 @@ export function UpgradeButton({
   const problem = ask.error ? (approvalOutcomeMessage(ask.error) ?? errorMessage(ask.error)) : null;
   return (
     <div className="space-y-2" data-testid="web-upgrade">
-      <Button variant="primary" size="lg" data-testid="web-upgrade-button" onClick={() => (ask.reset(), setConfirming(true))}>
+      <Button variant="primary" size="lg" data-testid="web-upgrade-button" onClick={() => (ask.reset(), setTyped(""), setConfirming(true))}>
         {label ?? `Upgrade to ${version}`}
       </Button>
       <p className="text-muted">
         {managed
           ? irreversible
             ? "This upgrade is irreversible: you approve once with a trusted passkey before the pre-flight backup, and a second time after the backup succeeds before Varlatch stops."
-            : "The container launcher verifies the release signature, backs up off-host, takes an offline snapshot, and upgrades. You approve with a trusted passkey."
+            : withoutOffsite
+              ? "There is no usable off-site backup destination: the container launcher verifies the release signature, takes an offline snapshot on this server, and upgrades once you confirm going without an off-site copy. You approve with a trusted passkey."
+              : "The container launcher verifies the release signature, backs up off-host, takes an offline snapshot, and upgrades. You approve with a trusted passkey."
           : "The host verifies the release again, backs up off the host, and upgrades. You approve with a trusted passkey."}
       </p>
       <Dialog
@@ -144,8 +173,15 @@ export function UpgradeButton({
             <Button onClick={() => setConfirming(false)} disabled={ask.isPending}>
               Cancel
             </Button>
-            <Button variant="primary" icon={<Fingerprint size={16} />} loading={ask.isPending} data-testid="web-upgrade-confirm-button" onClick={() => ask.mutate()}>
-              Approve with a passkey and upgrade
+            <Button
+              variant="primary"
+              icon={<Fingerprint size={16} />}
+              loading={ask.isPending}
+              disabled={!ready}
+              data-testid="web-upgrade-confirm-button"
+              onClick={() => ready && ask.mutate()}
+            >
+              {withoutOffsite ? "Approve with a passkey and upgrade without an off-site copy" : "Approve with a passkey and upgrade"}
             </Button>
           </>
         }
@@ -154,7 +190,14 @@ export function UpgradeButton({
           {managed ? (
             <>
               <li>varlatchd stages {version} and the container launcher verifies its signature and SHA-256 hashes again.</li>
-              <li>The launcher backs up to your off-host destination and takes a verified offline snapshot. If that fails, nothing stops.</li>
+              {withoutOffsite ? (
+                <li>
+                  The launcher stops Varlatch and takes an offline snapshot on this server, then checks that it restores. No copy goes off-site. If the
+                  snapshot or its check fails, {running} serves again.
+                </li>
+              ) : (
+                <li>The launcher backs up to your off-host destination and takes a verified offline snapshot. If that fails, nothing stops.</li>
+              )}
               {irreversible && (
                 <li>
                   After the pre-flight backup succeeds, the launcher pauses before stopping Varlatch and asks for a second passkey approval bound to
@@ -182,6 +225,38 @@ export function UpgradeButton({
             Going back means restoring the backup taken during this upgrade; every change after it would be lost.
           </Callout>
         )}
+        {withoutOffsite && offsite && (
+          <div className="mt-3 space-y-3" data-testid="web-upgrade-offsite">
+            <Callout tone="warn" icon={<TriangleAlert size={16} />} title="No off-site copy" data-testid="web-upgrade-offsite-warning">
+              <p>{OFFSITE_TEXT}</p>
+              <p className="mt-1 text-muted">{offsiteReason(offsite)}</p>
+            </Callout>
+            <div className="space-y-1.5">
+              <label htmlFor={typedId} className="block text-[13px] text-muted">
+                Type <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-fg">{OFFSITE_CONFIRM_PHRASE}</span> to upgrade without an off-site copy
+              </label>
+              <div className="relative">
+                <Input
+                  id={typedId}
+                  aria-describedby={typedHelpId}
+                  data-testid="web-upgrade-offsite-confirm"
+                  data-autofocus
+                  mono
+                  className="w-full pr-8"
+                  value={typed}
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={ask.isPending}
+                  onChange={(e) => setTyped(e.target.value)}
+                />
+                {ready && <Check size={15} aria-hidden="true" className="absolute right-2.5 top-1/2 -translate-y-1/2 text-accent" />}
+              </div>
+              <p id={typedHelpId} className="text-[12px] text-muted">
+                The passkey approval names this choice, and the launcher checks again that no off-site destination can be used.
+              </p>
+            </div>
+          </div>
+        )}
         <Callout tone="warn" icon={<TriangleAlert size={16} />} className="mt-3" data-testid="web-upgrade-downtime">
           Varlatch is unavailable for about a minute while it restarts. CLI commands, Brokers and syncs that run then fail or wait; webhooks and syncs catch
           up after.
@@ -203,12 +278,14 @@ export function UpgradeProgress({
   offered,
   managed = false,
   irreversible = false,
+  offsite = null,
 }: {
   state: UpgradeRequestState;
   running: string;
   offered: string | null;
   managed?: boolean;
   irreversible?: boolean;
+  offsite?: UpgradePreflightLine | null;
 }) {
   const { api } = useSession();
   const qc = useQueryClient();
@@ -349,6 +426,7 @@ export function UpgradeProgress({
             running={running}
             managed={managed}
             irreversible={irreversible}
+            offsite={offsite}
             label={offered === version ? `Upgrade to ${offered} again` : undefined}
           />
         )}
