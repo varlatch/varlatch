@@ -42,6 +42,7 @@ const (
 	OpUpgradeCompat        // V1 -> V2 producing DBV2Compat (V1 and V2 both open it; bounded, floor stays V1)
 	OpUpgradeFloor         // L5: V1 -> V2 producing DBV2Compat with securityFloor=V2 (irreversible, raises floor to V2)
 	OpRollback             // V2 -> V1 fast-path without DB restore (requires DBV2Compat and floor <= V1)
+	OpRestore              // #591: V2 -> V1 offline snapshot restore (requires stopped container, lock, floor <= V1)
 )
 
 func (k OpKind) isIrreversible() bool {
@@ -75,9 +76,11 @@ const (
 type UnsyncedKind uint8
 
 const (
-	UnsyncedNone   UnsyncedKind = iota
-	UnsyncedCommit              // commit rename visible, dir fsync not yet confirmed (S1/N1)
-	UnsyncedClear               // finalization clear rename visible, dir fsync not yet confirmed (N3)
+	UnsyncedNone          UnsyncedKind = iota
+	UnsyncedCommit                     // commit rename visible, dir fsync not yet confirmed (S1/N1)
+	UnsyncedClear                      // finalization clear rename visible, dir fsync not yet confirmed (N3)
+	UnsyncedRestoreIntent              // #591: PhaseRestoring rename visible, dir fsync not yet confirmed
+	UnsyncedRestorePhase               // #591: PhaseRestored rename visible, dir fsync not yet confirmed
 )
 
 // Phase is the durable operation phase recorded in record.json (runtime volume).
@@ -102,6 +105,8 @@ const (
 	PhasePutBack
 	PhaseUndoHeld
 	PhaseUndoBlocked
+	PhaseRestoring
+	PhaseRestored
 )
 
 // PC is the volatile program counter of the launcher process (lost on crash).
@@ -150,6 +155,18 @@ const (
 	PCUndoOpen       // split undo step 2: send `open` to `from` (may hit S3/N5 open fail)
 	PCUndoClean      // split undo step 3: remove upgrades/<id> after undo completion
 	PCReleaseLock    // explicit operation.lock release before returning to PCServing
+
+	// #591 one-off `launcher restore <opID>` states (run with container stopped).
+	PCBootStarting         // post-confirm startup window: read BootTarget under StartSharedLock before child holds varlatchd.lock
+	PCContainerStopped     // container cleanly stopped by operator; neither serving nor locked
+	PCRestoreWriteIntent   // acquired OpLock, verified floor/release/snapshot; writing PhaseRestoring
+	PCRestoreIntentRenamed // PhaseRestoring rename visible on disk, dir fsync pending (crashable!)
+	PCRestoreApplyPartial  // running `from` binary `admin backup restore`: half-restored DB + restore gate (crashable!)
+	PCRestoreApplyDone     // `admin backup restore` finished (DBV1 + hold, gate removed), before PhaseRestored (crashable!)
+	PCRestorePhaseRenamed  // PhaseRestored rename visible on disk, dir fsync pending (crashable!)
+	PCRestoreCommit        // writing single atomic commit (Current=V1, UndoneV2=true, PhaseCommitted)
+	PCRestoreCommitRenamed // restore commit rename visible on disk, dir fsync pending (crashable!)
+	PCRestoreClear         // clearing rec.Operation + recording history, then releasing OpLock
 )
 
 // Options toggles individual ADR-0076 L2b safety mechanisms off to prove the
@@ -216,6 +233,31 @@ type Options struct {
 	// RollbackBelowFloor (L5 removed fix) allows fast-path rollback to a
 	// release below record.Floor.
 	RollbackBelowFloor bool
+	// RestoreWithoutOpEntry (#591 removed fix) runs `admin backup restore`
+	// without first writing a durable `restore` operation entry to record.json.
+	RestoreWithoutOpEntry bool
+	// RestoreRewriteRecordBeforeData (#591 removed fix) rewrites record.Current
+	// to `from` before `admin backup restore` completes.
+	RestoreRewriteRecordBeforeData bool
+	// RestoreIgnoreFloor (#591 removed fix) allows `launcher restore` to target
+	// a release below record.Floor.
+	RestoreIgnoreFloor bool
+	// RestoreSkipLock (#591 removed fix) allows `launcher restore` to run
+	// without taking operation.lock or checking for a running server, racing
+	// an active server or upgrade.
+	RestoreSkipLock bool
+	// RestoreDropUndone (#591 removed fix) commits restore without adding the
+	// restored-from release (V2) to record.Undone.
+	RestoreDropUndone bool
+	// RestorePinnedCheckCurrentBeforeRestore (#591 S1 removed fix) checks a
+	// pinned container's seed (op.To) against rec.Current (still the new
+	// release) before running restore recovery at PhaseRestored.
+	RestorePinnedCheckCurrentBeforeRestore bool
+	// StartDropLockBeforeChildDataLock (#591 S2 removed fix) releases
+	// operation.lock after startup durability confirmation before the child
+	// acquires varlatchd.lock, letting a concurrent `launcher restore` race
+	// and rewrite record.current + the database underneath the starting child.
+	StartDropLockBeforeChildDataLock bool
 }
 
 // AcceptOutcome records whether the irreversible operation that consumed
@@ -230,9 +272,9 @@ const (
 )
 
 // MaxSeenHistoryModels mirrors record.go's bounded SeenOperations window
-// (64 entries in production; bounded to 3 op IDs in the finite model).
+// (64 entries in production; bounded to 4 op IDs in the finite model).
 // Invariant (e) is scoped to operation IDs within this supported history.
-const MaxSeenHistoryModels = 3
+const MaxSeenHistoryModels = 4
 
 // State is one complete comparable global state for BFS exploration.
 type State struct {
@@ -254,10 +296,11 @@ type State struct {
 	SeenOps    uint8 // bitmask of op IDs in the supported bounded history
 
 	// S1/N1/N3 split rename vs dir fsync durability state.
-	Unsynced       UnsyncedKind
-	PreCommitCur   Rel
-	PreCommitPrev  Rel
-	PreCommitFloor Rel
+	Unsynced          UnsyncedKind
+	PreCommitCur      Rel
+	PreCommitPrev     Rel
+	PreCommitFloor    Rel
+	PreCommitUndoneV2 bool
 	// Saved op metadata while UnsyncedClear is pending so power loss can revert to PhaseCommitted.
 	PreClearOpKind OpKind
 	PreClearOpID   uint8
@@ -273,10 +316,15 @@ type State struct {
 	OriginalWAL WALState
 	// N2: true while live DB/WAL share hard-link inodes with original/.
 	LiveOrigLinked bool
+	// #591 restore gate (`maintenance.json` kind restore) and hold (`restore-hold.json`).
+	RestoreGate bool
+	RestoreHold bool
 
 	// Volatile launcher / child / lock state (reset on crash or soft restart).
 	PC                     PC
 	OpLock                 bool
+	StartSharedLock        bool // S2: shared operation.lock held from final record read until child holds varlatchd.lock
+	BootTarget             Rel  // S2: release read at startup before child acquires varlatchd.lock
 	RecordConfirmedDurable bool // N1: true once this process confirmed fsync(record)+fsync(dir)
 	Serving                Rel
 	Held                   bool
@@ -312,7 +360,8 @@ type State struct {
 	HostileActions        uint8 // cap hostile fault count (<= 1)
 	FaultActions          uint8 // cap storage/channel/checkpoint faults (<= 1)
 	HostileDestroyedOrig  bool  // hostile writer destroyed/tampered original/
-	ExpectedBlockOccurred bool  // S1/N1 uncertain / S2 ENOSPC / S6 hostile tamper
+	ExpectedBlockOccurred bool  // S1/N1 uncertain / S2 ENOSPC / S6 hostile tamper / #591 interrupted restore
+	RestoredFromV2        bool  // #591 ghost: true once restore committed V2->V1 until operator runs clear-undone
 }
 
 // Initial returns the initial adopted state: V1 serving on DBV1 with WALV1,
@@ -371,6 +420,7 @@ func (s *State) clearUnsynced() {
 	s.PreCommitCur = RelNone
 	s.PreCommitPrev = RelNone
 	s.PreCommitFloor = RelNone
+	s.PreCommitUndoneV2 = false
 	s.PreClearOpKind = OpNone
 	s.PreClearOpID = 0
 	s.PreClearOpFrom = RelNone
@@ -403,6 +453,8 @@ func (s *State) clearOpFields() {
 func (s *State) clearVolatile() {
 	s.PC = PCBoot
 	s.OpLock = false
+	s.StartSharedLock = false
+	s.BootTarget = RelNone
 	s.RecordConfirmedDurable = false
 	s.Serving = RelNone
 	s.Held = false
@@ -420,7 +472,11 @@ func applyPowerLoss(s State, o Options) (kept State, lost State) {
 	if s.Unsynced == UnsyncedCommit && (o.UndoWithoutS1Check || o.TrustRenameError) {
 		kept.Current = s.OpTo
 		kept.Previous = s.PreCommitCur
-		kept.Floor = s.OpTo
+		if s.OpKind == OpUpgradeFloor {
+			kept.Floor = s.OpTo
+		} else {
+			kept.Floor = s.PreCommitFloor
+		}
 		kept.Phase = PhaseCommitted
 		kept.OpActive = true
 	}
@@ -433,9 +489,17 @@ func applyPowerLoss(s State, o Options) (kept State, lost State) {
 		lost.Current = s.PreCommitCur
 		lost.Previous = s.PreCommitPrev
 		lost.Floor = s.PreCommitFloor
+		lost.UndoneV2 = s.PreCommitUndoneV2
+		if s.OpKind == OpRestore {
+			lost.RestoredFromV2 = false
+		}
 		lost.OpActive = true
 		if lost.Phase == PhaseCommitted || lost.Phase == PhaseNone {
-			lost.Phase = PhaseHeld
+			if s.OpKind == OpRestore {
+				lost.Phase = PhaseRestored
+			} else {
+				lost.Phase = PhaseHeld
+			}
 		}
 	case UnsyncedClear:
 		lost.OpActive = true
@@ -444,7 +508,7 @@ func applyPowerLoss(s State, o Options) (kept State, lost State) {
 		lost.OpFrom = s.PreClearOpFrom
 		lost.OpTo = s.PreClearOpTo
 		lost.Phase = PhaseCommitted
-		if s.PreClearOpKind != OpRollback {
+		if s.PreClearOpKind != OpRollback && s.PreClearOpKind != OpRestore {
 			lost.SnapshotCopied = true
 			lost.SnapshotVerified = true
 		}
@@ -455,6 +519,12 @@ func applyPowerLoss(s State, o Options) (kept State, lost State) {
 		if s.PreClearOpID > 0 && s.PreClearOpID <= MaxSeenHistoryModels {
 			lost.SeenOps &^= 1 << s.PreClearOpID
 		}
+	case UnsyncedRestoreIntent:
+		// PhaseRestoring rename reverted before data dir was touched.
+		lost.clearOpFields()
+	case UnsyncedRestorePhase:
+		// PhaseRestored rename reverted to durable PhaseRestoring.
+		lost.Phase = PhaseRestoring
 	}
 	lost.clearUnsynced()
 	lost.clearVolatile()
@@ -513,7 +583,7 @@ func Succ(s State, o Options) []Labeled {
 	// stopping, varlatchd.lock is proved free, and shims refuse under OpLock).
 	hostileAllowed := s.HostileActions < 1 && (s.Serving != RelNone || (s.PC == PCBoot && !s.OpLock && s.OpActive))
 	if hostileAllowed {
-		if s.OpActive && s.OpKind != OpRollback && (s.PC == PCClaimed || s.PC == PCPublished || s.PC == PCVerified) && !s.StagedTampered {
+		if s.OpActive && s.OpKind != OpRollback && s.OpKind != OpRestore && (s.PC == PCClaimed || s.PC == PCPublished || s.PC == PCVerified) && !s.StagedTampered {
 			nSwap := s
 			nSwap.StagedTampered = true
 			nSwap.HostileActions++
@@ -588,15 +658,15 @@ func Succ(s State, o Options) []Labeled {
 		// starting any child.
 		if !s.OpActive {
 			n := s
-			if relAcceptsDB(s.Current, s.LiveDB, s.LiveWAL) {
-				n.Serving = s.Current
-				n.Held = false
-				n.PC = PCServing
-				add("boot: start current", false, n)
+			n.BootTarget = s.Current
+			if !o.StartDropLockBeforeChildDataLock {
+				n.StartSharedLock = true
+				n.PC = PCBootStarting
+				add("boot(S2): take shared operation.lock + read current -> starting", false, n)
 			} else {
-				n.Serving = RelNone
-				n.PC = PCBlocked
-				add("boot: current cannot open db -> blocked", false, n)
+				n.StartSharedLock = false
+				n.PC = PCBootStarting
+				add("boot(broken S2): drop operation.lock before child data lock -> starting", false, n)
 			}
 			return out
 		}
@@ -623,6 +693,64 @@ func Succ(s State, o Options) []Labeled {
 			n.OpLock = true
 			n.PC = PCCommitOpen
 			add("recover: finish committed", false, n)
+
+		case PhaseRestoring:
+			// #591: Startup recovery MUST refuse clearly on an interrupted
+			// restore (PhaseRestoring) and never serve a half-restored DB under
+			// either release. Operator can re-run `launcher restore <opID>` to
+			// resume idempotently.
+			nBlock := s
+			nBlock.Serving = RelNone
+			nBlock.Held = false
+			nBlock.OpLock = false
+			nBlock.ExpectedBlockOccurred = true
+			nBlock.PC = PCBlocked
+			add("recover(#591): interrupted restore (restoring) -> refused/blocked (no child)", false, nBlock)
+
+		case PhaseRestored:
+			// #591: Data restore already completed and was durably recorded as
+			// PhaseRestored. Startup recovery finishes forward in BOTH managed
+			// and pinned modes: pinned boot checks the image seed against op.To
+			// BEFORE any generic rec.Current check.
+			if o.RestorePinnedCheckCurrentBeforeRestore {
+				// Broken S1 variant: pinned boot with the op.To (V1) seed checks
+				// seed against rec.Current (still V2) before restore recovery,
+				// refusing a valid recovery permanently.
+				nBroken := s
+				nBroken.Serving = RelNone
+				nBroken.Held = false
+				nBroken.OpLock = false
+				nBroken.ExpectedBlockOccurred = false
+				nBroken.PC = PCBlocked
+				add("recover(broken #591 S1): pinned seed(op.To) checked vs rec.Current before restore", false, nBroken)
+			}
+			if s.OpTo < s.Floor || s.RestoreGate || !relAcceptsDB(s.OpTo, s.LiveDB, s.LiveWAL) {
+				nBlock := s
+				nBlock.Serving = RelNone
+				nBlock.Held = false
+				nBlock.OpLock = false
+				nBlock.ExpectedBlockOccurred = true
+				nBlock.PC = PCBlocked
+				add("recover(#591): restored check failed -> blocked (no child)", false, nBlock)
+				return out
+			}
+			n := s
+			n.OpLock = true
+			n.PreCommitCur = s.Current
+			n.PreCommitPrev = s.Previous
+			n.PreCommitFloor = s.Floor
+			n.PreCommitUndoneV2 = s.UndoneV2
+			n.Current = s.OpTo
+			n.Previous = RelNone
+			if s.OpFrom == RelV2 {
+				n.UndoneV2 = true
+				n.RestoredFromV2 = true
+			}
+			n.Phase = PhaseCommitted
+			n.Unsynced = UnsyncedCommit
+			n.RecordConfirmedDurable = false
+			n.PC = PCCommitRenamed
+			add("recover(#591): finish restored (managed or pinned op.To seed) -> commit rename", false, n)
 
 		default:
 			if o.ReSwapInsteadOfPutBack && s.SwapIntent {
@@ -661,7 +789,16 @@ func Succ(s State, o Options) []Labeled {
 			if s.UndoneV2 {
 				n := s
 				n.UndoneV2 = false
+				n.RestoredFromV2 = false
 				add("operator: clear-undone V2", false, n)
+				return out
+			}
+			// After restore, RestoreHold blocks upgrades until operator runs
+			// `admin restore resume`.
+			if s.RestoreHold {
+				n := s
+				n.RestoreHold = false
+				add("operator(#591): admin restore resume", false, n)
 				return out
 			}
 			var nextID uint8
@@ -714,11 +851,296 @@ func Succ(s State, o Options) []Labeled {
 			}
 			add(label, false, n)
 		}
+		// #591: Operator stops the container to run one-off `launcher restore <opID>`
+		// after an upgrade committed (Current=V2, Previous=V1).
+		// (A restore attempted while Serving!=RelNone or OpLock is held is refused
+		// cleanly without changing state.)
+		if s.Current == RelV2 && s.Previous == RelV1 && !s.opSeen(4) {
+			nStop := s
+			nStop.Serving = RelNone
+			nStop.Held = false
+			nStop.PC = PCContainerStopped
+			add("operator(#591): stop container for launcher restore", false, nStop)
+
+			if o.RestoreSkipLock && (s.Previous >= s.Floor || o.RestoreIgnoreFloor) {
+				// Broken #591 variant: restore runs while V2 is still serving,
+				// without taking the lock or stopping the server!
+				nRace := s
+				nRace.OpActive = true
+				nRace.OpKind = OpRestore
+				nRace.OpID = 4
+				nRace.OpFrom = RelV2
+				nRace.OpTo = RelV1
+				nRace.Phase = PhaseRestoring
+				nRace.PC = PCRestoreApplyPartial
+				add("restore(broken #591): race running server without lock", false, nRace)
+			}
+		}
+
+	case PCBootStarting:
+		// S2: The starting launcher holds StartSharedLock (blocking exclusive
+		// `launcher restore`) from its final record read until the child
+		// acquires varlatchd.lock and becomes ready.
+		if !s.StartSharedLock && !s.OpLock && !s.OpActive && s.Current == RelV2 && s.Previous == RelV1 && !s.opSeen(4) && (s.Previous >= s.Floor || o.RestoreIgnoreFloor) {
+			// Only reachable under StartDropLockBeforeChildDataLock: concurrent
+			// `launcher restore` slips into the unlocked post-confirm window
+			// before the child locks varlatchd.lock, restores DBV1, and rewrites
+			// record.current = V1 underneath the starting V2 child.
+			nRace := s
+			nRace.LiveDB = DBV1
+			nRace.LiveWAL = WALNone
+			nRace.RestoreGate = false
+			nRace.RestoreHold = true
+			nRace.Current = RelV1
+			nRace.Previous = RelNone
+			nRace.UndoneV2 = true
+			nRace.RestoredFromV2 = true
+			nRace.markOpSeen(4)
+			add("restore(broken #591 S2): concurrent restore ran in unlocked startup window", true, nRace)
+		}
+		if s.BootTarget != s.Current {
+			// Stale BootTarget spawned onto the restored database!
+			nBad := s
+			nBad.Serving = s.BootTarget
+			nBad.Held = false
+			nBad.StartSharedLock = false
+			nBad.BootTarget = RelNone
+			nBad.PC = PCServing
+			add("boot(broken #591 S2): stale child started on restored DB", false, nBad)
+			return out
+		}
+		if relAcceptsDB(s.BootTarget, s.LiveDB, s.LiveWAL) {
+			n := s
+			n.Serving = s.BootTarget
+			n.Held = false
+			n.StartSharedLock = false
+			n.BootTarget = RelNone
+			n.PC = PCServing
+			add("boot(S2): child holds data lock -> release shared op lock, serving", false, n)
+		} else {
+			n := s
+			n.Serving = RelNone
+			n.StartSharedLock = false
+			n.BootTarget = RelNone
+			n.PC = PCBlocked
+			add("boot: current cannot open db -> blocked", false, n)
+		}
+
+	case PCContainerStopped:
+		// Operator can start the container normally (PCBoot) OR run one-off
+		// `launcher restore <opID>` while the container is stopped and OpLock is free.
+		nStart := s
+		nStart.PC = PCBoot
+		add("operator: start container", false, nStart)
+
+		if !s.OpLock && !s.OpActive && s.Current == RelV2 && s.Previous == RelV1 && !s.opSeen(4) {
+			if s.Previous < s.Floor && !o.RestoreIgnoreFloor {
+				// Floor check refuses restore cleanly; state unchanged.
+				return out
+			}
+			if o.RestoreWithoutOpEntry {
+				// Broken #591 variant: skip durable PhaseRestoring record write
+				// and mutate the data directory directly!
+				nBroken := s
+				nBroken.OpLock = true
+				nBroken.PC = PCRestoreApplyPartial
+				add("restore(broken #591): start restore without durable op entry", false, nBroken)
+				return out
+			}
+			n := s
+			n.OpLock = true
+			n.OpActive = true
+			n.OpKind = OpRestore
+			n.OpID = 4
+			n.OpFrom = RelV2
+			n.OpTo = RelV1
+			n.PC = PCRestoreWriteIntent
+			label := "restore(#591): lock + verify snapshot/release -> write intent"
+			if s.Previous < s.Floor {
+				label = "restore(broken #591): floor ignored -> write intent"
+			}
+			add(label, false, n)
+		}
+
+	case PCRestoreWriteIntent:
+		// Step 1 of durable PhaseRestoring: rename record.json (dir fsync pending).
+		n := s
+		n.Phase = PhaseRestoring
+		n.Unsynced = UnsyncedRestoreIntent
+		n.RecordConfirmedDurable = false
+		n.PC = PCRestoreIntentRenamed
+		add("restore(#591): rename PhaseRestoring into record", false, n)
+
+	case PCRestoreIntentRenamed:
+		// Normal path: runtime dir fsync confirms PhaseRestoring durable BEFORE
+		// touching the data directory!
+		nOK := s
+		nOK.clearUnsynced()
+		nOK.RecordConfirmedDurable = true
+		if o.RestoreRewriteRecordBeforeData {
+			// Broken #591 variant: rewrite Current=V1 before running data restore!
+			nBroken := nOK
+			nBroken.Current = s.OpTo
+			nBroken.Previous = RelNone
+			nBroken.UndoneV2 = true
+			nBroken.RestoredFromV2 = true
+			nBroken.Phase = PhaseCommitted
+			nBroken.PC = PCRestoreApplyPartial
+			add("restore(broken #591): rewrite record before data restore completes", false, nBroken)
+			return out
+		}
+		nOK.PC = PCRestoreApplyPartial
+		add("restore(#591): fsync PhaseRestoring durable -> apply backup restore", false, nOK)
+
+		// Durability fault: dir fsync fails after rename -> DO NOT touch data dir!
+		// Release lock and fail closed; next boot or re-run syncs and recovers.
+		if s.FaultActions < 1 {
+			nFail := s
+			nFail.FaultActions++
+			nFail.OpLock = false
+			nFail.ExpectedBlockOccurred = true
+			nFail.PC = PCBlocked
+			add("restore(#591): PhaseRestoring dir fsync failed -> abort before data change", true, nFail)
+		}
+
+	case PCRestoreApplyPartial:
+		// `from` binary running `admin backup restore --in <snapshot>` under sandbox:
+		// opens restore gate and begins replacing varlatch.db (half-restored, crashable!).
+		n := s
+		n.RestoreGate = true
+		n.LiveDB = DBPartial
+		n.LiveWAL = WALNone
+		n.PC = PCRestoreApplyDone
+		add("restore(#591): admin backup restore writing DB (partial, gate open)", false, n)
+
+	case PCRestoreApplyDone:
+		// `admin backup restore` finishes atomically: DBV1 in place, restore-hold
+		// written, restore gate removed, schema status verified.
+		n := s
+		n.LiveDB = DBV1
+		n.LiveWAL = WALNone
+		n.RestoreGate = false
+		n.RestoreHold = true
+		if o.RestoreWithoutOpEntry {
+			// Broken variant finishes record rewrite without ever writing an op entry.
+			n.Current = RelV1
+			n.Previous = RelNone
+			n.UndoneV2 = true
+			n.RestoredFromV2 = true
+			n.markOpSeen(4)
+			n.OpLock = false
+			n.PC = PCContainerStopped
+			add("restore(broken #591): restore finished without op entry -> rewrite record", false, n)
+			return out
+		}
+		if o.RestoreRewriteRecordBeforeData {
+			// Already rewrote record early; finish clearing op.
+			n.PC = PCRestoreClear
+			add("restore(broken #591): data restore finished after early record rewrite", false, n)
+			return out
+		}
+		n.Phase = PhaseRestored
+		n.Unsynced = UnsyncedRestorePhase
+		n.RecordConfirmedDurable = false
+		n.PC = PCRestorePhaseRenamed
+		add("restore(#591): backup restore done -> rename PhaseRestored", false, n)
+
+	case PCRestorePhaseRenamed:
+		// Confirm PhaseRestored durable before atomic commit write.
+		nOK := s
+		nOK.clearUnsynced()
+		nOK.RecordConfirmedDurable = true
+		nOK.PC = PCRestoreCommit
+		add("restore(#591): fsync PhaseRestored durable -> commit", false, nOK)
+
+		if s.FaultActions < 1 {
+			nFail := s
+			nFail.FaultActions++
+			nFail.OpLock = false
+			nFail.ExpectedBlockOccurred = true
+			nFail.PC = PCBlocked
+			add("restore(#591): PhaseRestored dir fsync failed -> blocked", true, nFail)
+		}
+
+	case PCRestoreCommit:
+		// Single atomic commit write: Current=V1, Previous=nil, Undone+=V2,
+		// Floor unchanged, Phase=committed.
+		n := s
+		n.PreCommitCur = s.Current
+		n.PreCommitPrev = s.Previous
+		n.PreCommitFloor = s.Floor
+		n.PreCommitUndoneV2 = s.UndoneV2
+		n.Current = s.OpTo
+		n.Previous = RelNone
+		if s.OpFrom == RelV2 {
+			n.RestoredFromV2 = true
+			if !o.RestoreDropUndone {
+				n.UndoneV2 = true
+			}
+		}
+		n.Phase = PhaseCommitted
+		n.Unsynced = UnsyncedCommit
+		n.RecordConfirmedDurable = false
+		n.PC = PCRestoreCommitRenamed
+		add("restore(#591): commit rename (current=V1, undone+=V2, floor unchanged)", false, n)
+
+	case PCRestoreCommitRenamed:
+		nOK := s
+		nOK.clearUnsynced()
+		nOK.RecordConfirmedDurable = true
+		nOK.PC = PCRestoreClear
+		add("restore(#591): fsync commit durable -> clear operation", false, nOK)
+
+		if s.FaultActions < 1 {
+			nFail := s
+			nFail.FaultActions++
+			nFail.OpLock = false
+			nFail.ExpectedBlockOccurred = true
+			nFail.PC = PCBlocked
+			add("restore(#591): commit dir fsync failed -> blocked", true, nFail)
+		}
+
+	case PCRestoreClear:
+		// Clear rec.Operation, record restore in SeenOps, release lock; container
+		// remains stopped until operator starts it (`PCBoot`).
+		nOK := s
+		nOK.markOpSeen(s.OpID)
+		nOK.clearOpFields()
+		nOK.clearUnsynced()
+		nOK.RecordConfirmedDurable = true
+		nOK.OpLock = false
+		nOK.PC = PCContainerStopped
+		add("restore(#591): clear operation + release lock (ready to start)", false, nOK)
+
+		// Unsynced clear rename before exit -> soft restart / power loss tested!
+		if s.FaultActions < 1 {
+			nUnsynced := s
+			nUnsynced.FaultActions++
+			nUnsynced.PreClearOpKind = s.OpKind
+			nUnsynced.PreClearOpID = s.OpID
+			nUnsynced.PreClearOpFrom = s.OpFrom
+			nUnsynced.PreClearOpTo = s.OpTo
+			nUnsynced.markOpSeen(s.OpID)
+			nUnsynced.clearOpFields()
+			nUnsynced.Unsynced = UnsyncedClear
+			nUnsynced.RecordConfirmedDurable = false
+			nUnsynced.OpLock = false
+			nUnsynced.PC = PCBoot
+			add("restore(#591): clear rename unsynced -> next boot syncs", true, nUnsynced)
+		}
 
 	case PCBlocked:
 		// Blocked with no child running; waits for operator intervention / retry.
-		// Note: if blocked only on startup durability (N1), a retry or power loss
-		// can still happen (already modeled via soft-restart / power-loss above).
+		// #591: When blocked on an interrupted restore (PhaseRestoring), re-running
+		// `launcher restore <opID>` acquires OpLock and resumes idempotently once
+		// record durability is confirmed!
+		if s.OpActive && s.OpKind == OpRestore && s.Phase == PhaseRestoring && !s.OpLock && s.RecordConfirmedDurable && s.Unsynced == UnsyncedNone {
+			nResume := s
+			nResume.OpLock = true
+			nResume.ExpectedBlockOccurred = false
+			nResume.PC = PCRestoreApplyPartial
+			add("operator(#591): re-run launcher restore to resume interrupted restore", false, nResume)
+		}
 
 	case PCExitedNoChild:
 		// Controlled exit without a child (S3/N5); Docker restart re-enters PCBoot.
@@ -1118,7 +1540,7 @@ func Succ(s State, o Options) []Labeled {
 				n.Previous = s.Current
 			}
 			n.Current = s.OpTo
-			if s.OpKind.isIrreversible() {
+			if s.OpKind == OpUpgradeFloor {
 				n.Floor = s.OpTo
 			}
 			n.PC = PCCommitSplit
@@ -1132,13 +1554,14 @@ func Succ(s State, o Options) []Labeled {
 		n.PreCommitCur = s.Current
 		n.PreCommitPrev = s.Previous
 		n.PreCommitFloor = s.Floor
+		n.PreCommitUndoneV2 = s.UndoneV2
 		if s.OpKind == OpRollback {
 			n.Previous = RelNone
 		} else {
 			n.Previous = s.Current
 		}
 		n.Current = s.OpTo
-		if s.OpKind.isIrreversible() {
+		if s.OpKind == OpUpgradeFloor {
 			n.Floor = s.OpTo
 		}
 		n.Phase = PhaseCommitted
@@ -1259,10 +1682,12 @@ func Succ(s State, o Options) []Labeled {
 	case PCCommitClean:
 		// Split commit step 2: remove upgrades/<id> copies (safe ONLY if commit is durable!).
 		n := s
-		n.CopyDB = DBNone
-		n.OriginalDB = DBNone
-		n.OriginalWAL = WALNone
-		n.LiveOrigLinked = false
+		if s.OpKind != OpRollback && s.OpKind != OpRestore {
+			n.CopyDB = DBNone
+			n.OriginalDB = DBNone
+			n.OriginalWAL = WALNone
+			n.LiveOrigLinked = false
+		}
 		n.PC = PCCommitClear
 		add("commit-clean: remove work copies", false, n)
 

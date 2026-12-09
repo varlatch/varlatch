@@ -65,6 +65,7 @@ func disableDumps() error                             { return errLinuxOnly }
 func openRegularNoFollow(string) (*os.File, error)    { return nil, errLinuxOnly }
 func acquireSharedOpLock(string) (*os.File, error)    { return nil, errLinuxOnly }
 func acquireExclusiveOpLock(string) (*os.File, error) { return nil, errLinuxOnly }
+func isDefiniteNoServerDialErr(error) bool            { return false }
 func clearCloexec(int) error                          { return errLinuxOnly }
 func execVerifiedFD(int, []string, []string) error    { return errLinuxOnly }
 func abstractHealthSocket() string                    { return "" }

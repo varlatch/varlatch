@@ -91,9 +91,9 @@ func (d PhaseDeadlines) deadlineForPhase(phase OperationPhase) time.Duration {
 		return d.DataSteps
 	case PhaseHeld, PhaseUndoHeld:
 		return d.Held
-	case PhaseCommitted:
+	case PhaseRestored, PhaseCommitted:
 		return d.Committed
-	case PhaseUndoBlocked:
+	case PhaseUndoBlocked, PhaseRestoring:
 		return 0
 	default:
 		return 0
@@ -147,7 +147,7 @@ func evaluateOperationHealth(op *Operation, now time.Time, deadlines PhaseDeadli
 		phaseAge = 0
 	}
 	dl := deadlines.deadlineForPhase(op.Phase)
-	blocked := op.Phase == PhaseUndoBlocked
+	blocked := op.Phase == PhaseUndoBlocked || op.Phase == PhaseRestoring
 	overrun := !blocked && (dl <= 0 || phaseAge > dl)
 	healthy := !blocked && !overrun
 
@@ -346,6 +346,22 @@ func (hs *healthServer) SetOperation(op *Operation, rec *Record) {
 				Reason: fmt.Sprintf("undo of operation %s (%s -> %s) is blocked: %s", op.ID, op.From, op.To, op.BlockedReason),
 				Remedy: "Fix the underlying issue (for example free disk space or inspect upgrades/" + op.EngineJournalID + "/original) and restart the container to retry recovery.",
 			}
+		} else if op.Phase == PhaseRestoring {
+			hs.report.State = "blocked"
+			hs.report.PID = 0
+			hs.report.Child.PID = 0
+			hs.report.Child.State = "none"
+			hs.report.Child.Healthy = false
+			hs.report.Child.ChannelActive = false
+			snapOp := op.SnapshotOperationID
+			if snapOp == "" {
+				snapOp = "<opID>"
+			}
+			hs.report.Refusal = &launcherchan.RefusalStatus{
+				Code:   "restore-incomplete",
+				Reason: fmt.Sprintf("restore operation %s (%s -> %s, snapshot %s) was interrupted before completion; refusing to serve an unverified database", op.ID, op.From, op.To, snapOp),
+				Remedy: fmt.Sprintf("Stop the container and re-run `launcher restore %s` with the same volumes to finish the restore, then start the container.", snapOp),
+			}
 		} else {
 			hs.report.State = "operation"
 			hs.report.Refusal = nil
@@ -448,6 +464,46 @@ func (hs *healthServer) SetDurabilityUncertain(op *Operation, rec *Record, err e
 	snap := hs.snapshotLocked()
 	hs.mu.Unlock()
 	hs.persistStatus(snap)
+}
+
+// SetRestoreBlocked records that startup recovery refused an interrupted
+// restore operation and started no child (varlatch/varlatch#591).
+func (hs *healthServer) SetRestoreBlocked(op *Operation, rec *Record, err error) {
+	hs.mu.Lock()
+	hs.finalizationPending = false
+	hs.finalizationErr = ""
+	if op != nil {
+		opCopy := *op
+		hs.activeOp = &opCopy
+	}
+	snapOp := "<opID>"
+	if op != nil && op.SnapshotOperationID != "" {
+		snapOp = op.SnapshotOperationID
+	}
+	hs.report.Healthy = false
+	hs.report.State = "blocked"
+	hs.report.PID = 0
+	hs.report.Child.PID = 0
+	hs.report.Child.State = "none"
+	hs.report.Child.Healthy = false
+	hs.report.Child.ChannelActive = false
+	hs.report.Refusal = &launcherchan.RefusalStatus{
+		Code:   "restore-incomplete",
+		Reason: err.Error(),
+		Remedy: fmt.Sprintf("Stop the container and re-run `launcher restore %s` with the same volumes to finish the restore, then start the container.", snapOp),
+	}
+	if rec != nil {
+		hs.report.Record = summarizeRecord(rec, nil)
+		hs.report.Accept = acceptStatusOf(hs.acceptEnv, rec)
+		hs.report.LastOperation = summarizeLastOperation(rec.LastOperation)
+		hs.report.LastTrustUpdate = summarizeTrustUpdate(rec.LastTrustUpdate)
+	}
+	hs.report.Trust = inspectTrustStatus(hs.paths, hs.report.Signed)
+	hs.report.UpdatedAt = hs.paths.now().UTC().Format(time.RFC3339)
+	snap := hs.snapshotLocked()
+	hs.mu.Unlock()
+	hs.persistStatus(snap)
+	hs.notifyPush(snap)
 }
 
 // UpdateUnlessStopping applies fn unless shutdown has already published
@@ -610,6 +666,58 @@ func queryHealth(paths Paths) (HealthReport, error) {
 		lastErr = errors.New("no health socket available")
 	}
 	return HealthReport{}, lastErr
+}
+
+// checkLauncherHealthStopped verifies fail-closed that no container launcher is
+// listening on its health socket. Only definite "no server" outcomes (ENOENT on
+// the filesystem socket, or ECONNREFUSED on dial) count as stopped. Any other
+// error (permission error, non-socket entry, timeout, or an accepted connection
+// with an unreadable/timed-out reply) refuses cleanly.
+func checkLauncherHealthStopped(paths Paths) error {
+	var addrs []string
+	if paths.HealthSocketOverride != "" {
+		addrs = []string{paths.HealthSocketOverride}
+	} else {
+		addrs = append(addrs, filepath.Join(paths.RuntimeDir, healthSocketName))
+		if abs := abstractHealthSocket(); abs != "" {
+			addrs = append(addrs, abs)
+		}
+	}
+	for _, addr := range addrs {
+		if !strings.HasPrefix(addr, "@") {
+			fi, err := os.Lstat(addr)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("cannot confirm container launcher is stopped (inspecting health socket %s: %w)", addr, err)
+			}
+			if fi.Mode()&fs.ModeSocket == 0 {
+				return fmt.Errorf("cannot confirm container launcher is stopped (health socket path %s is not a socket)", addr)
+			}
+		}
+		conn, err := net.DialTimeout("unix", addr, healthIOBound)
+		if err != nil {
+			if isDefiniteNoServerDialErr(err) {
+				continue
+			}
+			return fmt.Errorf("cannot confirm container launcher is stopped (dialing health socket %s: %w)", addr, err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(healthIOBound))
+		raw, readErr := io.ReadAll(io.LimitReader(conn, maxHealthBytes+1))
+		_ = conn.Close()
+		if readErr == nil && len(raw) <= maxHealthBytes {
+			var rep HealthReport
+			if json.Unmarshal(raw, &rep) == nil && rep.State != "" {
+				return fmt.Errorf("container launcher is running (state %s); stop the container before running launcher restore", rep.State)
+			}
+		}
+		if readErr != nil {
+			return fmt.Errorf("container launcher health socket %s accepted a connection (reading reply failed: %v); stop the container before running launcher restore", addr, readErr)
+		}
+		return fmt.Errorf("container launcher health socket %s accepted a connection (unreadable reply); stop the container before running launcher restore", addr)
+	}
+	return nil
 }
 
 func runHealth(paths Paths, stdout, stderr io.Writer) int {

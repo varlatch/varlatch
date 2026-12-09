@@ -145,25 +145,28 @@ func (s *fakeSnapshotter) TakeSnapshot(ctx context.Context, rel *RecordedRelease
 }
 
 type fakeEngine struct {
-	mu             sync.Mutex
-	dataOps        []dataOpRequest
-	dataOpFn       func(req dataOpRequest) (dataOpResult, error)
-	schemaStFn     func(rel *RecordedRelease) (schemaStatusReport, error)
-	identityFn     func(rel *RecordedRelease, dbPath string) (schemaIdentityReport, error)
-	upgradeFn      func(target *RecordedRelease, copyPath string) (int64, error)
-	custodyFn      func(rel *RecordedRelease) (custodyStatusReport, error)
-	preflightFn    func(rel *RecordedRelease) error
-	preflightCalls int
-	spaceFn        func(dbBytes, releaseBytes int64) error
-	gateErr        error
-	windowEnded    bool
-	spaceErr       error
-	lockFreeErr    error
-	verifySnapFn   func(opID, archiveID, sha256 string) error
-	verifySnapErr  error
-	killedPIDs     []int
-	hashes         map[string]string
-	hashFileFn     func(relPath string) (string, bool, error)
+	mu                sync.Mutex
+	dataOps           []dataOpRequest
+	dataOpFn          func(req dataOpRequest) (dataOpResult, error)
+	schemaStFn        func(rel *RecordedRelease) (schemaStatusReport, error)
+	identityFn        func(rel *RecordedRelease, dbPath string) (schemaIdentityReport, error)
+	upgradeFn         func(target *RecordedRelease, copyPath string) (int64, error)
+	custodyFn         func(rel *RecordedRelease) (custodyStatusReport, error)
+	preflightFn       func(rel *RecordedRelease) error
+	preflightCalls    int
+	spaceFn           func(dbBytes, releaseBytes int64) error
+	gateErr           error
+	windowEnded       bool
+	spaceErr          error
+	lockFreeErr       error
+	verifySnapFn      func(opID, archiveID, sha256 string) error
+	verifySnapErr     error
+	checkRestoreFn    func(target *RecordedRelease, snapshotPath, archiveID string) error
+	restoreBackupFn   func(target *RecordedRelease, snapshotPath string) error
+	verifyRestoredErr error
+	killedPIDs        []int
+	hashes            map[string]string
+	hashFileFn        func(relPath string) (string, bool, error)
 }
 
 func newFakeEngine() *fakeEngine {
@@ -292,6 +295,24 @@ func (e *fakeEngine) VerifyKeptSnapshot(opID, archiveID, sha256 string) error {
 		return e.verifySnapFn(opID, archiveID, sha256)
 	}
 	return e.verifySnapErr
+}
+
+func (e *fakeEngine) CheckRestoreSnapshot(_ context.Context, target *RecordedRelease, _ string, snapshotPath, archiveID string) error {
+	if e.checkRestoreFn != nil {
+		return e.checkRestoreFn(target, snapshotPath, archiveID)
+	}
+	return nil
+}
+
+func (e *fakeEngine) RestoreBackup(_ context.Context, target *RecordedRelease, _ string, snapshotPath string) error {
+	if e.restoreBackupFn != nil {
+		return e.restoreBackupFn(target, snapshotPath)
+	}
+	return nil
+}
+
+func (e *fakeEngine) VerifyRestoredState(_ string) error {
+	return e.verifyRestoredErr
 }
 func (e *fakeEngine) BreakLiveHardLinks(string) error {
 	return nil

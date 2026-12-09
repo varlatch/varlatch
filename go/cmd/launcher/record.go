@@ -120,6 +120,7 @@ type OperationKind string
 const (
 	OpKindUpgrade  OperationKind = "upgrade"
 	OpKindRollback OperationKind = "rollback"
+	OpKindRestore  OperationKind = "restore"
 	OpKindImage    OperationKind = "image"
 	OpKindAdopt    OperationKind = "adopt"
 )
@@ -153,6 +154,8 @@ const (
 	PhasePutBack          OperationPhase = "put-back"
 	PhaseUndoHeld         OperationPhase = "undo-held"
 	PhaseUndoBlocked      OperationPhase = "undo-blocked"
+	PhaseRestoring        OperationPhase = "restoring"
+	PhaseRestored         OperationPhase = "restored"
 )
 
 // DataStepRecord records the intent and result of one engine data operation
@@ -191,6 +194,7 @@ type Operation struct {
 	EngineJournalID     string           `json:"engineJournalId,omitempty"`
 	InstallationID      string           `json:"installationId,omitempty"`
 	DevTrigger          bool             `json:"devTrigger,omitempty"`
+	SnapshotOperationID string           `json:"snapshotOperationId,omitempty"`
 	SnapshotArchiveID   string           `json:"snapshotArchiveId,omitempty"`
 	SnapshotSHA256      string           `json:"snapshotSha256,omitempty"`
 	SnapshotNote        string           `json:"snapshotNote,omitempty"`
@@ -471,7 +475,7 @@ func validSafeToken(s string) bool {
 
 func isKnownOperationKind(k OperationKind) bool {
 	switch k {
-	case OpKindUpgrade, OpKindRollback, OpKindImage, OpKindAdopt:
+	case OpKindUpgrade, OpKindRollback, OpKindRestore, OpKindImage, OpKindAdopt:
 		return true
 	default:
 		return false
@@ -492,7 +496,7 @@ func isKnownOperationPhase(p OperationPhase) bool {
 	case PhaseClaimed, PhaseVerified, PhaseAwaitingApproval, PhaseStopping, PhaseStopped, PhaseBackedUp,
 		PhaseCopied, PhaseKept, PhaseSwapIntent, PhaseSwapped, PhaseHeld,
 		PhaseCommitted, PhaseUndoing, PhasePuttingBack, PhasePutBack,
-		PhaseUndoHeld, PhaseUndoBlocked:
+		PhaseUndoHeld, PhaseUndoBlocked, PhaseRestoring, PhaseRestored:
 		return true
 	default:
 		return false
@@ -541,6 +545,9 @@ func validateOperation(rec *Record, op *Operation) *recordError {
 	if op.RequestSHA256 != "" && !isHexSHA256(op.RequestSHA256) {
 		return invalid("invalid requestSha256")
 	}
+	if op.SnapshotOperationID != "" && !validSafeToken(op.SnapshotOperationID) {
+		return invalid(fmt.Sprintf("invalid snapshotOperationId %q", op.SnapshotOperationID))
+	}
 	if op.SnapshotSHA256 != "" && !isHexSHA256(op.SnapshotSHA256) {
 		return invalid("invalid snapshotSha256")
 	}
@@ -563,6 +570,29 @@ func validateOperation(rec *Record, op *Operation) *recordError {
 	}
 	if (op.Phase == PhaseSwapIntent || op.Phase == PhaseSwapped) && !op.SwapIntent {
 		return invalid(fmt.Sprintf("phase %s requires swapIntent=true", op.Phase))
+	}
+	if op.Kind == OpKindRestore {
+		if op.SnapshotOperationID == "" {
+			return invalid("restore operation requires snapshotOperationId")
+		}
+		if op.ToRelease == nil {
+			return invalid("restore operation requires toRelease")
+		}
+		if op.SnapshotArchiveID == "" || !isHexSHA256(op.SnapshotSHA256) {
+			return invalid("restore operation requires snapshotArchiveId and snapshotSha256")
+		}
+		switch op.Phase {
+		case PhaseRestoring, PhaseRestored, PhaseCommitted:
+		default:
+			return invalid(fmt.Sprintf("restore operation has unsupported phase %s", op.Phase))
+		}
+		if cmp, ok := release.CompareVersions(op.To, rec.Floor); !ok || cmp < 0 {
+			return &recordError{
+				code:   "record-below-floor",
+				reason: fmt.Sprintf("unusable record: restore target %s is below floor %s", op.To, rec.Floor),
+				remedy: "A release below the recorded floor cannot run. Deploy an image at or above " + rec.Floor + ".",
+			}
+		}
 	}
 	// Structural commit-point invariant (ADR-0076 Decision 5):
 	// current changes only in the commit write that sets phase=committed.
@@ -1583,7 +1613,7 @@ func recordCompletedOperation(rec *Record, co CompletedOperation) {
 }
 
 // pruneRuntimeRetention enforces ADR-0076 Decision 6 "What is kept":
-//   - releases/: keep current, previous, and seedVersion; remove the rest;
+//   - releases/: keep current, previous, undone, and seedVersion; remove the rest;
 //   - snapshots/: keep last operation id and entries younger than 30 days;
 //   - claims/: keep last operation request id and entries younger than 30 days.
 func pruneRuntimeRetention(runtimeDir string, rec *Record, seedVersion string, now time.Time) {
@@ -1594,6 +1624,11 @@ func pruneRuntimeRetention(runtimeDir string, rec *Record, seedVersion string, n
 		}
 		if rec.Previous != nil && rec.Previous.Version != "" {
 			keepReleases[rec.Previous.Version] = true
+		}
+		for _, v := range rec.Undone {
+			if v != "" {
+				keepReleases[v] = true
+			}
 		}
 		if rec.Operation != nil {
 			if rec.Operation.From != "" {
@@ -1629,6 +1664,9 @@ func pruneRuntimeRetention(runtimeDir string, rec *Record, seedVersion string, n
 			if rec.LastOperation.ID != "" {
 				keepSnap[rec.LastOperation.ID] = true
 			}
+			if opID := snapshotOpIDFromRelPath(rec.LastOperation.SnapshotPath); opID != "" {
+				keepSnap[opID] = true
+			}
 			if rec.LastOperation.RequestID != "" {
 				keepClaim[rec.LastOperation.RequestID] = true
 			}
@@ -1636,6 +1674,9 @@ func pruneRuntimeRetention(runtimeDir string, rec *Record, seedVersion string, n
 		if rec.Operation != nil {
 			if rec.Operation.ID != "" {
 				keepSnap[rec.Operation.ID] = true
+			}
+			if rec.Operation.SnapshotOperationID != "" {
+				keepSnap[rec.Operation.SnapshotOperationID] = true
 			}
 			if rec.Operation.RequestID != "" {
 				keepClaim[rec.Operation.RequestID] = true
@@ -1769,6 +1810,17 @@ func snapshotRelPath(opID string) string {
 		return ""
 	}
 	return filepath.Join("snapshots", opID, "snapshot.vltbak")
+}
+
+func snapshotOpIDFromRelPath(rel string) string {
+	if rel == "" {
+		return ""
+	}
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(rel)), "/")
+	if len(parts) == 3 && parts[0] == "snapshots" && parts[2] == "snapshot.vltbak" && validSafeToken(parts[1]) {
+		return parts[1]
+	}
+	return ""
 }
 
 // cleanEnv strips VARLATCH_RELEASES_ADOPT, VARLATCH_RELEASES_ACCEPT, and any

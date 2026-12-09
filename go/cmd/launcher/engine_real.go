@@ -412,6 +412,75 @@ func (e *realOpEngine) VerifyKeptSnapshot(opID, wantArchiveID, wantSHA256 string
 	return nil
 }
 
+// CheckRestoreSnapshot runs the target release's sandboxed `admin backup restore
+// --check --json --in <snapshotPath>` to prove the keys, archive, and release
+// compatibility before touching the record or database.
+func (e *realOpEngine) CheckRestoreSnapshot(ctx context.Context, target *RecordedRelease, floor, snapshotPath, wantArchiveID string) error {
+	out, err := e.runVarlatchdAdmin(ctx, target, floor, defaultBackupTimeout,
+		"admin", "backup", "restore", "--check", "--json", "--in", snapshotPath)
+	if err != nil {
+		return fmt.Errorf("admin backup restore --check failed: %w", err)
+	}
+	var chk struct {
+		ArchiveID    string `json:"archiveId"`
+		Installation string `json:"installation"`
+		Restores     bool   `json:"restores"`
+	}
+	if err := json.Unmarshal(out, &chk); err != nil {
+		return fmt.Errorf("parsing admin backup restore --check output: %w", err)
+	}
+	if chk.ArchiveID == "" || (wantArchiveID != "" && chk.ArchiveID != wantArchiveID) {
+		return fmt.Errorf("snapshot archiveId=%q does not match recorded archiveId=%q", chk.ArchiveID, wantArchiveID)
+	}
+	if !chk.Restores {
+		return fmt.Errorf("release %s reports it cannot restore archive %s", target.Version, chk.ArchiveID)
+	}
+	return nil
+}
+
+// RestoreBackup runs the target release's verified, sandboxed `varlatchd admin
+// backup restore --in <snapshotPath>` against the stopped data directory.
+func (e *realOpEngine) RestoreBackup(ctx context.Context, target *RecordedRelease, floor, snapshotPath string) error {
+	_, err := e.runVarlatchdAdmin(ctx, target, floor, defaultBackupTimeout,
+		"admin", "backup", "restore", "--in", snapshotPath)
+	return err
+}
+
+// VerifyRestoredState verifies via hostile-path I/O that no restore gate
+// (`maintenance.json`) remains and that `restore-hold.json` records the
+// expected restored archive id.
+func (e *realOpEngine) VerifyRestoredState(wantArchiveID string) error {
+	if e.dataDir == nil {
+		return errors.New("data directory handle is not open")
+	}
+	gateRaw, gatePresent, err := e.dataDir.readOptionalRegular(backup.GateFile, 64<<10)
+	if err != nil {
+		return fmt.Errorf("checking %s after restore: %w", backup.GateFile, err)
+	}
+	if gatePresent {
+		var g backup.Gate
+		if json.Unmarshal(gateRaw, &g) == nil && g.Kind != "" {
+			return fmt.Errorf("restore gate %s (kind %s) is still present after restore", backup.GateFile, g.Kind)
+		}
+		return fmt.Errorf("maintenance gate %s is still present after restore", backup.GateFile)
+	}
+	holdRaw, holdPresent, err := e.dataDir.readOptionalRegular(backup.HoldFile, 64<<10)
+	if err != nil {
+		return fmt.Errorf("reading %s after restore: %w", backup.HoldFile, err)
+	}
+	if !holdPresent {
+		return fmt.Errorf("expected restore hold %s is missing after restore", backup.HoldFile)
+	}
+	var h backup.Hold
+	if err := json.Unmarshal(holdRaw, &h); err != nil || h.ArchiveID == "" {
+		return fmt.Errorf("restore hold %s is malformed after restore", backup.HoldFile)
+	}
+	if wantArchiveID != "" && h.ArchiveID != wantArchiveID {
+		return fmt.Errorf("restore hold %s names archive %q, want %q", backup.HoldFile, h.ArchiveID, wantArchiveID)
+	}
+	return nil
+}
+
 func hashFileSHA256(f *os.File) (string, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return "", err

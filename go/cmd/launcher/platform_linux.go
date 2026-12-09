@@ -132,6 +132,13 @@ func acquireExclusiveOpLock(runtimeDir string) (*os.File, error) {
 	return os.NewFile(uintptr(fd), lockPath), nil
 }
 
+// isDefiniteNoServerDialErr reports whether a Unix-socket dial error proves
+// that no server is listening (socket absent or connection refused). Any other
+// error (timeout, permission denied, resource error) must be treated fail-closed.
+func isDefiniteNoServerDialErr(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)
+}
+
 func clearCloexec(fd int) error {
 	_, err := unix.FcntlInt(uintptr(fd), unix.F_SETFD, 0)
 	return err

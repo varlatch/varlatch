@@ -51,14 +51,20 @@ var (
 	errDurabilityUncertain = errors.New("launcher: record durability uncertain after rename; no child started")
 	errNoChild             = errors.New("launcher: operation ended without a running child")
 	errFinalizationPending = errors.New("launcher: committed release is serving, but clearing operation in record is pending")
+	errRestoreIncomplete   = errors.New("launcher: interrupted restore did not finish; no child started")
 )
 
 type pinnedSeedMismatchError struct {
 	seedVersion    string
 	currentVersion string
+	restoreOpID    string // non-empty when matching an interrupted restore's op.To
 }
 
 func (e *pinnedSeedMismatchError) Error() string {
+	if e.restoreOpID != "" {
+		return fmt.Sprintf("pinned mode with an interrupted restore to %s requires the image seed (%s) to match restore target (%s) in version and binary hashes",
+			e.currentVersion, e.seedVersion, e.currentVersion)
+	}
 	return fmt.Sprintf("pinned mode with a managed record requires the image seed (%s) to match recorded current (%s) in version and binary hashes", e.seedVersion, e.currentVersion)
 }
 
@@ -151,6 +157,9 @@ type opEngine interface {
 	BreakLiveHardLinks(journalID string) error
 	VerifyDataLockFree() error
 	VerifyKeptSnapshot(opID, wantArchiveID, wantSHA256 string) error
+	CheckRestoreSnapshot(ctx context.Context, target *RecordedRelease, floor, snapshotPath, wantArchiveID string) error
+	RestoreBackup(ctx context.Context, target *RecordedRelease, floor, snapshotPath string) error
+	VerifyRestoredState(wantArchiveID string) error
 	KillAllOtherProcesses(childPID int) error
 }
 
@@ -403,6 +412,9 @@ func (m *opMachine) handleUncertainRecordWrite(ctx context.Context, fallbackRec 
 	}
 	if diskRec.Operation.Phase == PhaseCommitted {
 		return m.finishCommitted(ctx, diskRec, nil, nil)
+	}
+	if diskRec.Operation.Kind == OpKindRestore {
+		return m.recoverRestoreAtStart(ctx, diskRec)
 	}
 	if phaseBeforeStopping(diskRec.Operation.Phase) {
 		cleared := cloneRecord(diskRec)
@@ -2131,18 +2143,19 @@ func (m *opMachine) runRollbackLocked(ctx context.Context, currentChild childHan
 func (m *opMachine) rollbackRefusalWithSnapshot(rec *Record, reason string) error {
 	msg := fmt.Sprintf("fast-path rollback refused (%s); the launcher never restores a database automatically", reason)
 	if rec != nil && rec.PreviousSnapshot != nil && rec.PreviousSnapshot.ArchiveID != "" {
-		relPath := snapshotRelPath(rec.PreviousSnapshot.OperationID)
+		opID := rec.PreviousSnapshot.OperationID
+		relPath := snapshotRelPath(opID)
 		absPath := filepath.Join(m.paths.RuntimeDir, relPath)
-		msg += fmt.Sprintf(". To go back, restore the pre-upgrade snapshot archive %s (SHA-256 %s, kept at %s / %s): stop the container, run `docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -v /srv/varlatch/data:/var/lib/varlatch -v /srv/varlatch/keys:/keys:ro -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro -v varlatch-runtime:/var/lib/varlatch-runtime <image> admin backup restore --in %s` (or use the copy delivered to your backup destination), inspect and revoke post-backup credentials on an isolated network, then run `varlatchd admin restore resume` (see %s)",
+		msg += fmt.Sprintf(". To go back, restore the pre-upgrade snapshot archive %s (SHA-256 %s, kept at %s / %s): stop the container, run `docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -v /srv/varlatch/data:/var/lib/varlatch -v /srv/varlatch/keys:/keys:ro -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro -v varlatch-runtime:/var/lib/varlatch-runtime <image> launcher restore %s` (or follow the manual fallback with the copy delivered to your backup destination), start the container, inspect and revoke post-backup credentials, then run `varlatchd admin restore resume` (see %s)",
 			rec.PreviousSnapshot.ArchiveID,
 			rec.PreviousSnapshot.SHA256,
 			relPath,
 			absPath,
-			absPath,
+			opID,
 			containerRestoreDocsURL,
 		)
 	} else {
-		msg += fmt.Sprintf(". To go back, stop the container and restore a backup archive with `admin backup restore --in <archive.vltbak>`, then run `varlatchd admin restore resume` (see %s)", containerRestoreDocsURL)
+		msg += fmt.Sprintf(". To go back, stop the container and restore a backup archive using the previous release's image in pinned mode (without /var/lib/varlatch-runtime) with `admin backup restore --in <archive.vltbak>`, then run `varlatchd admin restore resume` (see %s)", containerRestoreDocsURL)
 	}
 	return errors.New(msg)
 }
@@ -2669,7 +2682,7 @@ func (m *opMachine) finishCommitted(ctx context.Context, rec *Record, child chil
 
 	// Best-effort cleanup of database copies (as on host).
 	op := rec.Operation
-	if op.Kind != OpKindRollback && op.EngineJournalID != "" {
+	if op.Kind != OpKindRollback && op.Kind != OpKindRestore && op.EngineJournalID != "" {
 		if _, cerr := m.engine.RunDataOp(ctx, rec.Current, rec.Floor, dataOpRequest{
 			Op: "clean", DataDir: m.paths.DataDir, ID: op.EngineJournalID,
 		}); cerr != nil {
@@ -2678,6 +2691,10 @@ func (m *opMachine) finishCommitted(ctx context.Context, rec *Record, child chil
 	}
 
 	// Clear operation and record CompletedOperation.
+	snapOpID := op.ID
+	if op.SnapshotOperationID != "" {
+		snapOpID = op.SnapshotOperationID
+	}
 	finished := cloneRecord(rec)
 	recordCompletedOperation(finished, CompletedOperation{
 		ID:                op.ID,
@@ -2695,7 +2712,7 @@ func (m *opMachine) finishCommitted(ctx context.Context, rec *Record, child chil
 		Warning:           op.Warning,
 		SnapshotArchiveID: op.SnapshotArchiveID,
 		SnapshotSHA256:    op.SnapshotSHA256,
-		SnapshotPath:      snapshotRelPath(op.ID),
+		SnapshotPath:      snapshotRelPath(snapOpID),
 		StartedAt:         op.StartedAt,
 		FinishedAt:        m.nowRFC3339(),
 	})
@@ -2800,6 +2817,10 @@ func (m *opMachine) RetryFinalization(ctx context.Context, child childHandle, re
 	}
 
 	op := rec.Operation
+	snapOpID := op.ID
+	if op.SnapshotOperationID != "" {
+		snapOpID = op.SnapshotOperationID
+	}
 	finished := cloneRecord(rec)
 	recordCompletedOperation(finished, CompletedOperation{
 		ID:                op.ID,
@@ -2817,7 +2838,7 @@ func (m *opMachine) RetryFinalization(ctx context.Context, child childHandle, re
 		Warning:           op.Warning,
 		SnapshotArchiveID: op.SnapshotArchiveID,
 		SnapshotSHA256:    op.SnapshotSHA256,
-		SnapshotPath:      snapshotRelPath(op.ID),
+		SnapshotPath:      snapshotRelPath(snapOpID),
 		StartedAt:         op.StartedAt,
 		FinishedAt:        m.nowRFC3339(),
 	})
@@ -3139,6 +3160,26 @@ func (m *opMachine) RecoverAtStart(ctx context.Context) (childHandle, *Record, e
 		return nil, rec, nil
 	}
 	op := rec.Operation
+	m.log.Info("recovering operation from record at start",
+		"id", op.ID,
+		"kind", op.Kind,
+		"from", op.From,
+		"to", op.To,
+		"phase", op.Phase,
+		"swapIntent", op.SwapIntent,
+	)
+	if m.health != nil {
+		m.health.SetOperation(op, rec)
+	}
+
+	// Case 0: interrupted restore operation -> handle BEFORE the generic
+	// pinned seed-vs-rec.Current check, because at PhaseRestored the release
+	// recovery will commit and start is op.To (not rec.Current), and at
+	// PhaseRestoring recovery starts no child at all.
+	if op.Kind == OpKindRestore {
+		return m.recoverRestoreAtStart(ctx, rec)
+	}
+
 	// S4: in pinned mode, check that the image seed matches rec.Current
 	// (the exact release recovery will start on both finish-forward and undo
 	// paths) BEFORE recovery starts any server.
@@ -3153,18 +3194,6 @@ func (m *opMachine) RecoverAtStart(ctx context.Context) (childHandle, *Record, e
 				currentVersion: rec.Current.Version,
 			}
 		}
-	}
-
-	m.log.Info("recovering operation from record at start",
-		"id", op.ID,
-		"kind", op.Kind,
-		"from", op.From,
-		"to", op.To,
-		"phase", op.Phase,
-		"swapIntent", op.SwapIntent,
-	)
-	if m.health != nil {
-		m.health.SetOperation(op, rec)
 	}
 
 	// Case 1: before `stopping` -> nothing serving was stopped or modified.

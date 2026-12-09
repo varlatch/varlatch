@@ -121,6 +121,41 @@ func TestCatchesRemovedFixes(t *testing.T) {
 			opts: Options{RollbackBelowFloor: true},
 			want: "invariant (L5-floor-monotonic)",
 		},
+		{
+			name: "#591 restore without durable operation entry",
+			opts: Options{RestoreWithoutOpEntry: true},
+			want: "invariant (#591-restore-durable-op)",
+		},
+		{
+			name: "#591 restore rewrites record before data restore completes",
+			opts: Options{RestoreRewriteRecordBeforeData: true},
+			want: "invariant (d) single-commit-write",
+		},
+		{
+			name: "#591 restore ignores security floor",
+			opts: Options{RestoreIgnoreFloor: true},
+			want: "invariant (L5-floor-monotonic) no-restore-below-floor",
+		},
+		{
+			name: "#591 restore races running server without lock",
+			opts: Options{RestoreSkipLock: true},
+			want: "invariant (lock)",
+		},
+		{
+			name: "#591 restore drops undone mark on restored-from release",
+			opts: Options{RestoreDropUndone: true},
+			want: "invariant (#591-restore-undone)",
+		},
+		{
+			name: "#591 S1 pinned boot checks rec.Current before restore recovery at PhaseRestored",
+			opts: Options{RestorePinnedCheckCurrentBeforeRestore: true},
+			want: "unexpected blocked state",
+		},
+		{
+			name: "#591 S2 startup drops shared operation lock before child data lock",
+			opts: Options{StartDropLockBeforeChildDataLock: true},
+			want: "invariant (a) schema-match: serving V2 on live DB=DBV1",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

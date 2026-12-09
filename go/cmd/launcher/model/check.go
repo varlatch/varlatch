@@ -27,10 +27,22 @@ func Invariant(s State) string {
 	if s.OpActive && s.OpKind == OpRollback && s.OpTo < s.Floor {
 		return fmt.Sprintf("invariant (L5-floor-monotonic) no-rollback-below-floor: rollback target %s is below floor %s", relName(s.OpTo), relName(s.Floor))
 	}
+	if s.OpActive && s.OpKind == OpRestore && s.OpTo < s.Floor {
+		return fmt.Sprintf("invariant (L5-floor-monotonic) no-restore-below-floor: restore target %s is below floor %s", relName(s.OpTo), relName(s.Floor))
+	}
+	if s.RestoreGate && !(s.OpActive && s.OpKind == OpRestore) {
+		return "invariant (#591-restore-durable-op): data restore ran without a durable restore operation in record.json"
+	}
+	if s.RestoredFromV2 && !s.UndoneV2 {
+		return "invariant (#591-restore-undone): restored-from release V2 lost its undone mark"
+	}
+	if s.OpActive && s.OpKind != OpRollback && s.OpKind != OpRestore && s.OpTo == RelV2 && s.UndoneV2 {
+		return "invariant (#591-restore-undone): upgrade to undone release V2 started without clear-undone"
+	}
 	if s.PublishedTampered {
 		return "invariant (L3a-claim) no-tampered-publish: published release was tampered by a data-volume swap after claim"
 	}
-	if s.OpActive && s.OpKind != OpRollback && s.Phase >= PhaseBackedUp && s.Phase <= PhaseCommitted && !s.SnapshotVerified {
+	if s.OpActive && s.OpKind != OpRollback && s.OpKind != OpRestore && s.Phase >= PhaseBackedUp && s.Phase <= PhaseCommitted && !s.SnapshotVerified {
 		return fmt.Sprintf("invariant (L3a-snapshot) byte-equal-readback: entered phase %s without a byte-equal verified snapshot", phaseName(s.Phase))
 	}
 	if s.AcceptConsumeCount > 1 || s.AcceptReused {
@@ -55,12 +67,18 @@ func Invariant(s State) string {
 		return fmt.Sprintf("invariant (S1/S2) blocked-no-child: PCBlocked still has Serving=%s", relName(s.Serving))
 	}
 	if s.Serving != RelNone && !s.Held {
+		if s.LiveDB == DBPartial || s.RestoreGate {
+			return fmt.Sprintf("invariant (#591-no-half-restored-serve): serving %s on half-restored DB=%s gate=%v", relName(s.Serving), dbName(s.LiveDB), s.RestoreGate)
+		}
 		if !relAcceptsDB(s.Serving, s.LiveDB, s.LiveWAL) {
 			return fmt.Sprintf("invariant (a) schema-match: serving %s on live DB=%s WAL=%s", relName(s.Serving), dbName(s.LiveDB), walName(s.LiveWAL))
 		}
 		if s.Serving != s.Current {
 			return fmt.Sprintf("invariant (a) serving-current-mismatch: serving %s while record current=%s", relName(s.Serving), relName(s.Current))
 		}
+	}
+	if s.OpLock && s.StartSharedLock {
+		return fmt.Sprintf("invariant (lock): exclusive OpLock and StartSharedLock both held at pc=%d", s.PC)
 	}
 	if s.SwapCount > 1 {
 		return fmt.Sprintf("invariant (c) no-double-swap: swap ran %d times for op %d", s.SwapCount, s.OpID)
@@ -70,6 +88,11 @@ func Invariant(s State) string {
 		PCUndoPutBackDropWAL, PCUndoPutBackDBPartial, PCUndoPutBackDB, PCUndoPutBackWAL:
 		if !s.OpLock {
 			return fmt.Sprintf("invariant (lock): offline data step pc=%d ran without operation.lock", s.PC)
+		}
+	case PCRestoreWriteIntent, PCRestoreIntentRenamed, PCRestoreApplyPartial, PCRestoreApplyDone,
+		PCRestorePhaseRenamed, PCRestoreCommit, PCRestoreCommitRenamed, PCRestoreClear:
+		if !s.OpLock || s.Serving != RelNone {
+			return fmt.Sprintf("invariant (lock): restore step pc=%d ran with lock=%v serving=%s", s.PC, s.OpLock, relName(s.Serving))
 		}
 	}
 	return ""
@@ -104,9 +127,10 @@ func TransitionInvariant(s State, t Labeled) string {
 	// (d) single-commit-write (skip power-cut revert / broken S1 revert checked by inv a)
 	metaChanged := next.Current != s.Current || next.Previous != s.Previous || next.Floor != s.Floor
 	if metaChanged && !t.Hostile {
-		validUpgradeCommit := s.OpActive && s.OpKind != OpRollback && s.Phase == PhaseHeld && next.Phase == PhaseCommitted && next.Current == s.OpTo && next.Previous == s.Current
+		validUpgradeCommit := s.OpActive && s.OpKind != OpRollback && s.OpKind != OpRestore && s.Phase == PhaseHeld && next.Phase == PhaseCommitted && next.Current == s.OpTo && next.Previous == s.Current
 		validRollbackCommit := s.OpActive && s.OpKind == OpRollback && s.Phase == PhaseHeld && next.Phase == PhaseCommitted && next.Current == s.OpTo && next.Previous == RelNone
-		if !(validUpgradeCommit || validRollbackCommit) {
+		validRestoreCommit := s.OpActive && s.OpKind == OpRestore && s.Phase == PhaseRestored && next.Phase == PhaseCommitted && next.Current == s.OpTo && next.Previous == RelNone && next.Floor == s.Floor && next.UndoneV2 && !s.RestoreGate && s.LiveDB == DBV1
+		if !(validUpgradeCommit || validRollbackCommit || validRestoreCommit) {
 			return fmt.Sprintf("invariant (d) single-commit-write: current/previous/floor changed on %q (%s -> %s)", t.Label, phaseName(s.Phase), phaseName(next.Phase))
 		}
 	}
@@ -146,11 +170,13 @@ func launcherStep(s State, o Options) (State, bool) {
 func Progress(s State, o Options) string {
 	cur := s
 	for steps := 0; steps < 60; steps++ {
-		if cur.PC == PCServing && !cur.OpActive && !cur.OpLock && !cur.FinalizationPending && cur.Serving == cur.Current {
+		if cur.PC == PCServing && !cur.OpActive && !cur.OpLock && !cur.FinalizationPending {
 			if inv := Invariant(cur); inv != "" {
 				return "progress end state: " + inv
 			}
-			return ""
+			if cur.Serving == cur.Current {
+				return ""
+			}
 		}
 		if cur.PC == PCBlocked {
 			if cur.Serving != RelNone {
@@ -247,7 +273,7 @@ func phaseName(p Phase) string {
 		"none", "claimed", "verified", "awaiting-approval", "stopping", "stopped",
 		"backed-up", "copied", "kept", "swap-intent", "swapped",
 		"held", "committed", "undoing", "putting-back", "put-back",
-		"undo-held", "undo-blocked",
+		"undo-held", "undo-blocked", "restoring", "restored",
 	}
 	if int(p) < len(names) {
 		return names[p]
@@ -268,6 +294,10 @@ func Describe(s State) string {
 		b.WriteString(" commitUnsynced")
 	case UnsyncedClear:
 		b.WriteString(" clearUnsynced")
+	case UnsyncedRestoreIntent:
+		b.WriteString(" restoreIntentUnsynced")
+	case UnsyncedRestorePhase:
+		b.WriteString(" restorePhaseUnsynced")
 	}
 	if s.FinalizationPending {
 		b.WriteString(" finPending")
@@ -275,8 +305,16 @@ func Describe(s State) string {
 	if s.UndoneV2 {
 		b.WriteString(" undone={V2}")
 	}
-	fmt.Fprintf(&b, "] data[live=%s/%s copy=%s orig=%s/%s linked=%v] proc[pc=%d lock=%v dur=%v srv=%s held=%v]",
+	fmt.Fprintf(&b, "] data[live=%s/%s copy=%s orig=%s/%s linked=%v",
 		dbName(s.LiveDB), walName(s.LiveWAL), dbName(s.CopyDB), dbName(s.OriginalDB), walName(s.OriginalWAL),
-		s.LiveOrigLinked, s.PC, s.OpLock, s.RecordConfirmedDurable, relName(s.Serving), s.Held)
+		s.LiveOrigLinked)
+	if s.RestoreGate {
+		b.WriteString(" restoreGate")
+	}
+	if s.RestoreHold {
+		b.WriteString(" restoreHold")
+	}
+	fmt.Fprintf(&b, "] proc[pc=%d lock=%v dur=%v srv=%s held=%v]",
+		s.PC, s.OpLock, s.RecordConfirmedDurable, relName(s.Serving), s.Held)
 	return b.String()
 }
