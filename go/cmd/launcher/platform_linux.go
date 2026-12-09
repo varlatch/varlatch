@@ -125,7 +125,7 @@ func acquireExclusiveOpLock(runtimeDir string) (*os.File, error) {
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		_ = unix.Close(fd)
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("another process holds %s; retry after it finishes", lockPath)
+			return nil, &opLockBusyError{lockPath: lockPath}
 		}
 		return nil, fmt.Errorf("locking %s: %w", lockPath, err)
 	}
