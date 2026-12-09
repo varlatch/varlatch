@@ -5,7 +5,12 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.62.0 (2026-12-09)
+
+Managed container upgrades now support the documented `/keys` backup
+layout and can proceed with a verified local backup when an Installation
+Admin explicitly accepts that there will be no off-site copy. The database
+schema stays at 19.
 
 ### API compatibility
 
@@ -26,8 +31,7 @@ fixes.
   the destinations file and its write credentials may live on either
   read-only mount, never on the data volume or the runtime volume, given as
   absolute paths, as regular files, and reached through no path on either
-  writable volume. The
-  launcher change needs the 0.62.0 image; recreate the container with it.
+  writable volume. The launcher change needs the 0.62.0 image.
 - A managed container with no usable off-site backup destination (none,
   hosted-only or upload-only) can now upgrade without an off-site copy, once
   an Installation Admin confirms it. In the Release tab the backup line warns
@@ -40,7 +44,8 @@ fixes.
   approval, varlatchd accepts it only when the off-site check really fails,
   and the launcher checks again before stopping Varlatch. The waiver shows in
   `launcher status` and in the `installation.upgraded` audit event
-  (`offsite: "waived"`). Needs the 0.62.0 image. See
+  (`offsite: "waived"`). Requires both a 0.62.0 or later launcher and a
+  serving daemon that supports the waiver. See
   [Upgrading without an off-site copy](docs/operations/upgrade.md#upgrading-without-an-off-site-copy).
 
 ## 0.61.0 (2026-12-09)
