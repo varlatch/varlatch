@@ -787,6 +787,32 @@ describe("managed upgrade without an off-site copy (0.62.0)", () => {
     expect(requests[0]![2]).toEqual({});
   });
 
+  it("orders the waived irreversible checks, second approval, stop, snapshot and swap", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    await showTab(managedRelease({ lines: warnLines(), rollbackSafe: false, accept: { version: "0.52.0", valid: true, used: false } }));
+    await click("web-upgrade-button");
+    const steps = all("web-upgrade-confirm-steps")[0]!.findAllByType("li").map(text);
+    expect(steps.slice(1, 5)).toEqual([
+      expect.stringContaining("No copy goes off-site"),
+      expect.stringContaining("second passkey approval"),
+      expect.stringMatching(/stops Varlatch, takes an offline snapshot.*checks that it restores/),
+      expect.stringMatching(/After the snapshot passes its restore check.*swaps the release/),
+    ]);
+  });
+
+  it("describes the local snapshot as future work while a waived upgrade awaits approval", async () => {
+    const request = { ...state().request!, withoutOffsiteBackup: true };
+    fake.api = {
+      getUpgradeRequest: async () => state({ request, state: "awaiting-approval", launcherPhase: "awaiting-approval", class: "irreversible" }),
+    };
+    await showTab(managedRelease({ lines: warnLines(), rollbackSafe: false }));
+    const callout = one("web-upgrade-second-approval");
+    expect(callout).toContain("Pre-flight checks passed. No off-site copy.");
+    expect(callout).toContain("After stopping Varlatch, the launcher takes and checks a local snapshot.");
+    expect(callout).not.toContain("Pre-flight backup succeeded");
+    expect(one("web-upgrade-launcher-phase")).toContain("local snapshot after stop");
+  });
+
   it("a failing backup line still offers nothing", async () => {
     fake.api = { getUpgradeRequest: async () => none };
     const lines = MANAGED_IDS.map((id) =>

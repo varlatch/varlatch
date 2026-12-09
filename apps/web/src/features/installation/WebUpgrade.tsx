@@ -193,10 +193,7 @@ export function UpgradeButton({
             <>
               <li>varlatchd stages {version} and the container launcher verifies its signature and SHA-256 hashes again.</li>
               {withoutOffsite ? (
-                <li>
-                  The launcher stops Varlatch and takes an offline snapshot on this server, then checks that it restores. No copy goes off-site. If the
-                  snapshot or its check fails, {running} serves again.
-                </li>
+                <li>The launcher checks that the upgrade can proceed before stopping Varlatch. No copy goes off-site.</li>
               ) : (
                 <li>The launcher backs up to your off-host destination and takes a verified offline snapshot. If that fails, nothing stops.</li>
               )}
@@ -206,7 +203,15 @@ export function UpgradeButton({
                   this operation and its verified binary digests.
                 </li>
               )}
-              <li>It admits {version} into the runtime volume, stops Varlatch, swaps the release, and starts {version}.</li>
+              {withoutOffsite && (
+                <li>
+                  The launcher stops Varlatch, takes an offline snapshot on this server, and checks that it restores. If the
+                  snapshot or its check fails, {running} serves again.
+                </li>
+              )}
+              {withoutOffsite
+                ? <li>After the snapshot passes its restore check, the launcher swaps the release and starts {version}.</li>
+                : <li>It admits {version} into the runtime volume, stops Varlatch, swaps the release, and starts {version}.</li>}
               <li>
                 {irreversible
                   ? `When ${version}'s health checks pass it commits. Going back means restoring the backup taken during this upgrade; every change after it would be lost.`
@@ -320,7 +325,7 @@ export function UpgradeProgress({
         <p className="font-medium">{title}</p>
         {managed && state.launcherPhase && !over && (
           <span className="font-mono text-xs text-muted" data-testid="web-upgrade-launcher-phase">
-            Phase: {launcherPhaseLabel(state.launcherPhase)} ({state.launcherPhase})
+            Phase: {launcherPhaseLabel(state.launcherPhase, state.request?.withoutOffsiteBackup)} ({state.launcherPhase})
           </span>
         )}
       </div>
@@ -349,7 +354,10 @@ export function UpgradeProgress({
         <Callout tone="warn" icon={<TriangleAlert size={16} />} title="Second passkey approval required" data-testid="web-upgrade-second-approval">
           <div className="space-y-2">
             <p>
-              Pre-flight backup succeeded{state.snapshotArchiveId ? ` (archive ${state.snapshotArchiveId})` : ""}. Going back means restoring the
+              {state.request.withoutOffsiteBackup
+                ? "Pre-flight checks passed. No off-site copy. After stopping Varlatch, the launcher takes and checks a local snapshot."
+                : `Pre-flight backup succeeded${state.snapshotArchiveId ? ` (archive ${state.snapshotArchiveId})` : ""}.`}{" "}
+              Going back means restoring the
               backup taken during this upgrade; every change after it would be lost.
             </p>
             {(state.operationId || (state.fromDigest && state.toDigest)) && (

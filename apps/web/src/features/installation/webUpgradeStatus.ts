@@ -168,7 +168,7 @@ const LAUNCHER_IRREVERSIBLE_STEPS: { phases: string[]; states: State[]; label: s
 ];
 
 /** The pre-stop step's label when the admin confirmed upgrading without an off-site copy. */
-const NO_OFFSITE_LABEL = "Checking before stopping Varlatch (no off-site copy; a local snapshot follows)";
+const NO_OFFSITE_LABEL = "Checking before stopping Varlatch (no off-site copy; local snapshot after stop)";
 
 /**
  * Steps for a container launcher request (adds second-approval step for
@@ -178,7 +178,13 @@ const NO_OFFSITE_LABEL = "Checking before stopping Varlatch (no off-site copy; a
 export function launcherStepsFor(st: UpgradeRequestState): { phases: string[]; states: State[]; label: string }[] {
   const steps = st.class === "irreversible" || st.state === "awaiting-approval" ? LAUNCHER_IRREVERSIBLE_STEPS : LAUNCHER_STEPS;
   if (!st.request?.withoutOffsiteBackup) return steps;
-  return steps.map((s) => (s.phases.includes("verified") ? { ...s, label: NO_OFFSITE_LABEL } : s));
+  return steps.map((s) => {
+    if (s.phases.includes("verified")) return { ...s, label: NO_OFFSITE_LABEL };
+    if (s.phases.includes("awaiting-approval")) {
+      return { ...s, label: "Pre-flight checks passed; awaiting second approval (no off-site copy; local snapshot after stop)" };
+    }
+    return s;
+  });
 }
 
 /** The index of the step a container launcher request is at; -1 for none. */
@@ -217,14 +223,16 @@ export function canCancelRequest(st: UpgradeRequestState, isManaged: boolean): b
 }
 
 /** Human-readable label for a raw launcher operation phase (go/cmd/launcher/record.go). */
-export function launcherPhaseLabel(phase: string): string {
+export function launcherPhaseLabel(phase: string, withoutOffsite = false): string {
   switch (phase) {
     case "claimed":
       return "Claimed request; verifying signature and hashes";
     case "verified":
-      return "Release verified; taking pre-flight backup";
+      return withoutOffsite ? "Release checks passed; no off-site copy; local snapshot after stop" : "Release verified; taking pre-flight backup";
     case "awaiting-approval":
-      return "Pre-flight backup succeeded; awaiting second passkey approval";
+      return withoutOffsite
+        ? "Pre-flight checks passed; awaiting second passkey approval (no off-site copy; local snapshot after stop)"
+        : "Pre-flight backup succeeded; awaiting second passkey approval";
     case "stopping":
       return "Stopping current server";
     case "stopped":

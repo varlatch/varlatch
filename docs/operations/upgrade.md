@@ -774,8 +774,12 @@ upgrade with an off-site copy cannot file one without, and the other way
 round. varlatchd accepts the confirmation only while there is no off-site
 destination it can use; when there is one, the request is refused
 (`offsite-usable`). Without the confirmation, such an upgrade is refused
-(`offsite-confirmation-required`). The launcher checks again before stopping
-Varlatch, and refuses either mismatch with no downtime.
+(`offsite-confirmation-required`). The launcher checks eligibility during
+pre-flight and rechecks the waiver immediately before stopping, after any
+second approval. A mismatch caught by either check refuses the upgrade while
+Varlatch is still serving. If eligibility changes later and the offline
+check catches it, the launcher aborts before the swap and starts the current
+release again.
 
 The waiver is recorded: the operation and its history in `launcher status`
 show `off-site: waived`, the launcher logs a warning once for the operation,
@@ -783,11 +787,14 @@ the `installation.upgrade_requested` audit event carries
 `withoutOffsiteBackup: true`, and `installation.upgraded` (`source: launcher`)
 carries `offsite: "waived"`.
 
-This needs the 0.62.0 image. A launcher before 0.62.0 refuses a request
-without an off-site copy (it reads requests strictly), so nothing runs;
-update the image first. An image before 0.62.0 also cannot read a launcher
-record whose last operation was waived, so do not go back to an older image
-after such an upgrade.
+The waiver requires a 0.62.0 or later launcher and a serving `varlatchd`
+that supports the waiver request and `admin backup run --local-only`
+(also 0.62.0 or later). A managed container continues to serve the release recorded on its
+runtime volume when you replace the image. If that recorded release is
+older, first use the usual managed upgrade path to reach 0.62.0 or later.
+That first upgrade requires a usable off-site destination that supports
+read-back. After a waived upgrade, keep the launcher on 0.62.0 or later so
+it can read the operation record.
 
 ### Bounded versus irreversible steps
 

@@ -11,7 +11,32 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/varlatch/varlatch/go/lib/jsjson"
 )
+
+func TestRemoteUpgradeWaivedProgress(t *testing.T) {
+	for _, tc := range []struct {
+		phase, state, waived, ordinary string
+	}{
+		{"verified", "backing-up", "release checks passed", "taking pre-flight backup"},
+		{"", "backing-up", "release checks passed", "taking pre-upgrade backup"},
+		{"awaiting-approval", "awaiting-approval", "awaiting second passkey approval", "pre-flight backup succeeded"},
+		{"", "awaiting-approval", "awaiting second passkey approval", "pre-flight backup succeeded"},
+	} {
+		st := jsjson.Object{{Key: "launcherPhase", Value: tc.phase}, {Key: "state", Value: tc.state}}
+		if got := describeRemoteProgress(st); !strings.Contains(got, tc.ordinary) {
+			t.Errorf("%s/%s ordinary progress: %q, want %q", tc.phase, tc.state, got, tc.ordinary)
+		}
+		st = append(st, jsjson.Member{Key: "request", Value: jsjson.Object{{Key: "withoutOffsiteBackup", Value: true}}})
+		got := describeRemoteProgress(st)
+		for _, want := range []string{tc.waived, "no off-site copy", "local snapshot after stop"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s/%s waived progress: %q, want %q", tc.phase, tc.state, got, want)
+			}
+		}
+	}
+}
 
 func TestUpgradeRemoteWithoutOffsiteFlags(t *testing.T) {
 	for _, tc := range []struct {

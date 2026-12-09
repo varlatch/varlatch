@@ -1382,7 +1382,7 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 	}
 
 	// --- Second approval wait (irreversible claimed upgrades, before stopping) ---
-	// UX for an honest server: after pre-flight backup succeeds, enter durable
+	// After the pre-flight checks pass, enter durable
 	// phase `awaiting-approval` while varlatchd still serves and wait up to
 	// Deadlines.AwaitingApproval for a matching confirm.json (bound to
 	// operationId and from/to digests). Timeout or cancel aborts cleanly with
@@ -1426,6 +1426,16 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 	}
 
 	// --- Step 7: Stop ---
+	if rec.Operation.Offsite == launcherchan.OffsiteWaived {
+		// The destination may have changed while awaiting the second approval.
+		off, destination, err := m.engine.ManagedOffsite()
+		if err != nil {
+			return refuseBeforeStop(err)
+		}
+		if err := checkOffsiteWaiver(off, destination, true); err != nil {
+			return refuseBeforeStop(err)
+		}
+	}
 	if err := m.setPhase(rec, PhaseStopping); err != nil {
 		if isDurabilityError(err) {
 			return m.handleUncertainRecordWrite(ctx, rec, currentChild, err)

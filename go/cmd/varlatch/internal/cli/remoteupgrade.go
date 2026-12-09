@@ -403,7 +403,11 @@ func (r *Run) waitRemoteUpgrade(ctx context.Context, poller, confirmer *apiclien
 			return nil
 		}
 		if !asJSON {
-			_ = r.println("Pre-flight backup succeeded. This upgrade is irreversible and requires a second passkey approval before stopping Varlatch.")
+			if remoteUpgradeWaived(stateVal) {
+				_ = r.println(waivedApprovalProgress + ".")
+			} else {
+				_ = r.println("Pre-flight backup succeeded. This upgrade is irreversible and requires a second passkey approval before stopping Varlatch.")
+			}
 			_ = r.println("Going back means restoring the backup taken during this upgrade; every change after it would be lost.")
 			if opID != "" {
 				_ = r.println("  Operation: " + Printable(opID))
@@ -574,10 +578,19 @@ func isTerminalUpgradeState(state string) bool {
 
 func describeRemoteProgress(st any) string {
 	lp := strField(st, "launcherPhase")
+	state := strField(st, "state")
+	if remoteUpgradeWaived(st) {
+		switch {
+		case lp == "verified" || lp == "" && state == "backing-up":
+			return "Phase: release checks passed; no off-site copy; local snapshot after stop"
+		case lp == "awaiting-approval" || lp == "" && state == "awaiting-approval":
+			return "Phase: " + waivedApprovalProgress
+		}
+	}
 	if lp != "" {
 		return "Phase: " + launcherPhaseLabel(lp)
 	}
-	switch strField(st, "state") {
+	switch state {
 	case "waiting":
 		return "Waiting for launcher to claim request..."
 	case "taken":
@@ -595,6 +608,13 @@ func describeRemoteProgress(st any) string {
 	default:
 		return ""
 	}
+}
+
+const waivedApprovalProgress = "Pre-flight checks passed; awaiting second passkey approval (no off-site copy; local snapshot after stop)"
+
+func remoteUpgradeWaived(st any) bool {
+	req, _ := jsval.Get(st, "request")
+	return boolField(req, "withoutOffsiteBackup")
 }
 
 func launcherPhaseLabel(phase string) string {

@@ -15,7 +15,51 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/managedbackup"
+	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 )
+
+func TestWaivedIrreversibleUpgradeRechecksAfterApproval(t *testing.T) {
+	fx, _, dh, eng, snap, starter, current, hs := setupL3aFixture(t, false)
+	eng.offsite = managedbackup.None
+	eng.schemaStFn = func(rel *RecordedRelease) (schemaStatusReport, error) {
+		st, err := (&fakeEngine{}).SchemaStatus(context.Background(), rel, "")
+		if rel.Version == "0.61.0" {
+			st.Binary.SchemaVersion = 19
+			st.Binary.CompatibleFrom = 19
+		}
+		return st, err
+	}
+	setAcceptEnv(&fx.paths, "0.61.0")
+	hs.acceptEnv = "0.61.0"
+	stageContainerUpgrade(t, fx.paths.DataDir, stageReleaseOpts{
+		version: "0.61.0", schema: 18, compatFrom: 18, unsigned: true, withoutOffsite: true, now: fx.paths.now(),
+	})
+	approved := false
+	fx.paths.CrashHook = func(point string) bool {
+		if point != "awaiting-approval" {
+			return false
+		}
+		eng.offsite = managedbackup.Usable
+		op := hs.current().Operation
+		if op == nil || op.Phase != string(PhaseAwaitingApproval) {
+			t.Fatalf("expected operation awaiting approval, got %+v", op)
+		}
+		marker := upgraderequest.NewConfirmMarker(op.RequestID, op.ID, op.From, op.To, op.FromDigest, op.ToDigest, l3aTestIdentity, fx.paths.now())
+		if err := upgraderequest.WriteConfirmMarker(fx.paths.DataDir, marker); err != nil {
+			t.Fatal(err)
+		}
+		approved = true
+		return false
+	}
+	m := newOpMachine(fx.paths, fx.paths.ConfPath, "0.60.0", dh, eng, snap, starter, hs, nil)
+	_, rec, err := m.RunClaimedRequest(context.Background(), current)
+	if !approved || current.stopped || snap.called != 0 {
+		t.Fatalf("approved=%v stopped=%v snapshot calls=%d, error=%v", approved, current.stopped, snap.called, err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "destination can be used") || rec.LastOperation == nil || rec.LastOperation.Outcome != "refused" {
+		t.Fatalf("expected pre-stop refusal, got %v and %+v", err, rec.LastOperation)
+	}
+}
 
 // waivedSnapshotter keeps a real snapshot file in the runtime volume, as the
 // trusted snapshotter does, and records the operation it was asked for.
