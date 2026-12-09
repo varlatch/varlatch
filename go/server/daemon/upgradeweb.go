@@ -504,6 +504,10 @@ func recordLauncherUpgraded(ctx context.Context, w *write.Writer, a *launchercha
 		if a.FloorAfter != "" {
 			meta = append(meta, jsvalue.Member{Key: "floorAfter", Value: a.FloorAfter})
 		}
+		if a.Offsite == launcherchan.OffsiteWaived {
+			// The admin confirmed upgrading without an off-site copy.
+			meta = append(meta, jsvalue.Member{Key: "offsite", Value: launcherchan.OffsiteWaived})
+		}
 		if _, err := audit.Record(ctx, tx, audit.Event{Type: UpgradedEvent, Decision: audit.Info, Metadata: meta}); err != nil {
 			return err
 		}

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/varlatch/varlatch/go/lib/backup"
+	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/managedbackup"
 	"github.com/varlatch/varlatch/go/server/config"
 )
@@ -80,24 +81,37 @@ func managedMounts(paths Paths) managedbackup.Mounts {
 }
 
 // validateManagedBackupDestinations enforces ADR-0076 Decision 6 step 8's
-// backup destination rules for managed one-click upgrades: the destination
-// must be usable (classifyManagedOffsite); none, hosted-only and upload-only
-// destinations stay on the guided upgrade path.
+// backup destination rules for a managed upgrade WITH an off-site copy: the
+// destination must be usable (classifyManagedOffsite). With no destination,
+// or a hosted-only or upload-only one, the upgrade goes ahead only with the
+// admin's confirmation to upgrade without an off-site copy (checkOffsiteWaiver).
 func validateManagedBackupDestinations(paths Paths, confPath string) (config.BackupDestinationConfig, error) {
 	bcfg, off, err := classifyManagedOffsite(paths, confPath)
 	if err != nil {
 		return bcfg, err
 	}
-	switch off {
-	case managedbackup.Usable:
-		return bcfg, nil
-	case managedbackup.None:
-		return bcfg, errors.New("no backup destination is configured (backup_destinations_file is unset); one-click upgrades require a backup destination on the read-only configuration or keys mount (guided upgrade path only)")
-	case managedbackup.HostedOnly:
-		return bcfg, fmt.Errorf("backup destination %q is a hosted-only destination; hosted-only destinations cannot be verified offline and require the guided upgrade path", bcfg.Destination)
-	default:
-		return bcfg, fmt.Errorf("backup destination %q is an upload-only destination; its copy cannot be read back offline (hosted-only or upload-only destinations require the guided upgrade path)", bcfg.Destination)
+	if off != managedbackup.Usable {
+		return bcfg, offsiteUnusableError(off, bcfg.Destination)
 	}
+	return bcfg, nil
+}
+
+// offsiteConfirmHint names the two ways to confirm an upgrade without an
+// off-site copy.
+const offsiteConfirmHint = "the Release tab's confirmation, or varlatch upgrade --remote --without-offsite-backup"
+
+// offsiteUnusableError is the refusal of an upgrade filed without the waiver
+// when the off-site destination cannot be used.
+func offsiteUnusableError(off managedbackup.Offsite, destination string) error {
+	switch off {
+	case managedbackup.None:
+		return errors.New("no backup destination is configured (backup_destinations_file is unset): a managed upgrade then goes ahead only after the admin confirms upgrading without an off-site copy (" + offsiteConfirmHint + ")")
+	case managedbackup.HostedOnly:
+		return fmt.Errorf("backup destination %q is a hosted-only destination: hosted-only destinations cannot be verified offline, so a managed upgrade goes ahead only after the admin confirms upgrading without an off-site copy (%s)", destination, offsiteConfirmHint)
+	case managedbackup.UploadOnly:
+		return fmt.Errorf("backup destination %q is an upload-only destination: its copy cannot be read back offline, so a managed upgrade goes ahead only after the admin confirms upgrading without an off-site copy (%s)", destination, offsiteConfirmHint)
+	}
+	return fmt.Errorf("backup destination %q cannot be used (%s)", destination, off)
 }
 
 // isUploadOnlyRemoteError detects an S3/hosted upload-only write key refusal
@@ -135,7 +149,10 @@ type trustedBackupSnapshotter struct {
 
 func (s *trustedBackupSnapshotter) TakeSnapshot(ctx context.Context, installed *RecordedRelease, floor string, op *Operation, onCopied func() error) (SnapshotResult, error) {
 	if op != nil && op.DevTrigger {
-		return s.takeDevLocalSnapshot(ctx, installed, floor, op, onCopied)
+		return s.takeLocalSnapshot(ctx, installed, floor, op, onCopied, "offline local snapshot verified (dev trigger)", "admin", "backup", "run", "--json")
+	}
+	if op != nil && op.Offsite == launcherchan.OffsiteWaived {
+		return s.takeWaivedLocalSnapshot(ctx, installed, floor, op, onCopied)
 	}
 
 	if _, err := validateManagedBackupDestinations(s.engine.paths, s.engine.confPath); err != nil {
@@ -200,15 +217,15 @@ func (s *trustedBackupSnapshotter) TakeSnapshot(ctx context.Context, installed *
 	}, nil
 }
 
-func (s *trustedBackupSnapshotter) takeDevLocalSnapshot(ctx context.Context, installed *RecordedRelease, floor string, op *Operation, onCopied func() error) (SnapshotResult, error) {
-	out, err := s.engine.runVarlatchdAdmin(ctx, installed, floor, defaultBackupTimeout, "admin", "backup", "run", "--json")
+func (s *trustedBackupSnapshotter) takeLocalSnapshot(ctx context.Context, installed *RecordedRelease, floor string, op *Operation, onCopied func() error, note string, args ...string) (SnapshotResult, error) {
+	out, err := s.engine.runVarlatchdAdmin(ctx, installed, floor, defaultBackupTimeout, args...)
 	if err != nil {
 		return SnapshotResult{}, fmt.Errorf("offline admin backup run: %w", err)
 	}
 	var res struct {
 		Path      string `json:"path"`
 		ArchiveID string `json:"archiveId"`
-		CreatedAt string `json:"createdAt"`
+		SHA256    string `json:"sha256"`
 	}
 	if err := json.Unmarshal(out, &res); err != nil || res.Path == "" || res.ArchiveID == "" {
 		return SnapshotResult{}, errors.New("offline admin backup run did not return archive path and archiveId")
@@ -222,15 +239,42 @@ func (s *trustedBackupSnapshotter) takeDevLocalSnapshot(ctx context.Context, ins
 			return SnapshotResult{}, err
 		}
 	}
+	if res.SHA256 != "" && res.SHA256 != keptSHA {
+		return SnapshotResult{}, fmt.Errorf("local backup archive SHA-256 %s changed before copy into runtime volume (%s)", res.SHA256, keptSHA)
+	}
 	if err := s.verifyKeptSnapshot(ctx, installed, floor, keptPath, res.ArchiveID, op.InstallationID); err != nil {
 		return SnapshotResult{}, err
 	}
 	return SnapshotResult{
 		ArchiveID: res.ArchiveID,
 		SHA256:    keptSHA,
-		Note:      "offline local snapshot verified (dev trigger)",
+		Note:      note,
 	}, nil
 }
+
+// takeWaivedLocalSnapshot rechecks the waiver and custody requirements, then
+// takes and verifies the local archive without an upload.
+func (s *trustedBackupSnapshotter) takeWaivedLocalSnapshot(ctx context.Context, installed *RecordedRelease, floor string, op *Operation, onCopied func() error) (SnapshotResult, error) {
+	bcfg, off, err := classifyManagedOffsite(s.engine.paths, s.engine.confPath)
+	if err != nil {
+		return SnapshotResult{}, err
+	}
+	if err := checkOffsiteWaiver(off, bcfg.Destination, true); err != nil {
+		return SnapshotResult{}, err
+	}
+	cust, err := s.engine.CustodyStatus(ctx, installed, floor)
+	if err != nil {
+		return SnapshotResult{}, fmt.Errorf("checking custody attestations offline: %w", err)
+	}
+	if err := checkCustodyAttestations(cust); err != nil {
+		return SnapshotResult{}, err
+	}
+	return s.takeLocalSnapshot(ctx, installed, floor, op, onCopied, waivedSnapshotNote, "admin", "backup", "run", "--json", "--local-only")
+}
+
+// waivedSnapshotNote is the snapshot note of an upgrade without an off-site
+// copy.
+const waivedSnapshotNote = "offline local snapshot verified (no off-site copy: the admin confirmed upgrading without one)"
 
 func (s *trustedBackupSnapshotter) copyArchiveToRuntime(archivePath, opID string) (string, string, error) {
 	relArchive, err := filepath.Rel(s.engine.paths.DataDir, archivePath)

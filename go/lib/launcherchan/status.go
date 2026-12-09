@@ -71,6 +71,7 @@ type PreviousSnapshotSummary struct {
 	SHA256      string `json:"sha256"`
 	Path        string `json:"path"`
 	Class       string `json:"class,omitempty"`
+	Offsite     string `json:"offsite,omitempty"`
 }
 
 // TrustStatus reports the launcher's Sigstore verification trust root state
@@ -127,6 +128,8 @@ type OperationStatus struct {
 	FinalizationError    string   `json:"finalizationError,omitempty"`
 	SnapshotArchiveID    string   `json:"snapshotArchiveId,omitempty"`
 	Warning              string   `json:"warning,omitempty"`
+	// Offsite is "waived" for an upgrade without an off-site copy.
+	Offsite string `json:"offsite,omitempty"`
 }
 
 // LastOperationSummary records the outcome of the most recent completed,
@@ -149,6 +152,8 @@ type LastOperationSummary struct {
 	SnapshotPath      string `json:"snapshotPath,omitempty"`
 	StartedAt         string `json:"startedAt,omitempty"`
 	FinishedAt        string `json:"finishedAt,omitempty"`
+	// Offsite is "waived" for an upgrade without an off-site copy.
+	Offsite string `json:"offsite,omitempty"`
 }
 
 // SandboxStatus reports Landlock availability and enforcement.

@@ -381,20 +381,93 @@ func TestManagedContainerIrreversibleAcceptFlow(t *testing.T) {
 		}
 	})
 
-	t.Run("irreversible with ACCEPT still stays guided when backup dest missing or hosted-only", func(t *testing.T) {
+	t.Run("no usable off-site destination warns and needs the waiver", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			set     func(*Input)
+			offsite managedbackup.Offsite
+			want    string
+		}{
+			{"none", func(in *Input) { in.Host.Backups.Destination = "" }, managedbackup.None, "No off-site backup destination is configured"},
+			{"hosted-only", func(*Input) {}, managedbackup.HostedOnly, "is hosted-only"},
+			{"upload-only", func(*Input) {}, managedbackup.UploadOnly, "is upload-only"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				in := managedReady()
+				in.Host.Launcher.AcceptVersion = "0.52.0"
+				in.Host.Launcher.AcceptValid = true
+				tc.set(&in)
+				in.Host.Backups.Offsite = tc.offsite
+				r := Judge(in)
+				l := line(t, r, LineBackup)
+				if l.Status != Warn || !strings.Contains(l.Detail, tc.want) || !strings.Contains(l.Detail, OffsiteWarning) || !strings.Contains(l.Detail, "once you confirm it") {
+					t.Fatalf("backup line: %+v", l)
+				}
+				if strings.Contains(l.Title, "is configured") {
+					t.Fatalf("backup line title still claims a destination is configured: %q", l.Title)
+				}
+				if r.All() {
+					t.Fatal("expected r.All() == false without the waiver")
+				}
+				if !r.AllWith(true) {
+					t.Fatalf("expected r.AllWith(true) == true with the waiver; lines: %+v", r.Lines)
+				}
+				if !OffsiteWaivable(r.Lines) {
+					t.Fatal("expected OffsiteWaivable")
+				}
+			})
+		}
+	})
+
+	t.Run("usable off-site destination refuses the waiver", func(t *testing.T) {
 		in := managedReady()
 		in.Host.Launcher.AcceptVersion = "0.52.0"
 		in.Host.Launcher.AcceptValid = true
-		in.Host.Backups.Destination = ""
-		if Judge(in).All() {
-			t.Fatal("expected r.All() == false when no backup destination")
+		in.Host.Backups.Offsite = managedbackup.Usable
+		r := Judge(in)
+		if !r.All() || r.AllWith(true) || OffsiteWaivable(r.Lines) {
+			t.Fatalf("All=%v AllWith(true)=%v waivable=%v; lines: %+v", r.All(), r.AllWith(true), OffsiteWaivable(r.Lines), r.Lines)
 		}
-		in = managedReady()
+	})
+
+	t.Run("missing backup line refuses the waiver", func(t *testing.T) {
+		in := managedReady()
 		in.Host.Launcher.AcceptVersion = "0.52.0"
 		in.Host.Launcher.AcceptValid = true
-		in.Host.Backups.Offsite = managedbackup.HostedOnly
-		if Judge(in).All() {
-			t.Fatal("expected r.All() == false when backup destination is hosted-only")
+		r := Judge(in)
+		withoutBackup := r.Lines[:0]
+		for _, l := range r.Lines {
+			if l.ID != LineBackup {
+				withoutBackup = append(withoutBackup, l)
+			}
+		}
+		r.Lines = withoutBackup
+		if !r.All() || r.AllWith(true) {
+			t.Fatalf("want waiver refused without a backup line; lines: %+v", r.Lines)
+		}
+	})
+
+	t.Run("misplaced destination files fail and are never waived", func(t *testing.T) {
+		in := managedReady()
+		in.Host.Backups.ManagedDestinationErr = "Backup_destinations_file (/var/lib/varlatch/d.json) is inside the data volume /var/lib/varlatch."
+		r := Judge(in)
+		l := line(t, r, LineBackup)
+		if l.Status != Fail || !strings.Contains(l.Remedy, "/keys") || !strings.Contains(l.Remedy, "/etc/varlatch") {
+			t.Fatalf("backup line: %+v", l)
+		}
+		if r.All() || r.AllWith(true) {
+			t.Fatal("a misplaced destination must block with or without the waiver")
+		}
+	})
+
+	t.Run("a failing line other than backup still blocks the waiver", func(t *testing.T) {
+		in := managedReady()
+		in.Host.Launcher.AcceptVersion = "0.52.0"
+		in.Host.Launcher.AcceptValid = true
+		in.Host.Backups.Offsite = managedbackup.None
+		in.Host.Custody.BackupKey = false
+		if Judge(in).AllWith(true) {
+			t.Fatal("expected the custody line to block an upgrade without an off-site copy")
 		}
 	})
 

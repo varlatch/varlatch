@@ -171,3 +171,11 @@ func TestWaivable(t *testing.T) {
 		}
 	}
 }
+
+func TestConfirmed(t *testing.T) {
+	for typed, want := range map[string]bool{"no off-site copy": true, "  No Off-Site Copy ": true, "no off-site": false, "yes": false, "": false} {
+		if Confirmed(typed) != want {
+			t.Fatalf("Confirmed(%q) = %v", typed, !want)
+		}
+	}
+}

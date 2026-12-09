@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
+	"github.com/varlatch/varlatch/go/lib/managedbackup"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 )
@@ -148,7 +149,13 @@ type opEngine interface {
 	SchemaIdentity(ctx context.Context, rel *RecordedRelease, floor string, dbPath string) (schemaIdentityReport, error)
 	SchemaUpgradeCopy(ctx context.Context, target *RecordedRelease, floor string, copyPath string) (int64, error)
 	CustodyStatus(ctx context.Context, rel *RecordedRelease, floor string) (custodyStatusReport, error)
-	PreFlightBackup(ctx context.Context, rel *RecordedRelease, floor string) error
+	// PreFlightBackup runs before stopping Varlatch. waived skips the remote
+	// backup check (the admin confirmed upgrading without an off-site copy)
+	// but not the destination and custody checks.
+	PreFlightBackup(ctx context.Context, rel *RecordedRelease, floor string, waived bool) error
+	// ManagedOffsite classifies the off-site destination (go/lib/managedbackup);
+	// an error is a misplaced or unreadable configuration, never waived.
+	ManagedOffsite() (off managedbackup.Offsite, destination string, err error)
 	CheckGates(now time.Time) error
 	CheckMigrationWindowEnded(targetEndsWindow bool, now time.Time) (bool, error)
 	CheckSpace(dbBytes, releaseBytes int64) error
@@ -428,6 +435,7 @@ func (m *opMachine) handleUncertainRecordWrite(ctx context.Context, fallbackRec 
 			Class:         op.Class,
 			AcceptVersion: op.AcceptVersion,
 			AcceptUsedAt:  op.AcceptUsedAt,
+			Offsite:       op.Offsite,
 			RequestID:     op.RequestID,
 			RequestSHA256: op.RequestSHA256,
 			From:          op.From,
@@ -756,6 +764,7 @@ func upgradeAuditFromRecord(rec *Record) *launcherchan.UpgradeAudit {
 			Class:             string(op.Class),
 			AcceptVersion:     op.AcceptVersion,
 			AcceptUsedAt:      op.AcceptUsedAt,
+			Offsite:           op.Offsite,
 			From:              op.From,
 			To:                op.To,
 			FloorBefore:       op.FloorBefore,
@@ -779,6 +788,7 @@ func upgradeAuditFromRecord(rec *Record) *launcherchan.UpgradeAudit {
 			Class:             string(lo.Class),
 			AcceptVersion:     lo.AcceptVersion,
 			AcceptUsedAt:      lo.AcceptUsedAt,
+			Offsite:           lo.Offsite,
 			From:              lo.From,
 			To:                lo.To,
 			FloorBefore:       lo.FloorBefore,
@@ -806,6 +816,9 @@ type StartUpgradeRequest struct {
 	ExpectedVersion string // when non-empty, verified manifest.Version must match
 	Claimed         bool   // true for staged requests from upgrade-request/request.json
 	ReleaseBytes    int64  // pre-measured release bytes for pre-verified space check
+	// WithoutOffsiteBackup is the claimed request's passkey-approved
+	// confirmation to upgrade without an off-site copy.
+	WithoutOffsiteBackup bool
 }
 
 // StartRollbackRequest describes a fast-path rollback trigger.
@@ -932,6 +945,8 @@ func (m *opMachine) RunClaimedRequest(ctx context.Context, currentChild childHan
 		ExpectedVersion: claimed.Req.Version,
 		Claimed:         true,
 		ReleaseBytes:    claimed.ReleaseBytes,
+
+		WithoutOffsiteBackup: claimed.Req.WithoutOffsiteBackup,
 	})
 }
 
@@ -1079,6 +1094,9 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 		StartedAt:       now,
 		PhaseStartedAt:  now,
 	}
+	if req.Claimed && req.WithoutOffsiteBackup {
+		op.Offsite = launcherchan.OffsiteWaived
+	}
 	next := cloneRecord(rec)
 	next.Operation = op
 	if err := m.writeRecord(next); err != nil {
@@ -1119,6 +1137,7 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 			Class:         curOp.Class,
 			AcceptVersion: curOp.AcceptVersion,
 			AcceptUsedAt:  curOp.AcceptUsedAt,
+			Offsite:       curOp.Offsite,
 			RequestID:     curOp.RequestID,
 			RequestSHA256: curOp.RequestSHA256,
 			From:          curOp.From,
@@ -1334,7 +1353,23 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 	// Runs only for real claimed requests (!DevTrigger). Result is treated as
 	// the server's word only; failures end the upgrade before any downtime.
 	if req.Claimed {
-		if err := m.engine.PreFlightBackup(ctx, rec.Current, rec.Floor); err != nil {
+		// The launcher checks the off-site question again itself before
+		// stopping Varlatch: a waiver is honoured only when no off-site
+		// destination can be used, and an upgrade without one goes ahead
+		// only with the waiver (both bound to the admin's passkey approval).
+		waived := rec.Operation.Offsite == launcherchan.OffsiteWaived
+		off, destination, err := m.engine.ManagedOffsite()
+		if err != nil {
+			return refuseBeforeStop(err)
+		}
+		if err := checkOffsiteWaiver(off, destination, waived); err != nil {
+			return refuseBeforeStop(err)
+		}
+		if waived {
+			m.log.Warn("upgrading WITHOUT an off-site copy, as the admin confirmed: the local offline snapshot is still taken and checked, and the upgrade is still undone on its own if the new release does not come up",
+				"id", rec.Operation.ID, "from", rec.Operation.From, "to", rec.Operation.To, "offsite", string(off))
+		}
+		if err := m.engine.PreFlightBackup(ctx, rec.Current, rec.Floor, waived); err != nil {
 			return refuseBeforeStop(err)
 		}
 		if ctx.Err() != nil {
@@ -1347,7 +1382,7 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 	}
 
 	// --- Second approval wait (irreversible claimed upgrades, before stopping) ---
-	// UX for an honest server: after pre-flight backup succeeds, enter durable
+	// After the pre-flight checks pass, enter durable
 	// phase `awaiting-approval` while varlatchd still serves and wait up to
 	// Deadlines.AwaitingApproval for a matching confirm.json (bound to
 	// operationId and from/to digests). Timeout or cancel aborts cleanly with
@@ -1391,6 +1426,16 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 	}
 
 	// --- Step 7: Stop ---
+	if rec.Operation.Offsite == launcherchan.OffsiteWaived {
+		// The destination may have changed while awaiting the second approval.
+		off, destination, err := m.engine.ManagedOffsite()
+		if err != nil {
+			return refuseBeforeStop(err)
+		}
+		if err := checkOffsiteWaiver(off, destination, true); err != nil {
+			return refuseBeforeStop(err)
+		}
+	}
 	if err := m.setPhase(rec, PhaseStopping); err != nil {
 		if isDurabilityError(err) {
 			return m.handleUncertainRecordWrite(ctx, rec, currentChild, err)
@@ -2610,6 +2655,7 @@ func (m *opMachine) heldStartAndCommit(ctx context.Context, rec *Record) (childH
 				ArchiveID:   rec.Operation.SnapshotArchiveID,
 				SHA256:      rec.Operation.SnapshotSHA256,
 				Class:       rec.Operation.Class,
+				Offsite:     rec.Operation.Offsite,
 			}
 		} else {
 			committed.PreviousSnapshot = nil
@@ -2702,6 +2748,7 @@ func (m *opMachine) finishCommitted(ctx context.Context, rec *Record, child chil
 		Class:             op.Class,
 		AcceptVersion:     op.AcceptVersion,
 		AcceptUsedAt:      op.AcceptUsedAt,
+		Offsite:           op.Offsite,
 		RequestID:         op.RequestID,
 		RequestSHA256:     op.RequestSHA256,
 		From:              op.From,
@@ -2828,6 +2875,7 @@ func (m *opMachine) RetryFinalization(ctx context.Context, child childHandle, re
 		Class:             op.Class,
 		AcceptVersion:     op.AcceptVersion,
 		AcceptUsedAt:      op.AcceptUsedAt,
+		Offsite:           op.Offsite,
 		RequestID:         op.RequestID,
 		RequestSHA256:     op.RequestSHA256,
 		From:              op.From,
@@ -3048,6 +3096,7 @@ func (m *opMachine) undoOperation(ctx context.Context, rec *Record, runningChild
 		Class:             op.Class,
 		AcceptVersion:     op.AcceptVersion,
 		AcceptUsedAt:      op.AcceptUsedAt,
+		Offsite:           op.Offsite,
 		RequestID:         op.RequestID,
 		RequestSHA256:     op.RequestSHA256,
 		From:              op.From,
@@ -3212,6 +3261,7 @@ func (m *opMachine) RecoverAtStart(ctx context.Context) (childHandle, *Record, e
 			Class:             op.Class,
 			AcceptVersion:     op.AcceptVersion,
 			AcceptUsedAt:      op.AcceptUsedAt,
+			Offsite:           op.Offsite,
 			RequestID:         op.RequestID,
 			RequestSHA256:     op.RequestSHA256,
 			From:              op.From,
@@ -3719,4 +3769,20 @@ func devOpRequestIDAndHash(req devOpRequest, now time.Time) (string, string) {
 	canonical := fmt.Sprintf("id=%s|kind=%s|releaseDir=%s|crash=%s|dataCrash=%s",
 		reqID, req.Kind, req.ReleaseDir, req.CrashAfter, req.DataCrash)
 	return reqID, sha256Hex([]byte(canonical))
+}
+
+// checkOffsiteWaiver is the launcher's own check of a claimed upgrade's
+// off-site question, before stopping Varlatch: it refuses a waiver when the
+// off-site destination can be used (varlatchd should never have filed it),
+// and an upgrade without the waiver when no off-site destination can be used.
+func checkOffsiteWaiver(off managedbackup.Offsite, destination string, waived bool) error {
+	switch {
+	case waived && off == managedbackup.Usable:
+		return errors.New("the request confirms upgrading without an off-site copy, but the off-site backup destination can be used: refusing a waiver this launcher did not expect (file the upgrade again without it)")
+	case waived && !off.Waivable():
+		return fmt.Errorf("the request confirms upgrading without an off-site copy, but the off-site destination state %q is not one that can be waived", off)
+	case !waived && off != managedbackup.Usable:
+		return offsiteUnusableError(off, destination)
+	}
+	return nil
 }

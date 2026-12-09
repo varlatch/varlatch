@@ -2064,9 +2064,15 @@ export class VarlatchClient {
    * `version`, the release the Release tab offers, as request `requestId`
    * (a fresh `upr_` id). Always a step-up approval with a trusted passkey
    * (STEP_UP_REQUIRED, which onStepUp handles), bound to this request.
+   * `withoutOffsiteBackup` (managed container only) carries the admin's
+   * confirmation to upgrade without an off-site copy; the approval is bound
+   * to it, and the server accepts it only when no off-site destination can
+   * be used.
    */
-  requestUpgrade(version: string, requestId: string): Promise<UpgradeRequestState> {
-    return this.request("POST", "/v1/installation/upgrade-request", { version, requestId });
+  requestUpgrade(version: string, requestId: string, opts: { withoutOffsiteBackup?: boolean } = {}): Promise<UpgradeRequestState> {
+    const body: { version: string; requestId: string; withoutOffsiteBackup?: true } = { version, requestId };
+    if (opts.withoutOffsiteBackup) body.withoutOffsiteBackup = true;
+    return this.request("POST", "/v1/installation/upgrade-request", body);
   }
 
   /**

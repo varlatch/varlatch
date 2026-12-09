@@ -3,6 +3,7 @@
 package upgraderequest
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -187,5 +188,31 @@ func TestStagedReleaseFilesBounds(t *testing.T) {
 		if f.MaxBytes <= 0 {
 			t.Fatalf("%s has non-positive MaxBytes %d", f.Name, f.MaxBytes)
 		}
+	}
+}
+
+// The waiver round-trips on an upgrade, is left out when false, and is
+// refused on a rollback.
+func TestContainerRequestWithoutOffsiteBackup(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	id := "upr_" + strings.Repeat("a", 26)
+	up := NewContainerUpgradeRequest(id, "0.62.0", "stg_"+strings.Repeat("b", 26), "idn_"+strings.Repeat("c", 26), now)
+	plain, err := json.Marshal(up)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain), "withoutOffsiteBackup") {
+		t.Fatalf("a request without the waiver names it: %s", plain)
+	}
+	up.WithoutOffsiteBackup = true
+	waived, _ := json.Marshal(up)
+	got, err := ParseContainerRequest(waived)
+	if err != nil || !got.WithoutOffsiteBackup {
+		t.Fatalf("ParseContainerRequest(%s) = %+v, %v", waived, got, err)
+	}
+	rb := NewContainerRollbackRequest(id, "", "idn_"+strings.Repeat("c", 26), now)
+	rb.WithoutOffsiteBackup = true
+	if err := rb.Check(); err == nil {
+		t.Fatal("a rollback with the waiver passed Check")
 	}
 }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
+	"github.com/varlatch/varlatch/go/lib/managedbackup"
 )
 
 const (
@@ -171,8 +172,16 @@ func (e *realOpEngine) CustodyStatus(ctx context.Context, rel *RecordedRelease, 
 // server's path so a broken destination ends the upgrade before any downtime.
 // The result is treated as the server's word only; the trusted offline snapshot
 // still runs in step 8 after the server stops.
-func (e *realOpEngine) PreFlightBackup(ctx context.Context, rel *RecordedRelease, floor string) error {
-	if _, err := validateManagedBackupDestinations(e.paths, e.confPath); err != nil {
+//
+// waived (the admin confirmed upgrading without an off-site copy) still
+// checks the destination's configuration and the custody attestations, and
+// skips only the remote backup check.
+func (e *realOpEngine) PreFlightBackup(ctx context.Context, rel *RecordedRelease, floor string, waived bool) error {
+	bcfg, off, err := classifyManagedOffsite(e.paths, e.confPath)
+	if err != nil {
+		return err
+	}
+	if err := checkOffsiteWaiver(off, bcfg.Destination, waived); err != nil {
 		return err
 	}
 	cust, err := e.CustodyStatus(ctx, rel, floor)
@@ -182,6 +191,9 @@ func (e *realOpEngine) PreFlightBackup(ctx context.Context, rel *RecordedRelease
 	if err := checkCustodyAttestations(cust); err != nil {
 		return err
 	}
+	if waived {
+		return nil
+	}
 	if _, err := e.runVarlatchdAdmin(ctx, rel, floor, defaultBackupTimeout, "admin", "backup", "run", "--json", "--verify-remote"); err != nil {
 		if isUploadOnlyRemoteError(err) {
 			return fmt.Errorf("pre-flight remote backup check refused (upload-only or hosted-only destination requires guided upgrade path): %w", err)
@@ -189,6 +201,14 @@ func (e *realOpEngine) PreFlightBackup(ctx context.Context, rel *RecordedRelease
 		return fmt.Errorf("pre-flight backup check failed (before stopping server): %w", err)
 	}
 	return nil
+}
+
+// ManagedOffsite classifies the managed off-site destination
+// (go/lib/managedbackup): an error is a misplaced or unreadable
+// configuration, which is never waived.
+func (e *realOpEngine) ManagedOffsite() (managedbackup.Offsite, string, error) {
+	bcfg, off, err := classifyManagedOffsite(e.paths, e.confPath)
+	return off, bcfg.Destination, err
 }
 
 type migrationJournalView struct {

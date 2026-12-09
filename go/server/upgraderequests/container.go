@@ -38,11 +38,23 @@ func RollbackBinding(installation, from, to, requestID string) auth.Binding {
 }
 
 // ConfirmBinding is the second passkey step-up approval for an irreversible
-// container upgrade after its pre-flight backup has succeeded (ADR-0076
+// container upgrade after its pre-flight checks have passed (ADR-0076
 // Decisions 4 & 6). Bound to the operation id and verified from/to digests so
 // it can only be consumed once for this exact upgrade operation.
-func ConfirmBinding(installation, operationID, requestID, from, to, fromDigest, toDigest string) auth.Binding {
-	return auth.Binding{
+//
+// withoutOffsite (an operation the admin confirmed without an off-site copy)
+// is bound too, and the title says so: the backup this upgrade can go back to
+// is on this server only.
+func ConfirmBinding(installation, operationID, requestID, from, to, fromDigest, toDigest string, withoutOffsite bool) auth.Binding {
+	preflight := "pre-flight backup succeeded."
+	if withoutOffsite {
+		preflight = "pre-flight checks passed."
+	}
+	title := "Confirm irreversible upgrade from " + from + " to " + to + " (operation " + operationID + "): " + preflight + " Going back means restoring the backup taken during this upgrade; every change after it would be lost."
+	if withoutOffsite {
+		title += " " + noOffsiteSentence
+	}
+	b := auth.Binding{
 		Operation: Operation,
 		Target:    map[string]string{"installationId": installation},
 		Body: jsvalue.Object{
@@ -56,13 +68,35 @@ func ConfirmBinding(installation, operationID, requestID, from, to, fromDigest, 
 		},
 		Query: map[string]string{},
 		Summary: auth.ApprovalSummary{
-			Title: "Confirm irreversible upgrade from " + from + " to " + to + " (operation " + operationID + "): pre-flight backup succeeded. Going back means restoring the backup taken during this upgrade; every change after it would be lost.",
+			Title: title,
 			Changes: []auth.ApprovalChange{
 				{Field: "version", From: &from, To: &to},
 				{Field: "varlatchd", From: &fromDigest, To: &toDigest},
 			},
 		},
 	}
+	if withoutOffsite {
+		b.Body = append(b.Body.(jsvalue.Object), jsvalue.Member{Key: "withoutOffsiteBackup", Value: true})
+	}
+	return b
+}
+
+// noOffsiteSentence is what an approval for an upgrade without an off-site
+// copy adds to its title.
+const noOffsiteSentence = "No off-site copy: the only backup is on this server, so if this server's disk fails during the upgrade there is no copy elsewhere."
+
+// ContainerUpgradeBinding is the step-up approval for one container upgrade
+// request. Without the waiver it is Binding, unchanged; with it, the body
+// carries withoutOffsiteBackup, so an approval given for an upgrade with an
+// off-site copy can never be replayed for one without, nor the other way
+// round, and the title the admin approves says there is no off-site copy.
+func ContainerUpgradeBinding(installation, from, to, requestID string, withoutOffsite bool) auth.Binding {
+	b := Binding(installation, from, to, requestID)
+	if withoutOffsite {
+		b.Body = append(b.Body.(jsvalue.Object), jsvalue.Member{Key: "withoutOffsiteBackup", Value: true})
+		b.Summary.Title = "Upgrade Varlatch from " + from + " to " + to + " WITHOUT an off-site copy: the launcher verifies the release, keeps a backup on this server, and restarts Varlatch (unavailable for about a minute). " + noOffsiteSentence + " Request " + requestID
+	}
+	return b
 }
 
 // Available reports whether upgrade requests are served on this installation:
@@ -137,6 +171,10 @@ func phaseBeforeStopping(phase string) bool {
 func classifyLauncherRefusal(reason string) string {
 	low := strings.ToLower(reason)
 	switch {
+	case strings.Contains(low, "withoutoffsitebackup") && strings.Contains(low, "unknown field"):
+		// A launcher before 0.62.0 parses requests strictly and so refuses
+		// an upgrade without an off-site copy: fail closed, update the image.
+		return "minimum-launcher"
 	case strings.Contains(low, "update the image") || strings.Contains(low, "minimumlauncher") || strings.Contains(low, "requires launcher"):
 		return "minimum-launcher"
 	case strings.Contains(low, "tuf") || strings.Contains(low, "trust update") || strings.Contains(low, "trust state"):
@@ -317,7 +355,7 @@ func (s *Service) readContainer() (State, errs) {
 	return st, bad
 }
 
-func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind, version, requestID, approvalID string) (State, error) {
+func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind, version, requestID, approvalID string, withoutOffsite bool) (State, error) {
 	if !s.isManaged() {
 		return State{}, domainerr.NotFound("Upgrade request")
 	}
@@ -335,6 +373,9 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 	}
 	if kind == upgraderequest.KindRollback && version != "" && !release.ValidVersion(version) {
 		return State{}, &domainerr.Error{Code: "VALIDATION_FAILED", Message: "version must be empty or a release version"}
+	}
+	if kind == upgraderequest.KindRollback && withoutOffsite {
+		return State{}, &domainerr.Error{Code: "VALIDATION_FAILED", Message: "withoutOffsiteBackup goes with an upgrade, not a rollback"}
 	}
 
 	installation, err := s.Installation(ctx)
@@ -366,10 +407,10 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 	var binding auth.Binding
 	switch kind {
 	case upgraderequest.KindUpgrade:
-		if err := s.checkContainerUpgradeOffered(ctx, ls, version); err != nil {
+		if err := s.checkContainerUpgradeOffered(ctx, ls, version, withoutOffsite); err != nil {
 			return State{}, err
 		}
-		binding = Binding(installation, s.Version, version, requestID)
+		binding = ContainerUpgradeBinding(installation, s.Version, version, requestID, withoutOffsite)
 	case upgraderequest.KindRollback:
 		target, err := s.checkContainerRollbackOffered(ctx, req, ls, version, requestID)
 		if err != nil {
@@ -509,6 +550,7 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 		file = upgraderequest.NewContainerRollbackRequest(requestID, version, req.IdentityID, now)
 	} else {
 		file = upgraderequest.NewContainerUpgradeRequest(requestID, version, stagingID, req.IdentityID, now)
+		file.WithoutOffsiteBackup = withoutOffsite
 	}
 	last := Last{
 		ID:          requestID,
@@ -520,6 +562,8 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 		RequestedBy: req.IdentityID,
 		RequestedAt: file.RequestedAt,
 		ExpiresAt:   file.ExpiresAt,
+
+		WithoutOffsiteBackup: file.WithoutOffsiteBackup,
 	}
 	lastWritten, written := false, false
 	err = s.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
@@ -541,6 +585,9 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 		}
 		if reqClass != "" {
 			meta = append(meta, jsvalue.Member{Key: "class", Value: reqClass})
+		}
+		if file.WithoutOffsiteBackup {
+			meta = append(meta, jsvalue.Member{Key: "withoutOffsiteBackup", Value: true})
 		}
 		if _, err := audit.Record(ctx, tx, audit.Event{Type: RequestedEvent, Decision: audit.Info, ActorIdentityID: &actor, Metadata: meta}); err != nil {
 			return err
@@ -569,7 +616,7 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 	return s.Read(ctx)
 }
 
-func (s *Service) checkContainerUpgradeOffered(ctx context.Context, ls *launcherchan.Status, version string) error {
+func (s *Service) checkContainerUpgradeOffered(ctx context.Context, ls *launcherchan.Status, version string, withoutOffsite bool) error {
 	if cmp, ok := release.CompareVersions(version, s.Version); !ok || cmp <= 0 {
 		return stateChanged("not-offered", fmt.Sprintf("Version %s is not newer than the running release %s", version, s.Version))
 	}
@@ -578,8 +625,11 @@ func (s *Service) checkContainerUpgradeOffered(ctx context.Context, ls *launcher
 	}
 	r := s.Preflight(ctx)
 	if r.Target != nil && r.Target.Version == version {
-		if !r.All() {
-			return stateChanged("not-offered", containerNotOfferedMessage(version, r.Lines))
+		if !r.AllWith(withoutOffsite) {
+			if err := offsiteRefusal(r.Lines, withoutOffsite); err != nil {
+				return err
+			}
+			return stateChanged("not-offered", containerNotOfferedMessage(version, r.Lines, withoutOffsite))
 		}
 		return nil
 	}
@@ -594,6 +644,7 @@ func (s *Service) checkContainerUpgradeOffered(ctx context.Context, ls *launcher
 		lines = r.Lines
 	}
 	hasLauncher := false
+	var checked []upgradecheck.Line
 	for _, l := range lines {
 		if l.ID == upgradecheck.LineReleaseCheck || l.ID == upgradecheck.LineRollbackSafe {
 			continue
@@ -601,12 +652,56 @@ func (s *Service) checkContainerUpgradeOffered(ctx context.Context, ls *launcher
 		if l.ID == upgradecheck.LineLauncher {
 			hasLauncher = true
 		}
-		if l.Status != upgradecheck.Pass {
+		checked = append(checked, l)
+	}
+	for _, l := range checked {
+		if !upgradecheck.LinePasses(l, withoutOffsite) {
+			if err := offsiteRefusal(checked, withoutOffsite); err != nil {
+				return err
+			}
 			return stateChanged("not-offered", fmt.Sprintf("An upgrade to %s is not offered now: %s (%s)", version, l.Title, l.Detail))
 		}
 	}
 	if !hasLauncher {
 		return stateChanged("not-offered", "The container launcher pre-flight is not ready")
+	}
+	if withoutOffsite && !upgradecheck.OffsiteWaivable(checked) {
+		return stateChanged("not-offered", "An upgrade without an off-site copy requires a backup warning in pre-flight")
+	}
+	return nil
+}
+
+// offsiteRefusal is the refusal when the only thing between the request and
+// an upgrade is the off-site question: every other line passes, and either
+// the backup line warns (no usable off-site destination) but the request
+// does not carry the admin's confirmation, or the request carries it but
+// the off-site destination can be used. nil otherwise (the caller then
+// names the failing line).
+func offsiteRefusal(lines []upgradecheck.Line, withoutOffsite bool) error {
+	var backup *upgradecheck.Line
+	for i, l := range lines {
+		if l.ID == upgradecheck.LineBackup {
+			backup = &lines[i]
+			continue
+		}
+		if l.ID == upgradecheck.LineReleaseCheck && l.Status != upgradecheck.Pass {
+			continue
+		}
+		if l.Status != upgradecheck.Pass {
+			return nil
+		}
+	}
+	switch {
+	case backup == nil:
+		return nil
+	case withoutOffsite && backup.Status == upgradecheck.Pass:
+		return stateChanged("offsite-usable", "The off-site backup destination can be used, so this upgrade takes an off-site copy: file it again without withoutOffsiteBackup (the Release tab's usual upgrade, or varlatch upgrade --remote without --without-offsite-backup)")
+	case !withoutOffsite && backup.Status == upgradecheck.Warn:
+		reason := backup.Detail
+		if i := strings.Index(reason, ". "); i >= 0 {
+			reason = reason[:i+1]
+		}
+		return stateChanged("offsite-confirmation-required", reason+" The upgrade goes ahead without an off-site copy only once you confirm it: the Release tab's confirmation, or varlatch upgrade --remote --without-offsite-backup")
 	}
 	return nil
 }
@@ -635,8 +730,12 @@ func rollbackRefusalMessage(reason string, snap *launcherchan.PreviousSnapshotSu
 	if sha == "" {
 		sha = "(see snapshot archive manifest)"
 	}
-	return fmt.Sprintf("%s; the launcher never restores a database automatically. To go back, restore the pre-upgrade snapshot archive %s (SHA-256 %s, kept at %s / %s): stop the container, run `docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -v /srv/varlatch/data:/var/lib/varlatch -v /srv/varlatch/keys:/keys:ro -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro -v varlatch-runtime:/var/lib/varlatch-runtime <image> launcher restore %s` (or follow the manual fallback with the copy delivered to your backup destination), start the container, then run `varlatchd admin restore resume` (see %s).",
-		reason, snap.ArchiveID, sha, relPath, absPath, opID, containerRestoreDocURL)
+	fallback := " (or follow the manual fallback with the copy delivered to your backup destination)"
+	if snap.Offsite == launcherchan.OffsiteWaived {
+		fallback = " (the upgrade saved this copy on the server only)"
+	}
+	return fmt.Sprintf("%s; the launcher never restores a database automatically. To go back, restore the pre-upgrade snapshot archive %s (SHA-256 %s, kept at %s / %s): stop the container, run `docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -v /srv/varlatch/data:/var/lib/varlatch -v /srv/varlatch/keys:/keys:ro -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro -v varlatch-runtime:/var/lib/varlatch-runtime <image> launcher restore %s`%s, start the container, then run `varlatchd admin restore resume` (see %s).",
+		reason, snap.ArchiveID, sha, relPath, absPath, opID, fallback, containerRestoreDocURL)
 }
 
 func (s *Service) checkContainerRollbackOffered(ctx context.Context, req auth.Requester, ls *launcherchan.Status, version, requestID string) (string, error) {
@@ -769,7 +868,7 @@ func (s *Service) confirmContainer(ctx context.Context, req auth.Requester, requ
 		return State{}, stateChanged("already-confirmed", "This irreversible upgrade has already been confirmed")
 	}
 
-	binding := ConfirmBinding(installation, op.ID, requestID, op.From, op.To, op.FromDigest, op.ToDigest)
+	binding := ConfirmBinding(installation, op.ID, requestID, op.From, op.To, op.FromDigest, op.ToDigest, op.Offsite == launcherchan.OffsiteWaived)
 	if approvalID == "" {
 		return State{}, s.Approvals.StepUpRequired(ctx, req, binding)
 	}
@@ -822,9 +921,9 @@ func (s *Service) confirmContainer(ctx context.Context, req auth.Requester, requ
 	return s.Read(ctx)
 }
 
-func containerNotOfferedMessage(version string, lines []upgradecheck.Line) string {
+func containerNotOfferedMessage(version string, lines []upgradecheck.Line, withoutOffsite bool) string {
 	for _, l := range lines {
-		if l.Status != upgradecheck.Pass {
+		if !upgradecheck.LinePasses(l, withoutOffsite) {
 			if l.Remedy != "" {
 				return fmt.Sprintf("An upgrade to %s is not offered now: %s (%s) %s", version, l.Title, l.Detail, l.Remedy)
 			}

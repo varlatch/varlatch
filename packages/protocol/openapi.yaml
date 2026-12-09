@@ -179,6 +179,19 @@ paths:
                 kind: { type: string, enum: [upgrade, rollback], description: "upgrade (default) or rollback (CLI-only fast-path step back in container managed mode)" }
                 version: { type: string, description: The release to upgrade to (required for upgrade; optional for rollback) }
                 requestId: { type: string, pattern: "^upr_[a-z2-7]{26}$" }
+                withoutOffsiteBackup:
+                  type: boolean
+                  description: >
+                    Container managed mode, upgrade only: the admin confirmed
+                    upgrading without an off-site copy. Accepted only when the
+                    pre-flight's backup line warns (no usable off-site
+                    destination: none, hosted-only or upload-only), and refused
+                    (STATE_CHANGED, details.reason offsite-usable) when the
+                    destination is usable; without it, such an upgrade is
+                    STATE_CHANGED with details.reason offsite-confirmation-required.
+                    The passkey approval is bound to the flag. The launcher still
+                    takes and checks its local offline snapshot and still undoes
+                    the upgrade on its own when the new release does not come up.
       responses:
         "201":
           description: Filed; the host takes it
@@ -7552,6 +7565,7 @@ components:
                 from: { type: string, description: The release that served when it was asked for }
                 version: { type: string }
                 kind: { type: string, enum: [upgrade, rollback] }
+                withoutOffsiteBackup: { type: boolean, description: "Present and true when the admin confirmed upgrading without an off-site copy" }
                 requestedBy: { type: [string, "null"], description: The Installation Admin's identity id }
                 requestedAt: { type: string, format: date-time }
                 expiresAt: { type: string, format: date-time }
@@ -7857,7 +7871,11 @@ components:
           enum: [release-check, backup, custody, disk, in-the-way, rollback-safe, helper, launcher]
         status:
           type: string
-          enum: [pass, fail, unknown]
+          enum: [pass, fail, unknown, warn]
+          description: >
+            warn is only the backup line of a managed container without a
+            usable off-site destination: the upgrade can go ahead without an
+            off-site copy once the admin confirms it (withoutOffsiteBackup).
         title: { type: string }
         detail: { type: string }
         remedy:

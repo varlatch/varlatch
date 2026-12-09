@@ -373,6 +373,15 @@ func RequiredRemoteSpace(downloadBytes, unpackedBytes int64) int64 {
 
 // Run takes one backup now.
 func (s *Service) Run(ctx context.Context) (Result, error) {
+	return s.run(ctx, false)
+}
+
+// RunLocal takes and verifies a local backup without delivering it.
+func (s *Service) RunLocal(ctx context.Context) (Result, error) {
+	return s.run(ctx, true)
+}
+
+func (s *Service) run(ctx context.Context, localOnly bool) (Result, error) {
 	if !s.running.TryLock() {
 		return Result{}, ErrRunning
 	}
@@ -504,7 +513,7 @@ func (s *Service) Run(ctx context.Context) (Result, error) {
 		return res, fmt.Errorf("the archive %s was written, but its status could not be recorded: %w", id, err)
 	}
 
-	if cfg.BackupDestinationsFile != "" {
+	if !localOnly && cfg.BackupDestinationsFile != "" {
 		delivery, err := s.upload(ctx, id, archive)
 		if err != nil {
 			res.UploadError = err.Error()

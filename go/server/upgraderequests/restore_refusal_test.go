@@ -33,6 +33,13 @@ func TestRollbackRefusalMessagePointsToLauncherRestore(t *testing.T) {
 	if strings.Contains(msg, "admin backup restore --in /var/lib/varlatch-runtime/") {
 		t.Fatalf("rollbackRefusalMessage still contains broken runtime-mounted admin backup restore: %q", msg)
 	}
+	localOnly := rollbackRefusalMessage("the previous upgrade was irreversible", &launcherchan.PreviousSnapshotSummary{
+		ArchiveID: "arc_pre_1",
+		Offsite:   launcherchan.OffsiteWaived,
+	})
+	if !strings.Contains(localOnly, "saved this copy on the server only") || strings.Contains(localOnly, "copy delivered") {
+		t.Fatalf("unexpected local-only restore instructions: %q", localOnly)
+	}
 
 	noSnap := rollbackRefusalMessage("no previous release", nil)
 	if !strings.Contains(noSnap, "without /var/lib/varlatch-runtime") || !strings.Contains(noSnap, "admin backup restore --in") {
@@ -51,5 +58,14 @@ func TestMapLauncherPhaseRestore(t *testing.T) {
 	st, reason = mapLauncherPhase("restored")
 	if st != "checking" || reason != "" {
 		t.Fatalf("mapLauncherPhase(restored) = (%q, %q), want (checking, \"\")", st, reason)
+	}
+}
+
+// A launcher before 0.62.0 reads requests strictly and refuses one without an
+// off-site copy: the refusal reads as "update the image".
+func TestOldLauncherRefusingTheWaiverAsksForANewerImage(t *testing.T) {
+	reason := `claim refused: container upgrade request: json: unknown field "withoutOffsiteBackup"`
+	if got := classifyLauncherRefusal(reason); got != "minimum-launcher" {
+		t.Fatalf("classifyLauncherRefusal = %q, want minimum-launcher", got)
 	}
 }

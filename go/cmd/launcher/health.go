@@ -164,6 +164,7 @@ func evaluateOperationHealth(op *Operation, now time.Time, deadlines PhaseDeadli
 		FromDigest:           op.FromDigest,
 		ToDigest:             op.ToDigest,
 		ApprovalDeadline:     op.ApprovalDeadline,
+		Offsite:              op.Offsite,
 		Phase:                string(op.Phase),
 		StartedAt:            op.StartedAt,
 		PhaseStartedAt:       op.PhaseStartedAt,
@@ -191,6 +192,7 @@ func summarizeLastOperation(co *CompletedOperation) *launcherchan.LastOperationS
 		Class:             string(co.Class),
 		AcceptVersion:     co.AcceptVersion,
 		AcceptUsedAt:      co.AcceptUsedAt,
+		Offsite:           co.Offsite,
 		RequestID:         co.RequestID,
 		RequestSHA256:     co.RequestSHA256,
 		From:              co.From,
@@ -798,6 +800,10 @@ func readStatusHostile(dataDir string) (*launcherchan.Status, error) {
 	return &st, nil
 }
 
+// offsiteStatusLine is what launcher status says about an operation the
+// admin confirmed without an off-site copy.
+const offsiteStatusLine = "off-site:  waived (the admin confirmed upgrading without an off-site copy; the local offline snapshot is the only backup)"
+
 func writeStatusText(w io.Writer, rep HealthReport, source string) {
 	signedStr := "signed"
 	if !rep.Signed {
@@ -925,6 +931,9 @@ func writeStatusText(w io.Writer, rep HealthReport, source string) {
 		if op.FinalizationPending {
 			fmt.Fprintf(w, "pending:   finalization pending (%s); retrying record clear\n", orNone(op.FinalizationError))
 		}
+		if op.Offsite == launcherchan.OffsiteWaived {
+			fmt.Fprintln(w, offsiteStatusLine)
+		}
 		if op.BlockedReason != "" {
 			fmt.Fprintf(w, "blocked:   %s\n", op.BlockedReason)
 		} else if op.UndoReason != "" {
@@ -943,6 +952,9 @@ func writeStatusText(w io.Writer, rep HealthReport, source string) {
 		}
 		line += ")"
 		fmt.Fprintln(w, line)
+		if lo.Offsite == launcherchan.OffsiteWaived {
+			fmt.Fprintln(w, offsiteStatusLine)
+		}
 	}
 	if rep.SeedNotice != "" {
 		fmt.Fprintf(w, "seed:      %s\n", rep.SeedNotice)

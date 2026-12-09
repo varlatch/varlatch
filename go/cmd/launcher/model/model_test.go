@@ -152,6 +152,26 @@ func TestCatchesRemovedFixes(t *testing.T) {
 			want: "unexpected blocked state",
 		},
 		{
+			name: "0.62.0 waiver honoured without approval binding",
+			opts: Options{WaiverUnbound: true},
+			want: "invariant (W-waiver-bound)",
+		},
+		{
+			name: "0.62.0 local snapshot skipped under the waiver",
+			opts: Options{SkipLocalSnapshotUnderWaiver: true},
+			want: "invariant (W-local-snapshot)",
+		},
+		{
+			name: "0.62.0 launcher accepts a waiver when off-site is usable",
+			opts: Options{AcceptWaiverWhenOffsiteUsable: true},
+			want: "invariant (W-offsite-usable)",
+		},
+		{
+			name: "0.62.0 launcher skips the off-site copy without a waiver",
+			opts: Options{SkipOffsiteWithoutWaiver: true},
+			want: "invariant (L3a-snapshot) byte-equal-readback",
+		},
+		{
 			name: "#591 S2 startup drops shared operation lock before child data lock",
 			opts: Options{StartDropLockBeforeChildDataLock: true},
 			want: "invariant (a) schema-match: serving V2 on live DB=DBV1",
@@ -169,4 +189,30 @@ func TestCatchesRemovedFixes(t *testing.T) {
 			t.Logf("caught after %d states: %s\n%s", r.States, r.Violation, strings.Join(r.Trace, "\n"))
 		})
 	}
+}
+
+// TestWaivedUpgradeCommits proves the waived path is live: from the initial
+// state, an upgrade filed with an approved waiver and no usable off-site
+// destination reaches committed (with its local snapshot checked and no
+// off-site copy), so the waiver invariants are not vacuous.
+func TestWaivedUpgradeCommits(t *testing.T) {
+	type key = State
+	start := Initial()
+	seen := map[key]bool{start: true}
+	queue := []State{start}
+	for len(queue) > 0 {
+		s := queue[0]
+		queue = queue[1:]
+		if s.OpActive && s.OpWaiver && s.Phase == PhaseCommitted && s.SnapshotVerified && !s.RemoteVerified && !s.OffsiteUsable {
+			t.Logf("waived upgrade committed after exploring %d states", len(seen))
+			return
+		}
+		for _, tr := range Succ(s, Options{}) {
+			if !seen[tr.To] {
+				seen[tr.To] = true
+				queue = append(queue, tr.To)
+			}
+		}
+	}
+	t.Fatalf("no waived upgrade reached committed in %d states", len(seen))
 }

@@ -258,6 +258,22 @@ type Options struct {
 	// acquires varlatchd.lock, letting a concurrent `launcher restore` race
 	// and rewrite record.current + the database underneath the starting child.
 	StartDropLockBeforeChildDataLock bool
+	// WaiverUnbound (0.62.0 removed fix) leaves withoutOffsiteBackup out of
+	// the passkey approval's binding, so an approval given for an upgrade
+	// WITH an off-site copy can be replayed on a request that waives it.
+	WaiverUnbound bool
+	// SkipLocalSnapshotUnderWaiver (0.62.0 removed fix) skips the offline
+	// local snapshot and its restore --check when the request waives the
+	// off-site copy.
+	SkipLocalSnapshotUnderWaiver bool
+	// AcceptWaiverWhenOffsiteUsable (0.62.0 removed fix) lets the launcher
+	// honour a waiver although the off-site destination is usable, skipping
+	// an off-site copy it could have made.
+	AcceptWaiverWhenOffsiteUsable bool
+	// SkipOffsiteWithoutWaiver (0.62.0 removed fix) lets the launcher skip
+	// the off-site copy when the destination is unusable even though the
+	// request carries no waiver.
+	SkipOffsiteWithoutWaiver bool
 }
 
 // AcceptOutcome records whether the irreversible operation that consumed
@@ -337,8 +353,14 @@ type State struct {
 	StagedTampered         bool // hostile writer swapped data-volume staging files after claim
 	PublishedTampered      bool // only reachable under Options.VerifyStagingDirectly
 	SnapshotCopied         bool // archive copied to runtime snapshots/<op>/
-	SnapshotVerified       bool // byte-equal remote read-back + restore --check passed
+	SnapshotVerified       bool // the kept local copy passed restore --check
 	RemoteSnapshotTampered bool // remote copy bytes differed from protected local copy
+	RemoteVerified         bool // the off-site copy's byte-equal read-back passed
+
+	// 0.62.0 upgrade without an off-site copy (durable in the op entry).
+	OffsiteUsable  bool // the off-site destination is usable for this op (environment)
+	OpWaiver       bool // the request carries withoutOffsiteBackup
+	WaiverApproved bool // ghost: the consumed passkey approval was bound to the waiver
 
 	// L4 irreversible ACCEPT use-once, second approval, and step-8 re-check state.
 	AcceptEnvV2                 bool          // VARLATCH_RELEASES_ACCEPT=V2 set in launcher env (persists across restarts)
@@ -443,6 +465,10 @@ func (s *State) clearOpFields() {
 	s.SnapshotCopied = false
 	s.SnapshotVerified = false
 	s.RemoteSnapshotTampered = false
+	s.RemoteVerified = false
+	s.OffsiteUsable = false
+	s.OpWaiver = false
+	s.WaiverApproved = false
 	s.SecondApproved = false
 	s.ArchiveCorruptedAfterBackup = false
 	s.Step8RecheckPassed = false
@@ -511,6 +537,7 @@ func applyPowerLoss(s State, o Options) (kept State, lost State) {
 		if s.PreClearOpKind != OpRollback && s.PreClearOpKind != OpRestore {
 			lost.SnapshotCopied = true
 			lost.SnapshotVerified = true
+			lost.RemoteVerified = true
 		}
 		if s.PreClearOpKind.isIrreversible() {
 			lost.SecondApproved = true
@@ -829,7 +856,15 @@ func Succ(s State, o Options) []Labeled {
 					} else if kind == OpUpgradeFloor {
 						label = "op(L5): claim V1->V2 (securityFloor=V2)"
 					}
-					add(label, false, n)
+					// 0.62.0: what the server filed. The server accepts the
+					// waiver only when its pre-flight finds no usable
+					// off-site destination, and only with a passkey approval
+					// whose binding carries the flag (WaiverApproved).
+					for _, f := range claimFilings(o) {
+						nf := n
+						nf.OffsiteUsable, nf.OpWaiver, nf.WaiverApproved = f.usable, f.waiver, f.approved
+						add(label+f.label, f.hostile, nf)
+					}
 				}
 			}
 		}
@@ -1258,6 +1293,25 @@ func Succ(s State, o Options) []Labeled {
 		add("op(L4): ACCEPT recorded -> pre-flight backup", false, n)
 
 	case PCVerified:
+		// 0.62.0: the launcher re-checks the off-site destination itself
+		// before stopping: a waiver it did not expect (the destination is
+		// usable) and a request without the waiver when the destination is
+		// unusable are both refused with no downtime.
+		if s.OpKind != OpRollback && s.OpKind != OpRestore {
+			refuse := (s.OpWaiver && s.OffsiteUsable && !o.AcceptWaiverWhenOffsiteUsable) ||
+				(!s.OpWaiver && !s.OffsiteUsable && !o.SkipOffsiteWithoutWaiver)
+			if refuse {
+				nRefuse := s
+				nRefuse.markOpSeen(s.OpID)
+				if s.OpKind.isIrreversible() && s.AcceptUsedOpID == s.OpID && s.AcceptOutcome != AcceptOutcomeReachedStopping {
+					nRefuse.AcceptOutcome = AcceptOutcomeAbortedPreStop
+				}
+				nRefuse.clearOpFields()
+				nRefuse.PC = PCReleaseLock
+				add("op(W): off-site re-check refused before stop", false, nRefuse)
+				return out
+			}
+		}
 		// Pre-flight backup refusal or cancel before stopping leaves serving child untouched.
 		if s.FaultActions < 1 && s.OpKind != OpRollback {
 			nRefuse := s
@@ -1346,6 +1400,23 @@ func Succ(s State, o Options) []Labeled {
 		}
 
 	case PCStopped:
+		if s.skipsOffsite(o) {
+			// 0.62.0: no off-site copy. The offline local snapshot is still
+			// taken and copied into runtime snapshots/<op>/ (crashable!).
+			if o.SkipLocalSnapshotUnderWaiver {
+				nBroken := s
+				nBroken.Phase = PhaseBackedUp
+				nBroken.PC = PCBackedUp
+				add("op(broken W): skip local snapshot under waiver -> backed-up", false, nBroken)
+				return out
+			}
+			n := s
+			n.SnapshotCopied = true
+			n.RemoteSnapshotTampered = false
+			n.PC = PCSnapshotCopied
+			add("op(W): offline local snapshot copied (no off-site copy)", false, n)
+			return out
+		}
 		// Step 8b part 1: offline backup run + copy into runtime snapshots/<op>/ (crashable!).
 		n := s
 		n.SnapshotCopied = true
@@ -1368,7 +1439,8 @@ func Succ(s State, o Options) []Labeled {
 		if s.RemoteSnapshotTampered {
 			if o.SkipByteEqualReadBack {
 				nBroken := s
-				nBroken.SnapshotVerified = false
+				nBroken.SnapshotVerified = true
+				nBroken.RemoteVerified = false
 				nBroken.Phase = PhaseBackedUp
 				nBroken.PC = PCBackedUp
 				add("op(broken L3a): skip byte-equal read-back -> backed-up", false, nBroken)
@@ -1379,10 +1451,22 @@ func Succ(s State, o Options) []Labeled {
 			add("op(L3a): byte-equal read-back mismatch -> undo", false, nUndo)
 			return out
 		}
+		// The kept local copy's restore --check fails: undo, nothing swapped.
+		if s.FaultActions < 1 {
+			nCheckFail := s
+			nCheckFail.FaultActions++
+			nCheckFail.PC = PCUndoStop
+			add("op: local snapshot restore --check failed -> undo", true, nCheckFail)
+		}
 		n := s
 		n.SnapshotVerified = true
 		n.Phase = PhaseBackedUp
 		n.PC = PCBackedUp
+		if s.skipsOffsite(o) {
+			add("op(W): local restore check -> backed-up (no off-site copy)", false, n)
+			return out
+		}
+		n.RemoteVerified = true
 		add("op(L3a): byte-equal read-back + restore check -> backed-up", false, n)
 
 	case PCBackedUp:
@@ -1961,5 +2045,37 @@ func Succ(s State, o Options) []Labeled {
 		add("lock: release operation.lock -> serving", false, n)
 	}
 
+	return out
+}
+
+// skipsOffsite reports whether the launcher makes no off-site copy for the
+// active upgrade: the request waives it, or (removed fix) the destination is
+// unusable and the launcher skips it without a waiver.
+func (s State) skipsOffsite(o Options) bool {
+	return s.OpWaiver || (o.SkipOffsiteWithoutWaiver && !s.OffsiteUsable)
+}
+
+// filing is what the server filed for one claimed upgrade (0.62.0).
+type filing struct {
+	label                    string
+	usable, waiver, approved bool
+	hostile                  bool
+}
+
+// claimFilings are the requests the server files, and what reaches the
+// launcher when the destination changes between the server's pre-flight and
+// the claim (environment, hence hostile): the launcher must re-check.
+func claimFilings(o Options) []filing {
+	out := []filing{
+		{label: "", usable: true},
+		{label: " [no off-site destination, waiver approved]", waiver: true, approved: true},
+		{label: " [destination became unusable after filing]", hostile: true},
+		{label: " [destination became usable after a waiver was filed]", usable: true, waiver: true, approved: true, hostile: true},
+	}
+	if o.WaiverUnbound {
+		// The approval was given without the waiver (when the destination
+		// was usable) and replayed on a request that carries it.
+		out = append(out, filing{label: " [broken W: approval without the waiver replayed with it]", waiver: true})
+	}
 	return out
 }

@@ -70,12 +70,13 @@ func commandTimeout(args []string) time.Duration {
 }
 
 const (
-	backupUsage      = "Usage: varlatchd admin backup run [--json [--verify-remote [--read-credentials-file <file>]]] | varlatchd admin backup verify-remote [--archive <id>] [--read-credentials-file <file>] [--ask] [--json] | varlatchd admin backup status | varlatchd admin backup restore --in <archive> [--backup-key-file <file>] [--check [--opens] [--json]] | varlatchd admin backup test-bucket [--json]"
+	backupUsage      = "Usage: varlatchd admin backup run [--local-only] [--json] | varlatchd admin backup run --json --verify-remote [--read-credentials-file <file>] | varlatchd admin backup verify-remote [--archive <id>] [--read-credentials-file <file>] [--ask] [--json] | varlatchd admin backup status | varlatchd admin backup restore --in <archive> [--backup-key-file <file>] [--check [--opens] [--json]] | varlatchd admin backup test-bucket [--json]"
 	maintenanceUsage = "Usage: varlatchd admin maintenance begin --ttl <duration> | varlatchd admin maintenance end <lease id> | varlatchd admin maintenance status"
 )
 
 type backupRunOpts struct {
 	asJSON              bool
+	localOnly           bool
 	verifyRemote        bool
 	readCredentialsFile string
 }
@@ -89,6 +90,11 @@ func backupRunArgs(rest []string) (backupRunOpts, bool) {
 				return o, false
 			}
 			o.asJSON = true
+		case "--local-only":
+			if o.localOnly {
+				return o, false
+			}
+			o.localOnly = true
 		case "--verify-remote":
 			if o.verifyRemote {
 				return o, false
@@ -104,7 +110,7 @@ func backupRunArgs(rest []string) (backupRunOpts, bool) {
 			return o, false
 		}
 	}
-	if o.verifyRemote && !o.asJSON {
+	if o.verifyRemote && (!o.asJSON || o.localOnly) {
 		return o, false
 	}
 	if o.readCredentialsFile != "" && !o.verifyRemote {
@@ -464,7 +470,11 @@ func runBackupCommand(ctx context.Context, env *hostEnv, sub string, rest []stri
 		// Refused before an archive is made: only its remote copy counts.
 		return fail(backups.ErrNoDestination)
 	}
-	res, err := env.backups.Run(ctx)
+	run := env.backups.Run
+	if runOpts.localOnly {
+		run = env.backups.RunLocal
+	}
+	res, err := run(ctx)
 	if runOpts.verifyRemote && err == nil {
 		// --verify-remote: the uploaded copy downloaded back, checked
 		// byte-for-byte against the local archive SHA-256, and verified to

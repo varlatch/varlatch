@@ -112,6 +112,7 @@ type PairSnapshot struct {
 	ArchiveID   string         `json:"archiveId"`
 	SHA256      string         `json:"sha256"`
 	Class       OperationClass `json:"class,omitempty"`
+	Offsite     string         `json:"offsite,omitempty"`
 }
 
 // OperationKind identifies the kind of launcher operation (ADR-0076 Decision 5).
@@ -208,6 +209,10 @@ type Operation struct {
 	BlockedReason       string           `json:"blockedReason,omitempty"`
 	Warning             string           `json:"warning,omitempty"`
 	Interrupted         bool             `json:"interrupted,omitempty"`
+	// Offsite is "waived" when the admin's passkey-approved request
+	// confirmed upgrading without an off-site copy (0.62.0): the launcher
+	// keeps and checks its local offline snapshot only.
+	Offsite string `json:"offsite,omitempty"`
 }
 
 // CompletedOperation records the outcome of the most recent operation.
@@ -231,6 +236,8 @@ type CompletedOperation struct {
 	SnapshotPath      string         `json:"snapshotPath,omitempty"`
 	StartedAt         string         `json:"startedAt,omitempty"`
 	FinishedAt        string         `json:"finishedAt"`
+	// Offsite is "waived" for an upgrade without an off-site copy.
+	Offsite string `json:"offsite,omitempty"`
 }
 
 const (
@@ -715,6 +722,7 @@ func summarizeRecord(rec *Record, rerr *recordError) *launcherchan.RecordSummary
 				SHA256:      rec.PreviousSnapshot.SHA256,
 				Path:        snapshotRelPath(rec.PreviousSnapshot.OperationID),
 				Class:       string(rec.PreviousSnapshot.Class),
+				Offsite:     rec.PreviousSnapshot.Offsite,
 			}
 		}
 		s.Undone = rec.Undone

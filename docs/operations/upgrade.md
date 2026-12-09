@@ -634,9 +634,10 @@ Before a managed upgrade can run:
   A symlink may point from one read-only mount to another, but no path on the
   way (a parent directory, a link, a link's target) may be on either writable
   volume. Both must be regular files. The mounts checked are always
-  `/etc/varlatch` and `/keys`, wherever `root_kek_file` points. Hosted-only and
-  upload-only destinations cannot be verified offline and stay on the guided
-  upgrade path.
+  `/etc/varlatch` and `/keys`, wherever `root_kek_file` points. With no
+  destination, or a hosted-only or upload-only one, the upgrade can go ahead once you
+  confirm upgrading without an off-site copy (see
+  [Upgrading without an off-site copy](#upgrading-without-an-off-site-copy)).
 - **Custody Attestations:** both `root-kek` and `backup-key` must be attested
   (`docker exec <container> varlatchd admin custody attest --key <root-kek|backup-key> --method <copy|passphrase-escrow|shamir-split>`).
 - **Free space:** about twice the database plus 64 MiB on `/var/lib/varlatch`,
@@ -645,7 +646,7 @@ Before a managed upgrade can run:
   rotation, or active launcher operation.
 
 **From the Release tab:** open **Installation settings**, then **Release**.
-When every pre-flight line passes (including the `launcher` line), click
+When pre-flight shows no failures, click
 **Upgrade to `<version>`**, confirm, and approve with a trusted passkey (user
 verification).
 
@@ -671,7 +672,8 @@ allow prereleases, set `VARLATCH_RELEASES_PRERELEASE=1` on the container.
      `minimumLauncher`, and schema gates.
    - `verified`: the launcher runs a pre-flight backup to your off-host
      destination while Varlatch still serves, so a broken destination fails
-     with no downtime.
+     with no downtime. Without an off-site copy, it checks the destination's
+     configuration and the custody attestations and skips the remote backup.
    - `awaiting-approval` (irreversible steps only): pauses before stopping for
      a second passkey approval.
 2. **Downtime (server stopped):**
@@ -681,7 +683,9 @@ allow prereleases, set `VARLATCH_RELEASES_PRERELEASE=1` on the container.
      snapshot (`admin backup run --json --verify-remote`), copies it into
      `/var/lib/varlatch-runtime/snapshots/<operation-id>/snapshot.vltbak`,
      verifies that the remote read-back is byte-equal to the local copy, and
-     checks it with `admin backup restore --check`.
+     checks it with `admin backup restore --check`. Without an off-site copy,
+     the snapshot is taken, kept and checked the same way, with no remote
+     read-back.
    - `backed-up`, `copied`, `kept`, `swap-intent`, `swapped`: copies the
      database, migrates the copy with the target binary, sets aside the
      original, and swaps the active database into place.
@@ -712,6 +716,85 @@ remote upload, and byte-equal read-back run while `varlatchd` is stopped,
 expect about a minute (or longer for a large database or slow bucket). During
 that window, `/readyz` fails and CLI commands, Brokers, and syncs fail or wait;
 webhooks and syncs catch up afterwards.
+
+### Upgrading without an off-site copy
+
+A managed upgrade normally backs up off the host first. When there is no
+off-site destination it can use, the pre-flight's backup line warns instead
+of failing, and names why:
+
+- no `backup_destinations_file` is configured;
+- the destination is hosted-only, so its copy cannot be read back during the
+  upgrade; or
+- the destination is upload-only (`"uploadOnly": true`), so its write key
+  cannot read the copy back.
+
+You can then upgrade without an off-site copy, after confirming it. Varlatch
+keeps a backup on this server and goes back on its own if the new release
+does not come up. If this server's disk fails during the upgrade, there is
+no copy elsewhere.
+
+What stays the same:
+
+- The launcher still takes the offline snapshot into
+  `/var/lib/varlatch-runtime/snapshots/<operation-id>/snapshot.vltbak` while
+  Varlatch is stopped, and checks it with `admin backup restore --check`.
+- It still undoes the upgrade on its own when the new release does not come
+  up, and recovers the same way after a crash.
+- Custody Attestations, free space and every other pre-flight line must still
+  pass.
+- An irreversible upgrade still needs `VARLATCH_RELEASES_ACCEPT` and the
+  second passkey approval. That approval says there is no off-site copy.
+
+What is skipped: the pre-flight remote backup, the upload, and the remote
+read-back. The launcher passes `--local-only` to the offline snapshot command.
+
+A destination file that is misplaced (on the data or runtime volume) or
+unreadable is a mistake to correct: it fails the backup line and is never
+waived.
+
+**From the Release tab:** click **Upgrade to `<version>`**. The dialog shows
+the warning and asks you to type `no off-site copy` before the passkey step.
+The phrase is the same for every installation.
+
+**From the CLI:**
+
+```sh
+varlatch upgrade --remote --without-offsite-backup           # prints the warning, asks for the phrase
+varlatch upgrade --remote --without-offsite-backup 0.62.0
+varlatch upgrade --remote --without-offsite-backup --yes     # scripts: no prompt
+```
+
+Without a terminal, `--without-offsite-backup` needs `--yes`, and `--json`
+needs `--yes` too. The flag goes with an upgrade only: not with `--rollback`,
+and not with `--from-dir`.
+
+The confirmation is part of the passkey approval: an approval given for an
+upgrade with an off-site copy cannot file one without, and the other way
+round. varlatchd accepts the confirmation only while there is no off-site
+destination it can use; when there is one, the request is refused
+(`offsite-usable`). Without the confirmation, such an upgrade is refused
+(`offsite-confirmation-required`). The launcher checks eligibility during
+pre-flight and rechecks the waiver immediately before stopping, after any
+second approval. A mismatch caught by either check refuses the upgrade while
+Varlatch is still serving. If eligibility changes later and the offline
+check catches it, the launcher aborts before the swap and starts the current
+release again.
+
+The waiver is recorded: the operation and its history in `launcher status`
+show `off-site: waived`, the launcher logs a warning once for the operation,
+the `installation.upgrade_requested` audit event carries
+`withoutOffsiteBackup: true`, and `installation.upgraded` (`source: launcher`)
+carries `offsite: "waived"`.
+
+The waiver requires a 0.62.0 or later launcher and a serving `varlatchd`
+that supports the waiver request and `admin backup run --local-only`
+(also 0.62.0 or later). A managed container continues to serve the release recorded on its
+runtime volume when you replace the image. If that recorded release is
+older, first use the usual managed upgrade path to reach 0.62.0 or later.
+That first upgrade requires a usable off-site destination that supports
+read-back. After a waived upgrade, keep the launcher on 0.62.0 or later so
+it can read the operation record.
 
 ### Bounded versus irreversible steps
 

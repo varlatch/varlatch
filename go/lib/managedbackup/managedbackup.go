@@ -368,3 +368,20 @@ func IsLocationError(err error) bool {
 	var le *LocationError
 	return errors.As(err, &le)
 }
+
+// OffsiteWarning is what an admin reads before confirming a managed upgrade
+// without an off-site copy (the Release tab, varlatch upgrade --remote
+// --without-offsite-backup, and the pre-flight's backup line): what is still
+// protected, and what is not.
+const OffsiteWarning = "Varlatch keeps a backup on this server and goes back on its own if the new release does not come up. If this server's disk fails during the upgrade, there is no copy elsewhere."
+
+// ConfirmPhrase is what the admin types to confirm an upgrade without an
+// off-site copy. The installation has no name of its own, so the phrase is
+// fixed, and the same in the web app and the CLI.
+const ConfirmPhrase = "no off-site copy"
+
+// Confirmed reports whether typed is the confirmation phrase, ignoring case
+// and surrounding spaces.
+func Confirmed(typed string) bool {
+	return strings.EqualFold(strings.TrimSpace(typed), ConfirmPhrase)
+}

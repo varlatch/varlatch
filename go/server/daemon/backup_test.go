@@ -367,7 +367,6 @@ func TestBackupVerifyRemoteCommand(t *testing.T) {
 
 	in := newInstall(t, "backup_key_file = "+bek+"\nbackup_interval = off\nbackup_destinations_file = "+destFile+"\nbackup_destination = offsite\n")
 	r := start(t, in)
-	defer r.stop(t)
 
 	noLeak := func(where, out, errOut string) {
 		t.Helper()
@@ -384,6 +383,7 @@ func TestBackupVerifyRemoteCommand(t *testing.T) {
 		{"backup", "verify-remote", "--unknown"},
 		{"backup", "run", "--json", "--read-credentials-file", readFile},
 		{"backup", "run", "--verify-remote"},
+		{"backup", "run", "--json", "--local-only", "--verify-remote"},
 		{"backup", "_key-access"},
 	} {
 		if code, _, errOut := runAdmin(t, append(args, "--config", in.conf)...); code != 64 || !strings.Contains(errOut, "Usage: varlatchd admin backup") {
@@ -628,6 +628,27 @@ func TestBackupVerifyRemoteCommand(t *testing.T) {
 	code, out, errOut = runAdmin(t, "backup", "verify-remote", "--ask", "--archive", runRes.ArchiveID, "--config", in.conf)
 	if code != ExitFailure || len(prompts) != 0 || !strings.Contains(errOut, `delivered to the destination "elsewhere"`) || !strings.Contains(errOut, `"offsite"`) {
 		t.Fatalf("another destination: %d %q %q prompts=%q", code, out, errOut, prompts)
+	}
+
+	r.stop(t)
+	fake.mu.Lock()
+	objectsBefore := len(fake.objects)
+	fake.mu.Unlock()
+	code, out, errOut = runAdmin(t, "backup", "run", "--json", "--local-only", "--config", in.conf)
+	noLeak("offline local-only backup run", out, errOut)
+	var local backups.Result
+	if code != ExitOK || json.Unmarshal([]byte(out), &local) != nil || local.Delivery != nil || local.Path == "" {
+		t.Fatalf("offline local-only backup run: %d %q %q", code, out, errOut)
+	}
+	code, out, errOut = runAdmin(t, "backup", "restore", "--in", local.Path, "--check", "--config", in.conf)
+	if code != ExitOK {
+		t.Fatalf("offline local-only restore check: %d %q %q", code, out, errOut)
+	}
+	fake.mu.Lock()
+	objectsAfter := len(fake.objects)
+	fake.mu.Unlock()
+	if objectsAfter != objectsBefore {
+		t.Fatalf("offline local-only backup changed the remote object count from %d to %d", objectsBefore, objectsAfter)
 	}
 }
 

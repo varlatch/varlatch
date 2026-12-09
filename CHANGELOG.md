@@ -7,6 +7,13 @@ fixes.
 
 ## Unreleased
 
+### API compatibility
+
+- `GET /v1/installation/release` can now return `warn` as a preflight item
+  status when an upgrade can proceed after explicit confirmation. Update
+  clients that validate this enum to accept `warn` and distinguish it from
+  a failed check.
+
 ### Self-hosting
 
 - Managed container upgrades now accept a `backup_destinations_file` on the
@@ -21,6 +28,20 @@ fixes.
   absolute paths, as regular files, and reached through no path on either
   writable volume. The
   launcher change needs the 0.62.0 image; recreate the container with it.
+- A managed container with no usable off-site backup destination (none,
+  hosted-only or upload-only) can now upgrade without an off-site copy, once
+  an Installation Admin confirms it. In the Release tab the backup line warns
+  instead of failing, and the upgrade dialog asks you to type
+  `no off-site copy` before the passkey step. From the CLI, run
+  `varlatch upgrade --remote --without-offsite-backup` (`--yes` for
+  scripts). The launcher still takes and checks its offline snapshot on the
+  server and still undoes a failed upgrade on its own; only the off-site
+  upload and read-back are skipped. The confirmation is bound to the passkey
+  approval, varlatchd accepts it only when the off-site check really fails,
+  and the launcher checks again before stopping Varlatch. The waiver shows in
+  `launcher status` and in the `installation.upgraded` audit event
+  (`offsite: "waived"`). Needs the 0.62.0 image. See
+  [Upgrading without an off-site copy](docs/operations/upgrade.md#upgrading-without-an-off-site-copy).
 
 ## 0.61.0 (2026-12-09)
 

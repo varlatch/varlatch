@@ -3895,6 +3895,7 @@ const (
 	UpgradePreflightLineStatusFail    UpgradePreflightLineStatus = "fail"
 	UpgradePreflightLineStatusPass    UpgradePreflightLineStatus = "pass"
 	UpgradePreflightLineStatusUnknown UpgradePreflightLineStatus = "unknown"
+	UpgradePreflightLineStatusWarn    UpgradePreflightLineStatus = "warn"
 )
 
 // Valid indicates whether the value is a known member of the UpgradePreflightLineStatus enum.
@@ -3905,6 +3906,8 @@ func (e UpgradePreflightLineStatus) Valid() bool {
 	case UpgradePreflightLineStatusPass:
 		return true
 	case UpgradePreflightLineStatusUnknown:
+		return true
+	case UpgradePreflightLineStatusWarn:
 		return true
 	default:
 		return false
@@ -8047,7 +8050,9 @@ type UpgradePreflightLine struct {
 	Id UpgradePreflightLineId `json:"id"`
 
 	// Remedy What to do; null when the line passes.
-	Remedy nullable.Nullable[string]  `json:"remedy"`
+	Remedy nullable.Nullable[string] `json:"remedy"`
+
+	// Status warn is only the backup line of a managed container without a usable off-site destination: the upgrade can go ahead without an off-site copy once the admin confirms it (withoutOffsiteBackup).
 	Status UpgradePreflightLineStatus `json:"status"`
 	Title  string                     `json:"title"`
 }
@@ -8055,7 +8060,7 @@ type UpgradePreflightLine struct {
 // UpgradePreflightLineId The line, in the order the tab shows them. helper (the host helper, ADR-0065 phase 2) is only on a systemd host; launcher (ADR-0076) is only in a managed container.
 type UpgradePreflightLineId string
 
-// UpgradePreflightLineStatus defines model for UpgradePreflightLine.Status.
+// UpgradePreflightLineStatus warn is only the backup line of a managed container without a usable off-site destination: the upgrade can go ahead without an off-site copy once the admin confirms it (withoutOffsiteBackup).
 type UpgradePreflightLineStatus string
 
 // UpgradeRequestState An upgrade request from the web app and what the host did with it (ADR-0065). Display state, written by varlatchd and by the host helper through it; root's upgrade journal says whether an upgrade it ran is done or undone. A record that cannot be read is named in unreadable, never an error.
@@ -8104,6 +8109,9 @@ type UpgradeRequestState struct {
 		// RequestedBy The Installation Admin's identity id
 		RequestedBy nullable.Nullable[string] `json:"requestedBy"`
 		Version     string                    `json:"version"`
+
+		// WithoutOffsiteBackup Present and true when the admin confirmed upgrading without an off-site copy
+		WithoutOffsiteBackup *bool `json:"withoutOffsiteBackup,omitempty"`
 	}] `json:"request"`
 
 	// SnapshotArchiveId Pre-upgrade snapshot archive id associated with a launcher operation or rollback refusal
@@ -8474,6 +8482,9 @@ type RequestInstallationUpgradeJSONBody struct {
 
 	// Version The release to upgrade to (required for upgrade; optional for rollback)
 	Version *string `json:"version,omitempty"`
+
+	// WithoutOffsiteBackup Container managed mode, upgrade only: the admin confirmed upgrading without an off-site copy. Accepted only when the pre-flight's backup line warns (no usable off-site destination: none, hosted-only or upload-only), and refused (STATE_CHANGED, details.reason offsite-usable) when the destination is usable; without it, such an upgrade is STATE_CHANGED with details.reason offsite-confirmation-required. The passkey approval is bound to the flag. The launcher still takes and checks its local offline snapshot and still undoes the upgrade on its own when the new release does not come up.
+	WithoutOffsiteBackup *bool `json:"withoutOffsiteBackup,omitempty"`
 }
 
 // RequestInstallationUpgradeParams defines parameters for RequestInstallationUpgrade.

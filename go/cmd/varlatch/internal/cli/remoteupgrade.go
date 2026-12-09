@@ -22,6 +22,7 @@ import (
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/jsval"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
+	"github.com/varlatch/varlatch/go/lib/managedbackup"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 )
@@ -56,6 +57,10 @@ var (
 	}
 )
 
+// remoteUpgradeIsTerminal is isTerminal; the tests replace it to answer the
+// typed confirmation.
+var remoteUpgradeIsTerminal = isTerminal
+
 type remoteUpgradeOptions struct {
 	Version   string
 	Rollback  bool
@@ -63,6 +68,12 @@ type remoteUpgradeOptions struct {
 	Server    string
 	RequestID string
 	JSON      bool
+
+	// WithoutOffsiteBackup asks the launcher to upgrade with only its local
+	// snapshot, when no off-site destination can be used (confirmed by the
+	// typed phrase on a terminal, or --yes).
+	WithoutOffsiteBackup bool
+	Yes                  bool
 }
 
 func (r *Run) remoteUpgradeServer(flag string) (string, error) {
@@ -104,8 +115,20 @@ func (r *Run) upgradeRemote(opts remoteUpgradeOptions) error {
 	if opts.Rollback && opts.FromDir != "" {
 		return UsageErrorWithUsage("varlatch upgrade --remote: --from-dir cannot be used with --rollback", "\n"+upgradeUsage)
 	}
+	if opts.WithoutOffsiteBackup && opts.Rollback {
+		return UsageErrorWithUsage("varlatch upgrade --remote: --without-offsite-backup goes with an upgrade, not --rollback", "\n"+upgradeUsage)
+	}
+	if opts.WithoutOffsiteBackup && opts.FromDir != "" {
+		return UsageErrorWithUsage("varlatch upgrade --remote: --without-offsite-backup cannot be used with --from-dir yet", "\n"+upgradeUsage)
+	}
 	if opts.Version != "" && !release.ValidVersion(opts.Version) {
 		return UsageErrorWithUsage("varlatch upgrade --remote: "+shownArgument(opts.Version)+" is not a release version", "\n"+upgradeUsage)
+	}
+	if opts.WithoutOffsiteBackup && !opts.Yes && opts.JSON {
+		return UsageErrorWithUsage("varlatch upgrade --remote --without-offsite-backup --json: pass --yes, as --json asks nothing", "\n"+upgradeUsage)
+	}
+	if opts.WithoutOffsiteBackup && !opts.Yes && !remoteUpgradeIsTerminal(r.Stdin) {
+		return Fail("varlatch upgrade --remote --without-offsite-backup: not a terminal: pass --yes to upgrade without an off-site copy and without a prompt. Nothing was changed.", ExitFailure)
 	}
 	reqID := opts.RequestID
 	if reqID != "" {
@@ -238,12 +261,21 @@ func (r *Run) upgradeRemote(opts remoteUpgradeOptions) error {
 			}
 		}
 
+		if opts.WithoutOffsiteBackup {
+			if err := r.confirmWithoutOffsite(rel, targetVersion, opts); err != nil {
+				return err
+			}
+		}
+
 		body := jsjson.Object{
 			{Key: "kind", Value: kind},
 			{Key: "requestId", Value: reqID},
 		}
 		if kind == upgraderequest.KindUpgrade {
 			body = append(body, jsjson.Member{Key: "version", Value: targetVersion})
+		}
+		if opts.WithoutOffsiteBackup {
+			body = append(body, jsjson.Member{Key: "withoutOffsiteBackup", Value: true})
 		}
 
 		filed, err = api.RequestInstallationUpgrade(ctx, body)
@@ -371,7 +403,11 @@ func (r *Run) waitRemoteUpgrade(ctx context.Context, poller, confirmer *apiclien
 			return nil
 		}
 		if !asJSON {
-			_ = r.println("Pre-flight backup succeeded. This upgrade is irreversible and requires a second passkey approval before stopping Varlatch.")
+			if remoteUpgradeWaived(stateVal) {
+				_ = r.println(waivedApprovalProgress + ".")
+			} else {
+				_ = r.println("Pre-flight backup succeeded. This upgrade is irreversible and requires a second passkey approval before stopping Varlatch.")
+			}
 			_ = r.println("Going back means restoring the backup taken during this upgrade; every change after it would be lost.")
 			if opID != "" {
 				_ = r.println("  Operation: " + Printable(opID))
@@ -542,10 +578,19 @@ func isTerminalUpgradeState(state string) bool {
 
 func describeRemoteProgress(st any) string {
 	lp := strField(st, "launcherPhase")
+	state := strField(st, "state")
+	if remoteUpgradeWaived(st) {
+		switch {
+		case lp == "verified" || lp == "" && state == "backing-up":
+			return "Phase: release checks passed; no off-site copy; local snapshot after stop"
+		case lp == "awaiting-approval" || lp == "" && state == "awaiting-approval":
+			return "Phase: " + waivedApprovalProgress
+		}
+	}
 	if lp != "" {
 		return "Phase: " + launcherPhaseLabel(lp)
 	}
-	switch strField(st, "state") {
+	switch state {
 	case "waiting":
 		return "Waiting for launcher to claim request..."
 	case "taken":
@@ -563,6 +608,13 @@ func describeRemoteProgress(st any) string {
 	default:
 		return ""
 	}
+}
+
+const waivedApprovalProgress = "Pre-flight checks passed; awaiting second passkey approval (no off-site copy; local snapshot after stop)"
+
+func remoteUpgradeWaived(st any) bool {
+	req, _ := jsval.Get(st, "request")
+	return boolField(req, "withoutOffsiteBackup")
 }
 
 func launcherPhaseLabel(phase string) string {
@@ -900,6 +952,51 @@ func isRegularFile(path string) bool {
 func imageDigestHint(img string) string {
 	if _, after, ok := strings.Cut(img, "@"); ok && after != "" {
 		return after
+	}
+	return ""
+}
+
+// confirmWithoutOffsite prints the no-off-site warning (the Release tab's
+// text) and, on a terminal without --yes, asks for the typed phrase. varlatchd
+// accepts the flag only when its pre-flight finds no usable off-site
+// destination, and the launcher checks again before stopping Varlatch.
+func (r *Run) confirmWithoutOffsite(rel any, targetVersion string, opts remoteUpgradeOptions) error {
+	// The warning goes to stderr, so --json output stays one document.
+	if err := r.warn("No off-site copy. " + managedbackup.OffsiteWarning); err != nil {
+		return err
+	}
+	if reason := offsiteWarningReason(rel); reason != "" {
+		if err := r.warn("Why: " + Printable(reason)); err != nil {
+			return err
+		}
+	}
+	if opts.Yes {
+		return nil
+	}
+	typed, err := newTerminalPrompter(r).text(`Type "`+managedbackup.ConfirmPhrase+`" to upgrade to `+targetVersion+` without an off-site copy`, "")
+	if err != nil {
+		return err
+	}
+	if !managedbackup.Confirmed(typed) {
+		return Fail("varlatch upgrade --remote --without-offsite-backup: the confirmation did not match. Nothing was changed.", ExitFailure)
+	}
+	return nil
+}
+
+// offsiteWarningReason is the first sentence of the pre-flight's backup line
+// when it warns that no off-site destination can be used.
+func offsiteWarningReason(rel any) string {
+	lines, _ := jsval.Get(rel, "preflight")
+	list, _ := lines.([]any)
+	for _, l := range list {
+		if strField(l, "id") != "backup" || strField(l, "status") != "warn" {
+			continue
+		}
+		detail := strField(l, "detail")
+		if i := strings.Index(detail, ". "); i >= 0 {
+			return detail[:i+1]
+		}
+		return detail
 	}
 	return ""
 }

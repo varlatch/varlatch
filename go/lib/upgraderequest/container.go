@@ -131,6 +131,12 @@ type ContainerRequest struct {
 	RequestedBy string `json:"requestedBy"`
 	RequestedAt string `json:"requestedAt"`
 	ExpiresAt   string `json:"expiresAt"`
+	// WithoutOffsiteBackup is the admin's passkey-approved confirmation to
+	// upgrade with only the launcher's local snapshot, because no off-site
+	// destination can be used (0.62.0). Written only when true: a launcher
+	// before 0.62.0 parses strictly and refuses a request that carries it,
+	// which fails closed.
+	WithoutOffsiteBackup bool `json:"withoutOffsiteBackup,omitempty"`
 }
 
 // NewContainerUpgradeRequest builds a container upgrade request expiring after
@@ -195,6 +201,9 @@ func (r ContainerRequest) Check() error {
 	case KindRollback:
 		if r.StagingID != "" {
 			return errors.New("container upgrade request: rollback request must not set stagingId")
+		}
+		if r.WithoutOffsiteBackup {
+			return errors.New("container upgrade request: a rollback takes no withoutOffsiteBackup")
 		}
 		if r.Version != "" && !release.ValidVersion(r.Version) {
 			return fmt.Errorf("container upgrade request: invalid rollback version %q", r.Version)

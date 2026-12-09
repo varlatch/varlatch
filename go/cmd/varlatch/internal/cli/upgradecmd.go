@@ -33,6 +33,7 @@ const upgradeUsage = `Usage:
   varlatch upgrade --rollback [--yes] [--accept-data-loss] [--config <file>]
   varlatch upgrade --enable-web | --disable-web | --from-request | --recover [--config <file>]
   varlatch upgrade --remote [--from-dir <dir>] [<version>] [--rollback] [--server <url>] [--json]
+  varlatch upgrade --remote --without-offsite-backup [--yes] [<version>] [--server <url>] [--json]
                (a Go installation's upgrade, on its host, as root: downloads the release's varlatch, varlatchd and
                 release.json, checks that SHA256SUMS is signed by the release workflow of varlatch/varlatch for that
                 version, takes an encrypted snapshot kept 30 days, updates a copy of the database, swaps the binaries
@@ -48,8 +49,10 @@ const upgradeUsage = `Usage:
                 the host and runs as varlatch upgrade does (--disable-web removes them); --from-request is what they
                 run, and --recover, at boot, finishes or undoes an interrupted upgrade and nothing else. --remote
                 requests an upgrade or fast-path --rollback on a launcher-managed container installation from any
-                signed-in machine, prints the passkey approval link, and waits for the result. A Compose
-                installation's upgrade is varlatch-ts upgrade)`
+                signed-in machine, prints the passkey approval link, and waits for the result. When no off-site
+                backup destination can be used, --without-offsite-backup upgrades with only the snapshot the
+                launcher keeps on the server, after you type "no off-site copy" (--yes without a prompt).
+                A Compose installation's upgrade is varlatch-ts upgrade)`
 
 // UpgradeHelp is upgradeUsage, for the transcripts' accepted difference.
 const UpgradeHelp = upgradeUsage
@@ -86,7 +89,7 @@ func upgradeCommand(r *Run) (bool, error) {
 func (r *Run) upgrade() error {
 	parsed, err := strictOptions("upgrade", r.Args, OptionSpec{
 		Values:      []string{"--config", "--repo", "--server", "--request-id", "--from-dir"},
-		Booleans:    []string{"--check", "--json", "--yes", "--prerelease", "--accept-not-rollback-safe", "--end-rollback-window", "--rollback", "--accept-data-loss", "--enable-web", "--disable-web", "--from-request", "--recover", "--remote"},
+		Booleans:    []string{"--check", "--json", "--yes", "--prerelease", "--accept-not-rollback-safe", "--end-rollback-window", "--rollback", "--accept-data-loss", "--enable-web", "--disable-web", "--from-request", "--recover", "--remote", "--without-offsite-backup"},
 		Positionals: 1,
 	}, upgradeUsage)
 	if err != nil {
@@ -96,11 +99,18 @@ func (r *Run) upgrade() error {
 	serverFlag, hasServer := parsed.Value("--server")
 	reqIDFlag, hasReqID := parsed.Value("--request-id")
 	fromDirFlag, hasFromDir := parsed.Value("--from-dir")
+	withoutOffsite := parsed.Has("--without-offsite-backup")
 	if !remote && (hasServer || hasReqID || hasFromDir) {
 		return UsageErrorWithUsage("varlatch upgrade: --server, --request-id, and --from-dir go with --remote", "\n"+upgradeUsage)
 	}
+	if !remote && withoutOffsite {
+		return UsageErrorWithUsage("varlatch upgrade: --without-offsite-backup goes with --remote (a host upgrade always backs up off the host)", "\n"+upgradeUsage)
+	}
 	if remote {
-		for _, opt := range []string{"--check", "--prerelease", "--yes", "--accept-not-rollback-safe", "--end-rollback-window", "--accept-data-loss", "--enable-web", "--disable-web", "--from-request", "--recover"} {
+		if parsed.Has("--yes") && !withoutOffsite {
+			return UsageErrorWithUsage("varlatch upgrade --remote: --yes goes with --without-offsite-backup", "\n"+upgradeUsage)
+		}
+		for _, opt := range []string{"--check", "--prerelease", "--accept-not-rollback-safe", "--end-rollback-window", "--accept-data-loss", "--enable-web", "--disable-web", "--from-request", "--recover"} {
 			if parsed.Has(opt) {
 				return UsageErrorWithUsage("varlatch upgrade --remote: "+opt+" is a host upgrade option and cannot be used with --remote", "\n"+upgradeUsage)
 			}
@@ -122,6 +132,9 @@ func (r *Run) upgrade() error {
 			Server:    serverFlag,
 			RequestID: reqIDFlag,
 			JSON:      parsed.Has("--json"),
+
+			WithoutOffsiteBackup: withoutOffsite,
+			Yes:                  parsed.Has("--yes"),
 		})
 	}
 	repo, given := parsed.Value("--repo")

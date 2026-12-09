@@ -704,3 +704,133 @@ describe("container launcher Release tab states (ADR-0076)", () => {
     expect(all("web-upgrade-button")).toHaveLength(0);
   });
 });
+
+describe("managed upgrade without an off-site copy (0.62.0)", () => {
+  const warnLines = (): Line[] =>
+    MANAGED_IDS.map((id) =>
+      id === "backup"
+        ? {
+            id,
+            status: "warn" as const,
+            title: "Off-site backup: a destination, and a delivery in the last 24 hours",
+            detail:
+              "No off-site backup destination is configured (backup_destination). The upgrade can go ahead without an off-site copy once you confirm it. Varlatch keeps a backup on this server and goes back on its own if the new release does not come up. If this server's disk fails during the upgrade, there is no copy elsewhere.",
+            remedy: "To keep an off-site copy, configure an S3-compatible destination",
+          }
+        : pass(id),
+    );
+  const type = async (id: string, value: string) => act(async () => all(id)[0]!.props.onChange({ target: { value } }));
+  const confirmButton = () => all("web-upgrade-confirm-button")[0]!;
+
+  it("offers the upgrade when only the backup line warns, and shows the line as a warning", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    const r = managedRelease({ lines: warnLines() });
+    expect(oneClickVersion(r)).toBe("0.52.0");
+    await showTab(r);
+    expect(all("preflight-backup")[0]!.props["data-status"]).toBe("warn");
+    expect(all("release-backup-guided")).toHaveLength(0);
+    expect(one("web-upgrade-button")).toBe("Upgrade to 0.52.0");
+    // A warning elsewhere than the backup line, or on a systemd host, offers nothing.
+    expect(oneClickVersion(managedRelease({ lines: MANAGED_IDS.map((id) => (id === "custody" ? { ...pass(id), status: "warn" as const } : pass(id))) }))).toBeNull();
+    expect(oneClickVersion(ready({ lines: IDS.map((id) => (id === "backup" ? { ...pass(id), status: "warn" as const } : pass(id))) }))).toBeNull();
+  });
+
+  it("warns, gates the passkey step on the typed phrase, and files the request with the flag", async () => {
+    const requests: unknown[][] = [];
+    fake.api = {
+      getUpgradeRequest: async () => none,
+      requestUpgrade: async (...args: never[]) => (requests.push(args), state()),
+    };
+    await showTab(managedRelease({ lines: warnLines() }));
+    await click("web-upgrade-button");
+    expect(one("web-upgrade-offsite-warning")).toContain("No off-site copy");
+    expect(one("web-upgrade-offsite-warning")).toContain(
+      "Varlatch keeps a backup on this server and goes back on its own if the new release does not come up. If this server's disk fails during the upgrade, there is no copy elsewhere.",
+    );
+    expect(one("web-upgrade-offsite-warning")).toContain("No off-site backup destination is configured");
+    expect(one("web-upgrade-confirm-steps")).toContain("No copy goes off-site");
+    // The input is labelled and described.
+    const input = all("web-upgrade-offsite-confirm")[0]!;
+    const label = root!.root.findAll((n) => n.type === "label" && n.props.htmlFor === input.props.id);
+    expect(label).toHaveLength(1);
+    expect(input.props["aria-describedby"]).toBeTruthy();
+    // The approve button stays disabled until the phrase is typed.
+    expect(confirmButton().props.disabled).toBe(true);
+    await type("web-upgrade-offsite-confirm", "no off-site");
+    expect(confirmButton().props.disabled).toBe(true);
+    await act(async () => confirmButton().props.onClick());
+    expect(requests).toHaveLength(0);
+    await type("web-upgrade-offsite-confirm", "  No off-site copy ");
+    expect(confirmButton().props.disabled).toBe(false);
+    expect(text(confirmButton())).toContain("without an off-site copy");
+    await click("web-upgrade-confirm-button");
+    await flush();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]![0]).toBe("0.52.0");
+    expect(requests[0]![2]).toEqual({ withoutOffsiteBackup: true });
+  });
+
+  it("carries no flag and asks for no phrase when the off-site destination is usable", async () => {
+    const requests: unknown[][] = [];
+    fake.api = {
+      getUpgradeRequest: async () => none,
+      requestUpgrade: async (...args: never[]) => (requests.push(args), state()),
+    };
+    await showTab(managedRelease());
+    await click("web-upgrade-button");
+    expect(all("web-upgrade-offsite-warning")).toHaveLength(0);
+    expect(all("web-upgrade-offsite-confirm")).toHaveLength(0);
+    expect(confirmButton().props.disabled).toBe(false);
+    await click("web-upgrade-confirm-button");
+    await flush();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]![2]).toEqual({});
+  });
+
+  it("orders the waived irreversible checks, second approval, stop, snapshot and swap", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    await showTab(managedRelease({ lines: warnLines(), rollbackSafe: false, accept: { version: "0.52.0", valid: true, used: false } }));
+    await click("web-upgrade-button");
+    const steps = all("web-upgrade-confirm-steps")[0]!.findAllByType("li").map(text);
+    expect(steps.slice(1, 5)).toEqual([
+      expect.stringContaining("No copy goes off-site"),
+      expect.stringContaining("second passkey approval"),
+      expect.stringMatching(/stops Varlatch, takes an offline snapshot.*checks that it restores/),
+      expect.stringMatching(/After the snapshot passes its restore check.*swaps the release/),
+    ]);
+  });
+
+  it("describes the local snapshot as future work while a waived upgrade awaits approval", async () => {
+    const request = { ...state().request!, withoutOffsiteBackup: true };
+    fake.api = {
+      getUpgradeRequest: async () => state({ request, state: "awaiting-approval", launcherPhase: "awaiting-approval", class: "irreversible" }),
+    };
+    await showTab(managedRelease({ lines: warnLines(), rollbackSafe: false }));
+    const callout = one("web-upgrade-second-approval");
+    expect(callout).toContain("Pre-flight checks passed. No off-site copy.");
+    expect(callout).toContain("After stopping Varlatch, the launcher takes and checks a local snapshot.");
+    expect(callout).not.toContain("Pre-flight backup succeeded");
+    expect(one("web-upgrade-launcher-phase")).toContain("local snapshot after stop");
+  });
+
+  it("a failing backup line still offers nothing", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    const lines = MANAGED_IDS.map((id) =>
+      id === "backup" ? { id, status: "fail" as const, title: "Backup", detail: "backup_destinations_file is inside the data volume.", remedy: "Move it" } : pass(id),
+    );
+    const r = managedRelease({ lines });
+    expect(oneClickVersion(r)).toBeNull();
+    await showTab(r);
+    expect(all("web-upgrade-button")).toHaveLength(0);
+    expect(one("release-backup-guided")).toContain("/keys");
+  });
+
+  it("names the waived step while the launcher works", async () => {
+    fake.api = {
+      getUpgradeRequest: async () =>
+        state({ state: "backing-up", launcherPhase: "verified", request: { ...state().request!, withoutOffsiteBackup: true } }),
+    };
+    await showTab(managedRelease({ lines: warnLines() }));
+    expect(one("web-upgrade-steps")).toContain("no off-site copy");
+  });
+});
