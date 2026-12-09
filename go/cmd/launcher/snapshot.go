@@ -149,7 +149,7 @@ type trustedBackupSnapshotter struct {
 
 func (s *trustedBackupSnapshotter) TakeSnapshot(ctx context.Context, installed *RecordedRelease, floor string, op *Operation, onCopied func() error) (SnapshotResult, error) {
 	if op != nil && op.DevTrigger {
-		return s.takeDevLocalSnapshot(ctx, installed, floor, op, onCopied)
+		return s.takeLocalSnapshot(ctx, installed, floor, op, onCopied, "offline local snapshot verified (dev trigger)", "admin", "backup", "run", "--json")
 	}
 	if op != nil && op.Offsite == launcherchan.OffsiteWaived {
 		return s.takeWaivedLocalSnapshot(ctx, installed, floor, op, onCopied)
@@ -217,78 +217,18 @@ func (s *trustedBackupSnapshotter) TakeSnapshot(ctx context.Context, installed *
 	}, nil
 }
 
-func (s *trustedBackupSnapshotter) takeDevLocalSnapshot(ctx context.Context, installed *RecordedRelease, floor string, op *Operation, onCopied func() error) (SnapshotResult, error) {
-	out, err := s.engine.runVarlatchdAdmin(ctx, installed, floor, defaultBackupTimeout, "admin", "backup", "run", "--json")
+func (s *trustedBackupSnapshotter) takeLocalSnapshot(ctx context.Context, installed *RecordedRelease, floor string, op *Operation, onCopied func() error, note string, args ...string) (SnapshotResult, error) {
+	out, err := s.engine.runVarlatchdAdmin(ctx, installed, floor, defaultBackupTimeout, args...)
 	if err != nil {
 		return SnapshotResult{}, fmt.Errorf("offline admin backup run: %w", err)
 	}
 	var res struct {
 		Path      string `json:"path"`
 		ArchiveID string `json:"archiveId"`
-		CreatedAt string `json:"createdAt"`
-	}
-	if err := json.Unmarshal(out, &res); err != nil || res.Path == "" || res.ArchiveID == "" {
-		return SnapshotResult{}, errors.New("offline admin backup run did not return archive path and archiveId")
-	}
-	keptPath, keptSHA, err := s.copyArchiveToRuntime(res.Path, op.ID)
-	if err != nil {
-		return SnapshotResult{}, err
-	}
-	if onCopied != nil {
-		if err := onCopied(); err != nil {
-			return SnapshotResult{}, err
-		}
-	}
-	if err := s.verifyKeptSnapshot(ctx, installed, floor, keptPath, res.ArchiveID, op.InstallationID); err != nil {
-		return SnapshotResult{}, err
-	}
-	return SnapshotResult{
-		ArchiveID: res.ArchiveID,
-		SHA256:    keptSHA,
-		Note:      "offline local snapshot verified (dev trigger)",
-	}, nil
-}
-
-// takeWaivedLocalSnapshot is step 8 for an upgrade the admin confirmed
-// without an off-site copy: the same offline snapshot, copied into the
-// runtime volume and checked with restore --check, with no remote read-back.
-// The destination is classified again (it must still be one that can be
-// waived) and the custody attestations are still required. With a
-// hosted-only or upload-only destination configured, `admin backup run`
-// still tries its upload; a failed upload is reported but does not stop the
-// upgrade, as the admin waived the off-site copy, and the kept archive is
-// what restore --check verifies.
-func (s *trustedBackupSnapshotter) takeWaivedLocalSnapshot(ctx context.Context, installed *RecordedRelease, floor string, op *Operation, onCopied func() error) (SnapshotResult, error) {
-	bcfg, off, err := classifyManagedOffsite(s.engine.paths, s.engine.confPath)
-	if err != nil {
-		return SnapshotResult{}, err
-	}
-	if err := checkOffsiteWaiver(off, bcfg.Destination, true); err != nil {
-		return SnapshotResult{}, err
-	}
-	cust, err := s.engine.CustodyStatus(ctx, installed, floor)
-	if err != nil {
-		return SnapshotResult{}, fmt.Errorf("checking custody attestations offline: %w", err)
-	}
-	if err := checkCustodyAttestations(cust); err != nil {
-		return SnapshotResult{}, err
-	}
-	out, runErr := s.engine.runVarlatchdAdminKeepOutput(ctx, installed, floor, defaultBackupTimeout, "admin", "backup", "run", "--json")
-	var res struct {
-		Path      string `json:"path"`
-		ArchiveID string `json:"archiveId"`
 		SHA256    string `json:"sha256"`
 	}
 	if err := json.Unmarshal(out, &res); err != nil || res.Path == "" || res.ArchiveID == "" {
-		if runErr != nil {
-			return SnapshotResult{}, fmt.Errorf("offline admin backup run: %w", runErr)
-		}
 		return SnapshotResult{}, errors.New("offline admin backup run did not return archive path and archiveId")
-	}
-	if runErr != nil && off == managedbackup.None {
-		// With no destination there is no upload to fail: any failure is the
-		// local archive's own.
-		return SnapshotResult{}, fmt.Errorf("offline admin backup run: %w", runErr)
 	}
 	keptPath, keptSHA, err := s.copyArchiveToRuntime(res.Path, op.ID)
 	if err != nil {
@@ -305,11 +245,31 @@ func (s *trustedBackupSnapshotter) takeWaivedLocalSnapshot(ctx context.Context, 
 	if err := s.verifyKeptSnapshot(ctx, installed, floor, keptPath, res.ArchiveID, op.InstallationID); err != nil {
 		return SnapshotResult{}, err
 	}
-	note := waivedSnapshotNote
-	if runErr != nil {
-		note += "; its upload to " + bcfg.Destination + " failed and was not needed"
+	return SnapshotResult{
+		ArchiveID: res.ArchiveID,
+		SHA256:    keptSHA,
+		Note:      note,
+	}, nil
+}
+
+// takeWaivedLocalSnapshot rechecks the waiver and custody requirements, then
+// takes and verifies the local archive without an upload.
+func (s *trustedBackupSnapshotter) takeWaivedLocalSnapshot(ctx context.Context, installed *RecordedRelease, floor string, op *Operation, onCopied func() error) (SnapshotResult, error) {
+	bcfg, off, err := classifyManagedOffsite(s.engine.paths, s.engine.confPath)
+	if err != nil {
+		return SnapshotResult{}, err
 	}
-	return SnapshotResult{ArchiveID: res.ArchiveID, SHA256: keptSHA, Note: note}, nil
+	if err := checkOffsiteWaiver(off, bcfg.Destination, true); err != nil {
+		return SnapshotResult{}, err
+	}
+	cust, err := s.engine.CustodyStatus(ctx, installed, floor)
+	if err != nil {
+		return SnapshotResult{}, fmt.Errorf("checking custody attestations offline: %w", err)
+	}
+	if err := checkCustodyAttestations(cust); err != nil {
+		return SnapshotResult{}, err
+	}
+	return s.takeLocalSnapshot(ctx, installed, floor, op, onCopied, waivedSnapshotNote, "admin", "backup", "run", "--json", "--local-only")
 }
 
 // waivedSnapshotNote is the snapshot note of an upgrade without an off-site

@@ -33,6 +33,13 @@ func TestRollbackRefusalMessagePointsToLauncherRestore(t *testing.T) {
 	if strings.Contains(msg, "admin backup restore --in /var/lib/varlatch-runtime/") {
 		t.Fatalf("rollbackRefusalMessage still contains broken runtime-mounted admin backup restore: %q", msg)
 	}
+	localOnly := rollbackRefusalMessage("the previous upgrade was irreversible", &launcherchan.PreviousSnapshotSummary{
+		ArchiveID: "arc_pre_1",
+		Offsite:   launcherchan.OffsiteWaived,
+	})
+	if !strings.Contains(localOnly, "saved this copy on the server only") || strings.Contains(localOnly, "copy delivered") {
+		t.Fatalf("unexpected local-only restore instructions: %q", localOnly)
+	}
 
 	noSnap := rollbackRefusalMessage("no previous release", nil)
 	if !strings.Contains(noSnap, "without /var/lib/varlatch-runtime") || !strings.Contains(noSnap, "admin backup restore --in") {

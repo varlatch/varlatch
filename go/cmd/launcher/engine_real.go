@@ -90,17 +90,6 @@ func (e *realOpEngine) RunDataOp(ctx context.Context, installed *RecordedRelease
 }
 
 func (e *realOpEngine) runVarlatchdAdmin(ctx context.Context, rel *RecordedRelease, floor string, timeout time.Duration, adminArgs ...string) ([]byte, error) {
-	out, err := e.runVarlatchdAdminKeepOutput(ctx, rel, floor, timeout, adminArgs...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// runVarlatchdAdminKeepOutput is runVarlatchdAdmin that also returns stdout
-// when the command exits non-zero (with the error): `admin backup run --json`
-// prints the local archive it made even when its upload fails.
-func (e *realOpEngine) runVarlatchdAdminKeepOutput(ctx context.Context, rel *RecordedRelease, floor string, timeout time.Duration, adminArgs ...string) ([]byte, error) {
 	ver, err := verifyRecordedReleaseByMeta(e.paths, rel, floor, "varlatchd")
 	if err != nil {
 		return nil, fmt.Errorf("verifying varlatchd %s: %w", rel.Version, err)
@@ -122,7 +111,7 @@ func (e *realOpEngine) runVarlatchdAdminKeepOutput(ctx context.Context, rel *Rec
 		if detail == "" {
 			detail = strings.TrimSpace(string(stdout))
 		}
-		return stdout, fmt.Errorf("varlatchd %s exited %d: %s", strings.Join(adminArgs, " "), exitCode, detail)
+		return nil, fmt.Errorf("varlatchd %s exited %d: %s", strings.Join(adminArgs, " "), exitCode, detail)
 	}
 	return stdout, nil
 }

@@ -74,6 +74,9 @@ func TestL3aWaivedUpgradeWithoutDestinationCommits(t *testing.T) {
 	if lo == nil || lo.Outcome != "committed" || lo.Offsite != launcherchan.OffsiteWaived || lo.SnapshotArchiveID == "" {
 		t.Fatalf("last operation: %+v", lo)
 	}
+	if rec.PreviousSnapshot == nil || rec.PreviousSnapshot.Offsite != launcherchan.OffsiteWaived {
+		t.Fatalf("committed release pair lost the waiver: %+v", rec.PreviousSnapshot)
+	}
 	kept := filepath.Join(fx.paths.RuntimeDir, "snapshots", seen[0].ID, "snapshot.vltbak")
 	if b, err := os.ReadFile(kept); err != nil || sha256Hex(b) != lo.SnapshotSHA256 {
 		t.Fatalf("kept snapshot %s: %v (sha %s)", kept, err, lo.SnapshotSHA256)

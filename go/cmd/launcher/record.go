@@ -112,6 +112,7 @@ type PairSnapshot struct {
 	ArchiveID   string         `json:"archiveId"`
 	SHA256      string         `json:"sha256"`
 	Class       OperationClass `json:"class,omitempty"`
+	Offsite     string         `json:"offsite,omitempty"`
 }
 
 // OperationKind identifies the kind of launcher operation (ADR-0076 Decision 5).
@@ -721,6 +722,7 @@ func summarizeRecord(rec *Record, rerr *recordError) *launcherchan.RecordSummary
 				SHA256:      rec.PreviousSnapshot.SHA256,
 				Path:        snapshotRelPath(rec.PreviousSnapshot.OperationID),
 				Class:       string(rec.PreviousSnapshot.Class),
+				Offsite:     rec.PreviousSnapshot.Offsite,
 			}
 		}
 		s.Undone = rec.Undone

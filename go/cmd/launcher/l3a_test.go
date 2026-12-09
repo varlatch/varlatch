@@ -1191,6 +1191,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 )
 
@@ -1202,6 +1203,11 @@ func main() {
 	case os.Args[2] == "custody" && os.Args[3] == "status":
 		fmt.Println("{\"rootKekVersion\":1,\"attestations\":{\"root-kek\":{\"method\":\"copy\"},\"backup-key\":{\"method\":\"copy\"}}}")
 	case os.Args[2] == "backup" && os.Args[3] == "run":
+		if os.Getenv("SNAP_EXPECT_LOCAL_ONLY") == "1" &&
+			(!slices.Contains(os.Args, "--local-only") || slices.Contains(os.Args, "--verify-remote")) {
+			fmt.Fprintln(os.Stderr, "expected a local-only backup run")
+			os.Exit(2)
+		}
 		if code, _ := strconv.Atoi(os.Getenv("SNAP_BACKUP_EXIT")); code != 0 {
 			fmt.Fprintln(os.Stderr, os.Getenv("SNAP_BACKUP_STDERR"))
 			os.Exit(code)
@@ -1321,6 +1327,27 @@ func TestL3aTrustedSnapshotByteEqualAndRestoreCheck(t *testing.T) {
 		_, err := snap.TakeSnapshot(context.Background(), rel, floor, op, nil)
 		if err == nil || !strings.Contains(err.Error(), "byte-equal read-back mismatch") {
 			t.Fatalf("expected byte-equal mismatch error, got: %v", err)
+		}
+	})
+
+	t.Run("waiver_keeps_and_checks_local_snapshot", func(t *testing.T) {
+		snap, rel, floor, op := setupSnapEnv(t, "", "arc-001", "inst-abc", 0, "")
+		if err := os.WriteFile(snap.engine.confPath, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("SNAP_EXPECT_LOCAL_ONLY", "1")
+		op.Offsite = launcherchan.OffsiteWaived
+		res, err := snap.TakeSnapshot(context.Background(), rel, floor, op, nil)
+		if err != nil || res.Note != waivedSnapshotNote || res.SHA256 != archiveSHA {
+			t.Fatalf("waived snapshot: %+v, %v", res, err)
+		}
+		kept, err := os.ReadFile(filepath.Join(snap.engine.paths.RuntimeDir, "snapshots", op.ID, "snapshot.vltbak"))
+		if err != nil || !bytes.Equal(kept, archiveBytes) {
+			t.Fatalf("protected snapshot bytes mismatch: err=%v got=%q", err, kept)
+		}
+		t.Setenv("SNAP_CHECK_INST", "inst-OTHER")
+		if _, err := snap.TakeSnapshot(context.Background(), rel, floor, op, nil); err == nil || !strings.Contains(err.Error(), "inst-OTHER") {
+			t.Fatalf("expected restore check to refuse wrong installation, got: %v", err)
 		}
 	})
 

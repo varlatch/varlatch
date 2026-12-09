@@ -156,7 +156,9 @@ export function UpgradeButton({
       <p className="text-muted">
         {managed
           ? irreversible
-            ? "This upgrade is irreversible: you approve once with a trusted passkey before the pre-flight backup, and a second time after the backup succeeds before Varlatch stops."
+            ? withoutOffsite
+              ? "This upgrade is irreversible. Approve with a trusted passkey now and again after the pre-flight checks pass, before Varlatch stops."
+              : "This upgrade is irreversible: you approve once with a trusted passkey before the pre-flight backup, and a second time after the backup succeeds before Varlatch stops."
             : withoutOffsite
               ? "There is no usable off-site backup destination: the container launcher verifies the release signature, takes an offline snapshot on this server, and upgrades once you confirm going without an off-site copy. You approve with a trusted passkey."
               : "The container launcher verifies the release signature, backs up off-host, takes an offline snapshot, and upgrades. You approve with a trusted passkey."
@@ -200,7 +202,7 @@ export function UpgradeButton({
               )}
               {irreversible && (
                 <li>
-                  After the pre-flight backup succeeds, the launcher pauses before stopping Varlatch and asks for a second passkey approval bound to
+                  {withoutOffsite ? "After the pre-flight checks pass" : "After the pre-flight backup succeeds"}, the launcher pauses before stopping Varlatch and asks for a second passkey approval bound to
                   this operation and its verified binary digests.
                 </li>
               )}

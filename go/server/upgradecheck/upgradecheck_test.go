@@ -430,6 +430,23 @@ func TestManagedContainerIrreversibleAcceptFlow(t *testing.T) {
 		}
 	})
 
+	t.Run("missing backup line refuses the waiver", func(t *testing.T) {
+		in := managedReady()
+		in.Host.Launcher.AcceptVersion = "0.52.0"
+		in.Host.Launcher.AcceptValid = true
+		r := Judge(in)
+		withoutBackup := r.Lines[:0]
+		for _, l := range r.Lines {
+			if l.ID != LineBackup {
+				withoutBackup = append(withoutBackup, l)
+			}
+		}
+		r.Lines = withoutBackup
+		if !r.All() || r.AllWith(true) {
+			t.Fatalf("want waiver refused without a backup line; lines: %+v", r.Lines)
+		}
+	})
+
 	t.Run("misplaced destination files fail and are never waived", func(t *testing.T) {
 		in := managedReady()
 		in.Host.Backups.ManagedDestinationErr = "Backup_destinations_file (/var/lib/varlatch/d.json) is inside the data volume /var/lib/varlatch."

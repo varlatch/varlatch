@@ -38,7 +38,7 @@ func RollbackBinding(installation, from, to, requestID string) auth.Binding {
 }
 
 // ConfirmBinding is the second passkey step-up approval for an irreversible
-// container upgrade after its pre-flight backup has succeeded (ADR-0076
+// container upgrade after its pre-flight checks have passed (ADR-0076
 // Decisions 4 & 6). Bound to the operation id and verified from/to digests so
 // it can only be consumed once for this exact upgrade operation.
 //
@@ -46,7 +46,11 @@ func RollbackBinding(installation, from, to, requestID string) auth.Binding {
 // is bound too, and the title says so: the backup this upgrade can go back to
 // is on this server only.
 func ConfirmBinding(installation, operationID, requestID, from, to, fromDigest, toDigest string, withoutOffsite bool) auth.Binding {
-	title := "Confirm irreversible upgrade from " + from + " to " + to + " (operation " + operationID + "): pre-flight backup succeeded. Going back means restoring the backup taken during this upgrade; every change after it would be lost."
+	preflight := "pre-flight backup succeeded."
+	if withoutOffsite {
+		preflight = "pre-flight checks passed."
+	}
+	title := "Confirm irreversible upgrade from " + from + " to " + to + " (operation " + operationID + "): " + preflight + " Going back means restoring the backup taken during this upgrade; every change after it would be lost."
 	if withoutOffsite {
 		title += " " + noOffsiteSentence
 	}
@@ -661,6 +665,9 @@ func (s *Service) checkContainerUpgradeOffered(ctx context.Context, ls *launcher
 	if !hasLauncher {
 		return stateChanged("not-offered", "The container launcher pre-flight is not ready")
 	}
+	if withoutOffsite && !upgradecheck.OffsiteWaivable(checked) {
+		return stateChanged("not-offered", "An upgrade without an off-site copy requires a backup warning in pre-flight")
+	}
 	return nil
 }
 
@@ -723,8 +730,12 @@ func rollbackRefusalMessage(reason string, snap *launcherchan.PreviousSnapshotSu
 	if sha == "" {
 		sha = "(see snapshot archive manifest)"
 	}
-	return fmt.Sprintf("%s; the launcher never restores a database automatically. To go back, restore the pre-upgrade snapshot archive %s (SHA-256 %s, kept at %s / %s): stop the container, run `docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -v /srv/varlatch/data:/var/lib/varlatch -v /srv/varlatch/keys:/keys:ro -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro -v varlatch-runtime:/var/lib/varlatch-runtime <image> launcher restore %s` (or follow the manual fallback with the copy delivered to your backup destination), start the container, then run `varlatchd admin restore resume` (see %s).",
-		reason, snap.ArchiveID, sha, relPath, absPath, opID, containerRestoreDocURL)
+	fallback := " (or follow the manual fallback with the copy delivered to your backup destination)"
+	if snap.Offsite == launcherchan.OffsiteWaived {
+		fallback = " (the upgrade saved this copy on the server only)"
+	}
+	return fmt.Sprintf("%s; the launcher never restores a database automatically. To go back, restore the pre-upgrade snapshot archive %s (SHA-256 %s, kept at %s / %s): stop the container, run `docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -v /srv/varlatch/data:/var/lib/varlatch -v /srv/varlatch/keys:/keys:ro -v /srv/varlatch/varlatchd.conf:/etc/varlatch/varlatchd.conf:ro -v varlatch-runtime:/var/lib/varlatch-runtime <image> launcher restore %s`%s, start the container, then run `varlatchd admin restore resume` (see %s).",
+		reason, snap.ArchiveID, sha, relPath, absPath, opID, fallback, containerRestoreDocURL)
 }
 
 func (s *Service) checkContainerRollbackOffered(ctx context.Context, req auth.Requester, ls *launcherchan.Status, version, requestID string) (string, error) {

@@ -363,7 +363,7 @@ func (r Report) AllWith(withoutOffsite bool) bool {
 		}
 		ready = ready || l.ID == LineHelper || l.ID == LineLauncher
 	}
-	return ready && r.Target != nil && r.Target.Verified != nil
+	return ready && r.Target != nil && r.Target.Verified != nil && (!withoutOffsite || OffsiteWaivable(r.Lines))
 }
 
 // LinePasses reports whether l lets an upgrade through: it passes, or it is

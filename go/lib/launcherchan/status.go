@@ -71,6 +71,7 @@ type PreviousSnapshotSummary struct {
 	SHA256      string `json:"sha256"`
 	Path        string `json:"path"`
 	Class       string `json:"class,omitempty"`
+	Offsite     string `json:"offsite,omitempty"`
 }
 
 // TrustStatus reports the launcher's Sigstore verification trust root state

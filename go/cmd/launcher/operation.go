@@ -2645,6 +2645,7 @@ func (m *opMachine) heldStartAndCommit(ctx context.Context, rec *Record) (childH
 				ArchiveID:   rec.Operation.SnapshotArchiveID,
 				SHA256:      rec.Operation.SnapshotSHA256,
 				Class:       rec.Operation.Class,
+				Offsite:     rec.Operation.Offsite,
 			}
 		} else {
 			committed.PreviousSnapshot = nil
