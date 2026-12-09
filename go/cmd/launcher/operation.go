@@ -22,6 +22,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/release"
+	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 )
 
 const (
@@ -804,12 +805,58 @@ type StartRollbackRequest struct {
 	Claimed         bool   // true for staged requests from upgrade-request/request.json
 }
 
+// errOpLockBusy is wrapped by acquireExclusiveOpLock when another process
+// (for example a read-only `varlatchd admin doctor` shim) holds operation.lock.
+var errOpLockBusy = errors.New("operation lock busy")
+
+type opLockBusyError struct {
+	lockPath string
+}
+
+func (e *opLockBusyError) Error() string {
+	return fmt.Sprintf("another process holds %s; retry after it finishes", e.lockPath)
+}
+
+func (e *opLockBusyError) Unwrap() error { return errOpLockBusy }
+
+// checkPendingRequest performs a lock-free hostile-path peek at
+// <dataDir>/upgrade-request/request.json and record.json so read-only shims
+// holding shared operation.lock do not collide with empty or already-seen
+// rescans. Returns errNoPendingRequest or errRequestAlreadySeen when nothing
+// new is staged, and nil when a candidate (or unreadable/hostile) request must
+// be re-checked and claimed under the exclusive operation lock.
+func (m *opMachine) checkPendingRequest() error {
+	raw, reqSHA, present, err := readPendingRequestHostile(m.dataDir)
+	if err != nil {
+		// Hostile, unreadable, or nil dataDir: fall through to the locked path
+		// so refusals are validated and recorded under operation.lock.
+		return nil
+	}
+	if !present {
+		return errNoPendingRequest
+	}
+	rec, recErr := readRecord(m.paths.RuntimeDir, m.paths.LauncherVersion)
+	if recErr != nil || rec == nil {
+		return nil
+	}
+	if hasSeenRequest(rec, "", reqSHA) {
+		return errRequestAlreadySeen
+	}
+	if req, perr := upgraderequest.ParseContainerRequest(raw); perr == nil && hasSeenRequest(rec, req.ID, reqSHA) {
+		return errRequestAlreadySeen
+	}
+	return nil
+}
+
 // RunClaimedRequest inspects <dataDir>/upgrade-request/request.json under the
 // exclusive operation lock, claims a fresh request into claims/<id>/, and runs
 // either a bounded forward upgrade or a fast-path rollback (ADR-0076 Decision 6
 // steps 4-11). Returns errNoPendingRequest or errRequestAlreadySeen when there
 // is nothing new to process.
 func (m *opMachine) RunClaimedRequest(ctx context.Context, currentChild childHandle) (childHandle, *Record, error) {
+	if err := m.checkPendingRequest(); err != nil {
+		return currentChild, nil, err
+	}
 	opLock, err := acquireExclusiveOpLock(m.paths.RuntimeDir)
 	if err != nil {
 		return currentChild, nil, fmt.Errorf("taking exclusive operation lock: %w", err)

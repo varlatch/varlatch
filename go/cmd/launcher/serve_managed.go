@@ -365,7 +365,10 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 			}
 		}
 	}
-	var lastUnhashedRefusal string
+	var (
+		lastUnhashedRefusal string
+		lockBusyLogged      bool
+	)
 
 	const finalizationRetryInterval = 5 * time.Second
 	var (
@@ -536,8 +539,13 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 				if finalizationPending {
 					continue
 				}
+				if err := machine.checkPendingRequest(); errors.Is(err, errNoPendingRequest) || errors.Is(err, errRequestAlreadySeen) {
+					lastUnhashedRefusal = ""
+					lockBusyLogged = false
+					continue
+				}
 				stopEOFTimer()
-				nextChild, nextRec, finPending, exitNow, code := handleStagedRequest(paths, machine, child, rec, sigCh, &lastUnhashedRefusal, log, stderr)
+				nextChild, nextRec, finPending, exitNow, code := handleStagedRequest(paths, machine, child, rec, sigCh, &lastUnhashedRefusal, &lockBusyLogged, log, stderr)
 				if exitNow {
 					return code
 				}
@@ -753,7 +761,7 @@ func handleDevOpCall(paths Paths, machine *opMachine, child childHandle, rec *Re
 	return res.child, res.rec, isFinalizationStillPending(machine, res.rec), false, 0
 }
 
-func handleStagedRequest(paths Paths, machine *opMachine, child childHandle, rec *Record, sigCh <-chan os.Signal, lastUnhashedRefusal *string, log *slog.Logger, stderr io.Writer) (childHandle, *Record, bool, bool, int) {
+func handleStagedRequest(paths Paths, machine *opMachine, child childHandle, rec *Record, sigCh <-chan os.Signal, lastUnhashedRefusal *string, lockBusyLogged *bool, log *slog.Logger, stderr io.Writer) (childHandle, *Record, bool, bool, int) {
 	opCtx, cancelOp := context.WithCancel(context.Background())
 	defer cancelOp()
 
@@ -783,8 +791,17 @@ func handleStagedRequest(paths Paths, machine *opMachine, child childHandle, rec
 
 	if errors.Is(res.err, errNoPendingRequest) || errors.Is(res.err, errRequestAlreadySeen) {
 		*lastUnhashedRefusal = ""
+		*lockBusyLogged = false
 		return child, rec, isFinalizationStillPending(machine, rec), false, 0
 	}
+	if errors.Is(res.err, errOpLockBusy) {
+		if !*lockBusyLogged {
+			*lockBusyLogged = true
+			log.Info("deferring staged upgrade request while operation lock is held; will retry", "error", res.err)
+		}
+		return child, rec, isFinalizationStillPending(machine, rec), false, 0
+	}
+	*lockBusyLogged = false
 
 	if gotSig != nil || errors.Is(res.err, errOpInterrupted) {
 		if res.child != nil {
