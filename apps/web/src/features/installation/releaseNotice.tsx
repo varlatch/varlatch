@@ -79,7 +79,7 @@ export function UpdateAvailableLink({ release, className }: { release: Installat
         onBlur={() => setOpen(false)}
         onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
         className={cn(
-          "inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-raised text-accent transition-colors hover:text-accent-strong focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
+          "inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-raised text-warn transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
           className,
         )}
       >
