@@ -446,7 +446,8 @@ func TestContainerUpgradeIrreversibleTwoApprovalsAndRollbackRefusal(t *testing.T
 		"snapshots/op_irr_1/snapshot.vltbak",
 		"stop the container",
 		"docker run",
-		"admin backup restore --in /var/lib/varlatch-runtime/snapshots/op_irr_1/snapshot.vltbak",
+		"-v varlatch-runtime:/var/lib/varlatch-runtime",
+		"launcher restore op_irr_1",
 		"varlatchd admin restore resume",
 	} {
 		if !strings.Contains(err.Error(), want) {
@@ -461,7 +462,7 @@ func TestContainerUpgradeIrreversibleTwoApprovalsAndRollbackRefusal(t *testing.T
 	// Empty Path falls back to snapshots/<operationId>/snapshot.vltbak.
 	w.status.Record.PreviousSnapshot.Path = ""
 	_, errFallback := w.svc.RequestWithKind(w.e.ctx, w.req(), upgraderequest.KindRollback, "", requestID("i"), "")
-	if errFallback == nil || !strings.Contains(errFallback.Error(), "admin backup restore --in /var/lib/varlatch-runtime/snapshots/op_irr_1/snapshot.vltbak") {
+	if errFallback == nil || !strings.Contains(errFallback.Error(), "snapshots/op_irr_1/snapshot.vltbak") || !strings.Contains(errFallback.Error(), "launcher restore op_irr_1") {
 		t.Fatalf("empty-path rollback refusal fallback: %v", errFallback)
 	}
 	if w.events(upgraderequests.RefusedEvent) != 3 {
