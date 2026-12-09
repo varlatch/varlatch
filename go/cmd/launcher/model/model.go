@@ -157,6 +157,7 @@ const (
 	PCReleaseLock    // explicit operation.lock release before returning to PCServing
 
 	// #591 one-off `launcher restore <opID>` states (run with container stopped).
+	PCBootStarting         // post-confirm startup window: read BootTarget under StartSharedLock before child holds varlatchd.lock
 	PCContainerStopped     // container cleanly stopped by operator; neither serving nor locked
 	PCRestoreWriteIntent   // acquired OpLock, verified floor/release/snapshot; writing PhaseRestoring
 	PCRestoreIntentRenamed // PhaseRestoring rename visible on disk, dir fsync pending (crashable!)
@@ -248,6 +249,15 @@ type Options struct {
 	// RestoreDropUndone (#591 removed fix) commits restore without adding the
 	// restored-from release (V2) to record.Undone.
 	RestoreDropUndone bool
+	// RestorePinnedCheckCurrentBeforeRestore (#591 S1 removed fix) checks a
+	// pinned container's seed (op.To) against rec.Current (still the new
+	// release) before running restore recovery at PhaseRestored.
+	RestorePinnedCheckCurrentBeforeRestore bool
+	// StartDropLockBeforeChildDataLock (#591 S2 removed fix) releases
+	// operation.lock after startup durability confirmation before the child
+	// acquires varlatchd.lock, letting a concurrent `launcher restore` race
+	// and rewrite record.current + the database underneath the starting child.
+	StartDropLockBeforeChildDataLock bool
 }
 
 // AcceptOutcome records whether the irreversible operation that consumed
@@ -313,6 +323,8 @@ type State struct {
 	// Volatile launcher / child / lock state (reset on crash or soft restart).
 	PC                     PC
 	OpLock                 bool
+	StartSharedLock        bool // S2: shared operation.lock held from final record read until child holds varlatchd.lock
+	BootTarget             Rel  // S2: release read at startup before child acquires varlatchd.lock
 	RecordConfirmedDurable bool // N1: true once this process confirmed fsync(record)+fsync(dir)
 	Serving                Rel
 	Held                   bool
@@ -441,6 +453,8 @@ func (s *State) clearOpFields() {
 func (s *State) clearVolatile() {
 	s.PC = PCBoot
 	s.OpLock = false
+	s.StartSharedLock = false
+	s.BootTarget = RelNone
 	s.RecordConfirmedDurable = false
 	s.Serving = RelNone
 	s.Held = false
@@ -644,15 +658,15 @@ func Succ(s State, o Options) []Labeled {
 		// starting any child.
 		if !s.OpActive {
 			n := s
-			if relAcceptsDB(s.Current, s.LiveDB, s.LiveWAL) {
-				n.Serving = s.Current
-				n.Held = false
-				n.PC = PCServing
-				add("boot: start current", false, n)
+			n.BootTarget = s.Current
+			if !o.StartDropLockBeforeChildDataLock {
+				n.StartSharedLock = true
+				n.PC = PCBootStarting
+				add("boot(S2): take shared operation.lock + read current -> starting", false, n)
 			} else {
-				n.Serving = RelNone
-				n.PC = PCBlocked
-				add("boot: current cannot open db -> blocked", false, n)
+				n.StartSharedLock = false
+				n.PC = PCBootStarting
+				add("boot(broken S2): drop operation.lock before child data lock -> starting", false, n)
 			}
 			return out
 		}
@@ -695,8 +709,21 @@ func Succ(s State, o Options) []Labeled {
 
 		case PhaseRestored:
 			// #591: Data restore already completed and was durably recorded as
-			// PhaseRestored. Startup recovery finishes forward: verify floor and
-			// restored DB, perform single atomic commit, then open `from`.
+			// PhaseRestored. Startup recovery finishes forward in BOTH managed
+			// and pinned modes: pinned boot checks the image seed against op.To
+			// BEFORE any generic rec.Current check.
+			if o.RestorePinnedCheckCurrentBeforeRestore {
+				// Broken S1 variant: pinned boot with the op.To (V1) seed checks
+				// seed against rec.Current (still V2) before restore recovery,
+				// refusing a valid recovery permanently.
+				nBroken := s
+				nBroken.Serving = RelNone
+				nBroken.Held = false
+				nBroken.OpLock = false
+				nBroken.ExpectedBlockOccurred = false
+				nBroken.PC = PCBlocked
+				add("recover(broken #591 S1): pinned seed(op.To) checked vs rec.Current before restore", false, nBroken)
+			}
 			if s.OpTo < s.Floor || s.RestoreGate || !relAcceptsDB(s.OpTo, s.LiveDB, s.LiveWAL) {
 				nBlock := s
 				nBlock.Serving = RelNone
@@ -723,7 +750,7 @@ func Succ(s State, o Options) []Labeled {
 			n.Unsynced = UnsyncedCommit
 			n.RecordConfirmedDurable = false
 			n.PC = PCCommitRenamed
-			add("recover(#591): finish restored -> commit rename", false, n)
+			add("recover(#591): finish restored (managed or pinned op.To seed) -> commit rename", false, n)
 
 		default:
 			if o.ReSwapInsteadOfPutBack && s.SwapIntent {
@@ -848,6 +875,55 @@ func Succ(s State, o Options) []Labeled {
 				nRace.PC = PCRestoreApplyPartial
 				add("restore(broken #591): race running server without lock", false, nRace)
 			}
+		}
+
+	case PCBootStarting:
+		// S2: The starting launcher holds StartSharedLock (blocking exclusive
+		// `launcher restore`) from its final record read until the child
+		// acquires varlatchd.lock and becomes ready.
+		if !s.StartSharedLock && !s.OpLock && !s.OpActive && s.Current == RelV2 && s.Previous == RelV1 && !s.opSeen(4) && (s.Previous >= s.Floor || o.RestoreIgnoreFloor) {
+			// Only reachable under StartDropLockBeforeChildDataLock: concurrent
+			// `launcher restore` slips into the unlocked post-confirm window
+			// before the child locks varlatchd.lock, restores DBV1, and rewrites
+			// record.current = V1 underneath the starting V2 child.
+			nRace := s
+			nRace.LiveDB = DBV1
+			nRace.LiveWAL = WALNone
+			nRace.RestoreGate = false
+			nRace.RestoreHold = true
+			nRace.Current = RelV1
+			nRace.Previous = RelNone
+			nRace.UndoneV2 = true
+			nRace.RestoredFromV2 = true
+			nRace.markOpSeen(4)
+			add("restore(broken #591 S2): concurrent restore ran in unlocked startup window", true, nRace)
+		}
+		if s.BootTarget != s.Current {
+			// Stale BootTarget spawned onto the restored database!
+			nBad := s
+			nBad.Serving = s.BootTarget
+			nBad.Held = false
+			nBad.StartSharedLock = false
+			nBad.BootTarget = RelNone
+			nBad.PC = PCServing
+			add("boot(broken #591 S2): stale child started on restored DB", false, nBad)
+			return out
+		}
+		if relAcceptsDB(s.BootTarget, s.LiveDB, s.LiveWAL) {
+			n := s
+			n.Serving = s.BootTarget
+			n.Held = false
+			n.StartSharedLock = false
+			n.BootTarget = RelNone
+			n.PC = PCServing
+			add("boot(S2): child holds data lock -> release shared op lock, serving", false, n)
+		} else {
+			n := s
+			n.Serving = RelNone
+			n.StartSharedLock = false
+			n.BootTarget = RelNone
+			n.PC = PCBlocked
+			add("boot: current cannot open db -> blocked", false, n)
 		}
 
 	case PCContainerStopped:

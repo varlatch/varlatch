@@ -146,6 +146,16 @@ func TestCatchesRemovedFixes(t *testing.T) {
 			opts: Options{RestoreDropUndone: true},
 			want: "invariant (#591-restore-undone)",
 		},
+		{
+			name: "#591 S1 pinned boot checks rec.Current before restore recovery at PhaseRestored",
+			opts: Options{RestorePinnedCheckCurrentBeforeRestore: true},
+			want: "unexpected blocked state",
+		},
+		{
+			name: "#591 S2 startup drops shared operation lock before child data lock",
+			opts: Options{StartDropLockBeforeChildDataLock: true},
+			want: "invariant (a) schema-match: serving V2 on live DB=DBV1",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

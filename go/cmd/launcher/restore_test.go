@@ -983,3 +983,674 @@ func TestRestoreCrashRecoveryEveryPhase(t *testing.T) {
 		}
 	})
 }
+
+// TestRestorePinnedRecoveryAtPhaseRestored verifies S1: pinned containers
+// agree on op.To at PhaseRestored, commit and serve with the op.To seed, give
+// consistent single-image/single-action refusal text on mismatch, and refuse
+// with restore-incomplete at PhaseRestoring.
+func TestRestorePinnedRecoveryAtPhaseRestored(t *testing.T) {
+	t.Run("pinned_op_to_seed_commits_and_serves", func(t *testing.T) {
+		fx, dh, eng, opID := setupRestoreUnitFixture(t, BuiltinMinimumFloor)
+		p1 := fx.paths
+		p1.CrashHook = func(pt string) bool { return pt == "restore-restored" }
+		m1 := newOpMachine(p1, p1.ConfPath, "0.60.0", dh, eng, nil, nil, nil, newLogger(io.Discard))
+		if _, _, err := m1.RunRestore(context.Background(), opID); !errors.Is(err, errSimulatedCrash) {
+			t.Fatalf("expected errSimulatedCrash at restore-restored, got %v", err)
+		}
+
+		// Switch config to pinned mode; fx.paths.SeedDir is 0.60.0 (op.To).
+		if err := os.WriteFile(fx.paths.ConfPath, []byte("releases = pinned\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+
+		dec := evaluateStart(fx.paths, fx.paths.ConfPath, dh, newLogger(io.Discard))
+		defer dec.closeFiles()
+		if dec.refusal != nil {
+			t.Fatalf("evaluateStart refused pinned op.To seed at PhaseRestored: %+v", dec.refusal)
+		}
+		if !dec.needsRecovery {
+			t.Fatalf("expected needsRecovery=true at PhaseRestored")
+		}
+
+		starter := &fakeStarter{
+			startFn: func(rel *RecordedRelease, expectedSchema int64) (childHandle, error) {
+				ch := newFakeChild(4201, rel.Version, 18)
+				// Exit cleanly right after Open so runManagedServe returns.
+				go func() {
+					deadline := time.Now().Add(5 * time.Second)
+					for time.Now().Before(deadline) {
+						ch.mu.Lock()
+						opened := ch.opened
+						ch.mu.Unlock()
+						if opened {
+							ch.exitCh <- childExit{Code: 0}
+							return
+						}
+						time.Sleep(10 * time.Millisecond)
+					}
+				}()
+				return ch, nil
+			},
+		}
+		pBoot := fx.paths
+		pBoot.Engine = eng
+		pBoot.ChildStarter = starter
+		pBoot.ExitOnRefusal = true
+		var errBuf bytes.Buffer
+		code := runManagedServe(pBoot, pBoot.ConfPath, []string{"serve"}, dec, dh, "0.60.0", false, newLogger(io.Discard), &errBuf)
+		if code != exitOK {
+			t.Fatalf("runManagedServe pinned PhaseRestored exited %d: %s", code, errBuf.String())
+		}
+		if !slices.Equal(starter.started, []string{"0.60.0"}) {
+			t.Fatalf("started = %v, want [0.60.0]", starter.started)
+		}
+		recAfter, err := readRecord(fx.paths.RuntimeDir, fx.paths.LauncherVersion)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if recAfter.Current.Version != "0.60.0" || recAfter.Operation != nil || !slices.Contains(recAfter.Undone, "0.61.0") {
+			t.Fatalf("unexpected record after pinned PhaseRestored recovery: %+v", recAfter)
+		}
+	})
+
+	t.Run("pinned_mismatched_seed_names_op_to_and_restore_cmd", func(t *testing.T) {
+		fx, dh, eng, opID := setupRestoreUnitFixture(t, BuiltinMinimumFloor)
+		p1 := fx.paths
+		p1.CrashHook = func(pt string) bool { return pt == "restore-restored" }
+		m1 := newOpMachine(p1, p1.ConfPath, "0.60.0", dh, eng, nil, nil, nil, newLogger(io.Discard))
+		if _, _, err := m1.RunRestore(context.Background(), opID); !errors.Is(err, errSimulatedCrash) {
+			t.Fatalf("expected errSimulatedCrash at restore-restored, got %v", err)
+		}
+
+		// Use a 0.61.0 seed (still rec.Current, NOT op.To=0.60.0) in pinned mode.
+		fx61 := makeSeedFixture(t, "0.61.0", false, []byte("#!/bin/sh\nexit 0\n"), []byte("#!/bin/sh\nexit 0\n"))
+		pMismatch := fx.paths
+		pMismatch.SeedDir = fx61.paths.SeedDir
+		pMismatch.OptDir = fx61.paths.OptDir
+		pMismatch.TrustedRoot = fx61.paths.TrustedRoot
+		if err := os.WriteFile(pMismatch.ConfPath, []byte("releases = pinned\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+
+		dec := evaluateStart(pMismatch, pMismatch.ConfPath, dh, newLogger(io.Discard))
+		defer dec.closeFiles()
+		if dec.refusal == nil || dec.refusal.Code != "pinned-seed-mismatch" {
+			t.Fatalf("expected pinned-seed-mismatch from evaluateStart, got %+v", dec.refusal)
+		}
+		if !strings.Contains(dec.refusal.Reason, "restore target (0.60.0)") || strings.Contains(dec.refusal.Reason, "recorded current") {
+			t.Fatalf("unexpected evaluateStart refusal reason: %s", dec.refusal.Reason)
+		}
+		if !strings.Contains(dec.refusal.Remedy, "0.60.0") || !strings.Contains(dec.refusal.Remedy, "launcher restore "+opID) {
+			t.Fatalf("unexpected evaluateStart refusal remedy: %s", dec.refusal.Remedy)
+		}
+
+		// Also verify RecoverAtStart agrees when called directly with mismatched seed.
+		seed61, err := verifySeed(pMismatch, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mBoot := newOpMachine(pMismatch, pMismatch.ConfPath, "0.61.0", dh, eng, nil, &fakeStarter{}, nil, newLogger(io.Discard))
+		mBoot.pinnedMode = true
+		mBoot.pinnedSeed = seed61
+		_, _, rerr := mBoot.RecoverAtStart(context.Background())
+		var pinErr *pinnedSeedMismatchError
+		if !errors.As(rerr, &pinErr) {
+			t.Fatalf("expected pinnedSeedMismatchError from RecoverAtStart, got %v", rerr)
+		}
+		if pinErr.currentVersion != "0.60.0" || pinErr.restoreOpID != opID {
+			t.Fatalf("unexpected pinnedSeedMismatchError: %+v", pinErr)
+		}
+		if strings.Contains(pinErr.Error(), "recorded current") || !strings.Contains(pinErr.Error(), "restore target (0.60.0)") {
+			t.Fatalf("unexpected RecoverAtStart mismatch text: %s", pinErr.Error())
+		}
+	})
+
+	t.Run("pinned_phase_restoring_refuses_restore_incomplete", func(t *testing.T) {
+		fx, dh, eng, opID := setupRestoreUnitFixture(t, BuiltinMinimumFloor)
+		p1 := fx.paths
+		p1.CrashHook = func(pt string) bool { return pt == "restore-restoring" }
+		m1 := newOpMachine(p1, p1.ConfPath, "0.60.0", dh, eng, nil, nil, nil, newLogger(io.Discard))
+		if _, _, err := m1.RunRestore(context.Background(), opID); !errors.Is(err, errSimulatedCrash) {
+			t.Fatalf("expected errSimulatedCrash at restore-restoring, got %v", err)
+		}
+		if err := os.WriteFile(fx.paths.ConfPath, []byte("releases = pinned\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+
+		dec := evaluateStart(fx.paths, fx.paths.ConfPath, dh, newLogger(io.Discard))
+		defer dec.closeFiles()
+		if dec.refusal != nil || !dec.needsRecovery {
+			t.Fatalf("expected evaluateStart to route PhaseRestoring to recovery, got needsRecovery=%v refusal=%+v", dec.needsRecovery, dec.refusal)
+		}
+		starter := &fakeStarter{}
+		mBoot := newOpMachine(fx.paths, fx.paths.ConfPath, "0.60.0", dh, eng, nil, starter, nil, newLogger(io.Discard))
+		mBoot.pinnedMode = true
+		mBoot.pinnedSeed = dec.seed
+		child, _, rerr := mBoot.RecoverAtStart(context.Background())
+		if !errors.Is(rerr, errRestoreIncomplete) || child != nil {
+			t.Fatalf("expected errRestoreIncomplete with nil child, got child=%v err=%v", child, rerr)
+		}
+		if len(starter.started) != 0 {
+			t.Fatalf("no child may start during PhaseRestoring, started=%v", starter.started)
+		}
+	})
+}
+
+// TestRestoreFailClosedRunningChecks verifies S2a: unreadable health replies,
+// non-socket paths, and non-ENOENT/non-ECONNREFUSED errors fail closed, while
+// a stale ECONNREFUSED control socket is treated as definite "no server".
+func TestRestoreFailClosedRunningChecks(t *testing.T) {
+	t.Run("health_socket_unreadable_reply_refuses", func(t *testing.T) {
+		fx, dh, eng, opID := setupRestoreUnitFixture(t, BuiltinMinimumFloor)
+		restoreCalled := false
+		eng.restoreBackupFn = func(*RecordedRelease, string) error { restoreCalled = true; return nil }
+
+		sockPath := filepath.Join(shortTempDir(t), "bad-health.sock")
+		ln, err := net.Listen("unix", sockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = c.Write([]byte("not-valid-json{{{"))
+				_ = c.Close()
+			}
+		}()
+
+		p := fx.paths
+		p.HealthSocketOverride = sockPath
+		m := newOpMachine(p, p.ConfPath, "0.60.0", dh, eng, nil, nil, nil, newLogger(io.Discard))
+		_, code, err := m.RunRestore(context.Background(), opID)
+		if err == nil || code == exitOK {
+			t.Fatalf("expected fail-closed refusal on unreadable health reply, got code=%d err=%v", code, err)
+		}
+		if restoreCalled {
+			t.Fatalf("RestoreBackup must not run when health socket accepted a connection")
+		}
+	})
+
+	t.Run("health_socket_non_socket_file_refuses", func(t *testing.T) {
+		fx, dh, eng, opID := setupRestoreUnitFixture(t, BuiltinMinimumFloor)
+		restoreCalled := false
+		eng.restoreBackupFn = func(*RecordedRelease, string) error { restoreCalled = true; return nil }
+
+		fakeSock := filepath.Join(shortTempDir(t), "regular-file.sock")
+		if err := os.WriteFile(fakeSock, []byte("not a socket"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p := fx.paths
+		p.HealthSocketOverride = fakeSock
+		m := newOpMachine(p, p.ConfPath, "0.60.0", dh, eng, nil, nil, nil, newLogger(io.Discard))
+		_, code, err := m.RunRestore(context.Background(), opID)
+		if err == nil || code == exitOK || !strings.Contains(err.Error(), "not a socket") {
+			t.Fatalf("expected fail-closed non-socket refusal, got code=%d err=%v", code, err)
+		}
+		if restoreCalled {
+			t.Fatalf("RestoreBackup must not run on non-socket health path")
+		}
+	})
+
+	t.Run("control_socket_non_socket_file_refuses", func(t *testing.T) {
+		fx, dh, eng, opID := setupRestoreUnitFixture(t, BuiltinMinimumFloor)
+		restoreCalled := false
+		eng.restoreBackupFn = func(*RecordedRelease, string) error { restoreCalled = true; return nil }
+
+		ctrlPath := filepath.Join(fx.paths.DataDir, restoreControlSocketName)
+		if err := os.WriteFile(ctrlPath, []byte("not a socket"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m := newOpMachine(fx.paths, fx.paths.ConfPath, "0.60.0", dh, eng, nil, nil, nil, newLogger(io.Discard))
+		_, code, err := m.RunRestore(context.Background(), opID)
+		if err == nil || code == exitOK || !strings.Contains(err.Error(), "not a socket") {
+			t.Fatalf("expected fail-closed control-socket non-socket refusal, got code=%d err=%v", code, err)
+		}
+		if restoreCalled {
+			t.Fatalf("RestoreBackup must not run on non-socket control path")
+		}
+	})
+
+	t.Run("control_socket_stale_econnrefused_allows_restore", func(t *testing.T) {
+		fx, dh, eng, opID := setupRestoreUnitFixture(t, BuiltinMinimumFloor)
+		// Create a socket file and close the listener so dialing gets ECONNREFUSED,
+		// keeping the stale socket inode on disk via a raw Unix socket bind.
+		ctrlPath := filepath.Join(fx.paths.DataDir, restoreControlSocketName)
+		fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Bind(fd, &unix.SockaddrUnix{Name: ctrlPath}); err != nil {
+			_ = unix.Close(fd)
+			t.Fatal(err)
+		}
+		_ = unix.Close(fd) // leaves stale socket inode with no listener -> ECONNREFUSED
+
+		m := newOpMachine(fx.paths, fx.paths.ConfPath, "0.60.0", dh, eng, nil, nil, nil, newLogger(io.Discard))
+		_, code, err := m.RunRestore(context.Background(), opID)
+		if err != nil || code != exitOK {
+			t.Fatalf("expected stale ECONNREFUSED control socket to allow restore, got code=%d err=%v", code, err)
+		}
+	})
+}
+
+func buildGatedChannelChild(t *testing.T) []byte {
+	t.Helper()
+	dir := t.TempDir()
+	src := `package main
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/varlatch/varlatch/go/lib/launcherchan"
+)
+
+func main() {
+	if p := os.Getenv("FAKE_STARTING_FILE"); p != "" {
+		_ = os.WriteFile(p, []byte("starting"), 0o600)
+	}
+	if gate := os.Getenv("FAKE_RELEASE_READY_FILE"); gate != "" {
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(gate); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	fd, err := strconv.Atoi(os.Getenv(launcherchan.EnvFD))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bad fd: %v\n", err)
+		os.Exit(2)
+	}
+	f := os.NewFile(uintptr(fd), "chan")
+	conn, err := net.FileConn(f)
+	_ = f.Close()
+	if err != nil {
+		os.Exit(3)
+	}
+	defer conn.Close()
+
+	ver := os.Getenv("FAKE_CHAN_VERSION")
+	if ver == "" {
+		ver = "0.61.0"
+	}
+	if err := launcherchan.WriteMessage(conn, launcherchan.Message{
+		ProtocolVersion: launcherchan.ProtocolVersion,
+		Type:            launcherchan.TypeReady,
+		Ready: &launcherchan.ReadyReport{
+			Version:       ver,
+			SchemaVersion: 19,
+			Serving:       true,
+			Healthy:       true,
+			Checks:        launcherchan.ReadyChecks{Schema: true, RootKEK: true, Installation: true},
+		},
+	}); err != nil {
+		os.Exit(4)
+	}
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+	go func() {
+		<-sigCh
+		os.Exit(0)
+	}()
+
+	if exitFile := os.Getenv("FAKE_EXIT_FILE"); exitFile != "" {
+		go func() {
+			deadline := time.Now().Add(10 * time.Second)
+			for time.Now().Before(deadline) {
+				if _, err := os.Stat(exitFile); err == nil {
+					os.Exit(0)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		}()
+	}
+
+	for {
+		msg, err := launcherchan.ReadMessage(conn)
+		if err != nil {
+			os.Exit(0)
+		}
+		switch msg.Type {
+		case launcherchan.TypeHealthReq:
+			_ = launcherchan.WriteMessage(conn, launcherchan.Message{
+				ProtocolVersion: launcherchan.ProtocolVersion,
+				Type:            launcherchan.TypeHealthResp,
+				Health: &launcherchan.HealthCheck{
+					Healthy:       true,
+					Serving:       true,
+					Version:       ver,
+					SchemaVersion: 19,
+					Checks:        launcherchan.ReadyChecks{Schema: true, RootKEK: true, Installation: true},
+					Detail:        "ok",
+				},
+			})
+		case launcherchan.TypeStop:
+			_ = launcherchan.WriteMessage(conn, launcherchan.Message{
+				ProtocolVersion: launcherchan.ProtocolVersion,
+				Type:            launcherchan.TypeStopAck,
+			})
+			os.Exit(0)
+		}
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "gated-child")
+	cmd := exec.Command("go", "build", "-o", out, filepath.Join(dir, "main.go"))
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("building gated channel child: %v\n%s", err, string(b))
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestRestoreRacesStartupSharedLock verifies S2b: both managed mode and pinned
+// mode (with a managed record) hold the shared operation lock from their final
+// record read until the child holds the data-directory lock (Ready + Open),
+// refusing any concurrent `launcher restore` across the entire window.
+func TestRestoreRacesStartupSharedLock(t *testing.T) {
+	t.Run("managed_mode_holds_shared_lock_until_child_ready", func(t *testing.T) {
+		fx, dh, eng, opID := setupRestoreUnitFixture(t, BuiltinMinimumFloor)
+		dec := evaluateStart(fx.paths, fx.paths.ConfPath, dh, newLogger(io.Discard))
+		defer dec.closeFiles()
+		if dec.refusal != nil {
+			t.Fatalf("evaluateStart refused: %+v", dec.refusal)
+		}
+
+		var raceErr error
+		raceRan := false
+		starter := &fakeStarter{
+			startFn: func(rel *RecordedRelease, expectedSchema int64) (childHandle, error) {
+				// Simulate a concurrent `launcher restore <opID>` while managed
+				// startup is between its final record read and WaitReady.
+				// Use a separate Paths with no health socket so the refusal MUST
+				// come from the shared operation.lock held across startup.
+				pRestore := fx.paths
+				pRestore.HealthSocketOverride = filepath.Join(shortTempDir(t), "no-launcher.sock")
+				mRestore := newOpMachine(pRestore, pRestore.ConfPath, "0.60.0", dh, eng, nil, nil, nil, newLogger(io.Discard))
+				_, _, raceErr = mRestore.RunRestore(context.Background(), opID)
+				raceRan = true
+
+				ch := newFakeChild(5101, rel.Version, 19)
+				go func() {
+					// Wait until Open completes (and startLock is released), then exit cleanly.
+					deadline := time.Now().Add(5 * time.Second)
+					for time.Now().Before(deadline) {
+						ch.mu.Lock()
+						opened := ch.opened
+						ch.mu.Unlock()
+						if opened {
+							// Confirm exclusive operation.lock is released once serving!
+							if lk, err := acquireExclusiveOpLock(fx.paths.RuntimeDir); err == nil {
+								_ = lk.Close()
+								ch.exitCh <- childExit{Code: 0}
+								return
+							}
+						}
+						time.Sleep(15 * time.Millisecond)
+					}
+					ch.exitCh <- childExit{Code: 1}
+				}()
+				return ch, nil
+			},
+		}
+
+		pServe := fx.paths
+		pServe.Engine = eng
+		pServe.ChildStarter = starter
+		pServe.ExitOnRefusal = true
+		var errBuf bytes.Buffer
+		code := runManagedServe(pServe, pServe.ConfPath, []string{"serve"}, dec, dh, "0.60.0", false, newLogger(io.Discard), &errBuf)
+		if code != exitOK {
+			t.Fatalf("runManagedServe exited %d: %s", code, errBuf.String())
+		}
+		if !raceRan {
+			t.Fatalf("expected StartHeld race hook to run")
+		}
+		if raceErr == nil || !strings.Contains(raceErr.Error(), "operation.lock") {
+			t.Fatalf("expected concurrent RunRestore to be refused by shared operation.lock, got %v", raceErr)
+		}
+		recAfter, _ := readRecord(fx.paths.RuntimeDir, fx.paths.LauncherVersion)
+		if recAfter.Current.Version != "0.61.0" {
+			t.Fatalf("record.current mutated despite startup lock: %s", recAfter.Current.Version)
+		}
+	})
+
+	t.Run("pinned_mode_holds_shared_lock_until_channel_ready", func(t *testing.T) {
+		if probe := probeLandlock(sandboxPolicy{}); !probe.Available || probe.ABI < requiredLandlockABI {
+			t.Skipf("Landlock ABI %d unavailable on this host (%s)", requiredLandlockABI, probe.Reason)
+		}
+		childBin := buildGatedChannelChild(t)
+		fx := makeSeedFixture(t, "0.61.0", false, childBin, []byte("#!/bin/sh\nexit 0\n"))
+		fx.paths.LauncherVersion = "0.61.0"
+		fx.paths.MinFloor = BuiltinMinimumFloor
+		fx.paths.CheckRuntimeVolume = okRuntimeCheck
+		fx.paths.StubExeOverride = os.Args[0]
+		fx.paths.ChannelStartTimeout = 15 * time.Second
+		fx.paths.StopGrace = 5 * time.Second
+		fx.paths.HealthSocketOverride = filepath.Join(shortTempDir(t), "pinned-health.sock")
+		fx.paths.ExitOnRefusal = true
+
+		// Publish 0.60.0 (previous) and 0.61.0 (current = seed) into runtime/releases/.
+		staged60 := makeStagedReleaseDir(t, fx.paths.RuntimeDir, "staged-60", "0.60.0", "0.59.0", 18, 18, true, false, nil, nil, nil)
+		ver60, err := verifyStagedReleaseDir(fx.paths, staged60, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel60, err := publishReleaseToRuntime(fx.paths, staged60, ver60)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seed61, err := verifySeed(fx.paths, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel61, err := publishSeedToRuntime(fx.paths, seed61)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		opID := "op-pin-race-1"
+		snapBytes := []byte("fake-vltbak-bytes-pin-race")
+		snapDir := filepath.Join(fx.paths.RuntimeDir, "snapshots", opID)
+		if err := os.MkdirAll(snapDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(snapDir, "snapshot.vltbak"), snapBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := &Record{
+			Format:   RecordFormat,
+			Launcher: fx.paths.LauncherVersion,
+			Current:  rel61,
+			Previous: rel60,
+			Floor:    BuiltinMinimumFloor,
+			PreviousSnapshot: &PairSnapshot{
+				OperationID: opID,
+				Class:       OpClassIrreversible,
+				ArchiveID:   "arc_pin_race",
+				SHA256:      sha256Hex(snapBytes),
+			},
+		}
+		if err := writeRecordDurably(fx.paths.RuntimeDir, rec, fx.paths.LauncherVersion, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fx.paths.ConfPath, []byte("releases = pinned\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+
+		startingFile := filepath.Join(fx.paths.DataDir, "child-starting")
+		releaseReadyFile := filepath.Join(fx.paths.DataDir, "release-ready")
+		exitFile := filepath.Join(fx.paths.DataDir, "child-exit")
+		t.Setenv("FAKE_STARTING_FILE", startingFile)
+		t.Setenv("FAKE_RELEASE_READY_FILE", releaseReadyFile)
+		t.Setenv("FAKE_EXIT_FILE", exitFile)
+		t.Setenv("FAKE_CHAN_VERSION", "0.61.0")
+
+		serveDone := make(chan int, 1)
+		var serveErr bytes.Buffer
+		go func() {
+			serveDone <- runServe(fx.paths, []string{"--config", fx.paths.ConfPath}, io.Discard, &serveErr)
+		}()
+
+		// Wait until the pinned child has started (meaning pinned runServe is
+		// between its final record read and OnChannelReady).
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(startingFile); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if _, err := os.Stat(startingFile); err != nil {
+			t.Fatalf("timed out waiting for pinned child to start (stderr: %s)", serveErr.String())
+		}
+
+		// Concurrent `launcher restore` MUST be refused by operation.lock (even
+		// with health socket override pointed away so only the lock blocks it).
+		dh, err := openDataDir(fx.paths.DataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer dh.Close()
+		eng := newFakeEngine()
+		pRestore := fx.paths
+		pRestore.HealthSocketOverride = filepath.Join(shortTempDir(t), "no-launcher.sock")
+		mRestore := newOpMachine(pRestore, pRestore.ConfPath, "0.61.0", dh, eng, nil, nil, nil, newLogger(io.Discard))
+		_, rcode, rerr := mRestore.RunRestore(context.Background(), opID)
+		if rerr == nil || rcode == exitOK || !strings.Contains(rerr.Error(), "operation.lock") {
+			_ = os.WriteFile(releaseReadyFile, []byte("go"), 0o600)
+			_ = os.WriteFile(exitFile, []byte("exit"), 0o600)
+			t.Fatalf("expected pinned startup shared operation.lock to refuse concurrent RunRestore, got code=%d err=%v", rcode, rerr)
+		}
+
+		// Release the child to send TypeReady -> pinned runServe releases shared lock.
+		if err := os.WriteFile(releaseReadyFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		deadline = time.Now().Add(10 * time.Second)
+		released := false
+		for time.Now().Before(deadline) {
+			if rep, err := queryHealth(fx.paths); err == nil && rep.State == "serving" {
+				if lk, lerr := acquireExclusiveOpLock(fx.paths.RuntimeDir); lerr == nil {
+					_ = lk.Close()
+					released = true
+					break
+				}
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		_ = os.WriteFile(exitFile, []byte("exit"), 0o600)
+		select {
+		case code := <-serveDone:
+			if code != exitOK {
+				t.Fatalf("pinned runServe exited %d: %s", code, serveErr.String())
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("timed out waiting for pinned runServe to exit")
+		}
+		if !released {
+			t.Fatalf("expected shared operation.lock to be released once pinned child reached serving")
+		}
+	})
+
+	t.Run("pinned_mode_refuses_when_restore_holds_exclusive_lock", func(t *testing.T) {
+		fx, _, _, _ := setupRestoreUnitFixture(t, BuiltinMinimumFloor)
+		// Match seed (0.60.0) to record.current (0.60.0) so evaluateStart passes
+		// and pinned startup reaches the shared operation.lock check.
+		rec, _ := readRecord(fx.paths.RuntimeDir, fx.paths.LauncherVersion)
+		rec.Current = rec.Previous
+		rec.Previous = nil
+		rec.PreviousSnapshot = nil
+		if err := writeRecordDurably(fx.paths.RuntimeDir, rec, fx.paths.LauncherVersion, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fx.paths.ConfPath, []byte("releases = pinned\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		exLock, err := acquireExclusiveOpLock(fx.paths.RuntimeDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer exLock.Close()
+
+		p := fx.paths
+		p.ExitOnRefusal = true
+		var errBuf bytes.Buffer
+		code := runServe(p, []string{"--config", p.ConfPath}, io.Discard, &errBuf)
+		if code != exitConfig || !strings.Contains(errBuf.String(), "operation.lock") {
+			t.Fatalf("expected pinned runServe to refuse with operation.lock held, got code=%d stderr=%q", code, errBuf.String())
+		}
+	})
+}
+
+// TestRestoreKeepsUndoneReleaseFilesAndDurabilityRetry verifies Nits 1 and 3:
+// restored-from release files are preserved while in rec.Undone, and a
+// transient dir-fsync failure on PhaseRestored recovers via retry-sync/re-read.
+func TestRestoreKeepsUndoneReleaseFilesAndDurabilityRetry(t *testing.T) {
+	t.Run("keeps_restored_from_release_while_undone", func(t *testing.T) {
+		fx, dh, eng, opID := setupRestoreUnitFixture(t, BuiltinMinimumFloor)
+		m := newOpMachine(fx.paths, fx.paths.ConfPath, "0.60.0", dh, eng, nil, nil, nil, newLogger(io.Discard))
+		if _, code, err := m.RunRestore(context.Background(), opID); err != nil || code != exitOK {
+			t.Fatalf("RunRestore failed: code=%d err=%v", code, err)
+		}
+		// 0.61.0 is now in rec.Undone and MUST still be on disk after prune.
+		rel61Dir := filepath.Join(fx.paths.RuntimeDir, "releases", "0.61.0")
+		if _, err := os.Stat(rel61Dir); err != nil {
+			t.Fatalf("expected restored-from release 0.61.0 to be kept while undone: %v", err)
+		}
+		// After clear-undone + prune, 0.61.0 is no longer pinned by Undone.
+		var out, errBuf bytes.Buffer
+		if code := runClearUndone(fx.paths, []string{"0.61.0"}, &out, &errBuf); code != exitOK {
+			t.Fatalf("clear-undone failed (%d): %s", code, errBuf.String())
+		}
+		recCleared, _ := readRecord(fx.paths.RuntimeDir, fx.paths.LauncherVersion)
+		pruneRuntimeRetention(fx.paths.RuntimeDir, recCleared, "0.60.0", time.Now())
+		if _, err := os.Stat(rel61Dir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected 0.61.0 pruned once cleared from undone, stat err=%v", err)
+		}
+	})
+
+	t.Run("phase_restored_durability_error_rereads_and_commits", func(t *testing.T) {
+		fx, dh, eng, opID := setupRestoreUnitFixture(t, BuiltinMinimumFloor)
+		p := fx.paths
+		syncCalls := 0
+		p.SyncRecordDir = func(dir string) error {
+			syncCalls++
+			// Call 1: ensureRecordDurable at start.
+			// Call 2: writeRecord(PhaseRestoring).
+			// Call 3: setPhase(PhaseRestored) -> inject transient dir fsync error AFTER rename!
+			// Call 4: retrySyncAndReadRecord() -> succeeds!
+			if syncCalls == 3 {
+				return errors.New("transient dir fsync error on PhaseRestored")
+			}
+			return fsyncDir(dir)
+		}
+		m := newOpMachine(p, p.ConfPath, "0.60.0", dh, eng, nil, nil, nil, newLogger(io.Discard))
+		if _, code, err := m.RunRestore(context.Background(), opID); err != nil || code != exitOK {
+			t.Fatalf("expected transient PhaseRestored durability error to recover via re-read, got code=%d err=%v", code, err)
+		}
+		rec, _ := readRecord(fx.paths.RuntimeDir, fx.paths.LauncherVersion)
+		if rec.Current.Version != "0.60.0" || rec.Operation != nil || !slices.Contains(rec.Undone, "0.61.0") {
+			t.Fatalf("unexpected record after PhaseRestored durability recovery: %+v", rec)
+		}
+	})
+}

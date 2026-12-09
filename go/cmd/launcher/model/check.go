@@ -77,6 +77,9 @@ func Invariant(s State) string {
 			return fmt.Sprintf("invariant (a) serving-current-mismatch: serving %s while record current=%s", relName(s.Serving), relName(s.Current))
 		}
 	}
+	if s.OpLock && s.StartSharedLock {
+		return fmt.Sprintf("invariant (lock): exclusive OpLock and StartSharedLock both held at pc=%d", s.PC)
+	}
 	if s.SwapCount > 1 {
 		return fmt.Sprintf("invariant (c) no-double-swap: swap ran %d times for op %d", s.SwapCount, s.OpID)
 	}
@@ -167,11 +170,13 @@ func launcherStep(s State, o Options) (State, bool) {
 func Progress(s State, o Options) string {
 	cur := s
 	for steps := 0; steps < 60; steps++ {
-		if cur.PC == PCServing && !cur.OpActive && !cur.OpLock && !cur.FinalizationPending && cur.Serving == cur.Current {
+		if cur.PC == PCServing && !cur.OpActive && !cur.OpLock && !cur.FinalizationPending {
 			if inv := Invariant(cur); inv != "" {
 				return "progress end state: " + inv
 			}
-			return ""
+			if cur.Serving == cur.Current {
+				return ""
+			}
 		}
 		if cur.PC == PCBlocked {
 			if cur.Serving != RelNone {

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -196,25 +197,30 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 		child               childHandle
 		finalizationPending bool
 	)
-	if dec.needsRecovery {
+	runRecovery := func() (int, bool) {
 		var rerr error
 		child, rec, rerr = machine.RecoverAtStart(context.Background())
 		var pinErr *pinnedSeedMismatchError
 		if errors.As(rerr, &pinErr) {
+			remedy := fmt.Sprintf("Deploy the image whose seed is %s, or set `releases = managed` in %s.", pinErr.currentVersion, confPath)
+			if pinErr.restoreOpID != "" {
+				remedy = fmt.Sprintf("Deploy the image whose seed is %s with matching binaries, set `releases = managed` in %s, or stop the container and re-run `launcher restore %s`.",
+					pinErr.currentVersion, confPath, pinErr.restoreOpID)
+			}
 			return refuseAndWait(
 				"pinned-seed-mismatch",
 				pinErr.Error(),
-				fmt.Sprintf("Deploy the image whose seed is %s, or set `releases = managed` in %s.", pinErr.currentVersion, confPath),
+				remedy,
 				nil,
-			)
+			), true
 		}
 		if errors.Is(rerr, errUndoBlocked) || errors.Is(rerr, errDurabilityUncertain) || errors.Is(rerr, errRestoreIncomplete) {
 			log.Error("recovery blocked at start; staying without a child", "error", rerr)
 			fmt.Fprintf(stderr, "launcher: %v\n", rerr)
 			if !paths.ExitOnRefusal {
-				return waitRefused(log)
+				return waitRefused(log), true
 			}
-			return exitConfig
+			return exitConfig, true
 		}
 		// N5: Startup recovery that ends in errNoChild (e.g. undo completed
 		// durably, then channel closed before open) exits cleanly with exitFail
@@ -227,7 +233,7 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 			}
 			log.Error("recovery at start ended without a running child; exiting for restart", "error", rerr)
 			fmt.Fprintf(stderr, "launcher: %v\n", rerr)
-			return exitFail
+			return exitFail, true
 		}
 		if errors.Is(rerr, errFinalizationPending) && child != nil {
 			finalizationPending = true
@@ -238,7 +244,7 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 				child = nil
 			}
 			return refuseAndWait("recovery-failed", "recovery at start failed: "+rerr.Error(),
-				"Inspect /var/lib/varlatch-runtime/record.json and container logs, fix the underlying issue, and restart.", nil)
+				"Inspect /var/lib/varlatch-runtime/record.json and container logs, fix the underlying issue, and restart.", nil), true
 		}
 		// Decision 2: pinned mode on a managed volume recovers first (with the
 		// seed already verified before any server started), then runs the seed
@@ -258,7 +264,7 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 					fmt.Sprintf("pinned mode with a managed record requires the image seed (%s) to match recorded current (%s) in version and binary hashes", seedV, rec.Current.Version),
 					fmt.Sprintf("Deploy the image whose seed is %s, or set `releases = managed` in %s.", rec.Current.Version, confPath),
 					nil,
-				)
+				), true
 			}
 		}
 		// Update seedNotice after recovery in managed mode.
@@ -275,70 +281,151 @@ func runManagedServe(paths Paths, confPath string, args []string, dec *startDeci
 				}
 			}
 		}
+		return exitOK, false
+	}
+	if dec.needsRecovery {
+		if code, stop := runRecovery(); stop {
+			return code
+		}
 	}
 
 	// Start rec.Current if recovery did not already leave a child serving.
+	// Hold the shared operation lock from the final record read until the child
+	// acquires the data-directory lock (WaitReady + Open), closing any race
+	// window with a concurrent `launcher restore`.
 	if child == nil {
-		hs.Update(func(r *HealthReport) {
-			r.State = "starting"
-			r.Child.State = "starting"
-			r.Child.Version = rec.Current.Version
-		})
-		log.Info("starting varlatchd",
-			"launcherVersion", paths.LauncherVersion,
-			"version", rec.Current.Version,
-			"mode", dec.mode,
-			"signed", rec.Current.Verification.Signed,
-			"sandboxProbeABI", dec.sandbox.ABI,
-			"channelRequired", true,
-		)
-		var serr error
-		child, serr = starter.StartHeld(rec.Current, rec.Floor, 0, false)
-		if serr != nil {
-			var sbErr *sandboxFailureError
-			if errors.As(serr, &sbErr) {
-				remedy := "Switch `releases = pinned` in " + confPath + ", or run on Linux 6.2+ with Landlock LSM enabled and a seccomp profile permitting landlock_restrict_self."
-				if dec.mode == config.ReleasesPinned {
-					remedy = "Restore Landlock ABI 3+ enforcement on the host, or unmount /var/lib/varlatch-runtime accepting that its floor and release history will be lost."
+		var startLock *os.File
+		var releaseStartLockOnce sync.Once
+		releaseStartLock := func() {
+			releaseStartLockOnce.Do(func() {
+				if startLock != nil {
+					_ = startLock.Close()
+					startLock = nil
 				}
-				return refuseAndWait("sandbox-unavailable", fmt.Sprintf("cannot establish Landlock ABI %d sandbox: %s", requiredLandlockABI, sbErr.reason), remedy, sbErr)
+			})
+		}
+		defer releaseStartLock()
+
+		for attempt := 0; attempt < 2; attempt++ {
+			lk, lerr := acquireSharedOpLock(paths.RuntimeDir)
+			if lerr != nil {
+				return refuseAndWait(
+					"operation-lock-held",
+					"cannot start varlatchd while another launcher operation holds operation.lock: "+lerr.Error(),
+					"Wait for the running launcher operation (such as `launcher restore`) to finish, then restart the container.",
+					nil,
+				)
 			}
-			return refuseAndWait("child-start-failed", "failed to start varlatchd: "+serr.Error(),
-				"Inspect /var/lib/varlatch-runtime and container logs.", nil)
+			freshRec, rerr := readRecord(paths.RuntimeDir, paths.LauncherVersion)
+			if rerr != nil || freshRec == nil || freshRec.Current == nil {
+				_ = lk.Close()
+				reason := "record.json is missing or unusable while starting varlatchd"
+				if rerr != nil {
+					reason = "re-reading record.json under operation.lock failed: " + rerr.Error()
+				}
+				return refuseAndWait("record-unreadable", reason,
+					"Inspect /var/lib/varlatch-runtime/record.json and restart.", nil)
+			}
+			if freshRec.Operation != nil {
+				_ = lk.Close()
+				rec = freshRec
+				if attempt > 0 {
+					return refuseAndWait("operation-in-progress",
+						fmt.Sprintf("operation %s (%s, phase %s) appeared while starting varlatchd", freshRec.Operation.ID, freshRec.Operation.Kind, freshRec.Operation.Phase),
+						"Wait for the operation to finish and restart the container.", nil)
+				}
+				if code, stop := runRecovery(); stop {
+					return code
+				}
+				if child != nil {
+					break
+				}
+				continue
+			}
+			if dec.mode == config.ReleasesPinned && (dec.seed == nil || !releaseFilesMatch(dec.seed, freshRec.Current)) {
+				_ = lk.Close()
+				seedV := "unknown"
+				if dec.seed != nil {
+					seedV = dec.seed.version
+				}
+				return refuseAndWait(
+					"pinned-seed-mismatch",
+					fmt.Sprintf("pinned mode with a managed record requires the image seed (%s) to match recorded current (%s) in version and binary hashes", seedV, freshRec.Current.Version),
+					fmt.Sprintf("Deploy the image whose seed is %s, or set `releases = managed` in %s.", freshRec.Current.Version, confPath),
+					nil,
+				)
+			}
+			rec = freshRec
+			startLock = lk
+			break
 		}
 
-		hs.Update(func(r *HealthReport) {
-			r.PID = child.PID()
-			r.Child.PID = child.PID()
-			r.State = "held"
-			r.Child.State = "held"
-			r.Healthy = false
-		})
-
-		startCtx, cancel := context.WithTimeout(context.Background(), paths.ChannelStartTimeout)
-		rep, werr := child.WaitReady(startCtx)
-		cancel()
-		if werr != nil {
-			child.Stop(paths.StopGrace)
-			var chanErr *channelFailureError
-			if errors.As(werr, &chanErr) {
-				return refuseAndWait("channel-protocol-failed", chanErr.reason,
-					"Ensure the release supports the launcher v1 private channel protocol, or switch `releases = pinned` in "+confPath+".", nil)
+		if child == nil {
+			hs.Update(func(r *HealthReport) {
+				r.Record = summarizeRecord(rec, nil)
+				r.State = "starting"
+				r.Child.State = "starting"
+				r.Child.Version = rec.Current.Version
+			})
+			log.Info("starting varlatchd",
+				"launcherVersion", paths.LauncherVersion,
+				"version", rec.Current.Version,
+				"mode", dec.mode,
+				"signed", rec.Current.Verification.Signed,
+				"sandboxProbeABI", dec.sandbox.ABI,
+				"channelRequired", true,
+			)
+			var serr error
+			child, serr = starter.StartHeld(rec.Current, rec.Floor, 0, false)
+			if serr != nil {
+				var sbErr *sandboxFailureError
+				if errors.As(serr, &sbErr) {
+					remedy := "Switch `releases = pinned` in " + confPath + ", or run on Linux 6.2+ with Landlock LSM enabled and a seccomp profile permitting landlock_restrict_self."
+					if dec.mode == config.ReleasesPinned {
+						remedy = "Restore Landlock ABI 3+ enforcement on the host, or unmount /var/lib/varlatch-runtime accepting that its floor and release history will be lost."
+					}
+					return refuseAndWait("sandbox-unavailable", fmt.Sprintf("cannot establish Landlock ABI %d sandbox: %s", requiredLandlockABI, sbErr.reason), remedy, sbErr)
+				}
+				return refuseAndWait("child-start-failed", "failed to start varlatchd: "+serr.Error(),
+					"Inspect /var/lib/varlatch-runtime and container logs.", nil)
 			}
-			return refuseAndWait("channel-protocol-failed", werr.Error(),
-				"Ensure the release supports the launcher v1 private channel protocol.", nil)
+
+			hs.Update(func(r *HealthReport) {
+				r.PID = child.PID()
+				r.Child.PID = child.PID()
+				r.State = "held"
+				r.Child.State = "held"
+				r.Healthy = false
+			})
+
+			startCtx, cancel := context.WithTimeout(context.Background(), paths.ChannelStartTimeout)
+			rep, werr := child.WaitReady(startCtx)
+			cancel()
+			if werr != nil {
+				child.Stop(paths.StopGrace)
+				var chanErr *channelFailureError
+				if errors.As(werr, &chanErr) {
+					return refuseAndWait("channel-protocol-failed", chanErr.reason,
+						"Ensure the release supports the launcher v1 private channel protocol, or switch `releases = pinned` in "+confPath+".", nil)
+				}
+				return refuseAndWait("channel-protocol-failed", werr.Error(),
+					"Ensure the release supports the launcher v1 private channel protocol.", nil)
+			}
+			if oerr := child.Open(upgradeAuditFromRecord(rec)); oerr != nil {
+				child.Stop(paths.StopGrace)
+				return refuseAndWait("channel-protocol-failed", oerr.Error(),
+					"Ensure the release supports the launcher v1 private channel protocol.", nil)
+			}
+			// varlatchd now holds varlatchd.lock and is serving; release the
+			// shared startup operation lock so live upgrades can take it exclusively.
+			releaseStartLock()
+			log.Info("child ready over private channel; sent open",
+				"version", rep.Version,
+				"schemaVersion", rep.SchemaVersion,
+				"healthy", rep.Healthy,
+			)
+			machine.updateServingHealth(rec, child, rep)
 		}
-		if oerr := child.Open(upgradeAuditFromRecord(rec)); oerr != nil {
-			child.Stop(paths.StopGrace)
-			return refuseAndWait("channel-protocol-failed", oerr.Error(),
-				"Ensure the release supports the launcher v1 private channel protocol.", nil)
-		}
-		log.Info("child ready over private channel; sent open",
-			"version", rep.Version,
-			"schemaVersion", rep.SchemaVersion,
-			"healthy", rep.Healthy,
-		)
-		machine.updateServingHealth(rec, child, rep)
 	}
 
 	// Start the UNSIGNED-only runtime-volume dev-op watcher and the production

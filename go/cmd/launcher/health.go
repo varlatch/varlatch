@@ -668,6 +668,58 @@ func queryHealth(paths Paths) (HealthReport, error) {
 	return HealthReport{}, lastErr
 }
 
+// checkLauncherHealthStopped verifies fail-closed that no container launcher is
+// listening on its health socket. Only definite "no server" outcomes (ENOENT on
+// the filesystem socket, or ECONNREFUSED on dial) count as stopped. Any other
+// error (permission error, non-socket entry, timeout, or an accepted connection
+// with an unreadable/timed-out reply) refuses cleanly.
+func checkLauncherHealthStopped(paths Paths) error {
+	var addrs []string
+	if paths.HealthSocketOverride != "" {
+		addrs = []string{paths.HealthSocketOverride}
+	} else {
+		addrs = append(addrs, filepath.Join(paths.RuntimeDir, healthSocketName))
+		if abs := abstractHealthSocket(); abs != "" {
+			addrs = append(addrs, abs)
+		}
+	}
+	for _, addr := range addrs {
+		if !strings.HasPrefix(addr, "@") {
+			fi, err := os.Lstat(addr)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("cannot confirm container launcher is stopped (inspecting health socket %s: %w)", addr, err)
+			}
+			if fi.Mode()&fs.ModeSocket == 0 {
+				return fmt.Errorf("cannot confirm container launcher is stopped (health socket path %s is not a socket)", addr)
+			}
+		}
+		conn, err := net.DialTimeout("unix", addr, healthIOBound)
+		if err != nil {
+			if isDefiniteNoServerDialErr(err) {
+				continue
+			}
+			return fmt.Errorf("cannot confirm container launcher is stopped (dialing health socket %s: %w)", addr, err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(healthIOBound))
+		raw, readErr := io.ReadAll(io.LimitReader(conn, maxHealthBytes+1))
+		_ = conn.Close()
+		if readErr == nil && len(raw) <= maxHealthBytes {
+			var rep HealthReport
+			if json.Unmarshal(raw, &rep) == nil && rep.State != "" {
+				return fmt.Errorf("container launcher is running (state %s); stop the container before running launcher restore", rep.State)
+			}
+		}
+		if readErr != nil {
+			return fmt.Errorf("container launcher health socket %s accepted a connection (reading reply failed: %v); stop the container before running launcher restore", addr, readErr)
+		}
+		return fmt.Errorf("container launcher health socket %s accepted a connection (unreadable reply); stop the container before running launcher restore", addr)
+	}
+	return nil
+}
+
 func runHealth(paths Paths, stdout, stderr io.Writer) int {
 	rep, err := queryHealth(paths)
 	if err != nil {

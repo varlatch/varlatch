@@ -1613,7 +1613,7 @@ func recordCompletedOperation(rec *Record, co CompletedOperation) {
 }
 
 // pruneRuntimeRetention enforces ADR-0076 Decision 6 "What is kept":
-//   - releases/: keep current, previous, and seedVersion; remove the rest;
+//   - releases/: keep current, previous, undone, and seedVersion; remove the rest;
 //   - snapshots/: keep last operation id and entries younger than 30 days;
 //   - claims/: keep last operation request id and entries younger than 30 days.
 func pruneRuntimeRetention(runtimeDir string, rec *Record, seedVersion string, now time.Time) {
@@ -1624,6 +1624,11 @@ func pruneRuntimeRetention(runtimeDir string, rec *Record, seedVersion string, n
 		}
 		if rec.Previous != nil && rec.Previous.Version != "" {
 			keepReleases[rec.Previous.Version] = true
+		}
+		for _, v := range rec.Undone {
+			if v != "" {
+				keepReleases[v] = true
+			}
 		}
 		if rec.Operation != nil {
 			if rec.Operation.From != "" {

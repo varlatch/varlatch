@@ -46,6 +46,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -543,33 +544,55 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 			d.warnings = append(d.warnings, fmt.Sprintf("%s=%q is ignored in pinned mode; remove it from the container environment", envReleasesAccept, accept))
 		}
 		// Decision 2 / S4: in pinned mode with an in-progress operation, check
-		// that the image seed matches the release recovery will start
-		// (rec.Current on both the finish-forward and undo paths) BEFORE
-		// recovery starts any server.
+		// that the image seed matches the release recovery will start BEFORE
+		// recovery starts any server (rec.Current for upgrade/rollback, op.To
+		// for an interrupted restore at PhaseRestored/PhaseCommitted; at
+		// PhaseRestoring recovery starts no server and always blocks).
 		if rec.Operation != nil {
+			if rec.Operation.Kind == OpKindRestore && rec.Operation.Phase == PhaseRestoring {
+				d.needsRecovery = true
+				d.channelRequired = true
+				return d
+			}
 			wantRel := rec.Current
-			if rec.Operation.Kind == OpKindRestore && rec.Operation.Phase == PhaseRestored && rec.Operation.ToRelease != nil {
-				wantRel = rec.Operation.ToRelease
+			restoreOpID := ""
+			if rec.Operation.Kind == OpKindRestore {
+				restoreOpID = rec.Operation.SnapshotOperationID
+				if rec.Operation.Phase == PhaseRestored && rec.Operation.ToRelease != nil {
+					wantRel = rec.Operation.ToRelease
+				}
 			}
 			if seedErr != nil {
+				remedy := "Deploy the image whose seed is " + wantRel.Version + "."
+				if restoreOpID != "" {
+					remedy = fmt.Sprintf("Deploy the image whose seed is %s, or stop the container and re-run `launcher restore %s`.", wantRel.Version, restoreOpID)
+				}
 				d.refusal = &launcherchan.RefusalStatus{
 					Code:   "seed-verification-failed",
 					Reason: "seed verification failed: " + seedErr.Error(),
-					Remedy: "Deploy the image whose seed is " + wantRel.Version + ".",
+					Remedy: remedy,
 				}
 				return d
 			}
 			if !releaseFilesMatch(seedMeta, wantRel) {
-				cmp, ok := release.CompareVersions(seedMeta.version, wantRel.Version)
-				var remedy string
-				if ok && cmp > 0 {
-					remedy = fmt.Sprintf("Deploy the image whose seed is %s, or set `releases = managed` in %s (where a newer seed is an image operation).", wantRel.Version, confPath)
+				var reason, remedy string
+				if restoreOpID != "" {
+					reason = fmt.Sprintf("pinned mode with an interrupted restore to %s requires the image seed (%s) to match restore target (%s) in version and binary hashes",
+						wantRel.Version, seedMeta.version, wantRel.Version)
+					remedy = fmt.Sprintf("Deploy the image whose seed is %s with matching binaries, set `releases = managed` in %s, or stop the container and re-run `launcher restore %s`.",
+						wantRel.Version, confPath, restoreOpID)
 				} else {
-					remedy = fmt.Sprintf("Deploy the image whose seed is %s with matching binaries, or set `releases = managed` in %s.", wantRel.Version, confPath)
+					cmp, ok := release.CompareVersions(seedMeta.version, wantRel.Version)
+					if ok && cmp > 0 {
+						remedy = fmt.Sprintf("Deploy the image whose seed is %s, or set `releases = managed` in %s (where a newer seed is an image operation).", wantRel.Version, confPath)
+					} else {
+						remedy = fmt.Sprintf("Deploy the image whose seed is %s with matching binaries, or set `releases = managed` in %s.", wantRel.Version, confPath)
+					}
+					reason = fmt.Sprintf("pinned mode with a managed record requires the image seed (%s) to match recorded current (%s) in version and binary hashes", seedMeta.version, wantRel.Version)
 				}
 				d.refusal = &launcherchan.RefusalStatus{
 					Code:   "pinned-seed-mismatch",
-					Reason: fmt.Sprintf("pinned mode with a managed record requires the image seed (%s) to match recorded current (%s) in version and binary hashes", seedMeta.version, wantRel.Version),
+					Reason: reason,
 					Remedy: remedy,
 				}
 				return d
@@ -1011,9 +1034,70 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 		return runManagedServe(paths, confPath, args, dec, dataDir, seedVer, signed, log, stderr)
 	}
 
-	// N1: In pinned mode on a managed runtime volume (dec.record != nil, even
-	// with Operation cleared), confirm record.json and runtime dir durability
-	// before starting any child.
+	// N1 + S2: In pinned mode on a managed runtime volume (dec.record != nil,
+	// even with Operation cleared), take the shared operation lock, confirm
+	// record.json and runtime dir durability, re-read and re-verify the record
+	// under that lock, and hold the shared lock until varlatchd holds
+	// varlatchd.lock (OnChannelReady). A concurrent `launcher restore` cannot
+	// slip in between record read and child data-lock acquisition.
+	var (
+		pinnedStartLock     *os.File
+		releaseStartLockOne sync.Once
+	)
+	releasePinnedStartLock := func() {
+		releaseStartLockOne.Do(func() {
+			if pinnedStartLock != nil {
+				_ = pinnedStartLock.Close()
+				pinnedStartLock = nil
+			}
+		})
+	}
+	defer releasePinnedStartLock()
+
+	refusePinnedStart := func(code, reason, remedy string) int {
+		rep := HealthReport{
+			Healthy:         false,
+			State:           "refused",
+			LauncherVersion: paths.LauncherVersion,
+			Mode:            dec.mode,
+			Signed:          signed,
+			Unsigned:        !signed && dec.seed != nil,
+			SeedVersion:     seedVer,
+			SeedNotice:      dec.seedNotice,
+			Sandbox:         dec.sandbox,
+			Runtime:         dec.runtime,
+			Record:          dec.recordSummary,
+			Accept:          acceptStatusOf(dec.acceptEnv, dec.record),
+			Child:           launcherchan.ChildStatus{State: "none", Healthy: false},
+			Refusal: &launcherchan.RefusalStatus{
+				Code:   code,
+				Reason: reason,
+				Remedy: remedy,
+			},
+			Warnings: dec.warnings,
+		}
+		log.Error(reason, "code", code, "remedy", remedy, "mode", dec.mode)
+		fmt.Fprintf(stderr, "launcher: %s\n", reason)
+		if remedy != "" {
+			fmt.Fprintf(stderr, "launcher: to do: %s\n", remedy)
+		}
+		if dataDir != nil {
+			if b, err := json.MarshalIndent(rep, "", "  "); err == nil {
+				_ = dataDir.writeStatusAtomic(append(b, '\n'))
+			}
+		}
+		if !paths.ExitOnRefusal {
+			hsRef, err := startHealthServer(paths, rep, dataDir)
+			if err != nil {
+				log.Error("could not bind health socket while refused", "error", err)
+				return exitConfig
+			}
+			defer hsRef.Close()
+			return waitRefused(log)
+		}
+		return exitConfig
+	}
+
 	if dec.record != nil {
 		retryInterval := paths.DurabilityRetryInterval
 		if retryInterval <= 0 {
@@ -1024,10 +1108,84 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 		defer signal.Stop(sigCh)
 		var hsDur *healthServer
 		for {
+			lk, lerr := acquireSharedOpLock(paths.RuntimeDir)
+			if lerr != nil {
+				if hsDur != nil {
+					hsDur.Close()
+				}
+				return refusePinnedStart(
+					"operation-lock-held",
+					"cannot start pinned container while another launcher operation holds operation.lock: "+lerr.Error(),
+					"Wait for the running launcher operation (such as `launcher restore`) to finish, then restart the container.",
+				)
+			}
 			durErr := syncRecordAndDir(paths.RuntimeDir, paths.SyncRecordFile, paths.SyncRecordDir)
 			if durErr == nil {
+				freshRec, rerr := readRecord(paths.RuntimeDir, paths.LauncherVersion)
+				if rerr != nil || freshRec == nil || freshRec.Current == nil {
+					_ = lk.Close()
+					if hsDur != nil {
+						hsDur.Close()
+					}
+					reason := "record.json is missing or unusable while starting pinned container"
+					if rerr != nil {
+						reason = "re-reading record.json under operation.lock failed: " + rerr.Error()
+					}
+					return refusePinnedStart("record-unreadable", reason,
+						"Inspect /var/lib/varlatch-runtime/record.json and restart.")
+				}
+				if freshRec.Operation != nil {
+					_ = lk.Close()
+					if hsDur != nil {
+						hsDur.Close()
+					}
+					dec.record = freshRec
+					dec.recordSummary = summarizeRecord(freshRec, nil)
+					dec.needsRecovery = true
+					dec.channelRequired = true
+					return runManagedServe(paths, confPath, args, dec, dataDir, seedVer, signed, log, stderr)
+				}
+				recCheck, verr := verifyRecordedRelease(paths, freshRec, "varlatchd")
+				if verr != nil {
+					_ = lk.Close()
+					if hsDur != nil {
+						hsDur.Close()
+					}
+					dec.record = freshRec
+					dec.recordSummary = summarizeRecord(freshRec, nil)
+					dec.recordSummary.Usable = false
+					dec.recordSummary.Reason = verr.Error()
+					if errors.Is(verr, errMinimumLauncher) {
+						return refusePinnedStart("minimum-launcher", verr.Error(),
+							"Update the image to a release whose launcher satisfies minimumLauncher using the verified digest in varlatchd-image.txt or the Release tab.")
+					}
+					return refusePinnedStart("record-unverified", "recorded current release failed verification: "+verr.Error(),
+						"Inspect /var/lib/varlatch-runtime or re-adopt with a clean runtime volume.")
+				}
+				_ = recCheck.file.Close()
+				if dec.seed == nil || !releaseFilesMatch(dec.seed, freshRec.Current) {
+					_ = lk.Close()
+					if hsDur != nil {
+						hsDur.Close()
+					}
+					dec.record = freshRec
+					dec.recordSummary = summarizeRecord(freshRec, nil)
+					seedV := "unknown"
+					if dec.seed != nil {
+						seedV = dec.seed.version
+					}
+					return refusePinnedStart(
+						"pinned-seed-mismatch",
+						fmt.Sprintf("pinned mode with a managed record requires the image seed (%s) to match recorded current (%s) in version and binary hashes", seedV, freshRec.Current.Version),
+						fmt.Sprintf("Deploy the image whose seed is %s, or set `releases = managed` in %s.", freshRec.Current.Version, confPath),
+					)
+				}
+				dec.record = freshRec
+				dec.recordSummary = summarizeRecord(freshRec, nil)
+				pinnedStartLock = lk
 				break
 			}
+			_ = lk.Close()
 			log.Error("cannot confirm managed record durability at pinned start; starting no child and retrying", "error", durErr)
 			fmt.Fprintf(stderr, "launcher: %v\n", durErr)
 			if hsDur == nil {
@@ -1176,6 +1334,9 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 			})
 		},
 		OnChannelReady: func(rep launcherchan.ReadyReport) {
+			// varlatchd now holds varlatchd.lock; release the shared startup
+			// operation lock.
+			releasePinnedStartLock()
 			now := time.Now().UTC().Format(time.RFC3339)
 			log.Info("child ready over private channel; sent open",
 				"version", rep.Version,

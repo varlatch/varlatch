@@ -278,10 +278,13 @@ In Coolify, stop the resource and do not deploy it until step 4.
 >
 > That runs the `from` release's verified binary under Landlock to restore the
 > snapshot, updates `record.current` to `from`, marks the restored-from release
-> as `undone`, and keeps the launcher floor and release history. Then start the
-> container (Coolify: **Deploy** or **Redeploy**; Compose:
-> `docker compose up -d`, or on an isolated network as in steps 2-4 below),
-> review post-snapshot changes, and run
+> as `undone`, and keeps the launcher floor and release history. `admin backup
+> restore` records `installation.restored` directly in the restored database
+> (the launcher does not send a separate launcher-channel audit event on
+> restore; it records the restore in `record.json` under `lastOperation` and
+> logs a `launcher.restore` INFO event). Then start the container (Coolify:
+> **Deploy** or **Redeploy**; Compose: `docker compose up -d`, or on an isolated
+> network as in steps 2-4 below), review post-snapshot changes, and run
 > `docker exec <container> varlatchd admin restore resume`.
 >
 > **Fallback when the `from` release files are gone (or for another archive):**

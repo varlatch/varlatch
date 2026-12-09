@@ -56,9 +56,14 @@ var (
 type pinnedSeedMismatchError struct {
 	seedVersion    string
 	currentVersion string
+	restoreOpID    string // non-empty when matching an interrupted restore's op.To
 }
 
 func (e *pinnedSeedMismatchError) Error() string {
+	if e.restoreOpID != "" {
+		return fmt.Sprintf("pinned mode with an interrupted restore to %s requires the image seed (%s) to match restore target (%s) in version and binary hashes",
+			e.currentVersion, e.seedVersion, e.currentVersion)
+	}
 	return fmt.Sprintf("pinned mode with a managed record requires the image seed (%s) to match recorded current (%s) in version and binary hashes", e.seedVersion, e.currentVersion)
 }
 
@@ -3108,6 +3113,26 @@ func (m *opMachine) RecoverAtStart(ctx context.Context) (childHandle, *Record, e
 		return nil, rec, nil
 	}
 	op := rec.Operation
+	m.log.Info("recovering operation from record at start",
+		"id", op.ID,
+		"kind", op.Kind,
+		"from", op.From,
+		"to", op.To,
+		"phase", op.Phase,
+		"swapIntent", op.SwapIntent,
+	)
+	if m.health != nil {
+		m.health.SetOperation(op, rec)
+	}
+
+	// Case 0: interrupted restore operation -> handle BEFORE the generic
+	// pinned seed-vs-rec.Current check, because at PhaseRestored the release
+	// recovery will commit and start is op.To (not rec.Current), and at
+	// PhaseRestoring recovery starts no child at all.
+	if op.Kind == OpKindRestore {
+		return m.recoverRestoreAtStart(ctx, rec)
+	}
+
 	// S4: in pinned mode, check that the image seed matches rec.Current
 	// (the exact release recovery will start on both finish-forward and undo
 	// paths) BEFORE recovery starts any server.
@@ -3122,24 +3147,6 @@ func (m *opMachine) RecoverAtStart(ctx context.Context) (childHandle, *Record, e
 				currentVersion: rec.Current.Version,
 			}
 		}
-	}
-
-	m.log.Info("recovering operation from record at start",
-		"id", op.ID,
-		"kind", op.Kind,
-		"from", op.From,
-		"to", op.To,
-		"phase", op.Phase,
-		"swapIntent", op.SwapIntent,
-	)
-	if m.health != nil {
-		m.health.SetOperation(op, rec)
-	}
-
-	// Case 0: interrupted restore operation -> never undo (undo would try to
-	// serve the previous release on a half-restored or restored database).
-	if op.Kind == OpKindRestore {
-		return m.recoverRestoreAtStart(ctx, rec)
 	}
 
 	// Case 1: before `stopping` -> nothing serving was stopped or modified.

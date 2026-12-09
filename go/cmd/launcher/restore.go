@@ -180,14 +180,17 @@ func (m *opMachine) checkControlSocketStopped() error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspecting %s: %w", sockPath, err)
+		return fmt.Errorf("cannot confirm varlatchd is stopped (inspecting %s: %w)", sockPath, err)
 	}
 	if fi.Mode()&fs.ModeSocket == 0 {
-		return nil
+		return fmt.Errorf("cannot confirm varlatchd is stopped (%s is not a socket)", sockPath)
 	}
 	conn, err := net.DialTimeout("unix", sockPath, restoreSocketDialTimeout)
 	if err != nil {
-		return nil
+		if isDefiniteNoServerDialErr(err) {
+			return nil
+		}
+		return fmt.Errorf("cannot confirm varlatchd is stopped (dialing %s: %w)", sockPath, err)
 	}
 	_ = conn.Close()
 	return fmt.Errorf("varlatchd is running (control socket %s answered); stop the container before running launcher restore", sockPath)
@@ -261,9 +264,10 @@ func (m *opMachine) RunRestore(ctx context.Context, sourceOpID string) (*restore
 		return nil, exitConfig, errors.New("no record.json in runtime volume")
 	}
 
-	// Refuse cleanly if a container launcher or varlatchd server is running.
-	if rep, herr := queryHealth(m.paths); herr == nil {
-		return nil, exitFail, fmt.Errorf("container launcher is running (state %s); stop the container before running launcher restore", rep.State)
+	// Refuse cleanly (fail-closed) if a container launcher or varlatchd server
+	// is running or its stopped state cannot be confirmed.
+	if err := checkLauncherHealthStopped(m.paths); err != nil {
+		return nil, exitFail, err
 	}
 	if err := m.engine.VerifyDataLockFree(); err != nil {
 		return nil, exitFail, fmt.Errorf("server is running on %s (%v); stop the container before running launcher restore", m.paths.DataDir, err)
@@ -373,9 +377,18 @@ func (m *opMachine) RunRestore(ctx context.Context, sourceOpID string) (*restore
 		}
 		if err := m.setPhase(rec, PhaseRestored); err != nil {
 			if isDurabilityError(err) {
-				return nil, exitFail, fmt.Errorf("%w: recording restored phase: %v", errDurabilityUncertain, err)
+				diskRec, rerr := m.retrySyncAndReadRecord()
+				if rerr != nil {
+					return nil, exitFail, fmt.Errorf("%w: recording restored phase: %v", errDurabilityUncertain, rerr)
+				}
+				if diskRec.Operation == nil || diskRec.Operation.Phase != PhaseRestored {
+					return nil, exitFail, fmt.Errorf("restored phase write did not land (phase %s); re-run `launcher restore %s`",
+						phaseOrNone(diskRec.Operation), sourceOpID)
+				}
+				rec = diskRec
+			} else {
+				return nil, exitFail, fmt.Errorf("recording restored phase: %w", err)
 			}
-			return nil, exitFail, fmt.Errorf("recording restored phase: %w", err)
 		}
 		if err := m.maybeCrash("restore-restored"); err != nil {
 			return nil, exitFail, err
@@ -551,6 +564,7 @@ func (m *opMachine) recoverRestoreAtStart(ctx context.Context, rec *Record) (chi
 				return nil, rec, &pinnedSeedMismatchError{
 					seedVersion:    seedV,
 					currentVersion: op.To,
+					restoreOpID:    op.SnapshotOperationID,
 				}
 			}
 		}
@@ -593,6 +607,19 @@ func (m *opMachine) recoverRestoreAtStart(ctx context.Context, rec *Record) (chi
 		return m.finishCommitted(ctx, rec, nil, nil)
 
 	case PhaseCommitted:
+		if m.pinnedMode {
+			if m.pinnedSeed == nil || !releaseFilesMatch(m.pinnedSeed, rec.Current) {
+				seedV := "unknown"
+				if m.pinnedSeed != nil {
+					seedV = m.pinnedSeed.version
+				}
+				return nil, rec, &pinnedSeedMismatchError{
+					seedVersion:    seedV,
+					currentVersion: rec.Current.Version,
+					restoreOpID:    op.SnapshotOperationID,
+				}
+			}
+		}
 		return m.finishCommitted(ctx, rec, nil, nil)
 
 	default:

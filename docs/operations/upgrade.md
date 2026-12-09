@@ -856,6 +856,11 @@ volumes mounted. It keeps the launcher's `floor` and release history:
    If interrupted mid-restore, starting the container refuses cleanly
    (`restore-incomplete`) and never serves a half-restored database; stop the
    container and re-run `launcher restore <operation-id>` to finish it.
+   `admin backup restore` writes the `installation.restored` audit event
+   directly into the restored database (the launcher does not send a separate
+   launcher-channel audit message to `varlatchd` on restore; the launcher side
+   is recorded in `record.json` under `lastOperation` and logged to stderr as a
+   `launcher.restore` INFO event).
 3. Start the container (Coolify: **Deploy** or **Redeploy**; Compose:
    `docker compose up -d`; plain Docker: `docker start <container>`). To keep
    clients away while you review post-snapshot changes, start it on an isolated
