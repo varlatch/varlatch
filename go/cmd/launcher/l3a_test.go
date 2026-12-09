@@ -1130,6 +1130,39 @@ func TestL3aDestinationsRuleAndCustodyAttestation(t *testing.T) {
 		if _, err := validateManagedBackupDestinations(p, confPath); err != nil {
 			t.Fatalf("expected valid destinations config to pass, got: %v", err)
 		}
+
+		// 8. The documented layout (docs/self-hosting/docker-and-coolify.md):
+		// /keys mounted read-only, only the conf FILE under /etc/varlatch, and
+		// the destinations file and its credentials both on /keys -> accepted.
+		p, confPath = makeEnv(t)
+		keyCred = filepath.Join(p.KeysDir, "s3-write.json")
+		if err := os.WriteFile(keyCred, []byte(`{}`), 0o400); err != nil {
+			t.Fatal(err)
+		}
+		keysDest := filepath.Join(p.KeysDir, "backup-destinations.json")
+		if err := os.WriteFile(keysDest, []byte(fmt.Sprintf(`{"offsite":{"endpoint":"http://127.0.0.1:9000","region":"us-east-1","bucket":"vl","writeCredentialsFile":%q}}`, keyCred)), 0o400); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(confPath, []byte("backup_destinations_file = "+keysDest+"\nbackup_destination = offsite\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := validateManagedBackupDestinations(p, confPath); err != nil {
+			t.Fatalf("documented layout (destinations file on /keys) must pass, got: %v", err)
+		}
+
+		// 9. Destinations file on the runtime volume -> refused, naming both
+		// allowed places.
+		p, confPath = makeEnv(t)
+		rtDest := filepath.Join(p.RuntimeDir, "backup-destinations.json")
+		if err := os.WriteFile(rtDest, []byte(`{"offsite":{"type":"hosted"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(confPath, []byte("backup_destinations_file = "+rtDest+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := validateManagedBackupDestinations(p, confPath); err == nil || !strings.Contains(err.Error(), "runtime volume") || !strings.Contains(err.Error(), p.KeysDir) || !strings.Contains(err.Error(), p.ConfDir) {
+			t.Fatalf("expected runtime-volume refusal naming both places, got: %v", err)
+		}
 	})
 }
 

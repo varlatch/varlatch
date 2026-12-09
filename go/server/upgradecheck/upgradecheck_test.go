@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/managedbackup"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/upgradejournal"
 )
@@ -391,7 +392,7 @@ func TestManagedContainerIrreversibleAcceptFlow(t *testing.T) {
 		in = managedReady()
 		in.Host.Launcher.AcceptVersion = "0.52.0"
 		in.Host.Launcher.AcceptValid = true
-		in.Host.Backups.HostedOnly = true
+		in.Host.Backups.Offsite = managedbackup.HostedOnly
 		if Judge(in).All() {
 			t.Fatal("expected r.All() == false when backup destination is hosted-only")
 		}
