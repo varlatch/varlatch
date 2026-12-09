@@ -141,7 +141,7 @@ export function Shell() {
         )}
       >
         <div className={cn("flex items-center pt-4", collapsed ? "justify-center px-2" : "justify-between px-4")}>
-          <div className="relative flex min-w-0 items-center gap-2">
+          <div className="relative flex min-w-0 items-center gap-1.5">
             <Link
               to={org ? `/o/${org}/projects` : "/"}
               className="flex items-center gap-2.5 rounded-md"
@@ -152,7 +152,7 @@ export function Shell() {
             </Link>
             {/* Collapsed, it sits on the mark's corner so it still fits. */}
             {update?.newer === true && (
-              <UpdateAvailableLink release={update} className={collapsed ? "absolute -right-2 -top-2 ring-2 ring-raised" : undefined} />
+              <UpdateAvailableLink release={update} className={collapsed ? "absolute -right-1.5 -top-1.5 ring-2 ring-raised" : undefined} />
             )}
           </div>
           {!collapsed && !narrow && (
