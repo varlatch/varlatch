@@ -7,6 +7,13 @@ fixes.
 
 ## Unreleased
 
+### API compatibility
+
+- `GET /v1/installation/release` can now return `warn` as a preflight item
+  status when an upgrade can proceed after explicit confirmation. Update
+  clients that validate this enum to accept `warn` and distinguish it from
+  a failed check.
+
 ### Self-hosting
 
 - Managed container upgrades now accept a `backup_destinations_file` on the
