@@ -306,8 +306,18 @@ func TestStagedRequestWithHeldOpLockLogsInfoDebouncedAndRetries(t *testing.T) {
 		version: "0.61.0", rollbackSafe: true, unsigned: true, now: fx.paths.now(),
 	})
 
-	// Wait across multiple rescan ticks while operation.lock stays held.
-	time.Sleep(220 * time.Millisecond)
+	// Wait (with generous headroom) until the first busy-lock deferral is
+	// logged, then let several more rescan ticks pass while operation.lock
+	// stays held. A slow machine only makes the second window weaker; it
+	// cannot fail the test.
+	deferDeadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(logBuf.String(), "deferring staged upgrade request") {
+		if time.Now().After(deferDeadline) {
+			t.Fatalf("no busy-lock deferral logged while operation.lock was held\nlogs:\n%s", logBuf.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(5 * fx.paths.RequestRescanInterval)
 
 	if upgraded.Load() {
 		t.Fatal("upgrade committed while shared operation.lock was still held")
