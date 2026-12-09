@@ -15,7 +15,7 @@ Docker, no database server, and no other services.
 On a Linux server (amd64 or arm64, with systemd and `sudo`):
 
 ```sh
-V=0.60.0  # latest release
+V=0.61.0  # latest release
 curl -fsSL -o install.sh https://github.com/varlatch/varlatch/releases/download/v$V/install.sh
 sudo sh install.sh --server
 ```

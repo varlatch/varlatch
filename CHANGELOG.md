@@ -5,6 +5,49 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## 0.61.0 (2026-12-09)
+
+Follow-ups to the managed launcher in 0.60.0. Installation Admins now see a
+small update icon in the sidebar when a newer release is out, and a new
+`launcher restore` command restores the pre-upgrade backup after an
+irreversible upgrade without resetting the launcher. The database stays on
+schema 19, so going back to 0.60.0 or 0.59.0 stays possible.
+
+### Upgrading
+
+- No configuration or schema changes. Installations in managed mode can
+  upgrade from the Release tab or with `varlatch upgrade --remote`.
+
+### Dashboard
+
+- An update icon next to the brand mark in the sidebar shows Installation
+  Admins that a newer release is available. Its tooltip shows the running
+  and the latest version, and it opens the Release tab. It stays visible
+  when the sidebar is collapsed.
+- The rollback refusal on the Release tab now names `launcher restore`.
+
+### Self-hosting
+
+- `launcher restore <operation-id>`, run as a one-off with the container
+  stopped, restores the snapshot taken before an irreversible upgrade under
+  the release it was taken with. It keeps the launcher floor and history,
+  marks the restored-from release so it is not offered again
+  (`launcher clear-undone` re-arms it), and is crash-safe: an interrupted
+  restore is finished or refused at the next start, and a half-restored
+  database is never served. See
+  [Upgrading](docs/operations/upgrade.md) and
+  [Docker and Coolify](docs/self-hosting/docker-and-coolify.md).
+- `varlatchd admin doctor` on a managed container no longer makes the
+  launcher log "staged upgrade request ended without commit" warnings when
+  nothing was requested. A real request that meets a busy operation lock is
+  retried and logged at INFO.
+
+### CLI
+
+- A secret prompt interrupted by a signal discards unread input before
+  echo comes back, so a half-typed secret is neither shown nor left for the
+  shell.
+
 ## 0.60.0 (2026-12-09)
 
 The single-container image can now upgrade itself from inside. A launcher
