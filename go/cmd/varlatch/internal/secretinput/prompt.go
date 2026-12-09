@@ -89,6 +89,9 @@ func PromptHidden(input *os.File, say func(text string), question string) (value
 			ending = true
 			if state != nil && !done {
 				done = true
+				// What was typed but not read goes first: echo back on
+				// must not show it (or hand it to the shell).
+				discardInput(fd)
 				_ = term.Restore(fd, state)
 			}
 			mu.Unlock()
