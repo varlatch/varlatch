@@ -24,10 +24,9 @@ Why the difference: someone who stole your signed-in browser session could
 add a passkey of their own. They cannot confirm it without one of your
 trusted passkeys.
 
-When your device or password manager supports post-quantum passkeys
-(ML-DSA), a passkey you create on a server from the release after 0.62.0
-uses one. Others use the usual kind, and passkeys you already have keep
-working. One device or password manager keeps one passkey per account, so to
+From **0.63.0**, a passkey you create is a post-quantum one (ML-DSA) when
+your device or password manager supports it. Others make the usual kind,
+and passkeys you already have keep working. One device or password manager keeps one passkey per account, so to
 replace an older one, first check that another trusted passkey signs you in;
 then remove the old one, add the new one, and confirm it with that other
 passkey.
