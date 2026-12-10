@@ -51,7 +51,8 @@ import (
 //     in NFC;
 //   - per label: an ASCII label is kept; an xn-- label must decode to a
 //     non-ASCII label that maps and normalizes to itself and is valid; any
-//     other label must be valid and is encoded.
+//     other label must be valid and is encoded. Unlike ada's, a non-ASCII
+//     label over 256 characters is refused: x/net encodes none.
 //
 // A label is valid (is_label_valid) when it does not begin with a
 // combining mark; its first ZWNJ or ZWJ, if any, settles it (ContextJ: after
