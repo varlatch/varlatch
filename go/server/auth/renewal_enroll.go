@@ -95,24 +95,26 @@ func enrollable(c query.RenewalCredentialRow, settings RenewalSettings, now int6
 }
 
 // CreateEnrollment is POST /v1/auth/renewal-enrollments: the machine's
-// proposal of publicKey for the credential it presents, proved with that
-// key. A resend with the same operation id and body returns the same
+// proposal of key for the credential it presents, proved with that key. A resend with the same operation id and body returns the same
 // enrollment (created false); with another body it is refused. Only a new
 // one is checked against the credential, in the write job that inserts it,
 // so it cannot commit after a chain end revoked the credential.
-func (s *Service) CreateEnrollment(ctx context.Context, call MachineCall, publicKey string) (RenewalEnrollment, bool, error) {
+func (s *Service) CreateEnrollment(ctx context.Context, call MachineCall, key MachineKey) (RenewalEnrollment, bool, error) {
 	pr, err := s.lookupProved(ctx, call)
 	if err != nil {
 		return RenewalEnrollment{}, false, err
 	}
-	if !validPublicKey(publicKey) {
+	if !validPublicKey(key.Ed25519) {
 		return RenewalEnrollment{}, false, domainerr.New("VALIDATION_FAILED", "public_key: must be an Ed25519 public key, base64url without padding")
+	}
+	if key.MLDSA65 != "" && !validMLDSA65Key(key.MLDSA65) {
+		return RenewalEnrollment{}, false, domainerr.New("VALIDATION_FAILED", "public_key_mldsa65: must be an ML-DSA-65 public key, base64url without padding")
 	}
 	settings, err := renewalSettings(ctx, s.store.Reader())
 	if err != nil {
 		return RenewalEnrollment{}, false, err
 	}
-	if f := verifyProof(publicKey, settings.InstallationID, pr.tokenHash, call.Proof, s.now()); f != "" {
+	if f := verifyProof(key, settings.InstallationID, pr.tokenHash, call.Proof, s.now()); f != "" {
 		return RenewalEnrollment{}, false, badProof(f)
 	}
 	hash := bodyHash(call.Proof.Body)
@@ -150,12 +152,12 @@ func (s *Service) CreateEnrollment(ctx context.Context, call MachineCall, public
 		id := ids.New(ids.RenewalEnrollment)
 		if err := q.InsertRenewalEnrollment(ctx, query.InsertRenewalEnrollmentParams{
 			ID: id, CredentialID: c.ID, IdentityID: c.IdentityID, OperationID: call.Proof.OperationID, BodyHash: hash,
-			PublicKey: publicKey, CreatedAt: now, ExpiresAt: now + micro(renewalEnrollmentLife),
+			PublicKey: key.Ed25519, PublicKeyMldsa65: sql.NullString{String: key.MLDSA65, Valid: key.MLDSA65 != ""}, CreatedAt: now, ExpiresAt: now + micro(renewalEnrollmentLife),
 		}); err != nil {
 			return err
 		}
 		if err := renewalEvent(ctx, tx, "authentication.renewal_enrollment_requested", c.IdentityID, c.ID, "", "", &call.RequestID,
-			jsvalue.Object{{Key: "enrollmentId", Value: id}, {Key: "keyFingerprint", Value: KeyFingerprint(publicKey)}}); err != nil {
+			jsvalue.Object{{Key: "enrollmentId", Value: id}, {Key: "keyFingerprint", Value: KeyFingerprint(key.Ed25519)}}); err != nil {
 			return err
 		}
 		row, err := q.RenewalEnrollment(ctx, id)
@@ -190,7 +192,7 @@ func (s *Service) machineEnrollment(ctx context.Context, call MachineCall) (*que
 	if err != nil {
 		return nil, nil, err
 	}
-	if f := verifyProof(row.PublicKey, settings.InstallationID, pr.tokenHash, call.Proof, s.now()); f != "" {
+	if f := verifyProof(MachineKey{Ed25519: row.PublicKey, MLDSA65: row.PublicKeyMldsa65.String}, settings.InstallationID, pr.tokenHash, call.Proof, s.now()); f != "" {
 		return nil, nil, badProof(f)
 	}
 	return &row, pr, nil

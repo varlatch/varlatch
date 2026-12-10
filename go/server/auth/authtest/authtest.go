@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package authtest is a software WebAuthn authenticator for tests: it
-// registers ("none" attestation) and asserts (ES256) as a browser's
-// authenticator would, for any origin and RP ID a test names, with a
-// counter the test controls.
+// registers ("none" attestation) and asserts (ES256, or ML-DSA) as a
+// browser's authenticator would, for any origin and RP ID a test names,
+// with a counter the test controls.
 package authtest
 
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -32,7 +33,9 @@ func clientData(typ, challenge, from string) []byte {
 
 // Key is a software authenticator holding one credential.
 type Key struct {
+	// Priv is its P-256 key (ES256), or MLDSA its ML-DSA one.
 	Priv       *ecdsa.PrivateKey
+	MLDSA      *mldsa.PrivateKey
 	ID         []byte
 	Counter    uint32
 	UserHandle []byte
@@ -55,9 +58,36 @@ func New(t testing.TB) *Key {
 	return &Key{Priv: priv, ID: id}
 }
 
+// NewMLDSA is a new credential with a fresh ML-DSA key.
+func NewMLDSA(t testing.TB, params mldsa.Parameters) *Key {
+	t.Helper()
+	priv, err := mldsa.GenerateKey(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := make([]byte, 16)
+	_, _ = rand.Read(id)
+	return &Key{MLDSA: priv, ID: id}
+}
+
 // COSE is the credential's public key as a COSE_Key.
 func (k *Key) COSE(t testing.TB) []byte {
 	t.Helper()
+	if k.MLDSA != nil {
+		pub := k.MLDSA.PublicKey()
+		alg := webauthncose.AlgMLDSA65
+		if pub.Parameters() == mldsa.MLDSA44() {
+			alg = webauthncose.AlgMLDSA44
+		}
+		b, err := webauthncbor.Marshal(webauthncose.AKPPublicKeyData{
+			PublicKeyData: webauthncose.PublicKeyData{KeyType: int64(webauthncose.AKP), Algorithm: int64(alg)},
+			PublicKey:     pub.Bytes(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
 	x, y := make([]byte, 32), make([]byte, 32)
 	k.Priv.PublicKey.X.FillBytes(x)
 	k.Priv.PublicKey.Y.FillBytes(y)
@@ -119,8 +149,15 @@ func (k *Key) AssertWith(t testing.TB, rpID, challenge, from string, counter uin
 	data = binary.BigEndian.AppendUint32(data, counter)
 	cd := clientData("webauthn.get", challenge, from)
 	cdHash := sha256.Sum256(cd)
-	digest := sha256.Sum256(append(append([]byte{}, data...), cdHash[:]...))
-	sig, err := ecdsa.SignASN1(rand.Reader, k.Priv, digest[:])
+	message := append(append([]byte{}, data...), cdHash[:]...)
+	var sig []byte
+	var err error
+	if k.MLDSA != nil {
+		sig, err = k.MLDSA.Sign(nil, message, nil)
+	} else {
+		digest := sha256.Sum256(message)
+		sig, err = ecdsa.SignASN1(rand.Reader, k.Priv, digest[:])
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

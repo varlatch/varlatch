@@ -94,6 +94,12 @@ Once confirmed and collected, the CLI keeps the machine-only key in
 ([What Varlatch puts on your machine](reference/uninstall.md#what-varlatch-puts-on-your-machine)).
 Confirming enrollment starts a **renewal chain** for this session.
 
+From **0.63.0**, with both the server and the CLI on it, the machine signs its
+requests with two keys, one of them post-quantum (ML-DSA-65), and the server
+needs both. A machine enrolled before that keeps its one key until you sign in
+on it again and run `enable`. A CLI from before **0.63.0** cannot renew a
+machine that enrolled two keys: sign in there again.
+
 ### When turning it on is refused
 
 `varlatch session remote-renewal enable` refuses before enrolling when:

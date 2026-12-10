@@ -8313,6 +8313,9 @@ type ProjectParameter = string
 // RenewalProof defines model for renewalProof.
 type RenewalProof = string
 
+// RenewalProofMLDSA65 defines model for renewalProofMLDSA65.
+type RenewalProofMLDSA65 = string
+
 // Error defines model for Error.
 type Error = ApiError
 
@@ -8370,6 +8373,9 @@ type GetRenewalEnrollmentStatusParams struct {
 
 	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
 	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+
+	// VarlatchRenewalProofMLDSA65 The ML-DSA-65 signature of the machine proof, base64url without padding: over the same lines as the Varlatch-Renewal-Proof header's signature, with the context string varlatch-renewal-proof. Needed when the machine enrolled an ML-DSA-65 key (missing or malformed, the proof does not verify); ignored otherwise.
+	VarlatchRenewalProofMLDSA65 *RenewalProofMLDSA65 `json:"Varlatch-Renewal-Proof-ML-DSA-65,omitempty"`
 }
 
 // CreateRenewalEnrollmentJSONBody defines parameters for CreateRenewalEnrollment.
@@ -8379,12 +8385,18 @@ type CreateRenewalEnrollmentJSONBody struct {
 
 	// PublicKey The machine's Ed25519 public key, base64url without padding.
 	PublicKey string `json:"public_key"`
+
+	// PublicKeyMldsa65 The machine's ML-DSA-65 public key, base64url without padding (capability auth.remote-renewal.ml-dsa-65; an older server refuses it). Optional. With one, every machine proof of the enrollment and its chain needs the Varlatch-Renewal-Proof-ML-DSA-65 header too.
+	PublicKeyMldsa65 *string `json:"public_key_mldsa65,omitempty"`
 }
 
 // CreateRenewalEnrollmentParams defines parameters for CreateRenewalEnrollment.
 type CreateRenewalEnrollmentParams struct {
 	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
 	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+
+	// VarlatchRenewalProofMLDSA65 The ML-DSA-65 signature of the machine proof, base64url without padding: over the same lines as the Varlatch-Renewal-Proof header's signature, with the context string varlatch-renewal-proof. Needed when the machine enrolled an ML-DSA-65 key (missing or malformed, the proof does not verify); ignored otherwise.
+	VarlatchRenewalProofMLDSA65 *RenewalProofMLDSA65 `json:"Varlatch-Renewal-Proof-ML-DSA-65,omitempty"`
 }
 
 // CancelRenewalEnrollmentJSONBody defines parameters for CancelRenewalEnrollment.
@@ -8397,6 +8409,9 @@ type CancelRenewalEnrollmentJSONBody struct {
 type CancelRenewalEnrollmentParams struct {
 	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
 	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+
+	// VarlatchRenewalProofMLDSA65 The ML-DSA-65 signature of the machine proof, base64url without padding: over the same lines as the Varlatch-Renewal-Proof header's signature, with the context string varlatch-renewal-proof. Needed when the machine enrolled an ML-DSA-65 key (missing or malformed, the proof does not verify); ignored otherwise.
+	VarlatchRenewalProofMLDSA65 *RenewalProofMLDSA65 `json:"Varlatch-Renewal-Proof-ML-DSA-65,omitempty"`
 }
 
 // GetRenewalStatusParams defines parameters for GetRenewalStatus.
@@ -8405,6 +8420,9 @@ type GetRenewalStatusParams struct {
 
 	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
 	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+
+	// VarlatchRenewalProofMLDSA65 The ML-DSA-65 signature of the machine proof, base64url without padding: over the same lines as the Varlatch-Renewal-Proof header's signature, with the context string varlatch-renewal-proof. Needed when the machine enrolled an ML-DSA-65 key (missing or malformed, the proof does not verify); ignored otherwise.
+	VarlatchRenewalProofMLDSA65 *RenewalProofMLDSA65 `json:"Varlatch-Renewal-Proof-ML-DSA-65,omitempty"`
 }
 
 // CreateRenewalJSONBody defines parameters for CreateRenewal.
@@ -8420,12 +8438,18 @@ type CreateRenewalJSONBody struct {
 type CreateRenewalParams struct {
 	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
 	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+
+	// VarlatchRenewalProofMLDSA65 The ML-DSA-65 signature of the machine proof, base64url without padding: over the same lines as the Varlatch-Renewal-Proof header's signature, with the context string varlatch-renewal-proof. Needed when the machine enrolled an ML-DSA-65 key (missing or malformed, the proof does not verify); ignored otherwise.
+	VarlatchRenewalProofMLDSA65 *RenewalProofMLDSA65 `json:"Varlatch-Renewal-Proof-ML-DSA-65,omitempty"`
 }
 
 // CancelRenewalParams defines parameters for CancelRenewal.
 type CancelRenewalParams struct {
 	// VarlatchRenewalProof A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify.
 	VarlatchRenewalProof *RenewalProof `json:"Varlatch-Renewal-Proof,omitempty"`
+
+	// VarlatchRenewalProofMLDSA65 The ML-DSA-65 signature of the machine proof, base64url without padding: over the same lines as the Varlatch-Renewal-Proof header's signature, with the context string varlatch-renewal-proof. Needed when the machine enrolled an ML-DSA-65 key (missing or malformed, the proof does not verify); ignored otherwise.
+	VarlatchRenewalProofMLDSA65 *RenewalProofMLDSA65 `json:"Varlatch-Renewal-Proof-ML-DSA-65,omitempty"`
 }
 
 // ListDeletedOrganizationAuditEventsParams defines parameters for ListDeletedOrganizationAuditEvents.

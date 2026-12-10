@@ -24,6 +24,13 @@ Why the difference: someone who stole your signed-in browser session could
 add a passkey of their own. They cannot confirm it without one of your
 trusted passkeys.
 
+From **0.63.0**, a passkey you create is a post-quantum one (ML-DSA) when
+your device or password manager supports it. Others make the usual kind,
+and passkeys you already have keep working. One device or password manager keeps one passkey per account, so to
+replace an older one, first check that another trusted passkey signs you in;
+then remove the old one, add the new one, and confirm it with that other
+passkey.
+
 Signing in and approving a CLI sign-in work with any of your passkeys, and
 you can remove any of them, as before. Only a **trusted** passkey can approve
 sensitive changes, such as turning a security control down or off

@@ -452,6 +452,9 @@ func TestPebbleIssuanceAndRenewal(t *testing.T) {
 			if first.Subject.CommonName != host && (len(first.DNSNames) != 1 || first.DNSNames[0] != host) {
 				t.Errorf("served for %v %v", first.Subject.CommonName, first.DNSNames)
 			}
+			if pub, ok := first.PublicKey.(*ecdsa.PublicKey); !ok || pub.Curve != elliptic.P384() {
+				t.Errorf("the certificate's key: %T, want P-384", first.PublicKey)
+			}
 			if got, _ := s.m.Report().Get("status"); got != "valid" {
 				t.Errorf("status %v", got)
 			}

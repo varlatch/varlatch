@@ -5,6 +5,29 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Security
+
+- A device on your tailnet now reaches `varlatchd`'s tailnet listener over a
+  post-quantum connection (X25519 with ML-KEM-768) when the device runs
+  Tailscale 1.106 or later. An older device still connects, without it:
+  update Tailscale on the machines that read secrets this way.
+- New passkeys use ML-DSA, a post-quantum algorithm, when the device or
+  password manager supports it. Existing passkeys keep working, and other
+  devices keep making the usual kind.
+- Certificates `varlatchd` obtains itself (`listen_https`) now have a P-384
+  key instead of P-256, from the next renewal.
+- A machine with remote renewal on now signs its requests with a post-quantum
+  key (ML-DSA-65) as well, when both the server and its CLI are on this
+  release. Machines already set up keep working with their one key. To add the
+  second, sign in on the machine again and run
+  `varlatch session remote-renewal enable`. The database schema goes to 20,
+  which 0.62.0 can still open.
+- **Check if you use OIDC sign-in, or an OAuth connection with ID tokens,
+  with your own issuer:** a token signed with an RSA key shorter than 2,048
+  bits is now refused.
+
 ## 0.62.0 (2026-12-09)
 
 Managed container upgrades now support the documented `/keys` backup

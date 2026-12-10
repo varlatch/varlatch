@@ -5,6 +5,7 @@ package httpserver
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -155,6 +156,10 @@ func (o *operations) machineCall(ctx context.Context, operation string) (auth.Ma
 	}
 	if t, op, sig, ok := auth.ParseProofHeader(headerValue(r, "Varlatch-Renewal-Proof")); ok {
 		call.Proof.Timestamp, call.Proof.OperationID, call.Proof.Signature = t, op, sig
+		// Malformed is the same as none: a key that needs it refuses the proof.
+		if sig, err := base64.RawURLEncoding.DecodeString(headerValue(r, "Varlatch-Renewal-Proof-ML-DSA-65")); err == nil {
+			call.Proof.SignatureMLDSA65 = sig
+		}
 	}
 	return call, nil
 }
@@ -290,8 +295,9 @@ func (o *operations) CreateRenewalEnrollment(ctx context.Context, _ api.CreateRe
 		return nil, err
 	}
 	var body struct {
-		OperationID string `json:"operation_id"`
-		PublicKey   string `json:"public_key"`
+		OperationID      string `json:"operation_id"`
+		PublicKey        string `json:"public_key"`
+		PublicKeyMLDSA65 string `json:"public_key_mldsa65"`
 	}
 	if err := machineBody(call.Proof.Body, &body); err != nil {
 		return nil, err
@@ -302,7 +308,7 @@ func (o *operations) CreateRenewalEnrollment(ctx context.Context, _ api.CreateRe
 	if err := operationIDMatches(call, body.OperationID); err != nil {
 		return nil, err
 	}
-	e, created, err := o.s.opts.Auth.CreateEnrollment(ctx, call, body.PublicKey)
+	e, created, err := o.s.opts.Auth.CreateEnrollment(ctx, call, auth.MachineKey{Ed25519: body.PublicKey, MLDSA65: body.PublicKeyMLDSA65})
 	if err != nil {
 		return nil, err
 	}

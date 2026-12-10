@@ -2147,7 +2147,12 @@ may use; it never adds to the Agent's Grants.
     `Varlatch-Renewal-Proof` header over the operation, method, path,
     installation, presented token, operation id, body and time (within 5
     minutes). A proof that fails is `bad-proof` for a known bearer; an
-    unknown bearer gets the generic `INVALID_CREDENTIAL`.
+    unknown bearer gets the generic `INVALID_CREDENTIAL`. A machine may
+    enroll an ML-DSA-65 key too (`public_key_mldsa65`, schema version 20,
+    the capability `auth.remote-renewal.ml-dsa-65`): its chain's proofs then
+    also need an ML-DSA-65 signature of the same message, in the
+    `Varlatch-Renewal-Proof-ML-DSA-65` header, which an older server
+    ignores (`TestRenewalMLDSA65Key`).
   - A request with the same source and operation id is returned whatever
     its state; admission runs only for a new one, in one write job, in the
     ADR's order. Status answers `chain-ended` first, then the request's

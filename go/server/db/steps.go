@@ -833,4 +833,11 @@ CREATE INDEX renewal_challenges_target_idx ON renewal_challenges (target_id, ide
 CREATE INDEX organizations_root_kek_version_idx ON organizations (root_kek_version);
 CREATE INDEX organizations_non_idle_idx ON organizations (key_rotation_state) WHERE key_rotation_state <> 'idle';
 `},
+	// 20: the ML-DSA-65 key a remote renewal enrollment may also name
+	// (ADR-0074). Nullable and never read by schema 19's varlatchd, which
+	// checks the Ed25519 signature alone: rollback-safe from 18.
+	{To: 20, CompatibleFrom: 18, SQL: `
+ALTER TABLE renewal_enrollments ADD COLUMN public_key_mldsa65 TEXT
+  CHECK (public_key_mldsa65 IS NULL OR (length(public_key_mldsa65) = 2603 AND public_key_mldsa65 NOT GLOB '*[^A-Za-z0-9_-]*'));
+`},
 }

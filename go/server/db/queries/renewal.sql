@@ -70,14 +70,18 @@ UPDATE credentials SET renewal_disabled_at = sqlc.arg(now)
 WHERE chain_id = sqlc.arg(chain_id) AND renewal_disabled_at IS NULL;
 
 -- name: InsertRenewalEnrollment :exec
-INSERT INTO renewal_enrollments (id, credential_id, identity_id, operation_id, body_hash, public_key, created_at, expires_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO renewal_enrollments (id, credential_id, identity_id, operation_id, body_hash, public_key, public_key_mldsa65, created_at, expires_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: RenewalEnrollmentByOperation :one
 SELECT * FROM renewal_enrollments WHERE credential_id = ? AND operation_id = ?;
 
 -- name: RenewalEnrollment :one
 SELECT * FROM renewal_enrollments WHERE id = ?;
+
+-- name: RenewalChainMLDSA65Key :one
+-- The ML-DSA-65 key of a chain, from the one enrollment that started it.
+SELECT public_key_mldsa65 FROM renewal_enrollments WHERE chain_id = ? LIMIT 1;
 
 -- name: ExpireRenewalEnrollments :exec
 UPDATE renewal_enrollments SET status = 'expired', decided_at = expires_at

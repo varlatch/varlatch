@@ -66,6 +66,9 @@ const (
 	// version and non-idle rotation state indexes): schema 18 is everything
 	// before it.
 	v18Marker = "\n-- Organization Root KEK version and non-idle rotation state indexes: Go only, schema version 19"
+	// v19Marker starts schema version 20's section (remote renewal's
+	// ML-DSA-65 keys): schema 19 is everything before it.
+	v19Marker = "\n-- Remote renewal ML-DSA-65 keys: Go only, schema version 20"
 )
 
 // The operation CHECK's end before schema version 8, from it, from schema
@@ -117,7 +120,7 @@ func schemaBefore(t *testing.T, marker string) string {
 		t.Fatalf("schema.sql has no section %q", cut)
 	}
 	s := schemaSQL[:i] + "\n"
-	if marker == v16Marker || marker == v17Marker || marker == v18Marker {
+	if marker == v16Marker || marker == v17Marker || marker == v18Marker || marker == v19Marker {
 		return s
 	}
 	s = strings.Replace(s, approvalOpsV16, approvalOpsV8, 1)
@@ -211,7 +214,7 @@ func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 // adds is a step of its own, never more of that one.
 func TestEveryEarlierVersionUpgrades(t *testing.T) {
 	ctx := context.Background()
-	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker, v13Marker, v14Marker, v15Marker, v16Marker, v17Marker, v18Marker}
+	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker, v13Marker, v14Marker, v15Marker, v16Marker, v17Marker, v18Marker, v19Marker}
 	if len(markers) != SchemaVersion-1 {
 		t.Fatalf("%d markers for schema version %d", len(markers), SchemaVersion)
 	}

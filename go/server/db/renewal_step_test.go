@@ -94,6 +94,35 @@ func TestVersion18AddsRemoteRenewal(t *testing.T) {
 	}
 }
 
+// Schema version 20 adds an enrollment's ML-DSA-65 key, rollback-safe: the
+// enrollments of a schema 19 database keep none, and one holds nothing but
+// the base64url of 1952 bytes.
+func TestVersion20AddsMLDSA65KeysRollbackSafe(t *testing.T) {
+	ctx := context.Background()
+	older := openFile(t, filepath.Join(t.TempDir(), "v19.db"))
+	defer older.Close()
+	exec(t, older, schemaBefore(t, v19Marker),
+		"INSERT INTO schema_version (version, compatible_from, created_at, created_by_release, updated_at, updated_by_release) VALUES (19, 18, 1, 'test', 1, 'test')",
+		"INSERT INTO identities (id, kind, name) VALUES ('idn_a', 'human', 'Alice')",
+		"INSERT INTO credentials (id, identity_id, kind, token_hash, expires_at) VALUES ('crd_a', 'idn_a', 'cli', 'hash_a', 100)",
+		"INSERT INTO renewal_enrollments (id, credential_id, identity_id, operation_id, body_hash, public_key, created_at, expires_at) VALUES ('rne_a', 'crd_a', 'idn_a', 'operation-id-0001', '"+strings.Repeat("a", 64)+"', '"+strings.Repeat("A", 43)+"', 1, 2)",
+	)
+	up, err := UpgradeIfRollbackSafe(ctx, older, testRelease)
+	if err != nil || !up.Changed || up.From != 19 || up.To != SchemaVersion || up.CompatibleFrom != 18 {
+		t.Fatalf("UpgradeIfRollbackSafe from 19 = %+v, %v", up, err)
+	}
+	var n int
+	if err := older.Reader().QueryRowContext(ctx, "SELECT count(*) FROM renewal_enrollments WHERE public_key_mldsa65 IS NULL").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("the enrollment after the upgrade: %d, %v", n, err)
+	}
+	exec(t, older, "UPDATE renewal_enrollments SET public_key_mldsa65 = '"+strings.Repeat("A", 2603)+"'")
+	for _, bad := range []string{"", strings.Repeat("A", 2602), strings.Repeat("+", 2603)} {
+		if err := tryExec(older, "UPDATE renewal_enrollments SET public_key_mldsa65 = '"+bad+"'"); err == nil {
+			t.Errorf("accepted a key of %d characters", len(bad))
+		}
+	}
+}
+
 // The retention invariant (ADR-0074 Decision 2): no query deletes a
 // credential or a renewal record, so nothing of a chain goes while any of
 // its credentials is within its expiry plus the grace window.

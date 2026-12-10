@@ -144,3 +144,24 @@ func TestCachesStayWithinTheirBound(t *testing.T) {
 		t.Errorf("%d JWKS cached after they expired", n)
 	}
 }
+
+// An issuer's RSA key under 2048 bits verifies nothing, however its tokens
+// are signed.
+func TestShortRSAKeyVerifiesNothing(t *testing.T) {
+	const iss = "https://ci.example"
+	for _, c := range []struct {
+		bits int
+		want string
+	}{{1024, "Signature verification failed"}, {2047, "Signature verification failed"}, {2048, ""}} {
+		key, err := rsa.GenerateKey(rand.Reader, c.bits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var discovery, jwks atomic.Int64
+		v := &Verifier{Fetch: issuerFetch(&key.PublicKey, &discovery, &jwks, nil, false)}
+		_, err = v.Verify(signed(t, key, map[string]any{"iss": iss, "sub": "s", "exp": time.Now().Unix() + 300}), iss)
+		if got, _ := IsVerification(err); got != c.want || (err == nil) != (c.want == "") {
+			t.Errorf("a %d-bit key: %v, want %q", c.bits, err, c.want)
+		}
+	}
+}

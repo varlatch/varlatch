@@ -438,19 +438,20 @@ func (q *Queries) InsertRenewalChallenge(ctx context.Context, arg InsertRenewalC
 }
 
 const insertRenewalEnrollment = `-- name: InsertRenewalEnrollment :exec
-INSERT INTO renewal_enrollments (id, credential_id, identity_id, operation_id, body_hash, public_key, created_at, expires_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO renewal_enrollments (id, credential_id, identity_id, operation_id, body_hash, public_key, public_key_mldsa65, created_at, expires_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertRenewalEnrollmentParams struct {
-	ID           string
-	CredentialID string
-	IdentityID   string
-	OperationID  string
-	BodyHash     string
-	PublicKey    string
-	CreatedAt    int64
-	ExpiresAt    int64
+	ID               string
+	CredentialID     string
+	IdentityID       string
+	OperationID      string
+	BodyHash         string
+	PublicKey        string
+	PublicKeyMldsa65 sql.NullString
+	CreatedAt        int64
+	ExpiresAt        int64
 }
 
 func (q *Queries) InsertRenewalEnrollment(ctx context.Context, arg InsertRenewalEnrollmentParams) error {
@@ -461,6 +462,7 @@ func (q *Queries) InsertRenewalEnrollment(ctx context.Context, arg InsertRenewal
 		arg.OperationID,
 		arg.BodyHash,
 		arg.PublicKey,
+		arg.PublicKeyMldsa65,
 		arg.CreatedAt,
 		arg.ExpiresAt,
 	)
@@ -748,6 +750,18 @@ func (q *Queries) RenewalAdmissionCounts(ctx context.Context, arg RenewalAdmissi
 	return i, err
 }
 
+const renewalChainMLDSA65Key = `-- name: RenewalChainMLDSA65Key :one
+SELECT public_key_mldsa65 FROM renewal_enrollments WHERE chain_id = ? LIMIT 1
+`
+
+// The ML-DSA-65 key of a chain, from the one enrollment that started it.
+func (q *Queries) RenewalChainMLDSA65Key(ctx context.Context, chainID sql.NullString) (sql.NullString, error) {
+	row := q.db.QueryRowContext(ctx, renewalChainMLDSA65Key, chainID)
+	var public_key_mldsa65 sql.NullString
+	err := row.Scan(&public_key_mldsa65)
+	return public_key_mldsa65, err
+}
+
 const renewalCredential = `-- name: RenewalCredential :one
 SELECT c.id, c.identity_id, c.kind, c.name, c.client, c.created_at, c.expires_at, c.revoked_at, c.max_uses,
        c.renewal_key, c.chain_id, c.chain_started_at, c.renewed_from, c.activated_at, c.superseded_at,
@@ -805,7 +819,7 @@ func (q *Queries) RenewalCredential(ctx context.Context, id string) (RenewalCred
 }
 
 const renewalEnrollment = `-- name: RenewalEnrollment :one
-SELECT id, credential_id, identity_id, operation_id, body_hash, public_key, status, created_at, expires_at, decided_at, chain_id, passkey_id, user_verified FROM renewal_enrollments WHERE id = ?
+SELECT id, credential_id, identity_id, operation_id, body_hash, public_key, status, created_at, expires_at, decided_at, chain_id, passkey_id, user_verified, public_key_mldsa65 FROM renewal_enrollments WHERE id = ?
 `
 
 func (q *Queries) RenewalEnrollment(ctx context.Context, id string) (RenewalEnrollment, error) {
@@ -825,12 +839,13 @@ func (q *Queries) RenewalEnrollment(ctx context.Context, id string) (RenewalEnro
 		&i.ChainID,
 		&i.PasskeyID,
 		&i.UserVerified,
+		&i.PublicKeyMldsa65,
 	)
 	return i, err
 }
 
 const renewalEnrollmentByOperation = `-- name: RenewalEnrollmentByOperation :one
-SELECT id, credential_id, identity_id, operation_id, body_hash, public_key, status, created_at, expires_at, decided_at, chain_id, passkey_id, user_verified FROM renewal_enrollments WHERE credential_id = ? AND operation_id = ?
+SELECT id, credential_id, identity_id, operation_id, body_hash, public_key, status, created_at, expires_at, decided_at, chain_id, passkey_id, user_verified, public_key_mldsa65 FROM renewal_enrollments WHERE credential_id = ? AND operation_id = ?
 `
 
 type RenewalEnrollmentByOperationParams struct {
@@ -855,6 +870,7 @@ func (q *Queries) RenewalEnrollmentByOperation(ctx context.Context, arg RenewalE
 		&i.ChainID,
 		&i.PasskeyID,
 		&i.UserVerified,
+		&i.PublicKeyMldsa65,
 	)
 	return i, err
 }

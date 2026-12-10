@@ -735,19 +735,20 @@ type RenewalChallenge struct {
 }
 
 type RenewalEnrollment struct {
-	ID           string
-	CredentialID string
-	IdentityID   string
-	OperationID  string
-	BodyHash     string
-	PublicKey    string
-	Status       string
-	CreatedAt    int64
-	ExpiresAt    int64
-	DecidedAt    sql.NullInt64
-	ChainID      sql.NullString
-	PasskeyID    sql.NullString
-	UserVerified sql.NullInt64
+	ID               string
+	CredentialID     string
+	IdentityID       string
+	OperationID      string
+	BodyHash         string
+	PublicKey        string
+	Status           string
+	CreatedAt        int64
+	ExpiresAt        int64
+	DecidedAt        sql.NullInt64
+	ChainID          sql.NullString
+	PasskeyID        sql.NullString
+	UserVerified     sql.NullInt64
+	PublicKeyMldsa65 sql.NullString
 }
 
 type RenewalRequest struct {

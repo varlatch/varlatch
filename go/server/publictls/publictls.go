@@ -173,9 +173,12 @@ func New(o Options) (*Manager, error) {
 		Logger:             zlog,
 	})
 	m.cm = certmagic.New(m.cache, certmagic.Config{
-		Storage:            &certmagic.FileStorage{Path: dir},
-		Logger:             zlog,
-		OCSP:               certmagic.OCSPConfig{DisableStapling: true},
+		Storage: &certmagic.FileStorage{Path: dir},
+		Logger:  zlog,
+		OCSP:    certmagic.OCSPConfig{DisableStapling: true},
+		// P-384, not certmagic's P-256: each renewal makes a new key, so a
+		// certificate from before this setting changes at its renewal.
+		KeySource:          certmagic.StandardKeyGenerator{KeyType: certmagic.P384},
 		DisableARI:         true,
 		RenewalWindowRatio: RenewalRatio,
 	})

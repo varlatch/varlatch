@@ -5,10 +5,13 @@ package remoterenewal
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"testing"
 
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/apiclient"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
 )
@@ -22,7 +25,7 @@ type enrollFake struct {
 	key              ed25519.PublicKey
 }
 
-func (e *enrollFake) CreateEnrollment(_ context.Context, bearer string, key ed25519.PrivateKey, op string, body []byte) (*Enrollment, error) {
+func (e *enrollFake) CreateEnrollment(_ context.Context, bearer string, key Signer, op string, body []byte) (*Enrollment, error) {
 	e.creates++
 	if bearer != e.sToken {
 		return nil, &CallError{Kind: KindGeneric}
@@ -36,7 +39,7 @@ func (e *enrollFake) CreateEnrollment(_ context.Context, bearer string, key ed25
 			PublicKey string `json:"public_key"`
 		}
 		_ = json.Unmarshal(body, &b)
-		e.op, e.body, e.status, e.key = op, string(body), "pending", key.Public().(ed25519.PublicKey)
+		e.op, e.body, e.status, e.key = op, string(body), "pending", key.Ed25519.Public().(ed25519.PublicKey)
 	}
 	return &Enrollment{Status: e.status, ConfirmURL: "https://varlatch.example/me/renewal-enrollments/re_1", ChainID: e.chain()}, nil
 }
@@ -48,12 +51,12 @@ func (e *enrollFake) chain() string {
 	return ""
 }
 
-func (e *enrollFake) EnrollmentStatus(_ context.Context, bearer string, key ed25519.PrivateKey, op string) (*Enrollment, error) {
+func (e *enrollFake) EnrollmentStatus(_ context.Context, bearer string, key Signer, op string) (*Enrollment, error) {
 	e.reads++
 	if op != e.op {
 		return &Enrollment{Status: "unknown"}, nil
 	}
-	if !key.Public().(ed25519.PublicKey).Equal(e.key) {
+	if !key.Ed25519.Public().(ed25519.PublicKey).Equal(e.key) {
 		return nil, &CallError{Kind: KindBadProof}
 	}
 	return &Enrollment{Status: e.status, ChainID: e.chain()}, nil
@@ -153,6 +156,42 @@ func TestEnableStagesResumesAndConfirms(t *testing.T) {
 	st := must[Status](t)(ReadStatus(h.env, h.server, mustEntry(t, h)))
 	if !st.Enrolled {
 		t.Fatalf("%+v", st)
+	}
+}
+
+// On a server that takes one, the enrollment proposes an ML-DSA-65 key too,
+// kept with the Ed25519 one; every proof then carries both signatures.
+func TestEnableMLDSA65Key(t *testing.T) {
+	h, e := newUnenrolled(t, SignInBrowser)
+	h.f.takesMLDSA65 = true
+	must[EnrollResult](t)(h.m.Enable(ctx()))
+	e.status = "confirmed"
+	if res := must[EnrollResult](t)(h.m.PollEnrollment(ctx())); res.Status != "confirmed" {
+		t.Fatalf("%+v", res)
+	}
+	signer := must[Signer](t)(must[*Key](t)(FilesOf(h.env, h.server).Key()).Signer())
+	if signer.MLDSA65 == nil {
+		t.Fatal("the machine key has no ML-DSA-65 key")
+	}
+	var body struct {
+		PublicKey string `json:"public_key_mldsa65"`
+	}
+	if err := json.Unmarshal([]byte(e.body), &body); err != nil || body.PublicKey != base64.RawURLEncoding.EncodeToString(signer.MLDSA65.PublicKey().Bytes()) {
+		t.Fatalf("the proposed ML-DSA-65 key: %q %v", body.PublicKey, err)
+	}
+
+	headers := must[[]apiclient.Header](t)(Proof(signer, opRenewalStatus, "GET", "/v1/auth/renewals", "inst_1", "bearer", "operation-id-0001", nil, 1))
+	if len(headers) != 2 || headers[1].Name != ProofMLDSA65Header {
+		t.Fatalf("the proof's headers: %+v", headers)
+	}
+	sig := must[[]byte](t)(base64.RawURLEncoding.DecodeString(headers[1].Value))
+	message := ProofMessage(opRenewalStatus, "GET", "/v1/auth/renewals", "inst_1", "bearer", "operation-id-0001", nil, 1)
+	if err := mldsa.Verify(signer.MLDSA65.PublicKey(), message, sig, &mldsa.Options{Context: "varlatch-renewal-proof"}); err != nil {
+		t.Fatal(err)
+	}
+	signer.MLDSA65 = nil
+	if again := must[[]apiclient.Header](t)(Proof(signer, opRenewalStatus, "GET", "/v1/auth/renewals", "inst_1", "bearer", "operation-id-0001", nil, 1)); len(again) != 1 || again[0] != headers[0] {
+		t.Fatalf("without an ML-DSA-65 key: %+v", again)
 	}
 }
 

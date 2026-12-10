@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"tailscale.com/tstest/integration"
@@ -160,6 +161,9 @@ func TestTailnetListener(t *testing.T) {
 	if code := do(t, peer.HTTPClient(), "POST", base+"/v1/organizations", bearer, `{"name":"Over the tailnet","slug":"over-tailnet"}`, nil); code != 201 {
 		t.Fatalf("creating an Organization over the tailnet: %d", code)
 	}
+	// The API's only encryption on this path is WireGuard's: a peer that
+	// can do the hybrid post-quantum handshake must get it.
+	requireHybridHandshake(t, ctx, peer)
 	listener, ctxJSON := tailnetAuditOf(t, r, bearer, "over-tailnet")
 	if listener != "tailnet" || !strings.Contains(ctxJSON, `"tailnet":"corp.ts.net"`) || !strings.Contains(ctxJSON, `"nodeName":"ci-1"`) || !strings.Contains(ctxJSON, `"tags":["tag:ci"]`) {
 		t.Fatalf("the audit's listener and Tailnet Context: %s %s", listener, ctxJSON)
@@ -319,6 +323,33 @@ func TestTailnetListener(t *testing.T) {
 	}; !slices.Equal(events, want) {
 		t.Fatalf("tailnet.repinned events %q, want %q", events, want)
 	}
+}
+
+// requireHybridHandshake: the peer's WireGuard session with varlatchd was
+// made with the hybrid post-quantum handshake (X25519 and ML-KEM-768).
+func requireHybridHandshake(t *testing.T, ctx context.Context, peer *tsnet.Server) {
+	t.Helper()
+	lc, err := peer.LocalClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The status catches up with the session a moment after it is used.
+	last := "no varlatchd"
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		st, err := lc.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range st.Peer {
+			if p.HostName == "varlatch" {
+				if p.Protocol == ipnstate.ProtocolWireGuardV1TSPQHybridV1 {
+					return
+				}
+				last = fmt.Sprintf("%q", p.Protocol)
+			}
+		}
+	}
+	t.Fatalf("the peer's status shows %s for varlatchd, not the hybrid post-quantum handshake", last)
 }
 
 // refusedWhileClosed: with tailnet access closed, the tailnet listener

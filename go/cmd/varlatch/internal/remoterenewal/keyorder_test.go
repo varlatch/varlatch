@@ -4,7 +4,6 @@ package remoterenewal
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"os"
 	"testing"
@@ -82,7 +81,7 @@ func TestCrashBeforeChainOverKeepsTheKey(t *testing.T) {
 // gets as far as sending.
 type failingAPI struct{ *fake }
 
-func (failingAPI) CreateEnrollment(context.Context, string, ed25519.PrivateKey, string, []byte) (*Enrollment, error) {
+func (failingAPI) CreateEnrollment(context.Context, string, Signer, string, []byte) (*Enrollment, error) {
 	return nil, &CallError{Kind: KindUnreachable}
 }
 

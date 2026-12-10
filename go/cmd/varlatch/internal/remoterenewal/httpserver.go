@@ -5,12 +5,14 @@ package remoterenewal
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,8 +32,19 @@ const (
 	opRenewalCancel    = "renewal.cancel"
 )
 
-// ProofHeader carries a machine proof.
-const ProofHeader = "Varlatch-Renewal-Proof"
+// ProofHeader carries a machine proof, ProofMLDSA65Header the ML-DSA-65
+// signature of the same message when the machine enrolled such a key: a
+// header of its own, which an older server ignores.
+const (
+	ProofHeader        = "Varlatch-Renewal-Proof"
+	ProofMLDSA65Header = "Varlatch-Renewal-Proof-ML-DSA-65"
+)
+
+// proofMLDSAContext is the ML-DSA-65 signature's context string.
+const proofMLDSAContext = "varlatch-renewal-proof"
+
+// capMLDSA65 is the capability of a server that takes an ML-DSA-65 key.
+const capMLDSA65 = "auth.remote-renewal.ml-dsa-65"
 
 // ProofMessage is the message a proof signs, one value per line:
 // varlatch-renewal-proof-v1, the operation, the method, the request path
@@ -46,10 +59,22 @@ func ProofMessage(operation, method, path, installationID, bearer, operationID s
 	}, "\n"))
 }
 
-// Proof is the Varlatch-Renewal-Proof header's value.
-func Proof(key ed25519.PrivateKey, operation, method, path, installationID, bearer, operationID string, body []byte, t int64) string {
-	sig := ed25519.Sign(key, ProofMessage(operation, method, path, installationID, bearer, operationID, body, t))
-	return "v1; t=" + strconv.FormatInt(t, 10) + "; op=" + operationID + "; sig=" + base64.RawURLEncoding.EncodeToString(sig)
+// Proof is a proof's headers.
+func Proof(key Signer, operation, method, path, installationID, bearer, operationID string, body []byte, t int64) ([]apiclient.Header, error) {
+	message := ProofMessage(operation, method, path, installationID, bearer, operationID, body, t)
+	sig := ed25519.Sign(key.Ed25519, message)
+	headers := []apiclient.Header{{
+		Name:  ProofHeader,
+		Value: "v1; t=" + strconv.FormatInt(t, 10) + "; op=" + operationID + "; sig=" + base64.RawURLEncoding.EncodeToString(sig),
+	}}
+	if key.MLDSA65 != nil {
+		sig, err := key.MLDSA65.Sign(nil, message, &mldsa.Options{Context: proofMLDSAContext})
+		if err != nil {
+			return nil, err
+		}
+		headers = append(headers, apiclient.Header{Name: ProofMLDSA65Header, Value: base64.RawURLEncoding.EncodeToString(sig)})
+	}
+	return headers, nil
 }
 
 // HTTPServer is Server over the API.
@@ -59,33 +84,48 @@ type HTTPServer struct {
 	// Now is the proof's clock.
 	Now func() time.Time
 
-	mu             sync.Mutex
-	installationID string
+	mu   sync.Mutex
+	meta *serverMeta
 }
 
-// installation is the installation id from GET /v1/meta, read once.
-func (h *HTTPServer) installation(ctx context.Context) (string, error) {
+// serverMeta is what a machine call needs of GET /v1/meta.
+type serverMeta struct {
+	installationID string
+	capabilities   []any
+}
+
+// readMeta is the server's GET /v1/meta, read once.
+func (h *HTTPServer) readMeta(ctx context.Context) (*serverMeta, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.installationID != "" {
-		return h.installationID, nil
+	if h.meta != nil {
+		return h.meta, nil
 	}
 	meta, err := h.Client("").Meta(ctx)
 	if err != nil {
-		return "", classify(err)
+		return nil, classify(err)
 	}
-	id, _ := jsval.Get(meta, "installationId")
-	s, ok := id.(string)
-	if !ok || s == "" {
-		return "", &CallError{Kind: KindTooOld, Message: "the server names no installation id (GET /v1/meta): it is too old for remote renewal"}
+	out := &serverMeta{installationID: field(meta, "installationId")}
+	if out.installationID == "" {
+		return nil, &CallError{Kind: KindTooOld, Message: "the server names no installation id (GET /v1/meta): it is too old for remote renewal"}
 	}
-	h.installationID = s
-	return s, nil
+	capabilities, _ := jsval.Get(meta, "capabilities")
+	out.capabilities, _ = capabilities.([]any)
+	h.meta = out
+	return out, nil
+}
+
+func (h *HTTPServer) TakesMLDSA65(ctx context.Context) (bool, error) {
+	meta, err := h.readMeta(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(meta.capabilities, any(capMLDSA65)), nil
 }
 
 // signed sends a machine call: the proof over exactly what is sent.
-func (h *HTTPServer) signed(ctx context.Context, operation, method, path, query, bearer string, key ed25519.PrivateKey, operationID string, body []byte) (any, error) {
-	installation, err := h.installation(ctx)
+func (h *HTTPServer) signed(ctx context.Context, operation, method, path, query, bearer string, key Signer, operationID string, body []byte) (any, error) {
+	meta, err := h.readMeta(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -94,19 +134,22 @@ func (h *HTTPServer) signed(ctx context.Context, operation, method, path, query,
 	if h.Now != nil {
 		now = h.Now
 	}
-	proof := Proof(key, operation, method, c.RequestPath(path), installation, bearer, operationID, body, now().Unix())
+	proof, err := Proof(key, operation, method, c.RequestPath(path), meta.installationID, bearer, operationID, body, now().Unix())
+	if err != nil {
+		return nil, err
+	}
 	target := path
 	if query != "" {
 		target += "?" + query
 	}
-	v, err := c.RequestBytes(ctx, method, target, body, []apiclient.Header{{Name: ProofHeader, Value: proof}})
+	v, err := c.RequestBytes(ctx, method, target, body, proof)
 	if err != nil {
 		return nil, classify(err)
 	}
 	return v, nil
 }
 
-func (h *HTTPServer) CreateEnrollment(ctx context.Context, bearer string, key ed25519.PrivateKey, operationID string, body []byte) (*Enrollment, error) {
+func (h *HTTPServer) CreateEnrollment(ctx context.Context, bearer string, key Signer, operationID string, body []byte) (*Enrollment, error) {
 	v, err := h.signed(ctx, opEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", "", bearer, key, operationID, body)
 	if err != nil {
 		return nil, err
@@ -114,7 +157,7 @@ func (h *HTTPServer) CreateEnrollment(ctx context.Context, bearer string, key ed
 	return enrollmentOf(v), nil
 }
 
-func (h *HTTPServer) EnrollmentStatus(ctx context.Context, bearer string, key ed25519.PrivateKey, operationID string) (*Enrollment, error) {
+func (h *HTTPServer) EnrollmentStatus(ctx context.Context, bearer string, key Signer, operationID string) (*Enrollment, error) {
 	v, err := h.signed(ctx, opEnrollmentStatus, "GET", "/v1/auth/renewal-enrollments", "operation_id="+url.QueryEscape(operationID), bearer, key, operationID, nil)
 	if err != nil {
 		return nil, err
@@ -122,7 +165,7 @@ func (h *HTTPServer) EnrollmentStatus(ctx context.Context, bearer string, key ed
 	return enrollmentOf(v), nil
 }
 
-func (h *HTTPServer) CreateRenewal(ctx context.Context, bearer string, key ed25519.PrivateKey, operationID string, body []byte) (*State, error) {
+func (h *HTTPServer) CreateRenewal(ctx context.Context, bearer string, key Signer, operationID string, body []byte) (*State, error) {
 	v, err := h.signed(ctx, opRenewalCreate, "POST", "/v1/auth/renewals", "", bearer, key, operationID, body)
 	if err != nil {
 		return nil, err
@@ -130,7 +173,7 @@ func (h *HTTPServer) CreateRenewal(ctx context.Context, bearer string, key ed255
 	return stateOf(v), nil
 }
 
-func (h *HTTPServer) RenewalStatus(ctx context.Context, bearer string, key ed25519.PrivateKey, operationID string) (*State, error) {
+func (h *HTTPServer) RenewalStatus(ctx context.Context, bearer string, key Signer, operationID string) (*State, error) {
 	v, err := h.signed(ctx, opRenewalStatus, "GET", "/v1/auth/renewals", "operation_id="+url.QueryEscape(operationID), bearer, key, operationID, nil)
 	if err != nil {
 		return nil, err
@@ -138,7 +181,7 @@ func (h *HTTPServer) RenewalStatus(ctx context.Context, bearer string, key ed255
 	return stateOf(v), nil
 }
 
-func (h *HTTPServer) CancelRenewal(ctx context.Context, bearer string, key ed25519.PrivateKey, operationID, requestID string) (*State, error) {
+func (h *HTTPServer) CancelRenewal(ctx context.Context, bearer string, key Signer, operationID, requestID string) (*State, error) {
 	v, err := h.signed(ctx, opRenewalCancel, "DELETE", "/v1/auth/renewals/"+apiclient.EncodeURIComponent(requestID), "", bearer, key, operationID, nil)
 	if err != nil {
 		return nil, err

@@ -1880,3 +1880,9 @@ CREATE INDEX renewal_challenges_target_idx ON renewal_challenges (target_id, ide
 -- Organization Root KEK version and non-idle rotation state indexes: Go only, schema version 19
 CREATE INDEX organizations_root_kek_version_idx ON organizations (root_kek_version);
 CREATE INDEX organizations_non_idle_idx ON organizations (key_rotation_state) WHERE key_rotation_state <> 'idle';
+
+-- Remote renewal ML-DSA-65 keys: Go only, schema version 20. The second
+-- key a machine's proofs are also signed with, NULL for one enrolled
+-- without it.
+ALTER TABLE renewal_enrollments ADD COLUMN public_key_mldsa65 TEXT
+  CHECK (public_key_mldsa65 IS NULL OR (length(public_key_mldsa65) = 2603 AND public_key_mldsa65 NOT GLOB '*[^A-Za-z0-9_-]*'));

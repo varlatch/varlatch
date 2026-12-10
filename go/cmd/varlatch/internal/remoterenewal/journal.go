@@ -4,6 +4,7 @@ package remoterenewal
 
 import (
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -124,7 +125,11 @@ type Key struct {
 	EnrollmentBody string `json:"enrollmentBody"`
 	PublicKey      string `json:"publicKey"`
 	// PrivateKey is the Ed25519 seed, base64url without padding.
-	PrivateKey  string `json:"privateKey"`
+	PrivateKey string `json:"privateKey"`
+	// PrivateKeyMLDSA65 is the ML-DSA-65 seed, base64url without padding:
+	// empty for a key enrolled without one (an older CLI or server).
+	PrivateKeyMLDSA65 string `json:"privateKeyMldsa65,omitempty"`
+
 	ChainID     string `json:"chainId,omitempty"`
 	Fingerprint string `json:"keyFingerprint,omitempty"`
 	CreatedAt   string `json:"createdAt"`
@@ -137,13 +142,32 @@ type Key struct {
 	DisabledAt string `json:"disabledAt,omitempty"`
 }
 
-// Signer is the key's private key.
-func (k *Key) Signer() (ed25519.PrivateKey, error) {
+// Signer is what signs a machine's proofs: its Ed25519 key, and its
+// ML-DSA-65 key when it enrolled one (nil otherwise).
+type Signer struct {
+	Ed25519 ed25519.PrivateKey
+	MLDSA65 *mldsa.PrivateKey
+}
+
+var errKeyDamaged = errors.New("the machine key file is damaged")
+
+// Signer is the key's private keys.
+func (k *Key) Signer() (Signer, error) {
 	seed, err := base64.RawURLEncoding.DecodeString(k.PrivateKey)
 	if err != nil || len(seed) != ed25519.SeedSize {
-		return nil, errors.New("the machine key file is damaged")
+		return Signer{}, errKeyDamaged
 	}
-	return ed25519.NewKeyFromSeed(seed), nil
+	s := Signer{Ed25519: ed25519.NewKeyFromSeed(seed)}
+	if k.PrivateKeyMLDSA65 != "" {
+		seed, err := base64.RawURLEncoding.DecodeString(k.PrivateKeyMLDSA65)
+		if err != nil {
+			return Signer{}, errKeyDamaged
+		}
+		if s.MLDSA65, err = mldsa.NewPrivateKey(mldsa.MLDSA65(), seed); err != nil {
+			return Signer{}, errKeyDamaged
+		}
+	}
+	return s, nil
 }
 
 // Fingerprint is a public key's fingerprint: the hex SHA-256 of its bytes.

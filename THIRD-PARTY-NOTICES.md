@@ -217,7 +217,7 @@ linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64, windows/arm
 | github.com/tailscale/hujson | v0.0.0-20260727124030-b80ff77dac4f | BSD-3-Clause | varlatch, varlatchd |
 | github.com/tailscale/peercred | v0.0.0-20250107143737-35a0c7bd7edc | BSD-3-Clause | varlatchd |
 | github.com/tailscale/web-client-prebuilt | v0.0.0-20260917222731-e0ed2d0d0fea | BSD-3-Clause | varlatchd |
-| github.com/tailscale/wireguard-go | v0.0.0-20260928213032-417aef361226 | MIT | varlatchd |
+| github.com/tailscale/wireguard-go | v0.0.0-20261204003109-5d2f71d36889 | MIT | varlatchd |
 | github.com/theupdateframework/go-tuf/v2 | v2.4.2 | Apache-2.0 | varlatch, varlatchd |
 | github.com/tinylib/msgp | v1.6.4 | MIT | varlatchd |
 | github.com/transparency-dev/formats | v0.1.1 | Apache-2.0 | varlatch, varlatchd |
@@ -238,7 +238,7 @@ linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64, windows/arm
 | go4.org/netipx | v0.0.0-20260823151212-3075585bcbeb | BSD-3-Clause | varlatchd |
 | golang.org/x/crypto | v0.59.0 | BSD-3-Clause | varlatch, varlatchd |
 | golang.org/x/exp | v0.0.0-20261014143641-f0251eb4aa3e | BSD-3-Clause | varlatchd |
-| golang.org/x/mod | v0.42.0 | BSD-3-Clause | varlatch, varlatchd |
+| golang.org/x/mod | v0.43.0 | BSD-3-Clause | varlatch, varlatchd |
 | golang.org/x/net | v0.62.0 | BSD-3-Clause | varlatch, varlatchd |
 | golang.org/x/oauth2 | v0.37.0 | BSD-3-Clause | varlatchd |
 | golang.org/x/sync | v0.25.0 | BSD-3-Clause | varlatch, varlatchd |
@@ -250,13 +250,13 @@ linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64, windows/arm
 | google.golang.org/genproto/googleapis/rpc | v0.0.0-20261005182115-fad411399dd8 | Apache-2.0 | varlatch, varlatchd |
 | google.golang.org/grpc | v1.84.0 | Apache-2.0 | varlatch, varlatchd |
 | google.golang.org/protobuf | v1.36.12 | BSD-3-Clause | varlatch, varlatchd |
-| gvisor.dev/gvisor | v0.0.0-20260915211658-a6f909f08a72 | Apache-2.0 AND BSD-3-Clause AND MIT | varlatchd |
+| gvisor.dev/gvisor | v0.0.0-20261117040555-0303b2605d5e | Apache-2.0 AND BSD-3-Clause AND MIT | varlatchd |
 | k8s.io/klog/v2 | v2.140.0 | Apache-2.0 | varlatch, varlatchd |
 | modernc.org/libc | v1.80.1 | BSD-3-Clause AND MIT | varlatchd |
 | modernc.org/mathutil | v1.7.1 | BSD-3-Clause | varlatchd |
 | modernc.org/memory | v1.12.1 | BSD-3-Clause | varlatchd |
 | modernc.org/sqlite | v1.62.0 | BSD-3-Clause AND LicenseRef-Public-Domain | varlatchd |
-| tailscale.com | v1.104.4 | BSD-3-Clause | varlatchd |
+| tailscale.com | v1.106.4 | BSD-3-Clause | varlatchd |
 
 ## Code ported into Varlatch
 
@@ -6085,7 +6085,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ````
 
-### github.com/tailscale/wireguard-go@v0.0.0-20260928213032-417aef361226 (Go)
+### github.com/tailscale/wireguard-go@v0.0.0-20261204003109-5d2f71d36889 (Go)
 
 ````text
 Permission is hereby granted, free of charge, to any person obtaining a copy of
@@ -6910,7 +6910,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ````
 
-### golang.org/x/crypto@v0.59.0, golang.org/x/exp@v0.0.0-20261014143641-f0251eb4aa3e, golang.org/x/mod@v0.42.0, golang.org/x/net@v0.62.0, golang.org/x/sync@v0.25.0, golang.org/x/sys@v0.50.0, golang.org/x/term@v0.48.0, golang.org/x/text@v0.44.0, golang.org/x/time@v0.16.0 (Go)
+### golang.org/x/crypto@v0.59.0, golang.org/x/exp@v0.0.0-20261014143641-f0251eb4aa3e, golang.org/x/mod@v0.43.0, golang.org/x/net@v0.62.0, golang.org/x/sync@v0.25.0, golang.org/x/sys@v0.50.0, golang.org/x/term@v0.48.0, golang.org/x/text@v0.44.0, golang.org/x/time@v0.16.0 (Go)
 
 ````text
 --- LICENSE ---
@@ -7284,7 +7284,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 ````
 
-### gvisor.dev/gvisor@v0.0.0-20260915211658-a6f909f08a72 (Go)
+### gvisor.dev/gvisor@v0.0.0-20261117040555-0303b2605d5e (Go)
 
 ````text
 Apache License
@@ -9713,7 +9713,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-### tailscale.com@v1.104.4 (Go)
+### tailscale.com@v1.106.4 (Go)
 
 ````text
 --- LICENSE ---

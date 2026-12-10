@@ -42,6 +42,8 @@ type fake struct {
 	// The source credential and its chain key.
 	sToken   string
 	chainKey ed25519.PublicKey
+	// takesMLDSA65: the server takes an ML-DSA-65 key too.
+	takesMLDSA65 bool
 
 	// The request (model.Req) and the candidate's hash.
 	req           model.Req
@@ -90,8 +92,8 @@ func (f *fake) presented(bearer string) byte {
 	return 0
 }
 
-func (f *fake) proved(key ed25519.PrivateKey) error {
-	if f.badProof || !key.Public().(ed25519.PublicKey).Equal(f.chainKey) {
+func (f *fake) proved(key Signer) error {
+	if f.badProof || !key.Ed25519.Public().(ed25519.PublicKey).Equal(f.chainKey) {
 		return &CallError{Kind: KindBadProof, Proof: "signature", Message: "bad proof (fake)"}
 	}
 	return nil
@@ -124,15 +126,17 @@ func (f *fake) state() *State {
 	}}
 }
 
-func (f *fake) CreateEnrollment(context.Context, string, ed25519.PrivateKey, string, []byte) (*Enrollment, error) {
+func (f *fake) TakesMLDSA65(context.Context) (bool, error) { return f.takesMLDSA65, nil }
+
+func (f *fake) CreateEnrollment(context.Context, string, Signer, string, []byte) (*Enrollment, error) {
 	panic("not in the model")
 }
 
-func (f *fake) EnrollmentStatus(context.Context, string, ed25519.PrivateKey, string) (*Enrollment, error) {
+func (f *fake) EnrollmentStatus(context.Context, string, Signer, string) (*Enrollment, error) {
 	panic("not in the model")
 }
 
-func (f *fake) CreateRenewal(_ context.Context, bearer string, key ed25519.PrivateKey, op string, body []byte) (*State, error) {
+func (f *fake) CreateRenewal(_ context.Context, bearer string, key Signer, op string, body []byte) (*State, error) {
 	if err := f.hook("create"); err != nil {
 		return nil, err
 	}
@@ -164,7 +168,7 @@ func (f *fake) CreateRenewal(_ context.Context, bearer string, key ed25519.Priva
 	return f.state(), nil
 }
 
-func (f *fake) RenewalStatus(_ context.Context, bearer string, key ed25519.PrivateKey, op string) (*State, error) {
+func (f *fake) RenewalStatus(_ context.Context, bearer string, key Signer, op string) (*State, error) {
 	if err := f.hook("status"); err != nil {
 		return nil, err
 	}
@@ -191,7 +195,7 @@ func (f *fake) RenewalStatus(_ context.Context, bearer string, key ed25519.Priva
 // CancelRenewal is the cancel route (outside the model, whose closed
 // request covers a cancellation): a pending request closes as cancelled, a
 // closed or approved one answers its state.
-func (f *fake) CancelRenewal(_ context.Context, bearer string, key ed25519.PrivateKey, op, id string) (*State, error) {
+func (f *fake) CancelRenewal(_ context.Context, bearer string, key Signer, op, id string) (*State, error) {
 	if err := f.hook("cancel"); err != nil {
 		return nil, err
 	}

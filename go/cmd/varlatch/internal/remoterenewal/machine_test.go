@@ -4,7 +4,6 @@ package remoterenewal
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"os"
@@ -289,7 +288,7 @@ func TestCreateRefusedRecordsRetryAfter(t *testing.T) {
 
 type refusing struct{ Server }
 
-func (refusing) CreateRenewal(context.Context, string, ed25519.PrivateKey, string, []byte) (*State, error) {
+func (refusing) CreateRenewal(context.Context, string, Signer, string, []byte) (*State, error) {
 	return nil, &CallError{Kind: KindRefused, Rule: "cooldown", RetryAfter: "2026-12-05T11:00:00.000Z"}
 }
 
