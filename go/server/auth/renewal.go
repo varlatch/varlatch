@@ -5,6 +5,7 @@ package auth
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -197,9 +198,22 @@ type Proof struct {
 	Body []byte
 	// Timestamp is the proof's time, Unix seconds.
 	Timestamp int64
-	// Signature is the Ed25519 signature.
-	Signature []byte
+	// Signature is the Ed25519 signature, SignatureMLDSA65 the ML-DSA-65
+	// one over the same message (nil for none): the
+	// Varlatch-Renewal-Proof-ML-DSA-65 header, base64url. A key enrolled
+	// with an ML-DSA-65 key needs both.
+	Signature        []byte
+	SignatureMLDSA65 []byte
 }
+
+// MachineKey is a machine's public key as it enrolled it, base64url:
+// Ed25519, and ML-DSA-65 ("" for a machine that enrolled none).
+type MachineKey struct {
+	Ed25519, MLDSA65 string
+}
+
+// ProofMLDSAContext is the ML-DSA-65 signature's context string.
+const ProofMLDSAContext = "varlatch-renewal-proof"
 
 // ParseProofHeader reads the Varlatch-Renewal-Proof header; ok is false
 // when it is missing or malformed.
@@ -246,15 +260,22 @@ const (
 	ProofBadTimestamp = "timestamp"
 )
 
-// verifyProof checks a proof with an enrolled public key (base64url),
-// "" when it verifies.
-func verifyProof(publicKey, installationID, tokenHash string, p Proof, now time.Time) string {
-	key, err := base64.RawURLEncoding.DecodeString(publicKey)
+// verifyProof checks a proof with an enrolled key, every signature the key
+// needs; "" when it verifies.
+func verifyProof(publicKey MachineKey, installationID, tokenHash string, p Proof, now time.Time) string {
+	key, err := base64.RawURLEncoding.DecodeString(publicKey.Ed25519)
 	if err != nil || len(key) != ed25519.PublicKeySize || len(p.Signature) != ed25519.SignatureSize {
 		return ProofBadSignature
 	}
-	if !ed25519.Verify(ed25519.PublicKey(key), ProofMessage(installationID, tokenHash, p), p.Signature) {
+	message := ProofMessage(installationID, tokenHash, p)
+	if !ed25519.Verify(ed25519.PublicKey(key), message, p.Signature) {
 		return ProofBadSignature
+	}
+	if publicKey.MLDSA65 != "" {
+		key, err := mldsa65Key(publicKey.MLDSA65)
+		if err != nil || mldsa.Verify(key, message, p.SignatureMLDSA65, &mldsa.Options{Context: ProofMLDSAContext}) != nil {
+			return ProofBadSignature
+		}
 	}
 	if d := now.Sub(time.Unix(p.Timestamp, 0)); d > RenewalProofSkew || d < -RenewalProofSkew {
 		return ProofBadTimestamp
@@ -358,8 +379,23 @@ func validPublicKey(k string) bool {
 	return err == nil && len(b) == ed25519.PublicKeySize && base64.RawURLEncoding.EncodeToString(b) == k
 }
 
+// mldsa65Key reads an ML-DSA-65 public key in base64url without padding.
+func mldsa65Key(k string) (*mldsa.PublicKey, error) {
+	b, err := base64.RawURLEncoding.DecodeString(k)
+	if err != nil {
+		return nil, err
+	}
+	return mldsa.NewPublicKey(mldsa.MLDSA65(), b)
+}
+
+// validMLDSA65Key is an ML-DSA-65 public key in base64url without padding.
+func validMLDSA65Key(k string) bool {
+	key, err := mldsa65Key(k)
+	return err == nil && base64.RawURLEncoding.EncodeToString(key.Bytes()) == k
+}
+
 // KeyFingerprint is a machine key's fingerprint: the hex SHA-256 of its 32
-// bytes.
+// Ed25519 bytes.
 func KeyFingerprint(publicKey string) string {
 	b, _ := base64.RawURLEncoding.DecodeString(publicKey)
 	sum := sha256.Sum256(b)

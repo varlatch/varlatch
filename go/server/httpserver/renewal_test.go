@@ -5,6 +5,7 @@ package httpserver
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -29,6 +30,7 @@ type renewalMachine struct {
 	t     *testing.T
 	s     *Server
 	key   ed25519.PrivateKey
+	mldsa *mldsa.PrivateKey // nil for none
 	pub   string
 	token string
 }
@@ -42,6 +44,13 @@ func (m *renewalMachine) send(method, path, query string, body []byte, operation
 		"Varlatch-Renewal-Proof": fmt.Sprintf("v1; t=%d; op=%s; sig=%s", p.Timestamp, operationID, base64.RawURLEncoding.EncodeToString(sig)),
 		"Content-Type":           "application/json",
 		"User-Agent":             "varlatch-cli/0.58.0 (linux; x64)",
+	}
+	if m.mldsa != nil {
+		sig, err := m.mldsa.Sign(nil, auth.ProofMessage("inst_test", auth.HashToken(token), p), &mldsa.Options{Context: auth.ProofMLDSAContext})
+		if err != nil {
+			m.t.Fatal(err)
+		}
+		h["Varlatch-Renewal-Proof-ML-DSA-65"] = base64.RawURLEncoding.EncodeToString(sig)
 	}
 	target := path
 	if query != "" {
@@ -108,11 +117,15 @@ func TestRemoteRenewalOverHTTP(t *testing.T) {
 		"Authorization": "Bearer " + bearer(), "Content-Type": "application/json", "User-Agent": "varlatch-cli/0.58.0 (linux; x64)",
 	}), 201)
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	m := &renewalMachine{t: t, s: s, key: priv, pub: base64.RawURLEncoding.EncodeToString(pub), token: cli["token"].(string)}
+	second, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &renewalMachine{t: t, s: s, key: priv, mldsa: second, pub: base64.RawURLEncoding.EncodeToString(pub), token: cli["token"].(string)}
 
 	// Enroll: the machine proposes its key; the person confirms.
 	eop := randomOperationID(t)
-	ebody := fmt.Appendf(nil, `{"operation_id":%q,"public_key":%q}`, eop, m.pub)
+	ebody := fmt.Appendf(nil, `{"operation_id":%q,"public_key":%q,"public_key_mldsa65":%q}`, eop, m.pub, base64.RawURLEncoding.EncodeToString(second.PublicKey().Bytes()))
 	w := m.send("POST", "/v1/auth/renewal-enrollments", "", ebody, auth.ProofEnrollmentCreate, eop, m.token)
 	en := jsonOf(t, w, 201)
 	if w.Header().Get("Cache-Control") != "no-store" || en["status"] != "pending" || !strings.HasPrefix(en["confirmUrl"].(string), browserOrigin+"/me/renewal-enrollments/") {
@@ -142,6 +155,13 @@ func TestRemoteRenewalOverHTTP(t *testing.T) {
 	req := jsonOf(t, w, 201)
 	if req["status"] != "pending" || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), auth.HashToken(candidate)) {
 		t.Fatalf("request %s", w.Body.String())
+	}
+	// The machine enrolled an ML-DSA-65 key, so its proofs need both signatures.
+	half := *m
+	half.mldsa = nil
+	w = half.send("GET", "/v1/auth/renewals", "operation_id="+op, nil, auth.ProofRenewalStatus, op, m.token)
+	if e := decode(t, w); w.Code != 403 || e.Error.Details["reason"] != "bad-proof" {
+		t.Fatalf("a proof without its ML-DSA-65 signature: %d %s", w.Code, w.Body.String())
 	}
 	id := req["id"].(string)
 	list := jsonOf(t, do(s, "GET", "/v1/me/renewals", "", dash), 200)

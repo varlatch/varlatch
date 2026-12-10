@@ -46,7 +46,7 @@ func TestVersion19AddsOrgKEKIndexesRollbackSafe(t *testing.T) {
 	if changes, err := schemadiff.Diff(ctx, schemaSQL, schemaOf(t, older)); err != nil || len(changes) != 0 {
 		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
 	}
-	changes, err := schemadiff.Diff(ctx, schemaBefore(t, v18Marker), schemaSQL)
+	changes, err := schemadiff.Diff(ctx, schemaBefore(t, v18Marker), schemaBefore(t, v19Marker))
 	if err != nil || schemadiff.Breaks(changes) || len(changes) != 2 {
 		t.Fatalf("version 19's change: %v, %v", changes, err)
 	}

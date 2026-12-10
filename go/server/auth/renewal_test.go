@@ -4,6 +4,7 @@ package auth_test
 
 import (
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -100,7 +101,7 @@ func (e *env) stage(t *testing.T, identityID string) (*machine, auth.RenewalEnro
 	m.token, m.id = e.cliToken(identityID, 2*time.Hour)
 	m.key, m.pub = machineKey(t)
 	op := newOperationID(t)
-	en, created, err := e.svc.CreateEnrollment(e.ctx, e.signed(m.key, m.token, auth.ProofEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", op, enrollBody(op, m.pub), 0), m.pub)
+	en, created, err := e.svc.CreateEnrollment(e.ctx, e.signed(m.key, m.token, auth.ProofEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", op, enrollBody(op, m.pub), 0), auth.MachineKey{Ed25519: m.pub})
 	if err != nil || !created || en.Status != auth.EnrollmentPending {
 		t.Fatalf("enrollment %+v %v %v", en, created, err)
 	}
@@ -497,6 +498,93 @@ func TestRenewalProofFailures(t *testing.T) {
 	}
 }
 
+// A machine enrolled with an ML-DSA-65 key too signs everything with both
+// keys, for the rest of its chain: a proof without the second signature,
+// or with one of another key or context, is refused.
+func TestRenewalMLDSA65Key(t *testing.T) {
+	e := newEnv(t)
+	k := newSoftKey(t)
+	me := e.dashboard(k)
+	m := &machine{}
+	m.token, m.id = e.cliToken(me.identityID, 2*time.Hour)
+	m.key, m.pub = machineKey(t)
+	newKey := func() *mldsa.PrivateKey {
+		sk, err := mldsa.GenerateKey(mldsa.MLDSA65())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sk
+	}
+	pq := newKey()
+	both := func(sk *mldsa.PrivateKey, context string, call auth.MachineCall) auth.MachineCall {
+		sig, err := sk.Sign(nil, auth.ProofMessage(testInstallation, auth.HashToken(call.Token), call.Proof), &mldsa.Options{Context: context})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call.Proof.SignatureMLDSA65 = sig
+		return call
+	}
+	refused := func(what string, err error) {
+		t.Helper()
+		if reasonOf(err) != "bad-proof" {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+
+	op := newOperationID(t)
+	proposed := auth.MachineKey{Ed25519: m.pub, MLDSA65: base64.RawURLEncoding.EncodeToString(pq.PublicKey().Bytes())}
+	create := e.signed(m.key, m.token, auth.ProofEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", op, enrollBody(op, m.pub), 0)
+	_, _, err := e.svc.CreateEnrollment(e.ctx, create, proposed)
+	refused("enrolling without the ML-DSA-65 signature", err)
+	if _, _, err := e.svc.CreateEnrollment(e.ctx, create, auth.MachineKey{Ed25519: m.pub, MLDSA65: "AAAA"}); codeOf(err) != "VALIDATION_FAILED" {
+		t.Fatalf("a short ML-DSA-65 key: %v", err)
+	}
+	en, _, err := e.svc.CreateEnrollment(e.ctx, both(pq, auth.ProofMLDSAContext, create), proposed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := e.signed(m.key, m.token, auth.ProofEnrollmentStatus, "GET", "/v1/auth/renewal-enrollments", op, nil, 0)
+	_, err = e.svc.EnrollmentStatus(e.ctx, status)
+	refused("the enrollment's status without it", err)
+	o, err := e.svc.EnrollmentChallenge(e.ctx, en.ID, me.identityID, me.session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.ConfirmEnrollment(e.ctx, en.ID, me.identityID, me.session.ID, k.Assert(t, o, origin), "req_confirm"); err != nil {
+		t.Fatal(err)
+	}
+
+	// The chain's requests, on the source credential and its successor.
+	token := m.token
+	for i := range 2 {
+		candidate := auth.GenerateToken(auth.KindCLI)
+		op := newOperationID(t)
+		renew := e.signed(m.key, token, auth.ProofRenewalCreate, "POST", "/v1/auth/renewals", op, renewBody(op, auth.HashToken(candidate)), 0)
+		for what, call := range map[string]auth.MachineCall{
+			"no ML-DSA-65 signature":            renew,
+			"another key's ML-DSA-65 signature": both(newKey(), auth.ProofMLDSAContext, renew),
+			"another context":                   both(pq, "", renew),
+		} {
+			_, _, err := e.svc.CreateRenewal(e.ctx, call, auth.HashToken(candidate))
+			refused(what, err)
+		}
+		other, _ := machineKey(t)
+		_, _, err := e.svc.CreateRenewal(e.ctx, both(pq, auth.ProofMLDSAContext, e.signed(other, token, auth.ProofRenewalCreate, "POST", "/v1/auth/renewals", op, renew.Proof.Body, 0)), auth.HashToken(candidate))
+		refused("another Ed25519 key", err)
+		st, _, err := e.svc.CreateRenewal(e.ctx, both(pq, auth.ProofMLDSAContext, renew), auth.HashToken(candidate))
+		if err != nil || st.Status != auth.RenewalPending {
+			t.Fatalf("request %d: %+v %v", i, st, err)
+		}
+		if _, err := e.approve(t, me, k, st.RequestID); err != nil {
+			t.Fatal(err)
+		}
+		if p, _, err := e.svc.Authenticate(e.ctx, candidate); err != nil || p == nil {
+			t.Fatalf("the renewed credential: %v", err)
+		}
+		token = candidate
+	}
+}
+
 // Retries come first: the same operation id and body returns the request
 // whatever its state; another body is refused. Enrollments likewise.
 func TestRenewalRetries(t *testing.T) {
@@ -530,18 +618,18 @@ func TestRenewalRetries(t *testing.T) {
 	key, pub := machineKey(t)
 	eop := newOperationID(t)
 	call := e.signed(key, token, auth.ProofEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", eop, enrollBody(eop, pub), 0)
-	en, created, err := e.svc.CreateEnrollment(e.ctx, call, pub)
+	en, created, err := e.svc.CreateEnrollment(e.ctx, call, auth.MachineKey{Ed25519: pub})
 	if err != nil || !created {
 		t.Fatal(err)
 	}
 	e.clock.add(time.Minute)
 	call = e.signed(key, token, auth.ProofEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", eop, enrollBody(eop, pub), 0)
-	if en2, created, err := e.svc.CreateEnrollment(e.ctx, call, pub); err != nil || created || en2.ID != en.ID {
+	if en2, created, err := e.svc.CreateEnrollment(e.ctx, call, auth.MachineKey{Ed25519: pub}); err != nil || created || en2.ID != en.ID {
 		t.Fatalf("enrollment retry %+v %v %v", en2, created, err)
 	}
 	key2, pub2 := machineKey(t)
 	call = e.signed(key2, token, auth.ProofEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", eop, enrollBody(eop, pub2), 0)
-	if _, _, err := e.svc.CreateEnrollment(e.ctx, call, pub2); codeOf(err) != "IDEMPOTENCY_CONFLICT" {
+	if _, _, err := e.svc.CreateEnrollment(e.ctx, call, auth.MachineKey{Ed25519: pub2}); codeOf(err) != "IDEMPOTENCY_CONFLICT" {
 		t.Fatalf("enrollment with another key: %v", err)
 	}
 	// Its status and cancel, signed with the staged key.

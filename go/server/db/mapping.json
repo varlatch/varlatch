@@ -1706,7 +1706,7 @@
       "sync_import_allowances": "Import allowances: what an admin approved for moving one Coolify application into a new root environment of one Project, once, within 30 days: Go only, schema version 15.",
       "notification_urls": "A person's notification URL, where their machines' remote renewal requests are announced, sealed under the Root KEK (envelope purpose notification-url) and never kept in plaintext: Go only, schema version 17.",
       "notification_url_challenges": "The one-use passkey challenges of setting or changing a person's notification URL, five minutes each: Go only, schema version 17.",
-      "renewal_enrollments": "Remote renewal enrollments (ADR-0074): a machine's proposed key for one CLI credential, confirmed by its person with a trusted passkey: Go only, schema version 18.",
+      "renewal_enrollments": "Remote renewal enrollments (ADR-0074): a machine's proposed key for one CLI credential, confirmed by its person with a trusted passkey: Go only, schema version 18, its ML-DSA-65 key from version 20.",
       "renewal_requests": "Remote renewal requests (ADR-0074): a credential's request for a new credential of its chain, decided by its person with a trusted passkey: Go only, schema version 18.",
       "renewal_challenges": "One-use passkey challenges for confirming a remote renewal enrollment or approving a request (ADR-0074), five minutes each: Go only, schema version 18."
     },

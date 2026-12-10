@@ -400,7 +400,7 @@ func (m *Machine) Resume(ctx context.Context) (Result, error) {
 
 // status reads the request's status presenting the source, or the
 // candidate when the source gets the generic refusal (Decision 2).
-func (m *Machine) status(ctx context.Context, r *Renewal, signer []byte) (*State, error) {
+func (m *Machine) status(ctx context.Context, r *Renewal, signer Signer) (*State, error) {
 	st, err := m.API.RenewalStatus(ctx, r.SourceToken(), signer, r.OperationID)
 	if err == nil || !IsKind(err, KindGeneric) {
 		return st, err
@@ -464,7 +464,7 @@ func (m *Machine) MarkDisabled(credentialID string) (bool, error) {
 }
 
 // apply is steps 3, 4, 6 and 7 for a status read before any swap.
-func (m *Machine) apply(ctx context.Context, r *Renewal, signer []byte, st *State) (Result, error) {
+func (m *Machine) apply(ctx context.Context, r *Renewal, signer Signer, st *State) (Result, error) {
 	switch st.Status {
 	case StatusUnknown:
 		// Step 3: resend the identical create if the source can still ask.
@@ -537,7 +537,7 @@ func (m *Machine) pending(r *Renewal, st *State) (Result, error) {
 }
 
 // send sends the create (the first time, or step 3's identical resend).
-func (m *Machine) send(ctx context.Context, r *Renewal, signer []byte) (Result, error) {
+func (m *Machine) send(ctx context.Context, r *Renewal, signer Signer) (Result, error) {
 	st, err := m.API.CreateRenewal(ctx, r.SourceToken(), signer, r.OperationID, []byte(r.Body))
 	if err != nil {
 		var ce *CallError
@@ -567,7 +567,7 @@ func (m *Machine) send(ctx context.Context, r *Renewal, signer []byte) (Result, 
 }
 
 // install is step 4: approved and installable.
-func (m *Machine) install(ctx context.Context, r *Renewal, signer []byte, c *Successor) (Result, error) {
+func (m *Machine) install(ctx context.Context, r *Renewal, signer Signer, c *Successor) (Result, error) {
 	activate := false
 	res := Result{}
 	err := m.locked(func(s *step) (bool, error) {
@@ -611,7 +611,7 @@ func (m *Machine) install(ctx context.Context, r *Renewal, signer []byte, c *Suc
 }
 
 // activate is step 5.
-func (m *Machine) activate(ctx context.Context, r *Renewal, signer []byte) (Result, error) {
+func (m *Machine) activate(ctx context.Context, r *Renewal, signer Signer) (Result, error) {
 	err := m.API.Activate(ctx, r.Candidate)
 	if err == nil {
 		if err := m.crash(CrashAfterActivate); err != nil {

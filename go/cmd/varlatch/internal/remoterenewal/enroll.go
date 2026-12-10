@@ -5,6 +5,7 @@ package remoterenewal
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -65,7 +66,10 @@ func (m *Machine) Enable(ctx context.Context) (EnrollResult, error) {
 	var token string
 	var refusal *EnableRefusal
 	resumed := false
-	err := m.locked(func(s *step) (bool, error) {
+	// takesMLDSA65 is whether the server takes an ML-DSA-65 key too, asked
+	// once a new key is to be made, outside the lock; nil before that.
+	var takesMLDSA65 *bool
+	propose := func(s *step) (bool, error) {
 		entry, err := s.entry()
 		if err != nil {
 			return false, err
@@ -121,6 +125,9 @@ func (m *Machine) Enable(ctx context.Context) (EnrollResult, error) {
 			resumed = true
 			return false, nil
 		}
+		if takesMLDSA65 == nil {
+			return false, nil
+		}
 		pub, priv, err := ed25519.GenerateKey(m.Random)
 		if err != nil {
 			return false, err
@@ -130,19 +137,41 @@ func (m *Machine) Enable(ctx context.Context) (EnrollResult, error) {
 			return false, err
 		}
 		public := base64.RawURLEncoding.EncodeToString(pub)
+		var publicMLDSA65, seedMLDSA65 string
+		if *takesMLDSA65 {
+			key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+			if err != nil {
+				return false, err
+			}
+			publicMLDSA65 = base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
+			seedMLDSA65 = base64.RawURLEncoding.EncodeToString(key.Bytes())
+		}
 		body, err := json.Marshal(struct {
-			OperationID string `json:"operation_id"`
-			PublicKey   string `json:"public_key"`
-		}{op, public})
+			OperationID      string `json:"operation_id"`
+			PublicKey        string `json:"public_key"`
+			PublicKeyMLDSA65 string `json:"public_key_mldsa65,omitempty"`
+		}{op, public, publicMLDSA65})
 		if err != nil {
 			return false, err
 		}
 		staged = &Key{
 			CredentialID: id, EnrollmentOperationID: op, EnrollmentBody: string(body), PublicKey: public,
-			PrivateKey: base64.RawURLEncoding.EncodeToString(priv.Seed()), CreatedAt: m.nowISO(),
+			PrivateKey: base64.RawURLEncoding.EncodeToString(priv.Seed()), PrivateKeyMLDSA65: seedMLDSA65, CreatedAt: m.nowISO(),
 		}
 		return false, s.files.WriteStaged(staged)
-	})
+	}
+	err := m.locked(propose)
+	if err == nil && refusal == nil && staged == nil {
+		takes, cerr := m.API.TakesMLDSA65(ctx)
+		if IsKind(cerr, KindTooOld) {
+			return EnrollResult{Status: EnrollmentRefused, Err: cerr}, nil
+		}
+		if cerr != nil {
+			return enrollFailed(cerr), nil
+		}
+		takesMLDSA65 = &takes
+		err = m.locked(propose)
+	}
 	if err != nil {
 		return EnrollResult{}, err
 	}

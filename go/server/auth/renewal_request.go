@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
@@ -276,11 +277,17 @@ func (s *Service) machineCredential(ctx context.Context, call MachineCall) (*pre
 	if !pr.row.RenewalKey.Valid {
 		return pr, nil
 	}
+	// The chain's enrollment holds its ML-DSA-65 key; a chain without its
+	// enrollment fails here rather than on the Ed25519 signature alone.
+	mldsa65, err := query.New(s.store.Reader()).RenewalChainMLDSA65Key(ctx, pr.row.ChainID)
+	if err != nil {
+		return nil, fmt.Errorf("the enrollment of renewal chain %s: %w", pr.row.ChainID.String, err)
+	}
 	settings, err := renewalSettings(ctx, s.store.Reader())
 	if err != nil {
 		return nil, err
 	}
-	if f := verifyProof(pr.row.RenewalKey.String, settings.InstallationID, pr.tokenHash, call.Proof, s.now()); f != "" {
+	if f := verifyProof(MachineKey{Ed25519: pr.row.RenewalKey.String, MLDSA65: mldsa65.String}, settings.InstallationID, pr.tokenHash, call.Proof, s.now()); f != "" {
 		return nil, badProof(f)
 	}
 	return pr, nil

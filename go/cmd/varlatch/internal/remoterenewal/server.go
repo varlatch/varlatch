@@ -4,7 +4,6 @@ package remoterenewal
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 )
 
@@ -12,11 +11,14 @@ import (
 // 10). The machine routes take the bearer to present and the key that
 // signs the proof; the body is sent exactly as given.
 type Server interface {
-	CreateEnrollment(ctx context.Context, bearer string, key ed25519.PrivateKey, operationID string, body []byte) (*Enrollment, error)
-	EnrollmentStatus(ctx context.Context, bearer string, key ed25519.PrivateKey, operationID string) (*Enrollment, error)
-	CreateRenewal(ctx context.Context, bearer string, key ed25519.PrivateKey, operationID string, body []byte) (*State, error)
-	RenewalStatus(ctx context.Context, bearer string, key ed25519.PrivateKey, operationID string) (*State, error)
-	CancelRenewal(ctx context.Context, bearer string, key ed25519.PrivateKey, operationID, requestID string) (*State, error)
+	// TakesMLDSA65 is whether an enrollment may propose an ML-DSA-65 key
+	// too (an older server takes the Ed25519 key alone).
+	TakesMLDSA65(ctx context.Context) (bool, error)
+	CreateEnrollment(ctx context.Context, bearer string, key Signer, operationID string, body []byte) (*Enrollment, error)
+	EnrollmentStatus(ctx context.Context, bearer string, key Signer, operationID string) (*Enrollment, error)
+	CreateRenewal(ctx context.Context, bearer string, key Signer, operationID string, body []byte) (*State, error)
+	RenewalStatus(ctx context.Context, bearer string, key Signer, operationID string) (*State, error)
+	CancelRenewal(ctx context.Context, bearer string, key Signer, operationID, requestID string) (*State, error)
 	// EndChains presents bearers (no proof) and answers ended, not-tip or
 	// unknown.
 	EndChains(ctx context.Context, bearers []string) (string, error)

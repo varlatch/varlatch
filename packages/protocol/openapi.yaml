@@ -4805,6 +4805,7 @@ paths:
         Cache-Control no-store.
       parameters:
         - $ref: "#/components/parameters/renewalProof"
+        - $ref: "#/components/parameters/renewalProofMLDSA65"
       requestBody:
         required: true
         content:
@@ -4818,6 +4819,15 @@ paths:
                   type: string
                   pattern: "^[A-Za-z0-9_-]{43}$"
                   description: The machine's Ed25519 public key, base64url without padding.
+                public_key_mldsa65:
+                  type: string
+                  pattern: "^[A-Za-z0-9_-]{2603}$"
+                  description: >
+                    The machine's ML-DSA-65 public key, base64url without
+                    padding (capability auth.remote-renewal.ml-dsa-65; an
+                    older server refuses it). Optional. With one, every
+                    machine proof of the enrollment and its chain needs the
+                    Varlatch-Renewal-Proof-ML-DSA-65 header too.
       responses:
         "200":
           description: A resend of an enrollment already made
@@ -4843,6 +4853,7 @@ paths:
         whatever the credential's state. Cache-Control no-store.
       parameters:
         - $ref: "#/components/parameters/renewalProof"
+        - $ref: "#/components/parameters/renewalProofMLDSA65"
         - { name: operation_id, in: query, required: true, schema: { $ref: "#/components/schemas/RenewalOperationId" } }
       responses:
         "200":
@@ -4866,6 +4877,7 @@ paths:
         confirmed when the confirmation came first. Cache-Control no-store.
       parameters:
         - $ref: "#/components/parameters/renewalProof"
+        - $ref: "#/components/parameters/renewalProofMLDSA65"
       requestBody:
         required: true
         content:
@@ -4908,6 +4920,7 @@ paths:
         no-store.
       parameters:
         - $ref: "#/components/parameters/renewalProof"
+        - $ref: "#/components/parameters/renewalProofMLDSA65"
       requestBody:
         required: true
         content:
@@ -4950,6 +4963,7 @@ paths:
         no-store.
       parameters:
         - $ref: "#/components/parameters/renewalProof"
+        - $ref: "#/components/parameters/renewalProofMLDSA65"
         - { name: operation_id, in: query, required: true, schema: { $ref: "#/components/schemas/RenewalOperationId" } }
       responses:
         "200":
@@ -4974,6 +4988,7 @@ paths:
         no-store.
       parameters:
         - $ref: "#/components/parameters/renewalProof"
+        - $ref: "#/components/parameters/renewalProofMLDSA65"
         - { name: renewal, in: path, required: true, schema: { type: string } }
       responses:
         "200":
@@ -7244,6 +7259,17 @@ components:
         operation id, the hex SHA-256 of the request body as sent (of no
         bytes for none), and t. The server accepts t within 5 minutes of its
         clock. Missing or malformed, it is a proof that does not verify.
+    renewalProofMLDSA65:
+      name: Varlatch-Renewal-Proof-ML-DSA-65
+      in: header
+      required: false
+      schema: { type: string, maxLength: 4412 }
+      description: >
+        The ML-DSA-65 signature of the machine proof, base64url without
+        padding: over the same lines as the Varlatch-Renewal-Proof header's
+        signature, with the context string varlatch-renewal-proof. Needed
+        when the machine enrolled an ML-DSA-65 key (missing or malformed,
+        the proof does not verify); ignored otherwise.
     approvalHeader:
       name: Varlatch-Approval
       in: header

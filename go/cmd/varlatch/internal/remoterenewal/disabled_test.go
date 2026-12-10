@@ -4,7 +4,6 @@ package remoterenewal
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"slices"
 	"testing"
@@ -27,7 +26,7 @@ type offServer struct {
 	off bool
 }
 
-func (o *offServer) CreateRenewal(ctx context.Context, bearer string, key ed25519.PrivateKey, op string, body []byte) (*State, error) {
+func (o *offServer) CreateRenewal(ctx context.Context, bearer string, key Signer, op string, body []byte) (*State, error) {
 	if o.off {
 		if err := o.hook("create"); err != nil {
 			return nil, err
@@ -37,7 +36,7 @@ func (o *offServer) CreateRenewal(ctx context.Context, bearer string, key ed2551
 	return o.fake.CreateRenewal(ctx, bearer, key, op, body)
 }
 
-func (o *offServer) RenewalStatus(ctx context.Context, bearer string, key ed25519.PrivateKey, op string) (*State, error) {
+func (o *offServer) RenewalStatus(ctx context.Context, bearer string, key Signer, op string) (*State, error) {
 	st, err := o.fake.RenewalStatus(ctx, bearer, key, op)
 	if err == nil && o.off && st.Status == StatusPending {
 		return &State{Status: StatusCancelled, ID: st.ID, Rule: RuleDisabled}, nil
@@ -179,7 +178,7 @@ func TestNewSignInClearsDisabled(t *testing.T) {
 // enrollServer confirms every enrollment at once with a new chain.
 type enrollServer struct{ *fake }
 
-func (enrollServer) CreateEnrollment(context.Context, string, ed25519.PrivateKey, string, []byte) (*Enrollment, error) {
+func (enrollServer) CreateEnrollment(context.Context, string, Signer, string, []byte) (*Enrollment, error) {
 	return &Enrollment{Status: EnrollmentConfirmed, ChainID: "chain_2", CredentialID: "cred_N"}, nil
 }
 
