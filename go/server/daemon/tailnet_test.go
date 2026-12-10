@@ -333,19 +333,23 @@ func requireHybridHandshake(t *testing.T, ctx context.Context, peer *tsnet.Serve
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := lc.Status(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range st.Peer {
-		if p.HostName == "varlatch" {
-			if p.Protocol != ipnstate.ProtocolWireGuardV1TSPQHybridV1 {
-				t.Fatalf("the tailnet session with varlatchd uses %q, not the hybrid post-quantum handshake", p.Protocol)
+	// The status catches up with the session a moment after it is used.
+	last := "no varlatchd"
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		st, err := lc.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range st.Peer {
+			if p.HostName == "varlatch" {
+				if p.Protocol == ipnstate.ProtocolWireGuardV1TSPQHybridV1 {
+					return
+				}
+				last = fmt.Sprintf("%q", p.Protocol)
 			}
-			return
 		}
 	}
-	t.Fatal("the peer's status has no varlatchd")
+	t.Fatalf("the peer's status shows %s for varlatchd, not the hybrid post-quantum handshake", last)
 }
 
 // refusedWhileClosed: with tailnet access closed, the tailnet listener

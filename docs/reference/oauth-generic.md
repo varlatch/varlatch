@@ -86,7 +86,7 @@ More members of `provider`, over the API:
 - JSON answers at the token endpoint with a `Bearer` token; `expires_in`
   where it can. DPoP and mutual TLS are not supported.
 - With `openid` among the scopes and an issuer: an ID token signed with RS256
-  or ES256.
+  (from **0.63.0**, with a key of 2,048 bits or more) or ES256.
 - Metadata that says `authorization_response_iss_parameter_supported` (RFC
   9207) means an answer without `iss` is refused.
 

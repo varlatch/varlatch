@@ -18,8 +18,9 @@ fixes.
   devices keep making the usual kind.
 - Certificates `varlatchd` obtains itself (`listen_https`) now have a P-384
   key instead of P-256, from the next renewal.
-- **Check if you use OIDC sign-in with your own issuer:** a token signed with
-  an RSA key shorter than 2,048 bits is now refused.
+- **Check if you use OIDC sign-in, or an OAuth connection with ID tokens,
+  with your own issuer:** a token signed with an RSA key shorter than 2,048
+  bits is now refused.
 
 ## 0.62.0 (2026-12-09)
 
