@@ -11,6 +11,9 @@ overrides:
   # Expressive Code (Starlight's code blocks) still asks for postcss-nested 6,
   # which uses the 6.x parser. postcss-nested 7 is the same plugin on parser 7.
   postcss-nested@^6: 7.0.2
+  # GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff are fixed
+  # only in css-what 8.1.0; svgo 4 (through Astro) still asks for css-what 7.
+  css-what@^7: 8.1.0
 auditConfig:
   ignoreGhsas:
     # picomatch ReDoS through single-branch repeated extglobs
