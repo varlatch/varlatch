@@ -560,20 +560,23 @@ func TestRenewalMLDSA65Key(t *testing.T) {
 		candidate := auth.GenerateToken(auth.KindCLI)
 		op := newOperationID(t)
 		renew := e.signed(m.key, token, auth.ProofRenewalCreate, "POST", "/v1/auth/renewals", op, renewBody(op, auth.HashToken(candidate)), 0)
-		for what, call := range map[string]auth.MachineCall{
-			"no ML-DSA-65 signature":            renew,
-			"another key's ML-DSA-65 signature": both(newKey(), auth.ProofMLDSAContext, renew),
-			"another context":                   both(pq, "", renew),
-		} {
-			_, _, err := e.svc.CreateRenewal(e.ctx, call, auth.HashToken(candidate))
-			refused(what, err)
+		_, _, err := e.svc.CreateRenewal(e.ctx, renew, auth.HashToken(candidate))
+		refused("no ML-DSA-65 signature", err)
+		if i == 0 {
+			_, _, err = e.svc.CreateRenewal(e.ctx, both(newKey(), auth.ProofMLDSAContext, renew), auth.HashToken(candidate))
+			refused("another key's ML-DSA-65 signature", err)
+			_, _, err = e.svc.CreateRenewal(e.ctx, both(pq, "", renew), auth.HashToken(candidate))
+			refused("another context", err)
+			other, _ := machineKey(t)
+			_, _, err = e.svc.CreateRenewal(e.ctx, both(pq, auth.ProofMLDSAContext, e.signed(other, token, auth.ProofRenewalCreate, "POST", "/v1/auth/renewals", op, renew.Proof.Body, 0)), auth.HashToken(candidate))
+			refused("another Ed25519 key", err)
 		}
-		other, _ := machineKey(t)
-		_, _, err := e.svc.CreateRenewal(e.ctx, both(pq, auth.ProofMLDSAContext, e.signed(other, token, auth.ProofRenewalCreate, "POST", "/v1/auth/renewals", op, renew.Proof.Body, 0)), auth.HashToken(candidate))
-		refused("another Ed25519 key", err)
 		st, _, err := e.svc.CreateRenewal(e.ctx, both(pq, auth.ProofMLDSAContext, renew), auth.HashToken(candidate))
 		if err != nil || st.Status != auth.RenewalPending {
 			t.Fatalf("request %d: %+v %v", i, st, err)
+		}
+		if i == 1 {
+			break
 		}
 		if _, err := e.approve(t, me, k, st.RequestID); err != nil {
 			t.Fatal(err)

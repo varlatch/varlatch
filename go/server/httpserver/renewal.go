@@ -157,7 +157,9 @@ func (o *operations) machineCall(ctx context.Context, operation string) (auth.Ma
 	if t, op, sig, ok := auth.ParseProofHeader(headerValue(r, "Varlatch-Renewal-Proof")); ok {
 		call.Proof.Timestamp, call.Proof.OperationID, call.Proof.Signature = t, op, sig
 		// Malformed is the same as none: a key that needs it refuses the proof.
-		call.Proof.SignatureMLDSA65, _ = base64.RawURLEncoding.DecodeString(headerValue(r, "Varlatch-Renewal-Proof-ML-DSA-65"))
+		if sig, err := base64.RawURLEncoding.DecodeString(headerValue(r, "Varlatch-Renewal-Proof-ML-DSA-65")); err == nil {
+			call.Proof.SignatureMLDSA65 = sig
+		}
 	}
 	return call, nil
 }
