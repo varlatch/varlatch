@@ -5,7 +5,16 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.63.0 (2026-12-11)
+
+Post-quantum keys where devices and the standards support them: on the
+tailnet, for passkeys and for remote renewal. The database schema goes to 20,
+and going back to 0.62.0 stays possible.
+
+### Upgrading
+
+- No configuration changes. An installation in managed mode can upgrade from
+  the Release tab or with `varlatch upgrade --remote`.
 
 ### Security
 
