@@ -171,8 +171,11 @@ func domainToASCII(domain string) (string, bool) {
 			if !labelValid([]rune(label)) {
 				return "", false
 			}
-			ace, err := idna.Punycode.ToASCII(label)
-			if err != nil {
+			// Only the encoding is x/net's: its own checks of a label, which
+			// it also reports as an error, are stricter than ada's. It
+			// cannot encode a label when it answers with an empty one.
+			ace, _ := idna.Punycode.ToASCII(label)
+			if ace == "" {
 				return "", false
 			}
 			labels[i] = ace
@@ -185,8 +188,10 @@ func domainToASCII(domain string) (string, bool) {
 // validACE: an xn-- label decodes to a non-ASCII label that maps and
 // normalizes to itself and is valid.
 func validACE(label string) bool {
-	u, err := idna.Punycode.ToUnicode(label)
-	if err != nil || u == "" || isASCII(u) || strings.Contains(u, ".") {
+	// Only the decoding is x/net's, as in domainToASCII. A label it cannot
+	// decode comes back as it was: ASCII.
+	u, _ := idna.Punycode.ToUnicode(label)
+	if u == "" || isASCII(u) || strings.Contains(u, ".") {
 		return false
 	}
 	if m, ok := mapAll(u); !ok || m != u {

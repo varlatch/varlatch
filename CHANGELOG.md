@@ -33,6 +33,8 @@ and going back to 0.62.0 stays possible.
   second, sign in on the machine again and run
   `varlatch session remote-renewal enable`. The database schema goes to 20,
   which 0.62.0 can still open.
+- Built with Go 1.27.5 and `golang.org/x/net` 0.64.0, which fix two ways to
+  make a server spend too much CPU (GO-2026-7051 and GO-2026-7052).
 - **Check if you use OIDC sign-in, or an OAuth connection with ID tokens,
   with your own issuer:** a token signed with an RSA key shorter than 2,048
   bits is now refused.
