@@ -117,7 +117,8 @@ Setup writes it for the public ingress.
 `varlatchd` obtains a certificate for `public_url`'s host name over ACME
 and renews it. It serves nothing over HTTPS before it has one. `public_url`
 must be https and name a DNS name. The certificate and its account key are in
-`acme/` in the data directory, and never in a backup.
+`acme/` in the data directory, and never in a backup. The certificate's key
+is P-384 (P-256 up to 0.62.0; it changes at the next renewal).
 
 Clients connect to it directly, so no `X-Forwarded-For` is believed on it.
 No `Strict-Transport-Security` header is sent.
@@ -296,6 +297,11 @@ tailnet address, where each request carries the identity of the device it
 came from. A Tailnet Requirement ("production values only from these
 machines") is met only there; without the listener, such a requirement
 refuses every request.
+
+The listener is plain HTTP inside Tailscale's encryption. With a `varlatchd`
+from the release after 0.62.0, a device running Tailscale 1.106 or later gets
+a post-quantum connection; an older one still connects, without it. On the
+device, `tailscale status --verbose` marks the server `hybrid-pq`.
 
 The tailnet listener does not serve the dashboard. People open the dashboard
 at `public_url`, which is public HTTPS, your own proxy or this machine. For a

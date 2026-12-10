@@ -50,9 +50,14 @@ const RPName = "Varlatch"
 // may take, and how long its challenge stays usable.
 const ceremonyTimeout = 5 * time.Minute
 
-// The algorithms a new passkey may use: EdDSA, ES256 and RS256, as
-// @simplewebauthn/server offers them.
+// The algorithms a new passkey may use, most preferred first: the
+// post-quantum ML-DSA-65 and ML-DSA-44 (RFC 9964), then EdDSA, ES256 and
+// RS256, as @simplewebauthn/server offers them, for the authenticators
+// that have no ML-DSA yet (most). A passkey keeps the algorithm it was
+// made with.
 var credentialParameters = []protocol.CredentialParameter{
+	{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgMLDSA65},
+	{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgMLDSA44},
 	{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgEdDSA},
 	{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgES256},
 	{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgRS256},

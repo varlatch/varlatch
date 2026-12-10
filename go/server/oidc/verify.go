@@ -605,6 +605,10 @@ func publicKey(o jsvalue.Object) crypto.PublicKey {
 	return k.Key
 }
 
+// minRSABits is the smallest RSA key an issuer's tokens are verified with
+// (RFC 7518 section 3.3; crypto/rsa itself still takes 1024).
+const minRSABits = 2048
+
 // verifySignature is verifySignature: any candidate's key verifies the
 // signature (RS256: RSASSA-PKCS1-v1_5; ES256: ECDSA, r and s concatenated).
 func verifySignature(alg string, keys []jsvalue.Object, signingInput, signature []byte) bool {
@@ -612,7 +616,7 @@ func verifySignature(alg string, keys []jsvalue.Object, signingInput, signature 
 	for _, o := range keys {
 		switch pub := publicKey(o).(type) {
 		case *rsa.PublicKey:
-			if alg == "RS256" && rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest[:], signature) == nil {
+			if alg == "RS256" && pub.N.BitLen() >= minRSABits && rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest[:], signature) == nil {
 				return true
 			}
 		case *ecdsa.PublicKey:
