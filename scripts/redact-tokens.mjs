@@ -12,10 +12,11 @@
  * each suite's whole output through redact-output.mjs. Values a script
  * reads from a page or a command are unaffected.
  */
-const TOKEN = /\bvlt_([a-z]+)_[A-Za-z0-9_-]{8,}/g;
-const MARK = Buffer.from("vlt_");
+const TOKEN = /\b(?:vlt_([a-z]+)_|vl(rc|bd)_)[A-Za-z0-9_-]{8,}/g;
+const MARKS = [Buffer.from("vlt_"), Buffer.from("vlrc_"), Buffer.from("vlbd_")];
 
-export const redactTokens = (text) => String(text).replace(TOKEN, (_match, kind) => `vlt_${kind}_…`);
+export const redactTokens = (text) =>
+  String(text).replace(TOKEN, (_match, vltKind, vlKind) => (vltKind ? `vlt_${vltKind}_…` : `vl${vlKind}_…`));
 
 for (const stream of [process.stdout, process.stderr]) {
   const write = stream.write.bind(stream);
@@ -24,7 +25,7 @@ for (const stream of [process.stdout, process.stderr]) {
     if (chunk instanceof Uint8Array) {
       const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
       // Only text that may hold a token is decoded, so other bytes pass unchanged.
-      if (bytes.includes(MARK)) return write(Buffer.from(redactTokens(bytes.toString("utf8"))), ...rest);
+      if (MARKS.some((m) => bytes.includes(m))) return write(Buffer.from(redactTokens(bytes.toString("utf8"))), ...rest);
     }
     return write(chunk, ...rest);
   };

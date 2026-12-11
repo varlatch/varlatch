@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -243,6 +244,12 @@ func (r *Run) showRepinLines(doc jsjson.Object) error {
 // cannot be found, may not be run or cannot be started is the error, its
 // message starting with prefix.
 func (r *Run) varlatchd(prefix string, args []string, config string) (answer, said []byte, code int, err error) {
+	return r.varlatchdIn(prefix, args, config, nil)
+}
+
+// varlatchdIn is varlatchd with stdin as the child's standard input (nil:
+// none).
+func (r *Run) varlatchdIn(prefix string, args []string, config string, stdin io.Reader) (answer, said []byte, code int, err error) {
 	path, err := r.locateVarlatchd(prefix)
 	if err != nil {
 		return nil, nil, 0, err
@@ -252,6 +259,7 @@ func (r *Run) varlatchd(prefix string, args []string, config string) (answer, sa
 	}
 	cmd := exec.Command(path, args...)
 	cmd.Env = hostCredentials(varlatchdEnviron(r), config, asRoot())
+	cmd.Stdin = stdin
 	answer, said, err = runChild(cmd)
 	if err != nil {
 		var exit *exec.ExitError

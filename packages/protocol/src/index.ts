@@ -212,6 +212,10 @@ export type OutboundDestinationKind = components["schemas"]["OutboundDestination
 /** The host's outbound allow list and every refused destination (capability installation.outbound). */
 export type InstallationOutbound = components["schemas"]["InstallationOutbound"];
 export type InstallationRefusedDestination = components["schemas"]["InstallationRefusedDestination"];
+/** Client-side replica health (capability installation.replication, ADR-0075). */
+export type InstallationReplication = components["schemas"]["InstallationReplication"];
+/** The offline watcher's state, read-only (capability installation.watcher, ADR-0072 Decision 7). */
+export type InstallationWatcher = components["schemas"]["InstallationWatcher"];
 export {
   OUTBOUND_HOST_NOTE,
   OUTBOUND_POLICY_DOCS,

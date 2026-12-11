@@ -49,6 +49,9 @@ export async function authPost(path: string, body?: unknown): Promise<Response> 
   return fetch(path, {
     method: "POST",
     credentials: "include",
+    // It carries the CSRF token and sign-in proofs: never repeated to
+    // wherever a 307/308 points (/auth never redirects a POST).
+    redirect: "error",
     headers: { "Content-Type": "application/json", Accept: "application/json", "Varlatch-CSRF": csrfToken },
     body: JSON.stringify(body ?? {}),
   });

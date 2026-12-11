@@ -59,6 +59,9 @@ file, then `sudo systemctl start varlatchd`.
 | [`sync_adapters`](#sync_adapters) | all | the platforms Sync Targets may use |
 | [`audit_export`](#audit_export) | `on` | audit export to a bucket |
 | [`serve_cli`](#serve_cli) | `off` | serving the CLI |
+| [`watcher`](#watcher) | `off` | heartbeats to the watcher service |
+| [`watcher_endpoint`](#watcher_endpoint) | none | the watcher service's address |
+| [`watcher_credential_file`](#watcher_credential_file) | none | the Watcher Credential's file |
 | [`releases`](#releases) | `pinned` | container launcher release mode |
 | [`access_log`](#access_log) | `stdout` | the access log |
 | [`tailnet`](#tailnet) | `off` | the tailnet node and its listener |
@@ -276,6 +279,40 @@ whoever controls its host or its address, to run code on each installer's
 machine. A compromised installation already exposes the values it holds;
 with this on, it can also reach the machines of people who install from it
 afterwards. That is why it is off unless you turn it on.
+
+## Watcher
+
+`varlatchd` can send a heartbeat to a watcher service every 5 minutes
+while it is ready, so that someone is told when the server goes silent.
+`sudo varlatch admin watcher pair` sets these three settings, and `sudo
+varlatch admin watcher unpair` removes them: they are not set in the
+dashboard. Both run as root only, and one at a time. A missing or bad
+credential file never stops `varlatchd` from starting; `sudo varlatch
+admin watcher status` says what is wrong, and whether the server is being
+watched: not known until the watcher service first accepts a heartbeat,
+and not watched once 15 minutes pass without one.
+`varlatch doctor` and the dashboard (Installation, Watcher) show the
+same, read-only. [The offline watcher](../operations/watcher.md) says what
+it does and does not do, how to pair, and each state.
+
+### `watcher`
+
+`on` sends the heartbeats; `off`, the default, sends nothing. `on` needs
+both settings below.
+
+### `watcher_endpoint`
+
+The watcher service's address, an https origin (`https://host[:port]`).
+Requests to it use no proxy from the environment and follow no redirect.
+
+### `watcher_credential_file`
+
+The absolute path of the Watcher Credential's file, which `pair` writes
+beside `varlatchd.conf` as `watcher-credential.json`, root's and readable
+by the service's group. A path of your own must be outside `data_dir`, and
+the file and every directory on its way must be owned by root and
+writable by no one else (a sticky directory such as `/tmp` may be on the
+way, not the file's own); `varlatchd` follows no symbolic link to it.
 
 ## Logs
 

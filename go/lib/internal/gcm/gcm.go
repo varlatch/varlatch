@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package backup
+package gcm
 
 import (
 	"crypto/aes"
@@ -19,19 +19,19 @@ import (
 //
 // The counter: GCM increments only the low 32 bits of the counter block
 // (inc32); cipher.NewCTR increments all 128. They agree while the low word
-// does not wrap, which maxMessageBlocks guarantees: the block counter
+// does not wrap, which MaxMessageBlocks guarantees: the block counter
 // starts at 2.
 
 const (
-	gcmBlockSize = 16
-	gcmNonceSize = 12
-	gcmTagSize   = 16
-	// maxMessageBlocks keeps the 32-bit counter from wrapping: 2^32 - 2
+	BlockSize = 16
+	NonceSize = 12
+	TagSize   = 16
+	// MaxMessageBlocks keeps the 32-bit counter from wrapping: 2^32 - 2
 	// blocks, about 64 GiB (the archive limit is 60 GiB).
-	maxMessageBlocks = 1<<32 - 2
+	MaxMessageBlocks = 1<<32 - 2
 )
 
-var errGCMTooLong = errors.New("backup: message too long for one AES-GCM message")
+var ErrTooLong = errors.New("gcm: message too long for one AES-GCM message")
 
 // fieldElement is an element of GF(2^128) in GCM's bit order: low holds
 // the first eight bytes of a block, big-endian.
@@ -41,7 +41,7 @@ type fieldElement struct{ low, high uint64 }
 type ghash struct {
 	table [16]fieldElement
 	y     fieldElement
-	buf   [gcmBlockSize]byte
+	buf   [BlockSize]byte
 	n     int // bytes in buf
 }
 
@@ -111,15 +111,15 @@ func (g *ghash) write(p []byte) {
 		k := copy(g.buf[g.n:], p)
 		g.n += k
 		p = p[k:]
-		if g.n < gcmBlockSize {
+		if g.n < BlockSize {
 			return
 		}
 		g.block(g.buf[:])
 		g.n = 0
 	}
-	for len(p) >= gcmBlockSize {
-		g.block(p[:gcmBlockSize])
-		p = p[gcmBlockSize:]
+	for len(p) >= BlockSize {
+		g.block(p[:BlockSize])
+		p = p[BlockSize:]
 	}
 	g.n = copy(g.buf[:], p)
 }
@@ -133,34 +133,36 @@ func (g *ghash) pad() {
 	}
 }
 
-// gcmStream is one GCM message being sealed or opened.
-type gcmStream struct {
+// Stream is one GCM message being sealed or opened.
+type Stream struct {
 	ctr     cipher.Stream
 	hash    *ghash
-	tagMask [gcmBlockSize]byte
+	tagMask [BlockSize]byte
 	aadLen  uint64
 	ctLen   uint64
 	open    bool // opening: the hash covers the input, not the output
 	scratch []byte
 }
 
-func newGCMStream(key, nonce, aad []byte, open bool) (*gcmStream, error) {
+// New starts a streaming AES-256-GCM message with a 32-byte key, 12-byte nonce,
+// and additional authenticated data.
+func New(key, nonce, aad []byte, open bool) (*Stream, error) {
 	if len(key) != 32 {
-		return nil, errors.New("backup: an AES-256-GCM key is 32 bytes")
+		return nil, errors.New("gcm: an AES-256-GCM key is 32 bytes")
 	}
-	if len(nonce) != gcmNonceSize {
-		return nil, errors.New("backup: the GCM nonce is 12 bytes")
+	if len(nonce) != NonceSize {
+		return nil, errors.New("gcm: the GCM nonce is 12 bytes")
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
-	var h [gcmBlockSize]byte
+	var h [BlockSize]byte
 	block.Encrypt(h[:], h[:])
-	var j0 [gcmBlockSize]byte
+	var j0 [BlockSize]byte
 	copy(j0[:], nonce)
 	j0[15] = 1
-	s := &gcmStream{hash: newGHASH(h[:]), open: open}
+	s := &Stream{hash: newGHASH(h[:]), open: open}
 	block.Encrypt(s.tagMask[:], j0[:])
 	j0[15] = 2
 	s.ctr = cipher.NewCTR(block, j0[:])
@@ -170,11 +172,13 @@ func newGCMStream(key, nonce, aad []byte, open bool) (*gcmStream, error) {
 	return s, nil
 }
 
-// xor encrypts or decrypts src into dst (the same length), hashing the
-// ciphertext.
-func (s *gcmStream) xor(dst, src []byte) error {
-	if (s.ctLen+uint64(len(src))+gcmBlockSize-1)/gcmBlockSize > maxMessageBlocks {
-		return errGCMTooLong
+// XOR encrypts or decrypts src into dst (the same length), hashing the
+// ciphertext. When opening, the plaintext written to dst is NOT
+// authenticated: the caller must not act on it, or release it, until Verify
+// succeeds after the last XOR.
+func (s *Stream) XOR(dst, src []byte) error {
+	if (s.ctLen+uint64(len(src))+BlockSize-1)/BlockSize > MaxMessageBlocks {
+		return ErrTooLong
 	}
 	if s.open {
 		s.hash.write(src)
@@ -187,22 +191,22 @@ func (s *gcmStream) xor(dst, src []byte) error {
 	return nil
 }
 
-// tag ends the message and returns its authentication tag.
-func (s *gcmStream) tag() [gcmTagSize]byte {
+// Tag ends the message and returns its authentication tag.
+func (s *Stream) Tag() [TagSize]byte {
 	s.hash.pad()
 	s.hash.y.low ^= s.aadLen * 8
 	s.hash.y.high ^= s.ctLen * 8
 	s.hash.mul(&s.hash.y)
-	var t [gcmTagSize]byte
+	var t [TagSize]byte
 	binary.BigEndian.PutUint64(t[:8], s.hash.y.low)
 	binary.BigEndian.PutUint64(t[8:], s.hash.y.high)
 	subtle.XORBytes(t[:], t[:], s.tagMask[:])
 	return t
 }
 
-// verify compares the message's tag with the one received, in constant
+// Verify compares the message's tag with the one received, in constant
 // time.
-func (s *gcmStream) verify(received []byte) bool {
-	t := s.tag()
+func (s *Stream) Verify(received []byte) bool {
+	t := s.Tag()
 	return subtle.ConstantTimeCompare(t[:], received) == 1
 }

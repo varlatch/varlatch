@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, Check, CheckCircle2, Circle, Fingerprint, Loader2, TriangleAlert, XCircle } from "lucide-react";
+import { ArrowUpRight, Check, CheckCircle2, Circle, Eye, EyeOff, Fingerprint, KeyRound, Loader2, TriangleAlert, XCircle } from "lucide-react";
 import type { InstallationRelease, UpgradePreflightLine, UpgradeRequestState } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { useCapability } from "../projects/hooks";
-import { Button, Callout, Input, cn } from "../../components/ui";
+import { Button, Callout, Field, Input, Segmented, Textarea, cn } from "../../components/ui";
 import { Dialog } from "../../components/Dialog";
 import { CodeBlock } from "../../components/CodeBlock";
 import { errorMessage } from "../../shell/Shell";
@@ -81,13 +81,40 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
   const irreversible = managed && release.rollbackSafe === false;
   const offsite = offsiteWarning(release);
   const recent = st.request && Date.now() - Date.parse(st.updatedAt ?? st.request.requestedAt) < SHOW_ENDED_MS;
+  // A read credential is a host upgrade's only: in a container the launcher
+  // checks no hosted copy (the backup line warns instead).
+  const credential = !managed && release.readCredential === true;
+  // Whether a read credential is needed is not known: no one-click upgrade
+  // (it would be refused), and why instead.
+  const credentialError = managed ? null : (release.readCredentialError ?? null);
+  const offerable = credentialError ? null : again;
+  const unknown = again && credentialError ? <ReadCredentialUnknown message={credentialError} /> : null;
   if (st.request && (!isOver(st.state) || recent)) {
-    return <UpgradeProgress state={st} running={release.running} offered={again} managed={managed} irreversible={irreversible} offsite={offsite} />;
+    return (
+      <>
+        <UpgradeProgress state={st} running={release.running} offered={offerable} managed={managed} irreversible={irreversible} offsite={offsite} readCredential={credential} />
+        {isOver(st.state) && unknown}
+      </>
+    );
   }
   if (st.unreadable?.includes("last.json") && !isOver(st.state)) {
     return <UnreadableRequest state={st} />;
   }
-  return again ? <UpgradeButton version={again} running={release.running} managed={managed} irreversible={irreversible} offsite={offsite} /> : null;
+  if (unknown) return unknown;
+  return offerable ? <UpgradeButton version={offerable} running={release.running} managed={managed} irreversible={irreversible} offsite={offsite} readCredential={credential} /> : null;
+}
+
+/**
+ * The server cannot tell whether the one-click upgrade needs a read
+ * credential (its backup destinations cannot be read): the upgrade is not
+ * offered, as it would be refused, and the reason is shown.
+ */
+function ReadCredentialUnknown({ message }: { message: string }) {
+  return (
+    <Callout tone="warn" icon={<TriangleAlert size={16} />} data-testid="web-upgrade-read-credential-unknown" title="The one-click upgrade is not available">
+      {message}
+    </Callout>
+  );
 }
 
 /** The states of a request from the stop on: the page reloads once the new release answers. */
@@ -106,6 +133,8 @@ function UnreadableRequest({ state }: { state: UpgradeRequestState }) {
   );
 }
 
+type CredentialKind = "token" | "key";
+
 /** The fixed warning of an upgrade without an off-site copy (server/upgradecheck OffsiteWarning). */
 const OFFSITE_TEXT =
   "Varlatch keeps a backup on this server and goes back on its own if the new release does not come up. If this server's disk fails during the upgrade, there is no copy elsewhere.";
@@ -123,6 +152,14 @@ function offsiteReason(line: UpgradePreflightLine): string {
  * what an upgrade without an off-site copy keeps and loses, and the passkey
  * step opens only once the admin types the confirmation phrase; the request
  * then carries withoutOffsiteBackup, which the approval is bound to.
+ *
+ * On a hosted-only host installation (readCredential, ADR-0040) the dialog
+ * instead takes a read credential for this one upgrade: a Download Token
+ * (recommended: it expires and can be revoked) or an Archive Read Key file's
+ * content. It is sent once, with the approved request, and never kept: not in
+ * storage, the URL or the query cache, nor in the mutation's variables (the
+ * mutation takes none); the field is cleared once it is sent, when the
+ * request fails and when the dialog closes.
  */
 export function UpgradeButton({
   version,
@@ -131,6 +168,7 @@ export function UpgradeButton({
   managed = false,
   irreversible = false,
   offsite = null,
+  readCredential = false,
 }: {
   version: string;
   running: string;
@@ -138,23 +176,80 @@ export function UpgradeButton({
   managed?: boolean;
   irreversible?: boolean;
   offsite?: UpgradePreflightLine | null;
+  readCredential?: boolean | undefined;
 }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const [confirming, setConfirming] = useState(false);
+  const [kind, setKind] = useState<CredentialKind>("token");
+  const [value, setValue] = useState("");
+  // The Archive Read Key's content is hidden too, until asked for.
+  const [shown, setShown] = useState(false);
+  // The value the request reads, once, at the moment it is sent.
+  const pasted = useRef("");
+  const forget = () => {
+    pasted.current = "";
+    setValue("");
+    setShown(false);
+  };
   const [typed, setTyped] = useState("");
   const typedId = useId();
   const typedHelpId = useId();
   const withoutOffsite = managed && !!offsite;
   const ready = !withoutOffsite || offsiteConfirmed(typed);
   const ask = useMutation({
-    mutationFn: () => api.requestUpgrade(version, newRequestId(), withoutOffsite ? { withoutOffsiteBackup: true } : {}),
+    mutationFn: () => {
+      const id = newRequestId();
+      if (!readCredential) return api.requestUpgrade(version, id, withoutOffsite ? { withoutOffsiteBackup: true } : {});
+      const sentKind = kind;
+      return api.requestUpgradeWithReadCredential(version, id, () => {
+        const sent = { kind: sentKind, value: pasted.current };
+        forget();
+        return sent;
+      });
+    },
     onSuccess: (st) => {
       qc.setQueryData(["installation-upgrade-request"], st);
       setConfirming(false);
     },
+    onSettled: forget,
   });
+  const close = () => {
+    if (ask.isPending) return;
+    forget();
+    setConfirming(false);
+  };
   const problem = ask.error ? (approvalOutcomeMessage(ask.error) ?? errorMessage(ask.error)) : null;
+  const missing = readCredential && value.trim() === "";
+  const credentialField = {
+    id: "web-upgrade-read-credential-value",
+    "data-testid": "web-upgrade-read-credential-value",
+    // "new-password": browsers ignore "off" on a password field and would
+    // offer a saved sign-in password here.
+    autoComplete: "new-password",
+    autoCorrect: "off",
+    autoCapitalize: "off",
+    spellCheck: false,
+    "data-1p-ignore": true,
+    "data-lpignore": "true",
+    value,
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      pasted.current = e.target.value;
+      setValue(e.target.value);
+    },
+  };
+  const revealButton = (
+    <Button
+      size="sm"
+      variant="ghost"
+      icon={shown ? <EyeOff size={14} /> : <Eye size={14} />}
+      data-testid="web-upgrade-read-credential-reveal"
+      aria-pressed={shown}
+      onClick={() => setShown(!shown)}
+    >
+      {shown ? "Hide" : "Show"}
+    </Button>
+  );
   return (
     <div className="space-y-2" data-testid="web-upgrade">
       <Button variant="primary" size="lg" data-testid="web-upgrade-button" onClick={() => (ask.reset(), setTyped(""), setConfirming(true))}>
@@ -173,22 +268,22 @@ export function UpgradeButton({
       </p>
       <Dialog
         open={confirming}
-        onClose={() => !ask.isPending && setConfirming(false)}
+        onClose={close}
         title={`Upgrade Varlatch to ${version}?`}
         description={managed ? `From ${running}. The container launcher runs the upgrade; this page follows.` : `From ${running}. The host does it; this page follows.`}
         data-testid="web-upgrade-confirm"
         footer={
           <>
-            <Button onClick={() => setConfirming(false)} disabled={ask.isPending}>
+            <Button onClick={close} disabled={ask.isPending}>
               Cancel
             </Button>
             <Button
               variant="primary"
               icon={<Fingerprint size={16} />}
               loading={ask.isPending}
-              disabled={!ready}
+              disabled={!ready || missing}
               data-testid="web-upgrade-confirm-button"
-              onClick={() => ready && ask.mutate()}
+              onClick={() => ready && !missing && ask.mutate()}
             >
               {withoutOffsite ? "Approve with a passkey and upgrade without an off-site copy" : "Approve with a passkey and upgrade"}
             </Button>
@@ -234,6 +329,44 @@ export function UpgradeButton({
             </>
           )}
         </ol>
+        {readCredential && (
+          <div className="mt-3 space-y-2" data-testid="web-upgrade-read-credential">
+            <Callout tone="info" icon={<KeyRound size={16} />} data-testid="web-upgrade-read-credential-why">
+              Your backups go to the hosted backup service, which this host can deliver to but never read from. To check the delivered copy before the
+              upgrade, paste a read credential for this upgrade only. A Download Token is recommended: it expires after an hour and you can revoke it in the
+              portal. The Archive Read Key does not expire, and belongs off this host. Varlatch keeps it in memory for this upgrade and never stores it.
+            </Callout>
+            <Segmented<CredentialKind>
+              value={kind}
+              onChange={setKind}
+              aria-label="Read credential"
+              options={[
+                { value: "token", label: "Download Token", "data-testid": "web-upgrade-read-credential-token" },
+                { value: "key", label: "Archive Read Key", "data-testid": "web-upgrade-read-credential-key" },
+              ]}
+            />
+            <Field
+              label={kind === "token" ? "Download Token" : "The Archive Read Key file's content"}
+              htmlFor="web-upgrade-read-credential-value"
+              hint={kind === "token" ? "From the portal: vlbt_…" : "The whole file, as the portal gave it."}
+            >
+              {kind === "key" && shown ? (
+                <div className="space-y-1">
+                  <Textarea {...credentialField} data-hidden={false} className="w-full" mono rows={6} />
+                  {revealButton}
+                </div>
+              ) : (
+                // Masked by the browser itself, as a password: the token
+                // always, the key until "Show". A key pasted here loses
+                // its line breaks, which its JSON does not need.
+                <div className="space-y-1">
+                  <Input {...credentialField} data-hidden={kind === "key" ? true : undefined} type="password" className="w-full" mono />
+                  {kind === "key" && revealButton}
+                </div>
+              )}
+            </Field>
+          </div>
+        )}
         {irreversible && (
           <Callout tone="warn" icon={<TriangleAlert size={16} />} className="mt-3" data-testid="web-upgrade-irreversible-warning">
             Going back means restoring the backup taken during this upgrade; every change after it would be lost.
@@ -293,6 +426,7 @@ export function UpgradeProgress({
   managed = false,
   irreversible = false,
   offsite = null,
+  readCredential = false,
 }: {
   state: UpgradeRequestState;
   running: string;
@@ -300,6 +434,7 @@ export function UpgradeProgress({
   managed?: boolean;
   irreversible?: boolean;
   offsite?: UpgradePreflightLine | null;
+  readCredential?: boolean | undefined;
 }) {
   const { api } = useSession();
   const qc = useQueryClient();
@@ -449,6 +584,7 @@ export function UpgradeProgress({
             managed={managed}
             irreversible={irreversible}
             offsite={offsite}
+            readCredential={readCredential}
             label={offered === version ? `Upgrade to ${offered} again` : undefined}
           />
         )}

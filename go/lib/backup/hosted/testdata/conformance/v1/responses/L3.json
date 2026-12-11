@@ -1,0 +1,32 @@
+{
+  "vector": "L3",
+  "title": "Client size limits (control answers)",
+  "source": "ADR-0040",
+  "note": "pad grows the body with an unknown member to exactly that many bytes; the listing's rows are in L3-listing",
+  "cases": [
+    {
+      "name": "an answer of exactly 64 KiB",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "pad": 65536,
+      "outcome": "accepted"
+    },
+    {
+      "name": "an answer of 64 KiB + 1",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "pad": 65537,
+      "outcome": "malformed"
+    },
+    {
+      "name": "an error answer of 64 KiB + 1",
+      "route": "redemption",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"m\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "pad": 65537,
+      "outcome": "malformed"
+    }
+  ]
+}

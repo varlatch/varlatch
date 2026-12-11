@@ -115,7 +115,7 @@ func (f *fixture) helper() *Helper {
 			return upgrade.Release{Version: v, Manifest: m}, nil
 		},
 		WindowEnds: func(string, string, bool) (bool, error) { return f.windowEnds, nil },
-		Run: func(_ context.Context, _ upgrade.Installed, _ upgrade.Release, onStep func(*journal.Journal, journal.Step)) (*journal.Journal, error) {
+		Run: func(_ context.Context, _ upgraderequest.Request, _ upgrade.Installed, _ upgrade.Release, onStep func(*journal.Journal, journal.Step)) (*journal.Journal, error) {
 			f.ran++
 			return f.run(onStep)
 		},

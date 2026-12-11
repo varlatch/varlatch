@@ -122,6 +122,9 @@ type Engine struct {
 	// tests' clock).
 	ticks func(time.Duration) (<-chan time.Time, func())
 	prog  progress
+	// hostedChecked is the final archive whose hosted copy this run
+	// checked (finish.go, hostedCopyHolds).
+	hostedChecked string
 }
 
 // DryRunReport is the dry run's: each part of the projected downtime

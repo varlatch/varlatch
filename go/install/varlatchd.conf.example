@@ -168,6 +168,15 @@ tailnet = off
 # release signature before it is put in place.
 #serve_cli = off
 
+# The watcher (heartbeats to the watcher service), off by default.
+# sudo varlatch admin watcher pair sets these three, and unpair removes
+# them: they are not set in the dashboard. A missing or bad credential file
+# never stops varlatchd from starting. The credential file is root's, on a
+# path of root-owned directories outside data_dir.
+#watcher = off
+#watcher_endpoint = https://watcher.example.com
+#watcher_credential_file = /etc/varlatch/watcher-credential.json
+
 # Container launcher release mode (ADR-0076), for the single-container
 # image only (ignored on a systemd host): pinned (the default, also when
 # unset) runs the release baked into the image; managed runs the release

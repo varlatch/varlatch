@@ -162,7 +162,7 @@ func TestRemoteCopyUnchecked(t *testing.T) {
 	if rep.Failed() {
 		t.Errorf("unchecked remote copy caused mandatory failure: %+v", rep)
 	}
-	if c := checkOf(t, rep, "backups.status"); c.Status != Fail || c.Class != Advisory || !strings.Contains(c.Detail, backup.NoRemoteCheckYet) || !strings.Contains(c.Remedy, "varlatch admin backup verify-remote") {
+	if c := checkOf(t, rep, "backups.status"); c.Status != Fail || c.Class != Advisory || !strings.Contains(c.Detail, backup.RemoteCheckPending) || strings.Contains(c.Detail, "bucket") || !strings.Contains(c.Remedy, "varlatch admin backup verify-remote") {
 		t.Errorf("never checked: %+v", c)
 	}
 	old := f.now.Add(-31 * 24 * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")

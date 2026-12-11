@@ -93,6 +93,9 @@ func cases() []tcase {
 		{Name: "hosted-only on /keys", Want: HostedOnly, Setup: func(t *testing.T, l layout) string {
 			return write(t, filepath.Join(l.Mount.KeysDir, "backup-destinations.json"), `{"offsite":{"type":"hosted"}}`)
 		}},
+		{Name: "a paired hosted entry on /keys", Want: HostedOnly, Setup: func(t *testing.T, l layout) string {
+			return write(t, filepath.Join(l.Mount.KeysDir, "backup-destinations.json"), `{"offsite":{"kind":"hosted","endpoint":"https://backup.example.com","installationId":"inst_a","installationRef":"hbi_a","deliveryCredentialFile":"c.json"}}`)
+		}},
 		{Name: "upload-only on /keys", Want: UploadOnly, Setup: func(t *testing.T, l layout) string {
 			return write(t, filepath.Join(l.Mount.KeysDir, "backup-destinations.json"), `{"offsite":{"endpoint":"http://127.0.0.1:9000","region":"us-east-1","bucket":"b","uploadOnly":true}}`)
 		}},
@@ -176,6 +179,44 @@ func TestConfirmed(t *testing.T) {
 	for typed, want := range map[string]bool{"no off-site copy": true, "  No Off-Site Copy ": true, "no off-site": false, "yes": false, "": false} {
 		if Confirmed(typed) != want {
 			t.Fatalf("Confirmed(%q) = %v", typed, !want)
+		}
+	}
+}
+
+// The destinations file a pairing in the container wrote is on the runtime
+// volume, which varlatchd cannot write: a hosted destination named from it
+// is hosted-only, to be waived; a bucket there, or any other file there or
+// on the data volume, is still refused.
+func TestClassifyTheContainersPairing(t *testing.T) {
+	l := newLayout(t)
+	hosted := `{"offsite":{"kind":"hosted","endpoint":"https://backup.example.com","installationId":"inst_a","installationRef":"hbi_a","deliveryCredentialFile":"c.json"}}`
+	file := write(t, filepath.Join(l.Mount.RuntimeDir, "cloud", "backup-destinations.json"), hosted)
+	if off, err := Classify(l.Mount, file, "offsite", files); err != nil || off != HostedOnly || !off.Waivable() {
+		t.Fatalf("the pairing's file: %q %v", off, err)
+	}
+	for _, refused := range []string{
+		write(t, filepath.Join(l.Mount.RuntimeDir, "other", "backup-destinations.json"), hosted),
+		write(t, filepath.Join(l.Mount.DataDir, "cloud", "backup-destinations.json"), hosted),
+		write(t, file, s3Dest("/keys/s3.json")),
+	} {
+		if off, err := Classify(l.Mount, refused, "offsite", files); !IsLocationError(err) {
+			t.Fatalf("%s: %q %v", refused, off, err)
+		}
+	}
+}
+
+// A hosted entry that cannot be used is a configuration to correct: never a
+// hosted-only destination an admin may waive.
+func TestAMalformedHostedEntryIsNotWaivable(t *testing.T) {
+	for entry, want := range map[string]string{
+		`{"kind":"hosted"}`: "needs a kind, an endpoint",
+		`{"kind":"hosted","endpoint":"https://backup.example.com","installationId":"inst_a","installationRef":"hbi_a","deliveryCredentialFile":"c.json","x":1}`: "unknown setting",
+	} {
+		l := newLayout(t)
+		file := write(t, filepath.Join(l.Mount.KeysDir, "backup-destinations.json"), `{"offsite":`+entry+`}`)
+		off, err := Classify(l.Mount, file, "offsite", files)
+		if off.Waivable() || err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %q %v", entry, off, err)
 		}
 	}
 }

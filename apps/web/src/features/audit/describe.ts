@@ -955,8 +955,33 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       return { icon: "alert", title: "Too late to cancel", segments: [`tried to cancel the upgrade to ${str(m.to) ?? "?"}, which the host had taken`] };
     case "installation.upgrade_refused":
       return { icon: "alert", title: "Upgrade refused by the host", segments: [`the host refused the upgrade to ${str(m.to) ?? "?"}: ${(str(m.reason) ?? "").replace(/-/g, " ")}`] };
+    case "installation.upgrade_backup_verified": {
+      const passed = str(m.result) === "passed";
+      return {
+        icon: passed ? "upload" : "alert",
+        title: passed ? "Pre-upgrade backup verified" : "Pre-upgrade backup not verified",
+        segments: [
+          passed
+            ? "checked the pre-upgrade archive's hosted copy with the read credential pasted for the upgrade"
+            : "could not check the pre-upgrade archive's hosted copy with the read credential pasted for the upgrade, so the upgrade stopped before Varlatch did",
+        ],
+      };
+    }
     case "installation.upgrade_undone":
       return { icon: "rotate", title: "Upgrade undone", segments: [`a health check of ${str(m.to) ?? "?"} failed, so the host went back to ${str(m.from) ?? "?"}`] };
+    // ---- the offline watcher (ADR-0072 Decision 7): the host's own, one per change
+    case "installation.watcher_paired":
+      return { icon: "plug", title: "Watcher paired", segments: [`this host was paired with the watcher service (generation ${typeof m.generation === "number" ? m.generation : "?"})`] };
+    case "installation.watcher_unpaired":
+      return { icon: "pause", title: "Watcher unpaired", segments: ["this host was unpaired from the watcher service: no heartbeat is sent"] };
+    case "installation.watcher_pair_again":
+      return { icon: "alert", title: "Watcher needs pairing again", segments: [`the watcher service ended this host's credential (${str(m.code) ?? "?"}): pair the host again`] };
+    case "installation.watcher_watched":
+      return { icon: "check", title: "Being watched", segments: ["the watcher service is watching this server"] };
+    case "installation.watcher_suspended":
+      return { icon: "pause", title: "Watching suspended", segments: [str(m.reason) || "the watcher service suspended monitoring"] };
+    case "installation.watcher_unwatched":
+      return { icon: "alert", title: "No longer watched", segments: [`this server is not being watched${str(m.reason) ? `: ${str(m.reason)}` : ""}`] };
   }
 
   // Unknown or rare types: the type itself, readable, plus the place.

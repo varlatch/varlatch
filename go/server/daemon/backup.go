@@ -13,11 +13,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/backup"
+	"github.com/varlatch/varlatch/go/lib/clouddir"
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/preread"
+	"github.com/varlatch/varlatch/go/lib/replica"
 	"github.com/varlatch/varlatch/go/server/backups"
 	"github.com/varlatch/varlatch/go/server/config"
 )
@@ -32,6 +35,7 @@ import (
 //	varlatchd admin backup status
 //	varlatchd admin backup test-bucket [--json]
 //	varlatchd admin backup restore --in <archive> [--backup-key-file <file>] [--check]   (offline only, but for --check)
+//	varlatchd admin backup restore --replica-dir <dir> --chain <id> [--seq <number>] [--backup-key-file <file>]
 //	varlatchd admin maintenance begin --ttl <duration>
 //	varlatchd admin maintenance end <lease id>
 //	varlatchd admin maintenance status
@@ -46,17 +50,24 @@ const backupRunTimeout = 12 * time.Hour
 
 // commandTimeout is how long the socket waits for a command.
 func commandTimeout(args []string) time.Duration {
+	if len(args) == 2 && args[0] == "replication" && args[1] == "self-check" {
+		return backups.RemoteVerifyTimeout + time.Minute
+	}
 	if len(args) >= 4 && args[0] == "kek" && args[1] == "rotate" && args[2] == "_db" && (args[3] == "run" || args[3] == "abort") {
 		return time.Hour
 	}
-	if len(args) >= 2 && args[0] == "backup" && args[1] == "verify-remote" {
+	if len(args) >= 2 && args[0] == "backup" && args[1] == "verify-remote" && !slices.Contains(args[2:], "--read-credential") {
 		return backups.RemoteVerifyTimeout + time.Minute
 	}
-	if len(args) >= 2 && args[0] == "backup" && args[1] == "run" {
+	// A run, and a hosted copy's check (hostedremote.go).
+	if len(args) >= 2 && args[0] == "backup" && (args[1] == "run" || args[1] == "verify-remote") {
 		return backupRunTimeout
 	}
 	if len(args) >= 2 && args[0] == "backup" && args[1] == "test-bucket" {
 		return time.Hour
+	}
+	if len(args) >= 2 && args[0] == "backup" && args[1] == "_hosted" {
+		return hostedOpTimeout
 	}
 	// A tailnet certificate's obtain waits as long as it asked to try.
 	if len(args) >= 3 && args[0] == "tailnet" && args[1] == "certificate" && args[2] == "obtain" {
@@ -70,8 +81,10 @@ func commandTimeout(args []string) time.Duration {
 }
 
 const (
-	backupUsage      = "Usage: varlatchd admin backup run [--local-only] [--json] | varlatchd admin backup run --json --verify-remote [--read-credentials-file <file>] | varlatchd admin backup verify-remote [--archive <id>] [--read-credentials-file <file>] [--ask] [--json] | varlatchd admin backup status | varlatchd admin backup restore --in <archive> [--backup-key-file <file>] [--check [--opens] [--json]] | varlatchd admin backup test-bucket [--json]"
-	maintenanceUsage = "Usage: varlatchd admin maintenance begin --ttl <duration> | varlatchd admin maintenance end <lease id> | varlatchd admin maintenance status"
+	backupUsage         = "Usage: varlatchd admin backup run [--local-only] [--json] | varlatchd admin backup run --json --verify-remote [--read-credentials-file <file> | --request <upgrade request id>] | varlatchd admin backup verify-remote [--archive <id>] [--read-credentials-file <file>] [--ask] [--json] | varlatchd admin backup status | varlatchd admin backup restore --in <archive> [--backup-key-file <file>] [--check [--opens] [--json]] | varlatchd admin backup test-bucket [--json] | varlatchd admin backup pair [--endpoint <https origin>] [--name <name>] [--archive-store <origin>,<region>,<bucket>] | varlatchd admin backup unpair [--name <name>] | " + verifyRemoteForms
+	replicaRestoreUsage = "varlatchd admin backup restore --replica-dir <dir> --chain <id> [--seq <number>] [--backup-key-file <file>]"
+	hostedRestoreUsage  = "varlatchd admin backup restore (--download-token-file <file> [--endpoint <https origin>] | --read-key-file <file> --archive-store <origin>,<region>,<bucket>) [--from replica|archive] [--chain <id> [--seq <number>]]"
+	maintenanceUsage    = "Usage: varlatchd admin maintenance begin --ttl <duration> | varlatchd admin maintenance end <lease id> | varlatchd admin maintenance status"
 )
 
 type backupRunOpts struct {
@@ -79,6 +92,14 @@ type backupRunOpts struct {
 	localOnly           bool
 	verifyRemote        bool
 	readCredentialsFile string
+}
+
+// queueAdditional is whether a run leaves additional hosted deliveries to
+// varlatchd's follow-up: a managed container upgrade's offline snapshot does,
+// since Varlatch is down meanwhile and comes back after it. A host's offline
+// run may be its last, so it delivers.
+func queueAdditional(env *hostEnv, o backupRunOpts) bool {
+	return o.verifyRemote && env.serving == nil && env.cfg.Releases == config.ReleasesManaged
 }
 
 func backupRunArgs(rest []string) (backupRunOpts, bool) {
@@ -322,23 +343,42 @@ func remoteResultText(res backups.RemoteResult) string {
 func backupArgs(sub string, rest []string) (ttl time.Duration, msg string) {
 	if sub == "backup" {
 		switch {
-		case len(rest) > 0 && rest[0] == "run":
-			if _, ok := backupRunArgs(rest[1:]); ok {
-				return 0, ""
-			}
-		case len(rest) > 0 && rest[0] == "verify-remote":
-			if _, ok := verifyRemoteArgs(rest[1:]); ok {
-				return 0, ""
-			}
 		case len(rest) == 1 && rest[0] == "status",
 			len(rest) == 1 && rest[0] == "test-bucket", len(rest) == 2 && rest[0] == "test-bucket" && rest[1] == "--json":
 			return 0, ""
+		case isRequestRun(rest):
+			return 0, ""
+		case len(rest) > 0 && (rest[0] == "run" || rest[0] == "verify-remote"):
+			// A hosted copy's check: the host command's form (a credential
+			// file) and the socket's (hostedremote.go).
+			if _, ok := parseRemoteArgs(rest, true); ok {
+				return 0, ""
+			}
+			if _, ok := parseRemoteArgs(rest, false); ok {
+				return 0, ""
+			}
+			// A bucket's: the destination's key, or a read key for this
+			// one call.
+			if rest[0] == "run" {
+				if _, ok := backupRunArgs(rest[1:]); ok {
+					return 0, ""
+				}
+			} else if _, ok := verifyRemoteArgs(rest[1:]); ok {
+				return 0, ""
+			}
 		case len(rest) > 0 && rest[0] == "restore":
 			if _, ok := restoreArgs(rest[1:]); ok {
 				return 0, ""
 			}
+		case len(rest) > 0 && (rest[0] == "pair" || rest[0] == "unpair"):
+			_, msg := pairArgs(rest[1:], rest[0] == "unpair")
+			return 0, msg
+		case len(rest) > 0 && rest[0] == "_hosted":
+			if _, _, _, ok := hostedArgs(rest[1:]); ok {
+				return 0, ""
+			}
 		}
-		return 0, backupUsage
+		return 0, backupUsage + " | " + replicaRestoreUsage + " | " + hostedRestoreUsage
 	}
 	switch {
 	case len(rest) == 3 && rest[0] == "begin" && rest[1] == "--ttl":
@@ -432,8 +472,25 @@ func runBackupCommand(ctx context.Context, env *hostEnv, sub string, rest []stri
 		}
 		return ExitOK
 	}
+	if rest[0] == "_hosted" {
+		return runHostedOp(ctx, env, rest[1:], stdout, stderr)
+	}
+	if isRequestRun(rest) {
+		// A web upgrade's snapshot, with the read credential it claims
+		// (upgradecredential.go).
+		return runRequestRun(ctx, env, rest[4], stdout, stderr)
+	}
+	if _, ok := parseRemoteArgs(rest, true); ok {
+		// A credential file reaches varlatchd only as its content, read by
+		// the host command (routeWithReadCredential).
+		return fail(errors.New("a read credential's file is read by the host command, varlatchd admin, not over the control socket"))
+	}
+	if a, ok := parseRemoteArgs(rest, false); ok && a.kind != "" {
+		// A hosted copy's check with a read credential (hostedremote.go).
+		return runRemoteCheck(ctx, env, rest, stdout, stderr)
+	}
 	if rest[0] == "status" {
-		st, err := env.backups.Status()
+		st, err := env.backups.StatusAnswer()
 		if err != nil {
 			return fail(err)
 		}
@@ -441,6 +498,11 @@ func runBackupCommand(ctx context.Context, env *hostEnv, sub string, rest []stri
 	}
 	if rest[0] == "verify-remote" {
 		opts, _ := verifyRemoteArgs(rest[1:])
+		if env.backups.HostedNamed() {
+			// A hosted destination's copy is checked with a hosted read
+			// credential (hostedremote.go), never a bucket key.
+			return fail(backups.ErrHostedCredentialNeeded)
+		}
 		vctx, stop := remoteCheckContext(ctx)
 		res, err := env.backups.VerifyRemoteWith(vctx, opts.archive, readCreds)
 		stop()
@@ -470,11 +532,14 @@ func runBackupCommand(ctx context.Context, env *hostEnv, sub string, rest []stri
 		// Refused before an archive is made: only its remote copy counts.
 		return fail(backups.ErrNoDestination)
 	}
-	run := env.backups.Run
-	if runOpts.localOnly {
-		run = env.backups.RunLocal
+	if runOpts.verifyRemote && env.backups.HostedNamed() {
+		// Hosted-only: the Delivery Credential cannot read, so the check
+		// needs a read credential, asked for before an archive is made.
+		return fail(backups.ErrHostedCredentialNeeded)
 	}
-	res, err := run(ctx)
+	// An operator's run: it may use the daily cap's reserved place.
+	res, err := env.backups.RunWith(ctx, backups.RunOptions{Operator: true, LocalOnly: runOpts.localOnly,
+		QueueAdditional: queueAdditional(env, runOpts)})
 	if runOpts.verifyRemote && err == nil {
 		// --verify-remote: the uploaded copy downloaded back, checked
 		// byte-for-byte against the local archive SHA-256, and verified to
@@ -525,7 +590,10 @@ func runBackupCommand(ctx context.Context, env *hostEnv, sub string, rest []stri
 
 // newBackups is the backup service of a host environment.
 func newBackups(env *hostEnv) *backups.Service {
-	o := backups.Options{Config: env.cfg, Store: env.store, RootKEK: env.rootKEK, RootKeys: env.rootKeys, Admission: env.admission, Log: env.log}
+	o := backups.Options{Config: env.cfg, ConfigDir: clouddir.Dir(env.configDir), Store: env.store, RootKEK: env.rootKEK, RootKeys: env.rootKeys, Admission: env.admission, Log: env.log}
+	if env.replication != nil {
+		o.EvictSpool = env.replication.EvictSpool
+	}
 	if env.tune != nil {
 		env.tune(&o)
 	}
@@ -542,12 +610,57 @@ func restoreArgs(rest []string) (map[string]string, bool) {
 			i--
 			continue
 		}
-		if i+1 >= len(rest) || (rest[i] != "--in" && rest[i] != "--backup-key-file") || rest[i+1] == "" {
+		if i+1 >= len(rest) || rest[i+1] == "" {
+			return nil, false
+		}
+		switch rest[i] {
+		case "--in", "--backup-key-file", "--replica-dir", "--chain", "--seq", "--download-token-file", "--read-key-file", "--archive-store", "--endpoint", "--storage-allow", "--from":
+		default:
 			return nil, false
 		}
 		v[rest[i]] = rest[i+1]
 	}
+	if v["--download-token-file"] != "" || v["--read-key-file"] != "" {
+		if v["--in"] != "" || v["--replica-dir"] != "" || v["--check"] != "" || v["--opens"] != "" || v["--json"] != "" {
+			return nil, false
+		}
+		if v["--read-key-file"] != "" {
+			if _, err := parseArchiveStore(v["--archive-store"]); err != nil || v["--endpoint"] != "" || v["--download-token-file"] != "" {
+				return nil, false
+			}
+		} else if v["--archive-store"] != "" {
+			return nil, false
+		}
+		if endpoint := v["--endpoint"]; endpoint != "" {
+			if _, err := backup.HTTPSOrigin(endpoint); err != nil {
+				return nil, false
+			}
+		}
+		if from := v["--from"]; from != "" && from != "archive" && from != "replica" {
+			return nil, false
+		}
+		if v["--chain"] == "" {
+			return v, v["--seq"] == ""
+		}
+		return v, v["--from"] != "archive" && validReplicaPoint(v)
+	}
+	if v["--endpoint"] != "" || v["--archive-store"] != "" || v["--storage-allow"] != "" || v["--from"] != "" {
+		return nil, false
+	}
+	if v["--replica-dir"] != "" {
+		return v, validReplicaPoint(v) &&
+			v["--in"] == "" && v["--check"] == "" && v["--opens"] == "" && v["--json"] == ""
+	}
+	if v["--chain"] != "" || v["--seq"] != "" {
+		return nil, false
+	}
 	return v, v["--in"] != "" && (v["--check"] != "" || v["--opens"] == "" && v["--json"] == "")
+}
+
+func validReplicaPoint(args map[string]string) bool {
+	chain, chainErr := replica.ParseChainID(args["--chain"])
+	_, seqErr := strconv.ParseUint(args["--seq"], 10, 64)
+	return chainErr == nil && !chain.IsZero() && (args["--seq"] == "" || seqErr == nil)
 }
 
 // restoreKeys reads a restore's two keys; its status is 0 when both are
@@ -670,23 +783,46 @@ func restoreOffline(cfg *config.Config, configDir string, rest []string, stdout,
 	}
 	defer bek.Clear()
 	defer clear(rootKEK)
-	res, err := backups.Restore(context.Background(), cfg, args["--in"], bek, rootKEK, nil)
+	ctx := context.Background()
+	var res backups.RestoreResult
+	source := "archive"
+	switch {
+	case args["--download-token-file"] != "" || args["--read-key-file"] != "":
+		res, source, err = restoreHostedCopy(ctx, cfg, args, bek, rootKEK, stdout)
+	case args["--replica-dir"] != "":
+		dir := args["--replica-dir"]
+		objects, sourceErr := replica.NewDirObjectSource(dir)
+		if sourceErr != nil {
+			return fail(ExitFailure, "%v", sourceErr)
+		}
+		chain, _ := replica.ParseChainID(args["--chain"])
+		target := replica.ExplicitTarget{ChainID: chain}
+		if raw := args["--seq"]; raw != "" {
+			seq, _ := strconv.ParseUint(raw, 10, 64)
+			target.Seq = &seq
+		}
+		source = "replica"
+		res, err = backups.RestoreReplica(ctx, cfg, objects, target, bek, rootKEK, nil)
+	default:
+		res, err = backups.Restore(ctx, cfg, args["--in"], bek, rootKEK, nil)
+	}
 	if err != nil {
 		return fail(ExitFailure, "%v", err)
 	}
-	fmt.Fprintf(stdout, "Restore completed for %s from archive %s (created %s): the database is restored and its canary verified.\n", res.InstallationID, res.ArchiveID, res.CreatedAt)
+	fmt.Fprintf(stdout, "Restore completed for %s from %s %s (created %s): the database is restored and its canary verified.\n", res.InstallationID, source, res.ArchiveID, res.CreatedAt)
 	if len(res.Settings) > 0 {
 		names := make([]string, 0, len(res.Settings))
 		for k := range res.Settings {
 			names = append(names, k)
 		}
 		slices.Sort(names)
-		fmt.Fprintln(stdout, "The archive's settings, to compare with this host's varlatchd.conf:")
+		fmt.Fprintf(stdout, "The %s's settings, to compare with this host's varlatchd.conf:\n", source)
 		for _, k := range names {
 			fmt.Fprintf(stdout, "  %s = %s\n", k, res.Settings[k])
 		}
 	}
-	fmt.Fprintln(stdout, "The installation is held: its background work (sync, webhooks, audit export, organization deletion) does not run. It is as the archive has it: what was revoked or removed since works again, and what people and clients ask for is done.")
-	fmt.Fprintln(stdout, "Next: start varlatchd, put right what changed since the archive, end the hold (`varlatchd admin restore resume`), then take and check a fresh archive (`varlatchd admin backup run`).")
+	fmt.Fprintf(stdout, "The installation is held: its background work (sync, webhooks, audit export, organization deletion) does not run. It is as the %s has it: what was revoked or removed since works again, and what people and clients ask for is done.\n", source)
+	fmt.Fprintln(stdout, "A restore brings no pairing with it. On a new machine, pair again what was on: hosted backups (`varlatchd admin backup pair`), the watcher (`varlatchd admin watcher pair`), then replication (`varlatchd admin replication enable`). Until then none of them runs here.")
+	fmt.Fprintf(stdout, "Next: start varlatchd, put right what changed since the %s, end the hold (`varlatchd admin restore resume`), then take and check a fresh archive (`varlatchd admin backup run`).\n", source)
 	return ExitOK
 }

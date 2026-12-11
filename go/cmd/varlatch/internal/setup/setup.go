@@ -53,7 +53,7 @@ const (
 )
 
 // Steps, in order. The journal records each once it is done.
-var Steps = []string{"answers", "user", "data-dir", "probe", "keys", "config", "restore", "issuances", "name", "unit", "ready", "admin", "key-copies", "custody", "backup", "doctor"}
+var Steps = []string{"answers", "user", "data-dir", "probe", "keys", "config", "restore", "issuances", "name", "unit", "ready", "admin", "key-copies", "custody", "pair", "backup", "doctor"}
 
 // Host is what setup changes on the host; tests replace it.
 type Host interface {
@@ -151,6 +151,7 @@ type Options struct {
 	// Restore is a restore onto this fresh host (slice 6.4c): the archive,
 	// and the operator's two key files, installed in place of new keys.
 	Restore                string
+	HostedRestore          *HostedRestore
 	RootKEKIn, BackupKeyIn string
 	// AcceptSlowDisk continues on a disk the probe found slow.
 	AcceptSlowDisk bool
@@ -182,9 +183,10 @@ type JournalDoc struct {
 
 // RestoreRecord is a restore's account in the journal.
 type RestoreRecord struct {
-	Archive        string `json:"archive"`
-	ArchiveID      string `json:"archiveId,omitempty"`
-	InstallationID string `json:"installationId,omitempty"`
+	Archive        string         `json:"archive"`
+	Hosted         *HostedRestore `json:"hosted,omitempty"`
+	ArchiveID      string         `json:"archiveId,omitempty"`
+	InstallationID string         `json:"installationId,omitempty"`
 	// TailnetOperation is the tailnet handoff's (a restore with the
 	// tailnet's authority): its temporary names carry it.
 	TailnetOperation string `json:"tailnetOperation,omitempty"`
@@ -192,6 +194,19 @@ type RestoreRecord struct {
 	// node held under the temporary name, its tags checked): only then is
 	// the enrolment not done again.
 	TailnetEnrolled bool `json:"tailnetEnrolled,omitempty"`
+}
+
+// HostedRestore is a restore's source preference. The journal keeps the
+// credential file's path and the pinned store for direct reads.
+type HostedRestore struct {
+	TokenFile    string `json:"tokenFile,omitempty"`
+	ReadKeyFile  string `json:"readKeyFile,omitempty"`
+	ArchiveStore string `json:"archiveStore,omitempty"`
+	Endpoint     string `json:"endpoint,omitempty"`
+	StorageAllow string `json:"storageAllow,omitempty"`
+	From         string `json:"from,omitempty"`
+	Chain        string `json:"chain,omitempty"`
+	Sequence     string `json:"sequence,omitempty"`
 }
 
 // ProbeRecord is what the fsync probe measured, and whether a slow disk
@@ -253,6 +268,9 @@ func Run(ctx context.Context, o Options) error {
 	if err := r.restoreIntent(); err != nil {
 		return err
 	}
+	if err := r.pairIntent(); err != nil {
+		return err
+	}
 	if o.Ask == nil && r.j.Restore == nil && r.j.Done["key-copies"] == "" && (o.RootKEKOut == "" || o.BackupKeyOut == "") {
 		return fmt.Errorf("%w: without a terminal the keys are written to files you name: give --root-kek-out <file> and --backup-key-out <file>", ErrNotAnswered)
 	}
@@ -290,6 +308,8 @@ func Run(ctx context.Context, o Options) error {
 			err = r.admin(ctx)
 		case "custody":
 			err = r.custody(ctx)
+		case "pair":
+			err = r.pair(ctx)
 		case "backup":
 			err = r.backup(ctx)
 		case "doctor":
@@ -629,17 +649,16 @@ func (r *run) ask(a *Answers, question string) error {
 			a.TailnetHTTPSPort = DefaultTailnetHTTPSPort
 		}
 	case "backups":
-		if err := r.o.Say("Varlatch's hosted backups are not available yet."); err != nil {
-			return err
-		}
 		i, err := r.o.Ask.Choose("Where do backups go?", []string{
 			"On this host only: copy the archives off it yourself",
 			"To a bucket, through a destinations file you wrote (S3, B2)",
+			"To Varlatch's hosted backup service (a Pairing Code from the portal)",
+			"To a bucket and to Varlatch's hosted backup service",
 		}, 0)
 		if err != nil {
 			return err
 		}
-		a.Backups = []string{"host", "bucket"}[i]
+		a.Backups = []string{"host", "bucket", "hosted", "bucket,hosted"}[i]
 	case "backup-destinations-file":
 		v, err := r.o.Ask.Text("The destinations file", "")
 		if err != nil {
@@ -937,7 +956,7 @@ func RenderConfig(a Answers) []byte {
 			set("tailnet_https_port", a.TailnetHTTPSPort)
 		}
 	}
-	if a.Backups == "bucket" {
+	if a.HasBucket() {
 		set("backup_destinations_file", a.BackupDestinationsFile)
 		set("backup_destination", a.BackupDestination)
 	}
@@ -976,6 +995,9 @@ func (r *run) config() error {
 	got, err := os.ReadFile(p)
 	switch {
 	case err == nil && bytes.Equal(got, want):
+		return nil
+	case err == nil && answers.Backups == "hosted" && bytes.Equal(withoutSelection(got), want):
+		// pair named the hosted destination (pair.go).
 		return nil
 	case err == nil:
 		return r.o.Say("Kept " + ConfigFile + " as it is: it differs from what setup would write.")

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // The writer's connection is wrapped so that the engine sees everything a
@@ -44,6 +45,11 @@ type writerState struct {
 	// stmt is the context the writer's statements run under: none
 	// (Background), or Options.Interrupt for a private copy.
 	stmt context.Context
+	// walCommitSeq and walEndFrame are updated synchronously by sqlite3_wal_hook
+	// on every commit to the main database's WAL.
+	walCommitSeq atomic.Uint64
+	walEndFrame  atomic.Int64
+	walHookErr   atomic.Pointer[error]
 }
 
 // statementContext is the writer's statement context: interrupt when set,
@@ -152,6 +158,18 @@ func (s *writerState) onRollback() {
 	}
 }
 
+func (s *writerState) onWALCommit(dbName string, nFrames int32) int32 {
+	if dbName == "main" && nFrames > 0 {
+		s.walEndFrame.Store(int64(nFrames))
+		s.walCommitSeq.Add(1)
+	}
+	return sqlite3.SQLITE_OK
+}
+
+func (s *writerState) walHookState() (uint64, int64) {
+	return s.walCommitSeq.Load(), s.walEndFrame.Load()
+}
+
 // writerConnector opens the writer's connections through modernc's own
 // connector and wraps them.
 type writerConnector struct {
@@ -188,13 +206,28 @@ func (c *writerConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	}
 	hooks.RegisterCommitHook(c.state.onCommit)
 	hooks.RegisterRollbackHook(c.state.onRollback)
-	return &guardedConn{Conn: conn, state: c.state}, nil
+	unregisterWAL, err := registerWALHook(conn, c.state.onWALCommit)
+	if err != nil {
+		c.state.walHookErr.Store(&err)
+		unregisterWAL = nil
+	} else {
+		c.state.walHookErr.Store(nil)
+	}
+	return &guardedConn{Conn: conn, state: c.state, unregisterWAL: unregisterWAL}, nil
 }
 
 // guardedConn is the writer's driver connection.
 type guardedConn struct {
 	driver.Conn
-	state *writerState
+	state         *writerState
+	unregisterWAL func()
+}
+
+func (c *guardedConn) Close() error {
+	if c.unregisterWAL != nil {
+		c.unregisterWAL()
+	}
+	return c.Conn.Close()
 }
 
 // unwrapConn returns modernc's own connection from a Raw callback's argument.

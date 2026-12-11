@@ -55,10 +55,11 @@ func (s *Service) KeyAccessFor(ctx context.Context, archiveID string) KeyAccess 
 			}
 		}
 	}
+	_, name := s.Selection()
 	st, err := backup.ReadStatus(s.dir, s.o.Now())
 	if err == nil {
 		for _, a := range st.Archives { // newest first
-			if a.Delivery == nil || a.Delivery.Destination != s.o.Config.BackupDestination {
+			if a.Delivery == nil || a.Delivery.Destination != name {
 				continue
 			}
 			key, err := backup.ObjectKey(d, a.ArchiveID)
@@ -102,9 +103,10 @@ func (s *Service) CheckRemoteTarget(id string) error {
 	if err != nil {
 		return err
 	}
+	_, configured := s.Selection()
 	for _, a := range st.Archives {
-		if a.ArchiveID == id && a.Delivery != nil && a.Delivery.Destination != s.o.Config.BackupDestination {
-			return &WrongDestinationError{ArchiveID: id, Delivered: a.Delivery.Destination, Configured: s.o.Config.BackupDestination}
+		if a.ArchiveID == id && a.Delivery != nil && a.Delivery.Destination != configured {
+			return &WrongDestinationError{ArchiveID: id, Delivered: a.Delivery.Destination, Configured: configured}
 		}
 	}
 	return nil

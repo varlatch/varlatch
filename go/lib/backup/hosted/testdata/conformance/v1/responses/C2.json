@@ -1,0 +1,70 @@
+{
+  "vector": "C2",
+  "title": "Known members are checked",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "a required member missing",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "a wrong type",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":\"16384\",\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "out of range",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":0,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "a status other than 200 for meta",
+      "route": "meta",
+      "status": 202,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "repaired as a string",
+      "route": "redemption",
+      "status": 200,
+      "body": "{\"deliveryCredential\":\"{{deliveryCredential}}\",\"installationRef\":\"hbi_abcdefghijklmnopqrstuvwxyz\",\"attempt\":2,\"generation\":3,\"repaired\":\"false\",\"portalUrl\":\"{{origin}}/portal/hbi_abcdefghijklmnopqrstuvwxyz\"}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "installationRef out of its pattern",
+      "route": "redemption",
+      "status": 200,
+      "body": "{\"deliveryCredential\":\"{{deliveryCredential}}\",\"installationRef\":\"hbi_a/b\",\"attempt\":2,\"generation\":3,\"repaired\":false,\"portalUrl\":\"{{origin}}/portal/hbi_abcdefghijklmnopqrstuvwxyz\"}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "a top-level array",
+      "route": "meta",
+      "status": 200,
+      "body": "[{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}]",
+      "outcome": "malformed"
+    },
+    {
+      "name": "trailing data",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}{}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "a byte-order mark",
+      "route": "meta",
+      "status": 200,
+      "body": "﻿{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    }
+  ]
+}

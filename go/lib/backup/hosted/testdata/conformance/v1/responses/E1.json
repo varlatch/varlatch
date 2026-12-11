@@ -1,0 +1,1187 @@
+{
+  "vector": "E1",
+  "title": "error codes",
+  "source": "ADR-0040",
+  "note": "For varlatchd's decoders. The service's own tests hold its errors to the same table.",
+  "cases": [
+    {
+      "name": "AUTHENTICATION_REQUIRED on meta, not listed",
+      "route": "meta",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"AUTHENTICATION_REQUIRED\",\"message\":\"AUTHENTICATION_REQUIRED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "AUTHENTICATION_REQUIRED on redemption, not listed",
+      "route": "redemption",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"AUTHENTICATION_REQUIRED\",\"message\":\"AUTHENTICATION_REQUIRED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "AUTHENTICATION_REQUIRED on announce",
+      "route": "announce",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"AUTHENTICATION_REQUIRED\",\"message\":\"AUTHENTICATION_REQUIRED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error AUTHENTICATION_REQUIRED"
+    },
+    {
+      "name": "AUTHENTICATION_REQUIRED on complete",
+      "route": "complete",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"AUTHENTICATION_REQUIRED\",\"message\":\"AUTHENTICATION_REQUIRED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error AUTHENTICATION_REQUIRED"
+    },
+    {
+      "name": "AUTHENTICATION_REQUIRED on report",
+      "route": "report",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"AUTHENTICATION_REQUIRED\",\"message\":\"AUTHENTICATION_REQUIRED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error AUTHENTICATION_REQUIRED"
+    },
+    {
+      "name": "AUTHENTICATION_REQUIRED on listing",
+      "route": "listing",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"AUTHENTICATION_REQUIRED\",\"message\":\"AUTHENTICATION_REQUIRED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error AUTHENTICATION_REQUIRED"
+    },
+    {
+      "name": "AUTHENTICATION_REQUIRED on download",
+      "route": "download",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"AUTHENTICATION_REQUIRED\",\"message\":\"AUTHENTICATION_REQUIRED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error AUTHENTICATION_REQUIRED"
+    },
+    {
+      "name": "AUTHENTICATION_REQUIRED with 500",
+      "route": "announce",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"AUTHENTICATION_REQUIRED\",\"message\":\"AUTHENTICATION_REQUIRED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "AUTHENTICATION_REQUIRED with 429",
+      "route": "announce",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"AUTHENTICATION_REQUIRED\",\"message\":\"AUTHENTICATION_REQUIRED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "INVALID_CREDENTIAL on meta, not listed",
+      "route": "meta",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"INVALID_CREDENTIAL\",\"message\":\"INVALID_CREDENTIAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "INVALID_CREDENTIAL on redemption, not listed",
+      "route": "redemption",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"INVALID_CREDENTIAL\",\"message\":\"INVALID_CREDENTIAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "INVALID_CREDENTIAL on announce",
+      "route": "announce",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"INVALID_CREDENTIAL\",\"message\":\"INVALID_CREDENTIAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INVALID_CREDENTIAL"
+    },
+    {
+      "name": "INVALID_CREDENTIAL on complete",
+      "route": "complete",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"INVALID_CREDENTIAL\",\"message\":\"INVALID_CREDENTIAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INVALID_CREDENTIAL"
+    },
+    {
+      "name": "INVALID_CREDENTIAL on report",
+      "route": "report",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"INVALID_CREDENTIAL\",\"message\":\"INVALID_CREDENTIAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INVALID_CREDENTIAL"
+    },
+    {
+      "name": "INVALID_CREDENTIAL on listing",
+      "route": "listing",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"INVALID_CREDENTIAL\",\"message\":\"INVALID_CREDENTIAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INVALID_CREDENTIAL"
+    },
+    {
+      "name": "INVALID_CREDENTIAL on download",
+      "route": "download",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"INVALID_CREDENTIAL\",\"message\":\"INVALID_CREDENTIAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INVALID_CREDENTIAL"
+    },
+    {
+      "name": "INVALID_CREDENTIAL with 500",
+      "route": "announce",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"INVALID_CREDENTIAL\",\"message\":\"INVALID_CREDENTIAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "INVALID_CREDENTIAL with 429",
+      "route": "announce",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"INVALID_CREDENTIAL\",\"message\":\"INVALID_CREDENTIAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "CREDENTIAL_REVOKED on meta, not listed",
+      "route": "meta",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"CREDENTIAL_REVOKED\",\"message\":\"CREDENTIAL_REVOKED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "CREDENTIAL_REVOKED on redemption, not listed",
+      "route": "redemption",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"CREDENTIAL_REVOKED\",\"message\":\"CREDENTIAL_REVOKED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "CREDENTIAL_REVOKED on announce",
+      "route": "announce",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"CREDENTIAL_REVOKED\",\"message\":\"CREDENTIAL_REVOKED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error CREDENTIAL_REVOKED"
+    },
+    {
+      "name": "CREDENTIAL_REVOKED on complete",
+      "route": "complete",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"CREDENTIAL_REVOKED\",\"message\":\"CREDENTIAL_REVOKED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error CREDENTIAL_REVOKED"
+    },
+    {
+      "name": "CREDENTIAL_REVOKED on report",
+      "route": "report",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"CREDENTIAL_REVOKED\",\"message\":\"CREDENTIAL_REVOKED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error CREDENTIAL_REVOKED"
+    },
+    {
+      "name": "CREDENTIAL_REVOKED on listing",
+      "route": "listing",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"CREDENTIAL_REVOKED\",\"message\":\"CREDENTIAL_REVOKED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error CREDENTIAL_REVOKED"
+    },
+    {
+      "name": "CREDENTIAL_REVOKED on download",
+      "route": "download",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"CREDENTIAL_REVOKED\",\"message\":\"CREDENTIAL_REVOKED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error CREDENTIAL_REVOKED"
+    },
+    {
+      "name": "CREDENTIAL_REVOKED with 500",
+      "route": "announce",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"CREDENTIAL_REVOKED\",\"message\":\"CREDENTIAL_REVOKED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "CREDENTIAL_REVOKED with 429",
+      "route": "announce",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"CREDENTIAL_REVOKED\",\"message\":\"CREDENTIAL_REVOKED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_INVALID on meta, not listed",
+      "route": "meta",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"PAIRING_INVALID\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_INVALID on redemption",
+      "route": "redemption",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"PAIRING_INVALID\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error PAIRING_INVALID"
+    },
+    {
+      "name": "PAIRING_INVALID on announce, not listed",
+      "route": "announce",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"PAIRING_INVALID\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_INVALID on complete, not listed",
+      "route": "complete",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"PAIRING_INVALID\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_INVALID on report, not listed",
+      "route": "report",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"PAIRING_INVALID\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_INVALID on listing, not listed",
+      "route": "listing",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"PAIRING_INVALID\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_INVALID on download, not listed",
+      "route": "download",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"PAIRING_INVALID\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_INVALID with 500",
+      "route": "redemption",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"PAIRING_INVALID\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_INVALID with 429",
+      "route": "redemption",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"PAIRING_INVALID\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_SUPERSEDED on meta, not listed",
+      "route": "meta",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_SUPERSEDED\",\"message\":\"PAIRING_SUPERSEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_SUPERSEDED on redemption",
+      "route": "redemption",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_SUPERSEDED\",\"message\":\"PAIRING_SUPERSEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error PAIRING_SUPERSEDED"
+    },
+    {
+      "name": "PAIRING_SUPERSEDED on announce, not listed",
+      "route": "announce",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_SUPERSEDED\",\"message\":\"PAIRING_SUPERSEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_SUPERSEDED on complete, not listed",
+      "route": "complete",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_SUPERSEDED\",\"message\":\"PAIRING_SUPERSEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_SUPERSEDED on report, not listed",
+      "route": "report",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_SUPERSEDED\",\"message\":\"PAIRING_SUPERSEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_SUPERSEDED on listing, not listed",
+      "route": "listing",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_SUPERSEDED\",\"message\":\"PAIRING_SUPERSEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_SUPERSEDED on download, not listed",
+      "route": "download",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_SUPERSEDED\",\"message\":\"PAIRING_SUPERSEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_SUPERSEDED with 500",
+      "route": "redemption",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"PAIRING_SUPERSEDED\",\"message\":\"PAIRING_SUPERSEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_SUPERSEDED with 429",
+      "route": "redemption",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"PAIRING_SUPERSEDED\",\"message\":\"PAIRING_SUPERSEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_STALE_ATTEMPT on meta, not listed",
+      "route": "meta",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_STALE_ATTEMPT\",\"message\":\"PAIRING_STALE_ATTEMPT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_STALE_ATTEMPT on redemption",
+      "route": "redemption",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_STALE_ATTEMPT\",\"message\":\"PAIRING_STALE_ATTEMPT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error PAIRING_STALE_ATTEMPT"
+    },
+    {
+      "name": "PAIRING_STALE_ATTEMPT on announce, not listed",
+      "route": "announce",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_STALE_ATTEMPT\",\"message\":\"PAIRING_STALE_ATTEMPT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_STALE_ATTEMPT on complete, not listed",
+      "route": "complete",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_STALE_ATTEMPT\",\"message\":\"PAIRING_STALE_ATTEMPT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_STALE_ATTEMPT on report, not listed",
+      "route": "report",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_STALE_ATTEMPT\",\"message\":\"PAIRING_STALE_ATTEMPT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_STALE_ATTEMPT on listing, not listed",
+      "route": "listing",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_STALE_ATTEMPT\",\"message\":\"PAIRING_STALE_ATTEMPT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_STALE_ATTEMPT on download, not listed",
+      "route": "download",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_STALE_ATTEMPT\",\"message\":\"PAIRING_STALE_ATTEMPT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_STALE_ATTEMPT with 500",
+      "route": "redemption",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"PAIRING_STALE_ATTEMPT\",\"message\":\"PAIRING_STALE_ATTEMPT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_STALE_ATTEMPT with 429",
+      "route": "redemption",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"PAIRING_STALE_ATTEMPT\",\"message\":\"PAIRING_STALE_ATTEMPT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "NOT_ENTITLED on meta, not listed",
+      "route": "meta",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "NOT_ENTITLED on redemption",
+      "route": "redemption",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error NOT_ENTITLED"
+    },
+    {
+      "name": "NOT_ENTITLED on announce",
+      "route": "announce",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error NOT_ENTITLED"
+    },
+    {
+      "name": "NOT_ENTITLED on complete, not listed",
+      "route": "complete",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "NOT_ENTITLED on report, not listed",
+      "route": "report",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "NOT_ENTITLED on listing, not listed",
+      "route": "listing",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "NOT_ENTITLED on download, not listed",
+      "route": "download",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "NOT_ENTITLED with 500",
+      "route": "announce",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "NOT_ENTITLED with 429",
+      "route": "announce",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "VALIDATION_FAILED on meta",
+      "route": "meta",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"VALIDATION_FAILED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error VALIDATION_FAILED"
+    },
+    {
+      "name": "VALIDATION_FAILED on redemption",
+      "route": "redemption",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"VALIDATION_FAILED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error VALIDATION_FAILED"
+    },
+    {
+      "name": "VALIDATION_FAILED on announce",
+      "route": "announce",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"VALIDATION_FAILED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error VALIDATION_FAILED"
+    },
+    {
+      "name": "VALIDATION_FAILED on complete",
+      "route": "complete",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"VALIDATION_FAILED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error VALIDATION_FAILED"
+    },
+    {
+      "name": "VALIDATION_FAILED on report",
+      "route": "report",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"VALIDATION_FAILED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error VALIDATION_FAILED"
+    },
+    {
+      "name": "VALIDATION_FAILED on listing",
+      "route": "listing",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"VALIDATION_FAILED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error VALIDATION_FAILED"
+    },
+    {
+      "name": "VALIDATION_FAILED on download",
+      "route": "download",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"VALIDATION_FAILED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error VALIDATION_FAILED"
+    },
+    {
+      "name": "VALIDATION_FAILED with 500",
+      "route": "meta",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"VALIDATION_FAILED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "VALIDATION_FAILED with 429",
+      "route": "meta",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"VALIDATION_FAILED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "SIZE_OUT_OF_RANGE on meta, not listed",
+      "route": "meta",
+      "status": 413,
+      "body": "{\"error\":{\"code\":\"SIZE_OUT_OF_RANGE\",\"message\":\"SIZE_OUT_OF_RANGE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "SIZE_OUT_OF_RANGE on redemption, not listed",
+      "route": "redemption",
+      "status": 413,
+      "body": "{\"error\":{\"code\":\"SIZE_OUT_OF_RANGE\",\"message\":\"SIZE_OUT_OF_RANGE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "SIZE_OUT_OF_RANGE on announce",
+      "route": "announce",
+      "status": 413,
+      "body": "{\"error\":{\"code\":\"SIZE_OUT_OF_RANGE\",\"message\":\"SIZE_OUT_OF_RANGE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error SIZE_OUT_OF_RANGE"
+    },
+    {
+      "name": "SIZE_OUT_OF_RANGE on complete, not listed",
+      "route": "complete",
+      "status": 413,
+      "body": "{\"error\":{\"code\":\"SIZE_OUT_OF_RANGE\",\"message\":\"SIZE_OUT_OF_RANGE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "SIZE_OUT_OF_RANGE on report, not listed",
+      "route": "report",
+      "status": 413,
+      "body": "{\"error\":{\"code\":\"SIZE_OUT_OF_RANGE\",\"message\":\"SIZE_OUT_OF_RANGE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "SIZE_OUT_OF_RANGE on listing, not listed",
+      "route": "listing",
+      "status": 413,
+      "body": "{\"error\":{\"code\":\"SIZE_OUT_OF_RANGE\",\"message\":\"SIZE_OUT_OF_RANGE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "SIZE_OUT_OF_RANGE on download, not listed",
+      "route": "download",
+      "status": 413,
+      "body": "{\"error\":{\"code\":\"SIZE_OUT_OF_RANGE\",\"message\":\"SIZE_OUT_OF_RANGE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "SIZE_OUT_OF_RANGE with 500",
+      "route": "announce",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"SIZE_OUT_OF_RANGE\",\"message\":\"SIZE_OUT_OF_RANGE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "SIZE_OUT_OF_RANGE with 429",
+      "route": "announce",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"SIZE_OUT_OF_RANGE\",\"message\":\"SIZE_OUT_OF_RANGE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ARCHIVE_CONFLICT on meta, not listed",
+      "route": "meta",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_CONFLICT\",\"message\":\"ARCHIVE_CONFLICT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ARCHIVE_CONFLICT on redemption, not listed",
+      "route": "redemption",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_CONFLICT\",\"message\":\"ARCHIVE_CONFLICT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ARCHIVE_CONFLICT on announce",
+      "route": "announce",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_CONFLICT\",\"message\":\"ARCHIVE_CONFLICT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error ARCHIVE_CONFLICT"
+    },
+    {
+      "name": "ARCHIVE_CONFLICT on complete, not listed",
+      "route": "complete",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_CONFLICT\",\"message\":\"ARCHIVE_CONFLICT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ARCHIVE_CONFLICT on report, not listed",
+      "route": "report",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_CONFLICT\",\"message\":\"ARCHIVE_CONFLICT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ARCHIVE_CONFLICT on listing, not listed",
+      "route": "listing",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_CONFLICT\",\"message\":\"ARCHIVE_CONFLICT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ARCHIVE_CONFLICT on download, not listed",
+      "route": "download",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_CONFLICT\",\"message\":\"ARCHIVE_CONFLICT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ARCHIVE_CONFLICT with 500",
+      "route": "announce",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_CONFLICT\",\"message\":\"ARCHIVE_CONFLICT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ARCHIVE_CONFLICT with 429",
+      "route": "announce",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_CONFLICT\",\"message\":\"ARCHIVE_CONFLICT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ANNOUNCE_FENCED on meta, not listed",
+      "route": "meta",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ANNOUNCE_FENCED\",\"message\":\"ANNOUNCE_FENCED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ANNOUNCE_FENCED on redemption, not listed",
+      "route": "redemption",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ANNOUNCE_FENCED\",\"message\":\"ANNOUNCE_FENCED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ANNOUNCE_FENCED on announce",
+      "route": "announce",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ANNOUNCE_FENCED\",\"message\":\"ANNOUNCE_FENCED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error ANNOUNCE_FENCED"
+    },
+    {
+      "name": "ANNOUNCE_FENCED on complete, not listed",
+      "route": "complete",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ANNOUNCE_FENCED\",\"message\":\"ANNOUNCE_FENCED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ANNOUNCE_FENCED on report, not listed",
+      "route": "report",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ANNOUNCE_FENCED\",\"message\":\"ANNOUNCE_FENCED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ANNOUNCE_FENCED on listing, not listed",
+      "route": "listing",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ANNOUNCE_FENCED\",\"message\":\"ANNOUNCE_FENCED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ANNOUNCE_FENCED on download, not listed",
+      "route": "download",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ANNOUNCE_FENCED\",\"message\":\"ANNOUNCE_FENCED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ANNOUNCE_FENCED with 500",
+      "route": "announce",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"ANNOUNCE_FENCED\",\"message\":\"ANNOUNCE_FENCED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ANNOUNCE_FENCED with 429",
+      "route": "announce",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"ANNOUNCE_FENCED\",\"message\":\"ANNOUNCE_FENCED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ARCHIVE_UNKNOWN on meta, not listed",
+      "route": "meta",
+      "status": 404,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_UNKNOWN\",\"message\":\"ARCHIVE_UNKNOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ARCHIVE_UNKNOWN on redemption, not listed",
+      "route": "redemption",
+      "status": 404,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_UNKNOWN\",\"message\":\"ARCHIVE_UNKNOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ARCHIVE_UNKNOWN on announce, not listed",
+      "route": "announce",
+      "status": 404,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_UNKNOWN\",\"message\":\"ARCHIVE_UNKNOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ARCHIVE_UNKNOWN on complete",
+      "route": "complete",
+      "status": 404,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_UNKNOWN\",\"message\":\"ARCHIVE_UNKNOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error ARCHIVE_UNKNOWN"
+    },
+    {
+      "name": "ARCHIVE_UNKNOWN on report",
+      "route": "report",
+      "status": 404,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_UNKNOWN\",\"message\":\"ARCHIVE_UNKNOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error ARCHIVE_UNKNOWN"
+    },
+    {
+      "name": "ARCHIVE_UNKNOWN on listing, not listed",
+      "route": "listing",
+      "status": 404,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_UNKNOWN\",\"message\":\"ARCHIVE_UNKNOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ARCHIVE_UNKNOWN on download",
+      "route": "download",
+      "status": 404,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_UNKNOWN\",\"message\":\"ARCHIVE_UNKNOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error ARCHIVE_UNKNOWN"
+    },
+    {
+      "name": "ARCHIVE_UNKNOWN with 500",
+      "route": "complete",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_UNKNOWN\",\"message\":\"ARCHIVE_UNKNOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "ARCHIVE_UNKNOWN with 429",
+      "route": "complete",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_UNKNOWN\",\"message\":\"ARCHIVE_UNKNOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "RATE_LIMITED on meta, not listed",
+      "route": "meta",
+      "status": 429,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"RATE_LIMITED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "RATE_LIMITED on redemption, not listed",
+      "route": "redemption",
+      "status": 429,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"RATE_LIMITED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "RATE_LIMITED on announce",
+      "route": "announce",
+      "status": 429,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"RATE_LIMITED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "RATE_LIMITED on complete",
+      "route": "complete",
+      "status": 429,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"RATE_LIMITED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "RATE_LIMITED on report, not listed",
+      "route": "report",
+      "status": 429,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"RATE_LIMITED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "RATE_LIMITED on listing, not listed",
+      "route": "listing",
+      "status": 429,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"RATE_LIMITED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "RATE_LIMITED on download, not listed",
+      "route": "download",
+      "status": 429,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"RATE_LIMITED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "RATE_LIMITED with 500",
+      "route": "announce",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"RATE_LIMITED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "MAINTENANCE on meta",
+      "route": "meta",
+      "status": 503,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"MAINTENANCE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE"
+    },
+    {
+      "name": "MAINTENANCE on redemption",
+      "route": "redemption",
+      "status": 503,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"MAINTENANCE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE"
+    },
+    {
+      "name": "MAINTENANCE on announce",
+      "route": "announce",
+      "status": 503,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"MAINTENANCE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE"
+    },
+    {
+      "name": "MAINTENANCE on complete",
+      "route": "complete",
+      "status": 503,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"MAINTENANCE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE"
+    },
+    {
+      "name": "MAINTENANCE on report",
+      "route": "report",
+      "status": 503,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"MAINTENANCE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE"
+    },
+    {
+      "name": "MAINTENANCE on listing",
+      "route": "listing",
+      "status": 503,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"MAINTENANCE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE"
+    },
+    {
+      "name": "MAINTENANCE on download",
+      "route": "download",
+      "status": 503,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"MAINTENANCE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE"
+    },
+    {
+      "name": "MAINTENANCE with 500",
+      "route": "meta",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"MAINTENANCE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "MAINTENANCE with 429",
+      "route": "meta",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"MAINTENANCE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "INTERNAL on meta",
+      "route": "meta",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"INTERNAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INTERNAL"
+    },
+    {
+      "name": "INTERNAL on redemption",
+      "route": "redemption",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"INTERNAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INTERNAL"
+    },
+    {
+      "name": "INTERNAL on announce",
+      "route": "announce",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"INTERNAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INTERNAL"
+    },
+    {
+      "name": "INTERNAL on complete",
+      "route": "complete",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"INTERNAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INTERNAL"
+    },
+    {
+      "name": "INTERNAL on report",
+      "route": "report",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"INTERNAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INTERNAL"
+    },
+    {
+      "name": "INTERNAL on listing",
+      "route": "listing",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"INTERNAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INTERNAL"
+    },
+    {
+      "name": "INTERNAL on download",
+      "route": "download",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"INTERNAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INTERNAL"
+    },
+    {
+      "name": "INTERNAL with 503",
+      "route": "meta",
+      "status": 503,
+      "body": "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"INTERNAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "INTERNAL with 429",
+      "route": "meta",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"INTERNAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "redemption NOT_ENTITLED at capacity: the code stays usable",
+      "route": "redemption",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\",\"details\":{\"reason\":\"capacity\"}}}",
+      "outcome": "error NOT_ENTITLED"
+    },
+    {
+      "name": "announce NOT_ENTITLED with a cutoff",
+      "route": "announce",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\",\"details\":{\"cutoff\":\"2026-12-01T00:00:00.000Z\"}}}",
+      "outcome": "error NOT_ENTITLED"
+    },
+    {
+      "name": "RATE_LIMITED with details",
+      "route": "announce",
+      "status": 429,
+      "headers": {
+        "Retry-After": "3600"
+      },
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"Daily archive limit reached\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\",\"details\":{}}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 with no body on meta",
+      "route": "meta",
+      "status": 429,
+      "body": "",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 with no body on report",
+      "route": "report",
+      "status": 429,
+      "body": "",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 with no body on listing",
+      "route": "listing",
+      "status": 429,
+      "body": "",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 with an HTML body on meta",
+      "route": "meta",
+      "status": 429,
+      "body": "<html><body>Too Many Requests</body></html>",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 with an HTML body on report",
+      "route": "report",
+      "status": 429,
+      "body": "<html><body>Too Many Requests</body></html>",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 with an HTML body on listing",
+      "route": "listing",
+      "status": 429,
+      "body": "<html><body>Too Many Requests</body></html>",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 with JSON that is not the envelope on meta",
+      "route": "meta",
+      "status": 429,
+      "body": "{\"message\":\"slow down\"}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 with JSON that is not the envelope on report",
+      "route": "report",
+      "status": 429,
+      "body": "{\"message\":\"slow down\"}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 with JSON that is not the envelope on listing",
+      "route": "listing",
+      "status": 429,
+      "body": "{\"message\":\"slow down\"}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 envelope without code on meta",
+      "route": "meta",
+      "status": 429,
+      "body": "{\"error\":{\"message\":\"x\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 envelope without code on report",
+      "route": "report",
+      "status": 429,
+      "body": "{\"error\":{\"message\":\"x\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 envelope without code on listing",
+      "route": "listing",
+      "status": 429,
+      "body": "{\"error\":{\"message\":\"x\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 envelope whose code is not a string on meta",
+      "route": "meta",
+      "status": 429,
+      "body": "{\"error\":{\"code\":429,\"message\":\"x\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 envelope whose code is not a string on report",
+      "route": "report",
+      "status": 429,
+      "body": "{\"error\":{\"code\":429,\"message\":\"x\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 envelope whose code is not a string on listing",
+      "route": "listing",
+      "status": 429,
+      "body": "{\"error\":{\"code\":429,\"message\":\"x\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 envelope with an unknown code on meta",
+      "route": "meta",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"SLOW_DOWN\",\"message\":\"SLOW_DOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 envelope with an unknown code on report",
+      "route": "report",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"SLOW_DOWN\",\"message\":\"SLOW_DOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 envelope with an unknown code on listing",
+      "route": "listing",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"SLOW_DOWN\",\"message\":\"SLOW_DOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 envelope with duplicate keys on meta",
+      "route": "meta",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"code\":\"INTERNAL\",\"message\":\"x\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 envelope with duplicate keys on report",
+      "route": "report",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"code\":\"INTERNAL\",\"message\":\"x\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "429 envelope with duplicate keys on listing",
+      "route": "listing",
+      "status": 429,
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"code\":\"INTERNAL\",\"message\":\"x\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "a proxy's 502 page",
+      "route": "announce",
+      "status": 502,
+      "body": "<html>Bad Gateway</html>",
+      "outcome": "retry"
+    },
+    {
+      "name": "401 without the envelope",
+      "route": "announce",
+      "status": 401,
+      "body": "Unauthorized",
+      "outcome": "retry"
+    },
+    {
+      "name": "403 without the envelope",
+      "route": "announce",
+      "status": 403,
+      "body": "",
+      "outcome": "retry"
+    },
+    {
+      "name": "an unknown code",
+      "route": "announce",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"NEW_CODE\",\"message\":\"NEW_CODE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "retry"
+    }
+  ]
+}

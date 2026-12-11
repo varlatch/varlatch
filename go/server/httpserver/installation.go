@@ -5,11 +5,14 @@ package httpserver
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/varlatch/varlatch/go/lib/release"
+	"github.com/varlatch/varlatch/go/lib/replica"
 	"github.com/varlatch/varlatch/go/server/api"
 	"github.com/varlatch/varlatch/go/server/domainerr"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
+	"github.com/varlatch/varlatch/go/server/replication"
 	"github.com/varlatch/varlatch/go/server/upgradecheck"
 )
 
@@ -21,6 +24,7 @@ import (
 func (r reply) VisitGetInstallationReleaseResponse(w http.ResponseWriter) error   { return r.visit(w) }
 func (r reply) VisitCheckInstallationReleaseResponse(w http.ResponseWriter) error { return r.visit(w) }
 func (r reply) VisitGetInstallationBackupsResponse(w http.ResponseWriter) error   { return r.visit(w) }
+func (r reply) VisitGetInstallationWatcherResponse(w http.ResponseWriter) error   { return r.visit(w) }
 
 // installationAdmin refuses anyone but an Installation Admin, as the
 // TypeScript routes do (not audited there).
@@ -172,6 +176,8 @@ func (o *operations) upgradePreflight(ctx context.Context, check *release.Releas
 	out := jsvalue.Object{
 		{Key: "deployment", Value: string(host.Deployment)}, {Key: "schemaVersion", Value: host.Schema},
 		{Key: "target", Value: target}, {Key: "rollbackSafe", Value: safe}, {Key: "preflight", Value: lines},
+		{Key: "readCredential", Value: host.Backups.HostedOnly && host.Backups.HostedOnlyErr == nil},
+		{Key: "readCredentialError", Value: readCredentialError(host.Backups.HostedOnlyErr)},
 	}
 	if host.OutboundGitHubRefused {
 		out = append(out, jsvalue.Member{Key: "outboundGitHubDenied", Value: true})
@@ -276,4 +282,89 @@ func (o *operations) GetInstallationBackups(ctx context.Context, _ api.GetInstal
 		return nil, err
 	}
 	return ok(status), nil
+}
+
+// GetInstallationReplication answers with the metadata needed to show replica health.
+func (o *operations) GetInstallationReplication(ctx context.Context, _ api.GetInstallationReplicationRequestObject) (api.GetInstallationReplicationResponseObject, error) {
+	if err := installationAdmin(ctx); err != nil {
+		return nil, err
+	}
+	st := replication.Status{Capture: "off", Shipping: "stopped", Reason: replication.ReasonReplicationDisabled}
+	if status := o.s.opts.Replication; status != nil {
+		if live := status(); live != nil {
+			st = *live
+		}
+	}
+	out := api.GetInstallationReplication200JSONResponse{
+		Enabled: st.Enabled, Capture: api.InstallationReplicationCapture(st.Capture), Shipping: api.InstallationReplicationShipping(st.Shipping),
+		Reason: replicaHealthReason(st.Reason), LastRecordedAt: replicaHealthTime(st.LastRecordedAt), CutoffAt: replicaHealthTime(st.CutoffAt),
+		ChainAgeSec: st.ChainAgeSec, LagSec: st.LagSec, Broken: st.Broken, SpoolObjects: st.SpoolObjects,
+		SpoolBytes: st.SpoolBytes, SpoolOldestAgeSec: st.SpoolOldestAgeSec, ForkWarning: st.ForkWarning,
+		CredentialNeedsPersistence: st.CredentialAdvisory != "", Degraded: append([]string{}, st.Degraded...),
+	}
+	if st.BillingWarning == replica.WarningPastDue {
+		out.BillingWarning = new(st.BillingWarning)
+	}
+	if check := st.SelfCheck; check != nil {
+		out.SelfCheck = &api.InstallationReplicaSelfCheck{
+			LastAt: replicaHealthTime(check.LastAt), Status: api.InstallationReplicaSelfCheckStatus(check.Status),
+		}
+	}
+	return out, nil
+}
+
+func replicaHealthTime(raw string) *time.Time {
+	ts, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return nil
+	}
+	return &ts
+}
+
+func replicaHealthReason(reason string) *string {
+	switch reason {
+	case replication.ReasonReplicationDisabled, replication.ReasonCaptureDisabledByOperator,
+		replication.ReasonWALHookUnavailable, replication.ReasonKEKRotationPaused, replication.ReasonChainBroken,
+		replication.ReasonCredentialMissing, replication.ReasonCredentialInvalid, replication.ReasonCredentialMismatch,
+		replication.ReasonCredentialMode, replication.ReasonCredentialRevoked, replication.ReasonBaseTooLarge,
+		replication.ReasonReplicaQuota, replication.ReasonReplicaQuotaBase, replication.ReasonNotEntitled,
+		replication.ReasonReplicationDisabledCloud, replication.ReasonDecommissioned, replication.ReasonRateLimited,
+		replication.ReasonCloudBrake, replication.ReasonCloudPressure, replication.ReasonCloudMaintenance,
+		replication.ReasonCloudTransient, replication.ReasonValidationFailed, "replication_unavailable":
+		return &reason
+	}
+	return nil
+}
+
+// GetInstallationWatcher is GET /v1/installation/watcher (ADR-0072): the
+// running varlatchd's watcher status, read-only, for Installation Admins. It
+// holds no credential (watcher.Status never does). Without a watcher (a
+// server built without one), it is off.
+func (o *operations) GetInstallationWatcher(ctx context.Context, _ api.GetInstallationWatcherRequestObject) (api.GetInstallationWatcherResponseObject, error) {
+	if err := installationAdmin(ctx); err != nil {
+		return nil, err
+	}
+	raw := []byte(`{"enabled":false,"ready":false,"held":false,"lastSent":"","lastAccepted":"","lastError":"","credentialProblem":"","credentialMode":"","monitoring":"","reason":"","warning":"","pairAgain":"","coverage":"not watched","watched":false,"why":"the watcher is off"}`)
+	if o.s.opts.Watcher != nil {
+		var err error
+		if raw, err = o.s.opts.Watcher(); err != nil {
+			return nil, err
+		}
+	}
+	status, err := jsvalue.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	return ok(status), nil
+}
+
+// readCredentialError is the release answer's readCredentialError: why
+// whether a one-click upgrade needs a read credential is not known (the
+// backup destinations cannot be read; varlatchd logs the error), null when
+// it is.
+func readCredentialError(err error) any {
+	if err == nil {
+		return nil
+	}
+	return "Whether this upgrade needs a read credential cannot be decided: the backup destinations cannot be read (varlatchd's log has the error). Fix the configuration, or upgrade from the terminal."
 }

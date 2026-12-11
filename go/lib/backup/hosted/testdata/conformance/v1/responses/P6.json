@@ -1,0 +1,28 @@
+{
+  "vector": "P6",
+  "title": "Complete: upload-again",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "upload-again with the facts",
+      "route": "complete",
+      "status": 200,
+      "body": "{\"status\":\"upload-again\",\"reason\":\"no object\",\"size\":24488,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "outcome": "accepted",
+      "expect": {
+        "reason": "no object",
+        "status": "upload-again"
+      }
+    },
+    {
+      "name": "upload-again's reason is display text (D1)",
+      "route": "complete",
+      "status": 200,
+      "body": "{\"status\":\"upload-again\",\"reason\":\"a\\u001b[2Jb\",\"size\":24488,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "outcome": "accepted",
+      "expect": {
+        "reason": "a�[2Jb"
+      }
+    }
+  ]
+}

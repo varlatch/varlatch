@@ -1,0 +1,21 @@
+{
+  "vector": "P8",
+  "title": "Report",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "204, no body",
+      "route": "report",
+      "status": 204,
+      "body": "",
+      "outcome": "accepted"
+    },
+    {
+      "name": "200 is not the report's answer",
+      "route": "report",
+      "status": 200,
+      "body": "{}",
+      "outcome": "malformed"
+    }
+  ]
+}

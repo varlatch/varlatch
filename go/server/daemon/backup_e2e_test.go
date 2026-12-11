@@ -244,8 +244,38 @@ func TestBackupRestoreEndToEnd(t *testing.T) {
 	if err := os.RemoveAll(wal); err != nil {
 		t.Fatal(err)
 	}
+	// What another restore left: a start leaves it while a restore is
+	// pending, and the restore that completes removes it.
+	leftovers := func(want bool) {
+		t.Helper()
+		for _, name := range backup.RestoreScratch {
+			if _, err := os.Lstat(filepath.Join(target.data, name)); os.IsNotExist(err) == want {
+				t.Errorf("%s there: want %v (%v)", name, want, err)
+			}
+		}
+	}
+	leave := func() {
+		t.Helper()
+		for _, name := range backup.RestoreScratch {
+			path := filepath.Join(target.data, name)
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+			if name != backup.RestoreStaged { // the staged database is a file
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				path = filepath.Join(path, "database.sqlite")
+			}
+			if err := os.WriteFile(path, []byte("a copy"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	leave()
 	for i := 0; i < 2; i++ {
 		tr := start(t, target)
+		leftovers(true)
 		if s := status(t, "http://"+tr.addr+"/v1/meta"); s != 503 {
 			t.Errorf("start %d after the failed restore: /v1/meta %d", i, s)
 		}
@@ -260,10 +290,28 @@ func TestBackupRestoreEndToEnd(t *testing.T) {
 	if code != ExitOK || !strings.HasPrefix(out, "Restore completed for inst_") || !strings.Contains(out, archiveID) {
 		t.Fatalf("restore: %d %q %q", code, out, errOut)
 	}
+	leftovers(false)
+	if !strings.Contains(out, "A restore brings no pairing with it") {
+		t.Errorf("the restore does not say to pair again: %q", out)
+	}
+	// One killed before its gate leaves no gate: the next start removes what
+	// it left, and a link in its place, not what the link names.
+	leave()
+	linked := filepath.Join(target.data, backup.RestoreChoiceWork)
+	if err := os.RemoveAll(linked); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(host, linked); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(out, "The installation is held") || !strings.Contains(out, "varlatchd admin restore resume") {
 		t.Errorf("the restore does not say it holds: %q", out)
 	}
 	tr := start(t, target)
+	leftovers(false)
+	if _, err := os.Stat(good); err != nil {
+		t.Errorf("the start removed what the link names: %v", err)
+	}
 	s, _, body, err := disclose(client, "http://"+tr.addr, fixture)
 	if err != nil || s != 200 || !strings.Contains(body, "hunter2-hunter2") {
 		t.Fatalf("a disclosure on the restored host: %d %v %.200s", s, err, body)

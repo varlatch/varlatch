@@ -362,12 +362,16 @@ unknown, and each failure says what to do:
    [verify it by hand](verify-release.md).
 2. **A backup destination** is configured (`backup_destination`), and the
    last backup was delivered there in the last 24 hours
-   ([S3-compatible destinations](backup.md#s3-compatible-destinations)). In
-   container `managed` mode, `backup_destinations_file` and its write
+   ([S3-compatible destinations](backup.md#s3-compatible-destinations)).
+   With the hosted backup service as the only destination, a one-click
+   upgrade on a host also asks for a read credential
+   ([Hosted backup](hosted-backup.md#the-web-upgrade-on-a-hosted-only-installation)).
+   In container `managed` mode, `backup_destinations_file` and its write
    credentials must each live on a read-only mount, the configuration mount
    (`/etc/varlatch`) or the keys mount (`/keys`), never on `/var/lib/varlatch`
-   or `/var/lib/varlatch-runtime`, and hosted-only or upload-only destinations
-   stay on the guided upgrade path.
+   or `/var/lib/varlatch-runtime`. With no off-site copy the upgrade can
+   check (no destination, or a hosted-only or upload-only one), you can
+   [upgrade without one](#upgrading-without-an-off-site-copy).
 3. **Both keys** have a Custody Attestation
    (`varlatchd admin custody attest`).
 4. **Free space** in the data directory for the snapshot and the database
@@ -512,7 +516,11 @@ release at a time.
 5. Its snapshot is made with `admin backup run --json --verify-remote`:
    uploaded to your backup destination and downloaded back and checked,
    while Varlatch still serves. If that fails, the upgrade ends before
-   anything stops.
+   anything stops. When the hosted backup service is your only
+   destination, the admin pastes a Download Token or the Archive Read Key
+   for that one upgrade, after the passkey approval; `varlatchd` holds it
+   in memory only and the helper never sees it
+   ([Hosted backup: the web upgrade](hosted-backup.md#the-web-upgrade-on-a-hosted-only-installation)).
 6. Every signed-in dashboard is told that Varlatch restarts. It is
    unavailable for about a minute; CLI commands, Brokers and syncs that run
    then fail or wait, and webhooks and syncs catch up after.
@@ -524,6 +532,8 @@ The admin's tab shows each step. The audit log records
 `installation.upgrade_requested`, `installation.upgrade_cancelled` (by an
 admin, or when the request expired), `installation.upgrade_cancel_too_late`,
 `installation.upgrade_refused` (with the reason's class),
+`installation.upgrade_backup_verified` (hosted-only: the pasted read
+credential's check of the pre-upgrade archive, its result),
 `installation.upgraded` (with the request's id and `source: web`) and
 `installation.upgrade_undone`.
 
@@ -728,8 +738,9 @@ off-site destination it can use, the pre-flight's backup line warns instead
 of failing, and names why:
 
 - no `backup_destinations_file` is configured;
-- the destination is hosted-only, so its copy cannot be read back during the
-  upgrade; or
+- the destination is hosted-only: this server may deliver copies there but not
+  read them, so the upgrade cannot check that one arrived and can be
+  restored; or
 - the destination is upload-only (`"uploadOnly": true`), so its write key
   cannot read the copy back.
 

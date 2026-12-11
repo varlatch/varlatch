@@ -12,6 +12,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/varlatch/varlatch/go/lib/backup"
+	"github.com/varlatch/varlatch/go/lib/backup/hosted"
 )
 
 // `varlatch migrate --finish [--delete-old-data]` (go-step7 decision 17,
@@ -53,10 +56,14 @@ type FinishRecord struct {
 	StartedAt     string `json:"startedAt"`
 	// The final archive: its id, format (2: the TypeScript release's; 3:
 	// Go's) and when it was verified.
-	ArchiveID     string   `json:"archiveId,omitempty"`
-	ArchiveFormat int      `json:"archiveFormat,omitempty"`
-	VerifiedAt    string   `json:"verifiedAt,omitempty"`
-	Removed       []string `json:"removed,omitempty"`
+	ArchiveID     string `json:"archiveId,omitempty"`
+	ArchiveFormat int    `json:"archiveFormat,omitempty"`
+	VerifiedAt    string `json:"verifiedAt,omitempty"`
+	// Hosted is the last check of Go's final archive's hosted copy (a
+	// hosted-only installation's, with a read credential); nil for any
+	// other final archive.
+	Hosted  *HostedFinalCheck `json:"hosted,omitempty"`
+	Removed []string          `json:"removed,omitempty"`
 	// Removing are the volumes whose removal began (journalled before
 	// `docker volume rm`): one not there and named here was removed by a
 	// run killed before it journalled it removed.
@@ -121,8 +128,90 @@ type FinishSource interface {
 
 // FinishTarget is the Go side's part.
 type FinishTarget interface {
-	// FinalArchive is varlatchd's backup run, verified: its archive id.
-	FinalArchive(ctx context.Context) (string, error)
+	// FinalArchive is varlatchd's backup run, verified: its archive id,
+	// and its hosted copy's check when it was made with a read credential
+	// (nil otherwise).
+	FinalArchive(ctx context.Context) (string, *HostedFinalCheck, error)
+	// VerifyFinalArchive checks the final archive id's hosted copy again,
+	// with the read credential (ErrNoReadCredential without one).
+	VerifyFinalArchive(ctx context.Context, id string) (*HostedFinalCheck, error)
+}
+
+// HostedFinalCheck is a passed check of Go's final archive's hosted copy:
+// when it was made, by the host's clock (CheckedAt, the engine's) and by
+// the service's (ServiceAt, as varlatchd estimates it), and the checked
+// version's confirmed retention (RetainUntil).
+type HostedFinalCheck struct {
+	CheckedAt   string `json:"checkedAt"`
+	ServiceAt   string `json:"serviceAt"`
+	RetainUntil string `json:"retainUntil"`
+}
+
+// ErrNoReadCredential is a hosted check asked for without a read
+// credential.
+var ErrNoReadCredential = errors.New("no read credential was given")
+
+// HostedTarget is a FinishTarget that tells whether Go's backup
+// destination is the hosted backup service (the hosted-only layout), and
+// whether --finish was given a read credential for its copy.
+type HostedTarget interface {
+	HostedOnly() (bool, error)
+	ReadCredentialGiven() bool
+}
+
+// HostedOnly is whether Go's configuration names the hosted backup
+// service as its backup destination, read as varlatchd reads it.
+// Both finish targets tell the layout; a target that could not would skip
+// the unchecked-copy refusal (uncheckedHostedCopy).
+var (
+	_ HostedTarget = (*Host)(nil)
+	_ HostedTarget = (*Image)(nil)
+)
+
+func (h *Host) HostedOnly() (bool, error) {
+	_, only, err := backup.ConfiguredHostedOnly(h.configName())
+	return only, err
+}
+
+// ReadCredentialGiven is whether --finish was given a read credential.
+func (h *Host) ReadCredentialGiven() bool { return h.ReadCredential != nil }
+
+// hostedCheckFresh is how old a hosted check of the final archive made by an
+// earlier run may be for Go's copy to be discarded on its strength: older, it
+// is made again.
+const hostedCheckFresh = 15 * time.Minute
+
+// retainMargin is how long a hosted copy must still be retained, by the
+// service's clock, for Go's copy to be discarded on its strength: the
+// service's clock is estimated, and the discard and what follows it take
+// time.
+const retainMargin = time.Hour
+
+// hostedCheckStands is why c is no ground for discarding Go's copy at
+// now ("" when it is): made by this run (thisRun) or at most
+// hostedCheckFresh ago, by a host clock that has not gone back since, and
+// the copy retained for at least retainMargin more by the service's clock
+// then (its ServiceAt plus the time since). ended: its retention is over,
+// or ends within retainMargin.
+func hostedCheckStands(c *HostedFinalCheck, now time.Time, thisRun bool) (why string, ended bool) {
+	checked, err1 := time.Parse(time.RFC3339Nano, c.CheckedAt)
+	service, err2 := time.Parse(time.RFC3339Nano, c.ServiceAt)
+	retain, err3 := time.Parse(time.RFC3339Nano, c.RetainUntil)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return "its time or its retention is not known", false
+	}
+	since := now.Sub(checked)
+	switch {
+	case since < 0:
+		return "the host's clock is now before it", false
+	case !thisRun && since > hostedCheckFresh:
+		return fmt.Sprintf("more than %s ago, by an earlier run", hostedCheckFresh), false
+	case !retain.After(service.Add(since)):
+		return "its retention ended at " + c.RetainUntil + " by the service's clock", true
+	case retain.Before(service.Add(since).Add(retainMargin)):
+		return fmt.Sprintf("its retention ends at %s by the service's clock, less than %s from now", c.RetainUntil, retainMargin), true
+	}
+	return "", false
 }
 
 // RollbackWindowOpen is whether the Go installation whose data directory
@@ -430,7 +519,7 @@ func (e *Engine) finalArchive(ctx context.Context, j *Journal) error {
 		if err := e.step("downloading and verifying the final archive", func() error { return e.Source.VerifyBackup(ctx, id) }); err != nil {
 			return failed(fmt.Errorf("the final archive %s did not verify: %w", id, err))
 		}
-		j.Finish.ArchiveID, j.Finish.ArchiveFormat = id, 2
+		j.Finish.ArchiveID, j.Finish.ArchiveFormat, j.Finish.Hosted = id, 2, nil
 	} else {
 		ft, ok := e.Target.(FinishTarget)
 		if !ok {
@@ -448,11 +537,20 @@ func (e *Engine) finalArchive(ctx context.Context, j *Journal) error {
 			}
 		}
 		e.say("Final archive: Go's copy, made by varlatchd, uploaded, then downloaded and verified (format 3).")
-		id, err := stepOf(e, "making, uploading, downloading and verifying the final archive of Go's copy", func() (string, error) { return ft.FinalArchive(ctx) })
+		var hc *HostedFinalCheck
+		id, err := stepOf(e, "making, uploading, downloading and verifying the final archive of Go's copy", func() (id string, err error) {
+			id, hc, err = ft.FinalArchive(ctx)
+			return id, err
+		})
 		if err != nil {
 			return fmt.Errorf("the final archive of Go's copy: %w; nothing was removed", err)
 		}
-		j.Finish.ArchiveID, j.Finish.ArchiveFormat = id, 3
+		j.Finish.ArchiveID, j.Finish.ArchiveFormat, j.Finish.Hosted = id, 3, nil
+		if hc != nil {
+			// Its hosted copy was checked by this run, now.
+			hc.CheckedAt = e.now().UTC().Format(time.RFC3339Nano)
+			j.Finish.Hosted, e.hostedChecked = hc, id
+		}
 	}
 	j.Finish.VerifiedAt = e.now().UTC().Format(time.RFC3339Nano)
 	if err := writeJournal(e.Source.Dir(), j); err != nil {
@@ -516,6 +614,16 @@ func (e *Engine) finishRemove(ctx context.Context, j *Journal) error {
 		if j.Rollback == nil || j.Rollback.Rebuild == nil {
 			return errors.New("the journal records no rebuild: the pre-migration volumes are not known; left as they are")
 		}
+		goCopy := "Go's copy (" + j.Target.DataDir + ")"
+		if !slices.Contains(f.Removed, goCopy) {
+			// Nothing of the old data goes on the strength of a hosted
+			// copy not checked now (an earlier run's check, its retention
+			// since ended).
+			if err := e.hostedCopyHolds(ctx, j); err != nil {
+				return err
+			}
+			f = j.Finish
+		}
 		// The installation verified to run on its fresh volumes, and the
 		// retained ones removed, before Go's copy goes: while either fails,
 		// Go's copy is there.
@@ -523,7 +631,6 @@ func (e *Engine) finishRemove(ctx context.Context, j *Journal) error {
 			return fmt.Errorf("removing the pre-migration volumes: %w; Go's copy is kept; varlatch migrate --resume finishes it", err)
 		}
 		crashPoint("finish retained removed")
-		goCopy := "Go's copy (" + j.Target.DataDir + ")"
 		if !slices.Contains(f.Removed, goCopy) {
 			if err := e.Target.Discard(ctx, j.ID); err != nil {
 				return fmt.Errorf("discarding Go's copy: %w; varlatch migrate --resume finishes it", err)
@@ -539,6 +646,105 @@ func (e *Engine) finishRemove(ctx context.Context, j *Journal) error {
 		return err
 	}
 	e.say("%s", finishNotice(j))
+	return nil
+}
+
+// hostedCopyHolds is the ground for discarding Go's copy when its final
+// archive's hosted copy is the one that restores (a hosted-only
+// installation): a check of that copy made by this run, or one made at most
+// hostedCheckFresh ago, with its retention still ahead by the service's
+// clock. Otherwise it is checked again now, with the read credential (refused
+// without one, Go's copy kept); a copy whose retention has ended is no ground
+// at all, and a new final archive of Go's copy, still there, is made instead.
+//
+// A final archive with no hosted check recorded on a hosted-only installation
+// (made before the destination was the hosted service) is no ground either:
+// with a read credential a new final archive of Go's copy is made, its hosted
+// copy checked by this run; without one, or when the layout cannot be told,
+// Go's copy is kept.
+func (e *Engine) hostedCopyHolds(ctx context.Context, j *Journal) error {
+	f := j.Finish
+	if f.ArchiveFormat != 3 {
+		return nil
+	}
+	if f.Hosted == nil {
+		return e.uncheckedHostedCopy(ctx, j)
+	}
+	why, _ := hostedCheckStands(f.Hosted, e.now(), e.hostedChecked == f.ArchiveID)
+	if why == "" {
+		return nil
+	}
+	ft, ok := e.Target.(FinishTarget)
+	if !ok {
+		return errors.New("this target checks no final archive; Go's copy is kept")
+	}
+	e.say("The final archive %s's hosted copy was last checked %s (%s): it is checked again before Go's copy is discarded.", f.ArchiveID, f.Hosted.CheckedAt, why)
+	hc, err := stepOf(e, "downloading and verifying the final archive's hosted copy again", func() (*HostedFinalCheck, error) { return ft.VerifyFinalArchive(ctx, f.ArchiveID) })
+	switch {
+	case errors.Is(err, ErrNoReadCredential):
+		return fmt.Errorf("the final archive %s's hosted copy was last checked %s (%s), and Go's copy, its only other copy, is discarded only after a check of it made now: "+
+			"run varlatch migrate --finish --delete-old-data again with --download-token-file <file> (a Download Token from the portal) or --read-key-file <file> (the Archive Read Key), read as root for that check only; Go's copy is kept",
+			f.ArchiveID, f.Hosted.CheckedAt, why)
+	case err != nil:
+		return fmt.Errorf("the final archive %s's hosted copy could not be checked again: %w; Go's copy is kept", f.ArchiveID, err)
+	}
+	hc.CheckedAt = e.now().UTC().Format(time.RFC3339Nano)
+	why, ended := hostedCheckStands(hc, e.now(), true)
+	if ended {
+		// Go's copy is still there: archived again, its new hosted copy
+		// checked by this run.
+		e.say("The final archive %s's hosted copy is past its retention (%s): a new final archive of Go's copy is made.", f.ArchiveID, why)
+		if err := e.finalArchive(ctx, j); err != nil {
+			return err
+		}
+		f = j.Finish
+		if f.Hosted == nil {
+			return fmt.Errorf("the new final archive %s's hosted copy was not checked; Go's copy is kept", f.ArchiveID)
+		}
+		why, _ = hostedCheckStands(f.Hosted, e.now(), e.hostedChecked == f.ArchiveID)
+	} else {
+		f.Hosted, e.hostedChecked = hc, f.ArchiveID
+		if err := writeJournal(e.Source.Dir(), j); err != nil {
+			return err
+		}
+	}
+	if why != "" {
+		return fmt.Errorf("the final archive %s's hosted copy is no ground for discarding Go's copy (%s): Go's copy is kept", f.ArchiveID, why)
+	}
+	return nil
+}
+
+// uncheckedHostedCopy is hostedCopyHolds for a final archive whose hosted
+// copy has no check recorded: no ground on a hosted-only installation.
+func (e *Engine) uncheckedHostedCopy(ctx context.Context, j *Journal) error {
+	f := j.Finish
+	ht, ok := e.Target.(HostedTarget)
+	if !ok {
+		return nil
+	}
+	only, err := ht.HostedOnly()
+	switch {
+	case err != nil:
+		return fmt.Errorf("whether Go's backup destination is the hosted backup service cannot be told (%v), and the final archive %s has no hosted check recorded: "+
+			"Go's copy is kept; fix Go's configuration, then run varlatch migrate --finish --delete-old-data again", err, f.ArchiveID)
+	case !only:
+		return nil
+	case !ht.ReadCredentialGiven():
+		return fmt.Errorf("Go's backup destination is the hosted backup service, and the final archive %s has no check of its hosted copy recorded (it was made before the destination was the hosted service), "+
+			"so it is no ground for discarding Go's copy: run varlatch migrate --finish --delete-old-data again with --download-token-file <file> (a Download Token from the portal) or --read-key-file <file> (the Archive Read Key), "+
+			"read as root for that check only, and a new final archive of Go's copy is made and its hosted copy checked; Go's copy is kept", f.ArchiveID)
+	}
+	e.say("The final archive %s has no check of its hosted copy recorded, and Go's backup destination is the hosted backup service: a new final archive of Go's copy is made.", f.ArchiveID)
+	if err := e.finalArchive(ctx, j); err != nil {
+		return err
+	}
+	f = j.Finish
+	if f.Hosted == nil {
+		return fmt.Errorf("the new final archive %s's hosted copy was not checked; Go's copy is kept", f.ArchiveID)
+	}
+	if why, _ := hostedCheckStands(f.Hosted, e.now(), e.hostedChecked == f.ArchiveID); why != "" {
+		return fmt.Errorf("the final archive %s's hosted copy is no ground for discarding Go's copy (%s): Go's copy is kept", f.ArchiveID, why)
+	}
 	return nil
 }
 
@@ -579,45 +785,137 @@ func finishNotice(j *Journal) string {
 // downloaded again and verified as downloaded. Go's copy is discarded
 // after it, so the remote copy is the one that restores: without a
 // destination configured, refused.
-func (h *Host) FinalArchive(ctx context.Context) (string, error) {
+//
+// On a hosted-only installation the Delivery Credential cannot read the copy
+// (ADR-0040): the operator's Download Token or Archive Read Key
+// (ReadCredential) is read again from its file, as root, and handed to that
+// run on its standard input, for that check only. Without one it is refused
+// before anything is discarded, saying what to give.
+func (h *Host) FinalArchive(ctx context.Context) (string, *HostedFinalCheck, error) {
 	args := []string{"admin", "backup", "run", "--json", "--verify-remote"}
+	stdin, done, err := h.readCredentialArgs(&args)
+	if err != nil {
+		return "", nil, err
+	}
+	defer done()
 	if h.Config != "" {
 		args = append(args, "--config", h.Config)
 	}
-	r, err := h.Run.Run(ctx, "", h.Varlatchd, args, nil)
+	r, err := h.Run.Run(ctx, "", h.Varlatchd, args, stdin)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if r.Code != 0 {
+		if h.ReadCredential == nil && bytes.Contains(r.Said, []byte("whose Delivery Credential cannot read")) {
+			return "", nil, fmt.Errorf("Go's backup destination (%s) is the hosted backup service, whose Delivery Credential cannot read, and Go's copy is discarded after its final archive, whose hosted copy is then the only one: "+
+				"run varlatch migrate --finish --delete-old-data again with --download-token-file <file> (a Download Token from the portal) or --read-key-file <file> (the Archive Read Key), read as root for that check only", h.configName())
+		}
 		if bytes.Contains(r.Said, []byte("No backup destination is configured")) {
-			return "", fmt.Errorf("Go's configuration (%s) names no backup destination, and Go's copy is discarded after its final archive, whose uploaded copy is then the only one: "+
+			return "", nil, fmt.Errorf("Go's configuration (%s) names no backup destination, and Go's copy is discarded after its final archive, whose uploaded copy is then the only one: "+
 				"set backup_destinations_file and backup_destination there (varlatchd admin backup test-bucket checks them), then run varlatch migrate --finish --delete-old-data again", h.configName())
 		}
-		return "", failure("varlatchd admin backup run", r)
+		return "", nil, failure("varlatchd admin backup run --verify-remote", r)
 	}
-	type verification struct {
-		Integrity     bool `json:"integrity"`
-		Compatibility bool `json:"compatibility"`
-		KeyMatch      bool `json:"keyMatch"`
-	}
-	passed := func(v *verification) bool { return v != nil && v.Integrity && v.Compatibility && v.KeyMatch }
 	var res struct {
 		ArchiveID    string        `json:"archiveId"`
 		Verification *verification `json:"verification"`
 		Delivery     *struct {
 			RemoteVerification *verification `json:"remoteVerification"`
 		} `json:"delivery"`
+		// The hosted copy's check, with a read credential.
+		HostedRemote *hostedCheckAnswer `json:"hostedRemoteVerification"`
 	}
 	if err := json.Unmarshal(lastLine(bytes.TrimSpace(r.Answer)), &res); err != nil || res.ArchiveID == "" {
-		return "", errors.New("varlatchd admin backup run did not answer with its archive")
+		return "", nil, errors.New("varlatchd admin backup run did not answer with its archive")
 	}
-	if !passed(res.Verification) {
-		return "", fmt.Errorf("the archive %s did not verify", res.ArchiveID)
+	if !res.Verification.passed() {
+		return "", nil, fmt.Errorf("the archive %s did not verify", res.ArchiveID)
 	}
-	if res.Delivery == nil || !passed(res.Delivery.RemoteVerification) {
-		return "", fmt.Errorf("the archive %s's uploaded copy was not downloaded and verified", res.ArchiveID)
+	if res.Delivery == nil || !res.Delivery.RemoteVerification.passed() {
+		return "", nil, fmt.Errorf("the archive %s's uploaded copy was not downloaded and verified", res.ArchiveID)
 	}
-	return res.ArchiveID, nil
+	if h.ReadCredential == nil {
+		return res.ArchiveID, nil, nil
+	}
+	hc, err := res.HostedRemote.check(res.ArchiveID)
+	if err != nil {
+		return "", nil, err
+	}
+	return res.ArchiveID, hc, nil
+}
+
+// VerifyFinalArchive is `varlatchd admin backup verify-remote --archive
+// <id> --json` with the read credential, handed over as FinalArchive
+// does: the hosted copy of the final archive id checked again.
+func (h *Host) VerifyFinalArchive(ctx context.Context, id string) (*HostedFinalCheck, error) {
+	if h.ReadCredential == nil {
+		return nil, ErrNoReadCredential
+	}
+	args := []string{"admin", "backup", "verify-remote", "--archive", id, "--json"}
+	stdin, done, err := h.readCredentialArgs(&args)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if h.Config != "" {
+		args = append(args, "--config", h.Config)
+	}
+	r, err := h.Run.Run(ctx, "", h.Varlatchd, args, stdin)
+	if err != nil {
+		return nil, err
+	}
+	if r.Code != 0 {
+		return nil, failure("varlatchd admin backup verify-remote", r)
+	}
+	var res hostedCheckAnswer
+	if err := json.Unmarshal(lastLine(bytes.TrimSpace(r.Answer)), &res); err != nil {
+		return nil, errors.New("varlatchd admin backup verify-remote did not answer with its check")
+	}
+	return res.check(id)
+}
+
+// readCredentialArgs adds the read credential's option to args, its
+// content (read again from its file, as root) for standard input; done
+// clears it. Without a read credential: nothing.
+func (h *Host) readCredentialArgs(args *[]string) (stdin []byte, done func(), err error) {
+	c := h.ReadCredential
+	if c == nil {
+		return nil, func() {}, nil
+	}
+	raw, err := hosted.ReadSecretFile(c.File)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the read credential's file %s: %w", c.File, err)
+	}
+	flag := "--download-token-file"
+	if c.Kind == "key" {
+		flag = "--read-key-file"
+	}
+	*args = append(*args, flag, "-")
+	return raw, func() { clear(raw) }, nil
+}
+
+type verification struct {
+	Integrity     bool `json:"integrity"`
+	Compatibility bool `json:"compatibility"`
+	KeyMatch      bool `json:"keyMatch"`
+}
+
+func (v *verification) passed() bool { return v != nil && v.Integrity && v.Compatibility && v.KeyMatch }
+
+// hostedCheckAnswer is varlatchd's hosted copy's check (backups.HostedCheck).
+type hostedCheckAnswer struct {
+	ArchiveID    string        `json:"archiveId"`
+	Verification *verification `json:"verification"`
+	RetainUntil  string        `json:"retainUntil"`
+	ServiceAt    string        `json:"serviceAt"`
+}
+
+// check is a, for the archive id: passed, or an error.
+func (a *hostedCheckAnswer) check(id string) (*HostedFinalCheck, error) {
+	if a == nil || a.ArchiveID != id || !a.Verification.passed() {
+		return nil, fmt.Errorf("the archive %s's hosted copy was not downloaded and verified with the read credential", id)
+	}
+	return &HostedFinalCheck{ServiceAt: a.ServiceAt, RetainUntil: a.RetainUntil}, nil
 }
 
 // MountedVolumes: the inventory's, the Postgres and Convex ones as the

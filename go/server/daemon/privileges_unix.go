@@ -18,8 +18,55 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/varlatch/varlatch/go/lib/preread"
 	"github.com/varlatch/varlatch/go/server/config"
 )
+
+// keepReplicaDir opens objects relative to the same pinned directory before
+// dropping privileges. Neither the directory name nor its objects follow
+// a final symlink while the process is still root.
+func keepReplicaDir(dir, through string) {
+	preread.Keep(dir, func(path string) (*os.File, error) {
+		fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return nil, err
+		}
+		return os.NewFile(uintptr(fd), path), nil
+	})
+	f, err := preread.Open(dir)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	entries, err := f.ReadDir(-1)
+	if err != nil {
+		return
+	}
+	maxSeq, _ := strconv.ParseUint(through, 10, 64)
+	for _, entry := range entries {
+		name := entry.Name()
+		if name != "b.vltrep" {
+			decimal, ok := strings.CutSuffix(name, ".vltrep")
+			seq, err := strconv.ParseUint(decimal, 10, 64)
+			if !ok || len(decimal) != 10 || err != nil || seq == 0 || (through != "" && seq > maxSeq) {
+				continue
+			}
+		}
+		preread.Keep(filepath.Join(dir, name), func(path string) (*os.File, error) {
+			fd, err := unix.Openat(int(f.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+			if err != nil {
+				return nil, err
+			}
+			object := os.NewFile(uintptr(fd), path)
+			info, err := object.Stat()
+			if err != nil || !info.Mode().IsRegular() {
+				_ = object.Close()
+				return nil, errors.New("the replica source contains a non-regular object")
+			}
+			return object, nil
+		})
+	}
+}
 
 // setIDs gives the whole process (every thread) the user uid and the group
 // gid, with no other group and no capability, for good.

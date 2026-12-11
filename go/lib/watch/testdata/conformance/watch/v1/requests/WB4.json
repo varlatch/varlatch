@@ -1,0 +1,119 @@
+{
+  "vector": "WB4",
+  "title": "beat: shape",
+  "source": "ADR-0072 Decision 1; as ADR-0040, R6",
+  "cases": [
+    {
+      "name": "trailing data after the value",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false}x",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "trailing whitespace only",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false} \n",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "name": "a top-level array",
+      "route": "watch-beat",
+      "body": "[{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false}]",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "an empty object",
+      "route": "watch-beat",
+      "body": "{}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "an empty body",
+      "route": "watch-beat",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "null for held",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":null}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "held"
+      }
+    },
+    {
+      "name": "held as a string",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":\"false\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "held"
+      }
+    },
+    {
+      "name": "held as a number",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":0}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "held"
+      }
+    },
+    {
+      "name": "held missing",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "held"
+      }
+    },
+    {
+      "name": "run missing",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"held\":false}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "run"
+      }
+    },
+    {
+      "name": "installationId missing",
+      "route": "watch-beat",
+      "body": "{\"run\":\"conformance-run-000001\",\"held\":false}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "installationId"
+      }
+    },
+    {
+      "name": "a leading byte-order mark",
+      "route": "watch-beat",
+      "body": "﻿{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    }
+  ]
+}

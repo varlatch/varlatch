@@ -1,0 +1,24 @@
+{
+  "vector": "P5",
+  "title": "Delivered",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "delivered at announcement",
+      "route": "announce",
+      "status": 200,
+      "body": "{\"status\":\"delivered\",\"versionId\":\"v1\",\"retainUntil\":\"{{ts+7776000}}\",\"deliveredAt\":\"{{ts-5}}\"}",
+      "outcome": "accepted",
+      "expect": {
+        "status": "delivered"
+      }
+    },
+    {
+      "name": "versionId null (C9)",
+      "route": "announce",
+      "status": 200,
+      "body": "{\"status\":\"delivered\",\"versionId\":null,\"retainUntil\":\"{{ts+7776000}}\",\"deliveredAt\":\"{{ts-5}}\"}",
+      "outcome": "malformed"
+    }
+  ]
+}

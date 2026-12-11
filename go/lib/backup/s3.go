@@ -68,27 +68,30 @@ func (c *Credentials) Clear() {
 // special device cannot exhaust memory.
 const MaxCredentialsBytes = 16 << 10
 
-// ReadDestination reads one destination from a destinations file, with
-// the schema's defaults (prefix "varlatch/", path-style addressing).
+// ReadDestination reads one S3 destination from a destinations file, with
+// the schema's defaults (prefix "varlatch/", path-style addressing). A
+// file that names a destination twice is refused, and a hosted entry is a
+// *HostedNamedError.
 func ReadDestination(path, name string) (Destination, error) {
-	raw, err := preread.ReadFile(path)
+	f, err := ReadDestinations(path)
 	if err != nil {
 		return Destination{}, err
 	}
-	return ParseDestination(raw, name)
+	return f.S3(name)
 }
 
 // ParseDestination is ReadDestination on a destinations file's bytes already
 // read (so a caller that bounded and checked them parses exactly those).
 func ParseDestination(raw []byte, name string) (Destination, error) {
-	var all map[string]map[string]any
-	if err := decodeStrict(raw, &all); err != nil {
-		return Destination{}, &Error{"The destinations file is not valid"}
+	f, err := ParseDestinations(raw)
+	if err != nil {
+		return Destination{}, err
 	}
-	o, ok := all[name]
-	if !ok {
-		return Destination{}, &Error{fmt.Sprintf("No destination named %s", name)}
-	}
+	return f.S3(name)
+}
+
+// s3Entry reads an S3 entry's members strictly.
+func s3Entry(o map[string]any) (Destination, error) {
 	d := Destination{Prefix: "varlatch/", ForcePathStyle: true}
 	for k, v := range o {
 		switch k {

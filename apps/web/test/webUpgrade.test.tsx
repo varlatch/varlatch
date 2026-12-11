@@ -399,6 +399,144 @@ describe("every dashboard's restart notice", () => {
   });
 });
 
+/**
+ * A hosted-only installation (ADR-0040): the dialog takes a read credential
+ * for this one upgrade, sent once with the approved request (the SDK asks for
+ * it only then), never kept: the field is cleared once it is sent, when the
+ * request fails, and when the dialog closes; it is never browser-filled, and
+ * the mutation carries no variables.
+ */
+describe("the read credential of a hosted-only installation", () => {
+  const hostedOnly = (): InstallationRelease => ({ ...ready(), readCredential: true });
+  const field = () => all("web-upgrade-read-credential-value")[0]!;
+  const paste = async (v: string) => act(async () => field().props.onChange({ target: { value: v } }));
+  const TOKEN = ["vlbt", "x".repeat(40)].join("_");
+
+  it("is asked for only there, recommends a Download Token, and is never autofilled", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    await showTab(ready());
+    await click("web-upgrade-button");
+    expect(all("web-upgrade-read-credential")).toHaveLength(0);
+    await act(async () => root?.unmount());
+    await showTab(hostedOnly());
+    await click("web-upgrade-button");
+    expect(one("web-upgrade-read-credential-why")).toContain("A Download Token is recommended");
+    expect(field().props.autoComplete).toBe("new-password");
+    expect(field().props.spellCheck).toBe(false);
+    // Nothing to send without it.
+    expect(all("web-upgrade-confirm-button")[0]!.props.disabled).toBe(true);
+  });
+
+  it("is read once, when the approved request is sent, then cleared", async () => {
+    const sent: unknown[][] = [];
+    let read: (() => { kind: string; value: string }) | undefined;
+    fake.api = {
+      getUpgradeRequest: async () => none,
+      requestUpgrade: async () => {
+        throw new Error("requestUpgrade must not be used on a hosted-only installation");
+      },
+      requestUpgradeWithReadCredential: async (...args: never[]) => {
+        sent.push(args.slice(0, 2));
+        read = args[2] as unknown as typeof read;
+        // The SDK reads it after the step-up, for the approved request.
+        expect(field().props.value).toBe(TOKEN);
+        const c = read!();
+        expect(c).toEqual({ kind: "token", value: TOKEN });
+        return state();
+      },
+    };
+    await showTab(hostedOnly());
+    await click("web-upgrade-button");
+    await paste(TOKEN);
+    expect(all("web-upgrade-confirm-button")[0]!.props.disabled).toBe(false);
+    await click("web-upgrade-confirm-button");
+    await flush();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]![0]).toBe("0.52.0");
+    expect(JSON.stringify(sent)).not.toContain(TOKEN);
+    expect(all("web-upgrade-progress")[0]!.props["data-state"]).toBe("waiting");
+  });
+
+  it("sends the Archive Read Key's content as a key, and clears it when the request fails", async () => {
+    const KEY = JSON.stringify({ kind: "varlatch-archive-read-key", version: 1, accessKeyId: "marker" });
+    let got: { kind: string; value: string } | undefined;
+    fake.api = {
+      getUpgradeRequest: async () => none,
+      requestUpgradeWithReadCredential: async (...args: never[]) => {
+        got = (args[2] as unknown as () => { kind: string; value: string })();
+        throw new VarlatchApiError(409, { code: "STATE_CHANGED", message: "this key is for another installation or another archive store", requestId: "req_1" } as never);
+      },
+    };
+    await showTab(hostedOnly());
+    await click("web-upgrade-button");
+    await click("web-upgrade-read-credential-key");
+    await paste(KEY);
+    await click("web-upgrade-confirm-button");
+    await flush();
+    expect(got).toEqual({ kind: "key", value: KEY });
+    expect(one("web-upgrade-error")).toContain("another installation or another archive store");
+    expect(one("web-upgrade-error")).not.toContain("marker");
+    expect(field().props.value).toBe("");
+  });
+
+  it("is masked: the token as a password, the key hidden until shown", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    await showTab(hostedOnly());
+    await click("web-upgrade-button");
+    expect(field().type).toBe("input");
+    expect(field().props.type).toBe("password");
+    expect(all("web-upgrade-read-credential-reveal")).toHaveLength(0);
+    // The key: a password field until "Show", never text a browser renders as
+    // it is.
+    await click("web-upgrade-read-credential-key");
+    const KEY = '{"kind": "varlatch-archive-read-key", "version": 1}';
+    await paste(KEY);
+    expect(field().type).toBe("input");
+    expect(field().props.type).toBe("password");
+    expect(field().props["data-hidden"]).toBe(true);
+    expect(field().props.value).toBe(KEY);
+    expect(all("web-upgrade-read-credential-value")).toHaveLength(1);
+    await click("web-upgrade-read-credential-reveal");
+    expect(field().type).toBe("textarea");
+    expect(field().props["data-hidden"]).toBe(false);
+    expect(field().props.value).toBe(KEY);
+    await click("web-upgrade-read-credential-reveal");
+    expect(field().type).toBe("input");
+    expect(field().props.type).toBe("password");
+    expect(field().props.value).toBe(KEY);
+    // No masking that only some browsers honour.
+    expect(JSON.stringify(root!.toJSON())).not.toContain("text-security");
+  });
+
+  it("is not offered when the server cannot tell whether it is needed", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    const why = "Whether this upgrade needs a read credential cannot be decided: the backup destinations cannot be read.";
+    await showTab({ ...ready(), readCredential: false, readCredentialError: why });
+    expect(all("web-upgrade-button")).toHaveLength(0);
+    expect(one("web-upgrade-read-credential-unknown")).toContain(why);
+  });
+
+  it("is cleared when the dialog closes, and when the step-up was not given", async () => {
+    fake.api = {
+      getUpgradeRequest: async () => none,
+      requestUpgradeWithReadCredential: async () => {
+        throw new VarlatchApiError(403, { code: "STEP_UP_REQUIRED", message: "approve it", requestId: "req_1" } as never);
+      },
+    };
+    await showTab(hostedOnly());
+    await click("web-upgrade-button");
+    await paste(TOKEN);
+    await act(async () => root!.root.findAll((n) => n.type === "button" && text(n) === "Cancel")[0]!.props.onClick());
+    await click("web-upgrade-button");
+    expect(field().props.value).toBe("");
+    await paste(TOKEN);
+    await click("web-upgrade-confirm-button");
+    await flush();
+    expect(one("web-upgrade-error")).toBe("Nothing changed: this needs your approval with a trusted passkey, and it was not given.");
+    expect(field().props.value).toBe("");
+  });
+});
+
 const MANAGED_IDS = ["release-check", "backup", "custody", "disk", "in-the-way", "rollback-safe", "launcher"] as const;
 
 const managedRelease = (
@@ -735,6 +873,26 @@ describe("managed upgrade without an off-site copy (0.62.0)", () => {
     // A warning elsewhere than the backup line, or on a systemd host, offers nothing.
     expect(oneClickVersion(managedRelease({ lines: MANAGED_IDS.map((id) => (id === "custody" ? { ...pass(id), status: "warn" as const } : pass(id))) }))).toBeNull();
     expect(oneClickVersion(ready({ lines: IDS.map((id) => (id === "backup" ? { ...pass(id), status: "warn" as const } : pass(id))) }))).toBeNull();
+  });
+
+  // A read credential is a host upgrade's only: a container whose one
+  // destination is hosted goes without an off-site copy instead.
+  it("asks a container for no read credential, whatever the answer says of it", async () => {
+    const requests: unknown[][] = [];
+    fake.api = {
+      getUpgradeRequest: async () => none,
+      requestUpgrade: async (...args: never[]) => (requests.push(args), state()),
+    };
+    await showTab({ ...managedRelease({ lines: warnLines() }), readCredential: true, readCredentialError: "cannot tell" });
+    expect(all("web-upgrade-read-credential-unknown")).toHaveLength(0);
+    await click("web-upgrade-button");
+    expect(all("web-upgrade-read-credential")).toHaveLength(0);
+    await type("web-upgrade-offsite-confirm", "no off-site copy");
+    expect(confirmButton().props.disabled).toBe(false);
+    await act(async () => confirmButton().props.onClick());
+    await flush();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]![2]).toEqual({ withoutOffsiteBackup: true });
   });
 
   it("warns, gates the passkey step on the typed phrase, and files the request with the flag", async () => {

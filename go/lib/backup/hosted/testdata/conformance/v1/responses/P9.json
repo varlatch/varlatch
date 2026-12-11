@@ -1,0 +1,42 @@
+{
+  "vector": "P9",
+  "title": "Listing",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "two entries, one without reported, last page",
+      "route": "listing",
+      "status": 200,
+      "body": "{\"archives\":[{\"archiveId\":\"0b3a4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d\",\"confirmed\":{\"versionId\":\"v1\",\"size\":24488,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"deliveredAt\":\"{{ts-60}}\",\"retainUntil\":\"{{ts+86400}}\"},\"reported\":{\"createdAt\":\"{{ts-120}}\",\"release\":\"0.54.0\"}},{\"archiveId\":\"1b3a4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d\",\"confirmed\":{\"versionId\":\"v1\",\"size\":24488,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"deliveredAt\":\"{{ts-60}}\",\"retainUntil\":\"{{ts+86400}}\"}}],\"nextCursor\":null}",
+      "outcome": "accepted",
+      "expect": {
+        "count": "2",
+        "reported": "1"
+      }
+    },
+    {
+      "name": "an empty last page",
+      "route": "listing",
+      "status": 200,
+      "body": "{\"archives\":[],\"nextCursor\":null}",
+      "outcome": "accepted",
+      "expect": {
+        "count": "0"
+      }
+    },
+    {
+      "name": "nextCursor missing",
+      "route": "listing",
+      "status": 200,
+      "body": "{\"archives\":[]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "confirmed.versionId null (C9)",
+      "route": "listing",
+      "status": 200,
+      "body": "{\"archives\":[{\"archiveId\":\"0b3a4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d\",\"confirmed\":{\"versionId\":null,\"size\":24488,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"deliveredAt\":\"{{ts-60}}\",\"retainUntil\":\"{{ts+86400}}\"}}],\"nextCursor\":null}",
+      "outcome": "malformed"
+    }
+  ]
+}

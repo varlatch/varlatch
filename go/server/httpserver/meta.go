@@ -99,7 +99,10 @@ var Capabilities = []string{
 // And invitations.groups: an invitation names groups and teams the invitee
 // joins on accepting (schema version 12). And sync.coolify-exposure: a
 // Coolify application Target's runtimeOnly and buildOnly are settable on
-// create and on a destination patch (an older server refuses them).
+// create and on a destination patch (an older server refuses them). And
+// installation.watcher, ADR-0072's: the offline watcher's state, read-only
+// (GET /v1/installation/watcher).
+// And ADR-0075's installation.replication: the host's read-only replica health.
 // And account.notification-url: a person's notification URL, where their
 // machines' remote renewal requests are announced (GET, PUT and DELETE
 // /v1/me/notification-url).
@@ -110,7 +113,7 @@ var Capabilities = []string{
 // may propose an ML-DSA-65 key next to its Ed25519 one (an older server
 // refuses it).
 // The TypeScript server lists none of them.
-var GoCapabilities = []string{"installation.upgrade", "installation.release-check", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65", "account.notification-url", "auth.session", "realtime.sse"}
+var GoCapabilities = []string{"installation.upgrade", "installation.release-check", "installation.watcher", "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65", "account.notification-url", "auth.session", "realtime.sse"}
 
 // SemanticsVersions are the Contract Semantics versions the server
 // evaluates (packages/contract/src/semantics.ts SEMANTICS_VERSIONS).
@@ -148,7 +151,7 @@ func (o *operations) GetMeta(ctx context.Context, _ api.GetMetaRequestObject) (a
 		hidden["auth.device"] = true
 	}
 	caps := slices.DeleteFunc(slices.Clone(Capabilities), func(c string) bool { return hidden[c] })
-	caps = append(caps, "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65")
+	caps = append(caps, "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65")
 	if s.opts.UpgradeRequests != nil && s.opts.UpgradeRequests.Available() {
 		caps = append(caps, "installation.upgrade")
 	}

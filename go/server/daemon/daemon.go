@@ -30,11 +30,13 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
+	"github.com/varlatch/varlatch/go/lib/clouddir"
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/keyenv"
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/storage"
+	"github.com/varlatch/varlatch/go/lib/storage/wal"
 	"github.com/varlatch/varlatch/go/lib/upgradejournal"
 	"github.com/varlatch/varlatch/go/server/audit"
 	"github.com/varlatch/varlatch/go/server/auditexport"
@@ -59,6 +61,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/outbound"
 	"github.com/varlatch/varlatch/go/server/publictls"
 	"github.com/varlatch/varlatch/go/server/realtime"
+	"github.com/varlatch/varlatch/go/server/replication"
 	"github.com/varlatch/varlatch/go/server/security"
 	"github.com/varlatch/varlatch/go/server/servecli"
 	"github.com/varlatch/varlatch/go/server/syncs"
@@ -230,6 +233,9 @@ func serve(opts Options, h *hooks) int {
 		}
 		return fail(ExitFailure, "cannot read the configuration file", "file", opts.ConfigPath, "error", err)
 	}
+	if cfg.CloudError != nil {
+		log.Error("started without the Cloud settings: nothing is sent to the hosted backup service or the watcher they set up; run varlatchd doctor for the repair", "error", cfg.CloudError)
+	}
 	// Mid-upgrade, only the start the upgrade itself makes, held.
 	configDir := filepath.Dir(opts.ConfigPath)
 	upgrading, err := upgradeStart(configDir, buildinfo.Version)
@@ -346,6 +352,27 @@ func serve(opts Options, h *hooks) int {
 			hub.Notify()
 		}
 	})
+	var repUnavail string
+	cloudDir := clouddir.Dir(configDir)
+	repCfg, repCfgExists, repCfgErr := replication.LoadConfig(cloudDir)
+	if repCfgErr != nil {
+		log.Error("replication unavailable: cannot read replication.json", "reason", "replication_unavailable", "error", repCfgErr)
+		repUnavail = "cannot read replication.json: " + repCfgErr.Error()
+	}
+	repEnabled := repCfgErr == nil && repCfgExists && repCfg.Enabled
+	repCol := replication.NewPageCollector(replication.CollectorOptions{})
+	var resumeCursor *wal.Cursor
+	if repEnabled {
+		resumeCursor = replication.LoadResumeCursor(cfg.DataDir)
+	} else {
+		repCol.Disable()
+	}
+	sopts.Capture = &storage.CaptureOptions{
+		Enabled:     repEnabled && repCfg.Capture,
+		Consumer:    repCol,
+		Resume:      resumeCursor,
+		OnResultGen: repCol.HandleResult,
+	}
 	if h.storage != nil {
 		h.storage(&sopts)
 	}
@@ -358,6 +385,7 @@ func serve(opts Options, h *hooks) int {
 			log.Error("closing the database", "error", err)
 		}
 	}()
+	var repSvc *replication.Service
 	// The engine's effective settings, as it read them back from each
 	// connection (ADR-0059 Decision 2): the durability pragmas, the WAL
 	// bound, the batch size and the checkpoint period.
@@ -384,6 +412,19 @@ func serve(opts Options, h *hooks) int {
 	if g, err := backup.ReadGate(cfg.DataDir); err != nil || g != nil && g.Kind == "restore" {
 		log.Warn("a restore has not completed: varlatchd answers 503 MAINTENANCE and leaves the database as it is; run varlatchd admin backup restore again", "file", filepath.Join(cfg.DataDir, backup.GateFile))
 	} else {
+		// No restore is pending, and none runs (this process has the lock):
+		// what a killed one left is a plain copy of a database.
+		if err := backup.RemoveRestoreScratch(cfg.DataDir); err != nil {
+			log.Warn("what an interrupted restore left in the data directory cannot be removed; it may hold a copy of the database: remove it", "dir", cfg.DataDir, "error", err)
+		}
+		if repCfgErr == nil && (repEnabled || hasHostedReplicationDest(cloudDir, cfg)) {
+			var rerr error
+			repSvc, rerr = startReplicationInit(ctx, cloudDir, cfg, store, repCol, log)
+			if rerr != nil {
+				repUnavail = rerr.Error()
+				repSvc = nil
+			}
+		}
 		// In the image, a rollback-safe schema upgrade too (schemastart.go).
 		if err := schemaAtStart(ctx, store, cfg, log); err != nil {
 			return fail(ExitFailure, "the database cannot be used", "file", cfg.DatabasePath(), "error", err)
@@ -515,14 +556,16 @@ func serve(opts Options, h *hooks) int {
 	}
 	capRepair := &capabilities.Repair{}
 	lstate := &launcherState{}
-	env := &hostEnv{cfg: cfg, store: store, rootKEK: rootKEK, rootKeys: rootKeys, kekLoad: kekLoad, relabelled: relabelled, gates: gates, admission: admission, capabilityRepair: capRepair, log: log, tune: h.backups, public: public, launcher: lstate,
-		serving: &atomic.Bool{}, ready: (&backend{store: store, rootKeys: rootKeys}).Ready,
+	env := &hostEnv{configPath: opts.ConfigPath, configDir: filepath.Dir(opts.ConfigPath), cfg: cfg, store: store, rootKEK: rootKEK, rootKeys: rootKeys, kekLoad: kekLoad, relabelled: relabelled, gates: gates, admission: admission, capabilityRepair: capRepair, log: log, tune: h.backups, public: public, launcher: lstate,
+		serving: &atomic.Bool{}, ready: (&backend{store: store, rootKeys: rootKeys}).Ready, staging: newStaging(),
 		// Host commands are served before the hub is made.
 		endStreams: func() {
 			if hub := live.Load(); hub != nil {
 				hub.EndStreams()
 			}
 		}}
+	env.replication = repSvc
+	env.replicationUnavailable = repUnavail
 	env.backups = newBackups(env)
 	// The tailnet listener (step 4.13b), when tailnet = on: its node starts
 	// now and joins its tailnet in the background; the ordinary listener
@@ -546,6 +589,16 @@ func serve(opts Options, h *hooks) int {
 		// A start that fails after this point leaves the tailnet too.
 		defer tn.stop(context.Background())
 	}
+	// The offline watcher's beats (ADR-0072 Decision 6), on their own
+	// goroutine: off unless watcher = on; a missing or bad credential file
+	// stops nothing but the beats. Published before the control socket
+	// serves: a pair's reload then always reaches it.
+	watcherSvc, watcherDone, err := startWatcher(ctx, env, &backend{store: store, rootKeys: rootKeys})
+	if err != nil {
+		return fail(ExitFailure, "watcher", "error", err)
+	}
+	env.watcher = watcherSvc
+	defer func() { cancel(); <-watcherDone }()
 	control, err := listenControl(env, log)
 	if err != nil {
 		return fail(ExitFailure, "cannot open the control socket in the data directory", "socket", ControlSocket, "error", err)
@@ -611,6 +664,17 @@ func serve(opts Options, h *hooks) int {
 		return leave, nil
 	}
 	kekEngine := &kek.Engine{Writer: writer, RootKeys: rootKeys, Admit: kekAdmit, Now: time.Now, Log: log}
+	if repSvc != nil {
+		repSvc.ConfigureHostedShipping(inst.ID, replicaStorageClient)
+		kekEngine.OnBeforeLeaveIdle = repSvc.BreakForKEKRotation
+		kekEngine.OnRotationIdle = repSvc.OnKEKRotationIdle
+		// Replication outlives ctx and the host commands in flight, so the
+		// segment it seals as it stops holds what they and the stop wrote.
+		repCtx, repCancel := context.WithCancel(context.Background())
+		repDone := make(chan struct{})
+		go func() { defer close(repDone); repSvc.Run(repCtx) }()
+		defer func() { cancel(); control.close(); readPath.Settled(); repCancel(); <-repDone }()
+	}
 	if h.kekEngine != nil {
 		h.kekEngine(kekEngine)
 	}
@@ -676,6 +740,19 @@ func serve(opts Options, h *hooks) int {
 		env.backups.Loop(ctx)
 	}()
 	defer func() { cancel(); <-backupDone }()
+	// The hosted deliveries' follow-up (ADR-0040): it does nothing while no
+	// hosted destination is selected.
+	deliveryDone := make(chan struct{})
+	go func() {
+		defer close(deliveryDone)
+		// No command of this varlatchd runs yet: a verify-remote hold left
+		// by a stopped one ends before anything else is decided.
+		if err := env.backups.SweepOperations(ctx); err != nil {
+			log.Warn("backup: the verify-remote holds could not be swept", "error", err)
+		}
+		env.backups.DeliveryLoop(ctx)
+	}()
+	defer func() { cancel(); <-deliveryDone }()
 	// The outbound policy (ADR-0057), from outbound_allow (validated by
 	// config.Parse).
 	allow, err := outbound.ParseAllow(cfg.OutboundAllow)
@@ -829,6 +906,7 @@ func serve(opts Options, h *hooks) int {
 			DataDir: cfg.DataDir, ConfigDir: configDir, Version: buildinfo.Version, Writer: writer, Approvals: approvals,
 			Installation: (&backend{store: store, rootKEK: rootKEK, rootKeys: rootKeys}).InstallationID, Preflight: preflightOf(env, configDir, buildinfo.Version),
 			Announce: hub.Announce, Now: time.Now, Log: log,
+			Hosted: env.backups, Staging: env.staging,
 		}
 	} else {
 		onDeny := func() { env.outboundGitHubDenied.Store(true) }
@@ -919,6 +997,8 @@ func serve(opts Options, h *hooks) int {
 		Held:            admission.Held,
 		Capabilities:    capRepair,
 		Backups:         env.backups,
+		Replication:     func() *replication.Status { return replicationStatus(env) },
+		Watcher:         func() ([]byte, error) { return watcherAnswer(cfg, watcherSvc.Status()) },
 		Log:             log,
 	}
 	if public != nil {

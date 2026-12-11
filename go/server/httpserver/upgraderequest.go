@@ -88,6 +88,13 @@ func (o *operations) RequestInstallationUpgrade(ctx context.Context, req api.Req
 			return nil, domainerr.New("PERMISSION_DENIED", containerUpgradeOwnerRefusal)
 		}
 	}
+	// The Origin check where a read credential is or may be at stake: one
+	// sent, or a hosted-only installation (or one that cannot tell).
+	if o.s.opts.UpgradeRequests.OriginChecked(credentialSent(ctx, req.Body)) {
+		if err := o.upgradeOrigin(ctx); err != nil {
+			return nil, err
+		}
+	}
 	approvalID, err := approvalHeader(req.Params.VarlatchApproval)
 	if err != nil {
 		return nil, err
@@ -112,7 +119,12 @@ func (o *operations) RequestInstallationUpgrade(ctx context.Context, req api.Req
 	if kind == upgraderequest.KindRollback && p.Credential.Kind != auth.KindCLI {
 		return nil, domainerr.New("PERMISSION_DENIED", rollbackCLIRefusal)
 	}
-	opts := upgraderequests.RequestOptions{WithoutOffsiteBackup: req.Body.WithoutOffsiteBackup != nil && *req.Body.WithoutOffsiteBackup}
+	// The read credential, when there is one, goes to the service, which
+	// clears its bytes whatever happens; it is never in an answer.
+	opts := upgraderequests.RequestOptions{
+		WithoutOffsiteBackup: req.Body.WithoutOffsiteBackup != nil && *req.Body.WithoutOffsiteBackup,
+		Credential:           suppliedOf(ctx, req.Body),
+	}
 	st, err := o.s.opts.UpgradeRequests.RequestWithOptions(ctx, auth.RequesterOf(p), kind, version, req.Body.RequestId, approvalID, opts)
 	if err != nil {
 		return nil, err

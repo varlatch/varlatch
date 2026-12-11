@@ -422,6 +422,7 @@ func (db *DB) runBatch(batch []*job) {
 		}
 	}
 	commitStart := time.Now()
+	walSeqBefore := ws.walCommitSeq.Load()
 	if fatal == nil && !lost("commit") {
 		if _, err := db.wconn.ExecContext(db.ws.stmt, "COMMIT"); err != nil {
 			fail("commit", err)
@@ -429,6 +430,10 @@ func (db *DB) runBatch(batch []*job) {
 	}
 	ws.batchActive.Store(false)
 	commit := time.Since(commitStart)
+	var walEndFrame int64
+	if fatal == nil && ws.walCommitSeq.Load() != walSeqBefore {
+		walEndFrame = ws.walEndFrame.Load()
+	}
 
 	if fatal != nil {
 		db.dropWriter()
@@ -444,6 +449,15 @@ func (db *DB) runBatch(batch []*job) {
 		return
 	}
 	crashPoint(db, "committed")
+	if db.testHookBeforeCommitCapture != nil {
+		db.testHookBeforeCommitCapture()
+	}
+	if db.capture != nil {
+		if capDur, ran := db.capture.OnCommitted(db.wconn, walEndFrame); ran {
+			db.m.observeCapture(capDur)
+			crashPoint(db, "captured")
+		}
+	}
 	if db.opts.OnCommit != nil {
 		db.opts.OnCommit()
 	}
@@ -456,7 +470,9 @@ func (db *DB) runBatch(batch []*job) {
 			}
 		}
 	}
-	db.m.batch(len(batch), ownErrors, false, time.Since(t0), commit)
+	batchDur := time.Since(t0)
+	db.m.observeBatch(batchDur)
+	db.m.batch(len(batch), ownErrors, false, batchDur, commit)
 	wal := db.walWritten()
 	for i, j := range batch {
 		if ran[i] {

@@ -11,7 +11,7 @@ import React, {
 import { useQueryClient } from "@tanstack/react-query";
 import { createAuthClient } from "better-auth/client";
 import { passkeyClient } from "@better-auth/passkey/client";
-import { VarlatchClient, type Approval } from "@varlatch/sdk";
+import { VarlatchClient, isSendOnce, type Approval } from "@varlatch/sdk";
 import { backend } from "./backend";
 import { SESSION_SCOPE, ViewApiContext, viewFetch, type ViewScope } from "./orgView";
 import * as varlatchd from "./varlatchdSession";
@@ -293,7 +293,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [adopt]);
 
-  /** Fetch with bearer injection and one silent re-exchange on 401. */
+  /**
+   * Fetch with bearer injection and one silent re-exchange on 401. A request
+   * marked SEND_ONCE (one that carries a pasted read credential) is never
+   * sent again: its 401 goes back to the caller as it is.
+   */
   const sessionFetch = useCallback<typeof fetch>(
     async (input, init) => {
       const started = generation.current;
@@ -310,7 +314,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         });
       let res = await doFetch();
       assertCurrent();
-      if (res.status === 401) {
+      if (res.status === 401 && !isSendOnce(init)) {
         const pending = refreshing.current ??= exchange();
         pending
           .finally(() => {

@@ -1,0 +1,516 @@
+{
+  "vector": "WE1",
+  "title": "watch error codes",
+  "source": "ADR-0072 Decision 1",
+  "note": "For varlatchd's watcher client. The service's own tests hold its errors to the same table.",
+  "cases": [
+    {
+      "name": "AUTHENTICATION_REQUIRED on watch-meta, not listed",
+      "route": "watch-meta",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"AUTHENTICATION_REQUIRED\",\"message\":\"AUTHENTICATION_REQUIRED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "AUTHENTICATION_REQUIRED on watch-redemption, not listed",
+      "route": "watch-redemption",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"AUTHENTICATION_REQUIRED\",\"message\":\"AUTHENTICATION_REQUIRED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "AUTHENTICATION_REQUIRED on watch-beat",
+      "route": "watch-beat",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"AUTHENTICATION_REQUIRED\",\"message\":\"AUTHENTICATION_REQUIRED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error AUTHENTICATION_REQUIRED"
+    },
+    {
+      "name": "AUTHENTICATION_REQUIRED with 500",
+      "route": "watch-beat",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"AUTHENTICATION_REQUIRED\",\"message\":\"AUTHENTICATION_REQUIRED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "INVALID_CREDENTIAL on watch-meta, not listed",
+      "route": "watch-meta",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"INVALID_CREDENTIAL\",\"message\":\"INVALID_CREDENTIAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "INVALID_CREDENTIAL on watch-redemption, not listed",
+      "route": "watch-redemption",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"INVALID_CREDENTIAL\",\"message\":\"INVALID_CREDENTIAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "INVALID_CREDENTIAL on watch-beat",
+      "route": "watch-beat",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"INVALID_CREDENTIAL\",\"message\":\"INVALID_CREDENTIAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INVALID_CREDENTIAL"
+    },
+    {
+      "name": "INVALID_CREDENTIAL with 500",
+      "route": "watch-beat",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"INVALID_CREDENTIAL\",\"message\":\"INVALID_CREDENTIAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "CREDENTIAL_REVOKED on watch-meta, not listed",
+      "route": "watch-meta",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"CREDENTIAL_REVOKED\",\"message\":\"CREDENTIAL_REVOKED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "CREDENTIAL_REVOKED on watch-redemption, not listed",
+      "route": "watch-redemption",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"CREDENTIAL_REVOKED\",\"message\":\"CREDENTIAL_REVOKED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "CREDENTIAL_REVOKED on watch-beat",
+      "route": "watch-beat",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"CREDENTIAL_REVOKED\",\"message\":\"CREDENTIAL_REVOKED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error CREDENTIAL_REVOKED"
+    },
+    {
+      "name": "CREDENTIAL_REVOKED with 500",
+      "route": "watch-beat",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"CREDENTIAL_REVOKED\",\"message\":\"CREDENTIAL_REVOKED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "REPAIR_NEEDED on watch-meta, not listed",
+      "route": "watch-meta",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"REPAIR_NEEDED\",\"message\":\"REPAIR_NEEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "REPAIR_NEEDED on watch-redemption, not listed",
+      "route": "watch-redemption",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"REPAIR_NEEDED\",\"message\":\"REPAIR_NEEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "REPAIR_NEEDED on watch-beat",
+      "route": "watch-beat",
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"REPAIR_NEEDED\",\"message\":\"REPAIR_NEEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error REPAIR_NEEDED"
+    },
+    {
+      "name": "REPAIR_NEEDED with 500",
+      "route": "watch-beat",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"REPAIR_NEEDED\",\"message\":\"REPAIR_NEEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_INVALID on watch-meta, not listed",
+      "route": "watch-meta",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"PAIRING_INVALID\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_INVALID on watch-redemption",
+      "route": "watch-redemption",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"PAIRING_INVALID\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error PAIRING_INVALID"
+    },
+    {
+      "name": "PAIRING_INVALID on watch-beat, not listed",
+      "route": "watch-beat",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"PAIRING_INVALID\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_INVALID with 500",
+      "route": "watch-redemption",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"PAIRING_INVALID\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_SUPERSEDED on watch-meta, not listed",
+      "route": "watch-meta",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_SUPERSEDED\",\"message\":\"PAIRING_SUPERSEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_SUPERSEDED on watch-redemption",
+      "route": "watch-redemption",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_SUPERSEDED\",\"message\":\"PAIRING_SUPERSEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error PAIRING_SUPERSEDED"
+    },
+    {
+      "name": "PAIRING_SUPERSEDED on watch-beat, not listed",
+      "route": "watch-beat",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_SUPERSEDED\",\"message\":\"PAIRING_SUPERSEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_SUPERSEDED with 500",
+      "route": "watch-redemption",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"PAIRING_SUPERSEDED\",\"message\":\"PAIRING_SUPERSEDED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_STALE_ATTEMPT on watch-meta, not listed",
+      "route": "watch-meta",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_STALE_ATTEMPT\",\"message\":\"PAIRING_STALE_ATTEMPT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_STALE_ATTEMPT on watch-redemption",
+      "route": "watch-redemption",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_STALE_ATTEMPT\",\"message\":\"PAIRING_STALE_ATTEMPT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error PAIRING_STALE_ATTEMPT"
+    },
+    {
+      "name": "PAIRING_STALE_ATTEMPT on watch-beat, not listed",
+      "route": "watch-beat",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"PAIRING_STALE_ATTEMPT\",\"message\":\"PAIRING_STALE_ATTEMPT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "PAIRING_STALE_ATTEMPT with 500",
+      "route": "watch-redemption",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"PAIRING_STALE_ATTEMPT\",\"message\":\"PAIRING_STALE_ATTEMPT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "NOT_ENTITLED on watch-meta, not listed",
+      "route": "watch-meta",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "NOT_ENTITLED on watch-redemption",
+      "route": "watch-redemption",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error NOT_ENTITLED"
+    },
+    {
+      "name": "NOT_ENTITLED on watch-beat, not listed",
+      "route": "watch-beat",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "NOT_ENTITLED with 500",
+      "route": "watch-redemption",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "VALIDATION_FAILED on watch-meta",
+      "route": "watch-meta",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"VALIDATION_FAILED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error VALIDATION_FAILED"
+    },
+    {
+      "name": "VALIDATION_FAILED on watch-redemption",
+      "route": "watch-redemption",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"VALIDATION_FAILED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error VALIDATION_FAILED"
+    },
+    {
+      "name": "VALIDATION_FAILED on watch-beat",
+      "route": "watch-beat",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"VALIDATION_FAILED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error VALIDATION_FAILED"
+    },
+    {
+      "name": "VALIDATION_FAILED with 500",
+      "route": "watch-meta",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"VALIDATION_FAILED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "INSTALLATION_MISMATCH on watch-meta, not listed",
+      "route": "watch-meta",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"INSTALLATION_MISMATCH\",\"message\":\"INSTALLATION_MISMATCH\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "INSTALLATION_MISMATCH on watch-redemption, not listed",
+      "route": "watch-redemption",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"INSTALLATION_MISMATCH\",\"message\":\"INSTALLATION_MISMATCH\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "INSTALLATION_MISMATCH on watch-beat",
+      "route": "watch-beat",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"INSTALLATION_MISMATCH\",\"message\":\"INSTALLATION_MISMATCH\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INSTALLATION_MISMATCH"
+    },
+    {
+      "name": "INSTALLATION_MISMATCH with 500",
+      "route": "watch-beat",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"INSTALLATION_MISMATCH\",\"message\":\"INSTALLATION_MISMATCH\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "RATE_LIMITED on watch-meta, not listed",
+      "route": "watch-meta",
+      "status": 429,
+      "headers": {
+        "Retry-After": "300"
+      },
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"RATE_LIMITED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "RATE_LIMITED on watch-redemption",
+      "route": "watch-redemption",
+      "status": 429,
+      "headers": {
+        "Retry-After": "300"
+      },
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"RATE_LIMITED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "RATE_LIMITED on watch-beat",
+      "route": "watch-beat",
+      "status": 429,
+      "headers": {
+        "Retry-After": "300"
+      },
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"RATE_LIMITED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error RATE_LIMITED"
+    },
+    {
+      "name": "RATE_LIMITED with 500",
+      "route": "watch-redemption",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"RATE_LIMITED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "MAINTENANCE on watch-meta",
+      "route": "watch-meta",
+      "status": 503,
+      "headers": {
+        "Retry-After": "300"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"MAINTENANCE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE"
+    },
+    {
+      "name": "MAINTENANCE on watch-redemption",
+      "route": "watch-redemption",
+      "status": 503,
+      "headers": {
+        "Retry-After": "300"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"MAINTENANCE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE"
+    },
+    {
+      "name": "MAINTENANCE on watch-beat",
+      "route": "watch-beat",
+      "status": 503,
+      "headers": {
+        "Retry-After": "300"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"MAINTENANCE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE"
+    },
+    {
+      "name": "MAINTENANCE with 500",
+      "route": "watch-meta",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"MAINTENANCE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "INTERNAL on watch-meta",
+      "route": "watch-meta",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"INTERNAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INTERNAL"
+    },
+    {
+      "name": "INTERNAL on watch-redemption",
+      "route": "watch-redemption",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"INTERNAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INTERNAL"
+    },
+    {
+      "name": "INTERNAL on watch-beat",
+      "route": "watch-beat",
+      "status": 500,
+      "body": "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"INTERNAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error INTERNAL"
+    },
+    {
+      "name": "INTERNAL with 503",
+      "route": "watch-meta",
+      "status": 503,
+      "body": "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"INTERNAL\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "backup code SIZE_OUT_OF_RANGE on watch-meta",
+      "route": "watch-meta",
+      "status": 413,
+      "body": "{\"error\":{\"code\":\"SIZE_OUT_OF_RANGE\",\"message\":\"SIZE_OUT_OF_RANGE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "backup code SIZE_OUT_OF_RANGE on watch-redemption",
+      "route": "watch-redemption",
+      "status": 413,
+      "body": "{\"error\":{\"code\":\"SIZE_OUT_OF_RANGE\",\"message\":\"SIZE_OUT_OF_RANGE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "backup code SIZE_OUT_OF_RANGE on watch-beat",
+      "route": "watch-beat",
+      "status": 413,
+      "body": "{\"error\":{\"code\":\"SIZE_OUT_OF_RANGE\",\"message\":\"SIZE_OUT_OF_RANGE\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "backup code ARCHIVE_CONFLICT on watch-meta",
+      "route": "watch-meta",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_CONFLICT\",\"message\":\"ARCHIVE_CONFLICT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "backup code ARCHIVE_CONFLICT on watch-redemption",
+      "route": "watch-redemption",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_CONFLICT\",\"message\":\"ARCHIVE_CONFLICT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "backup code ARCHIVE_CONFLICT on watch-beat",
+      "route": "watch-beat",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_CONFLICT\",\"message\":\"ARCHIVE_CONFLICT\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "backup code ANNOUNCE_FENCED on watch-meta",
+      "route": "watch-meta",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ANNOUNCE_FENCED\",\"message\":\"ANNOUNCE_FENCED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "backup code ANNOUNCE_FENCED on watch-redemption",
+      "route": "watch-redemption",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ANNOUNCE_FENCED\",\"message\":\"ANNOUNCE_FENCED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "backup code ANNOUNCE_FENCED on watch-beat",
+      "route": "watch-beat",
+      "status": 409,
+      "body": "{\"error\":{\"code\":\"ANNOUNCE_FENCED\",\"message\":\"ANNOUNCE_FENCED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "backup code ARCHIVE_UNKNOWN on watch-meta",
+      "route": "watch-meta",
+      "status": 404,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_UNKNOWN\",\"message\":\"ARCHIVE_UNKNOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "backup code ARCHIVE_UNKNOWN on watch-redemption",
+      "route": "watch-redemption",
+      "status": 404,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_UNKNOWN\",\"message\":\"ARCHIVE_UNKNOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "backup code ARCHIVE_UNKNOWN on watch-beat",
+      "route": "watch-beat",
+      "status": 404,
+      "body": "{\"error\":{\"code\":\"ARCHIVE_UNKNOWN\",\"message\":\"ARCHIVE_UNKNOWN\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "redemption NOT_ENTITLED, reason not_entitled",
+      "route": "watch-redemption",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\",\"details\":{\"reason\":\"not_entitled\"}}}",
+      "outcome": "error NOT_ENTITLED"
+    },
+    {
+      "name": "redemption NOT_ENTITLED, reason watcher_disabled",
+      "route": "watch-redemption",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\",\"details\":{\"reason\":\"watcher_disabled\"}}}",
+      "outcome": "error NOT_ENTITLED"
+    },
+    {
+      "name": "redemption NOT_ENTITLED, reason no_verified_contact",
+      "route": "watch-redemption",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\",\"details\":{\"reason\":\"no_verified_contact\"}}}",
+      "outcome": "error NOT_ENTITLED"
+    },
+    {
+      "name": "redemption NOT_ENTITLED, reason server_limit",
+      "route": "watch-redemption",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\",\"details\":{\"reason\":\"server_limit\"}}}",
+      "outcome": "error NOT_ENTITLED"
+    },
+    {
+      "name": "redemption NOT_ENTITLED, reason capacity",
+      "route": "watch-redemption",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"NOT_ENTITLED\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\",\"details\":{\"reason\":\"capacity\"}}}",
+      "outcome": "error NOT_ENTITLED"
+    },
+    {
+      "name": "redemption PAIRING_INVALID for an unbound code: needs a bound code",
+      "route": "watch-redemption",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":\"PAIRING_INVALID\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\",\"details\":{\"reason\":\"needs_bound_code\"}}}",
+      "outcome": "error PAIRING_INVALID"
+    }
+  ]
+}

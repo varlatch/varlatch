@@ -166,6 +166,21 @@ func (w *containerWorld) events(typ string) int {
 	return w.e.count(`SELECT count(*) FROM audit_events WHERE event_type = ?`, typ)
 }
 
+// A container upgrade takes no read credential (a hosted-only host
+// installation's): one sent is refused before anything else, and cleared.
+func TestContainerRequestRefusesAReadCredential(t *testing.T) {
+	w := newContainerWorld(t)
+	secret := []byte("not-a-credential")
+	_, err := w.svc.RequestWithOptions(w.e.ctx, w.req(), upgraderequest.KindUpgrade, "0.52.0", requestID("a"), "",
+		upgraderequests.RequestOptions{Credential: &upgraderequests.Supplied{Kind: upgraderequests.KindToken, Secret: secret}})
+	if err == nil || !strings.Contains(err.Error(), "needs no read credential") {
+		t.Fatalf("a read credential for a container: %v", err)
+	}
+	if strings.Trim(string(secret), "\x00") != "" {
+		t.Fatalf("the credential was not cleared: %q", secret)
+	}
+}
+
 func TestContainerRequestLifecycleOneAtATimeExpiryAndCancel(t *testing.T) {
 	w := newContainerWorld(t)
 

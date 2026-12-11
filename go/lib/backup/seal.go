@@ -53,6 +53,7 @@ import (
 
 	"golang.org/x/crypto/scrypt"
 
+	"github.com/varlatch/varlatch/go/lib/internal/gcm"
 	"github.com/varlatch/varlatch/go/lib/preread"
 )
 
@@ -63,6 +64,7 @@ const (
 	nonceAt      = 24
 	headerBytes  = 36
 	header2Bytes = 40
+	gcmTagSize   = gcm.TagSize
 	// MaxBytes bounds an archive's plaintext (packages/backup MAX_BYTES).
 	MaxBytes = 60 << 30
 	// maxGrowth is more than compressing MaxBytes that do not compress
@@ -134,6 +136,16 @@ func (b BEK) derive(salt []byte) ([]byte, error) {
 	}
 	derivations.Add(1)
 	return scrypt.Key(b.material, salt, 32768, 8, 1, 32)
+}
+
+// DeriveScrypt derives a 32-byte key from b and a 16-byte salt using the
+// archive scrypt parameters (N = 32768, r = 8, p = 1), counting toward
+// Derivations. The caller owns the returned slice and should clear it when done.
+func (b BEK) DeriveScrypt(salt []byte) ([]byte, error) {
+	if len(salt) != 16 {
+		return nil, &Error{"Salt must be 16 bytes"}
+	}
+	return b.derive(salt)
 }
 
 // KeyCache holds the key derived for one archive's salt and one BEK, so a
@@ -318,7 +330,7 @@ func Seal(output string, manifest []byte, components []string, bek BEK, o SealOp
 	if err != nil {
 		return err
 	}
-	s, err := newGCMStream(key, header[nonceAt:headerBytes], header, false)
+	s, err := gcm.New(key, header[nonceAt:headerBytes], header, false)
 	clear(key)
 	if err != nil {
 		return err
@@ -383,7 +395,7 @@ func Seal(output string, manifest []byte, components []string, bek BEK, o SealOp
 	if err := finish(); err != nil {
 		return err
 	}
-	tag := s.tag()
+	tag := s.Tag()
 	if _, err := out.Write(tag[:]); err != nil {
 		return err
 	}
@@ -411,7 +423,7 @@ var testHooks struct {
 // encrypter encrypts what is written to it onto w, and hashes the
 // ciphertext.
 type encrypter struct {
-	s   *gcmStream
+	s   *gcm.Stream
 	w   io.Writer
 	buf []byte
 }
@@ -423,7 +435,7 @@ func (e *encrypter) Write(p []byte) (int, error) {
 			e.buf = make([]byte, 1<<17)
 		}
 		k := min(len(e.buf), len(p)-n)
-		if err := e.s.xor(e.buf[:k], p[n:n+k]); err != nil {
+		if err := e.s.XOR(e.buf[:k], p[n:n+k]); err != nil {
 			return n, err
 		}
 		if _, err := e.w.Write(e.buf[:k]); err != nil {
@@ -530,7 +542,7 @@ func OpenWith(path string, bek BEK, scratch string, o OpenOptions) (_ *Opened, e
 	if err != nil {
 		return nil, err
 	}
-	s, err := newGCMStream(key, header[nonceAt:headerBytes], header, true)
+	s, err := gcm.New(key, header[nonceAt:headerBytes], header, true)
 	clear(key)
 	if err != nil {
 		return nil, err
@@ -567,7 +579,7 @@ func OpenWith(path string, bek BEK, scratch string, o OpenOptions) (_ *Opened, e
 	for {
 		n, rerr := body.Read(buf)
 		if n > 0 {
-			if err := s.xor(buf[:n], buf[:n]); err != nil {
+			if err := s.XOR(buf[:n], buf[:n]); err != nil {
 				return nil, ErrIntegrity
 			}
 			if _, err := plain.Write(buf[:n]); err != nil {
@@ -584,7 +596,7 @@ func OpenWith(path string, bek BEK, scratch string, o OpenOptions) (_ *Opened, e
 			return nil, rerr
 		}
 	}
-	if !s.verify(tag) {
+	if !s.Verify(tag) {
 		return nil, ErrIntegrity
 	}
 	head := make([]byte, 4)

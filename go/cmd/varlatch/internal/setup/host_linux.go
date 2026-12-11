@@ -5,6 +5,7 @@
 package setup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -258,6 +259,20 @@ func (h SystemHost) Admin(ctx context.Context, args ...string) ([]byte, error) {
 	if err != nil {
 		clear(out)
 		return nil, fmt.Errorf("setup: varlatchd admin %s: %v %s", args[0], err, oneLine(string(said)))
+	}
+	return out, nil
+}
+
+// AdminIO is Admin with stdin as the command's standard input (pair's
+// Pairing Code), and what it printed kept when it fails (a run whose
+// hosted delivery is still pending).
+func (h SystemHost) AdminIO(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, h.Varlatchd, append(append([]string{"admin"}, args...), "--config", ConfigFile)...)
+	cmd.Env = append(append([]string{}, h.Env...), "CREDENTIALS_DIRECTORY="+filepath.Dir(RootKEK))
+	cmd.Stdin = bytes.NewReader(stdin)
+	out, said, err := runChild(cmd)
+	if err != nil {
+		return out, fmt.Errorf("setup: varlatchd admin %s: %v %s", strings.Join(args[:min(2, len(args))], " "), err, oneLine(string(said)))
 	}
 	return out, nil
 }

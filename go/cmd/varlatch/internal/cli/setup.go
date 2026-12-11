@@ -11,10 +11,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/setup"
+	"github.com/varlatch/varlatch/go/lib/backup"
+	"github.com/varlatch/varlatch/go/lib/backup/hosted"
+	"github.com/varlatch/varlatch/go/lib/replica"
 )
 
 // `varlatch setup` (internal docs/design/go-step6.md, decision 7, slice
@@ -37,10 +41,15 @@ const setupUsage = `Usage:
                       [--acme-email <address>] [--acme-ca <url>] [--acme-ca-root <file>]
                       [--tailnet-hostname <name>] [--tailnet-tags <tags>] [--tailnet-port <port>]
                       [--tailnet-auth-key-file <file>] [--tailnet-https-port <port>]
-                      [--backups host|bucket] [--backup-destinations-file <file>] [--backup-destination <name>]
+                      [--backups host|bucket|hosted|bucket,hosted] [--backup-destinations-file <file>] [--backup-destination <name>]
+                      [--pairing-code-file <file>] [--hosted-endpoint <https origin>] [--archive-store <origin>,<region>,<bucket>]
                       [--root-kek-out <file> --backup-key-out <file>] [--accept-slow-disk] [--accept-existing-user]
                       [--admin-link-out <file>] [--admin-wait <duration>] [--attest]
   sudo varlatch setup --restore <archive> --root-kek-file <file> --backup-key-file <file> [the flags above]
+  sudo varlatch setup --restore-latest --download-token-file <file> --root-kek-file <file> --backup-key-file <file>
+                       [--endpoint <https origin>] [--from replica|archive] [--chain <id> | --at <chain>:<sequence>]
+  sudo varlatch setup --restore-latest --read-key-file <file> --archive-store <origin>,<region>,<bucket>
+                       --root-kek-file <file> --backup-key-file <file> [--from replica|archive] [--chain <id> | --at <chain>:<sequence>]
                       [--tailscale-oauth-client-file <file> | --tailnet-control-url <https://IP[:port]> --headscale-api-key-file <file>]
                (a Go installation on this host: the varlatch user, /etc/varlatch/varlatchd.conf, the Root KEK and
                 the backup key (root, 0600), the data directory after an fsync probe of its disk, and the varlatchd
@@ -70,12 +79,16 @@ type setupArgs struct {
 	adminWait              time.Duration
 	attest                 bool
 	restore, kekIn, bekIn  string
+	hostedRestore          *setup.HostedRestore
 }
 
 // parseSetupArgs reads setup's command line and the answers file it names.
 func parseSetupArgs(argv []string) (setupArgs, error) {
 	p := setupArgs{adminWait: 15 * time.Minute}
 	var answersFile string
+	var latest bool
+	var remote setup.HostedRestore
+	var at string
 	usage := func(msg string) error { return UsageErrorWithUsage("varlatch setup: "+msg, "\n"+setupUsage) }
 	for i := 0; i < len(argv); i++ {
 		// --name=value is --name value, split at the first "=", as the
@@ -126,6 +139,39 @@ func parseSetupArgs(argv []string) (setupArgs, error) {
 			p.acceptSlow = true
 		case a == "--accept-existing-user":
 			p.acceptUser = true
+		case a == "--restore-latest":
+			if hasValue {
+				return p, usage(a + " takes no value")
+			}
+			latest = true
+		case a == "--download-token-file" || a == "--read-key-file" || a == "--endpoint" || a == "--storage-allow" || a == "--from" || a == "--chain" || a == "--at":
+			v, err := value()
+			if err != nil {
+				return p, err
+			}
+			switch a {
+			case "--download-token-file":
+				remote.TokenFile = v
+			case "--read-key-file":
+				remote.ReadKeyFile = v
+			case "--endpoint":
+				origin, err := backup.HTTPSOrigin(v)
+				if err != nil {
+					return p, usage("--endpoint needs an HTTPS origin")
+				}
+				remote.Endpoint = origin
+			case "--storage-allow":
+				if _, err := hosted.ParseAllowPrefixes(v); err != nil {
+					return p, usage(err.Error())
+				}
+				remote.StorageAllow = v
+			case "--from":
+				remote.From = v
+			case "--chain":
+				remote.Chain = v
+			case "--at":
+				at = v
+			}
 		case a == "--restore" || a == "--root-kek-file" || a == "--backup-key-file":
 			v, err := value()
 			if err != nil {
@@ -179,12 +225,46 @@ func parseSetupArgs(argv []string) (setupArgs, error) {
 	if (p.kekOut == "") != (p.bekOut == "") {
 		return p, usage("--root-kek-out and --backup-key-out go together")
 	}
+	if latest {
+		if p.restore != "" || (remote.TokenFile == "") == (remote.ReadKeyFile == "") {
+			return p, usage("--restore-latest needs one credential file (--download-token-file or --read-key-file) and cannot be combined with --restore")
+		}
+		if remote.ReadKeyFile != "" {
+			if remote.Endpoint != "" || p.given.ArchiveStore == "" {
+				return p, usage("--read-key-file needs --archive-store <origin>,<region>,<bucket> for a direct storage restore")
+			}
+			if _, err := parseRecover("list", []string{"--read-key-file", remote.ReadKeyFile, "--archive-store", p.given.ArchiveStore}); err != nil {
+				return p, usage(err.Error())
+			}
+			remote.ArchiveStore, p.given.ArchiveStore = p.given.ArchiveStore, ""
+		}
+		if remote.From != "" && remote.From != "replica" && remote.From != "archive" {
+			return p, usage("--from must be replica or archive")
+		}
+		if at != "" {
+			chain, seq, ok := strings.Cut(at, ":")
+			if _, err := strconv.ParseUint(seq, 10, 64); !ok || err != nil || remote.Chain != "" {
+				return p, usage("--at needs <chain>:<sequence> and cannot be combined with --chain")
+			}
+			remote.Chain, remote.Sequence = chain, seq
+		}
+		if at != "" || remote.Chain != "" {
+			chain, err := replica.ParseChainID(remote.Chain)
+			if err != nil || chain.IsZero() || remote.From == "archive" {
+				return p, usage("select a valid replica chain with --chain or --at, and omit --from archive")
+			}
+		}
+		p.hostedRestore = &remote
+	} else if remote != (setup.HostedRestore{}) || at != "" {
+		return p, usage("hosted options require --restore-latest")
+	}
+	restoring := p.restore != "" || latest
 	switch {
-	case p.restore == "" && (p.kekIn != "" || p.bekIn != ""):
+	case !restoring && (p.kekIn != "" || p.bekIn != ""):
 		return p, usage("--root-kek-file and --backup-key-file are a restore's keys: give them with --restore <archive>")
-	case p.restore != "" && (p.kekIn == "" || p.bekIn == ""):
+	case restoring && (p.kekIn == "" || p.bekIn == ""):
 		return p, usage("--restore needs your two keys: --root-kek-file <file> --backup-key-file <file>")
-	case p.restore != "" && p.kekOut != "":
+	case restoring && p.kekOut != "":
 		return p, usage("--restore installs the keys you give: it writes no copies (--root-kek-out, --backup-key-out)")
 	}
 	return p, nil
@@ -210,7 +290,7 @@ func setupCommand(r *Run) (bool, error) {
 		Host:  setup.SystemHost{Varlatchd: varlatchd, Env: varlatchdEnviron(r)},
 		Given: args.given, RootKEKOut: args.kekOut, BackupKeyOut: args.bekOut, AcceptSlowDisk: args.acceptSlow, AcceptExistingUser: args.acceptUser,
 		AdminLinkOut: args.linkOut, AdminWait: args.adminWait, Attest: args.attest,
-		Restore: args.restore, RootKEKIn: args.kekIn, BackupKeyIn: args.bekIn,
+		Restore: args.restore, HostedRestore: args.hostedRestore, RootKEKIn: args.kekIn, BackupKeyIn: args.bekIn,
 		Doctor:    func(context.Context) (bool, error) { return r.setupDoctor() },
 		Say:       func(line string) error { return r.out(line + "\n") },
 		StopAfter: r.Getenv("VARLATCH_SETUP_STOP_AFTER"),

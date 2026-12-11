@@ -305,7 +305,7 @@ func TestKekRotateImageBeginRefusesAbortedKey(t *testing.T) {
 	if code := runKekRotateAbort(cfg, in.conf, nil, &out, &errBuf); code != ExitOK {
 		t.Fatalf("image abort = %d err=%q", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), nextPath+" holds the aborted Root KEK version 2") || !strings.Contains(out.String(), "  "+promoteImageRef+" admin kek promote --abort --next-fingerprint "+nextFingerprint(installationID(t, cfg), mustRead(t, nextPath))) {
+	if !strings.Contains(out.String(), nextPath+" holds the aborted Root KEK version 2") || !strings.Contains(out.String(), "  "+promoteImageRef+" admin kek promote --abort --next-fingerprint "+nextFingerprint(testInstallationID(t, cfg), mustRead(t, nextPath))) {
 		t.Fatalf("image abort output = %q, want it to name the aborted key and print `admin kek promote --abort`", out.String())
 	}
 

@@ -269,6 +269,33 @@ func (h *rootHost) archive(out string) string {
 
 // A link where a command writes, in the directory its owner may write,
 // leads root nowhere: the command replaces it, or refuses.
+func TestAdminAsRootKeepsReplicaSource(t *testing.T) {
+	h := newRootHost(t)
+	dir := filepath.Join(h.private, "chain")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	object := filepath.Join(dir, "b.vltrep")
+	if err := os.WriteFile(object, []byte("truncated"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"backup", "restore", "--replica-dir", dir, "--chain", strings.Repeat("1", 32), "--seq", "0"}
+	out, status := h.admin(args...)
+	if status != ExitFailure || strings.Contains(out, "permission denied") || !strings.Contains(out, "replica:") {
+		t.Fatalf("the service owner did not inspect the root-only object: %d %s", status, out)
+	}
+	if err := os.Rename(object, object+".fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(object+".fixture", object); err != nil {
+		t.Fatal(err)
+	}
+	out, status = h.admin(args...)
+	if status != ExitFailure || !strings.Contains(out, "too many levels of symbolic links") {
+		t.Fatalf("root followed a link in the replica directory: %d %s", status, out)
+	}
+}
+
 func TestAdminAsRootFollowsNoLink(t *testing.T) {
 	h := newRootHost(t)
 	if out, status := h.admin("bootstrap"); status != ExitOK {

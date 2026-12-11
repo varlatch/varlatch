@@ -439,6 +439,31 @@ For a key that may also read, add `ObjectStorageObjectsRead` and
 `s3:GetObject`. Object lock in compliance mode (it requires versioning)
 prevents overwrites.
 
+### Pairing and unpairing a hosted destination
+
+`sudo varlatchd admin backup pair` and `sudo varlatchd admin backup unpair`
+rewrite the destinations file, write the Delivery Credential file beside it
+and may change `varlatchd.conf`. They refuse any of those files, or their
+directories, when a user other than root (or the user running them) could
+write it. They do not guard against root itself:
+
+> Do not let configuration management replace the destinations file,
+> `varlatchd.conf` or their directories while pair or unpair runs.
+
+In a managed container, see [Set up in a container](hosted-backup.md#set-up-in-a-container).
+
+Run pair or unpair between configuration-management runs. If one does replace
+a file or directory meanwhile, pair or unpair usually notices and stops
+before writing that file. Stopping can still leave earlier steps done: once
+the Pairing Code is redeemed, the Delivery Credential file and pair's pending
+record stay, and running pair again (with the same code) resumes from them.
+An unpair that stops leaves its record, and running unpair again resumes it.
+
+Setting a hosted destination up with `varlatch setup`, checking a hosted copy
+(`--verify-remote`, `verify-remote`), what `doctor` and `backup status` report
+for it, and restoring from it on a bare machine are in
+[Hosted backup: setup, checks and recovery](hosted-backup.md).
+
 ## Restore on a fresh host or retry an interrupted restore
 
 A restored installation is the one the archive holds: the same people,
@@ -490,7 +515,7 @@ Step by step:
    read:
 
    ```sh
-   V=0.63.1  # the release that made the archive, or a newer one
+   V=0.64.0  # the release that made the archive, or a newer one
    curl -fsSL -o install.sh https://github.com/varlatch/varlatch/releases/download/v$V/install.sh
    sudo sh install.sh --server -- --restore /root/backup.vltbak \
      --root-kek-file /root/root-kek --backup-key-file /root/backup-key

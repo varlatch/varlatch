@@ -107,7 +107,7 @@ func offsiteUnusableError(off managedbackup.Offsite, destination string) error {
 	case managedbackup.None:
 		return errors.New("no backup destination is configured (backup_destinations_file is unset): a managed upgrade then goes ahead only after the admin confirms upgrading without an off-site copy (" + offsiteConfirmHint + ")")
 	case managedbackup.HostedOnly:
-		return fmt.Errorf("backup destination %q is a hosted-only destination: hosted-only destinations cannot be verified offline, so a managed upgrade goes ahead only after the admin confirms upgrading without an off-site copy (%s)", destination, offsiteConfirmHint)
+		return fmt.Errorf("backup destination %q is a hosted-only destination: this server may deliver copies there but not read them, so the upgrade cannot check that one arrived and can be restored; a managed upgrade goes ahead only after the admin confirms upgrading without an off-site copy (%s)", destination, offsiteConfirmHint)
 	case managedbackup.UploadOnly:
 		return fmt.Errorf("backup destination %q is an upload-only destination: its copy cannot be read back offline, so a managed upgrade goes ahead only after the admin confirms upgrading without an off-site copy (%s)", destination, offsiteConfirmHint)
 	}

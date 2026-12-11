@@ -234,7 +234,9 @@ jobs:
             go/server/daemon/*
             go/server/config/*
             go/lib/keyenv/*
+            go/lib/clouddir/*
             go/lib/backup/*
+            go/lib/internal/gcm/*
             go/lib/preread/*
             go/lib/envelope/*
             go/lib/release/*

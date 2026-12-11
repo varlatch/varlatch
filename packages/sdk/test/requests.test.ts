@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
-import { VarlatchClient } from "../src/index.js";
+import { isSendOnce, SEND_ONCE, VarlatchClient } from "../src/index.js";
 
 /** The requests the SDK builds, checked against a recording fetch. */
 function recorder(response: () => Response = () => new Response(JSON.stringify({ items: [], nextCursor: null }))) {
@@ -276,6 +276,159 @@ describe("an export whose read went stale under its approval (ADR-0054 amendment
     const plain = scripted([stale]);
     await expect(plain.client.discloseSecrets("acme", "api", "dev", { items: ["API_KEY"] })).rejects.toMatchObject({ code: "STATE_CHANGED" });
     expect(plain.requests).toHaveLength(1);
+  });
+});
+
+describe("a web upgrade's read credential on a hosted-only installation (ADR-0040)", () => {
+  const approval = { id: "apr_aaaaaaaaaaaaaaaaaaaaaaaaaa", operation: "installation.upgrade" };
+  const stepUp = () =>
+    new Response(JSON.stringify({ error: { code: "STEP_UP_REQUIRED", message: "approve", requestId: "r", details: { approval } } }), { status: 403 });
+  const filed = () => new Response(JSON.stringify({ request: null, state: "waiting" }), { status: 201 });
+  const scripted = (answers: (() => Response)[], approve: boolean) => {
+    const requests: { headers: Record<string, string>; body: Record<string, unknown> }[] = [];
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      requests.push({ headers: { ...(init?.headers as Record<string, string> | undefined) }, body: JSON.parse(String(init?.body)) });
+      return answers.shift()!();
+    };
+    return { requests, client: new VarlatchClient({ server: "https://v.example", token: "t", fetch: fetchImpl, onStepUp: async () => approve }) };
+  };
+  const TOKEN = ["vlbt", "y".repeat(40)].join("_");
+
+  it("sends it once, with the approved request only, and reads it only then", async () => {
+    const { requests, client } = scripted([stepUp, filed], true);
+    let reads = 0;
+    await client.requestUpgradeWithReadCredential("0.52.0", "upr_" + "a".repeat(26), () => (reads++, { kind: "token", value: TOKEN }));
+    expect(reads).toBe(1);
+    expect(requests).toHaveLength(2);
+    expect(requests[0]!.headers["Varlatch-Approval"]).toBeUndefined();
+    expect(requests[0]!.body).toEqual({ version: "0.52.0", requestId: "upr_" + "a".repeat(26) });
+    expect(requests[1]!.headers["Varlatch-Approval"]).toBe(approval.id);
+    expect(requests[1]!.body.readCredential).toEqual({ kind: "token", value: TOKEN });
+  });
+
+  it("never sends it when the step-up is not given, nor repeats it after a refusal", async () => {
+    const refused = scripted([stepUp], false);
+    let reads = 0;
+    await expect(refused.client.requestUpgradeWithReadCredential("0.52.0", "upr_" + "a".repeat(26), () => (reads++, { kind: "key", value: "{}" }))).rejects.toMatchObject({
+      code: "STEP_UP_REQUIRED",
+    });
+    expect(reads).toBe(0);
+    expect(refused.requests).toHaveLength(1);
+    const maintenance = () =>
+      new Response(JSON.stringify({ error: { code: "MAINTENANCE", message: "m", requestId: "r" } }), { status: 503, headers: { "Retry-After": "0" } });
+    const once = scripted([stepUp, maintenance, filed], true);
+    await expect(once.client.requestUpgradeWithReadCredential("0.52.0", "upr_" + "a".repeat(26), () => ({ kind: "token", value: TOKEN }))).rejects.toMatchObject({
+      code: "MAINTENANCE",
+    });
+    expect(once.requests.filter((r) => r.body.readCredential !== undefined)).toHaveLength(1);
+  });
+
+  it("marks the request that carries it SEND_ONCE, and no other", async () => {
+    const marks: boolean[] = [];
+    const answers = [stepUp, filed];
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      marks.push(isSendOnce(init));
+      return answers.shift()!();
+    };
+    const client = new VarlatchClient({ server: "https://v.example", token: "t", fetch: fetchImpl, onStepUp: async () => true });
+    await client.requestUpgradeWithReadCredential("0.52.0", "upr_" + "a".repeat(26), () => ({ kind: "token", value: TOKEN }));
+    expect(marks).toEqual([false, true]);
+    expect(SEND_ONCE).toBe(Symbol.for("varlatch.sdk.sendOnce"));
+    expect(isSendOnce(undefined)).toBe(false);
+    expect(isSendOnce({ method: "POST" })).toBe(false);
+  });
+});
+
+describe("a request that sends something follows no redirect", () => {
+  const approval = { id: "apr_aaaaaaaaaaaaaaaaaaaaaaaaaa", operation: "installation.upgrade" };
+  const stepUp = () =>
+    new Response(JSON.stringify({ error: { code: "STEP_UP_REQUIRED", message: "approve", requestId: "r", details: { approval } } }), { status: 403 });
+  const TOKEN = ["vlbt", "z".repeat(40)].join("_");
+  const requestId = "upr_" + "b".repeat(26);
+
+  it("asks fetch for redirect: error on the read credential's request, and refuses a 307/308 handed back without a second request", async () => {
+    for (const status of [307, 308]) {
+      const inits: RequestInit[] = [];
+      const answers = [stepUp, () => new Response(null, { status, headers: { Location: "https://elsewhere.example/v1/installation/upgrade-request" } })];
+      const fetchImpl: typeof fetch = async (_input, init) => {
+        inits.push(init ?? {});
+        return answers.shift()!();
+      };
+      const client = new VarlatchClient({ server: "https://v.example", token: "t", fetch: fetchImpl, onStepUp: async () => true });
+      await expect(client.requestUpgradeWithReadCredential("0.52.0", requestId, () => ({ kind: "token", value: TOKEN }))).rejects.toMatchObject({
+        name: "RedirectRefusedError",
+        status,
+        location: "https://elsewhere.example/v1/installation/upgrade-request",
+      });
+      expect(inits).toHaveLength(2);
+      expect(inits.every((i) => i.redirect === "error")).toBe(true);
+      expect(String(inits[1]!.body)).toContain(TOKEN);
+    }
+  });
+
+  it("asks for redirect: error on every request with a method that sends, and leaves reads alone", async () => {
+    const inits: RequestInit[] = [];
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      inits.push(init ?? {});
+      return new Response(JSON.stringify({}), { status: 200 });
+    };
+    const client = new VarlatchClient({ server: "https://v.example", token: "t", fetch: fetchImpl });
+    await client.requestUpgrade("0.52.0", requestId);
+    await client.cancelUpgradeRequest(requestId);
+    await client.getUpgradeRequest();
+    expect(inits.map((i) => [i.method, i.redirect])).toEqual([
+      ["POST", "error"],
+      ["POST", "error"],
+      ["GET", undefined],
+    ]);
+  });
+
+  it("sends nothing to the second origin through a real fetch", async () => {
+    const http = await import("node:http");
+    const listen = (handler: Parameters<typeof http.createServer>[1]) =>
+      new Promise<{ server: import("node:http").Server; origin: string }>((resolve) => {
+        const server = http.createServer(handler);
+        server.listen(0, "127.0.0.1", () => {
+          const addr = server.address() as import("node:net").AddressInfo;
+          resolve({ server, origin: `http://127.0.0.1:${addr.port}` });
+        });
+      });
+    // Only a request with a body counts at the second origin (a local
+    // port prober may GET a new port).
+    const second: string[] = [];
+    const b = await listen((req, res) => {
+      let body = "";
+      req.on("data", (c: Buffer) => (body += c.toString()));
+      req.on("end", () => {
+        if (req.method !== "GET") second.push(`${req.method} ${body}`);
+        res.writeHead(201, { "Content-Type": "application/json" }).end(JSON.stringify({ request: null, state: "waiting" }));
+      });
+    });
+    let status = 307;
+    let first = 0;
+    const a = await listen((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        first++;
+        if (req.headers["varlatch-approval"] === undefined) {
+          res.writeHead(403, { "Content-Type": "application/json" }).end(JSON.stringify({ error: { code: "STEP_UP_REQUIRED", message: "approve", requestId: "r", details: { approval } } }));
+          return;
+        }
+        res.writeHead(status, { Location: `${b.origin}/v1/installation/upgrade-request` }).end();
+      });
+    });
+    try {
+      for (status of [307, 308]) {
+        first = 0;
+        const client = new VarlatchClient({ server: a.origin, token: "t", onStepUp: async () => true });
+        await expect(client.requestUpgradeWithReadCredential("0.52.0", requestId, () => ({ kind: "token", value: TOKEN }))).rejects.toBeInstanceOf(Error);
+        expect(first).toBe(2);
+      }
+      expect(second).toEqual([]);
+    } finally {
+      a.server.close();
+      b.server.close();
+    }
   });
 });
 

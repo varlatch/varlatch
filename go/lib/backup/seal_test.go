@@ -5,6 +5,7 @@ package backup
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -15,7 +16,10 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/scrypt"
+
 	"github.com/varlatch/varlatch/go/lib/envelope"
+	"github.com/varlatch/varlatch/go/lib/internal/gcm"
 )
 
 // goManifest is a format-3 manifest for the files, with a canary of rootKEK.
@@ -306,5 +310,77 @@ func TestSealPaceStops(t *testing.T) {
 	}
 	if leftovers, _ := filepath.Glob(out + ".*.partial"); len(leftovers) != 0 {
 		t.Errorf("partial files left: %v", leftovers)
+	}
+}
+
+func TestBEKDeriveScrypt(t *testing.T) {
+	if uint64(gcm.MaxMessageBlocks)*gcm.BlockSize < uint64(MaxBytes+1<<20) {
+		t.Fatal("the archive limit is not below one GCM message's")
+	}
+
+	seedKey := sha256.Sum256([]byte("backup-derive-scrypt-test-key"))
+	seedSalt := sha256.Sum256([]byte("backup-derive-scrypt-test-salt"))
+	salt := seedSalt[:16]
+
+	keyBEK, err := KeyBEK(seedKey[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	passphraseBytes := []byte("varlatch test passphrase for derive scrypt")
+	passBEK, err := PassphraseBEK(passphraseBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty BEK and bad salt lengths must fail without incrementing Derivations.
+	before := Derivations()
+	if _, err := (BEK{}).DeriveScrypt(salt); err == nil {
+		t.Fatal("empty BEK succeeded")
+	}
+	for _, badSalt := range [][]byte{nil, {}, salt[:15], make([]byte, 17)} {
+		if _, err := keyBEK.DeriveScrypt(badSalt); err == nil {
+			t.Errorf("DeriveScrypt(len=%d) succeeded, want error", len(badSalt))
+		}
+	}
+	if Derivations() != before {
+		t.Fatalf("Derivations() changed on failed calls: got %d, want %d", Derivations(), before)
+	}
+
+	// Both key-file and passphrase BEKs match archive scrypt parameters and increment Derivations.
+	for _, tc := range []struct {
+		name     string
+		bek      BEK
+		material []byte
+	}{
+		{"key", keyBEK, seedKey[:]},
+		{"passphrase", passBEK, passphraseBytes},
+	} {
+		n0 := Derivations()
+		got, err := tc.bek.DeriveScrypt(salt)
+		if err != nil {
+			t.Fatalf("%s DeriveScrypt: %v", tc.name, err)
+		}
+		if Derivations() != n0+1 {
+			t.Errorf("%s Derivations() = %d, want %d", tc.name, Derivations(), n0+1)
+		}
+		want, err := scrypt.Key(tc.material, salt, 32768, 8, 1, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("%s derived key mismatch", tc.name)
+		}
+		clear(got)
+	}
+
+	// Clearing a BEK zeroes its material so a subsequent derivation differs.
+	keyBEK.Clear()
+	afterClear, err := keyBEK.DeriveScrypt(salt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantZero, _ := scrypt.Key(make([]byte, 32), salt, 32768, 8, 1, 32)
+	if !bytes.Equal(afterClear, wantZero) {
+		t.Error("cleared BEK did not derive from zeroed material")
 	}
 }

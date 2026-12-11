@@ -1106,8 +1106,13 @@ func TestAKillInTheRestore(t *testing.T) {
 	if _, err := h.upgrader(func(p string) bool { return p == "installed" }).Rollback(context.Background(), plan, nil); !errors.Is(err, errKilled) {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(h.data, ".restore-work"), 0o700); err != nil {
-		t.Fatal(err)
+	for _, name := range backup.RestoreScratch {
+		if name == backup.RestoreStaged || name == backup.RestoreCheckWork {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Join(h.data, name, "varlatch-backup-1"), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// The restore replaces the database by a rename, never in place.
 	if err := os.Remove(filepath.Join(h.data, databaseFile)); err != nil {

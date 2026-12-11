@@ -25,6 +25,8 @@ import type {
   InstallationRelease,
   UpgradeRequestState,
   InstallationOutbound,
+  InstallationReplication,
+  InstallationWatcher,
   InstallationListeners,
   TailnetDevice,
   TailnetEndpoint,
@@ -156,6 +158,28 @@ export class DeviceSignInRedirectError extends Error {
   }
 }
 
+/**
+ * A request that sends something answered with a redirect, which the SDK
+ * never follows (its body, a value or a credential, would go to wherever
+ * the redirect points). A fetch that honours `redirect: "error"` rejects
+ * before this; this is the answer of one that hands the redirect back.
+ */
+export class RedirectRefusedError extends Error {
+  override name = "RedirectRefusedError";
+  constructor(readonly status: number, readonly location: string | null) {
+    super(`The server answered ${status} with a redirect${location ? ` to ${location}` : ""}; the request was not sent again`);
+  }
+}
+
+/** A redirect handed back to a request that sends something: refused. */
+function redirectRefused(method: string, res: Response): void {
+  if (method === "GET" || method === "HEAD") return;
+  // Browsers report a manual redirect as an opaque response (status 0).
+  if ((res.status >= 300 && res.status < 400) || res.type === "opaqueredirect") {
+    throw new RedirectRefusedError(res.status, res.headers.get("Location"));
+  }
+}
+
 /** One poll of a device sign-in (POST /v1/auth/device/token). */
 export type DeviceSignInPoll =
   | { state: "issued"; credential: IssuedCliCredential }
@@ -230,6 +254,20 @@ export const APPROVAL_HEADER = "Varlatch-Approval";
 /** Names the presenting machine credential's expiry in its last 7 days (server side, ADR-0054 Decision 8). */
 export const CREDENTIAL_EXPIRES_HEADER = "Varlatch-Credential-Expires";
 
+/**
+ * Set (true) on the RequestInit of a request that must reach the server at
+ * most once, such as one that carries a pasted read credential. A custom
+ * `fetch` (the dashboard's session fetch) must then never send it again: not
+ * after a 401 and a refreshed session, nor for any other reason. It hands
+ * the first response back as it is. `fetch` itself ignores the property.
+ */
+export const SEND_ONCE: unique symbol = Symbol.for("varlatch.sdk.sendOnce");
+
+/** Whether `init` asks for SEND_ONCE: a custom fetch reads this before it would send a request again. */
+export function isSendOnce(init: RequestInit | undefined): boolean {
+  return (init as { [SEND_ONCE]?: unknown } | undefined)?.[SEND_ONCE] === true;
+}
+
 export interface MaintenanceWait {
   /** How long this wait lasts. */
   retryInMs: number;
@@ -278,6 +316,10 @@ export type {
   RefusedDestination,
   RefusedDestinations,
 } from "@varlatch/protocol";
+/** The offline watcher's state (capability installation.watcher, ADR-0072 Decision 7). */
+export type { InstallationWatcher } from "@varlatch/protocol";
+/** Client-side replica health (capability installation.replication, ADR-0075). */
+export type { InstallationReplication } from "@varlatch/protocol";
 import { refusedHeader, refusedUrl } from "./userinfo.js";
 
 /** Diagnostics never print credential values (userinfo.ts). */
@@ -512,6 +554,7 @@ export class VarlatchClient {
     body?: unknown,
     headers: Record<string, string> = {},
     signal?: AbortSignal,
+    once = false,
   ): Promise<Response> {
     const sent = {
       ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
@@ -520,13 +563,22 @@ export class VarlatchClient {
       ...headers,
     };
     checkRequest(`${this.server}${path}`, sent);
-    const res = await this.fetchImpl(`${this.server}${path}`, {
+    const init: RequestInit & { [SEND_ONCE]?: true } = {
       method,
       headers: sent,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      // A request that sends something (a value, a credential, an
+      // approval) never follows a redirect: fetch repeats a 307/308 with
+      // its body and its headers but the bearer to wherever Location
+      // points. The API never redirects, so a redirect fails the request,
+      // with nothing sent again (redirectRefused).
+      ...(method !== "GET" && method !== "HEAD" ? { redirect: "error" as const } : {}),
       ...(signal ? { signal } : {}),
-    });
+    };
+    if (once) init[SEND_ONCE] = true;
+    const res = await this.fetchImpl(`${this.server}${path}`, init);
     this.noticeCredentialExpiry(res);
+    redirectRefused(method, res);
     return res;
   }
 
@@ -2085,6 +2137,42 @@ export class VarlatchClient {
   }
 
   /**
+   * requestUpgrade on a hosted-only installation (the release's
+   * `readCredential` is true; ADR-0040): the upgrade gate checks the
+   * pre-upgrade archive's hosted copy with a read credential pasted for this
+   * one upgrade, a Download Token or an Archive Read Key file's content. It
+   * travels once, with the approved request: the request is first sent
+   * without it (STEP_UP_REQUIRED, which onStepUp handles), and
+   * `readCredential` is called for it only then, so the caller can clear its
+   * copy as soon as it is sent.
+   */
+  async requestUpgradeWithReadCredential(
+    version: string,
+    requestId: string,
+    readCredential: () => { kind: "token" | "key"; value: string },
+  ): Promise<UpgradeRequestState> {
+    const path = "/v1/installation/upgrade-request";
+    try {
+      return await this.requestApproved<UpgradeRequestState>("POST", path, { version, requestId }, {});
+    } catch (err) {
+      const approval = stepUpApproval(err);
+      if (!approval || !this.onStepUp) throw err;
+      if (!(await this.onStepUp(approval))) throw err;
+      // Exactly once: never repeated, not even through a maintenance window,
+      // and SEND_ONCE tells a custom fetch never to send it again either.
+      const res = await this.requestOnce(
+        "POST",
+        path,
+        { version, requestId, readCredential: readCredential() },
+        { [APPROVAL_HEADER]: approval.id },
+        undefined,
+        true,
+      );
+      return this.finish<UpgradeRequestState>(res);
+    }
+  }
+
+  /**
    * Installation Admin only: cancel the pending request; `cancelled` is false
    * when the host had taken it already.
    */
@@ -2109,6 +2197,23 @@ export class VarlatchClient {
    */
   getInstallationOutbound(): Promise<InstallationOutbound> {
     return this.request("GET", "/v1/installation/outbound");
+  }
+
+  /**
+   * Installation Admins: the offline watcher's state as the running
+   * varlatchd holds it (capability installation.watcher, ADR-0072 Decision
+   * 7): this host's own facts (ready, held, the last beat sent and
+   * accepted, the last failure) apart from what the watcher service said
+   * (monitoring, reason, a pair-again code), and the coverage. Read-only:
+   * pairing is root's, on the host. Never a credential.
+   */
+  getInstallationWatcher(): Promise<InstallationWatcher> {
+    return this.request("GET", "/v1/installation/watcher");
+  }
+
+  /** Installation Admins: client-side replica health, including the last self-check. */
+  getInstallationReplication(): Promise<InstallationReplication> {
+    return this.request("GET", "/v1/installation/replication");
   }
 
   /**

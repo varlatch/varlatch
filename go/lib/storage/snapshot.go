@@ -4,11 +4,13 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/storage/wal"
 	"modernc.org/sqlite"
 )
 
@@ -57,7 +59,14 @@ type activeBackup struct {
 	aborted bool
 }
 
-var errSnapshotAborted = errors.New("storage: snapshot aborted: a failed write batch replaced the connection it read from")
+var (
+	errSnapshotAborted = errors.New("storage: snapshot aborted: a failed write batch replaced the connection it read from")
+	// ErrCaptureDisabled is returned by SnapshotBase when WAL capture is not enabled.
+	ErrCaptureDisabled = errors.New("storage: SnapshotBase requires enabled capture")
+	// ErrCaptureInterrupted is returned by SnapshotBase when capture is disabled,
+	// reset, or hits an anomaly between start and the final backup step.
+	ErrCaptureInterrupted = errors.New("storage: SnapshotBase aborted: capture generation interrupted")
+)
 
 // Snapshot writes a consistent copy of the database to dest, a new file
 // (mode 0600) that must not exist yet (ADR-0059 Decision 7). It uses
@@ -68,6 +77,10 @@ var errSnapshotAborted = errors.New("storage: snapshot aborted: a failed write b
 // The copy is fsynced before Snapshot returns. On error or cancellation,
 // dest is removed.
 func (db *DB) Snapshot(ctx context.Context, dest string, o SnapshotOptions) (SnapshotStats, error) {
+	return db.runSnapshot(ctx, dest, o, false, nil, nil, nil)
+}
+
+func (db *DB) runSnapshot(ctx context.Context, dest string, o SnapshotOptions, pinSnapshot bool, beforeFile func() error, onPinnedFinal func(c *sql.Conn, page1 []byte, pageCount, backupPages int) error, afterFinalUnpin func(c *sql.Conn, backupPages int) error) (SnapshotStats, error) {
 	if o.StepPages <= 0 {
 		o.StepPages = defaultStepPages
 	}
@@ -83,6 +96,12 @@ func (db *DB) Snapshot(ctx context.Context, dest string, o SnapshotOptions) (Sna
 	db.mu.RUnlock()
 	defer db.snapshots.Done()
 
+	if beforeFile != nil {
+		if err := beforeFile(); err != nil {
+			return SnapshotStats{}, err
+		}
+	}
+
 	// Create the file ourselves: exclusive, and private from the start.
 	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -93,7 +112,7 @@ func (db *DB) Snapshot(ctx context.Context, dest string, o SnapshotOptions) (Sna
 	db.ckptMu.Lock()
 	defer db.ckptMu.Unlock()
 
-	st, err := db.snapshot(ctx, dest, o)
+	st, err := db.snapshot(ctx, dest, o, pinSnapshot, onPinnedFinal, afterFinalUnpin)
 	if err != nil {
 		_ = os.Remove(dest)
 		return st, err
@@ -103,7 +122,90 @@ func (db *DB) Snapshot(ctx context.Context, dest string, o SnapshotOptions) (Sna
 	return st, nil
 }
 
-func (db *DB) snapshot(ctx context.Context, dest string, o SnapshotOptions) (SnapshotStats, error) {
+// SnapshotBaseResult is returned by SnapshotBase: the snapshot file at dest
+// plus the commit range [StartCommit, EndCommit) to overlay, the live page 1
+// read from sqlite_dbpage on the writer connection at EndCommit, the page
+// count, and the WAL cursor at EndCommit.
+type SnapshotBaseResult struct {
+	Stats       SnapshotStats
+	StartCommit int64
+	EndCommit   int64
+	PageCount   int
+	Page1       []byte
+	Cursor      wal.Cursor
+}
+
+// SnapshotBase builds a replication base snapshot: verifies capture is enabled,
+// records StartCommit and capture generation (plus optional onStart) on the
+// writer connection, pins one source read snapshot before stepping each backup
+// step so the final backup copy and final metadata (Page1, PageCount, onEnd)
+// observe the exact same SQLite snapshot, and then runs the write-lock capture
+// check to prove no foreign commit intervened. If capture is disabled, reset,
+// or broken during the base, SnapshotBase fails and removes dest.
+func (db *DB) SnapshotBase(ctx context.Context, dest string, o SnapshotOptions, onStart, onEnd func(*sql.Conn) error) (SnapshotBaseResult, error) {
+	if db.capture == nil {
+		return SnapshotBaseResult{}, errors.New("storage: SnapshotBase requires capture")
+	}
+	var out SnapshotBaseResult
+	var startGen uint64
+	var startAnomalies int64
+	beforeFile := func() error {
+		var cbErr error
+		ran, err := db.onWriterConn(func(c *sql.Conn) error {
+			if !db.capture.Enabled() {
+				cbErr = ErrCaptureDisabled
+				return nil
+			}
+			if _, cerr := db.capture.CatchUp(c); cerr != nil {
+				cbErr = ErrCaptureInterrupted
+				return nil
+			}
+			if !db.capture.Enabled() {
+				cbErr = ErrCaptureDisabled
+				return nil
+			}
+			startGen = db.capture.Generation()
+			st := db.capture.Stats()
+			startAnomalies, out.StartCommit = st.Anomalies, st.CommitsCaptured
+			if onStart != nil {
+				cbErr = onStart(c)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if !ran {
+			return ErrClosed
+		}
+		return cbErr
+	}
+	onPinnedFinal := func(c *sql.Conn, page1 []byte, pageCount, backupPages int) error {
+		if pageCount != backupPages {
+			return ErrCaptureInterrupted
+		}
+		out.Page1 = append([]byte(nil), page1...)
+		out.PageCount = pageCount
+		if onEnd != nil {
+			return onEnd(c)
+		}
+		return nil
+	}
+	afterFinalUnpin := func(c *sql.Conn, _ int) error {
+		_, cerr := db.capture.CatchUp(c)
+		st := db.capture.Stats()
+		if cerr != nil || !db.capture.Enabled() || db.capture.Generation() != startGen || st.Anomalies != startAnomalies {
+			return ErrCaptureInterrupted
+		}
+		out.EndCommit, out.Cursor = st.CommitsCaptured, db.capture.Cursor()
+		return nil
+	}
+	st, err := db.runSnapshot(ctx, dest, o, true, beforeFile, onPinnedFinal, afterFinalUnpin)
+	out.Stats = st
+	return out, err
+}
+
+func (db *DB) snapshot(ctx context.Context, dest string, o SnapshotOptions, pinSnapshot bool, onPinnedFinal func(c *sql.Conn, page1 []byte, pageCount, backupPages int) error, afterFinalUnpin func(c *sql.Conn, backupPages int) error) (SnapshotStats, error) {
 	var st SnapshotStats
 	t0 := time.Now()
 	var ab *activeBackup
@@ -125,7 +227,12 @@ func (db *DB) snapshot(ctx context.Context, dest string, o SnapshotOptions) (Sna
 	if err != nil {
 		return st, fmt.Errorf("storage: snapshot: %w", err)
 	}
+	finished := false
 	finish := func() error {
+		if finished {
+			return nil
+		}
+		finished = true
 		return db.onWriter(bg, func(any) error {
 			if db.backup == ab {
 				db.backup = nil
@@ -141,20 +248,84 @@ func (db *DB) snapshot(ctx context.Context, dest string, o SnapshotOptions) (Sna
 	for {
 		var more bool
 		var remaining, pages int
-		err = db.onWriter(bg, func(any) error {
+		var stepErr error
+		ran, werr := db.onWriterConn(func(c *sql.Conn) error {
 			if ab.aborted {
-				return errSnapshotAborted
+				stepErr = errSnapshotAborted
+				return nil
+			}
+			pinned := false
+			var page1 []byte
+			unpin := func() {
+				if pinned {
+					_, _ = c.ExecContext(bg, "ROLLBACK")
+					pinned = false
+				}
+			}
+			defer unpin()
+			if pinSnapshot {
+				if _, err := c.ExecContext(bg, "BEGIN DEFERRED"); err != nil {
+					stepErr = err
+					return nil
+				}
+				pinned = true
+				if err := c.QueryRowContext(bg, "SELECT data FROM sqlite_dbpage WHERE pgno = 1").Scan(&page1); err != nil {
+					stepErr = err
+					return nil
+				}
 			}
 			var err error
 			more, err = ab.b.Step(int32(o.StepPages))
 			remaining, pages = ab.b.Remaining(), ab.b.PageCount()
-			return err
+			if err != nil {
+				stepErr = err
+				return nil
+			}
+			if pinSnapshot {
+				crashPoint(db, "replica_base_mid_snapshot")
+			}
+			if !more {
+				if db.testHookAfterSnapshotStep != nil {
+					db.testHookAfterSnapshotStep()
+				}
+				if db.backup == ab {
+					db.backup = nil
+				}
+				finished = true
+				if ferr := ab.b.Finish(); ferr != nil {
+					stepErr = ferr
+					return nil
+				}
+				if onPinnedFinal != nil {
+					var pc int
+					if err := c.QueryRowContext(bg, "PRAGMA page_count").Scan(&pc); err != nil {
+						stepErr = err
+						return nil
+					}
+					if err := onPinnedFinal(c, page1, pc, pages); err != nil {
+						stepErr = err
+						return nil
+					}
+				}
+				unpin()
+				if afterFinalUnpin != nil {
+					stepErr = afterFinalUnpin(c, pages)
+				}
+			}
+			return nil
 		})
 		st.Steps++
 		st.Pages = pages
-		if err != nil {
+		if werr != nil {
 			_ = finish()
-			return st, fmt.Errorf("storage: snapshot step: %w", err)
+			return st, fmt.Errorf("storage: snapshot step: %w", werr)
+		}
+		if !ran {
+			return st, ErrClosed
+		}
+		if stepErr != nil {
+			_ = finish()
+			return st, fmt.Errorf("storage: snapshot step: %w", stepErr)
 		}
 		if last >= 0 && more && remaining > last {
 			st.Restarts++
@@ -176,6 +347,9 @@ func (db *DB) snapshot(ctx context.Context, dest string, o SnapshotOptions) (Sna
 	}
 	if err := finish(); err != nil {
 		return st, fmt.Errorf("storage: snapshot finish: %w", err)
+	}
+	if db.testHookBeforeSnapshotSync != nil {
+		db.testHookBeforeSnapshotSync()
 	}
 	if err := syncFile(dest); err != nil {
 		return st, fmt.Errorf("storage: snapshot sync: %w", err)

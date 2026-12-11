@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import { Archive, CircleCheck, Clock, FileArchive, RotateCcw, Terminal, TriangleAlert } from "lucide-react";
-import { useSession } from "../../lib/session";
 import { formatDateTime, timeAgo, useNow } from "../../lib/time";
 import { Badge, Button, Callout, EmptyState, SectionCard, Status, table, cn } from "../../components/ui";
 import { CodeBlock } from "../../components/CodeBlock";
@@ -11,50 +9,51 @@ import { Dialog } from "../../components/Dialog";
 import { PageHeader, Tabs } from "../../components/PageHeader";
 import { FullPageLoading } from "../../shell/AuthScreens";
 import { archivePassed, backupHealth } from "./backupHealth";
+import { ReplicationCard } from "./ReplicationCard";
+import { useInstallationBackups } from "./useInstallationBackups";
 import { TailnetTab } from "./TailnetTab";
 import { ReleaseTab } from "./ReleaseTab";
 import { OutboundTab } from "./OutboundTab";
+import { WatcherTab, useWatcherShown } from "./WatcherTab";
 import { RemoteRenewalTab } from "./RemoteRenewalTab";
 import { remoteRenewalAvailable } from "../renewal/renewal";
 import { DeploymentChoice, hostCommand, type Deployment } from "./deployment";
-import { NewerReleaseDot, unanswered, useInstallationRelease } from "./releaseNotice";
+import { NewerReleaseDot, useInstallationRelease } from "./releaseNotice";
 
 /**
  * Installation settings, for Installation Admins: backups, Tailscale,
- * releases and the outbound policy. The operator changes these four on the host (the API is
+ * releases, the outbound policy and, once it is set up, the offline
+ * watcher. The operator changes them all on the host (the API is
  * read-only by design), so the actions here explain the commands instead of
  * running them. Remote renewal (ADR-0074, the Go server only) is the
  * exception: an Installation Admin sets it here. Tabs live in `?tab=` so
  * links can deep-link.
  */
 
-const TABS = ["backups", "tailnet", "release", "outbound", "renewal"] as const;
+const TABS = ["backups", "tailnet", "release", "outbound", "watcher", "renewal"] as const;
 type TabKey = (typeof TABS)[number];
 const TAB_TEXT: Record<TabKey, { label: string; subtitle: string }> = {
   backups: { label: "Backups", subtitle: "Encrypted archives of this whole installation." },
   tailnet: { label: "Tailnet", subtitle: "Tailscale on this installation, as varlatchd checks it." },
   release: { label: "Release", subtitle: "Whether a newer release exists, as the host last checked." },
   outbound: { label: "Outbound", subtitle: "Which destinations Organizations may reach, as the host allows them." },
+  watcher: { label: "Watcher", subtitle: "Whether an outside service would notice this server going quiet." },
   renewal: { label: "Remote renewal", subtitle: "Whether people may renew a machine's session from their phone, and for how long." },
 };
 
 export function InstallationPage() {
-  const { api } = useSession();
   const now = useNow();
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("tab");
   const renewal = remoteRenewalAvailable();
   const tab: TabKey = (TABS as readonly string[]).includes(raw ?? "") && (raw !== "renewal" || renewal) ? (raw as TabKey) : "backups";
-  const backups = useQuery({
-    queryKey: ["installation-backups"],
-    queryFn: () => api.getInstallationBackups(),
-    retry: false,
-    refetchInterval: (q) => (unanswered(q.state.error) ? 5_000 : 60_000),
-  });
+  const backups = useInstallationBackups();
   const [howTo, setHowTo] = useState<"create" | "restore" | null>(null);
   // Asked only once the admin-only backups read succeeded (ADR-0049).
   const admin = Boolean(backups.data);
   const release = useInstallationRelease(admin);
+  // The offline watcher's tab only once it is set up (ADR-0072).
+  const watcherTab = useWatcherShown(admin);
 
   if (tab === "backups" && backups.isLoading) return <FullPageLoading />;
   const header = (
@@ -81,13 +80,14 @@ export function InstallationPage() {
               "data-testid": "installation-tab-release",
             },
             { key: "outbound", label: "Outbound", "data-testid": "installation-tab-outbound" },
+            ...(watcherTab ? [{ key: "watcher", label: "Watcher", "data-testid": "installation-tab-watcher" }] : []),
             ...(renewal ? [{ key: "renewal", label: "Remote renewal", "data-testid": "installation-tab-renewal" }] : []),
           ]}
         />
       }
       actions={
         tab === "backups" &&
-        backups.data && (
+        admin && (
           <>
             <Button variant="secondary" icon={<RotateCcw size={15} />} onClick={() => setHowTo("restore")}>
               Run a restore drill
@@ -100,7 +100,7 @@ export function InstallationPage() {
       }
     />
   );
-  if (tab === "tailnet" || tab === "release" || tab === "outbound" || tab === "renewal") {
+  if (tab === "tailnet" || tab === "release" || tab === "outbound" || tab === "watcher" || tab === "renewal") {
     return (
       <>
         {header}
@@ -111,6 +111,8 @@ export function InstallationPage() {
             <ReleaseTab admin={admin} checking={backups.isLoading} error={backups.error} />
           ) : tab === "outbound" ? (
             <OutboundTab admin={admin} checking={backups.isLoading} />
+          ) : tab === "watcher" ? (
+            <WatcherTab admin={admin} checking={backups.isLoading} />
           ) : (
             <RemoteRenewalTab admin={admin} checking={backups.isLoading} />
           )}
@@ -118,7 +120,7 @@ export function InstallationPage() {
       </>
     );
   }
-  if (backups.isError || !backups.data) {
+  if (!backups.data) {
     return (
       <>
         {header}
@@ -169,6 +171,8 @@ export function InstallationPage() {
         Keep every required Root KEK version and the independent Backup Encryption Key for as long as you keep the
         archives that need them. Verifying a key here does not prove a separate off-host copy exists.
       </Callout>
+
+      {backups.canShowReplica && <ReplicationCard />}
 
       <SectionCard title="Archives" className="mt-6" bodyClassName={table.wrap} data-testid="settings-backups">
         {data.archives.length === 0 ? (

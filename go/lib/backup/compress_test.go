@@ -22,6 +22,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/varlatch/varlatch/go/lib/envelope"
+	"github.com/varlatch/varlatch/go/lib/internal/gcm"
 )
 
 func passphrase(t *testing.T) BEK {
@@ -309,15 +310,15 @@ func sealRaw(t *testing.T, header, plaintext []byte) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := newGCMStream(key, header[24:36], header, false)
+	s, err := gcm.New(key, header[24:36], header, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	body := make([]byte, len(plaintext))
-	if err := s.xor(body, plaintext); err != nil {
+	if err := s.XOR(body, plaintext); err != nil {
 		t.Fatal(err)
 	}
-	tag := s.tag()
+	tag := s.Tag()
 	return append(append(bytes.Clone(header), body...), tag[:]...)
 }
 
@@ -470,12 +471,12 @@ func declaredSizes(raw []byte, keys *KeyCache) map[string]int64 {
 	if err != nil {
 		return nil
 	}
-	s, err := newGCMStream(key, raw[24:36], raw[:40], true)
+	s, err := gcm.New(key, raw[24:36], raw[:40], true)
 	if err != nil {
 		return nil
 	}
 	plain := make([]byte, len(raw)-56)
-	if s.xor(plain, raw[40:len(raw)-16]) != nil {
+	if s.XOR(plain, raw[40:len(raw)-16]) != nil {
 		return nil
 	}
 	n := int(binary.BigEndian.Uint32(plain))

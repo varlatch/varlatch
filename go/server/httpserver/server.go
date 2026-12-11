@@ -52,6 +52,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/outbound"
 	"github.com/varlatch/varlatch/go/server/pgtime"
 	"github.com/varlatch/varlatch/go/server/realtime"
+	"github.com/varlatch/varlatch/go/server/replication"
 	"github.com/varlatch/varlatch/go/server/servecli"
 	"github.com/varlatch/varlatch/go/server/upgradecheck"
 	"github.com/varlatch/varlatch/go/server/upgraderequests"
@@ -88,6 +89,13 @@ type Options struct {
 	// Backups, when set, is the backup status getInstallationBackups
 	// answers (ADR-0059 step 4.14).
 	Backups BackupStatus
+	// Replication supplies the running daemon's replica state for the
+	// Installation Admin health endpoint. A nil snapshot means off.
+	Replication func() *replication.Status
+	// Watcher, when set, is the offline watcher's status as JSON
+	// (watcher.Status), which getInstallationWatcher answers; nil answers
+	// it off.
+	Watcher func() ([]byte, error)
 	// Outbound is the outbound policy (ADR-0057), from outbound_allow; nil
 	// is the strict policy (nothing beyond public https).
 	Outbound *outbound.Policy
@@ -261,6 +269,9 @@ var BuiltOperations = []string{
 	"GET /v1/installation/release",
 	"POST /v1/installation/release/check",
 	"GET /v1/installation/backups",
+	// ADR-0072: the offline watcher's state, read-only.
+	"GET /v1/installation/watcher",
+	"GET /v1/installation/replication",
 	// ADR-0065 phase 2: upgrades asked for in the web app (upgraderequest.go).
 	"GET /v1/installation/upgrade-request",
 	"POST /v1/installation/upgrade-request",
@@ -682,6 +693,31 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		isUpload := r.Method == http.MethodPost && r.URL.Path == "/v1/installation/upgrade-request/upload"
 		if bodyless(r.Method) {
 			r.Body = http.NoBody
+		} else if p == upgradeRequestPath && r.Method == http.MethodPost {
+			// The web upgrade's request may carry a read credential
+			// (ADR-0040): its own cap, counted as read.
+			body, received, ok := capUpgradeRequest(rec, r)
+			if !ok {
+				return
+			}
+			defer clear(body)
+			// readCredential.value, decoded by hand: the generated
+			// decoder never sees it (takeCredentialValue).
+			stripped, value, refused := takeCredentialValue(body)
+			if refused {
+				writeError(rec, r, http.StatusBadRequest, "VALIDATION_FAILED",
+					"readCredential and its value must be spelled exactly so: a member name that differs only in case is refused")
+				return
+			}
+			held := &credentialValue{b: value}
+			defer held.clear()
+			if testHooks.credentialHeld != nil {
+				testHooks.credentialHeld(held)
+			}
+			ctx := context.WithValue(r.Context(), bodyReceivedKey{}, received)
+			r = r.WithContext(context.WithValue(ctx, credentialValueKey{}, held))
+			r.Body = io.NopCloser(bytes.NewReader(stripped))
+			r.ContentLength = int64(len(stripped))
 		} else if isUpload {
 			if r.ContentLength > upgraderequest.MaxUploadTotalBytes {
 				writeError(rec, r, http.StatusRequestEntityTooLarge, "VALIDATION_FAILED", "Upload body exceeds maximum release size")

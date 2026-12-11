@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,11 +17,13 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/envelope"
+	"github.com/varlatch/varlatch/go/lib/replica"
 	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/db"
 	"github.com/varlatch/varlatch/go/server/ids"
 	"github.com/varlatch/varlatch/go/server/maintenance"
 	"github.com/varlatch/varlatch/go/server/orgs"
+	"github.com/varlatch/varlatch/go/server/replication"
 	"github.com/varlatch/varlatch/go/server/write"
 )
 
@@ -116,6 +119,415 @@ func TestRestore(t *testing.T) {
 // refuseRestored makes a database that refuses the event a restore records
 // in it.
 const refuseRestored = "CREATE TRIGGER refuse BEFORE INSERT ON audit_events WHEN NEW.event_type = 'installation.restored' BEGIN SELECT RAISE(ABORT, 'refused by the test'); END"
+
+func TestRestoreReplica(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	f.exec(t, "CREATE TABLE replica_marker (v TEXT) STRICT")
+	f.exec(t, "INSERT INTO replica_marker VALUES ('restored replica')")
+	archive, err := f.service(nil).Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bek := f.bekOf(t)
+	defer bek.Clear()
+	opened, err := backup.Open(archive.Path, bek, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	snapshot := opened.Path(backup.ComponentDatabase)
+	conn, err := sql.Open("sqlite", fileURI(snapshot)+"?mode=ro&immutable=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var pageSize int
+	if err := conn.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := replica.BuildTreeFromFile(snapshot, pageSize, replica.MaxPageCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tip, err := (replication.SQLiteTipInspector{Context: ctx, InstallationID: f.inst}).InspectTip(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, err := replica.NewChainID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	salt, err := replication.NewChainSalt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	chainKey, err := replica.DeriveChainKey(bek, salt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer chainKey.Clear()
+	dir := t.TempDir()
+	settings, err := ConfigurationJSON(f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := replica.BaseManifest{
+		InstallationID: f.inst, ChainID: chain, HostTime: archive.CreatedAt,
+		Release:  replica.Release{Version: "test", APIMajor: APIMajor, DatabaseSchema: db.SchemaVersion},
+		PageSize: pageSize, PageCount: uint32(tree.Pages()), StateDigest: tree.Root(),
+		AuditPosition: tip.AuditPosition, RequiredKeyVersions: tip.RequiredKeyVersions,
+	}
+	baseStats, err := replica.SealBase(filepath.Join(dir, "b.vltrep"), snapshot, settings, manifest, chainKey, salt, replica.SealBaseOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := replica.NewDirObjectSource(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := f.target(t)
+	target := replica.ExplicitTarget{ChainID: chain, Seq: new(uint64(0))}
+	oldWork := filepath.Join(cfg.DataDir, backup.RestoreReplicaWork)
+	if err := os.Mkdir(oldWork, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oldWork, "replica.db"), []byte("prior interrupted copy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wrongKey := bytes.Repeat([]byte{0xD5}, len(f.rootKEK))
+	if _, err := RestoreReplica(ctx, cfg, source, target, bek, wrongKey, nil); err == nil || !strings.Contains(err.Error(), "canary") {
+		t.Fatalf("wrong Root KEK: %v", err)
+	}
+	if got := listing(t, cfg.DataDir); got != "" {
+		t.Fatalf("failed verification wrote restore state: %s", got)
+	}
+	restoreID := replica.RestoreID(chain, 0)
+	if _, err := openRestoreGate(cfg.DataDir, restoreID, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := RestoreReplica(ctx, cfg, source, target, bek, f.rootKEK, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ArchiveID != restoreID || got.InstallationID != f.inst || got.Settings["listen"] != f.cfg.Listen {
+		t.Fatalf("restored copy: %+v", got)
+	}
+	if hold, err := backup.ReadHold(cfg.DataDir); err != nil || hold == nil || hold.ArchiveID != restoreID {
+		t.Fatalf("restore hold: %+v, %v", hold, err)
+	}
+	if got := listing(t, cfg.DataDir); got != "restore-hold.json varlatch.db" {
+		t.Fatalf("restore left extra files: %s", got)
+	}
+	if got := queryOne(t, cfg.DatabasePath(), "SELECT v FROM replica_marker"); got != "restored replica" {
+		t.Fatalf("restored marker: %s", got)
+	}
+	if got := queryOne(t, cfg.DatabasePath(), "SELECT json_extract(metadata, '$.archiveId') FROM audit_events WHERE event_type = 'installation.restored'"); got != restoreID {
+		t.Fatalf("restore audit ID: %s", got)
+	}
+	t.Run("equal verified positions favor the replica", func(t *testing.T) {
+		cfg := f.target(t)
+		choice, err := RestoreBestCopy(t.Context(), cfg, RestoreCopies{
+			Archives: []string{archive.Path},
+			Replicas: []RestoreReplicaSource{{ChainID: chain, Objects: source, Current: true}},
+		}, bek, f.rootKEK, nil)
+		if err != nil || choice.Selection.Chosen == nil || choice.Selection.Chosen.Kind != replica.CopyReplica ||
+			choice.Restored.ArchiveID != restoreID || choice.Skipped != 0 {
+			t.Fatalf("equal-position choice = %+v, %v", choice, err)
+		}
+	})
+	t.Run("extraction and installation need one additional copy each", func(t *testing.T) {
+		cfg := f.target(t)
+		original := restoreAvailableSpace
+		t.Cleanup(func() { restoreAvailableSpace = original })
+		var extractionChecks, installationChecks int
+		restoreAvailableSpace = func(path string) (int64, error) {
+			if path == cfg.DataDir {
+				installationChecks++
+				return 1 << 30, nil
+			}
+			extractionChecks++
+			return int64(tree.Pages())*int64(pageSize) + spaceMargin, nil
+		}
+		got, err := RestoreReplica(t.Context(), cfg, source, target, bek, f.rootKEK, nil)
+		if err != nil || got.ArchiveID != restoreID || extractionChecks != 1 || installationChecks != 1 {
+			t.Fatalf("restore = %+v, extraction checks = %d, install checks = %d, err = %v", got, extractionChecks, installationChecks, err)
+		}
+	})
+	t.Run("broken replica falls back to the archive", func(t *testing.T) {
+		cfg := f.target(t)
+		choice, err := RestoreBestCopy(t.Context(), cfg, RestoreCopies{
+			Archives: []string{archive.Path},
+			Replicas: []RestoreReplicaSource{{ChainID: chain, Objects: &replica.MemoryObjectSource{BaseBytes: []byte("bad base")}, Current: true}},
+		}, bek, f.rootKEK, nil)
+		if err != nil || choice.Selection.Chosen == nil || choice.Selection.Chosen.Kind != replica.CopyArchive ||
+			choice.Restored.ArchiveID != archive.ArchiveID || choice.Skipped != 1 {
+			t.Fatalf("archive fallback = %+v, %v", choice, err)
+		}
+	})
+	for _, tc := range []struct {
+		name        string
+		invalidTip  bool
+		inspectOnly bool
+	}{
+		{name: "verified successor disqualifies failed segments"},
+		{name: "invalid successor tip still disqualifies failed segments", invalidTip: true},
+		{name: "authentication-only successor disqualifies failed segments", inspectOnly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, err := os.ReadFile(filepath.Join(dir, "b.vltrep"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			segment, _, err := replica.SealSegmentBytes(nil, pageSize, settings, replica.SegmentManifest{
+				InstallationID: f.inst, ChainID: chain, Seq: 1, PrevSHA256: baseStats.SHA256,
+				HostTime: manifest.HostTime, PageCount: manifest.PageCount, StateDigest: manifest.StateDigest,
+				AuditPosition: manifest.AuditPosition, RequiredKeyVersions: manifest.RequiredKeyVersions,
+			}, chainKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			successor := manifest
+			successor.ChainID, err = replica.NewChainID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			successor.FailedChainID = &chain
+			if tc.invalidTip {
+				// Seal an authentic replacement whose SQLite audit tip
+				// disagrees with its claim, so Check 7 rejects publication.
+				successor.AuditPosition.EventOrder++
+				successor.AuditPosition.EventID = "different-event"
+			}
+			newSalt, err := replication.NewChainSalt()
+			if err != nil {
+				t.Fatal(err)
+			}
+			key, err := replica.DeriveChainKey(bek, newSalt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer key.Clear()
+			replacementDir := t.TempDir()
+			if _, err := replica.SealBase(filepath.Join(replacementDir, "b.vltrep"), snapshot, settings, successor, key, newSalt, replica.SealBaseOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			replacement, err := replica.NewDirObjectSource(replacementDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			failed := &replica.MemoryObjectSource{BaseBytes: base, Segments: map[uint64][]byte{1: segment}}
+			choice, err := RestoreBestCopy(t.Context(), f.target(t), RestoreCopies{
+				Replicas: []RestoreReplicaSource{
+					{ChainID: chain, Objects: failed},
+					{ChainID: successor.ChainID, Objects: replacement, Current: true, InspectOnly: tc.inspectOnly},
+				},
+			}, bek, f.rootKEK, nil)
+			want := successor.ChainID
+			if tc.invalidTip || tc.inspectOnly {
+				want = chain
+			}
+			if err != nil || choice.Selection.Chosen == nil || choice.Selection.Chosen.ChainID != want ||
+				choice.Restored.ArchiveID != replica.RestoreID(want, 0) {
+				t.Fatalf("replacement choice = %+v, %v", choice, err)
+			}
+		})
+	}
+	t.Run("reports the first bad segment and keeps the verified prefix", func(t *testing.T) {
+		cfg := f.target(t)
+		interrupted := filepath.Join(cfg.DataDir, backup.RestoreChoiceWork)
+		if err := os.Mkdir(interrupted, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(interrupted, "replica-0.db"), []byte("old scratch"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		base, err := os.ReadFile(filepath.Join(dir, "b.vltrep"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		objects := &replica.MemoryObjectSource{BaseBytes: base, Segments: map[uint64][]byte{1: []byte("bad segment")}}
+		choice, err := RestoreBestCopy(t.Context(), cfg, RestoreCopies{
+			Replicas: []RestoreReplicaSource{{ChainID: chain, Objects: objects}},
+		}, bek, f.rootKEK, nil)
+		if err != nil || choice.Restored.ArchiveID != restoreID || len(choice.Issues) != 1 ||
+			choice.Issues[0].Stopped == nil || choice.Issues[0].Stopped.Seq != 1 {
+			t.Fatalf("prefix choice = %+v, %v", choice, err)
+		}
+		if _, err := os.Stat(interrupted); !os.IsNotExist(err) {
+			t.Fatalf("interrupted scratch remained: %v", err)
+		}
+	})
+	// A restore stopped where it opened its gate, at each route, then ended
+	// by each route that restores the same point.
+	archiveOnly := RestoreCopies{Archives: []string{archive.Path}}
+	replicaOnly := RestoreCopies{Replicas: []RestoreReplicaSource{{ChainID: chain, Objects: source, Current: true}}}
+	choose := func(copies RestoreCopies) func(*config.Config) error {
+		return func(cfg *config.Config) error {
+			_, err := RestoreBestCopy(t.Context(), cfg, copies, bek, f.rootKEK, nil)
+			return err
+		}
+	}
+	explicit := func(cfg *config.Config) error {
+		_, err := RestoreReplica(t.Context(), cfg, source, target, bek, f.rootKEK, nil)
+		return err
+	}
+	fromFile := func(cfg *config.Config) error {
+		_, err := Restore(t.Context(), cfg, archive.Path, bek, f.rootKEK, nil)
+		return err
+	}
+	type route struct {
+		name string
+		run  func(*config.Config) error
+	}
+	for _, point := range []struct {
+		id            string
+		routes, other []route
+	}{
+		{restoreID, []route{{"chosen replica", choose(replicaOnly)}, {"explicit replica", explicit}}, []route{{"archive file", fromFile}, {"chosen archive", choose(archiveOnly)}}},
+		{archive.ArchiveID, []route{{"chosen archive", choose(archiveOnly)}, {"archive file", fromFile}}, []route{{"explicit replica", explicit}, {"chosen replica", choose(replicaOnly)}}},
+	} {
+		for _, stopped := range point.routes {
+			for _, ends := range point.routes {
+				t.Run("a "+stopped.name+" restore stopped at its gate, ended by "+ends.name, func(t *testing.T) {
+					cfg := stoppedAtGate(t, f.target(t), stopped.run)
+					left := listing(t, cfg.DataDir)
+					if !strings.Contains(left, ".restore-") {
+						t.Fatalf("the stopped restore left %q", left)
+					}
+					for _, name := range backup.RestoreScratch {
+						if name != backup.RestoreStaged {
+							_ = os.Mkdir(filepath.Join(cfg.DataDir, name), 0o700)
+						}
+					}
+					for _, other := range point.other {
+						if err := other.run(cfg); err == nil || !strings.Contains(err.Error(), "a restore of archive "+point.id+" has not completed") {
+							t.Fatalf("another point, by %s: %v", other.name, err)
+						}
+					}
+					if err := ends.run(cfg); err != nil {
+						t.Fatal(err)
+					}
+					if got := listing(t, cfg.DataDir); got != "restore-hold.json varlatch.db" {
+						t.Fatalf("the restore left %q", got)
+					}
+					if hold, err := backup.ReadHold(cfg.DataDir); err != nil || hold == nil || hold.ArchiveID != point.id {
+						t.Fatalf("the hold: %+v, %v", hold, err)
+					}
+				})
+			}
+		}
+	}
+	t.Run("links in place of the scratch are removed, not followed", func(t *testing.T) {
+		cfg := f.target(t)
+		outside := t.TempDir()
+		if err := os.WriteFile(filepath.Join(outside, "theirs"), []byte("kept"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range backup.RestoreScratch {
+			if err := os.Symlink(outside, filepath.Join(cfg.DataDir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := explicit(cfg); err != nil {
+			t.Fatal(err)
+		}
+		if got := listing(t, cfg.DataDir); got != "restore-hold.json varlatch.db" {
+			t.Fatalf("the restore left %q", got)
+		}
+		if got := listing(t, outside); got != "theirs" {
+			t.Fatalf("the links' directory holds %q", got)
+		}
+	})
+	t.Run("a check that runs keeps its scratch", func(t *testing.T) {
+		cfg := f.target(t)
+		release, err := backup.LockRestoreCheck(cfg.DataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if _, err := CheckRestore(t.Context(), cfg, archive.Path, bek, f.rootKEK, false); !errors.Is(err, backup.ErrRestoreCheckRunning) {
+			t.Fatalf("a second check: %v", err)
+		}
+		if err := explicit(cfg); err != nil {
+			t.Fatal(err)
+		}
+		if got := listing(t, cfg.DataDir); got != ".restore-check restore-hold.json varlatch.db" {
+			t.Fatalf("the directory holds %q", got)
+		}
+		release()
+		if _, err := CheckRestore(t.Context(), cfg, archive.Path, bek, f.rootKEK, false); err != nil {
+			t.Fatal(err)
+		}
+		if got := listing(t, cfg.DataDir); strings.Contains(got, ".restore") {
+			t.Fatalf("after a check the directory holds %q", got)
+		}
+	})
+	t.Run("scratch that cannot be removed keeps the gate open", func(t *testing.T) {
+		if os.Getuid() == 0 {
+			t.Skip("root removes anything")
+		}
+		cfg := f.target(t)
+		stuck := filepath.Join(cfg.DataDir, backup.RestoreChoiceWork)
+		if err := os.MkdirAll(filepath.Join(stuck, "x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(stuck, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(stuck, 0o700) })
+		if err := explicit(cfg); err == nil || !strings.Contains(err.Error(), backup.RestoreChoiceWork) {
+			t.Fatalf("the restore: %v", err)
+		}
+		if g, err := backup.ReadGate(cfg.DataDir); err != nil || g == nil || g.Kind != "restore" {
+			t.Fatalf("gate %+v, %v", g, err)
+		}
+		if err := os.Chmod(stuck, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := explicit(cfg); err != nil {
+			t.Fatal(err)
+		}
+		if got := listing(t, cfg.DataDir); got != "restore-hold.json varlatch.db" {
+			t.Fatalf("the restore left %q", got)
+		}
+	})
+	t.Run("fork state refuses automatic restore", func(t *testing.T) {
+		cfg := f.target(t)
+		choice, err := RestoreBestCopy(t.Context(), cfg, RestoreCopies{
+			Archives: []string{archive.Path}, ForkState: true,
+		}, bek, f.rootKEK, nil)
+		if err != nil || choice.Selection.Outcome != replica.OutcomeForked || choice.Selection.Chosen != nil || listing(t, cfg.DataDir) != "" {
+			t.Fatalf("forked selection = %+v, %v", choice, err)
+		}
+	})
+}
+
+// stoppedAtGate is the data directory of a restore killed right after it
+// opened its gate: a copy, taken there.
+func stoppedAtGate(t *testing.T, cfg *config.Config, run func(*config.Config) error) *config.Config {
+	t.Helper()
+	killed := *cfg
+	killed.DataDir = filepath.Join(t.TempDir(), "data")
+	taken := 0
+	testHookGateOpen = func() {
+		taken++
+		if err := os.CopyFS(killed.DataDir, os.DirFS(cfg.DataDir)); err != nil {
+			t.Error(err)
+		}
+	}
+	defer func() { testHookGateOpen = nil }()
+	if err := run(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if g, err := backup.ReadGate(killed.DataDir); taken != 1 || err != nil || g == nil || g.Kind != "restore" {
+		t.Fatalf("the restore was not stopped once at its gate: %d, %+v, %v", taken, g, err)
+	}
+	if err := os.Chmod(killed.DataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return &killed
+}
 
 // An archive whose components a restore cannot use, its manifest and its
 // seal right: a backup's own check fails it, restore --check and Restore

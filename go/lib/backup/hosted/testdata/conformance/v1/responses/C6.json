@@ -1,0 +1,35 @@
+{
+  "vector": "C6",
+  "title": "Timestamps against the host's clock",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "deliveredAt 6 minutes ahead",
+      "route": "announce",
+      "status": 200,
+      "body": "{\"status\":\"delivered\",\"versionId\":\"v1\",\"retainUntil\":\"{{ts+7776000}}\",\"deliveredAt\":\"{{ts+360}}\"}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "deliveredAt 4 minutes ahead",
+      "route": "announce",
+      "status": 200,
+      "body": "{\"status\":\"delivered\",\"versionId\":\"v1\",\"retainUntil\":\"{{ts+7776000}}\",\"deliveredAt\":\"{{ts+240}}\"}",
+      "outcome": "accepted"
+    },
+    {
+      "name": "retainUntil before deliveredAt",
+      "route": "announce",
+      "status": 200,
+      "body": "{\"status\":\"delivered\",\"versionId\":\"v1\",\"retainUntil\":\"{{ts-60}}\",\"deliveredAt\":\"{{ts-5}}\"}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "retainUntil 11 years ahead",
+      "route": "announce",
+      "status": 200,
+      "body": "{\"status\":\"delivered\",\"versionId\":\"v1\",\"retainUntil\":\"{{ts+346896000}}\",\"deliveredAt\":\"{{ts-5}}\"}",
+      "outcome": "malformed"
+    }
+  ]
+}
