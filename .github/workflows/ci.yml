@@ -413,7 +413,8 @@ jobs:
             exit 1
           fi
           echo "$RESULTS" | tr ' ' '\n'
-          if echo "$RESULTS" | grep -qE '=(failure|cancelled)( |$)'; then
-            echo "::error::A CI job failed or was cancelled."
+          # Only these two pass: a job no runner took is "abandoned".
+          if echo "$RESULTS" | tr ' ' '\n' | grep -qvE '=(success|skipped)$'; then
+            echo "::error::A CI job did not pass."
             exit 1
           fi
