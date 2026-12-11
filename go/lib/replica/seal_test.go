@@ -68,7 +68,7 @@ func decryptWithStdlibGCM(t *testing.T, wire []byte, ck *ChainKey) (Header, []by
 	if !zh.HasCheckSum || zh.DictionaryID != 0 || zh.Skippable || !zh.HasFCS {
 		t.Fatalf("unexpected zstd header flags (must have CheckSum and FCS): %+v", zh)
 	}
-	dec, err := zstd.NewReader(bytes.NewReader(zBytes))
+	dec, err := zstd.NewReader(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
