@@ -60,12 +60,20 @@ type BaseSchedule struct {
 	NextForcedAt     time.Time
 }
 
-func NewBaseSchedule(now time.Time) (*BaseSchedule, error) {
+// dailyPhase picks a host's time of day for its daily base. A test replaces it.
+var dailyPhase = func(time.Time) (time.Duration, error) {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
+		return 0, err
+	}
+	return time.Duration(binary.BigEndian.Uint64(b[:]) % uint64(DefaultDailyBaseInterval)), nil
+}
+
+func NewBaseSchedule(now time.Time) (*BaseSchedule, error) {
+	phase, err := dailyPhase(now)
+	if err != nil {
 		return nil, err
 	}
-	phase := time.Duration(binary.BigEndian.Uint64(b[:]) % uint64(DefaultDailyBaseInterval))
 	s := &BaseSchedule{
 		EarlyMinInterval: DefaultEarlyBaseMinInterval,
 		DailyInterval:    DefaultDailyBaseInterval,

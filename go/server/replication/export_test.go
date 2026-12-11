@@ -2,7 +2,18 @@
 
 package replication
 
-import "io"
+import (
+	"io"
+	"time"
+)
+
+// Tests run with the first daily base a day after the start: a random time
+// of day would sometimes fall within the time a test lets pass.
+func init() {
+	dailyPhase = func(now time.Time) (time.Duration, error) {
+		return now.Sub(now.Truncate(DefaultDailyBaseInterval)), nil
+	}
+}
 
 func TipMetadataQueryForTest() string {
 	return tipMetadataQuery(true)
