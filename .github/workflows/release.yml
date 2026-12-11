@@ -186,7 +186,7 @@ jobs:
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: 1.27.4
+          go-version: 1.27.5
           cache: false
       # Sign SEED-SHA256SUMS with this workflow's identity and fetch Sigstore's
       # current trusted root before building the image, so the launcher verifies
@@ -526,7 +526,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: 1.27.4
+          go-version: 1.27.5
           cache: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
@@ -576,7 +576,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: 1.27.4
+          go-version: 1.27.5
           cache: false
       # Every interruption of the host's upgrade and of its rollback; a pull
       # request tries a fixed part of them (internal/upgrade's sample_test.go).
@@ -683,7 +683,7 @@ jobs:
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: 1.27.4
+          go-version: 1.27.5
           cache: false
       # Sign SEED-SHA256SUMS with this workflow's identity and fetch Sigstore's
       # current trusted root before building the image, so the launcher verifies

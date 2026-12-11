@@ -119,7 +119,7 @@ jobs:
       # too (ADR-0059), read with the Go toolchain go.yml uses.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: 1.27.4
+          go-version: 1.27.5
           cache-dependency-path: go/go.sum
 
       # THIRD-PARTY-NOTICES.md ships in every image and release (ADR-0037
