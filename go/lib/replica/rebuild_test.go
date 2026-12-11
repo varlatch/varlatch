@@ -626,6 +626,9 @@ func TestFinalizeRefusesMutatingInspector(t *testing.T) {
 		disable := false
 		for _, mode := range []string{"mtime", "size", "replace"} {
 			t.Run(mode, func(t *testing.T) {
+				if mode == "replace" && runtime.GOOS == "windows" {
+					t.Skip("replaces an open file, as Unix allows")
+				}
 				scratch, outDB := t.TempDir(), filepath.Join(t.TempDir(), "out.db")
 				var zero uint64
 				_, err := RebuildChain(bc.memSource(), backup.BEK{}, outDB, scratch, RebuildOptions{
@@ -1358,6 +1361,9 @@ func TestFailedChainIDForwardedIncludingOnCheck7Failure(t *testing.T) {
 // *OutputConflictError (wrapping ErrIntegrity) with Published=false, and
 // NEVER unlinks the entry at outDBPath.
 func TestPublishRefusesSwappedInodeFromTestAfterFileRead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("replaces an open file, as Unix allows")
+	}
 	bc := buildTestChain(t, "s1-swap-inode", 2)
 	want := bc.snaps[0]
 	foreignBytes := bytes.Repeat([]byte{0x5a}, len(want.dbBytes))

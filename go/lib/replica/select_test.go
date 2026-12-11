@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -796,6 +797,9 @@ func TestExplicitRestoreResumeTokenAndPostPublishCleanupError(t *testing.T) {
 			t.Fatalf("OutputConflictError must forbid same-path fallback even when joined")
 		}
 
+		if runtime.GOOS == "windows" {
+			t.Skip("replaces an open file, as Unix allows")
+		}
 		// End-to-end via RebuildExplicit with a cross-FS inode swap in testAfterFileRead.
 		origLink, origAfter := linkFile, testAfterFileRead
 		t.Cleanup(func() { linkFile, testAfterFileRead = origLink, origAfter })

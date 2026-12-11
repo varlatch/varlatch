@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -289,7 +290,7 @@ func TestDownloadVectors(t *testing.T) {
 					if rerr != nil || len(names) != 1 || got.SHA256 != hex.EncodeToString(s[:]) || got.Size != exp.Size {
 						t.Fatalf("left %v %v, received %+v", names, rerr, got)
 					}
-					if info, _ := os.Stat(out); info.Mode().Perm() != 0o600 {
+					if info, _ := os.Stat(out); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 						t.Fatalf("mode %v", info.Mode())
 					}
 				case "kept":
