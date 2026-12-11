@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/backup"
+	"github.com/varlatch/varlatch/go/lib/backup/hosted"
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/backups"
@@ -27,7 +28,10 @@ import (
 	"github.com/varlatch/varlatch/go/server/kek"
 	"github.com/varlatch/varlatch/go/server/maintenance"
 	"github.com/varlatch/varlatch/go/server/publictls"
+	"github.com/varlatch/varlatch/go/server/replication"
 	"github.com/varlatch/varlatch/go/server/tailnet"
+	"github.com/varlatch/varlatch/go/server/upgraderequests"
+	"github.com/varlatch/varlatch/go/server/watcher"
 	"github.com/varlatch/varlatch/go/server/write"
 )
 
@@ -82,6 +86,11 @@ type hostEnv struct {
 	// (capabilities.Repair); a migration's transfer makes them wait again.
 	capabilityRepair *capabilities.Repair
 	log              *slog.Logger
+	// watcher is the offline watcher's client, in a running varlatchd; nil
+	// offline.
+	watcher                *watcher.Service
+	replication            *replication.Service
+	replicationUnavailable string
 	// tune adjusts the backup service's options (tests).
 	tune func(*backups.Options)
 	// tailnet is the tailnet node's pin and report, in a running varlatchd
@@ -107,10 +116,24 @@ type hostEnv struct {
 	// endStreams ends the dashboards' live updates, in a running varlatchd;
 	// nil offline.
 	endStreams func()
+	// configPath is a running varlatchd's configuration file, which a
+	// reload of the backup selection reads again; "" offline. configDir is
+	// its directory, online and offline: the hosted detach record's place.
+	configPath string
+	configDir  string
+	// staging is a running varlatchd's web upgrade read credentials, held
+	// in memory for the snapshot run to claim (upgradecredential.go); nil
+	// offline.
+	staging *upgraderequests.Staging
 }
 
 type controlRequest struct {
-	Args            []string        `json:"args"`
+	Args []string `json:"args"`
+	// Secret is a read credential a host command hands over for this one
+	// call (hostedremote.go): never an argument, never logged or kept.
+	Secret []byte `json:"secret,omitempty"`
+	// ReadCredentials is a bucket read key for this one call (a remote
+	// check's), never written or logged.
 	ReadCredentials *backup.ReadKey `json:"readCredentials,omitempty"`
 }
 
@@ -189,8 +212,11 @@ func (c *controlServer) close() {
 
 func peerAllowed(uid int) bool { return uid == 0 || uid == os.Getuid() }
 
+// peerOfConn is peerUID; tests fake a root peer with it.
+var peerOfConn = peerUID
+
 func (c *controlServer) handle(ctx context.Context, conn *net.UnixConn) {
-	uid, ok := peerUID(conn)
+	uid, ok := peerOfConn(conn)
 	if !ok || !peerAllowed(uid) {
 		c.log.Warn("control socket: a connection from another user was refused", "uid", uid)
 		return
@@ -200,21 +226,29 @@ func (c *controlServer) handle(ctx context.Context, conn *net.UnixConn) {
 	if !ok {
 		return
 	}
+	defer clear(req.Secret)
 	if req.ReadCredentials != nil {
 		defer req.ReadCredentials.Clear()
+	}
+	// A secret is a read credential: at most its file's limit, refused
+	// before anything runs.
+	if len(req.Secret) > hosted.MaxReadCredentialBytes {
+		_ = json.NewEncoder(conn).Encode(controlResponse{Stderr: []byte(fmt.Sprintf("varlatchd admin %s: the secret beside the command is larger than a read credential (%d bytes at most); nothing was run\n", req.Args[0], hosted.MaxReadCredentialBytes)), Status: 64})
+		return
 	}
 	_ = conn.SetDeadline(time.Now().Add(commandTimeout(req.Args)))
 	if checksRemote(req.Args) {
 		// A remote check ends when its client hangs up (stopped, or gone):
 		// nobody waits for it, and it holds the backup lock and an
-		// admission slot a migration barrier waits for.
+		// admission slot like any admitted request (refused while
+		// maintenance is active and counted in Busy).
 		gone, hungUp := context.WithCancel(ctx)
 		defer hungUp()
 		defer watchHangUp(conn, hungUp)()
 		ctx = context.WithValue(ctx, clientGoneKey{}, gone)
 	}
 	var stdout, stderr bytes.Buffer
-	status := runHostWith(ctx, c.env, req.Args, req.ReadCredentials, &stdout, &stderr)
+	status := runHostWith(withPeer(withSecret(ctx, req.Secret), uid), c.env, req.Args, req.ReadCredentials, &stdout, &stderr)
 	_ = json.NewEncoder(conn).Encode(controlResponse{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), Status: status})
 }
 
@@ -246,6 +280,7 @@ func readControlRequest(conn io.Reader) (controlRequest, bool) {
 	var req controlRequest
 	if len(buf) > maxControlRequest || json.Unmarshal(bytes.TrimSpace(buf), &req) != nil || len(req.Args) == 0 {
 		req.ReadCredentials.Clear()
+		clear(req.Secret)
 		return controlRequest{}, false
 	}
 	return req, true
@@ -289,12 +324,32 @@ func controlAnswers(dir string, timeout time.Duration) bool {
 // under the lock, else not at all. args[0] is the command, configDir the
 // configuration file's directory.
 func route(cfg *config.Config, configDir string, args []string, stdout, stderr io.Writer) int {
-	return routeWith(cfg, configDir, args, nil, stdout, stderr)
+	return routeCarrying(cfg, configDir, args, handover{}, stdout, stderr)
 }
 
 // routeWith is route carrying optional one-time credentials for this call
 // alone (sent over the control socket, never written or logged).
 func routeWith(cfg *config.Config, configDir string, args []string, creds *backup.ReadKey, stdout, stderr io.Writer) int {
+	return routeCarrying(cfg, configDir, args, handover{creds: creds}, stdout, stderr)
+}
+
+// routeWithSecret is route with a secret handed over beside the arguments
+// (a read credential, hostedremote.go): in the request to the daemon, or
+// in the offline command's context.
+func routeWithSecret(cfg *config.Config, configDir string, args []string, secret []byte, stdout, stderr io.Writer) int {
+	return routeCarrying(cfg, configDir, args, handover{secret: secret}, stdout, stderr)
+}
+
+// handover is what a host command hands over for one call beside its
+// arguments: a hosted read credential (secret) or a bucket read key
+// (creds), never both.
+type handover struct {
+	secret []byte
+	creds  *backup.ReadKey
+}
+
+// routeCarrying is route with h handed over.
+func routeCarrying(cfg *config.Config, configDir string, args []string, h handover, stdout, stderr io.Writer) int {
 	what := "varlatchd admin " + args[0]
 	owner, id, err := checkClientDir(cfg.DataDir, os.Getuid())
 	if err != nil {
@@ -304,7 +359,17 @@ func routeWith(cfg *config.Config, configDir string, args []string, creds *backu
 	if uc, status := daemonConn(cfg, owner, what, stderr); status != ExitOK {
 		return status
 	} else if uc != nil {
-		return viaSocketWith(uc, what, args, creds, stdout, stderr)
+		return viaSocketWith(uc, what, args, h, stdout, stderr)
+	}
+	if args[0] == "watcher" && len(args) > 1 && args[1] == "status" {
+		// Offline, watcher status reads varlatchd.conf and the credential
+		// file only: no data directory lock, nothing created (a root-owned
+		// varlatchd.lock made before the first start would keep varlatchd
+		// from starting).
+		return runWatcherOp(&hostEnv{cfg: cfg, configDir: configDir}, args[1:], stdout, stderr)
+	}
+	if args[0] == "replication" && len(args) > 1 && args[1] == "status" {
+		return runReplicationOp(&hostEnv{cfg: cfg, configDir: configDir}, args[1:], stdout, stderr)
 	}
 	// The lock comes first, as the TypeScript admin CLI takes its operator
 	// lease before it reads the gate: flock needs varlatchd.lock to exist
@@ -334,9 +399,9 @@ func routeWith(cfg *config.Config, configDir string, args []string, creds *backu
 	//   - Under a gate, a command that writes and a backup run are refused
 	//     before the database is opened, as in the daemon.
 	if fileOnly(args) {
-		env := &hostEnv{cfg: cfg, admission: maintenance.Open(cfg.DataDir, nil), log: slog.New(slog.NewTextHandler(stderr, nil))}
+		env := &hostEnv{cfg: cfg, configDir: configDir, admission: maintenance.Open(cfg.DataDir, nil), log: slog.New(slog.NewTextHandler(stderr, nil))}
 		env.backups = newBackups(env)
-		return runHostWith(context.Background(), env, args, creds, stdout, stderr)
+		return runHostWith(withSecret(context.Background(), h.secret), env, args, h.creds, stdout, stderr)
 	}
 	// Mid-upgrade the database may be away, or one an undo discards.
 	if err := upgradeOver(configDir); err != nil {
@@ -366,8 +431,10 @@ func routeWith(cfg *config.Config, configDir string, args []string, creds *backu
 	if env == nil {
 		return status
 	}
+	env.configDir = configDir
+	env.backups = newBackups(env)
 	defer env.store.Close()
-	return runHostWith(context.Background(), env, args, creds, stdout, stderr)
+	return runHostWith(withSecret(context.Background(), h.secret), env, args, h.creds, stdout, stderr)
 }
 
 // daemonConn is a connection to the varlatchd answering on the data
@@ -397,19 +464,21 @@ func daemonConn(cfg *config.Config, owner int, what string, stderr io.Writer) (*
 func fileOnly(args []string) bool {
 	return args[0] == "maintenance" ||
 		(args[0] == "backup" || args[0] == "restore") && len(args) > 1 && args[1] == "status" ||
+		args[0] == "backup" && len(args) > 1 && args[1] == "_hosted" ||
 		args[0] == "tailnet" && isNodeCmd(args[1:])
 }
 
 func viaSocket(conn *net.UnixConn, what string, args []string, stdout, stderr io.Writer) int {
-	return viaSocketWith(conn, what, args, nil, stdout, stderr)
+	return viaSocketWith(conn, what, args, handover{}, stdout, stderr)
 }
 
-func viaSocketWith(conn *net.UnixConn, what string, args []string, creds *backup.ReadKey, stdout, stderr io.Writer) int {
+// viaSocketWith is viaSocket with h beside the arguments.
+func viaSocketWith(conn *net.UnixConn, what string, args []string, h handover, stdout, stderr io.Writer) int {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(commandTimeout(args)))
-	// One encoding of the request, wiped once sent: a read key in it is
-	// copied nowhere else this process controls.
-	raw, err := json.Marshal(controlRequest{Args: args, ReadCredentials: creds})
+	// One encoding of the request, wiped once sent: a read key or a
+	// secret in it is copied nowhere else this process controls.
+	raw, err := json.Marshal(controlRequest{Args: args, Secret: h.secret, ReadCredentials: h.creds})
 	if err == nil {
 		raw = append(raw, '\n')
 		_, err = conn.Write(raw)

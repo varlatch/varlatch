@@ -496,6 +496,9 @@ func (o dataOp) putBack(f fsys) error {
 		}
 	}
 	for _, name := range restoreLeftovers {
+		if name == backup.RestoreCheckWork {
+			continue // a check may be running: varlatchd removes it, when none is
+		}
 		if err := f.removeAll(filepath.Join(o.DataDir, name)); err != nil {
 			return err
 		}
@@ -504,9 +507,9 @@ func (o dataOp) putBack(f fsys) error {
 }
 
 // restoreLeftovers are what a restore leaves besides the database and its
-// gate: the hold a complete one leaves, the archive a stopped one had opened
-// and the database it had not put in place.
-var restoreLeftovers = []string{backup.HoldFile, ".restore-work", databaseFile + ".restore"}
+// gate: the hold a complete one leaves, and whatever a stopped one had
+// unpacked, downloaded, or not yet put in place.
+var restoreLeftovers = append([]string{backup.HoldFile}, backup.RestoreScratch...)
 
 // putBackFormatOne puts back what an upgrade of an earlier release moved
 // aside, one file at a time, into original. A log beside a database that

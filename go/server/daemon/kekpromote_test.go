@@ -135,11 +135,11 @@ func (f *promoteFixture) fingerprint(t *testing.T) string {
 	} else if err != nil {
 		t.Fatal(err)
 	}
-	return nextFingerprint(installationID(t, f.cfg), raw)
+	return nextFingerprint(testInstallationID(t, f.cfg), raw)
 }
 
-// installationID reads the installation's ID from its database.
-func installationID(t *testing.T, cfg *config.Config) string {
+// testInstallationID reads the installation's ID from its database.
+func testInstallationID(t *testing.T, cfg *config.Config) string {
 	t.Helper()
 	conn, err := openReadOnly(cfg)
 	if err != nil || conn == nil {
@@ -872,7 +872,7 @@ func TestKekPromoteAbortBoundToAbortedKey(t *testing.T) {
 		t.Fatalf("image abort = %d err=%q", code, errBuf.String())
 	}
 	m := regexp.MustCompile(`admin kek promote --abort --next-fingerprint ([0-9a-f]{32})`).FindStringSubmatch(out.String())
-	if m == nil || m[1] != nextFingerprint(installationID(t, cfg), aborted) {
+	if m == nil || m[1] != nextFingerprint(testInstallationID(t, cfg), aborted) {
 		t.Fatalf("image abort output = %q, want promote --abort bound to the aborted key", out.String())
 	}
 	promote := func(fp string) (int, string) {

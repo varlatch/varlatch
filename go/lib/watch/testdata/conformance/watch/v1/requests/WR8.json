@@ -1,0 +1,29 @@
+{
+  "vector": "WR8",
+  "title": "positive requests",
+  "source": "ADR-0072 Decision 1",
+  "cases": [
+    {
+      "name": "meta",
+      "route": "watch-meta",
+      "expect": {
+        "accepted": true,
+        "status": 200
+      }
+    },
+    {
+      "name": "redemption",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "accepted": true,
+        "status": 200
+      },
+      "decoded": {
+        "redemptionId": "conformance-watch-redemption-0001",
+        "attempt": 1,
+        "installationId": "inst_conformance"
+      }
+    }
+  ]
+}

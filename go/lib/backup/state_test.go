@@ -199,7 +199,7 @@ func TestStatusRemoteVerificationWarnings(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := ReadStatus(dir, now)
-	if err != nil || !slices.Contains(st.Warnings, NoRemoteCheckYet) || !strings.Contains(NoRemoteCheckYet, "varlatch admin backup verify-remote") {
+	if err != nil || !slices.Contains(st.Warnings, RemoteCheckPending) || !strings.Contains(NoRemoteCheckYet, "varlatch admin backup verify-remote") || strings.Contains(RemoteCheckPending, "bucket") {
 		t.Fatalf("unchecked remote warning missing: %+v %v", st.Warnings, err)
 	}
 
@@ -260,20 +260,20 @@ func TestStatusRemoteWarningIsScopedToLifecycleAndDestination(t *testing.T) {
 	save("00000000-0000-4000-8000-000000000021", "inst_old", -3*time.Hour, "offsite", checked)
 	save("00000000-0000-4000-8000-000000000022", "inst_live", -90*time.Minute, "elsewhere", checked)
 	st, err := ReadStatusAt(dir, now, live, "offsite")
-	if err != nil || !slices.Contains(st.Warnings, NoRemoteCheckYet) {
+	if err != nil || !slices.Contains(st.Warnings, RemoteCheckPending) {
 		t.Fatalf("scoped: %q %v", st.Warnings, err)
 	}
 	// Unscoped (no lifecycle, any destination), as before.
-	if st, err := ReadStatus(dir, now); err != nil || slices.Contains(st.Warnings, NoRemoteCheckYet) {
+	if st, err := ReadStatus(dir, now); err != nil || slices.Contains(st.Warnings, RemoteCheckPending) {
 		t.Fatalf("unscoped: %q %v", st.Warnings, err)
 	}
 	// Without a configured destination, the lifecycle still scopes it.
-	if st, err := ReadStatusAt(dir, now, live, ""); err != nil || slices.Contains(st.Warnings, NoRemoteCheckYet) {
+	if st, err := ReadStatusAt(dir, now, live, ""); err != nil || slices.Contains(st.Warnings, RemoteCheckPending) {
 		t.Fatalf("live, any destination: %q %v", st.Warnings, err)
 	}
 	// A failed check elsewhere is not this destination's failure either.
 	save("00000000-0000-4000-8000-000000000022", "inst_live", -90*time.Minute, "elsewhere", &Verification{TargetRelease: "0.55.0", CheckedAt: iso(0)})
-	if st, err := ReadStatusAt(dir, now, live, "offsite"); err != nil || !slices.Contains(st.Warnings, NoRemoteCheckYet) || len(st.Warnings) != 1 {
+	if st, err := ReadStatusAt(dir, now, live, "offsite"); err != nil || !slices.Contains(st.Warnings, RemoteCheckPending) || len(st.Warnings) != 1 {
 		t.Fatalf("a failure elsewhere: %q %v", st.Warnings, err)
 	}
 	// The live copy at offsite checked: no remote warning.

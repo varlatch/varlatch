@@ -206,11 +206,13 @@ idempotency bodies as HMACs keyed by the Root KEK.
   keys), public HTTPS's ACME account key, certificate and private key
   (`acme/`), the backups' status records, and **plain copies of the
   database** while some operations run: a backup's snapshot
-  (`backups/.work-*`), a restore's (`.restore-work/`), an upgrade's
-  (`upgrades/<id>/db`, `upgrades/<id>/original`) and a reverse migration's
-  frozen copy. Each is removed when its operation ends, except a
-  rollback's `upgrades/<id>/original`, the database it replaced, kept 30
-  days ([Upgrading](operations/upgrade.md#what-is-kept)). All are 0600
+  (`backups/.work-*`), a restore's (`.restore-*`,
+  `varlatch.db.restore`), an upgrade's (`upgrades/<id>/db`,
+  `upgrades/<id>/original`) and a reverse migration's frozen copy. Each
+  is removed when its operation ends (what a killed restore left, when
+  the next one completes or `varlatchd` next starts), except a rollback's
+  `upgrades/<id>/original`, the database it replaced, kept 30 days
+  ([Upgrading](operations/upgrade.md#what-is-kept)). All are 0600
   in the 0700 data directory.
 - In `/etc/varlatch`: **the Root KEK and the backup key** (`root-kek`,
   `backup-key`: root, 0600), the configuration (no secrets), setup's

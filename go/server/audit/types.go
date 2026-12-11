@@ -65,6 +65,9 @@ var GoOnlyEventTypes = []string{
 	// refused by the host helper (from its status record); filed by an
 	// Installation Admin with a step-up approval; undone after a failed
 	// health check (from root's journal, by the release that serves again).
+	// The pre-upgrade archive's hosted copy checked with a read credential
+	// pasted for the upgrade (hosted-only, ADR-0040).
+	"installation.upgrade_backup_verified",
 	"installation.upgrade_cancel_too_late",
 	"installation.upgrade_cancelled",
 	"installation.upgrade_confirmed",
@@ -76,6 +79,14 @@ var GoOnlyEventTypes = []string{
 	// journal id by the release it upgraded to, from root's upgrade journal
 	// (ADR-0065 Decision 7).
 	"installation.upgraded",
+	// The offline watcher (ADR-0072 Decision 7): one event per transition,
+	// written by the running varlatchd (go/server/watcher).
+	"installation.watcher_pair_again",
+	"installation.watcher_paired",
+	"installation.watcher_suspended",
+	"installation.watcher_unpaired",
+	"installation.watcher_unwatched",
+	"installation.watcher_watched",
 	// A group or team an invitation named, which its acceptance skipped:
 	// deleted since, an inviter who may no longer add members to it, or
 	// admin-step-up at enforce (schema version 12).

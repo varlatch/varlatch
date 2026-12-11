@@ -1,0 +1,195 @@
+{
+  "vector": "C10",
+  "title": "Answers without the envelope, and waits",
+  "source": "ADR-0040",
+  "note": "{{date+N}} is the host's clock plus N seconds, as an HTTP date",
+  "cases": [
+    {
+      "name": "Retry-After: 120",
+      "route": "announce",
+      "status": 503,
+      "headers": {
+        "Retry-After": "120"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"m\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE",
+      "expect": {
+        "wait": "120"
+      }
+    },
+    {
+      "name": "Retry-After as an HTTP date",
+      "route": "announce",
+      "status": 503,
+      "headers": {
+        "Retry-After": "{{date+300}}"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"m\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE",
+      "expect": {
+        "wait": "300"
+      }
+    },
+    {
+      "name": "Retry-After as a date in the past",
+      "route": "announce",
+      "status": 503,
+      "headers": {
+        "Retry-After": "{{date-300}}"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"m\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE",
+      "expect": {
+        "wait": "0"
+      }
+    },
+    {
+      "name": "Retry-After: soon is ignored",
+      "route": "announce",
+      "status": 503,
+      "headers": {
+        "Retry-After": "soon"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"m\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE",
+      "expect": {
+        "wait": "0"
+      }
+    },
+    {
+      "name": "Retry-After: -5 is ignored",
+      "route": "announce",
+      "status": 503,
+      "headers": {
+        "Retry-After": "-5"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"m\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE",
+      "expect": {
+        "wait": "0"
+      }
+    },
+    {
+      "name": "Retry-After: 1.5 is ignored",
+      "route": "announce",
+      "status": 503,
+      "headers": {
+        "Retry-After": "1.5"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"m\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE",
+      "expect": {
+        "wait": "0"
+      }
+    },
+    {
+      "name": "Retry-After: 999999 is capped at a day",
+      "route": "announce",
+      "status": 503,
+      "headers": {
+        "Retry-After": "999999"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"m\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE",
+      "expect": {
+        "wait": "86400"
+      }
+    },
+    {
+      "name": "a 3xx is a failed request, never followed",
+      "route": "meta",
+      "status": 302,
+      "headers": {
+        "Location": "https://elsewhere.example.net/v1/meta"
+      },
+      "body": "",
+      "outcome": "retry"
+    },
+    {
+      "name": "a 301 on a redemption",
+      "route": "redemption",
+      "status": 301,
+      "headers": {
+        "Location": "/v1/pairings/redeem2"
+      },
+      "body": "",
+      "outcome": "retry"
+    },
+    {
+      "name": "a 401 without the envelope is never revocation",
+      "route": "announce",
+      "status": 401,
+      "body": "\u003chtml\u003eno\u003c/html\u003e",
+      "outcome": "retry"
+    },
+    {
+      "name": "a 403 envelope-like JSON is not the envelope",
+      "route": "announce",
+      "status": 403,
+      "body": "{\"code\":\"NOT_ENTITLED\"}",
+      "outcome": "retry"
+    },
+    {
+      "name": "any Content-Type is not relied on",
+      "route": "meta",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html"
+      },
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "accepted"
+    },
+    {
+      "name": "Retry-After and retryAfterSeconds: the body's larger",
+      "route": "announce",
+      "status": 503,
+      "headers": {
+        "Retry-After": "60"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"m\",\"requestId\":\"r\",\"retryAfterSeconds\":120}}",
+      "outcome": "error MAINTENANCE",
+      "expect": {
+        "wait": "120"
+      }
+    },
+    {
+      "name": "Retry-After and retryAfterSeconds: the header's larger",
+      "route": "announce",
+      "status": 503,
+      "headers": {
+        "Retry-After": "600"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"m\",\"requestId\":\"r\",\"retryAfterSeconds\":2.5}}",
+      "outcome": "error MAINTENANCE",
+      "expect": {
+        "wait": "600"
+      }
+    },
+    {
+      "name": "Retry-After and retryAfterSeconds: each capped first",
+      "route": "complete",
+      "status": 429,
+      "headers": {
+        "Retry-After": "999999"
+      },
+      "body": "{\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"m\",\"requestId\":\"r\",\"retryAfterSeconds\":1e9}}",
+      "outcome": "error RATE_LIMITED",
+      "expect": {
+        "wait": "86400"
+      }
+    },
+    {
+      "name": "the meta route's MAINTENANCE from a front proxy",
+      "route": "meta",
+      "status": 503,
+      "headers": {
+        "Retry-After": "60"
+      },
+      "body": "{\"error\":{\"code\":\"MAINTENANCE\",\"message\":\"m\",\"requestId\":\"5f0e2a1c-3b4d-4e5f-8a6b-7c8d9e0f1a2b\"}}",
+      "outcome": "error MAINTENANCE",
+      "expect": {
+        "wait": "60"
+      }
+    }
+  ]
+}

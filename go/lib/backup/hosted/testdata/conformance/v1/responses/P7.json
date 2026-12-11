@@ -1,0 +1,17 @@
+{
+  "vector": "P7",
+  "title": "Complete: abandoned",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "abandoned with the facts",
+      "route": "complete",
+      "status": 200,
+      "body": "{\"status\":\"abandoned\",\"abandonedAt\":\"{{ts-60}}\",\"size\":24488,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "outcome": "accepted",
+      "expect": {
+        "status": "abandoned"
+      }
+    }
+  ]
+}

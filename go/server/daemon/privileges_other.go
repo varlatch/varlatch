@@ -13,6 +13,8 @@ import (
 
 func becomeOwner(*config.Config, func(), io.Writer) error { return nil }
 
+func keepReplicaDir(string, string) {}
+
 func rootsAlone(string) bool { return false }
 
 func rootsOnlyName(os.FileInfo) bool { return false }

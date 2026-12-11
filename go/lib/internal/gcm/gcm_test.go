@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package backup
+package gcm
 
 import (
 	"bytes"
@@ -29,43 +29,43 @@ func TestStreamingGCMIsGCM(t *testing.T) {
 			want := gcm.Seal(nil, nonce, plain, aad)
 
 			for _, chunk := range []int{1, 7, 16, 1000, n + 1} {
-				s, err := newGCMStream(key, nonce, aad, false)
+				s, err := New(key, nonce, aad, false)
 				if err != nil {
 					t.Fatal(err)
 				}
-				got := make([]byte, 0, n+gcmTagSize)
+				got := make([]byte, 0, n+TagSize)
 				for off := 0; off < n; off += chunk {
 					end := min(off+chunk, n)
 					out := make([]byte, end-off)
-					if err := s.xor(out, plain[off:end]); err != nil {
+					if err := s.XOR(out, plain[off:end]); err != nil {
 						t.Fatal(err)
 					}
 					got = append(got, out...)
 				}
-				tag := s.tag()
+				tag := s.Tag()
 				got = append(got, tag[:]...)
 				if !bytes.Equal(got, want) {
 					t.Fatalf("aad %d, length %d, writes of %d: differs from crypto/cipher", aadLen, n, chunk)
 				}
 			}
 
-			o, _ := newGCMStream(key, nonce, aad, true)
+			o, _ := New(key, nonce, aad, true)
 			back := make([]byte, n)
-			if err := o.xor(back, want[:n]); err != nil {
+			if err := o.XOR(back, want[:n]); err != nil {
 				t.Fatal(err)
 			}
-			if !o.verify(want[n:]) || !bytes.Equal(back, plain) {
+			if !o.Verify(want[n:]) || !bytes.Equal(back, plain) {
 				t.Fatalf("aad %d, length %d: does not open", aadLen, n)
 			}
-			if n >= 2*gcmBlockSize {
+			if n >= 2*BlockSize {
 				// Two ciphertext blocks swapped: the tag catches the order.
 				swapped := bytes.Clone(want)
-				copy(swapped[:gcmBlockSize], want[gcmBlockSize:2*gcmBlockSize])
-				copy(swapped[gcmBlockSize:2*gcmBlockSize], want[:gcmBlockSize])
-				if !bytes.Equal(swapped[:2*gcmBlockSize], want[:2*gcmBlockSize]) {
-					o, _ := newGCMStream(key, nonce, aad, true)
-					_ = o.xor(make([]byte, n), swapped[:n])
-					if o.verify(swapped[n:]) {
+				copy(swapped[:BlockSize], want[BlockSize:2*BlockSize])
+				copy(swapped[BlockSize:2*BlockSize], want[:BlockSize])
+				if !bytes.Equal(swapped[:2*BlockSize], want[:2*BlockSize]) {
+					o, _ := New(key, nonce, aad, true)
+					_ = o.XOR(make([]byte, n), swapped[:n])
+					if o.Verify(swapped[n:]) {
 						t.Fatalf("aad %d, length %d: swapped blocks still verify", aadLen, n)
 					}
 				}
@@ -73,9 +73,9 @@ func TestStreamingGCMIsGCM(t *testing.T) {
 			if n > 0 {
 				bad := bytes.Clone(want)
 				bad[n/2] ^= 1
-				o, _ := newGCMStream(key, nonce, aad, true)
-				_ = o.xor(make([]byte, n), bad[:n])
-				if o.verify(bad[n:]) {
+				o, _ := New(key, nonce, aad, true)
+				_ = o.XOR(make([]byte, n), bad[:n])
+				if o.Verify(bad[n:]) {
 					t.Fatalf("aad %d, length %d: a changed byte still verifies", aadLen, n)
 				}
 			}
@@ -87,41 +87,44 @@ func BenchmarkStreamingGCM(b *testing.B) {
 	key, nonce := make([]byte, 32), make([]byte, 12)
 	buf := make([]byte, 1<<20)
 	b.SetBytes(int64(len(buf)))
-	s, _ := newGCMStream(key, nonce, nil, false)
+	s, _ := New(key, nonce, nil, false)
 	for b.Loop() {
-		_ = s.xor(buf, buf)
+		_ = s.XOR(buf, buf)
 	}
 }
 
-// One message holds at most maxMessageBlocks blocks (the 32-bit counter
+// One message holds at most MaxMessageBlocks blocks (the 32-bit counter
 // starts at 2 and must not wrap): the last block is accepted, a byte more
 // is refused, sealing and opening alike.
 func TestGCMBlockLimit(t *testing.T) {
+	// NIST SP 800-38D: a plaintext is at most 2^39 - 256 bits, that is
+	// 2^36 - 32 bytes. Written out here, not taken from MaxMessageBlocks.
+	const nistMaxBytes = 1<<36 - 32
 	key, nonce := make([]byte, 32), make([]byte, 12)
 	for _, open := range []bool{false, true} {
-		s, err := newGCMStream(key, nonce, nil, open)
+		s, err := New(key, nonce, nil, open)
 		if err != nil {
 			t.Fatal(err)
 		}
 		// As if all but the last block had been processed.
-		s.ctLen = (maxMessageBlocks - 1) * gcmBlockSize
-		if err := s.xor(make([]byte, gcmBlockSize), make([]byte, gcmBlockSize)); err != nil {
+		s.ctLen = nistMaxBytes - BlockSize
+		if err := s.XOR(make([]byte, BlockSize), make([]byte, BlockSize)); err != nil {
 			t.Fatalf("open %v: the last block: %v", open, err)
 		}
-		if err := s.xor(make([]byte, 1), make([]byte, 1)); err != errGCMTooLong {
+		if err := s.XOR(make([]byte, 1), make([]byte, 1)); err != ErrTooLong {
 			t.Fatalf("open %v: a byte beyond the limit: %v", open, err)
 		}
 		// A partial block counts as a block.
-		s2, _ := newGCMStream(key, nonce, nil, open)
-		s2.ctLen = maxMessageBlocks*gcmBlockSize - 1
-		if err := s2.xor(make([]byte, 1), make([]byte, 1)); err != nil {
+		s2, _ := New(key, nonce, nil, open)
+		s2.ctLen = nistMaxBytes - 1
+		if err := s2.XOR(make([]byte, 1), make([]byte, 1)); err != nil {
 			t.Fatalf("open %v: the last byte: %v", open, err)
 		}
-		if err := s2.xor(make([]byte, 1), make([]byte, 1)); err != errGCMTooLong {
+		if err := s2.XOR(make([]byte, 1), make([]byte, 1)); err != ErrTooLong {
 			t.Fatalf("open %v: the byte after the last: %v", open, err)
 		}
 	}
-	if maxMessageBlocks*gcmBlockSize < MaxBytes+1<<20 {
+	if uint64(MaxMessageBlocks)*BlockSize < uint64(60<<30+1<<20) {
 		t.Fatal("the archive limit is not below one message's")
 	}
 }

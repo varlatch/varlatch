@@ -33,6 +33,12 @@ type CheckpointResult struct {
 	LogFrames, Checkpointed int64
 	WALBefore, WALAfter     int64
 	Duration                time.Duration
+	// ForeignWrite is set when PRAGMA data_version changed across a TRUNCATE
+	// checkpoint, indicating another connection committed during the gap.
+	ForeignWrite    bool      `json:"-"`
+	DataVersion     int64     `json:"-"`
+	DataVersionOK   bool      `json:"-"`
+	DataVersionConn *sql.Conn `json:"-"`
 }
 
 // checkpointLoop runs PASSIVE every PassiveEvery and TRUNCATE whenever the
@@ -108,8 +114,33 @@ func (db *DB) checkpointLocked(ctx context.Context, mode, trigger string) (Check
 }
 
 // checkpointOn runs PRAGMA wal_checkpoint(mode) on c and reports it.
+// PASSIVE never acquires a public reader-pool connection, avoiding pool
+// exhaustion deadlocks while ckptRun is held.
 func (db *DB) checkpointOn(ctx context.Context, c *sql.Conn, mode, trigger string) (CheckpointResult, error) {
 	r := CheckpointResult{Mode: mode, Trigger: trigger, WALBefore: db.walSize()}
+	capEnabled := db.capture != nil && db.capture.Enabled()
+
+	// For TRUNCATE with capture enabled, sample PRAGMA data_version on c before
+	// preflight and again after PRAGMA wal_checkpoint(TRUNCATE). Any change
+	// proves another connection committed during the lock interval.
+	var dvBefore int64
+	dvOK := false
+	if capEnabled && mode == "TRUNCATE" {
+		if err := c.QueryRowContext(ctx, "PRAGMA data_version").Scan(&dvBefore); err == nil {
+			dvOK = true
+		}
+	}
+
+	if db.capture != nil {
+		if err := db.capture.BeforeCheckpoint(ctx, mode); err != nil {
+			db.m.checkpoint(r, err)
+			db.notify(r, err)
+			return r, err
+		}
+	}
+	if mode == "TRUNCATE" && db.testHookAfterTruncatePreflight != nil {
+		db.testHookAfterTruncatePreflight()
+	}
 	crashPoint(db, "checkpoint")
 	r.Start = time.Now()
 	var busy int
@@ -117,6 +148,23 @@ func (db *DB) checkpointOn(ctx context.Context, c *sql.Conn, mode, trigger strin
 	r.Duration = time.Since(r.Start)
 	r.Busy = busy != 0
 	r.WALAfter = db.walSize()
+
+	if capEnabled && err == nil && mode == "TRUNCATE" {
+		r.DataVersionConn = c
+		var dvAfter int64
+		if dvErr := c.QueryRowContext(ctx, "PRAGMA data_version").Scan(&dvAfter); dvErr == nil && dvOK {
+			r.DataVersion = dvAfter
+			r.DataVersionOK = true
+			if dvAfter != dvBefore {
+				r.ForeignWrite = true
+			}
+		} else {
+			r.ForeignWrite = true
+		}
+	}
+	if db.capture != nil {
+		db.capture.AfterCheckpoint(r, err)
+	}
 	db.m.checkpoint(r, err)
 	db.notify(r, err)
 	// A direct call, not a defer: without the crashpoint tag it compiles away.

@@ -488,6 +488,41 @@ func TestServeCLI(t *testing.T) {
 	}
 }
 
+// The watcher's settings (ADR-0072 Decision 6): off by default; on needs
+// an https origin and an absolute credential file; off refuses either.
+func TestWatcherSettings(t *testing.T) {
+	c, err := Parse(strings.NewReader("root_kek_file = /k\n"), env(nil))
+	if err != nil || c.Watcher != nil {
+		t.Fatalf("default: %+v %v", c, err)
+	}
+	on := "root_kek_file = /k\nwatcher = on\nwatcher_endpoint = https://watch.example.com/\nwatcher_credential_file = /etc/varlatch/w.json\n"
+	c, err = Parse(strings.NewReader(on), env(nil))
+	if err != nil || c.Watcher == nil || c.Watcher.Endpoint != "https://watch.example.com" || c.Watcher.CredentialFile != "/etc/varlatch/w.json" {
+		t.Fatalf("on: %+v %v", c, err)
+	}
+	for name, conf := range map[string]string{
+		"neither on nor off":          "watcher = yes\n",
+		"on without an endpoint":      "watcher = on\nwatcher_credential_file = /w.json\n",
+		"on without a file":           "watcher = on\nwatcher_endpoint = https://w.example\n",
+		"plain http":                  "watcher = on\nwatcher_endpoint = http://w.example\nwatcher_credential_file = /w.json\n",
+		"an endpoint with a path":     "watcher = on\nwatcher_endpoint = https://w.example/x\nwatcher_credential_file = /w.json\n",
+		"a relative file":             "watcher = on\nwatcher_endpoint = https://w.example\nwatcher_credential_file = w.json\n",
+		"an endpoint while off":       "watcher_endpoint = https://w.example\n",
+		"a credential file while off": "watcher = off\nwatcher_credential_file = /w.json\n",
+		// The service account writes its data directory.
+		"a credential file under data_dir": "data_dir = /srv/vl\nwatcher = on\nwatcher_endpoint = https://w.example\nwatcher_credential_file = /srv/vl/keys/w.json\n",
+		"data_dir itself":                  "data_dir = /srv/vl\nwatcher = on\nwatcher_endpoint = https://w.example\nwatcher_credential_file = /srv/vl\n",
+	} {
+		if _, err := Parse(strings.NewReader("root_kek_file = /k\n"+conf), env(nil)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// A sibling of data_dir whose name starts the same is not under it.
+	if _, err := Parse(strings.NewReader("root_kek_file = /k\ndata_dir = /srv/vl\nwatcher = on\nwatcher_endpoint = https://w.example\nwatcher_credential_file = /srv/vl-keys/w.json\n"), env(nil)); err != nil {
+		t.Errorf("a sibling of data_dir: %v", err)
+	}
+}
+
 func TestReleases(t *testing.T) {
 	for _, tc := range []struct {
 		name string

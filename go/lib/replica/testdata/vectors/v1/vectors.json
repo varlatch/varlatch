@@ -1,0 +1,256 @@
+{
+  "version": 1,
+  "bekSeed": "varlatch vltrep01 vector v1 bek seed",
+  "bekPhrase": "varlatch vltrep01 vector passphrase v1",
+  "rawChainSeed": "varlatch vltrep01 vector v1 raw chain",
+  "chainBek": {
+    "chainId": "99e233fd920902f00655651a6b70abd0",
+    "chainSalt": "145769355465ce01fe6c5ba23c83b372",
+    "pageSize": 4096,
+    "base": {
+      "path": "chain-bek/b.vltrep",
+      "bytes": 1310720,
+      "sha256": "b6ad47d4bda55c20ccd8b7a978193728a85e0bf16489555e566b08bcd9257182",
+      "pagesSha256": "8092dd90852fc31974b02401e9b66c5de53f93b36eea8500485243b3361bb792",
+      "restoreId": "cacbdd3e-2c82-56b6-ab5a-664c2fc2e4db",
+      "configJson": "{\"formatVersion\":1,\"mode\":\"primary\",\"slot\":\"v1\"}",
+      "manifest": {
+        "installationId": "inst_vec_v1_0001",
+        "chainId": "99e233fd920902f00655651a6b70abd0",
+        "hostTime": "2026-12-01T00:00:00Z",
+        "release": {
+          "version": "0.51.0",
+          "apiMajor": 1,
+          "databaseSchema": 12
+        },
+        "pageSize": 4096,
+        "pageCount": 280,
+        "requiredKeyVersions": [
+          1
+        ],
+        "auditPosition": {
+          "eventOrder": 100,
+          "eventId": "evt_00100"
+        },
+        "stateDigest": "e4fc186479b55e119e20a5966b07fe4d75112713b2f30ac7cc704fca3b60a024"
+      }
+    },
+    "segments": [
+      {
+        "path": "chain-bek/0000000001.vltrep",
+        "bytes": 16384,
+        "sha256": "df0e1cf238264376bf54c2d3f3fc713cc318d732daac157bf12698a07b8cf35c",
+        "restoreId": "d818d704-618f-5109-8bb2-040a5f6f6cfb",
+        "pages": [
+          {
+            "pgno": 2,
+            "sha256": "e11f6d6be32872a287f5139ef9c2ec203c70645d7a7e0b0b8bbe09efd2868eaf"
+          },
+          {
+            "pgno": 281,
+            "sha256": "b6a8c82f07cd3d55be389c960dea68de6d46aa35bbace2ac172ac7d0fc212ec8"
+          }
+        ],
+        "manifest": {
+          "installationId": "inst_vec_v1_0001",
+          "chainId": "99e233fd920902f00655651a6b70abd0",
+          "seq": 1,
+          "prevSha256": "b6ad47d4bda55c20ccd8b7a978193728a85e0bf16489555e566b08bcd9257182",
+          "hostTime": "2026-12-01T00:01:00Z",
+          "commits": 3,
+          "pageCount": 281,
+          "changedPages": 2,
+          "requiredKeyVersions": [
+            1
+          ],
+          "auditPosition": {
+            "eventOrder": 103,
+            "eventId": "evt_00103"
+          },
+          "stateDigest": "7d96ec71e4dec3e8046a9715cfd09f6834f9379169918ce06b72df787731af72"
+        }
+      },
+      {
+        "path": "chain-bek/0000000002.vltrep",
+        "bytes": 16384,
+        "sha256": "844f18d4ce76bfe863884c2c6e734920fa170598b76ccd31acfd5ff3226888eb",
+        "restoreId": "688ceef9-cb0f-52d3-afce-e958b6ed035a",
+        "manifest": {
+          "installationId": "inst_vec_v1_0001",
+          "chainId": "99e233fd920902f00655651a6b70abd0",
+          "seq": 2,
+          "prevSha256": "df0e1cf238264376bf54c2d3f3fc713cc318d732daac157bf12698a07b8cf35c",
+          "hostTime": "2026-12-01T00:02:00Z",
+          "commits": 0,
+          "pageCount": 281,
+          "changedPages": 0,
+          "requiredKeyVersions": [
+            1
+          ],
+          "auditPosition": {
+            "eventOrder": 103,
+            "eventId": "evt_00103"
+          },
+          "stateDigest": "7d96ec71e4dec3e8046a9715cfd09f6834f9379169918ce06b72df787731af72"
+        }
+      },
+      {
+        "path": "chain-bek/0000000003.vltrep",
+        "bytes": 32768,
+        "sha256": "59be4c46ce4192ab8c2e4d4b0d1db5104b8230fefad2c99e069221a39d7031a1",
+        "restoreId": "71f13d92-d6be-5c98-885c-313d5b3c8f8e",
+        "configJson": "{\"formatVersion\":1,\"mode\":\"primary\",\"slot\":\"v1\",\"sync\":\"full\"}",
+        "pages": [
+          {
+            "pgno": 1,
+            "sha256": "13ade9cd7543ef30ba494cbb58467a582a9d096622d1a90449bfb41b1bccfb21"
+          },
+          {
+            "pgno": 5,
+            "sha256": "a83eec8e1eba18d0431f91ab16171c2e221212c400e96abd1d31421bd1282bc9"
+          },
+          {
+            "pgno": 10,
+            "sha256": "5189e925406d7adc74fd9b941283b5125a07aa78e4d6efc6842995191b717af6"
+          },
+          {
+            "pgno": 50,
+            "sha256": "9eb87816df5556da6dfffefd9d731f13647bc4935e4c8bf336bdf334308145ca"
+          },
+          {
+            "pgno": 100,
+            "sha256": "6070508e8f7632c50afd07c79143cdded4d970fef9e208d00c69886c79459773"
+          },
+          {
+            "pgno": 275,
+            "sha256": "a3c158ffcb4a6cccd4e4277d8fa7ef947fe191867e6f4933a2ac8f1fc3961900"
+          }
+        ],
+        "manifest": {
+          "installationId": "inst_vec_v1_0001",
+          "chainId": "99e233fd920902f00655651a6b70abd0",
+          "seq": 3,
+          "prevSha256": "844f18d4ce76bfe863884c2c6e734920fa170598b76ccd31acfd5ff3226888eb",
+          "hostTime": "2026-12-01T00:03:00Z",
+          "commits": 4,
+          "pageCount": 275,
+          "changedPages": 6,
+          "requiredKeyVersions": [
+            1,
+            2
+          ],
+          "auditPosition": {
+            "eventOrder": 107,
+            "eventId": "evt_00107"
+          },
+          "stateDigest": "24eabcff8dd73a77ec212debb18a250f2d633f96bc5e5e99d7e53f76d8e32602"
+        }
+      }
+    ]
+  },
+  "emptyBase": {
+    "path": "empty-base/b.vltrep",
+    "bytes": 1048576,
+    "sha256": "97bcb0a005e797920d04ce74df10f0437944913a23099b2057d3e65741529976",
+    "pagesSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "restoreId": "14af7917-4edf-55e4-8a6a-011b86d51c69",
+    "configJson": "{\"formatVersion\":1,\"empty\":true}",
+    "manifest": {
+      "installationId": "inst_vec_v1_0002",
+      "chainId": "9756d90334647e932830250c5379855e",
+      "hostTime": "2026-12-01T01:00:00Z",
+      "release": {
+        "version": "0.51.0",
+        "apiMajor": 1,
+        "databaseSchema": 12
+      },
+      "pageSize": 4096,
+      "pageCount": 0,
+      "requiredKeyVersions": [
+        1
+      ],
+      "auditPosition": {
+        "eventOrder": 0,
+        "eventId": ""
+      },
+      "stateDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "failedChainId": "3d9bee4bcdc4676d09cf73b02c7a0aa0"
+    }
+  },
+  "passphraseSeg": {
+    "chainSalt": "e0d67b4116d0e165b08ae4ebf9e80d57",
+    "pageSize": 4096,
+    "segment": {
+      "path": "passphrase-seg/0000000001.vltrep",
+      "bytes": 16384,
+      "sha256": "10cb940b97de83d7d3061f9d4c3fc185a212567829b5ad7ad92af954b67d7cb6",
+      "restoreId": "9780d966-f4e2-572b-a2b8-74059443818e",
+      "pages": [
+        {
+          "pgno": 1,
+          "sha256": "b56ac47a364778bd0e56e0c171488e6637f1b31d15a9fc030f9abbbcf140d261"
+        }
+      ],
+      "manifest": {
+        "installationId": "inst_vec_v1_0003",
+        "chainId": "70d97721f69a5e486b3ce50214e0e817",
+        "seq": 1,
+        "prevSha256": "613ff38844f295ee679fc33223da8231d4c17f1e3eedea6c8e87c69aae3af962",
+        "hostTime": "2026-12-01T02:00:00Z",
+        "commits": 1,
+        "pageCount": 1,
+        "changedPages": 1,
+        "requiredKeyVersions": [
+          1
+        ],
+        "auditPosition": {
+          "eventOrder": 1,
+          "eventId": "evt_00001"
+        },
+        "stateDigest": "05a7c8b8c1ed9c7db9658b1564fd5b001afa8c32b7c0611a782b9f2355904578"
+      }
+    }
+  },
+  "negatives": [
+    {
+      "name": "flipped-bit",
+      "path": "negative/flipped-bit.vltrep",
+      "bytes": 16384,
+      "sha256": "6ac2506e9ad8deca8bacbe11bcc5340993cd61fab5d04695ea645d95cdf3abba",
+      "op": "segment",
+      "wantErr": "ErrIntegrity"
+    },
+    {
+      "name": "wrong-kind",
+      "path": "negative/wrong-kind.vltrep",
+      "bytes": 157,
+      "sha256": "fdf10f0205414d908efc63e7a4f62df1007d77b9abc767c2a0ad83de22310f1d",
+      "op": "segment",
+      "wantErr": "ErrFormat"
+    },
+    {
+      "name": "wrong-chain",
+      "path": "negative/wrong-chain.vltrep",
+      "bytes": 535,
+      "sha256": "773eba2378e4c482923d43c3e6aa28b706780fc91770ca864ee53219340fd8d5",
+      "op": "segment",
+      "wantErr": "ErrChainMismatch"
+    },
+    {
+      "name": "truncated",
+      "path": "negative/truncated.vltrep",
+      "bytes": 80,
+      "sha256": "278911b20512fb5a5e4e0ac24b22e73314b0c63f2ecd037b06428dae61a9cb20",
+      "op": "segment",
+      "wantErr": "ErrSize"
+    },
+    {
+      "name": "nonzero-padding",
+      "path": "negative/nonzero-padding.vltrep",
+      "bytes": 567,
+      "sha256": "f725b2b6907ff4feb7b8ae1776f355b9fbed63cbbc32b2d32d7ef8b38c2dcfca",
+      "op": "segment",
+      "wantErr": "ErrPadding"
+    }
+  ]
+}

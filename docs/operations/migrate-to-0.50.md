@@ -1142,6 +1142,38 @@ the rebuilt volumes, and each volume removed must be the one the journal
 recorded when the rollback began, be the installation's project's, and be
 mounted by no container. Otherwise nothing is removed and the copy is kept.
 
+When the 0.50 server's only backup destination is the hosted backup service,
+its Delivery Credential cannot read the copy that final archive leaves, so
+`--finish --delete-old-data` needs a read credential to check it, given for
+that check only:
+
+```sh
+sudo varlatch migrate --finish --delete-old-data --config /etc/varlatch/varlatchd.conf \
+  --download-token-file /root/token        # a Download Token from the portal
+sudo varlatch migrate --finish --delete-old-data --config /etc/varlatch/varlatchd.conf \
+  --read-key-file /root/read-key.json      # or the Archive Read Key
+```
+
+`migrate` reads the file as root and checks its form before it does
+anything, then reads it again for the final archive's check and hands it to
+`varlatchd admin backup run --verify-remote` on standard input, never as an
+argument. The archive's hosted copy must be the version the service
+confirmed, downloaded and checked; until it is, nothing is removed. Without
+a read credential on such an installation, `--finish --delete-old-data` is
+refused before anything is discarded, saying what to give. See
+[Hosted backup](hosted-backup.md#check-a-hosted-copy---verify-remote-and-verify-remote).
+
+An interrupted `--finish --delete-old-data` that `--finish` or `--resume`
+takes up again keeps its final archive, but discards the copy only on a
+check of its hosted copy made by this run, or made at most 15 minutes ago
+with the copy's retention still ahead by the service's clock. Otherwise
+the hosted copy is checked again first, which needs the read credential:
+`--resume` and a `--finish` without one are refused, the copy kept, saying
+to run `--finish --delete-old-data` again with `--download-token-file` or
+`--read-key-file`. A hosted copy whose retention has ended is no ground for
+discarding anything: a new final archive of the copy is made and checked
+instead.
+
 On Coolify, the removals after a migration are yours: `--finish` names each
 resource to delete in Coolify, and does not reach Coolify itself. After a
 rollback it removes the two volumes from before the migration itself, there

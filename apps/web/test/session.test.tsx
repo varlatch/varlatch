@@ -125,6 +125,41 @@ it("raises no banner for turning passkey-verification on from a sign-in it would
   expect(await verificationGapOf(answer({ control: "passkey-verification", reason: "untrusted-passkey" }))).toBe("untrusted-passkey");
   expect(await verificationGapOf(Response.json({ error: { code: "PERMISSION_DENIED", message: "no", requestId: "r" } }, { status: 403 }))).toBeNull();
 });
+it("never sends the upgrade's read credential again after a 401, though it re-exchanges for other requests", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("location", { origin: "https://varlatch.example", hostname: "varlatch.example" });
+  const approval = { id: "apr_" + "a".repeat(26), operation: "installation.upgrade" };
+  let exchanges = 0;
+  const credentialed: string[] = [];
+  let listings = 0;
+  vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {
+    if (String(url).includes("varlatch-token")) return Response.json({ token: `token-${++exchanges}`, identityId: "me" });
+    if (String(url).endsWith("/v1/organizations")) {
+      // The first listing finds the bearer stale; the re-exchange's is good.
+      return ++listings === 1 ? new Response(null, { status: 401 }) : Response.json({ items: [], nextCursor: null });
+    }
+    const body = JSON.parse(String(init?.body)) as { readCredential?: unknown };
+    if (body.readCredential === undefined) {
+      return Response.json({ error: { code: "STEP_UP_REQUIRED", message: "approve", requestId: "r", details: { approval } } }, { status: 403 });
+    }
+    credentialed.push((init?.headers as Record<string, string>).Authorization ?? "");
+    return Response.json({ error: { code: "UNAUTHENTICATED", message: "expired", requestId: "r" } }, { status: 401 });
+  });
+  await mount();
+  state.setStepUpHandler(async () => true);
+  const before = exchanges;
+  await act(async () => {
+    await expect(state.api.requestUpgradeWithReadCredential("0.52.0", "upr_" + "b".repeat(26), () => ({ kind: "token", value: "pasted" }))).rejects.toMatchObject({
+      status: 401,
+    });
+  });
+  expect(credentialed).toEqual(["Bearer token-1"]);
+  expect(exchanges).toBe(before);
+  // The ordinary path still re-exchanges once and sends again.
+  await act(async () => { await expect(state.api.listOrganizations()).resolves.toMatchObject({ items: [] }); });
+  expect(listings).toBe(2);
+  expect(exchanges).toBe(before + 1);
+});
 
 it("never sends an Organization view's write again after a token refresh once the view ended", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

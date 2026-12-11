@@ -400,8 +400,33 @@ describe("upgrades, from the host and asked for in the web app (ADR-0065)", () =
     expect(sentence(upgrade("installation.upgrade_refused", { reason: "no-backup-destination" }, null))).toBe(
       "the host refused the upgrade to 0.52.0: no backup destination",
     );
+    const verified = upgrade("installation.upgrade_backup_verified", { archiveId: "a", versionId: "v", result: "passed" });
+    expect(describeEvent(verified, names).title).toBe("Pre-upgrade backup verified");
+    expect(sentence(verified)).toBe("checked the pre-upgrade archive's hosted copy with the read credential pasted for the upgrade");
+    const notVerified = upgrade("installation.upgrade_backup_verified", { archiveId: null, versionId: null, result: "failed" });
+    expect(describeEvent(notVerified, names).title).toBe("Pre-upgrade backup not verified");
     const undone = upgrade("installation.upgrade_undone", { reason: "admin status: a check failed", source: "web" }, null);
     expect(describeEvent(undone, names).title).toBe("Upgrade undone");
     expect(sentence(undone)).toBe("a health check of 0.52.0 failed, so the host went back to 0.51.0");
+  });
+});
+
+describe("the offline watcher's events (ADR-0072 Decision 7)", () => {
+  const watcher = (eventType: string, metadata: Record<string, unknown>) => event({ eventType, actorIdentityId: null, metadata });
+  it("names each transition, with the code or the reason, and never an actor", () => {
+    const paired = watcher("installation.watcher_paired", { generation: 2 });
+    expect(describeEvent(paired, names).title).toBe("Watcher paired");
+    expect(sentence(paired)).toBe("this host was paired with the watcher service (generation 2)");
+    expect(sentence(watcher("installation.watcher_unpaired", {}))).toBe("this host was unpaired from the watcher service: no heartbeat is sent");
+    expect(sentence(watcher("installation.watcher_pair_again", { code: "REPAIR_NEEDED" }))).toBe(
+      "the watcher service ended this host's credential (REPAIR_NEEDED): pair the host again",
+    );
+    expect(describeEvent(watcher("installation.watcher_watched", { from: "", reason: "" }), names).title).toBe("Being watched");
+    expect(sentence(watcher("installation.watcher_suspended", { from: "watched", reason: "the watcher service suspended monitoring (canaries)" }))).toBe(
+      "the watcher service suspended monitoring (canaries)",
+    );
+    expect(sentence(watcher("installation.watcher_unwatched", { from: "watched", reason: "no beat has been accepted for 15 minutes" }))).toBe(
+      "this server is not being watched: no beat has been accepted for 15 minutes",
+    );
   });
 });

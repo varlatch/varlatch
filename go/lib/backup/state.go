@@ -165,7 +165,8 @@ func SaveStatus(dir string, s StatusRecord) error {
 	}
 	path := filepath.Join(backups, s.ArchiveID+".json")
 	merged := s
-	if raw, err := os.ReadFile(path); err == nil {
+	// Bounded, never through a link or waiting on a pipe.
+	if raw, err := ReadBoundedFile(path, maxStatusRecord); err == nil && raw != nil {
 		var prev StatusRecord
 		if err := decodeExact(raw, &prev); err != nil || prev.validate() != nil {
 			return errStatus
@@ -182,7 +183,7 @@ func SaveStatus(dir string, s StatusRecord) error {
 		if merged.Capture == nil {
 			merged.Capture = prev.Capture
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	} else if err != nil {
 		return err
 	}
 	return DurableJSON(path, merged, false)
@@ -298,6 +299,50 @@ func (l Lifecycle) Holds(r StatusRecord) bool {
 	return l.Since.IsZero() || !at(r.CreatedAt).Before(l.Since.Add(-lifecycleSlack))
 }
 
+// maxStatusRecord bounds one status record's read.
+const maxStatusRecord = 1 << 20
+
+// ReadStatusRecord reads one archive's status record, as a trusted record
+// (ReadTrustedFile: never through a link, never waiting on a pipe,
+// bounded); fs.ErrNotExist when there is none.
+func ReadStatusRecord(dir, archiveID string) (StatusRecord, error) {
+	var s StatusRecord
+	if !uuidPattern.MatchString(archiveID) {
+		return s, errStatus
+	}
+	path := filepath.Join(dir, "backups", archiveID+".json")
+	raw, err := ReadTrustedFile(path, maxStatusRecord)
+	if err != nil {
+		return s, err
+	}
+	if raw == nil {
+		return s, &fs.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}
+	}
+	if err := decodeExact(raw, &s); err != nil || s.validate() != nil {
+		return s, errStatus
+	}
+	return s, nil
+}
+
+// ClearDelivery removes an archive's delivery from its status record when it
+// names destination: a hosted delivery the service no longer has (ADR-0040)
+// is not kept as one. The record is written whole, not merged as SaveStatus
+// merges. No record, or another destination's delivery, changes nothing.
+func ClearDelivery(dir, archiveID, destination string) error {
+	s, err := ReadStatusRecord(dir, archiveID)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if s.Delivery == nil || s.Delivery.Destination != destination {
+		return nil
+	}
+	s.Delivery = nil
+	return DurableJSON(filepath.Join(dir, "backups", archiveID+".json"), s, false)
+}
+
 // ReadStatus is ReadStatusFor with the zero Lifecycle: every record
 // counts.
 func ReadStatus(dir string, now time.Time) (Status, error) {
@@ -321,6 +366,13 @@ func ReadStatusFor(dir string, now time.Time, life Lifecycle) (Status, error) {
 // key checks cover them all (an earlier database's archives stay
 // restorable, and need their keys).
 func ReadStatusAt(dir string, now time.Time, life Lifecycle, destination string) (Status, error) {
+	return ReadStatusAdjusted(dir, now, life, destination, nil)
+}
+
+// ReadStatusAdjusted is ReadStatusAt with adjust (when not nil) applied
+// to each record before it is judged: varlatchd's hosted delivery, whose
+// progress records decide whether a hosted delivery stands.
+func ReadStatusAdjusted(dir string, now time.Time, life Lifecycle, destination string, adjust func(*StatusRecord)) (Status, error) {
 	life = life.At(now)
 	entries, err := os.ReadDir(filepath.Join(dir, "backups"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -331,13 +383,21 @@ func ReadStatusAt(dir string, now time.Time, life Lifecycle, destination string)
 		if !statusName.MatchString(e.Name()) {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, "backups", e.Name()))
+		// Bounded, never through a link or waiting on a pipe: a record
+		// that cannot be read so fails the status, never blocks it.
+		raw, err := ReadBoundedFile(filepath.Join(dir, "backups", e.Name()), maxStatusRecord)
 		if err != nil {
 			return Status{}, err
+		}
+		if raw == nil {
+			continue
 		}
 		var s StatusRecord
 		if err := decodeExact(raw, &s); err != nil || s.validate() != nil {
 			return Status{}, errStatus
+		}
+		if adjust != nil {
+			adjust(&s)
 		}
 		if s.TypeScript() {
 			typescript = append(typescript, s)
@@ -380,7 +440,7 @@ func ReadStatusAt(dir string, now time.Time, life Lifecycle, destination string)
 	if remote != nil && !remote.Delivery.RemoteVerification.passed() {
 		warnings = append(warnings, fmt.Sprintf("Remote copy of %s failed its remote check", remote.ArchiveID))
 	} else if delivered && remote == nil {
-		warnings = append(warnings, NoRemoteCheckYet)
+		warnings = append(warnings, RemoteCheckPending)
 	} else if delivered && now.Sub(at(remote.Delivery.RemoteVerification.CheckedAt)) >= remoteVerificationMaxAge {
 		warnings = append(warnings, NoRemoteCheck)
 	}
@@ -410,9 +470,16 @@ func ReadStatusAt(dir string, now time.Time, life Lifecycle, destination string)
 
 // Warnings emitted when delivered archives lack a recent passing remote check.
 const (
-	// NoRemoteCheckYet warns when archives were delivered and no remote copy
-	// has ever been checked.
-	NoRemoteCheckYet = "No remote copy has been checked yet: run `varlatch admin backup verify-remote` with a key that can read the bucket"
+	// RemoteCheckPending warns when archives were delivered and no remote
+	// copy has ever been checked: the status reader's own text, the same
+	// for every kind of destination. A caller that knows the destination's
+	// kind names the command (NoRemoteCheckYet for a bucket).
+	RemoteCheckPending = "No remote copy has been checked yet"
+	// NoRemoteCheckYet is RemoteCheckPending with a bucket's command.
+	NoRemoteCheckYet = RemoteCheckPending + ": run `varlatch admin backup verify-remote` with a key that can read the bucket"
+	// HostedNoRemoteCheckYet is RemoteCheckPending with a hosted
+	// destination's command: its Delivery Credential never reads.
+	HostedNoRemoteCheckYet = RemoteCheckPending + ": run `varlatch admin backup verify-remote --archive <id> --download-token-file <file>` with a Download Token, or `--read-key-file <file>` with the Archive Read Key"
 	// NoRemoteCheck warns when a remote check passed before, but none passed
 	// within the last 30 days.
 	NoRemoteCheck = "No remote copy has passed retrieval and verification within the last 30 days"

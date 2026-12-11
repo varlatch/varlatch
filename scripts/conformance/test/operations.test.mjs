@@ -171,6 +171,8 @@ test("expect/go-binary.json lacks every operation but the ones the Go server has
     "listProjects", "createProject", "getProject", "renameProject",
     "listEnvironments", "createEnvironment", "getEnvironment", "deleteEnvironment",
     "getInstallationRelease", "getInstallationBackups",
+    // Installation health reads added by ADRs 0072 and 0075.
+    "getInstallationWatcher", "getInstallationReplication",
     // Step 4.1d: the writes of values.
     "setValue", "deleteValue", "applyChangeSet",
     "validateEnvironment", "strictRetrieval", "searchConfigItems",

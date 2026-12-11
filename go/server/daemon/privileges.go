@@ -44,6 +44,19 @@ func staysRoot(cfg *config.Config, sub string, rest []string) bool {
 		return true
 	case "config", "doctor", "outbound", "conformance-probe", "conformance-fixture":
 		return true
+	case "backup":
+		// pair and unpair write root's files beside varlatchd.conf; what
+		// they change in the data directory goes through the daemon, or a
+		// child as its owner (hostedpair.go).
+		// run --request claims a web upgrade's read credential, which
+		// varlatchd gives to root alone (upgradecredential.go).
+		return len(rest) > 0 && (rest[0] == "pair" || rest[0] == "unpair") || isRequestRun(rest)
+	case "watcher":
+		// pair and unpair write root's files beside varlatchd.conf, and
+		// varlatchd.conf (watcher.go).
+		return len(rest) > 0 && (rest[0] == "pair" || rest[0] == "unpair")
+	case "replication":
+		return len(rest) > 0 && (rest[0] == "capture" || rest[0] == "enable" || rest[0] == "disable")
 	case "tailnet":
 		return len(rest) > 0 && rest[0] == "reaches"
 	case "schema":
@@ -69,8 +82,8 @@ func databaseIsRoots(cfg *config.Config, database string) bool {
 // before rc.4) made in the data directory, as path.Match patterns below it,
 // that varlatchd opens or writes again: nothing else of root's there is
 // given to its owner. The directories are varlatchd's own.
-var leftovers = []string{
-	config.DatabaseFile, config.DatabaseFile + "-wal", config.DatabaseFile + "-shm", config.DatabaseFile + ".restore",
+var leftovers = append([]string{
+	config.DatabaseFile, config.DatabaseFile + "-wal", config.DatabaseFile + "-shm",
 	LockFile, "migration.json", backup.GateFile, release.ReleaseCheckFile, ".migration-frozen-mig_*.db",
 	tailnet.PinFile, tailnet.ListenersFile, tailnet.HoldFile, TakeoverFile, IssuanceFile,
 	tailnet.StateDir, tailnet.StateDir + "/*", tailnet.StateDir + "/*/*", tailnet.StateDir + "/*/*/*",
@@ -78,9 +91,18 @@ var leftovers = []string{
 	backups.Dir + "/.work-*", backups.Dir + "/.work-*/*", backups.Dir + "/.work-*/*/*",
 	backups.Dir + "/.remote-*", backups.Dir + "/.remote-*/*", backups.Dir + "/.remote-*/*/*",
 	backups.Dir + "/.bucket-test-*", backups.Dir + "/.bucket-test-*/*", backups.Dir + "/.bucket-test-*/*/*",
-	".restore-work", ".restore-work/*", ".restore-work/*/*",
 	"upgrades", "upgrades/*", "upgrades/*/snapshot.vltbak",
 	"upgrades/*/db", "upgrades/*/db/" + config.DatabaseFile + "*", "upgrades/*/original", "upgrades/*/original/" + config.DatabaseFile + "*",
+}, restoreScratch()...)
+
+// restoreScratch is all a restore may leave, down to an archive it unpacked
+// in a directory of its scratch's.
+func restoreScratch() []string {
+	var out []string
+	for _, name := range backup.RestoreScratch {
+		out = append(out, name, name+"/*", name+"/*/*", name+"/*/*/*")
+	}
+	return out
 }
 
 // isLeftover is whether a path below the data directory, slash-separated,
@@ -111,7 +133,17 @@ func keepForOwner(cfg *config.Config, configDir, sub string, rest []string) {
 			args, _ := restoreArgs(rest[1:])
 			preread.Keep(args["--in"], nil)
 			preread.Keep(args["--backup-key-file"], nil)
+			preread.Keep(args["--download-token-file"], preread.OpenRegular)
+			preread.Keep(args["--read-key-file"], preread.OpenRegular)
+			if dir := args["--replica-dir"]; dir != "" {
+				keepReplicaDir(dir, args["--seq"])
+			}
 			return
+		}
+		// A read credential's file is root's: opened now, read after; a
+		// regular file only, never waiting on a FIFO.
+		if a, ok := parseRemoteArgs(rest, true); ok && a.file != "-" {
+			preread.Keep(a.file, preread.OpenRegular)
 		}
 		if cfg.BackupDestinationsFile == "" {
 			return

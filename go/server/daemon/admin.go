@@ -71,7 +71,9 @@ func admin(args []string, stdout, stderr io.Writer) int {
 	keys := sub == "kek" || sub == "custody"
 	move := isMoveCommand(sub) || sub == "config"
 	hold := sub == "restore"
-	if sub != "bootstrap" && sub != "recover" && sub != "outbound" && sub != "audit-export" && sub != "tailnet" && sub != "doctor" && sub != "bootstrap-status" && sub != "schema" && sub != "certificate" && sub != "status" && sub != "release-check" && sub != "upgrade-request" && sub != "changes" && !conformance && !operator && !isBackup && !keys && !move && !hold {
+	watcherCmd := sub == "watcher"
+	repCmd := sub == "replication"
+	if sub != "bootstrap" && sub != "recover" && sub != "outbound" && sub != "audit-export" && sub != "tailnet" && sub != "doctor" && sub != "bootstrap-status" && sub != "schema" && sub != "certificate" && sub != "status" && sub != "release-check" && sub != "upgrade-request" && sub != "changes" && !conformance && !operator && !isBackup && !keys && !move && !hold && !watcherCmd && !repCmd {
 		return adminUsage(stderr, "unknown command "+sub)
 	}
 	// The one probe that needs no installation: nothing stands in front
@@ -194,6 +196,16 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		}
 	case isBackup:
 		if _, msg := backupArgs(sub, rest); msg != "" {
+			fmt.Fprintln(stderr, msg)
+			return 64
+		}
+	case watcherCmd:
+		if _, _, _, msg := watcherArgs(rest); msg != "" {
+			fmt.Fprintln(stderr, msg)
+			return 64
+		}
+	case repCmd:
+		if _, _, _, _, msg := replicationArgs(rest); msg != "" {
 			fmt.Fprintln(stderr, msg)
 			return 64
 		}
@@ -326,6 +338,26 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		return runDoctor(cfg, path, asJSON, stdout, stderr)
 	case sub == "backup" && rest[0] == "restore":
 		return restoreOffline(cfg, filepath.Dir(path), rest[1:], stdout, stderr)
+	case sub == "backup" && isRequestRun(rest):
+		// Root's helper's web upgrade snapshot: through the running
+		// varlatchd only, never offline (upgradecredential.go).
+		return routeRunning(cfg, filepath.Dir(path), append([]string{sub}, rest...), stdout, stderr)
+	case sub == "backup" && (rest[0] == "run" || rest[0] == "verify-remote") && hasReadCredentialFile(rest):
+		// A hosted copy's check: root reads the read credential's file and
+		// hands it over for that one call (hostedremote.go).
+		return routeWithReadCredential(cfg, path, rest, stdout, stderr)
+	case sub == "watcher" && rest[0] == "pair":
+		return runWatcherPair(cfg, path, rest[1:], adminStdin(), stdout, stderr)
+	case sub == "watcher" && rest[0] == "unpair":
+		return runWatcherUnpair(cfg, path, stdout, stderr)
+	case sub == "replication" && (rest[0] == "enable" || rest[0] == "disable"):
+		return runReplicationToggle(cfg, path, rest[0] == "enable", rest[1:], stdout, stderr)
+	case sub == "replication" && rest[0] == "capture":
+		return runReplicationCapture(cfg, path, rest[1] == "on", stdout, stderr)
+	case sub == "backup" && rest[0] == "pair":
+		return runHostedPair(cfg, path, rest[1:], adminStdin(), stdout, stderr)
+	case sub == "backup" && rest[0] == "unpair":
+		return runHostedUnpair(cfg, path, rest[1:], stdout, stderr)
 	case sub == "backup" && rest[0] == "verify-remote":
 		return runBackupVerifyRemote(cfg, filepath.Dir(path), rest, readCreds, stdout, stderr)
 	case sub == "backup" && rest[0] == "run":
@@ -529,7 +561,7 @@ const MaintenanceRefusal = "Installation is in maintenance; ordinary admin opera
 // only reads), restore (resume enters it, status only reads), doctor and
 // status (which only read), and move-facts, which only reads.
 func writes(sub string) bool {
-	return sub != "backup" && sub != "restore" && sub != "maintenance" && sub != "doctor" && sub != "status" && sub != "move-facts" && sub != "kek"
+	return sub != "backup" && sub != "restore" && sub != "maintenance" && sub != "doctor" && sub != "status" && sub != "move-facts" && sub != "kek" && sub != "watcher" && sub != "replication"
 }
 
 // runHost runs one host command, in the daemon or offline, with env. A
@@ -563,6 +595,13 @@ func runHostWith(ctx context.Context, env *hostEnv, args []string, readCreds *ba
 		return runBackupCommand(ctx, env, sub, rest, readCreds, stdout, stderr)
 	case sub == "restore":
 		return runHold(ctx, env, rest, stdout, stderr)
+	case sub == "watcher":
+		return runWatcherOp(env, rest, stdout, stderr)
+	case sub == "replication":
+		if len(rest) == 1 && rest[0] == "self-check" {
+			return runReplicationSelfCheck(ctx, env, stdout, stderr)
+		}
+		return runReplicationOp(env, rest, stdout, stderr)
 	case sub == "custody":
 		return runCustodyAttest(ctx, env, rest, stdout, stderr)
 	case sub == "kek":

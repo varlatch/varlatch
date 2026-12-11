@@ -86,9 +86,11 @@ type Helper struct {
 	// WindowEnds is whether upgrading to version, whose manifest ends a
 	// migration's rollback window when ends, would end an open one.
 	WindowEnds func(dataDir, version string, ends bool) (bool, error)
-	// Run runs the engine, its snapshot verified off the host, telling
-	// onStep each step it records.
-	Run func(ctx context.Context, inst upgrade.Installed, rel upgrade.Release, onStep func(*journal.Journal, journal.Step)) (*journal.Journal, error)
+	// Run runs the engine for the request req, its snapshot verified off
+	// the host (on a hosted-only installation, with the read credential
+	// varlatchd holds for req, which the helper never sees), telling onStep
+	// each step it records.
+	Run func(ctx context.Context, req upgraderequest.Request, inst upgrade.Installed, rel upgrade.Release, onStep func(*journal.Journal, journal.Step)) (*journal.Journal, error)
 	// Record writes a status record: `varlatchd admin upgrade-request
 	// record` with these arguments.
 	Record func(ctx context.Context, args ...string) error
@@ -224,7 +226,7 @@ func (h *Helper) FromRequest(ctx context.Context) (Outcome, error) {
 		recordErr = errors.Join(recordErr, err)
 	}
 	h.logf("Upgrading %s to %s for the request %s.", inst.Version, req.Version, req.ID)
-	j, err := h.Run(ctx, inst, rel, onStep)
+	j, err := h.Run(ctx, req, inst, rel, onStep)
 	id := ""
 	if j != nil {
 		id = j.ID

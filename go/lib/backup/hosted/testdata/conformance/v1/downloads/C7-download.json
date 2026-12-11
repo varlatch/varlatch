@@ -1,0 +1,162 @@
+{
+  "vector": "C7-download",
+  "title": "A download longer, shorter or other than expected",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "the archive, Content-Length exact",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "record",
+      "url": "https",
+      "outcome": "accepted",
+      "leaves": "file"
+    },
+    {
+      "name": "the archive, chunked (no Content-Length)",
+      "status": 200,
+      "contentLength": "none",
+      "body": "exact",
+      "expect": "record",
+      "url": "https",
+      "outcome": "accepted",
+      "leaves": "file"
+    },
+    {
+      "name": "Content-Length one byte more: refused before the body",
+      "status": 200,
+      "contentLength": "plus1",
+      "body": "plus1",
+      "expect": "record",
+      "url": "https",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    },
+    {
+      "name": "Content-Length one byte less: refused before the body",
+      "status": 200,
+      "contentLength": "minus1",
+      "body": "minus1",
+      "expect": "record",
+      "url": "https",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    },
+    {
+      "name": "a chunked body one byte longer: the extra byte stops the write",
+      "status": 200,
+      "contentLength": "none",
+      "body": "plus1",
+      "expect": "record",
+      "url": "https",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    },
+    {
+      "name": "a chunked body 1 MiB longer: the write stops at size + 1",
+      "status": 200,
+      "contentLength": "none",
+      "body": "huge",
+      "expect": "record",
+      "url": "https",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    },
+    {
+      "name": "a chunked body one byte shorter",
+      "status": 200,
+      "contentLength": "none",
+      "body": "minus1",
+      "expect": "record",
+      "url": "https",
+      "outcome": "retry",
+      "leaves": "nothing"
+    },
+    {
+      "name": "other bytes of the same size: the SHA-256 refuses them",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "other",
+      "expect": "record",
+      "url": "https",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    },
+    {
+      "name": "a bare machine's key download: size only, other bytes kept for the seal to judge",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "other",
+      "expect": "size-only",
+      "url": "https",
+      "outcome": "accepted",
+      "leaves": "file"
+    },
+    {
+      "name": "a bare machine's key download: one byte more is still refused",
+      "status": 200,
+      "contentLength": "none",
+      "body": "plus1",
+      "expect": "size-only",
+      "url": "https",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    },
+    {
+      "name": "a URL for another version, the same bytes: refused before any request",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "record",
+      "url": "https",
+      "version": "url-other",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    },
+    {
+      "name": "a URL naming no version: refused before any request",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "record",
+      "url": "https",
+      "version": "url-none",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    },
+    {
+      "name": "a URL naming two versions: refused before any request",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "record",
+      "url": "https",
+      "version": "url-twice",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    },
+    {
+      "name": "an answer naming no version: refused",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "record",
+      "url": "https",
+      "version": "answer-none",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    },
+    {
+      "name": "an answer naming another version, the same bytes: refused",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "record",
+      "url": "https",
+      "version": "answer-other",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    }
+  ]
+}

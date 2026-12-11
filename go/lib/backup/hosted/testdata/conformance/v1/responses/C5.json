@@ -1,0 +1,98 @@
+{
+  "vector": "C5",
+  "title": "Number forms",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "minArchiveBytes 1",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":1,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "accepted"
+    },
+    {
+      "name": "minArchiveBytes 0",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":0,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "minArchiveBytes 9007199254740991",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":9007199254740991,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "accepted"
+    },
+    {
+      "name": "minArchiveBytes 1.0",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":1.0,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "minArchiveBytes 1e0",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":1e0,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "minArchiveBytes 1E+0",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":1E+0,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "minArchiveBytes 10e-1",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":10e-1,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "minArchiveBytes -0",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":-0,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "minArchiveBytes -00",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":-00,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "minArchiveBytes 01",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":01,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "minArchiveBytes 1.5",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":1.5,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "minArchiveBytes 9007199254740992",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":9007199254740992,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "attempt 2.0",
+      "route": "redemption",
+      "status": 200,
+      "body": "{\"deliveryCredential\":\"{{deliveryCredential}}\",\"installationRef\":\"hbi_abcdefghijklmnopqrstuvwxyz\",\"attempt\":2.0,\"generation\":3,\"repaired\":false,\"portalUrl\":\"{{origin}}/portal/hbi_abcdefghijklmnopqrstuvwxyz\"}",
+      "outcome": "malformed"
+    }
+  ]
+}

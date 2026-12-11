@@ -105,6 +105,14 @@ type Config struct {
 	// ServeCLI is serve_cli (ADR-0058 Decision 3): the installation serves
 	// its release's CLI and installers at its public URL.
 	ServeCLI bool
+	// Watcher is the offline watcher's client (ADR-0072); nil when off.
+	Watcher *Watcher
+	// Settings are the file's settings as written (name to value, trimmed),
+	// for a reload that applies some and names the rest (ADR-0040).
+	Settings map[string]string
+	// CloudError is why a managed container's Cloud settings (cloud.conf)
+	// were left out, nil when they were not.
+	CloudError error
 	// Releases is the container launcher's release mode (ADR-0076 Decision 2):
 	// ReleasesPinned (the default) or ReleasesManaged.
 	Releases string
@@ -134,6 +142,17 @@ type PublicHTTPS struct {
 	// CARootFile is a PEM file of roots trusted for the CA's own API
 	// (acme_ca_root): a private CA's; "" for the system's.
 	CARootFile string
+}
+
+// Watcher is the offline watcher's client: the watcher service's address
+// and the Watcher Credential's file, both set by `varlatch admin watcher
+// pair`, never in the dashboard.
+type Watcher struct {
+	// Endpoint is the watcher service's address, an https origin.
+	Endpoint string
+	// CredentialFile is the Watcher Credential's file. A missing or bad
+	// file never stops a start: the watcher reports it and sends nothing.
+	CredentialFile string
 }
 
 // LetsEncryptDirectory is acme_ca's default.
@@ -211,11 +230,16 @@ func (e *Error) Error() string {
 // Env is how Parse reads the environment (os.Getenv in production).
 type Env func(string) string
 
+// Keys are the settings varlatchd.conf may hold.
+func Keys() []string { return slices.Clone(keys) }
+
 var keys = []string{"listen", "public_url", "data_dir", "root_kek_file", "trusted_proxies", "outbound_allow", "access_log", "sync", "sync_adapters", "audit_export",
 	"backup_key_file", "backup_interval", "backup_keep", "backup_destinations_file", "backup_destination",
 	"tailnet", "tailnet_hostname", "tailnet_tags", "tailnet_port", "tailnet_control_url", "tailnet_auth_key_file",
 	"tailnet_https_port", "tailnet_browser_origins",
-	"listen_https", "listen_http_redirect", "acme_email", "acme_ca", "acme_ca_root", "serve_cli", "releases"}
+	"listen_https", "listen_http_redirect", "acme_email", "acme_ca", "acme_ca_root", "serve_cli",
+	"watcher", "watcher_endpoint", "watcher_credential_file",
+	"releases"}
 
 // Backup defaults: a day between backups, seven archives kept (the
 // TypeScript host backup's LOCAL_KEEP), the destination named offsite
@@ -286,7 +310,7 @@ func parse(r io.Reader, env Env, host bool) (*Config, error) {
 		return &Error{lines[name], fmt.Sprintf(name+": "+msg, args...)}
 	}
 
-	c := &Config{Listen: DefaultListen, DataDir: DefaultDataDir, AccessLog: "stdout", Sync: true, AuditExport: true, Releases: ReleasesPinned}
+	c := &Config{Listen: DefaultListen, DataDir: DefaultDataDir, AccessLog: "stdout", Sync: true, AuditExport: true, Settings: values, Releases: ReleasesPinned}
 	if dir := env("STATE_DIRECTORY"); dir != "" {
 		// The unit's StateDirectory; systemd may list several, separated by ':'.
 		c.DataDir, _, _ = strings.Cut(dir, ":")
@@ -456,10 +480,65 @@ func parse(r io.Reader, env Env, host bool) (*Config, error) {
 		return nil, err
 	}
 	c.PublicHTTPS = p
+	w, err := parseWatcher(values, at)
+	if err != nil {
+		return nil, err
+	}
+	if w != nil && within(c.DataDir, w.CredentialFile) {
+		// The service account writes the data directory: a credential there
+		// could be replaced by it.
+		return nil, at("watcher_credential_file", "%q is under data_dir, which varlatchd's service account writes; keep it beside varlatchd.conf, where varlatch admin watcher pair puts it", w.CredentialFile)
+	}
+	c.Watcher = w
 	if err := parseReleasesValue(values["releases"], &c.Releases); err != nil {
 		return nil, at("releases", "%v", err)
 	}
 	return c, nil
+}
+
+// parseWatcher reads watcher, watcher_endpoint and watcher_credential_file:
+// with watcher = on, both others are required; with it off, neither is set.
+func parseWatcher(values map[string]string, at func(string, string, ...any) error) (*Watcher, error) {
+	switch v := values["watcher"]; v {
+	case "", "off":
+		for _, name := range []string{"watcher_endpoint", "watcher_credential_file"} {
+			if values[name] != "" {
+				return nil, at(name, "is set, but watcher is off; varlatch admin watcher pair sets watcher = on")
+			}
+		}
+		return nil, nil
+	case "on":
+	default:
+		return nil, at("watcher", "%q must be on or off", v)
+	}
+	w := &Watcher{}
+	u, err := url.Parse(values["watcher_endpoint"])
+	switch {
+	case values["watcher_endpoint"] == "":
+		return nil, at("watcher", "on needs watcher_endpoint, the watcher service's address")
+	case err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "":
+		return nil, at("watcher_endpoint", "%q is not an https origin (https://host[:port])", values["watcher_endpoint"])
+	}
+	w.Endpoint = strings.TrimSuffix(values["watcher_endpoint"], "/")
+	switch v := values["watcher_credential_file"]; {
+	case v == "":
+		return nil, at("watcher", "on needs watcher_credential_file, the Watcher Credential's file")
+	case !filepath.IsAbs(v):
+		return nil, at("watcher_credential_file", "%q is not an absolute path", v)
+	default:
+		w.CredentialFile = filepath.Clean(v)
+	}
+	return w, nil
+}
+
+// within reports whether path is dir or under it (both cleaned, as
+// written).
+func within(dir, path string) bool {
+	if dir == "" || path == "" {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func parseReleasesValue(v string, dst *string) error {
@@ -598,17 +677,23 @@ func ParseBackupDestinations(r io.Reader) (BackupDestinationConfig, error) {
 }
 
 // LoadBackupDestinations opens path and reads only `backup_destinations_file`
-// and `backup_destination`, bounded to 1 MiB.
+// and `backup_destination`, bounded to 1 MiB. In a managed container an
+// unusable cloud.conf is an error: the launcher's off-site gate then stays
+// closed, rather than read it as no destination.
 func LoadBackupDestinations(path string) (BackupDestinationConfig, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return BackupDestinationConfig{}, err
 	}
 	defer f.Close()
-	const maxConfBytes = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(f, maxConfBytes+1))
 	if err != nil {
 		return BackupDestinationConfig{}, err
+	}
+	if len(data) <= maxConfBytes {
+		if data, err = addCloud(data); err != nil {
+			return BackupDestinationConfig{}, err
+		}
 	}
 	if len(data) > maxConfBytes {
 		return BackupDestinationConfig{}, &Error{0, fmt.Sprintf("%s exceeds %d bytes", path, maxConfBytes)}
@@ -897,24 +982,14 @@ var backupDestinationName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 // Load reads and parses the file at path. A file that cannot be read is
 // returned as the read error (not an *Error): it touches the disk.
 func Load(path string) (*Config, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return Parse(f, os.Getenv)
+	return load(path, func(r io.Reader) (*Config, error) { return Parse(r, os.Getenv) })
 }
 
 // LoadHost is Load for a host command run by hand outside the unit
 // (varlatchd admin), with env from HostEnv: the configuration as the unit
 // loads it, and, without a Root KEK, a remedy for a run by hand.
 func LoadHost(path string, env Env) (*Config, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return parse(f, env, true)
+	return load(path, func(r io.Reader) (*Config, error) { return parse(r, env, true) })
 }
 
 // HostEnv is env for a host command run by hand outside the unit: the unit

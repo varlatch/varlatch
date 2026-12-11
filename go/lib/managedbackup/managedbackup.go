@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/varlatch/varlatch/go/lib/backup"
+	"github.com/varlatch/varlatch/go/lib/clouddir"
 	"github.com/varlatch/varlatch/go/lib/pathguard"
 )
 
@@ -252,7 +253,7 @@ func (o Offsite) Reason(destination string) string {
 	case None:
 		return "No off-site backup destination is configured (backup_destination)"
 	case HostedOnly:
-		return "Backup destination " + destination + " is hosted-only: its copy cannot be read back during the upgrade"
+		return "Backup destination " + destination + " is hosted-only: this server may deliver copies there but not read them, so the upgrade cannot check that one arrived and can be restored"
 	case UploadOnly:
 		return "Backup destination " + destination + " is upload-only: its copy cannot be read back during the upgrade"
 	}
@@ -261,7 +262,7 @@ func (o Offsite) Reason(destination string) string {
 
 // Unverifiable reports whether the named entry of a destinations file is a
 // hosted-only or an upload-only destination ("" when it is neither, or the
-// file does not parse: backup.ParseDestination then says why).
+// file or a hosted entry does not parse: Classify then says why).
 func Unverifiable(destinationsJSON []byte, name string) Offsite {
 	var all map[string]map[string]any
 	if err := json.Unmarshal(destinationsJSON, &all); err != nil {
@@ -270,6 +271,17 @@ func Unverifiable(destinationsJSON []byte, name string) Offsite {
 	entry, ok := all[name]
 	if !ok {
 		return ""
+	}
+	if k, ok := entry["kind"].(string); ok && k == backup.KindHosted {
+		// An entry that cannot be used is one to correct, never waived.
+		f, err := backup.ParseDestinations(destinationsJSON)
+		if err != nil {
+			return ""
+		}
+		if _, err := f.Hosted(name); err != nil {
+			return ""
+		}
+		return HostedOnly
 	}
 	if t, ok := entry["type"].(string); ok && strings.EqualFold(strings.TrimSpace(t), "hosted") {
 		return HostedOnly
@@ -329,6 +341,17 @@ func Classify(m Mounts, destinationsFile, destination string, f Files) (Offsite,
 	if destinationsFile == "" || destination == "" {
 		return None, nil
 	}
+	// The file a pairing in the container wrote (lib/clouddir): varlatchd
+	// itself cannot write it. Only a hosted destination is taken from it.
+	if m.RuntimeDir != "" && filepath.Clean(destinationsFile) == filepath.Join(m.RuntimeDir, clouddir.Name, clouddir.DestinationsFile) {
+		raw, err := f.Read(destinationsFile)
+		if err != nil {
+			return "", fmt.Errorf("reading backup_destinations_file %s: %w", destinationsFile, err)
+		}
+		if Unverifiable(raw, destination) == HostedOnly {
+			return HostedOnly, nil
+		}
+	}
 	resolved, err := CheckLocation(m, "backup_destinations_file", destinationsFile)
 	if err != nil {
 		return "", err
@@ -341,6 +364,14 @@ func Classify(m Mounts, destinationsFile, destination string, f Files) (Offsite,
 		return kind, nil
 	}
 	dest, err := backup.ParseDestination(raw, destination)
+	var named *backup.HostedNamedError
+	if errors.As(err, &named) {
+		if f, perr := backup.ParseDestinations(raw); perr == nil {
+			if _, herr := f.Hosted(destination); herr != nil {
+				err = herr
+			}
+		}
+	}
 	if err != nil {
 		return "", fmt.Errorf("reading backup destination %q from %s: %w", destination, destinationsFile, err)
 	}

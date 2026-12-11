@@ -1,0 +1,31 @@
+{
+  "vector": "L3-listing",
+  "title": "Client size limits (listing and delivery)",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "a listing page of exactly 1 MiB",
+      "route": "listing",
+      "status": 200,
+      "body": "{\"archives\":[],\"nextCursor\":null}",
+      "pad": 1048576,
+      "outcome": "accepted"
+    },
+    {
+      "name": "a listing page of 1 MiB + 1",
+      "route": "listing",
+      "status": 200,
+      "body": "{\"archives\":[],\"nextCursor\":null}",
+      "pad": 1048577,
+      "outcome": "malformed"
+    },
+    {
+      "name": "an announce answer of 64 KiB + 1",
+      "route": "announce",
+      "status": 200,
+      "body": "{\"status\":\"upload\",\"url\":\"https://storage.example.net/put/x?sig=s\",\"expiresAt\":\"{{ts+60}}\",\"headers\":{\"content-length\":\"24488\",\"content-md5\":\"AAAAAAAAAAAAAAAAAAAAAA==\"},\"retryWindowEndsAt\":\"{{ts+604800}}\"}",
+      "pad": 65537,
+      "outcome": "malformed"
+    }
+  ]
+}

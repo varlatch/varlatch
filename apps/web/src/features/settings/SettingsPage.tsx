@@ -16,6 +16,8 @@ import { errorMessage } from "../../shell/Shell";
 import { useOrganizationPermission } from "../access/shared";
 import { useCapability, useMeta, useOrgName } from "../projects/hooks";
 import { backupHealth } from "../installation/backupHealth";
+import { ReplicationWarnings } from "../installation/ReplicationCard";
+import { useInstallationBackups } from "../installation/useInstallationBackups";
 import { NewerReleaseDot, RELEASE_TAB_PATH, useInstallationRelease } from "../installation/releaseNotice";
 import { OrganizationDeletionCard, deletionKey } from "./OrganizationDeletion";
 import { securityControlsKey } from "../security-controls/SecurityControlsCard";
@@ -37,7 +39,7 @@ export function SettingsPage() {
   useOrgRealtime(org, ["organization", "security_control"], [["org", org], ["orgs"], deletionKey(org), securityControlsKey(org)]);
   const orgName = useOrgName(org);
   const orgQuery = useQuery({ queryKey: ["org", org], queryFn: () => api.getOrganization(org) });
-  const backups = useQuery({ queryKey: ["installation-backups"], queryFn: () => api.getInstallationBackups(), retry: false, refetchInterval: 60_000 });
+  const { data: backupData, canShowReplica } = useInstallationBackups();
   const [active, setActive] = useState<string>("general");
   const canDelete = useCapability("organizations.delete");
   const hasControls = useCapability("security.controls");
@@ -61,10 +63,10 @@ export function SettingsPage() {
     );
     els.forEach((el) => io.observe(el));
     return () => io.disconnect();
-  }, [backups.data, canDelete, hasControls]);
+  }, [backupData, canDelete, hasControls]);
 
   const sections = SECTIONS.filter(
-    (s) => (s.id !== "backups" || backups.data) && (s.id !== "danger" || canDelete) && (s.id !== "security" || hasControls),
+    (s) => (s.id !== "backups" || backupData) && (s.id !== "danger" || canDelete) && (s.id !== "security" || hasControls),
   );
 
   return (
@@ -98,8 +100,8 @@ export function SettingsPage() {
         <div className="min-w-0 space-y-6">
           <OrganizationCard org={org} name={orgQuery.data?.name} slug={orgQuery.data?.slug} id={orgQuery.data?.id} />
           {hasControls && <SecurityLinkCard org={org} />}
-          <ServerCard admin={Boolean(backups.data)} />
-          {backups.data && <BackupsSummary data={backups.data} />}
+          <ServerCard admin={Boolean(backupData)} />
+          {backupData && <BackupsSummary data={backupData} showReplication={canShowReplica} />}
           <AppearanceCard />
           {canDelete && <OrganizationDeletionCard org={org} slug={orgQuery.data?.slug} id={orgQuery.data?.id} />}
         </div>
@@ -271,7 +273,7 @@ function ServerCard({ admin }: { admin: boolean }) {
   );
 }
 
-function BackupsSummary({ data }: { data: Parameters<typeof backupHealth>[0] }) {
+function BackupsSummary({ data, showReplication }: { data: Parameters<typeof backupHealth>[0]; showReplication: boolean }) {
   const now = useNow();
   const health = backupHealth(data, now);
   return (
@@ -315,6 +317,7 @@ function BackupsSummary({ data }: { data: Parameters<typeof backupHealth>[0] }) 
           {data.archives[0].delivery ? ` · delivered to ${data.archives[0].delivery.destination}` : " · not delivered off-host"}
         </p>
       )}
+      {showReplication && <ReplicationWarnings />}
     </SectionCard>
   );
 }

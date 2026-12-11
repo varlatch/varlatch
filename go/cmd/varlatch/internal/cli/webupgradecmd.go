@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -130,10 +131,19 @@ func (r *Run) upgradeWeb(ctx context.Context, form string, u *upgrade.Upgrader, 
 		WindowEnds: func(dataDir, v string, ends bool) (bool, error) {
 			return windowEnding(dataDir, v, ends, time.Now())
 		},
-		Run: func(ctx context.Context, inst upgrade.Installed, rel upgrade.Release, onStep func(*journal.Journal, journal.Step)) (*journal.Journal, error) {
+		Run: func(ctx context.Context, req upgraderequest.Request, inst upgrade.Installed, rel upgrade.Release, onStep func(*journal.Journal, journal.Step)) (*journal.Journal, error) {
 			// The engine as `sudo varlatch upgrade <version> --yes` runs it,
 			// with no override, and its snapshot checked off the host first.
-			u.VerifyRemote, u.OnStep = true, onStep
+			u.VerifyRemote, u.OnStep, u.Supplied = true, onStep, nil
+			// Hosted-only: the check is the pasted read credential's, which
+			// varlatchd holds for this request; root re-checks its record.
+			key, hostedOnly, err := upgrade.HostedOnly(config)
+			if err != nil {
+				return nil, fmt.Errorf("the backup selection in %s cannot be read: %w", config, err)
+			}
+			if hostedOnly {
+				u.Supplied = &upgrade.Supplied{RequestID: req.ID, IdentityKey: key}
+			}
 			return u.Run(ctx, inst, rel)
 		},
 		Record:     record,

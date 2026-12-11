@@ -57,6 +57,9 @@ func TestMigrateCommand(t *testing.T) {
 		{[]string{"migrate", "--delete-old-data", "--config", "/c"}, "--delete-old-data goes with --finish only"},
 		{[]string{"migrate", "--rollback", "--delete-old-data", "--config", "/c"}, "--delete-old-data goes with --finish only"},
 		{[]string{"migrate", "--finish"}, "--finish needs the target"},
+		{[]string{"migrate", "--finish", "--config", "/c", "--download-token-file", "/t"}, "go with --finish --delete-old-data"},
+		{[]string{"migrate", "--rollback", "--config", "/c", "--read-key-file", "/k"}, "go with --finish --delete-old-data"},
+		{[]string{"migrate", "--finish", "--delete-old-data", "--config", "/c", "--download-token-file", "/t", "--read-key-file", "/k"}, "not both"},
 		{[]string{"migrate", "--finish", "--rollback", "--config", "/c"}, "--finish takes --from, the target"},
 		{[]string{"migrate", "--finish", "--ingress", "proxy", "--config", "/c"}, "--finish takes --from, the target"},
 		{[]string{"migrate", "--finish", "--yes", "--config", "/c"}, "unknown option --yes"},
@@ -238,5 +241,33 @@ func TestMigrateStatusProjectionHeadroom(t *testing.T) {
 	out.Reset()
 	if code := Main([]string{"migrate", "--status", "--from", dir}, MapEnv{"VARLATCH_CONFIG_DIR": t.TempDir()}, IO{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}); code != 0 || strings.Contains(out.String(), "with headroom") {
 		t.Fatalf("legacy report: %d %q", code, out.String())
+	}
+}
+
+// --finish's read credential: accepted with --finish --delete-old-data, its
+// file read and checked before anything is done; one that is not a credential
+// is refused without quoting it.
+func TestFinishReadCredential(t *testing.T) {
+	o, err := parseMigrateOptions([]string{"--finish", "--delete-old-data", "--config", "/c", "--read-key-file", "/k"})
+	if err != nil || o.readKeyFile != "/k" {
+		t.Fatalf("%+v %v", o, err)
+	}
+	dir := t.TempDir()
+	good, bad := filepath.Join(dir, "good"), filepath.Join(dir, "bad")
+	tok := "vlbt_" + strings.Repeat("g", 43)
+	os.WriteFile(good, []byte(tok+"\n"), 0o600)
+	os.WriteFile(bad, []byte("vlbd_"+strings.Repeat("b", 43)), 0o600)
+	if c, err := finishReadCredential(migrateOptions{downloadTokenFile: good}); err != nil || c == nil || c.Kind != "token" || c.File != good {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if c, err := finishReadCredential(migrateOptions{}); err != nil || c != nil {
+		t.Fatalf("none: %+v %v", c, err)
+	}
+	_, err = finishReadCredential(migrateOptions{downloadTokenFile: bad})
+	if err == nil || !strings.Contains(err.Error(), "nothing was done") || strings.Contains(err.Error(), "bbbbbbbb") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := finishReadCredential(migrateOptions{readKeyFile: good}); err == nil {
+		t.Fatal("a token taken as a key")
 	}
 }

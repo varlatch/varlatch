@@ -21,6 +21,7 @@ import (
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/migrate"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/secretinput"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/setup"
+	"github.com/varlatch/varlatch/go/lib/backup/hosted"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
 	"github.com/varlatch/varlatch/go/lib/tailcontrol"
 )
@@ -67,9 +68,12 @@ const migrateUsage = `Usage:
                 from the Go installation, which keeps running until the address moves back)
   varlatch migrate --finish [--delete-old-data] [--from <compose directory>] (--config <varlatchd.conf> | --to-data ... as above)
                    [--bek-file <file> --backup-destination <name> --read-credentials-file <file>]
+                   [--download-token-file <file> | --read-key-file <file>]
                (ends the rollback window: the TypeScript installation's containers and old node state removed, or
                 after a rollback Go's copy kept; --delete-old-data, never implied, removes the old data too, after a
-                final archive of it is made and verified: the backup options above are the final archive's)
+                final archive of it is made and verified: the backup options above are the final archive's; after a
+                rollback on a hosted-only Go installation, a Download Token or the Archive Read Key checks the hosted
+                copy of Go's final archive, read from its file as root and used for that check only)
   varlatch migrate --status [--from <compose directory>] [--json]
   varlatch migrate --from-archive <archive> ... (the backup converter: varlatch migrate --from-archive --help)
                (on the installation's host, as root: --from is the Compose installation of the last
@@ -87,6 +91,7 @@ var goOnlyCommands = map[string]func(*Run) error{
 
 type migrateOptions struct {
 	from, config, bekFile, destination, readCredentials, destinationsFile, kekFile, tsCLI, ingress, unit string
+	downloadTokenFile, readKeyFile                                                                       string
 	oauthClientFile, tailnetAuthKeyFile, headscaleURL, headscaleKeyFile, headscaleCLI                    string
 	toData, toKeys, toConfig, toImage, toService, acmeEmail, listen                                      string
 	maxDowntime, drain, transferTimeout                                                                  time.Duration
@@ -101,7 +106,8 @@ func parseMigrateOptions(args []string) (migrateOptions, error) {
 		"--ingress": &o.ingress, "--unit": &o.unit, "--to-data": &o.toData, "--to-keys": &o.toKeys, "--to-config": &o.toConfig,
 		"--to-image": &o.toImage, "--to-service": &o.toService, "--acme-email": &o.acmeEmail, "--listen": &o.listen,
 		"--tailscale-oauth-client-file": &o.oauthClientFile, "--tailnet-auth-key-file": &o.tailnetAuthKeyFile,
-		"--headscale-url": &o.headscaleURL, "--headscale-api-key-file": &o.headscaleKeyFile, "--headscale-cli": &o.headscaleCLI}
+		"--headscale-url": &o.headscaleURL, "--headscale-api-key-file": &o.headscaleKeyFile, "--headscale-cli": &o.headscaleCLI,
+		"--download-token-file": &o.downloadTokenFile, "--read-key-file": &o.readKeyFile}
 	durations := map[string]*time.Duration{"--max-downtime": &o.maxDowntime, "--drain": &o.drain, "--transfer-timeout": &o.transferTimeout}
 	flags := map[string]*bool{"--dry-run": &o.dryRun, "--resume": &o.resume, "--abort": &o.abort, "--status": &o.status, "--json": &o.asJSON, "--rollback": &o.rollback, "--accept-rollback-certificate": &o.acceptRollbackCertificate,
 		"--finish": &o.finish, "--delete-old-data": &o.deleteOldData, "--accept-existing-user": &o.acceptExistingUser, "--forget-target": &o.forget}
@@ -169,6 +175,10 @@ func parseMigrateOptions(args []string) (migrateOptions, error) {
 		return o, usage("--headscale-url " + shownArgument(o.headscaleURL) + ": " + headscaleURLRefusal(o.headscaleURL))
 	case o.headscaleCLI != "" && !filepath.IsAbs(o.headscaleCLI):
 		return o, usage("--headscale-cli is the headscale command's absolute path")
+	case (o.downloadTokenFile != "" || o.readKeyFile != "") && (!o.finish || !o.deleteOldData):
+		return o, usage("--download-token-file and --read-key-file go with --finish --delete-old-data: the hosted copy of Go's final archive is checked with one")
+	case o.downloadTokenFile != "" && o.readKeyFile != "":
+		return o, usage("--download-token-file or --read-key-file, not both")
 	case o.deleteOldData && !o.finish:
 		return o, usage("--delete-old-data goes with --finish only: it removes the old side's data, after a verified final archive")
 	case o.finish && (o.resume || o.abort || o.rollback || o.dryRun || o.status || o.ingress != "" || o.maxDowntime != 0 || o.drain != 0 || o.transferTimeout != 0):
@@ -336,6 +346,13 @@ func (r *Run) migrateRun(o migrateOptions, lines *migrate.Lines) (err error) {
 		tailnetAuthKey = []byte(strings.TrimSpace(key))
 		defer clear(tailnetAuthKey)
 	}
+	// The hosted read credential of Go's final archive's check: its file read
+	// as root and checked now, before anything is done; read again, and
+	// handed over on standard input, for that check only.
+	readCredential, err := finishReadCredential(o)
+	if err != nil {
+		return err
+	}
 	varlatchd, err := r.locateVarlatchd("varlatch migrate")
 	if err != nil {
 		return err
@@ -356,6 +373,7 @@ func (r *Run) migrateRun(o migrateOptions, lines *migrate.Lines) (err error) {
 	}
 	host := e.Target.(*migrate.Host)
 	host.TailnetAuthKey = tailnetAuthKey
+	host.ReadCredential = readCredential
 	e.Options.StageAs = func(ctx context.Context) (*migrate.Owner, string, error) {
 		owner, err := host.DataOwner(ctx)
 		if err != nil || owner == nil {
@@ -382,6 +400,7 @@ func (r *Run) migrateRun(o migrateOptions, lines *migrate.Lines) (err error) {
 			return imageFailure(err)
 		}
 		img.Host.TailnetAuthKey = tailnetAuthKey
+		img.Host.ReadCredential = readCredential
 		e.Target = img
 		e.Options.StageAs = nil
 		e.Options.Stage, e.Options.StageBase, e.Options.StageKeep = &migrate.ImageUser, base, filepath.Dir(img.Host.Config)
@@ -721,4 +740,28 @@ func (r *Run) targetMaker(e *migrate.Engine, o migrateOptions, varlatchd string,
 	e.Maker = &setupMaker{host: host, given: setup.Answers{ACMEEmail: o.acmeEmail, Listen: o.listen}, accept: o.acceptExistingUser,
 		say: func(s string) error { lines.Say(s); return nil }}
 	return nil
+}
+
+// finishReadCredential is --finish's read credential: its file, read as
+// root and checked (a Download Token, or an Archive Read Key file), then
+// cleared; nil without one.
+func finishReadCredential(o migrateOptions) (*migrate.ReadCredential, error) {
+	c := &migrate.ReadCredential{Kind: "token", File: o.downloadTokenFile}
+	if o.readKeyFile != "" {
+		c = &migrate.ReadCredential{Kind: "key", File: o.readKeyFile}
+	}
+	if c.File == "" {
+		return nil, nil
+	}
+	raw, err := hosted.ReadSecretFile(c.File)
+	if err != nil {
+		return nil, Fail("varlatch migrate: the read credential's file "+Printable(c.File)+": "+err.Error()+"; nothing was done", ExitFailure)
+	}
+	defer clear(raw)
+	parsed, err := hosted.ParseReadCredential(c.Kind, raw)
+	parsed.Clear()
+	if err != nil {
+		return nil, Fail("varlatch migrate: "+Printable(c.File)+": "+err.Error()+"; nothing was done", ExitFailure)
+	}
+	return c, nil
 }

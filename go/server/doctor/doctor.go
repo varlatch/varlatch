@@ -37,7 +37,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/varlatch/varlatch/go/lib/backup"
+	"github.com/varlatch/varlatch/go/lib/backup/hosted"
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
+	"github.com/varlatch/varlatch/go/lib/clouddir"
 	"github.com/varlatch/varlatch/go/lib/diskprobe"
 	"github.com/varlatch/varlatch/go/lib/keyenv"
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
@@ -47,7 +49,9 @@ import (
 	"github.com/varlatch/varlatch/go/server/custody"
 	"github.com/varlatch/varlatch/go/server/db"
 	"github.com/varlatch/varlatch/go/server/maintenance"
+	"github.com/varlatch/varlatch/go/server/replication"
 	"github.com/varlatch/varlatch/go/server/tailnet/closed"
+	"github.com/varlatch/varlatch/go/server/watcher"
 )
 
 // Status of a check.
@@ -81,6 +85,8 @@ type Facts struct {
 	PublicURL      *string   `json:"publicUrl"`
 	InstallationID *string   `json:"installationId"`
 	Listeners      Listeners `json:"listeners"`
+	// Replication is the running varlatchd's replication status (nil when off or older daemon).
+	Replication *replication.Status `json:"replication,omitempty"`
 }
 
 // Listeners are the listeners the configuration opens.
@@ -162,6 +168,22 @@ type Live struct {
 	// RotationError says why it could not be read.
 	Rotation      *RotationLive `json:"rotation,omitempty"`
 	RotationError string        `json:"rotationError,omitempty"`
+	// Hosted are the selected hosted backup destinations' summaries
+	// (backups.Service.HostedSummaries: no credential, no URL), HostedError
+	// why they could not be made.
+	Hosted      []hosted.Summary `json:"hosted,omitempty"`
+	HostedError string           `json:"hostedError,omitempty"`
+	// BackupDestinationsFile and BackupDestination are the running
+	// selection (a pair or unpair may have changed varlatchd.conf since);
+	// BackupSelectionKnown says they were sent.
+	BackupDestinationsFile string `json:"backupDestinationsFile,omitempty"`
+	BackupDestination      string `json:"backupDestination,omitempty"`
+	BackupSelectionKnown   bool   `json:"backupSelectionKnown,omitempty"`
+	// Watcher is the running watcher's status (no credential), nil from a
+	// varlatchd without one.
+	Watcher *watcher.Status `json:"watcher,omitempty"`
+	// Replication is the running varlatchd's replication status (nil when off or older daemon).
+	Replication *replication.Status `json:"replication,omitempty"`
 }
 
 // RelabelledOrg is one Organization whose root_kek_version label was updated
@@ -228,6 +250,9 @@ type Inputs struct {
 	Clock func() (synced, known bool)
 	// Stat is os.Stat; Owner the file's owner (false when unknown).
 	Stat func(path string) (fs.FileInfo, error)
+	// HostedMeta asks a hosted backup service's GET /v1/meta (nil: the
+	// network, hosted.go).
+	HostedMeta func(ctx context.Context, endpoint string) error
 	// Launcher reads the container launcher's version and whether the seed is
 	// signed (only called when keyenv.InImage() is true).
 	Launcher func(ctx context.Context) (LauncherInfo, error)
@@ -285,6 +310,9 @@ func Run(ctx context.Context, in Inputs) Report {
 	add(dataDir(in))
 	add(keyFiles(in))
 	add(configFile(in))
+	if c, problem := cloudSettings(cfg); problem {
+		add(c)
+	}
 	add(diskFree(in))
 	add(fsyncProbe(ctx, in))
 	add(clock(in))
@@ -299,14 +327,27 @@ func Run(ctx context.Context, in Inputs) Report {
 		add(tailnetAuthKey(in))
 	}
 	if cfg.BackupDestinationsFile != "" {
-		add(bucketKeyFile(in))
-		add(bucketKeyRead(in))
+		// A hosted named destination has its own checks in place of the
+		// bucket key's, and an additional one has them beside (hosted.go).
+		sel, err := selection(in)
+		if err != nil || sel.S3 != nil {
+			add(bucketKeyFile(in))
+			add(bucketKeyRead(in))
+		}
+		if err == nil {
+			for _, c := range hostedChecks(ctx, in, sel) {
+				add(c)
+			}
+		}
 	}
 	if c, held := restoreHold(in); held {
 		add(c)
 	}
 	add(backupsStatus(in))
 	add(custodyCheck(in))
+	add(watcherCheck(in))
+	add(replicationCheck(in))
+	add(replicationCredentialCheck(in))
 	add(kekRotation(in))
 	add(Check{ID: "realtime.browser", Title: "Live updates reach browsers", Status: Unknown, Class: Mandatory,
 		Detail: "only a browser sees whether live updates reach it: open the dashboard and watch a change arrive"})
@@ -828,6 +869,9 @@ func facts(cfg *config.Config, live *Live) Facts {
 		id := live.InstallationID
 		f.InstallationID = &id
 	}
+	if live != nil && live.Replication != nil && live.Replication.Enabled {
+		f.Replication = live.Replication
+	}
 	if p := cfg.PublicHTTPS; p != nil {
 		f.Listeners.HTTPS = &p.Listen
 		if p.RedirectListen != "" {
@@ -1034,6 +1078,21 @@ func configFile(in Inputs) Check {
 	}
 	c.Status, c.Detail = Pass, fmt.Sprintf("%s (mode %04o)", in.ConfigPath, info.Mode().Perm())
 	return c
+}
+
+// cloudSettings fails when a managed container's Cloud settings
+// (lib/clouddir) cannot be used; problem is whether there is anything to say.
+func cloudSettings(cfg *config.Config) (c Check, problem bool) {
+	err := cfg.CloudError
+	if err == nil {
+		err = backup.CloudProblem()
+	}
+	if err == nil {
+		return c, false
+	}
+	return Check{ID: "files.cloud", Title: "Cloud settings", Class: Advisory, Status: Fail,
+		Detail: oneLine(err.Error()) + ": varlatchd runs without them, so nothing goes to the hosted destination and the watcher they set up",
+		Remedy: "docker exec -i <container> varlatchd admin backup pair: it resets the files' modes before it reads a Pairing Code (end it there to keep the current pairing). Then restart the container"}, true
 }
 
 // FreeSpace is the space this process may still use on dir's filesystem,
@@ -1326,13 +1385,14 @@ func backupsStatus(in Inputs) Check {
 			life.Since = t
 		}
 	}
-	// The remote check that counts is of this database's copies at the
-	// configured destination.
+	// A hosted delivery stands as its progress record has it (ADR-0040), as
+	// in `backup status`. The remote check that counts is of this database's
+	// copies at the configured destination.
 	destination := ""
 	if cfg.BackupDestinationsFile != "" {
 		destination = cfg.BackupDestination
 	}
-	st, err := backup.ReadStatusAt(cfg.DataDir, in.Now(), life, destination)
+	st, err := backup.ReadStatusAdjusted(cfg.DataDir, in.Now(), life, destination, hosted.NamedStatusAdjust(cfg.DataDir, cfg.BackupDestinationsFile, cfg.BackupDestination))
 	if err != nil {
 		if errors.Is(err, fs.ErrPermission) {
 			c.Status, c.Detail, c.Remedy = Unknown, "the backups' status cannot be read by this user", "Run doctor as root: sudo varlatch doctor"
@@ -1346,18 +1406,34 @@ func backupsStatus(in Inputs) Check {
 		problems = append(problems, "no destination: archives stay on this host, lost with it")
 	}
 	problems = append(problems, st.Warnings...)
+	// The hosted deliveries lost at the service, records that cannot be read,
+	// and an unfinished unpair: a selected destination whose newest copy is gone, or an unpair to
+	// finish, fails this check; a loss a newer copy stands in for, or at a
+	// destination not selected now, is a warning in its detail, which fails
+	// nothing (doctor has no warning status).
+	hf := hosted.DoctorFindings(cfg.DataDir, cfg.BackupDestinationsFile, cfg.BackupDestination, doctorStateDir(in))
+	problems = append(problems, hf.Problems...)
+	warnings := ""
+	if len(hf.Warnings) > 0 {
+		warnings = "; warning: " + strings.Join(hf.Warnings, "; warning: ")
+	}
 	byVersion := newestArchivesByVersion(st.Archives)
 	if len(problems) > 0 {
-		detail := strings.Join(problems, "; ")
+		detail := strings.Join(problems, "; ") + warnings
 		if byVersion != "" {
 			detail += "; " + byVersion
 		}
-		if cfg.BackupDestinationsFile != "" && len(problems) == 1 && (problems[0] == backup.NoRemoteCheckYet || problems[0] == backup.NoRemoteCheck) {
+		if cfg.BackupDestinationsFile != "" && len(problems) == 1 && (problems[0] == backup.RemoteCheckPending || problems[0] == backup.NoRemoteCheck) {
 			verifyCmd := "`sudo varlatch admin backup verify-remote`"
 			if keyenv.InImage() {
 				verifyCmd = "`docker exec -it <container> varlatchd admin backup verify-remote`"
 			}
 			c.Status, c.Detail, c.Remedy = Fail, detail, "Run "+verifyCmd+" with a key that can read the bucket"
+			if sel, err := selection(in); err == nil && sel.Hosted != nil {
+				// The hosted form: a Delivery Credential never reads.
+				base := strings.TrimSuffix(verifyCmd, "`")
+				c.Remedy = "Run " + base + " --archive <id> --download-token-file <file>` with a Download Token, or " + base + " --archive <id> --read-key-file <file>` with the Archive Read Key"
+			}
 			return c
 		}
 		c.Status, c.Detail, c.Remedy = Fail, detail, "See `varlatchd admin backup status`; "+remedy
@@ -1371,15 +1447,27 @@ func backupsStatus(in Inputs) Check {
 				break
 			}
 		}
-		detail := fmt.Sprintf("%d archives; the newest %s, %s", n, newest.ArchiveID, newest.CreatedAt)
+		detail := fmt.Sprintf("%d archives; the newest %s, %s%s", n, newest.ArchiveID, newest.CreatedAt, warnings)
 		if byVersion != "" {
 			detail += "; " + byVersion
 		}
 		c.Status, c.Detail = Pass, detail
 		return c
 	}
-	c.Status, c.Detail = Pass, "no archive yet"
+	c.Status, c.Detail = Pass, "no archive yet"+warnings
 	return c
+}
+
+// doctorStateDir is where an unpair's detach record is: varlatchd.conf's
+// directory, else the destinations file's.
+func doctorStateDir(in Inputs) string {
+	if in.ConfigPath != "" {
+		return clouddir.Dir(filepath.Dir(in.ConfigPath))
+	}
+	if in.Config.BackupDestinationsFile != "" {
+		return filepath.Dir(in.Config.BackupDestinationsFile)
+	}
+	return ""
 }
 
 // newestArchivesByVersion names the newest retained archive per Root KEK

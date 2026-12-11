@@ -211,6 +211,12 @@ type Upgrader struct {
 	// upgrade the web app asked for sets it (ADR-0065 Decision 5); one
 	// from a terminal keeps the archive without a destination.
 	VerifyRemote bool
+	// Supplied, with VerifyRemote, is a web upgrade on a hosted-only
+	// installation (ADR-0040): the snapshot run names its request (`--request
+	// <id>`), whose pasted read credential varlatchd holds and root never
+	// sees, and before the stop root re-checks the verification record that
+	// run wrote.
+	Supplied *Supplied
 	// OnStep, when set, is told each step a run records, once it is
 	// recorded, before the run goes on: the host helper's progress for the
 	// web app. It runs before the stop when told Snapshot.
@@ -894,7 +900,12 @@ func (u *Upgrader) snapshot(ctx context.Context, j *journal.Journal) error {
 	args := []string{"admin", "backup", "run", "--json"}
 	if u.VerifyRemote {
 		args = append(args, "--verify-remote")
+		if u.Supplied != nil {
+			args = append(args, "--request", u.Supplied.RequestID)
+		}
 	}
+	// The run's start, by root's clock: the record must be of this run.
+	started := u.now()
 	out, err := u.admin(ctx, u.varlatchd(), args...)
 	if err != nil {
 		return err
@@ -941,6 +952,13 @@ func (u *Upgrader) snapshot(ctx context.Context, j *journal.Journal) error {
 		}
 	}
 	j.Snapshot, j.SnapshotSHA256, j.SnapshotAt, j.SnapshotArchive, j.SnapshotBytes = kept, sum, res.CreatedAt, res.ArchiveID, res.Capture.DumpBytes
+	if u.VerifyRemote && u.Supplied != nil {
+		// The gate, re-checked by root: the record of this request, this
+		// archive, its confirmed version, the bytes root kept, this run.
+		if err := u.Supplied.Check(j.DataDir, res.ArchiveID, sum, started, u.now()); err != nil {
+			return err
+		}
+	}
 	if order, ok := release.CompareVersions(j.From, journal.FormatSince); !ok || order < 0 {
 		return nil // it cannot say more, and no rollback returns to it
 	}

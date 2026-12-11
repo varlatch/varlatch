@@ -108,6 +108,9 @@ type Options struct {
 	// temporary directory, which may be on the same volume and holds them
 	// unlinked, out of sight.
 	TempInMemory bool
+	// Capture, when non-nil, attaches WAL frame capture to the writer and
+	// checkpoint loops.
+	Capture *CaptureOptions
 }
 
 func (o *Options) setDefaults() {
@@ -180,6 +183,14 @@ type DB struct {
 
 	// settings is what Open read back from each connection.
 	settings Settings
+
+	capture WALCapture
+
+	// Unexported test hooks (always nil in production).
+	testHookAfterTruncatePreflight func()
+	testHookBeforeCommitCapture    func()
+	testHookAfterSnapshotStep      func()
+	testHookBeforeSnapshotSync     func()
 }
 
 // Settings are the engine's effective settings: the pragmas each kind of
@@ -305,6 +316,12 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		db.settings.Pragmas[c.name] = got
 	}
 
+	db.initCapture()
+	// Complete startup catch-up on any resumed WAL before the checkpointer can
+	// run a destructive size TRUNCATE checkpoint.
+	if db.capture != nil && db.capture.Enabled() {
+		_, _ = db.capture.CatchUp(db.wconn)
+	}
 	db.loops.Add(2)
 	go db.writerLoop()
 	go db.checkpointLoop()
@@ -400,7 +417,11 @@ func (db *DB) Close() error {
 		_, _ = db.checkpointLocked(context.Background(), "TRUNCATE", TriggerClose)
 		db.ckptMu.Unlock()
 	}
-	return db.closeConns()
+	var capErr error
+	if db.capture != nil {
+		capErr = db.capture.Close()
+	}
+	return errors.Join(capErr, db.closeConns())
 }
 
 func (db *DB) isClosed() bool {

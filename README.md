@@ -237,6 +237,10 @@ The same documentation, searchable, is at
   every setting of an installation
 - [`docs/operations/backup.md`](docs/operations/backup.md): backups and
   recovery
+- [`docs/operations/hosted-backup.md`](docs/operations/hosted-backup.md),
+  [`docs/operations/replication.md`](docs/operations/replication.md) and
+  [`docs/operations/watcher.md`](docs/operations/watcher.md): the optional
+  hosted services
 - [`docs/operations/key-rotation.md`](docs/operations/key-rotation.md):
   online Root KEK rotation
 - [`docs/operations/upgrade.md`](docs/operations/upgrade.md): upgrading, from

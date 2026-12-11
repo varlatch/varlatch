@@ -53,7 +53,7 @@ func TestUpgradeRequestRoutes(t *testing.T) {
 	if w := do(s, "POST", "/v1/installation/upgrade-request", body, cli); w.Code != 403 || !strings.Contains(w.Body.String(), "PERMISSION_DENIED") {
 		t.Fatalf("from the CLI: %d %s", w.Code, w.Body.String())
 	}
-	browser := map[string]string{"Authorization": "Bearer " + ta.tokens["browser"], "Content-Type": "application/json"}
+	browser := map[string]string{"Authorization": "Bearer " + ta.tokens["browser"], "Content-Type": "application/json", "Origin": "http://127.0.0.1:8686"}
 	w = do(s, "POST", "/v1/installation/upgrade-request", body, browser)
 	var e envelope
 	_ = json.Unmarshal(w.Body.Bytes(), &e)

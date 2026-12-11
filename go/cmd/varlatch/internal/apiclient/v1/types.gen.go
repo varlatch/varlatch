@@ -593,6 +593,42 @@ func (e AuditExportRetentionMode) Valid() bool {
 	}
 }
 
+// Defines values for BackupDestinationStatusKind.
+const (
+	Hosted BackupDestinationStatusKind = "hosted"
+	S3     BackupDestinationStatusKind = "s3"
+)
+
+// Valid indicates whether the value is a known member of the BackupDestinationStatusKind enum.
+func (e BackupDestinationStatusKind) Valid() bool {
+	switch e {
+	case Hosted:
+		return true
+	case S3:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BackupDestinationStatusRole.
+const (
+	Additional BackupDestinationStatusRole = "additional"
+	Named      BackupDestinationStatusRole = "named"
+)
+
+// Valid indicates whether the value is a known member of the BackupDestinationStatusRole enum.
+func (e BackupDestinationStatusRole) Valid() bool {
+	switch e {
+	case Additional:
+		return true
+	case Named:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CallerViewWithheldReason.
 const (
 	CallerViewWithheldReasonOauthConnection CallerViewWithheldReason = "oauth-connection"
@@ -1976,6 +2012,114 @@ func (e InstallationReleaseLauncherPreviousSnapshotClass) Valid() bool {
 	}
 }
 
+// Defines values for InstallationReplicaSelfCheckStatus.
+const (
+	InstallationReplicaSelfCheckStatusFailed          InstallationReplicaSelfCheckStatus = "failed"
+	InstallationReplicaSelfCheckStatusOk              InstallationReplicaSelfCheckStatus = "ok"
+	InstallationReplicaSelfCheckStatusSkippedLowSpace InstallationReplicaSelfCheckStatus = "skipped_low_space"
+)
+
+// Valid indicates whether the value is a known member of the InstallationReplicaSelfCheckStatus enum.
+func (e InstallationReplicaSelfCheckStatus) Valid() bool {
+	switch e {
+	case InstallationReplicaSelfCheckStatusFailed:
+		return true
+	case InstallationReplicaSelfCheckStatusOk:
+		return true
+	case InstallationReplicaSelfCheckStatusSkippedLowSpace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstallationReplicationCapture.
+const (
+	InstallationReplicationCaptureOff InstallationReplicationCapture = "off"
+	InstallationReplicationCaptureOn  InstallationReplicationCapture = "on"
+)
+
+// Valid indicates whether the value is a known member of the InstallationReplicationCapture enum.
+func (e InstallationReplicationCapture) Valid() bool {
+	switch e {
+	case InstallationReplicationCaptureOff:
+		return true
+	case InstallationReplicationCaptureOn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstallationReplicationShipping.
+const (
+	InstallationReplicationShippingActive  InstallationReplicationShipping = "active"
+	InstallationReplicationShippingPaused  InstallationReplicationShipping = "paused"
+	InstallationReplicationShippingStopped InstallationReplicationShipping = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the InstallationReplicationShipping enum.
+func (e InstallationReplicationShipping) Valid() bool {
+	switch e {
+	case InstallationReplicationShippingActive:
+		return true
+	case InstallationReplicationShippingPaused:
+		return true
+	case InstallationReplicationShippingStopped:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstallationWatcherCoverage.
+const (
+	InstallationWatcherCoverageNotWatched InstallationWatcherCoverage = "not watched"
+	InstallationWatcherCoverageSuspended  InstallationWatcherCoverage = "suspended"
+	InstallationWatcherCoverageUnknown    InstallationWatcherCoverage = "unknown"
+	InstallationWatcherCoverageWatched    InstallationWatcherCoverage = "watched"
+)
+
+// Valid indicates whether the value is a known member of the InstallationWatcherCoverage enum.
+func (e InstallationWatcherCoverage) Valid() bool {
+	switch e {
+	case InstallationWatcherCoverageNotWatched:
+		return true
+	case InstallationWatcherCoverageSuspended:
+		return true
+	case InstallationWatcherCoverageUnknown:
+		return true
+	case InstallationWatcherCoverageWatched:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstallationWatcherMonitoring.
+const (
+	InstallationWatcherMonitoringEmpty     InstallationWatcherMonitoring = ""
+	InstallationWatcherMonitoringStopped   InstallationWatcherMonitoring = "stopped"
+	InstallationWatcherMonitoringSuspended InstallationWatcherMonitoring = "suspended"
+	InstallationWatcherMonitoringWatching  InstallationWatcherMonitoring = "watching"
+)
+
+// Valid indicates whether the value is a known member of the InstallationWatcherMonitoring enum.
+func (e InstallationWatcherMonitoring) Valid() bool {
+	switch e {
+	case InstallationWatcherMonitoringEmpty:
+		return true
+	case InstallationWatcherMonitoringStopped:
+		return true
+	case InstallationWatcherMonitoringSuspended:
+		return true
+	case InstallationWatcherMonitoringWatching:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InvitationOrgRole.
 const (
 	InvitationOrgRoleAdmin  InvitationOrgRole = "admin"
@@ -3172,19 +3316,19 @@ func (e ReviewedCredentialIdentityState) Valid() bool {
 
 // Defines values for SecurityControlMode.
 const (
-	Enforce SecurityControlMode = "enforce"
-	Off     SecurityControlMode = "off"
-	Report  SecurityControlMode = "report"
+	SecurityControlModeEnforce SecurityControlMode = "enforce"
+	SecurityControlModeOff     SecurityControlMode = "off"
+	SecurityControlModeReport  SecurityControlMode = "report"
 )
 
 // Valid indicates whether the value is a known member of the SecurityControlMode enum.
 func (e SecurityControlMode) Valid() bool {
 	switch e {
-	case Enforce:
+	case SecurityControlModeEnforce:
 		return true
-	case Off:
+	case SecurityControlModeOff:
 		return true
-	case Report:
+	case SecurityControlModeReport:
 		return true
 	default:
 		return false
@@ -4271,6 +4415,24 @@ func (e RequestInstallationUpgradeJSONBodyKind) Valid() bool {
 	}
 }
 
+// Defines values for RequestInstallationUpgradeJSONBodyReadCredentialKind.
+const (
+	RequestInstallationUpgradeJSONBodyReadCredentialKindKey   RequestInstallationUpgradeJSONBodyReadCredentialKind = "key"
+	RequestInstallationUpgradeJSONBodyReadCredentialKindToken RequestInstallationUpgradeJSONBodyReadCredentialKind = "token"
+)
+
+// Valid indicates whether the value is a known member of the RequestInstallationUpgradeJSONBodyReadCredentialKind enum.
+func (e RequestInstallationUpgradeJSONBodyReadCredentialKind) Valid() bool {
+	switch e {
+	case RequestInstallationUpgradeJSONBodyReadCredentialKindKey:
+		return true
+	case RequestInstallationUpgradeJSONBodyReadCredentialKindToken:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListAuditEventsParamsDecision.
 const (
 	ListAuditEventsParamsDecisionAllow ListAuditEventsParamsDecision = "allow"
@@ -5084,6 +5246,29 @@ type AuditExportStatus struct {
 	Export  nullable.Nullable[AuditExport] `json:"export"`
 }
 
+// BackupArchiveHosted defines model for BackupArchiveHosted.
+type BackupArchiveHosted struct {
+	// ConfirmedAt The host's clock when the confirmation arrived.
+	ConfirmedAt *time.Time `json:"confirmedAt,omitempty"`
+	DeliveredAt *time.Time `json:"deliveredAt,omitempty"`
+	Destination string     `json:"destination"`
+
+	// LastError The last failure's code or reason, never the service's own text.
+	LastError         *string `json:"lastError,omitempty"`
+	RemoteCheckPassed *bool   `json:"remoteCheckPassed,omitempty"`
+
+	// RemoteCheckedAt The last retrieval and restore check of exactly this version.
+	RemoteCheckedAt *time.Time `json:"remoteCheckedAt,omitempty"`
+	RetainUntil     *time.Time `json:"retainUntil,omitempty"`
+
+	// State The delivery's state (queued, accepted, uploaded, pending, delivered, or a final one such as abandoned, refused, skipped or evicted).
+	State string `json:"state"`
+
+	// VersionId The stored version the service confirmed.
+	VersionId *string `json:"versionId,omitempty"`
+	Warning   *string `json:"warning,omitempty"`
+}
+
 // BackupArchiveStatus defines model for BackupArchiveStatus.
 type BackupArchiveStatus struct {
 	ArchiveId openapi_types.UUID `json:"archiveId"`
@@ -5093,13 +5278,62 @@ type BackupArchiveStatus struct {
 		RemoteVerification *BackupVerification `json:"remoteVerification,omitempty"`
 		UploadedAt         time.Time           `json:"uploadedAt"`
 	} `json:"delivery,omitempty"`
-	InstallationId      string `json:"installationId"`
-	Release             string `json:"release"`
-	RequiredKeyVersions []int  `json:"requiredKeyVersions"`
+
+	// Hosted The archive's delivery to each selected hosted backup destination (ADR-0040), as its progress record has it. Absent when no hosted destination is selected; the TypeScript server never sends it.
+	Hosted              *[]BackupArchiveHosted `json:"hosted,omitempty"`
+	InstallationId      string                 `json:"installationId"`
+	Release             string                 `json:"release"`
+	RequiredKeyVersions []int                  `json:"requiredKeyVersions"`
 
 	// RetainUntil When a TypeScript-format archive's retention ends, when it is known (an Object Lock retain-until date, or the operator's). Without it, the bucket's lifecycle rule decides.
 	RetainUntil  *time.Time          `json:"retainUntil,omitempty"`
 	Verification *BackupVerification `json:"verification,omitempty"`
+}
+
+// BackupDestinationStatus defines model for BackupDestinationStatus.
+type BackupDestinationStatus struct {
+	// Hosted A hosted backup destination's summary, without credentials (ADR-0040).
+	Hosted *BackupHostedSummary        `json:"hosted,omitempty"`
+	Kind   BackupDestinationStatusKind `json:"kind"`
+	Name   string                      `json:"name"`
+	Role   BackupDestinationStatusRole `json:"role"`
+}
+
+// BackupDestinationStatusKind defines model for BackupDestinationStatus.Kind.
+type BackupDestinationStatusKind string
+
+// BackupDestinationStatusRole defines model for BackupDestinationStatus.Role.
+type BackupDestinationStatusRole string
+
+// BackupHostedSummary A hosted backup destination's summary, without credentials (ADR-0040).
+type BackupHostedSummary struct {
+	// ArchiveStore Whether an archive store is pinned, so an Archive Read Key can be used.
+	ArchiveStore           bool                `json:"archiveStore"`
+	CredentialAcceptedAt   *time.Time          `json:"credentialAcceptedAt,omitempty"`
+	Endpoint               string              `json:"endpoint"`
+	Held                   int                 `json:"held"`
+	HeldBytes              int64               `json:"heldBytes"`
+	InstallationRef        string              `json:"installationRef"`
+	LastConfirmedArchive   *openapi_types.UUID `json:"lastConfirmedArchive,omitempty"`
+	LastConfirmedAt        *time.Time          `json:"lastConfirmedAt,omitempty"`
+	LastRemoteCheckArchive *openapi_types.UUID `json:"lastRemoteCheckArchive,omitempty"`
+	LastRemoteCheckAt      *time.Time          `json:"lastRemoteCheckAt,omitempty"`
+	LastRemoteCheckPassed  *bool               `json:"lastRemoteCheckPassed,omitempty"`
+	Name                   string              `json:"name"`
+	Named                  bool                `json:"named"`
+
+	// NotEntitled The service's entitlement cutoff when it stopped the destination ("-" when it gave none).
+	NotEntitled     *string    `json:"notEntitled,omitempty"`
+	OldestCreatedAt *time.Time `json:"oldestCreatedAt,omitempty"`
+
+	// PairAgain The code that stopped the destination until it is paired again.
+	PairAgain         *string `json:"pairAgain,omitempty"`
+	PendingOverWindow *int    `json:"pendingOverWindow,omitempty"`
+
+	// States The progress records counted by state.
+	States       map[string]int `json:"states"`
+	Unreadable   *int           `json:"unreadable,omitempty"`
+	Unreconciled *int           `json:"unreconciled,omitempty"`
 }
 
 // BackupVerification defines model for BackupVerification.
@@ -6100,6 +6334,9 @@ type IncidentFreezeLiftMethod string
 type InstallationBackups struct {
 	Archives []BackupArchiveStatus `json:"archives"`
 
+	// Destinations The selected backup destinations, the named one first, when a hosted backup destination is selected (ADR-0040). Absent otherwise; the TypeScript server never sends it.
+	Destinations *[]BackupDestinationStatus `json:"destinations,omitempty"`
+
 	// TypescriptArchives A Go installation's TypeScript-format archives (format 1 or 2), newest first, apart from its own. They are restorable through the converter (varlatch migrate --from-archive) and never removed by its retention. None of the warnings about Go's own archives counts them; the Root KEK's does, since converting one needs its key. Absent when there are none; the TypeScript server never sends it.
 	TypescriptArchives *[]BackupArchiveStatus `json:"typescriptArchives,omitempty"`
 	Warnings           []string               `json:"warnings"`
@@ -6241,6 +6478,12 @@ type InstallationRelease struct {
 	// Preflight The upgrade's pre-flight checklist for the newer release, in order; null when no newer release is known.
 	Preflight nullable.Nullable[[]UpgradePreflightLine] `json:"preflight,omitempty"`
 
+	// ReadCredential Whether a one-click upgrade asks for a read credential (a Download Token or the Archive Read Key): the backup destination is the hosted backup service alone, whose Delivery Credential cannot read the copy the upgrade gate checks. False when that cannot be decided (readCredentialError). The Go server only.
+	ReadCredential *bool `json:"readCredential,omitempty"`
+
+	// ReadCredentialError Why whether a one-click upgrade needs a read credential cannot be decided (the backup destinations cannot be read), null when it can. A request is then refused (STATE_CHANGED read-credential-unknown): the dashboard shows this instead of the one-click upgrade. The Go server only.
+	ReadCredentialError nullable.Nullable[string] `json:"readCredentialError,omitempty"`
+
 	// RollbackSafe Whether the target is rollback-safe for this release, as `varlatch upgrade` judges it: it declares itself rollback-safe, checked against exactly this release, and its compatibleFrom is at or below this server's schema. Null until the target is verified.
 	RollbackSafe nullable.Nullable[bool] `json:"rollbackSafe,omitempty"`
 
@@ -6262,6 +6505,97 @@ type InstallationReleaseDeployment string
 
 // InstallationReleaseLauncherPreviousSnapshotClass defines model for InstallationRelease.Launcher.PreviousSnapshot.Class.
 type InstallationReleaseLauncherPreviousSnapshotClass string
+
+// InstallationReplicaSelfCheck defines model for InstallationReplicaSelfCheck.
+type InstallationReplicaSelfCheck struct {
+	// LastAt Time of the last self-check outcome
+	LastAt *time.Time                         `json:"lastAt,omitempty"`
+	Status InstallationReplicaSelfCheckStatus `json:"status"`
+}
+
+// InstallationReplicaSelfCheckStatus defines model for InstallationReplicaSelfCheck.Status.
+type InstallationReplicaSelfCheckStatus string
+
+// InstallationReplication defines model for InstallationReplication.
+type InstallationReplication struct {
+	BillingWarning             *string                        `json:"billingWarning,omitempty"`
+	Broken                     bool                           `json:"broken"`
+	Capture                    InstallationReplicationCapture `json:"capture"`
+	ChainAgeSec                int64                          `json:"chainAgeSec"`
+	CredentialNeedsPersistence bool                           `json:"credentialNeedsPersistence"`
+
+	// CutoffAt Cutoff reported by the cloud
+	CutoffAt    *time.Time `json:"cutoffAt,omitempty"`
+	Degraded    []string   `json:"degraded"`
+	Enabled     bool       `json:"enabled"`
+	ForkWarning bool       `json:"forkWarning"`
+	LagSec      int64      `json:"lagSec"`
+
+	// LastRecordedAt Time of the last confirmed replica upload
+	LastRecordedAt *time.Time `json:"lastRecordedAt,omitempty"`
+
+	// Reason Machine-readable reason for the current state
+	Reason            *string                         `json:"reason,omitempty"`
+	SelfCheck         *InstallationReplicaSelfCheck   `json:"selfCheck,omitempty"`
+	Shipping          InstallationReplicationShipping `json:"shipping"`
+	SpoolBytes        int64                           `json:"spoolBytes"`
+	SpoolObjects      int                             `json:"spoolObjects"`
+	SpoolOldestAgeSec int64                           `json:"spoolOldestAgeSec"`
+}
+
+// InstallationReplicationCapture defines model for InstallationReplication.Capture.
+type InstallationReplicationCapture string
+
+// InstallationReplicationShipping defines model for InstallationReplication.Shipping.
+type InstallationReplicationShipping string
+
+// InstallationWatcher The offline watcher on this host (ADR-0072 Decision 7). The daemon's facts (ready, held, lastSent, lastAccepted, lastError, credentialProblem, credentialMode) are the host's own; monitoring, reason, warning and pairAgain are what the watcher service said; coverage is the host's conclusion. Times are RFC 3339, "" for never since varlatchd started.
+type InstallationWatcher struct {
+	Coverage InstallationWatcherCoverage `json:"coverage"`
+
+	// CredentialMode A warning about the credential file's mode, "" when none
+	CredentialMode string `json:"credentialMode"`
+
+	// CredentialProblem Why the credential file cannot be used, "" when it can
+	CredentialProblem string `json:"credentialProblem"`
+
+	// Enabled watcher = on in varlatchd.conf
+	Enabled bool `json:"enabled"`
+
+	// Endpoint The watcher service's https origin, absent when off
+	Endpoint *string `json:"endpoint,omitempty"`
+
+	// Held The installation was held (restored, not resumed)
+	Held         bool   `json:"held"`
+	LastAccepted string `json:"lastAccepted"`
+
+	// LastError The last failure, "" after an accepted beat
+	LastError string `json:"lastError"`
+	LastSent  string `json:"lastSent"`
+
+	// Monitoring The last accepted answer's monitoring
+	Monitoring InstallationWatcherMonitoring `json:"monitoring"`
+
+	// PairAgain The code that ended the credential (REPAIR_NEEDED, INVALID_CREDENTIAL, CREDENTIAL_REVOKED), "" for none
+	PairAgain string `json:"pairAgain"`
+
+	// Ready The installation was ready at the last beat's turn
+	Ready   bool   `json:"ready"`
+	Reason  string `json:"reason"`
+	Warning string `json:"warning"`
+
+	// Watched coverage is watched
+	Watched bool `json:"watched"`
+
+	// Why Why it is not watched, "" when it is
+	Why string `json:"why"`
+}
+
+// InstallationWatcherCoverage defines model for InstallationWatcher.Coverage.
+type InstallationWatcherCoverage string
+
+// InstallationWatcherMonitoring The last accepted answer's monitoring
+type InstallationWatcherMonitoring string
 
 // Invitation An organization invitation (capability invitations.manage). Never contains the invitation's token or anything derived from it: the token is returned once, at creation, and stored only hashed.
 type Invitation struct {
@@ -8492,8 +8826,15 @@ type ChangeRemoteRenewalSettingsJSONBodyMode string
 // RequestInstallationUpgradeJSONBody defines parameters for RequestInstallationUpgrade.
 type RequestInstallationUpgradeJSONBody struct {
 	// Kind upgrade (default) or rollback (CLI-only fast-path step back in container managed mode)
-	Kind      *RequestInstallationUpgradeJSONBodyKind `json:"kind,omitempty"`
-	RequestId string                                  `json:"requestId"`
+	Kind *RequestInstallationUpgradeJSONBodyKind `json:"kind,omitempty"`
+
+	// ReadCredential The read credential for this one upgrade, on a hosted-only installation only. Never stored.
+	ReadCredential *struct {
+		// Kind token: a Download Token; key: an Archive Read Key file's content
+		Kind  RequestInstallationUpgradeJSONBodyReadCredentialKind `json:"kind"`
+		Value *string                                              `json:"value,omitempty"`
+	} `json:"readCredential,omitempty"`
+	RequestId string `json:"requestId"`
 
 	// Version The release to upgrade to (required for upgrade; optional for rollback)
 	Version *string `json:"version,omitempty"`
@@ -8510,6 +8851,9 @@ type RequestInstallationUpgradeParams struct {
 
 // RequestInstallationUpgradeJSONBodyKind defines parameters for RequestInstallationUpgrade.
 type RequestInstallationUpgradeJSONBodyKind string
+
+// RequestInstallationUpgradeJSONBodyReadCredentialKind defines parameters for RequestInstallationUpgrade.
+type RequestInstallationUpgradeJSONBodyReadCredentialKind string
 
 // UploadInstallationUpgradeRequestMultipartBody defines parameters for UploadInstallationUpgradeRequest.
 type UploadInstallationUpgradeRequestMultipartBody map[string]openapi_types.File

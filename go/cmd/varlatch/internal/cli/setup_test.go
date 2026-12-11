@@ -113,6 +113,41 @@ func TestSetupFlagValueForms(t *testing.T) {
 	}
 }
 
+func TestSetupRestoreLatestOptions(t *testing.T) {
+	chain := strings.Repeat("a", 32)
+	base := []string{"--restore-latest", "--download-token-file", "/keys/token", "--root-kek-file", "/keys/root", "--backup-key-file", "/keys/backup"}
+	args, err := parseSetupArgs(append(append([]string{}, base...), "--at", chain+":0"))
+	if err != nil || args.hostedRestore == nil || args.hostedRestore.Chain != chain || args.hostedRestore.Sequence != "0" {
+		t.Fatalf("restore-latest options: %+v, %v", args, err)
+	}
+	for _, invalid := range [][]string{
+		{"--from", "archive", "--chain", chain},
+		{"--at", chain + ":-1"},
+		{"--restore", "/archive"},
+		{"--endpoint", "http://cloud.example"},
+	} {
+		if _, err := parseSetupArgs(append(append([]string{}, base...), invalid...)); err == nil {
+			t.Errorf("restore-latest accepted %v", invalid)
+		}
+	}
+	direct := []string{"--restore-latest", "--read-key-file", "/keys/read", "--root-kek-file", "/keys/root", "--backup-key-file", "/keys/backup"}
+	if _, err := parseSetupArgs(direct); err == nil {
+		t.Fatal("Archive Read Key setup accepted without a pinned store")
+	}
+	pin := "https://s3.example.net,us-east-1,archives"
+	direct = append(direct, "--archive-store", pin)
+	args, err = parseSetupArgs(direct)
+	if err != nil || args.hostedRestore == nil || args.hostedRestore.ReadKeyFile != "/keys/read" ||
+		args.hostedRestore.ArchiveStore != pin || args.given.ArchiveStore != "" {
+		t.Fatalf("direct restore-latest options: %+v, %v", args, err)
+	}
+	for _, incompatible := range [][]string{{"--download-token-file", "/keys/token"}, {"--endpoint", "https://cloud.example.net"}} {
+		if _, err := parseSetupArgs(append(append([]string{}, direct...), incompatible...)); err == nil {
+			t.Errorf("Archive Read Key setup accepted %v", incompatible)
+		}
+	}
+}
+
 // TestEnrollLinkShown: the first administrator's link is shown whole, from
 // a bootstrap and from a recovery; nothing but its own token passes the
 // fail-safe; a line that is no such link is not printed.

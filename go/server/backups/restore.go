@@ -51,7 +51,8 @@ import (
 //     old WAL removed, renamed into place, the directory synced;
 //  6. the installation is held (backup.Hold): what an archive brings back
 //     does nothing on its own until the host operator resumes it;
-//  7. the gate is removed.
+//  7. what this restore, or any before it, left in the directory is
+//     removed (backup.RestoreScratch), then the gate.
 //
 // A restore that fails or is killed from 4 on leaves the gate open; running
 // it again with the same archive completes it.
@@ -59,16 +60,12 @@ func Restore(ctx context.Context, cfg *config.Config, archive string, bek backup
 	if now == nil {
 		now = time.Now
 	}
-	// What a check that was killed left.
-	if err := os.RemoveAll(filepath.Join(cfg.DataDir, checkScratch)); err != nil {
-		return RestoreResult{}, err
-	}
 	// Before SQLite is used at all: its temporary files, where nothing else
 	// is writable, in the data directory, never in the scratch one.
 	if _, err := storage.PrepareTemp(cfg.DataDir); err != nil {
 		return RestoreResult{}, err
 	}
-	scratch := filepath.Join(cfg.DataDir, ".restore-work")
+	scratch := filepath.Join(cfg.DataDir, backup.RestoreWork)
 	defer os.RemoveAll(scratch)
 	opened, err := openArchive(ctx, archive, bek, rootKEK, scratch)
 	if err != nil {
@@ -79,13 +76,17 @@ func Restore(ctx context.Context, cfg *config.Config, archive string, bek backup
 	if err != nil {
 		return RestoreResult{}, err
 	}
+	m := opened.Manifest
+	return restoreDatabase(ctx, cfg, m, opened.Path(backup.ComponentDatabase), opened.ManifestJSON, settings, rootKEK, now)
+}
+
+// restoreDatabase installs a verified private copy using the common restore gate and hold.
+func restoreDatabase(ctx context.Context, cfg *config.Config, m backup.Manifest, snapshot string, identity []byte, settings Configuration, rootKEK []byte, now func() time.Time) (RestoreResult, error) {
 	// The restore's own writes, on the copy unpacked from the archive: one
 	// that refuses them leaves this data directory as it was.
-	if err := reconcile(audit.WithClock(ctx, now), opened, rootKEK, now()); err != nil {
+	if err := reconcileDatabase(audit.WithClock(ctx, now), snapshot, m, identity, rootKEK, now(), nil); err != nil {
 		return RestoreResult{}, err
 	}
-	m := opened.Manifest
-	snapshot := opened.Path(backup.ComponentDatabase)
 
 	dbPath := cfg.DatabasePath()
 	// A restore of this archive that stopped left the database it put in
@@ -99,12 +100,23 @@ func Restore(ctx context.Context, cfg *config.Config, archive string, bek backup
 		return RestoreResult{}, err
 	}
 
+	if testHookGateOpen != nil {
+		testHookGateOpen()
+	}
+
 	// The snapshot replaces the database. The old WAL goes first: SQLite
 	// would apply it to the restored file.
-	staged := dbPath + ".restore"
+	staged := filepath.Join(cfg.DataDir, backup.RestoreStaged)
 	// A stopped restore's; the copy is a file of its own, never one that is
 	// there.
 	if err := os.Remove(staged); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return RestoreResult{}, err
+	}
+	info, err := os.Stat(snapshot)
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	if err := checkRestoreSpace(cfg.DataDir, info.Size(), "install"); err != nil {
 		return RestoreResult{}, err
 	}
 	if err := copyFile(snapshot, staged); err != nil {
@@ -125,6 +137,12 @@ func Restore(ctx context.Context, cfg *config.Config, archive string, bek backup
 	if err := backup.WriteHold(cfg.DataDir, backup.Hold{ArchiveID: m.ArchiveID, RestoredAt: iso(now())}); err != nil {
 		return RestoreResult{}, fmt.Errorf("the restored installation could not be held: %w", err)
 	}
+	// Whatever any restore left, this one or another that was killed, however
+	// it was run: plain copies of the database. While the gate is open, so a
+	// restore that completed has none, and one that stops here is run again.
+	if err := backup.RemoveRestoreScratch(cfg.DataDir); err != nil {
+		return RestoreResult{}, fmt.Errorf("the database is restored, but what the restore left beside it cannot be removed: remove it, then run the restore again: %w", err)
+	}
 	if err := os.Remove(filepath.Join(cfg.DataDir, backup.GateFile)); err != nil {
 		return RestoreResult{}, err
 	}
@@ -134,9 +152,8 @@ func Restore(ctx context.Context, cfg *config.Config, archive string, bek backup
 	return RestoreResult{ArchiveID: m.ArchiveID, InstallationID: m.InstallationID, CreatedAt: m.CreatedAt, Settings: settings.Settings}, nil
 }
 
-// checkScratch is where CheckRestore opens the archive, in the data
-// directory: not Restore's own.
-const checkScratch = ".restore-check"
+// testHookGateOpen is called where a test stops a restore.
+var testHookGateOpen func()
 
 // Checked is what CheckRestore found in an archive.
 type Checked struct {
@@ -161,8 +178,12 @@ func CheckRestore(ctx context.Context, cfg *config.Config, archive string, bek b
 	if _, err := storage.PrepareTemp(cfg.DataDir); err != nil {
 		return Checked{}, err
 	}
-	scratch := filepath.Join(cfg.DataDir, checkScratch)
-	defer os.RemoveAll(scratch)
+	release, err := backup.LockRestoreCheck(cfg.DataDir)
+	if err != nil {
+		return Checked{}, err
+	}
+	defer release()
+	scratch := filepath.Join(cfg.DataDir, backup.RestoreCheckWork, "archive")
 	opened, err := openArchive(ctx, archive, bek, rootKEK, scratch)
 	if err != nil {
 		return Checked{}, err
@@ -223,25 +244,33 @@ func contents(ctx context.Context, opened *backup.Opened, rootKEK []byte) (Confi
 	if err != nil || json.Unmarshal(raw, &c) != nil || c.FormatVersion < 1 || c.Settings == nil {
 		return Configuration{}, errors.New("the archive's configuration.json cannot be read")
 	}
-	conn, err := sql.Open("sqlite", fileURI(opened.Path(backup.ComponentDatabase))+"?mode=ro&immutable=1")
+	return c, verifyRestoreCanary(ctx, opened.Path(backup.ComponentDatabase), opened.Manifest.InstallationID, rootKEK)
+}
+
+func verifyRestoreCanary(ctx context.Context, database, installationID string, rootKEK []byte) error {
+	conn, err := sql.Open("sqlite", fileURI(database)+"?mode=ro&immutable=1")
 	if err != nil {
-		return Configuration{}, err
+		return err
 	}
 	defer conn.Close()
 	var id, stored string
 	if err := conn.QueryRowContext(ctx, "SELECT id, kek_canary FROM installation").Scan(&id, &stored); err != nil {
-		return Configuration{}, fmt.Errorf("the archive's database has no installation: %w", err)
+		return fmt.Errorf("the restore database has no installation: %w", err)
 	}
 	var canary envelope.Envelope
-	if id != opened.Manifest.InstallationID || json.Unmarshal([]byte(stored), &canary) != nil || !envelope.VerifyCanary(rootKEK, canary, id) {
-		return Configuration{}, errors.New("the archive's database is not its installation's, or its canary did not verify")
+	if id != installationID || json.Unmarshal([]byte(stored), &canary) != nil || !envelope.VerifyCanary(rootKEK, canary, id) {
+		return errors.New("the restore database is not its installation's, or its canary did not verify")
 	}
-	return c, nil
+	return nil
 }
 
 // openArchive opens a Go archive into scratch, made anew, when the Root KEK
 // opens its canaries.
 func openArchive(ctx context.Context, archive string, bek backup.BEK, rootKEK []byte, scratch string) (_ *backup.Opened, err error) {
+	return openArchiveWith(ctx, archive, bek, rootKEK, scratch, backup.OpenOptions{})
+}
+
+func openArchiveWith(ctx context.Context, archive string, bek backup.BEK, rootKEK []byte, scratch string, opts backup.OpenOptions) (_ *backup.Opened, err error) {
 	if err := backup.DistinctKeys(bek, rootKEK); err != nil {
 		return nil, err
 	}
@@ -251,7 +280,7 @@ func openArchive(ctx context.Context, archive string, bek backup.BEK, rootKEK []
 	if err := os.Mkdir(scratch, 0o700); err != nil {
 		return nil, err
 	}
-	opened, err := backup.Open(archive, bek, scratch)
+	opened, err := backup.OpenWith(archive, bek, scratch, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +371,10 @@ type privateCopy struct {
 
 // reconcileIn is reconcile, bounded by private when it is not nil.
 func reconcileIn(ctx context.Context, opened *backup.Opened, rootKEK []byte, now time.Time, private *privateCopy) error {
-	path, m := opened.Path(backup.ComponentDatabase), opened.Manifest
+	return reconcileDatabase(ctx, opened.Path(backup.ComponentDatabase), opened.Manifest, opened.ManifestJSON, rootKEK, now, private)
+}
+
+func reconcileDatabase(ctx context.Context, path string, m backup.Manifest, identity []byte, rootKEK []byte, now time.Time, private *privateCopy) error {
 	opts := storage.Options{Path: path, ReadConns: 1}
 	if private != nil {
 		opts.Interrupt, opts.MaxGrowth, opts.TempInMemory = private.interrupt, private.maxGrowth, true
@@ -360,7 +392,7 @@ func reconcileIn(ctx context.Context, opened *backup.Opened, rootKEK []byte, now
 	if _, err := db.Init(ctx, store, buildinfo.Version); err != nil {
 		return fmt.Errorf("the archive's database: %w", err)
 	}
-	sum := sha256.Sum256(opened.ManifestJSON)
+	sum := sha256.Sum256(identity)
 	if err := store.Write(ctx, func(tx *storage.Tx) error {
 		row, err := query.New(tx).GetInstallation(ctx)
 		if err != nil {

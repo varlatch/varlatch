@@ -21,6 +21,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/upgradejournal"
 	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 	"github.com/varlatch/varlatch/go/server/audit"
+	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/custody"
 	"github.com/varlatch/varlatch/go/server/db"
 	"github.com/varlatch/varlatch/go/server/doctor"
@@ -52,11 +53,28 @@ func upgradeHost(env *hostEnv, configDir string) func(ctx context.Context) upgra
 			h.OutboundGitHubRefused = env.outboundGitHubDenied.Load()
 		}
 		installation, _ := (&backend{store: env.store, rootKEK: env.rootKEK, rootKeys: env.rootKeys}).InstallationID(ctx)
+		// The running selection, as a pair's live reload left it, never the
+		// start-up configuration's.
+		destinationsFile, selected := env.backups.Selection()
 		if env.backups.HasDestination() {
-			h.Backups.Destination = env.cfg.BackupDestination
+			h.Backups.Destination = selected
+			// A read credential is a host upgrade's only: in a container the
+			// launcher's own rule (Offsite, below) decides.
+			if h.Deployment == upgradecheck.Systemd {
+				h.Backups.HostedOnly, h.Backups.HostedOnlyErr = env.backups.HostedOnly()
+				if h.Backups.HostedOnlyErr != nil {
+					env.log.Warn("the web upgrade cannot tell whether it needs a read credential: the backup destinations cannot be read", "error", h.Backups.HostedOnlyErr)
+				}
+			}
 		}
 		if h.IsManagedContainer() {
-			h.Backups.Offsite, h.Backups.ManagedDestinationErr = managedOffsiteForPreflight(preflightMounts, env.cfg.BackupDestinationsFile, h.Backups.Destination)
+			h.Backups.Offsite, h.Backups.ManagedDestinationErr = managedOffsiteForPreflight(preflightMounts, destinationsFile, h.Backups.Destination)
+			// The launcher refuses an unusable cloud.conf, waived or not.
+			if env.configPath != "" {
+				if _, err := config.LoadBackupDestinations(env.configPath); err != nil {
+					h.Backups.Offsite, h.Backups.ManagedDestinationErr = "", strings.ToUpper(err.Error()[:1])+err.Error()[1:]+"."
+				}
+			}
 		}
 		if st, err := env.backups.Status(); err != nil {
 			h.Backups.Err = err
@@ -69,7 +87,8 @@ func upgradeHost(env *hostEnv, configDir string) func(ctx context.Context) upgra
 					continue
 				}
 				h.Backups.Last, h.Backups.Delivered = at, time.Time{}
-				if d := a.Delivery; d != nil {
+				// A delivery counts only to the destination selected now.
+				if d := a.Delivery; d != nil && h.Backups.Destination != "" && d.Destination == h.Backups.Destination {
 					if up, err := time.Parse(time.RFC3339Nano, d.UploadedAt); err == nil {
 						h.Backups.Delivered = up
 					}

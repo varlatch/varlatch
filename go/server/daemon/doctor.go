@@ -166,6 +166,18 @@ func runDoctorLive(ctx context.Context, env *hostEnv, rest []string, stdout, std
 		cancel()
 		live.BucketKeyReads, live.BucketKeyDetail = access.Reads, access.Detail
 	}
+	if env.backups != nil {
+		// The hosted destinations' summaries, from the records only this
+		// user reads (doctor/hosted.go), and the running selection.
+		live.Hosted, live.HostedError = hostedLive(env)
+		live.BackupDestinationsFile, live.BackupDestination = env.backups.Selection()
+		live.BackupSelectionKnown = true
+	}
+	if env.watcher != nil {
+		st := env.watcher.Status()
+		live.Watcher = &st
+	}
+	live.Replication = replicationStatus(env)
 	if st, err := custody.StatusOf(ctx, env.store.Reader()); err != nil {
 		live.CustodyError = err.Error()
 	} else {

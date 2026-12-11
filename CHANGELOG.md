@@ -5,6 +5,62 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+Optional hosted services: backups off your server, replication between
+backups, and a watcher that tells you when your server goes quiet. All three
+are off until you turn them on, and nothing new is sent before then. The
+hosted service is not open for sign-up yet.
+
+### Upgrading
+
+- **Check your backup destinations file.** A file that names a destination,
+  or any setting of one, twice is now refused. It used to load, and the last
+  one won. Remove the duplicate before you upgrade.
+
+### Hosted services
+
+- **Hosted backup.** `sudo varlatch admin backup pair`, or
+  `sudo varlatch setup --backups hosted`, sends your encrypted archives to
+  the hosted backup service, alone or next to your own bucket. The service
+  never has your keys. The server can deliver archives but not read them
+  back: to check or restore one, you give a Download Token or your Archive
+  Read Key for that one command. On a Linux host, a web upgrade asks for one
+  too when the hosted service is your only destination. In a managed
+  container, it asks you to confirm that there is no off-site copy to check.
+  `varlatch doctor` and
+  `varlatch admin backup status` report on it. See
+  [Hosted backup](docs/operations/hosted-backup.md).
+- **Replication.** `sudo varlatch admin replication enable` also sends
+  encrypted changes as they happen, so you can recover what came after the
+  last full backup. `sudo varlatch setup --restore-latest` restores the
+  newest copy that passes its checks, from a replica or a full backup. See
+  [Replication](docs/operations/replication.md) for what it does not
+  protect.
+- **The offline watcher.** `sudo varlatch admin watcher pair` has your
+  server send a small heartbeat every 5 minutes. When they stop, the watcher
+  service tells you. The heartbeat carries no secret. Each change is in the
+  audit log, and `varlatch doctor` says whether the server is being watched.
+  See [The offline watcher](docs/operations/watcher.md).
+- All three also work in a [managed
+  container](docs/operations/hosted-backup.md#set-up-in-a-container), with its
+  configuration and keys still mounted read-only.
+- The dashboard shows replication and the watcher once they are set up.
+
+### API and SDK
+
+- **The SDK no longer follows a redirect when it sends something.** Every
+  `VarlatchClient` request other than `GET` and `HEAD` now fails on a
+  redirect instead of sending its content to another address. The `/v1` API
+  never redirects. If a proxy redirects your writes, point the client at the
+  final URL. A custom `fetch` that returns the redirect makes the request
+  throw `RedirectRefusedError`.
+- A custom `fetch` must not repeat a request marked `SEND_ONCE` (check with
+  `isSendOnce(init)`), for example after refreshing a session on a `401`.
+- New read-only routes for Installation Admins:
+  `GET /v1/installation/watcher` and `GET /v1/installation/replication`, with
+  `getInstallationWatcher()` and `getInstallationReplication()` in the SDK.
+
 ## 0.63.1 (2026-12-11)
 
 Fixes to upgrades in managed mode, and a button to look for a newer release.

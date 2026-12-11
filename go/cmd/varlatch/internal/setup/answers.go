@@ -55,12 +55,37 @@ type Answers struct {
 	// file (0600); varlatchd reads it, takes the dead node's name over and
 	// expires the key.
 	HeadscaleAPIKeyFile string `json:"headscaleApiKeyFile,omitempty"`
-	// Backups: where archives go (Decision 7). Backups is "host" (this
-	// host only) or "bucket" (a destinations file the operator wrote);
-	// Varlatch's hosted backups are not available yet (O5).
+	// Backups: where archives go (Decision 7). Backups is "host" (this host
+	// only), "bucket" (a destinations file the operator wrote), "hosted"
+	// (Varlatch's hosted backup service, paired with a Pairing Code:
+	// ADR-0040, "Setup") or "bucket,hosted" (both: the hosted destination is
+	// additional to the bucket).
 	Backups                string `json:"backups,omitempty"`
 	BackupDestinationsFile string `json:"backupDestinationsFile,omitempty"`
 	BackupDestination      string `json:"backupDestination,omitempty"`
+	// HostedEndpoint is the hosted backup service's origin (default
+	// https://backup.varlatch.com); ArchiveStore pins the archive store an
+	// Archive Read Key reads (<origin>,<region>,<bucket>), for a service
+	// other than the default one. PairingCodeFile is a file holding the
+	// Pairing Code, for a run without a terminal: its path only is kept
+	// here, never the code.
+	HostedEndpoint  string `json:"hostedEndpoint,omitempty"`
+	ArchiveStore    string `json:"archiveStore,omitempty"`
+	PairingCodeFile string `json:"pairingCodeFile,omitempty"`
+}
+
+// HasBucket is whether archives go to a bucket the operator named.
+func (a *Answers) HasBucket() bool { return a.Backups == "bucket" || a.Backups == "bucket,hosted" }
+
+// HasHosted is whether archives go to the hosted backup service.
+func (a *Answers) HasHosted() bool { return a.Backups == "hosted" || a.Backups == "bucket,hosted" }
+
+// backupsValue is --backups as kept: "hosted,bucket" is "bucket,hosted".
+func backupsValue(v string) string {
+	if v == "hosted,bucket" {
+		return "bucket,hosted"
+	}
+	return v
 }
 
 // Flag is one answer's flag.
@@ -89,9 +114,12 @@ var Flags = []Flag{
 	{"tailscale-oauth-client-file", func(a *Answers, v string) { a.TailscaleOAuthClientFile = v }, func(a *Answers) string { return a.TailscaleOAuthClientFile }},
 	{"tailnet-control-url", func(a *Answers, v string) { a.TailnetControlURL = v }, func(a *Answers) string { return a.TailnetControlURL }},
 	{"headscale-api-key-file", func(a *Answers, v string) { a.HeadscaleAPIKeyFile = v }, func(a *Answers) string { return a.HeadscaleAPIKeyFile }},
-	{"backups", func(a *Answers, v string) { a.Backups = v }, func(a *Answers) string { return a.Backups }},
+	{"backups", func(a *Answers, v string) { a.Backups = backupsValue(v) }, func(a *Answers) string { return a.Backups }},
 	{"backup-destinations-file", func(a *Answers, v string) { a.BackupDestinationsFile = v }, func(a *Answers) string { return a.BackupDestinationsFile }},
 	{"backup-destination", func(a *Answers, v string) { a.BackupDestination = v }, func(a *Answers) string { return a.BackupDestination }},
+	{"hosted-endpoint", func(a *Answers, v string) { a.HostedEndpoint = v }, func(a *Answers) string { return a.HostedEndpoint }},
+	{"archive-store", func(a *Answers, v string) { a.ArchiveStore = v }, func(a *Answers) string { return a.ArchiveStore }},
+	{"pairing-code-file", func(a *Answers, v string) { a.PairingCodeFile = v }, func(a *Answers) string { return a.PairingCodeFile }},
 }
 
 // FlagNamed is the flag of that name.
@@ -166,7 +194,7 @@ func (a *Answers) missing(answered bool) string {
 	if a.Backups == "" {
 		return "backups"
 	}
-	if a.Backups == "bucket" && a.BackupDestinationsFile == "" {
+	if a.HasBucket() && a.BackupDestinationsFile == "" {
 		return "backup-destinations-file"
 	}
 	return ""
@@ -218,7 +246,7 @@ func (a *Answers) Defaults() {
 			a.TailnetHTTPSPort = Off
 		}
 	}
-	if a.Backups == "bucket" && a.BackupDestination == "" {
+	if a.HasBucket() && a.BackupDestination == "" {
 		a.BackupDestination = DefaultDestination
 	}
 }
@@ -350,11 +378,12 @@ func (a *Answers) Check() error {
 		}
 	}
 	switch a.Backups {
-	case "host", "bucket":
-	case "hosted":
-		return bad("backups", "Varlatch's hosted backups are not available yet; choose host or bucket")
+	case "host", "bucket", "hosted", "bucket,hosted":
 	default:
-		return bad("backups", "must be host or bucket")
+		return bad("backups", "must be host, bucket, hosted or bucket,hosted")
+	}
+	if err := a.validHosted(); err != nil {
+		return err
 	}
 	if a.Ingress == Localhost {
 		// This machine only: the listener on a loopback address, and no

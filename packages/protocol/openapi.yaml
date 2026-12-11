@@ -73,6 +73,57 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /installation/replication:
+    get:
+      tags: [meta]
+      operationId: getInstallationReplication
+      summary: Installation Admin only, replica health on this host
+      description: >
+        Read-only client-side replication health (ADR-0075). Reports capture,
+        shipping, the last confirmed upload, the local queue, and self-check
+        outcome. Requires capability `installation.replication`.
+      responses:
+        "200":
+          description: Replica health without credentials or cloud URLs
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstallationReplication" }
+        "403":
+          description: Installation Admin authority required
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /installation/watcher:
+    get:
+      tags: [meta]
+      operationId: getInstallationWatcher
+      summary: Installation Admin only, the offline watcher's state on this host
+      description: >
+        What the running varlatchd knows of its heartbeats to the watcher
+        service (ADR-0072 Decision 7), read-only: pair and unpair stay on
+        the host (sudo varlatch admin watcher pair). The daemon's own facts
+        (readiness, the hold, when a beat was last sent and accepted, the
+        last failure) apart from what the watcher service said in its last
+        accepted answer, and the coverage the host derives from both. Never
+        the Watcher Credential or its file's content. Requires capability
+        `installation.watcher` (a Go installation only).
+      responses:
+        "200":
+          description: The watcher's state; enabled false when it is off
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstallationWatcher" }
+        "403":
+          description: Installation Admin authority required
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /installation/listeners:
     get:
       tags: [meta]
@@ -191,6 +242,29 @@ paths:
         client's, a fresh `upr_` id; one used before is STATE_CHANGED with
         details.reason request-id-used. Requires capability
         `installation.upgrade`.
+
+        When the backup destination is the hosted backup service alone
+        (GET /v1/installation/release's readCredential is true), the upgrade
+        gate checks the pre-upgrade archive's hosted copy with a read
+        credential the Installation Admin pastes: readCredential, a Download
+        Token or the content of an Archive Read Key file, sent once, with the
+        approved request only (one sent before the step-up is
+        VALIDATION_FAILED). varlatchd checks it against this host's newest
+        confirmed delivery, holds it in memory only for this request (at most
+        30 minutes) and never writes, logs or returns it. Without one,
+        STATE_CHANGED read-credential-needed; a check that refuses,
+        STATE_CHANGED read-credential with details.check (refused,
+        another-store, not-available, ambiguous, budget-exhausted, timeout,
+        no-delivery, failed); one sent while an S3 destination is named,
+        STATE_CHANGED read-credential-not-used, before any call is made with
+        it. When whether one is needed cannot be decided (the backup
+        destinations cannot be read), STATE_CHANGED read-credential-unknown.
+        One such request at a time (STATE_CHANGED in-flight) and at most 5
+        an hour (RATE_LIMITED with details.nextAttemptAt). The Origin header
+        must be this installation's when the request carries a read
+        credential, and on a hosted-only installation (or one that cannot
+        tell); otherwise the dashboard session's bearer is the check, as
+        before. The body is at most 8 KiB.
       parameters:
         - $ref: "#/components/parameters/approvalHeader"
       requestBody:
@@ -205,6 +279,14 @@ paths:
                 kind: { type: string, enum: [upgrade, rollback], description: "upgrade (default) or rollback (CLI-only fast-path step back in container managed mode)" }
                 version: { type: string, description: The release to upgrade to (required for upgrade; optional for rollback) }
                 requestId: { type: string, pattern: "^upr_[a-z2-7]{26}$" }
+                readCredential:
+                  type: object
+                  additionalProperties: false
+                  required: [kind, value]
+                  description: The read credential for this one upgrade, on a hosted-only installation only. Never stored.
+                  properties:
+                    kind: { type: string, enum: [token, key], description: "token: a Download Token; key: an Archive Read Key file's content" }
+                    value: { type: string, minLength: 1, maxLength: 8192, writeOnly: true }
                 withoutOffsiteBackup:
                   type: boolean
                   description: >
@@ -7577,6 +7659,78 @@ components:
           type: string
           format: date-time
           description: When a TypeScript-format archive's retention ends, when it is known (an Object Lock retain-until date, or the operator's). Without it, the bucket's lifecycle rule decides.
+        hosted:
+          type: array
+          description: The archive's delivery to each selected hosted backup destination (ADR-0040), as its progress record has it. Absent when no hosted destination is selected; the TypeScript server never sends it.
+          items: { $ref: "#/components/schemas/BackupArchiveHosted" }
+    BackupArchiveHosted:
+      type: object
+      required: [destination, state]
+      properties:
+        destination: { type: string }
+        state:
+          type: string
+          description: The delivery's state (queued, accepted, uploaded, pending, delivered, or a final one such as abandoned, refused, skipped or evicted).
+        versionId:
+          type: string
+          description: The stored version the service confirmed.
+        retainUntil: { type: string, format: date-time }
+        deliveredAt: { type: string, format: date-time }
+        confirmedAt:
+          type: string
+          format: date-time
+          description: The host's clock when the confirmation arrived.
+        lastError:
+          type: string
+          description: The last failure's code or reason, never the service's own text.
+        warning: { type: string }
+        remoteCheckedAt:
+          type: string
+          format: date-time
+          description: The last retrieval and restore check of exactly this version.
+        remoteCheckPassed: { type: boolean }
+    BackupDestinationStatus:
+      type: object
+      required: [name, kind, role]
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [s3, hosted] }
+        role: { type: string, enum: [named, additional] }
+        hosted: { $ref: "#/components/schemas/BackupHostedSummary" }
+    BackupHostedSummary:
+      type: object
+      required: [name, named, endpoint, installationRef, archiveStore, states, held, heldBytes]
+      description: A hosted backup destination's summary, without credentials (ADR-0040).
+      properties:
+        name: { type: string }
+        named: { type: boolean }
+        endpoint: { type: string }
+        installationRef: { type: string }
+        archiveStore:
+          type: boolean
+          description: Whether an archive store is pinned, so an Archive Read Key can be used.
+        pairAgain:
+          type: string
+          description: The code that stopped the destination until it is paired again.
+        notEntitled:
+          type: string
+          description: The service's entitlement cutoff when it stopped the destination ("-" when it gave none).
+        credentialAcceptedAt: { type: string, format: date-time }
+        lastConfirmedArchive: { type: string, format: uuid }
+        lastConfirmedAt: { type: string, format: date-time }
+        lastRemoteCheckArchive: { type: string, format: uuid }
+        lastRemoteCheckAt: { type: string, format: date-time }
+        lastRemoteCheckPassed: { type: boolean }
+        states:
+          type: object
+          description: The progress records counted by state.
+          additionalProperties: { type: integer }
+        unreconciled: { type: integer }
+        held: { type: integer }
+        heldBytes: { type: integer, format: int64 }
+        pendingOverWindow: { type: integer }
+        unreadable: { type: integer }
+        oldestCreatedAt: { type: string, format: date-time }
     InstallationBackups:
       type: object
       required: [archives, warnings]
@@ -7591,6 +7745,69 @@ components:
         warnings:
           type: array
           items: { type: string }
+        destinations:
+          type: array
+          description: The selected backup destinations, the named one first, when a hosted backup destination is selected (ADR-0040). Absent otherwise; the TypeScript server never sends it.
+          items: { $ref: "#/components/schemas/BackupDestinationStatus" }
+    InstallationReplication:
+      type: object
+      additionalProperties: false
+      required: [enabled, capture, shipping, chainAgeSec, lagSec, broken, spoolObjects, spoolBytes, spoolOldestAgeSec, forkWarning, credentialNeedsPersistence, degraded]
+      properties:
+        enabled: { type: boolean }
+        capture: { type: string, enum: ["on", "off"] }
+        shipping: { type: string, enum: [active, paused, stopped] }
+        reason: { type: string, description: Machine-readable reason for the current state }
+        chainAgeSec: { type: integer, format: int64, minimum: 0 }
+        lastRecordedAt: { type: string, format: date-time, description: Time of the last confirmed replica upload }
+        lagSec: { type: integer, format: int64, minimum: 0 }
+        broken: { type: boolean }
+        spoolObjects: { type: integer, minimum: 0 }
+        spoolBytes: { type: integer, format: int64, minimum: 0 }
+        spoolOldestAgeSec: { type: integer, format: int64, minimum: 0 }
+        forkWarning: { type: boolean }
+        billingWarning: { type: string }
+        cutoffAt: { type: string, format: date-time, description: Cutoff reported by the cloud }
+        credentialNeedsPersistence: { type: boolean }
+        degraded:
+          type: array
+          items: { type: string }
+        selfCheck: { $ref: "#/components/schemas/InstallationReplicaSelfCheck" }
+    InstallationReplicaSelfCheck:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        lastAt: { type: string, format: date-time, description: Time of the last self-check outcome }
+        status: { type: string, enum: [ok, failed, skipped_low_space] }
+    InstallationWatcher:
+      type: object
+      additionalProperties: false
+      required: [enabled, ready, held, lastSent, lastAccepted, lastError, credentialProblem, credentialMode, monitoring, reason, warning, pairAgain, coverage, watched, why]
+      description: >
+        The offline watcher on this host (ADR-0072 Decision 7). The daemon's
+        facts (ready, held, lastSent, lastAccepted, lastError,
+        credentialProblem, credentialMode) are the host's own; monitoring,
+        reason, warning and pairAgain are what the watcher service said;
+        coverage is the host's conclusion. Times are RFC 3339, "" for never
+        since varlatchd started.
+      properties:
+        enabled: { type: boolean, description: 'watcher = on in varlatchd.conf' }
+        endpoint: { type: string, description: 'The watcher service''s https origin, absent when off' }
+        ready: { type: boolean, description: 'The installation was ready at the last beat''s turn' }
+        held: { type: boolean, description: 'The installation was held (restored, not resumed)' }
+        lastSent: { type: string }
+        lastAccepted: { type: string }
+        lastError: { type: string, description: 'The last failure, "" after an accepted beat' }
+        credentialProblem: { type: string, description: 'Why the credential file cannot be used, "" when it can' }
+        credentialMode: { type: string, description: 'A warning about the credential file''s mode, "" when none' }
+        monitoring: { type: string, enum: ["", watching, suspended, stopped], description: 'The last accepted answer''s monitoring' }
+        reason: { type: string }
+        warning: { type: string }
+        pairAgain: { type: string, description: 'The code that ended the credential (REPAIR_NEEDED, INVALID_CREDENTIAL, CREDENTIAL_REVOKED), "" for none' }
+        coverage: { type: string, enum: [unknown, watched, suspended, "not watched"] }
+        watched: { type: boolean, description: 'coverage is watched' }
+        why: { type: string, description: 'Why it is not watched, "" when it is' }
     ReleaseCheckFailure:
       type: string
       description: Why the host's last check found no answer; never GitHub's own text.
@@ -7857,6 +8074,24 @@ components:
             `varlatch upgrade` judges it: it declares itself rollback-safe,
             checked against exactly this release, and its compatibleFrom is at
             or below this server's schema. Null until the target is verified.
+        readCredential:
+          type: boolean
+          description: >
+            Whether a one-click upgrade asks for a read credential (a Download
+            Token or the Archive Read Key): the backup destination is the
+            hosted backup service alone, whose Delivery Credential cannot read
+            the copy the upgrade gate checks. False when that cannot be
+            decided (readCredentialError). The Go server only.
+        readCredentialError:
+          description: >
+            Why whether a one-click upgrade needs a read credential cannot be
+            decided (the backup destinations cannot be read), null when it
+            can. A request is then refused (STATE_CHANGED
+            read-credential-unknown): the dashboard shows this instead of the
+            one-click upgrade. The Go server only.
+          oneOf:
+            - type: "null"
+            - type: string
         preflight:
           description: >
             The upgrade's pre-flight checklist for the newer release, in

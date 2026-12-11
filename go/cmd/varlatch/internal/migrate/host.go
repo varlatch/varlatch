@@ -29,6 +29,9 @@ type Host struct {
 	// target's tailnet_auth_key_file with the keys (nil: none). The caller
 	// clears it.
 	TailnetAuthKey []byte
+	// ReadCredential is the hosted read credential's file of --finish's
+	// final archive (nil: none).
+	ReadCredential *ReadCredential
 }
 
 func (h *Host) unit() string {

@@ -1,0 +1,35 @@
+{
+  "vector": "C4",
+  "title": "Duplicate keys",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "a known member twice",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"],\"minArchiveBytes\":1}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "an unknown member twice",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"],\"x\":1,\"x\":1}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "a member twice in a nested unknown object",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"],\"x\":{\"a\":1,\"a\":2}}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "a redemption member twice",
+      "route": "redemption",
+      "status": 200,
+      "body": "{\"deliveryCredential\":\"{{deliveryCredential}}\",\"installationRef\":\"hbi_abcdefghijklmnopqrstuvwxyz\",\"attempt\":2,\"generation\":3,\"repaired\":false,\"portalUrl\":\"{{origin}}/portal/hbi_abcdefghijklmnopqrstuvwxyz\",\"generation\":4}",
+      "outcome": "malformed"
+    }
+  ]
+}

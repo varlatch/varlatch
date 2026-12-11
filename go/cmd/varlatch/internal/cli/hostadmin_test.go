@@ -46,6 +46,12 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(filepath.Join(dir, "env.json"), envNames, 0o644)
 		// Where it was told the credentials are (a directory's name).
 		_ = os.WriteFile(filepath.Join(dir, "credentials-directory"), []byte(os.Getenv("CREDENTIALS_DIRECTORY")), 0o644)
+		// What it read on its standard input, when a file option is "-",
+		// or for watcher pair (the Watcher Pairing Code).
+		if slices.Contains(os.Args[1:], "-") || slices.Equal(os.Args[1:min(3, len(os.Args))], []string{"admin", "watcher"}) && len(os.Args) > 3 && os.Args[3] == "pair" {
+			in, _ := io.ReadAll(os.Stdin)
+			_ = os.WriteFile(filepath.Join(dir, "stdin"), in, 0o600)
+		}
 		if f, err := os.OpenFile(filepath.Join(dir, "calls.jsonl"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644); err == nil {
 			_, _ = f.Write(append(args, '\n'))
 			_ = f.Close()
@@ -227,6 +233,12 @@ func TestAdminFrontsRunVarlatchd(t *testing.T) {
 			[]string{"admin", "maintenance", "end", "gate_1"}, "Maintenance ended.\n", ""},
 		{[]string{"maintenance", "status"}, "null\n", "", 0,
 			[]string{"admin", "maintenance", "status"}, "null\n", ""},
+		{[]string{"watcher", "pair", "--endpoint", "https://watch.example", "--config", "/c"}, "Paired with the watcher service at https://watch.example (credential generation 1).\n", "", 0,
+			[]string{"admin", "watcher", "pair", "--endpoint", "https://watch.example", "--config", "/c"}, "Paired with the watcher service at https://watch.example (credential generation 1).\n", ""},
+		{[]string{"watcher", "unpair"}, "Unpaired the watcher: this host sends no more heartbeats.\n", "", 0,
+			[]string{"admin", "watcher", "unpair"}, "Unpaired the watcher: this host sends no more heartbeats.\n", ""},
+		{[]string{"watcher", "status", "--json"}, `{"running":true,"enabled":false}` + "\n", "", 0,
+			[]string{"admin", "watcher", "status", "--json"}, "{\n  \"running\": true,\n  \"enabled\": false\n}\n", ""},
 		// A token varlatchd ever printed is redacted, in text and JSON alike.
 		{[]string{"backup", "run"}, "token vlt_cli_AAAAAAAAAAAAAAAAAAAAAAAA\n", "saw vlt_cli_AAAAAAAAAAAAAAAAAAAAAAAA\n", 0,
 			[]string{"admin", "backup", "run"}, "token [redacted]\n", "saw [redacted]\n"},
@@ -830,5 +842,92 @@ func TestTailnetRepinFront(t *testing.T) {
 	}
 	if got := calls(t, dir); got != nil {
 		t.Errorf("tailnet requirements: varlatchd ran %q", got)
+	}
+}
+
+// Varlatch admin watcher pair hands the Watcher Pairing Code to varlatchd on
+// its standard input, and shows a refusal as varlatchd printed it: nothing
+// added, the code nowhere.
+func TestAdminWatcherPairShowsNoCode(t *testing.T) {
+	dir := fakeVarlatchd(t)
+	code := "vlwp_" + strings.Repeat("Q7", 21)
+	refusal := "varlatchd admin watcher pair: the Watcher Pairing Code is wrong, expired or used: get a new one in the portal (the watcher service refused the pairing: PAIRING_INVALID)\n"
+	answer(t, dir, "", refusal, 1)
+	_ = os.Remove(filepath.Join(dir, "stdin"))
+	var stdout, stderr bytes.Buffer
+	status := Main([]string{"admin", "watcher", "pair", "--endpoint", "https://watch.example"}, MapEnv{"PATH": dir, "HOME": t.TempDir(), "VARLATCH_CONFIG_DIR": t.TempDir()},
+		IO{Stdin: strings.NewReader(code + "\n"), Stdout: &stdout, Stderr: &stderr})
+	if got, _ := os.ReadFile(filepath.Join(dir, "stdin")); string(got) != code+"\n" {
+		t.Fatalf("varlatchd read %d bytes on its standard input, not the code", len(got))
+	}
+	if status != 1 || stdout.String() != "" || stderr.String() != refusal {
+		t.Fatalf("status %d\nstdout %q\nstderr %q", status, stdout.String(), stderr.String())
+	}
+	if strings.Contains(stdout.String()+stderr.String(), code[5:]) {
+		t.Fatal("the code is shown")
+	}
+}
+
+// A read credential given as "-" (--download-token-file - or --read-key-file
+// -) reaches varlatchd on its standard input through `varlatch admin`; a file
+// named is read by varlatchd itself, and standard input is not forwarded
+// then.
+func TestAdminForwardsStdinForADashCredential(t *testing.T) {
+	dir := fakeVarlatchd(t)
+	const secret = "credential from stdin\n"
+	run := func(args ...string) int {
+		t.Helper()
+		_ = os.Remove(filepath.Join(dir, "stdin"))
+		var stdout, stderr bytes.Buffer
+		return Main(append([]string{"admin"}, args...), MapEnv{"PATH": dir, "HOME": t.TempDir(), "VARLATCH_CONFIG_DIR": t.TempDir()},
+			IO{Stdin: strings.NewReader(secret), Stdout: &stdout, Stderr: &stderr})
+	}
+	for _, args := range [][]string{
+		{"backup", "verify-remote", "--archive", "a1", "--download-token-file", "-"},
+		{"backup", "verify-remote", "--archive", "a1", "--read-key-file", "-", "--json"},
+		{"backup", "run", "--json", "--verify-remote", "--download-token-file", "-"},
+		{"backup", "run", "--json", "--verify-remote", "--read-key-file", "-"},
+	} {
+		answer(t, dir, "{}", "", 0)
+		if code := run(args...); code != 0 {
+			t.Fatalf("%q: %d", args, code)
+		}
+		if got, _ := os.ReadFile(filepath.Join(dir, "stdin")); string(got) != secret {
+			t.Fatalf("%q: varlatchd read %q on its standard input", args, got)
+		}
+	}
+	// A file named: nothing forwarded (the fake reads stdin only after
+	// "-", so the archive ID "-" here makes it read).
+	answer(t, dir, "{}", "", 0)
+	if code := run("backup", "verify-remote", "--archive", "-", "--download-token-file", "/run/token"); code != 0 {
+		t.Fatalf("named file: %d", code)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "stdin")); err != nil || len(got) != 0 {
+		t.Fatalf("a named file forwarded standard input: %q %v", got, err)
+	}
+}
+
+func TestHostAdminReplicationCommands(t *testing.T) {
+	dir := fakeVarlatchd(t)
+	env := MapEnv{"PATH": dir, "HOME": t.TempDir(), "VARLATCH_CONFIG_DIR": t.TempDir()}
+	for _, tc := range [][]string{
+		{"admin", "replication", "enable"},
+		{"admin", "replication", "enable", "--destination", "hosted"},
+		{"admin", "replication", "disable"},
+		{"admin", "replication", "capture", "on"},
+		{"admin", "replication", "capture", "off"},
+		{"admin", "replication", "status", "--json"},
+		{"admin", "replication", "self-check"},
+	} {
+		answer(t, dir, "ok\n", "", 0)
+		var out, errb bytes.Buffer
+		if code := Main(tc, env, IO{Stdout: &out, Stderr: &errb}); code != 0 {
+			t.Fatalf("%q: exit %d stderr=%q", tc, code, errb.String())
+		}
+		var got []string
+		raw, _ := os.ReadFile(filepath.Join(dir, "args.json"))
+		if err := json.Unmarshal(raw, &got); err != nil || !slices.Equal(got, tc) {
+			t.Fatalf("%q: varlatchd got %q (err=%v)", tc, got, err)
+		}
 	}
 }

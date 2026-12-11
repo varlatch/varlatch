@@ -20,7 +20,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/clouddir"
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
+	"github.com/varlatch/varlatch/go/lib/managedbackup"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/release/releasetest"
 	"github.com/varlatch/varlatch/go/lib/upgraderequest"
@@ -1114,6 +1116,43 @@ func TestL3aDestinationsRuleAndCustodyAttestation(t *testing.T) {
 				t.Fatalf("spec %s: expected hosted-only or upload-only refusal naming the waiver, got: %v", spec, err)
 			}
 		}
+
+		// 6b. The hosted destination a pairing in the container wrote: known,
+		// and refused without the waiver like any hosted-only one.
+		p, confPath = makeEnv(t)
+		oldRuntime := clouddir.RuntimeDir
+		clouddir.RuntimeDir = p.RuntimeDir
+		t.Cleanup(func() { clouddir.RuntimeDir = oldRuntime })
+		t.Setenv("VARLATCH_IMAGE", "varlatchd")
+		cloud := filepath.Join(p.RuntimeDir, clouddir.Name)
+		if err := os.MkdirAll(cloud, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for name, text := range map[string]string{
+			confPath:                                        "releases = managed\n",
+			filepath.Join(p.RuntimeDir, RecordFile):         "{}",
+			filepath.Join(cloud, clouddir.ConfFile):         "backup_destinations_file = " + filepath.Join(cloud, clouddir.DestinationsFile) + "\nbackup_destination = hosted\n",
+			filepath.Join(cloud, clouddir.DestinationsFile): `{"hosted":{"kind":"hosted","endpoint":"https://backup.example.com","installationId":"inst_a","installationRef":"hbi_a","deliveryCredentialFile":"c.json"}}`,
+		} {
+			if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, off, err := classifyManagedOffsite(p, confPath); err != nil || off != managedbackup.HostedOnly {
+			t.Fatalf("a paired container: %q %v", off, err)
+		}
+		if _, err := validateManagedBackupDestinations(p, confPath); err == nil || !strings.Contains(err.Error(), "deliver copies there but not read them") {
+			t.Fatalf("a paired container's refusal: %v", err)
+		}
+		// Settings that cannot be read are never "no destination": an error,
+		// which no waiver passes.
+		if err := os.Chmod(filepath.Join(cloud, clouddir.ConfFile), 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, off, err := classifyManagedOffsite(p, confPath); os.Geteuid() != 0 && err == nil {
+			t.Fatalf("unreadable Cloud settings: %q", off)
+		}
+		t.Setenv("VARLATCH_IMAGE", "")
 
 		// 7. Valid destinations file on confDir + credentials on keysDir -> accepted!
 		p, confPath = makeEnv(t)

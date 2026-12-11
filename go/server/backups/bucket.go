@@ -33,9 +33,14 @@ func (s *Service) TestBucket(ctx context.Context) (backup.BucketReport, error) {
 	}
 	s.bucketTests.RLock()
 	defer s.bucketTests.RUnlock()
-	cfg := s.o.Config
-	if cfg.BackupDestinationsFile == "" {
+	if file, _ := s.Selection(); file == "" {
 		return backup.BucketReport{}, errors.New("no destination is configured (backup_destinations_file)")
+	}
+	if _, _, err := s.client(); hostedNamed(err) {
+		// ADR-0040: the service checks every delivered version's lock itself;
+		// a test archive would use up the daily cap, and its marker archive
+		// is far below the service's minimum size.
+		return backup.BucketReport{}, fmt.Errorf("%w: test-bucket tests a bucket you manage; the hosted backup service checks the lock of every version it delivers itself, so there is nothing to test here (varlatchd admin backup status shows its deliveries)", err)
 	}
 	bek, err := s.bek()
 	if err != nil {
@@ -62,7 +67,7 @@ func (s *Service) TestBucket(ctx context.Context) (backup.BucketReport, error) {
 		return backup.BucketReport{}, err
 	}
 	configuration := filepath.Join(work, backup.ComponentConfiguration)
-	if err := writeConfiguration(configuration, cfg); err != nil {
+	if err := writeConfiguration(configuration, s.runningConfig()); err != nil {
 		return backup.BucketReport{}, err
 	}
 	manifest, err := s.manifest(ctx, id, iso(s.o.Now()), meta, marker, configuration)

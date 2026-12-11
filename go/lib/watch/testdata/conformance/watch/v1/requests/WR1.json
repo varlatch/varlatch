@@ -1,0 +1,155 @@
+{
+  "vector": "WR1",
+  "title": "number forms",
+  "source": "ADR-0072 Decision 1; as ADR-0040, R1",
+  "note": "attempt is an integer written exactly as ^(0|-?[1-9][0-9]*)$, from 1 to 2^53 - 1.",
+  "cases": [
+    {
+      "name": "attempt written 1",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "accepted": true
+      },
+      "decoded": {
+        "attempt": 1
+      }
+    },
+    {
+      "name": "attempt written 9007199254740991",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":9007199254740991,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "name": "attempt written 0",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":0,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "attempt"
+      }
+    },
+    {
+      "name": "attempt written -1",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":-1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "attempt"
+      }
+    },
+    {
+      "name": "attempt written 1.0",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1.0,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "attempt"
+      }
+    },
+    {
+      "name": "attempt written 1e0",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1e0,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "attempt"
+      }
+    },
+    {
+      "name": "attempt written 1E+0",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1E+0,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "attempt"
+      }
+    },
+    {
+      "name": "attempt written 10e-1",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":10e-1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "attempt"
+      }
+    },
+    {
+      "name": "attempt written -0",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":-0,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "attempt"
+      }
+    },
+    {
+      "name": "attempt written 1.5",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1.5,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "attempt"
+      }
+    },
+    {
+      "name": "attempt written 9007199254740992",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":9007199254740992,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "attempt"
+      }
+    },
+    {
+      "name": "attempt written \"1\"",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":\"1\",\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "attempt"
+      }
+    },
+    {
+      "name": "attempt written true",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":true,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "attempt"
+      }
+    },
+    {
+      "name": "attempt written 01",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":01,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "attempt written +1",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":+1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    }
+  ]
+}

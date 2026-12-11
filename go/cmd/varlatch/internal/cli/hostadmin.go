@@ -35,10 +35,27 @@ import (
 // installation's), and what a usage error adds.
 const adminUsage = `Usage:
   varlatch admin backup run [--json [--verify-remote [--read-credentials-file <file>]]]
+  varlatch admin backup run --json --verify-remote (--download-token-file <file> | --read-key-file <file>)
   varlatch admin backup verify-remote [--archive <id>] [--read-credentials-file <file>] [--ask] [--json]
+  varlatch admin backup verify-remote --archive <id> [--destination <name>] (--download-token-file <file> | --read-key-file <file>) [--json]
   varlatch admin backup status
   varlatch admin backup test-bucket [--json]
   varlatch admin backup restore --in <archive> [--backup-key-file <file>] [--check [--opens] [--json]]
+  varlatch admin backup pair [--endpoint <https origin>] [--name <name>] [--archive-store <origin>,<region>,<bucket>]
+  varlatch admin backup pair --installation-id <inst_...> --credential-out <file> [--endpoint <https origin>] [--name <name>]
+  varlatch admin backup unpair [--name <name>]
+  varlatch admin backup list (--download-token-file <file> | --read-key-file <file>) [--endpoint <https origin>]
+               [--archive-store <origin>,<region>,<bucket>] [--storage-allow <cidr>,...] [--json]
+  varlatch admin backup download --archive <id> --out <file> (--download-token-file <file> | --read-key-file <file>) [...]
+               (list and download need no installation: recovery on a bare machine from the hosted backup service)
+  varlatch admin watcher pair [--endpoint <https origin>]   (the Watcher Pairing Code on standard input)
+  varlatch admin watcher unpair
+  varlatch admin watcher status [--json]
+  varlatch admin replication enable [--destination <name>]
+  varlatch admin replication disable
+  varlatch admin replication capture (on | off)
+  varlatch admin replication status [--json]
+  varlatch admin replication self-check
   varlatch admin restore status
   varlatch admin restore resume
   varlatch admin security reset --org <organization> (--control <name>... | --all) [--json]
@@ -62,15 +79,62 @@ type adminForm struct {
 	options     map[string]bool // option -> takes a value
 	operands    int             // positional arguments after the words
 	json        bool            // varlatchd's answer is always a JSON document
+	stdin       bool            // varlatchd reads this command's standard input
 	interactive bool            // attach stdin and stream stderr prompts live
+	// stdinFiles are the options whose value "-" makes varlatchd read the
+	// file from standard input: forwarded only then.
+	stdinFiles []string
+}
+
+// readsStdin is whether varlatchd reads this run's standard input: the
+// form always does, or one of its stdinFiles options is "-" in args.
+func (f adminForm) readsStdin(args []string) bool {
+	if f.stdin {
+		return true
+	}
+	for i := 0; i+1 < len(args); i++ {
+		if slices.Contains(f.stdinFiles, args[i]) && args[i+1] == "-" {
+			return true
+		}
+	}
+	return false
+}
+
+// interactiveFor is whether this run attaches standard input and streams
+// varlatchd's prompts: an interactive form's, unless it names one of its
+// stdinFiles options (a hosted read credential's file), whose standard
+// input is forwarded only for "-" (readsStdin).
+func (f adminForm) interactiveFor(args []string) bool {
+	if !f.interactive {
+		return false
+	}
+	for _, a := range args {
+		if slices.Contains(f.stdinFiles, a) {
+			return false
+		}
+	}
+	return true
 }
 
 var adminForms = []adminForm{
-	{words: []string{"backup", "run"}, options: map[string]bool{"--json": false, "--verify-remote": false, "--read-credentials-file": true}},
-	{words: []string{"backup", "verify-remote"}, options: map[string]bool{"--archive": true, "--read-credentials-file": true, "--ask": false, "--json": false}, interactive: true},
+	{words: []string{"backup", "run"}, options: map[string]bool{"--json": false, "--verify-remote": false, "--read-credentials-file": true, "--download-token-file": true, "--read-key-file": true},
+		stdinFiles: []string{"--download-token-file", "--read-key-file"}},
+	{words: []string{"backup", "verify-remote"}, options: map[string]bool{"--archive": true, "--destination": true, "--read-credentials-file": true, "--download-token-file": true, "--read-key-file": true, "--ask": false, "--json": false},
+		stdinFiles: []string{"--download-token-file", "--read-key-file"}, interactive: true},
 	{words: []string{"backup", "status"}, json: true},
 	{words: []string{"backup", "test-bucket"}, options: map[string]bool{"--json": false}},
 	{words: []string{"backup", "restore"}, options: map[string]bool{"--in": true, "--backup-key-file": true, "--check": false, "--opens": false, "--json": false}},
+	{words: []string{"backup", "pair"}, options: map[string]bool{"--endpoint": true, "--name": true, "--archive-store": true, "--installation-id": true, "--credential-out": true}, stdin: true},
+	{words: []string{"backup", "unpair"}, options: map[string]bool{"--name": true}},
+	{words: []string{"watcher", "pair"}, options: map[string]bool{"--endpoint": true}, stdin: true},
+	{words: []string{"watcher", "unpair"}},
+	{words: []string{"watcher", "status"}, options: map[string]bool{"--json": false}},
+	{words: []string{"replication", "enable"}, options: map[string]bool{"--destination": true}},
+	{words: []string{"replication", "disable"}},
+	{words: []string{"replication", "capture", "on"}},
+	{words: []string{"replication", "capture", "off"}},
+	{words: []string{"replication", "status"}, options: map[string]bool{"--json": false}},
+	{words: []string{"replication", "self-check"}},
 	{words: []string{"restore", "status"}, json: true},
 	{words: []string{"restore", "resume"}},
 	{words: []string{"security", "reset"}, options: map[string]bool{"--org": true, "--control": true, "--all": false, "--json": false}},
@@ -94,6 +158,10 @@ func adminCommand(r *Run) (bool, error) {
 	if len(r.Args) >= 2 && r.Args[0] == "backup" && (r.Args[1] == "create" || r.Args[1] == "verify") {
 		return true, UsageError("varlatch admin backup " + r.Args[1] + ": a Go installation's backups are `varlatch admin backup run` (it makes the archive and verifies it) and `varlatch admin backup status`; `backup create` and `backup verify` are a Compose installation's, through the TypeScript CLI")
 	}
+	if len(r.Args) >= 2 && r.Args[0] == "backup" && (r.Args[1] == "list" || r.Args[1] == "download") {
+		// A bare machine's recovery: no varlatchd (hostedrecover.go).
+		return true, recoverCommand(r, r.Args[1], r.Args[2:])
+	}
 	form, rest, ok := matchAdminForm(r.Args)
 	if !ok {
 		return true, UsageOnly(adminUsage)
@@ -101,6 +169,10 @@ func adminCommand(r *Run) (bool, error) {
 	config, args, err := form.check(rest)
 	if err != nil {
 		return true, UsageErrorWithUsage("varlatch admin "+strings.Join(form.words, " ")+": "+err.Error(), "\n"+adminUsage)
+	}
+	if slices.Equal(form.words, []string{"backup", "pair"}) && (slices.Contains(args, "--credential-out") || slices.Contains(args, "--installation-id")) {
+		// An image's host: no varlatchd here (hostedpair.go).
+		return true, pairCredentialOut(r, args, config)
 	}
 	return true, r.runVarlatchd(form, append(append([]string{"admin"}, form.words...), args...), config)
 }
@@ -357,10 +429,14 @@ func isCredentialVariable(name string) bool {
 // fail-safe (RedactValue), any other output and every line on stderr
 // through the fail-safe. Its exit status is the command's.
 func (r *Run) runVarlatchd(form adminForm, args []string, config string) error {
-	if form.interactive {
+	if form.interactiveFor(args) {
 		return r.runVarlatchdInteractive(form, args, config)
 	}
-	answer, said, code, err := r.varlatchd("varlatch admin", args, config)
+	var stdin io.Reader
+	if form.readsStdin(args) {
+		stdin = r.Stdin
+	}
+	answer, said, code, err := r.varlatchdIn("varlatch admin", args, config, stdin)
 	if err != nil {
 		return err
 	}

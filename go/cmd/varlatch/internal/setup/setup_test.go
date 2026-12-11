@@ -193,6 +193,9 @@ func (h *fakeHost) Admin(_ context.Context, args ...string) ([]byte, error) {
 		}
 		h.admin, h.bootstrapped, h.passkey = "idn_restored", true, true
 		h.attested = map[string]bool{"root-kek": true, "backup-key": true}
+		if slices.Contains(args, "--download-token-file") {
+			return []byte("Selected the verified replica by audit position.\nRestore completed for inst_old from replica replica_id (created 2026-11-01T00:00:00.000Z): the database is restored and its canary verified.\n  public_url = " + h.restoreURL + "\n"), nil
+		}
 		return []byte("Restore completed for inst_old from archive bak_old (created 2026-11-01T00:00:00.000Z): the database is restored and its canary verified.\n" +
 			"The archive's settings, to compare with this host's varlatchd.conf:\n  backup_interval = 24h\n  public_url = " + h.restoreURL + "\n" +
 			"Next: start varlatchd, then take and check a fresh archive (`varlatchd admin backup run`).\n"), nil
@@ -585,7 +588,7 @@ func TestMissingAnswers(t *testing.T) {
 		{Answers{Ingress: Public, PublicURL: "https://192.0.2.1", Backups: "host"}, "DNS name"},
 		{Answers{Ingress: Proxy, PublicURL: "http://vault.example.com", Backups: "host"}, "must be https"},
 		{Answers{Ingress: Proxy, PublicURL: "https://u:p@vault.example.com", Backups: "host"}, "without a user name, password"},
-		{Answers{Ingress: Localhost, Backups: "hosted"}, "not available yet"},
+		{Answers{Ingress: Localhost, Backups: "hosted", PairingCodeFile: "code"}, "--pairing-code-file must be an absolute path"},
 		{Answers{Ingress: Localhost, Backups: "host", ACMEEmail: "a@b.c"}, "for --ingress public"},
 		{Answers{Ingress: Localhost, Backups: "host", Listen: "0.0.0.0:8686"}, "--listen: with ingress localhost"},
 		{Answers{Ingress: Localhost, Backups: "host", Listen: ":8686"}, "--listen: with ingress localhost"},
@@ -1447,6 +1450,58 @@ func TestRestore(t *testing.T) {
 	calls := len(h.adminCalls)
 	if err := Run(context.Background(), o2); err != nil || slices.ContainsFunc(h.adminCalls[calls:], func(c string) bool { return strings.HasPrefix(c, "backup") }) {
 		t.Errorf("a rerun: %v %q", err, h.adminCalls[calls:])
+	}
+}
+
+func TestHostedSetupCanChooseAfterAnUnresolvedRestore(t *testing.T) {
+	initial := HostedRestore{TokenFile: "/keys/token", Endpoint: "https://cloud.example"}
+	explicit := initial
+	explicit.Chain = strings.Repeat("a", 32)
+	explicit.Sequence = "0"
+	r := run{
+		o: Options{HostedRestore: &explicit},
+		j: JournalDoc{Restore: &RestoreRecord{Hosted: &initial}},
+	}
+	if err := r.restoreIntent(); err != nil || *r.j.Restore.Hosted != explicit {
+		t.Fatalf("refining the point: %v", err)
+	}
+	otherCredential := explicit
+	otherCredential.TokenFile = "/keys/other-token"
+	r.o.HostedRestore = &otherCredential
+	if err := r.restoreIntent(); err == nil {
+		t.Fatal("an unresolved restore changed credential source")
+	}
+	r.j.Restore.ArchiveID = "restored-copy"
+	r.o.HostedRestore = &initial
+	if err := r.restoreIntent(); err == nil {
+		t.Fatal("a completed restore changed point")
+	}
+}
+
+func TestHostedSetupRestoresReplicaBeforeStart(t *testing.T) {
+	skipOffUnix(t)
+	h, said, out := newFakeHost(t), &recorder{}, t.TempDir()
+	h.restoreURL = "http://localhost:8686"
+	kek, bek := operatorKeys(t, out)
+	o := options(h, said, out)
+	o.RootKEKOut, o.BackupKeyOut = "", ""
+	o.RootKEKIn, o.BackupKeyIn = kek, bek
+	o.HostedRestore = &HostedRestore{TokenFile: "/keys/token", From: "replica"}
+	if err := Run(t.Context(), o); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(h.adminCalls, "backup restore --download-token-file /keys/token --from replica --backup-key-file "+BackupKey) ||
+		len(h.links) != 0 || !strings.Contains(strings.Join(said.lines, "\n"), "from the replica replica_id") {
+		t.Fatalf("setup restore calls = %v, progress = %v, enrollment links = %d", h.adminCalls, said.lines, len(h.links))
+	}
+	raw, err := os.ReadFile(h.Path(Journal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var journal JournalDoc
+	if err := json.Unmarshal(raw, &journal); err != nil || journal.Restore == nil || journal.Restore.Hosted == nil ||
+		journal.Restore.ArchiveID != "replica_id" || journal.Restore.Hosted.TokenFile != "/keys/token" {
+		t.Fatalf("restore journal = %s, %v", raw, err)
 	}
 }
 

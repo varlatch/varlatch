@@ -265,6 +265,9 @@ starts **held** until you resume it. Keep clients away until you finish cleanup.
 
 In Coolify, stop the resource and do not deploy it until step 4.
 
+To restore from the hosted backup service on a new host, see
+[On a replacement container host](../operations/hosted-backup.md#on-a-replacement-container-host).
+
 > **Managed installs (after an irreversible upgrade):** When restoring the
 > pre-upgrade snapshot kept on `/var/lib/varlatch-runtime` (and its `from`
 > release files are still in `/var/lib/varlatch-runtime/releases/` at or above

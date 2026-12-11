@@ -115,6 +115,14 @@ type Backups struct {
 	Err error
 	// Destination is the configured backup_destination, "" for none.
 	Destination string
+	// HostedOnly is whether that destination is the hosted backup service
+	// alone: the one-click upgrade then asks for a read credential
+	// (ADR-0040).
+	HostedOnly bool
+	// HostedOnlyErr is why HostedOnly could not be decided (the backup
+	// destinations cannot be read): the release answer says so, and the
+	// dashboard shows it instead of a one-click upgrade.
+	HostedOnlyErr error
 	// Offsite is what a managed container upgrade can do with the off-site
 	// destination (go/lib/managedbackup, the launcher's own rule): usable,
 	// or none, hosted-only or upload-only, when the upgrade goes ahead only

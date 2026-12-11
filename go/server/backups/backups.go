@@ -60,6 +60,7 @@ import (
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/backup"
+	hostedpkg "github.com/varlatch/varlatch/go/lib/backup/hosted"
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/preread"
@@ -87,7 +88,10 @@ const APIMajor = 1
 
 // Options configure a Service.
 type Options struct {
-	Config    *config.Config
+	Config *config.Config
+	// ConfigDir is varlatchd.conf's directory, where an unpair's detach
+	// record is ("": the destinations file's).
+	ConfigDir string
 	Store     *storage.DB
 	RootKEK   []byte
 	RootKeys  *envelope.KeyRing
@@ -112,6 +116,14 @@ type Options struct {
 	StartDelay time.Duration
 	// After arms the schedule's timer (nil: a time.Timer; tests).
 	After func(time.Duration) <-chan time.Time
+	// Hosted adjusts the hosted delivery (tests).
+	Hosted HostedOptions
+	// TotalSpace reports the size of the file system under a directory
+	// (nil: the file system's; tests).
+	TotalSpace func(dir string) (int64, error)
+	// EvictSpool evicts the replication spool under disk pressure before any
+	// held backup archive is evicted (ADR-0040; nil: no replication spool).
+	EvictSpool func() (int64, error)
 }
 
 // The schedule's waits.
@@ -139,6 +151,16 @@ type Service struct {
 	// bucketTests is held (read) by every bucket test for its whole length:
 	// a run removes a killed test's directory only while none runs.
 	bucketTests sync.RWMutex
+	// sel is the running destination selection (selection.go).
+	sel selection
+	// engine is the hosted delivery's memory (hosted.go).
+	engine  *engine
+	engOnce sync.Once
+	// follow is the follow-up's hold of the run lock (hosted.go).
+	follow followHold
+	// ops are the operations this process's commands run now
+	// (hosted_remote.go).
+	ops liveOperations
 }
 
 // New makes the service for the data directory in o.Config.
@@ -172,15 +194,32 @@ func (s *Service) Status() (backup.Status, error) {
 	if err != nil {
 		return backup.Status{}, err
 	}
-	return backup.ReadStatusAt(s.dir, s.o.Now(), life, s.destinationName())
+	// A hosted delivery stands as its progress record has it (hosted.go).
+	st, err := backup.ReadStatusAdjusted(s.dir, s.o.Now(), life, s.destinationName(), s.hostedDelivery())
+	if err != nil {
+		return backup.Status{}, err
+	}
+	// The status reader's warning names no command: the selected
+	// destination's kind says which one checks its copy.
+	for i, w := range st.Warnings {
+		if w == backup.RemoteCheckPending {
+			st.Warnings[i] = backup.NoRemoteCheckYet
+			if s.HostedNamed() {
+				st.Warnings[i] = backup.HostedNoRemoteCheckYet
+			}
+		}
+	}
+	st.Warnings = append(st.Warnings, s.lostWarnings()...)
+	return st, nil
 }
 
-// destinationName is the configured destination's name, "" when none is.
+// destinationName is the selected destination's name, "" when none is.
 func (s *Service) destinationName() string {
 	if !s.HasDestination() {
 		return ""
 	}
-	return s.o.Config.BackupDestination
+	_, name := s.Selection()
+	return name
 }
 
 // lifecycle is the live database's (backup.Lifecycle): its installation
@@ -213,11 +252,9 @@ func ReadLifecycle(ctx context.Context, db query.DBTX) (backup.Lifecycle, error)
 
 // StatusJSON is Status as JSON, for getInstallationBackups.
 func (s *Service) StatusJSON() ([]byte, error) {
-	st, err := s.Status()
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(st)
+	// With its hosted detail (hosted_status.go): exactly the status when no
+	// hosted destination is selected.
+	return s.statusAnswerJSON()
 }
 
 // Result is what a run did.
@@ -234,10 +271,21 @@ type Result struct {
 	// the upload failed (UploadError then says why).
 	Delivery    *backup.Delivery `json:"delivery,omitempty"`
 	UploadError string           `json:"uploadError,omitempty"`
+	// Hosted are the run's hosted deliveries (the named destination's
+	// when it is hosted, and the additional one's); HostedError is why
+	// none could start. Only the named destination's outcome is the run's
+	// (UploadError).
+	Hosted      []HostedResult `json:"hosted,omitempty"`
+	HostedError string         `json:"hostedError,omitempty"`
 	// Removed are the archives local retention removed.
 	Removed []string `json:"removed"`
 	// Snapshot is the snapshot's own account (the g9a build reports it).
 	Snapshot storage.SnapshotStats `json:"-"`
+	// Archived is when the archive was put in place: a verify-remote's
+	// confirmation budget starts there. Deadline is that budget's end
+	// (RunOptions.Budget), zero without one.
+	Archived time.Time `json:"-"`
+	Deadline time.Time `json:"-"`
 }
 
 // Errors a run refuses with before it writes anything.
@@ -255,17 +303,23 @@ var (
 // SpaceError is a data directory without room for a run.
 type SpaceError struct {
 	Need, Available int64
+	// Held are the archives kept for a hosted delivery, and why.
+	Held []string
 }
 
 func (e *SpaceError) Error() string {
-	return fmt.Sprintf("The data directory has %s free and a backup needs %s (the snapshot, the archive and its check); no backup was taken", size(e.Available), size(e.Need))
+	msg := fmt.Sprintf("The data directory has %s free and a backup needs %s (the snapshot, the archive and its check); no backup was taken", size(e.Available), size(e.Need))
+	if len(e.Held) > 0 {
+		msg += "; held for hosted delivery: " + strings.Join(e.Held, "; ")
+	}
+	return msg
 }
 
 // RemoteSpaceError is a data directory without room to download and unpack
 // a remote archive for verification. Stage is when it was found: before
 // the download ("download"), before the archive's components were
-// unpacked ("extract"), or while they were ("budget"). Nothing is
-// recorded: it says nothing of the remote copy.
+// unpacked ("extract"), during verification ("budget"), or before
+// copying the restored database into place ("install").
 type RemoteSpaceError struct {
 	Need, Available int64
 	Stage           string
@@ -273,6 +327,8 @@ type RemoteSpaceError struct {
 
 func (e *RemoteSpaceError) Error() string {
 	switch e.Stage {
+	case "install":
+		return fmt.Sprintf("The data directory has %s free and installing the restored database needs %s", size(e.Available), size(e.Need))
 	case "extract":
 		return fmt.Sprintf("The data directory has %s free and unpacking the downloaded copy needs %s (its components, as its manifest lists them); it was not unpacked and nothing was recorded", size(e.Available), size(e.Need))
 	case "budget":
@@ -356,6 +412,9 @@ func size(n int64) string {
 // spaceMargin is the room a run leaves beyond its temporary files.
 const spaceMargin = 64 << 20
 
+// AvailableSpace reports bytes the backup or replica service can write on path.
+func AvailableSpace(path string) (int64, error) { return freeSpace(path) }
+
 // RequiredSpace is the free space a run needs beside a database of
 // dbBytes (the file and its WAL): the snapshot, a temporary file the size
 // of the database, then the archive and, while it is checked, its
@@ -371,21 +430,33 @@ func RequiredRemoteSpace(downloadBytes, unpackedBytes int64) int64 {
 	return 2*downloadBytes + unpackedBytes + spaceMargin
 }
 
-// Run takes one backup now.
-func (s *Service) Run(ctx context.Context) (Result, error) {
-	return s.run(ctx, false)
-}
+// Run takes one scheduled backup now (a routine run).
+func (s *Service) Run(ctx context.Context) (Result, error) { return s.RunWith(ctx, RunOptions{}) }
 
-// RunLocal takes and verifies a local backup without delivering it.
+// RunLocal takes and verifies a local backup without delivering it
+// anywhere.
 func (s *Service) RunLocal(ctx context.Context) (Result, error) {
-	return s.run(ctx, true)
+	return s.RunWith(ctx, RunOptions{Operator: true, LocalOnly: true})
 }
 
-func (s *Service) run(ctx context.Context, localOnly bool) (Result, error) {
-	if !s.running.TryLock() {
-		return Result{}, ErrRunning
+// RunWith takes one backup now, an operator's when o says so.
+func (s *Service) RunWith(ctx context.Context, o RunOptions) (Result, error) {
+	// A follow-up step holding the lock is cancelled for the run; an upload
+	// of the follow-up's (which runs without the lock) is not, for a
+	// scheduled run, which queues its own delivery behind it. An operator's
+	// run keeps its priority: that upload stops (it is retried later) and the
+	// run delivers its own archive within its reserve.
+	if err := s.lockRun(ctx, false); err != nil {
+		return Result{}, err
 	}
 	defer s.running.Unlock()
+	if o.Operator {
+		yctx, cancel := context.WithTimeout(ctx, followYield)
+		// One still running then is not waited for further: the run
+		// queues its own delivery behind it (deliverRun).
+		_ = s.stopUpload(yctx, "")
+		cancel()
+	}
 	// Admitted for the whole run, as a request is: a gate that opens
 	// meanwhile sees it in Busy until it ends.
 	if s.o.Admission != nil {
@@ -395,7 +466,6 @@ func (s *Service) run(ctx context.Context, localOnly bool) (Result, error) {
 		}
 		defer leave()
 	}
-	cfg := s.o.Config
 	bek, err := s.bek()
 	if err != nil {
 		return Result{}, err
@@ -407,7 +477,20 @@ func (s *Service) run(ctx context.Context, localOnly bool) (Result, error) {
 		return Result{}, err
 	}
 	s.clean(backups)
+	// Retention first, then the eviction of held archives under disk
+	// pressure, then the space check: what retention would free never counts
+	// against the run. Held after a restore, nothing is removed.
+	var held []string
+	removedFirst := []string{}
+	if s.o.Admission == nil || !s.o.Admission.Held() {
+		removedFirst = s.retain(backups)
+		held = s.reclaim(backups, s.need())
+	}
 	if err := s.checkSpace(backups); err != nil {
+		var space *SpaceError
+		if errors.As(err, &space) {
+			space.Held = held
+		}
 		return Result{}, err
 	}
 
@@ -434,7 +517,7 @@ func (s *Service) run(ctx context.Context, localOnly bool) (Result, error) {
 		return Result{}, ErrCanary
 	}
 	configuration := filepath.Join(work, backup.ComponentConfiguration)
-	if err := writeConfiguration(configuration, cfg); err != nil {
+	if err := writeConfiguration(configuration, s.runningConfig()); err != nil {
 		return Result{}, err
 	}
 	manifest, err := s.manifest(ctx, id, createdAt, meta, snapshot, configuration)
@@ -502,6 +585,16 @@ func (s *Service) run(ctx context.Context, localOnly bool) (Result, error) {
 	if err := os.Rename(staged, archive); err != nil {
 		return Result{}, fmt.Errorf("the archive %s was checked, but could not be moved into place: %w", id, err)
 	}
+	res.Archived = time.Now()
+	// A budgeted run's hosted work ends with its budget, counted from
+	// here (RunOptions.Budget): the S3 upload's time counts too.
+	hctx := ctx
+	if o.Budget > 0 {
+		res.Deadline = res.Archived.Add(o.Budget)
+		var cancel context.CancelFunc
+		hctx, cancel = context.WithDeadline(ctx, res.Deadline)
+		defer cancel()
+	}
 	if err := backup.SyncDir(backups); err != nil {
 		s.o.Log.Warn("backup: the archive was moved into place but its directory could not be synced", "archiveId", id, "error", err)
 	}
@@ -513,23 +606,71 @@ func (s *Service) run(ctx context.Context, localOnly bool) (Result, error) {
 		return res, fmt.Errorf("the archive %s was written, but its status could not be recorded: %w", id, err)
 	}
 
-	if !localOnly && cfg.BackupDestinationsFile != "" {
-		delivery, err := s.upload(ctx, id, archive)
-		if err != nil {
-			res.UploadError = err.Error()
-		} else {
+	if file, name := s.Selection(); file != "" && !o.LocalOnly {
+		var delivery *backup.Delivery
+		var uerr error
+		hosted, detached, herr := s.namedHosted(file, name)
+		if !hosted {
+			delivery, uerr = s.upload(ctx, id, archive)
+		}
+		switch {
+		case hosted && herr != nil:
+			res.UploadError = fmt.Sprintf("Destination upload failed: %v; local archive remains available", herr)
+		case hosted && detached:
+			// An unpair's detach record names it: nothing is delivered to it,
+			// whatever the entry still says.
+			res.UploadError = fmt.Sprintf("the hosted destination %s is being unpaired; nothing was delivered; local archive remains available", name)
+		case hosted:
+			// Delivered below, with the additional one.
+		case uerr != nil:
+			res.UploadError = uerr.Error()
+		default:
 			record.Delivery = delivery
 			if err := backup.SaveStatus(s.dir, record); err != nil {
 				return res, fmt.Errorf("the archive %s was uploaded, but its delivery could not be recorded: %w", id, err)
 			}
 			res.Delivery = delivery
 		}
+		// The hosted deliveries ("Delivery in a run"): the named
+		// destination's when it is hosted, then the additional one's. A
+		// failure of one never stops the other, and only the named one's is
+		// the run's.
+		results, err := s.deliverRun(hctx, id, createdAt, archive, o)
+		switch {
+		case err != nil && hosted && res.UploadError == "":
+			res.UploadError = fmt.Sprintf("Destination upload failed: %v; local archive remains available", err)
+		case err != nil:
+			res.HostedError = err.Error()
+		}
+		res.Hosted = results
+		for _, r := range results {
+			if !r.Named {
+				continue
+			}
+			if r.State == hostedpkg.StateDelivered {
+				if rec, err := backup.ReadStatusRecord(s.dir, id); err == nil {
+					res.Delivery = rec.Delivery
+				}
+				continue
+			}
+			res.UploadError = fmt.Sprintf("the hosted destination %s has not confirmed the delivery (%s)", r.Destination, r.State)
+			if r.Error != "" {
+				res.UploadError += ": " + r.Error
+			}
+			res.UploadError += "; local archive remains available, and varlatchd follows the delivery up"
+		}
+	}
+	if file, _ := s.Selection(); file == "" && !o.LocalOnly {
+		// Never a quiet local-only backup where a hosted one was set up.
+		if err := s.cloudProblem(); err != nil {
+			res.UploadError = fmt.Sprintf("%v, so nothing was sent to a hosted destination; local archive remains available", err)
+		}
 	}
 	// Held after a restore, nothing is removed from this host: the archive
 	// it came from, and those after it, may still be needed.
-	res.Removed = []string{}
+	res.Removed = removedFirst
 	if s.o.Admission == nil || !s.o.Admission.Held() {
-		res.Removed = s.retain(backups)
+		res.Removed = append(res.Removed, s.retain(backups)...)
 	}
 	if res.UploadError != "" {
 		return res, errors.New(res.UploadError)
@@ -597,18 +738,23 @@ func (s *Service) clean(backups string) {
 	}
 }
 
-func (s *Service) checkSpace(backups string) error {
+// need is the free space a run needs now.
+func (s *Service) need() int64 {
 	var dbBytes int64
 	for _, suffix := range []string{"", "-wal"} {
 		if st, err := os.Stat(s.o.Config.DatabasePath() + suffix); err == nil {
 			dbBytes += st.Size()
 		}
 	}
+	return RequiredSpace(dbBytes)
+}
+
+func (s *Service) checkSpace(backups string) error {
 	avail, err := s.o.FreeSpace(backups)
 	if err != nil {
 		return fmt.Errorf("cannot read the data directory's free space: %w", err)
 	}
-	if need := RequiredSpace(dbBytes); avail < need {
+	if need := s.need(); avail < need {
 		return &SpaceError{Need: need, Available: avail}
 	}
 	return nil
@@ -719,6 +865,15 @@ type Configuration struct {
 }
 
 func writeConfiguration(path string, cfg *config.Config) error {
+	b, err := ConfigurationJSON(cfg)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o600)
+}
+
+// ConfigurationJSON encodes the non-key settings shared by archives and replicas.
+func ConfigurationJSON(cfg *config.Config) ([]byte, error) {
 	settings := map[string]string{
 		"listen":       cfg.Listen,
 		"access_log":   cfg.AccessLog,
@@ -773,11 +928,7 @@ func writeConfiguration(path string, cfg *config.Config) error {
 			settings["acme_email"] = p.Email
 		}
 	}
-	b, err := json.Marshal(Configuration{FormatVersion: 1, Settings: settings})
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, b, 0o600)
+	return json.Marshal(Configuration{FormatVersion: 1, Settings: settings})
 }
 
 func (s *Service) manifest(ctx context.Context, id, createdAt string, meta metadata, snapshot, configuration string) ([]byte, error) {
@@ -1120,14 +1271,14 @@ const sqliteFull = 13
 
 // client is the configured destination's client, with its write key.
 func (s *Service) client() (*backup.Client, backup.Destination, error) {
-	cfg := s.o.Config
-	d, err := backup.ReadDestination(cfg.BackupDestinationsFile, cfg.BackupDestination)
+	file, name := s.Selection()
+	d, err := backup.ReadDestination(file, name)
 	if err != nil {
 		return nil, d, err
 	}
 	credentials := d.WriteCredentialsFile
 	if !filepath.IsAbs(credentials) {
-		credentials = filepath.Join(filepath.Dir(cfg.BackupDestinationsFile), credentials)
+		credentials = filepath.Join(filepath.Dir(file), credentials)
 	}
 	c, err := backup.ReadCredentials(credentials)
 	if err != nil {
@@ -1140,8 +1291,11 @@ func (s *Service) client() (*backup.Client, backup.Destination, error) {
 }
 
 func (s *Service) upload(ctx context.Context, id, archive string) (*backup.Delivery, error) {
-	cfg := s.o.Config
+	_, name := s.Selection()
 	client, d, err := s.client()
+	if hostedNamed(err) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, fmt.Errorf("Destination upload failed: %w; local archive remains available", err)
 	}
@@ -1152,7 +1306,7 @@ func (s *Service) upload(ctx context.Context, id, archive string) (*backup.Deliv
 	if err := client.Upload(ctx, key, archive); err != nil {
 		return nil, err
 	}
-	return &backup.Delivery{Destination: cfg.BackupDestination, UploadedAt: iso(s.o.Now())}, nil
+	return &backup.Delivery{Destination: name, UploadedAt: iso(s.o.Now())}, nil
 }
 
 // ErrNoDestination refuses a remote verification with no destination.
@@ -1160,7 +1314,8 @@ var ErrNoDestination = errors.New("No backup destination is configured (backup_d
 
 // HasDestination is whether a backup destination is configured.
 func (s *Service) HasDestination() bool {
-	return s.o.Config.BackupDestinationsFile != "" && s.o.Config.BackupDestination != ""
+	file, name := s.Selection()
+	return file != "" && name != ""
 }
 
 // RemoteVerifyTimeout bounds one remote verification: the download, the
@@ -1197,8 +1352,7 @@ func (s *Service) clientWith(readKey *backup.ReadKey) (*backup.Client, backup.De
 	if readKey == nil {
 		return s.client()
 	}
-	cfg := s.o.Config
-	d, err := backup.ReadDestination(cfg.BackupDestinationsFile, cfg.BackupDestination)
+	d, err := backup.ReadDestination(s.Selection())
 	if err != nil {
 		return nil, d, err
 	}
@@ -1241,6 +1395,12 @@ func (b *remoteBudget) beforeExtract(written func() int64) func(total int64) err
 // is estimated from today's database: the budget and the check before
 // unpacking (remoteBudget) catch a copy larger than that.
 func (s *Service) checkRemoteSpace(backupsDir, id string, record *backup.StatusRecord) (*remoteBudget, error) {
+	return s.checkRemoteSpaceFor(backupsDir, id, record, 0)
+}
+
+// checkRemoteSpaceFor is checkRemoteSpace with the download's size when it
+// is known (a hosted copy's confirmed size; 0 when it is not).
+func (s *Service) checkRemoteSpaceFor(backupsDir, id string, record *backup.StatusRecord, download int64) (*remoteBudget, error) {
 	var dbBytes int64
 	for _, suffix := range []string{"", "-wal"} {
 		if st, err := os.Stat(s.o.Config.DatabasePath() + suffix); err == nil {
@@ -1248,7 +1408,9 @@ func (s *Service) checkRemoteSpace(backupsDir, id string, record *backup.StatusR
 		}
 	}
 	var downloadEst, unpackedEst int64
-	if st, err := os.Stat(filepath.Join(backupsDir, id+".vltbak")); err == nil && st.Size() > 0 {
+	if download > 0 {
+		downloadEst = download
+	} else if st, err := os.Stat(filepath.Join(backupsDir, id+".vltbak")); err == nil && st.Size() > 0 {
 		downloadEst = st.Size()
 	}
 	if record.Capture != nil && record.Capture.DumpBytes > 0 {
@@ -1306,6 +1468,17 @@ func (s *Service) VerifyRemote(ctx context.Context, id string) (backup.Verificat
 	return res.Verification, err
 }
 
+// VerifyRemoteBy is VerifyRemote waiting until lockBy for a run (or another
+// check) that holds the run lock, rather than refusing at once with
+// ErrRunning (a run --verify-remote's S3 check comes after its hosted wait,
+// when the follow-up or a scheduled run may hold it). The check itself is
+// bounded by ctx only. Its result says whether anything was recorded
+// (Recorded): a key the bucket refuses, or no room on this host, records
+// nothing.
+func (s *Service) VerifyRemoteBy(ctx context.Context, id string, lockBy time.Time) (RemoteResult, error) {
+	return s.verifyRemote(ctx, id, nil, lockBy, "")
+}
+
 // MaxRemoteDownloads is how many copies one remote check downloads at most
 // when the ones it found were of an older database schema
 // (OlderSchemaError).
@@ -1333,24 +1506,33 @@ const MaxRemoteDownloads = 3
 // It runs as its own admitted work under maintenance admission, holds the
 // backup lock, and ends within RemoteVerifyTimeout or when ctx ends.
 func (s *Service) VerifyRemoteWith(ctx context.Context, id string, readKey *backup.ReadKey) (RemoteResult, error) {
-	return s.verifyRemoteWith(ctx, id, readKey, "")
+	return s.verifyRemote(ctx, id, readKey, time.Time{}, "")
 }
 
 // VerifyRemoteExact is VerifyRemoteWith with an additional byte-equal SHA-256
 // check: when expectedSHA256 is non-empty, the downloaded remote archive bytes
 // must hash to expectedSHA256 (ADR-0076 Decision 6 step 8).
 func (s *Service) VerifyRemoteExact(ctx context.Context, id string, readKey *backup.ReadKey, expectedSHA256 string) (RemoteResult, error) {
-	return s.verifyRemoteWith(ctx, id, readKey, expectedSHA256)
+	return s.verifyRemote(ctx, id, readKey, time.Time{}, expectedSHA256)
 }
 
-func (s *Service) verifyRemoteWith(ctx context.Context, id string, readKey *backup.ReadKey, expectedSHA256 string) (RemoteResult, error) {
+func (s *Service) verifyRemote(ctx context.Context, id string, readKey *backup.ReadKey, lockBy time.Time, expectedSHA256 string) (RemoteResult, error) {
 	if !s.HasDestination() {
 		return RemoteResult{}, ErrNoDestination
 	}
 	// Never beside a run, whose clean removes a .remote-<id> left by a
 	// killed verification.
-	if !s.running.TryLock() {
-		return RemoteResult{}, ErrRunning
+	if lockBy.IsZero() {
+		if err := s.lockRun(ctx, false); err != nil {
+			return RemoteResult{}, err
+		}
+	} else {
+		lctx, cancel := context.WithDeadline(ctx, lockBy)
+		err := s.lockRun(lctx, true)
+		cancel()
+		if err != nil {
+			return RemoteResult{}, fmt.Errorf("%w: %w", ErrRunning, err)
+		}
 	}
 	defer s.running.Unlock()
 	// Admitted on its own under maintenance admission so a migration drain
@@ -1364,7 +1546,7 @@ func (s *Service) verifyRemoteWith(ctx context.Context, id string, readKey *back
 	}
 	ctx, cancel := context.WithTimeout(ctx, RemoteVerifyTimeout)
 	defer cancel()
-	configured := s.o.Config.BackupDestination
+	_, configured := s.Selection()
 	life, err := s.lifecycle(ctx)
 	if err != nil {
 		return RemoteResult{}, err
@@ -1545,12 +1727,11 @@ func (s *Service) retain(backups string) []string {
 		if !ok || !e.Type().IsRegular() || len(id) != 36 {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(backups, id+".json"))
-		if err != nil {
-			continue
-		}
-		var r backup.StatusRecord
-		if json.Unmarshal(raw, &r) != nil || !r.Go() {
+		// Bounded, never through a link or waiting on a pipe; a record
+		// that cannot be read keeps its archive (a hold, never a removal
+		// on a guess).
+		r, err := backup.ReadStatusRecord(s.dir, id)
+		if err != nil || !r.Go() {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339Nano, r.CreatedAt)
@@ -1561,7 +1742,19 @@ func (s *Service) retain(backups string) []string {
 	}
 	slices.SortStableFunc(archives, func(a, b local) int { return b.at.Compare(a.at) })
 	removed := []string{}
+	// An archive whose hosted delivery is still to be settled, or that an
+	// operation depends on, is held beyond backup_keep. A hold whose
+	// operation no command runs any more ends first.
+	s.sweepOperationsLocked("")
+	holds := s.holdsByArchive()
+	if holds == nil {
+		return removed
+	}
+	s.queuedBeyondKeep(backups, holds)
 	for _, a := range archives[min(len(archives), s.o.Config.BackupKeep):] {
+		if anyHeld(holds[a.id]) {
+			continue
+		}
 		if err := os.Remove(filepath.Join(backups, a.id+".vltbak")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			s.o.Log.Warn("backup: cannot remove an archive beyond backup_keep", "archiveId", a.id, "error", err)
 			continue

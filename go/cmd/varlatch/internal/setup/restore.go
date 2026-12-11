@@ -33,17 +33,44 @@ import (
 // than the one being restored.
 func (r *run) restoreIntent() error {
 	given := r.o.Restore
+	hosted := r.o.HostedRestore
+	if given != "" && hosted != nil {
+		return &UsageError{"setup: specify either an archive file or a hosted restore"}
+	}
 	switch {
-	case r.j.Restore == nil && given == "":
+	case r.j.Restore == nil && given == "" && hosted == nil:
 		return nil
 	case r.j.Restore == nil:
 		if len(r.j.Done) > 0 {
 			return &UsageError{"setup: this host's setup is not a restore (" + Journal + " has steps done): a restore goes onto a fresh host"}
 		}
-		if !filepath.IsAbs(given) || !filepath.IsAbs(r.o.RootKEKIn) || !filepath.IsAbs(r.o.BackupKeyIn) {
-			return &UsageError{"setup: --restore, --root-kek-file and --backup-key-file each name a file with an absolute path"}
+		source := given
+		if hosted != nil {
+			source = hosted.TokenFile
+			if hosted.ReadKeyFile != "" {
+				source = hosted.ReadKeyFile
+			}
 		}
-		r.j.Restore = &RestoreRecord{Archive: given}
+		if !filepath.IsAbs(source) || !filepath.IsAbs(r.o.RootKEKIn) || !filepath.IsAbs(r.o.BackupKeyIn) {
+			return &UsageError{"setup: the restore source and both key files each need an absolute path"}
+		}
+		r.j.Restore = &RestoreRecord{Archive: given, Hosted: hosted}
+	case hosted != nil:
+		saved := r.j.Restore.Hosted
+		if saved != nil {
+			if *hosted == *saved {
+				return nil
+			}
+			remote := *hosted
+			remote.From, remote.Chain, remote.Sequence = saved.From, saved.Chain, saved.Sequence
+			if remote == *saved && r.j.Restore.ArchiveID == "" && r.j.Done["restore"] == "" {
+				// Explicit selection can resolve a refused automatic choice.
+				// The daemon's restore gate still binds an in-progress restore.
+				r.j.Restore.Hosted = hosted
+				return nil
+			}
+		}
+		return &UsageError{"setup: this host is already restoring a different copy (" + Journal + ")"}
 	case given != "" && given != r.j.Restore.Archive:
 		return &UsageError{"setup: this host is restoring " + r.j.Restore.Archive + " (" + Journal + "): setup does not switch archives"}
 	}
@@ -128,7 +155,7 @@ func (r *run) restoreKeys() error {
 }
 
 var (
-	restored     = regexp.MustCompile(`Restore completed for (\S+) from archive (\S+) \(created ([^)]*)\)`)
+	restored     = regexp.MustCompile(`Restore completed for (\S+) from (archive|replica) (\S+) \(created ([^)]*)\)`)
 	restoredSets = regexp.MustCompile(`(?m)^  ([a-z_]+) = (.*)$`)
 )
 
@@ -141,7 +168,23 @@ func (r *run) restore(ctx context.Context) error {
 	if r.j.Restore == nil || r.j.Done["restore"] != "" {
 		return nil
 	}
-	if err := r.o.Say("Restoring " + r.j.Restore.Archive + " with your keys."); err != nil {
+	source, args := r.j.Restore.Archive, []string{"--in", r.j.Restore.Archive}
+	if remote := r.j.Restore.Hosted; remote != nil {
+		source = "from hosted storage"
+		args = []string{"--download-token-file", remote.TokenFile}
+		if remote.ReadKeyFile != "" {
+			args = []string{"--read-key-file", remote.ReadKeyFile, "--archive-store", remote.ArchiveStore}
+		}
+		for _, option := range []struct{ flag, value string }{
+			{"--endpoint", remote.Endpoint}, {"--storage-allow", remote.StorageAllow}, {"--from", remote.From},
+			{"--chain", remote.Chain}, {"--seq", remote.Sequence},
+		} {
+			if option.value != "" {
+				args = append(args, option.flag, option.value)
+			}
+		}
+	}
+	if err := r.o.Say("Restoring " + source + " with your keys."); err != nil {
 		return err
 	}
 	// The restore works in the data directory as the unit's user: a varlatchd
@@ -157,16 +200,26 @@ func (r *run) restore(ctx context.Context) error {
 	if err := json.Unmarshal(facts, &able); err != nil || !able.ActsAsOwner {
 		return errors.New("setup: the varlatchd beside this varlatch is of an earlier release, whose restore would leave the database root's: install both from one release (install.sh --server), then run setup --restore again; nothing was restored")
 	}
-	out, err := r.h.Admin(ctx, "backup", "restore", "--in", r.j.Restore.Archive, "--backup-key-file", BackupKey)
+	adminArgs := append([]string{"backup", "restore"}, args...)
+	adminArgs = append(adminArgs, "--backup-key-file", BackupKey)
+	var out []byte
+	if h, ok := r.h.(hostAdminIO); ok && r.j.Restore.Hosted != nil {
+		out, err = h.AdminIO(ctx, nil, adminArgs...)
+	} else {
+		out, err = r.h.Admin(ctx, adminArgs...)
+	}
 	if err != nil {
+		if choices := strings.TrimSpace(string(out)); r.j.Restore.Hosted != nil && choices != "" {
+			return errors.Join(err, r.o.Say(choices))
+		}
 		return err
 	}
 	m := restored.FindSubmatch(out)
 	if m == nil {
 		return errors.New("setup: varlatchd admin backup restore did not say what it restored")
 	}
-	r.j.Restore.InstallationID, r.j.Restore.ArchiveID = string(m[1]), string(m[2])
-	created := string(m[3])
+	r.j.Restore.InstallationID, r.j.Restore.ArchiveID = string(m[1]), string(m[3])
+	kind, created := string(m[2]), string(m[4])
 	settings := map[string]string{}
 	for _, s := range restoredSets.FindAllSubmatch(out, -1) {
 		settings[string(s[1])] = string(s[2])
@@ -176,9 +229,16 @@ func (r *run) restore(ctx context.Context) error {
 		return &UsageError{fmt.Sprintf("setup: the archive's installation is reached at %s, not %s: its passkeys belong to that address. Remove %s and %s (this run's answers; the keys and the restored data stay), then run setup --restore again with --public-url %s; to change the address, restore first and move it with varlatch move",
 			was, r.j.Answers.PublicURL, Journal, ConfigFile, was)}
 	}
-	return r.o.Say("Restored the installation " + r.j.Restore.InstallationID + " from the archive " + r.j.Restore.ArchiveID + " (made " + created + ").\n" +
+	if before, _, ok := strings.Cut(string(out), string(m[0])); ok && r.j.Restore.Hosted != nil && strings.TrimSpace(before) != "" {
+		if err := r.o.Say(strings.TrimSpace(before)); err != nil {
+			return err
+		}
+	}
+	return r.o.Say("Restored the installation " + r.j.Restore.InstallationID + " from the " + kind + " " + r.j.Restore.ArchiveID + " (made " + created + ").\n" +
 		"It is held: its background work (sync, webhooks, audit export, organization deletion) does not run. Put right what changed\n" +
-		"since the archive was made (what was revoked or removed since works again), then run: sudo varlatch admin restore resume")
+		"since the archive was made (what was revoked or removed since works again), then run: sudo varlatch admin restore resume\n" +
+		"A restore brings no pairing with it: pair the watcher (sudo varlatch admin watcher pair) and turn replication on\n" +
+		"(sudo varlatch admin replication enable) again where they were on")
 }
 
 // takeName is a restore's tailnet handoff (go-step7 decision 11), with the

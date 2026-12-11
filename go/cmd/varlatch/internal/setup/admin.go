@@ -302,6 +302,8 @@ type backupResult struct {
 		Destination string `json:"destination"`
 	} `json:"delivery"`
 	UploadError string `json:"uploadError"`
+	// Hosted are the hosted deliveries (pair.go).
+	Hosted []hostedRun `json:"hosted"`
 }
 
 // backup: the first backup, made and verified (its integrity, its
@@ -313,24 +315,61 @@ func (r *run) backup(ctx context.Context) error {
 	if err := r.o.Say("Making the first backup."); err != nil {
 		return err
 	}
-	out, err := r.h.Admin(ctx, "backup", "run", "--json")
-	if err != nil {
-		return err
+	var out []byte
+	var err, runErr error
+	if h, ok := r.h.(hostAdminIO); ok && r.j.Answers.HasHosted() {
+		// A hosted delivery still under way fails the run's exit status
+		// (hosted-only), and is not setup's failure when the daemon
+		// follows it up (followedUp, below): its answer is read either
+		// way.
+		out, runErr = h.AdminIO(ctx, nil, "backup", "run", "--json")
+		if len(bytes.TrimSpace(out)) == 0 && runErr != nil {
+			return runErr
+		}
+	} else {
+		out, err = r.h.Admin(ctx, "backup", "run", "--json")
+		if err != nil {
+			return err
+		}
 	}
 	var res backupResult
 	if err := json.Unmarshal(out, &res); err != nil || res.ArchiveID == "" {
+		if runErr != nil {
+			return runErr
+		}
 		return errors.New("setup: varlatchd admin backup run gave no archive")
+	}
+	if h, ok := pairAgain(res.Hosted); ok {
+		// Never followed up until paired again, whether or not the run's exit
+		// status says so (an additional hosted destination's does not). A
+		// delivery the service confirmed before it refused the credential (on
+		// the Delivery Report) is said to be delivered.
+		what := "was not delivered to the hosted backup service"
+		if h.State == "delivered" {
+			what = "was delivered to the hosted backup service, but its delivery report was not accepted"
+		}
+		return fmt.Errorf("setup: the first backup %s %s (%s): it refused this installation's Delivery Credential: pair again (sudo varlatch admin backup pair --name %s, with a new Pairing Code from the portal), then run setup again", res.ArchiveID, what, h.Destination, h.Destination)
+	}
+	if runErr != nil && !followedUp(res.Hosted) {
+		why := strings.TrimSpace(res.UploadError)
+		if why == "" {
+			why = runErr.Error()
+		}
+		return fmt.Errorf("setup: the first backup %s did not complete (%s): run setup again; varlatchd admin backup status says more", res.ArchiveID, why)
 	}
 	v := res.Verification
 	if v == nil || !v.Integrity || !v.Compatibility || !v.KeyMatch {
 		return fmt.Errorf("setup: the first backup %s did not verify (integrity, compatibility, the Root KEK): run setup again; varlatchd admin backup status says more", res.ArchiveID)
 	}
 	delivered := ""
-	if r.j.Answers.Backups == "bucket" {
+	if r.j.Answers.HasHosted() {
+		delivered += hostedOutcome(res.Hosted)
+	}
+	if r.j.Answers.HasBucket() {
 		if res.Delivery == nil {
 			return fmt.Errorf("setup: the first backup %s was verified here but not delivered to the bucket (%s): fix the destination, then run setup again", res.ArchiveID, strings.TrimSpace(res.UploadError))
 		}
-		delivered = ", and delivered to " + res.Delivery.Destination
+		delivered = ", and delivered to " + res.Delivery.Destination + delivered
 	}
 	r.j.FirstBackup = res.ArchiveID
 	return r.o.Say("The first backup " + res.ArchiveID + " is made and verified: its integrity, its compatibility and the Root KEK" + delivered + ".")

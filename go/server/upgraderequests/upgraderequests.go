@@ -124,6 +124,15 @@ type Service struct {
 	Announce func(*realtime.Notice)
 	Now      func() time.Time
 	Log      *slog.Logger
+	// Hosted, when set, is the backup side of the hosted-only gate, and
+	// Staging the read credentials held for requests (credential.go).
+	Hosted  Hosted
+	Staging *Staging
+
+	// inflight is the one request being checked or filed with a read
+	// credential; limit its attempts in the rolling hour.
+	inflight sync.Mutex
+	limit    attempts
 
 	mu sync.Mutex
 	// fetching is true while a container release download is in flight.
@@ -498,11 +507,21 @@ type RequestOptions struct {
 	// container without an off-site copy: accepted only when the pre-flight
 	// finds no usable off-site destination, and bound to the approval.
 	WithoutOffsiteBackup bool
+	// Credential is the pasted read credential of an upgrade on a
+	// hosted-only host installation (RequestWith), nil for none: cleared
+	// whatever happens.
+	Credential *Supplied
 }
 
 // RequestWithOptions is RequestWithKind with opts.
 func (s *Service) RequestWithOptions(ctx context.Context, req auth.Requester, kind, version, requestID, approvalID string, opts RequestOptions) (State, error) {
+	defer opts.Credential.Clear()
 	if s.ContainerMode {
+		if opts.Credential != nil {
+			// The launcher checks no hosted copy: a hosted-only destination
+			// is upgraded without an off-site copy, once confirmed.
+			return State{}, stateChanged(ReasonCredentialNotUsed, "An upgrade of a launcher-managed container needs no read credential: none was used. Send the request without one")
+		}
 		return s.requestContainer(ctx, req, kind, version, requestID, approvalID, opts.WithoutOffsiteBackup)
 	}
 	if opts.WithoutOffsiteBackup {
@@ -511,6 +530,14 @@ func (s *Service) RequestWithOptions(ctx context.Context, req auth.Requester, ki
 	if kind != "" && kind != upgraderequest.KindUpgrade {
 		return State{}, stateChanged("not-offered", "Remote rollback is available for launcher-managed container installations only")
 	}
+	return s.RequestWith(ctx, req, version, requestID, approvalID, opts.Credential)
+}
+
+// requestFile files a request for version, with requestID, by the
+// requester, consuming approvalID ("" asks for one: STEP_UP_REQUIRED),
+// when no read credential is needed (Request). The caller has checked
+// that the requester is an Installation Admin on a dashboard session.
+func (s *Service) requestFile(ctx context.Context, req auth.Requester, version, requestID, approvalID string) (State, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !upgraderequest.ValidRequestID(requestID) || !release.ValidVersion(version) {
@@ -642,6 +669,7 @@ func (s *Service) Cancel(ctx context.Context, req auth.Requester, requestID stri
 	switch {
 	case err == nil:
 		cancelled = true
+		s.drop(requestID)
 		last.Ended = "cancelled"
 		werr := s.writeLast(*last)
 		err = s.record(ctx, audit.Event{Type: CancelledEvent, Decision: audit.Info, ActorIdentityID: &actor,
@@ -731,6 +759,7 @@ func (s *Service) Pass(ctx context.Context) error {
 			s.cancelWarned = ""
 		case err == nil:
 			s.cancelWarned = ""
+			s.drop(r.ID)
 			// Once the request is gone, audit its expiry even if last.json
 			// cannot be updated, and update last.json only when it still
 			// names this open request.
@@ -787,6 +816,10 @@ func (s *Service) Pass(ctx context.Context) error {
 		// step that has not moved for Stalled), and this release still
 		// serves: no restart stands.
 		s.withdraw(id)
+	}
+	if st.Final() {
+		// Nothing claims a read credential for a request that is over.
+		s.drop(id)
 	}
 	if st.State == string(upgraderequest.Refused) {
 		_, err := s.recordOnce(ctx, id, audit.Event{Type: RefusedEvent, Decision: audit.Info,

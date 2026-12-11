@@ -513,11 +513,13 @@ var ErrResumeInProgress = errors.New("a startup Root KEK rotation resume is alre
 // (Abort) in one process, keeping the in-memory KeyRing synchronized with the
 // database's committed state.
 type Engine struct {
-	Writer   *write.Writer
-	RootKeys *envelope.KeyRing
-	Admit    func() (func(), error)
-	Now      func() time.Time
-	Log      *slog.Logger
+	Writer            *write.Writer
+	RootKeys          *envelope.KeyRing
+	Admit             func() (func(), error)
+	Now               func() time.Time
+	Log               *slog.Logger
+	OnBeforeLeaveIdle func()
+	OnRotationIdle    func(activeVersion int64)
 
 	// Unexported test hooks for deterministic crash/restart tests within package kek.
 	afterStartRewrap func() error
@@ -710,6 +712,9 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 			}
 			if inf.State != "pending" || inf.Version != toVer {
 				return fmt.Errorf("in-flight Root KEK version changed concurrently (version=%d, state=%q)", inf.Version, inf.State)
+			}
+			if e.OnBeforeLeaveIdle != nil {
+				e.OnBeforeLeaveIdle()
 			}
 			if err := q.UpdateInstallationRotationState(ctx, "rewrapping"); err != nil {
 				return err
@@ -1153,6 +1158,9 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 	if err != nil {
 		return RunResult{}, err
 	}
+	if e.OnRotationIdle != nil {
+		e.OnRotationIdle(toVer)
+	}
 
 	orgsCount := rewrappedOrgs
 	if orgsCount == 0 && totalOrgs > 0 {
@@ -1367,6 +1375,9 @@ func (e *Engine) abortLocked(ctx context.Context, onProgress func(Progress)) (Ab
 		if err != nil {
 			return AbortResult{}, err
 		}
+		if e.OnRotationIdle != nil {
+			e.OnRotationIdle(fromVer)
+		}
 		return AbortResult{
 			FromVersion: fromVer,
 			ToVersion:   toVer,
@@ -1407,6 +1418,9 @@ func (e *Engine) abortLocked(ctx context.Context, onProgress func(Progress)) (Ab
 			}
 			if cur.RootKekVersion != fromVer {
 				return fmt.Errorf("rotation already switched to version %d; abort is only available before the switch", cur.RootKekVersion)
+			}
+			if e.OnBeforeLeaveIdle != nil {
+				e.OnBeforeLeaveIdle()
 			}
 			if _, err := q.UpdateRootKEKVersionState(ctx, query.UpdateRootKEKVersionStateParams{
 				State:   "aborting",
@@ -1501,6 +1515,9 @@ func (e *Engine) abortLocked(ctx context.Context, onProgress func(Progress)) (Ab
 	}, fromVer, 0, 0, "idle", false, false)
 	if err != nil {
 		return AbortResult{}, err
+	}
+	if e.OnRotationIdle != nil {
+		e.OnRotationIdle(fromVer)
 	}
 
 	return AbortResult{
