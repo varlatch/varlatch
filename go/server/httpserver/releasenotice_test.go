@@ -148,7 +148,7 @@ func TestCheckInstallationRelease(t *testing.T) {
 	defer list.Close()
 	dir, managed := t.TempDir(), false
 	checker := &upgraderequests.ReleaseChecker{DataDir: dir, Running: "0.51.0", ListClient: list.Client(), ListURL: list.URL, Enabled: func() bool { return managed }}
-	checker.Open()
+	checker.Open(t.Context())
 	s, _, _, _, ta := newTestServerAuth(t, func(o *Options) { o.ReleaseCheckDir, o.Version, o.ReleaseChecker = dir, "0.51.0", checker })
 	var member, machine string
 	if err := ta.store.Write(context.Background(), func(tx *storage.Tx) error {

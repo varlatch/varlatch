@@ -45,7 +45,7 @@ func (o *operations) CheckInstallationRelease(ctx context.Context, _ api.CheckIn
 	if !upgradePerson(principalOf(ctx)) {
 		return nil, domainerr.New("PERMISSION_DENIED", "A release check is asked for by a human Installation Admin signed in to the dashboard or the CLI")
 	}
-	if err := o.s.opts.ReleaseChecker.CheckNow(ctx); err != nil {
+	if err := o.s.opts.ReleaseChecker.CheckNow(); err != nil {
 		return nil, err
 	}
 	doc, err := o.installationRelease(ctx)

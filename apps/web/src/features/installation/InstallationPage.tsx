@@ -17,7 +17,7 @@ import { OutboundTab } from "./OutboundTab";
 import { RemoteRenewalTab } from "./RemoteRenewalTab";
 import { remoteRenewalAvailable } from "../renewal/renewal";
 import { DeploymentChoice, hostCommand, type Deployment } from "./deployment";
-import { NewerReleaseDot, useInstallationRelease } from "./releaseNotice";
+import { NewerReleaseDot, unanswered, useInstallationRelease } from "./releaseNotice";
 
 /**
  * Installation settings, for Installation Admins: backups, Tailscale,
@@ -45,7 +45,12 @@ export function InstallationPage() {
   const raw = searchParams.get("tab");
   const renewal = remoteRenewalAvailable();
   const tab: TabKey = (TABS as readonly string[]).includes(raw ?? "") && (raw !== "renewal" || renewal) ? (raw as TabKey) : "backups";
-  const backups = useQuery({ queryKey: ["installation-backups"], queryFn: () => api.getInstallationBackups(), retry: false, refetchInterval: 60_000 });
+  const backups = useQuery({
+    queryKey: ["installation-backups"],
+    queryFn: () => api.getInstallationBackups(),
+    retry: false,
+    refetchInterval: (q) => (unanswered(q.state.error) ? 5_000 : 60_000),
+  });
   const [howTo, setHowTo] = useState<"create" | "restore" | null>(null);
   // Asked only once the admin-only backups read succeeded (ADR-0049).
   const admin = Boolean(backups.data);
@@ -103,7 +108,7 @@ export function InstallationPage() {
           {tab === "tailnet" ? (
             <TailnetTab />
           ) : tab === "release" ? (
-            <ReleaseTab admin={admin} checking={backups.isLoading} />
+            <ReleaseTab admin={admin} checking={backups.isLoading} error={backups.error} />
           ) : tab === "outbound" ? (
             <OutboundTab admin={admin} checking={backups.isLoading} />
           ) : (

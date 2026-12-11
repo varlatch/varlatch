@@ -58,8 +58,9 @@ type ReleaseChecker struct {
 
 	// checking is held by the check under way, the daily one or CheckNow's.
 	checking sync.Mutex
-	// open is true once ListURL is settled: CheckNow refuses before.
-	open atomic.Bool
+	// life is Open's context, which CheckNow's checks end with. Nil before:
+	// ListURL is not settled yet, and CheckNow refuses.
+	life atomic.Pointer[context.Context]
 }
 
 func (c *ReleaseChecker) now() time.Time {
@@ -132,19 +133,20 @@ var errNotRecorded = errors.New("recording release-check.json")
 // CheckNowTimeout bounds a check an Installation Admin asks for.
 const CheckNowTimeout = 45 * time.Second
 
-// Open lets CheckNow run; the fields are not changed after it.
-func (c *ReleaseChecker) Open() { c.open.Store(true) }
+// Open lets CheckNow run until ctx ends (varlatchd stops); the fields are
+// not changed after it.
+func (c *ReleaseChecker) Open(ctx context.Context) { c.life.Store(&ctx) }
 
 // Available is whether CheckNow runs a check: in container managed mode,
 // once varlatchd is open. A host's own check stays the host's (ADR-0049).
 func (c *ReleaseChecker) Available() bool {
-	return c.open.Load() && (c.Enabled == nil || c.Enabled())
+	return c.life.Load() != nil && (c.Enabled == nil || c.Enabled())
 }
 
 // CheckNow is the daily check, run now because an Installation Admin asked.
 // One check runs at a time. A look that found no answer is not an error:
 // the record says why, as it does for the daily check.
-func (c *ReleaseChecker) CheckNow(ctx context.Context) error {
+func (c *ReleaseChecker) CheckNow() error {
 	if !c.Available() {
 		return domainerr.NotFound("Release check")
 	}
@@ -154,7 +156,7 @@ func (c *ReleaseChecker) CheckNow(ctx context.Context) error {
 	defer c.checking.Unlock()
 	// Not the request's context: a browser that goes away must not leave a
 	// failed check on record.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), CheckNowTimeout)
+	ctx, cancel := context.WithTimeout(*c.life.Load(), CheckNowTimeout)
 	defer cancel()
 	if err := c.checkOnce(ctx); errors.Is(err, errNotRecorded) {
 		return err
@@ -177,6 +179,9 @@ func (c *ReleaseChecker) checkOnce(ctx context.Context) error {
 	}
 	now := c.now()
 	latest, published, listErr := c.findNewest(ctx)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return ctx.Err() // varlatchd stops: not a failed check
+	}
 	if listErr != nil {
 		failClass := classifyCheckFailure(listErr)
 		if _, rerr := release.RecordReleaseCheck(c.DataDir, release.CheckOutcome{
@@ -296,6 +301,9 @@ func (c *ReleaseChecker) findNewest(ctx context.Context) (string, string, error)
 
 func (c *ReleaseChecker) verifyAndRecordTarget(ctx context.Context, version string, now time.Time) error {
 	recordFailed := func(err error) error {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err() // varlatchd stops: not a failed check
+		}
 		var unreach *release.UnreachableError
 		isUnreach := errors.As(err, &unreach) || outbound.RefusalOf(err) != nil
 		class := release.TargetFailure(err, isUnreach)

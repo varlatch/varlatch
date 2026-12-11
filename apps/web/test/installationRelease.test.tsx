@@ -347,22 +347,31 @@ describe("the Installation page's Release tab", () => {
     await page(async () => ({ archives: [], warnings: [] }), proxy);
     expect(one("release-not-answering")).toContain("It may be restarting");
     expect(all("release-error")).toHaveLength(0);
+    // Also when the read that tells an admin is the one that fails.
+    await act(async () => root?.unmount());
+    await page(proxy);
+    expect(all("release-not-answering")).toHaveLength(1);
+    expect(all("release-error")).toHaveLength(0);
   });
 
   it("keeps a running upgrade's progress while Varlatch restarts", async () => {
     fake.capabilities = ["installation.release", "installation.upgrade"];
-    fake.api.getUpgradeRequest = async () => ({
+    let down = false;
+    const request = {
       request: { id: "upr_" + "a".repeat(26), from: "0.18.1", version: "0.19.0", requestedBy: "idn_a", requestedAt: ago(0), expiresAt: ago(-600_000) },
       state: "restarting", reason: null, journalId: null, updatedAt: new Date().toISOString(), noAnswer: false, unreadable: [],
-    });
-    let down = false;
+    };
+    fake.api.getUpgradeRequest = async () => {
+      if (down) throw new TypeError("Failed to fetch");
+      return request;
+    };
     await page(async () => ({ archives: [], warnings: [] }), async () => {
       if (down) throw new TypeError("Failed to fetch");
       return preflighted();
     });
     expect(all("web-upgrade-progress")).toHaveLength(1);
     down = true;
-    await act(async () => void (await fake.client!.refetchQueries({ queryKey: ["installation-release"] })));
+    await act(async () => void (await fake.client!.refetchQueries({ queryKey: ["installation-upgrade-request"] })));
     await settle();
     expect(one("release-not-answering")).toContain("during the upgrade to 0.19.0");
     expect(all("web-upgrade-progress")).toHaveLength(1);

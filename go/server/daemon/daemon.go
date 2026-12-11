@@ -821,6 +821,9 @@ func serve(opts Options, h *hooks) int {
 	// usable record over the private channel.
 	var upgradeRequests *upgraderequests.Service
 	var releaseChecker *upgraderequests.ReleaseChecker
+	// A check under way ends when varlatchd stops, whose shutdown waits for requests.
+	checkCtx, stopChecks := context.WithCancel(ctx)
+	defer stopChecks()
 	if !keyenv.InImage() {
 		upgradeRequests = &upgraderequests.Service{
 			DataDir: cfg.DataDir, ConfigDir: configDir, Version: buildinfo.Version, Writer: writer, Approvals: approvals,
@@ -879,10 +882,10 @@ func serve(opts Options, h *hooks) int {
 			if checker.AllowUnsigned() {
 				checker.ListURL = strings.TrimSpace(os.Getenv("VARLATCH_DEV_RELEASES_API_URL"))
 			}
-			checker.Open()
+			checker.Open(checkCtx)
 			openNow := make(chan struct{})
 			close(openNow)
-			checker.RunLoop(ctx, upgraderequests.DailyCheckInterval, 15*time.Second, openNow, admission.EnterWork)
+			checker.RunLoop(checkCtx, upgraderequests.DailyCheckInterval, 15*time.Second, openNow, admission.EnterWork)
 		}()
 		defer func() { cancel(); <-checkDone }()
 	}
@@ -1022,6 +1025,7 @@ func serve(opts Options, h *hooks) int {
 	// Shutdown waits for requests to finish, and an event stream does not
 	// by itself: the hub ends every stream first.
 	srv.RegisterOnShutdown(hub.Close)
+	srv.RegisterOnShutdown(stopChecks)
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	env.serving.Store(true)

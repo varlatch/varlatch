@@ -32,6 +32,7 @@ import {
   pollEvery,
   stepOf,
 } from "./webUpgradeStatus";
+import { unanswered } from "./releaseNotice";
 
 /** A request that ended this long ago is no longer shown. */
 const SHOW_ENDED_MS = 60 * 60_000;
@@ -55,6 +56,12 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
     retry: false,
     refetchInterval: (q) => pollEvery(q.state.data, offered),
   });
+  // Nothing answers (Varlatch restarts): the tab's own read finds out now,
+  // says so, and asks until it is back.
+  const lost = unanswered(state.error);
+  useEffect(() => {
+    if (lost) void qc.invalidateQueries({ queryKey: ["installation-release"] });
+  }, [lost, qc]);
   // The release this page loaded with: the reload below brings the one
   // that opened, whichever answer (the request's, or /v1/meta's) comes
   // first. After the reload it is the new one, so it does not reload again.

@@ -49,46 +49,44 @@ import { isOver } from "./webUpgradeStatus";
  * host to upgrade, and how far it got. The dashboard never upgrades Varlatch
  * itself.
  */
-export function ReleaseTab({ admin, checking }: { admin: boolean; checking: boolean }) {
+export function ReleaseTab({ admin, checking, error }: { admin: boolean; checking: boolean; error: unknown }) {
   const release = useInstallationRelease(admin);
   const now = useNow();
   if (checking || release.isLoading) return <Skeleton className="h-48" />;
   if (!admin) {
+    if (unanswered(error)) return <NotAnswering error={error} />;
     return (
       <Callout tone="danger" icon={<TriangleAlert size={17} />} title="Release status is unavailable" data-testid="release-error">
         Installation Admin authority is required to see this installation's release status.
       </Callout>
     );
   }
-  if (release.isError && unanswered(release.error)) return <NotAnswering release={release.data} error={release.error} />;
-  if (release.isError || !release.data) {
+  // A report already on the page stays there, its upgrade's progress too.
+  const lost = release.isError && unanswered(release.error);
+  if (release.isError && !lost) {
     return (
       <Callout tone="danger" icon={<TriangleAlert size={17} />} title="Release status is unavailable" data-testid="release-error">
-        {release.error ? errorMessage(release.error) : "This server does not report release checks."}
+        {errorMessage(release.error)}
       </Callout>
     );
   }
-  return <ReleaseReport release={release.data} now={now} oneClick={<WebUpgrade release={release.data} />} checkNow={<CheckNow />} />;
-}
-
-/**
- * Nothing answers: most often Varlatch restarting during an upgrade. The
- * upgrade's progress stays on the page, which reads again until it is back
- * (and reloads once the new release answers).
- */
-function NotAnswering({ release, error }: { release: InstallationRelease | undefined; error: unknown }) {
-  const qc = useQueryClient();
-  const last = qc.getQueryData<UpgradeRequestState>(["installation-upgrade-request"]);
-  const upgrading = last?.request && !isOver(last.state) ? last.request : null;
   return (
     <div className="space-y-4">
-      <Callout tone="warn" icon={<Loader2 size={17} className="animate-spin" />} title="Varlatch is not answering" data-testid="release-not-answering">
-        {upgrading
-          ? `It stops during the upgrade to ${upgrading.version}, usually for about a minute, longer when its last backup takes longer. This page updates by itself when it is back.`
-          : `It may be restarting. This page tries again every few seconds. (${errorMessage(error)})`}
-      </Callout>
-      {upgrading && release && <WebUpgrade release={release} />}
+      {lost && <NotAnswering error={release.error} />}
+      {release.data && <ReleaseReport release={release.data} now={now} oneClick={<WebUpgrade release={release.data} />} checkNow={<CheckNow />} />}
     </div>
+  );
+}
+
+/** Nothing answers: most often Varlatch restarting during an upgrade. The page reads again until it does. */
+function NotAnswering({ error }: { error: unknown }) {
+  const last = useQueryClient().getQueryData<UpgradeRequestState>(["installation-upgrade-request"]);
+  return (
+    <Callout tone="warn" icon={<Loader2 size={17} className="animate-spin" />} title="Varlatch is not answering" data-testid="release-not-answering">
+      {last?.request && !isOver(last.state)
+        ? `It stops during the upgrade to ${last.request.version}, usually for about a minute, longer when its last backup takes longer. This page updates by itself when it is back.`
+        : `It may be restarting. This page tries again every few seconds. (${errorMessage(error)})`}
+    </Callout>
   );
 }
 

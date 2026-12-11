@@ -238,8 +238,8 @@ On a systemd host the dashboard never upgrades Varlatch itself, and neither
 and Installation Admins see it under **Installation settings**, then
 **Release**. On a host where you [allow it](#upgrading-from-the-web-app), the
 dashboard can ask the host to upgrade to the next release; the host decides
-and acts. In a container in `managed` mode, `varlatchd` looks once a day, and
-**Check now** on that tab makes it look at once.
+and acts. In a container in `managed` mode, `varlatchd` looks once a day, and from
+**0.63.1** **Check now** on that tab makes it look at once.
 
 When it finds a newer release, it also downloads that release's
 `SHA256SUMS`, its signature, `release.json` and `varlatchd-image.txt`, and

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -108,8 +109,8 @@ func TestReleaseCheckerManagedPinnedAndOutboundRefusal(t *testing.T) {
 }
 
 // CheckNow is the daily check on request: only in managed mode and once
-// varlatchd is open, one at a time, finished even when the browser that
-// asked goes away (an abandoned look must not be recorded as a failure).
+// varlatchd is open, one at a time, and ended with varlatchd's stop
+// without recording a failure.
 func TestCheckNow(t *testing.T) {
 	reached, proceed := make(chan struct{}, 1), make(chan struct{})
 	listSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -118,6 +119,8 @@ func TestCheckNow(t *testing.T) {
 		_ = json.NewEncoder(w).Encode([]map[string]any{{"tag_name": "v0.60.0", "published_at": "2026-12-07T12:00:00Z"}})
 	}))
 	defer listSrv.Close()
+	letGo := sync.OnceFunc(func() { close(proceed) })
+	defer letGo() // before the server's Close, which waits for the handler
 	dataDir, managed := t.TempDir(), true
 	checker := &ReleaseChecker{
 		DataDir:       dataDir,
@@ -129,27 +132,25 @@ func TestCheckNow(t *testing.T) {
 		Enabled:       func() bool { return managed },
 	}
 	var de *domainerr.Error
-	if err := checker.CheckNow(context.Background()); !errors.As(err, &de) || de.Code != "RESOURCE_NOT_FOUND" {
+	if err := checker.CheckNow(); !errors.As(err, &de) || de.Code != "RESOURCE_NOT_FOUND" {
 		t.Fatalf("before varlatchd is open: %v", err)
 	}
-	checker.Open()
+	checker.Open(t.Context())
 	managed = false
-	if err := checker.CheckNow(context.Background()); !errors.As(err, &de) || de.Code != "RESOURCE_NOT_FOUND" {
+	if err := checker.CheckNow(); !errors.As(err, &de) || de.Code != "RESOURCE_NOT_FOUND" {
 		t.Fatalf("in pinned mode: %v", err)
 	}
 	managed = true
 
-	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- checker.CheckNow(ctx) }()
+	go func() { done <- checker.CheckNow() }()
 	<-reached
-	if err := checker.CheckNow(context.Background()); !errors.As(err, &de) || de.Code != "STATE_CHANGED" {
+	if err := checker.CheckNow(); !errors.As(err, &de) || de.Code != "STATE_CHANGED" {
 		t.Fatalf("while one runs: %v", err)
 	}
-	cancel()
-	close(proceed)
+	letGo()
 	if err := <-done; err != nil {
-		t.Fatalf("a check whose caller went away: %v", err)
+		t.Fatalf("the check: %v", err)
 	}
 	rc, err := release.ReadReleaseCheck(dataDir)
 	if err != nil || rc == nil || rc.LastAttempt.Failed != nil || rc.LastSuccess.Latest.Version != "0.60.0" {
@@ -160,9 +161,21 @@ func TestCheckNow(t *testing.T) {
 		t.Fatalf("release-target.json = %+v, err=%v", rt, err)
 	}
 
+	// varlatchd stops: the check ends, and the record stays as it is.
+	life, stop := context.WithCancel(context.Background())
+	stop()
+	checker.Open(life)
+	if err := checker.CheckNow(); err != nil {
+		t.Fatalf("while varlatchd stops: %v", err)
+	}
+	if rc, err = release.ReadReleaseCheck(dataDir); err != nil || rc.LastAttempt.Failed != nil {
+		t.Fatalf("release-check.json = %+v, err=%v", rc, err)
+	}
+	checker.Open(t.Context())
+
 	// A look that finds no answer is in the record, not an error.
 	listSrv.Close()
-	if err := checker.CheckNow(context.Background()); err != nil {
+	if err := checker.CheckNow(); err != nil {
 		t.Fatalf("GitHub unreachable: %v", err)
 	}
 	if rc, err = release.ReadReleaseCheck(dataDir); err != nil || rc.LastAttempt.Failed == nil || *rc.LastAttempt.Failed != "unreachable" {
@@ -170,7 +183,7 @@ func TestCheckNow(t *testing.T) {
 	}
 }
 
-// Beside a launcher that gave phase verified 2 minutes (before 0.64.0), a
+// Beside a launcher that gave phase verified 2 minutes (before 0.63.1), a
 // pre-flight backup of a few minutes is not "the launcher did not answer".
 func TestPreFlightBackupIsNotNoAnswer(t *testing.T) {
 	now := time.Date(2026, 12, 11, 6, 45, 0, 0, time.UTC)
