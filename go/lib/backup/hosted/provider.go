@@ -119,14 +119,16 @@ func watchCall(ctx context.Context, size int64) (context.Context, *callWatch) {
 }
 
 // failed is the call's failure as the watch saw it, nil when none: the
-// reason is the closed list's.
-func (w *callWatch) failed(step string) error {
+// reason is the closed list's. answered is whether the SDK gave an answer: one
+// given after the call's context ended is a failure too, whichever read the
+// deadline ended.
+func (w *callWatch) failed(step string, answered bool) error {
 	switch {
 	case w.exceeded.Load():
 		return &ProviderError{Step: step, Reason: ReasonMalformed + " (too large)"}
 	case w.stalled.Load():
 		return &ProviderError{Step: step, Reason: ReasonNetwork + " (no progress)"}
-	case w.ended.Load():
+	case w.ended.Load(), answered && w.ctx.Err() != nil:
 		return &ProviderError{Step: step, Reason: ReasonNetwork + " (request deadline)"}
 	}
 	return nil
@@ -372,9 +374,10 @@ func (p *Provider) visitVersions(ctx context.Context, prefix string, visit func(
 		rctx, cancel := context.WithTimeout(ctx, requestDeadline)
 		rctx, w := watchCall(rctx, 0)
 		got, err := p.s3.ListObjectVersions(rctx, &s3.ListObjectVersionsInput{Bucket: &p.bucket, Prefix: &prefix, KeyMarker: keyMarker, VersionIdMarker: versionMarker, MaxKeys: aws.Int32(listingPageKeys)})
+		werr := w.failed("the version listing", err == nil)
 		cancel()
-		if err := w.failed("the version listing"); err != nil {
-			return err
+		if werr != nil {
+			return werr
 		}
 		if err != nil {
 			return &ProviderError{Step: "the version listing", Reason: providerReason(err)}
@@ -403,7 +406,7 @@ func (p *Provider) retainUntil(ctx context.Context, v Version) (time.Time, error
 	defer cancel()
 	rctx, w := watchCall(rctx, 0)
 	got, err := p.s3.GetObjectRetention(rctx, &s3.GetObjectRetentionInput{Bucket: &p.bucket, Key: &name, VersionId: aws.String(v.VersionID)})
-	if err := w.failed("the retention read"); err != nil {
+	if err := w.failed("the retention read", err == nil); err != nil {
 		return time.Time{}, err
 	}
 	if noLockConfiguration(err) {
@@ -528,7 +531,7 @@ func (p *Provider) fetchVersion(ctx context.Context, name, version string, exp E
 	wctx, w := watchCall(ctx, exp.Size)
 	got, err := p.s3.GetObject(wctx, &s3.GetObjectInput{Bucket: &p.bucket, Key: &name, VersionId: &version})
 	if err != nil {
-		if werr := w.failed(step); werr != nil {
+		if werr := w.failed(step, false); werr != nil {
 			return Received{}, werr
 		}
 		return Received{}, &ProviderError{Step: step, Reason: providerReason(err)}
