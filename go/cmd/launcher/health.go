@@ -35,6 +35,7 @@ type HealthReport = launcherchan.Status
 // before `launcher health` exits 1 (ADR-0076 Decision 7).
 type PhaseDeadlines struct {
 	Claimed          time.Duration
+	PreFlight        time.Duration
 	AwaitingApproval time.Duration
 	Stopping         time.Duration
 	DataSteps        time.Duration
@@ -45,6 +46,7 @@ type PhaseDeadlines struct {
 func defaultPhaseDeadlines() PhaseDeadlines {
 	return PhaseDeadlines{
 		Claimed:          2 * time.Minute,
+		PreFlight:        launcherchan.PreFlightDeadline,
 		AwaitingApproval: 10 * time.Minute,
 		Stopping:         30 * time.Second,
 		DataSteps:        15 * time.Minute,
@@ -57,6 +59,9 @@ func (d PhaseDeadlines) withDefaults() PhaseDeadlines {
 	def := defaultPhaseDeadlines()
 	if d.Claimed <= 0 {
 		d.Claimed = def.Claimed
+	}
+	if d.PreFlight <= 0 {
+		d.PreFlight = def.PreFlight
 	}
 	if d.AwaitingApproval <= 0 {
 		d.AwaitingApproval = def.AwaitingApproval
@@ -81,8 +86,10 @@ func (d PhaseDeadlines) withDefaults() PhaseDeadlines {
 func (d PhaseDeadlines) deadlineForPhase(phase OperationPhase) time.Duration {
 	d = d.withDefaults()
 	switch phase {
-	case PhaseClaimed, PhaseVerified:
+	case PhaseClaimed:
 		return d.Claimed
+	case PhaseVerified:
+		return d.PreFlight
 	case PhaseAwaitingApproval:
 		return d.AwaitingApproval
 	case PhaseStopping, PhaseUndoing:

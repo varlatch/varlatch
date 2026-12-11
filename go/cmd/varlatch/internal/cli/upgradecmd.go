@@ -426,7 +426,7 @@ func (r *Run) upgradeCheck(ctx context.Context, u *upgrade.Upgrader, version str
 	if plan.UpdateAvailable {
 		how, what := "Upgrade with sudo varlatch upgrade.", "this host runs "
 		if r.Getenv(keyenv.ImageMarker) != "" {
-			how, what = "Upgrade by deploying its image, by the digest the release names.", "this image is "
+			how, what = "Upgrade from the web app (Installation settings, Release) or with varlatch upgrade --remote in managed mode, or else by deploying its image, by the digest the release names.", "this image is "
 		}
 		return r.println("varlatchd " + plan.Latest + " is available (" + what + plan.Current + "): " + plan.ReleaseURL + ". " + how)
 	}

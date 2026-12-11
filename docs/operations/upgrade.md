@@ -232,12 +232,14 @@ sudo rm -r /var/lib/varlatch/upgrades/<id>/original
 
 ## Newer releases in the dashboard
 
-The dashboard never upgrades Varlatch itself, and neither `varlatchd` nor
-the browser looks for releases. `sudo varlatch upgrade --check` on the host
-does. It records what it found, and Installation Admins see it under
-**Installation settings**, then **Release**. On a host where you
-[allow it](#upgrading-from-the-web-app), the dashboard can ask the host to
-upgrade to the next release; the host decides and acts.
+On a systemd host the dashboard never upgrades Varlatch itself, and neither
+`varlatchd` nor the browser looks for releases.
+`sudo varlatch upgrade --check` on the host does. It records what it found,
+and Installation Admins see it under **Installation settings**, then
+**Release**. On a host where you [allow it](#upgrading-from-the-web-app), the
+dashboard can ask the host to upgrade to the next release; the host decides
+and acts. In a container in `managed` mode, `varlatchd` looks once a day, and from
+**0.63.1** **Check now** on that tab makes it look at once.
 
 When it finds a newer release, it also downloads that release's
 `SHA256SUMS`, its signature, `release.json` and `varlatchd-image.txt`, and
@@ -342,8 +344,8 @@ that runs `varlatch upgrade --check` in it):
 In a container running in [`managed` mode](#upgrading-a-container-managed-mode),
 `varlatchd` runs the daily release check automatically under the
 [outbound policy](../reference/outbound-policy.md), so no host cron job is
-needed. You can still run `docker exec <container> varlatch upgrade --check`
-on demand.
+needed. To look at once, press **Check now** under **Installation settings**,
+then **Release**.
 
 ## The pre-flight checklist
 
@@ -599,7 +601,9 @@ container (Coolify: **Redeploy**; Compose:
 Inside the container, `/opt/varlatch/varlatchd` and `/opt/varlatch/varlatch`
 are shims to the launcher that verify and run the active release while taking
 the operation lock shared. The image's `HEALTHCHECK` runs
-`/opt/varlatch/launcher health`.
+`/opt/varlatch/launcher health`. The launcher itself comes from the image: an
+upgrade from the Release tab leaves it as it is, and only redeploying the
+container on a newer image replaces it.
 
 To check which mode a container runs:
 
@@ -672,8 +676,8 @@ allow prereleases, set `VARLATCH_RELEASES_PRERELEASE=1` on the container.
      `minimumLauncher`, and schema gates.
    - `verified`: the launcher runs a pre-flight backup to your off-host
      destination while Varlatch still serves, so a broken destination fails
-     with no downtime. Without an off-site copy, it checks the destination's
-     configuration and the custody attestations and skips the remote backup.
+     with no downtime. It may take up to 10 minutes. Without an off-site copy,
+     it checks the destination's configuration and the custody attestations and skips the remote backup.
    - `awaiting-approval` (irreversible steps only): pauses before stopping for
      a second passkey approval.
 2. **Downtime (server stopped):**

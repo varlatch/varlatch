@@ -613,6 +613,7 @@ describe("container launcher Release tab states (ADR-0076)", () => {
     };
     await showTab(managedRelease());
     expect(one("web-upgrade-launcher-phase")).toContain("verified");
+    expect(one("web-upgrade-backup-time")).toContain("keeps working while it backs up");
     expect(all("web-upgrade-cancel")).toHaveLength(1);
     expect(all("web-upgrade-step-2")[0]!.props["data-done"]).toBe(false);
 
@@ -627,6 +628,7 @@ describe("container launcher Release tab states (ADR-0076)", () => {
     };
     await showTab(managedRelease());
     expect(one("web-upgrade-launcher-phase")).toContain("stopping");
+    expect(all("web-upgrade-backup-time")).toHaveLength(0);
     expect(all("web-upgrade-cancel")).toHaveLength(0);
   });
 

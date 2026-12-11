@@ -5,6 +5,37 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## 0.63.1 (2026-12-11)
+
+Fixes to upgrades in managed mode, and a button to look for a newer release.
+The database schema stays at 20, and going back to 0.63.0 stays possible.
+
+### Upgrading
+
+- No configuration changes. An installation in managed mode can upgrade from
+  the Release tab or with `varlatch upgrade --remote`. Then redeploy the
+  container once on this release's image: the first fix below is in the
+  launcher, which an upgrade from inside does not replace.
+
+### Added
+
+- **Check now** on the Release tab: an installation in managed mode looks for
+  a newer release at once, instead of at its next daily check.
+
+### Fixed
+
+- An upgrade in managed mode no longer makes the container unhealthy while
+  the backup before it runs for longer than two minutes. Until now a reverse
+  proxy that follows the container's health, such as Coolify's, then stopped
+  sending it requests, so Varlatch was unreachable for the rest of that
+  backup.
+- The Release tab no longer says the launcher did not answer while that
+  backup runs. It says how long the backup can take instead.
+- While Varlatch restarts during an upgrade, the Release tab says so and
+  keeps showing the progress, instead of an error about the response.
+- `varlatch upgrade --check`, run inside the container, could not save its
+  cache there and reported that GitHub could not be reached.
+
 ## 0.63.0 (2026-12-11)
 
 Post-quantum keys where devices and the standards support them: on the

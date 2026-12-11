@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"runtime"
 	"time"
 
@@ -34,11 +33,7 @@ const SelfUpdateHelp = selfUpdateUsage
 // selfUpdateSource is where releases come from: GitHub, always, in a
 // release build. Only a test build replaces it (selfupdate_testseam.go).
 var selfUpdateSource = func(r *Run) selfupdate.Source {
-	cache := ""
-	if dir, err := os.UserCacheDir(); err == nil {
-		cache = filepath.Join(dir, "varlatch", "sigstore")
-	}
-	return selfupdate.GitHub(r.UserAgent(), cache)
+	return selfupdate.GitHub(r.UserAgent(), release.UserTrustCache())
 }
 
 // selfUpdateTimeout bounds a whole update, the prompt aside.

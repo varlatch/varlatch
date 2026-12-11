@@ -32,6 +32,7 @@ import {
   pollEvery,
   stepOf,
 } from "./webUpgradeStatus";
+import { unanswered } from "./releaseNotice";
 
 /** A request that ended this long ago is no longer shown. */
 const SHOW_ENDED_MS = 60 * 60_000;
@@ -55,6 +56,12 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
     retry: false,
     refetchInterval: (q) => pollEvery(q.state.data, offered),
   });
+  // Nothing answers (Varlatch restarts): the tab's own read finds out now,
+  // says so, and asks until it is back.
+  const lost = unanswered(state.error);
+  useEffect(() => {
+    if (lost) void qc.invalidateQueries({ queryKey: ["installation-release"] });
+  }, [lost, qc]);
   // The release this page loaded with: the reload below brings the one
   // that opened, whichever answer (the request's, or /v1/meta's) comes
   // first. After the reload it is the new one, so it does not reload again.
@@ -350,6 +357,11 @@ export function UpgradeProgress({
           );
         })}
       </ol>
+      {managed && state.launcherPhase === "verified" && !over && state.request?.kind !== "rollback" && !state.request?.withoutOffsiteBackup && (
+        <p className="text-[13px] text-muted" data-testid="web-upgrade-backup-time">
+          Varlatch keeps working while it backs up, which can take up to 10 minutes.
+        </p>
+      )}
       {managed && state.state === "awaiting-approval" && state.request && (
         <Callout tone="warn" icon={<TriangleAlert size={16} />} title="Second passkey approval required" data-testid="web-upgrade-second-approval">
           <div className="space-y-2">

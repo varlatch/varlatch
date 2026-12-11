@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useState } from "react";
-import { ArrowUpRight, Info, TriangleAlert } from "lucide-react";
-import type { InstallationRelease, UpgradePreflightLine } from "@varlatch/protocol";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowUpRight, Info, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
+import type { InstallationRelease, UpgradePreflightLine, UpgradeRequestState } from "@varlatch/protocol";
+import { useSession } from "../../lib/session";
+import { useCapability } from "../projects/hooks";
 import { formatDateTime, timeAgo, useNow } from "../../lib/time";
-import { Callout, SectionCard, Skeleton, Status } from "../../components/ui";
+import { Button, Callout, SectionCard, Skeleton, Status } from "../../components/ui";
 import { CodeBlock } from "../../components/CodeBlock";
 import { errorMessage } from "../../shell/Shell";
-import { useInstallationRelease } from "./releaseNotice";
+import { unanswered, useInstallationRelease } from "./releaseNotice";
 import {
   DEFAULT_RELEASE_REPO,
   DOCS_BACKUP_URL,
@@ -36,6 +39,7 @@ import {
 } from "./releaseStatus";
 import { DeploymentChoice, type Deployment } from "./deployment";
 import { WebUpgrade } from "./WebUpgrade";
+import { isOver } from "./webUpgradeStatus";
 
 /**
  * Releases, for Installation Admins (ADR-0049, ADR-0065 phase 1): the host's
@@ -45,28 +49,82 @@ import { WebUpgrade } from "./WebUpgrade";
  * host to upgrade, and how far it got. The dashboard never upgrades Varlatch
  * itself.
  */
-export function ReleaseTab({ admin, checking }: { admin: boolean; checking: boolean }) {
+export function ReleaseTab({ admin, checking, error }: { admin: boolean; checking: boolean; error: unknown }) {
   const release = useInstallationRelease(admin);
   const now = useNow();
   if (checking || release.isLoading) return <Skeleton className="h-48" />;
   if (!admin) {
+    if (unanswered(error)) return <NotAnswering error={error} />;
     return (
       <Callout tone="danger" icon={<TriangleAlert size={17} />} title="Release status is unavailable" data-testid="release-error">
         Installation Admin authority is required to see this installation's release status.
       </Callout>
     );
   }
-  if (release.isError || !release.data) {
+  // A report already on the page stays there, its upgrade's progress too.
+  const lost = release.isError && unanswered(release.error);
+  if (release.isError && !lost) {
     return (
       <Callout tone="danger" icon={<TriangleAlert size={17} />} title="Release status is unavailable" data-testid="release-error">
-        {release.error ? errorMessage(release.error) : "This server does not report release checks."}
+        {errorMessage(release.error)}
       </Callout>
     );
   }
-  return <ReleaseReport release={release.data} now={now} oneClick={<WebUpgrade release={release.data} />} />;
+  return (
+    <div className="space-y-4">
+      {lost && <NotAnswering error={release.error} />}
+      {release.data && <ReleaseReport release={release.data} now={now} oneClick={<WebUpgrade release={release.data} />} checkNow={<CheckNow />} />}
+    </div>
+  );
 }
 
-export function ReleaseReport({ release, now, oneClick }: { release: InstallationRelease; now: number; oneClick?: React.ReactNode }) {
+/** Nothing answers: most often Varlatch restarting during an upgrade. The page reads again until it does. */
+function NotAnswering({ error }: { error: unknown }) {
+  const last = useQueryClient().getQueryData<UpgradeRequestState>(["installation-upgrade-request"]);
+  return (
+    <Callout tone="warn" icon={<Loader2 size={17} className="animate-spin" />} title="Varlatch is not answering" data-testid="release-not-answering">
+      {last?.request && !isOver(last.state)
+        ? `It stops during the upgrade to ${last.request.version}, usually for about a minute, longer when its last backup takes longer. This page updates by itself when it is back.`
+        : `It may be restarting. This page tries again every few seconds. (${errorMessage(error)})`}
+    </Callout>
+  );
+}
+
+/** Looks for a newer release now, on a server that can (capability installation.release-check). */
+function CheckNow() {
+  const { api } = useSession();
+  const qc = useQueryClient();
+  const supported = useCapability("installation.release-check");
+  const check = useMutation({
+    mutationFn: () => api.checkInstallationRelease(),
+    onSuccess: (found) => qc.setQueryData(["installation-release"], found),
+  });
+  if (!supported) return null;
+  return (
+    <span className="inline-flex flex-wrap items-center justify-end gap-2">
+      {check.error && (
+        <span role="alert" className="text-[13px] text-danger" data-testid="release-check-error">
+          {errorMessage(check.error)}
+        </span>
+      )}
+      <Button variant="secondary" icon={<RefreshCw size={14} />} loading={check.isPending} data-testid="release-check-now" onClick={() => check.mutate()}>
+        Check now
+      </Button>
+    </span>
+  );
+}
+
+export function ReleaseReport({
+  release,
+  now,
+  oneClick,
+  checkNow,
+}: {
+  release: InstallationRelease;
+  now: number;
+  oneClick?: React.ReactNode;
+  checkNow?: React.ReactNode;
+}) {
   const summary = releaseSummary(release, now);
   const failure = lastFailure(release, now);
   const { latest } = release;
@@ -81,11 +139,14 @@ export function ReleaseReport({ release, now, oneClick }: { release: Installatio
         description="What the host last found, compared with the version this server runs."
         data-testid="release-status"
         actions={
-          latest && (
-            <span className="text-[13px] text-muted" data-testid="release-checked-at" title={formatDateTime(latest.checkedAt)}>
-              Checked {timeAgo(latest.checkedAt, now)}
-            </span>
-          )
+          <span className="inline-flex flex-wrap items-center justify-end gap-3">
+            {latest && (
+              <span className="text-[13px] text-muted" data-testid="release-checked-at" title={formatDateTime(latest.checkedAt)}>
+                Checked {timeAgo(latest.checkedAt, now)}
+              </span>
+            )}
+            {checkNow}
+          </span>
         }
       >
         <div className="border-b border-bd px-5 py-3">

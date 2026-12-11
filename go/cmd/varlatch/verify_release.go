@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -82,11 +81,7 @@ func verifyRelease(args []string, stdout, stderr io.Writer) int {
 			return fail("reading the trusted root: %s", masked(err))
 		}
 	} else {
-		cache := ""
-		if dir, err := os.UserCacheDir(); err == nil {
-			cache = filepath.Join(dir, "varlatch", "sigstore")
-		}
-		if trusted, err = release.LiveTrustedRoot(ctx, cache); err != nil {
+		if trusted, err = release.LiveTrustedRoot(ctx, release.UserTrustCache()); err != nil {
 			return fail("%v", err)
 		}
 	}

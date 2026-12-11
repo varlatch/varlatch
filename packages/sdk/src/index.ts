@@ -2051,6 +2051,15 @@ export class VarlatchClient {
   }
 
   /**
+   * Installation Admin only: look for a newer release now (a
+   * launcher-managed container, capability installation.release-check);
+   * answers the release as getInstallationRelease does.
+   */
+  checkInstallationRelease(): Promise<InstallationRelease> {
+    return this.request("POST", "/v1/installation/release/check");
+  }
+
+  /**
    * Installation Admin only: the last upgrade request the web app filed and
    * how far the host got with it (capability installation.upgrade, ADR-0065
    * phase 2).

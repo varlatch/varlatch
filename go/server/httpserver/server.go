@@ -109,6 +109,11 @@ type Options struct {
 	// /v1/installation/upgrade-request, and /v1/meta lists
 	// installation.upgrade. Unset, they are not found.
 	UpgradeRequests *upgraderequests.Service
+	// ReleaseChecker, when set (a container), looks for a newer release
+	// when an Installation Admin asks: POST /v1/installation/release/check,
+	// and /v1/meta lists installation.release-check while it is available
+	// (managed mode). Unset, it is not found.
+	ReleaseChecker *upgraderequests.ReleaseChecker
 	// PublicURL is the configured public URL; nil when not set.
 	PublicURL *url.URL
 	// Sync is the outbound sync installation switch; SyncAdapters narrows
@@ -254,6 +259,7 @@ var BuiltOperations = []string{
 	getEnvironmentPattern,
 	deleteEnvironmentPattern,
 	"GET /v1/installation/release",
+	"POST /v1/installation/release/check",
 	"GET /v1/installation/backups",
 	// ADR-0065 phase 2: upgrades asked for in the web app (upgraderequest.go).
 	"GET /v1/installation/upgrade-request",

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // StatusFile is the display-only status file the launcher writes atomically
@@ -251,4 +252,24 @@ func ReadStatusFile(dataDir string) (*Status, error) {
 		return nil, fmt.Errorf("parsing %s: %w", path, err)
 	}
 	return &st, nil
+}
+
+// PreFlightDeadline is how long an operation may stay in phase verified,
+// while varlatchd still serves, before it counts as overrun. The off-site
+// backup and the check of its copy run there and end by themselves after 10
+// minutes; a shorter deadline would report an installation unhealthy, and a
+// proxy that follows the image's HEALTHCHECK would stop sending it requests,
+// only because its backup takes a few minutes.
+const PreFlightDeadline = 15 * time.Minute
+
+// OverrunAt is whether the operation has overrun its phase at now. Launchers
+// before 0.64.0 gave phase verified 2 minutes; the launcher is the image's,
+// so one may run beside a newer varlatchd: that phase is judged here.
+func (op *OperationStatus) OverrunAt(now time.Time) bool {
+	if op.Overrun && op.Phase == "verified" {
+		if at, err := time.Parse(time.RFC3339, op.PhaseStartedAt); err == nil {
+			return now.Sub(at) > PreFlightDeadline
+		}
+	}
+	return op.Overrun
 }

@@ -253,7 +253,7 @@ func (s *Service) readContainer() (State, errs) {
 			if ls.Operation.Blocked {
 				st.ReasonDetail = ls.Operation.BlockedReason
 			}
-			st.NoAnswer = ls.Operation.Overrun
+			st.NoAnswer = ls.Operation.OverrunAt(now)
 		case pending != nil || bad[unreadableRequest] != nil:
 			st.State = "waiting"
 		}
@@ -288,7 +288,7 @@ func (s *Service) readContainer() (State, errs) {
 		} else if ls.Operation.UndoReason != "" {
 			st.ReasonDetail = ls.Operation.UndoReason
 		}
-		st.NoAnswer = ls.Operation.Overrun
+		st.NoAnswer = ls.Operation.OverrunAt(now)
 		st.Unreadable = bad.names()
 		return st, bad
 	}

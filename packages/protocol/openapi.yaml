@@ -121,6 +121,32 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /installation/release/check:
+    post:
+      tags: [meta]
+      operationId: checkInstallationRelease
+      summary: Installation Admin only, look for a newer release now
+      description: >
+        Runs the daily release check now (a launcher-managed container,
+        where varlatchd runs it) and answers the release as
+        GET /installation/release does. A check that found no answer is in
+        lastAttempt.failed. One check runs at a time (STATE_CHANGED with
+        details.reason checking). A person signed in to the dashboard or
+        the CLI only. Requires capability `installation.release-check`.
+      responses:
+        "200":
+          description: The running version and the check just recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstallationRelease" }
+        "403":
+          description: Installation Admin authority required
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /installation/upgrade-request:
     get:
       tags: [meta]

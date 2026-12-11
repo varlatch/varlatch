@@ -18,8 +18,9 @@ import (
 // answers them. The release check's record is written by `varlatch upgrade
 // --check` (ADR-0049; step 6.6b).
 
-func (r reply) VisitGetInstallationReleaseResponse(w http.ResponseWriter) error { return r.visit(w) }
-func (r reply) VisitGetInstallationBackupsResponse(w http.ResponseWriter) error { return r.visit(w) }
+func (r reply) VisitGetInstallationReleaseResponse(w http.ResponseWriter) error   { return r.visit(w) }
+func (r reply) VisitCheckInstallationReleaseResponse(w http.ResponseWriter) error { return r.visit(w) }
+func (r reply) VisitGetInstallationBackupsResponse(w http.ResponseWriter) error   { return r.visit(w) }
 
 // installationAdmin refuses anyone but an Installation Admin, as the
 // TypeScript routes do (not audited there).
@@ -28,6 +29,30 @@ func installationAdmin(ctx context.Context) error {
 		return domainerr.New("PERMISSION_DENIED", "Installation Admin required")
 	}
 	return nil
+}
+
+// CheckInstallationRelease is POST /v1/installation/release/check: the
+// daily release check, run now (a launcher-managed container, where
+// varlatchd runs it), then the release as GetInstallationRelease answers
+// it. A check that found no answer is in the record (lastAttempt.failed).
+func (o *operations) CheckInstallationRelease(ctx context.Context, _ api.CheckInstallationReleaseRequestObject) (api.CheckInstallationReleaseResponseObject, error) {
+	if o.s.opts.ReleaseChecker == nil || !o.s.opts.ReleaseChecker.Available() {
+		return nil, domainerr.NotFound("Release check")
+	}
+	if err := installationAdmin(ctx); err != nil {
+		return nil, err
+	}
+	if !upgradePerson(principalOf(ctx)) {
+		return nil, domainerr.New("PERMISSION_DENIED", "A release check is asked for by a human Installation Admin signed in to the dashboard or the CLI")
+	}
+	if err := o.s.opts.ReleaseChecker.CheckNow(); err != nil {
+		return nil, err
+	}
+	doc, err := o.installationRelease(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return ok(doc), nil
 }
 
 // GetInstallationRelease is GET /v1/installation/release, as
@@ -40,6 +65,15 @@ func (o *operations) GetInstallationRelease(ctx context.Context, _ api.GetInstal
 	if err := installationAdmin(ctx); err != nil {
 		return nil, err
 	}
+	doc, err := o.installationRelease(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return ok(doc), nil
+}
+
+// installationRelease is the document both answer.
+func (o *operations) installationRelease(ctx context.Context) (jsvalue.Object, error) {
 	running := o.s.opts.Version
 	var check *release.ReleaseCheck
 	unreadable := false
@@ -80,7 +114,7 @@ func (o *operations) GetInstallationRelease(ctx context.Context, _ api.GetInstal
 	if o.s.opts.UpgradeHost != nil {
 		doc = append(doc, o.upgradePreflight(ctx, check, running)...)
 	}
-	return ok(doc), nil
+	return doc, nil
 }
 
 // upgradePreflight is the Release tab's pre-flight (ADR-0065 phase 1;
