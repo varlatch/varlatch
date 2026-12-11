@@ -157,6 +157,8 @@ func readSecretLines(stderr io.Writer, prompts ...string) ([][]byte, bool, error
 						_ = quiet()
 					}
 				default:
+					// A half-typed secret goes no further: not to the shell.
+					_ = flushInput(fd)
 					restore()
 					fmt.Fprintln(stderr)
 					wipe()

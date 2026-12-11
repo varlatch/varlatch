@@ -14,6 +14,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
@@ -120,6 +121,7 @@ func TestAdminVerifyRemoteAskOnATerminal(t *testing.T) {
 			if _, err := master.Write([]byte("typed-secret-half")); err != nil {
 				t.Fatal(err)
 			}
+			typed(t, master, tty)
 			c.interrupt(t, master, cmd)
 			status, _, shown := finish(t, cmd, out, mu)
 			if status != c.status {
@@ -133,6 +135,34 @@ func TestAdminVerifyRemoteAskOnATerminal(t *testing.T) {
 			}
 			restored(t, master, before)
 		})
+	}
+}
+
+// typed waits until the terminal has taken all that was written to master:
+// the kernel hands it over later, and what comes after echo is back on is
+// echoed. It stops the terminal's output (Ctrl-S), which shows once the
+// terminal comes to it, then starts it again (Ctrl-Q).
+func typed(t *testing.T, master, tty *os.File) {
+	t.Helper()
+	for _, c := range []struct {
+		key      byte
+		writable bool
+	}{{19, false}, {17, true}} {
+		if _, err := master.Write([]byte{c.key}); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+			fds := []unix.PollFd{{Fd: int32(tty.Fd()), Events: unix.POLLOUT}}
+			if _, err := unix.Poll(fds, 0); err != nil && err != unix.EINTR {
+				t.Fatal(err)
+			}
+			if (fds[0].Revents&unix.POLLOUT != 0) == c.writable {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the terminal did not take key %d", c.key)
+			}
+		}
 	}
 }
 
