@@ -5,15 +5,18 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.64.0 (2026-12-11)
 
 Optional hosted services: backups off your server, replication between
 backups, and a watcher that tells you when your server goes quiet. All three
 are off until you turn them on, and nothing new is sent before then. The
-hosted service is not open for sign-up yet.
+hosted service is not open for sign-up yet. The database schema stays at 20,
+and going back to 0.63.1 stays possible.
 
 ### Upgrading
 
+- An installation in managed mode can upgrade from the Release tab or with
+  `varlatch upgrade --remote`.
 - **Check your backup destinations file.** A file that names a destination,
   or any setting of one, twice is now refused. It used to load, and the last
   one won. Remove the duplicate before you upgrade.
@@ -44,7 +47,8 @@ hosted service is not open for sign-up yet.
   See [The offline watcher](docs/operations/watcher.md).
 - All three also work in a [managed
   container](docs/operations/hosted-backup.md#set-up-in-a-container), with its
-  configuration and keys still mounted read-only.
+  configuration and keys still mounted read-only. Redeploy the
+  container once on this release's image before you set one up.
 - The dashboard shows replication and the watcher once they are set up.
 
 ### API and SDK
