@@ -1662,8 +1662,9 @@ jobs:
             exit 1
           fi
           echo "$RESULTS"
-          if echo "$RESULTS" | grep -qE '"(failure|cancelled)"'; then
-            echo "::error::A Go job failed or was cancelled."
+          # Only these two pass: a job no runner took is "abandoned".
+          if ! jq -e 'length > 0 and all(. == "success" or . == "skipped")' <<<"$RESULTS" >/dev/null; then
+            echo "::error::A Go job did not pass."
             exit 1
           fi
 
