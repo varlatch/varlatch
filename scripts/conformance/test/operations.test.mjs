@@ -234,6 +234,8 @@ test("expect/go-binary.json lacks every operation but the ones the Go server has
     "getInstallationUpgradeRequest", "requestInstallationUpgrade", "cancelInstallationUpgradeRequest",
     // ADR-0076 L4/L5: second approval of an irreversible container upgrade and offline upload.
     "confirmInstallationUpgradeRequest", "uploadInstallationUpgradeRequest",
+    // Check now: the release check varlatchd runs in managed mode, asked for.
+    "checkInstallationRelease",
     // ADR-0068: per-project caller permissions, which only the Go server has.
     "myProjectPermissions",
     // Moving an app in: the plan, the handover, Undo and discarding, which
