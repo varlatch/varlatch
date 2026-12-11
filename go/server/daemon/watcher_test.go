@@ -197,7 +197,12 @@ func TestWatcherPairAndUnpairWhileRunning(t *testing.T) {
 	if svc.count() == 0 {
 		t.Fatal("no beat after pairing")
 	}
+	// varlatchd records the beat's answer after the service sent it.
 	st, shown := watcherStatus(t, in.conf)
+	for st.LastAccepted == "" && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		st, shown = watcherStatus(t, in.conf)
+	}
 	if !st.Enabled || !st.Ready || st.LastAccepted == "" || st.Monitoring != "watching" || !st.Watched || st.Coverage != watcher.CoverageWatched {
 		t.Fatalf("status %+v", st)
 	}

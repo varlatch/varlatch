@@ -255,6 +255,9 @@ func (s *Service) verifyHosted(ctx context.Context, name, archiveID string, cred
 		budget.used = fi.Size()
 	}
 	v, _, err := s.verifyIn(ctx, archiveID, downloaded, bek, work, &backup.KeyCache{}, true, budget, nil)
+	if errors.Is(err, context.Canceled) {
+		return out, fmt.Errorf("the check of the hosted copy of %s was cancelled: %w", archiveID, err)
+	}
 	if err != nil {
 		return out, err
 	}
