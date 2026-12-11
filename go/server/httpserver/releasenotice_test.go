@@ -5,14 +5,21 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/release"
+	"github.com/varlatch/varlatch/go/lib/storage"
+	"github.com/varlatch/varlatch/go/server/auth"
+	"github.com/varlatch/varlatch/go/server/db/query"
 	"github.com/varlatch/varlatch/go/server/upgradecheck"
+	"github.com/varlatch/varlatch/go/server/upgraderequests"
 )
 
 // GET /v1/installation/release reads the host's release check
@@ -127,5 +134,59 @@ func TestInstallationReleasePreflight(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &bare)
 	if _, has := bare["preflight"]; has || len(bare) != 5 {
 		t.Errorf("without the host: %v", bare)
+	}
+}
+
+// POST /v1/installation/release/check (installation.release-check): only
+// where varlatchd checks itself, only for a person who is an Installation
+// Admin; it answers the release as just recorded.
+func TestCheckInstallationRelease(t *testing.T) {
+	const path = "/v1/installation/release/check"
+	list := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"tag_name":"v0.52.0","published_at":"2026-12-07T12:00:00Z"}]`))
+	}))
+	defer list.Close()
+	dir, managed := t.TempDir(), false
+	checker := &upgraderequests.ReleaseChecker{DataDir: dir, Running: "0.51.0", ListClient: list.Client(), ListURL: list.URL, Enabled: func() bool { return managed }}
+	checker.Open()
+	s, _, _, _, ta := newTestServerAuth(t, func(o *Options) { o.ReleaseCheckDir, o.Version, o.ReleaseChecker = dir, "0.51.0", checker })
+	var member, machine string
+	if err := ta.store.Write(context.Background(), func(tx *storage.Tx) error {
+		if err := query.New(tx).InsertHumanIdentity(context.Background(), query.InsertHumanIdentityParams{ID: "idn_nonadmin", Name: "Member", CreatedAt: 1}); err != nil {
+			return err
+		}
+		person, err := auth.IssueCredential(context.Background(), tx, 1, auth.Issue{IdentityID: "idn_nonadmin", Kind: auth.KindCLI})
+		if err != nil {
+			return err
+		}
+		service, err := auth.IssueCredential(context.Background(), tx, 1, auth.Issue{IdentityID: "idn_parity", Kind: auth.KindService})
+		member, machine = person.Token, service.Token
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	post := func(token string) *httptest.ResponseRecorder {
+		return do(s, "POST", path, "", map[string]string{"Authorization": "Bearer " + token})
+	}
+	if w := post(ta.tokens["valid"]); w.Code != 404 || slices.Contains(metaCapabilities(t, s), "installation.release-check") {
+		t.Fatalf("in pinned mode: %d %s", w.Code, w.Body.String())
+	}
+	managed = true
+	if !slices.Contains(metaCapabilities(t, s), "installation.release-check") {
+		t.Fatal("installation.release-check is not listed")
+	}
+	for who, token := range map[string]string{"a member": member, "a machine": machine, "an agent's run": ta.tokens["agent-run"]} {
+		if w := post(token); w.Code != 403 {
+			t.Errorf("%s: %d %s", who, w.Code, w.Body.String())
+		}
+	}
+	if c, err := release.ReadReleaseCheck(dir); err != nil || c != nil {
+		t.Fatalf("a refused request checked: %+v, %v", c, err)
+	}
+	for _, token := range []string{ta.tokens["valid"], ta.tokens["browser"]} {
+		w := post(token)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"newer":true`) || !strings.Contains(w.Body.String(), `"version":"0.52.0"`) || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
 	}
 }

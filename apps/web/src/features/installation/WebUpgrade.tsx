@@ -350,6 +350,11 @@ export function UpgradeProgress({
           );
         })}
       </ol>
+      {managed && state.launcherPhase === "verified" && !over && state.request?.kind !== "rollback" && !state.request?.withoutOffsiteBackup && (
+        <p className="text-[13px] text-muted" data-testid="web-upgrade-backup-time">
+          Varlatch keeps working while it backs up, which can take up to 10 minutes.
+        </p>
+      )}
       {managed && state.state === "awaiting-approval" && state.request && (
         <Callout tone="warn" icon={<TriangleAlert size={16} />} title="Second passkey approval required" data-testid="web-upgrade-second-approval">
           <div className="space-y-2">

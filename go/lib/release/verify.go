@@ -21,6 +21,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 
@@ -90,6 +92,28 @@ func NewVerifier(trusted root.TrustedMaterial) (*Verifier, error) {
 // and any failure to refresh is an error: there is no stale fallback.
 func LiveTrustedRoot(ctx context.Context, cacheDir string) (*root.TrustedRoot, error) {
 	return liveTrustedRoot(ctx, cacheDir, "", http.DefaultClient)
+}
+
+// UserTrustCache is the user's cache directory for Sigstore's trusted root,
+// or "" (nothing kept on disk) when it cannot be written: the container
+// image has a read-only root filesystem, and a check there must not fail
+// for want of a cache.
+func UserTrustCache() string {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Join(base, "varlatch", "sigstore")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return ""
+	}
+	probe, err := os.CreateTemp(dir, ".probe-")
+	if err != nil {
+		return ""
+	}
+	_ = probe.Close()
+	_ = os.Remove(probe.Name())
+	return dir
 }
 
 // LiveTrustedRootWith is LiveTrustedRoot through client (varlatchd's

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { CircleArrowUp } from "lucide-react";
 import type { InstallationRelease } from "@varlatch/protocol";
+import { VarlatchApiError } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { useCapability } from "../projects/hooks";
 import { cn } from "../../components/ui";
@@ -11,6 +12,15 @@ import { Popover } from "../../components/Popover";
 
 /** Where a newer-release dot leads (ADR-0049). */
 export const RELEASE_TAB_PATH = "/installation/settings?tab=release";
+
+/**
+ * Whether a read failed because nothing answered: no connection, or a
+ * proxy's error while Varlatch restarts. Any answer of Varlatch's own (a
+ * refusal) is not that.
+ */
+export function unanswered(err: unknown): boolean {
+  return err instanceof VarlatchApiError ? [502, 503, 504].includes(err.status) : err instanceof TypeError;
+}
 
 /**
  * The host's last release check, for Installation Admins. `admin` gates the
@@ -25,7 +35,7 @@ export function useInstallationRelease(admin: boolean) {
     queryFn: () => api.getInstallationRelease(),
     enabled: admin && supported,
     retry: false,
-    refetchInterval: 5 * 60_000,
+    refetchInterval: (q) => (unanswered(q.state.error) ? 5_000 : 5 * 60_000),
   });
 }
 

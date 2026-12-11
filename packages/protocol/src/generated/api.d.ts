@@ -61,6 +61,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/installation/release/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Installation Admin only, look for a newer release now
+         * @description Runs the daily release check now (a launcher-managed container, where varlatchd runs it) and answers the release as GET /installation/release does. A check that found no answer is in lastAttempt.failed. One check runs at a time (STATE_CHANGED with details.reason checking). A person signed in to the dashboard or the CLI only. Requires capability `installation.release-check`.
+         */
+        post: operations["checkInstallationRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/installation/upgrade-request": {
         parameters: {
             query?: never;
@@ -6088,6 +6108,37 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The running version and the last recorded check, or nulls when none was recorded */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallationRelease"];
+                };
+            };
+            /** @description Installation Admin authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    checkInstallationRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The running version and the check just recorded */
             200: {
                 headers: {
                     [name: string]: unknown;

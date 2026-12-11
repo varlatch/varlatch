@@ -820,6 +820,7 @@ func serve(opts Options, h *hooks) int {
 	// Available() stays false until the launcher confirms managed mode with a
 	// usable record over the private channel.
 	var upgradeRequests *upgraderequests.Service
+	var releaseChecker *upgraderequests.ReleaseChecker
 	if !keyenv.InImage() {
 		upgradeRequests = &upgraderequests.Service{
 			DataDir: cfg.DataDir, ConfigDir: configDir, Version: buildinfo.Version, Writer: writer, Approvals: approvals,
@@ -841,30 +842,31 @@ func serve(opts Options, h *hooks) int {
 			TUFSource:          tufSrc,
 			Announce:           hub.Announce, Now: time.Now, Log: log,
 		}
-		// Daily release check inside varlatchd in managed mode (ADR-0076 Decision 11).
+		// The release check inside varlatchd in managed mode (ADR-0076
+		// Decision 11): daily, and when an Installation Admin asks for it.
 		// Waits for startOpen and exits immediately if not in managed mode.
+		checker := &upgraderequests.ReleaseChecker{
+			DataDir:          cfg.DataDir,
+			Running:          buildinfo.Version,
+			AllowPrereleases: os.Getenv("VARLATCH_RELEASES_PRERELEASE") == "1",
+			Source:           relSrc,
+			ListClient:       policy.Client(outbound.GitHub),
+			UserAgent:        "varlatchd/" + buildinfo.Version,
+			Trusted: func(ctx context.Context) (root.TrustedMaterial, error) {
+				return release.LiveTrustedRootWith(ctx, filepath.Join(cfg.DataDir, "sigstore"), policy.Client(outbound.GitHub))
+			},
+			AllowUnsigned: func() bool {
+				st := lstate.Status()
+				return st != nil && st.Unsigned && !st.Signed
+			},
+			Enabled: lstate.Managed,
+			Now:     time.Now,
+			Log:     log,
+		}
+		releaseChecker = checker
 		checkDone := make(chan struct{})
 		go func() {
 			defer close(checkDone)
-			listURL := ""
-			checker := &upgraderequests.ReleaseChecker{
-				DataDir:          cfg.DataDir,
-				Running:          buildinfo.Version,
-				AllowPrereleases: os.Getenv("VARLATCH_RELEASES_PRERELEASE") == "1",
-				Source:           relSrc,
-				ListClient:       policy.Client(outbound.GitHub),
-				UserAgent:        "varlatchd/" + buildinfo.Version,
-				Trusted: func(ctx context.Context) (root.TrustedMaterial, error) {
-					return release.LiveTrustedRootWith(ctx, filepath.Join(cfg.DataDir, "sigstore"), policy.Client(outbound.GitHub))
-				},
-				AllowUnsigned: func() bool {
-					st := lstate.Status()
-					return st != nil && st.Unsigned && !st.Signed
-				},
-				Enabled: lstate.Managed,
-				Now:     time.Now,
-				Log:     log,
-			}
 			// Wait for open first so unsigned-dev check uses authoritative channel state.
 			select {
 			case <-startOpen:
@@ -875,9 +877,9 @@ func serve(opts Options, h *hooks) int {
 				return
 			}
 			if checker.AllowUnsigned() {
-				listURL = strings.TrimSpace(os.Getenv("VARLATCH_DEV_RELEASES_API_URL"))
+				checker.ListURL = strings.TrimSpace(os.Getenv("VARLATCH_DEV_RELEASES_API_URL"))
 			}
-			checker.ListURL = listURL
+			checker.Open()
 			openNow := make(chan struct{})
 			close(openNow)
 			checker.RunLoop(ctx, upgraderequests.DailyCheckInterval, 15*time.Second, openNow, admission.EnterWork)
@@ -893,6 +895,7 @@ func serve(opts Options, h *hooks) int {
 		ReleaseCheckDir: cfg.DataDir,
 		UpgradeHost:     upgradeHost(env, configDir),
 		UpgradeRequests: upgradeRequests,
+		ReleaseChecker:  releaseChecker,
 		PublicURL:       cfg.PublicURL,
 		Sync:            cfg.Sync,
 		AuditExportOff:  !cfg.AuditExport,

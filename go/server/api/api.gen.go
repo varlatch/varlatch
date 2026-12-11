@@ -10880,6 +10880,9 @@ type ServerInterface interface {
 	// GetInstallationRelease Installation Admin only, the host's last look for a newer release
 	// (GET /installation/release)
 	GetInstallationRelease(w http.ResponseWriter, r *http.Request)
+	// CheckInstallationRelease Installation Admin only, look for a newer release now
+	// (POST /installation/release/check)
+	CheckInstallationRelease(w http.ResponseWriter, r *http.Request)
 	// GetRemoteRenewalSettings Installation Admin only, the remote renewal settings
 	// (GET /installation/remote-renewal)
 	GetRemoteRenewalSettings(w http.ResponseWriter, r *http.Request)
@@ -12148,6 +12151,20 @@ func (siw *ServerInterfaceWrapper) GetInstallationRelease(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetInstallationRelease(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckInstallationRelease operation middleware
+func (siw *ServerInterfaceWrapper) CheckInstallationRelease(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckInstallationRelease(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -20720,6 +20737,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/backups", wrapper.GetInstallationBackups)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/listeners", wrapper.GetInstallationListeners)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/release", wrapper.GetInstallationRelease)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/release/check", wrapper.CheckInstallationRelease)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/upgrade-request", wrapper.GetInstallationUpgradeRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-request", wrapper.RequestInstallationUpgrade)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-request/upload", wrapper.UploadInstallationUpgradeRequest)
@@ -22244,6 +22262,75 @@ type GetInstallationReleasedefaultJSONResponse struct {
 }
 
 func (response GetInstallationReleasedefaultJSONResponse) VisitGetInstallationReleaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckInstallationReleaseRequestObject struct {
+}
+
+type CheckInstallationReleaseResponseObject interface {
+	VisitCheckInstallationReleaseResponse(w http.ResponseWriter) error
+}
+
+type CheckInstallationRelease200JSONResponse InstallationRelease
+
+func (response CheckInstallationRelease200JSONResponse) VisitCheckInstallationReleaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckInstallationRelease403JSONResponse ApiError
+
+func (response CheckInstallationRelease403JSONResponse) VisitCheckInstallationReleaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckInstallationRelease429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response CheckInstallationRelease429JSONResponse) VisitCheckInstallationReleaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckInstallationReleasedefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response CheckInstallationReleasedefaultJSONResponse) VisitCheckInstallationReleaseResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -34584,6 +34671,9 @@ type StrictServerInterface interface {
 	// GetInstallationRelease Installation Admin only, the host's last look for a newer release
 	// (GET /installation/release)
 	GetInstallationRelease(ctx context.Context, request GetInstallationReleaseRequestObject) (GetInstallationReleaseResponseObject, error)
+	// CheckInstallationRelease Installation Admin only, look for a newer release now
+	// (POST /installation/release/check)
+	CheckInstallationRelease(ctx context.Context, request CheckInstallationReleaseRequestObject) (CheckInstallationReleaseResponseObject, error)
 	// GetRemoteRenewalSettings Installation Admin only, the remote renewal settings
 	// (GET /installation/remote-renewal)
 	GetRemoteRenewalSettings(ctx context.Context, request GetRemoteRenewalSettingsRequestObject) (GetRemoteRenewalSettingsResponseObject, error)
@@ -35806,6 +35896,30 @@ func (sh *strictHandler) GetInstallationRelease(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetInstallationReleaseResponseObject); ok {
 		if err := validResponse.VisitGetInstallationReleaseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CheckInstallationRelease operation middleware
+func (sh *strictHandler) CheckInstallationRelease(w http.ResponseWriter, r *http.Request) {
+	var request CheckInstallationReleaseRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CheckInstallationRelease(ctx, request.(CheckInstallationReleaseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckInstallationRelease")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckInstallationReleaseResponseObject); ok {
+		if err := validResponse.VisitCheckInstallationReleaseResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -949,6 +949,7 @@ func TestHealthDeadlinesPerPhaseWithInjectedClock(t *testing.T) {
 		failAt  time.Duration
 		always1 bool
 	}{
+		{PhaseVerified, defaultBackupTimeout + defaultAdminStepTimeout, 15*time.Minute + 1*time.Second, false},
 		{PhaseStopping, 29 * time.Second, 31 * time.Second, false},
 		{PhaseStopped, 14*time.Minute + 59*time.Second, 15*time.Minute + 1*time.Second, false},
 		{PhaseSwapIntent, 14 * time.Minute, 15*time.Minute + 2*time.Second, false},

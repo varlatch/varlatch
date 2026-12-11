@@ -5,12 +5,16 @@ package upgraderequests
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/release"
+	"github.com/varlatch/varlatch/go/server/domainerr"
 	"github.com/varlatch/varlatch/go/server/outbound"
 )
 
@@ -101,4 +105,86 @@ func TestReleaseCheckerManagedPinnedAndOutboundRefusal(t *testing.T) {
 			t.Fatalf("expected unreachable failure recorded, got %+v err=%v", rc, err)
 		}
 	})
+}
+
+// CheckNow is the daily check on request: only in managed mode and once
+// varlatchd is open, one at a time, finished even when the browser that
+// asked goes away (an abandoned look must not be recorded as a failure).
+func TestCheckNow(t *testing.T) {
+	reached, proceed := make(chan struct{}, 1), make(chan struct{})
+	listSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached <- struct{}{}
+		<-proceed
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"tag_name": "v0.60.0", "published_at": "2026-12-07T12:00:00Z"}})
+	}))
+	defer listSrv.Close()
+	dataDir, managed := t.TempDir(), true
+	checker := &ReleaseChecker{
+		DataDir:       dataDir,
+		Running:       "0.59.0",
+		Source:        mapReleaseSource{files: makeFakeReleaseFiles(t, "0.60.0", "0.59.0", 10, 10, 10, true, "amd64", true)},
+		ListClient:    listSrv.Client(),
+		ListURL:       listSrv.URL,
+		AllowUnsigned: func() bool { return true },
+		Enabled:       func() bool { return managed },
+	}
+	var de *domainerr.Error
+	if err := checker.CheckNow(context.Background()); !errors.As(err, &de) || de.Code != "RESOURCE_NOT_FOUND" {
+		t.Fatalf("before varlatchd is open: %v", err)
+	}
+	checker.Open()
+	managed = false
+	if err := checker.CheckNow(context.Background()); !errors.As(err, &de) || de.Code != "RESOURCE_NOT_FOUND" {
+		t.Fatalf("in pinned mode: %v", err)
+	}
+	managed = true
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- checker.CheckNow(ctx) }()
+	<-reached
+	if err := checker.CheckNow(context.Background()); !errors.As(err, &de) || de.Code != "STATE_CHANGED" {
+		t.Fatalf("while one runs: %v", err)
+	}
+	cancel()
+	close(proceed)
+	if err := <-done; err != nil {
+		t.Fatalf("a check whose caller went away: %v", err)
+	}
+	rc, err := release.ReadReleaseCheck(dataDir)
+	if err != nil || rc == nil || rc.LastAttempt.Failed != nil || rc.LastSuccess.Latest.Version != "0.60.0" {
+		t.Fatalf("release-check.json = %+v, err=%v", rc, err)
+	}
+	rt, err := release.ReadReleaseTarget(dataDir)
+	if err != nil || rt == nil || rt.Verified == nil {
+		t.Fatalf("release-target.json = %+v, err=%v", rt, err)
+	}
+
+	// A look that finds no answer is in the record, not an error.
+	listSrv.Close()
+	if err := checker.CheckNow(context.Background()); err != nil {
+		t.Fatalf("GitHub unreachable: %v", err)
+	}
+	if rc, err = release.ReadReleaseCheck(dataDir); err != nil || rc.LastAttempt.Failed == nil || *rc.LastAttempt.Failed != "unreachable" {
+		t.Fatalf("release-check.json = %+v, err=%v", rc, err)
+	}
+}
+
+// Beside a launcher that gave phase verified 2 minutes (before 0.64.0), a
+// pre-flight backup of a few minutes is not "the launcher did not answer".
+func TestPreFlightBackupIsNotNoAnswer(t *testing.T) {
+	now := time.Date(2026, 12, 11, 6, 45, 0, 0, time.UTC)
+	op := &launcherchan.OperationStatus{RequestID: "upr_" + strings.Repeat("a", 26), Phase: "verified", Overrun: true}
+	s := &Service{DataDir: t.TempDir(), ContainerMode: true, Now: func() time.Time { return now },
+		LauncherStatus: func() *launcherchan.Status { return &launcherchan.Status{Mode: "managed", Operation: op} }}
+	for _, c := range []struct {
+		phase string
+		age   time.Duration
+		want  bool
+	}{{"verified", 5 * time.Minute, false}, {"verified", 16 * time.Minute, true}, {"held", 3 * time.Minute, true}} {
+		op.Phase, op.PhaseStartedAt = c.phase, now.Add(-c.age).Format(time.RFC3339)
+		if st, _ := s.readContainer(); st.NoAnswer != c.want {
+			t.Errorf("%s for %s: noAnswer %v, want %v", c.phase, c.age, st.NoAnswer, c.want)
+		}
+	}
 }

@@ -14,12 +14,15 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/root"
 
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/upgraderequest"
+	"github.com/varlatch/varlatch/go/server/domainerr"
 	"github.com/varlatch/varlatch/go/server/outbound"
 )
 
@@ -52,6 +55,11 @@ type ReleaseChecker struct {
 	Enabled          func() bool
 	Now              func() time.Time
 	Log              *slog.Logger
+
+	// checking is held by the check under way, the daily one or CheckNow's.
+	checking sync.Mutex
+	// open is true once ListURL is settled: CheckNow refuses before.
+	open atomic.Bool
 }
 
 func (c *ReleaseChecker) now() time.Time {
@@ -118,9 +126,52 @@ type githubReleaseEntry struct {
 
 var linkNextPattern = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 
-// CheckOnce queries the release list, records release-check.json, and when a
-// newer release is found verifies and records release-target.json.
+// errNotRecorded marks a check whose finding could not be written.
+var errNotRecorded = errors.New("recording release-check.json")
+
+// CheckNowTimeout bounds a check an Installation Admin asks for.
+const CheckNowTimeout = 45 * time.Second
+
+// Open lets CheckNow run; the fields are not changed after it.
+func (c *ReleaseChecker) Open() { c.open.Store(true) }
+
+// Available is whether CheckNow runs a check: in container managed mode,
+// once varlatchd is open. A host's own check stays the host's (ADR-0049).
+func (c *ReleaseChecker) Available() bool {
+	return c.open.Load() && (c.Enabled == nil || c.Enabled())
+}
+
+// CheckNow is the daily check, run now because an Installation Admin asked.
+// One check runs at a time. A look that found no answer is not an error:
+// the record says why, as it does for the daily check.
+func (c *ReleaseChecker) CheckNow(ctx context.Context) error {
+	if !c.Available() {
+		return domainerr.NotFound("Release check")
+	}
+	if !c.checking.TryLock() {
+		return stateChanged("checking", "A release check is already running: wait a moment")
+	}
+	defer c.checking.Unlock()
+	// Not the request's context: a browser that goes away must not leave a
+	// failed check on record.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), CheckNowTimeout)
+	defer cancel()
+	if err := c.checkOnce(ctx); errors.Is(err, errNotRecorded) {
+		return err
+	}
+	return nil
+}
+
+// CheckOnce is one check, after any under way has ended.
 func (c *ReleaseChecker) CheckOnce(ctx context.Context) error {
+	c.checking.Lock()
+	defer c.checking.Unlock()
+	return c.checkOnce(ctx)
+}
+
+// checkOnce queries the release list, records release-check.json, and when a
+// newer release is found verifies and records release-target.json.
+func (c *ReleaseChecker) checkOnce(ctx context.Context) error {
 	if c.Enabled != nil && !c.Enabled() {
 		return nil
 	}
@@ -131,8 +182,8 @@ func (c *ReleaseChecker) CheckOnce(ctx context.Context) error {
 		if _, rerr := release.RecordReleaseCheck(c.DataDir, release.CheckOutcome{
 			Repo:   release.Repository,
 			Failed: failClass,
-		}, now); rerr != nil && c.Log != nil {
-			c.Log.Warn("could not write failed release-check.json", "error", rerr)
+		}, now); rerr != nil {
+			return fmt.Errorf("%w: %w (the check itself: %w)", errNotRecorded, rerr, listErr)
 		}
 		return listErr
 	}
@@ -148,7 +199,7 @@ func (c *ReleaseChecker) CheckOnce(ctx context.Context) error {
 		Latest:     &release.Latest{Version: latest, PublishedAt: pubPtr},
 		ReleaseSet: true,
 	}, now); err != nil {
-		return fmt.Errorf("recording release-check.json: %w", err)
+		return fmt.Errorf("%w: %w", errNotRecorded, err)
 	}
 
 	if cmp, ok := release.CompareVersions(latest, c.Running); ok && cmp > 0 {

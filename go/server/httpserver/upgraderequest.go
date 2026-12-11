@@ -49,6 +49,13 @@ func (o *operations) upgradeRoute(ctx context.Context) error {
 	return installationAdmin(ctx)
 }
 
+// upgradePerson is whether p is a person, on a dashboard session or a CLI
+// credential.
+func upgradePerson(p *auth.Principal) bool {
+	isDashboard := p.Credential.Kind == auth.KindBrowser && p.Credential.AuthSessionID != nil
+	return p.Identity.Kind == "human" && (isDashboard || p.Credential.Kind == auth.KindCLI)
+}
+
 // GetInstallationUpgradeRequest is GET /v1/installation/upgrade-request.
 func (o *operations) GetInstallationUpgradeRequest(ctx context.Context, _ api.GetInstallationUpgradeRequestRequestObject) (api.GetInstallationUpgradeRequestResponseObject, error) {
 	if err := o.upgradeRoute(ctx); err != nil {
@@ -77,9 +84,7 @@ func (o *operations) RequestInstallationUpgrade(ctx context.Context, req api.Req
 			return nil, err
 		}
 	} else {
-		isDashboard := p.Identity.Kind == "human" && p.Credential.Kind == auth.KindBrowser && p.Credential.AuthSessionID != nil
-		isCLI := p.Identity.Kind == "human" && p.Credential.Kind == auth.KindCLI
-		if !isDashboard && !isCLI {
+		if !upgradePerson(p) {
 			return nil, domainerr.New("PERMISSION_DENIED", containerUpgradeOwnerRefusal)
 		}
 	}
@@ -128,9 +133,7 @@ func (o *operations) UploadInstallationUpgradeRequest(ctx context.Context, req a
 		return nil, domainerr.NotFound("Upgrade request")
 	}
 	p := principalOf(ctx)
-	isDashboard := p.Identity.Kind == "human" && p.Credential.Kind == auth.KindBrowser && p.Credential.AuthSessionID != nil
-	isCLI := p.Identity.Kind == "human" && p.Credential.Kind == auth.KindCLI
-	if !isDashboard && !isCLI {
+	if !upgradePerson(p) {
 		return nil, domainerr.New("PERMISSION_DENIED", containerUpgradeOwnerRefusal)
 	}
 	approvalID, err := approvalHeader(req.Params.VarlatchApproval)

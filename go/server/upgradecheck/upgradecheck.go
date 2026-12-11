@@ -563,11 +563,14 @@ func targetFailureText(f string) string {
 func checkLine(in Input, newer string, target *release.Target) Line {
 	l := Line{ID: LineReleaseCheck, Title: "The host's release check ran in the last 36 hours and verified " + newer}
 	again := "Run it again: " + command(in.Host.Deployment, "varlatch upgrade --check")
+	if in.Host.IsManagedContainer() {
+		again = "Run it again: use Check now above, or run " + command(Image, "varlatch upgrade --check")
+	}
 	schedule := "Schedule it on the host: install the release check's timer and service units, or its cron line, from Upgrading (Scheduling the release check), then run " +
 		command(in.Host.Deployment, "varlatch upgrade --check") + " once"
 	if in.Host.Deployment == Image {
 		if in.Host.IsManagedContainer() {
-			schedule = "In managed mode varlatchd runs the release check daily; to run it immediately, run " + command(Image, "varlatch upgrade --check")
+			schedule = "In managed mode varlatchd runs the release check daily; to run it now, use Check now above, or run " + command(Image, "varlatch upgrade --check")
 		} else {
 			schedule = "Schedule " + command(Image, "varlatch upgrade --check") + " on the Docker host (a timer or a cron line, Upgrading: Scheduling the release check), then run it once"
 		}

@@ -12,6 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+
+	"runtime"
 	"strings"
 	"testing"
 
@@ -229,5 +232,38 @@ func TestLiveTrustedRoot(t *testing.T) {
 	}
 	if _, err := v.VerifySums("0.21.0", read(t, "testdata/v0.21.0/SHA256SUMS"), read(t, "testdata/v0.21.0/SHA256SUMS.sigstore.json")); err != nil {
 		t.Fatal(fmt.Errorf("live: %w", err))
+	}
+}
+
+// The container image's home is read-only: a check there keeps no cache
+// instead of failing.
+func TestUserTrustCache(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("XDG_CACHE_HOME names the cache directory on Linux")
+	}
+	base := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", base)
+	dir := filepath.Join(base, "varlatch", "sigstore")
+	if got := UserTrustCache(); got != dir {
+		t.Fatalf("a writable cache directory: %q, want %q", got, dir)
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Fatalf("left behind: %v, %v", left, err)
+	}
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		if got := UserTrustCache(); got != "" {
+			t.Fatalf("a cache directory that cannot be written: %q", got)
+		}
+	}
+	file := filepath.Join(base, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CACHE_HOME", file) // nothing can be made under it
+	if got := UserTrustCache(); got != "" {
+		t.Fatalf("a cache directory that cannot be made: %q", got)
 	}
 }

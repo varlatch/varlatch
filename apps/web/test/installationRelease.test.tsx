@@ -13,7 +13,11 @@ import type { InstallationRelease } from "@varlatch/protocol";
  * Installation Admins ask for it.
  */
 
-const fake = vi.hoisted(() => ({ api: {} as Record<string, (...args: never[]) => unknown> }));
+const fake = vi.hoisted(() => ({
+  api: {} as Record<string, (...args: never[]) => unknown>,
+  capabilities: ["installation.release"],
+  client: undefined as QueryClient | undefined,
+}));
 vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const g = globalThis;
@@ -26,6 +30,7 @@ vi.hoisted(() => {
 });
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api }) }));
 
+import { VarlatchApiError } from "@varlatch/sdk";
 import { checkLines, imageByDigest, lastFailure, releaseSummary, rollbackSentence, upgradeGuide } from "../src/features/installation/releaseStatus";
 import { ReleaseReport } from "../src/features/installation/ReleaseTab";
 import { useInstallationRelease } from "../src/features/installation/releaseNotice";
@@ -277,14 +282,16 @@ describe("who asks", () => {
 });
 
 describe("the Installation page's Release tab", () => {
-  async function page(backups: () => Promise<unknown>) {
-    const getInstallationRelease = vi.fn(async () => release());
+  afterEach(() => void (fake.capabilities = ["installation.release"]));
+  async function page(backups: () => Promise<unknown>, read: () => Promise<InstallationRelease> = async () => release()) {
+    const getInstallationRelease = vi.fn(read);
     fake.api = {
-      meta: async () => ({ apiMajor: 1, serverVersion: "0.18.1", capabilities: ["installation.release"] }),
+      ...fake.api,
+      meta: async () => ({ apiMajor: 1, serverVersion: "0.18.1", capabilities: fake.capabilities }),
       getInstallationBackups: backups,
       getInstallationRelease,
     };
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = (fake.client = new QueryClient({ defaultOptions: { queries: { retry: false } } }));
     await act(async () => {
       root = create(
         <QueryClientProvider client={client}>
@@ -311,5 +318,53 @@ describe("the Installation page's Release tab", () => {
   it("asks once that read succeeded, and shows the release", async () => {
     expect(await page(async () => ({ archives: [], warnings: [] }))).toHaveBeenCalledOnce();
     expect(one("release-summary")).toContain("0.19.0 is available");
+  });
+
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+  };
+
+  it("checks now on a server that can, and shows what it found", async () => {
+    await page(async () => ({ archives: [], warnings: [] }));
+    expect(all("release-check-now")).toHaveLength(0);
+    await act(async () => root?.unmount());
+    fake.capabilities = ["installation.release", "installation.release-check"];
+    await page(async () => ({ archives: [], warnings: [] }), async () => release({ newer: false }));
+    expect(one("release-summary")).toContain("Not checked recently");
+    fake.api.checkInstallationRelease = async () => release();
+    await act(async () => all("release-check-now")[0]!.props.onClick());
+    await settle();
+    expect(one("release-summary")).toContain("0.19.0 is available");
+    fake.api.checkInstallationRelease = async () => Promise.reject(new Error("a check is already running"));
+    await act(async () => all("release-check-now")[0]!.props.onClick());
+    await settle();
+    expect(one("release-check-error")).toContain("a check is already running");
+    expect(one("release-summary")).toContain("0.19.0 is available");
+  });
+
+  it("says Varlatch is not answering when a proxy answers for it", async () => {
+    const proxy = () => Promise.reject(new VarlatchApiError(503, { code: "HTTP_503", message: "HTTP 503" } as never));
+    await page(async () => ({ archives: [], warnings: [] }), proxy);
+    expect(one("release-not-answering")).toContain("It may be restarting");
+    expect(all("release-error")).toHaveLength(0);
+  });
+
+  it("keeps a running upgrade's progress while Varlatch restarts", async () => {
+    fake.capabilities = ["installation.release", "installation.upgrade"];
+    fake.api.getUpgradeRequest = async () => ({
+      request: { id: "upr_" + "a".repeat(26), from: "0.18.1", version: "0.19.0", requestedBy: "idn_a", requestedAt: ago(0), expiresAt: ago(-600_000) },
+      state: "restarting", reason: null, journalId: null, updatedAt: new Date().toISOString(), noAnswer: false, unreadable: [],
+    });
+    let down = false;
+    await page(async () => ({ archives: [], warnings: [] }), async () => {
+      if (down) throw new TypeError("Failed to fetch");
+      return preflighted();
+    });
+    expect(all("web-upgrade-progress")).toHaveLength(1);
+    down = true;
+    await act(async () => void (await fake.client!.refetchQueries({ queryKey: ["installation-release"] })));
+    await settle();
+    expect(one("release-not-answering")).toContain("during the upgrade to 0.19.0");
+    expect(all("web-upgrade-progress")).toHaveLength(1);
   });
 });
