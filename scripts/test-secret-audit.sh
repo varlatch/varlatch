@@ -5,7 +5,7 @@ set -euo pipefail
 
 audit=$(cd "$(dirname "$0")" && pwd)/secret-audit.sh
 tmp=$(mktemp -d)
-trap 'rm -r "$tmp"' EXIT
+trap 'rm -rf "$tmp"' EXIT
 # Do not inherit the caller's index, signing preferences or commit hooks.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 export RUNNER_TEMP="$tmp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
