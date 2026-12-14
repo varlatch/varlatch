@@ -38,8 +38,10 @@ what you observed in the PR. Never use an operator's installation or data.
 
 - Update a focused topic page in `docs/` or beside the affected package.
   Stop appending PR summaries to `go/README.md`. Search that history as needed.
-- Batch user-facing notes in `CHANGELOG.md` at release time. Per-PR entries
-  cause merge conflicts. Keep implementation details in the PR.
+- Add user-visible notes under `Unreleased` in `CHANGELOG.md` on the PR. Any
+  intentional breaking `/v1` change must touch `CHANGELOG.md` or the `openapi`
+  CI job fails. Keep internal-only refactors and implementation details in the
+  PR description rather than `CHANGELOG.md`.
 - Keep one orchestrator thread per milestone. At a milestone boundary or
   roughly 400 to 600 items, update `STATE.md` with open work and links,
   launch the next thread with `t3_thread_launch`, then settle the old one

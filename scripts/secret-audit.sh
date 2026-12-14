@@ -36,7 +36,10 @@ scan "$main" "$main_blob" "$main"
 refs=$(git for-each-ref --format='%(refname)' refs/remotes/origin refs/tags)
 while IFS= read -r ref; do
   [[ "$ref" != "$main" && "$ref" != refs/remotes/origin/HEAD ]] || continue
-  blob=$(config_blob "$ref")
+  if ! blob=$(config_blob "$ref"); then
+    failed+=("$ref")
+    continue
+  fi
   range=$ref
   if [[ -n "$blob" && "$blob" == "$main_blob" ]]; then
     if git merge-base --is-ancestor "$ref" "$main"; then
