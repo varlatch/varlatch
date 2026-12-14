@@ -63,6 +63,7 @@ func credentialOf(t *testing.T, s *Server, token string) string {
 // new bearer from its cookie. The revoking browser stays signed in, and
 // revoking an older bearer of its own session does not end it.
 func TestRevokingABrowserCredentialEndsItsSession(t *testing.T) {
+	t.Parallel()
 	s, ta := browserServer(t, browserOrigin)
 	mine := newBrowser(t, s, browserOrigin)
 	_, key := enrollWithKey(t, mine, ta)
@@ -111,6 +112,7 @@ func TestRevokingABrowserCredentialEndsItsSession(t *testing.T) {
 // one of its expired bearers ends that session too, so "Sign out everywhere
 // else" reaches a browser idle for more than 15 minutes.
 func TestRevokingAnExpiredBrowserCredentialEndsItsSession(t *testing.T) {
+	t.Parallel()
 	s, ta := browserServer(t, browserOrigin)
 	mine := newBrowser(t, s, browserOrigin)
 	_, key := enrollWithKey(t, mine, ta)
@@ -137,6 +139,7 @@ func TestRevokingAnExpiredBrowserCredentialEndsItsSession(t *testing.T) {
 // bearer of that session with it ends the session, as it would from any
 // other credential. Revoking the hand-off credential leaves the session.
 func TestACLICallerRevokingABrowserCredentialEndsItsSession(t *testing.T) {
+	t.Parallel()
 	s, ta := browserServer(t, browserOrigin)
 	mine := newBrowser(t, s, browserOrigin)
 	_, key := enrollWithKey(t, mine, ta)
@@ -170,6 +173,7 @@ func TestACLICallerRevokingABrowserCredentialEndsItsSession(t *testing.T) {
 // revoked once (the session-end trigger's credential.revoked). CLI
 // credentials, the hand-off's included, stay. A CLI caller is refused.
 func TestSignOutOtherSessions(t *testing.T) {
+	t.Parallel()
 	s, ta := browserServer(t, browserOrigin)
 	mine := newBrowser(t, s, browserOrigin)
 	_, key := enrollWithKey(t, mine, ta)
@@ -224,6 +228,7 @@ func TestSignOutOtherSessions(t *testing.T) {
 // writer serializes them). Its bearer and session ended with that commit,
 // so it signs out nobody: the first browser stays signed in.
 func TestSignOutOthersByABrowserSignedOutMeanwhile(t *testing.T) {
+	t.Parallel()
 	s, ta := browserServer(t, browserOrigin)
 	a := newBrowser(t, s, browserOrigin)
 	_, key := enrollWithKey(t, a, ta)

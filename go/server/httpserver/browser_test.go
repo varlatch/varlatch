@@ -99,6 +99,7 @@ func decodeInto(t *testing.T, w *httptest.ResponseRecorder, v any) {
 // Every POST under /auth is refused without the installation's origin or
 // without the CSRF token matching the cookie, before its body is read.
 func TestBrowserCSRFAndOrigin(t *testing.T) {
+	t.Parallel()
 	s, _ := browserServer(t, browserOrigin)
 	b := newBrowser(t, s, browserOrigin)
 	token := b.csrf()
@@ -139,6 +140,7 @@ func TestBrowserCSRFAndOrigin(t *testing.T) {
 // __Host- prefix; on plain http (a local installation) neither. The
 // session cookie is HttpOnly, the CSRF cookie readable by the page.
 func TestBrowserCookieAttributes(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		public, prefix string
 		secure         bool
@@ -212,6 +214,7 @@ func enrollOver(t *testing.T, b *testBrowser, ta *testAuth) string {
 // hand-off exchange, sign-out revoking the bearer and keeping the CLI
 // credential.
 func TestBrowserRoundTrip(t *testing.T) {
+	t.Parallel()
 	s, ta := browserServer(t, browserOrigin)
 	b := newBrowser(t, s, browserOrigin)
 	identity := enrollOver(t, b, ta)
@@ -263,6 +266,7 @@ func TestBrowserRoundTrip(t *testing.T) {
 // A sign-in's challenge belongs to the browser that asked for it: another
 // browser's assertion over it is refused, and the challenge is spent.
 func TestBrowserChallengeBoundToBrowser(t *testing.T) {
+	t.Parallel()
 	s, ta := browserServer(t, browserOrigin)
 	b := newBrowser(t, s, browserOrigin)
 	enrollOver(t, b, ta)
@@ -285,6 +289,7 @@ func TestBrowserChallengeBoundToBrowser(t *testing.T) {
 
 // The enrollment page and its script.
 func TestEnrollPage(t *testing.T) {
+	t.Parallel()
 	s, _ := browserServer(t, browserOrigin)
 	page := do(s, "GET", "/enroll", "", nil)
 	if page.Code != 200 || page.Header().Get("Content-Type") != "text/html; charset=UTF-8" || !strings.Contains(page.Body.String(), `<script src="/enroll.js"></script>`) {
@@ -304,6 +309,7 @@ func TestEnrollPage(t *testing.T) {
 // null); without one, STEP_UP_REQUIRED (403) with the approval; its
 // person's polls too close together answer SLOW_DOWN (429, Retry-After).
 func TestPasskeyRemovalStepUpOverHTTP(t *testing.T) {
+	t.Parallel()
 	s, ta := browserServer(t, browserOrigin)
 	b := newBrowser(t, s, browserOrigin)
 	identity := enrollOver(t, b, ta)

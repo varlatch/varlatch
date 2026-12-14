@@ -91,6 +91,7 @@ func TestParityNginxPaths(t *testing.T) {
 // (httptest.NewRequest reads the request line): Path, RawPath and RawQuery
 // are what a client's request gives.
 func TestParityRoutes(t *testing.T) {
+	t.Parallel()
 	index, _ := webFS.ReadFile("index.html")
 	for _, c := range loadParity(t).Routes {
 		// A fresh installation per case, as the TypeScript side has: a
@@ -206,6 +207,7 @@ func TestNoGoNotFoundText(t *testing.T) {
 // X-Forwarded-For in several lines: every line counts, joined as Node
 // joins them, and read from the right through trusted proxies.
 func TestParityForwardedForLines(t *testing.T) {
+	t.Parallel()
 	for _, c := range loadParity(t).ForwardedFor {
 		trusted := c.Trusted
 		s, _, _, logBuf := newTestServer(t, func(o *Options) { o.TrustedProxies = func(a string) bool { return slices.Contains(trusted, a) } })

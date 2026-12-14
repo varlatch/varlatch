@@ -146,6 +146,7 @@ func status(t *testing.T, url string) int {
 // that fails once it began to change the directory stays isolated across a
 // restart until running it again completes it.
 func TestBackupRestoreEndToEnd(t *testing.T) {
+	t.Parallel()
 	in, bek, fixture := backupInstall(t, t.TempDir(), 8)
 	r := startWith(t, in, &hooks{backups: slowBackups})
 	base := "http://" + r.addr
@@ -529,6 +530,7 @@ func TestKillDuringBackup(t *testing.T) {
 			fmt.Println("ready", a.String())
 		}}, &hooks{backups: stalledIn(os.Getenv("G7_BACKUP_PHASE"))}))
 	}
+	t.Parallel()
 	for _, phase := range []string{"snapshot", "sealing"} {
 		t.Run(phase, func(t *testing.T) { killDuringBackup(t, phase) })
 	}

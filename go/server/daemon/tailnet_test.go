@@ -124,6 +124,7 @@ func tailnetAuditOf(t *testing.T, r *running, bearer, slug string) (string, stri
 // Context (other-tailnet) until `admin tailnet repin --yes` takes the
 // observed suffix.
 func TestTailnetListener(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	control := startTestControl(t)
@@ -398,6 +399,7 @@ func varlatchdAddr(t *testing.T, ctx context.Context, peer *tsnet.Server) string
 // reads its own device; another origin, another name in the handshake or
 // another Host are refused; the ordinary listener names the endpoint.
 func TestBrowserEndpoint(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	control := startTestControl(t)
