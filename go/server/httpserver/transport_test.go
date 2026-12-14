@@ -64,6 +64,7 @@ func rawRequest(t *testing.T, addr, method, target, framing string, size int) in
 // adapter): GET, HEAD and TRACE bodies are ignored, every other method's
 // body is limited, chunked or not.
 func TestParityTransportBodies(t *testing.T) {
+	t.Parallel()
 	var table struct {
 		TransportBodies []struct {
 			Method, Target, Framing string

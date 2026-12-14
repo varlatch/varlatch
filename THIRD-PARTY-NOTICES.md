@@ -85,7 +85,7 @@ what the bundler includes.
 | asn1js | 3.0.10 | BSD-3-Clause | dashboard |
 | better-auth | 1.7.7 | MIT | dashboard |
 | better-call | 1.4.0 | MIT | dashboard |
-| convex | 1.45.0 | Apache-2.0 | dashboard |
+| convex | 1.48.0 | Apache-2.0 | dashboard |
 | cookie | 1.1.1 | MIT | dashboard |
 | defu | 6.1.7 | MIT | dashboard |
 | esbuild | 0.27.0 | MIT | dashboard |
@@ -1048,7 +1048,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-### convex@1.45.0
+### convex@1.48.0
 
 ````text
 Apache License

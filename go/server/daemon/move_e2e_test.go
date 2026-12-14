@@ -315,6 +315,7 @@ func TestPublicHTTPSMoveAgainstPebble(t *testing.T) {
 // after the restart. A move to the tailnet ingress is refused before
 // anything changes.
 func TestMoveKeepsTheTailnetNode(t *testing.T) {
+	t.Parallel()
 	bin := moveBinaries(t)
 	control := startTestControl(t)
 	keyDir := t.TempDir()
