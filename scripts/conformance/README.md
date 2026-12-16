@@ -1,23 +1,24 @@
 # Conformance harness
 
-The end-to-end suites, run against a chosen server (a **target**) with a
-chosen CLI, each check reporting under a stable ID. It is how the Go server
-(ADR-0059) is shown to behave as the TypeScript one does, and it is what
-`scripts/ci-e2e.sh` runs in CI today:
+The harness runs end-to-end suites against a server (a **target**) and a
+CLI. Each check reports under a stable ID. To compare the Go server with
+the signed TypeScript release, run the same suites against each target.
+
+For a local Compose run, `scripts/ci-e2e.sh` selects the signed 0.22.0
+server and CLI and forwards extra arguments to the runner.
 
 ```sh
 pnpm build
-scripts/ci-e2e.sh                     # = node scripts/conformance/run.mjs --target ts-source --cli source
+scripts/ci-e2e.sh
 scripts/ci-e2e.sh --report out.json   # also write the report as JSON
-scripts/ci-e2e.sh --suite values      # one suite (plus the setup it needs); a partial report
-scripts/ci-e2e.sh --shard 2/3         # the second of three shards (CI runs all three in parallel)
-node scripts/conformance/run.mjs --target ts-source --cli 0.22.0   # a released CLI, verified first
-node scripts/conformance/run.mjs --target ts-release:0.22.0 --cli source   # a signed release, verified, pulled by digest
+scripts/ci-e2e.sh --suite values      # one suite plus its setup
+scripts/ci-e2e.sh --shard 2/3         # the second of three shards
+node scripts/conformance/run.mjs --target ts-release:0.22.0 --cli 0.21.0
 ```
 
-A run is as heavy as the old `ci-e2e.sh`: a Compose stack built from source
-and a headless Chromium. Check `free -g` first, and do not run it next to
-`pnpm verify` or another stack.
+The release run starts a disposable Compose stack and headless Chromium.
+Check `free -g` first and avoid running it alongside `pnpm verify` or
+another stack.
 
 ## Pieces
 
@@ -28,7 +29,6 @@ and a headless Chromium. Check `free -g` first, and do not run it next to
 | `expect/` | Expected failures and declared gaps (`lacks`), one file per target: `expect/<target name>.json`. |
 | `expect-check.mjs` | CI's check that a pull request adds no expected failure and no gap without the `conformance-regression` label. |
 | `lacks-probe.mjs` | Asks the target about each operation it declares it lacks (the stale-`lacks` probe). |
-| `source-images.mjs` | Builds the `ts-source` images once, for several runs to share (the weekly matrix). |
 | `clients.json` | The released CLIs a run can select, pinned by version, release commit and hash, and the pinned cosign that verifies them. |
 | `clients.mjs` | Downloads and verifies a pinned CLI; bundles `packages/sdk` for the sdk suite. |
 | `client-go.json` | The CLI features the Go CLI (`--cli go:<path>`) does not have yet, each with the slice that builds it: their checks report client-lacks (`lib/client-lacks.mjs`). |
@@ -36,15 +36,14 @@ and a headless Chromium. Check `free -g` first, and do not run it next to
 | `shard.mjs`, `shard-weights.json` | `--shard <k>/<n>`: which suites each shard runs, balanced by each suite's measured seconds. |
 | `suite-kit.mjs` | What a suite imports: the result reporter, the CLI under test, target operations. |
 | `target-op.mjs` | One target operation, run by a suite as a subprocess. |
-| `targets/` | Target adapters (`ts-source`, `ts-release`, `go-binary`, `go-container`; the first two share `compose-stack.mjs`, and `go-container` is `go-binary` with varlatchd in the single-container image, run with `--read-only` and no tmpfs, with go-binary's capabilities and expectations), the registry, and each target's optional capabilities as data (`capabilities.json`). |
+| `targets/` | The target registry, adapters and optional capabilities (`capabilities.json`). `ts-release` uses `compose-stack.mjs`. `go-container` runs the single-container image read-only without tmpfs and uses the capabilities and expectations of `go-binary`. |
 | `suites/` | Suites that were inline shell in the old `ci-e2e.sh` (reconcile, doctor, Convex down, CLI download, server logs), the client suites (the CLI's compatibility core, `varlatch mcp`, and the sdk smoke), G11's checks on the Go server's server-sent events (`realtime-events`), and the suites where the e2e suites cover nothing (Security Controls over the API, audit webhook delivery, the audit export, Sync Target delivery). |
 | `lib/` | The runner's pure logic: result lines, inventory rules, operations and declared gaps, the request-log check, the client pins, release verification, expected failures, gate mode. |
 | `test/` | Unit tests: `pnpm test:conformance`. |
 
-The runner and everything in this directory are Apache-2.0. The suites under
-`apps/web/scripts/` and `services/varlatchd/scripts/` stay AGPL-3.0-or-later
-in their own paths; the runner only starts them as processes and never
-imports them.
+The runner and everything in this directory are Apache-2.0. The suites
+under `apps/web/scripts/` stay AGPL-3.0-or-later. The runner starts them as
+processes and never imports them.
 
 ## Results
 
@@ -158,7 +157,7 @@ split; the limit is never raised.
 
 `--shard <k>/<n>` runs one of n parts of the plan against a server of its
 own, so each part has the whole request window and the parts can run in
-parallel (CI's `e2e` and `go-binary` jobs run three). `shard.mjs` assigns
+parallel (the `go-binary` job runs three). `shard.mjs` assigns
 every suite of the plan to exactly one shard, greedily, heaviest first, by
 the seconds in `shard-weights.json` (measured from CI logs without the
 request-budget waits; a suite not listed weighs 60 s), and keeps the plan's
@@ -220,26 +219,12 @@ in `CONFORMANCE_TARGET_STATE`, which `target-op.mjs` reads.
 
 ### Targets
 
-- `ts-source`: the TypeScript stack built from this checkout, as a
-  disposable Compose project. It has every capability. With
-  `CONFORMANCE_SOURCE_IMAGES=<tag>` it uses images `source-images.mjs <tag>`
-  built earlier instead of building. It refuses them, and the run fails
-  before anything starts, unless their label names the checkout's own
-  commit (`git rev-parse HEAD`) and the checkout is exactly that commit: a
-  changed tracked file or an untracked file that git does not ignore would
-  be in a build from this checkout but is not in the images.
-  `source-images.mjs` refuses such a checkout too, so the label is true.
-  The run fails rather than building instead, since the variable says the
-  images come from elsewhere; unset it to build from the checkout.
-- `ts-release:<version>`: a released TypeScript stack, from the release's
-  own compose bundle (`varlatch-compose-<version>.tar.gz`) with every image
-  pulled by the digest `varlatch-release.json` pins. Nothing is built. The
-  bundle's Compose file is the canonical one with each `build:` replaced by
-  its digest-pinned image, so the stack is laid out as `ts-source`'s is:
-  the same services, the admin CLI inside the varlatchd image
-  (`node dist/cli.js admin`), the same ports and environment, the same
-  bootstrap and seed. It has every capability, through the same operations
-  (`targets/compose-stack.mjs`). The suites are this checkout's.
+- `ts-release:<version>` runs the signed TypeScript release in a disposable
+  Compose project. The runner downloads `varlatch-compose-<version>.tar.gz`
+  and pulls every image by the digest in `varlatch-release.json`. The
+  bundle supplies the Compose file and the varlatchd image supplies the
+  admin CLI (`node dist/cli.js admin`). The suites and the target
+  operations in `targets/compose-stack.mjs` come from this checkout.
 - `go-binary:<path>`: the Go `varlatchd` at `<path>`, run as a process
   (`targets/go-binary.mjs`). `up` makes a fresh installation in a new
   temporary directory: the data directory, a random Root KEK (mode 0600),
@@ -307,7 +292,7 @@ digest in the signed manifest; they have no signature of their own.
 }
 ```
 
-Entries are keyed by target (`ts-source`, `ts-release:<version>`,
+Entries are keyed by target (`ts-release:<version>`,
 `go-binary` whatever its path), then by client (`source`, a version
 `clients.json` pins, or `*` for every CLI), then by check ID. In a run:
 
@@ -472,7 +457,7 @@ checks that every Go test and go.yml step such a reason names exists.
 judged:
 
 ```sh
-node scripts/conformance/run.mjs --target go-binary:<path> --cli source \
+node scripts/conformance/run.mjs --target go-binary:<path> --cli go:<cli-path> \
   --gate [--candidate <commit>] [--walkthrough docs/evidence/<walkthrough record> [--walkthrough-commit <commit>]] \
   [--recent-cli-report <report.json>]
 ```
@@ -496,11 +481,10 @@ Besides passing as an ordinary run, a gate run must have:
   missing walkthrough evidence alongside any open entries. The report
   records its path and hash;
 - every suite (no `--suite`);
-- the target's record of what it ran (`implementation` in the report):
-  for `ts-source` the commit, whether the tree was exactly that commit, and
-  the image IDs the stack ran; for `ts-release` the version, the hashes of
-  the signed `SHA256SUMS` and each asset, each image digest and the image
-  IDs; for `go-binary` the binary's sha256 (not its path);
+- the target's record of what it ran (`implementation` in the report).
+  For `ts-release` this includes the version, hashes of the signed
+  `SHA256SUMS` and each asset, image digests and image IDs. For `go-binary`
+  it includes the binary's sha256.
 - a CLI recent enough that nothing reports `PREDATES-CLI`, or, for a run
   with an older CLI (G2), `--recent-cli-report` naming the report of a run
   with a CLI that predates nothing. That report is judged again from
@@ -511,9 +495,6 @@ Besides passing as an ordinary run, a gate run must have:
   no expected failure, a CLI that predates no feature of the current
   inventory, the same walkthrough evidence, and the gate's replacement
   rules.
-
-Image IDs match only for runs that ran the same images: the cells of one
-matrix run, which share the prebuilt images, not two separate builds.
 
 Gate evidence comes from CI: the reports of one workflow run, downloaded
 from that run's artifacts (`gh run download <run id>`), with the run named
@@ -538,30 +519,29 @@ shows this on the inventory as it stands.
 (`gh workflow run conformance.yml --ref <branch>`), on GitHub-hosted
 runners with only the read-only job token:
 
-| | CLI `source` | CLI `0.21.0` | CLI `0.22.0` | CLI `0.22.4` | CLI `0.23.0` | CLI `go` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `ts-source` | ✓ | ✓ | ✓ | | | ✓ |
-| `ts-release:0.22.0` | ✓ | ✓ | ✓ | | | ✓ |
-| `go-binary` | ✓ | | | ✓ | ✓ | |
+| | CLI `0.21.0` | CLI `0.22.0` | CLI `0.22.4` | CLI `0.23.0` | CLI `go` |
+| --- | --- | --- | --- | --- | --- |
+| `ts-release:0.22.0` | ✓ | ✓ | | | ✓ |
+| `go-binary` | | | ✓ | ✓ | |
 
-The `images` job builds the source images once (`source-images.mjs`) and
-passes them to the `ts-source` cells as an artifact. The `go-binary` cells
-build the dashboard and `varlatchd` from the checkout; the `0.22.4` and
-`0.23.0` cells cover ADR-0059 gate G2 (the last two TypeScript CLI releases
-against the Go server). Any future CLI entry marked `pending` in
+The `go-binary` cells build the dashboard and `varlatchd` from the checkout.
+The `0.22.4` and `0.23.0` cells cover ADR-0059 gate G2 (the last two
+TypeScript CLI releases against the Go server). Any future CLI entry marked `pending` in
 `clients.json` (without `commit` or `sha256`) is skipped in `cells` with a
 notice and activates automatically once its commit and hash are pinned. Each
 cell is its own job, with its own stack (or server) on its own free ports, at
 most three at a time and 60 minutes each, and uploads its
 `conformance-report.json` (`conformance-report-<target>-cli-<cli>`, tokens
-masked as in the logs). `go.yml` also runs the `go-binary` target with the
-source CLI and the Go CLI on every pull request that changes `go/` or the
-harness's `go-binary` pieces, in three shards ([Shards](#shards)), as
-`ci.yml`'s `e2e` job runs `ts-source`.
+masked as in the logs). The Go workflow also runs `go-binary` with the Go
+CLI in three [shards](#shards) on relevant pull requests.
+
+No cell uses `--cli source`: this checkout no longer builds the TypeScript
+CLI, so that choice works only with a bundle put at
+`apps/cli/dist/varlatch.cjs` by hand.
 
 ## Clients
 
-`--cli` chooses the CLI under test: `source` (built from this checkout),
+`--cli` chooses the CLI under test: `source` (a local TypeScript CLI bundle),
 `go:<path>` (the Go CLI, ADR-0059 step 5, a native binary built from this
 checkout: `cd go && go build -o <path> ./cmd/varlatch`), or a
 released TypeScript CLI pinned in `clients.json` by version, release commit

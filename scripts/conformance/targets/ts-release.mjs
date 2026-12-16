@@ -3,10 +3,8 @@
  * Target `ts-release:<version>`: a released TypeScript stack, from the
  * release's own compose bundle (varlatch-compose-<version>.tar.gz) with every
  * image pulled by the digest varlatch-release.json pins. Nothing is built
- * from source. Every operation is the shared Compose stack's
- * (compose-stack.mjs): the bundle's Compose file is the canonical one with
- * `build:` replaced by digest-pinned images, so the admin CLI inside the
- * varlatchd image, the ports and the environment are the same as ts-source's.
+ * from source. compose-stack.mjs runs the target operations against the
+ * bundle's disposable Compose project.
  *
  * Before anything runs, the release is verified as
  * docs/operations/verify-release.md says, failing closed:

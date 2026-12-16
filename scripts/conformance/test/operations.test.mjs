@@ -141,8 +141,8 @@ test("lacks entries: a known operation (never the seed itself), a reason and the
   assert.match(problems, /seed is never listed/);
   assert.match(problems, /whoami must be \{ "reason"/);
   assert.match(problems, /getMeta must be \{ "reason"/);
-  const file = { schema: 1, expected: {}, lacks: { "ts-source": { whoami: { reason: "r", step: "s" } } } };
-  assert.match(validateExpectations(file, { targetName: "go-binary", inventory, cliVersions: [], openapi }).join("\n"), /ts-source is not a go-binary target/);
+  const file = { schema: 1, expected: {}, lacks: { "ts-release:0.22.0": { whoami: { reason: "r", step: "s" } } } };
+  assert.match(validateExpectations(file, { targetName: "go-binary", inventory, cliVersions: [], openapi }).join("\n"), /ts-release:0\.22\.0 is not a go-binary target/);
 });
 
 test("expect/go-binary.json lacks every operation but the ones the Go server has, each with a step of ADR-0059 step 4", () => {

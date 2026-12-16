@@ -6,7 +6,7 @@
  *   {
  *     "schema": 1,
  *     "expected": {
- *       "<target key>": {                       ts-source, ts-release:<version>, go-binary
+ *       "<target key>": {                       ts-release:<version>, go-binary
  *         "<client>": {                         source, a pinned CLI version, or * for every CLI
  *           "<check id>": { "reason": "<why it fails>", "removedBy": "<the step that removes it>" }
  *         }

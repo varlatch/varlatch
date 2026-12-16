@@ -277,6 +277,11 @@ function run(mode, cliVersion = "", cli = "source", extra = ["--suite", "stub"],
   return { status: r.status, out: r.stdout + r.stderr, report: parsed };
 }
 
+test("a target that takes no argument refuses one", async () => {
+  const { loadTarget } = await import(join(root, "scripts/conformance/targets/index.mjs"));
+  await assert.rejects(loadTarget("stub:x"), /target stub takes no argument/);
+});
+
 const outcomeOf = (report, id) => report.checks.find((c) => c.id === id)?.outcome;
 
 test("the runner: a skipped group's checks report nothing, and the run passes", () => {
@@ -560,9 +565,9 @@ test("the runner: the end-of-suite nonce is never in the environment, even for a
 // clients and the target, never after the run.
 test("a gate run reads the checkout's commit before it starts", () => {
   const source = readFileSync(join(repoRoot, "scripts/conformance/run.mjs"), "utf8");
-  const reads = source.split("checkoutCommit(REPO_ROOT)").length - 1;
-  assert.equal(reads, 1, "checkoutCommit(REPO_ROOT) is read once");
-  const read = source.indexOf("checkoutCommit(REPO_ROOT)");
+  const reads = source.split("headCommit(REPO_ROOT)").length - 1;
+  assert.equal(reads, 1, "headCommit(REPO_ROOT) is read once");
+  const read = source.indexOf("headCommit(REPO_ROOT)");
   const starts = source.indexOf('mkdtempSync(join(tmpdir(), "conformance-run-"))');
   assert.ok(starts > 0 && read < starts, "the commit is read before the run's scratch directory is made");
   assert.match(source, /commit: gateCommit,/);

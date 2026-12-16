@@ -12,7 +12,7 @@ import { redactTokens } from "../redact-tokens.mjs"; // public CI logs: mask Var
  *        [--gate [--walkthrough <docs/evidence/file> [--walkthrough-commit <commit>]] [--candidate <commit>]
  *        [--recent-cli-report <file.json>]]
  *
- *   --target   the server under test (targets/index.mjs): ts-source,
+ *   --target   the server under test (targets/index.mjs):
  *              ts-release:<version> (a signed release, verified and pulled
  *              by digest), go-binary:<path> (the Go varlatchd at <path>),
  *              go-container:<image> (the Go varlatchd in the image <image>)
@@ -76,7 +76,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildSdk, loadClients, resolveCli, sha256 } from "./clients.mjs";
 import { applyExpectations, expectationsFor, lacksFor, validateExpectations } from "./lib/expect.mjs";
 import { judgeGate, readWalkthrough } from "./lib/gate.mjs";
-import { EvidenceRefused, readWalkthroughAt } from "./lib/gate-evidence.mjs";
+import { EvidenceRefused, headCommit, readWalkthroughAt } from "./lib/gate-evidence.mjs";
 import { evaluate, TARGET_SPECIFIC, validateInventory } from "./lib/inventory.mjs";
 import { clientLackingChecks, loadClientLacks, validateClientLacks, withoutLacking } from "./lib/client-lacks.mjs";
 import { lackingChecks, NOT_IMPLEMENTED_YET, openapiOperations, operationProblems, setupLacks, skippedGroupProblems } from "./lib/operations.mjs";
@@ -87,7 +87,6 @@ import { NOT_BUILT } from "./suite-kit.mjs";
 import { PLAN } from "./plan.mjs";
 import { loadWeights, parseShard, shardSuites } from "./shard.mjs";
 import { loadTarget } from "./targets/index.mjs";
-import { checkoutCommit } from "./targets/ts-source.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
@@ -97,7 +96,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function usage(message) {
   console.error(
-    `${message}\nUsage: run.mjs --target ts-source|ts-release:<version>|go-binary:<path>|go-container:<image> --cli source|<version>|go:<path> [--handover-cli source|<version>] [--report <file.json>] [--suite <name>]... [--shard <k>/<n>]` +
+    `${message}\nUsage: run.mjs --target ts-release:<version>|go-binary:<path>|go-container:<image> --cli source|<version>|go:<path> [--handover-cli source|<version>] [--report <file.json>] [--suite <name>]... [--shard <k>/<n>]` +
       " [--gate [--walkthrough <docs/evidence/file> [--walkthrough-commit <commit>]] [--candidate <commit>] [--recent-cli-report <file.json>]]",
   );
   process.exit(64);
@@ -250,7 +249,7 @@ async function main() {
   // candidate, which is the checkout's commit when the run starts, before
   // anything is built from it, not whatever it holds an hour later, and
   // never the commit the evidence was read from.
-  const gateCommit = options.gate ? checkoutCommit(REPO_ROOT) : null;
+  const gateCommit = options.gate ? headCommit(REPO_ROOT) : null;
   if (options.candidate !== undefined && options.candidate !== gateCommit) usage(`--candidate ${options.candidate}: the checkout is at ${gateCommit}`);
   let walkthrough = null;
   if (options.walkthroughCommit !== undefined) {

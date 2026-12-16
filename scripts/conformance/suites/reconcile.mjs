@@ -13,13 +13,7 @@ import { reporter, tryTargetOp } from "../suite-kit.mjs";
 const { check, error, finish } = reporter({ detailOnFailure: true });
 const compose = (...args) => tryTargetOp("ts-stack", ["compose", ...args]);
 
-// `up --build` skips profiled services, and `run` reuses a cached image, so
-// rebuild explicitly or a newly added Convex function ships stale source.
-const built = compose("--profile", "deploy", "build", "convex-deploy");
-if (built.status !== 0) {
-  error(`building convex-deploy failed: ${built.stderr.trim().slice(-500)}`);
-  finish();
-}
+// The verified release bundle already supplies the deploy image by digest.
 const first = compose("--profile", "deploy", "run", "--rm", "convex-deploy");
 console.log(first.stdout.trimEnd());
 if (first.status !== 0) {
