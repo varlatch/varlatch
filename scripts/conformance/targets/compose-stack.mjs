@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * The TypeScript stack as a disposable Compose project: what the
- * `ts-source` and `ts-release` targets share. They differ only in where the
- * Compose files and images come from (this checkout, built; or a verified
- * release bundle, pulled by digest); every operation of the target contract
- * is the same, and runs `docker compose` against the project.
+ * The verified TypeScript release runs as a disposable Compose project.
+ * Each operation uses the bundle's Compose files and digest-pinned images.
  *
  * The state an operation needs is the JSON `up` returns:
- *   target        the target's specification (`ts-source`, `ts-release:0.22.0`)
+ *   target        the target's specification (`ts-release:0.22.0`)
  *   root          the directory `down` removes
  *   dir           the Compose project directory (.env, secrets/, the files)
  *   composeFiles  the Compose files, relative to `dir`, in order

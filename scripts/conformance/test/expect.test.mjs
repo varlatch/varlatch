@@ -24,7 +24,7 @@ test("an expectations file: its own target's keys, known clients and checks, a r
   const ok = file({ "ts-release:0.22.0": { "*": { "values.grid-masks-secret": entry() }, "0.21.0": { "dashboard.csp-strict": entry() } } });
   assert.deepEqual(validateExpectations(ok, { targetName: "ts-release", inventory, cliVersions }), []);
   const problems = (expected, targetName = "ts-release") => validateExpectations(file(expected), { targetName, inventory, cliVersions }).join("\n");
-  assert.match(problems({ "ts-source": { "*": {} } }), /ts-source is not a ts-release target/);
+  assert.match(problems({ "go-binary": { "*": {} } }), /go-binary is not a ts-release target/);
   assert.match(problems({ "ts-release:0.22.0": { latest: {} } }), /the client must be source, go, \*, or a CLI clients\.json pins/);
   assert.match(problems({ "ts-release:0.22.0": { "0.20.0": {} } }), /the client must be/);
   assert.match(problems({ "ts-release:0.22.0": { source: { "values.no-such-check": entry() } } }), /not in the inventory/);
@@ -35,7 +35,7 @@ test("an expectations file: its own target's keys, known clients and checks, a r
     problems({ "ts-release:0.22.0": { "*": { "values.grid-masks-secret": entry() }, source: { "values.grid-masks-secret": entry() } } }),
     /also expected for every client/,
   );
-  assert.match(validateExpectations({ schema: 2 }, { targetName: "ts-source", inventory, cliVersions }).join(), /schema: expected 1/);
+  assert.match(validateExpectations({ schema: 2 }, { targetName: "go-binary", inventory, cliVersions }).join(), /schema: expected 1/);
   assert.deepEqual(validateExpectations(file({ "go-binary": { "*": { "values.grid-masks-secret": entry() } } }), { targetName: "go-binary", inventory, cliVersions }), []);
 });
 
@@ -47,8 +47,8 @@ test("the entries in force: those of the run's target key, for its client and fo
   assert.deepEqual([...expectationsFor(f, "ts-release:0.22.0", "0.21.0").keys()].sort(), ["a", "b"]);
   assert.deepEqual([...expectationsFor(f, "ts-release:0.22.0", "source").keys()].sort(), ["a", "c"]);
   assert.equal(expectationsFor(f, "ts-release:0.22.0", "source").get("a").client, "*");
-  assert.deepEqual([...expectationsFor(f, "ts-source", "source").keys()], []);
-  assert.deepEqual([...expectationsFor({ schema: 1, expected: {} }, "ts-source", "source").keys()], []);
+  assert.deepEqual([...expectationsFor(f, "go-binary", "source").keys()], []);
+  assert.deepEqual([...expectationsFor({ schema: 1, expected: {} }, "go-binary", "source").keys()], []);
 });
 
 /** A judged run whose failures are all the checks' own FAIL lines. */
@@ -159,7 +159,7 @@ test("merge-base comparison: an added entry, or one moved to another client or t
   assert.deepEqual(addedEntries(base, { "ts-release": file({ "ts-release:0.22.0": { "*": { a: entry("reworded") } } }) }), []);
   assert.deepEqual(addedEntries(base, { "ts-release": file({ "ts-release:0.22.0": { "*": { a: entry(), c: entry() }, source: { b: entry() } } }) }), ["ts-release|ts-release:0.22.0|*|c"]);
   assert.deepEqual(addedEntries(base, { "ts-release": file({ "ts-release:0.22.0": { "*": { a: entry(), b: entry() } } }) }), ["ts-release|ts-release:0.22.0|*|b"]);
-  assert.deepEqual(addedEntries(base, { ...base, "ts-source": file({ "ts-source": { source: { a: entry() } } }) }), ["ts-source|ts-source|source|a"]);
+  assert.deepEqual(addedEntries(base, { ...base, "go-binary": file({ "go-binary": { source: { a: entry() } } }) }), ["go-binary|go-binary|source|a"]);
   assert.deepEqual(addedEntries({}, {}), []);
   assert.equal(entryKeys(base).size, 2);
 });
@@ -174,12 +174,12 @@ test("expect-check.mjs: fails a branch that adds an entry, unless labeled; compa
   const repo = mkdtempSync(join(tmpdir(), "conformance-expect-test-"));
   const script = join(here, "..", "expect-check.mjs");
   const check = (...args) => spawnSync(process.execPath, [script, "--repo", repo, ...args], { encoding: "utf8" });
-  const write = (expected) => writeFileSync(join(repo, "scripts/conformance/expect/ts-source.json"), JSON.stringify(file(expected)));
+  const write = (expected) => writeFileSync(join(repo, "scripts/conformance/expect/go-binary.json"), JSON.stringify(file(expected)));
   try {
     git(repo, "init", "-q", "-b", "main");
     mkdirSync(join(repo, "scripts/conformance/expect"), { recursive: true });
     for (const name of ["inventory.json", "clients.json"]) writeFileSync(join(repo, "scripts/conformance", name), readFileSync(join(here, "..", name)));
-    write({ "ts-source": { "*": { "values.grid-masks-secret": entry() } } });
+    write({ "go-binary": { "*": { "values.grid-masks-secret": entry() } } });
     git(repo, "add", ".");
     git(repo, "commit", "-q", "-m", "base");
     const mergeBase = git(repo, "rev-parse", "HEAD");
@@ -199,11 +199,11 @@ test("expect-check.mjs: fails a branch that adds an entry, unless labeled; compa
 
     // A branch that adds an entry fails, unless labeled.
     git(repo, "checkout", "-q", "-b", "adds", mergeBase);
-    write({ "ts-source": { "*": { "values.grid-masks-secret": entry() }, source: { "dashboard.csp-strict": entry() } } });
+    write({ "go-binary": { "*": { "values.grid-masks-secret": entry() }, source: { "dashboard.csp-strict": entry() } } });
     git(repo, "commit", "-q", "-am", "adds");
     r = check("--base", mainTip, "--head", "HEAD");
     assert.equal(r.status, 1, r.stdout + r.stderr);
-    assert.match(r.stdout, /ADDED {4}ts-source\|ts-source\|source\|dashboard\.csp-strict/);
+    assert.match(r.stdout, /ADDED {4}go-binary\|go-binary\|source\|dashboard\.csp-strict/);
     assert.match(r.stdout, /label the pull request conformance-regression/);
     r = check("--base", mainTip, "--head", "HEAD", "--labeled");
     assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -214,11 +214,11 @@ test("expect-check.mjs: fails a branch that adds an entry, unless labeled; compa
     git(repo, "commit", "-q", "-am", "removes");
     r = check("--base", mainTip, "--head", "HEAD");
     assert.equal(r.status, 0, r.stdout + r.stderr);
-    assert.match(r.stdout, /REMOVED {2}ts-source\|ts-source\|\*\|values\.grid-masks-secret/);
+    assert.match(r.stdout, /REMOVED {2}go-binary\|go-binary\|\*\|values\.grid-masks-secret/);
 
     // An invalid file fails even with the label.
     git(repo, "checkout", "-q", "-b", "invalid", mergeBase);
-    write({ "ts-source": { "*": { "values.no-such-check": entry() } } });
+    write({ "go-binary": { "*": { "values.no-such-check": entry() } } });
     git(repo, "commit", "-q", "-am", "invalid");
     r = check("--base", mainTip, "--head", "HEAD", "--labeled");
     assert.equal(r.status, 1, r.stdout + r.stderr);
@@ -247,7 +247,7 @@ test("expect-check.mjs: fails a branch that adds an entry, unless labeled; compa
     git(repo, "checkout", "-q", "-b", "sneaky", mergeBase);
     mkdirSync(join(repo, "scripts/conformance/lib"), { recursive: true });
     writeFileSync(join(repo, "scripts/conformance/expect-check.mjs"), "process.exit(0);\n");
-    write({ "ts-source": { "*": { "values.grid-masks-secret": entry() }, source: { "dashboard.csp-strict": entry() } } });
+    write({ "go-binary": { "*": { "values.grid-masks-secret": entry() }, source: { "dashboard.csp-strict": entry() } } });
     git(repo, "add", ".");
     git(repo, "commit", "-q", "-m", "sneaky");
     r = check("--base", mainTip, "--head", "HEAD");
@@ -272,7 +272,7 @@ test("expect-check.mjs: deleting or renaming a target's file, the directory, the
       writeFileSync(join(repo, path), readFileSync(join(root, path)));
     }
     mkdirSync(join(repo, "scripts/conformance/expect"));
-    for (const t of ["ts-source", "ts-release"]) writeFileSync(join(repo, `scripts/conformance/expect/${t}.json`), JSON.stringify(file({})));
+    for (const t of ["go-binary", "ts-release"]) writeFileSync(join(repo, `scripts/conformance/expect/${t}.json`), JSON.stringify(file({})));
     git(repo, "add", ".");
     git(repo, "commit", "-q", "-m", "base");
     const base = git(repo, "rev-parse", "HEAD");
@@ -296,7 +296,7 @@ test("expect-check.mjs: deleting or renaming a target's file, the directory, the
     branch("drops-target", () => rmSync(join(repo, "scripts/conformance/expect/ts-release.json")));
     refused(/DELETED +scripts\/conformance\/expect\/ts-release\.json/);
     branch("drops-dir", () => rmSync(join(repo, "scripts/conformance/expect"), { recursive: true }));
-    refused(/DELETED +scripts\/conformance\/expect\/ts-source\.json/);
+    refused(/DELETED +scripts\/conformance\/expect\/go-binary\.json/);
     branch("renames-checker", () => git(repo, "mv", "scripts/conformance/expect-check.mjs", "scripts/conformance/check.mjs"));
     refused(/DELETED +scripts\/conformance\/expect-check\.mjs/);
     branch("drops-import", () => rmSync(join(repo, "scripts/conformance/lib/results.mjs")));
@@ -422,10 +422,10 @@ test("newlyNotApplicable: reclassified, moved and capability-dropped checks, eac
   const id = "cli-core.whoami-names-signed-in-identity";
   const reclassified = structuredClone(inventory);
   reclassified.checks[id] = { ...reclassified.checks[id], kind: "go-server" };
-  assert.deepEqual(newlyNotApplicable(base, { inventory: reclassified, capabilities: caps }), [`ts-release|${id}`, `ts-source|${id}`]);
+  assert.deepEqual(newlyNotApplicable(base, { inventory: reclassified, capabilities: caps }), [`ts-release|${id}`]);
   const moved = structuredClone(inventory);
   moved.checks[id] = { ...moved.checks[id], suite: "realtime-events" };
-  assert.deepEqual(newlyNotApplicable(base, { inventory: moved, capabilities: caps }), [`ts-release|${id}`, `ts-source|${id}`]);
+  assert.deepEqual(newlyNotApplicable(base, { inventory: moved, capabilities: caps }), [`ts-release|${id}`]);
   const needier = structuredClone(inventory);
   needier.suites["cli-core"].needs = ["ts-stack"];
   assert.ok(newlyNotApplicable(base, { inventory: needier, capabilities: caps }).includes(`go-binary|${id}`));
@@ -470,9 +470,8 @@ test("expect-check.mjs: a mandatory check reclassified as go-server needs the la
     git(repo, "commit", "-q", "-am", "reclassify");
     let r = check("--base", base, "--head", "HEAD");
     assert.equal(r.status, 1, r.stdout + r.stderr);
-    assert.match(r.stdout, /NEWLY-N\/A {6}ts-source\|dashboard\.csp-strict/);
     assert.match(r.stdout, /NEWLY-N\/A {6}ts-release\|dashboard\.csp-strict/);
-    assert.match(r.stdout, /makes 2 checks newly not applicable on a target/);
+    assert.match(r.stdout, /makes 1 checks newly not applicable on a target/);
     assert.equal(check("--base", base, "--head", "HEAD", "--labeled").status, 0);
 
     // A target capability taken away counts the same way.

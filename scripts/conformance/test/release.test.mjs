@@ -93,15 +93,15 @@ test("the bundle's Compose file runs only images the manifest pins, by digest, a
   assert.match(composeImageProblems({}, manifest()).join(), /no services/);
 });
 
-test("targets: ts-release needs a version, go-binary a path, ts-source nothing; each has its expectations key", async () => {
+test("targets: ts-release needs a version, go-binary a path, go-container an image; each has its expectations key", async () => {
   const release = await loadTarget("ts-release:0.22.0");
   assert.equal(release.argument, "0.22.0");
   assert.equal(release.expectKey, "ts-release:0.22.0");
-  assert.equal((await loadTarget("ts-source")).expectKey, "ts-source");
+  assert.equal((await loadTarget("go-container:varlatchd:test")).expectKey, "go-binary");
   assert.equal((await loadTarget("go-binary:/opt/varlatchd")).expectKey, "go-binary");
   await assert.rejects(loadTarget("ts-release"), /needs an argument: ts-release:<version>/);
   await assert.rejects(loadTarget("go-binary"), /needs an argument: go-binary:<path>/);
-  await assert.rejects(loadTarget("ts-source:x"), /takes no argument/);
+  await assert.rejects(loadTarget("go-container"), /needs an argument: go-container:<image>/);
   await assert.rejects(loadTarget("constructor"), /unknown target/);
   // A release before signing is refused before anything is created.
   let created = false;
@@ -212,64 +212,4 @@ test("each failed check stops the release before anything runs", async () => {
   const gone = fakeRelease();
   delete gone.files[bundleAsset("9.9.9")];
   await assert.rejects(verifyWith(gone), /answered 404/);
-});
-
-test("ts-source's Compose override: built here, built and labeled once, or prebuilt with nothing left to build", async () => {
-  const { buildOverride, COMMIT_LABEL } = await import("../targets/ts-source.mjs");
-  const built = buildOverride("/repo", { mode: "build" });
-  assert.equal(built.file, "build.json");
-  assert.deepEqual(JSON.parse(built.text).services["convex-deploy"], { build: { context: "/repo" } });
-  const tagged = JSON.parse(buildOverride("/repo", { mode: "tagged", tag: "ci", commit: "c".repeat(40) }).text).services;
-  assert.deepEqual(tagged["varlatch-migrate"], { image: "varlatch-conformance/varlatchd:ci", build: { context: "/repo", labels: { [COMMIT_LABEL]: "c".repeat(40) } } });
-  const prebuilt = buildOverride("/repo", { mode: "prebuilt", tag: "ci" });
-  assert.equal(prebuilt.file, "prebuilt.yml");
-  for (const [service, image] of [["varlatchd", "varlatchd"], ["varlatch-migrate", "varlatchd"], ["varlatch-web", "varlatch-web"], ["convex-deploy", "convex-deploy"]]) {
-    assert.ok(prebuilt.text.includes(`  ${service}:\n    image: "varlatch-conformance/${image}:ci"\n    pull_policy: never\n    build: !reset null\n`), service);
-  }
-  assert.throws(() => buildOverride("/repo", { mode: "prebuilt" }), /needs an image tag/);
-});
-
-test("prebuilt images are refused for a checkout that differs from their commit: build, then edit or add a file", async () => {
-  const { prebuiltProblems, worktreeChanges, checkoutCommit } = await import("../targets/ts-source.mjs");
-  const repo = mkdtempSync(join(tmpdir(), "conformance-prebuilt-test-"));
-  const git = (...args) => {
-    const r = spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: repo, encoding: "utf8" });
-    assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
-  };
-  try {
-    git("init", "-q");
-    mkdirSync(join(repo, "services", "varlatchd", "src"), { recursive: true });
-    writeFileSync(join(repo, "services", "varlatchd", "src", "server.ts"), "export const v = 1;\n");
-    writeFileSync(join(repo, ".gitignore"), "node_modules/\n");
-    git("add", ".");
-    git("commit", "-q", "-m", "built");
-    const commit = checkoutCommit(repo);
-    // The images were built from this commit (as source-images.mjs labels them).
-    const labeled = () => commit;
-    assert.deepEqual(prebuiltProblems({ repoRoot: repo, tag: "ci", commit, inspect: labeled }), []);
-    // An ignored file is not a change.
-    mkdirSync(join(repo, "node_modules"));
-    writeFileSync(join(repo, "node_modules", "x.js"), "");
-    assert.deepEqual(worktreeChanges(repo), []);
-
-    // Edited after the build: a tracked server file.
-    writeFileSync(join(repo, "services", "varlatchd", "src", "server.ts"), "export const v = 2;\n");
-    let problems = prebuiltProblems({ repoRoot: repo, tag: "ci", commit, inspect: labeled }).join();
-    assert.match(problems, new RegExp(`the checkout differs from ${commit} \\(1 changed or untracked files: services/varlatchd/src/server\\.ts\\)`));
-    git("checkout", "--", ".");
-    // A new, untracked file in a nested directory.
-    mkdirSync(join(repo, "apps", "web", "src"), { recursive: true });
-    writeFileSync(join(repo, "apps", "web", "src", "new-page.tsx"), "x");
-    problems = prebuiltProblems({ repoRoot: repo, tag: "ci", commit, inspect: labeled }).join();
-    assert.match(problems, /apps\/web\/src\/new-page\.tsx/);
-    rmSync(join(repo, "apps"), { recursive: true });
-    assert.deepEqual(prebuiltProblems({ repoRoot: repo, tag: "ci", commit, inspect: labeled }), []);
-
-    // Images from another commit, or missing.
-    assert.match(prebuiltProblems({ repoRoot: repo, tag: "ci", commit, inspect: () => "f".repeat(40) }).join(), /was built from f{40}, not/);
-    assert.match(prebuiltProblems({ repoRoot: repo, tag: "ci", commit, inspect: () => null }).join(), /varlatch-conformance\/varlatchd:ci is not loaded/);
-    assert.match(prebuiltProblems({ repoRoot: repo, tag: "ci", commit, inspect: () => "" }).join(), /built from an unlabeled tree/);
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-  }
 });

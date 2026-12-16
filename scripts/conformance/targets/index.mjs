@@ -6,7 +6,6 @@
  * and requestLog, and the operations of the optional capabilities
  * capabilities.json gives it (its only source).
  *
- *   ts-source            the TypeScript stack built from this checkout
  *   ts-release:<x.y.z>   a signed TypeScript release, verified, pulled by digest
  *   go-binary:<path>     the Go varlatchd at <path>, run as a process
  *   go-container:<image> the Go varlatchd in the single-container image
@@ -17,7 +16,6 @@ import { CAPABILITIES } from "../lib/inventory.mjs";
 import { CAPABILITIES_FILE, targetCapabilities } from "./capabilities.mjs";
 
 const TARGETS = {
-  "ts-source": { load: () => import("./ts-source.mjs"), argument: "none" },
   "ts-release": { load: () => import("./ts-release.mjs"), argument: "required" },
   "go-binary": { load: () => import("./go-binary.mjs"), argument: "required" },
   "go-container": { load: () => import("./go-container.mjs"), argument: "required", as: "go-binary" },
@@ -64,7 +62,7 @@ export const TARGET_NAMES = Object.keys(TARGETS);
 export async function loadTarget(spec) {
   const [targetName, argument] = String(spec).split(/:(.*)/s);
   const entry = Object.hasOwn(TARGETS, targetName) ? TARGETS[targetName] : undefined;
-  if (!entry) throw new Error(`unknown target ${spec}; known: ts-source, ts-release:<version>, go-binary:<path>, go-container:<image>`);
+  if (!entry) throw new Error(`unknown target ${spec}; known: ts-release:<version>, go-binary:<path>, go-container:<image>`);
   if (entry.argument === "none" && argument !== undefined) throw new Error(`target ${targetName} takes no argument (got ${spec})`);
   if (entry.argument === "required" && !argument) throw new Error(`target ${targetName} needs an argument: ${targetName}:<${{ "ts-release": "version", "go-container": "image" }[targetName] ?? "path"}>`);
   const target = await entry.load();

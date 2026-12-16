@@ -206,10 +206,10 @@ test("the browser-walkthrough evidence must be named, under docs/evidence/, pres
   assert.match(problem(walkthrough, { implementation, commit: null }), /recorded no expected commit/);
   assert.equal(problem(walkthrough, { implementation, commit: candidateCommit }), "");
   assert.match(
-    problem(walkthrough, { implementation: { target: "ts-source", commit: otherCommit }, commit: null }),
+    problem(walkthrough, { implementation: { ...implementation, commit: otherCommit }, commit: null }),
     /does not match the run's commit/,
   );
-  assert.equal(problem(walkthrough, { implementation: { target: "ts-source", commit: candidateCommit }, commit: null }), "");
+  assert.equal(problem(walkthrough, { implementation: { ...implementation, commit: candidateCommit }, commit: null }), "");
 });
 
 test("the shipped g1-walkthrough-template.md fails the gate on its own", () => {
@@ -400,7 +400,7 @@ test("every replacement is closed: the best run passes the gate on each target",
   // check does not apply where the target has no TypeScript stack, nor a
   // go-server check where it is not the Go server), with a recent CLI, no
   // expected failure and the walkthrough named.
-  for (const [target, tsStack, goServer] of [["ts-source", "pass", "not-applicable"], ["ts-release:0.22.0", "pass", "not-applicable"], ["go-binary:/opt/varlatchd", "not-applicable", "pass"], ["go-container:varlatchd:test", "not-applicable", "pass"]]) {
+  for (const [target, tsStack, goServer] of [["ts-release:0.22.0", "pass", "not-applicable"], ["go-binary:/opt/varlatchd", "not-applicable", "pass"], ["go-container:varlatchd:test", "not-applicable", "pass"]]) {
     const outcomes = Object.fromEntries(Object.entries(inventory.checks).map(([id, c]) => [id, c.kind === "ts-stack" ? tsStack : c.kind === "go-server" ? goServer : "pass"]));
     const verdict = judgeGate({ inventory, run: run(outcomes, { target }), walkthrough });
     assert.deepEqual(verdict.problems, [], target);
@@ -413,7 +413,7 @@ test("a ts-stack check replaced by a go-server check: on the Go server the repla
   assert.ok(replaced.length > 0, "the doctor's checks are replaced by the Go installation's (step 6.5)");
   const [of, { replacement }] = replaced[0];
   const outcomes = (failing) => Object.fromEntries(Object.entries(inventory.checks).map(([id, c]) => [id, id === failing ? "fail" : c.kind === "ts-stack" ? "pass" : c.kind === "go-server" ? "not-applicable" : "pass"]));
-  const ts = judgeGate({ inventory, run: run(outcomes(of), { target: "ts-source" }), walkthrough });
+  const ts = judgeGate({ inventory, run: run(outcomes(of), { target: "ts-release:0.22.0" }), walkthrough });
   assert.ok(ts.problems.some((p) => p.startsWith(`${of}: off the Go server it must pass itself`)), ts.problems.join("\n"));
   const goOutcomes = Object.fromEntries(Object.entries(inventory.checks).map(([id, c]) => [id, c.kind === "ts-stack" ? "not-applicable" : id === replacement ? "fail" : "pass"]));
   // The Go server is go-binary and go-container alike (the image's

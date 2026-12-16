@@ -512,6 +512,6 @@ Entries are compose service or container names, which are resolved again every 1
 
 `varlatch upgrade` writes a pending manifest while applying a release and promotes it only when the upgrade gate passes. If it fails, retry the same target version; the original `*.pre-<version>` files are preserved.
 
-`./scripts/ci-e2e.sh` from the repository root creates a disposable Compose project with temporary credentials, loopback ports, and volumes, then removes that project on exit. It does not reset an existing installation.
+`./scripts/ci-e2e.sh` from the repository root runs the signed 0.22.0 server and CLI in a disposable Compose project with temporary credentials, loopback ports, and volumes, then removes that project on exit. It does not reset an existing installation.
 
 Historical webhook URL audit fields are redacted on API export and delivery. Previously written database records and backups remain immutable; rotate any webhook URL tokens that were exposed under older versions.

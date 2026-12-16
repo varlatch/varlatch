@@ -66,8 +66,13 @@ test("conformance.yml pairs go-binary with 0.22.4 and 0.23.0 and only lists CLIs
   const wf = parse(text);
   assert.ok(!("pull_request" in wf.on), "conformance.yml stays weekly/manual, never per-PR");
   const options = wf.on.workflow_dispatch.inputs.cell.options;
-  assert.ok(options.includes("go-binary x 0.22.4"), "missing go-binary x 0.22.4 option");
-  assert.ok(options.includes("go-binary x 0.23.0"), "missing go-binary x 0.23.0 option");
+  const cells = [
+    "ts-release:0.22.0 x source", "ts-release:0.22.0 x 0.21.0", "ts-release:0.22.0 x 0.22.0", "ts-release:0.22.0 x go",
+    "go-binary x source", "go-binary x 0.22.4", "go-binary x 0.23.0",
+  ];
+  assert.deepEqual(options, ["all", ...cells]);
+  assert.equal(wf.jobs.cell.needs, "cells");
+  assert.ok(!("images" in wf.jobs));
   for (const opt of options) {
     if (opt === "all") continue;
     const [, cli] = opt.split(" x ");
@@ -109,18 +114,17 @@ test("conformance.yml pairs go-binary with 0.22.4 and 0.23.0 and only lists CLIs
     const allRun = runCells("all");
     assert.equal(allRun.outputs.has_cells, "true");
     const allMatrix = JSON.parse(allRun.outputs.matrix).include;
-    assert.ok(allMatrix.some((c) => c.target === "go-binary" && c.cli === "0.22.4"));
-    assert.ok(allMatrix.some((c) => c.target === "go-binary" && c.cli === "0.23.0"));
+    assert.deepEqual(allMatrix.map(({ target, cli }) => `${target} x ${cli}`), cells);
     assert.doesNotMatch(allRun.stdout, /::notice::Skipping/);
 
     const cutover224 = runCells("go-binary x 0.22.4");
     assert.equal(cutover224.outputs.has_cells, "true");
-    assert.equal(cutover224.outputs.images, "false");
+    assert.equal(cutover224.outputs.images, undefined);
     assert.deepEqual(JSON.parse(cutover224.outputs.matrix).include, [{ target: "go-binary", cli: "0.22.4" }]);
 
     const cutover230 = runCells("go-binary x 0.23.0");
     assert.equal(cutover230.outputs.has_cells, "true");
-    assert.equal(cutover230.outputs.images, "false");
+    assert.equal(cutover230.outputs.images, undefined);
     assert.deepEqual(JSON.parse(cutover230.outputs.matrix).include, [{ target: "go-binary", cli: "0.23.0" }]);
 
     // Pending machinery still skips an unreleased entry cleanly.

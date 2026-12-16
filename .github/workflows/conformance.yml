@@ -1,37 +1,16 @@
 name: Conformance
 
-# The conformance matrix (ADR-0059 step 2; scripts/conformance/README.md):
-# each target against each CLI, every cell its own job with its own
-# disposable stack on its own free ports.
+# Weekly and manual conformance runs (scripts/conformance/README.md).
+# Each cell starts its own server on free ports and uploads its report.
+# The signed TypeScript release 0.22.0 runs with source, 0.21.0, 0.22.0
+# and the Go CLI. The Go server built here runs with source, 0.22.4 and
+# 0.23.0. Versioned CLIs are verified against scripts/conformance/clients.json.
+# The Go workflow also tests the Go server with the Go CLI.
 #
-#   targets  ts-source (this checkout, built) and ts-release:0.22.0 (the
-#            signed release, verified and pulled by digest), each with every
-#            CLI; go-binary (the Go varlatchd, built here with its
-#            dashboard) with the CLI built from source and with the cutover
-#            published TypeScript CLIs pinned in scripts/conformance/clients.json
-#            (ADR-0059 G2: 0.22.4 and 0.23.0; any future entry marked pending
-#            in clients.json is skipped with a clear notice until published),
-#            its missing operations declared in scripts/conformance/expect/go-binary.json
-#            (ADR-0059 step 3)
-#   CLIs     source (this checkout), 0.21.0, 0.22.0, 0.22.4, and 0.23.0 (pinned
-#            in scripts/conformance/clients.json, verified before use; future
-#            pending entries are skipped until tagged and pinned); go (the
-#            Go CLI, built here) against both TypeScript targets, its
-#            missing features declared in scripts/conformance/client-go.json
-#            (internal docs/design/go-cli.md, decision 3). go.yml runs
-#            go-binary x go.
-#
-# The source images are built once, in the images job, and handed to the
-# ts-source cells as an artifact. Each cell uploads its conformance report.
-# A known failure is listed in scripts/conformance/expect/<target>.json with
-# its reason; anything else that fails, fails the cell. Weekly, and on
-# manual dispatch (GitHub accepts a dispatch only once this file is on the
-# default branch; it can then run on any branch that has it). A dispatch
-# runs every cell, or the one its `cell` input names: a Go CLI slice links a
-# dispatched `ts-release:0.22.0 x go` run (gh workflow run conformance.yml
-# --ref <branch> -f "cell=ts-release:0.22.0 x go"), and G2 runs
-# `go-binary x 0.22.4` and `go-binary x 0.23.0`. Passing `-f gate=true`
-# runs ship gate G1 (`scripts/conformance/run.mjs --gate`) against
+# Known failures are listed in scripts/conformance/expect/<target>.json.
+# A dispatch runs every cell or the one named by the cell input, for example
+# gh workflow run conformance.yml --ref <branch> -f "cell=ts-release:0.22.0 x go".
+# Passing `-f gate=true` runs G1 (`scripts/conformance/run.mjs --gate`) against
 # `gate_target` (`go-binary` by default, or `go-container`) at `gate_ref`
 # instead of the matrix, uploads the gate report artifact, writes every
 # open/failing gate entry to the job summary, and fails if the gate fails.
@@ -50,10 +29,6 @@ on:
         default: all
         options:
           - all
-          - ts-source x source
-          - ts-source x 0.21.0
-          - ts-source x 0.22.0
-          - ts-source x go
           - ts-release:0.22.0 x source
           - ts-release:0.22.0 x 0.21.0
           - ts-release:0.22.0 x 0.22.0
@@ -111,7 +86,6 @@ jobs:
     outputs:
       matrix: ${{ steps.cells.outputs.matrix }}
       has_cells: ${{ steps.cells.outputs.has_cells }}
-      images: ${{ steps.cells.outputs.images }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -122,7 +96,7 @@ jobs:
           CELL: ${{ inputs.cell || 'all' }}
         run: |
           all=$(jq -cn '
-            [(["ts-source", "ts-release:0.22.0"][] as $t | ["source", "0.21.0", "0.22.0", "go"][] | {target: $t, cli: .}),
+            [(["source", "0.21.0", "0.22.0", "go"][] | {target: "ts-release:0.22.0", cli: .}),
              (["source", "0.22.4", "0.23.0"][] | {target: "go-binary", cli: .})]')
           if [ "$CELL" = all ]; then
             selected=$all
@@ -170,39 +144,11 @@ jobs:
           has_cells=$(jq 'length > 0' <<< "$cells")
           echo "matrix={\"include\":$cells}" >> "$GITHUB_OUTPUT"
           echo "has_cells=$has_cells" >> "$GITHUB_OUTPUT"
-          echo "images=$(jq 'any(.[]; .target == "ts-source")' <<< "$cells")" >> "$GITHUB_OUTPUT"
-
-  images:
-    needs: cells
-    if: needs.cells.outputs.images == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    # Public logs: every line of this job's steps is masked (scripts/ci-shell.sh).
-    defaults:
-      run:
-        shell: bash scripts/ci-shell.sh {0}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 26
-      - name: Build the source images once, labeled with this commit
-        run: node scripts/conformance/source-images.mjs ci --save "$RUNNER_TEMP/source-images.tar.gz"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: source-images
-          path: ${{ runner.temp }}/source-images.tar.gz
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
 
   cell:
-    needs: [cells, images]
-    # images is skipped when no ts-source cell runs; cell is skipped when the
-    # dispatched cell is a pending CLI release.
-    if: always() && needs.cells.result == 'success' && needs.cells.outputs.has_cells == 'true' && (needs.images.result == 'success' || needs.images.result == 'skipped')
+    needs: cells
+    # A dispatch for a pending CLI release has no cells.
+    if: needs.cells.outputs.has_cells == 'true'
     name: ${{ matrix.target }} x CLI ${{ matrix.cli }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -262,14 +208,6 @@ jobs:
           go build -o "$RUNNER_TEMP/varlatch" ./cmd/varlatch
       - name: Install Chromium
         run: scripts/ci-install-chromium.sh
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: matrix.target == 'ts-source'
-        with:
-          name: source-images
-          path: ${{ runner.temp }}/images
-      - name: Load the source images
-        if: matrix.target == 'ts-source'
-        run: gunzip -c "$RUNNER_TEMP/images/source-images.tar.gz" | docker load
       - name: Report name
         id: name
         env:
@@ -282,7 +220,6 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           CLI: ${{ matrix.cli }}
-          CONFORMANCE_SOURCE_IMAGES: ${{ matrix.target == 'ts-source' && 'ci' || '' }}
         run: |
           if [ "$TARGET" = go-binary ]; then TARGET="go-binary:$RUNNER_TEMP/varlatchd"; fi
           if [ "$CLI" = go ]; then CLI="go:$RUNNER_TEMP/varlatch"; fi
