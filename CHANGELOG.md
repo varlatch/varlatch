@@ -5,6 +5,28 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## 0.64.1 (2026-12-16)
+
+A small fix and dependency updates. The database schema stays at 20, and
+going back to 0.64.0 stays possible.
+
+### Upgrading
+
+- No configuration changes. An installation in managed mode can upgrade from
+  the Release tab or with `varlatch upgrade --remote`.
+
+### Fixed
+
+- A secret typed only halfway at a hidden prompt is dropped when a signal
+  ends the prompt. It could reach the shell before.
+
+### Dependencies
+
+- The dashboard is built with the patched Convex client 1.48.0. Its
+  advisories are about Convex's development tool, which Varlatch does not
+  ship.
+- The build tools use the patched semver and minimatch releases.
+
 ## 0.64.0 (2026-12-11)
 
 Optional hosted services: backups off your server, replication between
