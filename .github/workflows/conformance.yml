@@ -2,8 +2,8 @@ name: Conformance
 
 # Weekly and manual conformance runs (scripts/conformance/README.md).
 # Each cell starts its own server on free ports and uploads its report.
-# The signed TypeScript release 0.22.0 runs with source, 0.21.0, 0.22.0
-# and the Go CLI. The Go server built here runs with source, 0.22.4 and
+# The signed TypeScript release 0.22.0 runs with 0.21.0, 0.22.0
+# and the Go CLI. The Go server built here runs with 0.22.4 and
 # 0.23.0. Versioned CLIs are verified against scripts/conformance/clients.json.
 # The Go workflow also tests the Go server with the Go CLI.
 #
@@ -29,11 +29,9 @@ on:
         default: all
         options:
           - all
-          - ts-release:0.22.0 x source
           - ts-release:0.22.0 x 0.21.0
           - ts-release:0.22.0 x 0.22.0
           - ts-release:0.22.0 x go
-          - go-binary x source
           - go-binary x 0.22.4
           - go-binary x 0.23.0
       gate:
@@ -48,11 +46,10 @@ on:
           - go-binary
           - go-container
       gate_cli:
-        description: CLI for the G1 gate run (source or go)
+        description: CLI for the G1 gate run
         type: choice
-        default: source
+        default: go
         options:
-          - source
           - go
       gate_ref:
         description: The candidate, a Git ref (branch, tag, or SHA) for the G1 gate run (empty uses this ref)
@@ -96,8 +93,8 @@ jobs:
           CELL: ${{ inputs.cell || 'all' }}
         run: |
           all=$(jq -cn '
-            [(["source", "0.21.0", "0.22.0", "go"][] | {target: "ts-release:0.22.0", cli: .}),
-             (["source", "0.22.4", "0.23.0"][] | {target: "go-binary", cli: .})]')
+            [(["0.21.0", "0.22.0", "go"][] | {target: "ts-release:0.22.0", cli: .}),
+             (["0.22.4", "0.23.0"][] | {target: "go-binary", cli: .})]')
           if [ "$CELL" = all ]; then
             selected=$all
           else
@@ -106,7 +103,7 @@ jobs:
           [ "$selected" != "[]" ] || { echo "::error::No cell is named $CELL."; exit 1; }
 
           missing=$(jq -r --slurpfile clients scripts/conformance/clients.json '
-            .[] | . as $cell | select(.cli != "source" and .cli != "go")
+            .[] | . as $cell | select(.cli != "go")
             | select(($clients[0].cli | has($cell.cli)) | not)
             | "\(.target) x \(.cli)"' <<< "$selected")
           if [ -n "$missing" ]; then
@@ -117,7 +114,7 @@ jobs:
           fi
 
           invalid=$(jq -r --slurpfile clients scripts/conformance/clients.json '
-            .[] | . as $cell | select(.cli != "source" and .cli != "go")
+            .[] | . as $cell | select(.cli != "go")
             | select(($clients[0].cli[$cell.cli] | has("pending")) and (($clients[0].cli[$cell.cli] | has("commit")) or ($clients[0].cli[$cell.cli] | has("sha256"))))
             | "\(.target) x \(.cli)"' <<< "$selected")
           if [ -n "$invalid" ]; then
@@ -128,7 +125,7 @@ jobs:
           fi
 
           skipped=$(jq -r --slurpfile clients scripts/conformance/clients.json '
-            .[] | . as $cell | select(.cli != "source" and .cli != "go")
+            .[] | . as $cell | select(.cli != "go")
             | select($clients[0].cli[$cell.cli] | has("pending"))
             | "\(.target) x \(.cli)\t\($clients[0].cli[$cell.cli].pending)"' <<< "$selected")
           if [ -n "$skipped" ]; then
@@ -139,7 +136,7 @@ jobs:
           fi
 
           cells=$(jq -c --slurpfile clients scripts/conformance/clients.json '
-            [.[] | . as $cell | select(.cli == "source" or .cli == "go" or (($clients[0].cli[$cell.cli] | has("pending")) | not))]' <<< "$selected")
+            [.[] | . as $cell | select(.cli == "go" or (($clients[0].cli[$cell.cli] | has("pending")) | not))]' <<< "$selected")
           jq -r '.[] | "\(.target) x CLI \(.cli)"' <<< "$cells"
           has_cells=$(jq 'length > 0' <<< "$cells")
           echo "matrix={\"include\":$cells}" >> "$GITHUB_OUTPUT"

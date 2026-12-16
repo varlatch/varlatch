@@ -67,8 +67,8 @@ test("conformance.yml pairs go-binary with 0.22.4 and 0.23.0 and only lists CLIs
   assert.ok(!("pull_request" in wf.on), "conformance.yml stays weekly/manual, never per-PR");
   const options = wf.on.workflow_dispatch.inputs.cell.options;
   const cells = [
-    "ts-release:0.22.0 x source", "ts-release:0.22.0 x 0.21.0", "ts-release:0.22.0 x 0.22.0", "ts-release:0.22.0 x go",
-    "go-binary x source", "go-binary x 0.22.4", "go-binary x 0.23.0",
+    "ts-release:0.22.0 x 0.21.0", "ts-release:0.22.0 x 0.22.0", "ts-release:0.22.0 x go",
+    "go-binary x 0.22.4", "go-binary x 0.23.0",
   ];
   assert.deepEqual(options, ["all", ...cells]);
   assert.equal(wf.jobs.cell.needs, "cells");
@@ -76,7 +76,7 @@ test("conformance.yml pairs go-binary with 0.22.4 and 0.23.0 and only lists CLIs
   for (const opt of options) {
     if (opt === "all") continue;
     const [, cli] = opt.split(" x ");
-    if (cli !== "source" && cli !== "go") {
+    if (cli !== "go") {
       assert.ok(Object.hasOwn(clientsJson.cli, cli), `conformance.yml cell ${opt} names CLI ${cli} missing from clients.json`);
     }
   }

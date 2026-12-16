@@ -519,10 +519,10 @@ shows this on the inventory as it stands.
 (`gh workflow run conformance.yml --ref <branch>`), on GitHub-hosted
 runners with only the read-only job token:
 
-| | CLI `source` | CLI `0.21.0` | CLI `0.22.0` | CLI `0.22.4` | CLI `0.23.0` | CLI `go` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `ts-release:0.22.0` | ✓ | ✓ | ✓ | | | ✓ |
-| `go-binary` | ✓ | | | ✓ | ✓ | |
+| | CLI `0.21.0` | CLI `0.22.0` | CLI `0.22.4` | CLI `0.23.0` | CLI `go` |
+| --- | --- | --- | --- | --- | --- |
+| `ts-release:0.22.0` | ✓ | ✓ | | | ✓ |
+| `go-binary` | | | ✓ | ✓ | |
 
 The `go-binary` cells build the dashboard and `varlatchd` from the checkout.
 The `0.22.4` and `0.23.0` cells cover ADR-0059 gate G2 (the last two
@@ -535,9 +535,9 @@ most three at a time and 60 minutes each, and uploads its
 masked as in the logs). The Go workflow also runs `go-binary` with the Go
 CLI in three [shards](#shards) on relevant pull requests.
 
-The two `source` cells require `apps/cli/dist/varlatch.cjs`. This checkout
-no longer builds the TypeScript CLI. For a manual run, choose a cell with
-a pinned CLI or the Go CLI.
+No cell uses `--cli source`: this checkout no longer builds the TypeScript
+CLI, so that choice works only with a bundle put at
+`apps/cli/dist/varlatch.cjs` by hand.
 
 ## Clients
 
