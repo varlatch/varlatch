@@ -695,6 +695,10 @@ func TestServiceConcurrentStepSetCaptureDuringKEKRun(t *testing.T) {
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	var stepCalls, toggleCalls, statusCalls atomic.Int64
+	// Each loop has started a call before the rotation runs, and counts a
+	// call when it starts: one that waits for the rotation still counts.
+	var ready sync.WaitGroup
+	ready.Add(3)
 
 	wg.Add(3)
 	go func() {
@@ -705,8 +709,10 @@ func TestServiceConcurrentStepSetCaptureDuringKEKRun(t *testing.T) {
 			case <-done:
 				return
 			default:
+				if stepCalls.Add(1) == 1 {
+					ready.Done()
+				}
 				_ = svc.Step(ctx)
-				stepCalls.Add(1)
 				runtime.Gosched()
 			}
 		}
@@ -719,8 +725,10 @@ func TestServiceConcurrentStepSetCaptureDuringKEKRun(t *testing.T) {
 			case <-done:
 				return
 			default:
+				if toggleCalls.Add(1) == 1 {
+					ready.Done()
+				}
 				_ = svc.SetCapture(ctx, i%2 == 0)
-				toggleCalls.Add(1)
 				runtime.Gosched()
 			}
 		}
@@ -733,14 +741,17 @@ func TestServiceConcurrentStepSetCaptureDuringKEKRun(t *testing.T) {
 			case <-done:
 				return
 			default:
+				if statusCalls.Add(1) == 1 {
+					ready.Done()
+				}
 				_ = svc.Status()
-				statusCalls.Add(1)
 				runtime.Gosched()
 			}
 		}
 	}()
 
 	close(start)
+	ready.Wait()
 	_, runErr := eng.Run(ctx, func(kek.Progress) {
 		runtime.Gosched()
 	})

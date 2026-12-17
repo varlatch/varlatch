@@ -3,6 +3,7 @@
 package clientctx
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -61,9 +62,11 @@ func TestCredentialsLockAcrossProcesses(t *testing.T) {
 	}
 	const processes, goroutines = 3, 3
 	var children []*exec.Cmd
+	var outputs [processes]bytes.Buffer
 	for i := 0; i < processes; i++ {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestCredentialWriterChild$", "-test.count=1")
 		cmd.Env = append(os.Environ(), credWriterEnv+"="+dir)
+		cmd.Stdout, cmd.Stderr = &outputs[i], &outputs[i]
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -83,9 +86,9 @@ func TestCredentialsLockAcrossProcesses(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	for _, c := range children {
+	for i, c := range children {
 		if err := c.Wait(); err != nil {
-			t.Fatalf("a writer process: %v", err)
+			t.Fatalf("a writer process: %v\n%s", err, outputs[i].Bytes())
 		}
 	}
 	entry, err := LoadCredential("https://cas.example", env)
