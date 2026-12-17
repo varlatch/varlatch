@@ -46,9 +46,12 @@ func (e *ProtectionError) Unwrap() error { return e.Err }
 
 func (e *ProtectionError) Error() string {
 	if e.Never {
-		return "varlatch: the stored sign-ins are protected and cannot be opened on this machine (" + e.Err.Error() + "). " +
-			"To start over here, run varlatch session protection reset and sign in again. To leave them as they are, " +
-			"set VARLATCH_CONFIG_DIR to another directory."
+		again := ""
+		if credseal.Machine != nil {
+			again = "To start over here, run varlatch session protection reset and sign in again. "
+		}
+		return "varlatch: the stored sign-ins are protected and cannot be opened on this machine (" + e.Err.Error() + "). " + again +
+			"To leave them as they are, set VARLATCH_CONFIG_DIR to another directory."
 	}
 	message := "varlatch: the stored sign-ins are protected, and their key cannot be used now (" + e.Err.Error() + ")."
 	if e.LogIn {

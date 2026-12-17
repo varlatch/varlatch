@@ -4,6 +4,7 @@ package clientctx
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -47,6 +48,9 @@ type Protection struct {
 
 // ErrProtectionOff: there is no protection to reset.
 var ErrProtectionOff = errors.New("credential protection is off")
+
+// ErrNoNewKey: this machine's key store made no key, and nothing changed.
+var ErrNoNewKey = errors.New("no new key")
 
 // ErrProtectionWorks: everything opens, so there is nothing to reset.
 var ErrProtectionWorks = errors.New("the stored sign-ins can be opened on this machine")
@@ -132,7 +136,7 @@ func EnableProtection(env Env) error {
 			return &ProtectionError{Never: true, Err: errKeyMissing}
 		}
 		if key, box, err = credseal.NewKey(); err != nil {
-			return err
+			return fmt.Errorf("%w: %v", ErrNoNewKey, err)
 		}
 		if err := v.writeKey(key); err != nil {
 			return err
@@ -240,7 +244,7 @@ func ResetProtection(env Env, force bool) ([]string, error) {
 			// running reset again finishes it.
 			var fresh *credseal.Key
 			if fresh, box, err = credseal.NewKey(); err != nil {
-				return err
+				return fmt.Errorf("%w: %v", ErrNoNewKey, err)
 			}
 			if err := v.writeKey(fresh); err != nil {
 				return err
@@ -288,6 +292,21 @@ func ResetProtection(env Env, force bool) ([]string, error) {
 		return v.seal(box)
 	})
 	return removed, err
+}
+
+// DeleteSealed removes a listed entry that cannot be opened, unless it
+// changed since it was listed.
+func DeleteSealed(e Entry, env Env) (bool, error) {
+	deleted := false
+	err := WithCredentialsLock(env, func(l *Locked) error {
+		now, err := LoadEntry(e.Server, env)
+		if err != nil || string(jsjson.Stringify(now)) != string(jsjson.Stringify(e.Credential)) {
+			return err
+		}
+		deleted, err = l.Delete(e.Server)
+		return err
+	})
+	return deleted, err
 }
 
 // holds is whether the directory has a secret in plain, and a sealed one.

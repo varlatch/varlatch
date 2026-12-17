@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -109,6 +110,10 @@ func loginCommand(r *Run) error {
 	}
 	if len(given) > 1 {
 		return UsageError("varlatch login: give one of --token-stdin, --token, --oidc, --start, or --wait, not more than one (" + strings.Join(given, ", ") + ")")
+	}
+	// A sign-in that could not be stored is not started.
+	if err := clientctx.CheckProtection(r.Env); err != nil {
+		return err
 	}
 	// Assisted mode: with no method given, a coding agent cannot wait for
 	// the browser loopback, so login starts a device sign-in.
@@ -333,6 +338,13 @@ func (r *Run) loginWithToken(serverValue any, token string, issued any, method s
 	// it replaces gets a pending chain end under the same lock hold.
 	signed, err := r.storeSignIn(server, entry, method)
 	if err != nil {
+		if issued != nil {
+			// Nothing holds the new credential: end it, rather than leave it
+			// live until it expires.
+			if failure, rerr := r.revokeStored(server, entry); rerr != nil || failure != "" {
+				_ = r.warn("varlatch: the new credential could not be stored or revoked; revoke it in the dashboard (Account, Sessions).")
+			}
+		}
 		return err
 	}
 	var replaced any
@@ -532,9 +544,24 @@ func logoutCommand(r *Run) error {
 		}
 	}
 	for _, t := range targets {
-		if opened, err := clientctx.LoadCredential(t.Server, r.Env); err != nil {
+		opened, err := clientctx.LoadCredential(t.Server, r.Env)
+		var sealed *clientctx.ProtectionError
+		if errors.As(err, &sealed) && sealed.Never {
+			// Nothing can ever present it again, so it is only removed here.
+			if deleted, err := clientctx.DeleteSealed(t, r.Env); err != nil {
+				return err
+			} else if !deleted {
+				return Fail(shownServer(t.Server)+": the stored credential changed while logging out; nothing was removed. Run varlatch logout again.", ExitFailure)
+			}
+			if err := r.println(shownServer(t.Server) + ": removed locally, not revoked: it was sealed on another machine, or is damaged. The credential may remain live" + liveUntil(t.Credential) + "."); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
 			return err
-		} else if opened != nil {
+		}
+		if opened != nil {
 			t.Credential = opened
 		}
 		if done, err := r.logoutChain(t); err != nil {

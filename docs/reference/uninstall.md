@@ -44,7 +44,9 @@ how to remove it.
   ([Install the CLI](install-the-cli.md)). On Windows,
   `%LOCALAPPDATA%\Programs\Varlatch`, which is also on your user `PATH`.
 - Your sign-in: `credentials.json`, `settings.json` (your default
-  server), `pending-sign-ins.json` while a sign-in with a code waits, the
+  server), `pending-sign-ins.json` while a sign-in with a code waits,
+  `credential-protection.json` when you
+  [protected them](passkeys-and-sessions.md#protecting-the-stored-sign-in-on-a-mac), the
   lock files next to them, and `remote-renewal/` when a machine is enrolled
   for [renewing from your phone](passkeys-and-sessions.md#renewing-from-your-phone),
   in `~/.config/varlatch` (or

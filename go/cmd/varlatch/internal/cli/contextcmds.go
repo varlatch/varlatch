@@ -271,10 +271,24 @@ func statusCommand(r *Run) error {
 		}
 	}
 	doc := jsjson.Object{{Key: "version", Value: statusSchemaVersion}, {Key: "servers", Value: servers}, {Key: "repo", Value: repo}}
+	// Left out while it is off, as it is for everyone who did not ask for it.
+	protection, err := clientctx.ReadProtection(r.Env)
+	if err != nil {
+		return err
+	}
 	if hasArg(r.Args, "--json") {
+		if protection != nil {
+			doc = append(doc, jsjson.Member{Key: "credentialProtection", Value: protectionJSON(protection)})
+		}
 		return r.printJSON(doc)
 	}
-	return r.println(formatStatusHuman(servers, repo))
+	if err := r.println(formatStatusHuman(servers, repo)); err != nil {
+		return err
+	}
+	if note := protectionNote(protection); note != "" {
+		return r.warn(note)
+	}
+	return nil
 }
 
 // formatStatusHuman is status.ts's formatStatusHuman, a frozen format

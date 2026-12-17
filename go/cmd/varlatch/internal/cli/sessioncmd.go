@@ -30,7 +30,13 @@ const sessionUsage = `Usage:
   varlatch session cleanup [--json]
                (retries ending this machine's earlier remote renewal chains, for every server. logout --forget-chain
                 instead removes a server's session and chain here without contacting the server: they stay live until
-                they expire or are ended from the dashboard)`
+                they expire or are ended from the dashboard)
+  varlatch session protection enable [--json]
+               (Macs with a Secure Enclave: seals the sign-ins stored here with a key that never leaves this Mac, so a
+                copy of the files is useless elsewhere. Programs running as you are not kept out. No prompts)
+  varlatch session protection disable [--json]         # stores them in plain text again, for example before a downgrade
+  varlatch session protection reset [--force] [--json]
+               (removes the sign-ins this Mac cannot open, for example after moving to a new Mac; then sign in again)`
 
 // The exit statuses of `session renew --remote` and `remote-renewal
 // enable` (ADR-0074 Decision 9: they tell the outcomes apart). 0, 69 and
@@ -54,7 +60,7 @@ var (
 // sessionGroup is `varlatch session`.
 func sessionGroup(r *Run) error {
 	if run := clientctx.AgentRunOf(r.Env); run != "" {
-		return Fail("varlatch session: not inside agent-safe run "+run+": a session's remote renewal is the person's, "+
+		return Fail("varlatch session: not inside agent-safe run "+run+": a session is the person's, "+
 			"at this machine. Nothing was read or sent.", ExitConfig)
 	}
 	if len(r.Args) == 0 {
@@ -77,6 +83,8 @@ func sessionGroup(r *Run) error {
 		return UsageErrorWithUsage("varlatch session remote-renewal: unknown subcommand "+shownArgument(args[0]), "\n"+sessionUsage)
 	case "cleanup":
 		return r.sessionCleanup(args)
+	case "protection":
+		return r.sessionProtection(args)
 	}
 	return UsageErrorWithUsage("varlatch session: unknown subcommand "+shownArgument(sub), "\n"+sessionUsage)
 }

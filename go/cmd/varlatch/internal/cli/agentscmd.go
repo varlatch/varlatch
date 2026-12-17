@@ -374,6 +374,9 @@ func (r *Run) guidedClient(server string) (guidedAPI, error) {
 			return nil, err
 		}
 	}
+	if err := clientctx.CheckProtection(r.Env); err != nil {
+		return nil, err
+	}
 	_, err = guidedSignIn(server, signInParts{
 		browserLogin: r.browserLogin,
 		client:       func(token string) guidedSignInAPI { return r.plainClient(server, token) },

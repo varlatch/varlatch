@@ -91,7 +91,9 @@ expired; `81` cancelled; `64` usage error; `1` other failure (there is no `75`
 wait-timeout or `77` denial).
 
 The machine keeps its own key for this in `remote-renewal/` next to
-`credentials.json`, readable by you only. A session stored with
+`credentials.json`, readable by you only
+([sealed](#protecting-the-stored-sign-in-on-a-mac) when you turned that
+on). A session stored with
 `varlatch login --token` or by an older CLI cannot be enrolled: sign in
 at the machine first.
 
@@ -175,6 +177,63 @@ dashboard's Sessions list shows, for each CLI login, whether remote
 renewal is on and (from **0.59.0**), while its chain can still be renewed,
 when the chain ends (`GET /v1/me/credentials` gives it as
 `remoteRenewal.chainEndsAt`).
+
+## Protecting the stored sign-in on a Mac
+
+The CLI keeps your sign-ins in files only your user can read, in plain
+text. Whoever gets a copy of those files, for example from a backup, a
+synced folder or a script that collects files, can use them from any
+machine until they expire. On a Mac with a Secure Enclave you can have the
+CLI seal them with a key that cannot leave that Mac:
+
+```sh
+varlatch session protection enable
+```
+
+It is off until you turn it on, and nothing changes in how you use the
+CLI: there is no prompt, and every command, `varlatch run` and the desktop
+app work as before. From then on, every sign-in, waiting sign-in and
+[remote renewal](#renewing-from-your-phone) key is stored sealed. The
+server addresses, names and expiry times stay readable.
+
+**What it does not do.** It does not protect you from a program that runs
+as you on this Mac: that program can run `varlatch`, or have the Mac open
+the files, as you can. Keep using the
+[agent-safe mode](coding-agents.md) for that.
+
+When you turn it on:
+
+- Stop any long `varlatch run` first, and upgrade every copy of the CLI on
+  the Mac. An older CLI cannot read a sealed sign-in: it acts as if you
+  were signed out. Signing in with it stores that sign-in in plain text
+  again, which `varlatch status` then tells you.
+- Copies made before, such as a Time Machine backup, still hold the
+  earlier sign-ins in plain text. Run `varlatch logout` and sign in again
+  to end those. A credential stored with `varlatch login --token-stdin`
+  may never expire: replace it, and revoke the old one in the dashboard.
+
+`varlatch status` says when a sign-in is still in plain text, or cannot be
+opened. The sealed files need the Mac's user to have logged in once since
+it started; until then commands say so and change nothing.
+
+```sh
+varlatch session protection disable    # store the sign-ins in plain text again
+varlatch session protection reset      # remove the sign-ins this Mac cannot open
+```
+
+Run `disable` before you go back to an older CLI. **On a new Mac,** or
+after erasing this one, sign-ins copied or restored from the old Mac
+cannot be opened: run `reset`, then sign in again. `reset` refuses while
+everything opens, and while the key may only be unusable for now;
+`--force` removes the sign-ins in that last case too. The removed sign-ins
+stay live on their servers until they expire, or until you end them in the
+dashboard (Account, Sessions).
+
+With `--json`, each command prints one document
+([Scripting](scripting.md)). The exit status is `78` on a machine without
+a Secure Enclave the CLI can use; `77` when the sealed sign-ins cannot be
+opened, for now or for good; `75` when `enable` worked but a copy in plain
+text was too new to remove; `1` when `reset` has nothing to do.
 
 ## The default server
 

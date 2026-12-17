@@ -7,6 +7,16 @@ fixes.
 
 ## Unreleased
 
+### Added
+
+- On a Mac with a Secure Enclave, `varlatch session protection enable`
+  seals the sign-ins the CLI stores with a key that cannot leave that Mac,
+  so a copy of the files, such as one in a backup, is of no use elsewhere.
+  It is off until you turn it on, and there is no prompt. Turn it off with
+  `varlatch session protection disable` before you go back to an older
+  CLI. See
+  [Protecting the stored sign-in on a Mac](docs/reference/passkeys-and-sessions.md#protecting-the-stored-sign-in-on-a-mac).
+
 ### Fixed
 
 - The CLI removes temporary copies of its sign-in files that a crashed or
