@@ -75,20 +75,23 @@ func ReadProtection(env Env) (*Protection, error) {
 	if err != nil {
 		return &Protection{State: ProtectionUnavailable, Err: err}, nil
 	}
-	plain, sealed, err := v.holds()
-	if err != nil {
-		return nil, err
+	if key == nil {
+		if sealed, err := holdsSealed(env); err != nil || !sealed {
+			return nil, err
+		}
+		// Without the lock, protection may have been turned on since.
+		if key, err = readKey(env); err != nil {
+			return &Protection{State: ProtectionUnavailable, Err: err}, nil
+		}
 	}
 	if key == nil {
-		if sealed {
-			return &Protection{State: ProtectionUnavailable, Err: &ProtectionError{Never: true, Err: errKeyMissing}}, nil
-		}
-		return nil, nil
+		return &Protection{State: ProtectionUnavailable, Err: &ProtectionError{Never: true, Err: errKeyMissing}}, nil
 	}
 	p := &Protection{Kind: key.Kind(), State: ProtectionOn}
 	if _, err := openKey(key); err != nil {
 		p.State, p.Err = ProtectionUnavailable, err
-	} else if plain {
+	} else if plain, _, err := v.holds(); plain || err != nil {
+		// A file that cannot be read may hold a secret in plain.
 		p.State = ProtectionIncomplete
 	}
 	return p, nil
@@ -230,12 +233,16 @@ func ResetProtection(env Env, force bool) ([]string, error) {
 		if err != nil && !isNever(err) && !force {
 			return err
 		}
-		var fresh *credseal.Key
+		changed := box == nil
 		if box == nil {
-			// The new key is proved before anything is removed. It is
-			// written once nothing sealed with the old one is left, so
-			// that running reset again finishes an interrupted one.
+			// The new key is proved, and written, before anything is
+			// removed: protection stays on wherever this stops, and
+			// running reset again finishes it.
+			var fresh *credseal.Key
 			if fresh, box, err = credseal.NewKey(); err != nil {
+				return err
+			}
+			if err := v.writeKey(fresh); err != nil {
 				return err
 			}
 		}
@@ -243,7 +250,7 @@ func ResetProtection(env Env, force bool) ([]string, error) {
 			_, err := box.Open(what, sealed)
 			return err == nil
 		}
-		credentials, changed, err := v.entries(func(server string, entry any) (any, error) {
+		credentials, gone, err := v.entries(func(server string, entry any) (any, error) {
 			if s, ok := sealedToken(entry); ok && !opens(credentialName(server), s) {
 				removed = append(removed, server)
 				return nil, nil
@@ -253,7 +260,8 @@ func ResetProtection(env Env, force bool) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		if changed {
+		if gone {
+			changed = true
 			if err := v.writeCredentials(credentials); err != nil {
 				return err
 			}
@@ -274,14 +282,8 @@ func ResetProtection(env Env, force bool) ([]string, error) {
 				}
 			}
 		}
-		if fresh == nil {
-			if !changed {
-				return ErrProtectionWorks
-			}
-			return nil
-		}
-		if err := v.writeKey(fresh); err != nil {
-			return err
+		if !changed {
+			return ErrProtectionWorks
 		}
 		return v.seal(box)
 	})
@@ -321,11 +323,17 @@ func (v *vault) holds() (plain, sealed bool, err error) {
 
 // entries is credentials.json with each server's entry given to change:
 // its answer replaces the entry, nil removes it. changed is whether
-// anything did.
+// anything did. A file that cannot be read is an error, not an empty one:
+// the key to what it holds must not be thrown away.
 func (v *vault) entries(change func(server string, entry any) (any, error)) (file jsjson.Object, changed bool, err error) {
 	read, err := readCredentialsFile(v.env)
 	if err != nil {
 		return nil, false, err
+	}
+	if read == nil {
+		if err := v.credentialsReadable(); err != nil {
+			return nil, false, err
+		}
 	}
 	file, _ = read.(jsjson.Object)
 	servers, ok := file.Value("servers").(jsjson.Object)
@@ -353,6 +361,21 @@ func (v *vault) entries(change func(server string, entry any) (any, error)) (fil
 		kept = append(kept, jsjson.Member{Key: m.Key, Value: next})
 	}
 	return file.Set("servers", kept), changed, nil
+}
+
+// credentialsReadable is why credentials.json gave nothing, nil when there
+// is none.
+func (v *vault) credentialsReadable() error {
+	path := filepath.Join(v.dir, "credentials.json")
+	if _, err := os.ReadFile(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if _, ok := readJSONFile(path); !ok {
+		return errors.New(path + " is damaged: it is not valid JSON. Repair it, or move it away and sign in again")
+	}
+	return nil
 }
 
 // seal seals everything that is in plain, credentials.json last.

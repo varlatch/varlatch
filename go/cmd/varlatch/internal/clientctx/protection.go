@@ -36,6 +36,9 @@ type ProtectionError struct {
 	// Never: this machine cannot open it, now or later; else trying again
 	// may help.
 	Never bool
+	// LogIn: the key is there, and the machine's key store does not use it
+	// now, as before the first login after a restart.
+	LogIn bool
 	Err   error
 }
 
@@ -47,8 +50,11 @@ func (e *ProtectionError) Error() string {
 			"To start over here, run varlatch session protection reset and sign in again. To leave them as they are, " +
 			"set VARLATCH_CONFIG_DIR to another directory."
 	}
-	return "varlatch: the stored sign-ins are protected, and their key cannot be used now (" + e.Err.Error() + "). " +
-		"Log in at this Mac, then run the command again."
+	message := "varlatch: the stored sign-ins are protected, and their key cannot be used now (" + e.Err.Error() + ")."
+	if e.LogIn {
+		message += " Log in at this Mac, then run the command again."
+	}
+	return message
 }
 
 func protectionError(err error) error {
@@ -104,7 +110,8 @@ func openKey(key *credseal.Key) (*credseal.Box, error) {
 	}
 	box, err := key.Open()
 	if err != nil {
-		return nil, protectionError(err)
+		never := errors.Is(err, credseal.ErrRejected)
+		return nil, &ProtectionError{Never: never, LogIn: !never, Err: err}
 	}
 	opened.machine, opened.id, opened.box = credseal.Machine, key.ID, box
 	return box, nil
@@ -128,13 +135,48 @@ func openSealed(env Env, what, sealed string) ([]byte, error) {
 }
 
 // writeBox seals what is written now, nil when there is no protection and
-// it is written in plain.
+// it is written in plain. A lost key file does not end protection: as long
+// as something sealed is left, nothing is written in plain next to it.
 func writeBox(env Env) (*credseal.Box, error) {
 	key, err := readKey(env)
-	if err != nil || key == nil {
+	if err != nil {
 		return nil, err
 	}
-	return openKey(key)
+	if key != nil {
+		return openKey(key)
+	}
+	if sealed, err := holdsSealed(env); err != nil || !sealed {
+		return nil, err
+	}
+	return nil, &ProtectionError{Never: true, Err: errKeyMissing}
+}
+
+// holdsSealed is whether anything in the directory is sealed. What cannot
+// be read is passed over: without protection, that is no reason to refuse
+// a sign-in.
+func holdsSealed(env Env) (bool, error) {
+	file, err := readCredentialsFile(env)
+	if err != nil {
+		return false, err
+	}
+	if servers, _ := get(file, "servers"); servers != nil {
+		for _, e := range entries(servers) {
+			if _, sealed := sealedToken(e.Credential); sealed {
+				return true, nil
+			}
+		}
+	}
+	dir, err := ConfigDir(env)
+	if err != nil {
+		return false, err
+	}
+	files, _ := secretFiles(dir)
+	for _, path := range files {
+		if data, err := os.ReadFile(path); err == nil && credseal.Sealed(string(data)) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Once more: a reader takes no lock, so a command that turns protection on
@@ -210,24 +252,17 @@ func sealEntry(box *credseal.Box, server string, entry jsjson.Object) (jsjson.Ob
 	return renamed(entry, "token", sealedTokenField, sealed), nil
 }
 
-// entryToStore is the entry SaveCredential writes for server into file.
+// entryToStore is the entry SaveCredential writes for server.
 // Before it seals one, the server's remote renewal files are sealed: an
 // older CLI that met a sealed entry next to a journal it can read would
 // take the session for replaced, and end its chain.
-func entryToStore(file any, server string, entry jsjson.Object, env Env) (jsjson.Object, error) {
-	key, err := readKey(env)
+func entryToStore(server string, entry jsjson.Object, env Env) (jsjson.Object, error) {
+	box, err := writeBox(env)
 	if err != nil {
 		return nil, err
 	}
-	if key == nil && hasSealedEntry(file) {
-		return nil, &ProtectionError{Never: true, Err: errKeyMissing}
-	}
-	if key == nil {
+	if box == nil {
 		return entry, nil
-	}
-	box, err := openKey(key)
-	if err != nil {
-		return nil, err
 	}
 	dir, err := ConfigDir(env)
 	if err != nil {
@@ -239,19 +274,6 @@ func entryToStore(file any, server string, entry jsjson.Object, env Env) (jsjson
 		}
 	}
 	return sealEntry(box, server, entry)
-}
-
-func hasSealedEntry(file any) bool {
-	servers, _ := get(file, "servers")
-	if servers == nil {
-		return false
-	}
-	for _, e := range entries(servers) {
-		if _, sealed := sealedToken(e.Credential); sealed {
-			return true
-		}
-	}
-	return false
 }
 
 // Files sealed whole.
@@ -327,11 +349,11 @@ func renewalFilesOf(server string) []string {
 
 // secretFiles are the files of the directory that are sealed whole, as
 // they exist now: the journals, then the machine keys, then the pending
-// sign-ins.
+// sign-ins. With an error, the ones that could be listed.
 func secretFiles(dir string) ([]string, error) {
 	list, err := os.ReadDir(filepath.Join(dir, RemoteRenewalDir))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
 	}
 	var journals, keys []string
 	for _, e := range list {
@@ -350,7 +372,7 @@ func secretFiles(dir string) ([]string, error) {
 	if pending := filepath.Join(dir, "pending-sign-ins.json"); existsSync(pending) {
 		files = append(files, pending)
 	}
-	return files, nil
+	return files, err
 }
 
 // plainCopies are the temporary copies in plain that a dead process left

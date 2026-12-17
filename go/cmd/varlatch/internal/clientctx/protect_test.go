@@ -542,6 +542,10 @@ func TestProtectionReaders(t *testing.T) {
 					t.Errorf("got %v, %v", got, err)
 					return
 				}
+				if p, err := ReadProtection(env); err != nil || p != nil && p.State == ProtectionUnavailable {
+					t.Errorf("protection read as %+v, %v", p, err)
+					return
+				}
 			}
 		})
 	}
@@ -555,4 +559,110 @@ func TestProtectionReaders(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+}
+
+// TestProtectionKeyLost: with its key file gone, nothing new is stored in
+// plain next to what is still sealed, whichever file holds that, and a
+// reset that stops anywhere never leaves protection off.
+func TestProtectionKeyLost(t *testing.T) {
+	entry := jsjson.Object{{Key: "token", Value: "secret"}}
+	pending := func(server string) jsjson.Object {
+		return jsjson.Object{{Key: "server", Value: server}, {Key: "deviceCode", Value: "secret"}}
+	}
+	saveEntry := func(env Env, server string) error { return SaveCredential(server, entry, env) }
+	savePending := func(env Env, server string) error { _, err := SavePendingSignIn(pending(server), env); return err }
+	lost := func(t *testing.T, sealed func(Env, string) error) (mapEnv, string) {
+		credsealtest.Use(t)
+		dir := t.TempDir()
+		env := mapEnv{"VARLATCH_CONFIG_DIR": dir}
+		if err := errors.Join(EnableProtection(env), sealed(env, protectedA), os.Remove(filepath.Join(dir, "credential-protection.json"))); err != nil {
+			t.Fatal(err)
+		}
+		return env, dir
+	}
+	unlisted := func(env Env, server string) error {
+		return errors.Join(savePending(env, server), os.WriteFile(filepath.Join(getenv(env, "VARLATCH_CONFIG_DIR"), RemoteRenewalDir), nil, 0o600))
+	}
+	for name, c := range map[string]struct{ sealed, next func(Env, string) error }{
+		"an entry next to a pending sign-in": {savePending, saveEntry},
+		"the renewal files cannot be listed": {unlisted, saveEntry},
+		"a pending sign-in next to an entry": {saveEntry, savePending},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, dir := lost(t, c.sealed)
+			if err := c.next(env, protectedB); !isNever(err) {
+				t.Errorf("stored: %v", err)
+			}
+			for name, text := range contents(t, dir) {
+				if strings.Contains(text, "secret") {
+					t.Errorf("%s holds a secret in plain", name)
+				}
+			}
+		})
+	}
+	for steps, finished := 0, false; !finished; steps++ {
+		env, _ := lost(t, saveEntry)
+		stopAfter(t, steps)
+		_, err := ResetProtection(env, false)
+		runOn()
+		if finished = err == nil; !finished && !errors.Is(err, errStopped) {
+			t.Fatal(err)
+		}
+		if s := state(t, env); s == "off" {
+			t.Fatalf("off after %d steps", steps)
+		}
+	}
+}
+
+// TestProtectionDamagedCredentials: a credentials.json that cannot be read
+// is not an empty one: the key to what it holds stays. Without protection
+// it keeps nobody from signing in, as before.
+func TestProtectionDamagedCredentials(t *testing.T) {
+	credsealtest.Use(t)
+	env, dir := protectedDir(t)
+	path, key := filepath.Join(dir, "credentials.json"), filepath.Join(dir, "credential-protection.json")
+	if err := EnableProtection(env); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"servers":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DisableProtection(env); err == nil || !strings.Contains(err.Error(), "damaged") {
+		t.Errorf("off: %v", err)
+	}
+	if !existsSync(key) {
+		t.Error("the key is gone")
+	}
+	if s := state(t, env); s != ProtectionIncomplete {
+		t.Errorf("state %s", s)
+	}
+	off := mapEnv{"VARLATCH_CONFIG_DIR": t.TempDir()}
+	if err := os.WriteFile(filepath.Join(off["VARLATCH_CONFIG_DIR"], "credentials.json"), []byte(`{"servers":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(CheckProtection(off), SaveCredential(protectedA, jsjson.Object{{Key: "token", Value: "t"}}, off)); err != nil {
+		t.Errorf("without protection: %v", err)
+	}
+}
+
+// TestProtectionErrorAdvice: logging in is only advised when the machine's
+// key store is what refused.
+func TestProtectionErrorAdvice(t *testing.T) {
+	m := credsealtest.Use(t)
+	env, dir := protectedDir(t)
+	if err := EnableProtection(env); err != nil {
+		t.Fatal(err)
+	}
+	const advice = "Log in at this Mac"
+	opened.box = nil
+	m.Err = errors.New("locked")
+	if err := CheckProtection(env); err == nil || !strings.Contains(err.Error(), advice) {
+		t.Errorf("locked: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "credential-protection.json"), []byte(`{"version":99}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckProtection(env); err == nil || isNever(err) || strings.Contains(err.Error(), advice) || !strings.Contains(err.Error(), "upgrade the CLI") {
+		t.Errorf("a newer key file: %v", err)
+	}
 }

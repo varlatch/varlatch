@@ -171,7 +171,7 @@ func SaveCredential(server string, credential jsjson.Object, env Env) error {
 	if err != nil {
 		return err
 	}
-	if credential, err = entryToStore(file, server, credential, env); err != nil {
+	if credential, err = entryToStore(server, credential, env); err != nil {
 		return err
 	}
 	key := StoredServerKey(server)
