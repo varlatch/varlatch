@@ -125,9 +125,9 @@ func newWatchService(t *testing.T) *watchService {
 	t.Cleanup(w.srv.Close)
 	old := watcherHTTP
 	watcherHTTP = func() *http.Client {
-		c := w.srv.Client()
+		c := *w.srv.Client() // a copy: the server hands out one client to all
 		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		return c
+		return &c
 	}
 	t.Cleanup(func() { watcherHTTP = old })
 	return w

@@ -411,8 +411,9 @@ function sealVectors(): Seal[] {
 }
 
 /** Buffer.from(s, "base64"): the public key's decoding. */
+/** No letter like "Ł" (U+0141) here: Node 26.15 skips it, older versions read its low byte, "A". */
 function base64Vectors(): { input: string; bytes: string }[] {
-  const inputs = ["", "QQ==", "QUI=", "QUJD", "QUJDRA", "QU JD\nRA==", "a-b_c+d/", "ab=cd", "abcde", "!!!", "éQUJD", "QUJD\ud800RA", "ŁUJD"];
+  const inputs = ["", "QQ==", "QUI=", "QUJD", "QUJDRA", "QU JD\nRA==", "a-b_c+d/", "ab=cd", "abcde", "!!!", "éQUJD", "QUJD\ud800RA"];
   return inputs.map((input) => ({ input, bytes: Buffer.from(input, "base64").toString("hex") }));
 }
 
