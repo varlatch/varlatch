@@ -91,7 +91,7 @@ type Entry struct {
 }
 
 // ListCredentials is listCredentials(): Object.entries of the file's
-// servers.
+// servers, as stored: a sealed entry has no token (LoadCredential opens it).
 func ListCredentials(env Env) ([]Entry, error) {
 	file, err := readCredentialsFile(env)
 	if err != nil {
@@ -138,8 +138,22 @@ func StoredServers(env Env) ([]string, error) {
 }
 
 // LoadCredential is loadCredential(server): the stored entry for server,
-// nil when none (or a nullish one). It does not read VARLATCH_TOKEN.
+// nil when none (or a nullish one), its token opened when it is sealed. One
+// that cannot be opened is a *ProtectionError. It does not read
+// VARLATCH_TOKEN.
 func LoadCredential(server string, env Env) (any, error) {
+	return readTwice(func() (any, error) {
+		entry, err := LoadEntry(server, env)
+		if err != nil {
+			return nil, err
+		}
+		return openEntry(server, entry, env)
+	})
+}
+
+// LoadEntry is the entry as stored, for what a sealed one shows too: its
+// name, id and times.
+func LoadEntry(server string, env Env) (any, error) {
 	file, err := readCredentialsFile(env)
 	if err != nil {
 		return nil, err
@@ -150,10 +164,14 @@ func LoadCredential(server string, env Env) (any, error) {
 }
 
 // SaveCredential is saveCredential(server, credential): the entry for
-// server replaced, every other key and entry kept.
+// server replaced, every other key and entry kept. The token is sealed when
+// the directory is protected.
 func SaveCredential(server string, credential jsjson.Object, env Env) error {
 	file, err := readCredentialsFile(env)
 	if err != nil {
+		return err
+	}
+	if credential, err = entryToStore(file, server, credential, env); err != nil {
 		return err
 	}
 	key := StoredServerKey(server)

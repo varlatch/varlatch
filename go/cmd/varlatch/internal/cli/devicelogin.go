@@ -434,7 +434,7 @@ func (r *Run) waitDeviceLogin(server string, timeoutSeconds int, io deviceIO) er
 				}
 			}
 			// An earlier --wait stored it and only failed to remove this entry.
-			stored, err := clientctx.LoadCredential(server, r.Env)
+			stored, err := clientctx.LoadEntry(server, r.Env)
 			if err != nil {
 				return err
 			}

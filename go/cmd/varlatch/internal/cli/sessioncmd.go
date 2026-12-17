@@ -241,7 +241,7 @@ func (r *Run) staleResult(m *remoterenewal.Machine, res remoterenewal.Result) re
 	if err == nil && out != nil {
 		return remoterenewal.Result{Outcome: remoterenewal.OutcomePending, RequestID: out.RequestID, RequestedAt: out.RequestedAt, ExpiresAt: out.ExpiresAt}
 	}
-	entry, err := clientctx.LoadCredential(m.Server, r.Env)
+	entry, err := clientctx.LoadEntry(m.Server, r.Env)
 	if err != nil || entry == nil {
 		return res
 	}

@@ -115,7 +115,7 @@ func (r *Run) warnIfExpiring(server string) error {
 	if r.Getenv("VARLATCH_TOKEN") != "" {
 		return nil
 	}
-	credential, err := clientctx.LoadCredential(server, r.Env)
+	credential, err := clientctx.LoadEntry(server, r.Env)
 	if err != nil {
 		return err
 	}

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/credseal"
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/credseal/credsealtest"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/remoterenewal/model"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
 )
@@ -371,5 +373,55 @@ func TestTraceLogoutAfterRenewal(t *testing.T) {
 		t.Fatalf("ends: %+v", ends)
 	}
 	m.do("run")
+	h.check(m.s)
+}
+
+// TestTracesProtected replays every trace with the files sealed.
+func TestTracesProtected(t *testing.T) {
+	credsealtest.Use(t)
+	protectedHarness = true
+	defer func() { protectedHarness = false }()
+	for name, trace := range map[string]func(*testing.T){
+		"HappyPath":                             TestTraceHappyPath,
+		"Amendment1SecondProcessWaitsForLogout": TestTraceAmendment1SecondProcessWaitsForLogout,
+		"CrashDuringLogoutWithPendingRenewal":   TestTraceCrashDuringLogoutWithPendingRenewal,
+		"OlderWriterReinstallStep5Success":      TestTraceOlderWriterReinstallStep5Success,
+		"OlderWriterReinstallStep5Refused":      TestTraceOlderWriterReinstallStep5Refused,
+		"OlderWriterReinstallStep6":             TestTraceOlderWriterReinstallStep6,
+		"Lapse":                                 TestTraceLapse,
+		"LapseAfterInstall":                     TestTraceLapseAfterInstall,
+		"ReplacingSignInWithApprovedRenewal":    TestTraceReplacingSignInWithApprovedRenewal,
+		"Denied":                                TestTraceDenied,
+		"LogoutAfterRenewal":                    TestTraceLogoutAfterRenewal,
+	} {
+		t.Run(name, trace)
+	}
+}
+
+// TestProtectedKeyUnusable: while the key cannot be used, no step takes the
+// stored session for replaced or missing: nothing is sent or written.
+func TestProtectedKeyUnusable(t *testing.T) {
+	credsealtest.Use(t)
+	protectedHarness = true
+	defer func() { protectedHarness = false }()
+	h, m := newHarness(t), newModel(t)
+	start(t, h, m)
+	machine := credseal.Machine
+	credsealtest.Use(t).Err = errors.New("locked")
+	for name, step := range map[string]func() error{
+		"contact": func() error { _, _, err := h.m.Contact(ctx()); return err },
+		"start":   func() error { _, err := h.m.Start(ctx()); return err },
+		"replace": func() error {
+			_, err := h.m.Replace(jsjson.Object{{Key: "token", Value: "another"}})
+			return err
+		},
+		"logout":  func() error { _, err := h.m.Logout(""); return err },
+		"servers": func() error { _, err := Servers(h.env); return err },
+	} {
+		if err := step(); !isSealed(err) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	credseal.Machine = machine
 	h.check(m.s)
 }

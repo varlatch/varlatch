@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"sync"
 	"time"
@@ -53,6 +54,10 @@ func (r *Run) beforeContact(server string) {
 	ctx, cancel := context.WithTimeout(context.Background(), renewalContactTimeout)
 	defer cancel()
 	ends, res, err := m.Contact(ctx)
+	var sealed *clientctx.ProtectionError
+	if errors.As(err, &sealed) {
+		return // the command cannot open the stored credential either, and says so
+	}
 	if err != nil {
 		_ = r.warn("varlatch: remote renewal for " + shownServer(server) + " could not be resumed (" + err.Error() + "); the command goes on with the stored credential.")
 		return

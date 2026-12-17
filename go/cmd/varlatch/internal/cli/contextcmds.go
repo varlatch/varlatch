@@ -219,17 +219,25 @@ func statusCommand(r *Run) error {
 			// end, then one resume pass, which may change the entry.
 			if remoterenewal.FilesOf(r.Env, e.Server).Exists() {
 				r.beforeContact(e.Server)
-				if reloaded, err := clientctx.LoadCredential(e.Server, r.Env); err != nil {
-					return err
-				} else if reloaded != nil {
-					credential = reloaded
-				}
 			}
-			token, tokenOK := jsval.Get(credential, "token")
-			probe = r.probeServer(e.Server, token, tokenOK)
+			opened, err := clientctx.LoadCredential(e.Server, r.Env)
+			var sealed *clientctx.ProtectionError
+			switch {
+			case errors.As(err, &sealed):
+				// Nothing was asked: the credential may well be valid.
+				probe = jsjson.Object{{Key: "state", Value: "unreachable"}, {Key: "detail", Value: err.Error()}}
+			case err != nil:
+				return err
+			default:
+				if opened == nil {
+					opened = credential
+				}
+				token, tokenOK := jsval.Get(opened, "token")
+				probe = r.probeServer(e.Server, token, tokenOK)
+			}
 			// The probe may have backfilled metadata; report the stored
 			// state as it is now, not as it was before the probe.
-			reloaded, err := clientctx.LoadCredential(e.Server, r.Env)
+			reloaded, err := clientctx.LoadEntry(e.Server, r.Env)
 			if err != nil {
 				return err
 			}

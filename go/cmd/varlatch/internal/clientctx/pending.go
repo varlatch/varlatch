@@ -58,10 +58,11 @@ func readPendingFile(env Env) (jsjson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(path)
+	data, err := ReadSecretFile(env, path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return jsjson.Object{}, nil
+		var sealed *ProtectionError
+		if errors.As(err, &sealed) {
+			return nil, err
 		}
 		return jsjson.Object{}, nil // readFileSync's failure, caught
 	}
@@ -99,7 +100,7 @@ func writePendingFile(servers jsjson.Object, env Env) error {
 		}
 		return nil
 	}
-	return writePrivateFile(path, string(jsjson.StringifyIndent(jsjson.Object{{Key: "servers", Value: servers}}, 2))+"\n")
+	return WriteSecretFile(env, path, string(jsjson.StringifyIndent(jsjson.Object{{Key: "servers", Value: servers}}, 2))+"\n")
 }
 
 // LoadPendingSignIn is the server's pending sign-in, nil when there is none.
@@ -120,6 +121,18 @@ func LoadPendingSignIn(server string, env Env) (jsjson.Object, error) {
 // SavePendingSignIn stores the entry under its server's key, replacing an
 // earlier one, and returns the replaced entry (nil for none).
 func SavePendingSignIn(entry jsjson.Object, env Env) (jsjson.Object, error) {
+	if err := refuseInAgentRun(env); err != nil {
+		return nil, err
+	}
+	var replaced jsjson.Object
+	err := WithCredentialsLock(env, func(*Locked) (err error) {
+		replaced, err = savePendingSignIn(entry, env)
+		return err
+	})
+	return replaced, err
+}
+
+func savePendingSignIn(entry jsjson.Object, env Env) (jsjson.Object, error) {
 	servers, err := readPendingFile(env)
 	if err != nil {
 		return nil, err
@@ -150,7 +163,13 @@ func DeletePendingSignIn(server string, env Env) error {
 	if _, ok := servers.Get(key); !ok {
 		return nil
 	}
-	return writePendingFile(without(servers, key), env)
+	return WithCredentialsLock(env, func(*Locked) error {
+		servers, err := readPendingFile(env)
+		if err != nil {
+			return err
+		}
+		return writePendingFile(without(servers, key), env)
+	})
 }
 
 // without is o less its key (delete o[key]).

@@ -3,8 +3,6 @@
 package remoterenewal
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -17,27 +15,14 @@ import (
 // The files of ADR-0074 in the configuration directory, under
 // remote-renewal/: per server, <file key>.staged (a staged enrollment's
 // key), <file key>.key (a confirmed key, with its chain id) and
-// <file key>.json (the journal). <file key> is the first 32 hex digits of
-// the SHA-256 of the server's ServerKey, which is a URL and not a safe file
-// name. The directory is 0700 and every file 0600 on Unix; on Windows both
+// <file key>.json (the journal). <file key> is clientctx.RenewalFileKey.
+// The directory is 0700 and every file 0600 on Unix; on Windows both
 // get an owner-only ACL. They are never read or written inside an
 // agent-safe run (clientctx.RefuseInAgentRun), and only with the CLI lock
 // held for a write.
 
 // dirName is the directory's name in the configuration directory.
 const dirName = clientctx.RemoteRenewalDir
-
-// FileKey is a server's file key.
-func FileKey(server string) (string, error) {
-	key, err := clientctx.ServerKey(server)
-	if err != nil {
-		// A stored server no URL parser reads (an older CLI's entry):
-		// its stored form names it.
-		key = clientctx.StoredServerKey(server)
-	}
-	sum := sha256.Sum256([]byte(key))
-	return hex.EncodeToString(sum[:])[:32], nil
-}
 
 // Dir is the remote renewal directory.
 func Dir(env clientctx.Env) (string, error) {
@@ -57,11 +42,7 @@ func path(env clientctx.Env, server, ext string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	key, err := FileKey(server)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, key+ext), nil
+	return filepath.Join(dir, clientctx.RenewalFileKey(server)+ext), nil
 }
 
 // ensureDir makes the directory, owner-only.
@@ -83,8 +64,8 @@ func ensureDir(env clientctx.Env) (string, error) {
 }
 
 // readJSON reads a file into v; false when it does not exist.
-func readJSON(p string, v any) (bool, error) {
-	data, err := os.ReadFile(p)
+func readJSON(env clientctx.Env, p string, v any) (bool, error) {
+	data, err := clientctx.ReadSecretFile(env, p)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -97,6 +78,13 @@ func readJSON(p string, v any) (bool, error) {
 	return true, nil
 }
 
+// isSealed is whether err says that a sealed file cannot be opened: never
+// the same as a file that is not there or does not parse.
+func isSealed(err error) bool {
+	var p *clientctx.ProtectionError
+	return errors.As(err, &p)
+}
+
 // writeJSON writes v durably, owner-only.
 func writeJSON(env clientctx.Env, p string, v any) error {
 	if _, err := ensureDir(env); err != nil {
@@ -106,7 +94,7 @@ func writeJSON(env clientctx.Env, p string, v any) error {
 	if err != nil {
 		return err
 	}
-	if err := clientctx.WritePrivateFile(p, string(data)+"\n"); err != nil {
+	if err := clientctx.WriteSecretFile(env, p, string(data)+"\n"); err != nil {
 		return err
 	}
 	return ownerOnly(p, false)
@@ -145,13 +133,17 @@ func Servers(env clientctx.Env) ([]string, error) {
 		switch {
 		case strings.HasSuffix(name, ".json"):
 			var j Journal
-			if ok, err := readJSON(filepath.Join(dir, name), &j); err != nil || !ok {
+			if ok, err := readJSON(env, filepath.Join(dir, name), &j); isSealed(err) {
+				return nil, err
+			} else if err != nil || !ok {
 				continue
 			}
 			server = j.Server
 		case strings.HasSuffix(name, ".key"), strings.HasSuffix(name, ".staged"):
 			var k Key
-			if ok, err := readJSON(filepath.Join(dir, name), &k); err != nil || !ok {
+			if ok, err := readJSON(env, filepath.Join(dir, name), &k); isSealed(err) {
+				return nil, err
+			} else if err != nil || !ok {
 				continue
 			}
 			server = k.Server

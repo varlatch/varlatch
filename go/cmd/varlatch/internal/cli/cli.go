@@ -265,6 +265,10 @@ func (r *Run) finish(err error) int {
 	if errors.As(err, &noHome) {
 		err = Fail(noHome.Error(), ExitUsage)
 	}
+	var sealed *clientctx.ProtectionError
+	if errors.As(err, &sealed) {
+		err = Fail(sealed.Error(), ExitDenied)
+	}
 	var e *exitError
 	if !errors.As(err, &e) {
 		// An error no command turned into a message: TypeScript lets it
@@ -557,7 +561,8 @@ func (r *Run) holdValue(value string) {
 }
 
 // storedTokens is safeText.ts's heldCredentials' stored half: every stored
-// credential's token that is a string; an unreadable store adds nothing.
+// credential's token that is a string; an unreadable store, or a sealed
+// token that does not open, adds nothing.
 func storedTokens(env Env) []string {
 	list, err := clientctx.ListCredentials(env)
 	if err != nil {
@@ -568,7 +573,11 @@ func storedTokens(env Env) []string {
 		if e.Credential == nil {
 			continue
 		}
-		if token, ok := jsval.Get(e.Credential, "token"); ok {
+		opened, err := clientctx.OpenEntry(e, env)
+		if err != nil {
+			continue
+		}
+		if token, ok := jsval.Get(opened, "token"); ok {
 			if s, isString := token.(string); isString {
 				tokens = append(tokens, s)
 			}

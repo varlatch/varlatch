@@ -99,7 +99,8 @@ func WithCredentialsLock(env Env, fn func(*Locked) error) error {
 	return fn(&Locked{env: env})
 }
 
-// EntryToken is a stored entry's token as a string, "" for none.
+// EntryToken is a stored entry's token as a string, "" for none. A sealed
+// entry has none until LoadCredential opened it.
 func EntryToken(entry any) string {
 	if entry == nil {
 		return ""
@@ -131,10 +132,6 @@ func CompareAndSwapCredential(server, expected string, next jsjson.Object, env E
 	})
 	return swapped, err
 }
-
-// WritePrivateFile writes text to path atomically and durably, readable by
-// its owner only (writePrivateFile).
-func WritePrivateFile(path, text string) error { return writePrivateFile(path, text) }
 
 // RefuseInAgentRun is the pending sign-ins store's refusal inside an
 // agent-safe run (ADR-0043 Decision 5), which the remote renewal files

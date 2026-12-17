@@ -532,6 +532,11 @@ func logoutCommand(r *Run) error {
 		}
 	}
 	for _, t := range targets {
+		if opened, err := clientctx.LoadCredential(t.Server, r.Env); err != nil {
+			return err
+		} else if opened != nil {
+			t.Credential = opened
+		}
 		if done, err := r.logoutChain(t); err != nil {
 			return err
 		} else if done {
