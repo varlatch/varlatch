@@ -54,7 +54,7 @@ Both values stay the same from release to release. On a Mac:
 
 ```sh
 codesign --verify --strict --check-notarization \
-  -R='notarized and identifier "com.varlatch.cli" and certificate leaf[subject.OU] = "@TEAM_ID@"' \
+  -R='anchor apple generic and notarized and identifier "com.varlatch.cli" and certificate leaf[subject.OU] = "@TEAM_ID@"' \
   "varlatch-$V-darwin-arm64" && echo "signed by Varlatch and notarized"
 ```
 

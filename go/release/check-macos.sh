@@ -34,6 +34,9 @@ for arch in arm64 amd64; do
   grep -qx "TeamIdentifier=$TEAM_ID" <<< "$signature" || stop "$file names another team"
   grep -q '^Timestamp=' <<< "$signature" || stop "$file has no secure timestamp"
   grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\(([a-z-]+,)*runtime(,[a-z-]+)*\)' <<< "$signature" || stop "$file lacks the hardened runtime"
+  entitlements=$(codesign --display --entitlements - --xml "$cli" 2> /dev/null)
+  grep -q com.apple.security.cs.allow-dyld-environment-variables <<< "$entitlements" \
+    || stop "$file would drop the DYLD_* variables varlatch run passes on"
   # Asks Apple for the ticket, which a bare binary cannot carry. It can take
   # a moment to appear after notarization.
   for attempt in 1 2 3 4 5; do

@@ -76,9 +76,13 @@ for arch in arm64 amd64; do
   file="varlatch-$version-darwin-$arch"
   cp "$in/$file" "$work/cli/$file"
   chmod 755 "$work/cli/$file"
+  # The entitlement: the hardened runtime otherwise drops DYLD_* variables, so
+  # `varlatch run` would no longer pass them on. Library validation stays on:
+  # they cannot load anyone else's library into varlatch itself.
   # Apple's timestamp server now and then fails to answer.
   for attempt in 1 2 3; do
     if codesign --force --timestamp --options runtime --identifier "$CLI_IDENTIFIER" \
+      --entitlements "$here/macos-cli.entitlements" \
       --sign "$identity" --keychain "$keychain" "$work/cli/$file"; then break; fi
     [ "$attempt" -lt 3 ] || stop "codesign failed on $file"
     sleep $((attempt * 20))
@@ -98,6 +102,7 @@ for attempt in 1 2 3; do
   id=$(plutil -extract id raw "$work/notary.json" 2> /dev/null) || id=''
   status=$(plutil -extract status raw "$work/notary.json" 2> /dev/null) || status=''
   printf 'sign-macos: notarization: %s %s\n' "${status:-no answer}" "$id"
+  [ -n "$status" ] || cat "$work/notary.json"
   # Apple's log says why it refused a file, and warns about one it accepted.
   [ -z "$id" ] || xcrun notarytool log "$id" "${notary[@]}" || true
   case "$status" in

@@ -33,6 +33,11 @@ times, then stops. Once [Apple's status
 page](https://developer.apple.com/system-status/) shows the service is back,
 use **Re-run failed jobs** (possible for 30 days; it signs the same build).
 
+The binaries have the hardened runtime, which notarization requires, with one
+entitlement (`macos-cli.entitlements`): without it macOS removes `DYLD_*`
+variables, and `varlatch run` could no longer pass them to the program it
+starts.
+
 A bare program file cannot carry its notarization ticket (Apple staples only
 apps, disk images and packages), so a browser download needs the network at
 its first run.
