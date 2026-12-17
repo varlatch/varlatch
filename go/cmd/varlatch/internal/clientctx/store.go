@@ -281,6 +281,16 @@ func writeCredentialsFile(file any, env Env) error {
 	return writePrivateFile(path, string(jsjson.StringifyIndent(file, 2))+"\n")
 }
 
+// temporaryName is a new name for path's temporary file, in the same
+// directory. removeLeftovers recognizes these names.
+func temporaryName(path string) (string, error) {
+	random := make([]byte, 6)
+	if _, err := rand.Read(random); err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+"."+strconv.Itoa(os.Getpid())+"."+hex.EncodeToString(random)+".tmp"), nil
+}
+
 // writePrivateFile is packages/context's writePrivateFile: text written to
 // a temporary file in the same directory, created 0600 and flushed, then
 // renamed over path (retried on Windows while another program holds it
@@ -288,11 +298,10 @@ func writeCredentialsFile(file any, env Env) error {
 // the new one, never a partial write, and the new file is never readable
 // by anyone else.
 func writePrivateFile(path, text string) error {
-	random := make([]byte, 6)
-	if _, err := rand.Read(random); err != nil {
+	temporary, err := temporaryName(path)
+	if err != nil {
 		return err
 	}
-	temporary := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+"."+strconv.Itoa(os.Getpid())+"."+hex.EncodeToString(random)+".tmp")
 	f, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err

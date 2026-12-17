@@ -16,6 +16,13 @@ fixes.
   and Homebrew work as before, and the Sigstore signature stays. See
   [Verifying a release](docs/operations/verify-release.md#apple-signature-on-the-macos-cli-after-0641).
 
+### Fixed
+
+- The CLI removes temporary copies of its sign-in files that a crashed or
+  killed command left in the configuration directory. Such a copy held the
+  sign-in in plain text, and nothing removed it. The next sign-in, or
+  sign-out of a stored sign-in, cleans up copies older than ten minutes.
+
 ## 0.64.1 (2026-12-16)
 
 A small fix and dependency updates. The database schema stays at 20, and
