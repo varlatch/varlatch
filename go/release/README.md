@@ -7,7 +7,7 @@ signature. Windows binaries carry no Microsoft signature.
 | | |
 | --- | --- |
 | Certificate | Developer ID Application, issued by Apple's G2 Sub-CA |
-| Team ID | `@TEAM_ID@` |
+| Team ID | `2S65PHTWUR` |
 | Signing identifier | `com.varlatch.cli` |
 
 `macos-identity.sh` holds both values for the scripts. Never change them: macOS
@@ -62,9 +62,10 @@ included. Only the `sign` job of `sign-macos.yml` names it.
 | `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID` | Which key it is |
 
 The menu bar app ([varlatch/macos-menubar](https://github.com/varlatch/macos-menubar))
-is signed with the same certificate, as `com.varlatch.menubar`. A renewed
-certificate from the same team keeps the Team ID, so it changes nothing for
-users.
+is signed with the same certificate, as `com.varlatch.menubar`. It expires on
+16 January 2028: replace it in both repositories before then, or releases stop
+at the signing step. Releases signed before that keep working, and a renewed
+certificate from the same team keeps the Team ID, so nothing changes for users.
 
 ## Dry run
 

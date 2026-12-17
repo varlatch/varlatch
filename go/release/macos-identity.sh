@@ -5,6 +5,6 @@
 # check-macos.sh. Neither value is secret, and both must stay the same in
 # every release: macOS ties a user's Keychain decisions to them.
 # shellcheck disable=SC2034
-TEAM_ID=@TEAM_ID@
+TEAM_ID=2S65PHTWUR
 # shellcheck disable=SC2034
 CLI_IDENTIFIER=com.varlatch.cli

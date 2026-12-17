@@ -47,14 +47,14 @@ installers check.
 | | |
 | --- | --- |
 | Certificate | Developer ID Application |
-| Team ID | `@TEAM_ID@` |
+| Team ID | `2S65PHTWUR` |
 | Signing identifier | `com.varlatch.cli` |
 
 Both values stay the same from release to release. On a Mac:
 
 ```sh
 codesign --verify --strict --check-notarization \
-  -R='anchor apple generic and notarized and identifier "com.varlatch.cli" and certificate leaf[subject.OU] = "@TEAM_ID@"' \
+  -R='anchor apple generic and notarized and identifier "com.varlatch.cli" and certificate leaf[subject.OU] = "2S65PHTWUR"' \
   "varlatch-$V-darwin-arm64" && echo "signed by Varlatch and notarized"
 ```
 
