@@ -38,6 +38,26 @@ curl -fLO "$BASE/SHA256SUMS.sigstore.json"
 curl -fLO "$BASE/varlatch-$V-linux-amd64"
 ```
 
+## Apple signature on the macOS CLI (after 0.64.1)
+
+The `varlatch-$V-darwin-*` binaries also carry Apple's signature. The Sigstore
+signature on `SHA256SUMS` covers the signed files and stays the one the
+installers check.
+
+| | |
+| --- | --- |
+| Certificate | Developer ID Application |
+| Team ID | `@TEAM_ID@` |
+| Signing identifier | `com.varlatch.cli` |
+
+Both values stay the same from release to release. On a Mac:
+
+```sh
+codesign --verify --strict --check-notarization \
+  -R='notarized and identifier "com.varlatch.cli" and certificate leaf[subject.OU] = "@TEAM_ID@"' \
+  "varlatch-$V-darwin-arm64" && echo "signed by Varlatch and notarized"
+```
+
 ## Container image (0.50.0 and later)
 
 <a id="the-go-lines-image-0500-and-later"></a>

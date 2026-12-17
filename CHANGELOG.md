@@ -5,6 +5,17 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Changed
+
+- **The macOS CLI is signed with Apple Developer ID and notarized by Apple.**
+  A `varlatch` downloaded with a web browser now runs without the macOS
+  warning, and there is no quarantine flag to clear by hand. The first run of
+  such a download needs an internet connection. `install.sh`, `self-update`
+  and Homebrew work as before, and the Sigstore signature stays. See
+  [Verifying a release](docs/operations/verify-release.md#apple-signature-on-the-macos-cli-after-0641).
+
 ## 0.64.1 (2026-12-16)
 
 A small fix and dependency updates. The database schema stays at 20, and

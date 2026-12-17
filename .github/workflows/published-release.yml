@@ -10,7 +10,8 @@
 # SHA256SUMS, the version's tag still on that index digest, the image's
 # signature from the release workflow for the tag, and provenance and an
 # SBOM for linux/amd64 and linux/arm64. Every check uses Sigstore's live
-# trusted root. Nothing is signed, uploaded or published here.
+# trusted root. Its macOS binaries (job macos-signature): Apple's signature
+# and notarization. Nothing is signed, uploaded or published here.
 #
 # It runs after the Release workflow publishes a release of the Go line
 # (0.50.0 and later: its prereleases and its final releases), and by hand
@@ -115,6 +116,42 @@ jobs:
           # The runner is thrown away: install.ps1 may change its user PATH.
           VARLATCH_TEST_DISPOSABLE: "1"
         run: go test -count=1 -v -timeout 25m -run '^TestPublished' ./install/
+
+  # Apple's signature on the macOS CLI as published: our Developer ID team
+  # and signing identifier, the hardened runtime, notarization, and
+  # Gatekeeper's verdict on a browser download.
+  macos-signature:
+    needs: version
+    if: needs.version.outputs.go == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: The published macOS binaries
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # The last release without Apple's signature.
+          last=0.64.1
+          if [ "$(printf '%s\n' "$VERSION" "$last" | sort -V | tail -1)" = "$last" ]; then
+            echo "::notice::v$VERSION is from before the macOS binaries were signed: nothing to check"
+            exit 0
+          fi
+          mkdir rel && cd rel
+          for file in "varlatch-$VERSION-darwin-arm64" "varlatch-$VERSION-darwin-amd64" SHA256SUMS; do
+            curl -fsSL --retry 5 --retry-all-errors -O "https://github.com/$REPO/releases/download/v$VERSION/$file"
+          done
+          for arch in arm64 amd64; do
+            grep -Fqx "$(shasum -a 256 "varlatch-$VERSION-darwin-$arch")" SHA256SUMS \
+              || { echo "::error::varlatch-$VERSION-darwin-$arch does not match SHA256SUMS"; exit 1; }
+          done
+          cd ..
+          go/release/check-macos.sh rel "$VERSION"
 
   image:
     needs: version
