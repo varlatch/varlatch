@@ -5,6 +5,7 @@ package clientctx
 import (
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/jsval"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
@@ -84,13 +85,17 @@ func (l *Locked) Token(server string) (string, error) {
 }
 
 // WithCredentialsLock runs fn with the CLI lock held. fn must not take the
-// lock again (it would wait for itself).
+// lock again (it would wait for itself). Temporary files a process that
+// died left behind are removed first.
 func WithCredentialsLock(env Env, fn func(*Locked) error) error {
 	unlock, err := lockCredentials(env)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	if dir, err := ConfigDir(env); err == nil {
+		removeLeftovers(dir, time.Now())
+	}
 	return fn(&Locked{env: env})
 }
 
