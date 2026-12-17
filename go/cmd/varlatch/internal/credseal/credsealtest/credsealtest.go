@@ -7,6 +7,7 @@ package credsealtest
 import (
 	"bytes"
 	"crypto/rand"
+	"sync/atomic"
 	"testing"
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/credseal"
@@ -18,8 +19,9 @@ type Machine struct {
 	// Err, when set, is every use's error: a key store that cannot be used
 	// now.
 	Err error
-	// Unwraps counts the times a data key was asked for.
-	Unwraps int
+	// Unwraps counts the times a data key was asked for, from any
+	// goroutine.
+	Unwraps atomic.Int64
 
 	secret []byte
 }
@@ -48,7 +50,7 @@ func (m *Machine) Wrap(dataKey []byte) (blob, wrapped []byte, err error) {
 
 // Unwrap is Wrap's inverse.
 func (m *Machine) Unwrap(blob, wrapped []byte) ([]byte, error) {
-	m.Unwraps++
+	m.Unwraps.Add(1)
 	if m.Err != nil {
 		return nil, m.Err
 	}

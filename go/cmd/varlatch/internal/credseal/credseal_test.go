@@ -78,8 +78,8 @@ func TestKeyNotUsableNow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Unwraps != 1 {
-		t.Errorf("a new key was opened %d times, not once, before it was given", m.Unwraps)
+	if n := m.Unwraps.Load(); n != 1 {
+		t.Errorf("a new key was opened %d times, not once, before it was given", n)
 	}
 	m.Err = errors.New("locked")
 	if _, err := reopen(t, k); err == nil || errors.Is(err, credseal.ErrRejected) {
