@@ -601,9 +601,13 @@ func (r *Run) storeCollected(server string, credential any, deadline float64, io
 	// The one replacement routine (ADR-0074 Decision 5).
 	signed, err := r.storeSignIn(server, entry, remoterenewal.SignInDevice)
 	if err != nil {
+		// Nothing holds the new credential (endUnstored).
+		next := "Revoke credential " + Printable(jsTemplate(id, idOK)) + " in the dashboard (Account, Sessions), fix"
+		if failure, rerr := r.revokeStoredWith(ctx, r.deviceClient, server, entry); rerr == nil && failure == "" {
+			next = "The new one was revoked. Fix"
+		}
 		_ = r.warn("varlatch login: the sign-in was approved and its credential verified, but it could not be stored " +
-			"(" + err.Error() + "). The credential this CLI had, if any, is unchanged. " +
-			"Revoke credential " + Printable(jsTemplate(id, idOK)) + " in the dashboard (Account, Sessions), fix the problem, then start again: " + startNext)
+			"(" + err.Error() + "). The credential this CLI had, if any, is unchanged. " + next + " the problem, then start again: " + startNext)
 		return ExitWith(ExitFailure)
 	}
 	var replaced any

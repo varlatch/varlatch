@@ -111,8 +111,7 @@ func loginCommand(r *Run) error {
 	if len(given) > 1 {
 		return UsageError("varlatch login: give one of --token-stdin, --token, --oidc, --start, or --wait, not more than one (" + strings.Join(given, ", ") + ")")
 	}
-	// A sign-in that could not be stored is not started.
-	if err := clientctx.CheckProtection(r.Env); err != nil {
+	if err := r.checkStorable(server); err != nil {
 		return err
 	}
 	// Assisted mode: with no method given, a coding agent cannot wait for
@@ -248,6 +247,34 @@ func loginCommand(r *Run) error {
 	return r.loginWithToken(server, token, issued, method)
 }
 
+// checkStorable is why a sign-in to server could not be stored because
+// stored sign-ins are protected, asked before it starts: the key cannot be
+// used, or the entry it would replace cannot be opened. An address that is
+// none is for the sign-in to refuse.
+func (r *Run) checkStorable(server any) error {
+	if err := clientctx.CheckProtection(r.Env); err != nil {
+		return err
+	}
+	text, err := serverString(server)
+	if err != nil {
+		return nil
+	}
+	_, err = clientctx.LoadCredential(text, r.Env)
+	var sealed *clientctx.ProtectionError
+	if errors.As(err, &sealed) {
+		return err
+	}
+	return nil
+}
+
+// endUnstored revokes an issued credential that could not be stored:
+// nothing holds it, and it would stay live until it expires.
+func (r *Run) endUnstored(server string, entry jsjson.Object) {
+	if failure, err := r.revokeStored(server, entry); err != nil || failure != "" {
+		_ = r.warn("varlatch: the new credential could not be stored or revoked; revoke it in the dashboard (Account, Sessions).")
+	}
+}
+
 // issuedToken is an issued credential's token, held as a secret in flight.
 func (r *Run) issuedToken(issued any) (string, error) {
 	token, ok, err := read(issued, issued != apiclient.Undefined, "token")
@@ -339,11 +366,7 @@ func (r *Run) loginWithToken(serverValue any, token string, issued any, method s
 	signed, err := r.storeSignIn(server, entry, method)
 	if err != nil {
 		if issued != nil {
-			// Nothing holds the new credential: end it, rather than leave it
-			// live until it expires.
-			if failure, rerr := r.revokeStored(server, entry); rerr != nil || failure != "" {
-				_ = r.warn("varlatch: the new credential could not be stored or revoked; revoke it in the dashboard (Account, Sessions).")
-			}
+			r.endUnstored(server, entry)
 		}
 		return err
 	}
@@ -553,7 +576,7 @@ func logoutCommand(r *Run) error {
 			} else if !deleted {
 				return Fail(shownServer(t.Server)+": the stored credential changed while logging out; nothing was removed. Run varlatch logout again.", ExitFailure)
 			}
-			if err := r.println(shownServer(t.Server) + ": removed locally, not revoked: it was sealed on another machine, or is damaged. The credential may remain live" + liveUntil(t.Credential) + "."); err != nil {
+			if err := r.println(shownServer(t.Server) + ": removed locally, not revoked: it cannot be opened (" + sealed.Err.Error() + "). The credential may remain live" + liveUntil(t.Credential) + "."); err != nil {
 				return err
 			}
 			continue

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/credseal"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
@@ -48,7 +49,7 @@ func (e *ProtectionError) Error() string {
 	if e.Never {
 		again := ""
 		if credseal.Machine != nil {
-			again = "To start over here, run varlatch session protection reset and sign in again. "
+			again = "To start over on a Mac with a Secure Enclave, run varlatch session protection reset and sign in again. "
 		}
 		return "varlatch: the stored sign-ins are protected and cannot be opened on this machine (" + e.Err.Error() + "). " + again +
 			"To leave them as they are, set VARLATCH_CONFIG_DIR to another directory."
@@ -79,7 +80,9 @@ var errKeyMissing = errors.New("credential-protection.json, which holds their ke
 func ProtectionPath(env Env) (string, error) { return configFile(env, "credential-protection.json") }
 
 // readKey is the directory's key, nil when there is no key file. A file
-// that cannot be read is an error, never "no protection".
+// that cannot be read is an error, never "no protection"; a directory that
+// is not one, or may not be searched, says nothing about a key, and keeps
+// its own error for whoever reads or writes in it.
 func readKey(env Env) (*credseal.Key, error) {
 	path, err := ProtectionPath(env)
 	if err != nil {
@@ -90,6 +93,9 @@ func readKey(env Env) (*credseal.Key, error) {
 		return nil, nil
 	}
 	if err != nil {
+		if _, lerr := os.Lstat(path); errors.Is(lerr, os.ErrPermission) || errors.Is(lerr, syscall.ENOTDIR) {
+			return nil, nil
+		}
 		return nil, protectionError(err)
 	}
 	key, err := credseal.ParseKey(data)

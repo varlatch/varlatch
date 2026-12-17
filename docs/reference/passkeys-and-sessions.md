@@ -230,8 +230,9 @@ stay live on their servers until they expire, or until you end them in the
 dashboard (Account, Sessions).
 
 With `--json`, each command prints one document
-([Scripting](scripting.md)). The exit status is `78` on a machine without
-a Secure Enclave the CLI can use; `77` when the sealed sign-ins cannot be
+([Scripting](scripting.md)). The exit status is `78` on a machine that
+is not a Mac, or when this Mac cannot make a key, for example because it
+has no Secure Enclave; `77` when the sealed sign-ins cannot be
 opened, for now or for good; `75` when `enable` worked but a copy in plain
 text was too new to remove; `1` when `reset` has nothing to do.
 

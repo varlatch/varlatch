@@ -26,6 +26,10 @@ type bearerFake struct {
 	*httptest.Server
 	mu    sync.Mutex
 	calls []string
+	// verify runs when a new credential is verified, before the answer.
+	verify func()
+	// issued is the token an OIDC exchange gives.
+	issued string
 }
 
 func newBearerFake(t *testing.T) *bearerFake {
@@ -42,7 +46,12 @@ func newBearerFake(t *testing.T) *bearerFake {
 			_, _ = w.Write([]byte(`{"installationId":"inst_test","apiMajor":1,"serverVersion":"0.60.0","capabilities":["identity.whoami"]}`))
 		case req.URL.Path == "/v1/me":
 			_, _ = w.Write([]byte(`{"identity":{"id":"id_1","name":"Ada","kind":"person"},"organization":{"id":"org_1","name":"Acme"},"credential":{"id":"cred_1","name":"laptop"}}`))
+		case req.URL.Path == "/v1/oidc/token":
+			_, _ = w.Write([]byte(`{"token":"` + s.issued + `","id":"cred_2","expiresAt":"2100-01-01T00:00:00.000Z"}`))
 		default:
+			if s.verify != nil {
+				s.verify()
+			}
 			_, _ = w.Write([]byte(`{"items":[]}`))
 		}
 	}))
@@ -292,5 +301,109 @@ func TestProtectionResetNotNow(t *testing.T) {
 	credseal.Machine = &machine
 	if code, _, errs := f.run(t, "session", "protection", "disable"); code != ExitOK {
 		t.Errorf("it works again: %d %q", code, errs)
+	}
+}
+
+// TestUnstoredSignInRevoked: a credential that was issued and then could
+// not be stored is revoked, in every way to sign in; one the person gave is
+// not.
+func TestUnstoredSignInRevoked(t *testing.T) {
+	const revoke = "DELETE /v1/me/credentials/cred_2"
+	for name, c := range map[string]struct {
+		signIn func(f *rrFixture, server, token string) (string, error)
+		kept   bool
+	}{
+		"oidc": {signIn: func(f *rrFixture, server, _ string) (string, error) {
+			_, _, errs := f.run(t, "login", "--server", server, "--oidc", "--org", "acme", "--oidc-token", "id-token")
+			return errs, nil
+		}},
+		"token": {kept: true, signIn: func(f *rrFixture, server, token string) (string, error) {
+			_, _, errs := f.run(t, "login", "--server", server, "--token", token)
+			return errs, nil
+		}},
+		"device": {signIn: func(f *rrFixture, server, token string) (string, error) {
+			var errs strings.Builder
+			r := &Run{IO: IO{Stdin: strings.NewReader(""), Stdout: &strings.Builder{}, Stderr: &errs}, Env: f.env, Secrets: &Secrets{}}
+			credential := jsjson.Object{{Key: "token", Value: token}, {Key: "id", Value: "cred_2"}}
+			err := r.storeCollected(server, credential, nowMS()+60_000, deviceIO{cli: "varlatch"}, "start")
+			if !strings.Contains(errs.String(), "The new one was revoked.") {
+				t.Errorf("device: %q", errs.String())
+			}
+			return errs.String(), err
+		}},
+		"guided": {signIn: func(f *rrFixture, server, token string) (string, error) {
+			r := &Run{IO: IO{Stdin: strings.NewReader(""), Stdout: &strings.Builder{}, Stderr: &strings.Builder{}}, Env: f.env, Secrets: &Secrets{}}
+			if err := os.Remove(filepath.Join(f.config, "credential-protection.json")); err != nil {
+				return "", err
+			}
+			err := r.saveGuidedSignIn(server, jsjson.Object{{Key: "token", Value: token}, {Key: "credentialId", Value: "cred_2"}})
+			if err == nil {
+				t.Error("guided: stored")
+				return "", nil
+			}
+			return err.Error(), nil
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			credsealtest.Use(t)
+			srv := newBearerFake(t)
+			srv.issued = rrToken(t)
+			f := newRRFixture(t, srv.URL, remoterenewal.SignInBrowser)
+			f.protect(t)
+			before := f.stored(t)
+			srv.verify = func() { _ = os.Remove(filepath.Join(f.config, "credential-protection.json")) }
+			errs, _ := c.signIn(f, srv.URL, srv.issued)
+			if !strings.Contains(errs, "is missing") || f.stored(t) != before {
+				t.Errorf("stored, or the reason is not said: %q", errs)
+			}
+			if srv.made(revoke, srv.issued) == c.kept || strings.Contains(errs, "could not be stored or revoked") {
+				t.Errorf("revoked: %v, in %v", !c.kept, srv.calls)
+			}
+		})
+	}
+}
+
+// TestSignInOverADamagedEntry: the key works, but the entry a sign-in would
+// replace does not open: it is not started, and reset removes that entry.
+func TestSignInOverADamagedEntry(t *testing.T) {
+	credsealtest.Use(t)
+	srv := newBearerFake(t)
+	srv.issued = rrToken(t)
+	f := newRRFixture(t, srv.URL, remoterenewal.SignInBrowser)
+	f.protect(t)
+	damaged := strings.Replace(f.stored(t), "vlsealed1.", "vlsealed1.AAAA", 1)
+	if damaged == f.stored(t) {
+		t.Fatal("no sealed token")
+	}
+	if err := os.WriteFile(filepath.Join(f.config, "credentials.json"), []byte(damaged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	signIn := []string{"login", "--server", srv.URL, "--oidc", "--org", "acme", "--oidc-token", "id-token"}
+	if code, _, errs := f.run(t, signIn...); code != ExitDenied || !strings.Contains(errs, "protection reset") || srv.count() != 0 {
+		t.Errorf("login: %d %q, %v", code, errs, srv.calls)
+	}
+	if code, _, errs := f.run(t, "session", "protection", "reset"); code != ExitOK {
+		t.Errorf("reset: %d %q", code, errs)
+	}
+	if code, _, errs := f.run(t, signIn...); code != ExitOK || strings.Contains(f.stored(t), srv.issued) {
+		t.Errorf("login after the reset: %d %q", code, errs)
+	}
+}
+
+// TestNoProtectionInAnOddDirectory: a configuration directory that is none
+// is not protection that fails: commands behave as without the feature.
+func TestNoProtectionInAnOddDirectory(t *testing.T) {
+	credsealtest.Use(t)
+	srv := newBearerFake(t)
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &rrFixture{config: file, env: MapEnv{"HOME": t.TempDir(), "VARLATCH_CONFIG_DIR": file}}
+	if code, out, errs := f.run(t, "status", "--json"); code != ExitOK || strings.Contains(out, "credentialProtection") || errs != "" {
+		t.Errorf("status: %d %s %q", code, out, errs)
+	}
+	if code, _, errs := f.run(t, "login", "--server", srv.URL, "--token", rrToken(t)); code == ExitOK || strings.Contains(errs, "protected") || srv.count() == 0 {
+		t.Errorf("login: %d %q, %d requests", code, errs, srv.count())
 	}
 }
