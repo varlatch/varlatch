@@ -25,7 +25,7 @@ import (
 // held for a write.
 
 // dirName is the directory's name in the configuration directory.
-const dirName = "remote-renewal"
+const dirName = clientctx.RemoteRenewalDir
 
 // FileKey is a server's file key.
 func FileKey(server string) (string, error) {

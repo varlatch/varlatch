@@ -5,6 +5,15 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Fixed
+
+- The CLI removes temporary copies of its sign-in files that a crashed or
+  killed command left in the configuration directory. Such a copy held the
+  sign-in in plain text, and nothing removed it. The next sign-in, or
+  sign-out of a stored sign-in, cleans up copies older than ten minutes.
+
 ## 0.64.1 (2026-12-16)
 
 A small fix and dependency updates. The database schema stays at 20, and
