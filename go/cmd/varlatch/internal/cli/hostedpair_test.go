@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -19,6 +20,9 @@ import (
 // The entry --credential-out prints for the mounted destinations file pins
 // the default service's archive store, and none for another service.
 func TestCredentialOutPinsTheDefaultArchiveStore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pairing a hosted backup destination runs on a Linux or macOS host")
+	}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body hosted.RedeemRequest
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
