@@ -340,8 +340,8 @@ func TestLogoutUnreachableThenCleanup(t *testing.T) {
 // fake server came back on another port).
 func moveFiles(t *testing.T, f *rrFixture, from, to string) {
 	t.Helper()
-	fromKey, _ := remoterenewal.FileKey(from)
-	toKey, _ := remoterenewal.FileKey(to)
+	fromKey := clientctx.RenewalFileKey(from)
+	toKey := clientctx.RenewalFileKey(to)
 	dir := filepath.Join(f.config, "remote-renewal")
 	for _, ext := range []string{".json", ".key"} {
 		data, err := os.ReadFile(filepath.Join(dir, fromKey+ext))

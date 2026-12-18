@@ -3,6 +3,8 @@
 package clientctx
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,6 +26,20 @@ var (
 	credentialLeftover = regexp.MustCompile(`^\.(credentials|pending-sign-ins)\.json\.[0-9]+\.[0-9a-f]{12}\.tmp$`)
 	renewalLeftover    = regexp.MustCompile(`^\.[0-9a-f]{32}\.(json|key|staged)\.[0-9]+\.[0-9a-f]{12}\.tmp$`)
 )
+
+// RenewalFileKey names server's remote renewal files: the first 32 hex
+// digits of the SHA-256 of its ServerKey, which is a URL and not a safe
+// file name.
+func RenewalFileKey(server string) string {
+	key, err := ServerKey(server)
+	if err != nil {
+		// A stored server no URL parser reads (an older CLI's entry): its
+		// stored form names it.
+		key = StoredServerKey(server)
+	}
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])[:32]
+}
 
 // RemoteRenewalDir is the remote renewal files' directory (package
 // remoterenewal) in the configuration directory.

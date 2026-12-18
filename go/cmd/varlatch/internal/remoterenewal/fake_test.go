@@ -310,8 +310,16 @@ func newHarness(t *testing.T) *harness {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if protectedHarness {
+		if err := clientctx.EnableProtection(env); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return h
 }
+
+// protectedHarness seals every new harness's files (TestTracesProtected).
+var protectedHarness bool
 
 // second is another CLI process on the same configuration directory (the
 // desktop app's `session cleanup`).

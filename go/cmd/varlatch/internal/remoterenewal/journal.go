@@ -201,7 +201,7 @@ func (f Files) Journal() (*Journal, error) {
 		return nil, err
 	}
 	j := &Journal{}
-	if _, err := readJSON(p, j); err != nil {
+	if _, err := readJSON(f.env, p, j); err != nil {
 		return nil, err
 	}
 	j.Version, j.Server = 1, f.server
@@ -251,7 +251,7 @@ func (f Files) readKey(ext string) (*Key, error) {
 		return nil, err
 	}
 	k := &Key{}
-	ok, err := readJSON(p, k)
+	ok, err := readJSON(f.env, p, k)
 	if err != nil || !ok {
 		return nil, err
 	}

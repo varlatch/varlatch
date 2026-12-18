@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/remoterenewal"
 )
 
@@ -161,10 +162,7 @@ func TestDisableNotRecorded(t *testing.T) {
 	srv := newOffFake(t)
 	f := newRRFixture(t, srv.URL, remoterenewal.SignInBrowser)
 	f.enroll(t)
-	fileKey, err := remoterenewal.FileKey(f.server)
-	if err != nil {
-		t.Fatal(err)
-	}
+	fileKey := clientctx.RenewalFileKey(f.server)
 	if err := os.WriteFile(filepath.Join(f.config, "remote-renewal", fileKey+".json"), []byte("not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
