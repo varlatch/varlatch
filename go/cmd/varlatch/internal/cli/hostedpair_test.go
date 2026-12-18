@@ -48,8 +48,14 @@ func TestCredentialOutPinsTheDefaultArchiveStore(t *testing.T) {
 		{"another service", []string{"--endpoint", srv.URL}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			// The credential's directory must be trusted: no symbolic link on
+			// its path, which macOS's temporary directory (/var) has.
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			args := append([]string{"admin", "backup", "pair", "--installation-id", "inst_" + strings.Repeat("a", 26),
-				"--credential-out", filepath.Join(t.TempDir(), "credential")}, c.args...)
+				"--credential-out", filepath.Join(dir, "credential")}, c.args...)
 			var stdout, stderr bytes.Buffer
 			code := Main(args, MapEnv{"HOME": t.TempDir(), "VARLATCH_CONFIG_DIR": t.TempDir()},
 				IO{Stdin: strings.NewReader("vlbp_" + strings.Repeat("p", 26) + "\n"), Stdout: &stdout, Stderr: &stderr})
