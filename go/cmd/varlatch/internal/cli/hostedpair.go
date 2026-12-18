@@ -47,7 +47,7 @@ func pairCredentialOut(r *Run, args []string, config string) error {
 	if v, ok := opts["--name"]; ok {
 		name = v
 	}
-	var store *backup.ArchiveStore
+	store := backup.DefaultArchiveStore(endpoint)
 	if v, ok := opts["--archive-store"]; ok {
 		parts := strings.Split(v, ",")
 		if len(parts) != 3 || parts[1] == "" || parts[2] == "" {

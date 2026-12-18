@@ -1130,6 +1130,7 @@ func TestInstallRefuses(t *testing.T) {
 		"bad version":           {args: []string{"--version", "0.50.0/../../x"}, want: "not a release version", noDownload: true},
 		"version with a ref":    {args: []string{"--version", "0.50.0@main"}, want: "not a release version", noDownload: true},
 		"setup flags for a CLI": {args: []string{"--", "--domain", "x"}, want: "for --server", noDownload: true},
+		"no setup for a CLI":    {args: []string{"--no-setup"}, want: "for --server", noDownload: true},
 		"unknown option":        {args: []string{"--force"}, want: "unknown option", noDownload: true},
 	}
 	if os.Geteuid() != 0 {
@@ -1247,6 +1248,10 @@ func TestInstallServerProductionPath(t *testing.T) {
 	res := install(t, r, true, []string{"--server", "--", "--non-interactive"}, "PATH="+bin+":"+os.Getenv("PATH"))
 	if res.code != 0 || !strings.Contains(res.out, "systemctl daemon-reload") || !strings.Contains(res.out, "setup ran") {
 		t.Fatalf("exit %d: %s", res.code, res.out)
+	}
+	if res := install(t, r, true, []string{"--server", "--no-setup"}, "PATH="+bin+":"+os.Getenv("PATH")); res.code != 0 ||
+		!strings.Contains(res.out, "Next: sudo varlatch setup") || strings.Contains(res.out, "setup ran") {
+		t.Fatalf("--no-setup: exit %d: %s", res.code, res.out)
 	}
 	log, _ := os.ReadFile(res.stubLog)
 	if !bytes.Contains(log, []byte("setup --non-interactive")) {

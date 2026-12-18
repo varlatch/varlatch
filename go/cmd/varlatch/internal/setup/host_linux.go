@@ -272,7 +272,7 @@ func (h SystemHost) AdminIO(ctx context.Context, stdin []byte, args ...string) (
 	cmd.Stdin = bytes.NewReader(stdin)
 	out, said, err := runChild(cmd)
 	if err != nil {
-		return out, fmt.Errorf("setup: varlatchd admin %s: %v %s", strings.Join(args[:min(2, len(args))], " "), err, oneLine(string(said)))
+		return out, fmt.Errorf("setup: varlatchd admin %s: %w %s", strings.Join(args[:min(2, len(args))], " "), err, oneLine(string(said)))
 	}
 	return out, nil
 }

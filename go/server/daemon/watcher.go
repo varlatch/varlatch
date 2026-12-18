@@ -41,6 +41,9 @@ import (
 // (watcher.LockPairing) from reading varlatchd.conf again through the
 // running varlatchd's reload.
 
+// defaultWatcherEndpoint is the watcher service's origin.
+const defaultWatcherEndpoint = "https://watch.varlatch.com"
+
 const watcherUsage = "Usage: varlatchd admin watcher pair [--endpoint <https origin>] (the Watcher Pairing Code on standard input) | unpair | status [--json]"
 
 // watcherArgs checks `watcher ...`: the operation and pair's endpoint.
@@ -317,34 +320,64 @@ func runWatcherPair(cfg *config.Config, configPath string, rest []string, stdin 
 	if !watcherAsRoot("pair", stderr) {
 		return ExitFailure
 	}
+	p, err := pairWatcher(configPath, endpoint, func() ([]byte, error) { return readWatcherCode(stdin) }, nil, stderr)
+	if err != nil {
+		return fail(watcherPairFailure(err))
+	}
+	fmt.Fprintf(stdout, "Paired with the watcher service at %s (credential generation %d).\n", p.origin, p.res.Generation)
+	fmt.Fprintf(stdout, "Portal: %s\n", p.res.PortalURL)
+	switch {
+	case p.reloadErr != nil:
+		fmt.Fprintf(stderr, "varlatchd admin watcher pair: the pairing is saved, but the running varlatchd did not take it (%s): %s\n", p.reloadErr, restartHint())
+	case p.running:
+		fmt.Fprintln(stdout, "varlatchd sends its heartbeats now.")
+	default:
+		fmt.Fprintln(stdout, "varlatchd sends its heartbeats once it starts.")
+	}
+	return ExitOK
+}
+
+// pairedWatcher is a pairing pairWatcher made: whether varlatchd runs, and
+// why it did not take the pairing.
+type pairedWatcher struct {
+	res       watcher.PairResult
+	origin    string
+	running   bool
+	reloadErr error
+}
+
+// pairWatcher pairs this host with the watcher service at endpoint (the
+// configured one, else the default, when it is ""), as root. installed, when
+// not nil, is told the redemption whose credential varlatchd.conf now names,
+// while its pending record is still there.
+func pairWatcher(configPath, endpoint string, readCode func() ([]byte, error), installed func(redemption string) error, stderr io.Writer) (p pairedWatcher, err error) {
 	cfg, unlock, err := lockedWatcherConf(configPath)
 	if err != nil {
-		return fail(err)
+		return p, err
 	}
 	defer unlock()
 	if endpoint == "" && cfg.Watcher != nil {
 		endpoint = cfg.Watcher.Endpoint
 	}
 	if endpoint == "" {
-		fmt.Fprintln(stderr, watcherUsage+" (--endpoint names the watcher service's address)")
-		return 64
+		endpoint = defaultWatcherEndpoint
 	}
 	host := newHostedHost(cfg, configPath, stderr)
 	if err := host.checkConf(watcherSettings...); err != nil {
-		return fail(err)
+		return p, err
 	}
 	id, err := installationID(cfg, configPath)
 	if err != nil {
-		return fail(err)
+		return p, err
 	}
-	code, err := readWatcherCode(stdin)
+	code, err := readCode()
 	defer clear(code)
 	if err != nil {
-		return fail(err)
+		return p, err
 	}
 	client, err := watch.NewClient(endpoint, watcherHTTP(), time.Now)
 	if err != nil {
-		return fail(err)
+		return p, err
 	}
 	// root's (the service reads it through its group): the owner is set
 	// when this process can (a test's is its own).
@@ -354,27 +387,35 @@ func runWatcherPair(cfg *config.Config, configPath string, rest []string, stdin 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	res, err := watcher.Pair(ctx, watcher.PairOptions{
+	p.origin = client.Origin()
+	p.res, err = watcher.Pair(ctx, watcher.PairOptions{
 		ConfigDir: clouddir.Dir(filepath.Dir(configPath)), Endpoint: endpoint, InstallationID: id, Code: code, Client: client, UID: uid, GID: host.gid,
 		Install: func(path string) error {
-			return host.editConf(map[string]string{"watcher": "on", "watcher_endpoint": endpoint, "watcher_credential_file": path}, nil)
+			if err := host.editConf(map[string]string{"watcher": "on", "watcher_endpoint": endpoint, "watcher_credential_file": path}, nil); err != nil || installed == nil {
+				return err
+			}
+			redemption, err := watcherPairing(path)
+			if err != nil {
+				return err
+			}
+			return installed(redemption)
 		},
 	})
+	if err == nil {
+		p.running, p.reloadErr = watcherReload(cfg, configPath)
+	}
+	return p, err
+}
+
+// watcherPairing is the redemption the credential file at path is from.
+func watcherPairing(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	defer clear(raw)
 	if err != nil {
-		return fail(watcherPairFailure(err))
+		return "", err
 	}
-	fmt.Fprintf(stdout, "Paired with the watcher service at %s (credential generation %d).\n", client.Origin(), res.Generation)
-	fmt.Fprintf(stdout, "Portal: %s\n", res.PortalURL)
-	running, err := watcherReload(cfg, configPath)
-	switch {
-	case err != nil:
-		fmt.Fprintf(stderr, "varlatchd admin watcher pair: the pairing is saved, but the running varlatchd did not take it (%s): %s\n", err, restartHint())
-	case running:
-		fmt.Fprintln(stdout, "varlatchd sends its heartbeats now.")
-	default:
-		fmt.Fprintln(stdout, "varlatchd sends its heartbeats once it starts.")
-	}
-	return ExitOK
+	c, err := watcher.ParseCredential(raw)
+	return c.Pairing, err
 }
 
 // watcherHTTP makes the watcher's client, for the beats and pair (tests
@@ -383,6 +424,12 @@ var watcherHTTP = func() *http.Client { return outbound.WatcherClient(outbound.W
 
 // watcherPairFailure says what a refused redemption means.
 func watcherPairFailure(err error) error {
+	var f *watch.Failure
+	if errors.As(err, &f) {
+		if words := refusalWords(f.DetailReason, "where you got the code"); words != "" {
+			return errors.New(words)
+		}
+	}
 	switch {
 	case watch.Is(err, watch.PairingInvalid):
 		return fmt.Errorf("the Watcher Pairing Code is wrong, expired or used: get a new one in the portal (%w)", err)
@@ -393,8 +440,7 @@ func watcherPairFailure(err error) error {
 	case errors.Is(err, watcher.ErrCode):
 		return err
 	}
-	var f *watch.Failure
-	if errors.As(err, &f) && (f.Kind == watch.KindRetry || f.Kind == watch.KindMalformed || f.Code == watch.PairingStaleAttempt || f.Code == watch.RateLimited || f.Code == watch.Maintenance || f.Code == watch.Internal) {
+	if f != nil && (f.Kind == watch.KindRetry || f.Kind == watch.KindMalformed || f.Code == watch.PairingStaleAttempt || f.Code == watch.RateLimited || f.Code == watch.Maintenance || f.Code == watch.Internal) {
 		return fmt.Errorf("%w: run pair again with the same code; it resumes this pairing", err)
 	}
 	return err

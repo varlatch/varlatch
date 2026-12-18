@@ -13,3 +13,8 @@ import (
 func LockPairing(string, time.Duration) (func(), error) {
 	return nil, errors.New("varlatch admin watcher pair and unpair need a Unix system")
 }
+
+// LockFile: as LockPairing.
+func LockFile(string, string, time.Duration) (func(), error) {
+	return nil, errors.New("varlatch admin cloud connect needs a Unix system")
+}

@@ -27,7 +27,7 @@ import (
 // staysRoot are the commands that keep root's identity: those that do not
 // work in the data directory or write nothing there (kek, with the
 // operator's key files; config check; doctor, which reads root's files;
-// outbound check; tailnet reaches, a probe in a temporary directory), and,
+// outbound check; cloud connect, as the pairings below; tailnet reaches, a probe in a temporary directory), and,
 // where only root may change what its path leads to, schema upgrade of
 // another database.
 func staysRoot(cfg *config.Config, sub string, rest []string) bool {
@@ -42,7 +42,7 @@ func staysRoot(cfg *config.Config, sub string, rest []string) bool {
 			return false
 		}
 		return true
-	case "config", "doctor", "outbound", "conformance-probe", "conformance-fixture":
+	case "config", "doctor", "outbound", "cloud", "conformance-probe", "conformance-fixture":
 		return true
 	case "backup":
 		// pair and unpair write root's files beside varlatchd.conf; what

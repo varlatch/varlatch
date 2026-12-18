@@ -48,7 +48,7 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(filepath.Join(dir, "credentials-directory"), []byte(os.Getenv("CREDENTIALS_DIRECTORY")), 0o644)
 		// What it read on its standard input, when a file option is "-",
 		// or for watcher pair (the Watcher Pairing Code).
-		if slices.Contains(os.Args[1:], "-") || slices.Equal(os.Args[1:min(3, len(os.Args))], []string{"admin", "watcher"}) && len(os.Args) > 3 && os.Args[3] == "pair" {
+		if slices.Contains(os.Args[1:], "-") || slices.Equal(os.Args[1:min(3, len(os.Args))], []string{"admin", "watcher"}) && len(os.Args) > 3 && os.Args[3] == "pair" || slices.Equal(os.Args[1:], []string{"admin", "cloud", "connect"}) {
 			in, _ := io.ReadAll(os.Stdin)
 			_ = os.WriteFile(filepath.Join(dir, "stdin"), in, 0o600)
 		}
@@ -865,6 +865,33 @@ func TestAdminWatcherPairShowsNoCode(t *testing.T) {
 	}
 	if strings.Contains(stdout.String()+stderr.String(), code[5:]) {
 		t.Fatal("the code is shown")
+	}
+}
+
+// Varlatch admin cloud connect hands the code to varlatchd on its standard
+// input only, and one given as an argument is neither passed on nor shown.
+func TestAdminCloudConnectShowsNoCode(t *testing.T) {
+	dir := fakeVarlatchd(t)
+	code := "vlcc_" + strings.Repeat("Q7", 43)
+	run := func(args ...string) (int, string) {
+		var out bytes.Buffer
+		status := Main(append([]string{"admin", "cloud", "connect"}, args...), MapEnv{"PATH": dir, "HOME": t.TempDir(), "VARLATCH_CONFIG_DIR": t.TempDir()},
+			IO{Stdin: strings.NewReader(code + "\n"), Stdout: &out, Stderr: &out})
+		return status, out.String()
+	}
+	if status, out := run(code); status == 0 || strings.Contains(out, code[5:]) || calls(t, dir) != nil {
+		t.Fatalf("a code as an argument: %d %q", status, out)
+	}
+	answer(t, dir, "connected\n", "Connecting backups.\n", 1)
+	status, out := run()
+	if status != 1 || !strings.Contains(out, "connected\n") || !strings.Contains(out, "Connecting backups.") || strings.Contains(out, code[5:]) {
+		t.Fatalf("%d %q", status, out)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "stdin")); string(got) != code+"\n" {
+		t.Fatal("varlatchd did not read the code on its standard input")
+	}
+	if got := calls(t, dir); len(got) != 1 || !slices.Equal(got[0], []string{"admin", "cloud", "connect"}) {
+		t.Fatalf("varlatchd ran %q", got)
 	}
 }
 

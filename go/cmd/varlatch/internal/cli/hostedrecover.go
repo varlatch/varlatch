@@ -30,7 +30,7 @@ import (
 // followed page by page (byte-bounded pages) and the download is checked
 // against the listing's size and SHA-256; with the Archive Read Key, the one
 // locked version is taken, in the archive store the operator pins
-// (--archive-store; the release's built-in one, if any, for the default
+// (--archive-store; the release's built-in one for the default
 // endpoint), and the key must be for it. Every download is
 // bounded (lib/backup/hosted/fetch.go) and written to a new file. Storage and
 // provider connections go to public addresses only, by varlatchd's address
@@ -38,12 +38,6 @@ import (
 // outbound_allow's CIDR entries do (a loopback or other host-only address
 // only by a prefix inside its own range, never an unspecified, multicast or
 // reserved one).
-
-// defaultArchiveStore is the archive store the release carries for
-// backup.DefaultHostedEndpoint (as varlatchd's): nil in a release
-// that carries none, and --archive-store is then needed with an Archive Read
-// Key.
-var defaultArchiveStore *backup.ArchiveStore
 
 // recoverTune adjusts a retrieval's transports (tests: their TLS roots).
 var recoverTune = func(*hosted.Retrieval) {}
@@ -166,8 +160,8 @@ func recoverCommand(r *Run, verb string, args []string) error {
 	recoverTune(&ret)
 	if cred.Key != nil {
 		store := o.archiveStore
-		if store == nil && o.endpoint == backup.DefaultHostedEndpoint {
-			store = defaultArchiveStore
+		if store == nil {
+			store = backup.DefaultArchiveStore(o.endpoint)
 		}
 		if store == nil {
 			return UsageErrorWithUsage(what+": an Archive Read Key needs the archive store it reads: give --archive-store <origin>,<region>,<bucket> (the portal shows it)", "\n"+recoverUsage)

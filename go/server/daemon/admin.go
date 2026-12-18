@@ -73,7 +73,8 @@ func admin(args []string, stdout, stderr io.Writer) int {
 	hold := sub == "restore"
 	watcherCmd := sub == "watcher"
 	repCmd := sub == "replication"
-	if sub != "bootstrap" && sub != "recover" && sub != "outbound" && sub != "audit-export" && sub != "tailnet" && sub != "doctor" && sub != "bootstrap-status" && sub != "schema" && sub != "certificate" && sub != "status" && sub != "release-check" && sub != "upgrade-request" && sub != "changes" && !conformance && !operator && !isBackup && !keys && !move && !hold && !watcherCmd && !repCmd {
+	cloudCmd := sub == "cloud"
+	if sub != "bootstrap" && sub != "recover" && sub != "outbound" && sub != "audit-export" && sub != "tailnet" && sub != "doctor" && sub != "bootstrap-status" && sub != "schema" && sub != "certificate" && sub != "status" && sub != "release-check" && sub != "upgrade-request" && sub != "changes" && !conformance && !operator && !isBackup && !keys && !move && !hold && !watcherCmd && !repCmd && !cloudCmd {
 		return adminUsage(stderr, "unknown command "+sub)
 	}
 	// The one probe that needs no installation: nothing stands in front
@@ -206,6 +207,11 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		}
 	case repCmd:
 		if _, _, _, _, msg := replicationArgs(rest); msg != "" {
+			fmt.Fprintln(stderr, msg)
+			return 64
+		}
+	case cloudCmd:
+		if _, msg := cloudArgs(rest); msg != "" {
 			fmt.Fprintln(stderr, msg)
 			return 64
 		}
@@ -346,6 +352,8 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		// A hosted copy's check: root reads the read credential's file and
 		// hands it over for that one call (hostedremote.go).
 		return routeWithReadCredential(cfg, path, rest, stdout, stderr)
+	case sub == "cloud":
+		return runCloudConnect(cfg, path, rest, stdout, stderr)
 	case sub == "watcher" && rest[0] == "pair":
 		return runWatcherPair(cfg, path, rest[1:], adminStdin(), stdout, stderr)
 	case sub == "watcher" && rest[0] == "unpair":
@@ -396,7 +404,7 @@ func adminUsage(stderr io.Writer, msg string) int {
 		"varlatchd admin schema status|upgrade [--json] [--database <file>] | varlatchd admin doctor [--json] | varlatchd admin certificate issuances [--all] [--json]|record --attempts <json> | "+
 		"varlatchd admin status [--json] | varlatchd admin changes --since <time> [--json] | varlatchd admin release-check record --repo <owner/name> (--version <version> [--published-at <time>] | --failed <reason>) | varlatchd admin release-check record-target --version <version> ... | varlatchd admin upgrade-request record|heartbeat ... | "+
 		"varlatchd admin reenroll (--all | --identity <id>...) [--hours <1-168>] [--json] | varlatchd admin public-url-changed --from <url> | "+
-		"varlatchd admin move-facts | varlatchd admin config check  (each with [--config <file>])\n", msg)
+		"varlatchd admin move-facts | varlatchd admin config check | varlatchd admin cloud connect  (each with [--config <file>])\n", msg)
 	return 64
 }
 

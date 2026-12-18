@@ -117,7 +117,13 @@ type Failure struct {
 	Field     string
 	// Cutoff is NOT_ENTITLED's details.cutoff, sanitized.
 	Cutoff string
+	// DetailReason is NOT_ENTITLED's details.reason, when it is one of the
+	// closed values.
+	DetailReason string
 }
+
+// detailReasons are NOT_ENTITLED's details.reason's closed values.
+var detailReasons = []string{"not_entitled", "server_limit", "capacity", "trial_used", "storage_quota"}
 
 func (f *Failure) Error() string {
 	switch f.Kind {
@@ -222,12 +228,16 @@ type envelope struct {
 	requestID    string
 	field        string
 	cutoff       string
+	reason       string
 	// wait is the envelope's retryAfterSeconds, capped.
 	wait time.Duration
 }
 
 func (e envelope) fill(f *Failure) {
 	f.Message, f.RequestID, f.Field, f.Cutoff = e.message, e.requestID, e.field, e.cutoff
+	if f.Code == NotEntitled && slices.Contains(detailReasons, e.reason) {
+		f.DetailReason = e.reason
+	}
 	// Retry-After and retryAfterSeconds both given: the larger, each
 	// capped first (C10).
 	f.Wait = max(f.Wait, e.wait)
@@ -271,6 +281,9 @@ func envelopeOf(body []byte) envelope {
 	if d, ok := inner.get("details"); ok && d.kind == kindObject {
 		if fl, ok := d.get("field"); ok && fl.kind == kindString && fieldName.MatchString(fl.text) {
 			e.field = fl.text
+		}
+		if r, ok := d.get("reason"); ok && r.kind == kindString {
+			e.reason = r.text
 		}
 		if c, ok := d.get("cutoff"); ok && c.kind == kindString {
 			if _, valid := ParseTimestamp(c.text); valid {

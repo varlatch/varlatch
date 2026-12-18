@@ -136,6 +136,7 @@ describe("Watcher tab", () => {
     expect(one("watcher-last-error")).toContain("refused the beat");
     expect(one("watcher-service-said")).toBe("Pair again (REPAIR_NEEDED)");
     expect(one("watcher-pair-command")).toContain(PAIR_COMMAND);
+    expect(one("watcher-pair")).not.toContain("coming soon");
   });
 
   it("shows only the coverage and how to turn it on when off", async () => {
@@ -144,6 +145,8 @@ describe("Watcher tab", () => {
     expect(all("watcher-host")).toHaveLength(0);
     expect(all("watcher-service")).toHaveLength(0);
     expect(one("watcher-pair")).toContain("Turn the watcher on");
+    expect(one("watcher-pair")).toContain("Varlatch Cloud, our hosted off-site backup, is coming soon");
+    expect(all("watcher-cloud-link")[0]?.props.href).toBe("https://varlatch.com/cloud");
   });
 
   it("names a credential file mode warning, and never prints more than the API gave", async () => {

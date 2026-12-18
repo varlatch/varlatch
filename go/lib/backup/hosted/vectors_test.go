@@ -414,3 +414,23 @@ func TestRetryAfterSeconds(t *testing.T) {
 		}
 	}
 }
+
+// NOT_ENTITLED's details.reason is kept when it is a value this release
+// knows, and only for that code.
+func TestDetailReason(t *testing.T) {
+	answer := func(code Code, status int, reason string) string {
+		body := fmt.Sprintf(`{"error":{"code":%q,"message":"m","details":{"reason":%q}}}`, code, reason)
+		return classify(RouteRedeem, status, nil, []byte(body), time.Now()).DetailReason
+	}
+	for _, reason := range detailReasons {
+		if got := answer(NotEntitled, 403, reason); got != reason {
+			t.Errorf("%s: %q", reason, got)
+		}
+	}
+	if got := answer(NotEntitled, 403, "other\x1b"); got != "" {
+		t.Errorf("an unknown reason: %q", got)
+	}
+	if got := answer(PairingInvalid, 400, "trial_used"); got != "" {
+		t.Errorf("another code's reason: %q", got)
+	}
+}

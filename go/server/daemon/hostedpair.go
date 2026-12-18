@@ -66,12 +66,6 @@ const (
 	hostedOpTimeout = time.Hour
 )
 
-// defaultArchiveStore is the archive store the release carries for
-// backup.DefaultHostedEndpoint; nil in a release that carries none, and
-// pair then writes no archiveStore (an Archive Read Key cannot be
-// used until a re-pair or a root edit adds one).
-var defaultArchiveStore *backup.ArchiveStore
-
 // hostedControl makes the client of an endpoint (tests replace it).
 var hostedControl = func(endpoint string) (*hosted.Control, error) {
 	return hosted.NewControl(endpoint, hosted.Options{})
@@ -85,6 +79,9 @@ type pairOptions struct {
 	endpoint     string
 	name         string
 	archiveStore *backup.ArchiveStore
+	// installing is told the redemption whose credential is about to be
+	// installed; an error stops there (nil for none).
+	installing func(redemption string) error
 }
 
 func pairArgs(rest []string, unpair bool) (pairOptions, string) {
@@ -178,6 +175,8 @@ type hostedHost struct {
 	file   string
 	gid    int
 	stderr io.Writer
+	// installing is pairOptions.installing.
+	installing func(redemption string) error
 }
 
 func newHostedHost(cfg *config.Config, configPath string, stderr io.Writer) *hostedHost {
@@ -413,6 +412,15 @@ func (h *hostedHost) Install(dir *backup.Dir, e backup.HostedDestination) error 
 	}
 	if err := dir.Resolves(); err != nil {
 		return fmt.Errorf("%w; the entry was not written: run pair again", err)
+	}
+	if h.installing != nil {
+		c, err := hosted.ReadCredentialFile(e.CredentialPath(h.file))
+		if err == nil {
+			err = h.installing(c.Pairing)
+		}
+		if err != nil {
+			return fmt.Errorf("%w; the entry was not written: run pair again", err)
+		}
 	}
 	return h.editIn(dir, filepath.Base(h.file), func(f *backup.Destinations) (bool, error) {
 		f.Set(e)
@@ -706,45 +714,66 @@ func runHostedPair(cfg *config.Config, configPath string, rest []string, stdin i
 		fmt.Fprintln(stderr, msg)
 		return 64
 	}
-	if o.archiveStore == nil && o.endpoint == backup.DefaultHostedEndpoint {
-		o.archiveStore = defaultArchiveStore
-	}
-	cfg, err := cloudReady(cfg, configPath)
+	p, err := pairHosted(cfg, configPath, o, readPairingCode(stdin), stderr)
 	if err != nil {
-		return fail(err)
+		return fail(pairFailure(err, o.endpoint))
 	}
-	id, err := installationID(cfg, configPath)
-	if err != nil {
-		return fail(err)
-	}
-	control, err := hostedControl(o.endpoint)
-	if err != nil {
-		return fail(err)
-	}
-	defer control.CloseIdle()
-	host := newHostedHost(cfg, configPath, stderr)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	res, err := hosted.Pair(ctx, hosted.PairOptions{
-		StateDir: filepath.Dir(host.conf), Name: o.name, Endpoint: o.endpoint, InstallationID: id, Release: buildinfo.Version,
-		ArchiveStore: o.archiveStore, Code: readPairingCode(stdin), Control: control, Host: host, Mode: clouddir.FileMode(), GID: host.gid,
-	})
-	for _, left := range res.Left {
-		fmt.Fprintf(stderr, "varlatchd admin backup pair: %s is not this pairing's file and was left alone\n", left)
-	}
-	if err != nil {
-		return fail(pairFailure(err))
-	}
+	res := p.res
 	printPaired(stdout, o.endpoint, res)
 	if res.ActivateErr != nil {
 		fmt.Fprintf(stderr, "varlatchd admin backup pair: the pairing is saved, but the running varlatchd did not take it (%s): %s\n", res.ActivateErr, restartHint())
 	}
-	autoEnrolReplicaAfterPair(cfg, configPath, res.Entry, id, host.gid, stdout, stderr)
+	autoEnrolReplicaAfterPair(p.cfg, configPath, res.Entry, p.installationID, p.gid, stdout, stderr)
 	return ExitOK
 }
 
+// pairedHost is a pairing pairHosted made, and what it was made with.
+type pairedHost struct {
+	cfg            *config.Config
+	installationID string
+	gid            int
+	res            hosted.PairResult
+}
+
+// pairHosted pairs this host with the hosted backup service.
+func pairHosted(cfg *config.Config, configPath string, o pairOptions, code func() ([]byte, error), stderr io.Writer) (p pairedHost, err error) {
+	if o.archiveStore == nil {
+		o.archiveStore = backup.DefaultArchiveStore(o.endpoint)
+	}
+	if p.cfg, err = cloudReady(cfg, configPath); err != nil {
+		return p, err
+	}
+	if p.installationID, err = installationID(p.cfg, configPath); err != nil {
+		return p, err
+	}
+	control, err := hostedControl(o.endpoint)
+	if err != nil {
+		return p, err
+	}
+	defer control.CloseIdle()
+	host := newHostedHost(p.cfg, configPath, stderr)
+	host.installing = o.installing
+	p.gid = host.gid
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	p.res, err = hosted.Pair(ctx, hosted.PairOptions{
+		StateDir: filepath.Dir(host.conf), Name: o.name, Endpoint: o.endpoint, InstallationID: p.installationID, Release: buildinfo.Version,
+		ArchiveStore: o.archiveStore, Code: code, Control: control, Host: host, Mode: clouddir.FileMode(), GID: host.gid,
+	})
+	for _, left := range p.res.Left {
+		fmt.Fprintf(stderr, "varlatchd admin backup pair: %s is not this pairing's file and was left alone\n", left)
+	}
+	return p, err
+}
+
 // pairFailure says what a refused redemption means (E1).
-func pairFailure(err error) error {
+func pairFailure(err error, endpoint string) error {
+	var f *hosted.Failure
+	if errors.As(err, &f) {
+		if words := refusalWords(f.DetailReason, portalAt(endpoint)); words != "" {
+			return errors.New(words)
+		}
+	}
 	switch {
 	case hosted.Is(err, hosted.PairingInvalid):
 		return fmt.Errorf("the Pairing Code is wrong, expired or used (%w); if this host's pairing was saved and only its activation was interrupted, %s activates it", err, restartHint())

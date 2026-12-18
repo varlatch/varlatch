@@ -23,25 +23,30 @@ import (
 // waited for up to wait, then ErrBusy. The kernel releases it when the
 // process ends, however it ends.
 func LockPairing(configDir string, wait time.Duration) (func(), error) {
+	return LockFile(configDir, LockFileName, wait)
+}
+
+// LockFile is LockPairing with a file of another name.
+func LockFile(configDir, name string, wait time.Duration) (func(), error) {
 	d, err := backup.OpenTrusted(configDir)
 	if err != nil {
 		return nil, err
 	}
-	fd, err := unix.Openat(d.Fd(), LockFileName, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	fd, err := unix.Openat(d.Fd(), name, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	d.Close()
 	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: filepath.Join(configDir, LockFileName), Err: err}
+		return nil, &os.PathError{Op: "open", Path: filepath.Join(configDir, name), Err: err}
 	}
 	// An existing lock file another account can open could be locked by it:
 	// root's regular file, no group or other access.
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		unix.Close(fd)
-		return nil, &os.PathError{Op: "stat", Path: filepath.Join(configDir, LockFileName), Err: err}
+		return nil, &os.PathError{Op: "stat", Path: filepath.Join(configDir, name), Err: err}
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || !rootOwned(int(st.Uid)) || st.Mode&0o077 != 0 {
 		unix.Close(fd)
-		return nil, fmt.Errorf("%s is not root's own file (it must be a regular file owned by root with mode 0600; it is mode %04o, uid %d): remove it, then run this again", filepath.Join(configDir, LockFileName), st.Mode&0o7777, st.Uid)
+		return nil, fmt.Errorf("%s is not root's own file (it must be a regular file owned by root with mode 0600; it is mode %04o, uid %d): remove it, then run this again", filepath.Join(configDir, name), st.Mode&0o7777, st.Uid)
 	}
 	deadline := time.Now().Add(wait)
 	for {
@@ -51,7 +56,7 @@ func LockPairing(configDir string, wait time.Duration) (func(), error) {
 		}
 		if !errors.Is(err, unix.EWOULDBLOCK) {
 			unix.Close(fd)
-			return nil, &os.PathError{Op: "lock", Path: filepath.Join(configDir, LockFileName), Err: err}
+			return nil, &os.PathError{Op: "lock", Path: filepath.Join(configDir, name), Err: err}
 		}
 		if !time.Now().Before(deadline) {
 			unix.Close(fd)

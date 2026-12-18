@@ -51,6 +51,7 @@ const adminUsage = `Usage:
   varlatch admin watcher pair [--endpoint <https origin>]   (the Watcher Pairing Code on standard input)
   varlatch admin watcher unpair
   varlatch admin watcher status [--json]
+  varlatch admin cloud connect   (connects this server to Varlatch Cloud, which is coming soon; asks for its code)
   varlatch admin replication enable [--destination <name>]
   varlatch admin replication disable
   varlatch admin replication capture (on | off)
@@ -127,6 +128,7 @@ var adminForms = []adminForm{
 	{words: []string{"backup", "pair"}, options: map[string]bool{"--endpoint": true, "--name": true, "--archive-store": true, "--installation-id": true, "--credential-out": true}, stdin: true},
 	{words: []string{"backup", "unpair"}, options: map[string]bool{"--name": true}},
 	{words: []string{"watcher", "pair"}, options: map[string]bool{"--endpoint": true}, stdin: true},
+	{words: []string{"cloud", "connect"}, options: map[string]bool{"--no-backup": false, "--endpoint": true, "--watcher-endpoint": true, "--name": true, "--archive-store": true}, interactive: true},
 	{words: []string{"watcher", "unpair"}},
 	{words: []string{"watcher", "status"}, options: map[string]bool{"--json": false}},
 	{words: []string{"replication", "enable"}, options: map[string]bool{"--destination": true}},
@@ -216,6 +218,10 @@ func (f adminForm) check(args []string) (config string, out []string, err error)
 			return "", nil, errors.New("unknown option " + shownArgument(a))
 		default:
 			operands++
+			if operands > f.operands && f.words[0] == "cloud" {
+				// It may be the code: not shown.
+				return "", nil, errors.New("takes no argument: it asks for the code")
+			}
 			if operands > f.operands {
 				return "", nil, errors.New("unexpected argument " + shownArgument(a))
 			}

@@ -58,6 +58,16 @@ type ArchiveStore struct {
 	Bucket   string `json:"bucket"`
 }
 
+// DefaultArchiveStore is the archive store of the hosted backup service at
+// endpoint (HTTPSOrigin's form): the one behind DefaultHostedEndpoint, nil
+// for any other service, whose store the operator pins (--archive-store).
+func DefaultArchiveStore(endpoint string) *ArchiveStore {
+	if endpoint != DefaultHostedEndpoint {
+		return nil
+	}
+	return &ArchiveStore{Endpoint: "https://s3.eu-central-003.backblazeb2.com", Region: "eu-central-003", Bucket: "varlatch-archives"}
+}
+
 // HostedDestination is a hosted entry.
 type HostedDestination struct {
 	// Name is the entry's member name in the file.

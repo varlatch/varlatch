@@ -69,15 +69,6 @@ func replicationArgs(rest []string) (op, dest string, on, asJSON bool, msg strin
 	return "", "", false, false, replicationUsage
 }
 
-func hasHostedReplicationDest(configDir string, cfg *config.Config) bool {
-	destFile := cfg.BackupDestinationsFile
-	if destFile == "" && configDir != "" {
-		destFile = filepath.Join(configDir, defaultDestinationsFile)
-	}
-	_, err := replication.SelectHostedDestination(destFile, "")
-	return err == nil || errors.Is(err, replication.ErrAmbiguousDestination)
-}
-
 func startReplicationInit(ctx context.Context, configDir string, cfg *config.Config, store *storage.DB, col *replication.PageCollector, log *slog.Logger) (*replication.Service, error) {
 	disable := func() {
 		if store != nil {
@@ -90,9 +81,8 @@ func startReplicationInit(ctx context.Context, configDir string, cfg *config.Con
 	}
 	destFile := cfg.BackupDestinationsFile
 	if destFile == "" && configDir != "" {
-		if cand := filepath.Join(configDir, defaultDestinationsFile); func() bool { _, e := os.Stat(cand); return e == nil }() {
-			destFile = cand
-		}
+		// Where a pairing made later puts it.
+		destFile = filepath.Join(configDir, defaultDestinationsFile)
 	}
 	svc, err := replication.NewService(replication.ServiceOptions{
 		ConfigDir: configDir, DataDir: cfg.DataDir, DestinationsFile: destFile, ServiceGID: os.Getgid(), UserAgent: "varlatchd/" + buildinfo.Version,
@@ -109,7 +99,7 @@ func startReplicationInit(ctx context.Context, configDir string, cfg *config.Con
 		}
 		return nil, fmt.Errorf("service init failed: %w", err)
 	}
-	if herr := store.WALHookError(); herr != nil && log != nil {
+	if herr := store.WALHookError(); herr != nil && svc.Enabled() && log != nil {
 		log.Warn("replication: WAL hook registration failed; capture disabled (writes and backups unaffected)", "error", herr)
 	}
 	rec, rerr := svc.StartupRecover(ctx)
@@ -120,7 +110,7 @@ func startReplicationInit(ctx context.Context, configDir string, cfg *config.Con
 		}
 		return nil, fmt.Errorf("startup recovery failed: %w", rerr)
 	}
-	if log != nil {
+	if svc.Enabled() && log != nil {
 		log.Info("replication startup recovery", "action", rec.Action, "reason", rec.Reason, "orphansRemoved", rec.OrphansRemoved)
 	}
 	return svc, nil
@@ -309,15 +299,29 @@ func runReplicationToggle(cfg *config.Config, configPath string, enable bool, re
 		fmt.Fprintln(stderr, msg)
 		return 64
 	}
-	configDir, res, nextCfg, err := clouddir.Dir(filepath.Dir(configPath)), replication.EnrolResult{}, replication.Config{}, error(nil)
-	if cfg, err = cloudReady(cfg, configPath); err != nil {
+	res, err := setReplication(cfg, configPath, enable, dest)
+	if err != nil {
 		fmt.Fprintf(stderr, "varlatchd admin replication %s: %s\n", op, err)
 		return ExitFailure
 	}
-	unlock, lerr := replication.LockConfigDir(configDir)
-	if lerr != nil {
-		fmt.Fprintf(stderr, "varlatchd admin replication %s: %s\n", op, lerr)
-		return ExitFailure
+	if enable {
+		fmt.Fprintf(stdout, "Replication enabled for destination %s (generation %d).\n", res.Destination, res.BackupGeneration)
+	} else {
+		fmt.Fprintln(stdout, "Replication: disabled")
+	}
+	return ExitOK
+}
+
+// setReplication turns replication (to the hosted destination dest, "" for
+// the only one) on or off, in a running varlatchd too.
+func setReplication(cfg *config.Config, configPath string, enable bool, dest string) (res replication.EnrolResult, err error) {
+	configDir, nextCfg := clouddir.Dir(filepath.Dir(configPath)), replication.Config{}
+	if cfg, err = cloudReady(cfg, configPath); err != nil {
+		return res, err
+	}
+	unlock, err := replication.LockConfigDir(configDir)
+	if err != nil {
+		return res, err
 	}
 	if enable {
 		gid := -1
@@ -341,16 +345,7 @@ func runReplicationToggle(cfg *config.Config, configPath string, enable bool, re
 	if err == nil {
 		err = reloadRunningReplication(cfg, configDir)
 	}
-	if err != nil {
-		fmt.Fprintf(stderr, "varlatchd admin replication %s: %s\n", op, err)
-		return ExitFailure
-	}
-	if enable {
-		fmt.Fprintf(stdout, "Replication enabled for destination %s (generation %d).\n", res.Destination, res.BackupGeneration)
-	} else {
-		fmt.Fprintln(stdout, "Replication: disabled")
-	}
-	return ExitOK
+	return res, err
 }
 func autoEnrolReplicaAfterPair(cfg *config.Config, configPath string, entry backup.HostedDestination, instID string, gid int, stdout, stderr io.Writer) {
 	configDir := clouddir.Dir(filepath.Dir(configPath))

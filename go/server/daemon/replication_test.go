@@ -120,7 +120,7 @@ func TestReplicationDefaultOffDaemonStartsCreatesNothing(t *testing.T) {
 
 	start(t, in)
 	live := readRepStatusJSON(t, in.conf)
-	if live.Running || live.Enabled || live.Capture != "off" {
+	if !live.Running || live.Enabled || live.Capture != "off" {
 		t.Fatalf("live default-off status = %+v", live)
 	}
 	if _, err := os.Stat(filepath.Join(in.data, "replica")); !errors.Is(err, os.ErrNotExist) {

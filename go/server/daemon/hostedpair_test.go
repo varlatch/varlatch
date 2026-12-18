@@ -203,6 +203,42 @@ func TestPairReloadNamesOtherSettings(t *testing.T) {
 	}
 }
 
+// Pairing with the default service pins its archive store; pairing with
+// another one pins none unless it is given.
+func TestPairPinsTheDefaultArchiveStore(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args func(svc *redeemer) []string
+		want *backup.ArchiveStore
+	}{
+		{"default", func(*redeemer) []string { return nil }, backup.DefaultArchiveStore(backup.DefaultHostedEndpoint)},
+		{"given", func(*redeemer) []string { return []string{"--archive-store", "https://s3.example.com,r1,archives"} },
+			&backup.ArchiveStore{Endpoint: "https://s3.example.com", Region: "r1", Bucket: "archives"}},
+		{"another service", func(svc *redeemer) []string { return []string{"--endpoint", svc.srv.URL} }, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			svc := newRedeemer(t)
+			withCode(t)
+			// The default endpoint's calls go to the test's service too.
+			toService := hostedControl
+			hostedControl = func(string) (*hosted.Control, error) { return toService(svc.srv.URL) }
+			in := newInstall(t, bekConf(t, t.TempDir()))
+			start(t, in).stop(t)
+			code, out, errOut := runAdmin(t, append([]string{"backup", "pair", "--config", in.conf}, c.args(svc)...)...)
+			if code != ExitOK || strings.Contains(out, "No archive store is pinned") != (c.want == nil) {
+				t.Fatalf("pair: %d %q %q", code, out, errOut)
+			}
+			sel, err := backup.ReadSelection(filepath.Join(in.dir, "backup-destinations.json"), "hosted", "")
+			if err != nil || sel.Hosted == nil {
+				t.Fatalf("selection %+v %v", sel, err)
+			}
+			if got := sel.Hosted.ArchiveStore; (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
+				t.Fatalf("archive store %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
 func TestPairUsage(t *testing.T) {
 	in := newInstall(t, "")
 	for _, args := range [][]string{
