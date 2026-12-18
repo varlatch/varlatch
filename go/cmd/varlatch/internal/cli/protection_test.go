@@ -293,12 +293,11 @@ func TestProtectionResetNotNow(t *testing.T) {
 	f := newRRFixture(t, "https://one.example", remoterenewal.SignInBrowser)
 	f.protect(t)
 	before := f.stored(t)
-	machine := *m
 	credsealtest.Use(t).Err = errors.New("locked")
 	if code, _, errs := f.run(t, "session", "protection", "reset"); code != ExitDenied || !strings.Contains(errs, "--force") || f.stored(t) != before {
 		t.Errorf("reset: %d %q", code, errs)
 	}
-	credseal.Machine = &machine
+	credseal.Machine = m
 	if code, _, errs := f.run(t, "session", "protection", "disable"); code != ExitOK {
 		t.Errorf("it works again: %d %q", code, errs)
 	}
