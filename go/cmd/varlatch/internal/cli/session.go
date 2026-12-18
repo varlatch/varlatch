@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -109,6 +110,9 @@ func loginCommand(r *Run) error {
 	}
 	if len(given) > 1 {
 		return UsageError("varlatch login: give one of --token-stdin, --token, --oidc, --start, or --wait, not more than one (" + strings.Join(given, ", ") + ")")
+	}
+	if err := r.checkStorable(server); err != nil {
+		return err
 	}
 	// Assisted mode: with no method given, a coding agent cannot wait for
 	// the browser loopback, so login starts a device sign-in.
@@ -243,6 +247,34 @@ func loginCommand(r *Run) error {
 	return r.loginWithToken(server, token, issued, method)
 }
 
+// checkStorable is why a sign-in to server could not be stored because
+// stored sign-ins are protected, asked before it starts: the key cannot be
+// used, or the entry it would replace cannot be opened. An address that is
+// none is for the sign-in to refuse.
+func (r *Run) checkStorable(server any) error {
+	if err := clientctx.CheckProtection(r.Env); err != nil {
+		return err
+	}
+	text, err := serverString(server)
+	if err != nil {
+		return nil
+	}
+	_, err = clientctx.LoadCredential(text, r.Env)
+	var sealed *clientctx.ProtectionError
+	if errors.As(err, &sealed) {
+		return err
+	}
+	return nil
+}
+
+// endUnstored revokes an issued credential that could not be stored:
+// nothing holds it, and it would stay live until it expires.
+func (r *Run) endUnstored(server string, entry jsjson.Object) {
+	if failure, err := r.revokeStored(server, entry); err != nil || failure != "" {
+		_ = r.warn("varlatch: the new credential could not be stored or revoked; revoke it in the dashboard (Account, Sessions).")
+	}
+}
+
 // issuedToken is an issued credential's token, held as a secret in flight.
 func (r *Run) issuedToken(issued any) (string, error) {
 	token, ok, err := read(issued, issued != apiclient.Undefined, "token")
@@ -333,6 +365,9 @@ func (r *Run) loginWithToken(serverValue any, token string, issued any, method s
 	// it replaces gets a pending chain end under the same lock hold.
 	signed, err := r.storeSignIn(server, entry, method)
 	if err != nil {
+		if issued != nil {
+			r.endUnstored(server, entry)
+		}
 		return err
 	}
 	var replaced any
@@ -532,9 +567,24 @@ func logoutCommand(r *Run) error {
 		}
 	}
 	for _, t := range targets {
-		if opened, err := clientctx.LoadCredential(t.Server, r.Env); err != nil {
+		opened, err := clientctx.LoadCredential(t.Server, r.Env)
+		var sealed *clientctx.ProtectionError
+		if errors.As(err, &sealed) && sealed.Never {
+			// Nothing can ever present it again, so it is only removed here.
+			if deleted, err := clientctx.DeleteSealed(t, r.Env); err != nil {
+				return err
+			} else if !deleted {
+				return Fail(shownServer(t.Server)+": the stored credential changed while logging out; nothing was removed. Run varlatch logout again.", ExitFailure)
+			}
+			if err := r.println(shownServer(t.Server) + ": removed locally, not revoked: it cannot be opened (" + sealed.Err.Error() + "). The credential may remain live" + liveUntil(t.Credential) + "."); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
 			return err
-		} else if opened != nil {
+		}
+		if opened != nil {
 			t.Credential = opened
 		}
 		if done, err := r.logoutChain(t); err != nil {

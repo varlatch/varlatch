@@ -374,23 +374,15 @@ func (r *Run) guidedClient(server string) (guidedAPI, error) {
 			return nil, err
 		}
 	}
+	if err := r.checkStorable(server); err != nil {
+		return nil, err
+	}
 	_, err = guidedSignIn(server, signInParts{
 		browserLogin: r.browserLogin,
 		client:       func(token string) guidedSignInAPI { return r.plainClient(server, token) },
-		save: func(credential jsjson.Object) error {
-			// The one replacement routine (ADR-0074 Decision 5).
-			signed, err := r.storeSignIn(server, credential, remoterenewal.SignInBrowser)
-			if err != nil {
-				return err
-			}
-			r.noteDefaultServer(server)
-			if signed.Recorded {
-				r.endReplacedChain(context.Background(), server, signed, r.warn)
-			}
-			return nil
-		},
-		out:  r.println,
-		hold: r.holdSecret,
+		save:         func(credential jsjson.Object) error { return r.saveGuidedSignIn(server, credential) },
+		out:          r.println,
+		hold:         r.holdSecret,
 	})
 	if err != nil {
 		return nil, err
@@ -404,6 +396,21 @@ func (r *Run) guidedClient(server string) (guidedAPI, error) {
 		return nil, Fail("Not authenticated to "+shownServer(server), ExitDenied)
 	}
 	return r.plainClient(server, token), nil
+}
+
+// saveGuidedSignIn stores what guidedSignIn was issued, through the one
+// replacement routine (storeSignIn).
+func (r *Run) saveGuidedSignIn(server string, credential jsjson.Object) error {
+	signed, err := r.storeSignIn(server, credential, remoterenewal.SignInBrowser)
+	if err != nil {
+		r.endUnstored(server, credential)
+		return err
+	}
+	r.noteDefaultServer(server)
+	if signed.Recorded {
+		r.endReplacedChain(context.Background(), server, signed, r.warn)
+	}
+	return nil
 }
 
 // TOMLString is s as a TOML basic string: quotes, backslashes and control
