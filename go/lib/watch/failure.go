@@ -191,7 +191,7 @@ func malformed(route Route, status int, reason string) *Failure {
 
 // detailReasons are details.reason's closed values per code.
 var detailReasons = map[Code][]string{
-	NotEntitled:    {"not_entitled", "watcher_disabled", "no_verified_contact", "server_limit", "capacity"},
+	NotEntitled:    {"not_entitled", "watcher_disabled", "no_verified_contact", "server_limit", "capacity", "trial_used"},
 	PairingInvalid: {"needs_bound_code"},
 }
 

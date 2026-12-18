@@ -5,7 +5,35 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.65.0 (2026-12-18)
+
+The macOS CLI is now signed and notarized by Apple, a Mac can protect the
+CLI's stored sign-ins, and servers are ready to connect to Varlatch Cloud
+with one code once it opens. The database schema stays at 20, and going back
+to 0.64.1 stays possible.
+
+### Upgrading
+
+- No configuration changes. An installation in managed mode can upgrade from
+  the Release tab or with `varlatch upgrade --remote`.
+- If you turn on `varlatch session protection` on a Mac, turn it off before
+  you go back to an older CLI.
+
+### Varlatch Cloud is coming soon
+
+Varlatch Cloud, our hosted off-site backup, is coming soon. It is not open
+yet. [Hear when it opens](https://varlatch.com/cloud).
+
+- **Connect with one code, once Cloud opens.** `sudo varlatch admin cloud
+  connect` takes the code you will get from Varlatch Cloud and turns on hosted
+  backup, replication and the offline watcher, without a restart.
+  `sudo varlatch setup --backups hosted` takes it too. Until Cloud opens, the
+  setup wizard marks the hosted choices as coming soon, and `connect` says so
+  when it cannot reach the service. See
+  [Connect with one code](docs/operations/hosted-backup.md#connect-with-one-code).
+- **The archive store is built in.** For the default service, pairing and the
+  bare-machine `varlatch admin backup list` and `download` no longer need
+  `--archive-store` to use an Archive Read Key.
 
 ### Added
 
@@ -25,6 +53,11 @@ fixes.
   such a download needs an internet connection. `install.sh`, `self-update`
   and Homebrew work as before, and the Sigstore signature stays. See
   [Verifying a release](docs/operations/verify-release.md#apple-signature-on-the-macos-cli-after-0641).
+
+### Installing
+
+- `install.sh --server --no-setup` installs a server without starting the
+  guided setup.
 
 ### Fixed
 

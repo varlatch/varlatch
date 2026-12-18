@@ -1,6 +1,6 @@
 # Replication
 
-> The hosted service is not open for sign-up yet.
+> Varlatch Cloud, our hosted off-site backup, is coming soon. [Hear when it opens](https://varlatch.com/cloud).
 
 Replication sends changes to the hosted service as your server makes them.
 If you lose the server, you can recover what happened since the last full
@@ -33,7 +33,9 @@ them:
 ## Turn it on
 
 You need a server that is already paired for [hosted
-backup](hosted-backup.md), and a plan that includes replication.
+backup](hosted-backup.md), and a plan that includes replication. A server
+[connected with one code](hosted-backup.md#connect-with-one-code) has it on
+already.
 
 1. In the portal, open the server and select **Turn on replication**.
 2. On the server:

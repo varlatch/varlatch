@@ -850,6 +850,11 @@ type fakeAsker struct {
 	texts   map[string]string
 	// secret answers a hidden prompt (the paste-back).
 	secret func(q string) []byte
+	// picks answers a choice, in order, for the question that contains its
+	// key; once they run out, the default is taken.
+	picks map[string][]int
+	// options are the options each choice showed.
+	options [][]string
 }
 
 func (a *fakeAsker) Secret(q string) ([]byte, error) {
@@ -860,8 +865,15 @@ func (a *fakeAsker) Secret(q string) ([]byte, error) {
 	return a.secret(q), nil
 }
 
-func (a *fakeAsker) Choose(q string, _ []string, pre int) (int, error) {
+func (a *fakeAsker) Choose(q string, opts []string, pre int) (int, error) {
 	a.asked = append(a.asked, q)
+	a.options = append(a.options, opts)
+	for k, v := range a.picks {
+		if strings.Contains(q, k) && len(v) > 0 {
+			a.picks[k] = v[1:]
+			return v[0], nil
+		}
+	}
 	return pre, nil
 }
 func (a *fakeAsker) Confirm(q string, _ bool) (bool, error) {
@@ -914,6 +926,34 @@ func TestInteractiveSetup(t *testing.T) {
 	}
 	if !h.attested["root-kek"] || !h.attested["backup-key"] || h.backups != 1 {
 		t.Errorf("attested %v, backups %d", h.attested, h.backups)
+	}
+}
+
+// TestWizardHostedBackupsComingSoon: the hosted choices say Varlatch Cloud
+// is coming soon; picking one explains that it is not open yet and asks
+// again (the flags still take hosted).
+func TestWizardHostedBackupsComingSoon(t *testing.T) {
+	ask := &fakeAsker{picks: map[string][]int{"Where do backups go?": {2, 3, 1}}}
+	said := &recorder{}
+	r := run{o: Options{Ask: ask, Say: said.say}}
+	var a Answers
+	if err := r.ask(&a, "backups"); err != nil {
+		t.Fatal(err)
+	}
+	if a.Backups != "bucket" {
+		t.Errorf("backups %q", a.Backups)
+	}
+	if len(ask.options) != 3 {
+		t.Fatalf("asked %d times", len(ask.options))
+	}
+	for i, o := range ask.options[0] {
+		if soon := strings.HasSuffix(o, "(coming soon)"); soon != (i >= 2) {
+			t.Errorf("option %d %q", i, o)
+		}
+	}
+	const why = "Varlatch Cloud, our hosted off-site backup, isn't open yet. See https://varlatch.com/cloud to hear when it opens."
+	if len(said.lines) != 2 || said.lines[0] != why || said.lines[1] != why {
+		t.Errorf("said %q", said.lines)
 	}
 }
 

@@ -1,6 +1,6 @@
 # The offline watcher
 
-> The hosted service is not open for sign-up yet.
+> Varlatch Cloud, our hosted off-site backup, is coming soon. [Hear when it opens](https://varlatch.com/cloud).
 
 A server that is off cannot say so. The offline watcher is an outside
 service that `varlatchd` sends a small heartbeat to. When the heartbeats
@@ -35,16 +35,20 @@ It does not:
 
 ## Pairing
 
+One code can [connect this and hosted
+backup](hosted-backup.md#connect-with-one-code) at once. To pair only the
+watcher:
+
 1. In the watcher service's portal, ask for a Watcher Pairing Code for
    this server.
 2. On the host, run as root, with the code on standard input:
 
    ```sh
-   sudo varlatch admin watcher pair --endpoint https://watcher.example
+   sudo varlatch admin watcher pair
    ```
 
-   `--endpoint` is the watcher service's address, an https origin. It can
-   be left out once `varlatchd.conf` has one.
+   For a service other than the default one, add `--endpoint` with its
+   address, an https origin, unless `varlatchd.conf` has it.
 3. `pair` writes the Watcher Credential's file, sets `watcher = on`,
    `watcher_endpoint` and `watcher_credential_file` in `varlatchd.conf`
    (see the [configuration reference](../self-hosting/configuration.md#watcher)),
@@ -71,7 +75,7 @@ In a container in [managed mode](upgrade.md#upgrading-a-container-managed-mode),
 with the code in a file only you can read:
 
 ```sh
-docker exec -i <container> varlatchd admin watcher pair --endpoint https://watcher.example < pairing-code
+docker exec -i <container> varlatchd admin watcher pair < pairing-code
 docker exec <container> varlatchd admin watcher status
 docker exec <container> varlatchd admin watcher unpair
 ```

@@ -1,6 +1,6 @@
 # Hosted backup: setup, checks and recovery
 
-> The hosted service is not open for sign-up yet.
+> Varlatch Cloud, our hosted off-site backup, is coming soon. [Hear when it opens](https://varlatch.com/cloud).
 
 The hosted backup service keeps encrypted copies of this installation's
 archives off the host. `varlatchd` delivers each
@@ -17,7 +17,7 @@ To also send changes as they happen, between full backups, see
 
 | Credential | What it can do | Where it lives |
 | --- | --- | --- |
-| Pairing Code (`vlbp_…`) | pair this host once | typed or read from a file at pairing, never kept |
+| Pairing Code (`vlbp_…`), or the code from **Add a server** (`vlcc_…`) | pair this host once | typed or read from a file at pairing, never kept |
 | Delivery Credential (`vlbd_…`) | announce and deliver archives; it cannot list, read or delete | the credential file beside the destinations file (root:varlatch `0640`) |
 | Download Token (`vlbt_…`) | list and download this installation's archives, for about an hour | issued in the portal; given in a file for one command, never kept |
 | Archive Read Key | list, read and read the retention of this installation's archives | off the host; given in a file for one command, never kept |
@@ -38,6 +38,36 @@ both check an actual retrieval rather than trusting the service's receipt:
 - [`varlatch migrate --finish --delete-old-data`](migrate-to-0.50.md#finish)
   after a rollback, with `--download-token-file` or `--read-key-file`.
 
+## Connect with one code
+
+Varlatch Cloud is coming soon. [Hear when it opens](https://varlatch.com/cloud).
+Until then there is no code to use: the setup wizard marks the hosted choices
+as coming soon, and `connect` says Varlatch Cloud isn't open yet when it
+cannot reach it.
+
+Once it is open, **Add a server** in the portal gives you a code (`vlcc_…`).
+One command then connects backups, replication and
+[offline monitoring](watcher.md), and makes a first backup:
+
+```sh
+sudo varlatch admin cloud connect
+```
+
+In a [managed container](#set-up-in-a-container):
+
+```sh
+docker exec -it <container> varlatchd admin cloud connect
+```
+
+It asks for the code without showing it. A script can give the code on
+standard input instead, never as an argument. `varlatchd` must be running and
+have a backup key; it is not restarted.
+
+The command ends with what is on, and what is not and why. If anything is
+not, it exits with an error and leaves the rest connected. Run it again with
+the same code to finish. If the server is already connected, it asks before it
+connects it again, and refuses without a terminal.
+
 ## Set up with `varlatch setup`
 
 ```sh
@@ -50,11 +80,16 @@ sudo varlatch setup --backups bucket,hosted --backup-destinations-file /etc/varl
 - `--backups bucket,hosted` keeps your bucket as `backup_destination` and adds
   the hosted destination beside it (`"additional": true`). A run's exit
   status follows the bucket; the hosted delivery is reported beside it.
-- On a terminal, setup asks for the Pairing Code without showing it. Without
+- The code is the one from **Add a server**, which also turns on replication
+  and offline monitoring, or a Pairing Code, for backups only.
+- On a terminal, setup asks for it without showing it. Without
   one, give `--pairing-code-file`; setup refuses to start without it. The
   journal keeps the file's path, never the code. Delete the file afterwards.
 - `--hosted-endpoint` and `--archive-store <origin>,<region>,<bucket>` are for
-  a service other than the default one.
+  a service other than the default one (the default one's archive store is built in).
+  Setup takes only a Pairing Code for another service. For a code from **Add a
+  server** there, run `varlatch admin cloud connect` after setup with
+  `--endpoint` and `--watcher-endpoint`.
 
 Setup pairs once `varlatchd` is running, then makes the first backup. The
 first backup counts as delivered when the service confirms it. A delivery
@@ -81,7 +116,7 @@ To stop, `docker exec <container> varlatchd admin backup unpair`. Where a
 message or this page says `sudo varlatch admin ...`, run
 `docker exec <container> varlatchd admin ...`.
 
-For replication, restart the container once after the first pairing, then:
+For replication:
 
 ```sh
 docker exec <container> varlatchd admin replication enable
@@ -173,8 +208,8 @@ An Archive Read Key is matched before any call: its endpoint, region and
 bucket must be the destination's pinned `archiveStore`, its slot and prefix
 the destination's, its Installation ID this installation's. A key for
 anything else is refused without a network call. A destination without an
-`archiveStore` cannot use the key (pair again with `--archive-store`); a
-Download Token still works.
+`archiveStore` cannot use the key (pair again, with `--archive-store` for a
+service other than the default one); a Download Token still works.
 
 A refused Download Token means it expired, was revoked, or is for another
 installation: get a new one in the portal. It never means "pair again".
@@ -318,7 +353,7 @@ destination is selected:
 ## Restore on a bare machine
 
 You need the endpoint and a read credential: a Download Token from the
-portal, or the Archive Read Key with the archive store it reads. Nothing else
+portal, or the Archive Read Key. Nothing else
 from the old host, and no installation on the new one.
 
 ```sh
@@ -327,8 +362,8 @@ varlatch admin backup list --download-token-file token
 varlatch admin backup download --archive <id> --out /root/restore.vltbak --download-token-file token
 
 # with the Archive Read Key
-varlatch admin backup list --read-key-file read-key.json --archive-store <origin>,<region>,<bucket>
-varlatch admin backup download --archive <id> --out /root/restore.vltbak --read-key-file read-key.json --archive-store <origin>,<region>,<bucket>
+varlatch admin backup list --read-key-file read-key.json
+varlatch admin backup download --archive <id> --out /root/restore.vltbak --read-key-file read-key.json
 
 # then, as for any archive
 sudo varlatch setup --restore /root/restore.vltbak --root-kek-file <file> --backup-key-file <file>
@@ -353,7 +388,9 @@ pass show varlatch/download-token | varlatch admin backup list --download-token-
   taken (none or several is refused, never guessed), and its size comes from
   the store. There is no other record of its bytes on a bare machine: the
   restore's opening of the archive under the backup key is the check. The
-  key must be for the archive store you pin with `--archive-store`.
+  key must be for the service's archive store. For a service other than the
+  default one, give its `--endpoint` and pin its store with
+  `--archive-store <origin>,<region>,<bucket>`.
 - **Addresses.** A bare machine connects to public addresses only, by the
   same address classes as varlatchd's outbound policy. For a lab service on
   a private network, open its prefixes with `--storage-allow <cidr>,...`. As

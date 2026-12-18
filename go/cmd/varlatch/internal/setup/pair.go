@@ -19,7 +19,8 @@ import (
 // the bucket). Once varlatchd runs, setup pairs as `pair` does (`varlatchd
 // admin backup pair`, which writes the entry, the Delivery Credential file
 // and, hosted-only, varlatchd.conf's selection, then activates it in the
-// running daemon). The Pairing Code is asked without echo on a terminal, or
+// running daemon). With the code of the portal's Add a server, it runs
+// `varlatchd admin cloud connect` instead. The code is asked without echo on a terminal, or
 // read from --pairing-code-file, never an argument, and never kept: the
 // journal keeps the file's path only. The first backup counts as delivered on
 // a confirmed delivery; one still pending or queued when setup's wait ends is
@@ -99,8 +100,12 @@ func (r *run) pairingCode() ([]byte, error) {
 	if r.o.Ask == nil {
 		return nil, fmt.Errorf("%w: give --pairing-code-file <file>", ErrNotAnswered)
 	}
-	return r.o.Ask.Secret("The Pairing Code from the hosted backup service's portal (vlbp_…, not shown)")
+	return r.o.Ask.Secret("The code from the portal: the one from Add a server, or a Pairing Code (not shown)")
 }
+
+// exitBackupsOnly is varlatchd admin cloud connect's status when backups are
+// connected and something else is not.
+const exitBackupsOnly = 3
 
 // pair: the hosted destination paired, once varlatchd runs.
 func (r *run) pair(ctx context.Context) error {
@@ -122,7 +127,20 @@ func (r *run) pair(ctx context.Context) error {
 	if endpoint == "" {
 		endpoint = backup.DefaultHostedEndpoint
 	}
+	// validHosted has checked it: here it gets its one spelling.
+	if origin, err := backup.HTTPSOrigin(endpoint); err == nil {
+		endpoint = origin
+	}
 	args := []string{"backup", "pair", "--endpoint", endpoint}
+	if bytes.HasPrefix(trimmed, []byte("vlcc_")) {
+		// Add a server's code: replication and offline monitoring too. The
+		// first backup is setup's next step. Setup knows the default
+		// service's watcher only.
+		if endpoint != backup.DefaultHostedEndpoint {
+			return errors.New("setup: with --hosted-endpoint, setup takes a Pairing Code (vlbp_...), not a code from Add a server; that one goes to sudo varlatch admin cloud connect --endpoint <origin> --watcher-endpoint <origin> after setup; nothing was sent")
+		}
+		args = []string{"cloud", "connect", "--no-backup", "--endpoint", endpoint}
+	}
 	if a.ArchiveStore != "" {
 		args = append(args, "--archive-store", a.ArchiveStore)
 	}
@@ -132,20 +150,25 @@ func (r *run) pair(ctx context.Context) error {
 	stdin := append(append([]byte{}, trimmed...), '\n')
 	defer clear(stdin)
 	out, err := h.AdminIO(ctx, stdin, args...)
+	var exit interface{ ExitCode() int }
+	if args[0] == "cloud" && errors.As(err, &exit) && exit.ExitCode() == exitBackupsOnly {
+		// The rest is not worth stopping setup before the first backup.
+		return r.o.Say(strings.TrimPrefix(err.Error(), "setup: ") + "\nSetup goes on. To connect the rest: sudo varlatch admin cloud connect with the same code within its hour, or later from the server's page in the portal.")
+	}
 	if err != nil {
-		return fmt.Errorf("%w; run setup again: a pairing that was interrupted resumes with the same Pairing Code", err)
+		return fmt.Errorf("%w; run setup again: a pairing that was interrupted resumes with the same code", err)
 	}
 	return r.o.Say(strings.TrimSpace(string(out)))
 }
 
-// withoutSelection is varlatchd.conf without the two settings pair writes
-// in the hosted-only layout (backup_destinations_file, backup_destination).
+// withoutSelection is varlatchd.conf without the settings pair and cloud
+// connect write.
 func withoutSelection(raw []byte) []byte {
 	var out [][]byte
 	for _, line := range bytes.SplitAfter(raw, []byte("\n")) {
 		name, _, ok := bytes.Cut(line, []byte("="))
 		n := string(bytes.TrimSpace(name))
-		if ok && (n == "backup_destinations_file" || n == "backup_destination") {
+		if ok && (n == "backup_destinations_file" || n == "backup_destination" || n == "watcher" || n == "watcher_endpoint" || n == "watcher_credential_file") {
 			continue
 		}
 		out = append(out, line)

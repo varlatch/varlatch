@@ -22,9 +22,11 @@ import (
 // varlatchd does; a run reports its hosted delivery.
 type pairingHost struct {
 	*fakeHost
-	stdins      [][]byte
-	pairs       [][]string
-	pairFails   bool
+	stdins    [][]byte
+	pairs     [][]string
+	pairFails bool
+	// connectExit, when not 0, is cloud connect's exit status.
+	connectExit int
 	hostedState string
 	// hostedJSON, when set, is the run's whole "hosted" answer instead;
 	// failRun makes the run exit 1 whatever it says.
@@ -33,7 +35,7 @@ type pairingHost struct {
 }
 
 func (p *pairingHost) AdminIO(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
-	if args[0] == "backup" && args[1] == "pair" {
+	if args[0] == "backup" && args[1] == "pair" || args[0] == "cloud" && args[1] == "connect" {
 		p.adminCalls = append(p.adminCalls, strings.Join(args, " "))
 		p.stdins, p.pairs = append(p.stdins, append([]byte{}, stdin...)), append(p.pairs, args)
 		if !p.active {
@@ -41,6 +43,9 @@ func (p *pairingHost) AdminIO(ctx context.Context, stdin []byte, args ...string)
 		}
 		if p.pairFails {
 			return nil, errors.New("setup: varlatchd admin backup pair: exit status 1 the Pairing Code is wrong, expired or used")
+		}
+		if args[0] == "cloud" && p.connectExit != 0 {
+			return nil, fmt.Errorf("setup: varlatchd admin cloud connect: %w Offline monitoring not on: its reason", exitStatus(p.connectExit))
 		}
 		conf := p.Path(ConfigFile)
 		raw, _ := os.ReadFile(conf)
@@ -129,6 +134,73 @@ func TestHostedSetupNonInteractive(t *testing.T) {
 	}
 }
 
+// The code of the portal's Add a server connects everything, with no
+// backup of its own: setup makes the first one.
+func TestHostedSetupTakesTheConnectCode(t *testing.T) {
+	skipOffUnix(t)
+	h := &pairingHost{fakeHost: newFakeHost(t)}
+	o := options(h.fakeHost, &recorder{}, t.TempDir())
+	o.Host = h
+	code := "vlcc_" + strings.Repeat("a", 43) + strings.Repeat("b", 43)
+	file := filepath.Join(t.TempDir(), "code")
+	os.WriteFile(file, []byte(code+"\n"), 0o600)
+	o.Given = Answers{Ingress: Localhost, Backups: "hosted", PairingCodeFile: file}
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.pairs) != 1 || !slices.Equal(h.pairs[0], []string{"cloud", "connect", "--no-backup", "--endpoint", "https://backup.varlatch.com"}) || string(h.stdins[0]) != code+"\n" {
+		t.Fatalf("pair %q %q", h.pairs, h.stdins)
+	}
+	if h.backups != 1 {
+		t.Fatalf("%d backups", h.backups)
+	}
+	// The default service, spelled another way, is still the default.
+	spelled := &pairingHost{fakeHost: newFakeHost(t)}
+	o = options(spelled.fakeHost, &recorder{}, t.TempDir())
+	o.Host = spelled
+	o.Given = Answers{Ingress: Localhost, Backups: "hosted", PairingCodeFile: file, HostedEndpoint: "https://Backup.varlatch.com:443/"}
+	if err := Run(context.Background(), o); err != nil || len(spelled.pairs) != 1 || !slices.Equal(spelled.pairs[0], h.pairs[0]) {
+		t.Fatalf("the default service spelled another way: %v %q", err, spelled.pairs)
+	}
+	// Another service's code never reaches the default watcher.
+	other := &pairingHost{fakeHost: newFakeHost(t)}
+	o = options(other.fakeHost, &recorder{}, t.TempDir())
+	o.Host = other
+	o.Given = Answers{Ingress: Localhost, Backups: "hosted", PairingCodeFile: file, HostedEndpoint: "https://backup.example.com"}
+	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "--watcher-endpoint") || len(other.pairs) != 0 {
+		t.Fatalf("another service: %v %q", err, other.pairs)
+	}
+	if raw := withoutSelection([]byte("a = b\nwatcher = on\nwatcher_endpoint = x\nwatcher_credential_file = y\n")); string(raw) != "a = b\n" {
+		t.Fatalf("%q", raw)
+	}
+}
+
+// A part of Varlatch Cloud that is refused does not keep setup from the first
+// backup; backups that are not connected do.
+func TestHostedSetupGoesOnWithBackupsOnly(t *testing.T) {
+	skipOffUnix(t)
+	for status, backups := range map[int]int{exitBackupsOnly: 1, 1: 0} {
+		h, said := &pairingHost{fakeHost: newFakeHost(t), connectExit: status}, &recorder{}
+		o := options(h.fakeHost, said, t.TempDir())
+		o.Host = h
+		file := filepath.Join(t.TempDir(), "code")
+		os.WriteFile(file, []byte("vlcc_"+strings.Repeat("a", 43)+strings.Repeat("b", 43)), 0o600)
+		o.Given = Answers{Ingress: Localhost, Backups: "hosted", PairingCodeFile: file}
+		err := Run(context.Background(), o)
+		if (err == nil) != (backups == 1) || h.backups != backups {
+			t.Fatalf("exit %d: %v, %d backups", status, err, h.backups)
+		}
+		if backups == 1 && !strings.Contains(strings.Join(said.lines, "\n"), "Offline monitoring not on: its reason") {
+			t.Fatalf("not said: %q", said.lines)
+		}
+	}
+}
+
+type exitStatus int
+
+func (e exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+func (e exitStatus) ExitCode() int { return int(e) }
+
 func TestHostedSetupAsksForTheCode(t *testing.T) {
 	skipOffUnix(t)
 	h := &pairingHost{fakeHost: newFakeHost(t)}
@@ -150,7 +222,7 @@ func TestHostedSetupAsksForTheCode(t *testing.T) {
 		string(h.stdins[0]) != code+"\n" {
 		t.Fatalf("%q %q", h.pairs, h.stdins)
 	}
-	if !slices.ContainsFunc(ask.asked, func(q string) bool { return strings.Contains(q, "Pairing Code") && strings.Contains(q, "not shown") }) {
+	if !slices.ContainsFunc(ask.asked, func(q string) bool { return strings.Contains(q, "Add a server") && strings.Contains(q, "not shown") }) {
 		t.Fatalf("asked %q", ask.asked)
 	}
 }

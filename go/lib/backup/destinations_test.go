@@ -160,6 +160,21 @@ func TestHTTPSOrigin(t *testing.T) {
 	}
 }
 
+// The default service's archive store is built in; any other service's is
+// the operator's to pin.
+func TestDefaultArchiveStore(t *testing.T) {
+	a := DefaultArchiveStore(DefaultHostedEndpoint)
+	if a == nil || *a != (ArchiveStore{Endpoint: "https://s3.eu-central-003.backblazeb2.com", Region: "eu-central-003", Bucket: "varlatch-archives"}) {
+		t.Fatalf("got %+v", a)
+	}
+	if origin, err := HTTPSOrigin(a.Endpoint); err != nil || origin != a.Endpoint {
+		t.Fatalf("not an origin: %q %v", origin, err)
+	}
+	if a := DefaultArchiveStore("https://backup.example.com"); a != nil {
+		t.Fatalf("another service: %+v", a)
+	}
+}
+
 func TestIdentityKey(t *testing.T) {
 	h := HostedDestination{Endpoint: "https://Backup.Example.com:443", InstallationRef: "hbi_abc"}
 	k := h.IdentityKey()

@@ -288,3 +288,12 @@ func TestOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestARefusedRedemptionKeepsItsReason(t *testing.T) {
+	for _, reason := range []string{"not_entitled", "watcher_disabled", "no_verified_contact", "server_limit", "capacity", "trial_used"} {
+		body := `{"error":{"code":"NOT_ENTITLED","message":"m","requestId":"r","details":{"reason":"` + reason + `"}}}`
+		if f := Classify(RouteRedeem, 403, nil, []byte(body), time.Now()); f.Code != NotEntitled || f.DetailReason != reason {
+			t.Errorf("%s: %+v", reason, f)
+		}
+	}
+}

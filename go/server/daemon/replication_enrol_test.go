@@ -42,6 +42,8 @@ type combinedHostedCloud struct {
 	enrolCalls   atomic.Int32
 	refuseRecord atomic.Bool
 	recordCalls  atomic.Int32
+	codes        []string
+	refuse       string // a redemption's 403 details.reason
 	fc           *fakecloud.Server
 	srv          *httptest.Server
 }
@@ -59,6 +61,12 @@ func newCombinedHostedCloud(t *testing.T) *combinedHostedCloud {
 			if json.NewDecoder(req.Body).Decode(&body) != nil || !strings.HasPrefix(body.InstallationID, "inst_") {
 				w.WriteHeader(400)
 				io.WriteString(w, `{"error":{"code":"VALIDATION_FAILED","message":"bad","requestId":"r"}}`)
+				return
+			}
+			c.codes = append(c.codes, body.PairingCode)
+			if c.refuse != "" {
+				w.WriteHeader(403)
+				fmt.Fprintf(w, `{"error":{"code":"NOT_ENTITLED","message":"x","requestId":"r","details":{"reason":%q}}}`, c.refuse)
 				return
 			}
 			c.generation++
@@ -561,22 +569,9 @@ func withFastReplicationTick(t *testing.T) {
 // TestDaemonStartsOffThenLiveEnableCollectsCommits checks that a daemon that
 // starts with a paired hosted destination and replication off creates zero
 // replica files at startup, answers status live (never daemon_not_running),
-// activates live on `replication enable`, and collects later DB commits. Also
-// verifies `_reload` returns non-zero with a clear message when the live daemon
-// started with no hosted destination (so env.replication is nil).
+// activates live on `replication enable`, and collects later DB commits.
 func TestDaemonStartsOffThenLiveEnableCollectsCommits(t *testing.T) {
 	withFastReplicationTick(t)
-
-	// Sub-check: daemon started with NO hosted destination rejects _reload non-zero.
-	t.Run("no_service_reload_fails_nonzero", func(t *testing.T) {
-		dir := t.TempDir()
-		in := newInstall(t, bekConf(t, dir))
-		start(t, in)
-		code, _, errOut := runAdmin(t, "replication", "_reload", "--config", in.conf)
-		if code == ExitOK || !strings.Contains(errOut, "no replication service") {
-			t.Fatalf("_reload without service = (%d, %q), want non-zero with clear message", code, errOut)
-		}
-	})
 
 	cloud := newCombinedHostedCloud(t)
 	withCode(t)

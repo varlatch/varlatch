@@ -417,7 +417,8 @@ func serve(opts Options, h *hooks) int {
 		if err := backup.RemoveRestoreScratch(cfg.DataDir); err != nil {
 			log.Warn("what an interrupted restore left in the data directory cannot be removed; it may hold a copy of the database: remove it", "dir", cfg.DataDir, "error", err)
 		}
-		if repCfgErr == nil && (repEnabled || hasHostedReplicationDest(cloudDir, cfg)) {
+		// Off, it does nothing until a command turns it on, without a restart.
+		if repCfgErr == nil {
 			var rerr error
 			repSvc, rerr = startReplicationInit(ctx, cloudDir, cfg, store, repCol, log)
 			if rerr != nil {

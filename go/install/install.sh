@@ -7,7 +7,7 @@
 #       the varlatch CLI, for the current user, in ~/.local/bin
 #   sh install.sh --server [-- <varlatch setup flags>]
 #       a server, as root: varlatch and varlatchd in /usr/local/bin and the
-#       varlatchd systemd unit, then varlatch setup
+#       varlatchd systemd unit, then varlatch setup (--no-setup: without it)
 #
 # Options: --version <version> (default: the release this script came
 # with), --dir <directory> (the CLI's directory), --help. The release
@@ -51,7 +51,7 @@ stop() { printf 'varlatch install: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   say 'usage: sh install.sh [--version <version>] [--dir <directory>]'
-  say '       sh install.sh --server [--version <version>] [-- <varlatch setup flags>]'
+  say '       sh install.sh --server [--no-setup] [--version <version>] [-- <varlatch setup flags>]'
 }
 
 # curl without ~/.curlrc (-q), HTTPS only, also after redirects (GitHub
@@ -230,18 +230,21 @@ homebrew() {
 main() {
   version=$VARLATCH_RELEASE
   server=no
+  setup=yes
   dir=${HOME:-}/.local/bin
   while [ $# -gt 0 ]; do
     case "$1" in
       --version) [ $# -ge 2 ] || stop "--version needs a value"; version=$2; shift 2 ;;
       --dir) [ $# -ge 2 ] || stop "--dir needs a value"; dir=$2; shift 2 ;;
       --server) server=yes; shift ;;
+      --no-setup) setup=no; shift ;;
       --help|-h) usage; exit 0 ;;
       --) shift; break ;;
       *) usage >&2; stop "unknown option: $1" ;;
     esac
   done
   [ "$server" = yes ] || [ $# -eq 0 ] || stop "setup flags after -- are for --server"
+  [ "$setup" = yes ] || [ "$server" = yes ] || stop "--no-setup is for --server"
   [ -z "$ORIGIN" ] || [ "$server" = no ] || stop "a server installs from github.com: use the release's install.sh (https://github.com/$REPOSITORY/releases)"
   case "$version" in
     @*) stop "this copy of install.sh is not from a release; pass --version <version>" ;;
@@ -394,6 +397,10 @@ install_server() {
   fi
   if [ -n "$root" ]; then
     say "Next: varlatch setup"
+    return
+  fi
+  if [ "$setup" = no ]; then
+    say "Next: sudo varlatch setup"
     return
   fi
   # exec replaces this shell, so its EXIT trap would not run: the private

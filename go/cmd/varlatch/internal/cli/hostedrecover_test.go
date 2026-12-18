@@ -127,9 +127,15 @@ func TestBareMachineReadKeyRefusals(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"kind": hosted.ReadKeyKind, "version": 1, "installationId": "inst_bare", "slot": "hbi_bare", "endpoint": b.st.URL,
 		"region": "r1", "bucket": "archives", "prefix": "hbi_bare/", "accessKeyId": "testkeyid" + strings.Repeat("k", 6), "secretAccessKey": strings.Repeat("s", 40)})
 	os.WriteFile(key, raw, 0o600)
-	code, _, errText := runAdminWith(t, MapEnv{}, "backup", "list", "--read-key-file", key)
+	// Another service's archive store is not known: it must be given.
+	code, _, errText := runAdminWith(t, MapEnv{}, "backup", "list", "--read-key-file", key, "--endpoint", b.ctl.URL)
 	if code != ExitUsage || !strings.Contains(errText, "--archive-store") {
 		t.Fatalf("%d %q", code, errText)
+	}
+	// The default service's is built in, and this key is not for it.
+	code, _, errText = runAdminWith(t, MapEnv{}, "backup", "list", "--read-key-file", key)
+	if code != ExitFailure || !strings.Contains(errText, "another installation or another archive store") || b.calls.Load() != 0 {
+		t.Fatalf("%d %q (%d calls)", code, errText, b.calls.Load())
 	}
 	code, _, errText = runAdminWith(t, MapEnv{}, "backup", "list", "--read-key-file", key, "--archive-store", "https://s3.example.net,r1,archives")
 	if code != ExitFailure || !strings.Contains(errText, "another installation or another archive store") || b.calls.Load() != 0 {
