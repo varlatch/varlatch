@@ -560,7 +560,7 @@ jobs:
         run: shellcheck -s sh go/install/install.sh go/bench/g9a/run.sh go/bench/restore-drill.sh go/release/g6.sh go/install/test-setup.sh go/install/build-upgrade.sh go/install/test-upgrade.sh
 
       - name: The release's asset scripts, the nightly report and the image pull pass shellcheck
-        run: shellcheck -s bash go/release/build-assets.sh go/release/check-assets.sh scripts/ci-nightly-report.sh scripts/ci-pull-image.sh
+        run: shellcheck -x -s bash go/release/build-assets.sh go/release/check-assets.sh go/release/add-signed-macos.sh go/release/sign-macos.sh go/release/check-macos.sh go/release/macos-identity.sh scripts/ci-nightly-report.sh scripts/ci-pull-image.sh
 
       # varlatch migrate on a directory shaped as Coolify's (the
       # repository's docker-compose.yml beside the file that runs), with
