@@ -178,9 +178,16 @@ func TestSchema9To10UpgradeAndRelabelWindow(t *testing.T) {
 	// writes installation.kek_version_relabelled, and backups work again.
 	r = start(t, in)
 	assertReadyz(t, r.addr)
-	out.Reset()
-	errBuf.Reset()
-	if code := Admin([]string{"backup", "run", "--config", in.conf}, &out, &errBuf); code != ExitOK {
+	// varlatchd looks for unfinished deliveries as it starts, which holds the
+	// backup lock for a moment.
+	var code int
+	pollUntil(t, 30*time.Second, "no other backup running", func() bool {
+		out.Reset()
+		errBuf.Reset()
+		code = Admin([]string{"backup", "run", "--config", in.conf}, &out, &errBuf)
+		return !strings.Contains(errBuf.String(), "Another backup is running")
+	})
+	if code != ExitOK {
 		t.Fatalf("backup run after relabel failed: %d out=%q err=%q", code, out.String(), errBuf.String())
 	}
 	r.stop(t)
