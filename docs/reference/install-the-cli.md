@@ -103,13 +103,18 @@ Other builds: `linux-arm64`, `darwin-amd64`, `darwin-arm64`,
 <details>
 <summary>Browser download warnings on macOS (Gatekeeper) and Windows (SmartScreen)</summary>
 
-Release binaries are signed with Sigstore rather than an Apple or Microsoft
-code-signing certificate. `curl` and `install.ps1` do not trigger OS quarantine
-warnings, but downloading via a web browser will:
+Files fetched with `curl`, `install.sh`, Homebrew or `install.ps1` run without
+a warning. For a file downloaded with a web browser:
 
-- **macOS:** After verifying the checksum and signature, clear quarantine:
-  `xattr -d com.apple.quarantine ./varlatch-$V-darwin-arm64`
-- **Windows:** After verifying, run
+- **macOS:** releases after 0.64.1 are signed with Apple Developer ID and
+  notarized by Apple, so they run without a warning. Make the file executable
+  first: `chmod +x ./varlatch-$V-darwin-arm64`. The first run needs an internet
+  connection, because macOS asks Apple about the file once (a single program
+  file, unlike an app, cannot carry Apple's approval inside it). For 0.64.1
+  and older, follow
+  [that release's page](https://github.com/varlatch/varlatch/blob/v0.64.1/docs/reference/install-the-cli.md#verify-manually-without-running-an-install-script).
+- **Windows:** the binaries have no Microsoft code-signing certificate. After
+  verifying the checksum and signature, run
   `Unblock-File .\varlatch-$V-windows-amd64.exe` (or click **More info → Run anyway**).
 
 </details>
