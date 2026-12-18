@@ -1295,7 +1295,10 @@ jobs:
   # Windows the recorded cases that name a path below their directory are
   # compared with the TypeScript CLI's Windows recordings (testdata/*/windows,
   # the windows-expectations workflow); the step lists every skipped test,
-  # and the job summary counts them.
+  # and the job summary counts them. The merge queue runs Windows only:
+  # GitHub's hosted Macs are often all taken, a macOS job no runner took
+  # drops the pull request from the queue, and its pull request run already
+  # passed on macOS (the nightly run covers main).
   go-cli-platforms:
     needs: changes
     if: needs.changes.outputs.cli == 'true'
@@ -1304,7 +1307,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'merge_group' && '["windows-latest"]' || '["macos-latest", "windows-latest"]') }}
     defaults:
       run:
         shell: bash
