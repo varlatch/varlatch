@@ -1,0 +1,178 @@
+# The varlatch CLI on winget: after the Release workflow publishes a final
+# release of the Go line, this checks the release's SHA256SUMS against the
+# release workflow's Sigstore signature and both Windows binaries against
+# it, writes the winget manifests from those checksums
+# (packaging/winget/manifest.mjs), and opens the pull request that adds
+# them to microsoft/winget-pkgs. Prereleases never go to winget.
+#
+# The pull request is opened with the WINGET_TOKEN secret of the `winget`
+# environment (only the default branch can use it): a classic token with
+# the `public_repo` scope of the account that submits. Without it, the
+# manifests are written and kept as the run's artifact, and nothing is
+# submitted. packaging/winget/README.md has the details.
+#
+# Not on `release: published`: the Release workflow publishes with
+# GITHUB_TOKEN, whose events start no other workflow. By hand (Actions,
+# "Run workflow"): a final release's tag, and `submit` to open the pull
+# request.
+name: winget
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The final release's tag, as v0.64.1"
+        required: true
+      submit:
+        description: "Open the pull request to microsoft/winget-pkgs"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: winget-${{ github.event.workflow_run.head_branch || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  manifest:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: winget
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      # A final release of the Go line, published (not a draft, not a
+      # prerelease); anything else ends the run here with a notice.
+      - id: v
+        name: The release
+        env:
+          # A tag's run of the Release workflow names the tag as its branch.
+          TAG: ${{ github.event.workflow_run.head_branch || inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=${TAG#v}
+          if ! printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$' || [ "v$version" != "$TAG" ]; then
+            echo "::error::$TAG is not a release tag"
+            exit 1
+          fi
+          go=true
+          case "$version" in *-*) echo "::notice::$TAG is a prerelease: not for winget"; go=false ;; esac
+          major=${version%%.*}; rest=${version#*.}; minor=${rest%%.*}
+          if [ "$major" -eq 0 ] && [ "$minor" -lt 50 ]; then
+            echo "::notice::$TAG is before the Go line: it has no native Windows binary"; go=false
+          fi
+          if [ "$go" = true ]; then
+            release=$(gh release view "$TAG" --repo "$REPO" --json isDraft,isPrerelease,publishedAt)
+            if [ "$(jq -r .isDraft <<< "$release")" != false ]; then
+              echo "::error::$TAG is a draft release, not a published one"; exit 1
+            fi
+            if [ "$(jq -r .isPrerelease <<< "$release")" != false ]; then
+              echo "::notice::$TAG is marked as a prerelease: not for winget"; go=false
+            fi
+            echo "date=$(jq -r '.publishedAt[0:10]' <<< "$release")" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+
+      - if: steps.v.outputs.go == 'true'
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+
+      - if: steps.v.outputs.go == 'true'
+        name: Checksums signed by the release workflow, and the Windows binaries match them
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          mkdir "$RUNNER_TEMP/release" && cd "$RUNNER_TEMP/release"
+          gh release download "$tag" --repo "$REPO" -p SHA256SUMS -p SHA256SUMS.sigstore.json \
+            -p "varlatch-$VERSION-windows-amd64.exe" -p "varlatch-$VERSION-windows-arm64.exe"
+          cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${tag}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          for arch in amd64 arm64; do
+            name="varlatch-$VERSION-windows-$arch.exe"
+            grep -E "^[0-9a-f]{64}  ${name//./\\.}\$" SHA256SUMS | sha256sum --check --strict -
+          done
+
+      - if: steps.v.outputs.go == 'true'
+        id: manifest
+        name: The winget manifests
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          DATE: ${{ steps.v.outputs.date }}
+        run: |
+          set -euo pipefail
+          dir=$(node packaging/winget/manifest.mjs --version "$VERSION" --sums "$RUNNER_TEMP/release/SHA256SUMS" \
+            --date "$DATE" --out "$RUNNER_TEMP/winget")
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          fence=$(printf '\140\140\140')
+          {
+            echo "### Varlatch.Varlatch $VERSION"
+            for f in "$dir"/*.yaml; do printf '\n%s\n\n%syaml\n%s\n%s\n' "$(basename "$f")" "$fence" "$(cat "$f")" "$fence"; done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - if: steps.v.outputs.go == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget-manifests-${{ steps.v.outputs.version }}
+          path: ${{ runner.temp }}/winget
+          retention-days: 30
+
+      # Submits on a release, or by hand with `submit`, once the token is
+      # there; a version winget-pkgs has, or has an open pull request for,
+      # is not submitted again.
+      - if: steps.v.outputs.go == 'true' && (github.event_name == 'workflow_run' || inputs.submit)
+        name: The pull request to microsoft/winget-pkgs
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          DIR: ${{ steps.manifest.outputs.dir }}
+          GH_TOKEN: ${{ github.token }}
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          KOMAC_VERSION: 2.17.2
+          KOMAC_SHA256: b03b020eec98acfb0b53e284a6e21815b884be33de6785b97e7a120f0e748966
+          KOMAC_NO_UPDATE_NOTIFIER: "1"
+          NO_COLOR: "1"
+        run: |
+          set -euo pipefail
+          if [ -z "$WINGET_TOKEN" ]; then
+            echo "::notice::No WINGET_TOKEN in the winget environment: the manifests are this run's artifact, nothing is submitted"
+            exit 0
+          fi
+          if gh api "repos/microsoft/winget-pkgs/contents/manifests/v/Varlatch/Varlatch/$VERSION" --silent 2>/dev/null; then
+            echo "::notice::winget-pkgs already has Varlatch.Varlatch $VERSION"
+            exit 0
+          fi
+          open=$(gh pr list --repo microsoft/winget-pkgs --state open --search "Varlatch.Varlatch $VERSION in:title" --json url --jq '.[].url')
+          if [ -n "$open" ]; then
+            echo "::notice::Varlatch.Varlatch $VERSION is already proposed: $open"
+            exit 0
+          fi
+          cd "$RUNNER_TEMP"
+          tarball="komac-$KOMAC_VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          gh release download "v$KOMAC_VERSION" --repo russellbanks/Komac -p "$tarball"
+          echo "$KOMAC_SHA256  $tarball" | sha256sum --check --strict -
+          mkdir komac && tar -xzf "$tarball" -C komac komac
+          # komac exits 0 when it finds no manifest it can read, so the run
+          # passes only on the pull request's address. `script` gives it
+          # the terminal it prints to.
+          GITHUB_TOKEN="$WINGET_TOKEN" script -qec "komac/komac submit --yes '$DIR'" /dev/null < /dev/null | tee komac.log
+          url=$(sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' komac.log | grep -Eo 'https://github\.com/microsoft/winget-pkgs/pull/[0-9]+' | head -1 || true)
+          if [ -z "$url" ]; then
+            echo "::error::komac opened no pull request"
+            exit 1
+          fi
+          echo "Proposed to winget: $url" | tee -a "$GITHUB_STEP_SUMMARY"

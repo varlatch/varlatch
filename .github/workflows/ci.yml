@@ -138,6 +138,10 @@ jobs:
       - name: Conformance runner unit tests
         run: pnpm test:conformance
 
+      # The winget manifests the winget workflow writes for a release.
+      - name: winget manifest generator tests
+        run: node --test packaging/winget/
+
       # The release notes are the changelog section of the version being
       # released; a release without one fails at tag time, so fail here.
       - name: The changelog has a section for the current version
