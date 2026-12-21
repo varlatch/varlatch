@@ -12,6 +12,8 @@ Do not open any .env file.
 ```
 
 The address is this page as plain text, which agents read more reliably.
+Agents: read all of it, for example with `curl`. A summary of this page leaves
+out steps you need.
 
 Your agent asks for your Varlatch server's address. If you have no server
 yet, it helps you choose where to run one and gives you the commands: you run
@@ -24,8 +26,9 @@ you can read every step before your agent runs it.
 
 - **A Varlatch server, or a Linux machine to run one on.** One person on
   your team runs the server, once
-  ([Install Varlatch](self-hosting.md)). To try Varlatch, your own
-  Linux machine will do.
+  ([Install Varlatch](self-hosting.md)). To try Varlatch, your own machine
+  will do: on Windows and on a Mac, the server runs in a small Linux system
+  on it.
 - **An account on the server.** Setup makes you one when you install the
   server. Otherwise you open an invitation and create your passkey
   ([Join a team](join-a-team.md)).
@@ -95,7 +98,7 @@ machine that will be the server. You explain, check, and wait.
 
    | Choice | Address | What it needs |
    |---|---|---|
-   | **localhost**, to try it | `http://localhost:8686` | you, the server, and the human's browser are all on this one Linux machine |
+   | **localhost**, to try it | `http://localhost:8686` | you, the server, and the human's browser are all on this one machine: Linux, or [Windows or a Mac](#localhost-on-windows-or-a-mac) |
    | **public** | `https://vault.example.com` | a Linux server, a DNS name that points to it, and TCP ports 80 and 443 open |
    | **proxy** | what their reverse proxy serves | a Linux server, and an HTTPS proxy that forwards to `127.0.0.1:8686` |
 
@@ -104,13 +107,12 @@ machine that will be the server. You explain, check, and wait.
    the same server.
 
    Passkeys belong to the address, so it should be the one they will keep. If
-   they have no Linux machine with systemd, or want a container or Tailscale,
-   stop and point them to
+   they want a container or Tailscale, stop and point them to
    [Docker and Coolify](self-hosting/docker-and-coolify.md) or
    [Install Varlatch](self-hosting.md), and continue when they give you an
    address.
 
-2. Check the machine: amd64 or arm64, systemd, 1 GiB of memory, 5 GB of free
+2. Check the machine that will be the server: amd64 or arm64, systemd, 1 GiB of memory, 5 GB of free
    disk, and port 8686 free (80 and 443 too, for **public**). When it is this
    machine, run this yourself. Otherwise ask the human to run it there and
    give you the output:
@@ -137,15 +139,50 @@ machine that will be the server. You explain, check, and wait.
      downloaded. To check with cosign before anything downloaded runs, they
      follow [Verifying a release](operations/verify-release.md) first.
    - Then `varlatch setup` asks how people reach the server: the choice from
-     point 1.
+     point 1. It also asks where backups go: Enter keeps them on that machine,
+     which can be changed later.
+   - It may say that the disk is slow and ask whether to continue. To try
+     Varlatch, `y` is fine. For a server people rely on, use a faster local
+     disk.
    - It prints a link. They open it and create the first passkey.
    - It shows two recovery keys, once. They store both off that machine,
-     apart from each other. Without both, no backup can be restored. The keys
+     apart from each other, and paste each back into setup when it asks.
+     Without both, no backup can be restored. The keys
      and the link are for them alone: they should not paste either to you.
    - If setup stops, `sudo varlatch setup` continues where it left off.
 
 4. Wait until they say setup is done and give you the address. Then go on
    with the version check in step 1.
+
+#### localhost on Windows or a Mac
+
+The server runs in a small Linux system on the same machine, and
+`http://localhost:8686` reaches it from Windows or macOS. Give the human these
+commands first. They run the commands of point 3 **inside that Linux system**,
+and everything after it, the CLI included, outside it. Their repository stays
+where it is.
+
+- **Windows**, with WSL. In PowerShell (when WSL is new, Windows may ask for a
+  restart):
+
+  ```powershell
+  wsl --install -d Ubuntu
+  ```
+
+  Then they open **Ubuntu** from the Start menu. The server stops when the last
+  Ubuntu window closes: they keep one open while they use Varlatch, and open
+  it again to start the server.
+- **Mac**, with [Lima](https://lima-vm.io), in a terminal:
+
+  ```sh
+  brew install lima
+  limactl start --name=varlatch --mount-none --tty=false
+  limactl shell --workdir /tmp varlatch
+  ```
+
+  After a restart of the Mac, `limactl start varlatch` starts the server again.
+
+This is for trying Varlatch: nobody else can reach that server.
 
 ### 2. Install the CLI
 
@@ -176,8 +213,20 @@ wherever the steps below say `varlatch`. If it says that Homebrew installed
 `varlatch`, ask the human to update it with Homebrew, then check that
 `varlatch --assisted --version` prints the server's version.
 
-On Windows, follow [On Windows](reference/install-the-cli.md#on-windows), with
-`serverVersion` as `$V`. An installation on 0.23.x or earlier has no
+On Windows, run this in PowerShell instead:
+
+```powershell
+$V = "0.65.0"  # serverVersion from step 1
+$T = Join-Path $env:TEMP "varlatch-install.ps1"
+irm "https://github.com/varlatch/varlatch/releases/download/v$V/install.ps1" -OutFile $T
+if ($?) { powershell -NoProfile -ExecutionPolicy Bypass -File $T }
+& "$env:LOCALAPPDATA\Programs\Varlatch\varlatch.exe" --assisted --version
+```
+
+It adds the CLI to the `PATH` of new terminals. Until yours is new, run that
+full path wherever the steps below say `varlatch`.
+
+An installation on 0.23.x or earlier has no
 `install.sh`: follow
 [its version of this page](https://github.com/varlatch/varlatch/tree/v0.23.0/docs/set-up-with-an-agent.md).
 
@@ -314,7 +363,10 @@ Never run that command yourself. When the human asks for a new random value
 When the human says they entered the values, validate again. To start the
 application, give the human this command for their own terminal, since an
 application can print its configuration in a form that is not masked:
-`varlatch run -e development -- <command>`.
+`varlatch run -e development -- <command>`. On Windows, `npm`, `npx`, `pnpm`,
+and `yarn` are batch files, which `varlatch run` does not start by itself: put
+`cmd /c` in front, as in
+`varlatch run -e development -- cmd /c npm run dev`.
 
 ### 7. Finish
 
