@@ -17,6 +17,7 @@ sudo sh install.sh --server
 
 - **Linux host or local trial (`localhost`):** [Install Varlatch](self-hosting.md)
 - **Docker or Coolify:** [Docker and Coolify](self-hosting/docker-and-coolify.md)
+- **With your coding agent's help:** [Set up with a coding agent](set-up-with-an-agent.md)
 
 ## 2. Join a team (you received an invitation link)
 

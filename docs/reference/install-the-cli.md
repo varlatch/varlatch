@@ -22,7 +22,7 @@ directory.
 In PowerShell (no administrator rights needed):
 
 ```powershell
-$V = "0.50.2"  # match the release your server runs
+$V = "0.65.0"  # match the release your server runs
 irm "https://github.com/varlatch/varlatch/releases/download/v$V/install.ps1" -OutFile install.ps1
 if ($?) { powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 }
 ```
