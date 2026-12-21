@@ -4,6 +4,7 @@ package cli
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -18,7 +19,7 @@ func TestBatchCommandLine(t *testing.T) {
 		{nil, ``},
 		{[]string{"run", "dev", "--port=3000"}, ` run dev "--port=3000"`},
 		{[]string{"", "a b", `C:\x\`}, ` "" "a b" "C:\x\\"`},
-		{[]string{"a&b", "|", "^", "!x!"}, ` "a&b" "|" "^" "!x!"`},
+		{[]string{"a&b", "|", "^", "(x)"}, ` "a&b" "|" "^" "(x)"`},
 		{[]string{`a \\`, `\a b\c`}, ` "a \\\\" "\a b\c"`},
 		{[]string{"\u4e2d", "\u0085"}, " \u4e2d \"\u0085\""},
 	} {
@@ -27,12 +28,25 @@ func TestBatchCommandLine(t *testing.T) {
 			t.Errorf("%q:\n got %s, %v\nwant %s", c.args, got, err, start+c.want+`"`)
 		}
 	}
-	for _, arg := range []string{"%PATH%", "%", `"`, `a" & calc & "b`, "a\nb", "a\rb", "a\x00b"} {
+	for _, arg := range []string{"%PATH%", "%", "!PATH!", `"`, `a" & calc & "b`, "a\nb", "a\rb", "a\x00b"} {
 		if _, err := batchCommandLine("cmd.exe", `C:\npm.cmd`, []string{"run", arg}); !errors.Is(err, errBatchArgument) {
 			t.Errorf("%q: %v, want it refused", arg, err)
 		}
 	}
-	if _, err := batchCommandLine("cmd.exe", `C:\100%\npm.cmd`, nil); !errors.Is(err, errBatchPath) {
-		t.Errorf("a path with %%: %v, want it refused", err)
+	for _, file := range []string{`C:\100%\npm.cmd`, `C:\R&D\npm.cmd`, `C:\a^b\npm.cmd`, `C:\hi!\npm.cmd`} {
+		if _, err := batchCommandLine("cmd.exe", file, nil); !errors.Is(err, errBatchPath) {
+			t.Errorf("%s: %v, want it refused", file, err)
+		}
+	}
+	empty, err := batchCommandLine("cmd.exe", `C:\npm.cmd`, []string{""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := maxBatchLine - len(empty) + len(`""`)
+	if _, err := batchCommandLine("cmd.exe", `C:\npm.cmd`, []string{strings.Repeat("a", room)}); err != nil {
+		t.Errorf("the longest line: %v", err)
+	}
+	if _, err := batchCommandLine("cmd.exe", `C:\npm.cmd`, []string{strings.Repeat("a", room+1)}); !errors.Is(err, errBatchLength) {
+		t.Errorf("a longer line: %v, want it refused", err)
 	}
 }

@@ -31,47 +31,50 @@ func envNameEqual(a, b string) bool { return strings.EqualFold(a, b) }
 
 // lookCommand finds the command as libuv does without a shell (decision
 // 4): in the working directory, then each directory of PATH, the name as
-// it is when it has an extension, then with .com, then with .exe. After
-// those, in the same directory, a .cmd or .bat file: npm, npx, pnpm and
-// yarn are .cmd files (#637). An npm.cmd that lies in the working directory
-// is not on the person's PATH, so a batch file there needs a path
+// it is when it has an extension, then with .com, then with .exe. Only
+// when that finds nothing, a .cmd or .bat file: npm, npx, pnpm and yarn are
+// .cmd files (#637). A batch file is looked for in the absolute directories
+// of PATH alone, so an npm.cmd that lies in a cloned repository never
+// replaces the person's own; one in the working directory needs a path
 // (.\build.bat).
 func lookCommand(name, path string) (string, error) {
+	program := []string{".com", ".exe"}
+	batch := []string{".cmd", ".bat"}
+	if isBatchFile(name) {
+		program, batch = nil, []string{""}
+	} else if filepath.Ext(name) != "" {
+		program = []string{"", ".com", ".exe"}
+	}
 	if strings.ContainsAny(name, `/\:`) {
-		if found := commandIn("", name, true); found != "" {
+		if found := commandIn("", name, append(program, batch...)); found != "" {
 			return found, nil
 		}
 		return "", errNotFound
 	}
-	if found := commandIn(".", name, false); found != "" {
-		return found, nil
+	dirs := filepath.SplitList(path)
+	for _, dir := range append([]string{"."}, dirs...) {
+		if found := commandIn(dir, name, program); found != "" {
+			return found, nil
+		}
 	}
-	for _, dir := range filepath.SplitList(path) {
-		// An empty entry (a stray ";") is the working directory.
-		if found := commandIn(dir, name, dir != ""); found != "" {
+	for _, dir := range dirs {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if found := commandIn(dir, name, batch); found != "" {
 			return found, nil
 		}
 	}
 	return "", errNotFound
 }
 
-// commandIn is the file the name starts in one directory, "" for none.
-func commandIn(dir, name string, batch bool) string {
-	var tries []string
-	if filepath.Ext(name) != "" {
-		tries = append(tries, name)
-	}
-	tries = append(tries, name+".com", name+".exe")
-	if batch {
-		tries = append(tries, name+".cmd", name+".bat")
-	}
-	for _, t := range tries {
-		if isBatchFile(t) && !batch {
-			continue
-		}
-		candidate := t
+// commandIn is the file the name starts in one directory with one of these
+// extensions, "" for none.
+func commandIn(dir, name string, extensions []string) string {
+	for _, ext := range extensions {
+		candidate := name + ext
 		if dir != "" {
-			candidate = filepath.Join(dir, t)
+			candidate = filepath.Join(dir, candidate)
 		}
 		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
 			return candidate
@@ -104,6 +107,17 @@ func prepareCommand(cmd *exec.Cmd) error {
 	file, err := filepath.Abs(cmd.Path)
 	if err != nil {
 		return err
+	}
+	// cmd.exe opens no script by its extended-length name, and starts in
+	// the Windows directory instead of a network folder.
+	if rest, ok := strings.CutPrefix(file, `\\?\`); ok {
+		if len(rest) < 3 || rest[1] != ':' {
+			return errBatchFolder
+		}
+		file = rest
+	}
+	if dir, err := os.Getwd(); err != nil || strings.HasPrefix(dir, `\\`) {
+		return errBatchFolder
 	}
 	shell := filepath.Join(system, "cmd.exe")
 	line, err := batchCommandLine(shell, file, cmd.Args[1:])

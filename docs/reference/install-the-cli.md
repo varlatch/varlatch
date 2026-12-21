@@ -37,11 +37,13 @@ On Windows, `npm`, `npx`, `pnpm`, and `yarn` are batch files (`.cmd`).
 
 - **Release 0.65.0 and earlier** do not start batch files. Put `cmd /c` in
   front: `varlatch run -- cmd /c npm run dev`.
-- **A double quote, a `%`, or a line break in an argument** is refused for a
-  batch file, because Windows gives those a meaning of their own. Start the
-  program itself instead, such as `node`.
+- **A double quote, a `%`, a `!`, or a line break in an argument** is refused
+  for a batch file, because Windows can give those a meaning of their own. Start
+  the program itself instead, such as `node`.
 - **A batch file in the current folder** needs its path:
   `varlatch run -- .\build.bat`.
+- **Folders:** a batch file does not start from a network folder
+  (`\\server\share`), or when its own path has a `%`, `!`, `&`, or `^`.
 
 ## From your installation
 

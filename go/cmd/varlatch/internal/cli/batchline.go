@@ -5,6 +5,7 @@ package cli
 import (
 	"errors"
 	"strings"
+	"unicode/utf16"
 )
 
 // batchCommandLine is the command line that makes cmd.exe run one batch
@@ -19,28 +20,37 @@ import (
 //   - a double quote is refused (errBatchArgument): \" would take cmd.exe
 //     out of the quotes, and "" is one quote to some programs and the end
 //     of the argument to others (CommandLineToArgvW, Go);
-//   - so are "%" and a line break: neither has a form that is literal in
-//     every batch file, and %NAME% would put a variable of the run, a
-//     secret among them, on a command line;
-//   - /d runs no AutoRun command from the registry, /v:off keeps "!"
-//     literal, and /s makes cmd.exe remove exactly the outer quotes.
+//   - so are "%", "!" and a line break: none has a form that is literal in
+//     every batch file ("!" once the file turns delayed expansion on), and
+//     %NAME% or !NAME! would put a variable of the run, a secret among
+//     them, on a command line;
+//   - so is a file whose path has one of % ! & ^: npm's shims read their own
+//     directory back without quotes (npm/cmd-shim#45);
+//   - /d runs no AutoRun command from the registry, /v:off is delayed
+//     expansion off, and /s makes cmd.exe remove exactly the outer quotes.
+//
+// What a batch file itself does with a quoted argument stays its own: one
+// that passes it on with CALL doubles a "^".
 //
 // It is here, not in a _windows file, so that its tests run everywhere.
 func batchCommandLine(shell, file string, args []string) (string, error) {
-	if strings.ContainsAny(file, "%\"\r\n\x00") {
+	if strings.ContainsAny(file, "%!&^\"\r\n\x00") {
 		return "", errBatchPath
 	}
 	var b strings.Builder
 	b.WriteString(`"` + shell + `" /e:ON /v:OFF /d /s /c "`)
 	b.WriteString(`"` + file + `"`)
 	for _, arg := range args {
-		if strings.ContainsAny(arg, "%\"\r\n\x00") {
+		if strings.ContainsAny(arg, "%!\"\r\n\x00") {
 			return "", errBatchArgument
 		}
 		b.WriteByte(' ')
 		appendBatchArgument(&b, arg)
 	}
 	b.WriteByte('"')
+	if len(utf16.Encode([]rune(b.String()))) > maxBatchLine {
+		return "", errBatchLength
+	}
 	return b.String(), nil
 }
 
@@ -77,7 +87,12 @@ func plainInBatch(c rune) bool {
 	return c > 0x9f
 }
 
+// maxBatchLine is the longest line cmd.exe reads.
+const maxBatchLine = 8191
+
 var (
-	errBatchArgument = errors.New(`it is a batch file, and an argument has a ", a % or a line break, which cannot be passed to one safely; start the program it runs directly, such as node`)
-	errBatchPath     = errors.New("it is a batch file, and its path has a %, which cannot be passed to cmd.exe safely")
+	errBatchArgument = errors.New(`it is a batch file, and an argument has a ", %, ! or a line break, which cannot be passed to one safely; start the program it runs directly, such as node`)
+	errBatchPath     = errors.New("it is a batch file, and its path has a %, !, & or ^, which batch files do not read safely")
+	errBatchLength   = errors.New("it is a batch file, and its arguments are longer than the 8191 characters Windows allows one")
+	errBatchFolder   = errors.New("it is a batch file, and Windows runs none in a network folder (\\\\server\\share); map the folder to a drive letter")
 )

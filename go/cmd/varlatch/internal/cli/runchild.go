@@ -168,7 +168,7 @@ func spawnError(command string, err error) error {
 	switch {
 	case errors.Is(err, errNotFound):
 		code = "ENOENT"
-	case errors.Is(err, errBatchArgument), errors.Is(err, errBatchPath):
+	case errors.Is(err, errBatchArgument), errors.Is(err, errBatchPath), errors.Is(err, errBatchLength), errors.Is(err, errBatchFolder):
 		return errors.New("spawn " + command + " EINVAL: " + err.Error())
 	case errors.As(err, &errno) && spawnErrnoName(errno) != "":
 		// The system's own errno, named as Node names it (an exec format

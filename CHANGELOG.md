@@ -13,7 +13,7 @@ fixes.
   and `yarn` are `.cmd` files there, and `varlatch run` stopped with
   `spawn npm ENOENT`. It now starts `.cmd` and `.bat` files that are on the
   `PATH` or given by path. An argument for one that has a double quote, a `%`,
-  or a line break is refused, since Windows would not pass it on as it is
+  a `!`, or a line break is refused, since Windows may not pass it on as it is
   ([#637](https://github.com/varlatch/varlatch/issues/637)).
 
 ## 0.65.0 (2026-12-18)
