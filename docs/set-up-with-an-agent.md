@@ -154,8 +154,10 @@ machine that will be the server. You explain, check, and wait.
      downloaded. To check with cosign before anything downloaded runs, they
      follow [Verifying a release](operations/verify-release.md) first.
    - Then `varlatch setup` asks how people reach the server: the choice from
-     point 1. It also asks where backups go: Enter keeps them on that machine,
-     which can be changed later.
+     point 1. For **public**, it first asks for an email address for notices
+     about the certificate: Enter skips it. It asks for the address, which
+     they type in full, starting with `https://`. It also asks where backups
+     go: Enter keeps them on that machine, which can be changed later.
    - It may say that the disk is slow and ask whether to continue. To try
      Varlatch, `y` is fine. For a server people rely on, use a faster local
      disk.

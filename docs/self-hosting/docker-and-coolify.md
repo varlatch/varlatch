@@ -58,15 +58,18 @@ replace `coolify-proxy` with your reverse proxy container's name or IP.
 
 ### Option A: Coolify
 
-1. In Coolify, create a **Docker Compose** resource pointing at the Varlatch
-   repository:
+1. In Coolify, create a resource from a **public repository**,
+   `https://github.com/varlatch/varlatch`, branch `main`:
+   - **Build Pack:** Docker Compose
    - **Base Directory:** `/`
    - **Docker Compose Location:** `/infra/coolify/varlatchd.compose.yml`
    - **Disable automatic deployments** (stateful installation).
-2. Add the environment variable pinning the verified release digest (from the
-   release's `varlatchd-image.txt`, see [Verifying a release](../operations/verify-release.md)),
+2. Set the environment variable that pins the release's image by its digest,
    and for the first deploy in `managed` mode set `VARLATCH_RELEASES_ADOPT=new`
-   (or `seed` when adopting an existing database):
+   (or `seed` when adopting an existing database). The digest is the
+   `sha256:...` part of the release's `varlatchd-image.txt`, which every
+   [release](https://github.com/varlatch/varlatch/releases/latest) has;
+   [Verifying a release](../operations/verify-release.md) checks its signature:
    ```sh
    VARLATCH_VARLATCHD_DIGEST=sha256:<64-lowercase-hex-digest>
    VARLATCH_RELEASES_ADOPT=new
@@ -143,7 +146,10 @@ and [Moving an existing container to managed mode](../operations/upgrade.md#movi
 
 ## 3. Bootstrap the first administrator
 
-Verify `/readyz` answers `200`, then generate your one-time enrollment link:
+Verify `/readyz` answers `200`, then generate your one-time enrollment link.
+Run `docker exec` as `root` on the Docker / Coolify host; `docker ps` shows the
+container's name, which starts with `varlatchd` and changes with each deploy in
+Coolify:
 
 ```sh
 curl -fsS https://vault.example.com/readyz

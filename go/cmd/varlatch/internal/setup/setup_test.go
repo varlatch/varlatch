@@ -957,6 +957,63 @@ func TestWizardHostedBackupsComingSoon(t *testing.T) {
 	}
 }
 
+// typing answers each text question with the next line someone types.
+type typing struct {
+	fakeAsker
+	lines []string
+}
+
+func (a *typing) Text(string, string) (string, error) {
+	if len(a.lines) == 0 {
+		return "", errors.New("asked once more than answered")
+	}
+	line := a.lines[0]
+	a.lines = a.lines[1:]
+	return line, nil
+}
+
+// TestWizardAsksAgain: a bare domain name is its https:// address, and an
+// address or an email address that cannot work is asked again, instead of
+// ending setup after its last question. The reason never repeats the answer.
+func TestWizardAsksAgain(t *testing.T) {
+	for _, c := range []struct {
+		ingress string
+		lines   []string
+		want    string
+	}{
+		{Public, []string{"vault.example.com"}, "https://vault.example.com"},
+		{Public, []string{" https://vault.example.com/ "}, "https://vault.example.com"},
+		{Proxy, []string{"Vault.example.com:8443"}, "https://Vault.example.com:8443"},
+		{Public, []string{"", "http://vault.example.com", "192.0.2.7", "vault", "https://me:canary@vault.example.com", "vault.example.com/canary", "vault.example.com"}, "https://vault.example.com"},
+		{Tailnet, []string{"localhost:8686", "http://localhost:8686"}, "http://localhost:8686"},
+	} {
+		ask, said := &typing{lines: c.lines}, &recorder{}
+		r, a := run{o: Options{Ask: ask, Say: said.say}}, Answers{Ingress: c.ingress}
+		if err := r.ask(&a, "public-url"); err != nil {
+			t.Errorf("%q: %v", c.lines, err)
+			continue
+		}
+		again := 0
+		for _, line := range said.lines {
+			if strings.HasPrefix(line, "That does not work: ") {
+				again++
+			}
+			if strings.Contains(line, "canary") {
+				t.Errorf("repeats the answer: %s", line)
+			}
+		}
+		if a.PublicURL != c.want || again != len(c.lines)-1 {
+			t.Errorf("%q: %q after %d reasons; want %q", c.lines, a.PublicURL, again, c.want)
+		}
+	}
+	ask, said := &typing{lines: []string{"vault.example.com", " ops@example.com"}}, &recorder{}
+	r := run{o: Options{Ask: ask, Say: said.say}}
+	var a Answers
+	if err := r.ask(&a, "ingress"); err != nil || a.ACMEEmail != "ops@example.com" || len(said.lines) != 1 {
+		t.Errorf("email %q, %v, said %q", a.ACMEEmail, err, said.lines)
+	}
+}
+
 // pasteFrom pastes back the key the prompt names, as stored.
 func pasteFrom(h *fakeHost) func(q string) []byte {
 	return func(q string) []byte {
