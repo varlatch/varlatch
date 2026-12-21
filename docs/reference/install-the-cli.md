@@ -22,7 +22,7 @@ directory.
 In PowerShell (no administrator rights needed):
 
 ```powershell
-$V = "0.50.2"  # match the release your server runs
+$V = "0.65.0"  # match the release your server runs
 irm "https://github.com/varlatch/varlatch/releases/download/v$V/install.ps1" -OutFile install.ps1
 if ($?) { powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 }
 ```
@@ -112,7 +112,7 @@ a warning. For a file downloaded with a web browser:
   connection, because macOS asks Apple about the file once (a single program
   file, unlike an app, cannot carry Apple's approval inside it). For 0.64.1
   and older, follow
-  [that release's page](https://github.com/varlatch/varlatch/blob/v0.64.1/docs/reference/install-the-cli.md#verify-manually-without-running-an-install-script).
+  [that release's page](https://github.com/varlatch/varlatch/tree/v0.64.1/docs/reference/install-the-cli.md#verify-manually-without-running-an-install-script).
 - **Windows:** the binaries have no Microsoft code-signing certificate. After
   verifying the checksum and signature, run
   `Unblock-File .\varlatch-$V-windows-amd64.exe` (or click **More info → Run anyway**).
