@@ -5,6 +5,17 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Fixed
+
+- **On Windows, `varlatch run -- npm run dev` works.** `npm`, `npx`, `pnpm`,
+  and `yarn` are `.cmd` files there, and `varlatch run` stopped with
+  `spawn npm ENOENT`. It now starts `.cmd` and `.bat` files that are on the
+  `PATH` or given by path. An argument for one that has a double quote, a `%`,
+  a `!`, or a line break is refused, since Windows may not pass it on as it is
+  ([#637](https://github.com/varlatch/varlatch/issues/637)).
+
 ## 0.65.0 (2026-12-18)
 
 The macOS CLI is now signed and notarized by Apple, a Mac can protect the

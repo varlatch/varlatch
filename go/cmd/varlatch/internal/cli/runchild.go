@@ -70,6 +70,9 @@ func (r *Run) runChild(command string, args []string, env []string, redaction *m
 		encoded[i] = jsval.NodeText(kv)
 	}
 	cmd := &exec.Cmd{Path: path, Args: append([]string{command}, args...), Env: encoded, Stdin: r.Stdin}
+	if err := prepareCommand(cmd); err != nil {
+		return 0, spawnError(command, err)
+	}
 	var pairs []matcher.Pair
 	var writeEnds []*os.File
 	if redaction == nil {
@@ -165,8 +168,8 @@ func spawnError(command string, err error) error {
 	switch {
 	case errors.Is(err, errNotFound):
 		code = "ENOENT"
-	case errors.Is(err, errBatchFile):
-		code = "EINVAL"
+	case errors.Is(err, errBatchArgument), errors.Is(err, errBatchPath), errors.Is(err, errBatchLength), errors.Is(err, errBatchFolder):
+		return errors.New("spawn " + command + " EINVAL: " + err.Error())
 	case errors.As(err, &errno) && spawnErrnoName(errno) != "":
 		// The system's own errno, named as Node names it (an exec format
 		// error is ENOEXEC, not Go's "fork/exec ...: exec format error").
@@ -181,10 +184,7 @@ func spawnError(command string, err error) error {
 	return errors.New("spawn " + command + " " + code)
 }
 
-var (
-	errNotFound  = errors.New("not found")
-	errBatchFile = errors.New("a .bat or .cmd file is never started without a shell")
-)
+var errNotFound = errors.New("not found")
 
 // envLines is env as the command's environment: name=value, each
 // variable once.
