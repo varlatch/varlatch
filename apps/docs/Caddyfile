@@ -27,7 +27,10 @@
 	# Each page's Markdown (scripts/write-markdown.mjs), for coding agents. As
 	# text/plain a browser shows it instead of downloading it; search engines
 	# get the HTML page only.
-	@markdown path *.md
+	@markdown {
+		path *.md
+		file
+	}
 	header @markdown {
 		Content-Type "text/plain; charset=utf-8"
 		X-Robots-Tag noindex

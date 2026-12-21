@@ -69,8 +69,9 @@ permission, stop and tell the human: never work around it.
 ### 1. Find the installation
 
 If the repository already has `varlatch.toml`, it is already set up, and the
-file names its server: never run `varlatch init` there. Install the CLI
-(step 2), sign in (step 3), and go to step 6.
+file names its server: use that address, and never run `varlatch init` there.
+Check the version below, install the CLI (step 2), sign in (step 3), and go
+to step 6.
 
 Otherwise use the address the human gave you. If they gave none, ask: "Do you
 already have a Varlatch server? If so, what is its address?" If they have
@@ -94,9 +95,13 @@ machine that will be the server. You explain, check, and wait.
 
    | Choice | Address | What it needs |
    |---|---|---|
-   | **localhost**, to try it | `http://localhost:8686` | this machine runs Linux; only this machine can use it |
+   | **localhost**, to try it | `http://localhost:8686` | you, the server, and the human's browser are all on this one Linux machine |
    | **public** | `https://vault.example.com` | a Linux server, a DNS name that points to it, and TCP ports 80 and 443 open |
    | **proxy** | what their reverse proxy serves | a Linux server, and an HTTPS proxy that forwards to `127.0.0.1:8686` |
+
+   Do not offer **localhost** when you run somewhere else than the human's
+   browser, such as in a remote workspace or a container: you could not reach
+   the same server.
 
    Passkeys belong to the address, so it should be the one they will keep. If
    they have no Linux machine with systemd, or want a container or Tailscale,
@@ -120,16 +125,19 @@ machine that will be the server. You explain, check, and wait.
 3. Give the human these commands to run on that machine:
 
    ```sh
-   cd "$(mktemp -d)"
    V=0.65.0  # latest release
-   curl -fsSL -o install.sh https://github.com/varlatch/varlatch/releases/download/v$V/install.sh
-   sudo sh install.sh --server
+   T=$(mktemp -d) &&
+     curl -fsSL -o "$T/install.sh" "https://github.com/varlatch/varlatch/releases/download/v$V/install.sh" &&
+     sudo sh "$T/install.sh" --server
    ```
 
    Tell them what comes next, before they start:
 
-   - The installer checks the release's signature, then `varlatch setup` asks
-     how people reach the server: the choice from point 1.
+   - The installer checks the release's signature with the `varlatch` it just
+     downloaded. To check with cosign before anything downloaded runs, they
+     follow [Verifying a release](operations/verify-release.md) first.
+   - Then `varlatch setup` asks how people reach the server: the choice from
+     point 1.
    - It prints a link. They open it and create the first passkey.
    - It shows two recovery keys, once. They store both off that machine,
      apart from each other. Without both, no backup can be restored. The keys
@@ -144,28 +152,33 @@ machine that will be the server. You explain, check, and wait.
 If `varlatch --assisted --version` already prints the installation's version,
 skip this step.
 
-On Linux and macOS, run the installer of that release. It checks the
-release's checksums and signature before it installs anything, and puts the
-CLI in `~/.local/bin`, without `sudo`:
+The installer below checks the release's checksums and signature before it
+installs anything, using the `varlatch` it just downloaded. If the human wants
+the signature checked with cosign before any downloaded file runs, follow
+[Verify manually](reference/install-the-cli.md#verify-manually-without-running-an-install-script)
+instead.
+
+On Linux and macOS, run the installer of that release. It puts the CLI in
+`~/.local/bin`, without `sudo`:
 
 ```sh
 V=0.65.0  # serverVersion from step 1
-T=$(mktemp -d)
-curl -fsSL -o "$T/install.sh" "https://github.com/varlatch/varlatch/releases/download/v$V/install.sh" &&
+T=$(mktemp -d) &&
+  curl -fsSL -o "$T/install.sh" "https://github.com/varlatch/varlatch/releases/download/v$V/install.sh" &&
   sh "$T/install.sh" &&
   ~/.local/bin/varlatch --assisted --version
 ```
 
 If it stops, tell the human what failed: do not install the CLI another way.
-If it says that `~/.local/bin` is not on the `PATH`, tell the human, and use
-`~/.local/bin/varlatch` until it is. If it says that Homebrew installed
-`varlatch`, ask the human to update it with Homebrew.
+If it says that `~/.local/bin` is not on the `PATH`, or that another
+`varlatch` comes first, tell the human, and run `~/.local/bin/varlatch`
+wherever the steps below say `varlatch`. If it says that Homebrew installed
+`varlatch`, ask the human to update it with Homebrew, then check that
+`varlatch --assisted --version` prints the server's version.
 
 On Windows, follow [On Windows](reference/install-the-cli.md#on-windows), with
-`serverVersion` as `$V`. If the human wants the signature checked with cosign
-before any downloaded file runs, follow
-[Verify manually](reference/install-the-cli.md#verify-manually-without-running-an-install-script)
-instead. An installation on 0.23.x or earlier has no `install.sh`: follow
+`serverVersion` as `$V`. An installation on 0.23.x or earlier has no
+`install.sh`: follow
 [its version of this page](https://github.com/varlatch/varlatch/tree/v0.23.0/docs/set-up-with-an-agent.md).
 
 ### 3. Sign in
@@ -242,14 +255,19 @@ The dry run lists names, inferred types, and which items would be Secrets,
 never values, and marks the names the environment already has. Show the
 human the names. Every new item is a Secret unless the human confirms it is
 not secret (a port, a log level). Replace a value Varlatch already has only
-when the human approves that item. Tell the human that the import deletes
-the file once every value is stored. When they are only trying Varlatch
-(**localhost**), suggest keeping the file, since the server on this machine
-would hold the only copy: leave out `--delete-source`. Then:
+when the human approves that item.
+
+Ask whether to keep or delete the file after the import. Suggest keeping it
+when the server is new or on **localhost**: until Varlatch has a backup
+somewhere else ([Backup](operations/backup.md)), the server may hold the only
+copy. Then:
 
 ```sh
-varlatch --assisted import .env -e development --contract --plain PORT --delete-source --json
+varlatch --assisted import .env -e development --contract --plain PORT --json
 ```
+
+Add `--delete-source` only when the human said to delete that file: the import
+then deletes it once every value is stored.
 
 `--plain` names only items the human confirmed; `--replace <NAME>` only
 items they approved. If the import's JSON output has a Contract revision
@@ -293,9 +311,10 @@ varlatch values set <NAME> -e development
 Never run that command yourself. When the human asks for a new random value
 (a session key, say), generate it instead, in that same environment:
 `varlatch --assisted values set <NAME> -e development --generate hex:32`.
-When the human says they entered the values, validate again. Start the
-application only when the human asks:
-`varlatch --assisted run -e development -- <command>`.
+When the human says they entered the values, validate again. To start the
+application, give the human this command for their own terminal, since an
+application can print its configuration in a form that is not masked:
+`varlatch run -e development -- <command>`.
 
 ### 7. Finish
 
