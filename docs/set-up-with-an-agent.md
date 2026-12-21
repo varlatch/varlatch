@@ -387,8 +387,8 @@ When the human says they entered the values, validate again. To start the
 application, give the human this command for their own terminal, since an
 application can print its configuration in a form that is not masked:
 `varlatch run -e development -- <command>`. On Windows, `npm`, `npx`, `pnpm`,
-and `yarn` are batch files, which `varlatch run` does not start by itself: put
-`cmd /c` in front, as in
+and `yarn` are batch files, which the CLI starts only after release 0.65.0: with
+0.65.0 or earlier, put `cmd /c` in front, as in
 `varlatch run -e development -- cmd /c npm run dev`.
 
 ### 7. Finish

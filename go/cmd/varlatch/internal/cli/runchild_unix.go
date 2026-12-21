@@ -7,6 +7,7 @@ package cli
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -59,6 +60,10 @@ func ignoreBrokenPipe() func() {
 
 // envNameEqual compares variable names as the system does: exactly.
 func envNameEqual(a, b string) bool { return a == b }
+
+// prepareCommand has nothing to do: the system starts what lookCommand
+// found.
+func prepareCommand(*exec.Cmd) error { return nil }
 
 // lookCommand finds the command as libuv's execvp (uv__execvp) does: a
 // name with a slash as it is; otherwise each directory of the command's own
