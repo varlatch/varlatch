@@ -89,7 +89,26 @@ On a disk whose 99th-percentile write latency exceeds 10 ms, pass
 ## Try it on your own machine
 
 To try Varlatch before provisioning a server, run the same three install
-commands on your own Linux machine and pick **localhost**. Browsers allow
+commands on your own machine and pick **localhost**. On Linux, run them as they
+are. On Windows and on a Mac, run them inside a small Linux system, and
+`http://localhost:8686` reaches the server from your usual browser:
+
+- **Windows:** run `wsl --install -d Ubuntu` in PowerShell (Windows may ask for
+  a restart), open **Ubuntu** from the Start menu, and run the three commands
+  there. The server stops when the last Ubuntu window closes, and starts again
+  when you open one.
+- **Mac:** with [Homebrew](https://brew.sh) and [Lima](https://lima-vm.io), then
+  run the three commands in the shell the last line opens. After a restart,
+  `limactl start varlatch` starts the server again.
+
+  ```sh
+  brew install lima
+  limactl start --name=varlatch --mount-none --tty=false
+  limactl shell --workdir /tmp varlatch
+  ```
+
+Install the CLI outside it, [on Windows or macOS](reference/install-the-cli.md).
+If setup says that the disk is slow, you can continue for a trial. Browsers allow
 passkeys on `http://localhost`, so you need no domain, certificate, or proxy.
 
 `varlatchd` listens only on `127.0.0.1:8686`. When you're done evaluating,

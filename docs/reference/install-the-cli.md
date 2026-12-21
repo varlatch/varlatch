@@ -32,6 +32,13 @@ This verifies the signature, installs `varlatch.exe` in
 terminal to use it). [Varlatch for Windows](https://github.com/varlatch/windows-tray)
 can also install the CLI for you.
 
+`varlatch run` starts programs, not batch files, and `npm`, `npx`, `pnpm`, and
+`yarn` are batch files on Windows. Put `cmd /c` in front of them:
+
+```powershell
+varlatch run -- cmd /c npm run dev
+```
+
 ## From your installation
 
 *(Optional: only if your server administrator enabled
