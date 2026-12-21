@@ -41,12 +41,16 @@ func lookCommand(name, path string) (string, error) {
 	program := []string{".com", ".exe"}
 	batch := []string{".cmd", ".bat"}
 	if isBatchFile(name) {
-		program, batch = nil, []string{""}
+		batch = []string{""}
 	} else if filepath.Ext(name) != "" {
 		program = []string{"", ".com", ".exe"}
 	}
 	if strings.ContainsAny(name, `/\:`) {
-		if found := commandIn("", name, append(program, batch...)); found != "" {
+		extensions := append(program, batch...)
+		if isBatchFile(name) {
+			extensions = []string{"", ".com", ".exe"} // the very file that was named
+		}
+		if found := commandIn("", name, extensions); found != "" {
 			return found, nil
 		}
 		return "", errNotFound

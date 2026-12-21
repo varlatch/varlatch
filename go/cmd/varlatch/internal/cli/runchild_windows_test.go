@@ -24,6 +24,7 @@ func TestLookCommandAsLibuv(t *testing.T) {
 		filepath.Join(first, "tool.cmd"), filepath.Join(dir, "tool.exe"),
 		filepath.Join(dir, "script.bat"), filepath.Join(dir, "plain"),
 		filepath.Join(here, "script.bat"), filepath.Join(here, "local.cmd"), filepath.Join(here, "prog.exe"),
+		filepath.Join(dir, "report.cmd.exe"), filepath.Join(here, "both.cmd"), filepath.Join(here, "both.cmd.exe"),
 	} {
 		if err := os.WriteFile(name, nil, 0o644); err != nil {
 			t.Fatal(err)
@@ -32,13 +33,16 @@ func TestLookCommandAsLibuv(t *testing.T) {
 	t.Chdir(here)
 	path := ";.;" + first + ";" + dir
 	for name, want := range map[string]string{
-		"npm":        filepath.Join(first, "npm.cmd"),
-		"tool":       filepath.Join(dir, "tool.exe"), // a program anywhere before a batch file
-		"TOOL.CMD":   filepath.Join(first, "TOOL.CMD"),
-		"script":     filepath.Join(dir, "script.bat"), // never the one in the working directory
-		"script.bat": filepath.Join(dir, "script.bat"),
-		"prog":       "prog.exe",
-		`.\local`:    `.\local.cmd`,
+		"npm":                            filepath.Join(first, "npm.cmd"),
+		"tool":                           filepath.Join(dir, "tool.exe"), // a program anywhere before a batch file
+		"TOOL.CMD":                       filepath.Join(first, "TOOL.CMD"),
+		"script":                         filepath.Join(dir, "script.bat"), // never the one in the working directory
+		"script.bat":                     filepath.Join(dir, "script.bat"),
+		"prog":                           "prog.exe",
+		`.\local`:                        `.\local.cmd`,
+		"report.cmd":                     filepath.Join(dir, "report.cmd.exe"), // as before batch files ran
+		`.\both.cmd`:                     `.\both.cmd`,
+		filepath.Join(dir, "report.cmd"): filepath.Join(dir, "report.cmd.exe"),
 	} {
 		if got, err := lookCommand(name, path); err != nil || got != want {
 			t.Errorf("%s: %q, %v; want %q", name, got, err, want)
