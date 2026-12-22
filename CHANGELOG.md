@@ -15,6 +15,10 @@ fixes.
   `PATH` or given by path. An argument for one that has a double quote, a `%`,
   a `!`, or a line break is refused, since Windows may not pass it on as it is
   ([#637](https://github.com/varlatch/varlatch/issues/637)).
+- **`varlatch setup` takes a bare domain.** `vault.example.com` is read as
+  `https://vault.example.com`. An address or email address that cannot work is
+  asked again right away; before, setup quit after its last question and the
+  answers were lost.
 
 ## 0.65.0 (2026-12-18)
 

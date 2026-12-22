@@ -602,6 +602,25 @@ func jsonName(flag string) string {
 // while Varlatch Cloud is not open.
 const CloudComingSoon = "Varlatch Cloud, our hosted off-site backup, isn't open yet. See https://varlatch.com/cloud to hear when it opens."
 
+// askValid asks until the answer, read as typed, passes the check, and says
+// what is wrong with one that does not: a typing mistake never ends setup.
+func (r *run) askValid(question string, typed func(string) string, check func(string) error) (string, error) {
+	for {
+		v, err := r.o.Ask.Text(question, "")
+		if err != nil {
+			return "", err
+		}
+		v = typed(v)
+		wrong := check(v)
+		if wrong == nil {
+			return v, nil
+		}
+		if err := r.o.Say("That does not work: " + wrong.Error() + "."); err != nil {
+			return "", err
+		}
+	}
+}
+
 // ask asks one question.
 func (r *run) ask(a *Answers, question string) error {
 	switch question {
@@ -618,7 +637,12 @@ func (r *run) ask(a *Answers, question string) error {
 		}
 		a.Ingress = modes[i]
 		if a.Ingress == Public {
-			email, err := r.o.Ask.Text("Email address for the certificate authority's notices (empty for none)", "")
+			email, err := r.askValid("Email address for the certificate authority's notices (empty for none)", strings.TrimSpace, func(v string) error {
+				if v != "" && !emailAddress.MatchString(v) {
+					return errors.New("must be an email address, or empty for none")
+				}
+				return nil
+			})
 			if err != nil {
 				return err
 			}
@@ -632,11 +656,16 @@ func (r *run) ask(a *Answers, question string) error {
 			}
 			what = "The address people open, such as https://varlatch.<your tailnet>.ts.net"
 		}
-		v, err := r.o.Ask.Text(what, "")
+		v, err := r.askValid(what, typedAddress, func(v string) error {
+			if v == "" {
+				return errors.New("setup needs an address here")
+			}
+			return checkPublicURL(a.Ingress, v)
+		})
 		if err != nil {
 			return err
 		}
-		a.PublicURL = strings.TrimRight(v, "/")
+		a.PublicURL = v
 	case "tailnet-auth-key-file":
 		v, err := r.o.Ask.Text("The file holding a tailnet auth key for the node (copied to "+TailnetAuthKey+" for varlatchd, never shown)", "")
 		if err != nil {

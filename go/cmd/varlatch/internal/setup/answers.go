@@ -271,7 +271,42 @@ func isLoopback(host string) bool {
 var (
 	dnsName  = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	hostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	// emailAddress is varlatchd's own check of acme_email.
+	emailAddress = regexp.MustCompile(`^[^\s@:/]+@[^\s@:/]+\.[^\s@:/]+$`)
 )
+
+// checkPublicURL is the check of the address people open. Its error never
+// repeats the address, whose user name or password it could hold.
+func checkPublicURL(ingress, address string) error {
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("must be an origin such as https://varlatch.example.com, without a user name, password, path or query")
+	}
+	host := strings.ToLower(u.Hostname())
+	loopback := isLoopback(host)
+	switch {
+	case ingress == Localhost && (u.Scheme != "http" || !loopback):
+		return errors.New("with ingress localhost, must be http://localhost:<port>")
+	case ingress == Tailnet && u.Scheme == "http" && loopback:
+		// Reached through a tunnel to the plain listener.
+	case ingress != Localhost && u.Scheme != "https":
+		return errors.New("must be https")
+	case ingress == Public && (net.ParseIP(host) != nil || !dnsName.MatchString(host)):
+		return errors.New("with ingress public, must name a DNS name a certificate can hold")
+	}
+	return nil
+}
+
+// typedAddress is the address as someone types it: a bare domain name is
+// its https:// address.
+func typedAddress(v string) string {
+	v = strings.TrimRight(strings.TrimSpace(v), "/")
+	host, _, _ := strings.Cut(v, ":")
+	if dnsName.MatchString(strings.ToLower(host)) {
+		return "https://" + v
+	}
+	return v
+}
 
 // Check is the answers' own checks (varlatchd checks the configuration they
 // make, too): a usage error names the flag. Nothing in an error repeats a
@@ -284,21 +319,8 @@ func (a *Answers) Check() error {
 		return bad("ingress", "must be public, proxy, localhost or tailnet")
 	}
 	if a.PublicURL != "" {
-		u, err := url.Parse(a.PublicURL)
-		if err != nil || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-			return bad("public-url", "must be an origin such as https://varlatch.example.com, without a user name, password, path or query")
-		}
-		host := strings.ToLower(u.Hostname())
-		loopback := isLoopback(host)
-		switch {
-		case a.Ingress == Localhost && (u.Scheme != "http" || !loopback):
-			return bad("public-url", "with ingress localhost, must be http://localhost:<port>")
-		case a.Ingress == Tailnet && u.Scheme == "http" && loopback:
-			// Reached through a tunnel to the plain listener.
-		case a.Ingress != Localhost && u.Scheme != "https":
-			return bad("public-url", "must be https")
-		case a.Ingress == Public && (net.ParseIP(host) != nil || !dnsName.MatchString(host)):
-			return bad("public-url", "with ingress public, must name a DNS name a certificate can hold")
+		if err := checkPublicURL(a.Ingress, a.PublicURL); err != nil {
+			return bad("public-url", err.Error())
 		}
 	}
 	for _, l := range []struct{ flag, v string }{{"listen", a.Listen}, {"listen-https", a.ListenHTTPS}} {
