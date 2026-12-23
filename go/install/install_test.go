@@ -551,13 +551,22 @@ const version = "0.50.0"
 
 // stubCLI stands in for the varlatch binary: it reports its version, and
 // its verify-release succeeds unless STUB_VERIFY=fail (the real command is
-// tested in cmd/varlatch); it logs how it was called.
+// tested in cmd/varlatch); it logs how it was called. It knows no server
+// unless STUB_SERVER is set (as `varlatch server --json` says it), and its
+// login succeeds unless STUB_LOGIN is fail, or wait: until it is stopped.
 const stubCLI = `#!/bin/sh
 printf '%s\n' "$*" >> "${STUB_LOG:-/dev/null}"
 case "$1" in
   --version) echo "varlatch ${STUB_REPORTS:-0.50.0}" ;;
   verify-release) [ "${STUB_VERIFY:-}" != fail ] || { echo "signature does not verify" >&2; exit 1; } ;;
   setup) echo "setup ran" ;;
+  server) printf '{\n  "version": 1,\n  "server": %s,\n  "signedIn": []\n}\n' "${STUB_SERVER:-null}" ;;
+  login)
+    case "${STUB_LOGIN:-}" in
+      fail) echo "stub: no such server" >&2; exit 1 ;;
+      wait) echo "stub: waiting"; read -r _ ;;
+      *) echo "stub: logged in" ;;
+    esac ;;
 esac
 `
 
@@ -657,6 +666,16 @@ func (r *release) serve(t *testing.T) (*httptest.Server, string) {
 	return srv, ca
 }
 
+// The question of a first install on a terminal, and the step left without
+// a sign-in; install.sh's and install.ps1's alike.
+const (
+	addressAsked = "Your Varlatch server's address, to sign in now (Enter to skip): "
+	nextUnknown  = "Next: varlatch login --server <your Varlatch address>"
+)
+
+// typed is an answer, once the terminal shows the text before it.
+type typed struct{ after, keys string }
+
 type run struct {
 	code      int
 	out       string
@@ -687,6 +706,16 @@ func edit(t *testing.T, src []byte, old, new string) []byte {
 // for / in --server) with the given arguments and extra environment.
 func install(t *testing.T, r *release, stamped bool, args []string, env ...string) run {
 	t.Helper()
+	cmd, res := installCommand(t, r, stamped, args, env...)
+	out, _ := cmd.CombinedOutput()
+	res.code, res.out = cmd.ProcessState.ExitCode(), string(out)
+	return res
+}
+
+// installCommand is install's command, not started, and where its run puts
+// things.
+func installCommand(t *testing.T, r *release, stamped bool, args []string, env ...string) (*exec.Cmd, run) {
+	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("the end-to-end runs serve Linux binaries")
 	}
@@ -700,7 +729,7 @@ func install(t *testing.T, r *release, stamped bool, args []string, env ...strin
 		src = edit(t, src, "'@VARLATCH_VERSION@'", "'"+version+"'")
 	}
 	base := srv.URL
-	path := os.Getenv("PATH")
+	path := pathWithoutVarlatch()
 	cwd := ""
 	var extra []string
 	for _, e := range env {
@@ -739,8 +768,19 @@ func install(t *testing.T, r *release, stamped bool, args []string, env ...strin
 		"PATH=" + path, "HOME=" + home, "TMPDIR=" + tmpdir,
 		"CURL_CA_BUNDLE=" + ca, "STUB_LOG=" + stubLog,
 	}, extra...)
-	out, _ := cmd.CombinedOutput()
-	return run{cmd.ProcessState.ExitCode(), string(out), home, filepath.Join(home, ".local", "bin"), stubLog, tmpdir}
+	return cmd, run{home: home, dir: filepath.Join(home, ".local", "bin"), stubLog: stubLog, tmpdir: tmpdir}
+}
+
+// pathWithoutVarlatch is this process's PATH without the directories that
+// have a varlatch: with one, no install is a first one.
+func pathWithoutVarlatch() string {
+	var kept []string
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if _, err := os.Lstat(filepath.Join(dir, "varlatch")); err != nil {
+			kept = append(kept, dir)
+		}
+	}
+	return strings.Join(kept, string(os.PathListSeparator))
 }
 
 // emptyTmp checks a run left nothing in its TMPDIR.

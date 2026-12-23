@@ -9,6 +9,17 @@ fixes.
 
 ### Added
 
+- **A first install of the CLI goes on to sign you in.** On a terminal,
+  `install.sh` and `install.ps1` ask for your server's address after they
+  install `varlatch`, then start the browser sign-in. Press Enter to skip.
+  A copy that your own installation serves offers to sign in there. The
+  install succeeds whatever happens to the sign-in. An update, a script, a CI
+  job and a coding agent are asked nothing, and `--no-login` (`-NoLogin` on
+  Windows) leaves the question out.
+- **`varlatch login` asks for the server's address** the first time, when you
+  run it on a terminal without `--server`. A bare domain is enough. Without a
+  terminal, in assisted mode and with any option but `--ttl`, it stops with
+  exit 64 as before.
 - **Manage integrations from the terminal.** `varlatch integrations list`
   shows what pushes a project's values to GitHub Actions, Coolify, and
   Convex: destination, status, last push, the names it pushes, and names it

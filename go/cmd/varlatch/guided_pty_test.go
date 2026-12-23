@@ -66,6 +66,12 @@ func newGuidedServer(t *testing.T) *guidedServer {
 // startInit runs `varlatch init <args>` in dir on a new pseudo-terminal.
 func startInit(t *testing.T, dir, home string, env []string, args ...string) (*os.File, *exec.Cmd, *bytes.Buffer, *sync.Mutex) {
 	t.Helper()
+	return startOnTerminal(t, dir, home, env, append([]string{"init"}, args...)...)
+}
+
+// startOnTerminal runs `varlatch <args>` in dir on a new pseudo-terminal.
+func startOnTerminal(t *testing.T, dir, home string, env []string, args ...string) (*os.File, *exec.Cmd, *bytes.Buffer, *sync.Mutex) {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +81,7 @@ func startInit(t *testing.T, dir, home string, env []string, args ...string) (*o
 		t.Skipf("no pseudo-terminal: %v", err)
 	}
 	t.Cleanup(func() { _ = master.Close(); _ = tty.Close() })
-	cmd := exec.Command(exe, append([]string{"init"}, args...)...)
+	cmd := exec.Command(exe, args...)
 	cmd.Dir = dir
 	cmd.Env = append([]string{asCLI + "=1", "PATH=" + os.Getenv("PATH"), "HOME=" + home, "VARLATCH_CONFIG_DIR=" + filepath.Join(home, "config"), "TERM=dumb"}, env...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty

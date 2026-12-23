@@ -7,7 +7,9 @@
 #   irm https://varlatch.com/install.ps1 -OutFile install.ps1; if ($?) { powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 }
 #
 # Options: --version <version> (default: the release this script came
-# with), --help.
+# with), --no-login (or -NoLogin), --help. A first install in a console
+# window then asks for your server's address and signs in; --no-login leaves
+# that out.
 #
 # What this trusts: HTTPS to github.com for the release files, which are
 # checked against the release's SHA256SUMS; then, before anything is put in
@@ -49,7 +51,7 @@
 
   function Stop-Install([string]$Message) { throw "varlatch install: $Message" }
 
-  function Show-Usage { Write-Host 'usage: .\install.ps1 [--version <version>]' }
+  function Show-Usage { Write-Host 'usage: .\install.ps1 [--version <version>] [--no-login]' }
 
   # SHA-256 through .NET: Get-FileHash is a script function in Windows
   # PowerShell 5.1 and is missing where that module does not load.
@@ -143,8 +145,145 @@
     else { [IO.File]::Move($Staged, $Destination) }
   }
 
+  # Whether what a variable holds turns it on: anything but nothing, 0 and
+  # false.
+  function Test-On([string]$Name) {
+    $Value = [Environment]::GetEnvironmentVariable($Name)
+    return $Value -and ($Value.Trim() -notin '', '0', 'false')
+  }
+
+  # Whether a person sees a question and can answer it: a PowerShell console
+  # that is not -NonInteractive, with no stream redirected and a window that
+  # shows, run neither by a CI job nor by a coding agent, which can both have
+  # a console nobody reads. The agents' variables are the ones varlatch knows
+  # them by. Anything that cannot be told counts as nobody.
+  function Test-Attended {
+    try {
+      if ($Host.Name -ne 'ConsoleHost') { return $false }
+      if (@([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^(--?|/)noni' }).Count -gt 0) { return $false }
+      if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return $false }
+      if (Test-On 'CI') { return $false }
+      $Assisted = "$env:VARLATCH_ASSISTED".Trim()
+      if ($Assisted -in '1', 'true') { return $false }
+      if ($Assisted -notin '0', 'false') {
+        foreach ($Marker in 'CLAUDECODE', 'CODEX_THREAD_ID', 'CURSOR_AGENT', 'COPILOT_CLI', 'COPILOT_AGENT', 'GEMINI_CLI', 'OPENCODE', 'AGENT', 'AI_AGENT') {
+          if (Test-On $Marker) { return $false }
+        }
+      }
+      # Windows calls .NET has none for. A console started without a window
+      # has none; a hidden one is not visible, and nobody sees a service's or a
+      # scheduled task's session (UserInteractive). The window of a pseudoconsole
+      # (Windows Terminal, ssh, an editor's terminal) may never be: there the
+      # terminal shows it. KeepRunning has Ctrl-C end the question or the
+      # sign-in, and not this script.
+      Add-Type -TypeDefinition @'
+        using System;
+        using System.Runtime.InteropServices;
+        using System.Text;
+        using System.Threading;
+        public static class VarlatchInstallConsole {
+          [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+          [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+          delegate bool Handler(uint signal);
+          [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(Handler handler, bool add);
+          [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int which);
+          [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool ReadConsole(IntPtr input, [Out] char[] text, int size, out int read, IntPtr control);
+          static readonly ManualResetEvent ctrlC = new ManualResetEvent(false);
+          static readonly Handler ignoreCtrlC = signal => { if (signal != 0) return false; ctrlC.Set(); return true; };
+          public static bool Shows() {
+            IntPtr window = GetConsoleWindow();
+            if (window == IntPtr.Zero) return false;
+            if (IsWindowVisible(window)) return Environment.UserInteractive;
+            StringBuilder name = new StringBuilder(64);
+            GetClassName(window, name, name.Capacity);
+            return name.ToString() == "PseudoConsoleWindow";
+          }
+          public static void KeepRunning(bool on) { ctrlC.Reset(); SetConsoleCtrlHandler(ignoreCtrlC, on); }
+          // The line typed at the question, or null for Ctrl-C and for the
+          // input's end (Ctrl-Z). Ctrl-C ends a read that is running: one
+          // that came before it is looked for first. The read can end before
+          // the handler has run: it is waited for, so that KeepRunning(false)
+          // does not leave Ctrl-C to PowerShell. The question goes to the
+          // console itself: a *> in the caller's PowerShell would take it
+          // from Write-Host.
+          public static string Ask(string question) {
+            char[] line = new char[1024];
+            int read = 0;
+            IntPtr input = GetStdHandle(-10);
+            Console.Write(question);
+            if (!ctrlC.WaitOne(0) && ReadConsole(input, line, line.Length, out read, IntPtr.Zero) && Array.IndexOf(line, '\n', 0, read) >= 0)
+              return line[0] == '\x1a' ? null : new string(line, 0, read);
+            ctrlC.WaitOne(2000);
+            return null;
+          }
+        }
+'@
+      return [VarlatchInstallConsole]::Shows()
+    } catch { return $false }
+  }
+
+  # Whether this varlatch knows no server yet: none remembered, none signed
+  # in to, no VARLATCH_SERVER. It is asked from the drive's root, where no
+  # repository names one. No answer counts as one it knows.
+  function Test-NoServer([string]$Program) {
+    Push-Location -LiteralPath ([IO.Path]::GetPathRoot($Program))
+    try { $Run = Invoke-Program $Program @('server', '--json') }
+    catch { return $false }
+    finally { Pop-Location }
+    $Known = ($Run.Output -join '') -replace '\s', ''
+    return $Run.Code -eq 0 -and $Known.Contains('"server":null') -and $Known.Contains('"signedIn":[]')
+  }
+
+  # The server's address someone typed, or nothing: a bare domain is its
+  # https:// address, plain http is this machine's only, and it has no user
+  # name, path or query.
+  function Get-Address([string]$Typed) {
+    $Address = $Typed.Trim().TrimEnd('/').ToLowerInvariant()
+    if (-not $Address.Contains('://') -and $Address.Contains('.')) { $Address = "https://$Address" }
+    if ($Address -cmatch '^https://[a-z0-9\[][a-z0-9.:\[\]-]*\z' -or $Address -cmatch '^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?\z') { return $Address }
+  }
+
+  # The first sign-in, right after the first install: to the installation
+  # that serves this script, or to the address typed (Enter skips). Returns
+  # the server it did not sign in to, or nothing when it did: the CLI is
+  # installed all the same.
+  function Invoke-FirstLogin([string]$Program, [string]$Server) {
+    [VarlatchInstallConsole]::KeepRunning($true)
+    try {
+      if ($Origin) {
+        $Answer = [VarlatchInstallConsole]::Ask("Sign in to $Origin now? [Y/n] ")
+        if ($null -eq $Answer) { Write-Host '' }
+        if ($null -eq $Answer -or $Answer.Trim() -match '^n') { return $Server }
+      } else {
+        while ($true) {
+          $Answer = [VarlatchInstallConsole]::Ask("Your Varlatch server's address, to sign in now (Enter to skip): ")
+          if ($null -eq $Answer) { Write-Host '' }
+          if ([string]::IsNullOrWhiteSpace($Answer)) { return $Server }
+          $Address = Get-Address $Answer
+          if ($Address) { $Server = $Address; break }
+          [Console]::WriteLine('That does not work: give an address such as https://varlatch.example.com, without a user name or path.')
+        }
+      }
+      # Started so that it has this console itself, whatever PowerShell does
+      # with a program's output.
+      $Start = New-Object Diagnostics.ProcessStartInfo $Program, "login --server $Server"
+      $Start.UseShellExecute = $false
+      $Login = [Diagnostics.Process]::Start($Start)
+      $Login.WaitForExit()
+      if ($Login.ExitCode -eq 0) { return }
+    } catch {
+      Write-Host $_.Exception.Message
+    } finally {
+      [VarlatchInstallConsole]::KeepRunning($false)
+    }
+    Write-Host 'You are not signed in yet. varlatch is installed.'
+    return $Server
+  }
+
   function Install-Varlatch {
     $Version = $VarlatchRelease
+    $Login = $true
     for ($i = 0; $i -lt $Arguments.Count; $i++) {
       switch -CaseSensitive ($Arguments[$i]) {
         '--version' {
@@ -152,6 +291,7 @@
           $i++
           $Version = [string]$Arguments[$i]
         }
+        { $_ -in '--no-login', '-NoLogin' } { $Login = $false }
         { $_ -in '--help', '-h' } { Show-Usage; return }
         default { Show-Usage; Stop-Install "unknown option: $($Arguments[$i])" }
       }
@@ -190,6 +330,9 @@
     $Target = Join-Path $Dir 'varlatch.exe'
     $Temp = Join-Path ([IO.Path]::GetTempPath()) ('varlatch-' + [Guid]::NewGuid().ToString('N'))
     $Next = Join-Path $Dir 'varlatch.exe.new'
+    # Any varlatch here already makes this an update, not a first install.
+    $Fresh = -not (Test-Path -LiteralPath $Target) -and -not (Test-Path -LiteralPath (Join-Path $Dir 'varlatch.cjs')) -and
+      $null -eq (Get-Command varlatch -CommandType Application -ErrorAction SilentlyContinue)
     New-Item -ItemType Directory -Path $Temp | Out-Null
     try {
       $Sums = Join-Path $Temp 'SHA256SUMS'
@@ -296,8 +439,9 @@
     if ($First -and ($First.Source -ine $Target)) {
       Write-Host "Another varlatch comes first on your PATH: $($First.Source). Remove it, or put $Dir before it."
     }
-    if ($Origin) { Write-Host "Next: varlatch login --server $Origin" }
-    else { Write-Host 'Next: varlatch login --server <your Varlatch address>' }
+    $Server = if ($Origin) { $Origin } else { '<your Varlatch address>' }
+    if ($Login -and $Fresh -and (Test-Attended) -and (Test-NoServer $Target)) { $Server = Invoke-FirstLogin $Target $Server }
+    if ($Server) { Write-Host "Next: varlatch login --server $Server" }
   }
 
   # A failed check prints its one line and exits 1; nothing was installed.
