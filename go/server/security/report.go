@@ -52,6 +52,7 @@ var (
 		"member.invite_admin", "member.promote", "member.demote", "member.remove",
 		"webhook.create", "webhook.update", "webhook.delete",
 		"connection.create", "connection.replace_credential", "connection.delete",
+		"sync.target.create", "sync.target.repoint",
 		"github_app.register", "github_app.import", "github_app.replace_key", "github_app.remove",
 		"project.delete", "organization.delete", "secret.export",
 	}

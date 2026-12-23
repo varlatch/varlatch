@@ -32,6 +32,15 @@ fixes.
 
 ### Changed
 
+- **Admin step-up now covers where integrations point.** In an organization
+  that enforces [`admin-step-up`](docs/reference/security-controls.md#admin-step-up),
+  creating an integration, or moving one to another repository, application or
+  connection, needs the approval of the person asking, with a trusted passkey.
+  A machine credential is refused, so automation that creates integrations in
+  such an organization stops. In report mode both are counted. Editing
+  exclusions and options, pausing, revoking, and pushes never ask. With the
+  control off (the default) nothing changes. Needs the new server; the
+  database upgrade can still be rolled back.
 - **`varlatch sync check` no longer reports an item the integration excludes
   as drift.** Its status is `excluded`. This needs `config.sync.manage`;
   without it, pass `--exclude` as before.

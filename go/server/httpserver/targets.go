@@ -12,11 +12,13 @@ import (
 	"github.com/varlatch/varlatch/go/lib/storage"
 	vsync "github.com/varlatch/varlatch/go/lib/sync"
 	"github.com/varlatch/varlatch/go/server/api"
+	"github.com/varlatch/varlatch/go/server/auth"
 	"github.com/varlatch/varlatch/go/server/authz"
 	"github.com/varlatch/varlatch/go/server/contracts"
 	"github.com/varlatch/varlatch/go/server/domainerr"
 	"github.com/varlatch/varlatch/go/server/environments"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
+	"github.com/varlatch/varlatch/go/server/security"
 	"github.com/varlatch/varlatch/go/server/syncs"
 )
 
@@ -262,7 +264,8 @@ func (o *operations) ListSyncTargets(ctx context.Context, _ api.ListSyncTargetsR
 
 // CreateSyncTarget is POST …/sync-targets: the body, the Connection, the
 // mapping normalized against its destination, the disclosure gate, then
-// the Target. 201.
+// the Target, a protected operation (admin-step-up's sync.target.create).
+// 201.
 func (o *operations) CreateSyncTarget(ctx context.Context, _ api.CreateSyncTargetRequestObject) (api.CreateSyncTargetResponseObject, error) {
 	if err := o.assertSyncEnabled(); err != nil {
 		return nil, err
@@ -311,7 +314,9 @@ func (o *operations) CreateSyncTarget(ctx context.Context, _ api.CreateSyncTarge
 	if v, ok := body.Get("redeploy"); ok {
 		in.Redeploy = v == true
 	}
-	created, reports, err := o.syncService().CreateTarget(ctx, orgOf(t).syncRequest(ctx), t.org, t.project.ID, t.env.ID, in, decisions)
+	created, reports, err := o.writtenTarget(ctx, t, func() (syncs.Target, []auth.PendingReport, error) {
+		return o.syncService().CreateTarget(ctx, orgOf(t).syncRequest(ctx), t.org, t.project.ID, t.env.ID, in, decisions)
+	})
 	if err != nil {
 		return nil, t.refused(ctx, err)
 	}
@@ -326,6 +331,18 @@ func (o *operations) CreateSyncTarget(ctx context.Context, _ api.CreateSyncTarge
 }
 
 func orgOf(t *targetRequest) *orgRequest { return t.orgRequest }
+
+// writtenTarget runs a Target's creation or change behind its approval:
+// STEP_UP_REQUIRED when admin-step-up asks for one it was not given.
+func (o *operations) writtenTarget(ctx context.Context, t *targetRequest, write func() (syncs.Target, []auth.PendingReport, error)) (syncs.Target, []auth.PendingReport, error) {
+	var reports []auth.PendingReport
+	out, err := security.WithApproval(ctx, o.s.opts.Auth, auth.RequesterOf(t.p), func() (syncs.Target, error) {
+		target, r, err := write()
+		reports = r
+		return target, err
+	})
+	return out, reports, err
+}
 
 // GetSyncTarget is GET …/sync-targets/{target}: the Target with its
 // per-name delivery state.
@@ -350,7 +367,9 @@ func (o *operations) GetSyncTarget(ctx context.Context, _ api.GetSyncTargetReque
 
 // UpdateSyncTarget is PATCH …/sync-targets/{target}: a destination change,
 // a re-point or a widening mapping runs the disclosure gate; a narrowing
-// or an operational toggle needs only config.sync.manage.
+// or an operational toggle needs only config.sync.manage. A patch that
+// changes where the Target points is a protected operation (admin-step-up's
+// sync.target.repoint).
 func (o *operations) UpdateSyncTarget(ctx context.Context, _ api.UpdateSyncTargetRequestObject) (api.UpdateSyncTargetResponseObject, error) {
 	if err := o.assertSyncEnabled(); err != nil {
 		return nil, err
@@ -446,7 +465,9 @@ func (o *operations) UpdateSyncTarget(ctx context.Context, _ api.UpdateSyncTarge
 			return nil, err
 		}
 	}
-	updated, reports, err := o.syncService().UpdateTarget(ctx, orgOf(t).syncRequest(ctx), t.org, target, patch, decisions)
+	updated, reports, err := o.writtenTarget(ctx, t, func() (syncs.Target, []auth.PendingReport, error) {
+		return o.syncService().UpdateTarget(ctx, orgOf(t).syncRequest(ctx), t.org, target, patch, decisions)
+	})
 	if err != nil {
 		return nil, t.refused(ctx, err)
 	}

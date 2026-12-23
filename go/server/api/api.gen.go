@@ -226,6 +226,8 @@ const (
 	ApprovalOperationSecurityControlChange       ApprovalOperation = "security_control.change"
 	ApprovalOperationSyncImportAllowanceCreate   ApprovalOperation = "sync.import_allowance.create"
 	ApprovalOperationSyncMoveHandover            ApprovalOperation = "sync.move.handover"
+	ApprovalOperationSyncTargetCreate            ApprovalOperation = "sync.target.create"
+	ApprovalOperationSyncTargetRepoint           ApprovalOperation = "sync.target.repoint"
 	ApprovalOperationTeamCreate                  ApprovalOperation = "team.create"
 	ApprovalOperationTeamDelete                  ApprovalOperation = "team.delete"
 	ApprovalOperationTeamMemberAdd               ApprovalOperation = "team.member_add"
@@ -318,6 +320,10 @@ func (e ApprovalOperation) Valid() bool {
 	case ApprovalOperationSyncImportAllowanceCreate:
 		return true
 	case ApprovalOperationSyncMoveHandover:
+		return true
+	case ApprovalOperationSyncTargetCreate:
+		return true
+	case ApprovalOperationSyncTargetRepoint:
 		return true
 	case ApprovalOperationTeamCreate:
 		return true
@@ -9750,6 +9756,12 @@ type CreateSyncTargetJSONBody struct {
 	RemoveOrphans *bool `json:"removeOrphans,omitempty"`
 }
 
+// CreateSyncTargetParams defines parameters for CreateSyncTarget.
+type CreateSyncTargetParams struct {
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
+}
+
 // GetSyncTarget200JSONResponseBodyState defines parameters for GetSyncTarget.
 type GetSyncTarget200JSONResponseBodyState string
 
@@ -9767,6 +9779,12 @@ type UpdateSyncTargetJSONBody struct {
 	Mapping       *SyncMappingInput `json:"mapping,omitempty"`
 	Redeploy      *bool             `json:"redeploy,omitempty"`
 	RemoveOrphans *bool             `json:"removeOrphans,omitempty"`
+}
+
+// UpdateSyncTargetParams defines parameters for UpdateSyncTarget.
+type UpdateSyncTargetParams struct {
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // PauseSyncTargetParams defines parameters for PauseSyncTarget.
@@ -11658,18 +11676,18 @@ type ServerInterface interface {
 	// ListSyncTargets List the Environment's Sync Targets
 	// (GET /organizations/{org}/projects/{project}/environments/{environment}/sync-targets)
 	ListSyncTargets(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter)
-	// CreateSyncTarget Create a Sync Target (capability sync.targets): standing disclosure authority binding this Environment to one destination on a Platform Connection. Requires config.sync.manage plus the write-time disclosure gate — secret.reveal for mapped Secrets and config.value.read for mapped non-sensitive items; a wildcard mapping (every current and future item) requires both on the Environment's scope. Decision-time provenance is recorded. A destination has exactly one writer per Installation.
+	// CreateSyncTarget Create a Sync Target (capability sync.targets): standing disclosure authority binding this Environment to one destination on a Platform Connection. Requires config.sync.manage plus the write-time disclosure gate — secret.reveal for mapped Secrets and config.value.read for mapped non-sensitive items; a wildcard mapping (every current and future item) requires both on the Environment's scope. Decision-time provenance is recorded. A destination has exactly one writer per Installation. Under admin-step-up's enforce it needs the caller's approval (sync.target.create), bound to the Environment, the Connection, the destination with its options, the mapping, removeOrphans and redeploy.
 	// (POST /organizations/{org}/projects/{project}/environments/{environment}/sync-targets)
-	CreateSyncTarget(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter)
+	CreateSyncTarget(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, params CreateSyncTargetParams)
 	// RevokeSyncTarget Revoke a Sync Target — the only lifecycle event (besides a destination change) that releases its destination claim. The destination's copy is not cleaned up.
 	// (DELETE /organizations/{org}/projects/{project}/environments/{environment}/sync-targets/{target})
 	RevokeSyncTarget(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, target string)
 	// GetSyncTarget Sync Target detail with per-destination-name delivery state
 	// (GET /organizations/{org}/projects/{project}/environments/{environment}/sync-targets/{target})
 	GetSyncTarget(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, target string)
-	// UpdateSyncTarget Mutate a Sync Target. Widening the mapping, changing the destination, or re-pointing to a different Connection is a NEW disclosure grant: it re-runs the full write-time gate and is audited as such. A destination-identity change atomically swaps the exclusivity claim and resets the ledger; the old destination's copy is deliberately abandoned. Re-pointing across platform types is rejected.
+	// UpdateSyncTarget Mutate a Sync Target. Widening the mapping, changing the destination, or re-pointing to a different Connection is a NEW disclosure grant: it re-runs the full write-time gate and is audited as such. A destination-identity change atomically swaps the exclusivity claim and resets the ledger; the old destination's copy is deliberately abandoned. Re-pointing across platform types is rejected. Under admin-step-up's enforce, an update that changes the destination's identity or the Connection needs the caller's approval (sync.target.repoint), bound to the Target as the update leaves it and to expectedVersion. Any other update (the mapping, removeOrphans, redeploy, the destination's options) needs none.
 	// (PATCH /organizations/{org}/projects/{project}/environments/{environment}/sync-targets/{target})
-	UpdateSyncTarget(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, target string)
+	UpdateSyncTarget(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, target string, params UpdateSyncTargetParams)
 	// PauseSyncTarget Pause delivery; the Target keeps its destination claim
 	// (POST /organizations/{org}/projects/{project}/environments/{environment}/sync-targets/{target}/pause)
 	PauseSyncTarget(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, target string, params PauseSyncTargetParams)
@@ -18411,8 +18429,32 @@ func (siw *ServerInterfaceWrapper) CreateSyncTarget(w http.ResponseWriter, r *ht
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateSyncTargetParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Approval" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Approval")]; found {
+		var VarlatchApproval ApprovalHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Approval", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Approval", valueList[0], &VarlatchApproval, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Approval", Err: err})
+			return
+		}
+
+		params.VarlatchApproval = &VarlatchApproval
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CreateSyncTarget(w, r, org, project, environment)
+		siw.Handler.CreateSyncTarget(w, r, org, project, environment, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -18570,8 +18612,32 @@ func (siw *ServerInterfaceWrapper) UpdateSyncTarget(w http.ResponseWriter, r *ht
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateSyncTargetParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Approval" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Approval")]; found {
+		var VarlatchApproval ApprovalHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Approval", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Approval", valueList[0], &VarlatchApproval, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Approval", Err: err})
+			return
+		}
+
+		params.VarlatchApproval = &VarlatchApproval
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UpdateSyncTarget(w, r, org, project, environment, target)
+		siw.Handler.UpdateSyncTarget(w, r, org, project, environment, target, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -31679,6 +31745,7 @@ type CreateSyncTargetRequestObject struct {
 	Org         Org                  `json:"org"`
 	Project     ProjectParameter     `json:"project"`
 	Environment EnvironmentParameter `json:"environment"`
+	Params      CreateSyncTargetParams
 	Body        *CreateSyncTargetJSONRequestBody
 }
 
@@ -31696,6 +31763,20 @@ func (response CreateSyncTarget201JSONResponse) VisitCreateSyncTargetResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateSyncTarget403JSONResponse struct{ StepUpRequiredJSONResponse }
+
+func (response CreateSyncTarget403JSONResponse) VisitCreateSyncTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -31894,6 +31975,7 @@ type UpdateSyncTargetRequestObject struct {
 	Project     ProjectParameter     `json:"project"`
 	Environment EnvironmentParameter `json:"environment"`
 	Target      string               `json:"target"`
+	Params      UpdateSyncTargetParams
 	Body        *UpdateSyncTargetJSONRequestBody
 }
 
@@ -31911,6 +31993,20 @@ func (response UpdateSyncTarget200JSONResponse) VisitUpdateSyncTargetResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSyncTarget403JSONResponse struct{ StepUpRequiredJSONResponse }
+
+func (response UpdateSyncTarget403JSONResponse) VisitUpdateSyncTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -35623,7 +35719,7 @@ type StrictServerInterface interface {
 	// ListSyncTargets List the Environment's Sync Targets
 	// (GET /organizations/{org}/projects/{project}/environments/{environment}/sync-targets)
 	ListSyncTargets(ctx context.Context, request ListSyncTargetsRequestObject) (ListSyncTargetsResponseObject, error)
-	// CreateSyncTarget Create a Sync Target (capability sync.targets): standing disclosure authority binding this Environment to one destination on a Platform Connection. Requires config.sync.manage plus the write-time disclosure gate — secret.reveal for mapped Secrets and config.value.read for mapped non-sensitive items; a wildcard mapping (every current and future item) requires both on the Environment's scope. Decision-time provenance is recorded. A destination has exactly one writer per Installation.
+	// CreateSyncTarget Create a Sync Target (capability sync.targets): standing disclosure authority binding this Environment to one destination on a Platform Connection. Requires config.sync.manage plus the write-time disclosure gate — secret.reveal for mapped Secrets and config.value.read for mapped non-sensitive items; a wildcard mapping (every current and future item) requires both on the Environment's scope. Decision-time provenance is recorded. A destination has exactly one writer per Installation. Under admin-step-up's enforce it needs the caller's approval (sync.target.create), bound to the Environment, the Connection, the destination with its options, the mapping, removeOrphans and redeploy.
 	// (POST /organizations/{org}/projects/{project}/environments/{environment}/sync-targets)
 	CreateSyncTarget(ctx context.Context, request CreateSyncTargetRequestObject) (CreateSyncTargetResponseObject, error)
 	// RevokeSyncTarget Revoke a Sync Target — the only lifecycle event (besides a destination change) that releases its destination claim. The destination's copy is not cleaned up.
@@ -35632,7 +35728,7 @@ type StrictServerInterface interface {
 	// GetSyncTarget Sync Target detail with per-destination-name delivery state
 	// (GET /organizations/{org}/projects/{project}/environments/{environment}/sync-targets/{target})
 	GetSyncTarget(ctx context.Context, request GetSyncTargetRequestObject) (GetSyncTargetResponseObject, error)
-	// UpdateSyncTarget Mutate a Sync Target. Widening the mapping, changing the destination, or re-pointing to a different Connection is a NEW disclosure grant: it re-runs the full write-time gate and is audited as such. A destination-identity change atomically swaps the exclusivity claim and resets the ledger; the old destination's copy is deliberately abandoned. Re-pointing across platform types is rejected.
+	// UpdateSyncTarget Mutate a Sync Target. Widening the mapping, changing the destination, or re-pointing to a different Connection is a NEW disclosure grant: it re-runs the full write-time gate and is audited as such. A destination-identity change atomically swaps the exclusivity claim and resets the ledger; the old destination's copy is deliberately abandoned. Re-pointing across platform types is rejected. Under admin-step-up's enforce, an update that changes the destination's identity or the Connection needs the caller's approval (sync.target.repoint), bound to the Target as the update leaves it and to expectedVersion. Any other update (the mapping, removeOrphans, redeploy, the destination's options) needs none.
 	// (PATCH /organizations/{org}/projects/{project}/environments/{environment}/sync-targets/{target})
 	UpdateSyncTarget(ctx context.Context, request UpdateSyncTargetRequestObject) (UpdateSyncTargetResponseObject, error)
 	// PauseSyncTarget Pause delivery; the Target keeps its destination claim
@@ -40678,12 +40774,13 @@ func (sh *strictHandler) ListSyncTargets(w http.ResponseWriter, r *http.Request,
 }
 
 // CreateSyncTarget operation middleware
-func (sh *strictHandler) CreateSyncTarget(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter) {
+func (sh *strictHandler) CreateSyncTarget(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, params CreateSyncTargetParams) {
 	var request CreateSyncTargetRequestObject
 
 	request.Org = org
 	request.Project = project
 	request.Environment = environment
+	request.Params = params
 
 	var body CreateSyncTargetJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -40771,13 +40868,14 @@ func (sh *strictHandler) GetSyncTarget(w http.ResponseWriter, r *http.Request, o
 }
 
 // UpdateSyncTarget operation middleware
-func (sh *strictHandler) UpdateSyncTarget(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, target string) {
+func (sh *strictHandler) UpdateSyncTarget(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, target string, params UpdateSyncTargetParams) {
 	var request UpdateSyncTargetRequestObject
 
 	request.Org = org
 	request.Project = project
 	request.Environment = environment
 	request.Target = target
+	request.Params = params
 
 	var body UpdateSyncTargetJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {

@@ -20,6 +20,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/domainerr"
 	"github.com/varlatch/varlatch/go/server/ids"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
+	"github.com/varlatch/varlatch/go/server/security"
 	"github.com/varlatch/varlatch/go/server/write"
 )
 
@@ -512,36 +513,40 @@ type TargetInput struct {
 // CreateTarget is createTarget: in one job, the scope (the Organization,
 // the Project and the environment live, the requester's checkpoint), the
 // Connection usable, the destination canonical and unclaimed, the row, the
-// integration index and sync.target_created with the gate's decisions.
+// integration index and sync.target_created with the gate's decisions. A
+// protected operation (admin-step-up's sync.target.create): the refusals
+// above come before any approval, and the approval is for exactly this
+// destination, Connection, mapping and options.
 func (s *Service) CreateTarget(ctx context.Context, req Request, org authz.Organization, projectID, environmentID string, in TargetInput, decisions jsvalue.Object) (Target, []auth.PendingReport, error) {
 	actor := req.Principal.Identity.ID
 	id := ids.New(ids.SyncTarget)
+	scope := write.Scope{OrganizationID: org.ID, ProjectID: projectID, EnvironmentIDs: []string{environmentID}}
+	r := req.security(s.Approvals)
 	var out Target
 	var reports []auth.PendingReport
-	err := s.Writer.Job(ctx, []write.Gate{write.Organization(org.ID, write.Shared), write.Person(actor, write.Shared)}, func(ctx context.Context, tx *storage.Tx) error {
-		if err := write.CheckLive(ctx, tx, write.Scope{OrganizationID: org.ID, ProjectID: projectID, EnvironmentIDs: []string{environmentID}}); err != nil {
-			return err
-		}
-		var err error
-		if reports, err = write.Checkpoint(ctx, tx, req.Principal, org.ID); err != nil {
-			return err
-		}
-		c, err := usableConnection(ctx, tx, org.ID, in.ConnectionID)
+	err := s.Writer.Job(ctx, r.Gates(org.ID), func(ctx context.Context, tx *storage.Tx) error {
+		p, err := security.Prepare(ctx, tx, r, security.Protected{
+			Scope:     scope,
+			Checks:    []security.Check{{Control: security.AdminStepUp, Operation: createTargetOperation}},
+			Preflight: func(ctx context.Context, db query.DBTX) error { return write.CheckLive(ctx, db, scope) },
+			Binding: func(ctx context.Context, db query.DBTX, _ *int64) (*auth.Binding, error) {
+				to, err := resolveNewTarget(ctx, db, org.ID, id, in)
+				if err != nil {
+					return nil, err
+				}
+				return createTargetBinding(ctx, db, scope, to, in)
+			},
+			AuthorizeIn: grantIn(req, org.ID, projectID, environmentID, func() Mapping { return in.Mapping }),
+		}, s.now)
 		if err != nil {
 			return err
 		}
-		adapter, err := vsync.GetAdapter(c.Platform)
+		reports = p.Access
+		to, err := resolveNewTarget(ctx, tx, org.ID, id, in)
 		if err != nil {
-			return validation(err)
-		}
-		dest, err := adapter.CanonicalizeDestination(SyncObject(in.Destination))
-		if err != nil {
-			return validation(err)
-		}
-		canonical := vsync.CanonicalDestinationIdentity(adapter.Platform(), c.BaseIdentity, dest.Key)
-		if err := claim(ctx, tx, canonical, id); err != nil {
 			return err
 		}
+		c, adapter, dest, canonical := to.conn, to.adapter, to.dest, to.canonical
 		at := s.now().UnixMicro()
 		if err := query.New(tx).InsertTarget(ctx, query.InsertTargetParams{
 			ID: id, OrganizationID: org.ID, ProjectID: projectID, EnvironmentID: environmentID, ConnectionID: c.ID,
@@ -554,6 +559,9 @@ func (s *Service) CreateTarget(ctx context.Context, req Request, org authz.Organ
 		if err := indexIntegration(ctx, tx, org.ID, actor, "target", id, []string{"created"}, at); err != nil {
 			return err
 		}
+		if err := p.Count(ctx, tx); err != nil {
+			return err
+		}
 		action := "config.sync.manage"
 		md := jsvalue.Object{
 			{Key: "platform", Value: string(adapter.Platform())},
@@ -563,7 +571,7 @@ func (s *Service) CreateTarget(ctx context.Context, req Request, org authz.Organ
 		if _, err := audit.Record(ctx, tx, audit.Event{
 			Type: "sync.target_created", Decision: audit.Info, ActorIdentityID: &actor, OrganizationID: &org.ID, Action: &action,
 			Resource: jsvalue.Object{{Key: "targetId", Value: id}, {Key: "environmentId", Value: environmentID}, {Key: "connectionId", Value: c.ID}},
-			Authz:    decisions, Metadata: append(md, optionsMetadata(dest.Fields)...),
+			Authz:    decisions, Metadata: append(append(md, optionsMetadata(dest.Fields)...), approvalMetadata(p.Approval)...),
 		}); err != nil {
 			return err
 		}
@@ -571,6 +579,44 @@ func (s *Service) CreateTarget(ctx context.Context, req Request, org authz.Organ
 		return err
 	})
 	return out, reports, err
+}
+
+// place is where a Target pushes: a usable Connection, and the canonical
+// destination on it.
+type place struct {
+	conn      query.AnyConnectionRow
+	adapter   vsync.Adapter
+	dest      vsync.Destination
+	canonical string
+}
+
+// placeOf is raw as a destination on the Connection: canonical, or a
+// validation failure in the adapter's words.
+func placeOf(c query.AnyConnectionRow, raw jsvalue.Object) (place, error) {
+	adapter, err := vsync.GetAdapter(c.Platform)
+	if err != nil {
+		return place{}, validation(err)
+	}
+	dest, err := adapter.CanonicalizeDestination(SyncObject(raw))
+	if err != nil {
+		return place{}, validation(err)
+	}
+	return place{conn: c, adapter: adapter, dest: dest,
+		canonical: vsync.CanonicalDestinationIdentity(adapter.Platform(), c.BaseIdentity, dest.Key)}, nil
+}
+
+// resolveNewTarget is where the Target in asks for would push, or why it
+// cannot: the Connection usable, the destination canonical and unclaimed.
+func resolveNewTarget(ctx context.Context, db query.DBTX, organizationID, id string, in TargetInput) (place, error) {
+	c, err := usableConnection(ctx, db, organizationID, in.ConnectionID)
+	if err != nil {
+		return place{}, err
+	}
+	to, err := placeOf(c, in.Destination)
+	if err != nil {
+		return place{}, err
+	}
+	return to, claim(ctx, db, to.canonical, id)
 }
 
 // TargetPatch is updateTarget's patch: nil keeps a field.
@@ -588,97 +634,145 @@ func targetConflict() error {
 	return domainerr.New("VERSION_CONFLICT", "Sync Target was modified concurrently; reload and retry")
 }
 
+// patched is a Target as a patch leaves it.
+type patched struct {
+	place
+	current Target
+	// changed is a move to another destination; repointed, to another
+	// Connection. Either changes where the values go.
+	changed, repointed      bool
+	prev, mapping           Mapping
+	prevUnknown             bool
+	removeOrphans, redeploy bool
+}
+
+// moves reports whether the patch changes where the Target points: the
+// protected part of an update (admin-step-up's sync.target.repoint).
+func (p patched) moves() bool { return p.changed || p.repointed }
+
+// resolvePatch is what patch makes of the Target, or why it cannot: the
+// version the request expects, the Connection usable and of the same
+// platform, the destination canonical and, when it is another one,
+// unclaimed.
+func resolvePatch(ctx context.Context, db query.DBTX, organizationID string, target Target, patch TargetPatch) (patched, error) {
+	current, err := GetTarget(ctx, db, organizationID, target.ID)
+	if err != nil {
+		return patched{}, err
+	}
+	if current.Version != patch.ExpectedVersion || current.ConnectionID != target.ConnectionID {
+		return patched{}, targetConflict()
+	}
+	connectionID := current.ConnectionID
+	if patch.ConnectionID != nil {
+		connectionID = *patch.ConnectionID
+	}
+	c, err := usableConnection(ctx, db, organizationID, connectionID)
+	if err != nil {
+		return patched{}, err
+	}
+	if patch.ConnectionID != nil {
+		old, err := query.New(db).AnyConnection(ctx, query.AnyConnectionParams{ID: current.ConnectionID, OrganizationID: organizationID})
+		if err == nil && old.Platform != c.Platform {
+			return patched{}, invalid("A Sync Target cannot be re-pointed across platform types")
+		}
+	}
+	raw := patch.Destination
+	if patch.HasDestination {
+		raw = KeepOmittedOptions(c.Platform, current.Destination, raw)
+	} else if raw, err = StoredDestination(current.Destination); err != nil {
+		return patched{}, err
+	}
+	to, err := placeOf(c, raw)
+	if err != nil {
+		return patched{}, err
+	}
+	out := patched{place: to, current: current, changed: to.canonical != current.CanonicalDestination, repointed: c.ID != current.ConnectionID,
+		removeOrphans: current.RemoveOrphans, redeploy: current.Redeploy}
+	if out.changed {
+		if err := claim(ctx, db, to.canonical, current.ID); err != nil {
+			return patched{}, err
+		}
+	}
+	// A stored mapping this server cannot read is repaired by a patch
+	// that gives a whole mapping: the previous one is then unknown, and
+	// the new one counts as widening (the caller ran the disclosure
+	// gate for it).
+	if out.prev, err = ParseMapping(current.Mapping); err != nil {
+		if patch.Mapping == nil || !errors.Is(err, ErrStoredMapping) {
+			return patched{}, err
+		}
+		out.prevUnknown = true
+	}
+	out.mapping = out.prev
+	if patch.Mapping != nil {
+		out.mapping = *patch.Mapping
+	}
+	if patch.RemoveOrphans != nil {
+		out.removeOrphans = *patch.RemoveOrphans
+	}
+	if patch.Redeploy != nil {
+		out.redeploy = *patch.Redeploy
+	}
+	return out, nil
+}
+
 // UpdateTarget is updateTarget: destination changes and Connection
 // re-points are new disclosure grants (the route ran the gate and passes
 // its decisions; nil when none ran). A destination-identity change
 // releases the old claim, takes the new one, resets the ledger and fences
 // a run in progress; turning redeploys off fences one too.
+//
+// A patch that changes where the Target points is a protected operation
+// (admin-step-up's sync.target.repoint), bound to the Target as the patch
+// leaves it and the version the request expects. Any other patch (the
+// mapping, removeOrphans, redeploy, a destination's options) needs no
+// approval and is not counted.
 func (s *Service) UpdateTarget(ctx context.Context, req Request, org authz.Organization, target Target, patch TargetPatch, decisions jsvalue.Object) (Target, []auth.PendingReport, error) {
 	actor := req.Principal.Identity.ID
+	scope := write.Scope{OrganizationID: org.ID, ProjectID: target.ProjectID, EnvironmentIDs: []string{target.EnvironmentID}}
+	r := req.security(s.Approvals)
 	var out Target
 	var reports []auth.PendingReport
-	err := s.Writer.Job(ctx, []write.Gate{write.Organization(org.ID, write.Shared), write.Person(actor, write.Shared)}, func(ctx context.Context, tx *storage.Tx) error {
-		if err := write.CheckLive(ctx, tx, write.Scope{OrganizationID: org.ID, ProjectID: target.ProjectID, EnvironmentIDs: []string{target.EnvironmentID}}); err != nil {
+	err := s.Writer.Job(ctx, r.Gates(org.ID), func(ctx context.Context, tx *storage.Tx) error {
+		var approved patched
+		p, err := security.Prepare(ctx, tx, r, security.Protected{
+			Scope:  scope,
+			Checks: []security.Check{{Control: security.AdminStepUp, Operation: repointTargetOperation}},
+			// Existence first, then passkey-verification.
+			Preflight: func(ctx context.Context, db query.DBTX) error {
+				if err := write.CheckLive(ctx, db, scope); err != nil {
+					return err
+				}
+				_, err := GetTarget(ctx, db, org.ID, target.ID)
+				return err
+			},
+			Binding: func(ctx context.Context, db query.DBTX, _ *int64) (*auth.Binding, error) {
+				var err error
+				if approved, err = resolvePatch(ctx, db, org.ID, target, patch); err != nil || !approved.moves() {
+					return nil, err
+				}
+				return repointTargetBinding(ctx, db, scope, approved)
+			},
+			AuthorizeIn: grantIn(req, org.ID, target.ProjectID, target.EnvironmentID, func() Mapping { return approved.mapping }),
+		}, s.now)
+		if err != nil {
+			return err
+		}
+		reports = p.Access
+		next, err := resolvePatch(ctx, tx, org.ID, target, patch)
+		if err != nil {
 			return err
 		}
 		q := query.New(tx)
-		current, err := GetTarget(ctx, tx, org.ID, target.ID)
-		if err != nil {
-			return err
-		}
-		// Existence first, then passkey-verification.
-		if reports, err = write.Checkpoint(ctx, tx, req.Principal, org.ID); err != nil {
-			return err
-		}
-		if current.Version != patch.ExpectedVersion || current.ConnectionID != target.ConnectionID {
-			return targetConflict()
-		}
-		connectionID := current.ConnectionID
-		if patch.ConnectionID != nil {
-			connectionID = *patch.ConnectionID
-		}
-		c, err := usableConnection(ctx, tx, org.ID, connectionID)
-		if err != nil {
-			return err
-		}
-		if patch.ConnectionID != nil {
-			old, err := q.AnyConnection(ctx, query.AnyConnectionParams{ID: current.ConnectionID, OrganizationID: org.ID})
-			if err == nil && old.Platform != c.Platform {
-				return invalid("A Sync Target cannot be re-pointed across platform types")
-			}
-		}
-		adapter, err := vsync.GetAdapter(c.Platform)
-		if err != nil {
-			return validation(err)
-		}
-		raw := patch.Destination
-		if patch.HasDestination {
-			raw = KeepOmittedOptions(c.Platform, current.Destination, raw)
-		} else if raw, err = StoredDestination(current.Destination); err != nil {
-			return err
-		}
-		dest, err := adapter.CanonicalizeDestination(SyncObject(raw))
-		if err != nil {
-			return validation(err)
-		}
-		canonical := vsync.CanonicalDestinationIdentity(adapter.Platform(), c.BaseIdentity, dest.Key)
-		changed := canonical != current.CanonicalDestination
-		if changed {
-			if err := claim(ctx, tx, canonical, current.ID); err != nil {
-				return err
-			}
-		}
-		// A stored mapping this server cannot read is repaired by a patch
-		// that gives a whole mapping: the previous one is then unknown, and
-		// the new one counts as widening (the caller ran the disclosure
-		// gate for it).
-		prev, err := ParseMapping(current.Mapping)
-		prevUnknown := false
-		if err != nil {
-			if patch.Mapping == nil || !errors.Is(err, ErrStoredMapping) {
-				return err
-			}
-			prevUnknown = true
-		}
-		mapping := prev
-		if patch.Mapping != nil {
-			mapping = *patch.Mapping
-		}
-		removeOrphans, redeploy := current.RemoveOrphans, current.Redeploy
-		if patch.RemoveOrphans != nil {
-			removeOrphans = *patch.RemoveOrphans
-		}
-		if patch.Redeploy != nil {
-			redeploy = *patch.Redeploy
-		}
+		current, c, adapter, dest, changed := next.current, next.conn, next.adapter, next.dest, next.changed
 		var flag int64
 		if changed {
 			flag = 1
 		}
 		at := s.now().UnixMicro()
 		if err := q.UpdateTarget(ctx, query.UpdateTargetParams{
-			ConnectionID: c.ID, Destination: string(jsvalue.Stringify(jsvalue.Jsonb(fieldsJS(dest.Fields)))), Canonical: canonical,
-			Mapping: mapping.stored(), RemoveOrphans: removeOrphans, Redeploy: redeploy, At: sql.NullInt64{Int64: at, Valid: true},
+			ConnectionID: c.ID, Destination: string(jsvalue.Stringify(jsvalue.Jsonb(fieldsJS(dest.Fields)))), Canonical: next.canonical,
+			Mapping: next.mapping.stored(), RemoveOrphans: next.removeOrphans, Redeploy: next.redeploy, At: sql.NullInt64{Int64: at, Valid: true},
 			Changed: flag, ID: current.ID,
 		}); err != nil {
 			return err
@@ -711,7 +805,7 @@ func (s *Service) UpdateTarget(ctx context.Context, req Request, org authz.Organ
 			}
 		}
 		var changes []string
-		if c.ID != target.ConnectionID {
+		if next.repointed {
 			changes = append(changes, "repointed")
 		}
 		if changed {
@@ -720,16 +814,21 @@ func (s *Service) UpdateTarget(ctx context.Context, req Request, org authz.Organ
 		if err := indexIntegration(ctx, tx, org.ID, actor, "target", current.ID, changes, at); err != nil {
 			return err
 		}
+		if next.moves() {
+			if err := p.Count(ctx, tx); err != nil {
+				return err
+			}
+		}
 		action := "config.sync.manage"
 		md := jsvalue.Object{
 			{Key: "destination", Value: string(adapter.Platform()) + ":" + dest.Key}, {Key: "destinationChanged", Value: changed},
-			{Key: "connectionRepointed", Value: c.ID != target.ConnectionID}, {Key: "mapping", Value: mapping.summary()},
-			{Key: "widened", Value: prevUnknown || MappingWidens(prev, mapping)},
+			{Key: "connectionRepointed", Value: next.repointed}, {Key: "mapping", Value: next.mapping.summary()},
+			{Key: "widened", Value: next.prevUnknown || MappingWidens(next.prev, next.mapping)},
 		}
 		e := audit.Event{
 			Type: "sync.target_updated", Decision: audit.Info, ActorIdentityID: &actor, OrganizationID: &org.ID, Action: &action,
 			Resource: jsvalue.Object{{Key: "targetId", Value: current.ID}, {Key: "environmentId", Value: current.EnvironmentID}, {Key: "connectionId", Value: c.ID}},
-			Metadata: append(md, optionsMetadata(dest.Fields)...),
+			Metadata: append(append(md, optionsMetadata(dest.Fields)...), approvalMetadata(p.Approval)...),
 		}
 		if decisions != nil {
 			e.Authz = decisions

@@ -9,7 +9,8 @@ package db
 // It is the released schema itself: that is at or above its own
 // compatibility (schemas 14 to 17, moving an app in and notification
 // URLs, are compatible from 13, the marker; schema 18, remote renewal,
-// schema 19, organization Root KEK indexes, and schema 20, remote
-// renewal's ML-DSA-65 keys, are compatible from 18), and
+// schema 19, organization Root KEK indexes, schema 20, remote renewal's
+// ML-DSA-65 keys, and schema 21, approvals for Sync Targets, are
+// compatible from 18), and
 // compatibility never goes down from one step to the next.
 const CompatibleFrom = releaseVersion

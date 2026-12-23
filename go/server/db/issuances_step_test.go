@@ -69,16 +69,21 @@ const (
 	// v19Marker starts schema version 20's section (remote renewal's
 	// ML-DSA-65 keys): schema 19 is everything before it.
 	v19Marker = "\n-- Remote renewal ML-DSA-65 keys: Go only, schema version 20"
+	// v20Marker is no section of its own: schema version 21 widened
+	// approval_intents' operation CHECK in place (approvals for Sync
+	// Targets), so schema 20 is all of schema.sql with that CHECK as it was.
+	v20Marker = "\x00v20"
 )
 
 // The operation CHECK's end before schema version 8, from it, from schema
-// version 15 and from 16; the close_reason CHECK's list before schema
+// version 15, from 16 and from 21; the close_reason CHECK's list before schema
 // version 16 and from it.
 const (
 	approvalOpsV7  = "'audit_export.change', 'audit_export.remove')),"
 	approvalOpsV8  = "'audit_export.change', 'audit_export.remove', 'installation.upgrade')),"
 	approvalOpsV15 = "'audit_export.change', 'audit_export.remove', 'installation.upgrade', 'sync.import_allowance.create')),"
 	approvalOpsV16 = "'audit_export.change', 'audit_export.remove', 'installation.upgrade', 'sync.import_allowance.create', 'sync.move.handover')),"
+	approvalOpsV21 = "'audit_export.change', 'audit_export.remove', 'installation.upgrade', 'sync.import_allowance.create', 'sync.move.handover', 'sync.target.create', 'sync.target.repoint')),"
 	closeV15       = "close_reason IN ('cancelled', 'reset', 'organization-deleted', 'frozen'))"
 	closeV16       = "close_reason IN ('cancelled', 'reset', 'organization-deleted', 'frozen', 'invalidated'))"
 )
@@ -98,11 +103,15 @@ func schemaBefore(t *testing.T, marker string) string {
 	if marker == v12Marker {
 		marker = v13Marker
 	}
-	if !strings.Contains(schemaSQL, approvalOpsV16) || !strings.Contains(schemaSQL, closeV16) {
-		t.Fatal("schema.sql has no sync.move.handover in approval_intents' operation CHECK, or no invalidated in its close_reason CHECK")
+	if !strings.Contains(schemaSQL, approvalOpsV21) || !strings.Contains(schemaSQL, closeV16) {
+		t.Fatal("schema.sql has no sync.target.repoint in approval_intents' operation CHECK, or no invalidated in its close_reason CHECK")
 	}
 	if n := strings.Count(schemaSQL, rolesV11); n != 4 {
 		t.Fatalf("schema.sql has %d role CHECKs with viewer; want 4", n)
+	}
+	schemaV20 := strings.Replace(schemaSQL, approvalOpsV21, approvalOpsV16, 1)
+	if marker == v20Marker {
+		return schemaV20
 	}
 	if marker == v15Marker {
 		s := strings.Replace(schemaBefore(t, v16Marker), approvalOpsV16, approvalOpsV15, 1)
@@ -115,11 +124,11 @@ func schemaBefore(t *testing.T, marker string) string {
 	case v10Marker:
 		cut = v11Marker
 	}
-	i := strings.Index(schemaSQL, cut)
+	i := strings.Index(schemaV20, cut)
 	if i < 0 {
 		t.Fatalf("schema.sql has no section %q", cut)
 	}
-	s := schemaSQL[:i] + "\n"
+	s := schemaV20[:i] + "\n"
 	if marker == v16Marker || marker == v17Marker || marker == v18Marker || marker == v19Marker {
 		return s
 	}
@@ -214,7 +223,7 @@ func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 // adds is a step of its own, never more of that one.
 func TestEveryEarlierVersionUpgrades(t *testing.T) {
 	ctx := context.Background()
-	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker, v13Marker, v14Marker, v15Marker, v16Marker, v17Marker, v18Marker, v19Marker}
+	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker, v13Marker, v14Marker, v15Marker, v16Marker, v17Marker, v18Marker, v19Marker, v20Marker}
 	if len(markers) != SchemaVersion-1 {
 		t.Fatalf("%d markers for schema version %d", len(markers), SchemaVersion)
 	}

@@ -401,14 +401,22 @@ varlatch integrations include <id> OLD_TOKEN
 ```
 
 **There is no command to create an integration, or to change its
-repository, application, deployment, or connection.** Do that in the
-dashboard. Whoever points an integration at a repository or application
+repository, application, deployment, or connection.** Create one in the
+dashboard; to point one elsewhere, revoke it and create a new one. Whoever points an integration at a repository or application
 they control receives every Secret of the environment, and a confirmation
 option would not stop a coding agent from doing it. The CLI leaves it out so
-that no agent does it by following the CLI's help. This is not a server
-restriction: the API accepts it from any credential that holds
-`config.sync.manage` and may read the values, including the CLI's own. Give
-that right only to people and machines you trust with every value.
+that no agent does it by following the CLI's help.
+
+That alone does not stop a program that calls the API with your sign-in: by
+default the server accepts it from any credential that holds
+`config.sync.manage` and may read the values, including the CLI's own. To
+close that, enforce
+[admin step-up](security-controls.md#admin-step-up): creating an
+integration, or moving one to another repository, application or connection,
+then needs your approval with a passkey, wherever the request comes from, and
+a machine credential is refused. The control covers other administrative
+changes too, so look at its report first. Without it, give
+`config.sync.manage` only to people and machines you trust with every value.
 
 ### `list`
 

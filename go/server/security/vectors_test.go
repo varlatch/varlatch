@@ -120,18 +120,20 @@ func TestApprovalVectors(t *testing.T) {
 	// The operation catalogues. The Go catalogue also holds the operations
 	// only varlatchd asks approvals for, which the TypeScript one never had;
 	// they stay in it.
-	goOnly := []string{"sync.import_allowance.create", "sync.move.handover"}
+	goOnly := []string{"sync.import_allowance.create", "sync.move.handover", "sync.target.create", "sync.target.repoint"}
+	withoutGoOnly := func(ops []string) []string {
+		return slices.DeleteFunc(slices.Clone(ops), func(op string) bool { return slices.Contains(goOnly, op) })
+	}
 	for _, op := range goOnly {
 		if !slices.Contains(auth.ApprovalOperations, op) {
 			t.Errorf("the Go-only approval operation %s is not in the catalogue", op)
 		}
 	}
-	shared := slices.DeleteFunc(slices.Clone(auth.ApprovalOperations), func(op string) bool { return slices.Contains(goOnly, op) })
-	if g, w := strings.Join(shared, ","), strings.Join(strs(v, "operations"), ","); g != w {
+	if g, w := strings.Join(withoutGoOnly(auth.ApprovalOperations), ","), strings.Join(strs(v, "operations"), ","); g != w {
 		t.Errorf("approval operations\n  %s\n want %s", g, w)
 	}
 	for _, m := range get(v, "controlOperations").(jsvalue.Object) {
-		if g, w := strings.Join(auth.ControlApprovalOperations[m.Key], ","), strings.Join(strs(get(v, "controlOperations"), m.Key), ","); g != w {
+		if g, w := strings.Join(withoutGoOnly(auth.ControlApprovalOperations[m.Key]), ","), strings.Join(strs(get(v, "controlOperations"), m.Key), ","); g != w {
 			t.Errorf("%s's operations\n  %s\n want %s", m.Key, g, w)
 		}
 	}

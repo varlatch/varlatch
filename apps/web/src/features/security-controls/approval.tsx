@@ -57,6 +57,16 @@ const FIELD_LABELS: Record<string, string> = {
   owner: "Owner",
   appId: "GitHub App id",
   privateKey: "Private key",
+  // Where an integration pushes (admin-step-up).
+  destination: "Destination",
+  mapping: "Values pushed",
+  removeOrphans: "Remove names no longer pushed",
+  redeploy: "Redeploy after a push",
+  buildTime: "Available at build time",
+  deployAction: "Deploy action",
+  platformExpands: "Resolved by Coolify",
+  runtimeOnly: "Runtime only",
+  buildOnly: "Build only",
   // Import allowances: moving an app in.
   connection: "Connection",
   application: "Application",
