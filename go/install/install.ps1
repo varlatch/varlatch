@@ -180,13 +180,17 @@
         using System;
         using System.Runtime.InteropServices;
         using System.Text;
+        using System.Threading;
         public static class VarlatchInstallConsole {
           [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
           [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
           [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
           delegate bool Handler(uint signal);
           [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(Handler handler, bool add);
-          static readonly Handler ignoreCtrlC = signal => signal == 0;
+          [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int which);
+          [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool ReadConsole(IntPtr input, [Out] char[] text, int size, out int read, IntPtr control);
+          static readonly ManualResetEvent ctrlC = new ManualResetEvent(false);
+          static readonly Handler ignoreCtrlC = signal => { if (signal != 0) return false; ctrlC.Set(); return true; };
           public static bool Shows() {
             IntPtr window = GetConsoleWindow();
             if (window == IntPtr.Zero) return false;
@@ -196,6 +200,18 @@
             return name.ToString() == "PseudoConsoleWindow";
           }
           public static void KeepRunning(bool on) { SetConsoleCtrlHandler(ignoreCtrlC, on); }
+          // The line typed, or null for Ctrl-C and for the input's end. In
+          // .NET Framework, Console.ReadLine goes on waiting after Ctrl-C.
+          // The read can end before the handler has run: it is waited for,
+          // so that KeepRunning(false) does not leave Ctrl-C to PowerShell.
+          public static string ReadLine() {
+            char[] line = new char[1024];
+            int read;
+            ctrlC.Reset();
+            if (ReadConsole(GetStdHandle(-10), line, line.Length, out read, IntPtr.Zero) && Array.IndexOf(line, '\n', 0, read) >= 0) return new string(line, 0, read);
+            ctrlC.WaitOne(2000);
+            return null;
+          }
         }
 '@
       return [VarlatchInstallConsole]::Shows()
@@ -226,21 +242,20 @@
   # The first sign-in, right after the first install: to the installation
   # that serves this script, or to the address typed (Enter skips). Returns
   # the server it did not sign in to, or nothing when it did: the CLI is
-  # installed all the same. [Console]::ReadLine gives $null for Ctrl-C and
-  # for the input's end. The questions are written to the console itself: a
+  # installed all the same. The questions are written to the console itself: a
   # *> in the caller's PowerShell would take them from Write-Host.
   function Invoke-FirstLogin([string]$Program, [string]$Server) {
     [VarlatchInstallConsole]::KeepRunning($true)
     try {
       if ($Origin) {
         [Console]::Write("Sign in to $Origin now? [Y/n] ")
-        $Answer = [Console]::ReadLine()
+        $Answer = [VarlatchInstallConsole]::ReadLine()
         if ($null -eq $Answer) { Write-Host '' }
         if ($null -eq $Answer -or $Answer.Trim() -match '^n') { return $Server }
       } else {
         while ($true) {
           [Console]::Write("Your Varlatch server's address, to sign in now (Enter to skip): ")
-          $Answer = [Console]::ReadLine()
+          $Answer = [VarlatchInstallConsole]::ReadLine()
           if ($null -eq $Answer) { Write-Host '' }
           if ([string]::IsNullOrWhiteSpace($Answer)) { return $Server }
           $Address = Get-Address $Answer
