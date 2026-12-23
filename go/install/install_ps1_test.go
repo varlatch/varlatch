@@ -850,8 +850,9 @@ func TestPS1EndToEnd(t *testing.T) {
 				}{
 					"an address": {answers: []typed{{addressAsked, "vault\r"}, {"That does not work", ""}, {addressAsked, "http://vault.example.com\r"}, {addressAsked, " Vault.example.com/ \r"}, {"stub: logged in", ""}},
 						logins: typedLogin},
-					"an empty answer":           {answers: []typed{{addressAsked, "\r"}}, next: nextUnknown},
-					"Ctrl-C at the question":    {answers: []typed{{addressAsked, "\x03"}}, next: nextUnknown},
+					"an empty answer": {answers: []typed{{addressAsked, "\r"}}, next: nextUnknown},
+					// The letter shows once the script reads.
+					"Ctrl-C at the question":    {answers: []typed{{addressAsked, "v"}, {"v", "\x03"}}, next: nextUnknown},
 					"a sign-in that fails":      {answers: []typed{{addressAsked, "vault.example.com\r"}}, env: []string{"STUB_LOGIN=fail"}, logins: typedLogin, next: nextTyped},
 					"Ctrl-C during the sign-in": {answers: []typed{{addressAsked, "vault.example.com\r"}, {"stub: waiting", "\x03"}}, env: []string{"STUB_LOGIN=wait"}, logins: typedLogin, next: nextTyped},
 					"--no-login":                {args: []string{"--no-login"}, next: nextUnknown},

@@ -199,16 +199,21 @@
             GetClassName(window, name, name.Capacity);
             return name.ToString() == "PseudoConsoleWindow";
           }
-          public static void KeepRunning(bool on) { SetConsoleCtrlHandler(ignoreCtrlC, on); }
-          // The line typed, or null for Ctrl-C and for the input's end. In
-          // .NET Framework, Console.ReadLine goes on waiting after Ctrl-C.
-          // The read can end before the handler has run: it is waited for,
-          // so that KeepRunning(false) does not leave Ctrl-C to PowerShell.
-          public static string ReadLine() {
+          public static void KeepRunning(bool on) { ctrlC.Reset(); SetConsoleCtrlHandler(ignoreCtrlC, on); }
+          // The line typed at the question, or null for Ctrl-C and for the
+          // input's end (Ctrl-Z). Ctrl-C ends a read that is running: one
+          // that came before it is looked for first. The read can end before
+          // the handler has run: it is waited for, so that KeepRunning(false)
+          // does not leave Ctrl-C to PowerShell. The question goes to the
+          // console itself: a *> in the caller's PowerShell would take it
+          // from Write-Host.
+          public static string Ask(string question) {
             char[] line = new char[1024];
-            int read;
-            ctrlC.Reset();
-            if (ReadConsole(GetStdHandle(-10), line, line.Length, out read, IntPtr.Zero) && Array.IndexOf(line, '\n', 0, read) >= 0) return new string(line, 0, read);
+            int read = 0;
+            IntPtr input = GetStdHandle(-10);
+            Console.Write(question);
+            if (!ctrlC.WaitOne(0) && ReadConsole(input, line, line.Length, out read, IntPtr.Zero) && Array.IndexOf(line, '\n', 0, read) >= 0)
+              return line[0] == '\x1a' ? null : new string(line, 0, read);
             ctrlC.WaitOne(2000);
             return null;
           }
@@ -242,20 +247,17 @@
   # The first sign-in, right after the first install: to the installation
   # that serves this script, or to the address typed (Enter skips). Returns
   # the server it did not sign in to, or nothing when it did: the CLI is
-  # installed all the same. The questions are written to the console itself: a
-  # *> in the caller's PowerShell would take them from Write-Host.
+  # installed all the same.
   function Invoke-FirstLogin([string]$Program, [string]$Server) {
     [VarlatchInstallConsole]::KeepRunning($true)
     try {
       if ($Origin) {
-        [Console]::Write("Sign in to $Origin now? [Y/n] ")
-        $Answer = [VarlatchInstallConsole]::ReadLine()
+        $Answer = [VarlatchInstallConsole]::Ask("Sign in to $Origin now? [Y/n] ")
         if ($null -eq $Answer) { Write-Host '' }
         if ($null -eq $Answer -or $Answer.Trim() -match '^n') { return $Server }
       } else {
         while ($true) {
-          [Console]::Write("Your Varlatch server's address, to sign in now (Enter to skip): ")
-          $Answer = [VarlatchInstallConsole]::ReadLine()
+          $Answer = [VarlatchInstallConsole]::Ask("Your Varlatch server's address, to sign in now (Enter to skip): ")
           if ($null -eq $Answer) { Write-Host '' }
           if ([string]::IsNullOrWhiteSpace($Answer)) { return $Server }
           $Address = Get-Address $Answer
