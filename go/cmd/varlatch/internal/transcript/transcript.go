@@ -275,7 +275,7 @@ func Replay(c Case, start Command, differences map[string]Difference) (Outcome, 
 		return Outcome{}, nil, err
 	}
 	defer os.RemoveAll(dir)
-	srv, err := newServer(c.Server, dir)
+	srv, err := newServer(c.Server, dir, slices.Contains(c.Differences, SyncCheckExclusions))
 	if err != nil {
 		return Outcome{}, nil, err
 	}
@@ -1046,7 +1046,17 @@ type server struct {
 	got    []Request
 }
 
-func newServer(script []Exchange, dir string) (*server, error) {
+// SyncCheckExclusions is the accepted difference of `sync check`
+// (go/README.md): the Go CLI also asks what the caller may do in the
+// project, to learn an integration's exclusions, which the TypeScript CLI
+// never did. The replay's server answers that one question as a server that
+// does not know it (404), outside the script and the recorded requests; the
+// CLI then goes on as the TypeScript CLI does.
+const SyncCheckExclusions = "sync-check-exclusions"
+
+var permissionsPath = regexp.MustCompile(`^/v1/organizations/[^/]+/projects/[^/]+/permissions$`)
+
+func newServer(script []Exchange, dir string, noPermissions bool) (*server, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -1054,6 +1064,12 @@ func newServer(script []Exchange, dir string) (*server, error) {
 	s := &server{ln: ln, origin: "http://" + ln.Addr().String(), script: slices.Clone(script)}
 	escapedDir, _ := json.Marshal(dir)
 	s.srv = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if noPermissions && r.Method == "GET" && permissionsPath.MatchString(r.URL.Path) {
+			w.Header().Set("content-type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error":{"code":"RESOURCE_NOT_FOUND","message":"Not found"}}`)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		headers := map[string]string{}
 		for _, name := range RecordedHeaders {

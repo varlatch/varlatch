@@ -17,6 +17,8 @@ accident-proofs CLI commands so Secret values stay out of that context.
 | `varlatch run` | Automatically masks delivered and inherited Secrets in stdout/stderr (even on a TTY); refuses to start if a Secret is under 8 bytes (unmaskable); refuses `--no-redact` and `--allow-unmasked`. |
 | `values set` / `rotate` | Refuses Secret values on the command line and never prompts; replacing an existing value requires `--replace <ITEM>`. |
 | `values delete` | Requires `--confirm <ITEM>`. |
+| `integrations revoke` | Requires `--confirm <id>`. |
+| `integrations exclude` / `include` | Requires `--confirm <NAME>` for each item. |
 | `member remove` / `leave` | Requires `--confirm <member\|org>`. |
 | `project delete` / `org delete` | Requires `--confirm <slug>`. |
 | `login` | Starts non-blocking device sign-in (`--start` / `--wait`) instead of hanging on a browser. |
@@ -221,6 +223,30 @@ varlatch --assisted values delete <ITEM> [-e <environment>] --confirm <ITEM>
   mode a deletion needs no `--confirm`, as before.
 - The MCP server's `varlatch_delete_value` tool has the same rule: see
   [MCP](mcp.md).
+
+## `varlatch integrations`
+
+`varlatch --assisted integrations list` needs no confirmation: it reads
+names, never a value. The commands that change an
+[integration](integrations.md#from-the-terminal-varlatch-integrations) exit
+78 and change nothing until each thing they change is named:
+
+```
+varlatch --assisted integrations revoke <id> --confirm <id>
+varlatch --assisted integrations exclude <id> OLD_TOKEN --confirm OLD_TOKEN
+varlatch --assisted integrations include <id> 'LEGACY_*' --confirm LEGACY_A --confirm LEGACY_B
+```
+
+- The refusal says what the integration pushes and where, so that you
+  approve that and not an id.
+- `include` sends Secrets to a platform again, so it needs your approval for
+  each item. For a prefix, `--confirm` names every stored item it sends, not
+  the prefix; the refusal lists them.
+- `--confirm` that names anything else exits 64.
+- No command creates an integration or changes where one points: that is
+  done in the dashboard, on purpose.
+
+`--confirm` records the intent. It does not prove that a person approved it.
 
 ## `member remove` and `member leave`
 

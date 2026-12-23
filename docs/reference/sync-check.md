@@ -35,6 +35,14 @@ unknown or misspelled option exits with status 64 and checks nothing.
   the platform key `DEST` (default: the same name). A name that is neither
   stored in the Environment nor in its Contract exits with status 64: a
   misspelled name must not pass as "absent".
+- An item that the environment's integration to this same destination
+  [excludes](integrations.md#exclude-and-include) is reported as `excluded`
+  and not compared; its value is not read. Seeing an integration needs
+  `config.sync.manage` on the project or environment, and, except for
+  Coolify, on the organization too, to know the account it pushes to.
+  Without it, the check compares the item like any other, and says so when
+  it finds drift: give it `--exclude` yourself.
+  With `--map`, exclusions are ignored, since you named the keys.
 - Without an active Contract (or without `contract.read`), the stored
   items, and the command says so; `extra-on-platform` is then not reported.
 - Coolify keeps a preview-deployment copy of every variable. Only the
@@ -53,10 +61,11 @@ unknown or misspelled option exits with status 64 and checks nothing.
 | `extra-on-platform` | On the platform, a Contract key Varlatch does not store |
 | `unreadable` | Not compared: the platform's values are write-only (`platform-write-only`, GitHub Actions secrets), the platform holds the key but withholds its value from this credential (`platform-withheld`: a Coolify token without Read sensitive, or a variable shown once), this identity may not read the value in Varlatch (`withheld`), or the platform cannot store the name or sets it itself (`invalid-name`) |
 | `absent` | Neither holds it; not drift |
+| `excluded` | The integration to this destination leaves the item out, whatever the platform holds; not drift |
 
 ## Exit status
 
-- **0**: every compared key matches.
+- **0**: every compared key matches (`absent` and `excluded` keys do not count).
 - **1**: drift: at least one key differs, is missing on the platform, or is
   extra on it. Drift wins over keys that could not be compared.
 - **2**: not everything could be checked, and no drift was found: the
@@ -69,7 +78,7 @@ unknown or misspelled option exits with status 64 and checks nothing.
 
 `--json` prints one document: `result` (`match`, `drift`, `incomplete`, or
 `unchecked`), the platform, base, destination, and environment, `keySet`
-(`contract`, `stored`, or `map`), `counts` per status, `keys` (each with
+(`contract`, `stored`, or `map`), `counts` per status (`excluded` only when there is one), `keys` (each with
 `name`, `destination`, `status`, and for `unreadable` a `reason`),
 `usage`, and `exitCode`. It never holds a value.
 
@@ -84,8 +93,9 @@ same as `usage:` lines. Names and container names only.
 
 ## What it reads and discloses
 
-1. The Environment's metadata and non-sensitive values, and the active
-   Contract. No Secret yet.
+1. The Environment's metadata and non-sensitive values, the active
+   Contract, your permissions in the project, and, when they allow it, the
+   integrations of the Environment. No Secret yet.
 2. The platform's values, with the credential from `--token-env`, through
    the same adapter `sync push` uses (https only, no redirects followed, the
    host pinned). If the platform cannot be read, the command stops here:
