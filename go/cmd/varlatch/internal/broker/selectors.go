@@ -3,6 +3,7 @@
 package broker
 
 import (
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -166,4 +167,64 @@ func SameTargets(a, b map[string][]string) bool {
 		return out
 	}
 	return slices.EqualFunc(canonical(a), canonical(b), slices.Equal[[]string])
+}
+
+// SameDestinations is whether varlatchd recorded the destinations that were
+// asked for with --allow-host and no others, whatever the order. recorded is
+// in the canonical form varlatchd answers with; one asked for that has no
+// such form is never the same.
+func SameDestinations(asked, recorded []string) bool {
+	want := map[string]bool{}
+	for _, raw := range asked {
+		selector, ok := canonicalSelector(raw)
+		if !ok {
+			return false
+		}
+		want[selector] = true
+	}
+	got := map[string]bool{}
+	for _, selector := range recorded {
+		got[selector] = true
+	}
+	return maps.Equal(want, got)
+}
+
+// canonicalSelector is a destination as given to --allow-host (host,
+// *.suffix or [v6], with or without a port) in the form varlatchd records
+// it in: the host in lower-case ASCII without a trailing dot, and always a
+// port, 443 when none was given.
+func canonicalSelector(raw string) (string, bool) {
+	text := whatwg.Trim(raw)
+	host, port := text, "443"
+	// A colon inside an IPv6 literal's brackets starts no port.
+	if colon := strings.LastIndexByte(text, ':'); colon > strings.LastIndexByte(text, ']') {
+		host, port = text[:colon], text[colon+1:]
+	}
+	number, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || number == 0 || len(port) > 5 {
+		return "", false
+	}
+	suffix := ":" + strconv.FormatUint(number, 10)
+
+	if v6, ok := strings.CutPrefix(host, "["); ok {
+		v6, ok = strings.CutSuffix(v6, "]")
+		return "[" + whatwg.ToLower(v6) + "]" + suffix, ok && whatwg.IsIP(v6) == 6
+	}
+	prefix := ""
+	if name, ok := strings.CutPrefix(host, "*."); ok {
+		if isIP(name) {
+			return "", false
+		}
+		prefix, host = "*.", name
+	}
+	host = strings.TrimSuffix(whatwg.ToLower(whatwg.Trim(host)), ".")
+	// DomainToASCII would read past a blank and stop at a path.
+	if strings.ContainsAny(host, `*/\?#`) || strings.ContainsFunc(host, whatwg.IsJSSpace) {
+		return "", false
+	}
+	ascii := whatwg.DomainToASCII(host)
+	if ascii == "" || strings.Contains(ascii, "%") || slices.Contains(strings.Split(ascii, "."), "") {
+		return "", false
+	}
+	return prefix + ascii + suffix, true
 }

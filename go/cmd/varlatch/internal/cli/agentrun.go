@@ -601,8 +601,8 @@ func sameTargetsJSON(answer any, want []targets.Item) bool {
 }
 
 // issueWithTargets is issueWithTargets: issue, and refuse unless varlatchd
-// recorded exactly the targets requested.
-func issueWithTargets(brokerAPI *apiclient.Client, ctx *clientctx.Context, items []string, body jsjson.Object, requested map[string][]string) (*issuedCapability, error) {
+// recorded exactly the targets and the destinations requested.
+func issueWithTargets(brokerAPI *apiclient.Client, ctx *clientctx.Context, items []string, body jsjson.Object, requested map[string][]string, allowHosts []string) (*issuedCapability, error) {
 	answer, err := brokerAPI.IssueCapability(context.Background(), ctx.Organization, ctx.Project, environmentOf(ctx), body)
 	if err != nil {
 		return nil, err
@@ -640,6 +640,13 @@ func issueWithTargets(brokerAPI *apiclient.Client, ctx *clientctx.Context, items
 			return nil, err
 		}
 		return nil, errors.New("varlatch: the server recorded different substitution targets than this run requested. Nothing was started.")
+	}
+	// The Broker sends Secrets to the destinations of the answer.
+	if !broker.SameDestinations(allowHosts, cap.destinations) {
+		if err := revokeQuietly(brokerAPI, ctx, cap.id); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("varlatch: the server recorded different destinations than this run requested. Nothing was started.")
 	}
 	return cap, nil
 }
@@ -732,7 +739,7 @@ func (r *Run) runAgentSafe(ctx *clientctx.Context, api *lazyClient, opts agentRu
 		{Key: "ttlSeconds", Value: agentTTL(opts.ttlSeconds)},
 		{Key: "runId", Value: runID},
 	}
-	cap, err := issueWithTargets(brokerAPI, ctx, secretItems, body, requested)
+	cap, err := issueWithTargets(brokerAPI, ctx, secretItems, body, requested, opts.allowHosts)
 	if err != nil {
 		return err
 	}
@@ -915,7 +922,7 @@ func (r *Run) runAgentSafeStrict(ctx *clientctx.Context, api *lazyClient, opts a
 			{Key: "runId", Value: runID},
 			{Key: "precondition", Value: precondition},
 		}
-		cap, err := issueWithTargets(brokerAPI, ctx, preliminary.mediated, body, requested)
+		cap, err := issueWithTargets(brokerAPI, ctx, preliminary.mediated, body, requested, opts.allowHosts)
 		if err != nil {
 			var apiErr *apiclient.APIError
 			if errors.As(err, &apiErr) && apiErr.CodeIs("STATE_CHANGED") {
