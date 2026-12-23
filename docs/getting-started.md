@@ -20,11 +20,10 @@ curl -fsSLo install.sh https://varlatch.com/install.sh && sudo sh install.sh --s
 ## 2. Join a team (you received an invitation link)
 
 Open your invite link to create a passkey. Then install the CLI on Linux or
-macOS, which asks for your server's address and signs you in, and run your app:
+macOS, which asks for your server's address and signs you in:
 
 ```sh
 curl -fsSLo install.sh https://varlatch.com/install.sh && sh install.sh
-varlatch run -- npm run dev
 ```
 
 On Windows, install it in PowerShell:
@@ -34,7 +33,11 @@ irm https://varlatch.com/install.ps1 -OutFile install.ps1; if ($?) { powershell 
 ```
 
 If it did not ask (release 0.65.0 and earlier), sign in with
-`varlatch login --server <your server's address>`.
+`varlatch login --server <your server's address>`. Then run your app:
+
+```sh
+varlatch run -- npm run dev
+```
 
 - **Full 3-step guide:** [Join a team](join-a-team.md)
 

@@ -318,6 +318,10 @@ func Run(ctx context.Context, o Options) error {
 				err = r.doctor(ctx)
 			}
 		}
+		if errors.Is(err, ErrDoctor) && r.backupsStayHere() {
+			// Setup is done all the same.
+			return errors.Join(o.Say(HostBackupsOnly), err)
+		}
 		if err != nil {
 			return err
 		}

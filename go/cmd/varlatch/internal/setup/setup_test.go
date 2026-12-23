@@ -1446,12 +1446,15 @@ func TestFirstBackup(t *testing.T) {
 // doctor again only.
 func TestDoctorStep(t *testing.T) {
 	skipOffUnix(t)
-	h, out := newFakeHost(t), t.TempDir()
-	o := options(h, &recorder{}, out)
+	h, said, out := newFakeHost(t), &recorder{}, t.TempDir()
+	o := options(h, said, out)
 	runs, ok := 0, false
 	o.Doctor = func(context.Context) (bool, error) { runs++; return ok, nil }
 	if err := Run(context.Background(), o); !errors.Is(err, ErrDoctor) {
 		t.Fatalf("a failing doctor: %v", err)
+	}
+	if said.lines[len(said.lines)-1] != HostBackupsOnly {
+		t.Errorf("a failing doctor hides that backups stay on this host: %q", said.lines)
 	}
 	ok = true
 	calls := len(h.adminCalls)
