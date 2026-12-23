@@ -14,7 +14,7 @@ At a glance:
 | Control | With `enforce` | `report` counts | The way back |
 | --- | --- | --- | --- |
 | [`requirement-protection`](#requirement-protection) | Editing or removing a Tailnet Requirement needs the approval of the person asking; a machine credential is refused. | each edit or removal | [reset](#the-way-back-the-host-operators-reset) `--control requirement-protection` |
-| [`admin-step-up`](#admin-step-up) | Each of [40 administrative operations](#what-report-mode-counts) needs the approval of the person asking; a machine credential is refused. | each such operation | reset `--control admin-step-up` |
+| [`admin-step-up`](#admin-step-up) | Each of [42 administrative operations](#what-report-mode-counts) needs the approval of the person asking; a machine credential is refused. | each such operation | reset `--control admin-step-up` |
 | [`passkey-verification`](#passkey-verification) | A person's request to the organization is refused unless their sign-in was made with a trusted passkey that verified them. | each such request, per person and reason | `admin reenroll`, or reset `--control passkey-verification` |
 | [`credential-lifetime`](#credential-lifetime) | Machine credentials get a default lifetime and none above a maximum. | would-default and would-refuse | reset `--control credential-lifetime` |
 
@@ -336,7 +336,9 @@ Per control:
   else; leaving an organization yourself is not counted);
 - integrations: `webhook.create`, `webhook.update`, `webhook.delete`;
   `connection.create`, `connection.replace_credential`,
-  `connection.delete`; `github_app.register`, `github_app.import`,
+  `connection.delete`; `sync.target.create` (a new integration) and
+  `sync.target.repoint` (one moved to another repository, application or
+  connection); `github_app.register`, `github_app.import`,
   `github_app.replace_key`, `github_app.remove`;
 - deletion: `project.delete`, `organization.delete` (scheduling it);
 - export: `secret.export`, the dashboard's `.env` download (a disclosure
@@ -898,7 +900,7 @@ stops.
 
 ### What it guarantees
 
-With `admin-step-up` at `enforce`, each of the 40 operations below:
+With `admin-step-up` at `enforce`, each of the 42 operations below:
 
 - **needs the approval of the person asking**, with a trusted passkey that
   verifies them (PIN, fingerprint or face), for exactly that request:
@@ -931,7 +933,7 @@ passkey](#removing-a-passkey)).
 Report mode counts the same requests without refusing them.
 
 <details>
-<summary>Full list of all 40 operations covered by <code>admin-step-up</code> and what each approval binds to</summary>
+<summary>Full list of all 42 operations covered by <code>admin-step-up</code> and what each approval binds to</summary>
 
 These operations, and what an approval for each covers. Machine
 identities:
@@ -1009,6 +1011,8 @@ Integrations: webhooks, connections and the GitHub App:
 | `connection.create` | A token connection: the platform, the base identity as Varlatch normalizes it, the name and the credential. A GitHub App connection: the App, the installation and the name. |
 | `connection.replace_credential` | The connection, the new credential and the version you edited. Every Sync Target on it must still pass its disclosure check, as before. |
 | `connection.delete` | The connection, at the version the server read: a connection whose credential was replaced since needs a new approval. During an incident freeze, revoking a connection is still allowed and still asks. |
+| `sync.target.create` | The environment, the connection, the destination with its options, which values it pushes, and whether it removes names and redeploys. Your right to manage the integration and to read what it pushes is checked again when the approval is used. Moving an existing app in creates its integration under an approval of its own, whatever this control is set to. |
+| `sync.target.repoint` | An edit that changes the repository (or its GitHub environment), the application, or the connection: the Sync Target as the edit leaves it, and the version you edited. Every other edit needs no approval: exclusions and the other values it pushes, the redeploy and removal options, a Coolify application's options. Pausing, resuming, pushing and revoking never ask. |
 | `github_app.register` | The registration and the App GitHub handed over: its id, slug, client id and owner. |
 | `github_app.import` | The App id and the private key. |
 | `github_app.replace_key` | The App, the new private key and the version you edited. |
@@ -1120,9 +1124,10 @@ counted while `requirement-protection` at `enforce` still asks for its own.
 - **It is not a second person.** The approval comes from the person who
   asked. Someone who has both their sign-in and one of their trusted
   passkeys can still make these changes.
-- **It covers these 40 operations, not every write.** Value writes and
-  rotations, creating projects and environments, Sync Targets (ADR-0031's
-  disclosure check still applies), Capabilities, invitations of members,
+- **It covers these 42 operations, not every write.** Value writes and
+  rotations, creating projects and environments, which values an existing
+  Sync Target pushes (ADR-0031's disclosure check still applies),
+  Capabilities, invitations of members,
   retiring and renaming machines, and revoking credentials never ask.
   Neither do value reads: `varlatch run`, Secret disclosures other than
   an export, Capability exercise, sync, OIDC exchange and a broker's
@@ -1152,7 +1157,7 @@ one, for example after losing every trusted passkey:
   approve as usual;
 - or they can turn the control off: `varlatch admin security reset --org
   <slug> --control admin-step-up`. This also closes the open approvals of
-  all 40 operations. It does not touch a pending GitHub App registration,
+  all 42 operations. It does not touch a pending GitHub App registration,
   which still ends after its hour.
 
 ## Removing a passkey
@@ -1215,7 +1220,7 @@ meet:
 - **While frozen**, editing or removing a Tailnet Requirement and issuing
   a machine credential are refused with `ORGANIZATION_FROZEN` before any
   approval is asked for or any lifetime is looked at. Of `admin-step-up`'s
-  40 operations, only the five that take authority away can be asked for
+  42 operations, only the five that take authority away can be asked for
   and made: removing an OIDC binding, revoking a Grant, demoting an admin,
   removing a member and revoking a connection. Adding a Requirement still
   works.
@@ -1233,7 +1238,7 @@ admin demoted them, for example), the request is refused with
 all; nothing changes, and the approval stays unused until
 it expires. What the audit log records:
 
-- **An operation a control protects** (any of `admin-step-up`'s 40, and
+- **An operation a control protects** (any of `admin-step-up`'s 42, and
   `requirement-protection`'s two): one `authorization.denied`, the same
   event an ordinary refusal records, written after the refused
   transaction rolled back. Only a request that used an approval gets this

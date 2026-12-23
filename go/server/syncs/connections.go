@@ -152,32 +152,48 @@ func (s *Service) Create(ctx context.Context, req Request, org authz.Organizatio
 // refusal.
 type Gate func(ctx context.Context, db query.DBTX, t Target) (any, error)
 
+// environmentResource is the environment as authorization reads it, and
+// which of its items are sensitive (every one the active Contract does not
+// say otherwise of). sql.ErrNoRows when it or its Project is gone.
+func environmentResource(ctx context.Context, db query.DBTX, organizationID, projectID, environmentID string) (authz.Resource, func(string) bool, error) {
+	scope, err := query.New(db).TargetScope(ctx, query.TargetScopeParams{ProjectID: projectID, EnvironmentID: environmentID})
+	if err != nil {
+		return authz.Resource{}, nil, err
+	}
+	active, err := contracts.Active(ctx, db, scope.ProjectID, scope.ActiveContractRevisionID)
+	if err != nil {
+		return authz.Resource{}, nil, err
+	}
+	sensitive := func(name string) bool {
+		if active != nil {
+			for _, it := range active.Items {
+				if it.Name == name {
+					return it.Sensitive
+				}
+			}
+		}
+		return true
+	}
+	root := scope.EnvironmentID
+	if scope.ParentEnvironmentID.Valid {
+		root = scope.ParentEnvironmentID.String
+	}
+	return authz.Resource{OrganizationID: organizationID, ProjectID: scope.ProjectID,
+		Environment: &authz.Environment{ID: scope.EnvironmentID, RootID: root, Tier: scope.Tier}}, sensitive, nil
+}
+
 // DisclosureGate is reauthorizationGate (http/app.ts): each Target's
 // write-time disclosure gate (ADR-0031 §2) for this requester, which
 // refuses the whole change with refusal when it fails. A Target whose
 // Project or Environment is gone passes with nothing recorded.
 func DisclosureGate(p *auth.Principal, organizationID, requestID, refusal string) Gate {
 	return func(ctx context.Context, db query.DBTX, t Target) (any, error) {
-		scope, err := query.New(db).TargetScope(ctx, query.TargetScopeParams{ProjectID: t.ProjectID, EnvironmentID: t.EnvironmentID})
+		resource, sensitive, err := environmentResource(ctx, db, organizationID, t.ProjectID, t.EnvironmentID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
 		if err != nil {
 			return nil, err
-		}
-		active, err := contracts.Active(ctx, db, scope.ProjectID, scope.ActiveContractRevisionID)
-		if err != nil {
-			return nil, err
-		}
-		sensitive := func(name string) bool {
-			if active != nil {
-				for _, it := range active.Items {
-					if it.Name == name {
-						return it.Sensitive
-					}
-				}
-			}
-			return true
 		}
 		// A stored mapping this server cannot read may disclose anything:
 		// it is gated as a wildcard, so the replacement goes ahead only for
@@ -191,12 +207,6 @@ func DisclosureGate(p *auth.Principal, organizationID, requestID, refusal string
 			return nil, err
 		}
 		actions := RequiredDisclosureActions(mapping, sensitive)
-		root := scope.EnvironmentID
-		if scope.ParentEnvironmentID.Valid {
-			root = scope.ParentEnvironmentID.String
-		}
-		resource := authz.Resource{OrganizationID: organizationID, ProjectID: scope.ProjectID,
-			Environment: &authz.Environment{ID: scope.EnvironmentID, RootID: root, Tier: scope.Tier}}
 		decisions := jsvalue.Object{}
 		for _, action := range actions {
 			d, err := authz.Decide(ctx, db, authzPrincipal(p), action, resource, authz.Options{RequestID: requestID})

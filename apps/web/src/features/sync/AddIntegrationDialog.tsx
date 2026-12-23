@@ -56,7 +56,7 @@ export function AddIntegrationDialog({
   project,
   envName,
   adapters,
-  connections,
+  connections: listed,
   connectionsUnchecked = false,
 }: {
   open: boolean;
@@ -77,12 +77,15 @@ export function AddIntegrationDialog({
   const { api } = useSession();
   const toast = useToast();
   const [step, setStep] = useState(0);
+  // A connection this dialog created: missing from a list read before it,
+  // not gone. It stays chosen when its integration was then not created
+  // (an approval not given), so trying again uses it.
+  const createdHere = useRef<PlatformConnection | null>(null);
+  const connections = createdHere.current && !listed.some((c) => c.id === createdHere.current?.id) ? [...listed, createdHere.current] : listed;
   const [connectionId, setConnectionId] = useState(connections.length === 0 && !connectionsUnchecked ? "__new" : "");
   // New connection chosen for the user (no connection was listed yet) and
   // not touched since: withdrawn if the list then turns out unchecked.
   const [autoNew, setAutoNew] = useState(connectionId === "__new");
-  // A connection this dialog created: missing from a list read before it, not gone.
-  const createdHere = useRef<string | null>(null);
   useEffect(() => {
     if (!connectionsUnchecked || !autoNew) return;
     setAutoNew(false);
@@ -287,7 +290,7 @@ export function AddIntegrationDialog({
   // shown, so the review cannot stand. Back to the connection step, which
   // says the connections could not be checked; the choice, the destination
   // picked for it and its access check go with it.
-  const chosenUnchecked = connectionsUnchecked && !isNew && connectionId !== "" && !selected && connectionId !== createdHere.current;
+  const chosenUnchecked = connectionsUnchecked && !isNew && connectionId !== "" && !selected;
   useEffect(() => {
     if (!chosenUnchecked) return;
     setConnectionId("");
@@ -306,7 +309,7 @@ export function AddIntegrationDialog({
           credential,
         });
         cid = created.id;
-        createdHere.current = created.id;
+        createdHere.current = created;
         setConnectionId(created.id);
       }
       await api.createSyncTarget(org, project, envName, {
@@ -322,8 +325,26 @@ export function AddIntegrationDialog({
       toast.success("Integration created", { description: `The first push to ${destLabel} starts in a moment.` });
       onCreated();
     },
-    onError: (err) => toast.error("Could not create the integration", { description: approvalOutcomeMessage(err) ?? (err instanceof Error ? err.message : String(err)) }),
+    onError: (err) => {
+      const approval = approvalOutcomeMessage(err);
+      toast.error("Could not create the integration", {
+        // With admin-step-up enforced, a new connection and its integration
+        // are approved one after the other: the connection may be there.
+        description:
+          approval && createdHere.current
+            ? "The connection was added, but the integration was not: it needs an approval of its own with a trusted passkey. Create it again to approve it."
+            : (approval ?? (err instanceof Error ? err.message : String(err))),
+      });
+    },
   });
+
+  // The review checked the credential as typed. Once the connection was
+  // added and its integration was not, a next try uses the stored one: it is
+  // checked again before Create is offered.
+  const createFailed = create.isError;
+  useEffect(() => {
+    if (createFailed && createdHere.current) checkAccess();
+  }, [createFailed, checkAccess]);
 
   const next = () => {
     if (stepValid[step]) setStep((s) => Math.min(STEPS.length - 1, s + 1));

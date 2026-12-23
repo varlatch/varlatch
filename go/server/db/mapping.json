@@ -146,7 +146,7 @@
         "approval_intents_identity_id_fkey": "foreign key",
         "approval_intents_operation_check": {
           "sqlite": "check",
-          "rewritten": "PostgreSQL's list and one more operation, installation.upgrade (schema version 8): an Installation Admin's step-up approval for an upgrade asked for in the web app, which only varlatchd has; and sync.import_allowance.create (schema version 15) and sync.move.handover (schema version 16), moving an app in, which only varlatchd serves. A reverse carries no such intent."
+          "rewritten": "PostgreSQL's list and one more operation, installation.upgrade (schema version 8): an Installation Admin's step-up approval for an upgrade asked for in the web app, which only varlatchd has; and sync.import_allowance.create (schema version 15) and sync.move.handover (schema version 16), moving an app in, which only varlatchd serves; and sync.target.create and sync.target.repoint (schema version 21), which only varlatchd asks approvals for. A reverse carries no such intent."
         },
         "approval_intents_organization_id_fkey": "foreign key",
         "approval_intents_origin_check": "check",

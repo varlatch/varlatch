@@ -2911,7 +2911,7 @@ export interface paths {
         /** List the Environment's Sync Targets */
         get: operations["listSyncTargets"];
         put?: never;
-        /** Create a Sync Target (capability sync.targets): standing disclosure authority binding this Environment to one destination on a Platform Connection. Requires config.sync.manage plus the write-time disclosure gate — secret.reveal for mapped Secrets and config.value.read for mapped non-sensitive items; a wildcard mapping (every current and future item) requires both on the Environment's scope. Decision-time provenance is recorded. A destination has exactly one writer per Installation. */
+        /** Create a Sync Target (capability sync.targets): standing disclosure authority binding this Environment to one destination on a Platform Connection. Requires config.sync.manage plus the write-time disclosure gate — secret.reveal for mapped Secrets and config.value.read for mapped non-sensitive items; a wildcard mapping (every current and future item) requires both on the Environment's scope. Decision-time provenance is recorded. A destination has exactly one writer per Installation. Under admin-step-up's enforce it needs the caller's approval (sync.target.create), bound to the Environment, the Connection, the destination with its options, the mapping, removeOrphans and redeploy. */
         post: operations["createSyncTarget"];
         delete?: never;
         options?: never;
@@ -2934,7 +2934,7 @@ export interface paths {
         delete: operations["revokeSyncTarget"];
         options?: never;
         head?: never;
-        /** Mutate a Sync Target. Widening the mapping, changing the destination, or re-pointing to a different Connection is a NEW disclosure grant: it re-runs the full write-time gate and is audited as such. A destination-identity change atomically swaps the exclusivity claim and resets the ledger; the old destination's copy is deliberately abandoned. Re-pointing across platform types is rejected. */
+        /** Mutate a Sync Target. Widening the mapping, changing the destination, or re-pointing to a different Connection is a NEW disclosure grant: it re-runs the full write-time gate and is audited as such. A destination-identity change atomically swaps the exclusivity claim and resets the ledger; the old destination's copy is deliberately abandoned. Re-pointing across platform types is rejected. Under admin-step-up's enforce, an update that changes the destination's identity or the Connection needs the caller's approval (sync.target.repoint), bound to the Target as the update leaves it and to expectedVersion. Any other update (the mapping, removeOrphans, redeploy, the destination's options) needs none. */
         patch: operations["updateSyncTarget"];
         trace?: never;
     };
@@ -5590,7 +5590,7 @@ export interface components {
              * @description The semantic operation, not the HTTP route.
              * @enum {string}
              */
-            operation: "security_control.change" | "passkey.remove" | "organization.unfreeze" | "requirement.update" | "requirement.revoke" | "identity.create" | "credential.issue" | "identity.reactivate" | "oidc_binding.create" | "oidc_binding.delete" | "grant.create" | "grant.replace" | "grant.revoke" | "role.create" | "role.update" | "role.delete" | "group.create" | "group.update" | "group.delete" | "group.member_add" | "group.member_remove" | "team.create" | "team.update" | "team.delete" | "team.member_add" | "team.member_remove" | "team.project_add" | "team.project_remove" | "member.invite_admin" | "member.promote" | "member.demote" | "member.remove" | "webhook.create" | "webhook.update" | "webhook.delete" | "connection.create" | "connection.replace_credential" | "connection.delete" | "github_app.register" | "github_app.import" | "github_app.replace_key" | "github_app.remove" | "project.delete" | "organization.delete" | "secret.export" | "audit_export.change" | "audit_export.remove" | "sync.import_allowance.create" | "sync.move.handover";
+            operation: "security_control.change" | "passkey.remove" | "organization.unfreeze" | "requirement.update" | "requirement.revoke" | "identity.create" | "credential.issue" | "identity.reactivate" | "oidc_binding.create" | "oidc_binding.delete" | "grant.create" | "grant.replace" | "grant.revoke" | "role.create" | "role.update" | "role.delete" | "group.create" | "group.update" | "group.delete" | "group.member_add" | "group.member_remove" | "team.create" | "team.update" | "team.delete" | "team.member_add" | "team.member_remove" | "team.project_add" | "team.project_remove" | "member.invite_admin" | "member.promote" | "member.demote" | "member.remove" | "webhook.create" | "webhook.update" | "webhook.delete" | "connection.create" | "connection.replace_credential" | "connection.delete" | "github_app.register" | "github_app.import" | "github_app.replace_key" | "github_app.remove" | "project.delete" | "organization.delete" | "secret.export" | "audit_export.change" | "audit_export.remove" | "sync.import_allowance.create" | "sync.move.handover" | "sync.target.create" | "sync.target.repoint";
             /** @description The Organization it acts in; null for an account operation such as passkey.remove. */
             organization: {
                 id: string;
@@ -13042,7 +13042,10 @@ export interface operations {
     createSyncTarget: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -13079,6 +13082,7 @@ export interface operations {
                     "application/json": components["schemas"]["SyncTarget"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
             429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
@@ -13146,7 +13150,10 @@ export interface operations {
     updateSyncTarget: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -13183,6 +13190,7 @@ export interface operations {
                     "application/json": components["schemas"]["SyncTarget"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
             429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };

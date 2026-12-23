@@ -217,6 +217,8 @@ const (
 	ApprovalOperationSecurityControlChange       ApprovalOperation = "security_control.change"
 	ApprovalOperationSyncImportAllowanceCreate   ApprovalOperation = "sync.import_allowance.create"
 	ApprovalOperationSyncMoveHandover            ApprovalOperation = "sync.move.handover"
+	ApprovalOperationSyncTargetCreate            ApprovalOperation = "sync.target.create"
+	ApprovalOperationSyncTargetRepoint           ApprovalOperation = "sync.target.repoint"
 	ApprovalOperationTeamCreate                  ApprovalOperation = "team.create"
 	ApprovalOperationTeamDelete                  ApprovalOperation = "team.delete"
 	ApprovalOperationTeamMemberAdd               ApprovalOperation = "team.member_add"
@@ -309,6 +311,10 @@ func (e ApprovalOperation) Valid() bool {
 	case ApprovalOperationSyncImportAllowanceCreate:
 		return true
 	case ApprovalOperationSyncMoveHandover:
+		return true
+	case ApprovalOperationSyncTargetCreate:
+		return true
+	case ApprovalOperationSyncTargetRepoint:
 		return true
 	case ApprovalOperationTeamCreate:
 		return true
@@ -9741,6 +9747,12 @@ type CreateSyncTargetJSONBody struct {
 	RemoveOrphans *bool `json:"removeOrphans,omitempty"`
 }
 
+// CreateSyncTargetParams defines parameters for CreateSyncTarget.
+type CreateSyncTargetParams struct {
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
+}
+
 // GetSyncTarget200JSONResponseBodyState defines parameters for GetSyncTarget.
 type GetSyncTarget200JSONResponseBodyState string
 
@@ -9758,6 +9770,12 @@ type UpdateSyncTargetJSONBody struct {
 	Mapping       *SyncMappingInput `json:"mapping,omitempty"`
 	Redeploy      *bool             `json:"redeploy,omitempty"`
 	RemoveOrphans *bool             `json:"removeOrphans,omitempty"`
+}
+
+// UpdateSyncTargetParams defines parameters for UpdateSyncTarget.
+type UpdateSyncTargetParams struct {
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
 }
 
 // PauseSyncTargetParams defines parameters for PauseSyncTarget.

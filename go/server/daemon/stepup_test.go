@@ -91,8 +91,8 @@ func TestEveryAdminStepUpOperationAsks(t *testing.T) {
 	}
 	r.stop(t)
 
-	// What the API makes only with other parties: a second admin and a
-	// GitHub App, and the control, enforced.
+	// What the API makes only with other parties: a second admin, a GitHub
+	// App, a Connection with a Sync Target, and the control, enforced.
 	ctx := context.Background()
 	store, err := storage.Open(ctx, storage.Options{Path: filepath.Join(in.data, "varlatch.db")})
 	if err != nil {
@@ -102,6 +102,9 @@ func TestEveryAdminStepUpOperationAsks(t *testing.T) {
 		`INSERT INTO identities (id, kind, name) VALUES ('idn_second', 'human', 'Second')`,
 		`INSERT INTO org_memberships (organization_id, identity_id, role) VALUES ('` + org + `', 'idn_second', 'admin')`,
 		`INSERT INTO github_apps (id, organization_id, github_app_id, slug, client_id, owner_login, owner_id, owner_type, key_envelope) VALUES ('gha_test', '` + org + `', 1, 'app', 'client', 'acme', 1, 'organization', '{}')`,
+		`INSERT INTO environments (id, project_id, name, kind, tier) VALUES ('env_test', '` + project + `', 'live', 'shared', 'production')`,
+		`INSERT INTO platform_connections (id, organization_id, platform, base_identity, name, credential_envelope) VALUES ('pcn_test', '` + org + `', 'github-actions', 'acme', 'GitHub', '{}')`,
+		`INSERT INTO sync_targets (id, organization_id, project_id, environment_id, connection_id, destination, canonical_destination, mapping) VALUES ('snt_test', '` + org + `', '` + project + `', 'env_test', 'pcn_test', '{"repo":"web"}', '["github-actions","acme","web"]', '{"kind":"wildcard"}')`,
 		`INSERT INTO security_controls (organization_id, control, mode, version) VALUES ('` + org + `', 'admin-step-up', 'enforce', 1)`,
 	} {
 		if err := store.Write(ctx, func(tx *storage.Tx) error { _, err := tx.ExecContext(ctx, q); return err }); err != nil {
@@ -111,7 +114,8 @@ func TestEveryAdminStepUpOperationAsks(t *testing.T) {
 	state := func(s *storage.DB) string {
 		var b strings.Builder
 		for _, q := range []string{`SELECT id, name, kind, version, revoked_at FROM groups`, `SELECT group_id, identity_id FROM group_members`, `SELECT team_id, project_id FROM team_projects`,
-			`SELECT identity_id, role, version, removed_at FROM org_memberships`, `SELECT id, removed_at, version FROM github_apps`} {
+			`SELECT identity_id, role, version, removed_at FROM org_memberships`, `SELECT id, removed_at, version FROM github_apps`,
+			`SELECT id, version, destination, connection_id FROM sync_targets`} {
 			fmt.Fprintln(&b, paritytest.Rows(t, s, q+" ORDER BY 1, 2"))
 		}
 		return b.String()
@@ -134,6 +138,9 @@ func TestEveryAdminStepUpOperationAsks(t *testing.T) {
 		"team.member_remove":  {{"DELETE", "/teams/" + team + "/members/" + service, ""}, {"DELETE", "/groups/" + team + "/members/" + service, ""}},
 		"team.project_add":    {{"POST", "/teams/" + team + "/projects", `{"projectId":"` + project + `"}`}},
 		"member.demote":       {{"PATCH", "/members/idn_second", `{"role":"member"}`}},
+		"sync.target.create": {{"POST", "/projects/web/environments/live/sync-targets",
+			`{"connectionId":"pcn_test","destination":{"repo":"other"},"mapping":{"kind":"wildcard"}}`}},
+		"sync.target.repoint": {{"PATCH", "/projects/web/environments/live/sync-targets/snt_test", `{"expectedVersion":1,"destination":{"repo":"other"}}`}},
 		"github_app.remove":   {{"DELETE", "/github-app?appId=gha_test", ""}},
 	}
 	for op, requests := range here {
