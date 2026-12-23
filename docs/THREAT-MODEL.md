@@ -219,7 +219,12 @@ idempotency bodies as HMACs keyed by the Root KEK.
   `backup-key`: root, 0600), the configuration (no secrets), setup's
   journal (no key), the destinations file, the **bucket key**
   (`writeCredentialsFile`, root and the service's group, 0640), and, until
-  the node has joined, the **tailnet auth key**.
+  the node has joined, the **tailnet auth key**. When setup creates the
+  bucket files, it reads both parts of the upload key without echo, signs
+  a test upload over HTTPS and stages the files as root-only until the
+  service group exists. The journal records a temporary file identifier
+  during this step. It never contains either part of the key. The upload
+  leaves a text marker containing no installation data in the bucket.
 
 **What a copy gives:**
 

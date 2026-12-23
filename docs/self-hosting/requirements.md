@@ -40,7 +40,8 @@ that means.
 The service itself runs as the `varlatch` user, with no privilege but
 binding ports 80 and 443. It can write only to its data directory. Files you
 make for it, such as a bucket's key file, need `root:varlatch` and mode
-0640. Setup makes every other file itself.
+0640. If you enter the bucket details during setup, setup creates both
+the destinations and key files with those permissions.
 
 If the credentials that deploy or roll back this installation come from
 Varlatch itself, keep a break-glass credential outside it before anyone

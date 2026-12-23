@@ -57,10 +57,11 @@ const setupUsage = `Usage:
                 without one, written to --admin-link-out (setup waits --admin-wait, default 15m; 0s stops for a
                 rerun); the keys, shown once on a terminal and pasted back, or without one written to the files
                 --root-kek-out and --backup-key-out name; your Custody Attestation (asked, or --attest once the
-                copies are stored off this host); the first backup, verified; and varlatch doctor. Every question
-                has its flag (--name value or --name=value); --answers names a JSON file of them (the same names,
-                as publicUrl). A varlatch user that exists already must be a system account, or
-                --accept-existing-user uses it anyway. A rerun continues where setup stopped and changes nothing
+                copies are stored off this host); the first backup, verified; and varlatch doctor. With --backups bucket,
+                give --backup-destinations-file or set up a bucket on a terminal. The upload key is never a
+                flag. --answers names a JSON file of answers (flag names in camel case, such as publicUrl).
+                A varlatch user that exists already must be a system account, or --accept-existing-user
+                uses it anyway. A rerun continues where setup stopped and changes nothing
                 once done; its journal is /etc/varlatch/setup.json. --restore restores an archive onto this fresh
                 host with your two keys (installed root-only, never shown or copied) before varlatchd first
                 starts; the archive's installation keeps its address (--public-url) and its passkeys. Exit 75

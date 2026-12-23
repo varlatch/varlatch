@@ -45,6 +45,21 @@ takes `varlatch-backup-verify` once at check time without storing it:
 [Scoping destination credentials](backup.md#scoping-destination-credentials-per-provider)
 explain how.
 
+## Set up the bucket on a new server
+
+In `sudo varlatch setup`, choose **To an off-server bucket** and press Enter
+at the destinations file prompt. Enter the S3 endpoint with `https://`, the
+region between `s3.` and `.backblazeb2.com`, and the bucket name. At the two
+hidden prompts enter the upload key ID and its application key.
+
+Setup tests a write under `production/bucket-test/` and asks again if it
+fails. It creates both files below, sets their permissions, configures the
+service and runs the first backup. Skip the manual steps and
+[verify the uploaded copy](#verify-the-uploaded-copy) with the separate
+read key. The test marker stays in the bucket for its retention period.
+
+For an existing server, follow the manual steps below.
+
 <a id="store-credential-files-on-the-operator-host"></a>
 
 ## Store the upload key on the host
@@ -107,7 +122,12 @@ sudo varlatch admin backup test-bucket
 sudo varlatch admin backup run
 ```
 
-Then verify the uploaded copy with your off-host read key (prompted with no
+With a write-only key, `test-bucket` can confirm delivery but cannot check
+retention and recovery, so it exits 1. Keep the key write-only.
+
+## Verify the uploaded copy
+
+Verify the uploaded copy with your off-host read key (prompted with no
 echo and never stored on the host; in a container,
 `sudo docker exec -it <container> varlatchd admin backup verify-remote --ask`):
 

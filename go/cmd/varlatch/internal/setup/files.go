@@ -26,7 +26,7 @@ func stagedName(path string) (string, error) {
 
 // stagedFile is stagedName's name for one of the files setup writes in
 // /etc/varlatch: what a run that ended mid-write can leave there.
-var stagedFile = regexp.MustCompile(`^\.(root-kek|backup-key|tailnet-auth-key|setup\.json)\.[0-9a-f]{12}\.tmp$`)
+var stagedFile = regexp.MustCompile(`^\.(root-kek|backup-key|tailnet-auth-key|setup\.json|bucket-write\.json|backup-destinations\.json)\.[0-9a-f]{12}\.tmp$`)
 
 // isStagedName says whether name is such a leftover.
 func isStagedName(name string) bool { return stagedFile.MatchString(name) }
@@ -60,26 +60,32 @@ func createPrivate(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|noFollow, 0o600)
-	if err != nil {
+	if err := writeNewPrivate(tmp, data); err != nil {
 		return err
 	}
 	defer os.Remove(tmp)
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
 	if err := os.Link(tmp, path); err != nil {
 		return err
 	}
 	return syncDir(filepath.Dir(path))
+}
+
+// writeNewPrivate stages a new file without replacing an existing name.
+func writeNewPrivate(tmp string, data []byte) error {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|noFollow, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
 
 // replacePrivate puts data at path (0600), replacing what is there, the

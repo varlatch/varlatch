@@ -9,6 +9,10 @@ fixes.
 
 ### Added
 
+- **`varlatch setup` can set up an off-server backup bucket on a terminal.**
+  Enter the S3 endpoint, region, bucket and write-only key. Setup hides the
+  key, tests an upload and writes both files for the service. You can still
+  supply an existing destinations file, as scripts do.
 - **A first install of the CLI goes on to sign you in.** On a terminal,
   `install.sh` and `install.ps1` ask for your server's address after they
   install `varlatch`, then start the browser sign-in. Press Enter to skip.

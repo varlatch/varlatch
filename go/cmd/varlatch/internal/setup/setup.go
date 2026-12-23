@@ -175,6 +175,9 @@ type JournalDoc struct {
 	Answers       Answers           `json:"answers"`
 	Done          map[string]string `json:"done"`
 	Probe         *ProbeRecord      `json:"probe,omitempty"`
+	// BucketStage identifies a tested bucket's two files
+	// until the service group exists and both files are in place.
+	BucketStage string `json:"bucketStage,omitempty"`
 	// FirstBackup is the first backup's archive id, once verified.
 	FirstBackup string `json:"firstBackup,omitempty"`
 	// Restore is set on a restore: the archive, and once restored what it
@@ -246,7 +249,8 @@ type run struct {
 	configExtra string
 	// keepEtc: /etc/varlatch was there before a migration's target was
 	// made in it, and is used as it is (never chmodded or chowned).
-	keepEtc bool
+	keepEtc   bool
+	newBucket bool
 }
 
 // Run runs setup, continuing where an earlier run stopped.
@@ -283,6 +287,9 @@ func Run(ctx context.Context, o Options) error {
 		switch step {
 		case "answers":
 			err = r.answers()
+			if err == nil && r.newBucket {
+				err = r.askBucket(ctx)
+			}
 		case "user":
 			err = r.user()
 		case "data-dir":
@@ -718,7 +725,7 @@ func (r *run) ask(a *Answers, question string) error {
 		for {
 			i, err := r.o.Ask.Choose("Where do backups go?", []string{
 				"On this host only: copy the archives off it yourself",
-				"To a bucket, through a destinations file you wrote (S3, B2)",
+				"To an off-server bucket (S3, B2 or compatible)",
 				"To Varlatch Cloud, our hosted off-site backup (coming soon)",
 				"To a bucket and to Varlatch Cloud (coming soon)",
 			}, 0)
@@ -737,9 +744,13 @@ func (r *run) ask(a *Answers, question string) error {
 			}
 		}
 	case "backup-destinations-file":
-		v, err := r.o.Ask.Text("The destinations file", "")
+		v, err := r.o.Ask.Text("Existing destinations file (press Enter to set up a bucket now)", "")
 		if err != nil {
 			return err
+		}
+		if v == "" {
+			r.newBucket = true
+			v = bucketDestinations
 		}
 		a.BackupDestinationsFile = v
 	}
@@ -888,7 +899,11 @@ func (r *run) removeLeftovers() error {
 		if !e.Type().IsRegular() || !isStagedName(e.Name()) && e.Name() != filepath.Base(ConfigFile)+".setup" {
 			continue
 		}
-		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		p := filepath.Join(dir, e.Name())
+		if r.j.BucketStage != "" && (p == r.stagedBucketFile(bucketCredentials) || p == r.stagedBucketFile(bucketDestinations)) {
+			continue
+		}
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		removed++
@@ -1058,6 +1073,9 @@ func (r *run) config() error {
 		if err := r.h.Chown(etc, 0, gid); err != nil {
 			return err
 		}
+	}
+	if err := r.installBucket(gid); err != nil {
+		return err
 	}
 	if err := r.tailnetKey(gid); err != nil {
 		return err

@@ -56,7 +56,7 @@ type Answers struct {
 	// expires the key.
 	HeadscaleAPIKeyFile string `json:"headscaleApiKeyFile,omitempty"`
 	// Backups: where archives go (Decision 7). Backups is "host" (this host
-	// only), "bucket" (a destinations file the operator wrote), "hosted"
+	// only), "bucket" (an S3-compatible destination), "hosted"
 	// (Varlatch's hosted backup service, paired with a Pairing Code:
 	// ADR-0040, "Setup") or "bucket,hosted" (both: the hosted destination is
 	// additional to the bucket).

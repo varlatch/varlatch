@@ -3,7 +3,9 @@
 package backup
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -106,12 +108,25 @@ func (c *Client) put(ctx context.Context, key, path string) (*s3.PutObjectOutput
 	if err != nil {
 		return nil, err
 	}
-	sum, err := md5Of(io.NewSectionReader(f, 0, st.Size()))
+	return c.putBody(ctx, key, f, st.Size())
+}
+
+// ProbeWrite checks a new bucket before setup has an archive to send.
+// Only PutObject is needed. The marker stays for the bucket's retention.
+func (c *Client) ProbeWrite(ctx context.Context, d Destination) error {
+	body := []byte("Varlatch setup upload test\n")
+	key := strings.TrimSuffix(d.Prefix, "/") + "/bucket-test/" + rand.Text() + ".txt"
+	_, err := c.putBody(ctx, key, bytes.NewReader(body), int64(len(body)))
+	return err
+}
+
+func (c *Client) putBody(ctx context.Context, key string, f io.ReaderAt, size int64) (*s3.PutObjectOutput, error) {
+	sum, err := md5Of(io.NewSectionReader(f, 0, size))
 	if err != nil {
 		return nil, err
 	}
 	return c.s3.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: &c.bucket, Key: &key, Body: io.NewSectionReader(f, 0, st.Size()), ContentLength: aws.Int64(st.Size()),
+		Bucket: &c.bucket, Key: &key, Body: io.NewSectionReader(f, 0, size), ContentLength: aws.Int64(size),
 		ContentType: aws.String("application/octet-stream"), ContentMD5: aws.String(sum),
 	})
 }
