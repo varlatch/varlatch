@@ -6,13 +6,11 @@ you:
 
 ## 1. Self-host Varlatch (setting up a server)
 
-Run `varlatchd` on any Linux host in three commands: one binary with its own
+Run `varlatchd` on any Linux host with one command: one binary with its own
 SQLite database, dashboard, HTTPS certificates, and encrypted backups:
 
 ```sh
-V=0.65.0  # latest release
-curl -fsSL -o install.sh https://github.com/varlatch/varlatch/releases/download/v$V/install.sh
-sudo sh install.sh --server
+curl -fsSLo install.sh https://varlatch.com/install.sh && sudo sh install.sh --server
 ```
 
 - **Linux host or local trial (`localhost`):** [Install Varlatch](self-hosting.md)
@@ -21,10 +19,23 @@ sudo sh install.sh --server
 
 ## 2. Join a team (you received an invitation link)
 
-Open your invite link to create a passkey, install the CLI, and run your app:
+Open your invite link to create a passkey. Then install the CLI on Linux or
+macOS, which asks for your server's address and signs you in:
 
 ```sh
-varlatch login --server https://vault.example.com
+curl -fsSLo install.sh https://varlatch.com/install.sh && sh install.sh
+```
+
+On Windows, install it in PowerShell:
+
+```powershell
+irm https://varlatch.com/install.ps1 -OutFile install.ps1; if ($?) { powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 }
+```
+
+If it did not ask (release 0.65.0 and earlier), sign in with
+`varlatch login --server <your server's address>`. Then run your app:
+
+```sh
 varlatch run -- npm run dev
 ```
 

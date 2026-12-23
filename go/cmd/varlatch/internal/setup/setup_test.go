@@ -444,6 +444,9 @@ func TestNonInteractiveSetup(t *testing.T) {
 	if j.FirstBackup != "bak_1" {
 		t.Errorf("first backup %q", j.FirstBackup)
 	}
+	if n := len(said.lines); said.lines[n-1] != HostBackupsOnly || slices.Index(said.lines, HostBackupsOnly) != n-1 {
+		t.Errorf("not warned once, at the end, that backups stay on this host: %q", said.lines)
+	}
 	// Keys: only in their files and their copies.
 	everything := strings.Join(said.lines, "\n") + string(raw) + string(conf)
 	for _, k := range keys {
@@ -897,8 +900,8 @@ func TestInteractiveSetup(t *testing.T) {
 	skipOffUnix(t)
 	h := newFakeHost(t)
 	ask := &fakeAsker{texts: map[string]string{"address people open": "https://vault.example.com"}, confirm: true, secret: pasteFrom(h)}
-	shown, links := 0, 0
-	o := Options{Host: h, Ask: ask, Say: (&recorder{}).say, ShowKeys: func(kek, bek []byte) error {
+	shown, links, said := 0, 0, &recorder{}
+	o := Options{Host: h, Ask: ask, Say: said.say, ShowKeys: func(kek, bek []byte) error {
 		shown++
 		if len(kek) != 64 || len(bek) != 64 {
 			t.Errorf("keys %d %d", len(kek), len(bek))
@@ -921,8 +924,17 @@ func TestInteractiveSetup(t *testing.T) {
 	if !strings.Contains(string(conf), "public_url = https://vault.example.com\nlisten_https = :443\n") {
 		t.Errorf("config:\n%s", conf)
 	}
-	if err := Run(context.Background(), o); err != nil || shown != 1 || links != 1 {
-		t.Errorf("rerun: %v, shown %d, links %d", err, shown, links)
+	// Backups on this host only: a warning at the choice and at the end, and
+	// none once the configuration names a bucket.
+	if said.lines[0] != HostBackupsOnly || said.lines[len(said.lines)-1] != HostBackupsOnly {
+		t.Errorf("no warning that backups stay on this host: %q", said.lines)
+	}
+	if err := os.WriteFile(h.Path(ConfigFile), append(conf, "backup_destinations_file = /etc/varlatch/backup-destinations.json\n"...), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	said.lines = nil
+	if err := Run(context.Background(), o); err != nil || shown != 1 || links != 1 || slices.Contains(said.lines, HostBackupsOnly) {
+		t.Errorf("rerun: %v, shown %d, links %d, said %q", err, shown, links, said.lines)
 	}
 	if !h.attested["root-kek"] || !h.attested["backup-key"] || h.backups != 1 {
 		t.Errorf("attested %v, backups %d", h.attested, h.backups)
@@ -1434,12 +1446,15 @@ func TestFirstBackup(t *testing.T) {
 // doctor again only.
 func TestDoctorStep(t *testing.T) {
 	skipOffUnix(t)
-	h, out := newFakeHost(t), t.TempDir()
-	o := options(h, &recorder{}, out)
+	h, said, out := newFakeHost(t), &recorder{}, t.TempDir()
+	o := options(h, said, out)
 	runs, ok := 0, false
 	o.Doctor = func(context.Context) (bool, error) { runs++; return ok, nil }
 	if err := Run(context.Background(), o); !errors.Is(err, ErrDoctor) {
 		t.Fatalf("a failing doctor: %v", err)
+	}
+	if said.lines[len(said.lines)-1] != HostBackupsOnly {
+		t.Errorf("a failing doctor hides that backups stay on this host: %q", said.lines)
 	}
 	ok = true
 	calls := len(h.adminCalls)

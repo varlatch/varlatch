@@ -227,6 +227,7 @@ T=$(mktemp -d) &&
 ```
 
 If it stops, tell the human what failed: do not install the CLI another way.
+If it asks for your server's address, press Enter: step 3 signs in.
 If it says that `~/.local/bin` is not on the `PATH`, or that another
 `varlatch` comes first, tell the human, and run `~/.local/bin/varlatch`
 wherever the steps below say `varlatch`. If it says that Homebrew installed

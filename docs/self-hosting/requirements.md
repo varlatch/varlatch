@@ -1,7 +1,7 @@
 # Host requirements
 
 This page lists what a host needs to run a Varlatch installation.
-[Install Varlatch](../self-hosting.md) walks through setup in three commands,
+[Install Varlatch](../self-hosting.md) walks through setup,
 and [Configuration](configuration.md) lists every setting.
 
 | | Minimum |

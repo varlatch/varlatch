@@ -1,15 +1,12 @@
 # Install the CLI
 
 The `varlatch` CLI is a single standalone binary for Linux, macOS, and Windows
-(amd64 and arm64) with no external dependencies. Match the release version your
-Varlatch server runs (shown in the dashboard under **Settings → Server**).
+(amd64 and arm64) with no external dependencies.
 
 ## On Linux and macOS
 
 ```sh
-V=0.65.0  # match the release your server runs
-curl -fsSL -o install.sh https://github.com/varlatch/varlatch/releases/download/v$V/install.sh
-sh install.sh
+curl -fsSLo install.sh https://varlatch.com/install.sh && sh install.sh
 ```
 
 The script downloads `varlatch` from GitHub, verifies it against `SHA256SUMS`
@@ -17,14 +14,15 @@ and the release workflow's Sigstore signature, and installs it to
 `~/.local/bin` (no `sudo` needed). Pass `--dir <path>` to choose another
 directory.
 
+A first install on a terminal then [asks for your server's address and signs you
+in](#signing-in-right-after-the-install).
+
 ## On Windows
 
 In PowerShell (no administrator rights needed):
 
 ```powershell
-$V = "0.65.0"  # match the release your server runs
-irm "https://github.com/varlatch/varlatch/releases/download/v$V/install.ps1" -OutFile install.ps1
-if ($?) { powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 }
+irm https://varlatch.com/install.ps1 -OutFile install.ps1; if ($?) { powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 }
 ```
 
 This verifies the signature, installs `varlatch.exe` in
@@ -45,6 +43,33 @@ On Windows, `npm`, `npx`, `pnpm`, and `yarn` are batch files (`.cmd`).
 - **Folders:** a batch file does not start from a network folder
   (`\\server\share`), or when its own path has a `%`, `!`, `&`, or `^`.
 
+## Signing in right after the install
+
+The first time you install the CLI on a terminal, the installer asks for your
+server's address. Type it (`vault.example.com` is enough) and approve the sign-in
+in your browser, or press Enter to skip. The CLI is installed either way, and
+`varlatch login` asks for the address later. Release 0.65.0 and earlier do not
+ask: sign in with `varlatch login --server https://vault.example.com`.
+
+The installer asks nothing when nobody is there to answer (no terminal, a CI job,
+a coding agent), when it updates a CLI, or when the CLI already knows a server.
+In a script that does run on a terminal, pass `--no-login` (or `-NoLogin` on
+Windows).
+
+## Choose a version
+
+The commands above install the latest release. To install the one your server runs
+(shown in the dashboard under **Settings → Server**), or any other, run the same
+script with `--version`:
+
+```sh
+sh install.sh --version 0.65.0
+```
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 --version 0.65.0
+```
+
 ## From your installation
 
 *(Optional: only if your server administrator enabled
@@ -64,8 +89,7 @@ irm https://vault.example.com/install.ps1 -OutFile install.ps1
 if ($?) { powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 }
 ```
 
-If that returns `404`, `serve_cli` is off: use the GitHub release commands above
-instead. Note that installing from your server trusts that server (and its host
+If that returns `404`, `serve_cli` is off: use the commands above instead. Note that installing from your server trusts that server (and its host
 operator) to serve the install script; the downloaded CLI still checks the
 official release signature.
 

@@ -5,7 +5,7 @@ Varlatch ships as a single distroless container image
 Tailscale support: no PostgreSQL, Convex, nginx, or sidecar containers.
 
 > **Prefer a plain Linux server?** [Install Varlatch](../self-hosting.md) sets up
-> `varlatchd` directly via systemd in three commands with a guided wizard. The
+> `varlatchd` directly via systemd with one command and a guided wizard. The
 > container image does not have guided setup yet, so you create the key files and
 > config once by hand below.
 

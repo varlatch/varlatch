@@ -20,6 +20,13 @@ fixes.
   run it on a terminal without `--server`. A bare domain is enough. Without a
   terminal, in assisted mode and with any option but `--ttl`, it stops with
   exit 64 as before.
+- **`varlatch setup` warns when backups stay on the server only.** Losing the
+  server then loses its backups too. It says so right after that choice and
+  again when setup is done, with a link to the guide for sending them to a
+  bucket. The default and the exit codes stay the same.
+- **Shorter install commands in the documentation.** One line from
+  `varlatch.com` installs the latest release of the server or the CLI, and
+  `--version` picks another one.
 - **Manage integrations from the terminal.** `varlatch integrations list`
   shows what pushes a project's values to GitHub Actions, Coolify, and
   Convex: destination, status, last push, the names it pushes, and names it
