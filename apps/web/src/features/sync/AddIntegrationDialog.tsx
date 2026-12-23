@@ -81,6 +81,8 @@ export function AddIntegrationDialog({
   // not gone. It stays chosen when its integration was then not created
   // (an approval not given), so trying again uses it.
   const createdHere = useRef<PlatformConnection | null>(null);
+  // Whether the last try got as far as the integration on that connection.
+  const onlyTargetLeft = useRef(false);
   const connections = createdHere.current && !listed.some((c) => c.id === createdHere.current?.id) ? [...listed, createdHere.current] : listed;
   const [connectionId, setConnectionId] = useState(connections.length === 0 && !connectionsUnchecked ? "__new" : "");
   // New connection chosen for the user (no connection was listed yet) and
@@ -300,6 +302,7 @@ export function AddIntegrationDialog({
 
   const create = useMutation({
     mutationFn: async () => {
+      onlyTargetLeft.current = false;
       let cid = connectionId;
       if (isNew) {
         const created = await api.createPlatformConnection(org, {
@@ -312,6 +315,7 @@ export function AddIntegrationDialog({
         createdHere.current = created;
         setConnectionId(created.id);
       }
+      onlyTargetLeft.current = cid === createdHere.current?.id;
       await api.createSyncTarget(org, project, envName, {
         connectionId: cid,
         destination,
@@ -331,7 +335,7 @@ export function AddIntegrationDialog({
         // With admin-step-up enforced, a new connection and its integration
         // are approved one after the other: the connection may be there.
         description:
-          approval && createdHere.current
+          approval && onlyTargetLeft.current
             ? "The connection was added, but the integration was not: it needs an approval of its own with a trusted passkey. Create it again to approve it."
             : (approval ?? (err instanceof Error ? err.message : String(err))),
       });
@@ -343,7 +347,7 @@ export function AddIntegrationDialog({
   // checked again before Create is offered.
   const createFailed = create.isError;
   useEffect(() => {
-    if (createFailed && createdHere.current) checkAccess();
+    if (createFailed && onlyTargetLeft.current) checkAccess();
   }, [createFailed, checkAccess]);
 
   const next = () => {
