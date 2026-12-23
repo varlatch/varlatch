@@ -58,6 +58,12 @@ it later means everyone re-registers their passkey with
    restored.
 6. Runs the first encrypted backup, verifies it, and runs `varlatch doctor`.
 
+To send backups off this server, choose **To an off-server bucket** and
+press Enter to create the files. Have the S3 endpoint, region, bucket name
+and a key with write access only to `production/` ready. Setup hides the
+key and tests an upload before saving it. You can also enter the path to
+an [existing destinations file](operations/backup.md#s3-compatible-destinations).
+
 If you keep backups on this host only (the default), setup warns you: losing the
 server then loses its backups too. [Send them to a
 bucket](operations/backup.md#s3-compatible-destinations), or copy them off the
@@ -69,7 +75,9 @@ left off and never overwrites keys it already created.
 <details>
 <summary>Non-interactive / headless setup (flags for scripts)</summary>
 
-Every prompt has a flag. For example, to install behind your own reverse proxy:
+For a bucket, supply `--backups bucket --backup-destinations-file <path>`
+and optionally `--backup-destination <name>`. The key stays in the credentials
+file. For local backups behind your own reverse proxy, run
 
 ```sh
 sudo varlatch setup --ingress proxy --public-url https://vault.example.com \

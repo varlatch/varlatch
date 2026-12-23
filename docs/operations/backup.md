@@ -116,6 +116,32 @@ Until you give it a bucket, an installation keeps its archives on its own
 disk, and loses them with it. New to S3? Start with the
 [Backblaze B2 setup guide](backup-b2.md).
 
+### During setup on a new server
+
+Choose **To an off-server bucket** in `sudo varlatch setup`. At the prompt for
+an existing destinations file, press Enter to create one. Enter your HTTPS
+S3 endpoint (leave it empty for AWS), region and bucket name. Use an upload
+key with [write access only](#scoping-destination-credentials-per-provider)
+to `production/` in this bucket. Both the key ID and secret are hidden.
+
+Setup uploads a small text marker under `production/bucket-test/`. It contains
+no installation data and stays there until the bucket expires it. If the
+upload fails, setup explains the failure and asks again. A successful upload
+checks write access only. Check retention and recovery separately.
+
+Setup creates the two files shown below as `root:varlatch` with mode `0640`,
+selects `offsite` by default, and uses path-style addressing. It refuses to
+replace existing files. Once the answers are saved, rerunning setup resumes
+without asking for the key or sending another marker.
+
+To use files you prepared yourself, enter the absolute destinations path
+instead. Without a terminal, supply it with
+`--backups bucket --backup-destinations-file /etc/varlatch/backup-destinations.json --backup-destination offsite`.
+Setup uses that file as supplied. Make sure the service can read both files
+once setup creates the `varlatch` group.
+
+### On an existing server or for custom settings
+
 1. Write `/etc/varlatch/backup-destinations.json`:
 
    ```json
@@ -172,12 +198,8 @@ disk, and loses them with it. New to S3? Start with the
    sudo varlatch admin backup run
    ```
 
-On a new installation, setup does step 3: answer **bucket** when it asks
-where backups go, or pass `--backups bucket --backup-destinations-file
-/etc/varlatch/backup-destinations.json --backup-destination offsite`. The
-`varlatch` group exists only once setup has run, so make the key file
-readable when setup's first backup says `permission denied`, then run setup
-again.
+With a write-only key, expect only the delivery check to pass. Keep the
+read key off the server and use it for [remote verification](#verify-the-remote-copy-every-30-days).
 
 `test-bucket` uploads a small test archive with none of the installation's
 data in it, and reports three things:
