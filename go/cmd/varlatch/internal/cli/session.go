@@ -255,16 +255,16 @@ func loginCommand(r *Run) error {
 }
 
 // asksForServer is whether login asks for the server it does not know: a
-// person at a terminal who gave nothing but, at most, --ttl. Every other
-// option is a script's or names another way to sign in, and in assisted mode
-// a coding agent reads the terminal: those get the usage error.
+// person who gave nothing but, at most, --ttl, at a terminal they can see.
+// Every other option is a script's or names another way to sign in, and in
+// assisted mode a coding agent reads the terminal: those get the usage error.
 func (r *Run) asksForServer(login *ParsedOptions) bool {
 	for _, option := range slices.Concat(loginOptions.Values, loginOptions.Booleans) {
 		if _, given := login.Value(option); option != "--ttl" && (given || login.Has(option)) {
 			return false
 		}
 	}
-	return !r.Assisted.On && isTerminal(r.Stdin) && isTerminal(r.Stdout)
+	return !r.Assisted.On && isTerminal(r.Stdin) && isTerminal(r.Stdout) && consoleShows()
 }
 
 // askForServer asks for the server's address, as varlatch setup asks for an

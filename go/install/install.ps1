@@ -171,7 +171,8 @@
         }
       }
       # Windows calls .NET has none for. A console started without a window
-      # has none; a hidden one is not visible. The window of a pseudoconsole
+      # has none; a hidden one is not visible, and nobody sees a service's or a
+      # scheduled task's session (UserInteractive). The window of a pseudoconsole
       # (Windows Terminal, ssh, an editor's terminal) may never be: there the
       # terminal shows it. KeepRunning has Ctrl-C end the question or the
       # sign-in, and not this script.
@@ -189,7 +190,7 @@
           public static bool Shows() {
             IntPtr window = GetConsoleWindow();
             if (window == IntPtr.Zero) return false;
-            if (IsWindowVisible(window)) return true;
+            if (IsWindowVisible(window)) return Environment.UserInteractive;
             StringBuilder name = new StringBuilder(64);
             GetClassName(window, name, name.Capacity);
             return name.ToString() == "PseudoConsoleWindow";
@@ -226,24 +227,25 @@
   # that serves this script, or to the address typed (Enter skips). Returns
   # the server it did not sign in to, or nothing when it did: the CLI is
   # installed all the same. [Console]::ReadLine gives $null for Ctrl-C and
-  # for the input's end.
+  # for the input's end. The questions are written to the console itself: a
+  # *> in the caller's PowerShell would take them from Write-Host.
   function Invoke-FirstLogin([string]$Program, [string]$Server) {
     [VarlatchInstallConsole]::KeepRunning($true)
     try {
       if ($Origin) {
-        Write-Host -NoNewline "Sign in to $Origin now? [Y/n] "
+        [Console]::Write("Sign in to $Origin now? [Y/n] ")
         $Answer = [Console]::ReadLine()
         if ($null -eq $Answer) { Write-Host '' }
         if ($null -eq $Answer -or $Answer.Trim() -match '^n') { return $Server }
       } else {
         while ($true) {
-          Write-Host -NoNewline "Your Varlatch server's address, to sign in now (Enter to skip): "
+          [Console]::Write("Your Varlatch server's address, to sign in now (Enter to skip): ")
           $Answer = [Console]::ReadLine()
           if ($null -eq $Answer) { Write-Host '' }
           if ([string]::IsNullOrWhiteSpace($Answer)) { return $Server }
           $Address = Get-Address $Answer
           if ($Address) { $Server = $Address; break }
-          Write-Host 'That does not work: give an address such as https://varlatch.example.com, without a user name or path.'
+          [Console]::WriteLine('That does not work: give an address such as https://varlatch.example.com, without a user name or path.')
         }
       }
       # Started so that it has this console itself, whatever PowerShell does
