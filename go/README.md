@@ -362,7 +362,7 @@ CGO_ENABLED=1 go test -race ./...
 
 `go generate ./...` includes `go generate ./server/web`, which builds the
 dashboard and needs the pinned Node (26) and pnpm (the root
-`package.json`'s `packageManager`, 12.3.4) on the `PATH`. go.yml sets
+`package.json`'s `packageManager`, 12.29.0) on the `PATH`. go.yml sets
 `VARLATCH_REQUIRE_DASHBOARD=1` for the tests, so a build without the
 dashboard fails there instead of skipping the check that the embedded
 dashboard comes from the checkout.
