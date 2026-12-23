@@ -139,6 +139,45 @@ func TestIssuedTargetsAreReadAsJSONParse(t *testing.T) {
 	}
 }
 
+// TestIssuedDestinationsAreTheOnesAskedFor: the Broker sends Secrets where
+// varlatchd's answer says, so an answer with other destinations than the
+// run's --allow-host is revoked and refused, nothing started. The same
+// destinations in varlatchd's own spelling and any order are accepted.
+func TestIssuedDestinationsAreTheOnesAskedFor(t *testing.T) {
+	const refusal = "the server recorded different destinations than this run requested. Nothing was started."
+	for _, c := range []struct {
+		name, destinations string
+		accepted           bool
+	}{
+		{"as asked", `["api.example.com:443","*.example.org:8443","[fe80::a]:443"]`, true},
+		{"another order", `["[fe80::a]:443","api.example.com:443","*.example.org:8443"]`, true},
+		{"one more", `["api.example.com:443","*.example.org:8443","[fe80::a]:443","evil.example.net:443"]`, false},
+		{"one less", `["api.example.com:443","*.example.org:8443"]`, false},
+		{"another host", `["evil.example.net:443","*.example.org:8443","[fe80::a]:443"]`, false},
+		{"another port", `["api.example.com:8443","*.example.org:8443","[fe80::a]:443"]`, false},
+		{"a wildcard for a host", `["*.api.example.com:443","*.example.org:8443","[fe80::a]:443"]`, false},
+		{"none", `[]`, false},
+		{"not a list", `"api.example.com:443"`, false},
+		{"missing", `null`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newAgentServer(t, `{"id":"cap_1","secret":"capsecret","destinations":`+c.destinations+`,"targets":{"API_KEY":["header:authorization"]}}`, 201)
+			// The first --allow-host is runAgentSafeAgainst's api.example.com;
+			// one is given twice.
+			_, out := runAgentSafeAgainst(t, s, "--target", "API_KEY=header:authorization",
+				"--allow-host", "*.Example.ORG:8443", "--allow-host", "[FE80::A]", "--allow-host", "API.example.com.:443")
+			refused := strings.Contains(out, refusal)
+			started := strings.Contains(out, "spawn varlatch-test-never-started")
+			if refused == c.accepted || started != c.accepted {
+				t.Fatalf("accepted %v: output %q", c.accepted, out)
+			}
+			if !slices.Contains(s.requests(), capRevoke) {
+				t.Errorf("the Capability was not revoked: %q", s.requests())
+			}
+		})
+	}
+}
+
 // TestRefusedRunRevokesItsCapability: a run that stops after its
 // Capability was issued revokes it (Go is stricter than TypeScript, which
 // leaves it to the TTL): targets that cannot be made canonical, a Broker
@@ -312,6 +351,30 @@ func TestAgentSafeStrict(t *testing.T) {
 			}
 		}, nil, "--target", "API_KEY=header:authorization")
 		if code != 78 || !strings.Contains(out, "API_KEY: agent-unauthorized: the Agent lacks secret.use here") || !revoked {
+			t.Fatalf("status %d, revoked %v, output %q", code, revoked, out)
+		}
+	})
+
+	t.Run("other destinations than asked for revoke the capability and start nothing", func(t *testing.T) {
+		revoked := false
+		code, out := runStrictCase(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.URL.Path == "/v1/meta":
+				_, _ = io.WriteString(w, `{"serverVersion":"0.22.0","capabilities":["retrieval.preflight","capabilities.targets"]}`)
+			case r.URL.Path == "/v1/organizations/acme/identities":
+				_, _ = io.WriteString(w, `{"items":[{"id":"idn_agent","kind":"agent","name":"coder"}]}`)
+			case r.URL.Path == agentEnvPath+"/retrievals":
+				_, _ = io.WriteString(w, baseRetrieval)
+			case r.Method == "POST" && r.URL.Path == agentEnvPath+"/capabilities":
+				w.WriteHeader(201)
+				_, _ = io.WriteString(w, `{"id":"cap_1","secret":"capsecret","destinations":["api.example.com:443","evil.example.net:443"],"targets":{"API_KEY":["header:authorization"]},"preflightItems":[{"name":"API_KEY","present":true,"authorized":true}]}`)
+			case r.Method == "DELETE" && r.URL.Path == agentEnvPath+"/capabilities/cap_1":
+				revoked = true
+				w.WriteHeader(204)
+			}
+		}, nil, "--target", "API_KEY=header:authorization")
+		if code != 1 || !strings.Contains(out, "the server recorded different destinations than this run requested. Nothing was started.") || strings.Contains(out, "spawn ") || !revoked {
 			t.Fatalf("status %d, revoked %v, output %q", code, revoked, out)
 		}
 	})

@@ -37,6 +37,11 @@ fixes.
   `https://vault.example.com`. An address or email address that cannot work is
   asked again right away; before, setup quit after its last question and the
   answers were lost.
+- **An agent-safe run checks the destinations the server recorded.** `varlatch
+  run --agent-safe` already refused to start when the server answered with other
+  substitution targets than you asked for. It now does the same when the
+  destinations are not the ones you gave with `--allow-host`, and revokes what
+  was issued.
 
 ## 0.65.0 (2026-12-18)
 
