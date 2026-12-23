@@ -223,7 +223,7 @@ func canonicalSelector(raw string) (string, bool) {
 		return "", false
 	}
 	ascii := whatwg.DomainToASCII(host)
-	if ascii == "" || strings.Contains(ascii, "%") || slices.Contains(strings.Split(ascii, "."), "") {
+	if ascii == "" || strings.ContainsAny(ascii, "%*") || slices.Contains(strings.Split(ascii, "."), "") {
 		return "", false
 	}
 	return prefix + ascii + suffix, true
