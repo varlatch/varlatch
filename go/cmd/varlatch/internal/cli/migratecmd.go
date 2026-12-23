@@ -84,9 +84,10 @@ const migrateUsage = `Usage:
 // have: host commands of a migration to a Go installation. They are not
 // in the parity table (commands.go) or its inventory.
 var goOnlyCommands = map[string]func(*Run) error{
-	"migrate": migrateCommand,
-	"browser": browserGroup,
-	"session": sessionGroup,
+	"migrate":      migrateCommand,
+	"browser":      browserGroup,
+	"session":      sessionGroup,
+	"integrations": integrationsGroup,
 }
 
 type migrateOptions struct {
