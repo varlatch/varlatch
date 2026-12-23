@@ -4,7 +4,9 @@
 # Installs Varlatch (ADR-0059 Decision 8).
 #
 #   curl -fsSLo install.sh https://varlatch.com/install.sh && sh install.sh
-#       the varlatch CLI, for the current user, in ~/.local/bin
+#       the varlatch CLI, for the current user, in ~/.local/bin; a first
+#       install on a terminal then asks for your server's address and signs
+#       in (--no-login: without it)
 #   sh install.sh --server [-- <varlatch setup flags>]
 #       a server, as root: varlatch and varlatchd in /usr/local/bin and the
 #       varlatchd systemd unit, then varlatch setup (--no-setup: without it)
@@ -50,7 +52,7 @@ say() { printf '%s\n' "$*"; }
 stop() { printf 'varlatch install: %s\n' "$*" >&2; exit 1; }
 
 usage() {
-  say 'usage: sh install.sh [--version <version>] [--dir <directory>]'
+  say 'usage: sh install.sh [--version <version>] [--dir <directory>] [--no-login]'
   say '       sh install.sh --server [--no-setup] [--version <version>] [-- <varlatch setup flags>]'
 }
 
@@ -227,10 +229,106 @@ homebrew() {
   fi
 }
 
+# loopback <address>: an http address of this machine, the only plain http
+# one there is.
+loopback() {
+  case "$1" in
+    http://localhost|http://localhost:[0-9]*|http://127.0.0.1|http://127.0.0.1:[0-9]*|'http://[::1]'|'http://[::1]:'[0-9]*) ;;
+    *) return 1 ;;
+  esac
+}
+
+# on <value>: what a variable holds turns it on: anything but nothing, 0 and
+# false.
+on() {
+  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+    ''|0|false) return 1 ;;
+  esac
+}
+
+# attended: a person is at the terminal, to see a question and answer it.
+# What the script prints goes to a terminal; its input is one, or carried the
+# script itself (curl ... | sh), never something a program feeds it; and
+# neither a CI job nor a coding agent runs it, which can both have a terminal
+# nobody reads. The agents' variables are the ones varlatch knows them by.
+attended() {
+  [ -t 1 ] || return 1
+  # Run from a file, $0 is this script; on its input, it is the shell.
+  if [ ! -t 0 ] && grep -q '^VARLATCH_RELEASE=' -- "$0" 2>/dev/null; then return 1; fi
+  ( : </dev/tty ) 2>/dev/null || return 1
+  if on "${CI:-}"; then return 1; fi
+  case "$(printf '%s' "${VARLATCH_ASSISTED:-}" | tr '[:upper:]' '[:lower:]')" in
+    1|true) return 1 ;;
+    0|false) return 0 ;;
+  esac
+  for marker in "${CLAUDECODE:-}" "${CODEX_THREAD_ID:-}" "${CURSOR_AGENT:-}" "${COPILOT_CLI:-}" \
+    "${COPILOT_AGENT:-}" "${GEMINI_CLI:-}" "${OPENCODE:-}" "${AGENT:-}" "${AI_AGENT:-}"; do
+    if on "$marker"; then return 1; fi
+  done
+}
+
+# no_server <varlatch>: it knows no server yet: none remembered, none signed
+# in to, no VARLATCH_SERVER. It is asked from /, where no repository names
+# one. No answer counts as one it knows.
+no_server() {
+  known=$(cd / && "$1" server --json 2>/dev/null | tr -d ' \n') || return 1
+  case "$known" in *'"server":null'*) ;; *) return 1 ;; esac
+  case "$known" in *'"signedIn":[]'*) ;; *) return 1 ;; esac
+}
+
+# address <answer>: prints the server's address someone typed, or fails: a
+# bare domain is its https:// address, plain http is this machine's only, and
+# it has no user name, path or query.
+address() {
+  typed=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s:/*$::')
+  case "$typed" in
+    *://*) ;;
+    *.*) typed=https://$typed ;;
+  esac
+  case "$typed" in *[!][a-z0-9.:/-]*) return 1 ;; esac
+  case "${typed#*://}" in *://*|*/*) return 1 ;; esac
+  case "$typed" in
+    https://[a-z0-9[]*) ;;
+    *) loopback "$typed" || return 1 ;;
+  esac
+  printf '%s\n' "$typed"
+}
+
+# sign_in <varlatch>: the first sign-in, right after the first install: to
+# the installation that serves this script, or to the address typed (Enter
+# skips). It fails when there was none; the CLI is installed all the same.
+sign_in() {
+  # Ctrl-C at the question or during the sign-in skips it.
+  trap 'say; next; exit 0' INT
+  if [ -n "$ORIGIN" ]; then
+    printf 'Sign in to %s now? [Y/n] ' "$ORIGIN"
+    IFS= read -r answer </dev/tty || { say; return 1; }
+    case "$answer" in [nN]*) return 1 ;; esac
+    to=$ORIGIN
+  else
+    while :; do
+      printf "Your Varlatch server's address, to sign in now (Enter to skip): "
+      IFS= read -r answer </dev/tty || { say; return 1; }
+      case "$answer" in *[![:space:]]*) ;; *) return 1 ;; esac
+      if to=$(address "$answer"); then break; fi
+      say "That does not work: give an address such as https://varlatch.example.com, without a user name or path."
+    done
+  fi
+  "$1" login --server "$to" </dev/tty || {
+    say "You are not signed in yet. varlatch is installed."
+    return 1
+  }
+}
+
+# next: the step that is left.
+next() { say "Next: varlatch login --server ${to:-${ORIGIN:-<your Varlatch address>}}"; }
+
 main() {
   version=$VARLATCH_RELEASE
   server=no
   setup=yes
+  login=yes
+  to=''
   dir=${HOME:-}/.local/bin
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -238,6 +336,7 @@ main() {
       --dir) [ $# -ge 2 ] || stop "--dir needs a value"; dir=$2; shift 2 ;;
       --server) server=yes; shift ;;
       --no-setup) setup=no; shift ;;
+      --no-login) login=no; shift ;;
       --help|-h) usage; exit 0 ;;
       --) shift; break ;;
       *) usage >&2; stop "unknown option: $1" ;;
@@ -245,6 +344,7 @@ main() {
   done
   [ "$server" = yes ] || [ $# -eq 0 ] || stop "setup flags after -- are for --server"
   [ "$setup" = yes ] || [ "$server" = yes ] || stop "--no-setup is for --server"
+  [ "$login" = yes ] || [ "$server" = no ] || stop "--no-login is for the CLI alone, not --server"
   [ -z "$ORIGIN" ] || [ "$server" = no ] || stop "a server installs from github.com: use the release's install.sh (https://github.com/$REPOSITORY/releases)"
   case "$version" in
     @*) stop "this copy of install.sh is not from a release; pass --version <version>" ;;
@@ -290,10 +390,9 @@ main() {
   scheme=https
   if [ -n "$ORIGIN" ]; then
     case "$ORIGIN" in
-      *[!A-Za-z0-9.:/\[\]-]*) stop "$ORIGIN is not an address to install from" ;;
+      *[!][A-Za-z0-9.:/-]*) stop "$ORIGIN is not an address to install from" ;;
       https://?*) ;;
-      http://localhost|http://localhost:[0-9]*|http://127.0.0.1|http://127.0.0.1:[0-9]*|'http://[::1]'|'http://[::1]:'[0-9]*) scheme=http ;;
-      *) stop "$ORIGIN is neither https: nor http: on this machine" ;;
+      *) loopback "$ORIGIN" || stop "$ORIGIN is neither https: nor http: on this machine"; scheme=http ;;
     esac
     base=$ORIGIN/cli/v$version
   fi
@@ -337,6 +436,9 @@ main() {
 
 install_cli() {
   target=$dir/varlatch
+  # Any varlatch here already makes this an update, not a first install.
+  fresh=yes
+  if [ -e "$target" ] || [ -L "$target" ] || command -v varlatch >/dev/null 2>&1; then fresh=no; fi
   homebrew "$target"
   saved_ifs=$IFS
   IFS=:
@@ -365,11 +467,12 @@ install_cli() {
       fi ;;
     *) say "$dir is not on your PATH. Add it, for example: echo 'export PATH=\"$dir:\$PATH\"' >> ~/.profile" ;;
   esac
-  if [ -n "$ORIGIN" ]; then
-    say "Next: varlatch login --server $ORIGIN"
-  else
-    say "Next: varlatch login --server <your Varlatch address>"
+  if [ "$login" = yes ] && [ "$fresh" = yes ] && attended; then
+    # By its full path: its directory may not be on PATH yet.
+    installed=$(cd "$dir" && pwd)/varlatch
+    if no_server "$installed" && sign_in "$installed"; then return; fi
   fi
+  next
 }
 
 install_server() {

@@ -6,7 +6,8 @@
 // files it is given against the SHA-256 the test expects (STUB_WANT_SUMS,
 // STUB_WANT_BUNDLE, STUB_WANT_FILE, under the name STUB_WANT_NAME), so the
 // test sees the installer pass the staged files intact; the real command is
-// tested in cmd/varlatch. Every call's arguments are appended to STUB_LOG
+// tested in cmd/varlatch. It knows no server, and its login succeeds unless
+// STUB_LOGIN is fail, or wait: until it is stopped. Every call's arguments are appended to STUB_LOG
 // as a JSON array. Like the real binary, it carries self-update's refusal
 // for a Homebrew copy (homebrewRefusal), which install.sh must not take
 // for a sign of Homebrew; install.sh's tests run it too.
@@ -68,6 +69,18 @@ func main() {
 			}
 		}
 		fmt.Println("SHA256SUMS of 0.50.0 is signed (stub)")
+	case "server":
+		fmt.Println("{\n  \"version\": 1,\n  \"server\": null,\n  \"signedIn\": []\n}")
+	case "login":
+		switch os.Getenv("STUB_LOGIN") {
+		case "fail":
+			fail("stub: no such server")
+		case "wait":
+			fmt.Println("stub: waiting")
+			_, _ = os.Stdin.Read(make([]byte, 1))
+			os.Exit(1)
+		}
+		fmt.Println("stub: logged in")
 	default:
 		os.Exit(2)
 	}

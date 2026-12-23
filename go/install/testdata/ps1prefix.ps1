@@ -4,9 +4,11 @@
 # closing brace, in this one PowerShell process, three ways: with an alias,
 # a function, or a command on PATH standing in for every word and every
 # prefix of every word the script contains. Prints "BAD <length> <how>
-# <text>" for any prefix that ran something, then "CHECKED <count>".
+# <text>" for any prefix that ran something, then "CHECKED <count>". With
+# -Shards, it runs every Shards-th prefix only, from Shard on: the test
+# starts one process per shard, each with a Work directory of its own.
 # install_ps1_test.go runs it with each PowerShell found (5.1 and 7).
-param([string]$Script, [int]$Closing, [string]$Work)
+param([string]$Script, [int]$Closing, [string]$Work, [int]$Shard = 0, [int]$Shards = 1)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
 
@@ -98,7 +100,7 @@ foreach ($Kind in 'alias', 'function') {
 $Messages = '(?m)^(varlatch install:|usage:|Installed|Next:|Added )'
 $Checked = 0
 $Bytes = [IO.File]::ReadAllBytes($Script)
-for ($Length = 0; $Length -le $Closing; $Length++) {
+for ($Length = $Shard; $Length -le $Closing; $Length += $Shards) {
   $File = Join-Path $Work "p$Length.ps1"
   $Prefix = [byte[]]::new($Length)
   [Array]::Copy($Bytes, $Prefix, $Length)

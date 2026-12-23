@@ -602,11 +602,17 @@ func jsonName(flag string) string {
 // while Varlatch Cloud is not open.
 const CloudComingSoon = "Varlatch Cloud, our hosted off-site backup, isn't open yet. See https://varlatch.com/cloud to hear when it opens."
 
-// askValid asks until the answer, read as typed, passes the check, and says
-// what is wrong with one that does not: a typing mistake never ends setup.
+// askValid is AskValid with this run's questions.
 func (r *run) askValid(question string, typed func(string) string, check func(string) error) (string, error) {
+	return AskValid(r.o.Ask.Text, r.o.Say, question, typed, check)
+}
+
+// AskValid asks until the answer, read as typed, passes the check, and says
+// what is wrong with one that does not: a typing mistake never ends the
+// command that asks. varlatch login asks for its server with it too.
+func AskValid(ask func(question, defaultValue string) (string, error), say func(string) error, question string, typed func(string) string, check func(string) error) (string, error) {
 	for {
-		v, err := r.o.Ask.Text(question, "")
+		v, err := ask(question, "")
 		if err != nil {
 			return "", err
 		}
@@ -615,7 +621,7 @@ func (r *run) askValid(question string, typed func(string) string, check func(st
 		if wrong == nil {
 			return v, nil
 		}
-		if err := r.o.Say("That does not work: " + wrong.Error() + "."); err != nil {
+		if err := say("That does not work: " + wrong.Error() + "."); err != nil {
 			return "", err
 		}
 	}
@@ -656,7 +662,7 @@ func (r *run) ask(a *Answers, question string) error {
 			}
 			what = "The address people open, such as https://varlatch.<your tailnet>.ts.net"
 		}
-		v, err := r.askValid(what, typedAddress, func(v string) error {
+		v, err := r.askValid(what, TypedAddress, func(v string) error {
 			if v == "" {
 				return errors.New("setup needs an address here")
 			}

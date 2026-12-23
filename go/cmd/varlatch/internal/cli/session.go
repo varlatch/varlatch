@@ -17,6 +17,7 @@ import (
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/jsval"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/remoterenewal"
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/setup"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
 )
 
@@ -96,10 +97,16 @@ func loginCommand(r *Run) error {
 		if err != nil {
 			return contextError(err)
 		}
-		if resolved == nil {
+		switch {
+		case resolved != nil:
+			server = resolved.Server
+		case r.asksForServer(login):
+			if server, err = r.askForServer(); err != nil {
+				return err
+			}
+		default:
 			return UsageErrorWithUsage("varlatch login: no server; pass --server <url> the first time", "\n"+usage)
 		}
-		server = resolved.Server
 	}
 	var given []string
 	for _, m := range []string{"--token", "--token-stdin", "--oidc", "--start", "--wait"} {
@@ -245,6 +252,41 @@ func loginCommand(r *Run) error {
 		}
 	}
 	return r.loginWithToken(server, token, issued, method)
+}
+
+// asksForServer is whether login asks for the server it does not know: a
+// person at a terminal who gave nothing but, at most, --ttl. Every other
+// option is a script's or names another way to sign in, and in assisted mode
+// a coding agent reads the terminal: those get the usage error.
+func (r *Run) asksForServer(login *ParsedOptions) bool {
+	for _, option := range slices.Concat(loginOptions.Values, loginOptions.Booleans) {
+		if _, given := login.Value(option); option != "--ttl" && (given || login.Has(option)) {
+			return false
+		}
+	}
+	return !r.Assisted.On && isTerminal(r.Stdin) && isTerminal(r.Stdout)
+}
+
+// askForServer asks for the server's address, as varlatch setup asks for an
+// installation's, until it is one a browser can sign in at. It is written
+// as a repository names it (validatePublicURL), so the sign-in is found
+// there too. What was typed is never echoed: it may hold a credential.
+func (r *Run) askForServer() (string, error) {
+	p := newTerminalPrompter(r)
+	typed, err := setup.AskValid(p.text, p.say, "Your Varlatch server's address, such as https://varlatch.example.com", setup.TypedAddress, func(v string) error {
+		if err := setup.CheckSignInAddress(v); err != nil {
+			return err
+		}
+		_, err := validatePublicURL(v)
+		return err
+	})
+	if errors.Is(err, errInputEnded) {
+		return "", Fail("varlatch login: the input ended before an answer; nothing was requested", ExitFailure)
+	}
+	if err != nil {
+		return "", err
+	}
+	return validatePublicURL(typed)
 }
 
 // checkStorable is why a sign-in to server could not be stored because

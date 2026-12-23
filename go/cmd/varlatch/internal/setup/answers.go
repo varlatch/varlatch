@@ -297,9 +297,20 @@ func checkPublicURL(ingress, address string) error {
 	return nil
 }
 
-// typedAddress is the address as someone types it: a bare domain name is
+// CheckSignInAddress is the check of an address someone signs in at: https,
+// or http to this machine (a local trial, or a tunnel to the plain
+// listener), the only two a browser allows a passkey on. It is
+// checkPublicURL's rule for a tailnet installation, whose address is either.
+func CheckSignInAddress(address string) error {
+	if address == "" {
+		return errors.New("an address is needed here")
+	}
+	return checkPublicURL(Tailnet, address)
+}
+
+// TypedAddress is the address as someone types it: a bare domain name is
 // its https:// address.
-func typedAddress(v string) string {
+func TypedAddress(v string) string {
 	v = strings.TrimRight(strings.TrimSpace(v), "/")
 	host, _, _ := strings.Cut(v, ":")
 	if dnsName.MatchString(strings.ToLower(host)) {

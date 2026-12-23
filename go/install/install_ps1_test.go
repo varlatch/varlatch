@@ -18,7 +18,9 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -148,6 +150,14 @@ func psHosts(t *testing.T) map[string]string {
 	return found
 }
 
+// window is the console a run gets: the zero value a pseudoconsole, as
+// Windows Terminal gives.
+type window struct {
+	none           bool // CREATE_NO_WINDOW
+	hidden         bool // a console window of its own, SW_HIDE
+	nonInteractive bool // powershell -NonInteractive
+}
+
 func psArgs(file string, args ...string) []string {
 	a := []string{"-NoProfile", "-NonInteractive"}
 	if runtime.GOOS == "windows" {
@@ -179,9 +189,26 @@ func TestPS1EveryPrefix(t *testing.T) {
 				t.Fatal(err)
 			}
 			// Prefixes that end before the closing brace: nothing may run.
-			work := t.TempDir()
-			out, err := exec.Command(host, psArgs(runner, "-Script", file, "-Closing", fmt.Sprint(closing), "-Work", work)...).CombinedOutput()
-			if err != nil {
+			// The time grows with the square of the script's length, so the
+			// prefixes are shared out over several processes.
+			const shards = 4
+			var (
+				wg    sync.WaitGroup
+				works [shards]string
+				outs  [shards][]byte
+				errs  [shards]error
+			)
+			for i := range shards {
+				works[i] = t.TempDir()
+				wg.Go(func() {
+					outs[i], errs[i] = exec.Command(host, psArgs(runner, "-Script", file, "-Closing", fmt.Sprint(closing),
+						"-Work", works[i], "-Shard", fmt.Sprint(i), "-Shards", fmt.Sprint(shards))...).CombinedOutput()
+				})
+			}
+			wg.Wait()
+			work := works[0]
+			out := bytes.Join(outs[:], []byte("\n"))
+			if err := errors.Join(errs[:]...); err != nil {
 				t.Fatalf("the prefix runner failed: %v\n%s", err, out)
 			}
 			// The script's failure line goes to the process's stderr, past
@@ -192,16 +219,23 @@ func TestPS1EveryPrefix(t *testing.T) {
 			if strings.Contains(string(out), "BADSETUP") {
 				t.Fatalf("the sentinels did not load:\n%s", out)
 			}
-			bad := 0
+			bad, checked := 0, 0
 			for _, line := range strings.Split(string(out), "\n") {
+				if n, ok := strings.CutPrefix(strings.TrimSpace(line), "CHECKED "); ok {
+					count, err := strconv.Atoi(n)
+					if err != nil {
+						t.Fatal(err)
+					}
+					checked += count
+				}
 				if strings.HasPrefix(line, "BAD") {
 					if bad++; bad <= 5 {
 						t.Errorf("%s", line)
 					}
 				}
 			}
-			if want := fmt.Sprintf("CHECKED %d", 2*(closing+1)); !strings.Contains(string(out), want) {
-				t.Fatalf("the runner did not check every prefix (want %q):\n%s", want, out)
+			if want := 2 * (closing + 1); checked != want {
+				t.Fatalf("the runner checked %d prefixes, not %d:\n%s", checked, want, out)
 			}
 			if bad > 0 {
 				t.Fatalf("%d prefixes ran something", bad)
@@ -328,6 +362,10 @@ type psRelease struct {
 	redirectHTTP   string // redirected to http:
 	noLocation     string // a 302 without a Location
 	servedRedirect string // from a serving installation's path, redirected
+
+	// run runs the installer and returns its exit code and output; nil
+	// captures its output, with no input.
+	run func(cmd *exec.Cmd) (int, string)
 }
 
 func (r *psRelease) body(name string) ([]byte, bool) {
@@ -544,9 +582,10 @@ func TestPS1EndToEnd(t *testing.T) {
 		log := filepath.Join(t.TempDir(), "stub.log")
 		cmd := exec.Command(host, psArgs(file, args...)...)
 		// PROCESSOR_ARCHITEW6432 is left out rather than set empty: an
-		// empty entry garbles the environment block on Windows.
+		// empty entry garbles the environment block on Windows. CI is what
+		// a case gives: it alone keeps the installer from asking.
 		for _, e := range os.Environ() {
-			if !strings.HasPrefix(strings.ToUpper(e), "PROCESSOR_ARCHITEW6432=") {
+			if name, _, _ := strings.Cut(strings.ToUpper(e), "="); name != "PROCESSOR_ARCHITEW6432" && name != "CI" {
 				cmd.Env = append(cmd.Env, e)
 			}
 		}
@@ -554,7 +593,14 @@ func TestPS1EndToEnd(t *testing.T) {
 			"STUB_WANT_SUMS="+sha256Hex([]byte(r.sums)), "STUB_WANT_BUNDLE="+sha256Hex(bundle),
 			"STUB_WANT_FILE="+sha256Hex(stubBytes), "STUB_WANT_NAME="+exe)
 		cmd.Env = append(cmd.Env, env...)
-		out, _ := cmd.CombinedOutput()
+		run := r.run
+		if run == nil {
+			run = func(cmd *exec.Cmd) (int, string) {
+				out, _ := cmd.CombinedOutput()
+				return cmd.ProcessState.ExitCode(), string(out)
+			}
+		}
+		code, out := run(cmd)
 		var calls [][]string
 		if b, err := os.ReadFile(log); err == nil {
 			for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
@@ -564,7 +610,7 @@ func TestPS1EndToEnd(t *testing.T) {
 				}
 			}
 		}
-		return result{cmd.ProcessState.ExitCode(), string(out), local, tmp, calls}
+		return result{code, out, local, tmp, calls}
 	}
 	target := func(r result) string { return filepath.Join(r.local, "Programs", "Varlatch", "varlatch.exe") }
 	emptyDir := func(t *testing.T, dir string) {
@@ -778,6 +824,76 @@ func TestPS1EndToEnd(t *testing.T) {
 				if _, err := os.Stat(target(res)); err == nil {
 					t.Fatal("something was installed")
 				}
+			})
+
+			// A first install in a console asks for the server and signs in;
+			// nothing else asks, and none of it makes the install fail.
+			t.Run("on a console", func(t *testing.T) {
+				logins := func(res result) string {
+					var calls []string
+					for _, c := range res.calls {
+						if c[0] == "login" {
+							calls = append(calls, strings.Join(c, " "))
+						}
+					}
+					return strings.Join(calls, "\n")
+				}
+				const nextTyped = "Next: varlatch login --server https://vault.example.com"
+				const typedLogin = "login --server https://vault.example.com"
+				seeded, _ := seed(t)
+				for caseName, tc := range map[string]struct {
+					window    window
+					answers   []typed
+					args, env []string
+					logins    string
+					next      string // "" when signed in
+				}{
+					"an address": {answers: []typed{{addressAsked, "vault\r"}, {"That does not work", ""}, {addressAsked, "http://vault.example.com\r"}, {addressAsked, " Vault.example.com/ \r"}, {"stub: logged in", ""}},
+						logins: typedLogin},
+					"an empty answer":           {answers: []typed{{addressAsked, "\r"}}, next: nextUnknown},
+					"Ctrl-C at the question":    {answers: []typed{{addressAsked, "\x03"}}, next: nextUnknown},
+					"a sign-in that fails":      {answers: []typed{{addressAsked, "vault.example.com\r"}}, env: []string{"STUB_LOGIN=fail"}, logins: typedLogin, next: nextTyped},
+					"Ctrl-C during the sign-in": {answers: []typed{{addressAsked, "vault.example.com\r"}, {"stub: waiting", "\x03"}}, env: []string{"STUB_LOGIN=wait"}, logins: typedLogin, next: nextTyped},
+					"--no-login":                {args: []string{"--no-login"}, next: nextUnknown},
+					"-NoLogin":                  {args: []string{"-NoLogin"}, next: nextUnknown},
+					"-NonInteractive":           {window: window{nonInteractive: true}, next: nextUnknown},
+					"a CI job":                  {env: []string{"CI=true"}, next: nextUnknown},
+					"a coding agent":            {env: []string{"CLAUDECODE=1"}, next: nextUnknown},
+					"an update":                 {env: []string{"LOCALAPPDATA=" + seeded}, next: nextUnknown},
+					"no window":                 {window: window{none: true}},
+					"a hidden window":           {window: window{hidden: true}},
+				} {
+					t.Run(caseName, func(t *testing.T) {
+						r := newRelease()
+						r.run = func(cmd *exec.Cmd) (int, string) { return onConsole(t, cmd, tc.window, tc.answers) }
+						res := install(t, host, r, true, false, tc.args, tc.env...)
+						if got := logins(res); res.code != 0 || got != tc.logins {
+							t.Fatalf("exit %d, signed in with %q:\n%s", res.code, got, res.out)
+						}
+						if _, err := os.Stat(target(res)); err != nil && caseName != "an update" {
+							t.Fatal(err)
+						}
+						if tc.window.none || tc.window.hidden {
+							return // nothing it shows can be read
+						}
+						if tc.next == "" && strings.Contains(res.out, "Next:") || tc.next != "" && strings.Count(res.out, tc.next) != 1 {
+							t.Fatalf("the next step is not %q:\n%s", tc.next, res.out)
+						}
+						if len(tc.answers) == 0 && strings.Contains(res.out, addressAsked) {
+							t.Fatalf("it asked:\n%s", res.out)
+						}
+					})
+				}
+				t.Run("from an installation", func(t *testing.T) {
+					r := newRelease()
+					r.run = func(cmd *exec.Cmd) (int, string) {
+						return onConsole(t, cmd, window{}, []typed{{" now? [Y/n] ", "\r"}})
+					}
+					res := install(t, host, r, true, false, nil, "ORIGIN=server")
+					if res.code != 0 || !strings.HasPrefix(logins(res), "login --server https://127.0.0.1:") {
+						t.Fatalf("exit %d, signed in with %q:\n%s", res.code, logins(res), res.out)
+					}
+				})
 			})
 
 			// Successes other than the default.
