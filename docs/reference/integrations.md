@@ -385,6 +385,93 @@ If the environment also holds the deployment's own key or URL
 items** except `CONVEX_*`. Convex functions read new values at once; there
 is no redeploy.
 
+## From the terminal: `varlatch integrations`
+
+Once an integration exists, you can list it, stop it, and choose what it
+leaves out without the dashboard. Each command works on the project of the
+current repository and needs `config.sync.manage`. Without `-e
+<environment>`, it looks in every environment of the project.
+
+```sh
+varlatch integrations list
+varlatch integrations list -e production --json
+varlatch integrations revoke <id>
+varlatch integrations exclude <id> OLD_TOKEN 'LEGACY_*'
+varlatch integrations include <id> OLD_TOKEN
+```
+
+**There is no command to create an integration, or to change its
+repository, application, deployment, or connection.** Do that in the
+dashboard. Whoever points an integration at a repository or application
+they control receives every Secret of the environment, and a confirmation
+option would not stop a coding agent from doing it. The CLI leaves it out so
+that no agent does it by following the CLI's help. This is not a server
+restriction: the API accepts it from any credential that holds
+`config.sync.manage` and may read the values, including the CLI's own. Give
+that right only to people and machines you trust with every value.
+
+### `list`
+
+Shows, for each integration: its id, environment, platform and destination,
+its status in the dashboard's words, its last push, the names it pushes, and
+its exclusions. Never a value.
+
+- A name marked **no longer pushed, may still be on the platform** is one
+  the integration wrote earlier and no longer sends: the item was deleted
+  from the environment, or excluded. The dashboard shows it among the pushed
+  names. Varlatch neither updates nor deletes it.
+- **removed from the platform** is a name Varlatch deleted there. It
+  remembers it, to delete it again if a late write brings it back.
+- An environment whose integrations you may not read is named on stderr (and
+  under `notReadable` in `--json`), not left out silently.
+
+`--json` prints `project`, `notReadable`, and `integrations`, each with `id`,
+`project`, `environment`, `platform`, `base` (the account, instance, or
+deployment), `connection`, `destination`, `target` (one line), `status` and
+`statusDetail`, `state` (`active`, `paused`, `disabled`), `lastPushAt`,
+`items` (`all` or `listed`), `exclusions`, `removesNamesThatLeave`,
+`redeploysAfterChanges`, and `names` (each with `name`, `state`, `pushed`,
+and `updatedAt`). `pushed` is null when you may not list the environment's
+items; `base` and `connection` are null when you may not read the
+organization's connections.
+
+### `revoke`
+
+Stops the integration for good and frees its destination. What it pushed
+stays on the platform. To push there again, add the integration again.
+
+### `exclude` and `include`
+
+An integration that pushes **All items** can leave some out, by exact name
+or by a prefix ending in `*`. Quote a prefix, so that the shell leaves it
+alone. An integration with a chosen list of items has no exclusions.
+
+An integration pushes every stored value, in the Contract or not, so taking
+an item out of the Contract does not stop the push. An exclusion does.
+
+- **The platform keeps its copy of an excluded item**, unless the
+  integration removes names that leave (an option chosen when it is added).
+  Then its next push deletes what it wrote under that name. Otherwise
+  Varlatch leaves the name alone: it does not update it, and does not write
+  it back once you delete it on the platform. The command says which of the
+  two applies.
+- A push that was already under way may still write the item once. The
+  command says so when there is one: let it end before you delete anything
+  on the platform.
+- Do not exclude an item that another item refers to as `${NAME}`: a
+  reference may only use what the integration pushes, so the other item then
+  fails to push.
+- `include` takes the exclusion away and sends the items again. It needs
+  what adding the integration needed: `secret.reveal` and
+  `config.value.read` on the environment. An item covered by a wider prefix
+  cannot be included alone: include the prefix, then exclude the rest.
+- `varlatch sync check` reports an excluded item as `excluded`, which is not
+  drift. See [sync check](sync-check.md).
+
+Each change is in the audit log, with the exclusions it left and whether it
+widened what is pushed. In [assisted mode](assisted-mode.md#varlatch-integrations),
+each needs `--confirm`.
+
 ## When the check fails
 
 | The dialog says | What to do |

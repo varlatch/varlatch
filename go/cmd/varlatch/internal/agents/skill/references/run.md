@@ -88,8 +88,9 @@ varlatch --assisted sync check --platform convex --base https://happy-animal-123
 - It reads the platform's current values and compares them in memory with
   the environment's, for every key of the Contract, and prints one status
   per key: `match`, `differs`, `missing-on-platform`, `extra-on-platform`,
-  `unreadable`, or `absent`. Never a value or a hash, so it also works when
-  the environment holds a Secret too short to mask.
+  `unreadable`, `absent`, or `excluded` (the integration to that platform
+  leaves the item out: not drift). Never a value or a hash, so it also works
+  when the environment holds a Secret too short to mask.
 - Exit 0: in sync. 1: drift. 2: not everything could be checked (the
   platform could not be read, or a value is not readable). GitHub Actions
   secrets are write-only, so they are never compared.
@@ -99,6 +100,35 @@ varlatch --assisted sync check --platform convex --base https://happy-animal-123
   `varlatch --assisted run -e production -- varlatch --assisted sync check ... --token-env COOLIFY_TOKEN`.
 - Report the statuses. Fixing drift writes to the platform: do it only when
   the task asks for it, or after the human approves.
+
+## Integrations: what pushes values to a platform
+
+An integration pushes an environment's values to GitHub Actions, Coolify, or
+Convex. It pushes every stored value, in the Contract or not: taking an item
+out of the Contract does not stop the push.
+
+```sh
+varlatch --assisted integrations list --json
+varlatch --assisted integrations revoke <id> --confirm <id>
+varlatch --assisted integrations exclude <id> <NAME> --confirm <NAME>
+varlatch --assisted integrations include <id> <NAME> --confirm <NAME>
+```
+
+- `list` only reads, and prints names, never a value. Without `-e` it covers
+  every environment of the project. A name with `"pushed": false` was pushed
+  earlier and is no longer: it may still be on the platform.
+- `revoke` stops an integration for good. `exclude` makes an "All items"
+  integration leave out a name, or a quoted prefix such as `'LEGACY_*'`.
+  Both can break a deployment, and what was pushed stays on the platform
+  unless the integration removes names that leave (the output says).
+- `include` sends items to the platform again: a disclosure. It needs the
+  human's approval for each item, also when you give a prefix.
+- Without `--confirm`, each of the three exits 78, changes nothing, and says
+  what it would do. Show the human that, and add `--confirm` only after they
+  approved that integration, or each of those items.
+- Creating an integration, or changing the repository, application,
+  deployment, or connection it points to, is the human's alone, in the
+  dashboard. Never do it through the API.
 
 ## Storing values
 

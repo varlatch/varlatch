@@ -40,6 +40,7 @@ human formats do not change either: scripts that parse them keep working.
 | `varlatch audit list --json` | `organization`, `events`: the audit events as the API returns them |
 | `varlatch tailnet requirements --json` | `organization`, `requirements`: as the API returns them |
 | `varlatch scan --json` | findings and files not scanned; see [secret scanning](secret-scanning.md) |
+| `varlatch integrations list --json` | `project`, `integrations` (`id`, `environment`, `platform`, `destination`, `status`, `lastPushAt`, `exclusions`, `names`, and more; never a value), `notReadable`; see [integrations](integrations.md#list) |
 | `varlatch sync check --json` | `result` (`match`, `drift`, `incomplete`, `unchecked`), `platform`, `base`, `destination`, `environment`, `keySet`, `counts`, `keys` (name, destination, status, reason), `exitCode` (never a value); see [sync check](sync-check.md) |
 | `varlatch doctor --json` | the installation health report |
 | `varlatch self-update --check --json` | the available release |
