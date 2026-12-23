@@ -161,6 +161,14 @@ long as you follow these rules.
     platform (Coolify, Convex) still holds Varlatch's values, never print an
     environment to compare it: `varlatch --assisted sync check` compares
     inside Varlatch and prints one status per key (`references/run.md`).
+11. **Integrations push values to a platform** (GitHub Actions, Coolify,
+    Convex). `varlatch --assisted integrations list --json` shows them, names
+    only. `integrations revoke`, `exclude`, and `include` refuse (78) without
+    `--confirm`: add it only after the human approved that integration
+    (`revoke`), or each named item (`exclude`, `include`; including sends a
+    secret to the platform again). Never create an integration or change
+    where one points, through the API either: that is the human's, in the
+    dashboard (`references/run.md`).
 
 ## Moving a project's `.env` into Varlatch
 
@@ -204,8 +212,8 @@ Read the reference for the task at hand. Each is also printed by
 - `references/setup.md` (topic `setup`): signing in, `init`, moving `.env`
   files in with `import`, Contracts, generated types, CI checks.
 - `references/run.md` (topic `run`): running commands, strict startup,
-  output masking, comparing a platform's values with Varlatch, storing and
-  rotating values, exit statuses.
+  output masking, comparing a platform's values with Varlatch,
+  integrations, storing and rotating values, exit statuses.
 - `references/agent-run.md` (topic `agent-run`): agent-safe runs,
   Placeholders, and `varlatch request`.
 - `references/self-hosting.md` (topic `self-hosting`): installing and

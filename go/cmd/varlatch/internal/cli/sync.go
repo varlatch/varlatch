@@ -265,6 +265,9 @@ type checkedKey struct {
 type keyPair struct {
 	name, destination string
 	invalid           bool
+	// excluded: the integration that pushes to this destination leaves the
+	// item out, so the platform need not hold it.
+	excluded bool
 }
 
 // usageNote is syncCheck.ts's UsageNote.
@@ -281,6 +284,7 @@ var checkLabels = map[string]string{
 	"differs":             "differs",
 	"missing-on-platform": "missing on the platform",
 	"extra-on-platform":   "extra on the platform",
+	"excluded":            "excluded (the integration leaves it out)",
 	"unreadable":          "not compared",
 	"absent":              "absent (neither has it)",
 }
@@ -331,6 +335,9 @@ func compareKeys(pairs []keyPair, varlatch map[string]*string, platform map[stri
 			return checkedKey{name: p.name, destination: p.destination, status: status, reason: reason}
 		}
 		switch {
+		case p.excluded:
+			out = append(out, key("excluded", ""))
+			continue
 		case p.invalid:
 			out = append(out, key("unreadable", "invalid-name"))
 			continue
@@ -499,6 +506,19 @@ func (r *Run) runSyncCheck(lazy *lazyAPI, org, project, environment string, t sy
 		res.notices = append(res.notices, "no active Contract: comparing the stored items, and extra-on-platform is not reported")
 	}
 
+	// What the integration to this destination leaves out is not compared,
+	// and no Secret among it is disclosed. --map names its keys itself.
+	exclusionsUnread := ""
+	if keySet != "map" {
+		var exclude []string
+		if exclude, exclusionsUnread, err = integrationExclusions(api, org, project, environment, effective, adapter, base, destination); err != nil {
+			return nil, err
+		}
+		for i := range pairs {
+			pairs[i].excluded = excludedBy(exclude, pairs[i].name)
+		}
+	}
+
 	// The platform first: when it cannot be read, nothing is disclosed.
 	var platform map[string]*string
 	reader, canRead := adapter.(vsync.ValueReader)
@@ -532,7 +552,7 @@ func (r *Run) runSyncCheck(lazy *lazyAPI, org, project, environment string, t sy
 		if inspector, ok := adapter.(vsync.UsageInspector); ok {
 			var names []string
 			for _, p := range pairs {
-				if !p.invalid {
+				if !p.invalid && !p.excluded {
 					names = append(names, p.destination)
 				}
 			}
@@ -547,7 +567,7 @@ func (r *Run) runSyncCheck(lazy *lazyAPI, org, project, environment string, t sy
 	var secrets []string
 	for _, p := range pairs {
 		item, ok := itemByName[p.name]
-		if !ok {
+		if !ok || p.excluded {
 			continue
 		}
 		if sensitive, ok := syncGet(item, "sensitive"); !ok || !jsjson.Truthy(sensitive) {
@@ -611,7 +631,89 @@ func (r *Run) runSyncCheck(lazy *lazyAPI, org, project, environment string, t sy
 			}
 		}
 	}
-	return finish(keySet, compareKeys(pairs, varlatch, platform), "", false), nil
+	finish(keySet, compareKeys(pairs, varlatch, platform), "", false)
+	// Unseen integrations explain drift only; one that was seen explains any
+	// item left to compare.
+	if exclusionsUnread != "" && (res.exitCode == 1 || res.exitCode != 0 && exclusionsUnread != exclusionsUnseen) {
+		res.notices = append(res.notices, exclusionsUnread)
+	}
+	return res, nil
+}
+
+const exclusionsUnseen = "this identity may not read integrations, so items an integration excludes may be reported as drift"
+
+// integrationExclusions are the exclusions of the integration that pushes
+// this environment to this destination, if there is one (varlatch
+// integrations exclude). An identity that may not see integrations gets
+// unread, what to say when the check then finds drift. It asks for its
+// permissions first: a read-only CI identity must not record a denial on
+// every check. A server too old to say (404) has no exclusions to report.
+// Connections are the organization's: an identity with config.sync.manage
+// on the project or environment alone sees the integration, not its account.
+func integrationExclusions(api *apiclient.Client, org, project, environment string, effective any, adapter vsync.Adapter, base string, destination vsync.Fields) (exclude []string, unread string, err error) {
+	unread = exclusionsUnseen
+	permissions, err := api.ProjectPermissions(bg, org, project)
+	if err != nil {
+		var a *apiclient.APIError
+		if errors.As(err, &a) && (a.Status == 404 || a.Status == 403) {
+			return nil, "", nil
+		}
+		return nil, "", err
+	}
+	environmentID := textField(effective, "environmentId")
+	allowed := slices.Contains(listOf(permissions, "actions"), any("config.sync.manage"))
+	for _, e := range listOf(permissions, "environments") {
+		if environmentID != "" && textField(e, "id") == environmentID && slices.Contains(listOf(e, "actions"), any("config.sync.manage")) {
+			allowed = true
+		}
+	}
+	if !allowed {
+		return nil, unread, nil
+	}
+	want, err := adapter.CanonicalizeDestination(fieldsObject(destination))
+	if err != nil {
+		return nil, "", errors.New(adapterMessage(err))
+	}
+	targets, err := api.ListSyncTargets(bg, org, project, environment)
+	if notReadable(err) {
+		return nil, unread, nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	var connections []any
+	for _, t := range listOf(targets, "items") {
+		list, _ := exclusionsOf(t)
+		stored, _ := syncGet(t, "destination")
+		raw, ok := stored.(jsjson.Object)
+		if len(list) == 0 || !ok || integrationPlatform(t, nil) != string(adapter.Platform()) {
+			continue
+		}
+		if got, err := adapter.CanonicalizeDestination(raw); err != nil || got.Key != want.Key {
+			continue
+		}
+		// The same repository name or no name at all (Convex) can be another
+		// account's: the Connection says which one it is.
+		if connections == nil {
+			answer, err := api.ListPlatformConnections(bg, org)
+			switch {
+			case notReadable(err) && adapter.Platform() == vsync.Coolify:
+				return list, "", nil // an application's or service's UUID says enough
+			case notReadable(err):
+				return nil, "an integration that excludes " + strings.Join(list, ", ") + " may push to this destination, but this identity may not see its account " +
+					"(that takes config.sync.manage on the organization). If it does, repeat the check with --exclude for each", nil
+			case err != nil:
+				return nil, "", err
+			}
+			connections = listOf(answer, "items")
+		}
+		for _, c := range connections {
+			if textField(c, "id") == textField(t, "connectionId") && textField(c, "platform") == string(adapter.Platform()) && textField(c, "baseIdentity") == base {
+				return list, "", nil
+			}
+		}
+	}
+	return nil, "", nil
 }
 
 // contractNames is syncCheck.ts's contractNames: the active Contract's item
@@ -833,6 +935,9 @@ func (r *Run) formatSyncCheck(res *syncCheckResult) ([]string, []string) {
 	}
 	tally := count("match") + " match, " + count("differs") + " differ, " + count("missing-on-platform") + " missing on the platform, " +
 		count("extra-on-platform") + " extra on the platform, " + count("unreadable") + " not compared"
+	if n := count("excluded"); n != "0" {
+		tally += ", " + n + " excluded"
+	}
 	switch res.exitCode {
 	case 0:
 		outLines = append(outLines, "in sync: "+tally)
@@ -865,6 +970,9 @@ func syncCheckDocument(res *syncCheckResult) jsjson.Object {
 			}
 		}
 		counts = append(counts, jsjson.Member{Key: s, Value: float64(n)})
+	}
+	if n := len(slices.DeleteFunc(slices.Clone(res.keys), func(k checkedKey) bool { return k.status != "excluded" })); n > 0 {
+		counts = append(counts, jsjson.Member{Key: "excluded", Value: float64(n)})
 	}
 	keys := make([]any, len(res.keys))
 	for i, k := range res.keys {

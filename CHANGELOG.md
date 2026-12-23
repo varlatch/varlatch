@@ -20,6 +20,21 @@ fixes.
   run it on a terminal without `--server`. A bare domain is enough. Without a
   terminal, in assisted mode and with any option but `--ttl`, it stops with
   exit 64 as before.
+- **Manage integrations from the terminal.** `varlatch integrations list`
+  shows what pushes a project's values to GitHub Actions, Coolify, and
+  Convex: destination, status, last push, the names it pushes, and names it
+  left on the platform. `integrations revoke` stops one. `integrations
+  exclude` makes an "All items" integration leave out an item while its value
+  stays in Varlatch, and `include` takes that back. In assisted mode each
+  change needs `--confirm`. Creating an integration, or changing where one
+  points, stays in the dashboard. It works with servers already running. See
+  [integrations](docs/reference/integrations.md#from-the-terminal-varlatch-integrations).
+
+### Changed
+
+- **`varlatch sync check` no longer reports an item the integration excludes
+  as drift.** Its status is `excluded`. This needs `config.sync.manage`;
+  without it, pass `--exclude` as before.
 
 ### Fixed
 

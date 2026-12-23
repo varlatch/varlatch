@@ -31,8 +31,8 @@ var (
 // hostUsage is TypeScriptUsage with every entry of a Compose installation's
 // host commands taken out, and a Go installation's own in their place:
 // `adopt`, which a Go installation has no use for, goes; `migrate`,
-// `tailnet repin` and `browser` (after `logout`), which only the Go CLI
-// has, come.
+// `tailnet repin`, `browser` and `session` (after `logout`) and
+// `integrations` (after `sync`), which only the Go CLI has, come.
 func hostUsage(text string) string {
 	instead := map[string][]string{
 		// In the order they are used on a host.
@@ -53,6 +53,8 @@ func hostUsage(text string) string {
 		switch command {
 		case "tailnet":
 			out = append(out, tailnetRepinEntry)
+		case "sync":
+			out = append(out, strings.TrimPrefix(integrationsUsage, "Usage:\n"))
 		case "logout":
 			out = append(out, strings.TrimPrefix(browserUsage, "Usage:\n"), strings.TrimPrefix(sessionUsage, "Usage:\n"))
 		}
@@ -62,7 +64,9 @@ func hostUsage(text string) string {
 		m := entryStart.FindStringSubmatch(line)
 		switch {
 		case m != nil:
-			after()
+			if m[1] != command { // after the command's last entry
+				after()
+			}
 			command = m[1]
 			var texts []string
 			if texts, dropping = instead[command]; dropping && !done[command] {
@@ -173,6 +177,8 @@ func commandHelp(command string) (string, bool) {
 		return browserUsage, true
 	case "session":
 		return sessionUsage, true
+	case "integrations":
+		return integrationsUsage, true
 	}
 	return CommandHelp(command)
 }

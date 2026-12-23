@@ -147,6 +147,10 @@ var differences = map[string]transcript.Difference{
 			want.Stdout = got.Stdout
 		}
 	},
+	// `sync check` asks for the caller's permissions, to learn what an
+	// integration leaves out: the replay's server answers that itself
+	// (transcript.SyncCheckExclusions), and nothing else may differ.
+	transcript.SyncCheckExclusions: func(*transcript.Outcome, transcript.Outcome) {},
 	// Decision 6: `varlatch <version>`, without the migration number.
 	"version": func(o *transcript.Outcome, _ transcript.Outcome) {
 		if versionLine.MatchString(o.Stdout) {
@@ -779,6 +783,9 @@ func TestTranscripts(t *testing.T) {
 				c.Env = withMarker(c.Env)
 				if strings.Contains(c.Expect.Stdout, "PostgreSQL's old row versions") && !slices.Contains(c.Differences, "host-settings") {
 					c.Differences = append(slices.Clone(c.Differences), "host-settings")
+				}
+				if f.Area == "5.8b-sync" && slices.Contains(c.Args, "check") {
+					c.Differences = append(slices.Clone(c.Differences), transcript.SyncCheckExclusions)
 				}
 				if slices.Contains(c.Differences, "skill-version") {
 					files := map[string]string{}
