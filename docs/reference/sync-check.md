@@ -38,8 +38,10 @@ unknown or misspelled option exits with status 64 and checks nothing.
 - An item that the environment's integration to this same destination
   [excludes](integrations.md#exclude-and-include) is reported as `excluded`
   and not compared; its value is not read. Seeing an integration needs
-  `config.sync.manage`. Without it, the check compares the item like any
-  other, and says so when it finds drift: give it `--exclude` yourself.
+  `config.sync.manage` on the project or environment, and, except for
+  Coolify, on the organization too, to know the account it pushes to.
+  Without it, the check compares the item like any other, and says so when
+  it finds drift: give it `--exclude` yourself.
   With `--map`, exclusions are ignored, since you named the keys.
 - Without an active Contract (or without `contract.read`), the stored
   items, and the command says so; `extra-on-platform` is then not reported.

@@ -632,11 +632,15 @@ func (r *Run) runSyncCheck(lazy *lazyAPI, org, project, environment string, t sy
 		}
 	}
 	finish(keySet, compareKeys(pairs, varlatch, platform), "", false)
-	if exclusionsUnread != "" && res.exitCode == 1 {
+	// Unseen integrations explain drift only; one that was seen explains any
+	// item left to compare.
+	if exclusionsUnread != "" && (res.exitCode == 1 || res.exitCode != 0 && exclusionsUnread != exclusionsUnseen) {
 		res.notices = append(res.notices, exclusionsUnread)
 	}
 	return res, nil
 }
+
+const exclusionsUnseen = "this identity may not read integrations, so items an integration excludes may be reported as drift"
 
 // integrationExclusions are the exclusions of the integration that pushes
 // this environment to this destination, if there is one (varlatch
@@ -644,8 +648,10 @@ func (r *Run) runSyncCheck(lazy *lazyAPI, org, project, environment string, t sy
 // unread, what to say when the check then finds drift. It asks for its
 // permissions first: a read-only CI identity must not record a denial on
 // every check. A server too old to say (404) has no exclusions to report.
+// Connections are the organization's: an identity with config.sync.manage
+// on the project or environment alone sees the integration, not its account.
 func integrationExclusions(api *apiclient.Client, org, project, environment string, effective any, adapter vsync.Adapter, base string, destination vsync.Fields) (exclude []string, unread string, err error) {
-	unread = "this identity may not read integrations, so items an integration excludes may be reported as drift"
+	unread = exclusionsUnseen
 	permissions, err := api.ProjectPermissions(bg, org, project)
 	if err != nil {
 		var a *apiclient.APIError
@@ -690,10 +696,13 @@ func integrationExclusions(api *apiclient.Client, org, project, environment stri
 		// account's: the Connection says which one it is.
 		if connections == nil {
 			answer, err := api.ListPlatformConnections(bg, org)
-			if notReadable(err) {
-				return nil, unread, nil
-			}
-			if err != nil {
+			switch {
+			case notReadable(err) && adapter.Platform() == vsync.Coolify:
+				return list, "", nil // an application's or service's UUID says enough
+			case notReadable(err):
+				return nil, "an integration that excludes " + strings.Join(list, ", ") + " may push to this destination, but this identity may not see its account " +
+					"(that takes config.sync.manage on the organization). If it does, repeat the check with --exclude for each", nil
+			case err != nil:
 				return nil, "", err
 			}
 			connections = listOf(answer, "items")

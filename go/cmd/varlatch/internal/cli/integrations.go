@@ -268,7 +268,8 @@ func integrationPlatform(target, connection any) string {
 	return string(vsync.Convex)
 }
 
-// integrationLabel is where a Target pushes, in one line.
+// integrationLabel is where a Target pushes, in one line. An account this
+// identity may not see is named by its connection's id.
 func integrationLabel(target, connection any) string {
 	platform, base := integrationPlatform(target, connection), textField(connection, "baseIdentity")
 	destination, _ := syncGet(target, "destination")
@@ -290,6 +291,9 @@ func integrationLabel(target, connection any) string {
 		} else if service := textField(destination, "serviceUuid"); service != "" {
 			parts = append(parts, "service "+service)
 		}
+	}
+	if connection == nil {
+		parts = append(parts, "(account unknown: connection "+textField(target, "connectionId")+")")
 	}
 	return shownValue(strings.Join(append([]string{platform}, parts...), " "))
 }
@@ -843,7 +847,11 @@ func (r *Run) integrationsExclude(args []string) error {
 		return r.println("Already excluded from " + id + " (" + label + "): " + strings.Join(names, ", ") + ". Nothing was changed.")
 	}
 	if missing := without(added, confirmed); r.Assisted.On && len(missing) > 0 {
-		return Fail("varlatch integrations exclude: "+id+" would stop pushing "+strings.Join(missing, ", ")+" from "+i.environment+" to "+label+
+		effect := ""
+		if removes, _ := syncGet(i.target, "removeOrphans"); removes == true {
+			effect = " and delete what it wrote under them there"
+		}
+		return Fail("varlatch integrations exclude: "+id+" would stop pushing "+strings.Join(missing, ", ")+" from "+i.environment+" to "+label+effect+
 			", which can break a deployment that needs it. That is the human's decision, for each one. Ask them, and with their approval, add "+confirmOptions(missing)+". "+
 			"Or the human runs, in their own terminal:\n  varlatch integrations exclude "+id+" "+shellWords(names)+" "+r.contextOptions(s.where, shellWord(i.environment), s.ctx.Server)+"\nNothing was changed.", ExitConfig)
 	}

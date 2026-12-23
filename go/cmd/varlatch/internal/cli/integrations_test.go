@@ -12,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/apiclient"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
+	vsync "github.com/varlatch/varlatch/go/lib/sync"
 )
 
 // integrationsServer is a server with two environments: production, with an
@@ -178,7 +180,7 @@ func TestIntegrationsList(t *testing.T) {
 	}
 	// Without the connections, the destination still says the platform.
 	s.noConnections = true
-	if code, out, _ := run("0", "integrations", "list", "-e", "production"); code != ExitOK || !strings.Contains(out, "snt_all  github-actions api (GitHub environment live)\n") {
+	if code, out, _ := run("0", "integrations", "list", "-e", "production"); code != ExitOK || !strings.Contains(out, "snt_all  github-actions api (GitHub environment live) (account unknown: connection con_1)\n") {
 		t.Errorf("exit %d\n%s", code, out)
 	}
 	if len(s.writes) != 0 {
@@ -212,6 +214,7 @@ func TestIntegrationsChanges(t *testing.T) {
 
 		{name: "exclude, a person", args: "exclude snt_all API_KEY", write: patch(`"OLD_*","API_KEY"`), says: "The platform keeps the copy it has"},
 		{name: "exclude, orphans removed", args: "exclude snt_all API_KEY", extra: `,"removeOrphans":true`, write: patch(`"OLD_*","API_KEY"`), says: "its next push deletes"},
+		{name: "exclude, assisted, orphans removed", assisted: true, args: "exclude snt_all API_KEY", extra: `,"removeOrphans":true`, code: ExitConfig, says: "and delete what it wrote under them there"},
 		{name: "exclude, push under way", args: "exclude snt_all API_KEY", extra: `,"drained":false`, write: patch(`"OLD_*","API_KEY"`), says: "may still write them once"},
 		{name: "exclude, paused", args: "exclude snt_all API_KEY", extra: `,"state":"paused"`, write: patch(`"OLD_*","API_KEY"`), says: "when it is resumed"},
 		{name: "exclude, misspelled", args: "exclude snt_all API_KYE", write: patch(`"OLD_*","API_KYE"`), says: "check the spelling"},
@@ -302,9 +305,44 @@ func TestSyncCheckExclusions(t *testing.T) {
 			t.Errorf("%s: %v, %v", name, got, counts)
 		}
 	}
+	// config.sync.manage on the project alone does not show the account.
+	s.noConnections = true
+	if code, got, _, errs := check(live...); code != 2 || got["OLD_ONE"] != "unreadable" || !strings.Contains(errs, "an integration that excludes OLD_* may push to this destination") {
+		t.Errorf("without the connections: exit %d, %v, %s", code, got, errs)
+	}
 	s.noSync, s.reads = true, nil
 	if _, got, _, _ := check(live...); got["OLD_ONE"] != "unreadable" || slices.ContainsFunc(s.reads, func(p string) bool { return strings.Contains(p, "sync-targets") }) {
 		t.Errorf("without config.sync.manage: %v, read %q", got, s.reads)
+	}
+}
+
+// TestCoolifyExclusionsWithoutConnections: an application's UUID is enough
+// to know the integration when its account may not be seen.
+func TestCoolifyExclusionsWithoutConnections(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(req.URL.Path, "/permissions"):
+			_, _ = io.WriteString(w, `{"actions":[],"environments":[{"id":"env_1","actions":["config.sync.manage"]}]}`)
+		case strings.HasSuffix(req.URL.Path, "/sync-targets"):
+			_, _ = io.WriteString(w, `{"items":[{"id":"snt_1","connectionId":"con_1","destination":{"applicationUuid":"app1"},"mapping":{"kind":"wildcard","exclude":["OLD_*"]}}]}`)
+		default:
+			w.WriteHeader(403)
+			_, _ = io.WriteString(w, `{"error":{"code":"PERMISSION_DENIED","message":"no"}}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	api := apiclient.New(apiclient.Options{Server: srv.URL, Token: "t"})
+	adapter, err := vsync.GetAdapter("coolify")
+	if err != nil {
+		t.Fatal(err)
+	}
+	effective := jsjson.Object{{Key: "environmentId", Value: "env_1"}}
+	for app, want := range map[string][]string{"app1": {"OLD_*"}, "app2": nil} {
+		got, unread, err := integrationExclusions(api, "acme", "web", "production", effective, adapter, "https://coolify.example.com", vsync.Fields{{Key: "applicationUuid", Value: app}})
+		if err != nil || unread != "" || !slices.Equal(got, want) {
+			t.Errorf("%s: %q, %q, %v, want %q", app, got, unread, err, want)
+		}
 	}
 }
 
