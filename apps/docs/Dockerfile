@@ -6,7 +6,7 @@
 # apps/docs is its own pnpm workspace, with its own lockfile. Only the Caddy
 # stage is per-architecture (as in apps/web/Dockerfile).
 FROM --platform=$BUILDPLATFORM node:26-slim AS build
-RUN npm install -g pnpm@12.3.4
+RUN npm install -g pnpm@12.29.0
 WORKDIR /repo/apps/docs
 COPY apps/docs/package.json apps/docs/pnpm-lock.yaml apps/docs/pnpm-workspace.yaml apps/docs/.npmrc ./
 RUN pnpm install --frozen-lockfile

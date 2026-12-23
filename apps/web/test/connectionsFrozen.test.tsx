@@ -3,7 +3,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flush } from "./harness";
 import type { IncidentFreeze } from "@varlatch/sdk";
 
@@ -106,6 +106,13 @@ const all = (id: string) => root.root.findAll((n) => n.props["data-testid"] === 
 const menuSelect = (id: string) =>
   (all(`connection-menu-${CONNECTION.id}`)[0]!.props.items as { "data-testid": string; onSelect: () => void }[]).find((i) => i["data-testid"] === id)!.onSelect;
 const menuItems = () => (all(`connection-menu-${CONNECTION.id}`)[0]!.props.items as { "data-testid": string }[]).map((i) => i["data-testid"]);
+
+// A page left mounted keeps updating, and React's warning can then reach
+// Vitest while it closes the worker, which fails the run.
+afterEach(async () => {
+  await act(async () => root.unmount());
+  client.clear();
+});
 
 let open: IncidentFreeze | null;
 beforeEach(() => {
