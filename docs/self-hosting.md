@@ -15,14 +15,13 @@ Docker, no database server, and no other services.
 On a Linux server (amd64 or arm64, with systemd and `sudo`):
 
 ```sh
-V=0.65.0  # latest release
-curl -fsSL -o install.sh https://github.com/varlatch/varlatch/releases/download/v$V/install.sh
-sudo sh install.sh --server
+curl -fsSLo install.sh https://varlatch.com/install.sh && sudo sh install.sh --server
 ```
 
 That downloads `varlatch`, `varlatchd`, and the systemd unit, verifies the
 release's cryptographic signature and `SHA256SUMS`, installs both binaries to
-`/usr/local/bin`, and launches the interactive `varlatch setup` wizard.
+`/usr/local/bin`, and launches the interactive `varlatch setup` wizard. It is the
+latest release; add `--version <version>` for another one.
 
 Want to inspect the signature with `cosign` before running `install.sh`? See
 [Verifying a release](operations/verify-release.md).
@@ -59,6 +58,11 @@ it later means everyone re-registers their passkey with
    restored.
 6. Runs the first encrypted backup, verifies it, and runs `varlatch doctor`.
 
+If you keep backups on this host only (the default), setup warns you: losing the
+server then loses its backups too. [Send them to a
+bucket](operations/backup.md#s3-compatible-destinations), or copy them off the
+host yourself.
+
 If setup is interrupted, run `sudo varlatch setup` again: it picks up where it
 left off and never overwrites keys it already created.
 
@@ -88,17 +92,17 @@ On a disk whose 99th-percentile write latency exceeds 10 ms, pass
 
 ## Try it on your own machine
 
-To try Varlatch before provisioning a server, run the same three install
-commands on your own machine and pick **localhost**. On Linux, run them as they
-are. On Windows and on a Mac, run them inside a small Linux system, and
+To try Varlatch before provisioning a server, run the same install
+command on your own machine and pick **localhost**. On Linux, run it as it
+is. On Windows and on a Mac, run it inside a small Linux system, and
 `http://localhost:8686` reaches the server from your usual browser:
 
 - **Windows:** run `wsl --install -d Ubuntu` in PowerShell (Windows may ask for
-  a restart), open **Ubuntu** from the Start menu, and run the three commands
+  a restart), open **Ubuntu** from the Start menu, and run the command
   there. The server stops when the last Ubuntu window closes, and starts again
   when you open one.
 - **Mac:** with [Homebrew](https://brew.sh) and [Lima](https://lima-vm.io), then
-  run the three commands in the shell the last line opens. After a restart,
+  run the command in the shell the last line opens. After a restart,
   `limactl start varlatch` starts the server again.
 
   ```sh

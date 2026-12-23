@@ -10,9 +10,7 @@
 On a Linux host (amd64 or arm64, with systemd and `sudo`):
 
 ```sh
-V=0.65.0  # latest release
-curl -fsSL -o install.sh https://github.com/varlatch/varlatch/releases/download/v$V/install.sh
-sudo sh install.sh --server
+curl -fsSLo install.sh https://varlatch.com/install.sh && sudo sh install.sh --server
 ```
 
 ## What you need
@@ -25,7 +23,7 @@ See [Install Varlatch](self-hosting.md) for every step.
 
 ## Try it on your own machine
 
-Run the install commands above on your Linux workstation and choose
+Run the install command above on your Linux workstation and choose
 **localhost** (`http://localhost:8686`). See
 [Try it on your own machine](self-hosting.md#try-it-on-your-own-machine) for
 details.

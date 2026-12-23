@@ -154,9 +154,7 @@ with its own SQLite database, dashboard, HTTPS certificates, and encrypted
 backups:
 
 ```sh
-V=0.65.0  # latest release
-curl -fsSL -o install.sh https://github.com/varlatch/varlatch/releases/download/v$V/install.sh
-sudo sh install.sh --server
+curl -fsSLo install.sh https://varlatch.com/install.sh && sudo sh install.sh --server
 ```
 
 - **Full server setup & local trial:** [Install Varlatch](docs/self-hosting.md)
@@ -165,11 +163,24 @@ sudo sh install.sh --server
 
 ### 2. Join a team or connect a project
 
-Install the standalone CLI ([Install the CLI](docs/reference/install-the-cli.md)),
-then sign in with your passkey and run your app without `.env` files on disk:
+Install the standalone CLI on Linux or macOS. It asks for your server's address
+and signs you in with your passkey:
 
 ```sh
-varlatch login --server https://varlatch.example.com
+curl -fsSLo install.sh https://varlatch.com/install.sh && sh install.sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://varlatch.com/install.ps1 -OutFile install.ps1; if ($?) { powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 }
+```
+
+If it did not ask (release 0.65.0 and earlier), sign in with
+`varlatch login --server <your server's address>`. Then run your app without
+`.env` files on disk:
+
+```sh
 varlatch init
 varlatch run -- npm run dev
 ```

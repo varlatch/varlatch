@@ -31,6 +31,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -327,8 +328,28 @@ func Run(ctx context.Context, o Options) error {
 			return ErrStopped
 		}
 	}
+	if err := o.Say("Setup is done: the installation runs, its first administrator has a passkey, the keys' custody is attested and the first backup is verified."); err != nil {
+		return err
+	}
+	if r.backupsStayHere() {
+		return o.Say(HostBackupsOnly)
+	}
 	return nil
 }
+
+// HostBackupsOnly is setup's warning when no backup leaves this host: right
+// after that choice, and again once setup is done.
+const HostBackupsOnly = "Warning: backups stay on this host only. If you lose this server, you lose its backups too. Copy them off it, or send them to a bucket: https://docs.varlatch.com/operations/backup/#s3-compatible-destinations"
+
+// backupsStayHere is whether no backup leaves this host: so setup was
+// answered, and the configuration names no destination since (a rerun of a
+// finished setup, once the operator gave it a bucket).
+func (r *run) backupsStayHere() bool {
+	conf, _ := os.ReadFile(r.path(ConfigFile))
+	return r.j.Answers.Backups == "host" && !namesDestination.Match(conf)
+}
+
+var namesDestination = regexp.MustCompile(`(?m)^\s*backup_destination`)
 
 func (r *run) path(p string) string { return r.h.Path(p) }
 
@@ -702,6 +723,9 @@ func (r *run) ask(a *Answers, question string) error {
 			}
 			if i < 2 {
 				a.Backups = []string{"host", "bucket"}[i]
+				if a.Backups == "host" {
+					return r.o.Say(HostBackupsOnly)
+				}
 				break
 			}
 			if err := r.o.Say(CloudComingSoon); err != nil {

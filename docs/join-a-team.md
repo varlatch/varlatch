@@ -19,38 +19,44 @@ one device never locks you out:
 
 ## 2. Install the CLI
 
-On Linux and macOS, install the release your server runs (shown in the dashboard
-under **Settings → Server**):
+On Linux and macOS:
 
 ```sh
-V=0.65.0  # the release your installation runs
-curl -fsSL -o install.sh https://github.com/varlatch/varlatch/releases/download/v$V/install.sh
-sh install.sh
+curl -fsSLo install.sh https://varlatch.com/install.sh && sh install.sh
 ```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://varlatch.com/install.ps1 -OutFile install.ps1; if ($?) { powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 }
+```
+
+The installer then asks for your server's address, the one in your invitation
+link, and signs you in: your browser opens, and you approve with your passkey.
+Press Enter to skip that and sign in later.
 
 *(If your admin enabled CLI hosting on the server, you can also run
 `curl -fsSLo install.sh https://vault.example.com/install.sh && sh install.sh`.)*
 
-The script verifies the release's signature before installing to `~/.local/bin`.
-On Windows, or to verify with `cosign` yourself, see
-[Install the CLI](reference/install-the-cli.md).
+The script verifies the release's signature before it installs anything. To
+install the exact release your server runs, or to verify with `cosign` yourself,
+see [Install the CLI](reference/install-the-cli.md).
 
-## 3. Sign in and run
+## 3. Run your application
 
 In your copy of the repository, which already has `varlatch.toml`:
 
 ```sh
-varlatch login --server https://vault.example.com
 varlatch run -- npm run dev
 ```
 
-Use your installation's address, the one in your invitation link. `varlatch
-login` opens your browser, or prints the address to open, and you approve
-with your passkey. On a machine without a browser, sign in with a code
-instead: [Signing in from the CLI](reference/passkeys-and-sessions.md#signing-in-from-the-cli).
-
-You sign in with the address once: later, `varlatch login` alone signs you
-in again when the credential expires (12 hours by default).
+If you are not signed in yet (you skipped it, or the installer is of release
+0.65.0 or earlier, which does not ask), sign in first with the address in your
+invitation link: `varlatch login --server https://vault.example.com`. On a
+machine without a browser, sign in with a code instead:
+[Signing in from the CLI](reference/passkeys-and-sessions.md#signing-in-from-the-cli).
+When the credential expires (12 hours by default), `varlatch login` signs you
+in again.
 
 `varlatch run` gives the values to your command as environment
 variables. No file of secrets is written to disk. To run against another
