@@ -20,7 +20,8 @@
 #    again, by the candidate's varlatch.
 #    Then its keys are encrypted (admin kek protect, with systemd's host key: a
 #    runner has no TPM), and stay so in 3 to 5. A rollback to a release that
-#    cannot open them is refused.
+#    cannot open them is refused; one to a release that can is run, and the
+#    candidate installed again.
 # 3. The candidate to a release that never serves: undone.
 # 4. The candidate to the next release, killed at each step, then a restart
 #    as a reboot makes it, then upgrade run again: the previous release
@@ -68,6 +69,8 @@ FROM='' CANDIDATE='' NEXT='' UNSAFE='' BROKEN=''
 #   FROM_JOURNAL   reads format 2 upgrade journals and keeps root-only snapshots
 #   FROM_ROLLBACK  can be rolled back to with varlatch upgrade --rollback
 #   FROM_HELD      holds varlatchd while an upgrade is not over, and after a restore
+#   FROM_KEYS      opens encrypted keys (since 0.66.0)
+FROM_KEYS=0
 case "$FROM" in
   0.50.0-rc.2) FROM_INSTALL=82ca234af771ada287d7074077afc759d3204180665edb6765ed087dd6068ed7 FROM_JOURNAL=0 FROM_ROLLBACK=0 FROM_HELD=0 ;;
   0.50.0-rc.3) FROM_INSTALL=d232caa78826a42f7b90a6ef1127fe008eff5f89412a8662d4cd50c7124927fe FROM_JOURNAL=0 FROM_ROLLBACK=0 FROM_HELD=0 ;;
@@ -91,6 +94,7 @@ case "$FROM" in
   0.64.0) FROM_INSTALL=795096e7155150375da7660df7c0f010ec29d6cdbd0f72c117e76db222bd16d9 FROM_JOURNAL=1 FROM_ROLLBACK=1 FROM_HELD=1 ;;
   0.64.1) FROM_INSTALL=46b2778877e19f927d99e0373ba08d24a42784b78d59a48ef4175311d4e26ea2 FROM_JOURNAL=1 FROM_ROLLBACK=1 FROM_HELD=1 ;;
   0.65.0) FROM_INSTALL=2d3166b23768256b1e51895dc2a147b32d7143b5899edc477b7a5994dd651e38 FROM_JOURNAL=1 FROM_ROLLBACK=1 FROM_HELD=1 ;;
+  0.66.0) FROM_INSTALL=6f56ce6592de7727d69738e863fde35f507d741e29390ed2ff498f56077cba6d FROM_JOURNAL=1 FROM_ROLLBACK=1 FROM_HELD=1 FROM_KEYS=1 ;;
   *) echo "refusing: this script has no hash of $FROM's install.sh" >&2; exit 2 ;;
 esac
 # The same for an upgrade from $FROM with the candidate's varlatch, run from
@@ -643,7 +647,18 @@ cred=.cred
 must "protected: the keys are encrypted, and root's" keys_are_roots
 must "protected: $CANDIDATE serves" serves "$CANDIDATE"
 check "protected: varlatch doctor passes" doctor
-if has_rollback && [ "$FROM_ROLLBACK" = 1 ]; then
+if has_rollback && [ "$FROM_KEYS" = 1 ]; then
+  if grep -q '^  "rollbackSafe": *true' /etc/varlatch/upgrade.json; then
+    upgrade protected-back "$VARLATCH" --rollback --yes
+    upgraded protected-back "$FROM"
+    check "protected-back: the data is there" has SECOND
+    check "protected-back: varlatch doctor passes" doctor
+    upgrade protected-again "$tool" "$CANDIDATE" --yes
+    upgraded protected-again "$CANDIDATE"
+    check "protected-again: the data is there" has SECOND
+    check "protected-again: varlatch doctor passes" doctor
+  fi
+elif has_rollback && [ "$FROM_ROLLBACK" = 1 ]; then
   before=$(sha256sum /etc/varlatch/upgrade.json "$VARLATCH" "$VARLATCHD")
   upgrade protected-back "$VARLATCH" --rollback --yes --accept-data-loss
   check "protected: a rollback to $FROM, which cannot open the keys, is refused" [ "$status" != 0 ]
