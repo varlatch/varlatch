@@ -12,6 +12,13 @@ fixes.
 - **`varlatch doctor` reports how each server key is stored.** It shows the
   path, owner, permissions and protection configured for each key. The check
   leaves the keys unopened.
+- **`varlatch setup` offers to encrypt the server's keys with its TPM.** On a
+  terminal, on a systemd server with a TPM 2.0 chip that works, the answer is
+  yes unless you say no. Setup then keeps the Root KEK and the backup key as
+  encrypted files only, also after `setup --restore` on a replacement server.
+  Scripts keep root-only files unless you add `--key-protection tpm2`. Copies
+  you have setup write (`--root-kek-out`) or give it for a restore are plain
+  files of your own: keep them in memory, under `/run`.
 - **`varlatchd admin kek protect --tpm` encrypts the server's keys.** On a
   systemd server with a TPM 2.0 chip, it turns the Root KEK and the backup key
   into credentials that only that machine can open, and removes the plain

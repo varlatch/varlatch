@@ -55,7 +55,9 @@ it later means everyone re-registers their passkey with
    waits until you complete it.
 5. Displays both recovery keys **once** and asks you to confirm you saved them
    off this host (apart from each other). Without both keys, no backup can be
-   restored.
+   restored. If the server has a TPM (a security chip), setup first offers to
+   [encrypt its own copies with it](self-hosting/operate.md#encrypting-the-keys-with-the-tpm),
+   so that a stolen disk does not open your data.
 6. Runs the first encrypted backup, verifies it, and runs `varlatch doctor`.
 
 To send backups off this server, choose **To an off-server bucket** and
@@ -92,6 +94,11 @@ It exits `75` twice while waiting for human steps:
 2. Copy the keys written to `/root/root-kek` and `/root/backup-key` off this
    host (apart from each other), delete those temporary files, and run the
    command a third time with `--attest` added.
+
+Without a terminal, setup keeps its own copies of the keys as root-only files.
+Add `--key-protection tpm2` to encrypt them with the server's TPM. Then also
+name files under `/run` instead of `/root` for the two key copies, so that they
+stay in memory. They are gone after a restart: copy them off the host first.
 
 On a disk whose 99th-percentile write latency exceeds 10 ms, pass
 `--accept-slow-disk` to continue.

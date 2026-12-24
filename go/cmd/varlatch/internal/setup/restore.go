@@ -93,7 +93,7 @@ func isKey(b []byte) bool {
 // restoreKeys installs the operator's two keys in /etc/varlatch (root,
 // 0600, linked into place, never over another key): the same file again is
 // left as it is; a different one is refused.
-func (r *run) restoreKeys() error {
+func (r *run) restoreKeys(ctx context.Context) error {
 	if err := os.MkdirAll(r.path(EtcDir), 0o750); err != nil {
 		return err
 	}
@@ -124,27 +124,30 @@ func (r *run) restoreKeys() error {
 			}
 			installed = append(installed, given)
 		}
-		have, err := os.ReadFile(r.path(k.path))
+		at, err := r.keyFile(k.path)
 		switch {
-		case err == nil:
-			same := given == nil || bytes.Equal(bytes.TrimSpace(have), given)
+		case err != nil:
+			return err
+		case at != "" && given == nil:
+			continue
+		case at != "":
+			have, err := r.readKey(ctx, k.path)
+			if err != nil {
+				return err
+			}
+			same := bytes.Equal(bytes.TrimSpace(have), given)
 			clear(have)
 			if !same {
-				return fmt.Errorf("setup: %s already holds another %s: a restore installs your keys on a fresh host and never replaces one", k.path, k.name)
+				return fmt.Errorf("setup: %s already holds another %s: a restore installs your keys on a fresh host and never replaces one", at, k.name)
 			}
 			continue
-		case !errors.Is(err, fs.ErrNotExist):
-			return err
 		case given == nil:
 			return &UsageError{fmt.Sprintf("setup: give %s again: the %s is not installed yet", k.flag, k.name)}
 		}
 		data := append(append([]byte(nil), given...), '\n')
-		err = createPrivate(r.path(k.path), data)
+		err = r.createKey(ctx, k.path, data, "Installed your "+k.name)
 		clear(data)
 		if err != nil {
-			return fmt.Errorf("setup: writing %s: %w", k.path, err)
-		}
-		if err := r.o.Say("Installed your " + k.name + " in " + k.path + " (root, 0600)."); err != nil {
 			return err
 		}
 	}
@@ -201,7 +204,12 @@ func (r *run) restore(ctx context.Context) error {
 		return errors.New("setup: the varlatchd beside this varlatch is of an earlier release, whose restore would leave the database root's: install both from one release (install.sh --server), then run setup --restore again; nothing was restored")
 	}
 	adminArgs := append([]string{"backup", "restore"}, args...)
-	adminArgs = append(adminArgs, "--backup-key-file", BackupKey)
+	if at, err := r.keyFile(BackupKey); err != nil {
+		return err
+	} else if at == BackupKey {
+		// varlatchd opens an encrypted one itself.
+		adminArgs = append(adminArgs, "--backup-key-file", BackupKey)
+	}
 	var out []byte
 	if h, ok := r.h.(hostAdminIO); ok && r.j.Restore.Hosted != nil {
 		out, err = h.AdminIO(ctx, nil, adminArgs...)

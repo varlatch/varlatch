@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -86,6 +87,7 @@ func main() {
 	rotation()
 	conversion()
 	checkUnavailable()
+	freshSetup()
 	fmt.Println("SWTPM PASS")
 }
 
@@ -230,7 +232,7 @@ func conversion() {
 	shipped, err := os.ReadFile("/usr/local/share/varlatchd.service")
 	check(err)
 	check(os.WriteFile("/etc/systemd/system/varlatchd.service", shipped, 0o644))
-	run("useradd", "--system", "--user-group", "varlatch")
+	run("useradd", "--system", "--user-group", "--shell", "/usr/sbin/nologin", "varlatch")
 	run("chown", "-R", "varlatch:varlatch", "/var/lib/varlatch")
 	run("chown", "root:varlatch", "/etc/varlatch/varlatchd.conf")
 	systemctl("daemon-reload")
@@ -256,6 +258,62 @@ func conversion() {
 	systemctl("restart", "varlatchd")
 	finished(keys["root-kek"])
 	systemctl("stop", "varlatchd")
+}
+
+// `varlatch setup` on a host without an installation, its keys encrypted from
+// the start; then the same host as a replacement machine, whose TPM opens
+// nothing of the old one, restored from an archive and the escrowed keys.
+func freshSetup() {
+	wipe := func() {
+		run("systemctl", "stop", "varlatchd")
+		for _, dir := range []string{"/etc/varlatch", "/var/lib/varlatch", filepath.Dir(keyprotect.DropInPath)} {
+			check(os.RemoveAll(dir))
+		}
+		systemctl("daemon-reload")
+	}
+	setup := func(args ...string) {
+		fmt.Println("SWTPM setup", strings.Join(args, " "))
+		out, err := exec.Command("/usr/local/bin/varlatch", append([]string{"setup", "--ingress", "localhost", "--backups", "host",
+			"--key-protection", "tpm2", "--admin-link-out", "/run/link", "--admin-wait", "0s", "--accept-slow-disk"}, args...)...).CombinedOutput()
+		// 75: it waits for the first administrator's passkey, after the start.
+		if exit := new(exec.ExitError); !errors.As(err, &exit) || exit.ExitCode() != 75 {
+			check(fmt.Errorf("setup: %v: %s", err, out))
+		}
+	}
+	installed := func() map[string][]byte {
+		keys := map[string][]byte{}
+		for _, name := range []string{"root-kek", "backup-key"} {
+			sealed, err := os.ReadFile("/etc/varlatch/" + name + ".cred")
+			check(err)
+			keys[name], err = keyprotect.Decrypt(context.Background(), name, sealed)
+			check(err)
+			noPlainKey(keys[name])
+		}
+		systemctl("is-active", "varlatchd")
+		admin("kek", "verify")
+		return keys
+	}
+
+	wipe()
+	setup("--root-kek-out", "/run/written-later", "--backup-key-out", "/run/written-later-too")
+	keys := installed()
+	for name, key := range keys { // the operator's copies
+		check(os.WriteFile("/run/copy-"+name, key, 0o600))
+	}
+	admin("backup", "run")
+	archives, err := filepath.Glob("/var/lib/varlatch/backups/*.vltbak")
+	check(err)
+	if len(archives) != 1 {
+		check(fmt.Errorf("expected one backup, got %d", len(archives)))
+	}
+	run("cp", archives[0], "/run/archive.vltbak")
+	wipe()
+	setup("--restore", "/run/archive.vltbak", "--root-kek-file", "/run/copy-root-kek", "--backup-key-file", "/run/copy-backup-key")
+	for name, key := range installed() {
+		if !bytes.Equal(key, keys[name]) {
+			check(fmt.Errorf("%s.cred is not the operator's key", name))
+		}
+	}
 }
 
 // Simulate an unusable credential with a valid plaintext leftover. The

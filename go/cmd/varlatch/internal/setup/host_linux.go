@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/diskprobe"
+	"github.com/varlatch/varlatch/go/lib/keyprotect"
 )
 
 // SystemHost is the real host: useradd, systemctl, varlatchd at
@@ -275,6 +276,16 @@ func (h SystemHost) AdminIO(ctx context.Context, stdin []byte, args ...string) (
 		return out, fmt.Errorf("setup: varlatchd admin %s: %w %s", strings.Join(args[:min(2, len(args))], " "), err, oneLine(string(said)))
 	}
 	return out, nil
+}
+
+func (SystemHost) HasTPM(ctx context.Context) bool { return keyprotect.HasTPM(ctx) }
+
+func (SystemHost) Seal(ctx context.Context, p keyprotect.Policy, name string, key []byte) ([]byte, error) {
+	return p.Encrypt(ctx, name, key)
+}
+
+func (SystemHost) Unseal(ctx context.Context, name string, sealed []byte) ([]byte, error) {
+	return keyprotect.Decrypt(ctx, name, sealed)
 }
 
 // runChild runs cmd and returns what it printed and what it said, each

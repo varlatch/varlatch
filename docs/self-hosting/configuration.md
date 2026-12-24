@@ -173,7 +173,9 @@ refuses to start with one in its environment.
 | Backup key | `/etc/varlatch/backup-key` | `/keys/backup-key` |
 
 Each file holds 32 bytes, as hex or base64. On a host they are readable by
-root only, and systemd hands them to the service. Keep copies off the host:
+root only, and systemd hands them to the service. They can also be
+[encrypted with the server's TPM](operate.md#encrypting-the-keys-with-the-tpm),
+as `root-kek.cred` and `backup-key.cred`. Keep copies off the host:
 [The Root KEK is your responsibility](operate.md#the-root-kek-is-your-responsibility).
 
 ### `root_kek_file`

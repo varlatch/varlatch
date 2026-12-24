@@ -5,7 +5,7 @@ set -euo pipefail
 mkdir state
 swtpm socket --tpm2 --tpmstate dir=/vm/state --ctrl type=unixio,path=/vm/control --daemon
 cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
-timeout 240 qemu-system-x86_64 \
+timeout 400 qemu-system-x86_64 \
   -machine q35,accel=tcg -cpu max -smbios "type=1,product=Varlatch swtpm test" -m 1536 -smp 2 \
   -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,unit=1,format=raw,file=vars.fd \

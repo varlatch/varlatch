@@ -43,6 +43,7 @@ const setupUsage = `Usage:
                       [--tailnet-auth-key-file <file>] [--tailnet-https-port <port>]
                       [--backups host|bucket|hosted|bucket,hosted] [--backup-destinations-file <file>] [--backup-destination <name>]
                       [--pairing-code-file <file>] [--hosted-endpoint <https origin>] [--archive-store <origin>,<region>,<bucket>]
+                      [--key-protection tpm2|host+tpm2|host|off] [--tpm2-pcrs <list>]
                       [--root-kek-out <file> --backup-key-out <file>] [--accept-slow-disk] [--accept-existing-user]
                       [--admin-link-out <file>] [--admin-wait <duration>] [--attest]
   sudo varlatch setup --restore <archive> --root-kek-file <file> --backup-key-file <file> [the flags above]
@@ -59,7 +60,9 @@ const setupUsage = `Usage:
                 --root-kek-out and --backup-key-out name; your Custody Attestation (asked, or --attest once the
                 copies are stored off this host); the first backup, verified; and varlatch doctor. With --backups bucket,
                 give --backup-destinations-file or set up a bucket on a terminal. The upload key is never a
-                flag. --answers names a JSON file of answers (flag names in camel case, such as publicUrl).
+                flag. On a terminal, setup offers to encrypt the two keys with the server's TPM when it has one that
+                works; --key-protection answers that (off keeps root-only files), and --tpm2-pcrs also binds them to
+                the machine's boot state. This does not protect against root on the running server. --answers names a JSON file of answers (flag names in camel case, such as publicUrl).
                 A varlatch user that exists already must be a system account, or --accept-existing-user
                 uses it anyway. A rerun continues where setup stopped and changes nothing
                 once done; its journal is /etc/varlatch/setup.json. --restore restores an archive onto this fresh

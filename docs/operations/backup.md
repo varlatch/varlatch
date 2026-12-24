@@ -22,7 +22,9 @@ To restore, you need all of these:
    backups' other papers, and again after each change.
 
 Setup makes both keys, in `/etc/varlatch/backup-key` and
-`/etc/varlatch/root-kek`, readable by root only, and shows each once for you
+`/etc/varlatch/root-kek`, readable by root only (or
+[encrypted with the server's TPM](../self-hosting/operate.md#encrypting-the-keys-with-the-tpm),
+as `backup-key.cred` and `root-kek.cred`), and shows each once for you
 to keep elsewhere. Losing either key makes every archive that needs it
 useless. Keep old copies for as long as you keep archives that need them
 (including earlier Root KEK versions after a
@@ -383,7 +385,8 @@ write or delete:
 - **Scaleway Object Storage:** create an IAM application with `ObjectStorageObjectsRead` and scope its bucket policy to `s3:GetObject` on `YOUR-BUCKET/production/*`.
 
 Why write-only: the bucket key sits on the host's disk, and so does the
-backup key (`/etc/varlatch/backup-key`). Whoever gets a copy of that disk
+backup key (`/etc/varlatch/backup-key`, unless it is encrypted with the
+server's TPM). Whoever gets a copy of that disk
 already has the current data; with a key that may read, they can also
 download and open every archive the bucket keeps, older ones included,
 which may hold secrets deleted or rotated since. The server stores no
@@ -555,6 +558,12 @@ Step by step:
    installation had: its passkeys belong to it. To change it, restore first,
    then [move it](move-installation.md). Setup refuses a host that holds
    other keys. If it stops, run it again.
+
+   On a server with a TPM, setup offers to encrypt the keys for this machine
+   (without a terminal: `--key-protection tpm2`). Encrypted keys of the old
+   server (`root-kek.cred`, `backup-key.cred`) do not open here: leave them
+   behind, and give setup your own plain copies. To keep those off this server's
+   disk, put them in a directory only root can read under `/run`.
 
 4. **Give the files their owner back:**
 

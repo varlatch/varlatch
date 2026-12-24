@@ -72,6 +72,12 @@ type Answers struct {
 	HostedEndpoint  string `json:"hostedEndpoint,omitempty"`
 	ArchiveStore    string `json:"archiveStore,omitempty"`
 	PairingCodeFile string `json:"pairingCodeFile,omitempty"`
+	// KeyProtection is how the two keys setup makes, or a restore installs,
+	// are encrypted on this host: tpm2, host+tpm2 or host (systemd-creds
+	// --with-key), off for root-only files, "" when it was not answered
+	// (root-only files). TPM2PCRs also binds them to these TPM registers.
+	KeyProtection string `json:"keyProtection,omitempty"`
+	TPM2PCRs      string `json:"tpm2Pcrs,omitempty"`
 }
 
 // HasBucket is whether archives go to a bucket the operator named.
@@ -120,6 +126,8 @@ var Flags = []Flag{
 	{"hosted-endpoint", func(a *Answers, v string) { a.HostedEndpoint = v }, func(a *Answers) string { return a.HostedEndpoint }},
 	{"archive-store", func(a *Answers, v string) { a.ArchiveStore = v }, func(a *Answers) string { return a.ArchiveStore }},
 	{"pairing-code-file", func(a *Answers, v string) { a.PairingCodeFile = v }, func(a *Answers) string { return a.PairingCodeFile }},
+	{"key-protection", func(a *Answers, v string) { a.KeyProtection = v }, func(a *Answers) string { return a.KeyProtection }},
+	{"tpm2-pcrs", func(a *Answers, v string) { a.TPM2PCRs = v }, func(a *Answers) string { return a.TPM2PCRs }},
 }
 
 // FlagNamed is the flag of that name.

@@ -138,8 +138,18 @@ the audit log.
 
 The encrypted files open on this machine only. If its mainboard or TPM is
 replaced, or the TPM is cleared, your off-host copies are the only way to your
-data. Check them first with `kek verify --file`, as above. The command refuses
-until an attestation is recorded for both keys. Then:
+data.
+
+`varlatch setup` offers this when it finds a TPM that works. It then never
+writes its own copies of the keys to the disk as plain text. Copies you handle
+as files are plain: those from `--root-kek-out` and `--backup-key-out`, and the
+two you give to `--restore`. Put them in a directory only root can read under
+`/run`, which is in memory: what was once on the disk can be recovered from it,
+or from a snapshot of it. The rest of this section is for a server that already
+runs with plain key files.
+
+Check your off-host copies first with `kek verify --file`, as above. The command
+refuses until an attestation is recorded for both keys. Then:
 
 ```sh
 sudo systemd-creds has-tpm2          # the first line must say "yes"
@@ -169,7 +179,8 @@ The unit loads the encrypted keys through
 lost (`systemctl revert varlatchd` removes it), run the command again with the
 same options to put it back, and follow what it prints.
 
-Options:
+Options (for `varlatch setup`, `--key-protection` takes `tpm2`, `host+tpm2`,
+`host` or `off`, and `--tpm2-pcrs` is the same):
 
 - `--tpm --host-key` also binds the keys to systemd's host key, a file in
   `/var/lib/systemd`. Opening them then takes this TPM and this disk.
