@@ -16,7 +16,7 @@ schema does not change, and going back to 0.66.0 stays possible.
 - No configuration changes. Padding is a CLI feature: it also works with a server
   that is still on 0.66.0.
 - After you update the CLI, run `varlatch agents install` again in projects that
-  use the Varlatch skill. It now covers padding, and until then
+  use the Varlatch skill. It now covers padding and redirected output, and until then
   `varlatch agents install --check` reports that the skill differs.
 
 ### Added
@@ -28,6 +28,13 @@ schema does not change, and going back to 0.66.0 stays possible.
   the first `:`. The short value is still not masked if your code prints it
   alone, and the run says so. See
   [Short Secrets](docs/reference/assisted-mode.md#short-secrets).
+
+### Changed
+
+- **Coding agents are told not to write a run's output to a file from inside
+  the run.** With `varlatch run -- sh -c 'app > out.txt'` the file holds the
+  real values, because only what the command prints through `run` is masked.
+  `varlatch run -- app > out.txt` is masked.
 
 ## 0.66.0 (2026-12-24)
 
