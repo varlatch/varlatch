@@ -15,6 +15,7 @@ import (
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/apiclient"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/jsval"
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/matcher"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/secretinput"
 	"github.com/varlatch/varlatch/go/lib/contract"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
@@ -33,8 +34,11 @@ const (
 	valuesRotateUsage = "Usage: varlatch values rotate <ITEM> [-e <environment>] [--server <url>] [--replace <ITEM>] [<new-value> | --stdin | --from-file <path> | --generate <spec>] [--grace <seconds>]"
 	// With --totp (ADR-0061), which the TypeScript CLI's usage does not have
 	// (go/README.md, values-totp).
-	valuesSetSeedUsage        = "Usage: varlatch values set <ITEM> --totp [-e <environment>] [--server <url>] [--replace <ITEM>] [--stdin | --from-file <path>]"
-	valuesRotateSeedUsage     = "Usage: varlatch values rotate <ITEM> --totp [-e <environment>] [--server <url>] [--replace <ITEM>] [--stdin | --from-file <path>] [--grace <seconds>]"
+	valuesSetSeedUsage    = "Usage: varlatch values set <ITEM> --totp [-e <environment>] [--server <url>] [--replace <ITEM>] [--stdin | --from-file <path>]"
+	valuesRotateSeedUsage = "Usage: varlatch values rotate <ITEM> --totp [-e <environment>] [--server <url>] [--replace <ITEM>] [--stdin | --from-file <path>] [--grace <seconds>]"
+	// With --pad (ADR-0043's amendment of 2026-12-24), likewise.
+	valuesSetPadUsage         = "Usage: varlatch values set <ITEM> --pad [-e <environment>] [--server <url>] [--replace <ITEM>] [--stdin | --from-file <path>]"
+	valuesRotatePadUsage      = "Usage: varlatch values rotate <ITEM> --pad [-e <environment>] [--server <url>] [--replace <ITEM>] [--stdin | --from-file <path>] [--grace <seconds>]"
 	valuesDeleteUsage         = "Usage: varlatch values delete <ITEM> [-e <environment>] [--server <url>] [--confirm <ITEM>]"
 	valuesRotateCompleteUsage = "Usage: varlatch values rotate-complete <ITEM>"
 	valuesUsage               = "Usage: varlatch values <set|list|delete|rotate|rotate-complete>"
@@ -169,12 +173,19 @@ func (r *Run) valuesSetOrRotate(sub string) error {
 			usage = valuesRotateSeedUsage
 		}
 	}
+	// --pad: a value too short to mask, stored behind random letters.
+	if hasArg(beforeEndOfOptions(r.Args), "--pad") {
+		usage = valuesSetPadUsage
+		if sub == "rotate" {
+			usage = valuesRotatePadUsage
+		}
+	}
 	// Strict (ADR-0043 Decision 10), before anything is read, prompted or
 	// written: an option typo such as `--env production` must never become
 	// the stored value. A value that begins with "-" goes after `--`.
 	parsed, err := valueFreeOptions("values "+sub, r.Args, OptionSpec{
 		Values:       values,
-		Booleans:     []string{"--stdin", "--totp"},
+		Booleans:     []string{"--stdin", "--totp", "--pad"},
 		Aliases:      []Alias{{"-e", "--environment"}},
 		Positionals:  3,
 		EndOfOptions: true,
@@ -215,6 +226,10 @@ func (r *Run) valuesSetOrRotate(sub string) error {
 	if seed && (options.HasValue || options.HasGen) {
 		return UsageErrorWithUsage("varlatch values "+sub+": a seed (--totp) is never taken from the command line nor generated: the issuer's otpauth:// URI comes from a hidden prompt, --stdin or --from-file. Nothing was stored.", "\n"+usage)
 	}
+	pad := parsed.Has("--pad")
+	if pad && (seed || options.HasValue || options.HasGen) {
+		return UsageErrorWithUsage("varlatch values "+sub+": --pad is for a short value someone else chose, from a hidden prompt, --stdin or --from-file: never from the command line, generated, or a seed (--totp). Nothing was stored.", "\n"+usage)
+	}
 	source, err := secretinput.SourceOf(options)
 	if err != nil {
 		return secretInputFailure(err)
@@ -241,6 +256,11 @@ func (r *Run) valuesSetOrRotate(sub string) error {
 		return UsageError("varlatch: no seed given for " + item + ", and assisted mode never prompts. Nothing was stored.\n" +
 			"  A seed is the human's to enter. Ask them to run this in their own terminal, where it prompts without showing it, or to use the dashboard:\n" +
 			"    varlatch values " + sub + " " + item + " --totp " + r.contextOptions(where, environment, ctx.Server))
+	}
+	if pad && r.Assisted.On && source.Kind == secretinput.Prompt {
+		return UsageError("varlatch: no value given for " + item + ", and assisted mode never prompts. Nothing was stored.\n" +
+			"  A short Secret is the human's to enter. Ask them to run this in their own terminal, where it prompts without showing it:\n" +
+			"    varlatch values " + sub + " " + item + " " + r.contextOptions(where, environment, ctx.Server) + " --pad")
 	}
 	// Refusals that need no value (a Secret on the command line, a prompt in assisted mode) come first.
 	if err := r.refuseValueSource(sub, item, r.contextOptions(where, environment, ctx.Server), source, func() (bool, error) {
@@ -302,6 +322,16 @@ func (r *Run) valuesSetOrRotate(sub string) error {
 	// included, whatever its length (issue #119).
 	r.holdValue(value)
 	how := ""
+	if pad {
+		if len(value) >= matcher.MinLength {
+			return Fail("varlatch: the value for "+item+" is long enough to mask as it is; store it without --pad. Nothing was stored.", ExitFailure)
+		}
+		if value, err = matcher.Pad(value); err != nil {
+			return err
+		}
+		r.holdValue(value)
+		how = " with padding: what reads it must take everything after the first \":\""
+	}
 	if generated != nil {
 		how = " to a generated value (" + secretinput.DescribeGenerated(*generated) + "; not shown)"
 	}

@@ -142,6 +142,9 @@ func unmaskableRefusal(items []string, how remedyContext) []string {
 		"      varlatch --assisted values set " + first + " " + how.target + " --replace " + first + " --generate hex:32" + pick("", "   (each item needs its own approval)"),
 		"    A credential a provider issued is never generated: the human enters it, in their own terminal: varlatch values set " + first + " " + how.target,
 	}
+	lines = append(lines,
+		"  - Only if they approve padding "+first+" (random letters in front of the same value, so it can be masked) and everything that reads it takes what follows the first \":\" of the value: the human runs, in their own terminal, and enters the current value:",
+		"      varlatch values set "+first+" "+how.target+" --pad")
 	contract := "  - Only if they approve marking " + first + " as not secret (a Contract change, for the whole project): varlatch --assisted agents guide contract"
 	if server != "" {
 		contract += " (add --server " + server + " to every contract command)"

@@ -8669,6 +8669,7 @@
         }
       ],
       "differences": [
+        "pad-remedy",
         "user-agent"
       ],
       "expect": {
@@ -8830,6 +8831,7 @@
         }
       ],
       "differences": [
+        "pad-remedy",
         "user-agent"
       ],
       "expect": {
@@ -8982,6 +8984,7 @@
         }
       ],
       "differences": [
+        "pad-remedy",
         "user-agent"
       ],
       "expect": {
@@ -9918,6 +9921,7 @@
         }
       ],
       "differences": [
+        "pad-remedy",
         "user-agent"
       ],
       "expect": {

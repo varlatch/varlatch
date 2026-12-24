@@ -105,6 +105,8 @@ func TestHelpIsTheUsageText(t *testing.T) {
 			help = moveUsage
 		case "tailnet":
 			help = TailnetHelp()
+		case "values":
+			help = ValuesHelp()
 		}
 		for _, args := range [][]string{{c.name, "--help"}, {"help", c.name}} {
 			if code, out, errs := run(args...); code != ExitOK || out != help+"\n" || errs != "" {
@@ -118,7 +120,7 @@ func TestHelpIsTheUsageText(t *testing.T) {
 // commands, each entry once, and none of a Compose installation's; the rest
 // is the TypeScript text, in its order.
 func TestUsageIsAGoInstallations(t *testing.T) {
-	for _, text := range []string{setupUsage, moveUsage, doctorUsage, adminUsage, InviteHelp, MemberHelp, selfUpdateUsage, upgradeUsage, migrateUsage, browserUsage, sessionUsage, integrationsUsage, "x\n" + tailnetRepinEntry} {
+	for _, text := range []string{setupUsage, moveUsage, doctorUsage, adminUsage, InviteHelp, MemberHelp, selfUpdateUsage, upgradeUsage, migrateUsage, browserUsage, sessionUsage, integrationsUsage, "x\n" + tailnetRepinEntry, "x\n" + valuesPadEntry} {
 		_, entries, _ := strings.Cut(text, "\n")
 		if strings.Count(Usage, entries) != 1 {
 			t.Errorf("%d times in the usage:\n%s", strings.Count(Usage, entries), entries)
@@ -139,7 +141,7 @@ func TestUsageIsAGoInstallations(t *testing.T) {
 	rest := func(text string) string {
 		var out []string
 		dropping := false
-		for _, line := range strings.Split(strings.Replace(strings.Replace(text, tailnetRepinEntry+"\n", "", 1), "varlatch \u2014 ", "varlatch: ", 1), "\n") {
+		for _, line := range strings.Split(strings.Replace(strings.NewReplacer(tailnetRepinEntry+"\n", "", valuesPadEntry+"\n", "").Replace(text), "varlatch \u2014 ", "varlatch: ", 1), "\n") {
 			if start.MatchString(line) {
 				dropping = replaced(line)
 			} else if !entryMore.MatchString(line) {

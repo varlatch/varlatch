@@ -2908,6 +2908,9 @@
         "help",
         "values"
       ],
+      "differences": [
+        "values-usage"
+      ],
       "expect": {
         "status": 0,
         "stdout": "Usage:\n  varlatch values <set <ITEM> [<value> | -- <value>] [--replace <ITEM>]|list [--json]|delete <ITEM> [--confirm <ITEM>]|rotate <ITEM> [<new-value>] [--grace <s>] [--replace <ITEM>]|rotate-complete <ITEM>> [-e <env>]\n                  set/rotate: --stdin | --from-file <path> | --generate <hex|base64|base64url:<bytes>|alnum:<chars>>,\n                  or no value in a terminal for a hidden prompt\n",
@@ -2928,6 +2931,9 @@
         "values",
         "--help"
       ],
+      "differences": [
+        "values-usage"
+      ],
       "expect": {
         "status": 0,
         "stdout": "Usage:\n  varlatch values <set <ITEM> [<value> | -- <value>] [--replace <ITEM>]|list [--json]|delete <ITEM> [--confirm <ITEM>]|rotate <ITEM> [<new-value>] [--grace <s>] [--replace <ITEM>]|rotate-complete <ITEM>> [-e <env>]\n                  set/rotate: --stdin | --from-file <path> | --generate <hex|base64|base64url:<bytes>|alnum:<chars>>,\n                  or no value in a terminal for a hidden prompt\n",
@@ -2947,6 +2953,9 @@
       "args": [
         "values",
         "-h"
+      ],
+      "differences": [
+        "values-usage"
       ],
       "expect": {
         "status": 0,
@@ -3053,6 +3062,9 @@
         "set",
         "API_KEY",
         "--help"
+      ],
+      "differences": [
+        "values-usage"
       ],
       "expect": {
         "status": 0,

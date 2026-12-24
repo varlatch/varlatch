@@ -61,6 +61,22 @@ varlatch --assisted run --strict -- node server.js
     ```text
     varlatch values set <NAME> -e <environment>
     ```
+  - With their approval to pad it, when its value cannot be changed (a
+    PIN, a door code, a provider's short passphrase): Varlatch stores the
+    same value behind random letters (`pad_...:<value>`), long enough to
+    mask. First change everything that reads the item to take what follows
+    the first `:`, for example
+    `value.slice(value.indexOf(":") + 1)`, which leaves a value without a
+    `:` as it is. Then the human runs this and enters the current value:
+
+    ```text
+    varlatch values set <NAME> -e <environment> --pad
+    ```
+
+    Only the whole padded value is masked: never print the short part. Do
+    not suggest it for software you cannot change, or for an item an
+    agent-safe run sends to a destination: both would get the padding too.
+    The Contract type must be `string`.
   - With their approval to mark it as not secret: change the Contract, for
     the whole project, as `varlatch --assisted agents guide contract`
     describes.

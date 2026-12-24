@@ -300,6 +300,20 @@ var differences = map[string]transcript.Difference{
 			o.Stdout = cli.TailnetHelp() + "\n"
 		}
 	},
+	// `varlatch help values` (and `values --help`, `values -h`) has --pad
+	// too, which only the Go CLI has.
+	"values-usage": func(o *transcript.Outcome, _ transcript.Outcome) {
+		if help, ok := cli.CommandHelp("values"); ok && o.Stdout == help+"\n" {
+			o.Stdout = cli.ValuesHelp() + "\n"
+		}
+	},
+	// The refusal of a Secret too short to mask offers `values set --pad`
+	// too, just before the Contract remedy.
+	"pad-remedy": func(o *transcript.Outcome, _ transcript.Outcome) {
+		o.Stderr = replacementRemedy.ReplaceAllString(o.Stderr, "${0}"+
+			"  - Only if they approve padding ${1} (random letters in front of the same value, so it can be masked) and everything that reads it takes what follows the first \":\" of the value: the human runs, in their own terminal, and enters the current value:\n"+
+			"      varlatch values set ${1} ${2} --pad\n")
+	},
 	// `varlatch help setup` (and `setup --help`, `setup -h`) prints a Go
 	// installation's setup; the TypeScript usage is a Compose
 	// installation's (slice 6.4a).
@@ -606,6 +620,9 @@ var differences = map[string]transcript.Difference{
 var schemaFragment = regexp.MustCompile(`(?s)^(\.env\.schema line [0-9]+: (?:Unrecognized line|Unexpected text after the value|Malformed decorator|Unsupported @required form|Unsupported @sensitive form|Unsupported @type)): (.*)\n$`)
 
 // composeVerdict is sync check's last line: its verdict and tally.
+// replacementRemedy is the line before the one pad-remedy adds.
+var replacementRemedy = regexp.MustCompile(`(?m)^    A credential a provider issued is never generated: .*: varlatch values set (\S+) (.*)\n`)
+
 var composeVerdict = regexp.MustCompile(`\n(in sync|DRIFT|INCOMPLETE): [0-9]+ match, [0-9]+ differ, [0-9]+ missing on the platform, [0-9]+ extra on the platform, [0-9]+ not compared\n$`)
 
 // recordedActivation is a recorded `contract activate` success.

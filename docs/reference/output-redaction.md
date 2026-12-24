@@ -51,6 +51,9 @@ redaction is the default; see [In assisted mode](#in-assisted-mode).
   varlatch: --redact does not mask values shorter than 8 bytes; these pass through unchanged: PIN
   ```
 
+  A short value you cannot make longer can be
+  [stored with padding](assisted-mode.md#short-secrets).
+
 - If no Secret was delivered (for example, your identity may not read
   Secrets in this environment), the run says so and relays the output
   unchanged.
