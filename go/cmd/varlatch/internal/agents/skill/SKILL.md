@@ -70,9 +70,13 @@ long as you follow these rules.
      provider issued is the human's to enter instead;
    - padding it, when the value cannot be changed (a PIN, a door code):
      Varlatch stores the same value behind random letters, so it can be
-     masked. You change what reads the item to take what follows the first
-     `:`. The human stores it, in their own terminal, so give them this
-     command when you ask: `varlatch values set <NAME> -e <environment> --pad`;
+     masked. Offer it only when you can change everything that reads the
+     item, and never for an item an agent-safe run sends to a destination.
+     Give the human this command when you ask, for their own terminal (add
+     `--server <url>` when the server was overridden):
+     `varlatch values set <NAME> -e <environment> --pad`. They run it only
+     after you changed what reads the item to take what follows the first
+     `:`. That short part is not masked: never print it;
    - marking the item as not secret: a Contract change for the whole
      project, done as `references/contract.md` describes.
 
@@ -163,7 +167,7 @@ long as you follow these rules.
     or knows by name, and only in the forms it recognises. Only what the
     command prints through `run` is masked: never write its output to a file
     from inside the run (`run -- sh -c '<command> > out.txt'`), because that
-    file holds the real values. Redirect the run itself:
+    file can hold real values. Redirect the run itself:
     `varlatch --assisted run -- <command> > out.txt`. Never print,
     encode, or transform environment values (the one exception: a listed
     Placeholder inside an agent-safe run, rule 8). To find out whether a

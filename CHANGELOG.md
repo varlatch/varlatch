@@ -32,7 +32,7 @@ schema does not change, and going back to 0.66.0 stays possible.
 ### Changed
 
 - **Coding agents are told not to write a run's output to a file from inside
-  the run.** With `varlatch --assisted run -- sh -c 'app > out.txt'` the file holds the
+  the run.** With `varlatch --assisted run -- sh -c 'app > out.txt'` the file can hold
   real values, because only what the command prints through `run` is masked.
   `varlatch --assisted run -- app > out.txt` is masked.
 

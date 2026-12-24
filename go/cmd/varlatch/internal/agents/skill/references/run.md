@@ -18,10 +18,11 @@ varlatch --assisted run --strict -- node server.js
 - Assisted mode masks the Secrets it delivered, and inherited values under
   names it knows as Secrets, in the command's output: you see
   `[REDACTED:NAME]`.
-- Only what the command prints through `run` is masked. A file written from
-  inside the run (`run -- sh -c '<command> > out.txt'`, or an app's own log
-  file) holds the real values: never create one, and never read one. To keep
-  the output, redirect the run itself, which stays masked:
+- Only what the command prints through `run` is masked. A file the command
+  writes itself (`run -- sh -c '<command> > out.txt'`, an app's own log file)
+  is not, and can hold real values: never send the command's output to one,
+  and do not read one that may hold configuration values. To keep the
+  output, redirect the run itself, which stays masked:
 
   ```sh
   varlatch --assisted run -- <command> > out.txt 2>&1
@@ -76,7 +77,8 @@ varlatch --assisted run --strict -- node server.js
     mask. First change everything that reads the item to take what follows
     the first `:`, for example
     `value.slice(value.indexOf(":") + 1)`, which leaves a value without a
-    `:` as it is. Then the human runs this and enters the current value:
+    `:` as it is. Then the human runs this (with `--server <url>` when the
+    server was overridden) and enters the current value:
 
     ```text
     varlatch values set <NAME> -e <environment> --pad
