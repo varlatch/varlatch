@@ -98,7 +98,9 @@ rm -r ~/.config/varlatch
 **An installation,** on its host:
 
 - `/usr/local/bin/varlatch` and `/usr/local/bin/varlatchd`, and the unit
-  `/etc/systemd/system/varlatchd.service`.
+  `/etc/systemd/system/varlatchd.service`, with
+  `varlatchd.service.d/key-protection.conf` beside it when the keys are
+  encrypted.
 - The system user and group `varlatch`.
 - `/etc/varlatch`: the configuration, the two keys, and what setup and
   upgrades recorded.
@@ -118,6 +120,7 @@ host, brings any of it back.
 ```sh
 sudo systemctl disable --now varlatchd
 sudo rm /etc/systemd/system/varlatchd.service
+sudo rm -rf /etc/systemd/system/varlatchd.service.d
 sudo systemctl daemon-reload
 sudo rm -r /etc/varlatch /var/lib/varlatch
 sudo rm -rf /usr/local/lib/varlatch
@@ -125,9 +128,8 @@ sudo rm /usr/local/bin/varlatch /usr/local/bin/varlatchd
 sudo userdel varlatch
 ```
 
-Also remove any drop-in you made in
-`/etc/systemd/system/varlatchd.service.d`. Outside this machine, remove what
-you set up for it by hand: the DNS record, the node in your tailnet, and the
+This also removes any drop-in you made for the unit. Outside this machine,
+remove what you set up for it by hand: the DNS record, the node in your tailnet, and the
 backup bucket.
 
 With the container image, remove the container, then the data, keys and
