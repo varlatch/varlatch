@@ -195,8 +195,55 @@ Options (for `varlatch setup`, `--key-protection` takes `tpm2`, `host+tpm2`,
   Leave it out unless you need it. Debian 12's systemd (252) opens a TPM
   credential only when it is bound to a PCR, so there it is required.
 
-To move to another server, or when the keys no longer open, see
-[Putting a key back on a protected installation](../operations/key-rotation.md#putting-a-key-back-on-a-protected-installation).
+#### When the encrypted keys no longer open
+
+`varlatchd` does not start when the TPM was cleared, the mainboard was replaced
+or the disk was moved to another machine: the encrypted files are then useless,
+and only your off-host copies open your data.
+
+- **The disk with `/var/lib/varlatch` is still there.** Encrypt your copies of
+  both keys again on this machine:
+  [Putting a key back on a protected installation](../operations/key-rotation.md#putting-a-key-back-on-a-protected-installation).
+- **The server is gone.** Restore an archive on a new one with your copies of
+  both keys:
+  [Restore on a fresh host](../operations/backup.md#restore-on-a-fresh-host-or-retry-an-interrupted-restore).
+  `varlatch setup --restore` can encrypt them with the new server's TPM.
+
+#### Going back to plain key files
+
+You need this to
+[roll back](../operations/upgrade.md#go-back) to a release from before encrypted
+keys, and before you clear the TPM or replace the mainboard on purpose. Finish
+or abort a Root KEK rotation first (`sudo varlatchd admin kek rotate status`).
+The keys are then on the disk as plain text again.
+
+1. Decrypt both keys beside the encrypted ones. This stops, and changes nothing
+   else, when a key does not open or a plain file is already there:
+
+   ```sh
+   sudo sh -ec 'umask 077; cd /etc/varlatch
+     for key in root-kek backup-key; do test ! -e $key; systemd-creds --name=$key decrypt $key.cred $key; done'
+   ```
+
+2. Have the service load them:
+
+   ```sh
+   sudo rm /etc/systemd/system/varlatchd.service.d/key-protection.conf
+   sudo systemctl daemon-reload
+   sudo systemctl restart varlatchd
+   ```
+
+   Go on when you can open the dashboard again. Until then, keep the encrypted
+   files.
+
+3. Remove the encrypted files. Until then, `varlatchd admin` refuses to work:
+
+   ```sh
+   sudo rm /etc/varlatch/root-kek.cred /etc/varlatch/backup-key.cred
+   sudo varlatch doctor
+   ```
+
+`sudo varlatchd admin kek protect --tpm` encrypts them again.
 
 ### A passphrase-protected copy
 

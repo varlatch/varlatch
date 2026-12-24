@@ -168,6 +168,15 @@ KEK prints a warning because older releases leave newly created Organizations
 labelled with version 1; see
 [Upgrades and rolling back past 0.53.0](key-rotation.md#upgrades-and-rolling-back-past-0530).
 
+### With encrypted keys
+
+`varlatch upgrade` and `--rollback` work the same when the server keys are
+[encrypted with the TPM](../self-hosting/operate.md#encrypting-the-keys-with-the-tpm).
+A release from before that feature cannot open them: a rollback to one refuses
+and changes nothing.
+[Go back to plain key files](../self-hosting/operate.md#going-back-to-plain-key-files)
+first.
+
 ### To a release before 0.51.0, with limited OIDC bindings
 
 Releases before 0.51.0 do not know the limits of an OIDC binding
