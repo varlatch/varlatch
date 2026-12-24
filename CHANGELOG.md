@@ -12,6 +12,10 @@ fixes.
 - **`varlatch doctor` reports how each server key is stored.** It shows the
   path, owner, permissions and protection configured for each key. The check
   leaves the keys unopened.
+- **Root KEK rotation works when the server keys are encrypted systemd
+  credentials.** The new key is encrypted in memory with the installation's own
+  protection and never reaches the server's disk as plain text, except in an
+  escrow file you ask for with `--out`.
 
 - **`varlatch setup` can set up an off-server backup bucket on a terminal.**
   Enter the S3 endpoint, region, bucket and write-only key. Setup hides the

@@ -59,18 +59,24 @@ func ReadKeyFile(path string) (KeyFile, error) {
 		return KeyFile{}, nil
 	}
 	raw, err := preread.ReadKey(path)
+	return parseKeyFile(path, raw, err), nil
+}
+
+// parseKeyFile is the KeyFile for what a read of path returned. It clears
+// raw.
+func parseKeyFile(path string, raw []byte, err error) KeyFile {
+	defer clear(raw)
 	if errors.Is(err, fs.ErrNotExist) {
-		return KeyFile{Path: path, Present: false}, nil
+		return KeyFile{Path: path}
 	}
 	if err != nil {
-		return KeyFile{Path: path, Present: true, ReadErr: err}, nil
+		return KeyFile{Path: path, Present: true, ReadErr: err}
 	}
-	k, parseErr := envelope.ParseRootKEK(string(raw))
-	clear(raw)
-	if parseErr != nil {
-		return KeyFile{Path: path, Present: true, ParseErr: parseErr}, nil
+	k, err := envelope.ParseRootKEK(string(raw))
+	if err != nil {
+		return KeyFile{Path: path, Present: true, ParseErr: err}
 	}
-	return KeyFile{Path: path, Present: true, Key: k}, nil
+	return KeyFile{Path: path, Present: true, Key: k}
 }
 
 // LoadConfigError is a start-time key configuration error (exit 78): the

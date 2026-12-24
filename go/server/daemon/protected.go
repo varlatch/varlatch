@@ -4,15 +4,25 @@ package daemon
 
 import (
 	"context"
-	"errors"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/varlatch/varlatch/go/lib/keyprotect"
 	"github.com/varlatch/varlatch/go/lib/preread"
 	"github.com/varlatch/varlatch/go/server/config"
+	"github.com/varlatch/varlatch/go/server/kek"
+)
+
+// Replaced in tests, which have neither systemd-creds nor root's files.
+var (
+	openCredential  = keyprotect.Decrypt
+	sealCredential  = keyprotect.Policy.Encrypt
+	credentialOwner = 0
 )
 
 // A host command has no unit credentials. Unseal while still root, before
@@ -20,28 +30,34 @@ import (
 // reader: a missing next key is normal, and an unavailable backup key
 // must not strand the Root KEK. Doctor and escrow recovery must work even
 // after a TPM reset.
+//
+// What is kept here is what a command reports and loads. A command that
+// changes the key files reads them again under its lock (keyPromotion).
 func prepareProtected(cfg *config.Config, sub string, rest []string) (func(), error) {
 	if fileOnly(append([]string{sub}, rest...)) {
 		return nil, nil
 	}
 	paths := []string{cfg.RootKEKFile, cfg.NextRootKEKFile()}
+	leftovers := leftoverCopies(cfg)
 	switch sub {
 	case "doctor", "status", "config", "bootstrap-status", "release-check", "upgrade-request", "changes":
 		return nil, nil
 	case "kek":
 		switch rest[0] {
-		case "restore", "combine":
+		case "restore", "combine", "promote":
 			return nil, nil
 		case "verify", "split", "export":
 			a, msg := parseKekArgs(rest[1:])
-			if path := a.values["--file"]; msg != "" || path != "" && path != cfg.RootKEKFile {
-				return nil, nil
+			path := a.values["--file"]
+			if path == "" {
+				path = cfg.RootKEKFile
 			}
-			paths = paths[:1]
-		case "promote", "rotate":
-			if rest[0] != "rotate" || rest[1] != "status" {
-				return nil, errors.New("this version cannot change encrypted Root KEK files")
+			if msg != "" || !slices.Contains(append(paths, leftovers...), path) {
+				return nil, nil // an escrow copy: a plain file
 			}
+			paths = []string{path}
+		case "rotate":
+			paths = append(paths, leftovers...)
 		}
 	case "backup":
 		paths = append(paths, cfg.BackupKeyFile)
@@ -78,13 +94,76 @@ func readProtected(dir *keyDir, name string) ([]byte, error) {
 		return nil, &os.PathError{Op: "open", Path: dir.full(name), Err: os.ErrNotExist}
 	}
 	defer f.clear()
-	if f.uid != 0 || f.mode != 0o600 {
+	return openProtected(dir, name, f)
+}
+
+// credentialName is the name sealed into the credential file called file. A
+// copy staged for root-kek.cred is sealed as root-kek already: its rename
+// must be all that is left to do.
+func credentialName(file string) string {
+	name, _, _ := strings.Cut(file, ".cred")
+	return name
+}
+
+// openProtected decrypts f, read at name. The caller clears the key.
+func openProtected(dir *keyDir, name string, f keyFileRead) ([]byte, error) {
+	if f.uid != credentialOwner || f.mode != 0o600 {
 		return nil, fmt.Errorf("%s must be owned by root with mode 0600", dir.full(name))
 	}
-	raw, err := keyprotect.Decrypt(context.Background(), strings.TrimSuffix(name, ".cred"), f.raw)
+	raw, err := openCredential(context.Background(), credentialName(name), f.raw)
 	if err != nil {
 		// A missing systemd-creds binary is not a missing key.
 		return nil, fmt.Errorf("cannot open %s: %v (check systemd credentials and your off-host escrow)", dir.full(name), err)
 	}
 	return raw, nil
+}
+
+// sealFor is key as the file for the credential called name holds it: the
+// usual line of hex, encrypted the way the installation's other keys are.
+func sealFor(cfg *config.Config, name string, key []byte) ([]byte, error) {
+	line := []byte(hex.EncodeToString(key) + "\n")
+	defer clear(line)
+	return sealCredential(*cfg.KeyProtection, context.Background(), name, line)
+}
+
+// managedKeyPath is whether path names one of the installation's own key
+// files, encrypted or plain: an escrow copy there would be mistaken for one.
+func managedKeyPath(cfg *config.Config, path string) bool {
+	for _, key := range []string{cfg.RootKEKFile, cfg.NextRootKEKFile(), cfg.BackupKeyFile} {
+		if sameFilePath(path, key) || sameFilePath(path, strings.TrimSuffix(key, ".cred")) {
+			return true
+		}
+	}
+	return false
+}
+
+// protectedKeyHelp is where an operator reads how to put a key back on a
+// protected installation: a plain file, or a credential sealed under another
+// name, does not work there.
+const protectedKeyHelp = "Its key files are encrypted, so a plain copy does not work: follow \"Putting a key back on a protected installation\" in docs/operations/key-rotation.md"
+
+// protectedNextAction replaces the advice of status where it would have the
+// operator copy or restore a plain key file.
+func protectedNextAction(st *kek.Status) {
+	switch {
+	case st.InFlightState == "pending" && (!st.NextPresent || st.NextWrong):
+		st.NextAction += ". " + protectedKeyHelp
+	case st.PrimaryVersion != st.ActiveVersion && st.NextVersion != st.ActiveVersion:
+		st.NextAction = fmt.Sprintf("neither %s nor %s holds the active version %d: keep every key file listed above, and put version %d back. %s", st.PrimaryFile, st.NextFile, st.ActiveVersion, st.ActiveVersion, protectedKeyHelp)
+	}
+}
+
+// warnUnopened names each encrypted key a rotation command could not open.
+// Status itself only says that no file holds the version.
+func warnUnopened(cfg *config.Config, stderr io.Writer) {
+	if cfg.KeyProtection == nil {
+		return
+	}
+	for _, path := range []string{cfg.RootKEKFile, cfg.NextRootKEKFile()} {
+		kf := kek.ReadKeyFileNoFollow(path)
+		if kf.ReadErr != nil {
+			fmt.Fprintf(stderr, "Warning: %v\n", kf.ReadErr)
+		}
+		kf.Clear()
+	}
 }

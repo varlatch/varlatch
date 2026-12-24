@@ -78,6 +78,10 @@ func parseKekArgs(rest []string) (kekArgs, string) {
 	return a, ""
 }
 
+// escrowPathRefusal refuses --out at one of a protected installation's own
+// key files (managedKeyPath).
+const escrowPathRefusal = "Use a separate escrow path outside the installation for --out."
+
 // runKek runs `admin kek ...` in this process.
 func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fail := func(msg string) int {
@@ -95,12 +99,8 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 		fmt.Fprintln(stderr, msg)
 		return 64
 	}
-	if out := a.values["--out"]; cfg.KeyProtection != nil && out != "" {
-		for _, path := range []string{cfg.RootKEKFile, cfg.NextRootKEKFile(), cfg.BackupKeyFile} {
-			if sameFilePath(out, path) || sameFilePath(out, strings.TrimSuffix(path, ".cred")) {
-				return fail("Use a separate escrow path outside the installation for --out.")
-			}
-		}
+	if out := a.values["--out"]; cfg.KeyProtection != nil && out != "" && managedKeyPath(cfg, out) {
+		return fail(escrowPathRefusal)
 	}
 	keyFile := func() ([]byte, error) {
 		path := a.values["--file"]

@@ -173,6 +173,36 @@ be requested again, and retries reusing an `Idempotency-Key` from before the
 rotation are refused with `IDEMPOTENCY_CONFLICT` (failing safe, never applied
 twice).
 
+### On a protected installation
+
+When the server keys are encrypted systemd credentials
+(`/etc/varlatch/root-kek.cred`), the commands and their order are the same.
+The files differ:
+
+- `begin` encrypts the new key in memory, with the protection the installation
+  already uses, before it asks for the escrow copy. It writes only the encrypted
+  `/etc/varlatch/root-kek-next.cred`, and the drop-in loads that file with
+  `LoadCredentialEncrypted=`. If the host cannot encrypt the key, `begin`
+  changes nothing.
+- `finish` does not copy the file. The name of a credential is sealed into it,
+  so `finish` decrypts the new key in memory, encrypts it again as `root-kek`
+  and renames that over `root-kek.cred`. The staged copy is encrypted too.
+- `begin` refuses `--out` at one of the installation's own key paths. The file
+  that `--out` writes is a plain key, as always: move it to your off-host escrow
+  and remove the local copy.
+- A key file that cannot be decrypted counts as not holding the active version.
+  Each command prints the reason, and `finish` and `abort` remove nothing unless
+  another file holds the active version.
+
+Elsewhere in this guide, read `root-kek.cred` for `root-kek` and
+`root-kek-next.cred` for `root-kek-next`. Where a step puts a plain key into one
+of those files, follow
+[Putting a key back on a protected installation](#putting-a-key-back-on-a-protected-installation)
+instead.
+
+Encrypted keys do not protect against **root on the running host**, and rotating
+them does not change that.
+
 ### Checking status
 
 ```sh
@@ -325,6 +355,74 @@ sudo find "$dir" -type f -exec shred -u {} + && sudo rm -r "$dir"
 
 Do this for each recovery directory: `sudo find /root -maxdepth 1 -name
 'kek-recovery.*'` lists them.
+
+### Putting a key back on a protected installation
+
+Use this when the installation's keys are encrypted and `rotate status` or a
+refused command says that a key must be put back: `root-kek-next.cred` was lost,
+or a credential can no longer be decrypted, for example after the TPM was
+cleared. A plain key file does not work there, and neither does a credential
+sealed under another name. Follow the
+[rule for key files](#recovering-key-files-safely).
+
+1. Make a private directory in memory, so the plain key does not reach the
+   disk, and note the path it prints:
+
+   ```sh
+   dir=$(sudo mktemp -d /run/kek-recovery.XXXXXXXXXX) && echo "$dir"
+   ```
+
+2. Put the version you need there as `$dir/key`, from your escrow:
+   - Plain copy: install a working copy with
+     `sudo install -m 600 -o root -g root <copy> "$dir/key"`.
+   - Passphrase escrow: `sudo varlatchd admin kek restore --in <blob> --out "$dir/key"`.
+   - Shamir shares: `stty -echo; sudo varlatchd admin kek combine --out "$dir/key"; stty echo`,
+     with one share per line on stdin, then Ctrl-D.
+
+3. Check that it is that version:
+
+   ```sh
+   sudo varlatchd admin kek verify --file "$dir/key"
+   ```
+
+4. Read the installation's protection from the first line of its drop-in:
+
+   ```sh
+   sudo head -n 1 /etc/systemd/system/varlatchd.service.d/key-protection.conf
+   ```
+
+   Then encrypt the key under the name `root-kek-next`. This is the command for
+   `tpm2 pcrs=`. For another mode, change `--with-key`. Put any numbers that
+   follow `pcrs=` after `--tpm2-pcrs=`. For `host`, leave `--tpm2-pcrs=` out.
+   The output name must not exist yet:
+
+   ```sh
+   if sudo test -e /etc/varlatch/root-kek-next.cred.restore; then echo "already exists: stop"; else sudo systemd-creds --name=root-kek-next --with-key=tpm2 --tpm2-pcrs= encrypt "$dir/key" /etc/varlatch/root-kek-next.cred.restore && sudo chmod 600 /etc/varlatch/root-kek-next.cred.restore; fi
+   ```
+
+5. If `/etc/varlatch/root-kek-next.cred` exists, keep a copy of it first:
+
+   ```sh
+   keep=$(sudo mktemp -d /root/kek-recovery.XXXXXXXXXX) && echo "$keep"
+   sudo cp -p /etc/varlatch/root-kek-next.cred "$keep/"
+   ```
+
+   Then rename the new file into place:
+
+   ```sh
+   sudo mv -T /etc/varlatch/root-kek-next.cred.restore /etc/varlatch/root-kek-next.cred
+   sudo varlatchd admin kek rotate status
+   ```
+
+   `status` must show `root-kek-next` with the version you put back.
+
+6. Continue as `status` says. When it is the active version, that is `sudo
+   varlatchd admin kek rotate finish`, which also replaces a `root-kek.cred`
+   that cannot be decrypted. Start `varlatchd` if it was down.
+
+7. Once `varlatchd` runs and your escrow storage still holds the original,
+   remove the working copy: `sudo rm -r "$dir"`. Keep the copy from step 5 until
+   `kek verify` has confirmed an escrow copy of every version you still need.
 
 ## In the container image (Docker and Coolify)
 
@@ -1053,6 +1151,12 @@ If `/etc/varlatch/root-kek-next` was removed by hand while
 fails to start `varlatchd` with `status=243/CREDENTIALS` before `varlatchd`
 runs. If a restart after `rotate finish` fails with `243/CREDENTIALS`, run
 `sudo systemctl daemon-reload` and `sudo systemctl restart varlatchd`.
+
+On a protected installation the same status also means that systemd could not
+decrypt a credential: `sudo journalctl -u varlatchd` names it. Put a key back as
+in
+[Putting a key back on a protected installation](#putting-a-key-back-on-a-protected-installation),
+not with the plain files below.
 
 Check the rotation state offline as `root`:
 
