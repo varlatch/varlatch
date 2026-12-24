@@ -31,10 +31,12 @@ type protectedHost struct {
 	cfg     *config.Config
 	etc     string
 	dropIn  string
-	k1      []byte
+	k1, bek []byte
 	daemon  *running
 	hooks   rotationHost
 	sealErr error
+	// restartErr, when set, is asked before each restart.
+	restartErr func() error
 	// broken holds credentials the stand-in cannot open, as after a TPM reset.
 	broken map[string]bool
 }
@@ -73,10 +75,11 @@ func newProtectedHost(t *testing.T) *protectedHost {
 	h := &protectedHost{in: in, etc: t.TempDir(), k1: readKeyHex(t, in.kekFile), broken: map[string]bool{}}
 	seedTestOrgs(t, in, h.k1, 1, "org_p1", "org_p2")
 
-	oldOpen, oldSeal, oldOwner, oldHost := openCredential, sealCredential, credentialOwner, kekRotateHost
+	oldOpen, oldSeal, oldOwner, oldHost, oldTPM := openCredential, sealCredential, credentialOwner, kekRotateHost, hasTPM
+	hasTPM = func(context.Context) bool { return h.sealErr == nil }
 	openCredential, sealCredential, credentialOwner = h.open, h.seal, os.Geteuid()
 	t.Cleanup(func() {
-		openCredential, sealCredential, credentialOwner, kekRotateHost = oldOpen, oldSeal, oldOwner, oldHost
+		openCredential, sealCredential, credentialOwner, kekRotateHost, hasTPM = oldOpen, oldSeal, oldOwner, oldHost, oldTPM
 		h.stop(t)
 	})
 
@@ -92,6 +95,16 @@ func newProtectedHost(t *testing.T) *protectedHost {
 		t.Fatal(err)
 	}
 	h.dropIn = filepath.Join(sys, "varlatchd.service.d", "rotation.conf")
+	conf, err := h.cfg.KeyProtection.DropIn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(h.dropIn), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.protectionDropIn(), conf, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	kekRotateHost = func() *rotationHost {
 		host := h.hooks
 		host.unitPath, host.dropInPath, host.unitName = unit, h.dropIn, "varlatchd"
@@ -102,6 +115,11 @@ func newProtectedHost(t *testing.T) *protectedHost {
 					return nil, errors.New("inactive")
 				}
 			case "restart":
+				if h.restartErr != nil {
+					if err := h.restartErr(); err != nil {
+						return nil, err
+					}
+				}
 				h.start(t)
 			}
 			return nil, nil
@@ -147,7 +165,13 @@ func (h *protectedHost) start(t *testing.T) {
 // under their names, and nothing else.
 func (h *protectedHost) deliver(t *testing.T) {
 	t.Helper()
-	creds := map[string]string{"root-kek": h.cfg.RootKEKFile}
+	creds := map[string]string{"root-kek": filepath.Join(h.etc, "root-kek.cred")}
+	if _, err := os.Stat(h.protectionDropIn()); err != nil && h.cfg.KeyProtection == nil {
+		if err := os.WriteFile(h.in.kekFile, mustRead(t, h.cfg.RootKEKFile), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	if conf, err := os.ReadFile(h.dropIn); err == nil {
 		_, source, ok := strings.Cut(strings.TrimSpace(string(conf)), "\nLoadCredentialEncrypted=root-kek-next:")
 		if !ok {

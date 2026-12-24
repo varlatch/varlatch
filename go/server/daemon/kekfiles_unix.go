@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"strings"
@@ -182,6 +183,10 @@ func (d *keyDir) names(prefix string) ([]string, error) {
 	}
 	f := os.NewFile(uintptr(fd), d.path)
 	defer f.Close()
+	// The duplicate shares its offset with every earlier one.
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("list %s: %w", d.path, err)
+	}
 	all, err := f.Readdirnames(-1)
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", d.path, err)

@@ -62,6 +62,9 @@ type rotationHost struct {
 	afterRemoveNext      func() error
 	// fileTrace, when set, is told each key file step (keyDir.trace).
 	fileTrace func(step string)
+	// protectStep, when set, runs after each step of `kek protect` that a
+	// crash can follow.
+	protectStep func(step string) error
 }
 
 var defaultRotationHost = func() *rotationHost {
@@ -96,6 +99,24 @@ func (h *rotationHost) dropInPresent() bool {
 	}
 	_, err := os.Stat(h.dropInPath)
 	return err == nil
+}
+
+// lockLayout keeps `kek protect` out while begin writes files for the layout
+// it read at its start, plain or encrypted, and refuses if that changed.
+func lockLayout(cfg *config.Config, h *rotationHost) (func(), error) {
+	dir, err := openKeyDir(filepath.Dir(cfg.RootKEKFile), nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := dir.lock(); err != nil {
+		dir.close()
+		return nil, err
+	}
+	if h.hasUnit() && fileExists(h.protectionDropIn()) != (cfg.KeyProtection != nil) {
+		dir.close()
+		return nil, errors.New("the protection of the key files changed while this command ran; nothing was changed: run it again")
+	}
+	return dir.close, nil
 }
 
 // writeDropIn has the unit load root-kek-next, encrypted on a protected
@@ -798,6 +819,11 @@ func runKekRotateBegin(cfg *config.Config, configPath string, args []string, std
 	} else {
 		// On a host: generate a fresh random key, escrow it FIRST, then write
 		// root-kek-next and the systemd drop-in, and ONLY THEN commit the DB tx.
+		unlock, err := lockLayout(cfg, h)
+		if err != nil {
+			return fail(err.Error())
+		}
+		defer unlock()
 		nextKey = envelope.GenerateKey()
 		content := []byte(hex.EncodeToString(nextKey) + "\n")
 		defer func() { clear(content) }()

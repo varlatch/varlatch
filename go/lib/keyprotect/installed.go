@@ -12,6 +12,9 @@ import (
 	"github.com/varlatch/varlatch/go/lib/preread"
 )
 
+// ErrUnfinished: a credential without the drop-in that has the unit load it.
+var ErrUnfinished = errors.New("an interrupted `varlatchd admin kek protect` leaves this: run it again. If you did not run it, check the key protection settings")
+
 // Installed recognizes the managed systemd layout. Never infer protection
 // from a suffix or fall back to leftover plaintext on a partial conversion.
 func Installed() (*Policy, error) {
@@ -24,7 +27,7 @@ func installed(dropIn, dir string, uid int) (*Policy, error) {
 		for _, name := range []string{"root-kek.cred", "backup-key.cred", "root-kek-next.cred"} {
 			path := filepath.Join(dir, name)
 			if _, err := os.Lstat(path); err == nil {
-				return nil, fmt.Errorf("%s exists without %s: check the key protection settings", path, dropIn)
+				return nil, fmt.Errorf("%s exists without %s: %w", path, dropIn, ErrUnfinished)
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return nil, err
 			}
