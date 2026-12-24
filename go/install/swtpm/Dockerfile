@@ -11,6 +11,7 @@ RUN apt-get -o Acquire::Retries=3 update && apt-get -o Acquire::Retries=3 instal
     && : > /etc/machine-id
 COPY swtpm-test.service /etc/systemd/system/
 COPY probe varlatchd /usr/local/bin/
+COPY varlatchd.service /usr/local/share/
 
 FROM base AS tools
 RUN apt-get -o Acquire::Retries=3 update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \

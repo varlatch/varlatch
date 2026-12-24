@@ -62,6 +62,9 @@ type rotationHost struct {
 	afterRemoveNext      func() error
 	// fileTrace, when set, is told each key file step (keyDir.trace).
 	fileTrace func(step string)
+	// protectStep, when set, runs after each step of `kek protect` that a
+	// crash can follow.
+	protectStep func(step string) error
 }
 
 var defaultRotationHost = func() *rotationHost {
@@ -96,6 +99,32 @@ func (h *rotationHost) dropInPresent() bool {
 	}
 	_, err := os.Stat(h.dropInPath)
 	return err == nil
+}
+
+// lockLayout keeps `kek protect` out while begin writes files for the layout
+// it read at its start, plain or encrypted, and refuses if that changed.
+func lockLayout(cfg *config.Config, h *rotationHost) (func(), error) {
+	dir, err := openKeyDir(filepath.Dir(cfg.RootKEKFile), nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := dir.lock(); err != nil {
+		dir.close()
+		return nil, err
+	}
+	if err := layoutChanged(cfg, h); err != nil {
+		dir.close()
+		return nil, err
+	}
+	return dir.close, nil
+}
+
+// layoutChanged refuses when the keys were encrypted since cfg was loaded.
+func layoutChanged(cfg *config.Config, h *rotationHost) error {
+	if h.hasUnit() && fileExists(h.protectionDropIn()) != (cfg.KeyProtection != nil) {
+		return fmt.Errorf("the protection of the key files changed while this command ran, or it runs with another configuration than the installation's (%s); nothing was changed: run it again", config.DefaultPath)
+	}
+	return nil
 }
 
 // writeDropIn has the unit load root-kek-next, encrypted on a protected
@@ -176,14 +205,22 @@ func (h *rotationHost) restartAndWait(cfg *config.Config, configPath string, tim
 	if out, err := h.systemctl("restart", h.unitName); err != nil {
 		return fmt.Errorf("systemctl restart %s: %v (%s)", h.unitName, err, strings.TrimSpace(string(out)))
 	}
+	if !waitReady(cfg, configPath, timeout) {
+		return fmt.Errorf("%s did not become ready within %s after restart (check journalctl -u %s)", h.unitName, timeout, h.unitName)
+	}
+	return nil
+}
+
+// waitReady waits until the running varlatchd is ready.
+func waitReady(cfg *config.Config, configPath string, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if controlAnswers(cfg.DataDir, 500*time.Millisecond) && daemonReady(cfg, configPath) {
-			return nil
+			return true
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	return fmt.Errorf("%s did not become ready within %s after restart (check journalctl -u %s)", h.unitName, timeout, h.unitName)
+	return false
 }
 
 func daemonReady(cfg *config.Config, configPath string) bool {
@@ -798,6 +835,14 @@ func runKekRotateBegin(cfg *config.Config, configPath string, args []string, std
 	} else {
 		// On a host: generate a fresh random key, escrow it FIRST, then write
 		// root-kek-next and the systemd drop-in, and ONLY THEN commit the DB tx.
+		unlock, err := lockLayout(cfg, h)
+		if err != nil {
+			return fail(err.Error())
+		}
+		defer unlock()
+		if left := plainLeftovers(cfg); left != "" {
+			return fail(fmt.Sprintf("%s is a plain copy of a key that this installation keeps encrypted: run `varlatchd admin kek protect` again with the options you gave it, which removes it, then run this command again; nothing was changed", left))
+		}
 		nextKey = envelope.GenerateKey()
 		content := []byte(hex.EncodeToString(nextKey) + "\n")
 		defer func() { clear(content) }()

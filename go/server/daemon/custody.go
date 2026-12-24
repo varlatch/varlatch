@@ -32,6 +32,7 @@ import (
 //	varlatchd admin kek restore --in <blob.json> --out <kek-file>
 //	varlatchd admin kek split --shares <n> --threshold <k> [--file <kek-file>]
 //	varlatchd admin kek combine --out <kek-file> [--share <share>]...
+//	varlatchd admin kek protect --tpm
 //	varlatchd admin custody attest --key root-kek|backup-key --method passphrase-escrow|shamir-split|copy
 //	varlatchd admin custody status
 //
@@ -46,7 +47,7 @@ import (
 // VARLATCH_KEK_PASSPHRASE, then the terminal without echo.
 
 const (
-	kekUsage     = "Usage: varlatchd admin kek <verify | export | restore | split | combine | relabel | rotate | promote>"
+	kekUsage     = "Usage: varlatchd admin kek <verify | export | restore | split | combine | relabel | rotate | promote | protect>"
 	custodyUsage = "Usage: varlatchd admin custody attest --key root-kek|backup-key --method passphrase-escrow|shamir-split|copy | custody status"
 )
 

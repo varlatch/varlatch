@@ -118,7 +118,7 @@ func admin(args []string, stdout, stderr io.Writer) int {
 			return 64
 		}
 	case sub == "kek":
-		if len(rest) == 0 || !slices.Contains([]string{"verify", "export", "restore", "split", "combine", "relabel", "rotate", "promote"}, rest[0]) {
+		if len(rest) == 0 || !slices.Contains([]string{"verify", "export", "restore", "split", "combine", "relabel", "rotate", "promote", "protect"}, rest[0]) {
 			fmt.Fprintln(stderr, kekUsage)
 			return 64
 		}
@@ -130,6 +130,12 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		}
 		if rest[0] == "rotate" {
 			if msg := kekRotateArgs(rest[1:]); msg != "" {
+				fmt.Fprintln(stderr, msg)
+				return 64
+			}
+		}
+		if rest[0] == "protect" {
+			if _, msg := kekProtectArgs(rest[1:]); msg != "" {
 				fmt.Fprintln(stderr, msg)
 				return 64
 			}
@@ -242,7 +248,11 @@ func admin(args []string, stdout, stderr io.Writer) int {
 			return adminUsage(stderr, msg)
 		}
 	}
-	cfg, err := config.LoadHost(path, env)
+	load := config.LoadHost
+	if sub == "kek" && rest[0] == "protect" {
+		load = config.LoadHostToProtect
+	}
+	cfg, err := load(path, env)
 	if err != nil {
 		var cerr *config.Error
 		if errors.As(err, &cerr) {
@@ -328,6 +338,8 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		return runKekRelabel(cfg, rest[1:], stdout, stderr)
 	case sub == "kek" && rest[0] == "rotate":
 		return runKekRotate(cfg, path, rest[1:], os.Stdin, stdout, stderr)
+	case sub == "kek" && rest[0] == "protect":
+		return runKekProtect(cfg, path, rest[1:], stdout, stderr)
 	case sub == "kek" && rest[0] == "promote":
 		return runKekPromote(cfg, rest[1:], stdout, stderr)
 	case sub == "kek":

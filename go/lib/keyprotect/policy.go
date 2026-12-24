@@ -49,12 +49,19 @@ func (p Policy) Validate() error {
 const header = "# Varlatch key protection: "
 
 // DropIn overrides the two credentials by ID, preserving unrelated
-// credentials. The shipped unit must not assert the plaintext paths.
+// credentials, and replaces the unit's asserts on the plain files, which an
+// installed unit keeps across upgrades.
 func (p Policy) DropIn() ([]byte, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
 	return fmt.Appendf(nil, header+"%s pcrs=%s\n"+
+		"[Unit]\n"+
+		"# The unit asserts the plain key files. An empty value drops its asserts.\n"+
+		"AssertPathExists=\n"+
+		"AssertPathExists=/etc/varlatch/varlatchd.conf\n"+
+		"AssertPathExists=/etc/varlatch/root-kek.cred\n"+
+		"AssertPathExists=/etc/varlatch/backup-key.cred\n"+
 		"[Service]\n"+
 		"LoadCredentialEncrypted=root-kek:/etc/varlatch/root-kek.cred\n"+
 		"LoadCredentialEncrypted=backup-key:/etc/varlatch/backup-key.cred\n", p.WithKey, p.PCRs), nil

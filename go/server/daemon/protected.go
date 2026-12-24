@@ -22,6 +22,7 @@ import (
 var (
 	openCredential  = keyprotect.Decrypt
 	sealCredential  = keyprotect.Policy.Encrypt
+	hasTPM          = keyprotect.HasTPM
 	credentialOwner = 0
 )
 
@@ -44,7 +45,7 @@ func prepareProtected(cfg *config.Config, sub string, rest []string) (func(), er
 		return nil, nil
 	case "kek":
 		switch rest[0] {
-		case "restore", "combine", "promote":
+		case "restore", "combine", "promote", "protect":
 			return nil, nil
 		case "verify", "split", "export":
 			a, msg := parseKekArgs(rest[1:])

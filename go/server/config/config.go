@@ -15,6 +15,7 @@ package config
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -1017,6 +1018,28 @@ func LoadHost(path string, env Env) (*Config, error) {
 	if abs, err := filepath.Abs(path); err == nil && abs == DefaultPath && !keyenv.InImage() {
 		policy, err = keyprotect.Installed()
 		if err != nil {
+			return nil, err
+		}
+	}
+	return load(path, func(r io.Reader) (*Config, error) { return parseKeys(r, env, true, policy) })
+}
+
+// LoadHostToProtect is LoadHost for `admin kek protect`: it also accepts the
+// credentials that an interrupted run left beside the plain key files, which
+// are the installation's keys until the unit loads the credentials. It
+// refuses a configuration that a protected installation could not use.
+func LoadHostToProtect(path string, env Env) (*Config, error) {
+	if abs, err := filepath.Abs(path); err != nil || abs != DefaultPath || keyenv.InImage() {
+		return nil, fmt.Errorf("encrypted keys need the systemd installation's own configuration, %s", DefaultPath)
+	}
+	policy, err := keyprotect.Installed()
+	if err != nil && !errors.Is(err, keyprotect.ErrUnfinished) {
+		return nil, err
+	}
+	if policy == nil {
+		if _, err := load(path, func(r io.Reader) (*Config, error) {
+			return parseKeys(r, env, true, &keyprotect.Policy{WithKey: "host"})
+		}); err != nil {
 			return nil, err
 		}
 	}
