@@ -31,6 +31,8 @@ type terminal struct {
 	stdout io.Writer
 }
 
+const ctrlC = "\x03"
+
 func onTerminal(t *testing.T, how terminal, answers []typed, r *release, args []string, env ...string) run {
 	t.Helper()
 	cmd, res := installCommand(t, r, true, args, env...)
@@ -73,6 +75,19 @@ func onTerminal(t *testing.T, how terminal, answers []typed, r *release, args []
 			from += i + len(answers[0].after)
 			if _, err := master.WriteString(answers[0].keys); err != nil {
 				t.Fatal(err)
+			}
+			if answers[0].keys == ctrlC {
+				// dash runs a trap between commands: a Ctrl-C after the
+				// question is printed and before read waits is only
+				// remembered, and read waits all the same. A person presses
+				// it again; so does this, until the terminal is closed.
+				go func() {
+					for range time.Tick(3 * time.Second) {
+						if _, err := master.WriteString(ctrlC); err != nil {
+							return
+						}
+					}
+				}()
 			}
 			answers = answers[1:]
 		}
@@ -156,10 +171,10 @@ func TestInstallWithoutTheSignIn(t *testing.T) {
 	}{
 		"an empty answer":        {answers: []typed{{addressAsked, "\r"}}, next: nextUnknown},
 		"Ctrl-D":                 {answers: []typed{{addressAsked, "\x04"}}, next: nextUnknown},
-		"Ctrl-C at the question": {answers: []typed{{addressAsked, "\x03"}}, next: nextUnknown},
+		"Ctrl-C at the question": {answers: []typed{{addressAsked, ctrlC}}, next: nextUnknown},
 		"a sign-in that fails": {answers: []typed{{addressAsked, "vault.example.com\r"}}, env: []string{"STUB_LOGIN=fail"},
 			next: nextTyped, logins: "login --server https://vault.example.com"},
-		"Ctrl-C during the sign-in": {answers: []typed{{addressAsked, "vault.example.com\r"}, {"stub: waiting", "\x03"}}, env: []string{"STUB_LOGIN=wait"},
+		"Ctrl-C during the sign-in": {answers: []typed{{addressAsked, "vault.example.com\r"}, {"stub: waiting", ctrlC}}, env: []string{"STUB_LOGIN=wait"},
 			next: nextTyped, logins: "login --server https://vault.example.com"},
 	} {
 		for form, how := range map[string]terminal{"from a file": {}, "curl | sh": {piped: true}} {
