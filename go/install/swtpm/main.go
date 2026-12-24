@@ -331,18 +331,37 @@ func freshSetup() {
 // mainboard looks like: neither key opens, and both come back from the
 // operator's copies.
 func newHardware() {
-	systemctl("stop", "varlatchd")
-	run("tpm2_clear", "-T", "device:/dev/tpmrm0", "-c", "lockout")
-	for _, name := range []string{"root-kek", "backup-key"} {
-		sealed, err := os.ReadFile("/etc/varlatch/" + name + ".cred")
-		check(err)
-		if _, err := keyprotect.Decrypt(context.Background(), name, sealed); err == nil {
-			check(fmt.Errorf("%s.cred still opens after the TPM was cleared", name))
+	replace := func() {
+		systemctl("stop", "varlatchd")
+		run("tpm2_clear", "-T", "device:/dev/tpmrm0", "-c", "lockout")
+		for _, name := range []string{"root-kek", "backup-key"} {
+			sealed, err := os.ReadFile("/etc/varlatch/" + name + ".cred")
+			check(err)
+			if _, err := keyprotect.Decrypt(context.Background(), name, sealed); err == nil {
+				check(fmt.Errorf("%s.cred still opens after the TPM was cleared", name))
+			}
+		}
+		if exec.Command("systemctl", "start", "varlatchd").Run() == nil {
+			check(errors.New("varlatchd started without its keys"))
 		}
 	}
-	if exec.Command("systemctl", "start", "varlatchd").Run() == nil {
-		check(errors.New("varlatchd started without its keys"))
+
+	// On a machine without a TPM: plain files.
+	replace()
+	run("sh", "-ec", `cd /etc/varlatch; mkdir -m 700 old-keys; mv *.cred old-keys/`)
+	for _, name := range []string{"root-kek", "backup-key"} {
+		run("install", "-m", "600", "-o", "root", "-g", "root", "/run/copy-"+name, "/etc/varlatch/"+name)
 	}
+	check(os.Remove(keyprotect.DropInPath))
+	systemctl("daemon-reload")
+	restartReady()
+	admin("kek", "verify")
+	for _, name := range []string{"root-kek", "backup-key"} {
+		admin("custody", "attest", "--key", name, "--method", "copy")
+	}
+	admin("kek", "protect", "--tpm")
+
+	replace()
 	admin("kek", "verify", "--file", "/run/copy-root-kek")
 	putBack("root-kek", "/run/copy-root-kek")
 	putBack("backup-key", "/run/copy-backup-key")
@@ -376,13 +395,44 @@ func webUpgradeHelper() {
 
 // "Going back to plain key files" in docs/self-hosting/operate.md.
 func plainAgain() {
-	run("sh", "-ec", `umask 077; cd /etc/varlatch
-  for key in root-kek backup-key; do test ! -e $key; systemd-creds --name=$key decrypt $key.cred $key; done`)
+	const decrypt, remove = `umask 077; cd /etc/varlatch
+  for file in root-kek backup-key root-kek-next.cred; do
+    if [ -e $file ]; then echo "stop: /etc/varlatch/$file is there" >&2; exit 1; fi
+  done
+  for key in root-kek backup-key; do
+    systemd-creds --name=$key decrypt $key.cred $key || { rm -f root-kek backup-key; exit 1; }
+  done
+  sync; echo "Both keys are decrypted."`, `cd /etc/varlatch
+  for key in root-kek backup-key; do
+    systemd-creds --name=$key decrypt $key.cred - | cmp - $key
+  done
+  rm root-kek.cred backup-key.cred; echo "The encrypted files are gone."`
+	const old = "/etc/varlatch/backup-key"
+	refuses := func(script string) {
+		if out, err := exec.Command("sh", "-ec", script).CombinedOutput(); err == nil {
+			check(fmt.Errorf("went on with another plain backup key: %s", out))
+		}
+	}
+	check(os.WriteFile(old, key(), 0o600))
+	refuses(decrypt)
+	if _, err := os.Lstat("/etc/varlatch/root-kek"); !os.IsNotExist(err) {
+		check(errors.New("a refused run left a plain Root KEK"))
+	}
+	check(os.Remove(old))
+	run("sh", "-ec", decrypt)
 	check(os.Remove(keyprotect.DropInPath))
 	systemctl("daemon-reload")
 	restartReady()
+	good, err := os.ReadFile(old)
+	check(err)
+	check(os.WriteFile(old, key(), 0o600))
+	refuses(remove)
+	check(os.WriteFile(old, good, 0o600))
+	run("sh", "-ec", remove)
 	for _, name := range []string{"root-kek", "backup-key"} {
-		check(os.Remove("/etc/varlatch/" + name + ".cred"))
+		if _, err := os.Lstat("/etc/varlatch/" + name + ".cred"); !os.IsNotExist(err) {
+			check(fmt.Errorf("%s.cred is still there", name))
+		}
 		info, err := os.Stat("/etc/varlatch/" + name)
 		check(err)
 		if info.Mode().Perm() != 0o600 {

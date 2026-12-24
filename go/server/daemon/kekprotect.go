@@ -161,6 +161,10 @@ func runKekProtect(cfg *config.Config, configPath string, args []string, stdout,
 		return fail(fmt.Errorf("%w; nothing was changed", err))
 	}
 	if !p.plainLeft() {
+		// An earlier run may have ended before systemd read the drop-in.
+		if err := p.reload(); err != nil {
+			return fail(err)
+		}
 		fmt.Fprintf(stdout, "Both keys are already encrypted (%s) and no plain copy is left in %s: nothing to do.\n", cfg.KeyProtection.WithKey, dir.path)
 		return ExitOK
 	}

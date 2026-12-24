@@ -127,6 +127,7 @@ func TestPlanRollbackKeyRotationGuardsAndWarning(t *testing.T) {
 	ctx := context.Background()
 	var statusErr error
 	encrypted := false
+	fromVer := "0.52.0"
 
 	runCase := func(t *testing.T, prevSchema int64, ident map[string]any) (RollbackPlan, error) {
 		t.Helper()
@@ -140,7 +141,6 @@ func TestPlanRollbackKeyRotationGuardsAndWarning(t *testing.T) {
 		confPath := filepath.Join(confDir, "varlatchd.conf")
 		_ = os.WriteFile(confPath, []byte("data_dir = "+dataDir+"\n"), 0o600)
 
-		fromVer := "0.52.0"
 		toVer := "0.53.0"
 		toDaemonSum := writeFakeBinary(t, filepath.Join(binDir, "varlatchd"), "#!/bin/sh\necho 'varlatchd 0.53.0'\n")
 		toCLISum := writeFakeBinary(t, filepath.Join(binDir, "varlatch"), "#!/bin/sh\necho 'varlatch 0.53.0'\n")
@@ -259,6 +259,13 @@ func TestPlanRollbackKeyRotationGuardsAndWarning(t *testing.T) {
 		encrypted = true
 		if _, err := runCase(t, release.RootKEKRotationSchemaVersion, baseIdent()); err == nil || !strings.Contains(err.Error(), remedy) || !strings.Contains(err.Error(), "no Root KEK") {
 			t.Errorf("encrypted keys: %v", err)
+		}
+		// Nor are the steps by hand given for one that has only those.
+		fromVer = "0.50.0-rc.2"
+		defer func() { fromVer = "0.52.0" }()
+		var byHand *ByHand
+		if _, err := runCase(t, release.RootKEKRotationSchemaVersion, baseIdent()); err == nil || errors.As(err, &byHand) || !strings.Contains(err.Error(), remedy) {
+			t.Errorf("encrypted keys, by hand: %v", err)
 		}
 	})
 

@@ -339,6 +339,11 @@ func TestKekProtectRestoresTheDropIn(t *testing.T) {
 		if p, err := keyprotect.ParseDropIn(mustRead(t, h.protectionDropIn())); err != nil || p.WithKey != "host" {
 			t.Errorf("drop-in %+v %v", p, err)
 		}
+		// A run may end before systemd reads the drop-in: the next one tells it.
+		reloads := h.reloads
+		if code, out := h.protect(t, "--host-key"); code != ExitOK || !strings.Contains(out, "nothing to do") || h.reloads == reloads {
+			t.Errorf("protect again = %d, %d reloads: %s", code, h.reloads-reloads, out)
+		}
 		h.converted(t)
 	})
 	t.Run("rotation_open", func(t *testing.T) {

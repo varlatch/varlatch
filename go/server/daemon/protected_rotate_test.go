@@ -27,6 +27,7 @@ import (
 // does, hands varlatchd the decrypted credentials its unit names when it
 // starts. go/install/swtpm runs the same commands against the real ones.
 type protectedHost struct {
+	reloads int     // of systemd
 	in      install // the running varlatchd's view: its credentials directory
 	cfg     *config.Config
 	etc     string
@@ -116,6 +117,8 @@ func newProtectedHost(t *testing.T) *protectedHost {
 				if h.daemon == nil {
 					return nil, errors.New("inactive")
 				}
+			case "daemon-reload":
+				h.reloads++
 			case "restart":
 				if h.restartErr != nil {
 					if err := h.restartErr(); err != nil {
