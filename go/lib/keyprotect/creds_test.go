@@ -117,3 +117,50 @@ func TestCredentialInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestInstalled(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "key-protection.conf")
+	load := func() (*Policy, error) { return installed(path, dir, os.Geteuid()) }
+	if p, err := load(); p != nil || err != nil {
+		t.Fatalf("plain host: %v %v", p, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "backup-key.cred"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(); err == nil {
+		t.Fatal("accepted a partial conversion")
+	}
+	p := Policy{WithKey: "host+tpm2", PCRs: "7"}
+	data, err := p.DropIn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := load(); err != nil || got == nil || *got != p {
+		t.Fatalf("policy: %v %v", got, err)
+	}
+	if _, err := installed(path, dir, os.Geteuid()+1); err == nil {
+		t.Fatal("accepted another owner's policy")
+	}
+	if err := os.Chmod(path, 0o664); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(); err == nil {
+		t.Fatal("accepted a group-writable policy")
+	}
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path+".old", 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path+".old", path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(); err == nil {
+		t.Fatal("followed a symlink")
+	}
+}

@@ -18,6 +18,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/envelope"
+	"github.com/varlatch/varlatch/go/lib/keyprotect"
 	"github.com/varlatch/varlatch/go/server/config"
 )
 
@@ -364,5 +365,26 @@ func TestKekVerifyIncompleteIsNotAMismatch(t *testing.T) {
 	mismatch("table put back")
 	if code, out, errOut := verify(in.kekFile); code != ExitOK || out != "KEK backup matches this installation.\n" {
 		t.Fatalf("the right key after the table was put back = %d %q %q", code, out, errOut)
+	}
+}
+
+func TestProtectedEscrowOutput(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{
+		DataDir: dir, RootKEKFile: filepath.Join(dir, "root-kek.cred"),
+		BackupKeyFile: filepath.Join(dir, "backup-key.cred"), KeyProtection: &keyprotect.Policy{WithKey: "tpm2"},
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"root-kek", "backup-key", "root-kek-next"} {
+		for _, suffix := range []string{"", ".cred"} {
+			var out, diag strings.Builder
+			args := []string{"restore", "--in", "unused", "--out", filepath.Join(alias, name+suffix)}
+			if code := runKek(cfg, args, nil, &out, &diag); code != ExitFailure || !strings.Contains(diag.String(), "separate escrow path") {
+				t.Fatalf("output %s%s: %d %s", name, suffix, code, diag.String())
+			}
+		}
 	}
 }

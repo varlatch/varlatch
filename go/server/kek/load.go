@@ -58,7 +58,7 @@ func ReadKeyFile(path string) (KeyFile, error) {
 	if path == "" {
 		return KeyFile{}, nil
 	}
-	raw, err := preread.ReadFile(path)
+	raw, err := preread.ReadKey(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return KeyFile{Path: path, Present: false}, nil
 	}

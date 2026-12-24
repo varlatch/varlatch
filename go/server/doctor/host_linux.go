@@ -6,6 +6,11 @@ package doctor
 
 import "golang.org/x/sys/unix"
 
+func onTmpfs(path string) bool {
+	var st unix.Statfs_t
+	return unix.Statfs(path, &st) == nil && st.Type == unix.TMPFS_MAGIC
+}
+
 // freeSpace is the space this process may still use on dir's filesystem.
 func freeSpace(dir string) (uint64, error) {
 	var st unix.Statfs_t

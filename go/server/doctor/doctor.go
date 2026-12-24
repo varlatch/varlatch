@@ -42,6 +42,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/clouddir"
 	"github.com/varlatch/varlatch/go/lib/diskprobe"
 	"github.com/varlatch/varlatch/go/lib/keyenv"
+	"github.com/varlatch/varlatch/go/lib/keyprotect"
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/storage"
@@ -985,6 +986,9 @@ func keyFiles(in Inputs) Check {
 	var seen, unknown, failed []string
 	var remedies []string
 	for _, f := range files {
+		if cfg.KeyProtection != nil {
+			f.remedy = "Recover both keys from off-host escrow and encrypt them again on this host"
+		}
 		if credential(f.path) {
 			// A systemd credential: its directory is the unit's, open to
 			// root, and there only while the unit runs and loads it.
@@ -1000,7 +1004,11 @@ func keyFiles(in Inputs) Check {
 				continue
 			}
 		}
-		info, err := in.Stat(f.path)
+		stat := in.Stat
+		if cfg.KeyProtection != nil {
+			stat = os.Lstat // the encrypted key reader never follows symlinks
+		}
+		info, err := stat(f.path)
 		if err != nil {
 			s := statFailure(Check{}, f.what, f.path, err)
 			if s.Status == Fail {
@@ -1022,12 +1030,42 @@ func keyFiles(in Inputs) Check {
 			failed = append(failed, fmt.Sprintf("%s %s is readable by its group or others (mode %04o)", f.what, f.path, info.Mode().Perm()))
 			remedies = append(remedies, "chmod 0600 "+f.path)
 		default:
-			seen = append(seen, fmt.Sprintf("%s (mode %04o)", f.path, info.Mode().Perm()))
+			owner := "owner unknown"
+			if uid := keyprotect.OwnerUID(info); uid >= 0 {
+				owner = fmt.Sprintf("uid %d", uid)
+			}
+			source := "plain-text file, at-rest protection: file mode only"
+			switch {
+			case cfg.KeyProtection != nil:
+				if keyprotect.OwnerUID(info) != 0 || info.Mode().Perm() != 0o600 {
+					failed = append(failed, f.path+" requires root ownership and mode 0600")
+					remedies = append(remedies, "Check ownership and permissions of "+f.path)
+					continue
+				}
+				source = "encrypted systemd credential (" + cfg.KeyProtection.WithKey + ")"
+				if cfg.KeyProtection.PCRs != "" {
+					source += " PCRs " + cfg.KeyProtection.PCRs
+				}
+				if plain := strings.TrimSuffix(f.path, ".cred"); plain != f.path {
+					if _, err := os.Lstat(plain); !errors.Is(err, fs.ErrNotExist) {
+						failed = append(failed, "check for leftover plaintext at "+plain)
+						remedies = append(remedies, "Check the conversion and verify the protected keys before removing plaintext")
+					}
+				}
+			case onTmpfs(f.path):
+				source = "file on tmpfs"
+			case credential(f.path):
+				source = "systemd credential"
+			}
+			seen = append(seen, fmt.Sprintf("%s (%s, mode %04o, %s)", f.path, owner, info.Mode().Perm(), source))
 		}
+	}
+	if cfg.KeyProtection != nil {
+		seen = append(seen, "Keep off-host escrow for both keys. A replacement host needs it.")
 	}
 	switch {
 	case len(failed) > 0:
-		c.Status, c.Detail = Fail, strings.Join(failed, "; ")
+		c.Status, c.Detail = Fail, strings.Join(append(failed, seen...), "; ")
 	case len(unknown) > 0:
 		c.Status, c.Detail = Unknown, strings.Join(append(unknown, seen...), "; ")
 	default:

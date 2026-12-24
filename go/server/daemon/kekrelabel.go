@@ -77,7 +77,7 @@ func runKekRelabel(cfg *config.Config, rest []string, stdout, stderr io.Writer) 
 		return fail(ExitFailure, "a restore has not completed (%s): run varlatchd admin backup restore again first; nothing was written", filepath.Join(cfg.DataDir, backup.GateFile))
 	}
 
-	material, err := preread.ReadFile(cfg.RootKEKFile)
+	material, err := preread.ReadKey(cfg.RootKEKFile)
 	if err != nil {
 		return fail(ExitFailure, "cannot read the Root KEK file: %v", err)
 	}

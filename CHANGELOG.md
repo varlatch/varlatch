@@ -9,6 +9,10 @@ fixes.
 
 ### Added
 
+- **`varlatch doctor` reports how each server key is stored.** It shows the
+  path, owner, permissions and protection configured for each key. The check
+  leaves the keys unopened.
+
 - **`varlatch setup` can set up an off-server backup bucket on a terminal.**
   Enter the S3 endpoint, region, bucket and write-only key. Setup hides the
   key, tests an upload and writes both files for the service. You can still

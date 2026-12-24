@@ -129,7 +129,7 @@ func runOutboundCheck(cfg *config.Config, path string, rest []string, stdout, st
 // against the installation's canary, and cleared when the reader closes.
 func webhookURLsOf(cfg *config.Config) outbound.WebhookURLs {
 	return func(db query.DBTX) (outbound.URLReader, error) {
-		material, err := preread.ReadFile(cfg.RootKEKFile)
+		material, err := preread.ReadKey(cfg.RootKEKFile)
 		if err != nil {
 			return nil, fmt.Errorf("cannot read the Root KEK file, which the webhooks' sealed URLs need: %w", err)
 		}

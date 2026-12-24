@@ -121,9 +121,11 @@ func isLeftover(rel string) bool {
 func keepForOwner(cfg *config.Config, configDir, sub string, rest []string) {
 	preread.Keep(filepath.Join(configDir, upgradejournal.File), nil)
 	noteBoundToUpgrade(configDir)
-	preread.Keep(cfg.RootKEKFile, nil)
-	preread.Keep(cfg.NextRootKEKFile(), nil)
-	preread.Keep(cfg.BackupKeyFile, nil)
+	if cfg.KeyProtection == nil {
+		preread.Keep(cfg.RootKEKFile, nil)
+		preread.Keep(cfg.NextRootKEKFile(), nil)
+		preread.Keep(cfg.BackupKeyFile, nil)
+	}
 	if cfg.Tailnet != nil && sub == "tailnet" {
 		preread.Keep(cfg.Tailnet.AuthKeyFile, nil)
 	}
