@@ -142,7 +142,7 @@ machine that will be the server. You explain, check, and wait.
    connection when it is a server:
 
    ```sh
-   V=0.65.0  # latest release
+   V=0.66.0  # latest release
    T=$(mktemp -d) &&
      curl -fsSL -o "$T/install.sh" "https://github.com/varlatch/varlatch/releases/download/v$V/install.sh" &&
      sudo sh "$T/install.sh" --server
@@ -219,7 +219,7 @@ On Linux and macOS, run the installer of that release. It puts the CLI in
 `~/.local/bin`, without `sudo`:
 
 ```sh
-V=0.65.0  # serverVersion from step 1
+V=0.66.0  # serverVersion from step 1
 T=$(mktemp -d) &&
   curl -fsSL -o "$T/install.sh" "https://github.com/varlatch/varlatch/releases/download/v$V/install.sh" &&
   sh "$T/install.sh" &&
@@ -237,7 +237,7 @@ wherever the steps below say `varlatch`. If it says that Homebrew installed
 On Windows, run this in PowerShell instead:
 
 ```powershell
-$V = "0.65.0"  # serverVersion from step 1
+$V = "0.66.0"  # serverVersion from step 1
 $T = Join-Path $env:TEMP "varlatch-install.ps1"
 irm "https://github.com/varlatch/varlatch/releases/download/v$V/install.ps1" -OutFile $T
 if ($?) { powershell -NoProfile -ExecutionPolicy Bypass -File $T }

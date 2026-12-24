@@ -5,7 +5,23 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.66.0 (2026-12-24)
+
+Setting up is easier: the installer signs you in, and `varlatch setup` can
+create your backup bucket's files. Integrations can be managed from the
+terminal, `npm` and `pnpm` work with `varlatch run` on Windows, and a server
+with a TPM can keep its two keys encrypted. The database schema goes from 20
+to 21, and going back to 0.65.0 stays possible.
+
+### Upgrading
+
+- No configuration changes. An installation in managed mode can upgrade from
+  the Release tab or with `varlatch upgrade --remote`.
+- If an organization enforces `admin-step-up`, automation that creates
+  integrations in it stops. See Changed below.
+- Encrypting the server's keys with a TPM is new, off unless you choose it, and
+  so far tested with a software TPM only. If you turn it on, go back to plain
+  key files before you roll back to 0.65.0.
 
 ### Added
 
@@ -17,10 +33,10 @@ fixes.
   default answer is no. This is new and so far tested with a software TPM only:
   restart the server once after you turn it on. With yes, setup keeps the Root
   KEK and the backup key as encrypted files only, also after `setup --restore`
-  on a replacement server.
-  Scripts keep root-only files unless you add `--key-protection tpm2`. Copies
-  you have setup write (`--root-kek-out`) or give it for a restore are plain
-  files of your own: keep them in memory, under `/run`.
+  on a replacement server. Scripts keep root-only files unless you add
+  `--key-protection tpm2`. Copies you have setup write (`--root-kek-out`) or
+  give it for a restore are plain files of your own: keep them in memory, under
+  `/run`.
 - **`varlatchd admin kek protect --tpm` encrypts the server's keys.** On a
   systemd server with a TPM 2.0 chip, it turns the Root KEK and the backup key
   into credentials that only that machine can open, and removes the plain
