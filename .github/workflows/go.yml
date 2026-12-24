@@ -266,6 +266,12 @@ jobs:
           SWTPM_PATTERNS: |
             go/install/swtpm/*
             go/lib/keyprotect/*
+            go/lib/preread/*
+            go/server/config/*
+            go/server/daemon/*
+            go/server/doctor/*
+            go/server/backups/*
+            go/server/kek/*
             go/go.mod
             go/go.sum
             .github/workflows/go.yml
