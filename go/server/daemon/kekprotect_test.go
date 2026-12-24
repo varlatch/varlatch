@@ -159,7 +159,7 @@ func TestKekProtect(t *testing.T) {
 	if code, out := h.protect(t, "--tpm"); code != ExitOK || !strings.Contains(out, "nothing to do") {
 		t.Fatalf("protect again = %d: %s", code, out)
 	}
-	if code, out := h.protect(t, "--host-key"); code == ExitOK || !strings.Contains(out, "changing that is not supported") {
+	if code, out := h.protect(t, "--host-key"); code == ExitOK || !strings.Contains(out, "with the options you gave it then") {
 		t.Fatalf("another mode = %d: %s", code, out)
 	}
 	h.converted(t)
@@ -275,10 +275,119 @@ func TestKekProtectAfterNewHardware(t *testing.T) {
 		t.Fatalf("protect without the backup key = %d: %s", code, out)
 	}
 	h.plain(t, "backup-key", h.bek)
-	if code, out := h.protect(t, "--tpm"); code != ExitOK || !strings.Contains(out, "is not running") {
+	if code, out := h.protect(t, "--tpm"); code != ExitOK {
 		t.Fatalf("protect = %d: %s", code, out)
 	}
 	h.converted(t)
+}
+
+// A run that ended after the drop-in, on a host whose systemd cannot load the
+// credentials: the next run must not take a stopped varlatchd for a good one.
+func TestKekProtectNeedsAStart(t *testing.T) {
+	h := newPlainHost(t)
+	h.hooks.protectStep = func(step string) error {
+		if step == "drop-in" {
+			return errors.New("injected crash")
+		}
+		return nil
+	}
+	if code, out := h.protect(t, "--tpm"); code == ExitOK {
+		t.Fatalf("protect = %d: %s", code, out)
+	}
+	h.hooks = rotationHost{}
+	h.stop(t)
+	h.restartErr = func() error {
+		if _, err := os.Stat(h.protectionDropIn()); err == nil {
+			return errors.New("stand-in: 243/CREDENTIALS")
+		}
+		return nil
+	}
+	if code, out := h.protect(t, "--tpm"); code == ExitOK || !strings.Contains(out, "runs on the plain files again") {
+		t.Fatalf("protect again = %d: %s", code, out)
+	}
+	h.untouched(t)
+	// Nor does it convert an installation it cannot check.
+	h.restartErr = nil
+	h.stop(t)
+	if code, out := h.protect(t, "--tpm"); code == ExitOK || !strings.Contains(out, "start it first") || !slices.Equal(h.names(t), []string{"backup-key", "root-kek"}) {
+		t.Fatalf("protect with varlatchd stopped = %d: %s", code, out)
+	}
+}
+
+// The drop-in alone is gone, as after `systemctl revert varlatchd`.
+func TestKekProtectRestoresTheDropIn(t *testing.T) {
+	lose := func(t *testing.T, h *protectedHost) {
+		t.Helper()
+		h.stop(t)
+		if err := os.Remove(h.protectionDropIn()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("idle", func(t *testing.T) {
+		h := newPlainHost(t)
+		if code, out := h.protect(t, "--tpm"); code != ExitOK {
+			t.Fatalf("protect = %d: %s", code, out)
+		}
+		lose(t, h)
+		before := mustRead(t, filepath.Join(h.etc, "root-kek.cred"))
+		if code, out := h.protect(t, "--host-key"); code != ExitOK || !strings.Contains(out, "is back") {
+			t.Fatalf("protect = %d: %s", code, out)
+		}
+		if bytes.Equal(before, mustRead(t, filepath.Join(h.etc, "root-kek.cred"))) {
+			t.Error("the key was not encrypted again in the mode now recorded")
+		}
+		if p, err := keyprotect.ParseDropIn(mustRead(t, h.protectionDropIn())); err != nil || p.WithKey != "host" {
+			t.Errorf("drop-in %+v %v", p, err)
+		}
+		h.converted(t)
+	})
+	t.Run("rotation_open", func(t *testing.T) {
+		h, k2 := switchedProtectedHost(t)
+		h.breaks(t, "root-kek.cred")
+		h.bek = envelope.GenerateKey()
+		h.put(t, "backup-key.cred", "backup-key", h.bek)
+		lose(t, h)
+		h.cfg.KeyProtection = nil
+		if code, out := h.protect(t, "--tpm"); code != ExitOK || !strings.Contains(out, "root-kek.cred: stand-in: the TPM refused") {
+			t.Fatalf("protect = %d: %s", code, out)
+		}
+		line, err := h.open(t.Context(), "root-kek-next", mustRead(t, filepath.Join(h.etc, "root-kek-next.cred")))
+		if err != nil || strings.TrimSpace(string(line)) != hex.EncodeToString(k2) {
+			t.Fatalf("root-kek-next.cred does not hold the active key (%v)", err)
+		}
+	})
+}
+
+// A credential that changes after varlatchd started on it keeps its plain
+// file.
+func TestKekProtectChecksBeforeRemoving(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, h *protectedHost){
+		"broken":      func(t *testing.T, h *protectedHost) { h.breaks(t, "root-kek.cred") },
+		"another_key": func(t *testing.T, h *protectedHost) { h.put(t, "root-kek.cred", "root-kek", envelope.GenerateKey()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newPlainHost(t)
+			h.restarted = func() { change(t, h) }
+			if code, out := h.protect(t, "--tpm"); code == ExitOK {
+				t.Fatalf("protect = %d: %s", code, out)
+			}
+			for _, name := range []string{"root-kek", "backup-key"} {
+				if !slices.Contains(h.names(t), name) {
+					t.Errorf("%s was removed", name)
+				}
+			}
+		})
+	}
+}
+
+// A rotation would leave the plain files of an interrupted conversion behind
+// with a retired key.
+func TestBeginRefusesPlainLeftovers(t *testing.T) {
+	for _, left := range []string{"root-kek", "backup-key"} {
+		h := newProtectedHost(t)
+		h.plain(t, left, h.k1)
+		h.refused(t, "run `varlatchd admin kek protect` again", "begin", "--out", filepath.Join(t.TempDir(), "escrow"))
+	}
 }
 
 // begin started before the conversion must not write a plain next key into

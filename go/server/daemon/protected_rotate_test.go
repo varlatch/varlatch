@@ -37,6 +37,8 @@ type protectedHost struct {
 	sealErr error
 	// restartErr, when set, is asked before each restart.
 	restartErr func() error
+	// restarted, when set, runs after each restart.
+	restarted func()
 	// broken holds credentials the stand-in cannot open, as after a TPM reset.
 	broken map[string]bool
 }
@@ -121,6 +123,9 @@ func newProtectedHost(t *testing.T) *protectedHost {
 					}
 				}
 				h.start(t)
+				if h.restarted != nil {
+					h.restarted()
+				}
 			}
 			return nil, nil
 		}

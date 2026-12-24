@@ -43,7 +43,7 @@ func (d *keyDir) close() { _ = unix.Close(d.fd) }
 
 // errKeyDirBusy: another `admin kek promote`, `rotate finish` or `rotate
 // abort` holds the key directory's lock.
-var errKeyDirBusy = errors.New("another `varlatchd admin kek promote`, `rotate finish` or `rotate abort` is changing the key files (it holds the lock on the key directory); nothing was changed: wait for it to end, then run this command again")
+var errKeyDirBusy = errors.New("another `varlatchd admin kek` command (protect, promote, or rotate begin, finish or abort) is changing the key files (it holds the lock on the key directory); nothing was changed: wait for it to end, then run this command again")
 
 // lock takes an exclusive lock (flock) on the key directory itself without
 // waiting, held until close: every promotion (`admin kek promote`, and the

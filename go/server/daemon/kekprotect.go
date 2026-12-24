@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -137,8 +138,19 @@ func runKekProtect(cfg *config.Config, configPath string, args []string, stdout,
 	if err := dir.lock(); err != nil {
 		return fail(err)
 	}
+	if err := layoutChanged(cfg, h); err != nil {
+		return fail(err)
+	}
 	p := &protection{cfg: cfg, h: h, policy: policy, dir: dir, dropIn: h.protectionDropIn()}
 	defer p.clear()
+	if lost, err := p.lostDropIn(); err != nil {
+		return fail(fmt.Errorf("%w; nothing was changed", err))
+	} else if lost {
+		if err := p.restoreDropIn(stdout); err != nil {
+			return fail(err)
+		}
+		return ExitOK
+	}
 	if err := p.checkInstallation(); err != nil {
 		return fail(fmt.Errorf("%w; nothing was changed", err))
 	}
@@ -149,23 +161,23 @@ func runKekProtect(cfg *config.Config, configPath string, args []string, stdout,
 		fmt.Fprintf(stdout, "Both keys are already encrypted (%s) and no plain copy is left in %s: nothing to do.\n", cfg.KeyProtection.WithKey, dir.path)
 		return ExitOK
 	}
+	// The plain files go only after varlatchd has started on the credentials,
+	// so it has to start on the plain ones: one that does not would look like
+	// a failed conversion.
+	if cfg.KeyProtection == nil && !(h.isActive() && waitReady(cfg, configPath, 30*time.Second)) {
+		return fail(fmt.Errorf("%s is not running, or not ready: start it first (`systemctl start %s`; `journalctl -u varlatchd` says what is wrong), so that this command can check that it also starts with the encrypted keys; nothing was changed", h.unitName, h.unitName))
+	}
 	if err := p.write(); err != nil {
 		return fail(fmt.Errorf("%w. The plain key files were kept: run this command again to continue", err))
 	}
-	active := h.isActive()
-	if active {
-		fmt.Fprintf(stdout, "Restarting %s with the encrypted keys...\n", h.unitName)
-		if err := h.restartAndWait(cfg, configPath, 30*time.Second); err != nil {
-			return fail(p.rollBack(configPath, err))
-		}
+	fmt.Fprintf(stdout, "Restarting %s with the encrypted keys...\n", h.unitName)
+	if err := h.restartAndWait(cfg, configPath, 30*time.Second); err != nil {
+		return fail(p.rollBack(configPath, err))
 	}
 	if err := p.removePlain(); err != nil {
 		return fail(fmt.Errorf("%w. varlatchd uses the encrypted keys: run this command again to finish", err))
 	}
 	fmt.Fprintf(stdout, "Both keys are now encrypted systemd credentials (%s), and their plain files are gone from %s.\n", policy.WithKey, dir.path)
-	if !active {
-		fmt.Fprintf(stdout, "%s is not running: start it with `systemctl start %s`.\n", h.unitName, h.unitName)
-	}
 	fmt.Fprintln(stdout, "Keep your off-host copies of both keys: without them, a replaced machine or a cleared TPM means the data is lost.")
 	fmt.Fprintln(stdout, "Removing a file does not reliably erase it from the disk, or from snapshots and backups made earlier. Rotate the Root KEK now, so the new key was never there in plain text: `varlatchd admin kek rotate begin`.")
 	if policy.WithKey == "host" {
@@ -271,6 +283,9 @@ func (p *protection) read() error {
 			holds, active, err := opensActiveCanary(p.cfg, key)
 			if err == nil && !holds {
 				err = fmt.Errorf("%s does not hold the active Root KEK version %d", p.dir.full(name), active)
+				if k.plain.present && openErr == nil && cred.present {
+					err = fmt.Errorf("%w (compare %s, which varlatchd loads). If it is a key you no longer need here, move it to your escrow storage, then run this command again", err, p.dir.full(name+".cred"))
+				}
 			}
 			if err != nil {
 				clear(key)
@@ -290,7 +305,7 @@ func (p *protection) read() error {
 	if p.cfg.KeyProtection != nil && !p.samePolicy() {
 		for _, k := range p.keys {
 			if !k.plain.present {
-				return fmt.Errorf("the keys are already encrypted with %s: changing that is not supported", p.cfg.KeyProtection.WithKey)
+				return fmt.Errorf("the keys are already encrypted with %s: run this command again with the options you gave it then; changing them is not supported", p.cfg.KeyProtection.WithKey)
 			}
 		}
 	}
@@ -364,10 +379,85 @@ func (p *protection) write() error {
 	if err := writeAtomicFile(p.dropIn, content, 0o644, nil); err != nil {
 		return fmt.Errorf("write %s: %w", p.dropIn, err)
 	}
+	// Its directory may be new too.
+	if err := syncDir(filepath.Dir(filepath.Dir(p.dropIn))); err != nil {
+		return err
+	}
 	if err := p.h.step("drop-in"); err != nil {
 		return err
 	}
 	return p.reload()
+}
+
+// plainLeftovers is a plain key file on an installation that keeps its keys
+// encrypted, "" when there is none.
+func plainLeftovers(cfg *config.Config) string {
+	if cfg.KeyProtection != nil {
+		for _, path := range []string{cfg.RootKEKFile, cfg.BackupKeyFile} {
+			if plain := strings.TrimSuffix(path, ".cred"); fileExists(plain) {
+				return plain
+			}
+		}
+	}
+	return ""
+}
+
+// lostDropIn is whether only the drop-in is missing (`systemctl revert`, or a
+// copy of /etc/varlatch put back): the credentials are the only keys here, and
+// every other admin command refuses until the unit loads them again.
+func (p *protection) lostDropIn() (bool, error) {
+	if p.cfg.KeyProtection != nil {
+		return false, nil
+	}
+	creds := false
+	for _, name := range protectedKeys {
+		_, plain, err := p.dir.kind(name)
+		if err != nil || plain {
+			return false, err
+		}
+		_, cred, err := p.dir.kind(name + ".cred")
+		if err != nil {
+			return false, err
+		}
+		creds = creds || cred
+	}
+	return creds, nil
+}
+
+// restoreDropIn puts the drop-in back. It removes nothing and needs no key to
+// open: with the drop-in there, `rotate status` and the guide say what else is
+// missing. What does open is encrypted again, so that the mode the drop-in
+// records, which the next rotation uses, is true.
+func (p *protection) restoreDropIn(stdout io.Writer) error {
+	var closed []string
+	for _, name := range append(slices.Clone(protectedKeys), "root-kek-next") {
+		cred, err := p.dir.read(name + ".cred")
+		if err != nil {
+			return fmt.Errorf("%w; nothing was changed", err)
+		}
+		if !cred.present {
+			continue
+		}
+		line, err := openProtected(p.dir, name+".cred", cred)
+		if err != nil {
+			closed = append(closed, err.Error())
+			continue
+		}
+		k := &protectedKey{name: name, line: line}
+		p.keys = append(p.keys, k)
+		if k.sealed, err = sealCredential(p.policy, context.Background(), name, line); err != nil {
+			return fmt.Errorf("%w; nothing was changed", sealError(p.policy, err))
+		}
+	}
+	if err := p.write(); err != nil {
+		return fmt.Errorf("%w. Run this command again to continue", err)
+	}
+	fmt.Fprintf(stdout, "%s was missing, and is back: %s loads the encrypted keys (%s) again.\n", p.dropIn, p.h.unitName, p.policy.WithKey)
+	for _, why := range closed {
+		fmt.Fprintf(stdout, "Warning: %s. %s\n", why, protectedKeyHelp)
+	}
+	fmt.Fprintf(stdout, "Next: `varlatchd admin kek rotate status`, then `systemctl restart %s`.\n", p.h.unitName)
+	return nil
 }
 
 func (p *protection) reload() error {
