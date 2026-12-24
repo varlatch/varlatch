@@ -16,6 +16,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/migrate"
 	"github.com/varlatch/varlatch/go/lib/backup"
+	"github.com/varlatch/varlatch/go/lib/keyprotect"
 	"github.com/varlatch/varlatch/go/lib/release"
 	journal "github.com/varlatch/varlatch/go/lib/upgradejournal"
 )
@@ -249,6 +250,9 @@ func (u *Upgrader) databaseNow(ctx context.Context, last *journal.Journal) (open
 	}
 	out, err := u.admin(ctx, prev, "admin", "schema", "status", "--json")
 	if err != nil {
+		if u.keysEncrypted() {
+			return false, 0, id, fmt.Errorf("%s's varlatchd admin schema status: %v\nThis installation's keys are encrypted, which a release from before that feature cannot open. To return to one, go back to plain key files first (https://docs.varlatch.com/self-hosting/operate/#going-back-to-plain-key-files), then run this again", last.From, err)
+		}
 		return false, 0, id, fmt.Errorf("%s's varlatchd admin schema status: %v", last.From, err)
 	}
 	var st struct {
@@ -278,6 +282,16 @@ func (u *Upgrader) databaseNow(ctx context.Context, last *journal.Journal) (open
 		return false, 0, id, fmt.Errorf("the database in %s is the installation %q's, and the upgrade was %s's", last.DataDir, id.Installation, last.Installation)
 	}
 	return st.Opens, st.Binary.SchemaVersion, id, nil
+}
+
+// keysEncrypted is whether the unit loads encrypted keys (ADR-0066), or
+// should: a drop-in that cannot be read is no plain installation either.
+func (u *Upgrader) keysEncrypted() bool {
+	if u.encrypted != nil {
+		return u.encrypted()
+	}
+	p, err := keyprotect.Installed()
+	return p != nil || err != nil
 }
 
 // sameDatabase checks that the database is still the one a plan was made on.
