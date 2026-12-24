@@ -33,12 +33,20 @@ func KeepKey(path string, material []byte, err error) func() {
 
 // ReadKey is ReadFile for server keys. The caller clears the copy.
 func ReadKey(path string) ([]byte, error) {
+	if raw, kept, err := KeptKey(path); kept {
+		return raw, err
+	}
+	return ReadFile(path)
+}
+
+// KeptKey is the key kept under path, if any: for a reader with rules of
+// its own about opening a file. The caller clears the copy.
+func KeptKey(path string) (raw []byte, kept bool, err error) {
 	keys.Lock()
+	defer keys.Unlock()
 	e := keys.byPath[path]
 	if e == nil {
-		keys.Unlock()
-		return ReadFile(path)
+		return nil, false, nil
 	}
-	defer keys.Unlock()
-	return append([]byte(nil), e.read...), e.err
+	return append([]byte(nil), e.read...), true, e.err
 }

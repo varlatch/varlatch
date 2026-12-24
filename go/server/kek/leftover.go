@@ -9,7 +9,7 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/varlatch/varlatch/go/lib/envelope"
+	"github.com/varlatch/varlatch/go/lib/preread"
 )
 
 // MaxKeyFileSize caps what a read of a leftover or staged key file takes: a
@@ -24,10 +24,14 @@ const MaxKeyFileSize = 4096
 // most MaxKeyFileSize bytes, and only then reads it. A symlink, a FIFO, a
 // directory or a device is reported in ReadErr (Present: true) and never
 // read, so a FIFO planted under a leftover's name cannot hang `rotate
-// status` or a start.
+// status` or a start. An encrypted credential's key is the one the host
+// command kept (preread.KeepKey), read under the same rules.
 func ReadKeyFileNoFollow(path string) KeyFile {
 	if path == "" {
 		return KeyFile{}
+	}
+	if raw, kept, err := preread.KeptKey(path); kept {
+		return parseKeyFile(path, raw, err)
 	}
 	f, err := openNoFollowNonblock(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -41,15 +45,7 @@ func ReadKeyFileNoFollow(path string) KeyFile {
 	}
 	defer f.Close()
 	raw, err := ReadRegularCapped(f)
-	if err != nil {
-		return KeyFile{Path: path, Present: true, ReadErr: err}
-	}
-	k, parseErr := envelope.ParseRootKEK(string(raw))
-	clear(raw)
-	if parseErr != nil {
-		return KeyFile{Path: path, Present: true, ParseErr: parseErr}
-	}
-	return KeyFile{Path: path, Present: true, Key: k}
+	return parseKeyFile(path, raw, err)
 }
 
 // ReadRegularCapped reads f only if, checked on the open descriptor, it is

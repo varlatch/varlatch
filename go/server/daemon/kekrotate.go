@@ -98,7 +98,9 @@ func (h *rotationHost) dropInPresent() bool {
 	return err == nil
 }
 
-func (h *rotationHost) writeDropIn(nextPath string) error {
+// writeDropIn has the unit load root-kek-next, encrypted on a protected
+// installation.
+func (h *rotationHost) writeDropIn(nextPath string, encrypted bool) error {
 	if !h.hasUnit() {
 		return nil
 	}
@@ -106,7 +108,11 @@ func (h *rotationHost) writeDropIn(nextPath string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create drop-in directory %s: %w", dir, err)
 	}
-	content := fmt.Sprintf("# Managed by varlatchd admin kek rotate (ADR-0066). Removed by rotate finish or abort.\n[Service]\nLoadCredential=root-kek-next:%s\n", nextPath)
+	setting := "LoadCredential"
+	if encrypted {
+		setting = "LoadCredentialEncrypted"
+	}
+	content := fmt.Sprintf("# Managed by varlatchd admin kek rotate (ADR-0066). Removed by rotate finish or abort.\n[Service]\n%s=root-kek-next:%s\n", setting, nextPath)
 	if err := writeAtomicFile(h.dropInPath, []byte(content), 0o644, nil); err != nil {
 		return fmt.Errorf("write rotation drop-in %s: %w", h.dropInPath, err)
 	}
@@ -314,6 +320,9 @@ func opensActiveCanary(cfg *config.Config, key []byte) (bool, int64, error) {
 // staged copy left by an interrupted finish is kept then (it may be the one
 // copy that does), and the refusal names it.
 func neitherHoldsActive(cfg *config.Config, active int64) string {
+	if cfg.KeyProtection != nil {
+		return fmt.Sprintf("neither %s nor %s holds the active Root KEK version %d; nothing was removed. Put version %d back (`varlatchd admin kek rotate status` names the file), then run this command again. %s", cfg.RootKEKFile, cfg.NextRootKEKFile(), active, active, protectedKeyHelp)
+	}
 	msg := fmt.Sprintf("neither %s nor %s holds the active Root KEK version %d; nothing was removed. Restore version %d from your escrow into %s (see \"Aborting before the switch\" in docs/operations/key-rotation.md), confirm it with `varlatchd admin kek rotate status`, then run this command again", cfg.RootKEKFile, cfg.NextRootKEKFile(), active, active, cfg.NextRootKEKFile())
 	for _, p := range leftoverCopies(cfg) {
 		msg += fmt.Sprintf(". %s, left by an interrupted finish, was kept: `varlatchd admin kek verify --file %s` says whether it holds version %d", p, p, active)
@@ -472,6 +481,9 @@ func runKekRotate(cfg *config.Config, configPath string, rest []string, stdin io
 	}
 	sub := rest[0]
 	args := rest[1:]
+	if sub != "_db" {
+		warnUnopened(cfg, stderr)
+	}
 	switch sub {
 	case "status":
 		return runKekRotateStatus(cfg, configPath, args, stdout, stderr)
@@ -552,6 +564,9 @@ func runKekRotateStatus(cfg *config.Config, configPath string, args []string, st
 	if controlAnswers(cfg.DataDir, 2*time.Second) {
 		_, resume, _ := kekRotateQueryLoaded(cfg, configPath)
 		st.Resume = resume
+	}
+	if cfg.KeyProtection != nil {
+		protectedNextAction(&st)
 	}
 	if asJSON {
 		b, err := json.MarshalIndent(st, "", "  ")
@@ -666,6 +681,10 @@ func runKekRotateBegin(cfg *config.Config, configPath string, args []string, std
 		return fail(fmt.Sprintf("--out does not apply in the container image: the new key is the one you created on the host as %s, and its escrow copy is made from that file on the host (for example: install -m 600 -o root -g root /srv/varlatch/keys/root-kek-next /root/root-kek-next.escrow, then move it to your off-host escrow); run `varlatchd admin kek rotate begin --confirm-escrow` once it is escrowed", cfg.NextRootKEKFile()))
 	}
 
+	if outFile != "" && cfg.KeyProtection != nil && managedKeyPath(cfg, outFile) {
+		return fail(escrowPathRefusal)
+	}
+
 	conn, err := openReadOnly(cfg)
 	if err == nil && conn == nil {
 		err = errors.New("installation is not initialized")
@@ -697,6 +716,11 @@ func runKekRotateBegin(cfg *config.Config, configPath string, args []string, std
 	}
 	if !keyenv.InImage() && (st.StrayNext || st.DropInPresent) {
 		return fail("a stray root-kek-next file or rotation drop-in exists; run `varlatchd admin kek rotate abort` to remove it first (`varlatchd admin kek rotate status` shows details)")
+	}
+	if cfg.KeyProtection != nil && st.PrimaryVersion != st.ActiveVersion {
+		// varlatchd may still run on the key it loaded, but the restart of
+		// `rotate run` would not find it: put it right before a rotation.
+		return fail(neitherHoldsActive(cfg, st.ActiveVersion))
 	}
 	var leftoverNote string
 	if st.LeftoverNew || len(st.StagedFiles) > 0 {
@@ -775,6 +799,19 @@ func runKekRotateBegin(cfg *config.Config, configPath string, args []string, std
 		// On a host: generate a fresh random key, escrow it FIRST, then write
 		// root-kek-next and the systemd drop-in, and ONLY THEN commit the DB tx.
 		nextKey = envelope.GenerateKey()
+		content := []byte(hex.EncodeToString(nextKey) + "\n")
+		defer func() { clear(content) }()
+		if cfg.KeyProtection != nil {
+			// Encrypted in memory, before anything asks for an escrow copy:
+			// a host that cannot do it changes nothing, and the plain key
+			// never reaches its disk.
+			sealed, err := sealFor(cfg, "root-kek-next", nextKey)
+			if err != nil {
+				return fail(fmt.Sprintf("cannot encrypt the new key; nothing was changed: %v", err))
+			}
+			clear(content)
+			content = sealed
+		}
 		if outFile != "" {
 			if err := writeNewEscrowFile(outFile, nextKey); err != nil {
 				return fail(err.Error())
@@ -784,15 +821,13 @@ func runKekRotateBegin(cfg *config.Config, configPath string, args []string, std
 				return fail(err.Error())
 			}
 		}
-		hexLine := []byte(hex.EncodeToString(nextKey) + "\n")
-		defer clear(hexLine)
-		if err := writeExclusiveFile(nextPath, hexLine, 0o600); err != nil {
+		if err := writeExclusiveFile(nextPath, content, 0o600); err != nil {
 			if errors.Is(err, fs.ErrExist) {
 				return fail(fmt.Sprintf("%s already exists (another rotate begin may have run concurrently); run `varlatchd admin kek rotate status` or `varlatchd admin kek rotate abort`", nextPath))
 			}
 			return fail(fmt.Sprintf("write %s: %v", nextPath, err))
 		}
-		if err := h.writeDropIn(nextPath); err != nil {
+		if err := h.writeDropIn(nextPath, cfg.KeyProtection != nil); err != nil {
 			return fail(err.Error())
 		}
 	}
@@ -960,6 +995,9 @@ func runKekRotateRun(cfg *config.Config, configPath string, args []string, stdou
 	}
 	if st.InFlightState == "aborting" {
 		return fail(fmt.Sprintf("rotation from version %d to %d is aborting; run `varlatchd admin kek rotate abort` to complete the abort", st.ActiveVersion, st.InFlightVersion))
+	}
+	if msg := openRotationNeedsActive(cfg, st); msg != "" {
+		return fail(msg)
 	}
 	if !st.NextPresent || st.NextWrong {
 		return fail(fmt.Sprintf("root-kek-next does not hold Root KEK version %d; restore it from escrow or run `varlatchd admin kek rotate abort`", st.InFlightVersion))
@@ -1434,6 +1472,9 @@ func runKekRotateAbort(cfg *config.Config, configPath string, args []string, std
 	}
 
 	// Case 2: In-flight pending/aborting rotation in DB.
+	if msg := openRotationNeedsActive(cfg, st); msg != "" {
+		return fail(msg)
+	}
 	var dbOut, dbErr bytes.Buffer
 	code := runRotateDB(cfg, configPath, []string{"abort"}, &dbOut, &dbErr)
 	if code != ExitOK {

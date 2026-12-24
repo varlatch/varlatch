@@ -143,6 +143,11 @@ func (e *notRegularError) Error() string {
 // without the unlink leaves both files holding the active version. When
 // neither root-kek nor root-kek-next holds the active version, it refuses
 // and changes nothing.
+//
+// On a protected installation the files are encrypted credentials. Keys are
+// checked by opening them, but what a file "still holds" is compared as the
+// bytes on disk. A credential's name is sealed into it, so installPrimary
+// encrypts root-kek-next's key again as root-kek and stages that.
 type keyPromotion struct {
 	cfg *config.Config
 	h   *rotationHost
@@ -159,6 +164,9 @@ type keyPromotion struct {
 
 	primaryHolds bool
 	nextHolds    bool
+	// unopened says why a credential could not be opened, for a refusal: it
+	// counts as not holding the active version.
+	unopened []string
 	// primaryRaw is root-kek as read at the start (nil when absent):
 	// installPrimary renames over it only while it still holds these bytes.
 	primaryRaw []byte
@@ -268,12 +276,25 @@ func newKeyPromotion(cfg *config.Config, h *rotationHost, opt promoteOptions) (_
 		// would be removing root-kek's key from under it.
 		return nil, fmt.Errorf("%s and %s are the same file (hard links to one inode): nothing was changed. Make %s a separate copy of the key it should hold, then run this command again", cfg.RootKEKFile, cfg.NextRootKEKFile(), cfg.RootKEKFile)
 	}
-	if p.primaryHolds, err = p.holdsActive(prim); err != nil {
+	holds := func(name string, r keyFileRead) (bool, error) {
+		ok, err := p.holdsActive(name, r)
+		var closed *unopenedError
+		if errors.As(err, &closed) {
+			p.unopened = append(p.unopened, closed.Error())
+			return false, nil
+		}
+		return ok, err
+	}
+	refuse := func(msg string) error {
+		return errors.New(strings.Join(append([]string{msg}, p.unopened...), ". "))
+	}
+	if p.primaryHolds, err = holds(p.primary, prim); err != nil {
 		return nil, err
 	}
+	primaryUnopened := len(p.unopened) > 0
 	if nxt.present {
 		p.nextRaw = bytes.Clone(nxt.raw)
-		if p.nextHolds, err = p.holdsActive(nxt); err != nil {
+		if p.nextHolds, err = holds(p.next, nxt); err != nil {
 			return nil, err
 		}
 	}
@@ -293,14 +314,22 @@ func newKeyPromotion(cfg *config.Config, h *rotationHost, opt promoteOptions) (_
 	switch {
 	case p.primaryHolds:
 		if nxt.present && !p.nextHolds && !opt.discardNext {
-			return nil, fmt.Errorf("%s holds the active Root KEK version %d, but %s does not: it was kept and nothing was changed. If it is the key of an aborted rotation, `varlatchd admin kek rotate abort` removes it (in the container image it prints the `admin kek promote --abort` command that does); if it is a new rotation's key, keep it", cfg.RootKEKFile, p.active, cfg.NextRootKEKFile())
+			return nil, refuse(fmt.Sprintf("%s holds the active Root KEK version %d, but %s does not: it was kept and nothing was changed. If it is the key of an aborted rotation, `varlatchd admin kek rotate abort` removes it (in the container image it prints the `admin kek promote --abort` command that does); if it is a new rotation's key, keep it", cfg.RootKEKFile, p.active, cfg.NextRootKEKFile()))
 		}
 	case p.nextHolds:
 		if opt.discardNext && prim.present {
 			// root-kek holding a known, non-active version is the retired
 			// key of a rotation that switched: only finish (and its backup
 			// check) may replace it with root-kek-next.
-			if key, perr := envelope.ParseRootKEK(string(prim.raw)); perr == nil {
+			if primaryUnopened {
+				return nil, refuse(fmt.Sprintf("%s holds the active Root KEK version %d, and %s cannot be opened, so it may be the retired key of a rotation that switched; nothing was changed", cfg.NextRootKEKFile(), p.active, cfg.RootKEKFile))
+			}
+			line, err := p.open(p.primary, prim)
+			if err != nil {
+				return nil, err
+			}
+			defer clear(line)
+			if key, perr := envelope.ParseRootKEK(string(line)); perr == nil {
 				defer clear(key)
 				for _, r := range rows {
 					if r.Version != p.active && envelope.VerifyCanary(key, r.Canary, inst.ID) {
@@ -310,7 +339,7 @@ func newKeyPromotion(cfg *config.Config, h *rotationHost, opt promoteOptions) (_
 			}
 		}
 	default:
-		return nil, errors.New(neitherHoldsActive(cfg, p.active))
+		return nil, refuse(neitherHoldsActive(cfg, p.active))
 	}
 	return p, nil
 }
@@ -364,14 +393,40 @@ func (p *keyPromotion) close() {
 	clear(p.primaryRaw)
 }
 
-// holdsActive reports whether r holds a Root KEK that opens the
+// unopenedError: a credential that could not be decrypted, which says
+// nothing about the key in it.
+type unopenedError struct{ err error }
+
+func (e *unopenedError) Error() string { return e.err.Error() }
+
+// open is the key line in r, read at name: the file's own bytes, or on a
+// protected installation what the credential decrypts to. The caller clears
+// it.
+func (p *keyPromotion) open(name string, r keyFileRead) ([]byte, error) {
+	if p.cfg.KeyProtection == nil {
+		return bytes.Clone(r.raw), nil
+	}
+	line, err := openProtected(p.dir, name, r)
+	if err != nil {
+		return nil, &unopenedError{err}
+	}
+	return line, nil
+}
+
+// holdsActive reports whether r, read at name, holds a Root KEK that opens the
 // installation's active canary, read from the database now. It fails if
-// the active version is no longer the one this promotion started on.
-func (p *keyPromotion) holdsActive(r keyFileRead) (bool, error) {
+// the active version is no longer the one this promotion started on, or
+// (unopenedError) if the credential cannot be opened.
+func (p *keyPromotion) holdsActive(name string, r keyFileRead) (bool, error) {
 	if !r.present {
 		return false, nil
 	}
-	key, perr := envelope.ParseRootKEK(string(r.raw))
+	line, err := p.open(name, r)
+	if err != nil {
+		return false, err
+	}
+	defer clear(line)
+	key, perr := envelope.ParseRootKEK(string(line))
 	if perr != nil {
 		return false, nil
 	}
@@ -409,7 +464,7 @@ func (p *keyPromotion) installPrimary() error {
 			return err
 		}
 		defer nxt.clear()
-		holds, err := p.holdsActive(nxt)
+		holds, err := p.holdsActive(p.next, nxt)
 		if err != nil {
 			return err
 		}
@@ -428,7 +483,14 @@ func (p *keyPromotion) installPrimary() error {
 		}
 		prim.clear()
 		euid, egid := currentOwner()
-		staged, err := d.stage(filepath.Base(kek.StagedPrefix(p.primary)), nxt.raw, perm, uid != euid || gid != egid, uid, gid)
+		content := nxt.raw
+		if p.cfg.KeyProtection != nil {
+			if content, err = p.resealAsPrimary(nxt); err != nil {
+				return err
+			}
+			perm, uid, gid = 0o600, euid, egid
+		}
+		staged, err := d.stage(filepath.Base(kek.StagedPrefix(p.primary)), content, perm, uid != euid || gid != egid, uid, gid)
 		if err != nil {
 			return err
 		}
@@ -456,13 +518,13 @@ func (p *keyPromotion) installPrimary() error {
 		clear(p.nextRaw)
 		p.nextRaw = bytes.Clone(nxt.raw)
 		clear(p.primaryRaw)
-		p.primaryRaw = bytes.Clone(nxt.raw)
+		p.primaryRaw = bytes.Clone(content)
 		prim, err = d.read(p.primary)
 		if err != nil {
 			return err
 		}
 		defer prim.clear()
-		if !bytes.Equal(prim.raw, nxt.raw) {
+		if !bytes.Equal(prim.raw, content) {
 			return fmt.Errorf("%s changed right after it was replaced; %s was kept: run `varlatchd admin kek rotate status`", p.cfg.RootKEKFile, p.cfg.NextRootKEKFile())
 		}
 	}
@@ -494,6 +556,26 @@ func (p *keyPromotion) installPrimary() error {
 	return nil
 }
 
+// resealAsPrimary encrypts root-kek-next's key again under root-kek's name:
+// systemd refuses a credential loaded under any other than its own.
+func (p *keyPromotion) resealAsPrimary(nxt keyFileRead) ([]byte, error) {
+	line, err := p.open(p.next, nxt)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(line)
+	key, err := envelope.ParseRootKEK(string(line))
+	if err != nil {
+		return nil, err
+	}
+	defer clear(key)
+	sealed, err := sealFor(p.cfg, "root-kek", key)
+	if err != nil {
+		return nil, fmt.Errorf("cannot encrypt the active key as %s; no key file was changed: %w", p.cfg.RootKEKFile, err)
+	}
+	return sealed, nil
+}
+
 // primaryAsRead re-reads root-kek and fails unless it still holds exactly
 // the bytes read at the start (or is still absent).
 func (p *keyPromotion) primaryAsRead() (keyFileRead, error) {
@@ -516,7 +598,7 @@ func (p *keyPromotion) checkPrimary() error {
 		return err
 	}
 	defer prim.clear()
-	holds, err := p.holdsActive(prim)
+	holds, err := p.holdsActive(p.primary, prim)
 	if err != nil {
 		return err
 	}
