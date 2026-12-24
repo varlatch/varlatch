@@ -70,8 +70,10 @@ long as you follow these rules.
      provider issued is the human's to enter instead;
    - padding it, when the value cannot be changed (a PIN, a door code):
      Varlatch stores the same value behind random letters, so it can be
-     masked. Offer it only when you can change everything that reads the
-     item, and never for an item an agent-safe run sends to a destination.
+     masked. Offer it when you can change the code that reads the item from
+     its environment; code which that code then passes the value to gets
+     the original value and needs no change. Never offer it for an item an
+     agent-safe run sends to a destination.
      Give the human this command when you ask, for their own terminal (add
      `--server <url>` when the server was overridden):
      `varlatch values set <NAME> -e <environment> --pad`. They run it only

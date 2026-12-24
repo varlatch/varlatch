@@ -85,8 +85,11 @@ varlatch --assisted run --strict -- node server.js
     ```
 
     Only the whole padded value is masked: never print the short part. Do
-    not suggest it for software you cannot change, or for an item an
-    agent-safe run sends to a destination: both would get the padding too.
+    not suggest it when software you cannot change reads the item from its
+    environment itself, or for an item an agent-safe run sends to a
+    destination: both would get the padding too. Code that your changed code
+    passes the value to (a vendor's driver, for example) gets the original
+    value and needs no change.
     The Contract type must be `string`.
   - With their approval to mark it as not secret: change the Contract, for
     the whole project, as `varlatch --assisted agents guide contract`
