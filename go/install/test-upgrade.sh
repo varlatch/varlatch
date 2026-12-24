@@ -18,6 +18,9 @@
 #    then taken; to a release that can, a real rollback is run (binaries only
 #    and snapshot, as far as the declarations allow). Then it is upgraded
 #    again, by the candidate's varlatch.
+#    Then its keys are encrypted (admin kek protect, with systemd's host key: a
+#    runner has no TPM), and stay so in 3 to 5. A rollback to a release that
+#    cannot open them is refused.
 # 3. The candidate to a release that never serves: undone.
 # 4. The candidate to the next release, killed at each step, then a restart
 #    as a reboot makes it, then upgrade run again: the previous release
@@ -32,7 +35,7 @@
 # 6. Uninstalled as docs/reference/uninstall.md says: nothing is left.
 # 7. The candidate on the emptied host: set up on a terminal (setupterminal,
 #    which acts only on what it shows), a backup, the host emptied, setup
-#    --restore, doctor; where a restored installation is held, an upgrade is
+#    --restore with the keys encrypted, doctor; where a restored installation is held, an upgrade is
 #    refused until it is resumed. Uninstalled again.
 #
 # It touches only a disposable machine: it refuses to start unless
@@ -106,7 +109,7 @@ KILLS="verified snapshot stopping stop:done stopped prepared data:keep-original:
 # have put the files back, which is not done twice.
 UNDOS="undo:stopped data:put-back:rename:varlatch.db undo:files-back install:$NEXT:varlatchd undo:binaries-back start:$NEXT undo:checked undone"
 
-LEFT='/etc/varlatch /var/lib/varlatch /var/lib/private/varlatch /etc/systemd/system/varlatchd.service /usr/local/bin/varlatchd /usr/local/bin/varlatch /usr/local/lib/varlatch'
+LEFT='/etc/varlatch /var/lib/varlatch /var/lib/private/varlatch /etc/systemd/system/varlatchd.service /etc/systemd/system/varlatchd.service.d /usr/local/bin/varlatchd /usr/local/bin/varlatch /usr/local/lib/varlatch'
 # Nothing of it is there (what is is in $there).
 host_is_empty() {
   there=''
@@ -140,7 +143,7 @@ github=''
 teardown() {
   systemctl disable --now varlatchd.service >/dev/null 2>&1 || true
   systemctl reset-failed varlatchd.service >/dev/null 2>&1 || true
-  rm -rf /etc/varlatch /var/lib/varlatch /var/lib/private/varlatch
+  rm -rf /etc/varlatch /var/lib/varlatch /var/lib/private/varlatch /etc/systemd/system/varlatchd.service.d
   userdel varlatch >/dev/null 2>&1 || true
   groupdel varlatch >/dev/null 2>&1 || true
 }
@@ -213,10 +216,21 @@ journal_step() { sed -n 's/^  "step": *"\([^"]*\)".*/\1/p' /etc/varlatch/upgrade
 # varlatchd runs as varlatch: a file of root's in its directory is one it may
 # not be able to open.
 data_is_varlatchs() { [ -z "$(find /var/lib/varlatch ! -user varlatch -print -quit)" ]; }
-keys_are_roots() { [ "$(stat -c '%a %U:%G' /etc/varlatch/root-kek /etc/varlatch/backup-key | sort -u)" = '600 root:root' ]; }
+# The installation's key files end in $cred: '' or, once encrypted, .cred. Then
+# no plain one is left.
+cred=''
+keys_are_roots() {
+  [ "$(stat -c '%a %U:%G' "/etc/varlatch/root-kek$cred" "/etc/varlatch/backup-key$cred" | sort -u)" = '600 root:root' ] || return 1
+  [ -z "$cred" ] || { [ ! -e /etc/varlatch/root-kek ] && [ ! -e /etc/varlatch/backup-key ]; }
+}
+# The plain keys, for no_key_in once the installation has none.
+save_keys() { cp /etc/varlatch/root-kek /etc/varlatch/backup-key "$work/saved/"; }
 says() { grep -qF -- "$2" "$work/$1.out" && return 0; tail -n 8 "$work/$1.out" >&2; return 1; }
 no_key_in() {
-  for k in /etc/varlatch/root-kek /etc/varlatch/backup-key; do
+  dir=/etc/varlatch
+  if [ -n "$cred" ]; then dir="$work/saved"; fi
+  for k in "$dir/root-kek" "$dir/backup-key"; do
+    [ -s "$k" ] || return 1
     if grep -qF -- "$(tr -d '\n' <"$k")" "$@" 2>/dev/null; then return 1; fi
   done
 }
@@ -286,6 +300,7 @@ make_data() {
 uninstall() {
   systemctl disable --now varlatchd >/dev/null 2>&1
   rm /etc/systemd/system/varlatchd.service
+  rm -rf /etc/systemd/system/varlatchd.service.d
   systemctl daemon-reload
   rm -r /etc/varlatch /var/lib/varlatch
   rm -rf /usr/local/lib/varlatch
@@ -621,6 +636,23 @@ else
 fi
 must "the candidate has the data" has SECOND
 
+# Its keys are encrypted from here on.
+save_keys
+if ! "$VARLATCHD" admin kek protect --host-key --config "$CONF" >"$work/protect.out" 2>&1; then tail -n 8 "$work/protect.out" >&2; fi
+cred=.cred
+must "protected: the keys are encrypted, and root's" keys_are_roots
+must "protected: $CANDIDATE serves" serves "$CANDIDATE"
+check "protected: varlatch doctor passes" doctor
+if has_rollback && [ "$FROM_ROLLBACK" = 1 ]; then
+  before=$(sha256sum /etc/varlatch/upgrade.json "$VARLATCH" "$VARLATCHD")
+  upgrade protected-back "$VARLATCH" --rollback --yes --accept-data-loss
+  check "protected: a rollback to $FROM, which cannot open the keys, is refused" [ "$status" != 0 ]
+  check "protected: it says what to do" says protected-back "go back to plain key files first"
+  check "protected: nothing changed" [ "$before" = "$(sha256sum /etc/varlatch/upgrade.json "$VARLATCH" "$VARLATCHD")" ]
+  check "protected: $CANDIDATE still serves" serves "$CANDIDATE"
+fi
+if [ "$failures" -gt 0 ]; then finish; fi
+
 # --- 3. to a release that never serves ---
 
 upgrade broken "$VARLATCH" "$BROKEN" --yes
@@ -825,6 +857,7 @@ check "varlatch doctor passes" doctor
 
 rm -f "$tool"
 uninstall
+cred=''
 if host_is_empty; then pass "uninstalled: nothing is left"; else fail "uninstalled: left:$there"; fi
 if [ "$failures" -gt 0 ]; then finish; fi
 
@@ -844,17 +877,19 @@ must "terminal: $CANDIDATE serves" serves "$CANDIDATE"
 check "terminal: a backup" sh -c '"$1" admin backup run --json >"$2"' sh "$VARLATCH" "$work/backup.json"
 archive=$(sed -n 's/.*"path": *"\([^"]*\.vltbak\)".*/\1/p' "$work/backup.json" | head -n 1)
 cp "$archive" "$work/saved/archive.vltbak"
-cp /etc/varlatch/root-kek /etc/varlatch/backup-key "$work/saved/"
+save_keys
 admin=$("$VARLATCHD" admin bootstrap-status --config "$CONF" | grep -o '"id":"[^"]*"')
 teardown
 set +e
 "$VARLATCH" setup --ingress proxy --public-url https://vault.varlatch.test --backups host --accept-slow-disk --attest --admin-wait 0s \
   --admin-link-out "$work/restore-link" --restore "$work/saved/archive.vltbak" \
-  --root-kek-file "$work/saved/root-kek" --backup-key-file "$work/saved/backup-key" </dev/null >"$work/restore.out" 2>&1
+  --root-kek-file "$work/saved/root-kek" --backup-key-file "$work/saved/backup-key" --key-protection host </dev/null >"$work/restore.out" 2>&1
 status=$?
 set -e
 if [ "$status" != 0 ]; then tail -n 8 "$work/restore.out" >&2; fi
 must "restore: setup --restore onto the emptied host exits 0" [ "$status" = 0 ]
+cred=.cred
+check "restore: the keys are encrypted, and root's" keys_are_roots
 check "restore: $CANDIDATE serves" serves "$CANDIDATE"
 check "restore: the administrator is back" sh -c '"$1" admin bootstrap-status --config "$2" | grep -qF "$3,\"enabled\":true,\"hasPasskey\":true"' sh "$VARLATCHD" "$CONF" "$admin"
 check "restore: varlatch doctor passes" doctor

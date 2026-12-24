@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,6 +125,9 @@ func TestInspectKeyRotationGuards(t *testing.T) {
 
 func TestPlanRollbackKeyRotationGuardsAndWarning(t *testing.T) {
 	ctx := context.Background()
+	var statusErr error
+	encrypted := false
+	fromVer := "0.52.0"
 
 	runCase := func(t *testing.T, prevSchema int64, ident map[string]any) (RollbackPlan, error) {
 		t.Helper()
@@ -137,7 +141,6 @@ func TestPlanRollbackKeyRotationGuardsAndWarning(t *testing.T) {
 		confPath := filepath.Join(confDir, "varlatchd.conf")
 		_ = os.WriteFile(confPath, []byte("data_dir = "+dataDir+"\n"), 0o600)
 
-		fromVer := "0.52.0"
 		toVer := "0.53.0"
 		toDaemonSum := writeFakeBinary(t, filepath.Join(binDir, "varlatchd"), "#!/bin/sh\necho 'varlatchd 0.53.0'\n")
 		toCLISum := writeFakeBinary(t, filepath.Join(binDir, "varlatch"), "#!/bin/sh\necho 'varlatch 0.53.0'\n")
@@ -189,10 +192,11 @@ func TestPlanRollbackKeyRotationGuardsAndWarning(t *testing.T) {
 			BinDir:     binDir,
 			ConfigPath: confPath,
 			Service:    stubService{conf: confPath},
+			encrypted:  func() bool { return encrypted },
 			free:       func(string) (uint64, uint64, error) { return 10 << 30, 100 << 30, nil },
 			run: func(_ string, args ...string) ([]byte, error) {
 				if len(args) >= 3 && args[1] == "schema" && args[2] == "status" {
-					return statusPayload, nil
+					return statusPayload, statusErr
 				}
 				if len(args) >= 3 && args[1] == "schema" && args[2] == "identity" {
 					return identPayload, nil
@@ -242,6 +246,26 @@ func TestPlanRollbackKeyRotationGuardsAndWarning(t *testing.T) {
 		}
 		if !plan.Safe || !strings.Contains(plan.RotatedWarning, "version 2") || !strings.Contains(plan.RotatedWarning, "admin kek relabel") {
 			t.Fatalf("expected RotatedWarning for rotated v2 -> schema %d, got %+v", release.RootKEKRotationSchemaVersion-1, plan)
+		}
+	})
+
+	t.Run("a release that cannot open encrypted keys", func(t *testing.T) {
+		statusErr = errors.New("no Root KEK")
+		defer func() { statusErr, encrypted = nil, false }()
+		const remedy = "go back to plain key files first"
+		if _, err := runCase(t, release.RootKEKRotationSchemaVersion, baseIdent()); err == nil || strings.Contains(err.Error(), remedy) {
+			t.Errorf("plain keys: %v", err)
+		}
+		encrypted = true
+		if _, err := runCase(t, release.RootKEKRotationSchemaVersion, baseIdent()); err == nil || !strings.Contains(err.Error(), remedy) || !strings.Contains(err.Error(), "no Root KEK") {
+			t.Errorf("encrypted keys: %v", err)
+		}
+		// Nor are the steps by hand given for one that has only those.
+		fromVer = "0.50.0-rc.2"
+		defer func() { fromVer = "0.52.0" }()
+		var byHand *ByHand
+		if _, err := runCase(t, release.RootKEKRotationSchemaVersion, baseIdent()); err == nil || errors.As(err, &byHand) || !strings.Contains(err.Error(), remedy) {
+			t.Errorf("encrypted keys, by hand: %v", err)
 		}
 	})
 

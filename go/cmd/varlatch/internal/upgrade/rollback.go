@@ -16,6 +16,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/migrate"
 	"github.com/varlatch/varlatch/go/lib/backup"
+	"github.com/varlatch/varlatch/go/lib/keyprotect"
 	"github.com/varlatch/varlatch/go/lib/release"
 	journal "github.com/varlatch/varlatch/go/lib/upgradejournal"
 )
@@ -147,6 +148,8 @@ func (u *Upgrader) PlanRollback(ctx context.Context) (RollbackPlan, error) {
 		return RollbackPlan{}, fmt.Errorf("the last change was a rollback from %s to %s: there is no upgrade to roll back. To go back further, restore an archive (varlatchd admin backup restore)", last.From, last.To)
 	case last.State == journal.Undone:
 		return RollbackPlan{}, fmt.Errorf("the last upgrade, to %s, was undone and %s serves: there is nothing to roll back. (The upgrade to %s itself is not recorded any more: the attempt after it took its place. To go back further, restore an archive: varlatchd admin backup restore)", last.To, last.From, last.From)
+	case u.keysEncrypted() && (!ReturnsTo(last.From) || last.Format == journal.FormatOne || last.Binaries == nil):
+		return RollbackPlan{}, fmt.Errorf("%s cannot be returned to while this installation's keys are encrypted: %s", last.From, plainFirst)
 	case !ReturnsTo(last.From):
 		return RollbackPlan{}, &ByHand{Why: fmt.Sprintf("%s's varlatch cannot read a rollback's journal (%s is the first that can), so it could neither finish an interrupted rollback nor upgrade after one", last.From, RollbackSince), How: u.byHandText(last)}
 	case last.Format == journal.FormatOne || last.Binaries == nil:
@@ -249,6 +252,9 @@ func (u *Upgrader) databaseNow(ctx context.Context, last *journal.Journal) (open
 	}
 	out, err := u.admin(ctx, prev, "admin", "schema", "status", "--json")
 	if err != nil {
+		if u.keysEncrypted() {
+			return false, 0, id, fmt.Errorf("%s's varlatchd admin schema status: %v\nThis installation's keys are encrypted, which a release from before that feature cannot open. To return to one, %s", last.From, err, plainFirst)
+		}
 		return false, 0, id, fmt.Errorf("%s's varlatchd admin schema status: %v", last.From, err)
 	}
 	var st struct {
@@ -278,6 +284,18 @@ func (u *Upgrader) databaseNow(ctx context.Context, last *journal.Journal) (open
 		return false, 0, id, fmt.Errorf("the database in %s is the installation %q's, and the upgrade was %s's", last.DataDir, id.Installation, last.Installation)
 	}
 	return st.Opens, st.Binary.SchemaVersion, id, nil
+}
+
+const plainFirst = "go back to plain key files first (https://docs.varlatch.com/self-hosting/operate/#going-back-to-plain-key-files), then run this again"
+
+// keysEncrypted is whether the unit loads encrypted keys (ADR-0066), or
+// should: a drop-in that cannot be read is no plain installation either.
+func (u *Upgrader) keysEncrypted() bool {
+	if u.encrypted != nil {
+		return u.encrypted()
+	}
+	p, err := keyprotect.Installed()
+	return p != nil || err != nil
 }
 
 // sameDatabase checks that the database is still the one a plan was made on.

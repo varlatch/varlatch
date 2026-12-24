@@ -238,6 +238,8 @@ type Upgrader struct {
 	run func(binary string, args ...string) ([]byte, error)
 	// version stands in for a varlatch's --version (the tests').
 	version func(path string) string
+	// encrypted stands in for keysEncrypted (the tests').
+	encrypted func() bool
 	// free stands in for FreeSpace (the tests').
 	free func(path string) (uint64, uint64, error)
 	// poll is the time between two health checks; zero is half a second.

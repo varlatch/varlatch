@@ -7,7 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS guest
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get -o Acquire::Retries=3 update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
-    linux-image-amd64 initramfs-tools systemd-sysv libtss2-esys-3.0.2-0t64 libtss2-tcti-device0t64 libtss2-rc0t64 \
+    linux-image-amd64 initramfs-tools systemd-sysv libtss2-esys-3.0.2-0t64 libtss2-tcti-device0t64 libtss2-rc0t64 tpm2-tools \
     && : > /etc/machine-id
 COPY swtpm-test.service /etc/systemd/system/
 COPY probe varlatchd varlatch /usr/local/bin/

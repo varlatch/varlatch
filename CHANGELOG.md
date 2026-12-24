@@ -24,7 +24,9 @@ fixes.
   into credentials that only that machine can open, and removes the plain
   files. A disk stolen later then opens no stored value. It does not protect
   against root on the running server. Off-host copies of both keys must be recorded
-  first. See [Encrypting the keys with the TPM](docs/self-hosting/operate.md#encrypting-the-keys-with-the-tpm).
+  first. A release from before this feature cannot open the encrypted keys, so
+  `varlatch upgrade --rollback` to one refuses until you go back to plain files.
+  See [Encrypting the keys with the TPM](docs/self-hosting/operate.md#encrypting-the-keys-with-the-tpm).
 - **Root KEK rotation works when the server keys are encrypted systemd
   credentials.** The new key is encrypted in memory with the installation's own
   protection and never reaches the server's disk as plain text, except in an
