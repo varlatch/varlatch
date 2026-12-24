@@ -462,9 +462,10 @@ What to know before you use it:
 - **Everything that reads the item gets the padding,** including platforms
   an integration pushes it to, and the destination of an agent-safe run,
   where the Broker sends the stored value as it is. Do not pad a value
-  that software you cannot change reads from its environment itself. Code that
-  your own code passes the value to, such as a vendor's library, gets the
-  original value and needs no change.
+  that goes to such a platform or destination, or that software you cannot
+  change reads from its environment itself. Code that your own code passes
+  the value to, such as a vendor's library, gets the original value and needs
+  no change.
 - The item's type in the Contract must be `string`, since a padded number is
   no longer a number. `--pad` refuses any other type, and an item the
   Contract marks as not secret (status 78, nothing stored).

@@ -330,7 +330,7 @@ func (r *Run) valuesSetOrRotate(sub string) error {
 			return err
 		}
 		r.holdValue(value)
-		how = " with padding: what reads it must take everything after the first \":\""
+		how = " with padding: the code that reads it from its environment must take everything after the first \":\""
 	}
 	if generated != nil {
 		how = " to a generated value (" + secretinput.DescribeGenerated(*generated) + "; not shown)"
