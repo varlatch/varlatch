@@ -463,8 +463,9 @@ What to know before you use it:
   an integration pushes it to, and the destination of an agent-safe run,
   where the Broker sends the stored value as it is. Do not pad a value that
   goes to software you cannot change.
-- The item's type in the Contract must be `string`: a padded number is no
-  longer a number.
+- The item's type in the Contract must be `string`, since a padded number is
+  no longer a number. `--pad` refuses any other type, and an item the
+  Contract marks as not secret (status 78, nothing stored).
 
 ## Limits
 

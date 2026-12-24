@@ -257,10 +257,10 @@ func (r *Run) valuesSetOrRotate(sub string) error {
 			"  A seed is the human's to enter. Ask them to run this in their own terminal, where it prompts without showing it, or to use the dashboard:\n" +
 			"    varlatch values " + sub + " " + item + " --totp " + r.contextOptions(where, environment, ctx.Server))
 	}
-	if pad && r.Assisted.On && source.Kind == secretinput.Prompt {
-		return UsageError("varlatch: no value given for " + item + ", and assisted mode never prompts. Nothing was stored.\n" +
-			"  A short Secret is the human's to enter. Ask them to run this in their own terminal, where it prompts without showing it:\n" +
-			"    varlatch values " + sub + " " + item + " " + r.contextOptions(where, environment, ctx.Server) + " --pad")
+	if pad {
+		if err := r.refusePad(api, ctx, sub, item, r.contextOptions(where, environment, ctx.Server), source); err != nil {
+			return err
+		}
 	}
 	// Refusals that need no value (a Secret on the command line, a prompt in assisted mode) come first.
 	if err := r.refuseValueSource(sub, item, r.contextOptions(where, environment, ctx.Server), source, func() (bool, error) {
@@ -441,6 +441,57 @@ func secretInputFailure(err error) error {
 		return Fail("varlatch: "+s.Message, code)
 	}
 	return err
+}
+
+// refusePad is --pad's refusals that need no value: a source that cannot
+// work here, and an item padding would break or not help by the active
+// Contract. A Contract that is missing refuses nothing; one this caller
+// cannot read is said.
+func (r *Run) refusePad(api *lazyClient, ctx *clientctx.Context, sub, item, where string, source secretinput.Source) error {
+	command := "varlatch values " + sub + " " + item + " " + where + " --pad"
+	terminal := secretinput.IsTerminal(r.Stdin)
+	switch {
+	case source.Kind == secretinput.Prompt && r.Assisted.On:
+		return UsageError("varlatch: no value given for " + item + ", and assisted mode never prompts. Nothing was stored.\n" +
+			"  A short Secret is the human's to enter. Ask them to run this in their own terminal, where it prompts without showing it:\n" +
+			"    " + command)
+	case source.Kind == secretinput.Prompt && !terminal:
+		return UsageError("varlatch: no value given for " + item + ". Pass --stdin or --from-file <path>, or run the command in a terminal for a hidden prompt.")
+	case source.Kind == secretinput.Stdin && terminal:
+		return UsageError("varlatch: --stdin reads a pipe or a file, and standard input is a terminal. For a hidden prompt, leave --stdin out: " + command)
+	}
+	c, err := api.get()
+	if err != nil {
+		return err
+	}
+	revision, err := c.GetActiveContract(context.Background(), ctx.Organization, ctx.Project)
+	if err != nil {
+		var a *apiclient.APIError
+		if errors.As(err, &a) && a.Status == 404 {
+			return nil
+		}
+		if errors.As(err, &a) && a.Status == 403 {
+			r.eprintln("varlatch: cannot read the Contract (403), so the type of " + item + " is not checked: a padded value is valid only as a string")
+			return nil
+		}
+		return err
+	}
+	items, err := contractItems(revision)
+	if err != nil {
+		return err
+	}
+	found, err := findItem(items, item)
+	if err != nil || found == nil {
+		return err
+	}
+	if sensitive, _ := jsval.Get(found, "sensitive"); sensitive == false {
+		return Fail("varlatch: the Contract marks "+item+" as not secret, so its value is not masked and padding does not help. Nothing was stored.", ExitConfig)
+	}
+	if kind, _ := jsval.Get(found, "type"); kind != "string" {
+		return Fail("varlatch: a padded value is text, and the Contract's type for "+item+" is not string, so it would no longer be valid. "+
+			"Change the type to string first (varlatch agents guide contract says how). Nothing was stored.", ExitConfig)
+	}
+	return nil
 }
 
 // refuseValueSource is main.ts's refuseValueSource: the refusals that need
