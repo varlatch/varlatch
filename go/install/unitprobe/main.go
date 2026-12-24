@@ -106,7 +106,10 @@ func main() {
 	}
 	check("runs the fsync probe in the state directory", err)
 
-	ln, err := net.Listen("tcp", ":443")
+	// One address, not all of them: a CI runner may have a listener of its
+	// own on another loopback address, and a wildcard bind clashes with it.
+	// Binding a port below 1024 needs the capability on any address.
+	ln, err := net.Listen("tcp4", "127.0.0.1:443")
 	check("binds port 443", err)
 	if ln != nil {
 		_ = ln.Close()
