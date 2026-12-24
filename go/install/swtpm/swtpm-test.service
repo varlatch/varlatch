@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Exercise Varlatch credentials with a software TPM
+SuccessAction=poweroff
+FailureAction=poweroff
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/probe
+StandardOutput=tty
+TTYPath=/dev/ttyS0

@@ -135,6 +135,7 @@ jobs:
       cli: ${{ steps.filter.outputs.cli }}
       conformance: ${{ steps.filter.outputs.conformance }}
       image: ${{ steps.filter.outputs.image }}
+      swtpm: ${{ steps.filter.outputs.swtpm }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -262,9 +263,15 @@ jobs:
             scripts/ci-shell.sh
             scripts/redact-output.mjs
             scripts/redact-tokens.mjs
+          SWTPM_PATTERNS: |
+            go/install/swtpm/*
+            go/lib/keyprotect/*
+            go/go.mod
+            go/go.sum
+            .github/workflows/go.yml
         run: |
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != merge_group ]; then
-            printf '%s\n' go=true cli=true conformance=true image=true >> "$GITHUB_OUTPUT"
+            printf '%s\n' go=true cli=true conformance=true image=true swtpm=true >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed=$(git diff --no-renames --name-only "$BASE" HEAD)
@@ -294,6 +301,7 @@ jobs:
           go=$(matching "$PATTERNS")
           cli=$(matching "$CLI_PATTERNS")
           select_jobs go "The Go jobs" "$go"
+          select_jobs swtpm "The systemd credential VM" "$(matching "$SWTPM_PATTERNS")"
           select_jobs cli "The Go CLI's platform runs" "$cli"
           select_jobs image "The image's build and check (go-image)" "$(matching "$IMAGE_PATTERNS")"
           select_jobs conformance "The conformance cells (go-binary x source, go-binary x go)" \
@@ -560,7 +568,7 @@ jobs:
         run: shellcheck -s sh go/install/install.sh go/bench/g9a/run.sh go/bench/restore-drill.sh go/release/g6.sh go/install/test-setup.sh go/install/build-upgrade.sh go/install/test-upgrade.sh
 
       - name: The release's asset scripts, the nightly report and the image pull pass shellcheck
-        run: shellcheck -x -s bash go/release/build-assets.sh go/release/check-assets.sh go/release/add-signed-macos.sh go/release/sign-macos.sh go/release/check-macos.sh go/release/macos-identity.sh scripts/ci-nightly-report.sh scripts/ci-pull-image.sh
+        run: shellcheck -x -s bash go/release/build-assets.sh go/release/check-assets.sh go/release/add-signed-macos.sh go/release/sign-macos.sh go/release/check-macos.sh go/release/macos-identity.sh scripts/ci-nightly-report.sh scripts/ci-pull-image.sh go/install/swtpm/*.sh
 
       # varlatch migrate on a directory shaped as Coolify's (the
       # repository's docker-compose.yml beside the file that runs), with
@@ -1642,6 +1650,22 @@ jobs:
           scan windows amd64 ./cmd/varlatch
           exit "$failed"
 
+  go-swtpm:
+    needs: changes
+    if: needs.changes.outputs.swtpm == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.27.5
+          cache-dependency-path: go/go.sum
+      - name: Check systemd credentials in a disposable software TPM VM
+        run: go/install/swtpm/test.sh
+
   go-ok:
     name: go-ok
     # On a draft it runs too, and fails: every other job is skipped then, and
@@ -1651,7 +1675,7 @@ jobs:
     # accepts): listed so that a failed nightly run's go-ok is red too, not
     # green beside a red job.
     if: always()
-    needs: [changes, go, go-integration, go-upgrade-all, go-race, go-platforms, go-image, go-container, govulncheck, openapi, windows, go-cli-platforms, go-binary-go-cli]
+    needs: [changes, go, go-swtpm, go-integration, go-upgrade-all, go-race, go-platforms, go-image, go-container, govulncheck, openapi, windows, go-cli-platforms, go-binary-go-cli]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
