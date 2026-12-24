@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/varlatch/varlatch/go/lib/keyprotect"
 )
 
 func env(vars map[string]string) Env { return func(k string) string { return vars[k] } }
@@ -562,6 +564,25 @@ func TestReleases(t *testing.T) {
 		}
 		if _, err := Parse(strings.NewReader("root_kek_file = /k\n"+bad), env(nil)); err == nil {
 			t.Errorf("Parse(%s) succeeded", name)
+		}
+	}
+}
+
+func TestProtectedHostKeys(t *testing.T) {
+	policy := &keyprotect.Policy{WithKey: "tpm2"}
+	for _, dir := range []string{"", filepath.Dir(DefaultPath)} {
+		c, err := parseKeys(strings.NewReader(""), env(map[string]string{"CREDENTIALS_DIRECTORY": dir}), true, policy)
+		if err != nil || c.KeyProtection != policy || c.RootKEKFile != filepath.FromSlash("/etc/varlatch/root-kek.cred") ||
+			c.BackupKeyFile != filepath.FromSlash("/etc/varlatch/backup-key.cred") || c.NextRootKEKFile() != filepath.FromSlash("/etc/varlatch/root-kek-next.cred") {
+			t.Fatalf("protected layout: %+v %v", c, err)
+		}
+	}
+	if _, err := parseKeys(strings.NewReader(""), env(map[string]string{"CREDENTIALS_DIRECTORY": t.TempDir()}), true, policy); err == nil {
+		t.Fatal("accepted a credentials directory override")
+	}
+	for _, name := range []string{"root_kek_file", "backup_key_file"} {
+		if _, err := parseKeys(strings.NewReader(name+" = "+filepath.Join(t.TempDir(), "plain")), env(nil), true, policy); err == nil {
+			t.Fatalf("accepted %s override", name)
 		}
 	}
 }

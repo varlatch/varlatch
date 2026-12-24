@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/keyenv"
+	"github.com/varlatch/varlatch/go/lib/keyprotect"
 	"github.com/varlatch/varlatch/go/lib/tailcontrol"
 	"github.com/varlatch/varlatch/go/lib/whatwg"
 	"github.com/varlatch/varlatch/go/server/clientaddr"
@@ -61,6 +62,9 @@ type Config struct {
 	DataDir string
 	// RootKEKFile is the file the Root KEK is read from.
 	RootKEKFile string
+	// KeyProtection is set only for host administration. The unit always
+	// receives ordinary files in its private credentials directory.
+	KeyProtection *keyprotect.Policy
 	// TrustedProxies is the trusted_proxies value, validated
 	// (VARLATCH_TRUSTED_PROXIES today); empty when no proxy is trusted.
 	TrustedProxies string
@@ -211,7 +215,11 @@ func (c *Config) NextRootKEKFile() string {
 	if c == nil || c.RootKEKFile == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(c.RootKEKFile), "root-kek-next")
+	name := "root-kek-next"
+	if c.KeyProtection != nil {
+		name += ".cred"
+	}
+	return filepath.Join(filepath.Dir(c.RootKEKFile), name)
 }
 
 // Error is a configuration error no retry can fix.
@@ -275,6 +283,10 @@ func noRootKEK(host bool) *Error {
 }
 
 func parse(r io.Reader, env Env, host bool) (*Config, error) {
+	return parseKeys(r, env, host, nil)
+}
+
+func parseKeys(r io.Reader, env Env, host bool, policy *keyprotect.Policy) (*Config, error) {
 	values := map[string]string{}
 	lines := map[string]int{}
 	sc := bufio.NewScanner(r)
@@ -348,6 +360,16 @@ func parse(r io.Reader, env Env, host bool) (*Config, error) {
 		c.DataDir = filepath.Clean(v)
 	}
 	switch v := values["root_kek_file"]; {
+	case policy != nil:
+		if v != "" || values["backup_key_file"] != "" {
+			return nil, at("root_kek_file", "encrypted systemd credentials require both root_kek_file and backup_key_file to be unset")
+		}
+		dir := filepath.Dir(DefaultPath)
+		if d := env("CREDENTIALS_DIRECTORY"); d != "" && filepath.Clean(d) != dir {
+			return nil, at("root_kek_file", "unset CREDENTIALS_DIRECTORY to use the protected installation")
+		}
+		c.KeyProtection = policy
+		c.RootKEKFile = filepath.Join(dir, "root-kek.cred")
 	case v != "":
 		if !filepath.IsAbs(v) {
 			return nil, at("root_kek_file", "%q is not an absolute path", v)
@@ -429,6 +451,8 @@ func parse(r io.Reader, env Env, host bool) (*Config, error) {
 		}
 	}
 	switch v := values["backup_key_file"]; {
+	case policy != nil:
+		c.BackupKeyFile = filepath.Join(filepath.Dir(DefaultPath), "backup-key.cred")
 	case v != "":
 		c.BackupKeyFile = filepath.Clean(v)
 	case env("CREDENTIALS_DIRECTORY") != "":
@@ -989,7 +1013,14 @@ func Load(path string) (*Config, error) {
 // (varlatchd admin), with env from HostEnv: the configuration as the unit
 // loads it, and, without a Root KEK, a remedy for a run by hand.
 func LoadHost(path string, env Env) (*Config, error) {
-	return load(path, func(r io.Reader) (*Config, error) { return parse(r, env, true) })
+	var policy *keyprotect.Policy
+	if abs, err := filepath.Abs(path); err == nil && abs == DefaultPath && !keyenv.InImage() {
+		policy, err = keyprotect.Installed()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return load(path, func(r io.Reader) (*Config, error) { return parseKeys(r, env, true, policy) })
 }
 
 // HostEnv is env for a host command run by hand outside the unit: the unit

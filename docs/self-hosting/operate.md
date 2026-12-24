@@ -45,15 +45,17 @@ run `sudo systemctl start varlatchd`.
 | `/usr/local/bin/varlatchd` | Server binary (API + dashboard) | `root`, `0755` |
 | `/etc/systemd/system/varlatchd.service` | systemd unit | `root`, `0644` |
 | `/etc/varlatch/varlatchd.conf` | [Configuration](configuration.md) (no secrets) | `root:varlatch`, `0640` |
-| `/etc/varlatch/root-kek`, `/etc/varlatch/backup-key` | The two encryption keys | `root`, `0600` |
+| `/etc/varlatch/root-kek`, `/etc/varlatch/backup-key` | The two encryption keys on a file-based installation | `root`, `0600` |
+| `/etc/varlatch/root-kek.cred`, `/etc/varlatch/backup-key.cred` | Encrypted systemd credentials on a protected installation | `root`, `0600` |
 | `/etc/varlatch/setup.json`, `upgrade.json` | Setup answers and upgrade state | `root` |
 | `/var/lib/varlatch` | Database (`varlatch.db`), `backups/`, `upgrades/`, plus `acme/`, `tailnet/`, `cli/` when enabled | `varlatch`, `0700` |
 | `/usr/local/lib/varlatch/releases` | Binaries kept from upgrades | `root` |
 | `/usr/local/lib/varlatch/snapshots` | Encrypted pre-upgrade snapshots ([retention](../operations/upgrade.md#what-is-kept)) | `root` |
 
 The service runs as the unprivileged `varlatch` user. systemd passes both keys
-at startup via `LoadCredential`, so `varlatchd` never opens `/etc/varlatch/root-kek`
-directly and no key ever enters its environment.
+at startup via `LoadCredential` or `LoadCredentialEncrypted`. The service reads
+them from its private credentials directory. Offline admin commands run as root
+can decrypt the protected keys in memory before switching to the service user.
 
 ## Health check
 
@@ -65,6 +67,15 @@ sudo varlatch doctor
 file permissions, free disk space, disk write latency, clock skew, database
 integrity, TLS certificate, tailnet state, backups, and key custody
 attestations.
+
+The `files.keys` check reports each key's path, owner, permissions and source.
+A plain file protected only by its mode is informational. For encrypted systemd
+credentials, the check reports the configured protection (`tpm2`, `host` or
+`host+tpm2`). It checks file metadata without opening the keys. Use
+`varlatchd admin kek verify` as root to check the Root KEK against the installation.
+Keep separate off-host copies of both keys for recovery on replacement hardware.
+**TPM protection does not protect against root on the running host.** Root can
+ask the TPM to decrypt the keys or read them from memory.
 
 Each check reports `PASS`, `FAIL`, or `UNKNOWN` with remediation advice. It
 exits `1` if any mandatory check fails; `advisory` checks never change the exit

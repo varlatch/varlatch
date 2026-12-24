@@ -19,6 +19,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/envelope"
+	"github.com/varlatch/varlatch/go/lib/preread"
 	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/custody"
 	"github.com/varlatch/varlatch/go/server/maintenance"
@@ -94,12 +95,19 @@ func runKek(cfg *config.Config, rest []string, stdin io.Reader, stdout, stderr i
 		fmt.Fprintln(stderr, msg)
 		return 64
 	}
+	if out := a.values["--out"]; cfg.KeyProtection != nil && out != "" {
+		for _, path := range []string{cfg.RootKEKFile, cfg.NextRootKEKFile(), cfg.BackupKeyFile} {
+			if sameFilePath(out, path) || sameFilePath(out, strings.TrimSuffix(path, ".cred")) {
+				return fail("Use a separate escrow path outside the installation for --out.")
+			}
+		}
+	}
 	keyFile := func() ([]byte, error) {
 		path := a.values["--file"]
 		if path == "" {
 			path = cfg.RootKEKFile
 		}
-		raw, err := os.ReadFile(path)
+		raw, err := preread.ReadKey(path)
 		if err != nil {
 			return nil, err
 		}

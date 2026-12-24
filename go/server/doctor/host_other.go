@@ -6,6 +6,8 @@ package doctor
 
 import "errors"
 
+func onTmpfs(string) bool { return false }
+
 // freeSpace: varlatchd runs on Linux; elsewhere it is not known.
 func freeSpace(string) (uint64, error) { return 0, errors.New("not measured on this system") }
 

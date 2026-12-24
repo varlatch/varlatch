@@ -19,6 +19,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
 	"github.com/varlatch/varlatch/go/lib/diskprobe"
+	"github.com/varlatch/varlatch/go/lib/keyprotect"
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/storage"
@@ -904,4 +905,26 @@ func TestLauncherChecks(t *testing.T) {
 			t.Errorf("used accept: %+v", got2)
 		}
 	})
+}
+
+func TestKeySources(t *testing.T) {
+	f := newFixture(t, "")
+	got := checkOf(t, f.run(t), "files.keys")
+	source := "at-rest protection: file mode only"
+	if onTmpfs(f.cfg.RootKEKFile) {
+		source = "file on tmpfs"
+	}
+	if got.Status != Pass || strings.Count(got.Detail, source) != 2 || strings.Count(got.Detail, "uid ") != 2 {
+		t.Fatalf("plain files: %+v", got)
+	}
+	f.cfg.KeyProtection = &keyprotect.Policy{WithKey: "tpm2"}
+	f.cfg.RootKEKFile += ".cred"
+	f.cfg.BackupKeyFile += ".cred"
+	if err := os.Symlink(strings.TrimSuffix(f.cfg.RootKEKFile, ".cred"), f.cfg.RootKEKFile); err != nil {
+		t.Fatal(err)
+	}
+	got = checkOf(t, f.run(t), "files.keys")
+	if got.Status != Fail || !strings.Contains(got.Detail, "not a regular file") || !strings.Contains(got.Detail, "backup-key.cred") || !strings.Contains(got.Remedy, "escrow") {
+		t.Fatalf("symlink and missing credential: %+v", got)
+	}
 }

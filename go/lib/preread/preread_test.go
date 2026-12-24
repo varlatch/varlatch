@@ -89,3 +89,35 @@ func TestKeptPipe(t *testing.T) {
 		}
 	}
 }
+
+func TestKeptKeyIsForKeyReadersOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.cred")
+	if err := os.WriteFile(path, []byte("sealed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key := []byte("opened")
+	forget := KeepKey(path, key, nil)
+	for range 2 {
+		b, err := ReadKey(path)
+		if err != nil || string(b) != "opened" {
+			t.Fatalf("read a copy: %v", err)
+		}
+		clear(b)
+	}
+	if b, err := ReadFile(path); err != nil || string(b) != "sealed" {
+		t.Fatal("ordinary file reader saw a key")
+	}
+	forget()
+	for _, b := range key {
+		if b != 0 {
+			t.Fatal("key retained after cleanup")
+		}
+	}
+	if b, err := ReadKey(path); err != nil || string(b) != "sealed" {
+		t.Fatal("still kept")
+	}
+	defer KeepKey(path, nil, os.ErrPermission)()
+	if b, err := ReadKey(path); !errors.Is(err, os.ErrPermission) || b != nil {
+		t.Fatal("unsealing failure fell back to the file")
+	}
+}

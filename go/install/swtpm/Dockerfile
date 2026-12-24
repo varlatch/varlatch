@@ -10,7 +10,7 @@ RUN apt-get -o Acquire::Retries=3 update && apt-get -o Acquire::Retries=3 instal
     linux-image-amd64 initramfs-tools systemd-sysv libtss2-esys-3.0.2-0t64 libtss2-tcti-device0t64 libtss2-rc0t64 \
     && : > /etc/machine-id
 COPY swtpm-test.service /etc/systemd/system/
-COPY probe /usr/local/bin/
+COPY probe varlatchd /usr/local/bin/
 
 FROM base AS tools
 RUN apt-get -o Acquire::Retries=3 update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \

@@ -674,7 +674,7 @@ func restoreKeys(cfg *config.Config, args map[string]string, fail func(status in
 	if bekFile == "" {
 		return none, nil, fail(ExitConfig, "no Backup Encryption Key: give --backup-key-file, or set backup_key_file")
 	}
-	raw, err := preread.ReadFile(bekFile)
+	raw, err := preread.ReadKey(bekFile)
 	if err != nil {
 		return none, nil, fail(ExitFailure, "cannot read the Backup Encryption Key file: %v", err)
 	}
@@ -688,7 +688,7 @@ func restoreKeys(cfg *config.Config, args map[string]string, fail func(status in
 	if err != nil {
 		return none, nil, fail(ExitConfig, "%v", err)
 	}
-	raw, err = preread.ReadFile(cfg.RootKEKFile)
+	raw, err = preread.ReadKey(cfg.RootKEKFile)
 	if err != nil {
 		bek.Clear()
 		return none, nil, fail(ExitFailure, "cannot read the Root KEK file: %v", err)

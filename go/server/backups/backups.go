@@ -689,7 +689,7 @@ func (s *Service) bek() (backup.BEK, error) {
 	if s.o.Config.BackupKeyFile == "" {
 		return backup.BEK{}, ErrNoKey
 	}
-	raw, err := preread.ReadFile(s.o.Config.BackupKeyFile)
+	raw, err := preread.ReadKey(s.o.Config.BackupKeyFile)
 	if err != nil {
 		return backup.BEK{}, fmt.Errorf("cannot read the Backup Encryption Key file: %w", err)
 	}

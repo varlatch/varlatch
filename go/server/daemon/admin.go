@@ -252,6 +252,16 @@ func admin(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "varlatchd admin %s: %s\n", sub, err.Error())
 		return ExitFailure
 	}
+	if cfg.KeyProtection != nil {
+		forget, err := prepareProtected(cfg, sub, rest)
+		if err != nil {
+			fmt.Fprintf(stderr, "varlatchd admin %s: %v\n", sub, err)
+			return ExitFailure
+		}
+		if forget != nil {
+			defer forget()
+		}
+	}
 	// A one-time --read-credentials-file is opened, and judged, as the user
 	// that runs the command (root may open a file only root reads), and read
 	// only once the command has become the data directory's owner (a change
@@ -506,7 +516,7 @@ func parseAdmin(sub string, args []string) (adminArgs, string) {
 // lock: the Root KEK, the database (its schema and installation created if
 // this is the first use, as serve would), and the canary checked.
 func openOffline(cfg *config.Config, what string, stderr io.Writer) (*hostEnv, int) {
-	material, err := preread.ReadFile(cfg.RootKEKFile)
+	material, err := preread.ReadKey(cfg.RootKEKFile)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: cannot read the Root KEK file: %v\n", what, err)
 		return nil, ExitFailure
