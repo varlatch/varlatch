@@ -147,6 +147,13 @@ func TestCredentialsDir(t *testing.T) {
 	if got := CredentialsDir(none, conf, true); got != dir {
 		t.Errorf("as root, root-kek beside the configuration: %q", got)
 	}
+	encrypted := t.TempDir()
+	if err := os.WriteFile(filepath.Join(encrypted, "root-kek.cred"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := CredentialsDir(none, filepath.Join(encrypted, "varlatchd.conf"), true); got != encrypted {
+		t.Errorf("beside an encrypted root-kek: %q", got)
+	}
 	if got := CredentialsDir(none, conf, false); got != "" {
 		t.Errorf("not as root: %q", got)
 	}

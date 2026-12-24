@@ -247,6 +247,12 @@ func conversion() {
 	}
 	finished(keys["root-kek"])
 	admin("kek", "protect", "--tpm") // nothing left to do
+	systemctl("revert", "varlatchd") // takes the drop-in away
+	if _, err := os.Lstat(keyprotect.DropInPath); !os.IsNotExist(err) {
+		check(fmt.Errorf("the drop-in is still there"))
+	}
+	refused("admin kek protect", "kek", "verify")
+	admin("kek", "protect", "--tpm")
 	systemctl("restart", "varlatchd")
 	finished(keys["root-kek"])
 	systemctl("stop", "varlatchd")

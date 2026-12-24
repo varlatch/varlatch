@@ -27,6 +27,8 @@ import (
 
 const kekProtectUsage = "Usage: varlatchd admin kek protect --tpm [--host-key] [--tpm2-pcrs <list>] | --host-key"
 
+const hostKeyWarning = "The host key that opens them is on the same disk: a copy of the whole disk still opens both."
+
 // kekProtectArgs is the protection `admin kek protect` asks for, or why its
 // arguments are wrong. The mode is always named: a missing TPM never selects
 // the weaker host key.
@@ -181,7 +183,7 @@ func runKekProtect(cfg *config.Config, configPath string, args []string, stdout,
 	fmt.Fprintln(stdout, "Keep your off-host copies of both keys: without them, a replaced machine or a cleared TPM means the data is lost.")
 	fmt.Fprintln(stdout, "Removing a file does not reliably erase it from the disk, or from snapshots and backups made earlier. Rotate the Root KEK now, so the new key was never there in plain text: `varlatchd admin kek rotate begin`.")
 	if policy.WithKey == "host" {
-		fmt.Fprintln(stdout, "The host key that opens them is on the same disk: a copy of the whole disk still opens both.")
+		fmt.Fprintln(stdout, hostKeyWarning)
 	}
 	return ExitOK
 }
@@ -402,29 +404,31 @@ func plainLeftovers(cfg *config.Config) string {
 	return ""
 }
 
-// lostDropIn is whether only the drop-in is missing (`systemctl revert`, or a
-// copy of /etc/varlatch put back): the credentials are the only keys here, and
-// every other admin command refuses until the unit loads them again.
+// lostDropIn is whether the drop-in alone is missing (`systemctl revert`, or a
+// copy of /etc/varlatch put back): a key is here as a credential only, so the
+// unit cannot start on the plain files, and every other admin command refuses
+// until it loads the credentials again.
 func (p *protection) lostDropIn() (bool, error) {
 	if p.cfg.KeyProtection != nil {
 		return false, nil
 	}
-	creds := false
 	for _, name := range protectedKeys {
 		_, plain, err := p.dir.kind(name)
-		if err != nil || plain {
+		if err != nil {
 			return false, err
 		}
 		_, cred, err := p.dir.kind(name + ".cred")
 		if err != nil {
 			return false, err
 		}
-		creds = creds || cred
+		if cred && !plain {
+			return true, nil
+		}
 	}
-	return creds, nil
+	return false, nil
 }
 
-// restoreDropIn puts the drop-in back. It removes nothing and needs no key to
+// restoreDropIn puts the drop-in back, and a rotation's with it. It removes nothing and needs no key to
 // open: with the drop-in there, `rotate status` and the guide say what else is
 // missing. What does open is encrypted again, so that the mode the drop-in
 // records, which the next rotation uses, is true.
@@ -452,11 +456,27 @@ func (p *protection) restoreDropIn(stdout io.Writer) error {
 	if err := p.write(); err != nil {
 		return fmt.Errorf("%w. Run this command again to continue", err)
 	}
+	next := "root-kek-next.cred"
+	if _, present, err := p.dir.kind(next); err != nil {
+		return err
+	} else if present && !p.h.dropInPresent() {
+		if err := p.h.writeDropIn(p.dir.full(next), true); err != nil {
+			return fmt.Errorf("%w. Run this command again to continue", err)
+		}
+	}
 	fmt.Fprintf(stdout, "%s was missing, and is back: %s loads the encrypted keys (%s) again.\n", p.dropIn, p.h.unitName, p.policy.WithKey)
 	for _, why := range closed {
 		fmt.Fprintf(stdout, "Warning: %s. %s\n", why, protectedKeyHelp)
 	}
-	fmt.Fprintf(stdout, "Next: `varlatchd admin kek rotate status`, then `systemctl restart %s`.\n", p.h.unitName)
+	if p.policy.WithKey == "host" {
+		fmt.Fprintln(stdout, hostKeyWarning)
+	}
+	fmt.Fprintf(stdout, "Next: `varlatchd admin kek rotate status` says whether a key or a rotation needs something first. Then run `systemctl restart %s`.\n", p.h.unitName)
+	for _, name := range protectedKeys {
+		if _, plain, err := p.dir.kind(name); err == nil && plain {
+			fmt.Fprintf(stdout, "%s is still there as a plain file: once %s runs, run this command again to remove it.\n", p.dir.full(name), p.h.unitName)
+		}
+	}
 	return nil
 }
 

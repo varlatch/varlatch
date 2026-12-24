@@ -167,7 +167,7 @@ What can still hold a plain key on the disk:
 The unit loads the encrypted keys through
 `/etc/systemd/system/varlatchd.service.d/key-protection.conf`. If that file is
 lost (`systemctl revert varlatchd` removes it), run the command again with the
-same options to put it back.
+same options to put it back, and follow what it prints.
 
 Options:
 

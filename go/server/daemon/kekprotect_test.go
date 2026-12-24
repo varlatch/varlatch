@@ -330,7 +330,7 @@ func TestKekProtectRestoresTheDropIn(t *testing.T) {
 		}
 		lose(t, h)
 		before := mustRead(t, filepath.Join(h.etc, "root-kek.cred"))
-		if code, out := h.protect(t, "--host-key"); code != ExitOK || !strings.Contains(out, "is back") {
+		if code, out := h.protect(t, "--host-key"); code != ExitOK || !strings.Contains(out, "is back") || !strings.Contains(out, hostKeyWarning) {
 			t.Fatalf("protect = %d: %s", code, out)
 		}
 		if bytes.Equal(before, mustRead(t, filepath.Join(h.etc, "root-kek.cred"))) {
@@ -347,6 +347,9 @@ func TestKekProtectRestoresTheDropIn(t *testing.T) {
 		h.bek = envelope.GenerateKey()
 		h.put(t, "backup-key.cred", "backup-key", h.bek)
 		lose(t, h)
+		if err := os.Remove(h.dropIn); err != nil { // revert takes both
+			t.Fatal(err)
+		}
 		h.cfg.KeyProtection = nil
 		if code, out := h.protect(t, "--tpm"); code != ExitOK || !strings.Contains(out, "root-kek.cred: stand-in: the TPM refused") {
 			t.Fatalf("protect = %d: %s", code, out)
@@ -355,6 +358,37 @@ func TestKekProtectRestoresTheDropIn(t *testing.T) {
 		if err != nil || strings.TrimSpace(string(line)) != hex.EncodeToString(k2) {
 			t.Fatalf("root-kek-next.cred does not hold the active key (%v)", err)
 		}
+		h.cfg.KeyProtection = &keyprotect.Policy{WithKey: "tpm2"}
+		if out := h.ok(t, "status"); !strings.Contains(out, "root-kek.cred does not hold version 2: put version 2 back there") {
+			t.Fatalf("status: %s", out)
+		}
+		h.put(t, "root-kek.cred", "root-kek", k2)
+		h.start(t) // delivers root-kek-next too: rotation.conf is back
+		if !strings.Contains(string(mustRead(t, h.dropIn)), "root-kek-next.cred") {
+			t.Error("the rotation's drop-in does not load the next key")
+		}
+	})
+	t.Run("one_plain_file_left", func(t *testing.T) {
+		h := newPlainHost(t)
+		h.hooks.protectStep = func(step string) error {
+			if step == "removed root-kek" {
+				return errors.New("injected crash")
+			}
+			return nil
+		}
+		if code, out := h.protect(t, "--tpm"); code == ExitOK {
+			t.Fatalf("protect = %d: %s", code, out)
+		}
+		h.hooks = rotationHost{}
+		lose(t, h)
+		if code, out := h.protect(t, "--tpm"); code != ExitOK || !strings.Contains(out, "run this command again to remove it") {
+			t.Fatalf("protect = %d: %s", code, out)
+		}
+		h.start(t)
+		if code, out := h.protect(t, "--tpm"); code != ExitOK {
+			t.Fatalf("protect again = %d: %s", code, out)
+		}
+		h.converted(t)
 	})
 }
 
