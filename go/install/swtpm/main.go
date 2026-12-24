@@ -82,6 +82,7 @@ func main() {
 		check(fmt.Errorf("accepted a next key as the active key"))
 	}
 	hostCommands()
+	rotation()
 	checkUnavailable()
 	fmt.Println("SWTPM PASS")
 }
@@ -114,6 +115,91 @@ func hostCommands() {
 	if !bytes.Contains(out, []byte("PASS    files.keys")) || bytes.Count(out, []byte("encrypted systemd credential (tpm2)")) != 2 || !bytes.Contains(out, []byte("off-host escrow")) {
 		check(fmt.Errorf("doctor did not identify both encrypted keys"))
 	}
+}
+
+func systemctl(args ...string) {
+	out, err := exec.Command("systemctl", args...).CombinedOutput()
+	if err != nil {
+		check(fmt.Errorf("systemctl %s: %w: %s", strings.Join(args, " "), err, out))
+	}
+}
+
+// A whole rotation with varlatchd running on the credentials systemd gives
+// it, a lost next key put back as docs/operations/key-rotation.md says, and
+// an aborted rotation. No key file ever holds a plain key.
+func rotation() {
+	const next = "/etc/varlatch/root-kek-next.cred"
+	service, _, _ := strings.Cut(unit, "ExecStart=")
+	service = strings.Replace(service, "Type=oneshot", "Type=exec", 1) +
+		"ExecStart=/usr/local/bin/varlatchd serve --config /etc/varlatch/varlatchd.conf\n"
+	check(os.WriteFile("/etc/systemd/system/varlatchd.service", []byte(service), 0o644))
+	check(os.Chmod("/etc/varlatch", 0o755))
+	check(os.Chmod("/etc/varlatch/varlatchd.conf", 0o644))
+	systemctl("daemon-reload")
+	systemctl("start", "varlatchd")
+	defer systemctl("stop", "varlatchd")
+
+	admin("kek", "rotate", "begin", "--out", "/run/escrow-v2")
+	escrow, err := os.ReadFile("/run/escrow-v2")
+	check(err)
+	noPlainKey(escrow)
+	admin("kek", "rotate", "run")
+	admin("backup", "run")
+
+	check(os.WriteFile(next, []byte("unavailable"), 0o600))
+	refused("holds the active Root KEK version 2", "kek", "rotate", "finish", "--confirm-no-offhost-backup")
+	admin("kek", "verify", "--file", "/run/escrow-v2")
+	out, err := exec.Command("systemd-creds", "--name=root-kek-next", "--with-key=tpm2", "--tpm2-pcrs=",
+		"encrypt", "/run/escrow-v2", next+".restore").CombinedOutput()
+	if err != nil {
+		check(fmt.Errorf("systemd-creds encrypt: %w: %s", err, out))
+	}
+	check(os.Chmod(next+".restore", 0o600))
+	check(os.Rename(next+".restore", next))
+
+	admin("kek", "rotate", "finish", "--confirm-no-offhost-backup")
+	finished(escrow)
+	admin("kek", "rotate", "begin", "--out", "/run/escrow-v3")
+	admin("kek", "rotate", "abort")
+	finished(escrow)
+}
+
+func refused(want string, args ...string) {
+	out, err := exec.Command("/usr/local/bin/varlatchd", append([]string{"admin"}, args...)...).CombinedOutput()
+	if err == nil || !bytes.Contains(out, []byte(want)) {
+		check(fmt.Errorf("%s: want a refusal with %q", strings.Join(args, " "), want))
+	}
+}
+
+func noPlainKey(key []byte) {
+	entries, err := os.ReadDir("/etc/varlatch")
+	check(err)
+	for _, e := range entries {
+		raw, err := os.ReadFile("/etc/varlatch/" + e.Name())
+		check(err)
+		if bytes.Contains(raw, bytes.TrimSpace(key)) {
+			check(fmt.Errorf("%s holds a plain key", e.Name()))
+		}
+	}
+}
+
+// finished checks that key alone is installed and that varlatchd runs on it.
+func finished(key []byte) {
+	noPlainKey(key)
+	sealed, err := os.ReadFile("/etc/varlatch/root-kek.cred")
+	check(err)
+	opened, err := keyprotect.Decrypt(context.Background(), "root-kek", sealed)
+	check(err)
+	if !bytes.Equal(opened, key) {
+		check(fmt.Errorf("root-kek.cred does not hold the expected key"))
+	}
+	for _, gone := range []string{"/etc/varlatch/root-kek-next.cred", "/etc/systemd/system/varlatchd.service.d/rotation.conf"} {
+		if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+			check(fmt.Errorf("%s is still there", gone))
+		}
+	}
+	systemctl("is-active", "varlatchd")
+	admin("kek", "verify")
 }
 
 // Simulate an unusable credential with a valid plaintext leftover. The
