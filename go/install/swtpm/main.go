@@ -13,10 +13,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/varlatch/varlatch/go/lib/keyprotect"
 )
@@ -88,6 +90,9 @@ func main() {
 	conversion()
 	checkUnavailable()
 	freshSetup()
+	newHardware()
+	webUpgradeHelper()
+	plainAgain()
 	fmt.Println("SWTPM PASS")
 }
 
@@ -106,6 +111,12 @@ func hostCommands() {
 	admin("kek", "rotate", "status")
 	admin("schema", "status")
 	admin("schema", "upgrade")
+	// As `varlatch move` checks a configuration before it takes its place.
+	staged, err := os.ReadFile("/etc/varlatch/varlatchd.conf")
+	check(err)
+	check(os.WriteFile("/etc/varlatch/.varlatchd.conf.move-check", staged, 0o600))
+	admin("config", "check", "--config", "/etc/varlatch/.varlatchd.conf.move-check")
+	check(os.Remove("/etc/varlatch/.varlatchd.conf.move-check"))
 	admin("backup", "run")
 	archives, err := filepath.Glob("/var/lib/varlatch/backups/*.vltbak")
 	check(err)
@@ -313,6 +324,94 @@ func freshSetup() {
 		if !bytes.Equal(key, keys[name]) {
 			check(fmt.Errorf("%s.cred is not the operator's key", name))
 		}
+	}
+}
+
+// The restored installation after its TPM was cleared, which is what a new
+// mainboard looks like: neither key opens, and both come back from the
+// operator's copies.
+func newHardware() {
+	systemctl("stop", "varlatchd")
+	run("tpm2_clear", "-T", "device:/dev/tpmrm0", "-c", "lockout")
+	for _, name := range []string{"root-kek", "backup-key"} {
+		sealed, err := os.ReadFile("/etc/varlatch/" + name + ".cred")
+		check(err)
+		if _, err := keyprotect.Decrypt(context.Background(), name, sealed); err == nil {
+			check(fmt.Errorf("%s.cred still opens after the TPM was cleared", name))
+		}
+	}
+	if exec.Command("systemctl", "start", "varlatchd").Run() == nil {
+		check(errors.New("varlatchd started without its keys"))
+	}
+	admin("kek", "verify", "--file", "/run/copy-root-kek")
+	putBack("root-kek", "/run/copy-root-kek")
+	putBack("backup-key", "/run/copy-backup-key")
+	restartReady()
+	admin("kek", "verify")
+	admin("backup", "restore", "--check", "--opens", "--in", "/run/archive.vltbak")
+}
+
+// The web upgrade's helper opens the encrypted keys inside its units' sandbox:
+// a device policy there would take the TPM away from it.
+func webUpgradeHelper() {
+	run("/usr/local/bin/varlatch", "upgrade", "--enable-web")
+	for _, name := range []string{"varlatch-upgrade.service", "varlatch-upgrade-recover.service"} {
+		installed, err := os.ReadFile("/etc/systemd/system/" + name)
+		check(err)
+		before, _, ok := strings.Cut(string(installed), "ExecStart=")
+		if !ok {
+			check(fmt.Errorf("%s has no ExecStart=", name))
+		}
+		fmt.Println("SWTPM kek verify in", name)
+		before = strings.ReplaceAll(before, "ConditionPathExists=", "#")
+		check(os.WriteFile("/etc/systemd/system/sandbox-test.service", []byte(before+"ExecStart=/usr/local/bin/varlatchd admin kek verify\n"), 0o644))
+		systemctl("daemon-reload")
+		if exec.Command("systemctl", "start", "sandbox-test").Run() != nil {
+			log, _ := exec.Command("journalctl", "-u", "sandbox-test", "-n", "8", "--no-pager", "-o", "cat").CombinedOutput()
+			check(fmt.Errorf("the keys do not open in %s's sandbox: %s", name, log))
+		}
+	}
+	run("/usr/local/bin/varlatch", "upgrade", "--disable-web")
+}
+
+// "Going back to plain key files" in docs/self-hosting/operate.md.
+func plainAgain() {
+	run("sh", "-ec", `umask 077; cd /etc/varlatch
+  for key in root-kek backup-key; do test ! -e $key; systemd-creds --name=$key decrypt $key.cred $key; done`)
+	check(os.Remove(keyprotect.DropInPath))
+	systemctl("daemon-reload")
+	restartReady()
+	for _, name := range []string{"root-kek", "backup-key"} {
+		check(os.Remove("/etc/varlatch/" + name + ".cred"))
+		info, err := os.Stat("/etc/varlatch/" + name)
+		check(err)
+		if info.Mode().Perm() != 0o600 {
+			check(fmt.Errorf("%s has mode %o", name, info.Mode().Perm()))
+		}
+	}
+	admin("kek", "verify")
+	admin("backup", "restore", "--check", "--opens", "--in", "/run/archive.vltbak")
+}
+
+// restartReady starts varlatchd, also after failed starts, and waits until it
+// answers.
+func restartReady() {
+	systemctl("reset-failed", "varlatchd")
+	systemctl("restart", "varlatchd")
+	deadline := time.Now().Add(time.Minute)
+	for {
+		res, err := http.Get("http://127.0.0.1:8686/readyz")
+		if err == nil {
+			res.Body.Close()
+			if res.StatusCode == http.StatusOK {
+				return
+			}
+			err = errors.New(res.Status)
+		}
+		if time.Now().After(deadline) {
+			check(fmt.Errorf("varlatchd is not ready: %w", err))
+		}
+		time.Sleep(time.Second)
 	}
 }
 
