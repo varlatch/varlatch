@@ -118,6 +118,63 @@ sudo varlatchd admin custody status
 To replace the Root KEK in place without downtime, see
 [Rotating the Root KEK](../operations/key-rotation.md).
 
+### Encrypting the keys with the TPM
+
+On a server with a TPM 2.0 chip, systemd can keep both keys as encrypted
+credentials instead of plain files. systemd decrypts them in memory each time
+it starts `varlatchd`.
+
+| | Plain files | Encrypted with the TPM |
+| --- | --- | --- |
+| A stolen disk, disk image or volume snapshot | opens everything | opens no stored value and no archive |
+| A copy of `/etc/varlatch` alone | holds both keys | holds no usable key |
+| **Root on the running server** | **reads both keys** | **reads both keys** |
+| The whole running machine stolen, or a snapshot that includes a virtual TPM | opens everything | can still start and decrypt them |
+
+**It does not protect against root on the running server.** Root can ask the
+TPM to decrypt the keys, or read them from memory. A stolen disk also still
+shows what the database keeps in plain text, such as names, email addresses and
+the audit log.
+
+The encrypted files open on this machine only. If its mainboard or TPM is
+replaced, or the TPM is cleared, your off-host copies are the only way to your
+data. Check them first with `kek verify --file`, as above. The command refuses
+until an attestation is recorded for both keys. Then:
+
+```sh
+sudo systemd-creds has-tpm2          # the first line must say "yes"
+sudo varlatchd admin kek protect --tpm
+```
+
+It encrypts both keys and checks that they open again, restarts `varlatchd` on
+them, and only then removes the plain files. If `varlatchd` does not start with
+the encrypted keys, it goes back to the plain files. If the command is
+interrupted, run it again: it continues where it stopped.
+
+Removing a file does not erase it from the disk, or from snapshots and backups
+of the server made earlier. [Rotate the Root KEK](../operations/key-rotation.md)
+afterwards, so that the current one was never there as plain text. No command
+replaces the backup key yet: keep treating older disk copies as if they open
+every archive.
+
+Options:
+
+- `--tpm --host-key` also binds the keys to systemd's host key, a file in
+  `/var/lib/systemd`. Opening them then takes this TPM and this disk.
+- `--host-key` alone is for a server without a TPM. The host key is on the same
+  disk, so a copy of the whole disk still opens both keys. It only helps against
+  a copy of `/etc/varlatch` alone.
+- `--tpm2-pcrs <list>` also binds the keys to the state the machine started in,
+  for example `7` for the Secure Boot settings and certificates. A change to
+  that state then makes the keys unreadable, and `varlatchd` does not start
+  until you put them back from your off-host copies. For PCR 7 that can be a
+  firmware update, a Secure Boot change or an update of its certificate lists.
+  Leave it out unless you need it. Debian 12's systemd (252) opens a TPM
+  credential only when it is bound to a PCR, so there it is required.
+
+To move to another server, or when the keys no longer open, see
+[Putting a key back on a protected installation](../operations/key-rotation.md#putting-a-key-back-on-a-protected-installation).
+
 ### A passphrase-protected copy
 
 `kek export` wraps the Root KEK with a passphrase so the resulting file is safe

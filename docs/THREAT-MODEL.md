@@ -76,9 +76,10 @@ replay or a suite named here does not exist.
 
 | Claim | Status | Verified by |
 |---|---|---|
-| A stolen database, backup or disk gives no stored value unless the stolen material includes the Root KEK (a host's disk does when it holds the Root KEK's file): in the database every value is ciphertext under its version's DEK, wrapped by its organization's KEK, wrapped by the Root KEK, and the unwrapped Root KEK is never stored in any database. An archive is also sealed as a whole under the Backup Encryption Key. This covers values and wrapped keys only: the database keeps names, Contracts, grants, identities, the audit log and other metadata in plaintext, so a stolen database shows them, as does an archive with its Backup Encryption Key | **SHIPPED GUARANTEE** | `lib/envelope.TestTypeScriptFixtures`, `lib/envelope.TestSealOpen`, `lib/envelope.TestWrongKeyOrContext`; `lib/backup.TestSealOpen`; the KEK is a file only: `server/daemon.TestServeRefusesAKeyInItsEnvironment`, `lib/keyenv.TestRefusal` |
+| A stolen database, backup or disk gives no stored value unless the stolen material includes the Root KEK (a host's disk does when it holds the Root KEK's file, or a copy encrypted with that disk's host key alone): in the database every value is ciphertext under its version's DEK, wrapped by its organization's KEK, wrapped by the Root KEK, and the unwrapped Root KEK is never stored in any database. An archive is also sealed as a whole under the Backup Encryption Key. This covers values and wrapped keys only: the database keeps names, Contracts, grants, identities, the audit log and other metadata in plaintext, so a stolen database shows them, as does an archive with its Backup Encryption Key | **SHIPPED GUARANTEE** | `lib/envelope.TestTypeScriptFixtures`, `lib/envelope.TestSealOpen`, `lib/envelope.TestWrongKeyOrContext`; `lib/backup.TestSealOpen`; the KEK is a file only: `server/daemon.TestServeRefusesAKeyInItsEnvironment`, `lib/keyenv.TestRefusal` |
 | Ciphertext cannot be transplanted across org/secret/version rows or reused across purposes (AAD binding + purpose discriminators) | **SHIPPED GUARANTEE** | `lib/envelope.TestWrongKeyOrContext`, `lib/envelope.TestTamperedAndMalformed` |
 | A wrong KEK is refused at startup and by `/readyz` (canary verification), and `admin kek verify` proves a key file without exposing key material: the configured live key, or with `--file` the copy it names, which alone proves the copy | **SHIPPED GUARANTEE** | `server/daemon.TestWrongRootKEK`, `server/daemon.TestCanaryStored`, `server/daemon.TestKeyCustodyCommands`, `server/httpserver.TestHealthReadyMeta` |
+| On a systemd host whose keys the operator encrypted with its TPM (`admin kek protect --tpm`), no key file on the disk holds the Root KEK or the Backup Encryption Key in plain text: systemd decrypts them in memory when it starts `varlatchd`. The conversion removes a plain file only once its credential opens to the same key and `varlatchd`, when it was running, has started on it; an interrupted one can be completed; and it refuses without a recorded off-host copy of both keys. What a file removed then, or an older snapshot, left behind is not erased. It gives no protection against root on the running host (section 5), nor against someone who has the TPM as well as the disk | **SHIPPED GUARANTEE** | `server/daemon.TestKekProtect`, `server/daemon.TestKekProtectCrashes`, `server/daemon.TestKekProtectRefusals`, `server/daemon.TestKekProtectRollsBack`, `server/daemon.TestProtectedRotation`, `server/daemon.TestProtectedFinishCrashes`; `go/install/swtpm/test.sh` (a VM with a software TPM and systemd) |
 | Rotating the Root KEK replaces the installation Root KEK online (rewrapping every Organization KEK, JWT signing key, and draining audit-export credential under version N+1), where paste-back verifies escrow in interactive runs (non-interactive `--out` and container `--confirm-escrow` do not verify the operator's off-host copy), gates removal of the old key on a verified backup delivered to the configured destination under the new key, is crash-safe and abortable before the switch, and ensures the retired key opens no row of database copies taken after the switch; it provides no protection against root on the running host (section 5), and a disk or database copy taken before the switch together with the old Root KEK opens everything as of that copy including Organization KEKs (values exposed at that point must be rotated at their providers; Organization KEK rotation is not yet shipped) | **SHIPPED GUARANTEE** | `lib/envelope.TestKeyRingSingleAndMultiVersion`, `server/kek.TestLoadStatesAndErrors`, `server/kek.TestRelabel`, `server/kek.TestRotationFullLifecycleAndPostFinishIsolation`, `server/kek.TestRotationVerifyFailureStaysInVerifyingAndCanAbort`, `server/kek.TestRotationAbortStates`, `server/kek.TestRotationKeyRingUpdatesAtomicallyWithinStateTx`, `server/kek.TestRotationConcurrencyOrgCreationAndHMAC`, `server/orgs.TestCreateOrganizationRootKEKVersionByState`, `server/backups.TestBackupAndRestoreAcrossRootKEKRotation`, `server/daemon.TestKekRotateCLIAndSystemdDropIn`, `server/daemon.TestKekRotateImageFlow`, `server/daemon.TestKekPromote`, `server/daemon.TestKekRotateRestartTable`, `server/daemon.TestKekRotateBeginRefusesNonTTYWithoutPrintingKey`, `server/daemon.TestKekRotateBeginPasteBack`, `server/daemon.TestKekRotateFinishAndAbortStepOrderingAndFaultInjection`, `server/daemon.TestSchema9To10UpgradeAndRelabelWindow`, `server/daemon.TestUpgradeSchemaMigrateGuardsDuringOpenRotation`, `server/daemon.TestCustodyCommandsAcrossRootKEKVersions`, `server/daemon.TestSameFilePathAndCustodyRefusalThroughSymlinks`, `server/doctor.TestDoctorKEKRotationChecksAndArchivesByVersion`, `cmd/varlatch/internal/upgrade.TestInspectKeyRotationGuards`, `cmd/varlatch/internal/upgrade.TestPlanRollbackKeyRotationGuardsAndWarning` |
 | Authorization is default-deny; Grants union additively; the fixed Member bundle denies production value access; Requirements restrict and never grant; admins do not bypass Requirements | **SHIPPED GUARANTEE** | `server/authz.TestEvaluateVectors`, `server/authz.TestDecideVectors`, `server/authz.TestLoadVectors` (the TypeScript evaluator's own results) |
 | Org scope derives from authenticated identity + memberships; outsiders get not-found-equivalent responses; machine identities act only inside their own org | **SHIPPED GUARANTEE** | `server/daemon.TestScopedRoutesCheckTheOrganizationFirst`, `server/authz.TestRequireVisible`; replays `core` and `access` (outsiders, other Organizations' machines) |
@@ -216,7 +217,8 @@ idempotency bodies as HMACs keyed by the Root KEK.
   ([Upgrading](operations/upgrade.md#what-is-kept)). All are 0600
   in the 0700 data directory.
 - In `/etc/varlatch`: **the Root KEK and the backup key** (`root-kek`,
-  `backup-key`: root, 0600), the configuration (no secrets), setup's
+  `backup-key`: root, 0600; `root-kek.cred` and `backup-key.cred` once the
+  operator encrypted them), the configuration (no secrets), setup's
   journal (no key), the destinations file, the **bucket key**
   (`writeCredentialsFile`, root and the service's group, 0640), and, until
   the node has joined, the **tailnet auth key**. When setup creates the
@@ -228,7 +230,7 @@ idempotency bodies as HMACs keyed by the Root KEK.
 
 **What a copy gives:**
 
-- **A whole disk of a systemd host**, with the keys where setup puts them:
+- **A whole disk of a systemd host**, with the keys as plain files:
   everything the installation holds. The Root KEK opens every envelope;
   the backup key opens every local archive and upgrade snapshot; the tsnet
   keys and the ACME key let the copy pose as the node and as the public
@@ -239,6 +241,12 @@ idempotency bodies as HMACs keyed by the Root KEK.
   The hashes do not give a sign-in. Keeping the two keys off that disk
   (another volume, or a host that hands them in at start) is the
   operator's choice; Varlatch does not do it.
+- **A whole disk of a systemd host with the keys encrypted with its TPM:**
+  what the data directory alone gives (below), and the bucket key. The two
+  keys open only with that TPM, so Values and archives stay closed. A disk
+  image that comes with the virtual machine's TPM state gives everything, as
+  does an image from before the conversion. With `--host-key` alone, the key
+  that opens them is on the same disk: it gives everything.
 - **The data directory alone** (the keys elsewhere): no Value and no
   envelope's content, but all the plaintext metadata above, any plain
   database copy that is there, the tailnet node's keys and the public
