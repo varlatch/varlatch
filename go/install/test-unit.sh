@@ -135,6 +135,14 @@ show_logs() {
   systemctl status "$UNIT" --no-pager || true
   journalctl -u "$UNIT" --no-pager -o cat || true
 }
+# The probe binds port 443. Name whatever holds it, before and after the
+# run: "address already in use" alone does not say. This only reports; the
+# probe's check decides.
+show_port_443() {
+  holders=$(ss -Htanp 'sport = :443' 2>&1) || true
+  [ -z "$holders" ] || printf 'port 443 %s:\n%s\n' "$1" "$holders"
+}
+show_port_443 "before the probe"
 systemctl start "$UNIT" || { show_logs; exit 1; }
 i=0
 while state=$(systemctl show -p ActiveState --value "$UNIT") && [ "$state" != inactive ] && [ "$state" != failed ]; do
@@ -146,4 +154,5 @@ journalctl -u "$UNIT" --no-pager -o cat
 result=$(systemctl show -p Result --value "$UNIT")
 status=$(systemctl show -p ExecMainStatus --value "$UNIT")
 echo "result=$result status=$status"
+[ "$result" = success ] || show_port_443 "after the probe failed"
 [ "$result" = success ] && [ "$status" = 0 ]
