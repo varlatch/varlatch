@@ -221,7 +221,7 @@ func TestSetupOffersTheTPM(t *testing.T) {
 				t.Errorf("asked: %v, want %v", got, c.asked)
 			}
 			lines := strings.Join(said.lines, "\n")
-			if c.asked && (!ask.defaultYes || !strings.Contains(lines, "It does not protect against root on this server")) {
+			if c.asked && (ask.defaultYes || !strings.Contains(lines, "It does not protect against root on this server")) {
 				t.Errorf("default yes: %v, said %q", ask.defaultYes, lines)
 			}
 			if c.sealErr != nil && !strings.Contains(lines, "cannot reopen it") {

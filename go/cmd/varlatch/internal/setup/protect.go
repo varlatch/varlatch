@@ -105,10 +105,13 @@ func (r *run) keyProtection(ctx context.Context) error {
 		return r.o.Say("This server has a TPM, which can encrypt the two keys on its disk: give --key-protection tpm2 for that, or run `sudo varlatchd admin kek protect --tpm` once setup is done.")
 	}
 	if err := r.o.Say("This server has a TPM. Encrypted with it, the two keys open on this machine only, so a stolen disk does not open your data.\n" +
-		"It does not protect against root on this server. If the machine or its TPM is replaced, you need your own copies of the keys."); err != nil {
+		"It does not protect against root on this server. If the machine or its TPM is replaced, you need your own copies of the keys.\n" +
+		"This is new, and so far tested with a software TPM only: if you say yes, restart the server once when setup is done, and check that varlatchd starts."); err != nil {
 		return err
 	}
-	yes, err := r.o.Ask.Confirm("Protect the keys with this machine's TPM?", true)
+	// Default no until it has run on real TPM hardware (ADR-0066): a chip that
+	// fails later stops varlatchd at a restart.
+	yes, err := r.o.Ask.Confirm("Protect the keys with this machine's TPM?", false)
 	if err != nil {
 		return err
 	}
