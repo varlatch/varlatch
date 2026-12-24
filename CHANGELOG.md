@@ -17,8 +17,12 @@ to 21, and going back to 0.65.0 stays possible.
 
 - No configuration changes. An installation in managed mode can upgrade from
   the Release tab or with `varlatch upgrade --remote`.
+- After you update the CLI, run `varlatch agents install` again in projects that
+  use the Varlatch skill. It now covers integrations, and until then
+  `varlatch agents install --check` reports that the skill differs.
 - If an organization enforces `admin-step-up`, automation that creates
-  integrations in it stops. See Changed below.
+  integrations in it, or moves one to another destination, stops. See Changed
+  below.
 - Encrypting the server's keys with a TPM is new, off unless you choose it, and
   so far tested with a software TPM only. If you turn it on, go back to plain
   key files before you roll back to 0.65.0.
