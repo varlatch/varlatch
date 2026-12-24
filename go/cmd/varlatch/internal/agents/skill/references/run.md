@@ -18,6 +18,15 @@ varlatch --assisted run --strict -- node server.js
 - Assisted mode masks the Secrets it delivered, and inherited values under
   names it knows as Secrets, in the command's output: you see
   `[REDACTED:NAME]`.
+- Only what the command prints through `run` is masked. A file written from
+  inside the run (`run -- sh -c '<command> > out.txt'`, or an app's own log
+  file) holds the real values: never create one, and never read one. To keep
+  the output, redirect the run itself, which stays masked:
+
+  ```sh
+  varlatch --assisted run -- <command> > out.txt 2>&1
+  ```
+
 - `--strict` checks the configuration against the active Contract first and
   starts nothing on a violation (exit 78, naming the items).
 - `--omit <NAME>` (repeatable) leaves an item out of the run: the command
