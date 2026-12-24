@@ -61,6 +61,23 @@ func NewOutputRedaction(entries []SecretEntry, mode RedactionMode) *OutputRedact
 // Notices are what the run says on stderr before the child starts: item
 // names only.
 func (r *OutputRedaction) Notices() []string {
+	notices := r.unmasked()
+	var short []string
+	for _, e := range r.entries {
+		if PaddedShort(e.Value) {
+			short = append(short, e.Item)
+		}
+	}
+	if len(short) == 0 {
+		return notices
+	}
+	slices.Sort(short)
+	return append(notices, "varlatch: stored with padding, so masked only as a whole: "+strings.Join(slices.Compact(short), ", ")+
+		". The short value after the first \":\" is not masked if the command prints it alone.")
+}
+
+// unmasked says which values pass through unchanged.
+func (r *OutputRedaction) unmasked() []string {
 	if r.mode == ModeAssisted {
 		// Silent when there is nothing to mask: assisted mode is every run's default.
 		if len(r.Skipped) == 0 {

@@ -31,7 +31,7 @@ var (
 // hostUsage is TypeScriptUsage with every entry of a Compose installation's
 // host commands taken out, and a Go installation's own in their place:
 // `adopt`, which a Go installation has no use for, goes; `migrate`,
-// `tailnet repin`, `browser` and `session` (after `logout`) and
+// `tailnet repin`, `values --pad`, `browser` and `session` (after `logout`) and
 // `integrations` (after `sync`), which only the Go CLI has, come.
 func hostUsage(text string) string {
 	instead := map[string][]string{
@@ -53,6 +53,8 @@ func hostUsage(text string) string {
 		switch command {
 		case "tailnet":
 			out = append(out, tailnetRepinEntry)
+		case "values":
+			out = append(out, valuesPadEntry)
 		case "sync":
 			out = append(out, strings.TrimPrefix(integrationsUsage, "Usage:\n"))
 		case "logout":
@@ -107,6 +109,17 @@ var tailnetRepinEntry = "  " + strings.TrimPrefix(repinUsage, "Usage: ") + `
                (on the installation's host: pins the server to the tailnet its node is on now, after a change it
                 refused: a renamed tailnet, or --adopt when the pin is missing. Without --yes it shows what it would
                 pin and, on a terminal and without --json, asks)`
+
+// valuesPadEntry is `--pad`'s entry, which only the Go CLI has.
+const valuesPadEntry = `  varlatch values <set|rotate> <ITEM> --pad [--stdin|--from-file <path>] [--replace <ITEM>] [-e <env>]
+               (a Secret shorter than 8 bytes, stored behind random letters so output masking covers it: what reads it
+                takes everything after the first ":"; prompts without showing the value)`
+
+// ValuesHelp is `values`'s help: the TypeScript text and --pad's entry.
+func ValuesHelp() string {
+	help, _ := CommandHelp("values")
+	return help + "\n" + valuesPadEntry
+}
 
 // TailnetHelp is `tailnet`'s help: the TypeScript text and repin's entry.
 func TailnetHelp() string {
@@ -163,6 +176,8 @@ func commandHelp(command string) (string, bool) {
 		return setupUsage, true
 	case "tailnet":
 		return TailnetHelp(), true
+	case "values":
+		return ValuesHelp(), true
 	case "invite":
 		return InviteHelp, true
 	case "member":

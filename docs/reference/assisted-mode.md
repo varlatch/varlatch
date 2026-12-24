@@ -86,6 +86,8 @@ varlatch --assisted <command> [args...]
     - Only if they approve replacing PIN with a new random value (it overwrites the current one):
         varlatch --assisted values set PIN -e production --replace PIN --generate hex:32
       A credential a provider issued is never generated: the human enters it, in their own terminal: varlatch values set PIN -e production
+    - Only if they approve padding PIN (random letters in front of the same value, so it can be masked) and everything that reads it takes what follows the first ":" of the value: the human runs, in their own terminal, and enters the current value:
+        varlatch values set PIN -e production --pad
     - Only if they approve marking PIN as not secret (a Contract change, for the whole project): varlatch --assisted agents guide contract
     - Showing it unmasked is the human's alone, in their own terminal (assisted mode refuses it; every other Secret stays masked):
         varlatch run -e production --allow-unmasked PIN -- <command>
@@ -379,6 +381,7 @@ varlatch values set API_KEY --generate hex:32          # a new random value, nev
 varlatch values set TLS_KEY --from-file key.pem        # a file's content
 op read op://vault/item/key | varlatch values set API_KEY --stdin
 varlatch values set API_KEY                            # in a terminal: a hidden prompt
+varlatch values set DOOR_CODE --pad                    # a short Secret, padded so it can be masked
 varlatch values rotate API_KEY --stdin --grace 3600 < new-key.txt
 varlatch values set PORTAL_OTP --totp                  # the seed of a one-time code: prompt, --stdin or --from-file
 op read op://vault/varlatch/token | varlatch login --server https://varlatch.example.com --token-stdin
@@ -389,6 +392,9 @@ op read op://vault/varlatch/token | varlatch login --server https://varlatch.exa
   `base64url:<bytes>` (16 to 4096 random bytes), or `alnum:<characters>` (22
   to 4096 letters and digits). The output says which generator was used,
   never the value.
+- **`--pad`** stores a value shorter than 8 bytes with padding; see
+  [Short Secrets](#short-secrets). It takes the value from the prompt,
+  `--stdin` or `--from-file`, never from the command line.
 - **`--stdin` and `--from-file`** remove one trailing line break, which
   `echo` and most editors add. The value must be UTF-8 text without NUL
   bytes, and not empty. `--stdin` refuses a terminal; leave the value out
@@ -410,6 +416,56 @@ op read op://vault/varlatch/token | varlatch login --server https://varlatch.exa
   never become the stored value. A value that begins with `-` goes after
   `--`: `varlatch values set OFFSET -- -1`. `--grace` (rotate only) takes a
   whole number of seconds.
+
+## Short Secrets
+
+A Secret shorter than 8 bytes cannot be masked in output. If you choose the
+value yourself, make it longer. When you cannot (a PIN, a door code, a
+passphrase a provider issued), `--pad` stores it behind random letters:
+
+```
+varlatch values set DOOR_CODE --pad      # prompts for the short value
+```
+
+The command then gets the whole padded value, which is masked like any other
+Secret:
+
+```
+DOOR_CODE=pad_<24 random letters>:<your value>
+```
+
+Your code takes everything after the first `:`. This also accepts a value
+stored without padding, as long as that value has no `:` in it, so you can
+change the code first and store the padded value afterwards:
+
+```js
+const raw = process.env.DOOR_CODE;
+const code = raw.slice(raw.indexOf(":") + 1);
+```
+
+```python
+code = os.environ["DOOR_CODE"].split(":", 1)[-1]
+```
+
+```sh
+code=${DOOR_CODE#*:}
+```
+
+What to know before you use it:
+
+- **Only the whole padded value is masked.** That covers a printed
+  environment or a logged configuration. The short value alone is not masked
+  if your code prints it, and a run that masks output says so on stderr.
+  `varlatch scan` finds the whole padded value too, not the short one.
+- **It does not make the value harder to guess.** Limit the number of
+  attempts wherever the code is checked.
+- **Everything that reads the item gets the padding,** including platforms
+  an integration pushes it to, and the destination of an agent-safe run,
+  where the Broker sends the stored value as it is. Do not pad a value that
+  goes to software you cannot change.
+- The item's type in the Contract must be `string`, since a padded number is
+  no longer a number. `--pad` refuses any other type, and an item the
+  Contract marks as not secret (status 78, nothing stored).
 
 ## Limits
 

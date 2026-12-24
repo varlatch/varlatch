@@ -13,6 +13,7 @@ from the command line, and replacing or deleting needs the human's explicit
 - `values-set-arg-human` a person stores a value given on the command line.
 - `values-set-arg-refused` assisted mode refuses a Secret's value on the command line (exit 64).
 - `values-generate` store a generated random value without showing it (`--generate hex:32`).
+- `values-pad` store a value under 8 bytes with padding (`--pad`); an assisted run then starts and masks it whole.
 - `values-list` list names, sensitivity, source and rotation state (`--json`).
 - `values-replace-guard` assisted mode refuses to overwrite without `--replace <ITEM>` (exit 78).
 - `values-rotate` rotate with a grace period; `rotating: true`; new value delivered.
@@ -46,6 +47,10 @@ Preconditions:
   Exit 0; `LOG_LEVEL set (version ver_…).`
 - **Generate.** Run `$V exec generate 'varlatch values set API_KEY --generate hex:32'`.
   Exit 0; stdout says `to a generated value (hex, 32 random bytes; not shown)`.
+- **Pad a short value.** Run `$V exec pad 'printf %s 48z1 | varlatch values set DOOR_CODE --pad --stdin'`, then
+  `$V exec pad-run 'varlatch run --omit LOG_LEVEL -- sh -c '\''echo "$DOOR_CODE"; printf %s "${DOOR_CODE#*:}" | sha256sum'\'''`.
+  Exit 0; stdout `[REDACTED:DOOR_CODE]` and the hash of `48z1`; stderr says it is masked only as a whole.
+  `$V exec pad-delete 'varlatch values delete DOOR_CODE --confirm DOOR_CODE'` cleans up.
 - **List.** Run `$V exec list 'varlatch values list --json'`. Exit 0;
   `items` has `API_KEY`, `DATABASE_URL`, `LOG_LEVEL`, each `"sensitive": true,
   "source": "self", "rotating": false`; no value appears anywhere.

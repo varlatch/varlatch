@@ -5,6 +5,19 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Added
+
+- **Secrets that are too short to mask can be stored with padding.**
+  `varlatch values set <ITEM> --pad` puts random letters in front of a value
+  shorter than 8 bytes, such as a PIN or a door code, so output masking covers
+  it and assisted runs no longer stop on it. Your code takes everything after
+  the first `:`. The short value is still not masked if your code prints it
+  alone, and the run says so. See
+  [Short Secrets](docs/reference/assisted-mode.md#short-secrets). Run
+  `varlatch agents install` again to update the Varlatch skill in your projects.
+
 ## 0.66.0 (2026-12-24)
 
 Setting up is easier: the installer signs you in, and `varlatch setup` can
