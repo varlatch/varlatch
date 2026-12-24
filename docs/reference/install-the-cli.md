@@ -63,11 +63,11 @@ The commands above install the latest release. To install the one your server ru
 script with `--version`:
 
 ```sh
-sh install.sh --version 0.65.0
+sh install.sh --version 0.66.0
 ```
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 --version 0.65.0
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 --version 0.66.0
 ```
 
 ## From your installation
@@ -116,7 +116,7 @@ file, download the binary, `SHA256SUMS`, and `SHA256SUMS.sigstore.json`
 directly. Example for Linux amd64:
 
 ```sh
-V=0.65.0
+V=0.66.0
 B=https://github.com/varlatch/varlatch/releases/download/v$V
 curl -fLO "$B/varlatch-$V-linux-amd64"
 curl -fLO "$B/SHA256SUMS"
