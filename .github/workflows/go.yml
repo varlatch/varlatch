@@ -265,6 +265,7 @@ jobs:
             scripts/redact-tokens.mjs
           SWTPM_PATTERNS: |
             go/install/swtpm/*
+            go/install/varlatchd.service
             go/lib/keyprotect/*
             go/lib/preread/*
             go/server/config/*

@@ -55,6 +55,7 @@ func main() {
 		check(fmt.Errorf("systemd-creds has-tpm2 did not report full support"))
 	}
 	check(os.Mkdir("/etc/varlatch", 0o700))
+	check(os.WriteFile("/etc/varlatch/varlatchd.conf", []byte("public_url = http://localhost:8686\n"), 0o600))
 	check(os.Mkdir(filepath.Dir(keyprotect.DropInPath), 0o755))
 	check(os.WriteFile("/etc/systemd/system/varlatchd.service", []byte(unit), 0o644))
 	for _, p := range []keyprotect.Policy{
@@ -83,6 +84,7 @@ func main() {
 	}
 	hostCommands()
 	rotation()
+	conversion()
 	checkUnavailable()
 	fmt.Println("SWTPM PASS")
 }
@@ -95,7 +97,6 @@ func admin(args ...string) {
 }
 
 func hostCommands() {
-	check(os.WriteFile("/etc/varlatch/varlatchd.conf", []byte("public_url = http://localhost:8686\n"), 0o600))
 	check(os.Mkdir("/var/lib/varlatch", 0o700))
 	check(os.Chown("/var/lib/varlatch", 65534, 65534))
 	admin("bootstrap", "--cli-credential")
@@ -117,10 +118,12 @@ func hostCommands() {
 	}
 }
 
-func systemctl(args ...string) {
-	out, err := exec.Command("systemctl", args...).CombinedOutput()
+func systemctl(args ...string) { run("systemctl", args...) }
+
+func run(name string, args ...string) {
+	out, err := exec.Command(name, args...).CombinedOutput()
 	if err != nil {
-		check(fmt.Errorf("systemctl %s: %w: %s", strings.Join(args, " "), err, out))
+		check(fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, out))
 	}
 }
 
@@ -208,6 +211,45 @@ func finished(key []byte) {
 	}
 	systemctl("is-active", "varlatchd")
 	admin("kek", "verify")
+}
+
+// An installation as `varlatch setup` leaves it, with plain key files and the
+// shipped unit, converted by `admin kek protect --tpm`.
+func conversion() {
+	keys := map[string][]byte{}
+	for _, name := range []string{"root-kek", "backup-key"} {
+		path := "/etc/varlatch/" + name
+		sealed, err := os.ReadFile(path + ".cred")
+		check(err)
+		keys[name], err = keyprotect.Decrypt(context.Background(), name, sealed)
+		check(err)
+		check(os.WriteFile(path, keys[name], 0o600))
+		check(os.Remove(path + ".cred"))
+	}
+	check(os.Remove(keyprotect.DropInPath))
+	shipped, err := os.ReadFile("/usr/local/share/varlatchd.service")
+	check(err)
+	check(os.WriteFile("/etc/systemd/system/varlatchd.service", shipped, 0o644))
+	run("useradd", "--system", "--user-group", "varlatch")
+	run("chown", "-R", "varlatch:varlatch", "/var/lib/varlatch")
+	run("chown", "root:varlatch", "/etc/varlatch/varlatchd.conf")
+	systemctl("daemon-reload")
+	systemctl("start", "varlatchd")
+
+	refused("no off-host copy of backup-key is recorded", "kek", "protect", "--tpm")
+	admin("custody", "attest", "--key", "backup-key", "--method", "copy")
+	admin("kek", "protect", "--tpm")
+	for name, key := range keys {
+		noPlainKey(key)
+		if _, err := os.Lstat("/etc/varlatch/" + name); !os.IsNotExist(err) {
+			check(fmt.Errorf("the plain %s is still there", name))
+		}
+	}
+	finished(keys["root-kek"])
+	admin("kek", "protect", "--tpm") // nothing left to do
+	systemctl("restart", "varlatchd")
+	finished(keys["root-kek"])
+	systemctl("stop", "varlatchd")
 }
 
 // Simulate an unusable credential with a valid plaintext leftover. The
