@@ -15,8 +15,8 @@ fixes.
 - **`varlatchd admin kek protect --tpm` encrypts the server's keys.** On a
   systemd server with a TPM 2.0 chip, it turns the Root KEK and the backup key
   into credentials that only that machine can open, and removes the plain
-  files. A stolen disk then opens no stored value. It does not protect against
-  root on the running server. Off-host copies of both keys must be recorded
+  files. A disk stolen later then opens no stored value. It does not protect
+  against root on the running server. Off-host copies of both keys must be recorded
   first. See [Encrypting the keys with the TPM](docs/self-hosting/operate.md#encrypting-the-keys-with-the-tpm).
 - **Root KEK rotation works when the server keys are encrypted systemd
   credentials.** The new key is encrypted in memory with the installation's own

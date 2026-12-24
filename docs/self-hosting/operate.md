@@ -126,7 +126,7 @@ it starts `varlatchd`.
 
 | | Plain files | Encrypted with the TPM |
 | --- | --- | --- |
-| A stolen disk, disk image or volume snapshot | opens everything | opens no stored value and no archive |
+| A stolen disk, disk image or volume snapshot | opens everything | opens no stored value and no archive, with the exceptions below |
 | A copy of `/etc/varlatch` alone | holds both keys | holds no usable key |
 | **Root on the running server** | **reads both keys** | **reads both keys** |
 | The whole running machine stolen, or a snapshot that includes a virtual TPM | opens everything | can still start and decrypt them |
@@ -146,16 +146,28 @@ sudo systemd-creds has-tpm2          # the first line must say "yes"
 sudo varlatchd admin kek protect --tpm
 ```
 
-It encrypts both keys and checks that they open again, restarts `varlatchd` on
-them, and only then removes the plain files. If `varlatchd` does not start with
-the encrypted keys, it goes back to the plain files. If the command is
-interrupted, run it again: it continues where it stopped.
+`varlatchd` must be running. The command encrypts both keys and checks that
+they open again, restarts `varlatchd` on them, and only then removes the plain
+files. If `varlatchd` does not start with the encrypted keys, it goes back to
+the plain files. If the command is interrupted, run it again with the same
+options: it continues where it stopped.
 
-Removing a file does not erase it from the disk, or from snapshots and backups
-of the server made earlier. [Rotate the Root KEK](../operations/key-rotation.md)
-afterwards, so that the current one was never there as plain text. No command
-replaces the backup key yet: keep treating older disk copies as if they open
-every archive.
+What can still hold a plain key on the disk:
+
+- **What was there before.** Removing a file does not erase it from the disk, or
+  from snapshots and backups of the server made earlier.
+  [Rotate the Root KEK](../operations/key-rotation.md) afterwards, so that the
+  current one was never there as plain text. No command replaces the backup key
+  yet: keep treating older disk copies as if they open every archive.
+- **Copies you made yourself**, such as a `root-kek.bak`. The command removes
+  only `root-kek` and `backup-key`.
+- **Swap and hibernation.** `varlatchd` holds the keys in memory while it runs.
+  Turn swap off or encrypt it, and do not hibernate the server.
+
+The unit loads the encrypted keys through
+`/etc/systemd/system/varlatchd.service.d/key-protection.conf`. If that file is
+lost (`systemctl revert varlatchd` removes it), run the command again with the
+same options to put it back.
 
 Options:
 
