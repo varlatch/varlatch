@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/varlatch/varlatch/go/lib/diskprobe"
+	"github.com/varlatch/varlatch/go/lib/keyprotect"
 )
 
 // errNotLinux: a Go installation is set up on a Linux host with systemd.
@@ -39,7 +40,12 @@ func (SystemHost) Admin(context.Context, ...string) ([]byte, error) { return nil
 func (SystemHost) AdminIO(context.Context, []byte, ...string) ([]byte, error) {
 	return nil, errNotLinux
 }
-func (SystemHost) DeleteUser(string) error { return errNotLinux }
+func (SystemHost) HasTPM(context.Context) bool { return false }
+func (SystemHost) Seal(context.Context, keyprotect.Policy, string, []byte) ([]byte, error) {
+	return nil, errNotLinux
+}
+func (SystemHost) Unseal(context.Context, string, []byte) ([]byte, error) { return nil, errNotLinux }
+func (SystemHost) DeleteUser(string) error                                { return errNotLinux }
 func (SystemHost) Probe(context.Context, string) (diskprobe.Result, error) {
 	return diskprobe.Result{}, errNotLinux
 }

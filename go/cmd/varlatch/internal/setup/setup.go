@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/diskprobe"
+	"github.com/varlatch/varlatch/go/lib/keyprotect"
 )
 
 // The installation's paths on the host.
@@ -103,6 +104,12 @@ type Host interface {
 	// child printed, which may hold a one-time link and is never logged;
 	// its error carries what the child said on failure.
 	Admin(ctx context.Context, args ...string) ([]byte, error)
+	// HasTPM is whether systemd can use a TPM on this host. Seal encrypts a
+	// key as the credential called name and checks that it opens again;
+	// Unseal opens one (package keyprotect).
+	HasTPM(ctx context.Context) bool
+	Seal(ctx context.Context, p keyprotect.Policy, name string, key []byte) ([]byte, error)
+	Unseal(ctx context.Context, name string, sealed []byte) ([]byte, error)
 }
 
 // Asker asks the operator (nil without a terminal).
@@ -287,6 +294,9 @@ func Run(ctx context.Context, o Options) error {
 		switch step {
 		case "answers":
 			err = r.answers()
+			if err == nil {
+				err = r.keyProtection(ctx)
+			}
 			if err == nil && r.newBucket {
 				err = r.askBucket(ctx)
 			}
@@ -297,9 +307,9 @@ func Run(ctx context.Context, o Options) error {
 		case "probe":
 			err = r.probe(ctx)
 		case "keys":
-			err = r.keys()
+			err = r.keys(ctx)
 		case "key-copies":
-			err = r.keyCopies()
+			err = r.keyCopies(ctx)
 		case "config":
 			err = r.config()
 		case "restore":
@@ -420,6 +430,11 @@ func (r *run) answers() error {
 	}
 	if was, given := a.TailnetHTTPSPort, r.o.Given.TailnetHTTPSPort; a.Ingress == Tailnet && was != "" && given != "" && given != was {
 		return &UsageError{"setup already answered --tailnet-https-port differently for this host (" + was + ", " + Journal + "); setup does not change an installation: set tailnet_https_port in " + ConfigFile + " and restart varlatchd"}
+	}
+	for _, g := range [][2]string{{r.o.Given.KeyProtection, a.KeyProtection}, {r.o.Given.TPM2PCRs, a.TPM2PCRs}} {
+		if g[0] != "" && g[0] != g[1] && (r.j.Done["keys"] != "" || r.j.Done["answers"] != "" && g[1] != "") {
+			return &UsageError{"setup: --key-protection and --tpm2-pcrs are for the keys setup makes, and this host's were already answered or made (" + Journal + "): plain key files are encrypted with `sudo varlatchd admin kek protect`"}
+		}
 	}
 	if differ := a.Merge(r.o.Given); len(differ) > 0 {
 		return &UsageError{fmt.Sprintf("setup already answered --%s differently for this host (%s); setup does not change an installation: moving it is `varlatch move`", strings.Join(differ, ", --"), Journal)}
@@ -926,27 +941,29 @@ func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
 // keys: the Root KEK and the backup key, made once: a key file setup made
 // is never replaced; one the journal says it made but that is gone stops
 // setup (the copies are the operator's to restore).
-func (r *run) keys() error {
+func (r *run) keys(ctx context.Context) error {
 	if err := r.removeLeftovers(); err != nil {
 		return err
 	}
 	if r.j.Restore != nil {
-		return r.restoreKeys()
+		if err := r.restoreKeys(ctx); err != nil {
+			return err
+		}
+		return r.loadEncrypted()
 	}
 	for _, k := range []struct{ name, path string }{{"the Root KEK", RootKEK}, {"the backup key", BackupKey}} {
-		p := r.path(k.path)
-		_, err := os.Stat(p)
+		at, err := r.keyFile(k.path)
 		switch {
-		case err == nil && r.j.Done["keys"] == "":
+		case at != "" && r.j.Done["keys"] == "":
 			// Not made by a run this journal knows of: said, so that an
 			// operator who did not expect it can stop.
-			if err := r.o.Say("Kept the existing " + strings.TrimPrefix(k.name, "the ") + " at " + k.path + "."); err != nil {
+			if err := r.o.Say("Kept the existing " + strings.TrimPrefix(k.name, "the ") + " at " + at + "."); err != nil {
 				return err
 			}
 			continue
-		case err == nil:
+		case at != "":
 			continue
-		case !errors.Is(err, fs.ErrNotExist):
+		case err != nil:
 			return err
 		case r.j.Done["keys"] != "":
 			return fmt.Errorf("setup: %s (%s) it made is gone; put it back from your copy before running setup again, or the installation's data cannot be read", k.name, k.path)
@@ -962,34 +979,31 @@ func (r *run) keys() error {
 		hex.Encode(text, key)
 		text[len(text)-1] = '\n'
 		clear(key)
-		err = createPrivate(p, text)
+		err = r.createKey(ctx, k.path, text, "Made "+k.name)
 		clear(text)
 		if err != nil {
-			return fmt.Errorf("setup: writing %s: %w", k.path, err)
-		}
-		if err := r.o.Say("Made " + k.name + " in " + k.path + " (root, 0600)."); err != nil {
 			return err
 		}
 	}
-	return nil
+	return r.loadEncrypted()
 }
 
 // keyCopies: interactively, the two keys on the terminal, once; without a
 // terminal, written to the files the operator named, 0600, never over
 // another file.
-func (r *run) keyCopies() error {
+func (r *run) keyCopies(ctx context.Context) error {
 	if r.j.Done["key-copies"] != "" {
 		return nil
 	}
 	if r.j.Restore != nil {
 		return r.o.Say("The keys are the ones you gave: setup shows them nowhere and writes no copy.")
 	}
-	kek, err := os.ReadFile(r.path(RootKEK))
+	kek, err := r.readKey(ctx, RootKEK)
 	if err != nil {
 		return err
 	}
 	defer clear(kek)
-	bek, err := os.ReadFile(r.path(BackupKey))
+	bek, err := r.readKey(ctx, BackupKey)
 	if err != nil {
 		return err
 	}
@@ -1021,7 +1035,11 @@ func (r *run) keyCopies() error {
 func RenderConfig(a Answers) []byte {
 	var b strings.Builder
 	b.WriteString("# varlatchd.conf, written by `varlatch setup` (its answers: " + Journal + ").\n")
-	b.WriteString("# The keys are the unit's credentials (" + RootKEK + ", " + BackupKey + "); none is named here.\n")
+	kek, bek := RootKEK, BackupKey
+	if a.protection() != nil {
+		kek, bek = credPath(kek), credPath(bek)
+	}
+	b.WriteString("# The keys are the unit's credentials (" + kek + ", " + bek + "); none is named here.\n")
 	set := func(name, value string) {
 		if value != "" {
 			b.WriteString(name + " = " + value + "\n")

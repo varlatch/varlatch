@@ -274,6 +274,9 @@ func (r *run) custody(ctx context.Context) error {
 				// The copies were written by an earlier run: the keys
 				// themselves are named.
 				copies = "copies of " + RootKEK + " and " + BackupKey
+				if r.j.Answers.protection() != nil {
+					copies = "the files that --root-kek-out and --backup-key-out named"
+				}
 			}
 			return fmt.Errorf("%w: store the two keys (%s) off this host and delete any copy here, then run setup again with --attest", ErrPending, copies)
 		}

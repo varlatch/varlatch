@@ -14,6 +14,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/setup"
 	"github.com/varlatch/varlatch/go/lib/diskprobe"
+	"github.com/varlatch/varlatch/go/lib/keyprotect"
 )
 
 // G5's seam, in the crashpoint build only (never a release): with
@@ -101,4 +102,13 @@ func (rootedHost) Ready(context.Context, string) error {
 // configuration is checked by CheckConfig), so none runs under a test root.
 func (rootedHost) Admin(context.Context, ...string) ([]byte, error) {
 	return nil, errors.New("no varlatchd admin under a test root")
+}
+
+// No key is encrypted under a test root: never with this host's TPM.
+func (rootedHost) HasTPM(context.Context) bool { return false }
+func (rootedHost) Seal(context.Context, keyprotect.Policy, string, []byte) ([]byte, error) {
+	return nil, errors.New("no credentials under a test root")
+}
+func (rootedHost) Unseal(context.Context, string, []byte) ([]byte, error) {
+	return nil, errors.New("no credentials under a test root")
 }

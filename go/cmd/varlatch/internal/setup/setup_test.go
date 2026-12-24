@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/diskprobe"
+	"github.com/varlatch/varlatch/go/lib/keyprotect"
 	"github.com/varlatch/varlatch/go/lib/tailcontrol"
 )
 
@@ -75,6 +77,10 @@ type fakeHost struct {
 	probeSingleUse   bool
 	// The restored certificate issuance count for the public host.
 	issued int
+	// tpm is whether the host has one; sealErr, when set, answers the
+	// encryption of the key called name ("" for setup's trial).
+	tpm     bool
+	sealErr func(name string) error
 }
 
 func newFakeHost(t *testing.T) *fakeHost {
@@ -108,6 +114,31 @@ func (h *fakeHost) CreateUser(name string) error {
 	h.shells[name] = "/usr/sbin/nologin"
 	return nil
 }
+func (h *fakeHost) HasTPM(context.Context) bool { return h.tpm }
+
+// Seal and Unseal stand in for systemd-creds: the name goes into the file,
+// and the key is not readable in it.
+func (h *fakeHost) Seal(_ context.Context, p keyprotect.Policy, name string, key []byte) ([]byte, error) {
+	if h.sealErr != nil {
+		asked := name
+		if bytes.Contains(key, []byte("not a key")) {
+			asked = ""
+		}
+		if err := h.sealErr(asked); err != nil {
+			return nil, err
+		}
+	}
+	return []byte(p.WithKey + " " + p.PCRs + " " + name + "\n" + base64.StdEncoding.EncodeToString(key)), nil
+}
+
+func (h *fakeHost) Unseal(_ context.Context, name string, sealed []byte) ([]byte, error) {
+	head, body, _ := strings.Cut(string(sealed), "\n")
+	if !strings.HasSuffix(head, " "+name) {
+		return nil, errors.New("not a credential of that name")
+	}
+	return base64.StdEncoding.DecodeString(body)
+}
+
 func (h *fakeHost) DeleteUser(name string) error {
 	delete(h.users, name)
 	delete(h.shells, name)
