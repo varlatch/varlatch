@@ -74,8 +74,8 @@ varlatch --assisted run --strict -- node server.js
   - With their approval to pad it, when its value cannot be changed (a
     PIN, a door code, a provider's short passphrase): Varlatch stores the
     same value behind random letters (`pad_...:<value>`), long enough to
-    mask. First change everything that reads the item to take what follows
-    the first `:`, for example
+    mask. First change all the code that reads the item from its environment
+    to take what follows the first `:`, for example
     `value.slice(value.indexOf(":") + 1)`, which leaves a value without a
     `:` as it is. Then the human runs this (with `--server <url>` when the
     server was overridden) and enters the current value:

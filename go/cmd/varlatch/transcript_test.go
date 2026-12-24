@@ -311,7 +311,7 @@ var differences = map[string]transcript.Difference{
 	// too, just before the Contract remedy.
 	"pad-remedy": func(o *transcript.Outcome, _ transcript.Outcome) {
 		o.Stderr = replacementRemedy.ReplaceAllString(o.Stderr, "${0}"+
-			"  - Only if they approve padding ${1} (random letters in front of the same value, so it can be masked) and everything that reads it takes what follows the first \":\" of the value: the human runs, in their own terminal, and enters the current value:\n"+
+			"  - Only if they approve padding ${1} (random letters in front of the same value, so it can be masked) and all the code that reads it from its environment takes what follows the first \":\" of the value (code that receives it from that code needs no change): the human runs, in their own terminal, and enters the current value:\n"+
 			"      varlatch values set ${1} ${2} --pad\n")
 	},
 	// `varlatch help setup` (and `setup --help`, `setup -h`) prints a Go

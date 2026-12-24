@@ -70,15 +70,17 @@ long as you follow these rules.
      provider issued is the human's to enter instead;
    - padding it, when the value cannot be changed (a PIN, a door code):
      Varlatch stores the same value behind random letters, so it can be
-     masked. Offer it when you can change the code that reads the item from
-     its environment; code which that code then passes the value to gets
-     the original value and needs no change. Never offer it for an item an
+     masked. Offer it only when you can change all the code that reads the
+     item from its environment. Code that your changed code then passes the
+     value to (a vendor's driver, for example) gets the original value and
+     needs no change. Do not offer it when software you cannot change reads
+     the item from its environment itself, and never for an item an
      agent-safe run sends to a destination.
      Give the human this command when you ask, for their own terminal (add
      `--server <url>` when the server was overridden):
      `varlatch values set <NAME> -e <environment> --pad`. They run it only
-     after you changed what reads the item to take what follows the first
-     `:`. That short part is not masked: never print it;
+     after you changed all the code that reads the item from its environment
+     to take what follows the first `:`. That short part is not masked: never print it;
    - marking the item as not secret: a Contract change for the whole
      project, done as `references/contract.md` describes.
 
