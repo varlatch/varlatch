@@ -365,9 +365,9 @@ name, so each key goes into its own file:
 
 | Key | Name | File in `/etc/varlatch` |
 | --- | --- | --- |
-| The active Root KEK version | `root-kek` | `root-kek.cred` |
+| The active Root KEK version, whenever `root-kek.cred` does not open | `root-kek` | `root-kek.cred` |
 | The new version of a rotation that has not switched | `root-kek-next` | `root-kek-next.cred` |
-| The active version after the switch, before `finish` | `root-kek-next` | `root-kek-next.cred` |
+| The active version after the switch, before `finish`, while `root-kek.cred` still opens | `root-kek-next` | `root-kek-next.cred` |
 | The Backup Encryption Key | `backup-key` | `backup-key.cred` |
 
 `sudo varlatchd admin kek rotate status` names the Root KEK file and version to

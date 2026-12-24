@@ -442,6 +442,14 @@ func TestProtectedRecoveryDuringRotation(t *testing.T) {
 			t.Fatalf("next action: %s", st.NextAction)
 		}
 	})
+	// Files swapped by hand: root-kek-next may be the only copy of version 1.
+	t.Run("swapped", func(t *testing.T) {
+		st := kek.Status{ActiveVersion: 1, NextVersion: 1, NextPresent: true, InFlightVersion: 2, InFlightState: "pending", RotationState: "idle", PrimaryFile: "primary", NextFile: "next"}
+		protectedNextAction(&st)
+		if !strings.Contains(st.NextAction, "primary does not hold version 1") {
+			t.Fatalf("next action: %s", st.NextAction)
+		}
+	})
 	t.Run("no_rotation", func(t *testing.T) {
 		h := newProtectedHost(t)
 		h.breaks(t, "root-kek.cred")
@@ -451,6 +459,82 @@ func TestProtectedRecoveryDuringRotation(t *testing.T) {
 		h.put(t, "root-kek.cred", "root-kek", h.k1)
 		h.finished(t, h.k1)
 	})
+}
+
+// After the switch, with an off-host destination that has no archive under the
+// new key yet, finish waits for `backup run`, which needs root-kek to open.
+// Following status gets there, whichever credentials were lost.
+func TestProtectedRecoveryAfterSwitch(t *testing.T) {
+	for _, lost := range []string{"active", "next", "both", "active_and_next_gone"} {
+		t.Run(lost, func(t *testing.T) {
+			h, k2 := switchedProtectedHost(t)
+			h.stop(t)
+			h.cfg.BackupDestinationsFile, h.cfg.BackupDestination = filepath.Join(t.TempDir(), "destinations"), "offsite"
+			file, name := "root-kek.cred", "root-kek"
+			if lost == "next" {
+				file, name = "root-kek-next.cred", "root-kek-next"
+			}
+			h.breaks(t, file)
+			switch lost {
+			case "both":
+				h.breaks(t, "root-kek-next.cred")
+			case "active_and_next_gone":
+				if err := os.Remove(h.cfg.NextRootKEKFile()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if out := h.ok(t, "status"); !strings.Contains(out, filepath.Join(h.etc, file)+" does not hold version 2: put version 2 back there") {
+				t.Fatalf("status: %s", out)
+			}
+			h.put(t, file, name, k2)
+			if lost == "both" {
+				// The next key's file is of no use any more, and the unit
+				// does not start with it.
+				if out := h.ok(t, "status"); !strings.Contains(out, "run `varlatchd admin kek rotate abort` to remove it") {
+					t.Fatalf("status with the active key back: %s", out)
+				}
+				h.ok(t, "abort")
+				h.finished(t, k2)
+				return
+			}
+			if out := h.ok(t, "status"); !strings.Contains(out, "`varlatchd admin kek rotate finish`") {
+				t.Fatalf("status with the active key back: %s", out)
+			}
+			h.refused(t, "run `varlatchd admin backup run` first", "finish")
+			h.offlineBackup(t)
+			h.ok(t, "finish")
+			h.finished(t, k2)
+		})
+	}
+}
+
+// offlineBackup is `admin backup run` with varlatchd stopped, as far as the
+// keys go: it opens the installation, then records a delivered archive.
+func (h *protectedHost) offlineBackup(t *testing.T) {
+	t.Helper()
+	forget, err := prepareProtected(h.cfg, "backup", []string{"run"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer forget()
+	var diag bytes.Buffer
+	env, status := openOffline(h.cfg, "backup run", &diag)
+	if status != ExitOK {
+		t.Fatalf("backup run cannot open the installation: %s", diag.String())
+	}
+	if err := env.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := openReadOnly(h.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	st, err := kek.ReadStatus(t.Context(), conn, h.cfg.RootKEKFile, h.cfg.NextRootKEKFile(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeArchiveRecord(t, h.cfg.DataDir, st.InstallationID, 2, true)
 }
 
 func TestManagedKeyPath(t *testing.T) {

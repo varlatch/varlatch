@@ -151,10 +151,12 @@ func protectedNextAction(st *kek.Status) {
 	}
 	activeLost := st.PrimaryVersion != st.ActiveVersion && st.NextVersion != st.ActiveVersion
 	switch {
-	case activeLost && st.InFlightVersion == 0 && (st.NextPresent || st.DropInPresent):
+	case activeLost && st.PrimaryVersion != 0 && st.InFlightVersion == 0 && (st.NextPresent || st.DropInPresent):
 		// Switched, or an abort that was interrupted: finish installs it.
 		put(st.ActiveVersion, st.NextFile, ", then run `varlatchd admin kek rotate finish`")
-	case activeLost:
+	case activeLost || st.PrimaryVersion == 0:
+		// Neither varlatchd nor `backup run`, which finish may need first,
+		// starts while root-kek does not open, whatever root-kek-next holds.
 		put(st.ActiveVersion, st.PrimaryFile, " (whatever root-kek-next holds, leave it alone), then run `varlatchd admin kek rotate status` again")
 	case st.InFlightVersion != 0 && st.NextVersion != st.InFlightVersion && st.NextVersion != st.ActiveVersion:
 		// Once rewrapping began, going back needs the new key too.
