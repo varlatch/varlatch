@@ -431,8 +431,9 @@ func (r *run) answers() error {
 	if was, given := a.TailnetHTTPSPort, r.o.Given.TailnetHTTPSPort; a.Ingress == Tailnet && was != "" && given != "" && given != was {
 		return &UsageError{"setup already answered --tailnet-https-port differently for this host (" + was + ", " + Journal + "); setup does not change an installation: set tailnet_https_port in " + ConfigFile + " and restart varlatchd"}
 	}
+	// One key may be made already: the other has to be kept the same way.
 	for _, g := range [][2]string{{r.o.Given.KeyProtection, a.KeyProtection}, {r.o.Given.TPM2PCRs, a.TPM2PCRs}} {
-		if g[0] != "" && g[0] != g[1] && (r.j.Done["keys"] != "" || r.j.Done["answers"] != "" && g[1] != "") {
+		if g[0] != "" && g[0] != g[1] && (r.j.Done["keys"] != "" || r.j.Done["answers"] != "" && a.KeyProtection != "") {
 			return &UsageError{"setup: --key-protection and --tpm2-pcrs are for the keys setup makes, and this host's were already answered or made (" + Journal + "): plain key files are encrypted with `sudo varlatchd admin kek protect`"}
 		}
 	}

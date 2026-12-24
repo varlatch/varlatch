@@ -85,13 +85,15 @@ func (r *run) keyProtection(ctx context.Context) error {
 	}
 	p := a.protection()
 	switch {
+	case p != nil && filepath.Ext(there) == ".cred":
+		return &UsageError{fmt.Sprintf("setup: %s is there already, an encrypted key of an earlier installation, which only opens on the machine that made it: move it away if it is not a key you need, then run setup again; nothing was changed", there)}
 	case p != nil && there != "":
 		return &UsageError{fmt.Sprintf("setup: --key-protection encrypts the keys setup makes, and %s is there already: leave the flag out, then encrypt them with `sudo varlatchd admin kek protect` once setup is done; nothing was changed", there)}
 	case p != nil:
 		if err := r.tryProtection(ctx, *p); err != nil {
 			return &UsageError{fmt.Sprintf("setup: --key-protection %s does not work on this host: %v; nothing was changed", p.WithKey, err)}
 		}
-		return nil
+		return r.saveAnswers()
 	case a.KeyProtection == Off || there != "" || !r.h.HasTPM(ctx):
 		return nil
 	}
@@ -114,18 +116,27 @@ func (r *run) keyProtection(ctx context.Context) error {
 	if yes {
 		a.KeyProtection = tpm.WithKey
 	}
-	if r.j.Done["answers"] != "" {
-		return r.saveJournal() // the step is done: nothing else saves it before the keys
+	return r.saveAnswers()
+}
+
+// saveAnswers records a protection answered on a rerun, when the answers step
+// is done and nothing else saves it: the next run must keep the second key as
+// this one keeps the first.
+func (r *run) saveAnswers() error {
+	if r.j.Done["answers"] == "" {
+		return nil
 	}
-	return nil
+	return r.saveJournal()
 }
 
 // keyFile is where the key file path is: its encrypted form, or, with none,
 // the plain one; "" when neither is there.
 func (r *run) keyFile(path string) (string, error) {
 	for _, p := range []string{credPath(path), path} {
-		if is, err := exists(r.path(p)); err != nil || is {
-			return p, err
+		if is, err := exists(r.path(p)); err != nil {
+			return "", err
+		} else if is {
+			return p, nil
 		}
 	}
 	return "", nil
@@ -195,6 +206,12 @@ func (r *run) loadEncrypted() error {
 		case p == nil && at == path && loaded:
 			return fmt.Errorf("setup: %s, left by an earlier installation, has the unit load encrypted keys, and this setup keeps plain ones: remove that file, then run setup again", keyprotect.DropInPath)
 		}
+	}
+	next := credPath(RootKEK + "-next")
+	if is, err := exists(r.path(next)); err != nil {
+		return err
+	} else if is {
+		return fmt.Errorf("setup: %s is the encrypted key of an earlier installation's rotation: move it away if it is not a key you need, then run setup again", next)
 	}
 	if p == nil {
 		return nil

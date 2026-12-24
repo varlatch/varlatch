@@ -96,7 +96,9 @@ It exits `75` twice while waiting for human steps:
    command a third time with `--attest` added.
 
 Without a terminal, setup keeps its own copies of the keys as root-only files.
-Add `--key-protection tpm2` to encrypt them with the server's TPM.
+Add `--key-protection tpm2` to encrypt them with the server's TPM. Then also
+name files under `/run` instead of `/root` for the two key copies, so that they
+stay in memory. They are gone after a restart: copy them off the host first.
 
 On a disk whose 99th-percentile write latency exceeds 10 ms, pass
 `--accept-slow-disk` to continue.

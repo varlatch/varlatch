@@ -144,14 +144,26 @@ func TestSetupEncryptsTheKeysInterrupted(t *testing.T) {
 		}
 		return nil
 	}
+	// First answered on a rerun, when no step before the keys is left to
+	// save the journal.
 	o := options(h, &recorder{}, out)
-	o.Given.KeyProtection = "tpm2"
+	o.StopAfter = "probe"
+	if err := Run(t.Context(), o); !errors.Is(err, ErrStopped) {
+		t.Fatal(err)
+	}
+	o.StopAfter, o.Given.KeyProtection = "", "tpm2"
 	if err := Run(t.Context(), o); err == nil || !strings.Contains(err.Error(), "the TPM is busy") {
 		t.Fatal(err)
 	}
 	first := h.key(t, RootKEK)
 	h.sealErr = nil
-	if err := Run(t.Context(), o); err != nil {
+	// The other key is kept the same way, whatever the next run says.
+	o.Given.TPM2PCRs = "7"
+	var usage *UsageError
+	if err := Run(t.Context(), o); !errors.As(err, &usage) || h.has(BackupKey+".cred") {
+		t.Fatalf("PCRs added once the Root KEK is made: %v", err)
+	}
+	if err := Run(t.Context(), options(h, &recorder{}, out)); err != nil {
 		t.Fatal(err)
 	}
 	if kek, _ := assertProtected(t, h, tpm); kek != first {
@@ -268,6 +280,9 @@ func TestSetupKeyProtectionRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		run(t, h, "tpm2", "", name+" is there already")
+		if strings.HasSuffix(name, ".cred") {
+			run(t, h, "tpm2", "", "only opens on the machine that made it")
+		}
 	}
 }
 
@@ -355,7 +370,7 @@ func TestSetupRerunAfterConversion(t *testing.T) {
 // than setup's, or none.
 func TestSetupFindsALeftoverProtection(t *testing.T) {
 	skipOffUnix(t)
-	for left, want := range map[string]string{keyprotect.DropInPath: "remove that file", RootKEK + ".cred": "encrypted key of an earlier installation"} {
+	for left, want := range map[string]string{keyprotect.DropInPath: "remove that file", RootKEK + ".cred": "encrypted key of an earlier installation", RootKEK + "-next.cred": "an earlier installation's rotation"} {
 		h, out := newFakeHost(t), t.TempDir()
 		if err := os.MkdirAll(filepath.Dir(h.Path(left)), 0o755); err != nil {
 			t.Fatal(err)

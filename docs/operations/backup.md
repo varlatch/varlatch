@@ -562,7 +562,8 @@ Step by step:
    On a server with a TPM, setup offers to encrypt the keys for this machine
    (without a terminal: `--key-protection tpm2`). Encrypted keys of the old
    server (`root-kek.cred`, `backup-key.cred`) do not open here: leave them
-   behind, and give setup your own plain copies.
+   behind, and give setup your own plain copies. To keep those off this server's
+   disk, put them in a directory only root can read under `/run`.
 
 4. **Give the files their owner back:**
 

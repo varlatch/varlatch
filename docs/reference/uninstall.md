@@ -129,8 +129,8 @@ sudo userdel varlatch
 ```
 
 This also removes any drop-in you made for the unit. Outside this machine,
-remove what you set up for it by hand: the DNS record, the node in your tailnet, and the
-backup bucket.
+remove what you set up for it by hand: the DNS record, the node in your
+tailnet, and the backup bucket.
 
 With the container image, remove the container, then the data, keys and
 configuration paths you mounted (`/srv/varlatch` on Coolify).

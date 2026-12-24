@@ -140,9 +140,13 @@ The encrypted files open on this machine only. If its mainboard or TPM is
 replaced, or the TPM is cleared, your off-host copies are the only way to your
 data.
 
-`varlatch setup` offers this when it finds a TPM that works. On a new server the
-keys are then never written to the disk as plain text. The rest of this section
-is for a server that already runs with plain key files.
+`varlatch setup` offers this when it finds a TPM that works. It then never
+writes its own copies of the keys to the disk as plain text. Copies you handle
+as files are plain: those from `--root-kek-out` and `--backup-key-out`, and the
+two you give to `--restore`. Put them in a directory only root can read under
+`/run`, which is in memory: what was once on the disk can be recovered from it,
+or from a snapshot of it. The rest of this section is for a server that already
+runs with plain key files.
 
 Check your off-host copies first with `kek verify --file`, as above. The command
 refuses until an attestation is recorded for both keys. Then:
