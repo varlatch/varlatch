@@ -149,19 +149,27 @@ func rotation() {
 	check(os.WriteFile(next, []byte("unavailable"), 0o600))
 	refused("holds the active Root KEK version 2", "kek", "rotate", "finish", "--confirm-no-offhost-backup")
 	admin("kek", "verify", "--file", "/run/escrow-v2")
-	out, err := exec.Command("systemd-creds", "--name=root-kek-next", "--with-key=tpm2", "--tpm2-pcrs=",
-		"encrypt", "/run/escrow-v2", next+".restore").CombinedOutput()
-	if err != nil {
-		check(fmt.Errorf("systemd-creds encrypt: %w: %s", err, out))
-	}
-	check(os.Chmod(next+".restore", 0o600))
-	check(os.Rename(next+".restore", next))
-
+	putBack("root-kek-next", "/run/escrow-v2")
 	admin("kek", "rotate", "finish", "--confirm-no-offhost-backup")
 	finished(escrow)
 	admin("kek", "rotate", "begin", "--out", "/run/escrow-v3")
+	check(os.WriteFile("/etc/varlatch/root-kek.cred", []byte("unavailable"), 0o600))
+	refused("Put version 2 back", "kek", "rotate", "abort")
+	putBack("root-kek", "/run/escrow-v2")
 	admin("kek", "rotate", "abort")
 	finished(escrow)
+}
+
+// putBack is the documented way to put a key back from escrow.
+func putBack(name, key string) {
+	path := "/etc/varlatch/" + name + ".cred"
+	out, err := exec.Command("systemd-creds", "--name="+name, "--with-key=tpm2", "--tpm2-pcrs=",
+		"encrypt", key, path+".restore").CombinedOutput()
+	if err != nil {
+		check(fmt.Errorf("systemd-creds encrypt: %w: %s", err, out))
+	}
+	check(os.Chmod(path+".restore", 0o600))
+	check(os.Rename(path+".restore", path))
 }
 
 func refused(want string, args ...string) {

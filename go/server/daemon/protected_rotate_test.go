@@ -19,6 +19,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/keyprotect"
 	"github.com/varlatch/varlatch/go/server/config"
+	"github.com/varlatch/varlatch/go/server/kek"
 )
 
 // protectedHost is an installation whose keys are encrypted credentials in
@@ -363,8 +364,8 @@ func TestProtectedUnopenedCredential(t *testing.T) {
 		h.breaks(t, "root-kek-next.cred")
 		before := h.files(t, k2)
 		h.refused(t, reason, "finish", noOffhost)
-		if out := h.ok(t, "status"); !strings.Contains(out, protectedKeyHelp) || strings.Contains(out, "Copy it to") {
-			t.Fatalf("status advises a plain copy: %s", out)
+		if out := h.ok(t, "status"); !strings.Contains(out, protectedKeyHelp) || !strings.Contains(out, h.cfg.NextRootKEKFile()+" does not hold version 2: put version 2 back there") {
+			t.Fatalf("status does not say where the active key goes: %s", out)
 		}
 		if after := h.files(t, k2); after["root-kek-next.cred"] != before["root-kek-next.cred"] || after["root-kek.cred"] != before["root-kek.cred"] {
 			t.Fatal("a refused finish changed the key files")
@@ -390,6 +391,65 @@ func TestProtectedUnopenedCredential(t *testing.T) {
 		if after := h.files(t); after["root-kek.cred"] != before["root-kek.cred"] || after["root-kek-next.cred"] != before["root-kek-next.cred"] {
 			t.Fatal("a refused abort changed the key files")
 		}
+	})
+}
+
+// After a TPM reset with a rotation open, both credentials are lost. status
+// names the version each file needs, one at a time, and following it brings
+// the rotation back.
+func TestProtectedRecoveryDuringRotation(t *testing.T) {
+	for _, end := range []string{"run", "abort"} {
+		t.Run(end, func(t *testing.T) {
+			h := newProtectedHost(t)
+			escrow := filepath.Join(t.TempDir(), "escrow")
+			h.ok(t, "begin", "--out", escrow)
+			k2 := readKeyHex(t, escrow)
+			h.breaks(t, "root-kek.cred")
+
+			// The next key is fine: only the active one must be put back.
+			wantActive := h.cfg.RootKEKFile + " does not hold version 1: put version 1 back there"
+			if out := h.ok(t, "status"); !strings.Contains(out, wantActive) {
+				t.Fatalf("status with the active key lost: %s", out)
+			}
+			h.breaks(t, "root-kek-next.cred")
+			if out := h.ok(t, "status"); !strings.Contains(out, wantActive) {
+				t.Fatalf("status with both keys lost: %s", out)
+			}
+			for _, sub := range []string{"run", "abort"} {
+				h.refused(t, "Put version 1 back", sub)
+			}
+
+			h.put(t, "root-kek.cred", "root-kek", h.k1)
+			if out := h.ok(t, "status"); !strings.Contains(out, h.cfg.NextRootKEKFile()+" does not hold version 2: put version 2 back there") {
+				t.Fatalf("status with the next key lost: %s", out)
+			}
+			if end == "abort" {
+				h.ok(t, "abort")
+				h.finished(t, h.k1)
+				return
+			}
+			h.put(t, "root-kek-next.cred", "root-kek-next", k2)
+			h.ok(t, "run")
+			h.ok(t, "finish", noOffhost)
+			h.finished(t, k2)
+		})
+	}
+	// Once Organizations have moved, an abort needs the new key as well.
+	t.Run("rewrapping", func(t *testing.T) {
+		st := kek.Status{ActiveVersion: 1, PrimaryVersion: 1, InFlightVersion: 2, InFlightState: "pending", RotationState: "rewrapping", NextFile: "next"}
+		protectedNextAction(&st)
+		if !strings.Contains(st.NextAction, "next does not hold version 2") || strings.Contains(st.NextAction, "rotate abort") {
+			t.Fatalf("next action: %s", st.NextAction)
+		}
+	})
+	t.Run("no_rotation", func(t *testing.T) {
+		h := newProtectedHost(t)
+		h.breaks(t, "root-kek.cred")
+		if out := h.ok(t, "status"); !strings.Contains(out, h.cfg.RootKEKFile+" does not hold version 1: put version 1 back there") {
+			t.Fatalf("status: %s", out)
+		}
+		h.put(t, "root-kek.cred", "root-kek", h.k1)
+		h.finished(t, h.k1)
 	})
 }
 

@@ -142,15 +142,38 @@ func managedKeyPath(cfg *config.Config, path string) bool {
 // name, does not work there.
 const protectedKeyHelp = "Its key files are encrypted, so a plain copy does not work: follow \"Putting a key back on a protected installation\" in docs/operations/key-rotation.md"
 
-// protectedNextAction replaces the advice of status where it would have the
-// operator copy or restore a plain key file.
+// protectedNextAction replaces the advice of status where a key has to be put
+// back: it says which version goes into which file, since a credential works
+// only under its own name.
 func protectedNextAction(st *kek.Status) {
-	switch {
-	case st.InFlightState == "pending" && (!st.NextPresent || st.NextWrong):
-		st.NextAction += ". " + protectedKeyHelp
-	case st.PrimaryVersion != st.ActiveVersion && st.NextVersion != st.ActiveVersion:
-		st.NextAction = fmt.Sprintf("neither %s nor %s holds the active version %d: keep every key file listed above, and put version %d back. %s", st.PrimaryFile, st.NextFile, st.ActiveVersion, st.ActiveVersion, protectedKeyHelp)
+	put := func(version int64, file, then string) {
+		st.NextAction = fmt.Sprintf("%s does not hold version %d: put version %d back there%s. %s", file, version, version, then, protectedKeyHelp)
 	}
+	activeLost := st.PrimaryVersion != st.ActiveVersion && st.NextVersion != st.ActiveVersion
+	switch {
+	case activeLost && st.InFlightVersion == 0 && (st.NextPresent || st.DropInPresent):
+		// Switched, or an abort that was interrupted: finish installs it.
+		put(st.ActiveVersion, st.NextFile, ", then run `varlatchd admin kek rotate finish`")
+	case activeLost:
+		put(st.ActiveVersion, st.PrimaryFile, " (whatever root-kek-next holds, leave it alone), then run `varlatchd admin kek rotate status` again")
+	case st.InFlightVersion != 0 && st.NextVersion != st.InFlightVersion && st.NextVersion != st.ActiveVersion:
+		// Once rewrapping began, going back needs the new key too.
+		then := ""
+		if st.RotationState == "idle" && st.InFlightState == "pending" {
+			then = ", or run `varlatchd admin kek rotate abort`"
+		}
+		put(st.InFlightVersion, st.NextFile, then)
+	}
+}
+
+// openRotationNeedsActive refuses to go on with, or abort, a rotation that has
+// not switched while no file holds the active version: varlatchd would not
+// start again.
+func openRotationNeedsActive(cfg *config.Config, st kek.Status) string {
+	if cfg.KeyProtection == nil || st.InFlightVersion == 0 || st.PrimaryVersion == st.ActiveVersion || st.NextVersion == st.ActiveVersion {
+		return ""
+	}
+	return neitherHoldsActive(cfg, st.ActiveVersion)
 }
 
 // warnUnopened names each encrypted key a rotation command could not open.

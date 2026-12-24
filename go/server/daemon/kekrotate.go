@@ -321,7 +321,7 @@ func opensActiveCanary(cfg *config.Config, key []byte) (bool, int64, error) {
 // copy that does), and the refusal names it.
 func neitherHoldsActive(cfg *config.Config, active int64) string {
 	if cfg.KeyProtection != nil {
-		return fmt.Sprintf("neither %s nor %s holds the active Root KEK version %d; nothing was removed. Put version %d back, then run this command again. %s", cfg.RootKEKFile, cfg.NextRootKEKFile(), active, active, protectedKeyHelp)
+		return fmt.Sprintf("neither %s nor %s holds the active Root KEK version %d; nothing was removed. Put version %d back (`varlatchd admin kek rotate status` names the file), then run this command again. %s", cfg.RootKEKFile, cfg.NextRootKEKFile(), active, active, protectedKeyHelp)
 	}
 	msg := fmt.Sprintf("neither %s nor %s holds the active Root KEK version %d; nothing was removed. Restore version %d from your escrow into %s (see \"Aborting before the switch\" in docs/operations/key-rotation.md), confirm it with `varlatchd admin kek rotate status`, then run this command again", cfg.RootKEKFile, cfg.NextRootKEKFile(), active, active, cfg.NextRootKEKFile())
 	for _, p := range leftoverCopies(cfg) {
@@ -996,6 +996,9 @@ func runKekRotateRun(cfg *config.Config, configPath string, args []string, stdou
 	if st.InFlightState == "aborting" {
 		return fail(fmt.Sprintf("rotation from version %d to %d is aborting; run `varlatchd admin kek rotate abort` to complete the abort", st.ActiveVersion, st.InFlightVersion))
 	}
+	if msg := openRotationNeedsActive(cfg, st); msg != "" {
+		return fail(msg)
+	}
 	if !st.NextPresent || st.NextWrong {
 		return fail(fmt.Sprintf("root-kek-next does not hold Root KEK version %d; restore it from escrow or run `varlatchd admin kek rotate abort`", st.InFlightVersion))
 	}
@@ -1469,6 +1472,9 @@ func runKekRotateAbort(cfg *config.Config, configPath string, args []string, std
 	}
 
 	// Case 2: In-flight pending/aborting rotation in DB.
+	if msg := openRotationNeedsActive(cfg, st); msg != "" {
+		return fail(msg)
+	}
 	var dbOut, dbErr bytes.Buffer
 	code := runRotateDB(cfg, configPath, []string{"abort"}, &dbOut, &dbErr)
 	if code != ExitOK {
