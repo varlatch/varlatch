@@ -140,7 +140,7 @@ show_logs() {
 # probe's check decides.
 show_port_443() {
   holders=$(ss -Htanp 'sport = :443' 2>&1) || true
-  [ -z "$holders" ] || printf 'port 443 %s:\n%s\n' "$1" "$holders"
+  printf 'port 443 %s: %s\n' "$1" "${holders:-no socket seen}"
 }
 show_port_443 "before the probe"
 systemctl start "$UNIT" || { show_logs; exit 1; }
