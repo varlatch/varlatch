@@ -370,12 +370,22 @@ func TestSetupRerunAfterConversion(t *testing.T) {
 // than setup's, or none.
 func TestSetupFindsALeftoverProtection(t *testing.T) {
 	skipOffUnix(t)
-	for left, want := range map[string]string{keyprotect.DropInPath: "remove that file", RootKEK + ".cred": "encrypted key of an earlier installation", RootKEK + "-next.cred": "an earlier installation's rotation"} {
+	sealed, err := newFakeHost(t).Seal(t.Context(), keyprotect.Policy{WithKey: "tpm2"}, "root-kek", []byte(strings.Repeat("ab", 32)+"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ left, holds, want string }{
+		{keyprotect.DropInPath, "x", "remove that file"},
+		{RootKEK + ".cred", string(sealed), "encrypted key of an earlier installation"},
+		{RootKEK + ".cred", "another machine's", "cannot open"},
+		{RootKEK + "-next.cred", "x", "an earlier installation's rotation"},
+	} {
+		left, want := c.left, c.want
 		h, out := newFakeHost(t), t.TempDir()
 		if err := os.MkdirAll(filepath.Dir(h.Path(left)), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(h.Path(left), []byte("x"), 0o600); err != nil {
+		if err := os.WriteFile(h.Path(left), []byte(c.holds), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := Run(t.Context(), options(h, &recorder{}, out)); err == nil || !strings.Contains(err.Error(), want) || h.active {

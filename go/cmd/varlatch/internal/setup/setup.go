@@ -957,7 +957,13 @@ func (r *run) keys(ctx context.Context) error {
 		switch {
 		case at != "" && r.j.Done["keys"] == "":
 			// Not made by a run this journal knows of: said, so that an
-			// operator who did not expect it can stop.
+			// operator who did not expect it can stop. One another machine
+			// encrypted does not open, and nothing would start on it.
+			key, err := r.readKey(ctx, k.path)
+			clear(key)
+			if err != nil {
+				return err
+			}
 			if err := r.o.Say("Kept the existing " + strings.TrimPrefix(k.name, "the ") + " at " + at + "."); err != nil {
 				return err
 			}
