@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -433,7 +434,7 @@ func (p *protection) lostDropIn() (bool, error) {
 // missing. What does open is encrypted again, so that the mode the drop-in
 // records, which the next rotation uses, is true.
 func (p *protection) restoreDropIn(stdout io.Writer) error {
-	var closed []string
+	closed := map[string]string{}
 	for _, name := range append(slices.Clone(protectedKeys), "root-kek-next") {
 		cred, err := p.dir.read(name + ".cred")
 		if err != nil {
@@ -444,7 +445,7 @@ func (p *protection) restoreDropIn(stdout io.Writer) error {
 		}
 		line, err := openProtected(p.dir, name+".cred", cred)
 		if err != nil {
-			closed = append(closed, err.Error())
+			closed[name] = err.Error()
 			continue
 		}
 		k := &protectedKey{name: name, line: line}
@@ -453,9 +454,8 @@ func (p *protection) restoreDropIn(stdout io.Writer) error {
 			return fmt.Errorf("%w; nothing was changed", sealError(p.policy, err))
 		}
 	}
-	if err := p.write(); err != nil {
-		return fmt.Errorf("%w. Run this command again to continue", err)
-	}
+	// The rotation's first: once key-protection.conf is there, a rerun does
+	// not come here.
 	next := "root-kek-next.cred"
 	if _, present, err := p.dir.kind(next); err != nil {
 		return err
@@ -464,16 +464,21 @@ func (p *protection) restoreDropIn(stdout io.Writer) error {
 			return fmt.Errorf("%w. Run this command again to continue", err)
 		}
 	}
+	if err := p.write(); err != nil {
+		return fmt.Errorf("%w. Run this command again to continue", err)
+	}
 	fmt.Fprintf(stdout, "%s was missing, and is back: %s loads the encrypted keys (%s) again.\n", p.dropIn, p.h.unitName, p.policy.WithKey)
-	for _, why := range closed {
-		fmt.Fprintf(stdout, "Warning: %s. %s\n", why, protectedKeyHelp)
+	for _, name := range slices.Sorted(maps.Keys(closed)) {
+		fmt.Fprintf(stdout, "Warning: %s. %s\n", closed[name], protectedKeyHelp)
 	}
 	if p.policy.WithKey == "host" {
 		fmt.Fprintln(stdout, hostKeyWarning)
 	}
 	fmt.Fprintf(stdout, "Next: `varlatchd admin kek rotate status` says whether a key or a rotation needs something first. Then run `systemctl restart %s`.\n", p.h.unitName)
 	for _, name := range protectedKeys {
-		if _, plain, err := p.dir.kind(name); err == nil && plain {
+		if _, plain, err := p.dir.kind(name); err == nil && plain && closed[name] != "" {
+			fmt.Fprintf(stdout, "%s is still there as a plain file: keep it until that key opens again.\n", p.dir.full(name))
+		} else if err == nil && plain {
 			fmt.Fprintf(stdout, "%s is still there as a plain file: once %s runs, run this command again to remove it.\n", p.dir.full(name), p.h.unitName)
 		}
 	}

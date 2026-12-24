@@ -351,6 +351,21 @@ func TestKekProtectRestoresTheDropIn(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.cfg.KeyProtection = nil
+		// Interrupted, it leaves nothing that a rerun does not see.
+		h.hooks.protectStep = func(step string) error {
+			if step == "drop-in" {
+				return errors.New("injected crash")
+			}
+			return nil
+		}
+		if code, out := h.protect(t, "--tpm"); code == ExitOK {
+			t.Fatalf("protect = %d: %s", code, out)
+		}
+		h.hooks = rotationHost{}
+		if !strings.Contains(string(mustRead(t, h.dropIn)), "root-kek-next.cred") {
+			t.Error("key-protection.conf is back before the rotation's drop-in")
+		}
+		lose(t, h)
 		if code, out := h.protect(t, "--tpm"); code != ExitOK || !strings.Contains(out, "root-kek.cred: stand-in: the TPM refused") {
 			t.Fatalf("protect = %d: %s", code, out)
 		}
@@ -380,6 +395,12 @@ func TestKekProtectRestoresTheDropIn(t *testing.T) {
 			t.Fatalf("protect = %d: %s", code, out)
 		}
 		h.hooks = rotationHost{}
+		lose(t, h)
+		h.breaks(t, "backup-key.cred")
+		if code, out := h.protect(t, "--tpm"); code != ExitOK || !strings.Contains(out, "backup-key is still there as a plain file: keep it") || strings.Contains(out, "to remove it") {
+			t.Fatalf("protect with a key that does not open = %d: %s", code, out)
+		}
+		h.put(t, "backup-key.cred", "backup-key", h.bek)
 		lose(t, h)
 		if code, out := h.protect(t, "--tpm"); code != ExitOK || !strings.Contains(out, "run this command again to remove it") {
 			t.Fatalf("protect = %d: %s", code, out)

@@ -987,7 +987,7 @@ func keyFiles(in Inputs) Check {
 	var remedies []string
 	for _, f := range files {
 		if cfg.KeyProtection != nil {
-			f.remedy = "Recover both keys from off-host escrow and encrypt them again on this host"
+			f.remedy = "Encrypt both keys again on this host, from your off-host escrow: \"Putting a key back on a protected installation\" in docs/operations/key-rotation.md"
 		}
 		if credential(f.path) {
 			// A systemd credential: its directory is the unit's, open to
