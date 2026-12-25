@@ -31,7 +31,10 @@ After the Release workflow publishes a final release, the winget workflow:
    `manifest.mjs`, from those checksums;
 3. opens the pull request that adds them to `microsoft/winget-pkgs`, with
    [komac](https://github.com/russellbanks/Komac), unless winget-pkgs
-   already has that version or an open pull request for it.
+   already has that version or an open pull request for it;
+4. until a moderator has accepted the package, closes the submitting
+   account's open "New package" pull requests for older versions, so only
+   the newest one waits for review.
 
 winget-pkgs' own checks then install the package in a sandbox and scan it
 (Microsoft Defender among others); a moderator merges it. The run keeps the
@@ -42,9 +45,16 @@ manifests as its artifact for 30 days.
 `WINGET_TOKEN`, a secret of this repository's `winget` environment, which
 only the default branch can use: a **classic** personal access token with
 only the **`public_repo`** scope, from the GitHub account that submits.
-komac forks `microsoft/winget-pkgs` to that account and opens the pull
-request from the fork; fine-grained tokens cannot open it. Without the
+komac opens the pull request from that account's fork of
+`microsoft/winget-pkgs`; fine-grained tokens cannot open it. Without the
 secret, the workflow writes and keeps the manifests and submits nothing.
+
+komac does not create the fork: the account must own one before its first
+submission. Once, with that account's token:
+
+```sh
+GH_TOKEN="$THAT_ACCOUNTS_TOKEN" gh api -X POST repos/microsoft/winget-pkgs/forks -F default_branch_only=true
+```
 
 The account that submits must have accepted Microsoft's Contributor License
 Agreement for winget-pkgs once: its bot asks on the first pull request.
