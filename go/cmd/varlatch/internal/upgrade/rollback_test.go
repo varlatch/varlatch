@@ -788,9 +788,9 @@ func TestARollbackOnAnotherDatabaseThanPlanned(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Healthy, of the same release: another installation's.
-		other := upgradedWith(t, "unsafe", unsafeDecl)
+		other := upgradedAnew(t, "unsafe", unsafeDecl)
 		if keeps {
-			other = upgradedWith(t, "to", safe)
+			other = upgradedAnew(t, "to", safe)
 		}
 		if err := other.svc.Stop(context.Background()); err != nil {
 			t.Fatal(err)
