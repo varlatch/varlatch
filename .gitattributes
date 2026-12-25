@@ -15,3 +15,5 @@ go/lib/**/testdata/** -text
 # copies of what the TypeScript CLI embeds in every generated module, never
 # converted.
 go/cmd/varlatch/internal/typegen/embedded/** -text
+# Bash rejects a script with CRLF, and the Windows jobs run these.
+*.sh text eol=lf

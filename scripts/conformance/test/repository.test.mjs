@@ -343,19 +343,19 @@ test("the Go tests a none replacement names exist, by their package", () => {
 // The timing steps run only the packages check-timing-tests.sh lists, so a
 // package it missed would have its timing tests skipped by 'Test' and run by
 // nothing: compare the list with the test files themselves.
-test("the timing steps run every package that defines a timing test", () => {
+test("the timing steps run every package that names a timing test", () => {
   const workflow = readFileSync(join(repoRoot, ".github/workflows/go.yml"), "utf8");
   const TIMING_TESTS = workflow.match(/^  TIMING_TESTS: "([^"]+)"$/m)?.[1];
   assert.ok(TIMING_TESTS, "go.yml sets TIMING_TESTS");
-  const timing = new RegExp(TIMING_TESTS);
+  const timing = new Set(TIMING_TESTS.slice(2, -2).split("|"));
   const packages = new Set();
   for (const file of readdirSync(join(repoRoot, "go"), { recursive: true })) {
     if (!file.endsWith("_test.go")) continue;
     const source = readFileSync(join(repoRoot, "go", file), "utf8");
-    const names = [...source.matchAll(/^func\s+(Test\w*)/gm)].map((m) => m[1]);
-    if (names.some((n) => timing.test(n))) packages.add(`./${dirname(file).replaceAll("\\", "/")}`);
+    // Every word, not only what looks like a declaration.
+    if (source.match(/\w+/g)?.some((word) => timing.has(word))) packages.add(`./${dirname(file).replaceAll("\\", "/")}`);
   }
-  assert.ok(packages.size > 0, "no package defines a timing test");
+  assert.ok(packages.size > 0, "no package names a timing test");
   const script = join(repoRoot, "scripts/check-timing-tests.sh");
   const listed = execFileSync("bash", [script, "--packages"], { env: { ...process.env, TIMING_TESTS }, encoding: "utf8" });
   assert.deepEqual(listed.trim().split("\n").sort(), [...packages].sort());
