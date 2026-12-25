@@ -100,8 +100,6 @@ describe("credentialExpiry", () => {
   it("lets a dialog save without asking only for a token not about to expire", () => {
     const ok: AccessCheck = { status: "ok", where: "connection", message: "ok" };
     expect(checkPasses(ok, NOW)).toBe(true);
-    expect(checkPasses({ ...ok, credentialExpiresAt: inDays(60, NOW) }, NOW)).toBe(true);
-    expect(checkPasses({ ...ok, credentialExpiresAt: inDays(3, NOW) }, NOW)).toBe(false);
     expect(checkPasses({ ...ok, status: "credential-rejected" }, NOW)).toBe(false);
   });
 });

@@ -52,7 +52,7 @@ var pathBelowDir = regexp.MustCompile(`\{\{(dir|home)\}\}[/\\]`)
 const windowsAgentVectors = "../../testdata/vectors/windows/agents.json"
 
 // windowsScenarios is the Windows recording's scenarios by name.
-func windowsScenarios(t *testing.T) map[string]jsjson.Object {
+func windowsVectors(t *testing.T) jsjson.Object {
 	t.Helper()
 	data, err := os.ReadFile(windowsAgentVectors)
 	if err != nil {
@@ -62,8 +62,13 @@ func windowsScenarios(t *testing.T) map[string]jsjson.Object {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return v.(jsjson.Object)
+}
+
+func windowsScenarios(t *testing.T, v jsjson.Object) map[string]jsjson.Object {
+	t.Helper()
 	out := map[string]jsjson.Object{}
-	for _, s := range cases(t, v.(jsjson.Object), "install", 0) {
+	for _, s := range cases(t, v, "install", 0) {
 		out[s.Value("name").(string)] = s
 	}
 	return out
@@ -74,9 +79,10 @@ func windowsScenarios(t *testing.T) map[string]jsjson.Object {
 // the same setup and steps; checked on every platform, so a scenario that
 // needs a Windows expectation and has none fails before Windows runs.
 func TestWindowsAgentVectorsComplete(t *testing.T) {
-	linux := cases(t, loadAgentVectors(t), "install", 250)
-	windows := windowsScenarios(t)
-	if v, _ := jsjson.Parse(must(os.ReadFile(windowsAgentVectors))); v.(jsjson.Object).Value("version") != loadAgentVectors(t).Value("version") {
+	linuxVectors, windowsDoc := loadAgentVectors(t), windowsVectors(t)
+	linux := cases(t, linuxVectors, "install", 250)
+	windows := windowsScenarios(t, windowsDoc)
+	if windowsDoc.Value("version") != linuxVectors.Value("version") {
 		t.Error("windows/agents.json was recorded from another version: record it again (apps/cli/test/goWindows.ts)")
 	}
 	seen := map[string]bool{}
@@ -107,13 +113,6 @@ func TestWindowsAgentVectorsComplete(t *testing.T) {
 			t.Errorf("windows/agents.json holds %s, a scenario the recording does not have: record again", name)
 		}
 	}
-}
-
-func must(data []byte, err error) []byte {
-	if err != nil {
-		panic(err)
-	}
-	return data
 }
 
 func optional(v any) desired {
@@ -243,10 +242,15 @@ func TestInstallVectors(t *testing.T) {
 	scenarios := cases(t, v, "install", 250)
 	var windows map[string]jsjson.Object
 	if runtime.GOOS == "windows" {
-		windows = windowsScenarios(t)
+		windows = windowsScenarios(t, windowsVectors(t))
 	}
 	syncWrites = false
 	defer func() { syncWrites = true }()
+	skill := map[string]string{}
+	for _, f := range SkillFiles(version) {
+		skill[f.path] = f.content
+	}
+	block := AgentsBlock()
 	scratch, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -273,7 +277,7 @@ func TestInstallVectors(t *testing.T) {
 				}
 			}
 			buildSetup(t, dir, s.Value("setup").(jsjson.Object))
-			before := js(treeOf(t, dir, version))
+			before := js(treeOf(t, dir, skill, block))
 			for n, raw := range s.Value("steps").([]any) {
 				step := raw.(jsjson.Object)
 				got := runVectorStep(dir, version, step.Value("step").(jsjson.Object), !strings.HasPrefix(name, "matrix."))
@@ -292,12 +296,13 @@ func TestInstallVectors(t *testing.T) {
 				if js(got) != js(want) {
 					t.Fatalf("step %d %s:\n got %s\nwant %s", n, js(step.Value("step")), js(got), js(step.Value("outcome")))
 				}
-				tree := treeOf(t, dir, version)
+				tree := treeOf(t, dir, skill, block)
+				treeJSON := js(tree)
 				var gotTree any = tree
-				if js(tree) == before {
+				if treeJSON == before {
 					gotTree = "unchanged"
 				}
-				before = js(tree)
+				before = treeJSON
 				if js(gotTree) != js(step.Value("tree")) {
 					t.Fatalf("step %d %s: tree\n got %s\nwant %s", n, js(step.Value("step")), js(gotTree), js(step.Value("tree")))
 				}
@@ -378,13 +383,8 @@ func asList(v any) []any {
 
 // treeOf is the vectors' tree: every entry under dir, with the skill files
 // and the AGENTS.md block replaced by their markers.
-func treeOf(t *testing.T, dir, version string) jsjson.Object {
+func treeOf(t *testing.T, dir string, skill map[string]string, block string) jsjson.Object {
 	t.Helper()
-	skill := map[string]string{}
-	for _, f := range SkillFiles(version) {
-		skill[f.path] = f.content
-	}
-	block := AgentsBlock()
 	out := jsjson.Object{}
 	var walk func(rel string)
 	walk = func(rel string) {

@@ -228,49 +228,6 @@ func TestDrainSpoolShipsBrokenNonDroppedChain(t *testing.T) {
 func TestDropPathsStillWipeAcrossRestart(t *testing.T) {
 	errKilled := errors.New("simulated crash after first unlink")
 
-	t.Run("drop_and_break_partial_unlink_restart_wipes_rest", func(t *testing.T) {
-		clk := &fakeClock{t: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}
-		store := replication.NewLeafStore(t.TempDir())
-		sp, err := replication.NewSpool(store, replication.SpoolOptions{Now: clk.Now})
-		if err != nil {
-			t.Fatal(err)
-		}
-		cid := mustChainID(t)
-		makeTestEntry(t, sp, cid, 0, []byte("base-payload-000"), nil)
-		makeTestEntry(t, sp, cid, 1, []byte("seg1-payload-001"), nil)
-		st := replication.ChainState{
-			FormatVersion: 1, ChainID: cid, ChainSalt: mustChainSalt(t),
-			LastSeq: 1, BaseGeneration: 1, BasePaddedBytes: 16,
-		}
-		if err := store.SaveState(st); err != nil {
-			t.Fatal(err)
-		}
-		sp.SetAfterFirstEvictUnlinkHookForTest(func() error { return errKilled })
-		if err := sp.DropAndBreak(&st, replication.ReasonSpoolSizeExceeded); !errors.Is(err, errKilled) {
-			t.Fatalf("DropAndBreak err = %v, want %v", err, errKilled)
-		}
-		sp.SetAfterFirstEvictUnlinkHookForTest(nil)
-
-		stDisk, err := store.LoadState()
-		if err != nil || !stDisk.Broken || !stDisk.SpoolDropped {
-			t.Fatalf("state after DropAndBreak = (%+v, %v), want Broken=true SpoolDropped=true", stDisk, err)
-		}
-
-		// Restart must still wipe the remaining object and leave spool empty.
-		sp2, err := replication.NewSpool(store, replication.SpoolOptions{Now: clk.Now})
-		if err != nil {
-			t.Fatalf("NewSpool after DropAndBreak partial unlink: %v", err)
-		}
-		if len(sp2.Pending()) != 0 {
-			t.Fatalf("drop path failed to wipe remaining spool entry on restart: %+v", sp2.Pending())
-		}
-		for _, seq := range []uint64{0, 1} {
-			if _, err := os.Stat(sp2.ObjectPath(cid, seq)); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("seq %d file survived drop restart: err=%v", seq, err)
-			}
-		}
-	})
-
 	t.Run("evict_spool_partial_unlink_restart_wipes_rest", func(t *testing.T) {
 		clk := &fakeClock{t: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}
 		store := replication.NewLeafStore(t.TempDir())

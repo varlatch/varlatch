@@ -69,20 +69,20 @@ func TestSortHitsIsNLogN(t *testing.T) {
 }
 
 // Equal keys keep their order (one hit per Project and name, but the
-// sort is stable regardless).
+// sort is stable regardless). Fifty hits, past the insertion-sort size an
+// unstable sort would also keep in order.
 func TestSortHitsIsStable(t *testing.T) {
-	hits := []*searchHit{
-		{name: "b1", key: [3]string{"p", "B", "1"}},
-		{name: "a1", key: [3]string{"p", "A", "1"}},
-		{name: "b2", key: [3]string{"p", "B", "1"}},
-		{name: "a2", key: [3]string{"p", "A", "1"}},
+	const n = 50
+	hits := make([]*searchHit, n)
+	for i := range hits {
+		j := i * 17 % n // a deterministic shuffle: 17 is coprime with 50
+		hits[i] = &searchHit{name: fmt.Sprintf("%03d", i), key: [3]string{"p", string(rune('A' + j%5)), "1"}}
 	}
 	sortHits(hits, compareKeys)
-	var got []string
-	for _, h := range hits {
-		got = append(got, h.name)
-	}
-	if fmt.Sprint(got) != "[a1 a2 b1 b2]" {
-		t.Fatalf("order %v", got)
+	for i := 1; i < n; i++ {
+		prev, cur := hits[i-1], hits[i]
+		if c := compareKeys(prev.key, cur.key); c > 0 || c == 0 && prev.name >= cur.name {
+			t.Fatalf("hit %s before %s", prev.name, cur.name)
+		}
 	}
 }

@@ -547,7 +547,7 @@ func buildStubArgs(policy sandboxPolicy, execFD, confirmFD int, keepFDs []int, c
 
 // stubExecutablePath returns the path to the current launcher binary for
 // invoking sandbox stub children. Overridable in tests when the test binary
-// dispatches sandboxSubcommand via TestLauncherHelperSubprocess.
+// dispatches sandboxSubcommand via the launcher helper.
 func stubExecutablePath(paths Paths) (string, []string, error) {
 	if paths.StubExeOverride != "" {
 		return paths.StubExeOverride, paths.StubPrefixArgs, nil

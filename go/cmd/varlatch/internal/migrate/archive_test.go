@@ -679,7 +679,7 @@ func TestArchiveIsolationHasNoNetwork(t *testing.T) {
 	// and psql).
 	probe := `psql -h 127.0.0.1 -U postgres -Atc 'SELECT 1' >/dev/null || { echo "no loopback"; exit 2; }
 for target in 1.1.1.1/53 8.8.8.8/443 172.17.0.1/2375; do
-  if timeout 5 bash -c "exec 3<>/dev/tcp/$target" 2>/dev/null; then echo "reached $target"; exit 3; fi
+  if timeout 2 bash -c "exec 3<>/dev/tcp/$target" 2>/dev/null; then echo "reached $target"; exit 3; fi
 done
 if getent hosts example.com >/dev/null 2>&1; then echo "resolved a name"; exit 4; fi
 for i in /sys/class/net/*; do [ "${i##*/}" = lo ] || { echo "an interface besides lo: ${i##*/}"; exit 5; }; done

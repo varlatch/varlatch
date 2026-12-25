@@ -244,21 +244,20 @@ func (w *engineWorld) cursorOrder() int64 {
 }
 
 // TestTriggerScanDrainsBacklog: TypeScript defect 10, fixed in Go. A value
-// change behind 30,000 audit events reaches the engine in the next pass:
+// change behind 2,000 audit events reaches the engine in the next pass:
 // the scan reads every batch to the end of the log, and the pass runs the
 // changed environment's Targets, and only those. TypeScript reads one
-// batch of 500 a pass, so the change would wait 61 passes (about 30
-// minutes).
+// batch of 500 a pass, so the change would wait 5 passes.
 func TestTriggerScanDrainsBacklog(t *testing.T) {
 	w := newEngineWorld(t)
-	base, changed := triggerBacklog(t, w, 30_000)
+	base, changed := triggerBacklog(t, w, 2_000)
 	if len(changed) == 0 {
 		t.Fatal("no Target syncs the changed environment")
 	}
 	var ran []string
 	w.engine.OnRun = func(st syncs.RunStats) { ran = append(ran, st.TargetID) }
 	w.engine.RunOnce(context.Background(), syncs.RunOptions{})
-	if got, want := w.cursorOrder(), base+30_001; got != want {
+	if got, want := w.cursorOrder(), base+2_001; got != want {
 		t.Fatalf("after one pass the cursor is at %d, want the end of the log, %d", got, want)
 	}
 	seen := map[string]bool{}

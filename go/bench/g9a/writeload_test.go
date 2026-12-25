@@ -87,7 +87,28 @@ func runWriteLoad(t *testing.T, p Plan, w Writer, release func()) []Event {
 	r := &Runner{opts: RunnerOptions{Plan: p}, ev: ev}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.writeLoad(ctx, context.Background(), time.Now(), w)
-	time.Sleep(p.Duration() + 1500*time.Millisecond)
+	// Every planned write has been made or skipped (the writer counts a call
+	// when it starts, so a blocked one counts too).
+	f, ok := w.(*fakeWriter)
+	if !ok {
+		t.Fatal("runWriteLoad needs a fakeWriter")
+	}
+	planned := int64(0)
+	for _, k := range WriteKinds {
+		planned += int64(p.PlannedWriteTotal(k))
+	}
+	for deadline := time.Now().Add(p.Duration() + 30*time.Second); ; time.Sleep(10 * time.Millisecond) {
+		handled := f.calls.Load()
+		for _, k := range WriteKinds {
+			handled += r.writes[k].total()[4]
+		}
+		if handled >= planned {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("write load handled %d of %d planned writes", handled, planned)
+		}
+	}
 	if release != nil {
 		release()
 	}

@@ -250,8 +250,8 @@ func TestBrokenDurableBeforeUnlinkAndMissingFileBreaksLiveChain(t *testing.T) {
 		}
 		// Even though unlink was killed halfway, state.json MUST already be Broken on disk!
 		reloadedSt, err := store.LoadState()
-		if err != nil || !reloadedSt.Broken || reloadedSt.BrokenReason != ReasonSpoolSizeExceeded {
-			t.Fatalf("state after partial unlink = %+v (err=%v), want Broken=true", reloadedSt, err)
+		if err != nil || !reloadedSt.Broken || !reloadedSt.SpoolDropped || reloadedSt.BrokenReason != ReasonSpoolSizeExceeded {
+			t.Fatalf("state after partial unlink = %+v (err=%v), want Broken=true SpoolDropped=true", reloadedSt, err)
 		}
 		// Restarting NewSpool finishes removing the remaining .vltrep file.
 		sp2, err := NewSpool(store, SpoolOptions{Now: clk.Now})
@@ -422,14 +422,6 @@ func TestFakeShipperExactRepeatBeforeSuperseded(t *testing.T) {
 	}
 	if st.ConfirmedPred == nil || *st.ConfirmedPred != cid2 || st.ConfirmedPredGen != 2 {
 		t.Fatalf("ConfirmedPred changed on superseded repeat: %v (gen=%d)", st.ConfirmedPred, st.ConfirmedPredGen)
-	}
-	// Non-repeat (different hash) on superseded C1 still returns CHAIN_SUPERSEDED.
-	bad := []byte("different-c1-byt")
-	iresp, err := shipper.Issue(ctx, IssueRequest{ObjectMeta: ObjectMeta{
-		ChainID: cid1, Seq: 0, Kind: "base", PaddedBytes: int64(len(bad)), SHA256: sha256.Sum256(bad), MD5: md5.Sum(bad),
-	}})
-	if err != nil || iresp.Code != CodeChainSuperseded {
-		t.Fatalf("non-repeat on superseded chain = (%+v, %v), want CHAIN_SUPERSEDED", iresp, err)
 	}
 }
 

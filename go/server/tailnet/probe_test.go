@@ -110,7 +110,7 @@ func TestTheProbeFindsASingleUseKey(t *testing.T) {
 		t.Fatalf("the probe left state: %v", left)
 	}
 	// A key the control plane refuses: nothing could be checked.
-	if _, err := ProbeName(ctx, ProbeConfig{Dir: dir, Hostname: "varlatch", ControlURL: control.BaseURL(), AuthKey: key, Tags: []string{"tag:varlatch"}, Timeout: 10 * time.Second}); err == nil {
+	if _, err := ProbeName(ctx, ProbeConfig{Dir: dir, Hostname: "varlatch", ControlURL: control.BaseURL(), AuthKey: key, Tags: []string{"tag:varlatch"}, Timeout: 3 * time.Second}); err == nil {
 		t.Error("a refused key probed")
 	}
 }

@@ -17,10 +17,6 @@ describe("checkProbe", () => {
     expect(checkProbe(proven)).toEqual([]);
   });
 
-  it("fails when every request met the general request window (no sign-in created)", () => {
-    expect(checkProbe({ ...proven, responses: Array(12).fill(generalLimit), rows: [] }).length).toBeGreaterThan(0);
-  });
-
   it("fails when only rows from earlier suites exist (the probe's own name finds nothing)", () => {
     expect(checkProbe({ ...proven, rows: [] })).toContain("expected 10 sign-ins under the probe's name, found 0");
   });

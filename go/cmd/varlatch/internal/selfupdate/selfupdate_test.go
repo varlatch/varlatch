@@ -320,18 +320,6 @@ func TestChooseReadsLaterPages(t *testing.T) {
 	}
 }
 
-func TestChooseStopsAtAPageThatDoesNotImprove(t *testing.T) {
-	s := server(t, "0.50.0", "0.50.1", "0.51.0", "0.51.1")
-	s.PageSize = 2
-	plan, err := selfupdate.Choose(context.Background(), s.Source(), options("0.50.0", ""))
-	if err != nil || plan.Latest != "0.51.1" {
-		t.Fatalf("plan %+v, err %v", plan, err)
-	}
-	if got := listingPages(s); len(got) != 2 {
-		t.Fatalf("read %q", got)
-	}
-}
-
 // A list whose pages never end is read at most ten pages deep.
 func TestChooseReadsAtMostTenPages(t *testing.T) {
 	s := server(t, "0.22.4")

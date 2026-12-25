@@ -177,9 +177,6 @@ func TestRC1DatabaseUpgradesToVersion2(t *testing.T) {
 	if err != nil || !up.Changed || up.From != 1 || up.To != SchemaVersion || up.CompatibleFrom != CompatibleFrom {
 		t.Fatalf("%+v, %v", up, err)
 	}
-	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
-		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
-	}
 	changes, err := schemadiff.Diff(ctx, rc1, schemaBefore(t, v2Marker))
 	if err != nil || schemadiff.Breaks(changes) || len(changes) != 2 {
 		t.Fatalf("version 2's change: %v, %v", changes, err)
@@ -188,24 +185,12 @@ func TestRC1DatabaseUpgradesToVersion2(t *testing.T) {
 	exec(t, older, "INSERT INTO certificate_issuances (name, started_at) VALUES ('vault.varlatch.test', 1)")
 }
 
-// Schema version 3: a database 0.50.0 made (schema 2) upgrades to the
-// schema a new database gets, and the step only adds three non-unique
-// indexes, so it is rollback-safe: compatible_from stays 1. The upgraded
-// database keeps its events, and the indexes take new ones.
+// Schema version 3: the step from a database 0.50.0 made (schema 2) only adds
+// three non-unique indexes, so it is rollback-safe: compatible_from stays 1.
+// The upgrade itself is covered by TestEveryEarlierVersionUpgrades.
 func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 	ctx := context.Background()
-	older := openFile(t, filepath.Join(t.TempDir(), "v2.db"))
-	defer older.Close()
 	v2 := schemaBefore(t, v2Marker)
-	exec(t, older, v2,
-		"INSERT INTO schema_version (version, compatible_from, created_at, created_by_release, updated_at, updated_by_release) VALUES (2, 1, 1, '0.50.0', 1, '0.50.0')")
-	up, err := Upgrade(ctx, older, testRelease)
-	if err != nil || !up.Changed || up.From != 2 || up.To != SchemaVersion || up.CompatibleFrom != CompatibleFrom {
-		t.Fatalf("%+v, %v", up, err)
-	}
-	if changes, err := schemadiff.Diff(ctx, schemaOf(t, openDB(t)), schemaOf(t, older)); err != nil || len(changes) != 0 {
-		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
-	}
 	changes, err := schemadiff.Diff(ctx, v2, schemaBefore(t, v3Marker))
 	if err != nil || schemadiff.Breaks(changes) || len(changes) != 3 {
 		t.Fatalf("version 3's change: %v, %v", changes, err)

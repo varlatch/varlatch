@@ -77,7 +77,8 @@ func TestCompressed(t *testing.T) {
 			manifest := goManifest(t, envelope.GenerateKey(), files)
 			out := filepath.Join(t.TempDir(), "a.vlt")
 			paced := int64(0)
-			if err := Seal(out, manifest, paths, passphrase(t), SealOptions{Pace: func(n int64) error { paced = n; return nil }}); err != nil {
+			keys := &KeyCache{} // Seal's key serves the open of the same archive
+			if err := Seal(out, manifest, paths, passphrase(t), SealOptions{Keys: keys, Pace: func(n int64) error { paced = n; return nil }}); err != nil {
 				t.Fatal(err)
 			}
 			// The pace counts what was read, not what was written.
@@ -93,7 +94,7 @@ func TestCompressed(t *testing.T) {
 			}
 			scratch := t.TempDir()
 			passes := int64(0)
-			o, err := OpenWith(out, passphrase(t), scratch, OpenOptions{Pace: func(n int64) error { passes = n; return nil }})
+			o, err := OpenWith(out, passphrase(t), scratch, OpenOptions{Keys: keys, Pace: func(n int64) error { passes = n; return nil }})
 			if err != nil {
 				t.Fatal(err)
 			}

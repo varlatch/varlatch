@@ -179,6 +179,7 @@ func TestCatchesRemovedFixes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			r := Check(tc.opts)
 			if r.Violation == "" {
 				t.Fatalf("removed fix %q was NOT caught (%d states)", tc.name, r.States)

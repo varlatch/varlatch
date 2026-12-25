@@ -243,8 +243,8 @@ func TestAwaitStatus(t *testing.T) {
 	}
 	// Never: the last status, not as expected, in the wait and no longer.
 	n, begun = 0, time.Now()
-	st, ok, err := awaitStatus(ctx, 700*time.Millisecond, reads(&n, named("old"), named("other")), want)
-	if took := time.Since(begun); err != nil || ok || st.Label() != "other" || took < 600*time.Millisecond || took > 5*time.Second {
+	st, ok, err := awaitStatus(ctx, 400*time.Millisecond, reads(&n, named("old"), named("other")), want)
+	if took := time.Since(begun); err != nil || ok || st.Label() != "other" || took < 300*time.Millisecond || took > 5*time.Second {
 		t.Errorf("a name that never arrives: %+v %v %v in %v", st, ok, err, took)
 	}
 	// A name of another case, a longer label or a part of it is another.
@@ -258,7 +258,7 @@ func TestAwaitStatus(t *testing.T) {
 	// that ends when its context does, and one that does not.
 	for _, obeys := range []bool{true, false} {
 		begun = time.Now()
-		_, ok, _ := awaitStatus(ctx, 300*time.Millisecond, func(rctx context.Context) (Status, error) {
+		_, ok, _ := awaitStatus(ctx, 150*time.Millisecond, func(rctx context.Context) (Status, error) {
 			select {
 			case <-rctx.Done():
 				if obeys {
@@ -286,7 +286,7 @@ func TestAwaitStatus(t *testing.T) {
 	}
 	// Never readable, and the caller's end.
 	n = 0
-	if _, ok, err := awaitStatus(ctx, 300*time.Millisecond, reads(&n, Status{}), want); err == nil || ok {
+	if _, ok, err := awaitStatus(ctx, 150*time.Millisecond, reads(&n, Status{}), want); err == nil || ok {
 		t.Errorf("never readable: %v %v", ok, err)
 	}
 	cctx, cancel := context.WithCancel(ctx)

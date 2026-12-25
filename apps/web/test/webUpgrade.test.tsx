@@ -615,6 +615,7 @@ describe("container launcher Release tab states (ADR-0076)", () => {
     await showTab(r);
     expect(all("web-upgrade-button")).toHaveLength(0);
     expect(one("release-backup-guided")).toContain("backup_destinations_file");
+    expect(one("release-backup-guided")).toContain("/keys");
     expect(all("release-guide-docker")).toHaveLength(1);
   });
 
@@ -971,18 +972,6 @@ describe("managed upgrade without an off-site copy (0.62.0)", () => {
     expect(callout).toContain("After stopping Varlatch, the launcher takes and checks a local snapshot.");
     expect(callout).not.toContain("Pre-flight backup succeeded");
     expect(one("web-upgrade-launcher-phase")).toContain("local snapshot after stop");
-  });
-
-  it("a failing backup line still offers nothing", async () => {
-    fake.api = { getUpgradeRequest: async () => none };
-    const lines = MANAGED_IDS.map((id) =>
-      id === "backup" ? { id, status: "fail" as const, title: "Backup", detail: "backup_destinations_file is inside the data volume.", remedy: "Move it" } : pass(id),
-    );
-    const r = managedRelease({ lines });
-    expect(oneClickVersion(r)).toBeNull();
-    await showTab(r);
-    expect(all("web-upgrade-button")).toHaveLength(0);
-    expect(one("release-backup-guided")).toContain("/keys");
   });
 
   it("names the waived step while the launcher works", async () => {

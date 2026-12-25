@@ -75,12 +75,12 @@ func TestParityTransportBodies(t *testing.T) {
 	if len(table.TransportBodies) == 0 {
 		t.Fatal("no transportBodies")
 	}
+	s, _, _, _ := newTestServer(t, nil)
+	srv := httptest.NewServer(s)
+	defer srv.Close()
 	for _, c := range table.TransportBodies {
-		s, _, _, _ := newTestServer(t, nil)
-		srv := httptest.NewServer(s)
 		if got := rawRequest(t, srv.Listener.Addr().String(), c.Method, c.Target, c.Framing, c.Size); got != c.Status {
 			t.Errorf("%s %s (%s, %d bytes): %d, want %d", c.Method, c.Target, c.Framing, c.Size, got, c.Status)
 		}
-		srv.Close()
 	}
 }

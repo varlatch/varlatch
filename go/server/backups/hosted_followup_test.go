@@ -138,17 +138,16 @@ func TestVerifyRemoteByWaitsForTheRunLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hold := func(d time.Duration) {
-		s.running.Lock()
-		go func() { time.Sleep(d); s.running.Unlock() }()
-	}
-	hold(300 * time.Millisecond)
+	release := make(chan struct{})
+	s.running.Lock()
+	go func() { <-release; s.running.Unlock() }()
 	if _, err := s.VerifyRemote(context.Background(), up.ArchiveID); !errors.Is(err, ErrRunning) {
 		t.Fatalf("at once: %v", err)
 	}
 	if _, err := s.VerifyRemoteBy(context.Background(), up.ArchiveID, time.Now().Add(50*time.Millisecond)); !errors.Is(err, ErrRunning) {
 		t.Fatalf("not due before the lock is let go: %v", err)
 	}
+	close(release)
 	res, err := s.VerifyRemoteBy(context.Background(), up.ArchiveID, time.Now().Add(10*time.Second))
 	v := res.Verification
 	if err != nil || !res.Recorded || !v.Integrity || !v.Compatibility || !v.KeyMatch {

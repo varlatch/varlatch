@@ -1070,6 +1070,7 @@ func TestAServingNodeGoneIsFinal(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.engine.UndoWait = time.Minute
+	r.engine.Deadline = 300 * time.Millisecond
 	r.f.AfterRename = func(id, name string, _ func(id, name string)) {
 		if id == "2" && name == "vault" {
 			go r.f.Delete("1")

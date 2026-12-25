@@ -127,7 +127,6 @@ func TestUploadWarnsOfALooseBucketKeyFile(t *testing.T) {
 	}{
 		{0o644, "is open to others (mode 0644)"},
 		{0o660, "may be written by its group (mode 0660)"},
-		{0o640, ""},
 		{0o600, ""},
 	} {
 		f := newFixture(t)

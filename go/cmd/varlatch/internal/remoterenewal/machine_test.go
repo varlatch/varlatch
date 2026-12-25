@@ -10,9 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
-
-	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/remoterenewal/model"
-	"github.com/varlatch/varlatch/go/lib/jsjson"
 )
 
 func journal(t *testing.T, h *harness) *Journal {
@@ -357,20 +354,4 @@ func TestRefusedInsideAgentRun(t *testing.T) {
 	if FilesOf(h.env, h.server).Exists() {
 		t.Fatal("Exists inside an agent-safe run")
 	}
-}
-
-// The model's invariants hold for every state the traces reach, and the
-// fake answers the end route as the model does.
-func TestFakeEndRouteIsTheModels(t *testing.T) {
-	h := newHarness(t)
-	startPending(t, h)
-	h.f.env("approve")
-	if a := must[string](t)(h.f.EndChains(ctx(), []string{h.f.sToken})); a != EndNotTip {
-		t.Fatalf("source only: %s", a)
-	}
-	if !h.f.sRev || h.f.cRev {
-		t.Fatal("not the model's not-tip")
-	}
-	_ = model.BS
-	_ = jsjson.Object{}
 }

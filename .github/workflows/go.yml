@@ -118,8 +118,8 @@ env:
   # The timing tests: each judges how a run's time grows with its input
   # (growsLinearly), so a CPU shared with other test binaries reads as
   # nonlinear work. The test steps skip them (-skip), and a step of their
-  # own runs them alone right after (-p 1). scripts/check-timing-tests.sh
-  # (go job) fails when a test calls growsLinearly and this list misses it.
+  # own runs them alone (-p 1), in go-checks. scripts/check-timing-tests.sh
+  # (there too) fails when a test calls growsLinearly and this list misses it.
   # Keep it a flat list of test names, ^(TestA|TestB|...)$: the check reads
   # the names back from that shape and refuses any other.
   TIMING_TESTS: "^(TestTheLinearityCriterion|TestHookLinearTime|TestHookLongReaderIsLinear|TestMaskingIsLinear|TestMaskingIsLinearOnLargeMessages|TestFindIsLinear|TestMatcherIsLinear|TestScanIsLinear|TestManyKeys)$"
@@ -428,20 +428,6 @@ jobs:
           set -o pipefail
           VARLATCH_DASHBOARD_COMMIT=$(git rev-parse HEAD) go test -json -count=1 -skip "$TIMING_TESTS" ./... | python3 ../scripts/go-test-summary.py --title "go"
 
-      # The timing tests the step above skipped, alone: one test binary at a
-      # time (TIMING_TESTS says why).
-      - name: Timing tests, alone
-        working-directory: go
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          pkgs=$(../scripts/check-timing-tests.sh --packages)
-          # shellcheck disable=SC2086 # one argument per package
-          go test -count=1 -p 1 -run "$TIMING_TESTS" $pkgs
-
-      - name: Every timing test runs alone
-        run: scripts/check-timing-tests.sh
-
       - name: Clean up tmpfs test directory
         if: always() && env.VL_TMPFS_MOUNT != ''
         run: |
@@ -516,6 +502,20 @@ jobs:
             echo "VL_TMPFS_MOUNT=/t" >> "$GITHUB_ENV"
             echo "Mounted tmpfs at /t (4G, mode 1777)"
           fi
+
+      # The timing tests the go job skips, alone: one test binary at a
+      # time (TIMING_TESTS says why). Here, as go is the slowest job.
+      - name: Timing tests, alone
+        working-directory: go
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          pkgs=$(../scripts/check-timing-tests.sh --packages)
+          # shellcheck disable=SC2086 # one argument per package
+          go test -count=1 -p 1 -run "$TIMING_TESTS" $pkgs
+
+      - name: Every timing test runs alone
+        run: scripts/check-timing-tests.sh
 
       # A remote backup check stopped past its download (while what a
       # restore reads is checked, or while a restore's writes are made in the
@@ -1050,44 +1050,6 @@ jobs:
           esac
           # shellcheck disable=SC2086 # one argument per package
           go test -json -count=1 -race -timeout 30m "${only[@]}" -skip "$TIMING_TESTS" $pkgs | python3 ../scripts/go-test-summary.py --title "go-race ($SHARD)"
-
-      # The timing tests the step above skipped, alone, with the race
-      # detector (TIMING_TESTS says why).
-      - name: Timing tests, alone, with the race detector
-        working-directory: go
-        env:
-          CGO_ENABLED: "1"
-          SHARD: ${{ matrix.shard }}
-        run: |
-          case "$SHARD" in
-            daemon-1 | daemon-2)
-              pkgs=$(go list ./... | grep -E '/go/server/daemon$')
-              ;;
-            capabilities)
-              pkgs=$(go list ./... | grep -E '/go/server/capabilities$')
-              ;;
-            server-a)
-              pkgs=$(go list ./... | grep -E '/go/server/[a-h]' | grep -vE '/go/server/(daemon|capabilities)$')
-              ;;
-            server-b)
-              pkgs=$(go list ./... | grep '/go/server/' | grep -vE '/go/server/[a-h]' | grep -vE '/go/server/(daemon|capabilities)$')
-              ;;
-            rest)
-              pkgs=$(go list ./... | grep -v '/go/install$' | grep -v '/go/server/')
-              ;;
-          esac
-          # Of the shard's packages, only those that define a timing test:
-          # linking the others' test binaries would take minutes to run none.
-          timing=$(../scripts/check-timing-tests.sh --packages)
-          # shellcheck disable=SC2086 # one argument per package
-          timing=$(go list $timing)
-          pkgs=$(grep -Fx -- "$timing" <<< "$pkgs" || true)
-          if [ -z "$pkgs" ]; then
-            echo "No package of this shard defines a timing test."
-            exit 0
-          fi
-          # shellcheck disable=SC2086 # one argument per package
-          go test -count=1 -race -p 1 -timeout 20m -run "$TIMING_TESTS" $pkgs
 
       - name: Clean up tmpfs test directory
         if: always() && env.VL_TMPFS_MOUNT != ''

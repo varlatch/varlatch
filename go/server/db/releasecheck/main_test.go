@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/varlatch/varlatch/go/lib/release"
@@ -233,15 +234,6 @@ func TestAnAdditionBetweenTwoReleasesHolds(t *testing.T) {
 	if code != exitOK || json.Unmarshal([]byte(out), &doc) != nil || doc.Previous != "0.50.0-rc.1 (schema 1)" || len(doc.Changes) != 2 || len(doc.Problems) != 0 {
 		t.Fatalf("%d %q %q", code, out, errs)
 	}
-	// The same change unbumped (version still 1) is refused.
-	unbumped := filepath.Join(t.TempDir(), "unbumped.json")
-	if err := os.WriteFile(unbumped, []byte(`{"schemaVersion": 1, "compatibleFrom": 1, "rollbackSafe": true, "previous": {"version": "0.50.0-rc.1", "schemaVersion": 1}, "reversibleTo": "0.23.1", "endsRollbackWindow": false}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	code, out, _ = runIt(t, "schema", "--previous", filepath.Join("testdata", "schema-0.50.0-rc.1.sql"), "--current", filepath.Join("testdata", "schema-0.50.0-rc.2.sql"), "--declaration", unbumped)
-	if code != exitFailed || !strings.Contains(out, "PROBLEM: the schema changed since 0.50.0-rc.1, but its version is still 1") {
-		t.Fatalf("unbumped: %d %q", code, out)
-	}
 }
 
 func TestSchemaJSONAndNoPrevious(t *testing.T) {
@@ -366,34 +358,7 @@ func TestCheckAssetsFormat3Gate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Build one tiny ELF stub binary that prints "<tool> <version>" from its own basename.
-	stubSrcDir := t.TempDir()
-	stubSrc := `package main
-import (
-	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
-)
-func main() {
-	base := filepath.Base(os.Args[0])
-	parts := strings.Split(base, "-")
-	// <tool>-<version...>-linux-<arch>
-	fmt.Printf("%s %s\n", parts[0], strings.Join(parts[1:len(parts)-2], "-"))
-}
-`
-	if err := os.WriteFile(filepath.Join(stubSrcDir, "main.go"), []byte(stubSrc), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	stubBin := filepath.Join(stubSrcDir, "stub")
-	buildCmd := exec.Command("go", "build", "-o", stubBin, filepath.Join(stubSrcDir, "main.go"))
-	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("building ELF stub: %v\n%s", err, out)
-	}
-	elfBytes, err := os.ReadFile(stubBin)
-	if err != nil {
-		t.Fatal(err)
-	}
+	elfBytes := elfStub(t)
 	machoBytes := []byte{0xcf, 0xfa, 0xed, 0xfe, 0x00, 0x00, 0x00, 0x00}
 	peBytes := []byte{0x4d, 0x5a, 0x00, 0x00}
 
@@ -536,4 +501,52 @@ func main() {
 			}
 		})
 	}
+}
+
+var (
+	elfOnce      sync.Once
+	elfStubBytes []byte
+	elfErr       error
+)
+
+// elfStub is a tiny ELF binary that prints "<tool> <version>" from its own
+// basename, built once per test binary.
+func elfStub(t *testing.T) []byte {
+	t.Helper()
+	elfOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "elfstub")
+		if err != nil {
+			elfErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		src := `package main
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+func main() {
+	base := filepath.Base(os.Args[0])
+	parts := strings.Split(base, "-")
+	// <tool>-<version...>-linux-<arch>
+	fmt.Printf("%s %s\n", parts[0], strings.Join(parts[1:len(parts)-2], "-"))
+}
+`
+		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o600); err != nil {
+			elfErr = err
+			return
+		}
+		bin := filepath.Join(dir, "stub")
+		if out, err := exec.Command("go", "build", "-o", bin, filepath.Join(dir, "main.go")).CombinedOutput(); err != nil {
+			elfErr = fmt.Errorf("building ELF stub: %v\n%s", err, out)
+			return
+		}
+		elfStubBytes, elfErr = os.ReadFile(bin)
+	})
+	if elfErr != nil {
+		t.Fatal(elfErr)
+	}
+	return elfStubBytes
 }

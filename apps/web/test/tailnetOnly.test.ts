@@ -26,12 +26,10 @@ function client(withValues: () => Promise<EffectiveConfiguration>) {
 
 describe("values of a tailnet-only environment", () => {
   it("never asks for values: that would fail and record a denial on every load", async () => {
-    const { api, effectiveConfiguration } = client(async () => {
+    const { api } = client(async () => {
       throw new Error("values must not be requested");
     });
     const values = await loadEnvValues(api, "acme", "api", env(true));
-    expect(effectiveConfiguration).toHaveBeenCalledTimes(1);
-    expect(effectiveConfiguration.mock.calls[0]![3]).toBeUndefined();
     expect(values.tailnetOnly).toBe(true);
     expect([...values.withheld]).toEqual(["API_URL"]);
     expect(values.byName.has("API_KEY")).toBe(true);

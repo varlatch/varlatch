@@ -265,6 +265,56 @@ func TestRestoreReplica(t *testing.T) {
 			t.Fatalf("archive fallback = %+v, %v", choice, err)
 		}
 	})
+	base, err := os.ReadFile(filepath.Join(dir, "b.vltrep"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	segment, _, err := replica.SealSegmentBytes(nil, pageSize, settings, replica.SegmentManifest{
+		InstallationID: f.inst, ChainID: chain, Seq: 1, PrevSHA256: baseStats.SHA256,
+		HostTime: manifest.HostTime, PageCount: manifest.PageCount, StateDigest: manifest.StateDigest,
+		AuditPosition: manifest.AuditPosition, RequiredKeyVersions: manifest.RequiredKeyVersions,
+	}, chainKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type replacementBase struct {
+		chainID replica.ChainID
+		source  replica.ObjectSource
+	}
+	sealReplacement := func(t *testing.T, invalidTip bool) replacementBase {
+		successor := manifest
+		var err error
+		successor.ChainID, err = replica.NewChainID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		successor.FailedChainID = &chain
+		if invalidTip {
+			// Seal an authentic replacement whose SQLite audit tip
+			// disagrees with its claim, so Check 7 rejects publication.
+			successor.AuditPosition.EventOrder++
+			successor.AuditPosition.EventID = "different-event"
+		}
+		newSalt, err := replication.NewChainSalt()
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := replica.DeriveChainKey(bek, newSalt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer key.Clear()
+		replacementDir := t.TempDir()
+		if _, err := replica.SealBase(filepath.Join(replacementDir, "b.vltrep"), snapshot, settings, successor, key, newSalt, replica.SealBaseOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		replacement, err := replica.NewDirObjectSource(replacementDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return replacementBase{successor.ChainID, replacement}
+	}
+	var verified *replacementBase
 	for _, tc := range []struct {
 		name        string
 		invalidTip  bool
@@ -275,55 +325,24 @@ func TestRestoreReplica(t *testing.T) {
 		{name: "authentication-only successor disqualifies failed segments", inspectOnly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			base, err := os.ReadFile(filepath.Join(dir, "b.vltrep"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			segment, _, err := replica.SealSegmentBytes(nil, pageSize, settings, replica.SegmentManifest{
-				InstallationID: f.inst, ChainID: chain, Seq: 1, PrevSHA256: baseStats.SHA256,
-				HostTime: manifest.HostTime, PageCount: manifest.PageCount, StateDigest: manifest.StateDigest,
-				AuditPosition: manifest.AuditPosition, RequiredKeyVersions: manifest.RequiredKeyVersions,
-			}, chainKey)
-			if err != nil {
-				t.Fatal(err)
-			}
-			successor := manifest
-			successor.ChainID, err = replica.NewChainID()
-			if err != nil {
-				t.Fatal(err)
-			}
-			successor.FailedChainID = &chain
-			if tc.invalidTip {
-				// Seal an authentic replacement whose SQLite audit tip
-				// disagrees with its claim, so Check 7 rejects publication.
-				successor.AuditPosition.EventOrder++
-				successor.AuditPosition.EventID = "different-event"
-			}
-			newSalt, err := replication.NewChainSalt()
-			if err != nil {
-				t.Fatal(err)
-			}
-			key, err := replica.DeriveChainKey(bek, newSalt)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer key.Clear()
-			replacementDir := t.TempDir()
-			if _, err := replica.SealBase(filepath.Join(replacementDir, "b.vltrep"), snapshot, settings, successor, key, newSalt, replica.SealBaseOptions{}); err != nil {
-				t.Fatal(err)
-			}
-			replacement, err := replica.NewDirObjectSource(replacementDir)
-			if err != nil {
-				t.Fatal(err)
+			var rb replacementBase
+			switch {
+			case tc.invalidTip:
+				rb = sealReplacement(t, true)
+			case verified != nil:
+				rb = *verified
+			default:
+				rb = sealReplacement(t, false)
+				verified = &rb
 			}
 			failed := &replica.MemoryObjectSource{BaseBytes: base, Segments: map[uint64][]byte{1: segment}}
 			choice, err := RestoreBestCopy(t.Context(), f.target(t), RestoreCopies{
 				Replicas: []RestoreReplicaSource{
 					{ChainID: chain, Objects: failed},
-					{ChainID: successor.ChainID, Objects: replacement, Current: true, InspectOnly: tc.inspectOnly},
+					{ChainID: rb.chainID, Objects: rb.source, Current: true, InspectOnly: tc.inspectOnly},
 				},
 			}, bek, f.rootKEK, nil)
-			want := successor.ChainID
+			want := rb.chainID
 			if tc.invalidTip || tc.inspectOnly {
 				want = chain
 			}
@@ -953,6 +972,8 @@ func TestRestoreChecksTheArchivesSchema(t *testing.T) {
 	ctx := context.Background()
 	newer := fmt.Sprint(db.SchemaVersion + 1)
 	current := fmt.Sprint(db.SchemaVersion)
+	f := newFixture(t)
+	baseline := f.resealed(t, db.SchemaVersion)
 	for _, c := range []struct {
 		name   string
 		schema int
@@ -969,11 +990,10 @@ func TestRestoreChecksTheArchivesSchema(t *testing.T) {
 		{"a view in its place", db.SchemaVersion, []string{"DROP TABLE schema_version", "CREATE VIEW schema_version AS SELECT 1 AS singleton, " + current + " AS version, 1 AS compatible_from"}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f := newFixture(t)
 			archive := f.resealed(t, c.schema, c.change...)
 			// Over a database that is there: the same installation's.
 			cfg := f.target(t)
-			if _, err := Restore(ctx, cfg, f.resealed(t, db.SchemaVersion), f.bekOf(t), f.rootKEK, nil); err != nil {
+			if _, err := Restore(ctx, cfg, baseline, f.bekOf(t), f.rootKEK, nil); err != nil {
 				t.Fatal(err)
 			}
 			before, err := os.ReadFile(cfg.DatabasePath())

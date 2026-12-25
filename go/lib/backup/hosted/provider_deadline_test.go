@@ -7,29 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
 )
-
-// Every pair of a presigned URL's query has its '=': a bare key is malformed,
-// and refuses the URL.
-func TestURLVersionNeedsEveryEquals(t *testing.T) {
-	for _, q := range []string{"versionId=v1&broken", "broken&versionId=v1", "versionId", "versionId=v1&X-Amz-Signature"} {
-		u, err := url.Parse("https://s.example.net/archives/k?" + q)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, ok := urlVersion(u); ok {
-			t.Errorf("%q: taken as %q", q, got)
-		}
-	}
-	u, _ := url.Parse("https://s.example.net/archives/k?versionId=v1&X-Amz-Signature=")
-	if got, ok := urlVersion(u); !ok || got != "v1" {
-		t.Errorf("an empty value: %q %t", got, ok)
-	}
-}
 
 // A metadata call whose complete answer is followed by a body that stalls
 // until the call's deadline ends it fails: the SDK parsed the answer and only

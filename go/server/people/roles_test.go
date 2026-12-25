@@ -289,21 +289,23 @@ func TestRoleChangeRetryAfterARoleChange(t *testing.T) {
 // role, frozen or not.
 func TestRoleChangeNonAdminLearnsNothing(t *testing.T) {
 	for _, frozen := range []bool{false, true} {
-		for _, to := range allRoles {
-			var answers []string
-			for _, target := range []string{"idn_t", "idn_none"} {
-				for _, from := range allRoles {
-					wd := roleWorld(t, from)
-					if frozen {
-						wd.freeze()
-					}
+		answers := map[string][]string{}
+		for _, target := range []string{"idn_t", "idn_none"} {
+			for _, from := range allRoles {
+				wd := roleWorld(t, from)
+				if frozen {
+					wd.freeze()
+				}
+				for _, to := range allRoles {
 					_, err := wd.change("idn_v", target, to, nil)
-					answers = append(answers, codeOf(err))
+					answers[to] = append(answers[to], codeOf(err))
 				}
 			}
-			for _, a := range answers {
-				if a != answers[0] || a == "" {
-					t.Fatalf("frozen %v, to %s: the refusals differ by target: %v", frozen, to, answers)
+		}
+		for to, got := range answers {
+			for _, a := range got {
+				if a != got[0] || a == "" {
+					t.Fatalf("frozen %v, to %s: the refusals differ by target: %v", frozen, to, got)
 				}
 			}
 		}

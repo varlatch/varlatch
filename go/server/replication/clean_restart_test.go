@@ -304,6 +304,7 @@ func TestCleanRestartKeepsTheChain(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := newRestartRig(t)
 			between(r)
 			r.assertSameChain("after-restart")
@@ -380,6 +381,7 @@ func TestRestartStillBreaksTheChain(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := newRestartRig(t)
 			between(r)
 			r.assertNewBase()

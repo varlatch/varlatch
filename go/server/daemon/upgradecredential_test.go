@@ -47,9 +47,9 @@ func TestRequestRunArgs(t *testing.T) {
 		{[]string{"run", "--json", "--verify-remote", "--request", id, "--download-token-file", "/f"}, false},
 	} {
 		if isRequestRun(c.args) != c.ok {
-			t.Errorf("%v: %t", c.args, !c.ok)
+			t.Errorf("%v: %t", c.args, c.ok)
 		}
-		if _, msg := backupArgs("backup", c.args); (msg == "") != c.ok && c.ok {
+		if _, msg := backupArgs("backup", c.args); (msg == "") != c.ok {
 			t.Errorf("%v: the usage refuses it", c.args)
 		}
 	}

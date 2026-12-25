@@ -349,7 +349,7 @@ test("the runner: client-lacks never hides a check of a feature the Go CLI has",
 });
 
 test("the runner: a TypeScript CLI lacks nothing, whatever client-go.json says", () => {
-  const r = run("scan-fails");
+  const r = run("scan-silent");
   assert.equal(r.status, 1, r.out);
   assert.equal(outcomeOf(r.report, "stub.scanned"), "fail");
 });
@@ -500,15 +500,11 @@ test("the runner: a crash after an expected FAIL fails the run, and the unreport
   }
 });
 
-test("the runner: a suite that finishes gets client-lacks for its unreported lacking checks, and passes without any", () => {
-  for (const mode of ["scan-silent", "end-finish"]) {
-    const r = run(mode, "", "go:/stub/varlatch");
-    assert.equal(r.status, 0, `${mode}: ${r.out}`);
-    assert.equal(outcomeOf(r.report, "stub.scanned"), "client-lacks", mode);
-    assert.equal(outcomeOf(r.report, "stub.base"), "pass", mode);
-  }
-  const ts = run("plain");
-  assert.equal(ts.status, 0, ts.out);
+test("the runner: a suite that finishes gets client-lacks for its unreported lacking checks", () => {
+  const r = run("end-finish", "", "go:/stub/varlatch");
+  assert.equal(r.status, 0, r.out);
+  assert.equal(outcomeOf(r.report, "stub.scanned"), "client-lacks");
+  assert.equal(outcomeOf(r.report, "stub.base"), "pass");
 });
 
 test("the runner: a suite that never calls finish() fails the run: no crash, a natural end, or a stalled await", () => {

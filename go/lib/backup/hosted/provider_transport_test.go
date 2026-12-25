@@ -162,6 +162,11 @@ func TestURLVersionIsStrict(t *testing.T) {
 		{"versionId=v1&=x", "", false},
 		{"versionId=%76%31", "v1", true},
 		{"version%49d=v2&versionId=v1", "", false},
+		{"versionId=v1&broken", "", false},
+		{"broken&versionId=v1", "", false},
+		{"versionId", "", false},
+		{"versionId=v1&X-Amz-Signature", "", false},
+		{"versionId=v1&X-Amz-Signature=", "v1", true},
 	} {
 		u, err := url.Parse("https://s.example.net/archives/k?" + c.query)
 		if err != nil {

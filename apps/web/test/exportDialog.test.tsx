@@ -105,15 +105,6 @@ describe("export reads made for the file (ADR-0053)", () => {
     await open();
     expect(effectiveConfiguration).toHaveBeenCalledWith("acme", "api", "development", { includeValues: true });
   });
-
-  it("keeps the copy notice when the dialog stays open after leaving values out", async () => {
-    metaState.current = { data: { capabilities: ["disclosure.purpose.export"] }, isSuccess: true, isError: false };
-    effectiveConfiguration.mockResolvedValue(config([plain("GREETING", "it's $HOME")]));
-    await open();
-    await download();
-    expect(all("export-not-written")).toHaveLength(1);
-    expect(all("export-copy-notice")).toHaveLength(1);
-  });
 });
 
 describe("export of values no .env line carries safely", () => {
@@ -128,6 +119,7 @@ describe("export of values no .env line carries safely", () => {
     expect(file).not.toContain("$HOME");
     expect(onClose).not.toHaveBeenCalled();
     expect(text(one("export-not-written"))).toContain("GREETING");
+    expect(all("export-copy-notice")).toHaveLength(1);
     expect(all("export-download")).toHaveLength(0);
     await act(async () => one("export-close").props.onClick());
     expect(onClose).toHaveBeenCalledTimes(1);

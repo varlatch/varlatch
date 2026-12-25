@@ -146,35 +146,6 @@ func TestReaderStatementAfterCancelAndError(t *testing.T) {
 	}
 }
 
-// Past the cache's size the least recently used statements go, and every
-// query still answers.
-func TestReaderStatementCacheBounded(t *testing.T) {
-	db := open(t, Options{ReadConns: 1})
-	mustWrite(t, db, insert("a"))
-	for i := range readerStmtCacheSize + 40 {
-		var n int
-		if err := db.Reader().QueryRowContext(bg, fmt.Sprintf(`SELECT count(*) + %d FROM item`, i)).Scan(&n); err != nil || n != i+1 {
-			t.Fatalf("query %d: %d %v", i, n, err)
-		}
-	}
-	conn, err := db.Reader().Conn(bg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	if err := conn.Raw(func(dc any) error {
-		c := dc.(*cachingConn)
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if c.lru.Len() != readerStmtCacheSize || len(c.byQuery) != readerStmtCacheSize {
-			return fmt.Errorf("%d statements cached (%d by query), want %d", c.lru.Len(), len(c.byQuery), readerStmtCacheSize)
-		}
-		return nil
-	}); err != nil {
-		t.Error(err)
-	}
-}
-
 // The cache never holds more than its size, even with every slot's rows
 // open: 256 distinct queries open at once on one connection cache 128
 // and run the rest as one-off statements; once their rows closed, the

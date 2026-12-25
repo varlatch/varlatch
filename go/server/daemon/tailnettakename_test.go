@@ -363,6 +363,12 @@ func TestATakeoverCutShortIsResumed(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	w := newRestoreWorld(t, ctx)
+	prevTune := tuneTakeName
+	tuneTakeName = func(e *tailhandoff.Engine) {
+		prevTune(e)
+		e.Deadline = 3 * time.Second
+	}
+	t.Cleanup(func() { tuneTakeName = prevTune })
 	ours := w.restored(t)
 	w.api.mu.Lock()
 	w.api.downFrom = 1 // down once the dead node is renamed

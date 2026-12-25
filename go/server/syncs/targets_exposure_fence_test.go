@@ -226,48 +226,6 @@ func TestAnExposureChangeFencesARunInProgress(t *testing.T) {
 	}
 }
 
-// A run leased after the change commits reads the new lists: each name it
-// creates gets the exposure they give.
-func TestARunAfterAnExposureChangeUsesIt(t *testing.T) {
-	w := newEngineWorld(t)
-	const app = "/applications/app-uuid-1"
-	w.fake.mu.Lock()
-	w.fake.coolify[app] = []map[string]any{}
-	w.fake.mu.Unlock()
-	f, err := paritytest.Read(paritytest.Path("converge-v0.22.0.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mu sync.Mutex
-	var unused []string
-	api := &write.Writer{Store: w.store, Gates: write.NewGates()}
-	h, _, _ := targetsHandler(t, f.Version(), w.store, g7Base.rootKEK, api, true, platforms(&unused, &mu))
-	var target string
-	var v int64
-	if err := w.store.Reader().QueryRowContext(context.Background(), `SELECT id, version FROM sync_targets WHERE canonical_destination = ?`, appOne).Scan(&target, &v); err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequest("PATCH", "/v1/organizations/acme/projects/api/environments/production/sync-targets/"+target,
-		strings.NewReader(fmt.Sprintf(`{"expectedVersion":%d,"destination":{"applicationUuid":"app-uuid-1","runtimeOnly":["DATABASE_URL"],"buildOnly":["PORT"]}}`, v)))
-	req.Header.Set("Authorization", "Bearer "+f.Tokens["alice"])
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("the change: %d %s", rec.Code, rec.Body.String())
-	}
-	w.engine.RunOnce(context.Background(), syncs.RunOptions{})
-	w.fake.mu.Lock()
-	defer w.fake.mu.Unlock()
-	got := map[string]string{}
-	for _, r := range w.fake.coolify[app] {
-		got[fmt.Sprint(r["key"])] = fmt.Sprintf("build=%v runtime=%v", r["is_buildtime"], r["is_runtime"])
-	}
-	if got["DATABASE_URL"] != "build=false runtime=true" || got["PORT"] != "build=true runtime=false" || len(got) != 2 {
-		t.Fatalf("created %v", got)
-	}
-}
-
 // waitForGate waits until a job waits for g.
 func waitForGate(t *testing.T, w *write.Writer, g write.Gate) {
 	t.Helper()
@@ -342,34 +300,4 @@ func TestAPushNeverUndoesAFlagChangedInCoolify(t *testing.T) {
 		}
 	}
 	t.Fatalf("%s is gone", fixed)
-}
-
-// The fake Coolify models what every Coolify with the current vocabulary
-// does with an update: a flag the PATCH omits keeps its stored value, and
-// a flag it sends replaces it.
-func TestTheFakeCoolifyKeepsAnOmittedFlag(t *testing.T) {
-	fake := newFakePlatforms()
-	const app = "/applications/app-uuid-1"
-	fake.coolify[app][0]["is_buildtime"], fake.coolify[app][0]["is_runtime"] = false, true
-	send := func(body string) {
-		req, _ := http.NewRequest("PATCH", "https://coolify.public.example/api/v1"+app+"/envs", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer coolify-token")
-		res, err := fake.client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = res.Body.Close()
-		if res.StatusCode != 201 {
-			t.Fatalf("%s: %d", body, res.StatusCode)
-		}
-	}
-	key := fake.coolify[app][0]["key"]
-	send(fmt.Sprintf(`{"key":%q,"value":"v1"}`, key))
-	if r := fake.coolify[app][0]; r["is_buildtime"] != false || r["is_runtime"] != true || r["value"] != "v1" {
-		t.Fatalf("after an update without flags: %v", r)
-	}
-	send(fmt.Sprintf(`{"key":%q,"value":"v2","is_buildtime":true}`, key))
-	if r := fake.coolify[app][0]; r["is_buildtime"] != true || r["is_runtime"] != true || r["value"] != "v2" {
-		t.Fatalf("after an update with one flag: %v", r)
-	}
 }

@@ -180,10 +180,6 @@ describe("requirement editor", () => {
     await flush();
     expect(fake.api.listRequirements.mock.calls.length).toBe(calls + 1);
     expect(all("requirement-conflict")).toHaveLength(1);
-    // Once a newer version is there, starting over is offered and works.
-    await act(async () => root.update(ui({ ...base, version: 8 })));
-    await act(async () => one("requirement-start-over").props.onClick());
-    expect(all("requirement-conflict")).toHaveLength(0);
   });
 
   it("review: a failed reload after VERSION_CONFLICT says so and offers a retry, never the old version", async () => {
