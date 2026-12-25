@@ -18,6 +18,16 @@ varlatch --assisted run --strict -- node server.js
 - Assisted mode masks the Secrets it delivered, and inherited values under
   names it knows as Secrets, in the command's output: you see
   `[REDACTED:NAME]`.
+- Only what the command prints through `run` is masked. A file the command
+  writes itself (`run -- sh -c '<command> > out.txt'`, an app's own log file)
+  is not, and can hold real values: never send the command's output to one,
+  and do not read one that may hold configuration values. To keep the
+  output, redirect the run itself, which stays masked:
+
+  ```sh
+  varlatch --assisted run -- <command> > out.txt 2>&1
+  ```
+
 - `--strict` checks the configuration against the active Contract first and
   starts nothing on a violation (exit 78, naming the items).
 - `--omit <NAME>` (repeatable) leaves an item out of the run: the command
@@ -64,18 +74,22 @@ varlatch --assisted run --strict -- node server.js
   - With their approval to pad it, when its value cannot be changed (a
     PIN, a door code, a provider's short passphrase): Varlatch stores the
     same value behind random letters (`pad_...:<value>`), long enough to
-    mask. First change everything that reads the item to take what follows
-    the first `:`, for example
+    mask. First change all the code that reads the item from its environment
+    to take what follows the first `:`, for example
     `value.slice(value.indexOf(":") + 1)`, which leaves a value without a
-    `:` as it is. Then the human runs this and enters the current value:
+    `:` as it is. Then the human runs this (with `--server <url>` when the
+    server was overridden) and enters the current value:
 
     ```text
     varlatch values set <NAME> -e <environment> --pad
     ```
 
     Only the whole padded value is masked: never print the short part. Do
-    not suggest it for software you cannot change, or for an item an
-    agent-safe run sends to a destination: both would get the padding too.
+    not suggest it when software you cannot change reads the item from its
+    environment itself, or for an item an agent-safe run sends to a
+    destination: both would get the padding too. Code that your changed code
+    passes the value to (a vendor's driver, for example) gets the original
+    value and needs no change.
     The Contract type must be `string`.
   - With their approval to mark it as not secret: change the Contract, for
     the whole project, as `varlatch --assisted agents guide contract`

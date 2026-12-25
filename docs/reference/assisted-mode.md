@@ -86,7 +86,7 @@ varlatch --assisted <command> [args...]
     - Only if they approve replacing PIN with a new random value (it overwrites the current one):
         varlatch --assisted values set PIN -e production --replace PIN --generate hex:32
       A credential a provider issued is never generated: the human enters it, in their own terminal: varlatch values set PIN -e production
-    - Only if they approve padding PIN (random letters in front of the same value, so it can be masked) and everything that reads it takes what follows the first ":" of the value: the human runs, in their own terminal, and enters the current value:
+    - Only if they approve padding PIN (random letters in front of the same value, so it can be masked) and all the code that reads it from its environment takes what follows the first ":" of the value (code that receives it from that code needs no change): the human runs, in their own terminal, and enters the current value:
         varlatch values set PIN -e production --pad
     - Only if they approve marking PIN as not secret (a Contract change, for the whole project): varlatch --assisted agents guide contract
     - Showing it unmasked is the human's alone, in their own terminal (assisted mode refuses it; every other Secret stays masked):
@@ -461,8 +461,11 @@ What to know before you use it:
   attempts wherever the code is checked.
 - **Everything that reads the item gets the padding,** including platforms
   an integration pushes it to, and the destination of an agent-safe run,
-  where the Broker sends the stored value as it is. Do not pad a value that
-  goes to software you cannot change.
+  where the Broker sends the stored value as it is. Do not pad a value
+  that goes to such a platform or destination, or that software you cannot
+  change reads from its environment itself. Code that your own code passes
+  the value to, such as a vendor's library, gets the original value and needs
+  no change.
 - The item's type in the Contract must be `string`, since a padded number is
   no longer a number. `--pad` refuses any other type, and an item the
   Contract marks as not secret (status 78, nothing stored).

@@ -112,8 +112,8 @@ var tailnetRepinEntry = "  " + strings.TrimPrefix(repinUsage, "Usage: ") + `
 
 // valuesPadEntry is `--pad`'s entry, which only the Go CLI has.
 const valuesPadEntry = `  varlatch values <set|rotate> <ITEM> --pad [--stdin|--from-file <path>] [--replace <ITEM>] [-e <env>]
-               (a Secret shorter than 8 bytes, stored behind random letters so output masking covers it: what reads it
-                takes everything after the first ":"; prompts without showing the value)`
+               (a Secret shorter than 8 bytes, stored behind random letters so output masking covers it: the code that
+                reads it from its environment takes everything after the first ":"; prompts without showing the value)`
 
 // ValuesHelp is `values`'s help: the TypeScript text and --pad's entry.
 func ValuesHelp() string {

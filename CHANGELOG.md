@@ -5,7 +5,19 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.67.0 (2026-12-24)
+
+Short Secrets, such as a PIN or a door code, can be stored with padding, so
+output masking covers them and coding agents can work with them. The database
+schema does not change, and going back to 0.66.0 stays possible.
+
+### Upgrading
+
+- No configuration changes. Padding is a CLI feature: it also works with a server
+  that is still on 0.66.0.
+- After you update the CLI, run `varlatch agents install` again in projects that
+  use the Varlatch skill. It now covers padding and redirected output, and until then
+  `varlatch agents install --check` reports that the skill differs.
 
 ### Added
 
@@ -15,8 +27,14 @@ fixes.
   it and assisted runs no longer stop on it. Your code takes everything after
   the first `:`. The short value is still not masked if your code prints it
   alone, and the run says so. See
-  [Short Secrets](docs/reference/assisted-mode.md#short-secrets). Run
-  `varlatch agents install` again to update the Varlatch skill in your projects.
+  [Short Secrets](docs/reference/assisted-mode.md#short-secrets).
+
+### Changed
+
+- **Coding agents are told not to write a run's output to a file from inside
+  the run.** With `varlatch --assisted run -- sh -c 'app > out.txt'` the file can hold
+  real values, because only what the command prints through `run` is masked.
+  `varlatch --assisted run -- app > out.txt` is masked.
 
 ## 0.66.0 (2026-12-24)
 
