@@ -12,6 +12,8 @@
 # Usage:
 #   scripts/fast-check.sh [--base <ref>] [--run <go-test-regex>]
 set -euo pipefail
+# On a shared workstation, wait for one of its few heavy-work slots.
+if [[ ! ${1:-} =~ ^(-h|--help)$ && -z ${CI:-}${HEAVY_HELD:-} ]] && command -v heavy >/dev/null; then exec heavy "$BASH" "$0" "$@"; fi
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$REPO_ROOT"
