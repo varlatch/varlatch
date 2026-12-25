@@ -278,7 +278,7 @@ test("every job that starts MinIO has its image from the cache first", () => {
       found.push(name);
     }
   }
-  assert.deepEqual(found.sort(), ["cell", "gate", "go", "go-binary-go-cli", "go-container"]);
+  assert.deepEqual(found.sort(), ["cell", "gate", "go-binary-go-cli", "go-checks", "go-container"]);
 });
 
 test("only a run on main saves the cache, under the key of the pinned digest", () => {
