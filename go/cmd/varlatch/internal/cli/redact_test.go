@@ -85,10 +85,16 @@ func TestJSONKeysAreLeftAlone(t *testing.T) {
 // TestOutJSONTakesOnlyARedactedDocument: outJSON's parameter is the
 // redactedJSON type, which only redactJSON makes (its field is unexported,
 // and the write guard fails on any other composite literal), so a method
-// value of outJSON cannot print arbitrary text.
+// value of outJSON cannot print arbitrary text; redactJSON redacts every
+// string value, a []string included.
 func TestOutJSONTakesOnlyARedactedDocument(t *testing.T) {
 	if got := reflect.TypeOf((*Run).outJSON).In(1); got != reflect.TypeOf(redactedJSON{}) {
 		t.Fatalf("outJSON takes %v, want redactedJSON", got)
+	}
+	doc, err := redactJSON(jsjson.Object{{Key: "list", Value: []string{"vlt_cli_listAAAA", "https://u:pass@h.example"}}, {Key: "n", Value: 5}})
+	want := "{\n  \"list\": [\n    \"[redacted]\",\n    \"https:[redacted]@h.example\"\n  ],\n  \"n\": 5\n}"
+	if err != nil || doc.document != want {
+		t.Errorf("redactJSON: %v\n%s\nwant\n%s", err, doc.document, want)
 	}
 }
 

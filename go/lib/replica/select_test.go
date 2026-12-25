@@ -918,6 +918,11 @@ func TestCloudListingHidesNewestChain(t *testing.T) {
 	if err != nil || hidden.Outcome != OutcomeChosen || hidden.Chosen.ChainID != chain1.ChainID {
 		t.Fatalf("hidden newest chain: (%+v, %v)", hidden, err)
 	}
+	// Locked archive ahead of the older visible chain wins.
+	withArch, err := SelectRestoreCopy([]CopyCandidate{chain1, archMid}, SelectOptions{}, hist.lookup)
+	if err != nil || withArch.Outcome != OutcomeChosen || withArch.Chosen.Kind != CopyArchive || withArch.Chosen.ArchiveID != archMid.ArchiveID {
+		t.Fatalf("hidden newest chain with newer archive: (%+v, %v)", withArch, err)
+	}
 }
 
 // The rebuilder refuses a base or segment over its tree budget, a broken

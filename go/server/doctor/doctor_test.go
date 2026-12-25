@@ -5,6 +5,7 @@ package doctor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -495,7 +496,7 @@ func TestUnknownWhenItCannotLook(t *testing.T) {
 	f.in.Probe = func(context.Context, string) (diskprobe.Result, error) {
 		return diskprobe.Result{}, diskprobe.ErrUnnamed
 	}
-	if c := checkOf(t, f.run(t), "disk.fsync"); c.Status != Unknown {
+	if c := checkOf(t, f.run(t), "disk.fsync"); c.Status != Unknown || !errors.Is(diskprobe.ErrUnnamed, diskprobe.ErrUnnamed) {
 		t.Errorf("no unnamed file: %+v", c)
 	}
 }
@@ -568,6 +569,15 @@ func TestCredentialMissingOrHidden(t *testing.T) {
 }
 
 func TestLauncherVersion(t *testing.T) {
+	// Outside the container image, launcher.version is not emitted.
+	f := newFixture(t, "")
+	r := f.run(t)
+	for _, c := range r.Checks {
+		if c.ID == "launcher.version" {
+			t.Fatalf("launcher.version emitted outside image: %+v", c)
+		}
+	}
+
 	// Inside the container image, report signed, unsigned, and unknown cleanly.
 	t.Setenv("VARLATCH_IMAGE", "varlatchd")
 	for _, tc := range []struct {
@@ -616,6 +626,15 @@ func TestLauncherVersion(t *testing.T) {
 }
 
 func TestLauncherSandbox(t *testing.T) {
+	// Outside the container image, launcher.sandbox is not emitted.
+	f := newFixture(t, "")
+	r := f.run(t)
+	for _, c := range r.Checks {
+		if c.ID == "launcher.sandbox" {
+			t.Fatalf("launcher.sandbox emitted outside image: %+v", c)
+		}
+	}
+
 	t.Setenv("VARLATCH_IMAGE", "varlatchd")
 
 	t.Run("missing status file reports unknown", func(t *testing.T) {

@@ -170,6 +170,23 @@ func (r *retireHarness) live(id string) bool {
 	return r.count("SELECT count(*) FROM capabilities WHERE id = ? AND revoked_at IS NULL", id) == 1
 }
 
+// TestRevokeOfRetiredByAuditOrder: an issuance after a reactivation is
+// placed by the audit log, not by its row's created_at, which may precede
+// the reactivation's time.
+func TestRevokeOfRetiredByAuditOrder(t *testing.T) {
+	r := newRetireHarness(t)
+	r.retire("agent")
+	r.reactivate("agent")
+	after := r.issue()
+	r.exec("UPDATE capabilities SET created_at = created_at - ? WHERE id = ?", time.Hour.Microseconds(), after)
+	if n, err := capabilities.RevokeOfRetired(context.Background(), r.w, r.now); err != nil || n != 0 {
+		t.Fatalf("revoked %d (%v), want 0", n, err)
+	}
+	if !r.live(after) {
+		t.Fatal("the Capability issued after the reactivation was revoked")
+	}
+}
+
 // TestRevokeOfRetiredFindsAFarIssuance: an issuance after a reactivation is
 // found however far its row's created_at is from its capability.issued (an
 // imported Capability's), not only within a window around it.

@@ -54,6 +54,10 @@ func TestCloudConfIsTheManagedContainersOnly(t *testing.T) {
 	put(clouddir.RuntimeDir+"/record.json", "{}")
 	want("", "")
 	want("varlatchd", "/r/d.json")
+	os.Chmod(clouddir.RuntimeDir+"/cloud/cloud.conf", 0o666)
+	if _, err := LoadBackupDestinations(conf); err == nil {
+		t.Fatal("a cloud.conf others can write was taken")
+	}
 	// A file with no end is read no further than the limit.
 	if _, err := LoadBackupDestinations("/dev/zero"); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("an endless file: %v", err)

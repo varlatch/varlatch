@@ -192,6 +192,10 @@ func TestScheduledRunsNeverRestartAnUpload(t *testing.T) {
 		queued = append(queued, res.ArchiveID)
 		h.advance(40 * time.Minute)
 	}
+	time.Sleep(100 * time.Millisecond)
+	if cancelled.Load() != 0 {
+		t.Fatal("a scheduled run cancelled the upload")
+	}
 	h.advance(5 * time.Minute) // 65 minutes in all
 	releaseOnce.Do(func() { close(release) })
 	select {

@@ -139,6 +139,9 @@ func TestReadCredentialForms(t *testing.T) {
 	if _, err := ReadSecretFile(big); err == nil {
 		t.Fatal("a file over the bound was read")
 	}
+	if _, err := ReadSecretFile(dir); err == nil {
+		t.Fatal("a directory was read")
+	}
 }
 
 // fakeStore is an S3-compatible store with versions and retention.

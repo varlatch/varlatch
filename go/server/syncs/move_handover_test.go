@@ -692,6 +692,10 @@ func TestListMoves(t *testing.T) {
 	if got, _ := list(syncs.MovePage{Limit: 100}, syncs.MoveVisibility{}); len(got) != 0 {
 		t.Fatalf("no tier: %v", got)
 	}
+	// A member sees only the moves they planned through an allowance.
+	if got, _ := list(syncs.MovePage{Limit: 100}, syncs.MoveVisibility{MemberID: "idn_a", Tiers: map[string]bool{"production": true, "staging": true}}); len(got) != 0 {
+		t.Fatalf("a member sees moves planned without an allowance: %v", got)
+	}
 	wd.exec(`UPDATE sync_moves SET environment_tier = 'production'`)
 
 	// Handed over, then 33,000 more handed-over moves with its environment

@@ -1441,6 +1441,7 @@ func TestL3aSpaceCheckBoundariesBeforeVerified(t *testing.T) {
 		{"data_exact", needData, needRT, ""},
 		{"data_above_by_1", needData + 1, needRT, ""},
 		{"runtime_below_by_1", needData + 1024, needRT - 1, "runtime volume"},
+		{"runtime_exact", needData, needRT, ""},
 		{"runtime_above_by_1", needData, needRT + 1, ""},
 	}
 	for _, tc := range cases {

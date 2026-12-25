@@ -392,9 +392,6 @@ func TestTwoProcessesRefreshOnce(t *testing.T) {
 func TestAProcessThatEndsDuringARefresh(t *testing.T) {
 	for _, point := range []string{"claimed", "answered", "stored"} {
 		for _, grace := range []time.Duration{0, 10 * time.Minute} {
-			if point == "claimed" && grace > 0 {
-				continue // it ends before any provider request, so grace changes nothing
-			}
 			t.Run(fmt.Sprint(point, grace), func(t *testing.T) {
 				w := connected(t, nil)
 				w.idp.Set(func(p *oauthtest.Provider) { p.Grace = grace })
@@ -651,6 +648,7 @@ func TestAnEchoingProvider(t *testing.T) {
 		reason string
 	}{
 		"as an error":            {echo(func(v url.Values) string { return `{"error":"` + v.Get("refresh_token") + `"}` }), "provider-error"},
+		"as a lower-case error":  {echo(func(url.Values) string { return `{"error":"rt_secret_0123456789"}` }), "provider-error"},
 		"as the access token":    {echo(func(v url.Values) string { return `{"access_token":"` + v.Get("refresh_token") + `"}` }), "not-an-access-token"},
 		"the new refresh token":  {echo(func(url.Values) string { return `{"access_token":"rt.x.1","refresh_token":"rt.x.1"}` }), "not-an-access-token"},
 		"in the access token":    {echo(func(v url.Values) string { return `{"access_token":"x` + v.Get("refresh_token") + `x"}` }), "not-an-access-token"},
@@ -1402,10 +1400,8 @@ func TestRacesWithARefresh(t *testing.T) {
 		got := make(chan answer)
 		w.check = false
 		go func() { got <- w.exerciseMail("broker", c, nil) }()
-		for deadline := time.Now().Add(5 * time.Second); w.idp.Count("refresh_token") == n; time.Sleep(5 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatal("the refresh never reached the provider")
-			}
+		for w.idp.Count("refresh_token") == n {
+			time.Sleep(5 * time.Millisecond)
 		}
 		done := make(chan struct{})
 		go func() { what(); close(done) }()

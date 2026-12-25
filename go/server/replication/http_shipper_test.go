@@ -348,6 +348,18 @@ func TestHTTPShipperEndToEndPiggybackAndCatchUpPacing(t *testing.T) {
 func TestRefusalTableAllRows(t *testing.T) {
 	ctx := context.Background()
 
+	t.Run("200_past_due", func(t *testing.T) {
+		h := newShipHarness(t, true)
+		h.fc.SetConditions(fakecloud.Conditions{WarningPastDue: true})
+		if err := h.svc.Step(ctx); err != nil {
+			t.Fatal(err)
+		}
+		st := h.svc.Status()
+		if st.Shipping != "active" || st.BillingWarning != "past_due" {
+			t.Fatalf("got %+v", st)
+		}
+	})
+
 	t.Run("409_chain_superseded", func(t *testing.T) {
 		h := newShipHarness(t, true)
 		if err := h.svc.Step(ctx); err != nil {

@@ -407,13 +407,16 @@ func FuzzPlace(f *testing.F) {
 }
 
 // What is bounded of a reported page is what is kept of it: a long query or
-// fragment goes, unread (a long path is refused in TestPagesMatch).
+// fragment goes, unread, and a long path is refused.
 func TestPageBounds(t *testing.T) {
 	const page = "https://portal.example.com/login"
 	for _, tail := range []string{"?" + strings.Repeat("x", MaxReported), "#" + strings.Repeat("x", MaxReported), "?a=\xff"} {
 		if g, ok := ParsePage(page + tail); !ok || g.Path != "/login" {
 			t.Errorf("%.40q: %+v, %v", page+tail, g, ok)
 		}
+	}
+	if _, ok := ParsePage(page + "/" + strings.Repeat("x", MaxReported)); ok {
+		t.Error("a long path is read")
 	}
 	if _, ok := ParsePage(page + "/\xff"); ok {
 		t.Error("a path that is not UTF-8 is read")
