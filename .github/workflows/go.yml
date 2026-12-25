@@ -50,6 +50,7 @@ on:
       - "packages/contract/test/vectors/**"
       - "scripts/check-licenses.mjs"
       - "scripts/check-timing-tests.sh"
+      - "scripts/trim-go-caches.sh"
       # go's shellcheck step checks it.
       - "scripts/ci-nightly-report.sh"
       # G13 and the conformance cells have MinIO's image with them.
@@ -155,6 +156,7 @@ jobs:
             packages/contract/test/vectors/*
             scripts/check-licenses.mjs
             scripts/check-timing-tests.sh
+            scripts/trim-go-caches.sh
             scripts/ci-nightly-report.sh
             .github/actions/minio-image/*
             scripts/ci-pull-image.sh
@@ -444,7 +446,10 @@ jobs:
         working-directory: go
         env:
           CGO_ENABLED: "0"
-        run: go test -count=1 -p 1 -run "$TIMING_TESTS" ./...
+        run: |
+          pkgs=$(../scripts/check-timing-tests.sh --packages)
+          # shellcheck disable=SC2086 # one argument per package
+          go test -count=1 -p 1 -run "$TIMING_TESTS" $pkgs
 
       - name: Every timing test runs alone
         run: scripts/check-timing-tests.sh
@@ -679,6 +684,10 @@ jobs:
         run: |
           sudo -n umount "$VL_TMPFS_MOUNT" 2>/dev/null || true
           sudo -n rmdir "$VL_TMPFS_MOUNT" 2>/dev/null || true
+
+      - name: Trim Go's caches
+        if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        run: scripts/trim-go-caches.sh
 
       - name: Save Go's caches
         if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -983,6 +992,16 @@ jobs:
               pkgs=$(go list ./... | grep -v '/go/install$' | grep -v '/go/server/')
               ;;
           esac
+          # Of the shard's packages, only those that define a timing test:
+          # linking the others' test binaries would take minutes to run none.
+          timing=$(../scripts/check-timing-tests.sh --packages)
+          # shellcheck disable=SC2086 # one argument per package
+          timing=$(go list $timing)
+          pkgs=$(grep -Fx -- "$timing" <<< "$pkgs" || true)
+          if [ -z "$pkgs" ]; then
+            echo "No package of this shard defines a timing test."
+            exit 0
+          fi
           # shellcheck disable=SC2086 # one argument per package
           go test -count=1 -race -p 1 -timeout 20m -run "$TIMING_TESTS" $pkgs
 
@@ -991,6 +1010,10 @@ jobs:
         run: |
           sudo -n umount "$VL_TMPFS_MOUNT" 2>/dev/null || true
           sudo -n rmdir "$VL_TMPFS_MOUNT" 2>/dev/null || true
+
+      - name: Trim Go's caches
+        if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        run: scripts/trim-go-caches.sh
 
       - name: Save Go's caches
         if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -1061,6 +1084,10 @@ jobs:
             GOOS=$GOOS_UNDER_TEST GOARCH=$arch go vet ./...
             GOOS=$GOOS_UNDER_TEST GOARCH=$arch go build ./...
           done
+
+      - name: Trim Go's caches
+        if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        run: scripts/trim-go-caches.sh
 
       - name: Save Go's caches
         if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -1382,8 +1409,14 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           libs=$(go list -deps ./cmd/varlatch/... | grep '^github.com/varlatch/varlatch/go/lib/')
+          # Of the packages tested above, only those that define a timing test.
+          timing=$(../scripts/check-timing-tests.sh --packages)
           # shellcheck disable=SC2086 # one argument per package
-          go test -count=1 -v -p 1 -run "$TIMING_TESTS" ./cmd/varlatch/... $libs 2>&1 | tee -a "$RUNNER_TEMP/go-test.log" | grep -vE '^[[:space:]]*(=== (RUN|PAUSE|CONT|NAME)|--- PASS)'
+          timing=$(go list $timing)
+          # shellcheck disable=SC2086 # one argument per package
+          pkgs=$(go list ./cmd/varlatch/... $libs | grep -Fx -- "$timing")
+          # shellcheck disable=SC2086 # one argument per package
+          go test -count=1 -v -p 1 -run "$TIMING_TESTS" $pkgs 2>&1 | tee -a "$RUNNER_TEMP/go-test.log" | grep -vE '^[[:space:]]*(=== (RUN|PAUSE|CONT|NAME)|--- PASS)'
 
       - name: Skipped tests
         if: always()
@@ -1395,6 +1428,10 @@ jobs:
           # By test, and by area for the transcripts.
           grep -E '^[[:space:]]*--- SKIP' "$log" | sed -E 's/^[[:space:]]*--- SKIP: ([^ ]+).*/\1/' \
             | awk -F/ '{ print ($1 == "TestTranscripts" ? $1 "/" $2 : $1) }' | sort | uniq -c | tee -a "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Trim Go's caches
+        if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        run: scripts/trim-go-caches.sh
 
       - name: Save Go's caches
         if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -1575,6 +1612,10 @@ jobs:
           path: conformance-report.json
           retention-days: 30
           if-no-files-found: warn
+      - name: Trim Go's caches
+        if: success() && matrix.shard == 1 && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        run: scripts/trim-go-caches.sh
+
       - name: Save Go's caches
         if: success() && matrix.shard == 1 && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

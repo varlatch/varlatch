@@ -6,6 +6,7 @@
  * script writes is in the inventory.
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -304,8 +305,9 @@ test("the Go tests a none replacement names exist, by their package", () => {
   // -count=1 only (no cached results); -run, -list or -tags would narrow it.
   // -json formats the same run for the step summary (with pipefail).
   // -skip "$TIMING_TESTS" sets the timing tests aside for the step right
-  // after it, which runs exactly those, alone, over the same packages; so
-  // between the two steps every test under go/ still runs.
+  // after it, which runs exactly those, alone, over every package that
+  // defines one (the next test); so between the two steps every test under
+  // go/ still runs.
   assert.match(
     testRun,
     /go test (-json )?(-count=1 )?(-skip "\$TIMING_TESTS" )?\.\/\.\.\.( \| python3 \.\.\/scripts\/go-test-summary\.py[^\n]*)?[ \t]*$/m,
@@ -320,7 +322,10 @@ test("the Go tests a none replacement names exist, by their package", () => {
     const aloneRun = alone.slice(0, alone.indexOf("\n      - ", 1));
     assert.match(aloneRun, /^      - name: Timing tests, alone\n/);
     assert.match(aloneRun, /working-directory: go\n/);
-    assert.match(aloneRun, /go test -count=1 -p 1 -run "\$TIMING_TESTS" \.\/\.\.\.[ \t]*$/m);
+    assert.match(
+      aloneRun,
+      /\n          pkgs=\$\(\.\.\/scripts\/check-timing-tests\.sh --packages\)\n(          #[^\n]*\n)*          go test -count=1 -p 1 -run "\$TIMING_TESTS" \$pkgs[ \t]*$/m,
+    );
   }
   // The S3 step runs the S3 tests named, in their package, without skipping.
   const s3 = workflow.slice(workflow.indexOf("- name: G13, the S3 client"));
@@ -333,6 +338,31 @@ test("the Go tests a none replacement names exist, by their package", () => {
     assert.ok(run.includes(` ./${dir.replace(/^go\//, "")}`), `the S3 step does not run ${dir}`);
     assert.ok(run.includes(t), `the S3 step does not run ${t}`);
   }
+});
+
+// The timing steps run only the packages check-timing-tests.sh lists, so a
+// package it missed would have its timing tests skipped by 'Test' and run by
+// nothing: compare the list with the test files themselves.
+test("the timing steps run every package that defines a timing test", () => {
+  const workflow = readFileSync(join(repoRoot, ".github/workflows/go.yml"), "utf8");
+  const TIMING_TESTS = workflow.match(/^  TIMING_TESTS: "([^"]+)"$/m)?.[1];
+  assert.ok(TIMING_TESTS, "go.yml sets TIMING_TESTS");
+  const timing = new RegExp(TIMING_TESTS);
+  const packages = new Set();
+  for (const file of readdirSync(join(repoRoot, "go"), { recursive: true })) {
+    if (!file.endsWith("_test.go")) continue;
+    const source = readFileSync(join(repoRoot, "go", file), "utf8");
+    const names = [...source.matchAll(/^func\s+(Test\w*)/gm)].map((m) => m[1]);
+    if (names.some((n) => timing.test(n))) packages.add(`./${dirname(file).replaceAll("\\", "/")}`);
+  }
+  assert.ok(packages.size > 0, "no package defines a timing test");
+  const script = join(repoRoot, "scripts/check-timing-tests.sh");
+  const listed = execFileSync("bash", [script, "--packages"], { env: { ...process.env, TIMING_TESTS }, encoding: "utf8" });
+  assert.deepEqual(listed.trim().split("\n").sort(), [...packages].sort());
+  // A name no test has fails, rather than running nothing for it.
+  assert.throws(() =>
+    execFileSync("bash", [script, "--packages"], { env: { ...process.env, TIMING_TESTS: "^(TestNoSuchTimingTest)$" }, stdio: "pipe" }),
+  );
 });
 
 // A step of a workflow, by its name: from its "- name:" line to the next

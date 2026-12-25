@@ -8,6 +8,12 @@
 # TIMING_TESTS names a test that no longer calls it.
 #
 #   TIMING_TESTS=<regex> scripts/check-timing-tests.sh   (from the repository root)
+#
+# With --packages it prints, as arguments for go test in go/, the packages
+# that define a test of a name TIMING_TESTS lists, whether or not it calls
+# growsLinearly: every test that -skip "$TIMING_TESTS" sets aside is in one of
+# them. The timing steps then link only those packages' test binaries, not
+# every one under go/. It fails when a listed name is defined nowhere.
 set -euo pipefail
 
 : "${TIMING_TESTS:?set TIMING_TESTS to the regular expression in go.yml}"
@@ -17,6 +23,22 @@ set -euo pipefail
 if ! printf '%s\n' "$TIMING_TESTS" | grep -qE '^\^\((Test[A-Za-z0-9_]+\|)*Test[A-Za-z0-9_]+\)\$$'; then
   echo "TIMING_TESTS (go.yml) must be a flat list of test names, ^(TestA|TestB|...)\$; it is: $TIMING_TESTS" >&2
   exit 1
+fi
+
+listed=$(printf '%s\n' "$TIMING_TESTS" | sed -E 's/^\^\(//; s/\)\$$//' | tr '|' '\n')
+
+if [ "${1:-}" = --packages ]; then
+  cd "$(dirname "$0")/.."
+  packages=""
+  while IFS= read -r name; do
+    files=$(git grep -lE "^func $name\(" -- 'go/*_test.go') || { echo "TIMING_TESTS names $name, which no test file defines" >&2; exit 1; }
+    while IFS= read -r file; do
+      dir=$(dirname "${file#go/}")
+      packages="$packages./$dir"$'\n'
+    done <<< "$files"
+  done <<< "$listed"
+  printf '%s' "$packages" | sort -u
+  exit 0
 fi
 
 # file:test for every top-level Test function that calls growsLinearly (the
@@ -44,7 +66,6 @@ while IFS= read -r line; do
 done <<< "$found"
 
 # Each name TIMING_TESTS lists is a test that still calls growsLinearly.
-listed=$(printf '%s\n' "$TIMING_TESTS" | sed -E 's/^\^\(//; s/\)\$$//' | tr '|' '\n')
 while IFS= read -r name; do
   case " $names " in
     *" $name "*) ;;
