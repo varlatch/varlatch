@@ -739,7 +739,7 @@ func TestTheRollbackCertificateIsAcceptedOnlyByTheFlag(t *testing.T) {
 	w := newTailnetWorld(t)
 	w.src.info.HTTPS = true
 	w.tgt.info.Tailnet.HTTPSPort = 8443
-	w.src.expiry, w.src.renewErr = time.Now().Add(48*time.Hour), errors.New("the CA refused")
+	w.src.expiry, w.src.renewErr = w.src.clock.now().Add(48*time.Hour), errors.New("the CA refused")
 	if _, err := w.eng.Run(context.Background(), true); err == nil || !strings.Contains(err.Error(), "--accept-rollback-certificate") {
 		t.Fatalf("without the flag: %v", err)
 	}
