@@ -24,11 +24,13 @@ var goTestAll = regexp.MustCompile(`go test (-json )?(-count=1 )?\./\.\.\.( \| p
 
 // go.yml's timing tests (TIMING_TESTS): the step 'Test' may set them aside
 // with -skip "$TIMING_TESTS", but only when the step right after it,
-// 'Timing tests, alone', runs exactly those over the same packages, so
-// between the two every test under go/ still runs.
+// 'Timing tests, alone', runs exactly those over the packages that
+// scripts/check-timing-tests.sh --packages lists: every one that defines a
+// test of those names (scripts/conformance/test/repository.test.mjs checks
+// the list). So between the two every test under go/ still runs.
 var (
 	goTestAllSkipping = regexp.MustCompile(`go test (-json )?(-count=1 )?-skip "\$TIMING_TESTS" \./\.\.\.( \| python3 \.\./scripts/go-test-summary\.py[^\n]*)?[ \t]*(\n|$)`)
-	goTestTimingAlone = regexp.MustCompile(`go test -count=1 -p 1 -run "\$TIMING_TESTS" \./\.\.\.[ \t]*(\n|$)`)
+	goTestTimingAlone = regexp.MustCompile(`\n          pkgs=\$\(\.\./scripts/check-timing-tests\.sh --packages\)\n(          #[^\n]*\n)*          go test -count=1 -p 1 -run "\$TIMING_TESTS" \$pkgs[ \t]*(\n|$)`)
 	pipefailLine      = regexp.MustCompile(`(?m)^\s*set -o pipefail\b`)
 	timingTestsValue  = regexp.MustCompile(`(?m)^  TIMING_TESTS: "([^"]+)"$`)
 )
@@ -65,7 +67,7 @@ func everyTestRuns(workflow string) (*regexp.Regexp, error) {
 		alone = alone[:next+1]
 	}
 	if !strings.HasPrefix(alone, "      - name: Timing tests, alone\n") || !strings.Contains(alone, "working-directory: go\n") || !goTestTimingAlone.MatchString(alone) {
-		return nil, fmt.Errorf("go.yml's step 'Test' skips the timing tests, but the step after it does not run them alone over ./...")
+		return nil, fmt.Errorf("go.yml's step 'Test' skips the timing tests, but the step after it does not run them alone over every package that defines one")
 	}
 	m := timingTestsValue.FindStringSubmatch(workflow)
 	if m == nil {
@@ -111,7 +113,11 @@ func TestEveryTestRunsPattern(t *testing.T) {
 		return "\n      - name: Timing tests, alone\n        working-directory: go\n        run: " + run + "\n"
 	}
 	const next = "\n      - name: Next\n        run: true\n"
-	aloneOK := alone(`go test -count=1 -p 1 -run "$TIMING_TESTS" ./...`)
+	const (
+		listPkgs = "|\n          pkgs=$(../scripts/check-timing-tests.sh --packages)\n"
+		runPkgs  = "          # shellcheck disable=SC2086\n          go test -count=1 -p 1 -run \"$TIMING_TESTS\" $pkgs"
+	)
+	aloneOK := alone(listPkgs + runPkgs)
 	for _, c := range []struct {
 		name, workflow string
 		ok, timing     bool
@@ -123,7 +129,10 @@ func TestEveryTestRunsPattern(t *testing.T) {
 		{"skipping, then alone, as the last step", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + aloneOK, true, true},
 		{"skipping, no step alone", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + next, false, false},
 		{"skipping, alone over fewer packages", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + alone(`go test -count=1 -p 1 -run "$TIMING_TESTS" ./server/...`) + next, false, false},
-		{"skipping, alone not in go/", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + "\n      - name: Timing tests, alone\n        run: go test -count=1 -p 1 -run \"$TIMING_TESTS\" ./...\n" + next, false, false},
+		{"skipping, alone over a list cut short", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + alone("|\n          pkgs=$(../scripts/check-timing-tests.sh --packages | head -n 1)\n"+runPkgs) + next, false, false},
+		{"skipping, alone over another list", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + alone(listPkgs+"          pkgs=./server/values\n"+runPkgs) + next, false, false},
+		{"skipping, alone but failures ignored", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + alone(listPkgs+runPkgs+" || true") + next, false, false},
+		{"skipping, alone not in go/", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + "\n      - name: Timing tests, alone\n        run: " + listPkgs + runPkgs + "\n" + next, false, false},
 		{"skipping, without TIMING_TESTS set", step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + aloneOK + next, false, false},
 		{"skipping something else", env + step(`go test -count=1 -skip "TestX" ./...`) + aloneOK + next, false, false},
 		{"run filtered", step("go test -count=1 -run X ./...") + next, false, false},
