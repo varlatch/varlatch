@@ -944,10 +944,14 @@ jobs:
   # The storage engine is concurrent (writer, checkpointer, snapshots):
   # every package but the installer's under the race detector, sharded
   # across parallel runners so heavy packages do not starve one another.
+  # Not on a pull request: the merge queue runs it before anything reaches
+  # main, and these six shards are a third of a run's compute. The go job
+  # still runs the same tests there, without the detector. To run it on a
+  # branch: gh workflow run go.yml --ref <branch>.
   go-race:
     name: go-race (${{ matrix.shard }})
     needs: changes
-    if: needs.changes.outputs.go == 'true'
+    if: needs.changes.outputs.go == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -1805,7 +1809,8 @@ jobs:
     # a skipped required check would read as passed.
     # go-container, go-g5-published, go-upgrade-all and govulncheck run only
     # at night and by hand (skipped on a pull request and in the merge queue, which go-ok
-    # accepts): listed so that a failed nightly run's go-ok is red too, not
+    # accepts), and go-race not on a pull request: listed so that a failed
+    # nightly run's go-ok is red too, not
     # green beside a red job.
     if: always()
     needs: [changes, go, go-checks, go-swtpm, go-integration, go-upgrade-all, go-race, go-platforms, go-image, go-container, govulncheck, openapi, windows, go-cli-platforms, go-binary-go-cli]
