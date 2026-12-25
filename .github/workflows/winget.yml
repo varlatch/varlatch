@@ -135,7 +135,8 @@ jobs:
 
       # Submits on a release, or by hand with `submit`, once the token is
       # there; a version winget-pkgs has, or has an open pull request for,
-      # is not submitted again.
+      # is not submitted again. Then closes this account's waiting
+      # "New package" requests for older versions.
       - if: steps.v.outputs.go == 'true' && (github.event_name == 'workflow_run' || inputs.submit)
         name: The pull request to microsoft/winget-pkgs
         env:
@@ -170,10 +171,41 @@ jobs:
           # komac exits 0 when it finds no manifest it can read, so the run
           # passes only on the pull request's address. `script` gives it
           # the terminal it prints to.
-          GITHUB_TOKEN="$WINGET_TOKEN" script -qec "komac/komac submit --yes '$DIR'" /dev/null < /dev/null | tee komac.log
+          # DIR reaches komac from the environment, not spliced into the
+          # command line.
+          # shellcheck disable=SC2016 # expanded by the shell `script` starts
+          GITHUB_TOKEN="$WINGET_TOKEN" script -qec 'komac/komac submit --yes "$DIR"' /dev/null < /dev/null | tee komac.log
           url=$(sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' komac.log | grep -Eo 'https://github\.com/microsoft/winget-pkgs/pull/[0-9]+' | head -1 || true)
           if [ -z "$url" ]; then
             echo "::error::komac opened no pull request"
             exit 1
           fi
           echo "Proposed to winget: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Until a moderator accepts the package, each release opens its
+          # own "New package" pull request. One waiting request is enough:
+          # the ones this account opened for older versions are closed in
+          # favour of this one. Updates after acceptance are not touched.
+          # A failure here leaves the older requests open, nothing worse:
+          # the submission above already succeeded.
+          if ! login=$(GH_TOKEN="$WINGET_TOKEN" gh api user --jq .login) || [ -z "$login" ]; then
+            echo "::warning::could not look up the submitting account: older requests are left open"
+            exit 0
+          fi
+          GH_TOKEN="$WINGET_TOKEN" gh pr list --repo microsoft/winget-pkgs --state open --author "$login" \
+            --search "Varlatch.Varlatch in:title" --json number,title,headRefName \
+            --jq '.[] | select(.title | startswith("New package: Varlatch.Varlatch version ")) | [.number, (.title | ltrimstr("New package: Varlatch.Varlatch version ")), .headRefName] | @tsv' |
+          while IFS=$'\t' read -r number old branch; do
+            # Only older versions: a run by hand for an old tag leaves a
+            # newer request alone.
+            if [ "$old" = "$VERSION" ] || [ "$(printf '%s\n%s\n' "$old" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
+              continue
+            fi
+            if GH_TOKEN="$WINGET_TOKEN" gh pr close "$number" --repo microsoft/winget-pkgs \
+              --comment "Closing: Varlatch.Varlatch $old is replaced by the newer release in $url."; then
+              echo "Closed the request for $old: #$number" | tee -a "$GITHUB_STEP_SUMMARY"
+              GH_TOKEN="$WINGET_TOKEN" gh api -X DELETE "repos/$login/winget-pkgs/git/refs/heads/$branch" --silent ||
+                echo "::warning::could not delete the branch $branch of $login/winget-pkgs"
+            else
+              echo "::warning::could not close microsoft/winget-pkgs#$number ($old)"
+            fi
+          done || echo "::warning::could not list the older requests: they are left open"
