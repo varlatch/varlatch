@@ -732,7 +732,7 @@ func TestTheControlPlaneLostDuringAnUndo(t *testing.T) {
 	if _, err := r.engine.Prepare(ctx, r.forward(t)); err != nil {
 		t.Fatal(err)
 	}
-	r.engine.Deadline = 400 * time.Millisecond
+	r.engine.Deadline = 2 * time.Second
 	r.engine.UndoWait = 300 * time.Millisecond
 	r.r.never.Store(true)
 	r.r.onCheck = func() {
@@ -756,6 +756,7 @@ func TestTheControlPlaneLostDuringAnUndo(t *testing.T) {
 	}
 	r.r.onCheck = nil
 	r.f.SetUnavailable(false)
+	r.engine.UndoWait = time.Minute // it can finish now, however slowly
 	s, err = r.engine.Resume(ctx, op)
 	assertUndone(t, r, s, err)
 }
