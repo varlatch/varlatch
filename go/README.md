@@ -4377,7 +4377,7 @@ migrations.
   breaking change to the schema just before it (`schemadiff.JudgeSteps`,
   naming the step and the change), or when the schema the steps give is
   not the one the declaration was held against. G6's run
-  (`go/release/g6.sh`, go-binary shard 1) serves the previous release on
+  (`go/release/g6.sh`, `go-release`) serves the previous release on
   a database the new one upgraded, with the conformance suites, then the
   new release on what the previous one wrote. What the schema does not
   show (a value the previous release misreads, an envelope format, a

@@ -540,7 +540,7 @@ jobs:
       # rollback-safe step on this commit's schema) is checked against this
       # commit's schema instead, to prove the machinery. Either way, the
       # negative fixture (a breaking change in a release declared
-      # rollback-safe) must fail the check. G6's run is go-binary's, shard 1.
+      # rollback-safe) must fail the check. G6's run is go-release's.
       - name: G6, the release's declaration and its schema check
         working-directory: go
         env:
@@ -1178,7 +1178,7 @@ jobs:
         with:
           go-version: 1.27.5
           cache: false
-      # The conformance binaries' caches, restored only (go-binary-go-cli
+      # The conformance binaries' caches, restored only (go-release
       # saves them): the same CGO_ENABLED=0 builds.
       - name: Restore Go's caches
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1528,7 +1528,93 @@ jobs:
           cache: false
       # The conformance binaries' module and build caches, shared by go-binary
       # and go-binary-go-cli (the same CGO_ENABLED=0 builds of varlatchd, and
-      # the CLI); restored only, saved by go-binary-go-cli's first shard on
+      # the CLI); restored only, saved by go-release's assets part on
+      # the nightly run, as the other Go jobs' caches are.
+      - name: Restore Go's caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-conformance-${{ hashFiles('go/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-conformance-${{ hashFiles('go/go.sum') }}-
+            go-${{ runner.os }}-conformance-
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 12.29.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @varlatch/protocol generate && pnpm build
+      - name: Build varlatchd with the dashboard, and the Go CLI
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          cd go
+          go generate ./server/web
+          go build -tags conformance -o "$RUNNER_TEMP/varlatchd" ./cmd/varlatchd
+          go build -o "$RUNNER_TEMP/varlatch" ./cmd/varlatch
+      - name: Install Chromium
+        run: scripts/ci-install-chromium.sh
+      - name: MinIO's image
+        uses: ./.github/actions/minio-image
+      - name: The go-binary adapter and the stale-lacks probe against varlatchd
+        if: matrix.shard == 1
+        env:
+          VARLATCH_REQUIRE_GO_BINARY: "1"
+        run: VARLATCH_GO_BINARY="$RUNNER_TEMP/varlatchd" node --test scripts/conformance/test/go-binary.test.mjs
+      # G13's restore drill (ADR-0059 step 4.14): a Go archive restored into
+      # a fresh container that holds only the archive and the two keys (a
+      # scratch image with varlatchd alone, no network), and the source's
+      # Root KEK opening the restored canary. The conformance run below then
+      # serves that restored installation, so every shard runs against a
+      # restored one (the drill runs in each).
+      - name: Restore a Go archive in a fresh container
+        run: sh go/bench/restore-drill.sh "$RUNNER_TEMP/varlatchd" "$RUNNER_TEMP/restore-drill"
+      - name: Run the conformance suites against the restored varlatchd
+        env:
+          VARLATCH_GO_BINARY_FROM: ${{ runner.temp }}/restore-drill/restored
+          SHARD: ${{ matrix.shard }}
+        run: node scripts/conformance/run.mjs --target "go-binary:$RUNNER_TEMP/varlatchd" --cli "go:$RUNNER_TEMP/varlatch" --shard "$SHARD/3" --report conformance-report.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: conformance-report-go-binary-cli-go-shard-${{ matrix.shard }}
+          path: conformance-report.json
+          retention-days: 30
+          if-no-files-found: warn
+
+  # What a release is checked with besides the suites: its assets, and G6,
+  # the upgrade gate. Beside go-binary-go-cli's shards, not in them: there
+  # each made its shard minutes longer than the go job.
+  go-release:
+    needs: changes
+    if: needs.changes.outputs.conformance == 'true'
+    name: go-release (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 80 || 40 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [assets, g6]
+    # Public logs: every line of this job's steps is masked (scripts/ci-shell.sh).
+    defaults:
+      run:
+        shell: bash scripts/ci-shell.sh {0}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.27.5
+          cache: false
+      # The conformance binaries' module and build caches, shared by go-binary
+      # and go-binary-go-cli (the same CGO_ENABLED=0 builds of varlatchd, and
+      # the CLI); restored only, saved by go-release's assets part on
       # the nightly run, as the other Go jobs' caches are.
       - name: Restore Go's caches
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1565,7 +1651,7 @@ jobs:
       # as release.yml checks them before signing. A version no release
       # uses; nothing is signed, uploaded or published.
       - name: The release's Go assets build and check
-        if: matrix.shard == 1
+        if: matrix.part == 'assets'
         env:
           CGO_ENABLED: "0"
         run: |
@@ -1573,18 +1659,14 @@ jobs:
           go/release/build-assets.sh --version "$version" --out "$RUNNER_TEMP/release-assets"
           go/release/check-assets.sh "$RUNNER_TEMP/release-assets" "$version"
       - name: Install Chromium
+        if: matrix.part == 'g6'
         run: scripts/ci-install-chromium.sh
       - name: MinIO's image
+        if: matrix.part == 'g6'
         uses: ./.github/actions/minio-image
-      - name: The go-binary adapter and the stale-lacks probe against varlatchd
-        if: matrix.shard == 1
-        env:
-          VARLATCH_REQUIRE_GO_BINARY: "1"
-        run: VARLATCH_GO_BINARY="$RUNNER_TEMP/varlatchd" node --test scripts/conformance/test/go-binary.test.mjs
-      # G6's run (ADR-0059 Decision 8; go/release/g6.sh), in shard 2 to
-      # balance wall time across the three shards: the
+      # G6's run (ADR-0059 Decision 8; go/release/g6.sh): the
       # previous release's varlatchd on a database the new release
-      # upgraded, with the conformance suites below, then the new release on
+      # upgraded, with some conformance suites, then the new release on
       # what the previous one wrote. The previous release is the one
       # go/release/release.json names, built from its tag; before the first
       # Go release, this commit's varlatchd is the previous release and its
@@ -1596,7 +1678,7 @@ jobs:
       # run and a dispatched one add sync, deletion and webhooks (about 990
       # seconds a phase).
       - name: G6, the upgrade gate
-        if: matrix.shard == 2
+        if: matrix.part == 'g6'
         env:
           CGO_ENABLED: "0"
           EVENT: ${{ github.event_name }}
@@ -1642,32 +1724,12 @@ jobs:
             fi
             echo "G6 failed the release declared rollback-safe whose database the previous release refuses, as it must."
           fi
-      # G13's restore drill (ADR-0059 step 4.14): a Go archive restored into
-      # a fresh container that holds only the archive and the two keys (a
-      # scratch image with varlatchd alone, no network), and the source's
-      # Root KEK opening the restored canary. The conformance run below then
-      # serves that restored installation, so every shard runs against a
-      # restored one (the drill runs in each).
-      - name: Restore a Go archive in a fresh container
-        run: sh go/bench/restore-drill.sh "$RUNNER_TEMP/varlatchd" "$RUNNER_TEMP/restore-drill"
-      - name: Run the conformance suites against the restored varlatchd
-        env:
-          VARLATCH_GO_BINARY_FROM: ${{ runner.temp }}/restore-drill/restored
-          SHARD: ${{ matrix.shard }}
-        run: node scripts/conformance/run.mjs --target "go-binary:$RUNNER_TEMP/varlatchd" --cli "go:$RUNNER_TEMP/varlatch" --shard "$SHARD/3" --report conformance-report.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: conformance-report-go-binary-cli-go-shard-${{ matrix.shard }}
-          path: conformance-report.json
-          retention-days: 30
-          if-no-files-found: warn
       - name: Trim Go's caches
-        if: success() && matrix.shard == 1 && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: success() && matrix.part == 'assets' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: scripts/trim-go-caches.sh
 
       - name: Save Go's caches
-        if: success() && matrix.shard == 1 && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: success() && matrix.part == 'assets' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -1775,7 +1837,7 @@ jobs:
     # nightly run's go-ok is red too, not
     # green beside a red job.
     if: always()
-    needs: [changes, go, go-checks, go-swtpm, go-integration, go-upgrade-all, go-race, go-platforms, go-image, go-container, govulncheck, openapi, windows, go-cli-platforms, go-binary-go-cli]
+    needs: [changes, go, go-checks, go-swtpm, go-integration, go-upgrade-all, go-race, go-platforms, go-image, go-container, govulncheck, openapi, windows, go-cli-platforms, go-binary-go-cli, go-release]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
