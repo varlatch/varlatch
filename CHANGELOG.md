@@ -5,18 +5,29 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.68.0 (2026-12-26)
+
+An app, such as a deployment platform, can be let into one environment with a
+single approval, without anybody copying a token. The database schema does not
+change, and going back to 0.67.0 stays possible.
+
+### Upgrading
+
+- No configuration changes. Connecting apps stays off until you name one in
+  `connect_apps`.
+- If you set `connect_apps` and go back to 0.67.0, remove the setting first: an
+  older `varlatchd` refuses to start with it.
 
 ### Added
 
-- **An app can be let into one environment with one approval.** A deployment
-  platform sends you to Varlatch, you choose the environment and approve with
-  your passkey, and it gets a machine identity that reads only that
-  environment. Nobody copies a token: the server seals it to the app's key,
-  with post-quantum encryption. No app can ask until the server's operator
-  names it in the new `connect_apps` setting, and the approval is always asked
-  for. An older `varlatchd` refuses to start with the setting, so remove it
-  before going back. See [Connect an app](docs/reference/connect-an-app.md).
+- **An app can be let into one environment with one approval.** The app sends
+  you to Varlatch, you choose the environment and approve with your passkey,
+  and it gets a machine identity that reads that environment, and any
+  environment derived from it, and changes nothing. Nobody copies a token: the
+  server seals it to the app's key, with post-quantum encryption. No app can
+  ask until the server's operator names it in the new `connect_apps` setting,
+  and the approval is always asked for. See
+  [Connect an app](docs/reference/connect-an-app.md).
 
 ## 0.67.0 (2026-12-24)
 
