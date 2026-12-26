@@ -5478,6 +5478,37 @@ type ConfigItemSearchResult struct {
 	Sensitive bool `json:"sensitive"`
 }
 
+// ConnectAppInput defines model for ConnectAppInput.
+type ConnectAppInput struct {
+	// Label The app's own words for what it needs the values for.
+	Label string `json:"label"`
+
+	// PublicKey The app's HPKE public key for MLKEM768-X25519, base64url without padding. Best made anew for each request.
+	PublicKey string `json:"publicKey"`
+
+	// ReturnTo One of GET /connect-apps' addresses, exactly.
+	ReturnTo string `json:"returnTo"`
+}
+
+// ConnectedApp defines model for ConnectedApp.
+type ConnectedApp struct {
+	CredentialExpiresAt nullable.Nullable[time.Time] `json:"credentialExpiresAt"`
+	CredentialId        string                       `json:"credentialId"`
+
+	// Environment The environment's name.
+	Environment string `json:"environment"`
+	IdentityId  string `json:"identityId"`
+
+	// Organization The Organization's slug.
+	Organization string `json:"organization"`
+
+	// Project The Project's slug.
+	Project string `json:"project"`
+
+	// Sealed The credential's token, sealed with HPKE (RFC 9180) in base mode: MLKEM768-X25519, HKDF-SHA256, AES-256-GCM, empty aad, the encapsulated key followed by the ciphertext, in base64url without padding. info is five lines joined by a line feed: varlatch-connect-v1, returnTo, organization, project and environment.
+	Sealed string `json:"sealed"`
+}
+
 // ContractAuthority defines model for ContractAuthority.
 type ContractAuthority string
 
@@ -9687,6 +9718,12 @@ type ApplyChangeSetJSONBody_Changes_Item struct {
 // ApplyChangeSet200JSONResponseBodyResultsOp defines parameters for ApplyChangeSet.
 type ApplyChangeSet200JSONResponseBodyResultsOp string
 
+// ConnectAppParams defines parameters for ConnectApp.
+type ConnectAppParams struct {
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
+}
+
 // DiscloseSecretsJSONBody defines parameters for DiscloseSecrets.
 type DiscloseSecretsJSONBody struct {
 	union json.RawMessage
@@ -10240,6 +10277,9 @@ type ExerciseCapabilityJSONRequestBody ExerciseCapabilityJSONBody
 
 // ApplyChangeSetJSONRequestBody defines body for ApplyChangeSet for application/json ContentType.
 type ApplyChangeSetJSONRequestBody ApplyChangeSetJSONBody
+
+// ConnectAppJSONRequestBody defines body for ConnectApp for application/json ContentType.
+type ConnectAppJSONRequestBody = ConnectAppInput
 
 // DiscloseSecretsJSONRequestBody defines body for DiscloseSecrets for application/json ContentType.
 type DiscloseSecretsJSONRequestBody DiscloseSecretsJSONBody
@@ -11212,6 +11252,9 @@ type ServerInterface interface {
 	// CancelRenewal A machine cancels its pending renewal request
 	// (DELETE /auth/renewals/{renewal})
 	CancelRenewal(w http.ResponseWriter, r *http.Request, renewal string, params CancelRenewalParams)
+	// ListConnectApps The apps that may ask a person to connect them on the dashboard's /connect page (capability apps.connect), as the server's operator named them in connect_apps. For people only.
+	// (GET /connect-apps)
+	ListConnectApps(w http.ResponseWriter, r *http.Request)
 	// ListDeletedOrganizationAuditEvents A deleted Organization's audit log (capability organizations.delete, ADR-0051 Decision 8), for the people who held Organization-level audit.read when it was deleted, while their identity stays enabled and an Installation Admin has not removed them. Anyone else gets RESOURCE_NOT_FOUND. Newest first, cursor-paged.
 	// (GET /deleted-organizations/{organization}/audit-events)
 	ListDeletedOrganizationAuditEvents(w http.ResponseWriter, r *http.Request, organization string, params ListDeletedOrganizationAuditEventsParams)
@@ -11625,6 +11668,9 @@ type ServerInterface interface {
 	// ApplyChangeSet Atomic value change set (capability values.changeset): all expected-version guards validate before mutation; any conflict rejects the entire set with VERSION_CONFLICT. Supports Idempotency-Key.
 	// (POST /organizations/{org}/projects/{project}/environments/{environment}/changes)
 	ApplyChangeSet(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, params ApplyChangeSetParams)
+	// ConnectApp Let an app read every value of this environment (capability apps.connect): makes a service identity, one Grant of config.metadata.read and secret.reveal on the environment, and one credential, together. Needs identity.manage and policy.manage, and always a step-up approval by the person who asks (STEP_UP_REQUIRED, operation identity.create), whatever the Organization's Security Controls. Only the dashboard's session of a person may call it (PERMISSION_DENIED for a machine and for the CLI's sign-in): the approval names the app, and the caller is who gets the answer. An app whose returnTo is not in connect_apps is refused (PERMISSION_DENIED, reason unknown-app). While the Organization enforces credential-lifetime the credential gets its default lifetime, and none ends it otherwise but revocation. The credential is in this answer only, sealed to the app's key; the answer is never cacheable, and an Idempotency-Key is not read.
+	// (POST /organizations/{org}/projects/{project}/environments/{environment}/connected-apps)
+	ConnectApp(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, params ConnectAppParams)
 	// DiscloseSecrets Explicit Secret disclosure (capability secrets.requested-disclosure). The request declares its items or an intentional all-authorized scope; one audit event enumerates exactly what was returned. Responses are never cacheable. ${NAME} references inside disclosed Secrets are expanded server-side (capability values.references) from other Secrets disclosed in the same call and — only when the caller also holds config.value.read — from the environment's non-sensitive values, each such expansion audited; unauthorized or unknown references stay literal. An optional purpose (capability secrets.disclosure-purpose) is recorded in the disclosure's audit events and changes nothing else. A seed of one-time codes is disclosed only to a request that names its item and says totpSeeds (capability values.totp): otherwise it is withheld, and the all-authorized scope leaves it out.
 	// (POST /organizations/{org}/projects/{project}/environments/{environment}/disclosures)
 	DiscloseSecrets(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, params DiscloseSecretsParams)
@@ -12305,6 +12351,20 @@ func (siw *ServerInterfaceWrapper) CancelRenewal(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CancelRenewal(w, r, renewal, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListConnectApps operation middleware
+func (siw *ServerInterfaceWrapper) ListConnectApps(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListConnectApps(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -17523,6 +17583,74 @@ func (siw *ServerInterfaceWrapper) ApplyChangeSet(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// ConnectApp operation middleware
+func (siw *ServerInterfaceWrapper) ConnectApp(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org Org
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "environment" -------------
+	var environment EnvironmentParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "environment", r.PathValue("environment"), &environment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "environment", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ConnectAppParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Approval" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Approval")]; found {
+		var VarlatchApproval ApprovalHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Approval", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Approval", valueList[0], &VarlatchApproval, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Approval", Err: err})
+			return
+		}
+
+		params.VarlatchApproval = &VarlatchApproval
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConnectApp(w, r, org, project, environment, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DiscloseSecrets operation middleware
 func (siw *ServerInterfaceWrapper) DiscloseSecrets(w http.ResponseWriter, r *http.Request) {
 
@@ -21240,6 +21368,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}/oauth-connections/{item}/authorizations/complete", wrapper.CompleteOAuthAuthorization)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}/oauth-connections/{item}/refresh", wrapper.RefreshOAuthConnection)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}/oauth-connections/{item}/disconnect", wrapper.DisconnectOAuthConnection)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/connect-apps", wrapper.ListConnectApps)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}/connected-apps", wrapper.ConnectApp)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}/entry-links", wrapper.ListEntryLinks)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}/entry-links", wrapper.CreateEntryLink)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}/entry-links/{entryLink}", wrapper.CancelEntryLink)
@@ -22055,6 +22185,69 @@ type CancelRenewaldefaultJSONResponse struct {
 }
 
 func (response CancelRenewaldefaultJSONResponse) VisitCancelRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListConnectAppsRequestObject struct {
+}
+
+type ListConnectAppsResponseObject interface {
+	VisitListConnectAppsResponse(w http.ResponseWriter) error
+}
+
+type ListConnectApps200JSONResponse struct {
+	Items []struct {
+		// ReturnTo The exact address the app is answered at.
+		ReturnTo string `json:"returnTo"`
+	} `json:"items"`
+
+	// NextCursor Opaque; null when no further pages exist.
+	NextCursor nullable.Nullable[NextCursor] `json:"nextCursor"`
+}
+
+func (response ListConnectApps200JSONResponse) VisitListConnectAppsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListConnectApps429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ListConnectApps429JSONResponse) VisitListConnectAppsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListConnectAppsdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ListConnectAppsdefaultJSONResponse) VisitListConnectAppsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -30686,6 +30879,80 @@ func (response ApplyChangeSetdefaultJSONResponse) VisitApplyChangeSetResponse(w 
 	return err
 }
 
+type ConnectAppRequestObject struct {
+	Org         Org                  `json:"org"`
+	Project     ProjectParameter     `json:"project"`
+	Environment EnvironmentParameter `json:"environment"`
+	Params      ConnectAppParams
+	Body        *ConnectAppJSONRequestBody
+}
+
+type ConnectAppResponseObject interface {
+	VisitConnectAppResponse(w http.ResponseWriter) error
+}
+
+type ConnectApp201JSONResponse ConnectedApp
+
+func (response ConnectApp201JSONResponse) VisitConnectAppResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConnectApp403JSONResponse struct{ StepUpRequiredJSONResponse }
+
+func (response ConnectApp403JSONResponse) VisitConnectAppResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConnectApp429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ConnectApp429JSONResponse) VisitConnectAppResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConnectAppdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ConnectAppdefaultJSONResponse) VisitConnectAppResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DiscloseSecretsRequestObject struct {
 	Org         Org                  `json:"org"`
 	Project     ProjectParameter     `json:"project"`
@@ -35255,6 +35522,9 @@ type StrictServerInterface interface {
 	// CancelRenewal A machine cancels its pending renewal request
 	// (DELETE /auth/renewals/{renewal})
 	CancelRenewal(ctx context.Context, request CancelRenewalRequestObject) (CancelRenewalResponseObject, error)
+	// ListConnectApps The apps that may ask a person to connect them on the dashboard's /connect page (capability apps.connect), as the server's operator named them in connect_apps. For people only.
+	// (GET /connect-apps)
+	ListConnectApps(ctx context.Context, request ListConnectAppsRequestObject) (ListConnectAppsResponseObject, error)
 	// ListDeletedOrganizationAuditEvents A deleted Organization's audit log (capability organizations.delete, ADR-0051 Decision 8), for the people who held Organization-level audit.read when it was deleted, while their identity stays enabled and an Installation Admin has not removed them. Anyone else gets RESOURCE_NOT_FOUND. Newest first, cursor-paged.
 	// (GET /deleted-organizations/{organization}/audit-events)
 	ListDeletedOrganizationAuditEvents(ctx context.Context, request ListDeletedOrganizationAuditEventsRequestObject) (ListDeletedOrganizationAuditEventsResponseObject, error)
@@ -35668,6 +35938,9 @@ type StrictServerInterface interface {
 	// ApplyChangeSet Atomic value change set (capability values.changeset): all expected-version guards validate before mutation; any conflict rejects the entire set with VERSION_CONFLICT. Supports Idempotency-Key.
 	// (POST /organizations/{org}/projects/{project}/environments/{environment}/changes)
 	ApplyChangeSet(ctx context.Context, request ApplyChangeSetRequestObject) (ApplyChangeSetResponseObject, error)
+	// ConnectApp Let an app read every value of this environment (capability apps.connect): makes a service identity, one Grant of config.metadata.read and secret.reveal on the environment, and one credential, together. Needs identity.manage and policy.manage, and always a step-up approval by the person who asks (STEP_UP_REQUIRED, operation identity.create), whatever the Organization's Security Controls. Only the dashboard's session of a person may call it (PERMISSION_DENIED for a machine and for the CLI's sign-in): the approval names the app, and the caller is who gets the answer. An app whose returnTo is not in connect_apps is refused (PERMISSION_DENIED, reason unknown-app). While the Organization enforces credential-lifetime the credential gets its default lifetime, and none ends it otherwise but revocation. The credential is in this answer only, sealed to the app's key; the answer is never cacheable, and an Idempotency-Key is not read.
+	// (POST /organizations/{org}/projects/{project}/environments/{environment}/connected-apps)
+	ConnectApp(ctx context.Context, request ConnectAppRequestObject) (ConnectAppResponseObject, error)
 	// DiscloseSecrets Explicit Secret disclosure (capability secrets.requested-disclosure). The request declares its items or an intentional all-authorized scope; one audit event enumerates exactly what was returned. Responses are never cacheable. ${NAME} references inside disclosed Secrets are expanded server-side (capability values.references) from other Secrets disclosed in the same call and — only when the caller also holds config.value.read — from the environment's non-sensitive values, each such expansion audited; unauthorized or unknown references stay literal. An optional purpose (capability secrets.disclosure-purpose) is recorded in the disclosure's audit events and changes nothing else. A seed of one-time codes is disclosed only to a request that names its item and says totpSeeds (capability values.totp): otherwise it is withheld, and the all-authorized scope leaves it out.
 	// (POST /organizations/{org}/projects/{project}/environments/{environment}/disclosures)
 	DiscloseSecrets(ctx context.Context, request DiscloseSecretsRequestObject) (DiscloseSecretsResponseObject, error)
@@ -36254,6 +36527,30 @@ func (sh *strictHandler) CancelRenewal(w http.ResponseWriter, r *http.Request, r
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CancelRenewalResponseObject); ok {
 		if err := validResponse.VisitCancelRenewalResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListConnectApps operation middleware
+func (sh *strictHandler) ListConnectApps(w http.ResponseWriter, r *http.Request) {
+	var request ListConnectAppsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListConnectApps(ctx, request.(ListConnectAppsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListConnectApps")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListConnectAppsResponseObject); ok {
+		if err := validResponse.VisitListConnectAppsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -40217,6 +40514,42 @@ func (sh *strictHandler) ApplyChangeSet(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ApplyChangeSetResponseObject); ok {
 		if err := validResponse.VisitApplyChangeSetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ConnectApp operation middleware
+func (sh *strictHandler) ConnectApp(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, environment EnvironmentParameter, params ConnectAppParams) {
+	var request ConnectAppRequestObject
+
+	request.Org = org
+	request.Project = project
+	request.Environment = environment
+	request.Params = params
+
+	var body ConnectAppJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ConnectApp(ctx, request.(ConnectAppRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConnectApp")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConnectAppResponseObject); ok {
+		if err := validResponse.VisitConnectAppResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -87,6 +87,11 @@ type Config struct {
 	// all of SyncPlatforms.
 	SyncAdapters []string
 
+	// ConnectApps are the apps a person may connect to an environment on the
+	// dashboard's /connect page, each by the exact address it is answered
+	// at; none turns the page off.
+	ConnectApps []string
+
 	// Backups (ADR-0059 Decision 7). BackupKeyFile is the Backup Encryption
 	// Key's file (32 bytes, hex or base64): backup_key_file, else the
 	// unit's backup-key credential when it exists; without one, varlatchd
@@ -242,7 +247,7 @@ type Env func(string) string
 // Keys are the settings varlatchd.conf may hold.
 func Keys() []string { return slices.Clone(keys) }
 
-var keys = []string{"listen", "public_url", "data_dir", "root_kek_file", "trusted_proxies", "outbound_allow", "access_log", "sync", "sync_adapters", "audit_export",
+var keys = []string{"listen", "public_url", "data_dir", "root_kek_file", "trusted_proxies", "outbound_allow", "access_log", "sync", "sync_adapters", "audit_export", "connect_apps",
 	"backup_key_file", "backup_interval", "backup_keep", "backup_destinations_file", "backup_destination",
 	"tailnet", "tailnet_hostname", "tailnet_tags", "tailnet_port", "tailnet_control_url", "tailnet_auth_key_file",
 	"tailnet_https_port", "tailnet_browser_origins",
@@ -445,6 +450,20 @@ func parseKeys(r io.Reader, env Env, host bool, policy *keyprotect.Policy) (*Con
 			adapters = append(adapters, a)
 		}
 		c.SyncAdapters = adapters
+	}
+	for _, a := range strings.Split(values["connect_apps"], ",") {
+		if a = strings.TrimSpace(a); a == "" {
+			continue
+		}
+		if msg := connectApp(a); msg != "" {
+			return nil, at("connect_apps", "%s", msg)
+		}
+		if !slices.Contains(c.ConnectApps, a) {
+			c.ConnectApps = append(c.ConnectApps, a)
+		}
+	}
+	if len(c.ConnectApps) > 0 && c.PublicURL == nil {
+		return nil, at("connect_apps", "needs public_url, where people approve")
 	}
 	for _, name := range []string{"backup_key_file", "backup_destinations_file"} {
 		if v := values[name]; v != "" && !filepath.IsAbs(v) {
@@ -999,6 +1018,29 @@ func browserOrigin(raw string) (string, string) {
 		return "", fmt.Sprintf("%q must name one host; wildcards are never allowed", raw)
 	}
 	return raw, ""
+}
+
+// maxConnectHost leaves room for the app's own words in the name of the
+// machine identity it gets.
+const maxConnectHost = 90
+
+var connectPath = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
+
+// connectApp says why raw is no address an app can be answered at: an
+// origin as browserOrigin takes it and a plain path, exactly as written.
+func connectApp(raw string) string {
+	scheme, rest, _ := strings.Cut(raw, "://")
+	host, path, _ := strings.Cut(rest, "/")
+	if _, msg := browserOrigin(scheme + "://" + host); msg != "" {
+		return msg
+	}
+	if !connectPath.MatchString("/"+path) || strings.Contains("/"+path+"/", "/./") || strings.Contains("/"+path+"/", "/../") {
+		return fmt.Sprintf("%q must have a plain path after the host, such as https://apps.example.com/secrets/connected", raw)
+	}
+	if len(host) > maxConnectHost {
+		return fmt.Sprintf("%q has a host of more than %d characters", raw, maxConnectHost)
+	}
+	return ""
 }
 
 // backupDestinationName is a destinations file's key (destinationsSchema).

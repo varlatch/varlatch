@@ -112,8 +112,11 @@ var Capabilities = []string{
 // And auth.remote-renewal.ml-dsa-65: a machine enrolling for remote renewal
 // may propose an ML-DSA-65 key next to its Ed25519 one (an older server
 // refuses it).
+// And apps.connect, once connect_apps names an app: the dashboard's /connect
+// page and the calls behind it (GET /v1/connect-apps, POST
+// …/connected-apps).
 // The TypeScript server lists none of them.
-var GoCapabilities = []string{"installation.upgrade", "installation.release-check", "installation.watcher", "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65", "account.notification-url", "auth.session", "realtime.sse"}
+var GoCapabilities = []string{"installation.upgrade", "installation.release-check", "installation.watcher", "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65", "account.notification-url", "apps.connect", "auth.session", "realtime.sse"}
 
 // SemanticsVersions are the Contract Semantics versions the server
 // evaluates (packages/contract/src/semantics.ts SEMANTICS_VERSIONS).
@@ -160,6 +163,9 @@ func (o *operations) GetMeta(ctx context.Context, _ api.GetMetaRequestObject) (a
 	}
 	if s.opts.NotifyURL != nil {
 		caps = append(caps, "account.notification-url")
+	}
+	if len(s.opts.ConnectApps) > 0 {
+		caps = append(caps, "apps.connect")
 	}
 	if s.browser != nil {
 		caps = append(caps, "auth.session")

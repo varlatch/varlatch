@@ -68,6 +68,14 @@ sync_adapters =
 # bucket; off refuses creating or changing one (removing one still works).
 audit_export = on
 
+# Apps that may send a person to the dashboard to be let into one
+# environment, with that person's approval: the exact addresses the browser
+# goes back to, comma-separated, https (or http on this machine), such as
+# https://apps.example.com/secrets/connected. It needs public_url. Default:
+# none, and nothing can ask. See
+# https://docs.varlatch.com/reference/connect-an-app/
+connect_apps =
+
 # Backups (ADR-0059 Decision 7): an encrypted archive of the database and
 # this configuration's non-key settings, made while varlatchd serves. The
 # Backup Encryption Key's file (32 bytes, hex or base64), kept apart from

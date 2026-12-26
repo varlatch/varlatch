@@ -5469,6 +5469,37 @@ type ConfigItemSearchResult struct {
 	Sensitive bool `json:"sensitive"`
 }
 
+// ConnectAppInput defines model for ConnectAppInput.
+type ConnectAppInput struct {
+	// Label The app's own words for what it needs the values for.
+	Label string `json:"label"`
+
+	// PublicKey The app's HPKE public key for MLKEM768-X25519, base64url without padding. Best made anew for each request.
+	PublicKey string `json:"publicKey"`
+
+	// ReturnTo One of GET /connect-apps' addresses, exactly.
+	ReturnTo string `json:"returnTo"`
+}
+
+// ConnectedApp defines model for ConnectedApp.
+type ConnectedApp struct {
+	CredentialExpiresAt nullable.Nullable[time.Time] `json:"credentialExpiresAt"`
+	CredentialId        string                       `json:"credentialId"`
+
+	// Environment The environment's name.
+	Environment string `json:"environment"`
+	IdentityId  string `json:"identityId"`
+
+	// Organization The Organization's slug.
+	Organization string `json:"organization"`
+
+	// Project The Project's slug.
+	Project string `json:"project"`
+
+	// Sealed The credential's token, sealed with HPKE (RFC 9180) in base mode: MLKEM768-X25519, HKDF-SHA256, AES-256-GCM, empty aad, the encapsulated key followed by the ciphertext, in base64url without padding. info is five lines joined by a line feed: varlatch-connect-v1, returnTo, organization, project and environment.
+	Sealed string `json:"sealed"`
+}
+
 // ContractAuthority defines model for ContractAuthority.
 type ContractAuthority string
 
@@ -9678,6 +9709,12 @@ type ApplyChangeSetJSONBody_Changes_Item struct {
 // ApplyChangeSet200JSONResponseBodyResultsOp defines parameters for ApplyChangeSet.
 type ApplyChangeSet200JSONResponseBodyResultsOp string
 
+// ConnectAppParams defines parameters for ConnectApp.
+type ConnectAppParams struct {
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
+}
+
 // DiscloseSecretsJSONBody defines parameters for DiscloseSecrets.
 type DiscloseSecretsJSONBody struct {
 	union json.RawMessage
@@ -10231,6 +10268,9 @@ type ExerciseCapabilityJSONRequestBody ExerciseCapabilityJSONBody
 
 // ApplyChangeSetJSONRequestBody defines body for ApplyChangeSet for application/json ContentType.
 type ApplyChangeSetJSONRequestBody ApplyChangeSetJSONBody
+
+// ConnectAppJSONRequestBody defines body for ConnectApp for application/json ContentType.
+type ConnectAppJSONRequestBody = ConnectAppInput
 
 // DiscloseSecretsJSONRequestBody defines body for DiscloseSecrets for application/json ContentType.
 type DiscloseSecretsJSONRequestBody DiscloseSecretsJSONBody

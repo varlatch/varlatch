@@ -863,6 +863,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/connect-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The apps that may ask a person to connect them on the dashboard's /connect page (capability apps.connect), as the server's operator named them in connect_apps. For people only. */
+        get: operations["listConnectApps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/environments/{environment}/connected-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let an app read every value of this environment (capability apps.connect): makes a service identity, one Grant of config.metadata.read and secret.reveal on the environment, and one credential, together. Needs identity.manage and policy.manage, and always a step-up approval by the person who asks (STEP_UP_REQUIRED, operation identity.create), whatever the Organization's Security Controls. Only the dashboard's session of a person may call it (PERMISSION_DENIED for a machine and for the CLI's sign-in): the approval names the app, and the caller is who gets the answer. An app whose returnTo is not in connect_apps is refused (PERMISSION_DENIED, reason unknown-app). While the Organization enforces credential-lifetime the credential gets its default lifetime, and none ends it otherwise but revocation. The credential is in this answer only, sealed to the app's key; the answer is never cacheable, and an Idempotency-Key is not read. */
+        post: operations["connectApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organizations/{org}/projects/{project}/environments/{environment}/entry-links": {
         parameters: {
             query?: never;
@@ -4824,6 +4858,28 @@ export interface components {
              */
             endedAt: string | null;
         };
+        ConnectAppInput: {
+            /** @description One of GET /connect-apps' addresses, exactly. */
+            returnTo: string;
+            /** @description The app's own words for what it needs the values for. */
+            label: string;
+            /** @description The app's HPKE public key for MLKEM768-X25519, base64url without padding. Best made anew for each request. */
+            publicKey: string;
+        };
+        ConnectedApp: {
+            identityId: string;
+            credentialId: string;
+            /** Format: date-time */
+            credentialExpiresAt: string | null;
+            /** @description The Organization's slug. */
+            organization: string;
+            /** @description The Project's slug. */
+            project: string;
+            /** @description The environment's name. */
+            environment: string;
+            /** @description The credential's token, sealed with HPKE (RFC 9180) in base mode: MLKEM768-X25519, HKDF-SHA256, AES-256-GCM, empty aad, the encapsulated key followed by the ciphertext, in base64url without padding. info is five lines joined by a line feed: varlatch-connect-v1, returnTo, organization, project and environment. */
+            sealed: string;
+        };
         EntryLinkInput: {
             item: string;
             /**
@@ -8303,6 +8359,74 @@ export interface operations {
                     "application/json": components["schemas"]["OAuthDisconnection"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listConnectApps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The apps */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            /**
+                             * Format: uri
+                             * @description The exact address the app is answered at.
+                             */
+                            returnTo: string;
+                        }[];
+                        nextCursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    connectApp: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectAppInput"];
+            };
+        };
+        responses: {
+            /** @description The app's identity, with its sealed credential */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectedApp"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
             429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };

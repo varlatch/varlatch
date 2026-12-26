@@ -62,19 +62,30 @@ func (r Request) security(approvals *auth.Service) security.Request {
 // operation's job once its approval was consumed. A denial's event is
 // recorded after the job (authorizeInTransaction).
 func policyManageIn(p *auth.Principal, organizationID, requestID string) func(ctx context.Context, tx query.DBTX) error {
+	return manageIn(p, organizationID, requestID, "policy.manage")
+}
+
+// manageIn is policyManageIn for the actions, all of which are needed.
+func manageIn(p *auth.Principal, organizationID, requestID string, actions ...string) func(ctx context.Context, tx query.DBTX) error {
 	return func(ctx context.Context, tx query.DBTX) error {
 		ap := authz.Principal{IdentityID: p.Identity.ID, IdentityKind: p.Identity.Kind, CredentialID: p.Credential.ID}
 		if p.Identity.OrganizationID != nil {
 			ap.OrganizationID = *p.Identity.OrganizationID
 		}
-		d, err := authz.Decide(ctx, tx, ap, "policy.manage", authz.Resource{OrganizationID: organizationID}, authz.Options{HideExistence: true, RequestID: requestID})
-		if err != nil || d.Allowed {
-			return err
+		for _, action := range actions {
+			d, err := authz.Decide(ctx, tx, ap, action, authz.Resource{OrganizationID: organizationID}, authz.Options{HideExistence: true, RequestID: requestID})
+			if err != nil {
+				return err
+			}
+			if d.Allowed {
+				continue
+			}
+			if d.DenialEvent != nil {
+				return &security.DeferredDenial{Err: d.Err, Event: *d.DenialEvent}
+			}
+			return d.Err
 		}
-		if d.DenialEvent != nil {
-			return &security.DeferredDenial{Err: d.Err, Event: *d.DenialEvent}
-		}
-		return d.Err
+		return nil
 	}
 }
 
