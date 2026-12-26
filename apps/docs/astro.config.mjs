@@ -71,6 +71,7 @@ export default defineConfig({
             { label: "One-time codes", slug: "reference/one-time-codes" },
             { label: "Pages, applications and pipes", slug: "reference/typed-destinations" },
             { label: "Entry links", slug: "reference/entry-links" },
+            { label: "Connect an app", slug: "reference/connect-an-app" },
             {
               label: "OAuth connections",
               items: [

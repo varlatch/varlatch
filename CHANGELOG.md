@@ -5,6 +5,19 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Added
+
+- **An app can be let into one environment with one approval.** A deployment
+  platform sends you to Varlatch, you choose the environment and approve with
+  your passkey, and it gets a machine identity that reads only that
+  environment. Nobody copies a token: the server seals it to the app's key,
+  with post-quantum encryption. No app can ask until the server's operator
+  names it in the new `connect_apps` setting, and the approval is always asked
+  for. An older `varlatchd` refuses to start with the setting, so remove it
+  before going back. See [Connect an app](docs/reference/connect-an-app.md).
+
 ## 0.67.0 (2026-12-24)
 
 Short Secrets, such as a PIN or a door code, can be stored with padding, so

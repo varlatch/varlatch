@@ -71,6 +71,9 @@ const FIELD_LABELS: Record<string, string> = {
   connection: "Connection",
   application: "Application",
   environment: "Environment",
+  // Connecting an app to an environment.
+  connectedApp: "App",
+  access: "It may",
   // Deletion and export (admin-step-up).
   afterDays: "Waiting period",
   selection: "Secrets chosen",

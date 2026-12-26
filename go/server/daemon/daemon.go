@@ -982,6 +982,7 @@ func serve(opts Options, h *hooks) int {
 		Sync:            cfg.Sync,
 		AuditExportOff:  !cfg.AuditExport,
 		SyncAdapters:    cfg.SyncAdapters,
+		ConnectApps:     cfg.ConnectApps,
 		TrustedProxies:  trusts,
 		AccessLog:       httpserver.NewAccessLog(accessOut),
 		Web:             web.FS(),
@@ -1066,7 +1067,7 @@ func serve(opts Options, h *hooks) int {
 		// live updates, the public URL or proxies: every request is a
 		// tailnet peer's, resolved from its connection.
 		topts := hopts
-		topts.PublicURL, topts.TrustedProxies, topts.Web, topts.Realtime = nil, nil, nil, nil
+		topts.PublicURL, topts.TrustedProxies, topts.Web, topts.Realtime, topts.ConnectApps = nil, nil, nil, nil, nil
 		topts.Tailnet = &httpserver.TailnetListener{Resolve: tn.resolver.Resolve, Admit: tn.manager.Admit}
 		th, err := httpserver.New(topts)
 		if err != nil {
