@@ -266,6 +266,12 @@ func DeleteCredential(server string, env Env) (bool, error) {
 	if !ok || !jsjson.Truthy(entry) {
 		return false, nil
 	}
+	// Read before anything changes: were it to fail after the entry is gone,
+	// deleting again would find nothing and never forget the default.
+	def, err := DefaultServer(env)
+	if err != nil {
+		return false, err
+	}
 	f := file.(jsjson.Object) // only an object's servers can hold an entry
 	switch s := servers.(type) {
 	case jsjson.Object:
@@ -287,9 +293,7 @@ func DeleteCredential(server string, env Env) (bool, error) {
 	if err := writeCredentialsFile(f, env); err != nil {
 		return false, err
 	}
-	if def, err := DefaultServer(env); err != nil {
-		return false, err
-	} else if def != "" && def == key {
+	if def != "" && def == key {
 		if err := SetDefaultServer("", false, env); err != nil {
 			return false, err
 		}

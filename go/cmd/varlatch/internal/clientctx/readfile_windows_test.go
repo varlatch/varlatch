@@ -120,6 +120,16 @@ func TestHeldFilesAreAnError(t *testing.T) {
 		t.Errorf("save: %v", err)
 	}
 	release()
+
+	// Signing out of the default server: all of it or none of it.
+	if err := SetDefaultServer(heldA, true, env); err != nil {
+		t.Fatal(err)
+	}
+	release = hold(t, filepath.Join(dir, "settings.json"))
+	if _, err := DeleteCredential(heldA, env); err == nil {
+		t.Error("deleted without reading the default server")
+	}
+	release()
 	if e, err := LoadCredential(heldA, env); err != nil || EntryToken(e) != "a" {
 		t.Errorf("after: %v %v", e, err)
 	}
