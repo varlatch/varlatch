@@ -509,6 +509,8 @@ func (r *Run) openSignInPage(server, address string) {
 	choice := browsers.SystemChoice
 	if settings, err := clientctx.ReadSettings(r.Env); err == nil {
 		choice = browsers.Resolve(settings, clientctx.StoredServerKey(server))
+	} else {
+		_ = r.warn("varlatch: which browser to use could not be read (" + errText(err) + "); using the system's.")
 	}
 	sel := browserSelector{server: clientctx.StoredServerKey(server)}
 	result := opener.Open(choice, browsers.Link{URL: canonical, Origin: origin, ServerOrigin: browsers.Origin(server)})
