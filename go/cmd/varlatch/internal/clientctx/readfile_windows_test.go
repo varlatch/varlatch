@@ -22,22 +22,23 @@ const (
 	heldB = "https://b.example"
 )
 
-// hold opens path sharing nothing, as a virus scanner may: until release,
-// every read of it fails.
+// hold locks all of path, as another program may: until release, every
+// read of it fails. (Opening it without sharing is not enough: a test run
+// by an administrator, as in CI, still reads it.)
 func hold(t *testing.T, path string) (release func()) {
 	t.Helper()
-	name, err := windows.UTF16PtrFromString(path)
+	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	release = sync.OnceFunc(func() { _ = windows.CloseHandle(h) })
+	release = sync.OnceFunc(func() { _ = f.Close() })
 	t.Cleanup(release)
-	if _, err := os.ReadFile(path); err == nil {
-		t.Fatal("the held file could be read")
+	var overlapped windows.Overlapped
+	if err := windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1<<20, 0, &overlapped); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); !readHeld(err) {
+		t.Fatalf("reading the held file: %v", err)
 	}
 	return release
 }
@@ -152,6 +153,7 @@ func TestReadsDuringReplaces(t *testing.T) {
 		done <- nil
 	}()
 	reads, missed := 0, 0
+	var last error
 	for {
 		select {
 		case err := <-done:
@@ -159,7 +161,7 @@ func TestReadsDuringReplaces(t *testing.T) {
 				t.Error(err)
 			}
 			if missed > 0 {
-				t.Errorf("%d of %d reads found no sign-in", missed, reads)
+				t.Errorf("%d of %d reads found no sign-in, the last with %v", missed, reads, last)
 			}
 			return
 		default:
@@ -167,6 +169,7 @@ func TestReadsDuringReplaces(t *testing.T) {
 		reads++
 		if e, err := LoadCredential(heldA, env); err != nil || EntryToken(e) != "a" {
 			missed++
+			last = err
 		}
 		time.Sleep(100 * time.Microsecond)
 	}
