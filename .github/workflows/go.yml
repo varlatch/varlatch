@@ -434,6 +434,10 @@ jobs:
           sudo -n umount "$VL_TMPFS_MOUNT" 2>/dev/null || true
           sudo -n rmdir "$VL_TMPFS_MOUNT" 2>/dev/null || true
 
+      - name: Trim Go's caches
+        if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        run: scripts/trim-go-caches.sh
+
       - name: Save Go's caches
         if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1095,23 +1099,9 @@ jobs:
           go-version: 1.27.5
           cache: false
 
-      # Go's module and build caches, keyed per job (each job compiles
-      # different targets). Pull requests and merge groups only restore; the
-      # nightly run on main saves (main runs no Go push run: the merge queue
-      # already tested each merge commit), so a pull request starts from at
-      # most a day-old build of main. Test results are
-      # never reused: every go test that a cached result could stand in for
-      # runs with -count=1.
-      - name: Restore Go's caches
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-platforms-${{ matrix.goos }}-${{ hashFiles('go/go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-platforms-${{ matrix.goos }}-${{ hashFiles('go/go.sum') }}-
-            go-platforms-${{ matrix.goos }}-
+      # No Go cache on purpose: compiling from nothing, these jobs take no
+      # longer than the go job beside them, while their three caches (4 GB)
+      # helped take the repository past its 10 GB, where GitHub evicts.
 
       # ADR-0059 Decision 1: varlatchd for Linux, varlatch for Linux, macOS
       # and Windows, each on amd64 and arm64; static, no cgo. Every package
@@ -1134,19 +1124,6 @@ jobs:
             GOOS=$GOOS_UNDER_TEST GOARCH=$arch go vet ./...
             GOOS=$GOOS_UNDER_TEST GOARCH=$arch go build ./...
           done
-
-      - name: Trim Go's caches
-        if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        run: scripts/trim-go-caches.sh
-
-      - name: Save Go's caches
-        if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-platforms-${{ matrix.goos }}-${{ hashFiles('go/go.sum') }}-${{ github.sha }}
 
   # The single-container image (ADR-0059 Decision 8; internal
   # docs/design/go-step6.md, decision 9, slice 6.10a), on every pull
