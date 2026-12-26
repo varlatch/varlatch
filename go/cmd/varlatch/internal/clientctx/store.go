@@ -27,7 +27,8 @@ import (
 // written as JSON.stringify(value, null, 2) and a newline, readable by its
 // owner only (0600), replaced atomically, keeping every key and entry this
 // version does not know. A file that is missing, unreadable or not JSON
-// reads as empty, so the next write replaces it.
+// reads as empty, so the next write replaces it. One that another program
+// holds on Windows is none of these: it is an error (readStoreFile).
 
 // readJSONFile is JSON.parse(readFileSync(path, "utf8")) inside a try: the
 // parsed value, and false when the file is missing, unreadable or not JSON.
@@ -36,6 +37,10 @@ func readJSONFile(path string) (any, bool) {
 	if err != nil {
 		return nil, false
 	}
+	return parseJSONFile(data)
+}
+
+func parseJSONFile(data []byte) (any, bool) {
 	text := jsval.DecodeUTF8(data)
 	if strings.HasPrefix(text, "\uFEFF") {
 		return nil, false // JSON.parse refuses a byte order mark; readFileSync keeps it
@@ -45,6 +50,21 @@ func readJSONFile(path string) (any, bool) {
 		return nil, false
 	}
 	return v, true
+}
+
+// readStoreFile is the parsed file, nil when it reads as empty. A file that
+// another program still holds is an error instead: taken for an empty one,
+// the user looks signed out, and the next write drops what it holds.
+func readStoreFile(path string) (any, error) {
+	data, err := readFile(path)
+	if readHeld(err) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, nil
+	}
+	v, _ := parseJSONFile(data)
+	return v, nil
 }
 
 // existsSync is fs.existsSync: false on any error.
@@ -68,11 +88,7 @@ func readCredentialsFile(env Env) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !existsSync(path) {
-		return nil, nil
-	}
-	v, _ := readJSONFile(path)
-	return v, nil
+	return readStoreFile(path)
 }
 
 // get is file?.servers?.[key] and the like: v[key] when v is not nullish.
@@ -362,10 +378,10 @@ func readSettings(env Env) (jsjson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !existsSync(path) {
-		return jsjson.Object{}, nil
+	v, err := readStoreFile(path)
+	if err != nil {
+		return nil, err
 	}
-	v, _ := readJSONFile(path)
 	if o, ok := v.(jsjson.Object); ok {
 		return o, nil
 	}
