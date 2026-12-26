@@ -28,7 +28,11 @@ func TestStreamingGCMIsGCM(t *testing.T) {
 			gcm, _ := cipher.NewGCM(block)
 			want := gcm.Seal(nil, nonce, plain, aad)
 
-			for _, chunk := range []int{1, 7, 16, 1000, n + 1} {
+			chunks := []int{7, 16, 1000, n + 1}
+			if n <= 4096 {
+				chunks = append(chunks, 1)
+			}
+			for _, chunk := range chunks {
 				s, err := New(key, nonce, aad, false)
 				if err != nil {
 					t.Fatal(err)

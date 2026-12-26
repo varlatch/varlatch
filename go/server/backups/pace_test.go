@@ -89,7 +89,15 @@ func TestStopDuringCheck(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	time.Sleep(200 * time.Millisecond)
+	for {
+		if m, _ := filepath.Glob(filepath.Join(f.dir, Dir, ".work-*", "varlatch-backup-*")); len(m) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the check never started")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	cancel()
 	err := <-done
 	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "check was stopped") {
@@ -166,7 +174,12 @@ func TestKillDuringCheck(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	time.Sleep(100 * time.Millisecond)
+	for !scratchHasData(backups) {
+		if time.Now().After(deadline) {
+			t.Fatal("the check wrote nothing")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	killed := filepath.Join(t.TempDir(), Dir)
 	if err := os.CopyFS(killed, os.DirFS(backups)); err != nil {
 		t.Fatal(err)
@@ -197,4 +210,20 @@ func TestKillDuringCheck(t *testing.T) {
 		}
 		t.Fatalf("the next run's cleanup left %v", names)
 	}
+}
+
+// scratchHasData reports whether a check's scratch directory holds a
+// non-empty file.
+func scratchHasData(backups string) bool {
+	found := false
+	dirs, _ := filepath.Glob(filepath.Join(backups, ".work-*", "varlatch-backup-*"))
+	for _, d := range dirs {
+		filepath.WalkDir(d, func(_ string, e os.DirEntry, err error) error {
+			if info, ierr := e.Info(); err == nil && ierr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+				found = true
+			}
+			return nil
+		})
+	}
+	return found
 }

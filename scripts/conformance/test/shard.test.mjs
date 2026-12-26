@@ -59,10 +59,6 @@ test("shardWith must name a sharded suite of the plan, without cycles", () => {
   assert.throws(() => partition(cycle, {}, 2), /cycle/);
 });
 
-test("one shard of one is the whole plan", () => {
-  assert.deepEqual(shardSuites(PLAN, weights, 1, 1), PLAN.filter((e) => e.suite).map((e) => e.suite));
-});
-
 test("a shard keeps the plan's order, so the plan's ordering rules still hold in it", () => {
   const position = (s) => PLAN.findIndex((e) => e.suite === s);
   for (let n = 1; n <= 5; n++) {

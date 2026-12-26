@@ -185,7 +185,7 @@ func TestInvalidLauncherFDRefusesStart(t *testing.T) {
 	if code != ExitConfig {
 		t.Fatalf("invalid VARLATCH_LAUNCHER_FD: exit %d, want %d (stderr=%s)", code, ExitConfig, stderr.String())
 	}
-	if got := stderr.String(); got == "" || fmt.Sprintf("%s", got) == "" {
+	if got := stderr.String(); got == "" {
 		t.Fatalf("expected error on stderr")
 	}
 }

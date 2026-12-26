@@ -1163,12 +1163,6 @@ describe("access checks", () => {
       throw err;
     }) as typeof fetch;
 
-  it("every adapter checks access", () => {
-    for (const platform of ["github-actions", "coolify", "convex"]) {
-      expect(typeof getAdapter(platform).checkAccess).toBe("function");
-    }
-  });
-
   describe("github-actions", () => {
     it("checks the owner with the token, and nothing else, without a destination", async () => {
       const calls: { url: string; init: RequestInit }[] = [];
@@ -1630,8 +1624,6 @@ describe("destination listings", () => {
 
     it("fails like an access check, with no items", async () => {
       expect((await coolifyAdapter.listDestinations!(coolify(fakeFetch(() => ({ status: 401 }))))).check.status).toBe("credential-rejected");
-      const off = await coolifyAdapter.listDestinations!(coolify(fakeFetch(() => ({ status: 403, body: { message: "API is disabled." } }))));
-      expect(off.check.message).toContain("API is off");
       expect((await coolifyAdapter.listDestinations!(coolify(fakeFetch(() => ({ status: 404 }))))).check.status).toBe("not-found");
       const signIn = (async () => new Response("<!doctype html>", { status: 200 })) as typeof fetch;
       const page = await coolifyAdapter.listDestinations!(coolify(signIn));

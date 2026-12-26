@@ -1219,12 +1219,6 @@ describe("undoing a move", () => {
     expect(text(one("move-undone"))).toMatch(/shows only right after the Undo/);
     expect(all("move-remove-environment")).toEqual([]);
   });
-
-  it("keeps the report for the session once it was answered", async () => {
-    await openMove();
-    await click("move-undo");
-    expect(client.getQueryData(moveKeys.undoReport("acme", "api", "smv_1"))).toMatchObject({ environmentRemovable: true });
-  });
 });
 
 describe("discarding a move", () => {

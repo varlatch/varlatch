@@ -4,10 +4,7 @@
 
 package sync
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 // The live checks' guard compares normalised origins: only the lab
 // Coolify's passes, never the production one.
@@ -27,15 +24,6 @@ func TestCoolifyLiveOrigin(t *testing.T) {
 		if got := normalOrigin(raw) == labOrigin; got != want {
 			t.Errorf("%q: lab %v, want %v", raw, got, want)
 		}
-	}
-}
-
-// The services fixture keeps the escaped reference a YAML escape, so the
-// adapter's YAML decoding is what finds it (a plain "$" would not test it).
-func TestCoolifyLiveEscapedReference(t *testing.T) {
-	escape := string(rune(92)) + "u0024"
-	if c := servicesCompose("P_"); !strings.Contains(c, `P_ESCAPED_REF: "`+escape+`P_ESCAPED_REF"`) {
-		t.Fatalf("the compose fixture's ESCAPED_REF is not a YAML escape:\n%s", c)
 	}
 }
 

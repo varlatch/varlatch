@@ -425,6 +425,7 @@ func TestAKilledUpgradeIsFinishedOrUndone(t *testing.T) {
 		"snapshot", "stop:done", "data:keep-original:rename:original", "install:" + toVersion + ":varlatchd", "start:" + toVersion, "started", "done"}
 	for _, point := range of(2, points) {
 		t.Run(point, func(t *testing.T) {
+			t.Parallel()
 			h := newHost(t)
 			inst := h.inspect(t)
 			j, err := h.upgrader(func(p string) bool { return p == point }).Run(context.Background(), inst, h.release(t, "to", safe))

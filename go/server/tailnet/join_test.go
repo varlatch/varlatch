@@ -249,7 +249,7 @@ func TestANodeJoinsOnceItsControlServerLetsIt(t *testing.T) {
 // A node somebody must log in is told from one whose control server does not
 // answer.
 func TestANodeThatNeedsLogin(t *testing.T) {
-	look := func(auth bool) Status {
+	look := func(auth bool, window time.Duration) Status {
 		control := startControl(t)
 		control.RequireAuth = auth
 		if !auth {
@@ -260,16 +260,16 @@ func TestANodeThatNeedsLogin(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer n.Close()
-		st, _, err := n.AwaitStatus(context.Background(), 4*time.Second, func(st Status) bool { return st.AuthNeeded })
+		st, _, err := n.AwaitStatus(context.Background(), window, func(st Status) bool { return st.AuthNeeded })
 		if err != nil {
 			t.Fatal(err)
 		}
 		return st
 	}
-	if st := look(true); !st.AuthNeeded || st.HaveNodeKey {
+	if st := look(true, 4*time.Second); !st.AuthNeeded || st.HaveNodeKey {
 		t.Errorf("a node that needs a login: %+v", st)
 	}
-	if st := look(false); st.AuthNeeded {
+	if st := look(false, time.Second); st.AuthNeeded {
 		t.Errorf("a control server that does not answer: %+v", st)
 	}
 }

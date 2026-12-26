@@ -163,6 +163,7 @@ func TestTailscaleListingIsDated(t *testing.T) {
 }
 
 func TestTailscaleRefusals(t *testing.T) {
+	shortRelease(t, time.Second)
 	f := tailcontroltest.NewTailscale(
 		tailcontroltest.Node{ID: "101", Name: "vault", Online: true},
 		tailcontroltest.Node{ID: "102", Name: "vault-new", Online: true},

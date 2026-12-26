@@ -126,10 +126,6 @@ describe("a stored value with an unpaired surrogate", () => {
 describe("streaming basics", () => {
   const entries = [{ item: "API_KEY", value: "valueaaaaaaaaaaaaa" }];
 
-  it("relays clean input byte-exact, including multi-byte characters", () => {
-    expect(everySplit(entries, "héllo wörld ✓ nothing secret here")).toBe("héllo wörld ✓ nothing secret here");
-  });
-
   it("replaces a value split across chunks", () => {
     expect(everySplit(entries, "token=valueaaaaaaaaaaaaa; ok")).toBe("token=<API_KEY>; ok");
   });

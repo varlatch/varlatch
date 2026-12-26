@@ -94,86 +94,89 @@ func TestParityRoutes(t *testing.T) {
 	t.Parallel()
 	index, _ := webFS.ReadFile("index.html")
 	for _, c := range loadParity(t).Routes {
-		// A fresh installation per case, as the TypeScript side has: a
-		// case that succeeds spends a credential or a device sign-in.
-		s, _, _, logBuf, ta := newTestServerAuth(t, nil)
-		status, expect, text := c.Status, c.Expect, c.Text
-		var r *http.Request
-		body := parityBody(c.Body, c.BodySize)
-		if body != nil {
-			r = httptest.NewRequest(c.Method, c.Target, strings.NewReader(*body))
-			r.Header.Set("Content-Type", "application/json")
-			if c.Chunked {
-				// No Content-Length: Transfer-Encoding chunked.
-				r.ContentLength = -1
-				r.TransferEncoding = []string{"chunked"}
-				r.Body = io.NopCloser(strings.NewReader(*body))
+		t.Run(fmt.Sprintf("%s %s (%s)", c.Method, c.Target, c.Credential), func(t *testing.T) {
+			t.Parallel()
+			// A fresh installation per case, as the TypeScript side has: a
+			// case that succeeds spends a credential or a device sign-in.
+			s, _, _, logBuf, ta := newTestServerAuth(t, nil)
+			status, expect, text := c.Status, c.Expect, c.Text
+			var r *http.Request
+			body := parityBody(c.Body, c.BodySize)
+			if body != nil {
+				r = httptest.NewRequest(c.Method, c.Target, strings.NewReader(*body))
+				r.Header.Set("Content-Type", "application/json")
+				if c.Chunked {
+					// No Content-Length: Transfer-Encoding chunked.
+					r.ContentLength = -1
+					r.TransferEncoding = []string{"chunked"}
+					r.Body = io.NopCloser(strings.NewReader(*body))
+				}
+			} else {
+				r = httptest.NewRequest(c.Method, c.Target, nil)
 			}
-		} else {
-			r = httptest.NewRequest(c.Method, c.Target, nil)
-		}
-		r.RemoteAddr = "192.0.2.10:40000"
-		switch c.Credential {
-		case "valid", "revoked", "expired", "agent-run", "browser":
-			r.Header.Set("Authorization", "Bearer "+ta.tokens[c.Credential])
-		case "invalid":
-			r.Header.Set("Authorization", "Bearer vlt_cli_notacredential")
-		case "basic":
-			r.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
-		case "none":
-		default:
-			t.Fatalf("unknown credential %q", c.Credential)
-		}
-		w := httptest.NewRecorder()
-		s.ServeHTTP(w, r)
-		name := fmt.Sprintf("%s %s (%s)", c.Method, c.Target, c.Credential)
-		if w.Code != status {
-			t.Errorf("%s: %d, want %d: %q", name, w.Code, status, w.Body.String())
-			continue
-		}
-		// What nginx forwarded is counted by varlatchd's request window
-		// (but /healthz and /readyz); the dashboard's requests never are.
-		var rec AccessRecord
-		if err := json.Unmarshal([]byte(strings.TrimSpace(logBuf.String())), &rec); err != nil {
-			t.Fatalf("%s: access log %q: %v", name, logBuf.String(), err)
-		}
-		// The body limit refuses before the request window: a 413 is not
-		// charged, and the access log says so.
-		if want := expect != "dashboard" && rec.Path != "/healthz" && rec.Path != "/readyz" && status != http.StatusRequestEntityTooLarge; rec.Window != want {
-			t.Errorf("%s: counted in the request window %v, want %v (routed on %q)", name, rec.Window, want, rec.Path)
-		}
-		head := c.Method == http.MethodHead // a real server sends no body
-		ct := w.Header().Get("Content-Type")
-		switch expect {
-		case "text":
-			if ct != "text/plain; charset=UTF-8" || (!head && w.Body.String() != text) {
-				t.Errorf("%s: %q %q", name, ct, w.Body.String())
+			r.RemoteAddr = "192.0.2.10:40000"
+			switch c.Credential {
+			case "valid", "revoked", "expired", "agent-run", "browser":
+				r.Header.Set("Authorization", "Bearer "+ta.tokens[c.Credential])
+			case "invalid":
+				r.Header.Set("Authorization", "Bearer vlt_cli_notacredential")
+			case "basic":
+				r.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
+			case "none":
+			default:
+				t.Fatalf("unknown credential %q", c.Credential)
 			}
-		case "dashboard":
-			if w.Header().Get("Content-Security-Policy") != ContentSecurityPolicy || w.Body.String() != string(index) {
-				t.Errorf("%s: not the dashboard: %q", name, w.Body.String())
+			w := httptest.NewRecorder()
+			s.ServeHTTP(w, r)
+			name := fmt.Sprintf("%s %s (%s)", c.Method, c.Target, c.Credential)
+			if w.Code != status {
+				t.Errorf("%s: %d, want %d: %q", name, w.Code, status, w.Body.String())
+				return
 			}
-		case "meta":
-			var m struct{ ApiMajor int }
-			if ct != "application/json" || (!head && (json.Unmarshal(w.Body.Bytes(), &m) != nil || m.ApiMajor != 1)) {
-				t.Errorf("%s: %q %q", name, ct, w.Body.String())
+			// What nginx forwarded is counted by varlatchd's request window
+			// (but /healthz and /readyz); the dashboard's requests never are.
+			var rec AccessRecord
+			if err := json.Unmarshal([]byte(strings.TrimSpace(logBuf.String())), &rec); err != nil {
+				t.Fatalf("%s: access log %q: %v", name, logBuf.String(), err)
 			}
-		case "json":
-			var body map[string]any
-			if ct != "application/json" || json.Unmarshal(w.Body.Bytes(), &body) != nil || body["error"] != nil {
-				t.Errorf("%s: %q %q", name, ct, w.Body.String())
+			// The body limit refuses before the request window: a 413 is not
+			// charged, and the access log says so.
+			if want := expect != "dashboard" && rec.Path != "/healthz" && rec.Path != "/readyz" && status != http.StatusRequestEntityTooLarge; rec.Window != want {
+				t.Errorf("%s: counted in the request window %v, want %v (routed on %q)", name, rec.Window, want, rec.Path)
 			}
-		case "code":
-			if ct != "application/json" {
-				t.Errorf("%s: Content-Type %q", name, ct)
-			} else if e := decode(t, w); !head && (e.Error.Code != c.Code ||
-				(c.Code == "AUTHENTICATION_REQUIRED" && e.Error.Message != "Provide a Varlatch bearer credential") ||
-				(c.Message != "" && e.Error.Message != c.Message)) {
-				t.Errorf("%s: %s", name, w.Body.String())
+			head := c.Method == http.MethodHead // a real server sends no body
+			ct := w.Header().Get("Content-Type")
+			switch expect {
+			case "text":
+				if ct != "text/plain; charset=UTF-8" || (!head && w.Body.String() != text) {
+					t.Errorf("%s: %q %q", name, ct, w.Body.String())
+				}
+			case "dashboard":
+				if w.Header().Get("Content-Security-Policy") != ContentSecurityPolicy || w.Body.String() != string(index) {
+					t.Errorf("%s: not the dashboard: %q", name, w.Body.String())
+				}
+			case "meta":
+				var m struct{ ApiMajor int }
+				if ct != "application/json" || (!head && (json.Unmarshal(w.Body.Bytes(), &m) != nil || m.ApiMajor != 1)) {
+					t.Errorf("%s: %q %q", name, ct, w.Body.String())
+				}
+			case "json":
+				var body map[string]any
+				if ct != "application/json" || json.Unmarshal(w.Body.Bytes(), &body) != nil || body["error"] != nil {
+					t.Errorf("%s: %q %q", name, ct, w.Body.String())
+				}
+			case "code":
+				if ct != "application/json" {
+					t.Errorf("%s: Content-Type %q", name, ct)
+				} else if e := decode(t, w); !head && (e.Error.Code != c.Code ||
+					(c.Code == "AUTHENTICATION_REQUIRED" && e.Error.Message != "Provide a Varlatch bearer credential") ||
+					(c.Message != "" && e.Error.Message != c.Message)) {
+					t.Errorf("%s: %s", name, w.Body.String())
+				}
+			default:
+				t.Errorf("%s: unknown expectation %q", name, expect)
 			}
-		default:
-			t.Errorf("%s: unknown expectation %q", name, expect)
-		}
+		})
 	}
 }
 

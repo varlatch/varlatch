@@ -421,6 +421,19 @@ func (f *failures) Errorf(format string, args ...any) {
 	f.errs = append(f.errs, fmt.Sprintf(format, args...))
 }
 
+// through is f cut after its first request that match accepts.
+func through(t testing.TB, f paritytest.Fixture, match func(paritytest.Recorded) bool) paritytest.Fixture {
+	t.Helper()
+	for i, r := range f.Requests {
+		if match(r) {
+			f.Requests = f.Requests[:i+1]
+			return f
+		}
+	}
+	t.Fatal("no request to cut the fixture after")
+	return f
+}
+
 // The replay notices what a request changed that it should not have: a
 // rename that also removes an unrelated membership (a deleted side row),
 // or that changes another Organization (an updated one), fails it.
@@ -432,6 +445,10 @@ func TestReplayNoticesUnintendedChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Only the rename's own check is asserted: the rest of the replay is not run.
+	short := through(t, f, func(r paritytest.Recorded) bool {
+		return r.Method == http.MethodPatch && strings.HasSuffix(r.Path, "/acme")
+	})
 	for _, sabotage := range []string{
 		`DELETE FROM org_memberships WHERE role = 'member'`,
 		`UPDATE organizations SET name = 'Tampered' WHERE slug = 'frozen'`,
@@ -449,7 +466,7 @@ func TestReplayNoticesUnintendedChanges(t *testing.T) {
 		})
 		target.Check = nil
 		rec := &failures{TB: t}
-		paritytest.Replay(rec, target, f)
+		paritytest.Replay(rec, target, short)
 		found := false
 		for _, e := range rec.errs {
 			if strings.Contains(e, "PATCH rename: side tables") {
@@ -539,7 +556,11 @@ func TestReplayNoticesWrongRotationDeadlines(t *testing.T) {
 		check(t, c, raw)
 	}
 	rec := &failures{TB: t}
-	paritytest.Replay(rec, target, f)
+	// The three asserted begins end with DEFAULTED's.
+	short := through(t, f, func(r paritytest.Recorded) bool {
+		return r.Method == http.MethodPost && strings.HasSuffix(r.Path, "/values/DEFAULTED/rotations")
+	})
+	paritytest.Replay(rec, target, short)
 	for _, want := range []string{
 		"begin a rotation, the Contract's grace: the answer's, the audit event's and the stored deadline differ",
 		"begin a rotation, its own grace: the answer's, the audit event's and the stored deadline differ",

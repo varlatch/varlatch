@@ -351,21 +351,10 @@ func TestPasskeyCounterOnlyMovesForward(t *testing.T) {
 	}
 }
 
-// passkey-evidence-postgres.test.ts: the authenticator signs counter 1,
-// then 2; the write of 2 commits first, and the late write of 1 is
-// refused, so the counter never goes back. An authenticator without a
-// counter signs in any number of times.
+// passkey-evidence-postgres.test.ts: an authenticator without a counter
+// signs in any number of times, concurrently. (The late write of a lower
+// counter is refused: TestPasskeyCounterOnlyMovesForward.)
 func TestPasskeyCounterRaces(t *testing.T) {
-	s := openDB(t)
-	passkeyFixture(t, s, 0)
-	if err := setCounter(s, 2); err != nil {
-		t.Fatal(err)
-	}
-	refusedBy(t, setCounter(s, 1), "passkey_counter_forward")
-	if got := counterOf(t, s); got != 2 {
-		t.Fatalf("counter %d, want 2", got)
-	}
-
 	z := openDB(t)
 	passkeyFixture(t, z, 0)
 	var wg sync.WaitGroup

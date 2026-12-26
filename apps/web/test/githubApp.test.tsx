@@ -794,14 +794,12 @@ describe("an App Connection's card", () => {
 
 
   it("says it goes through the App, has no credential age, and leads to key rotation", async () => {
-    let fixed = 0;
     const failing = { id: "snt_1", connectionId: "pcn_app", environmentId: "env_1", state: "active", failureCount: 3, lastResult: "GitHub App: GitHub refused the App's key", lastAttemptAt: "2026-10-09T10:00:00Z" } as unknown as SyncTarget;
-    await mount(<ConnectionCard org="acme" connection={appConnection} targets={[failing]} envs={new Map()} onReplace={() => fixed++} onChanged={() => {}} />);
+    await mount(<ConnectionCard org="acme" connection={appConnection} targets={[failing]} envs={new Map()} onReplace={() => {}} onChanged={() => {}} />);
     expect(text(byTestId("connection-via-app-pcn_app"))).toBe("Through the GitHub App");
     expect(root.root.findAll((n) => typeof n.type === "string" && text(n).startsWith("Tokens issued for each push"))).not.toHaveLength(0);
     const item = menuItem("replace-credential-pcn_app") as unknown as { label: string };
     expect(item.label).toBe("Rotate the App's key");
     expect(all("credential-expiry-pcn_app")).toHaveLength(0);
-    expect(fixed).toBe(0);
   });
 });

@@ -200,7 +200,7 @@ func TestMoveWaitsForATrustedCertificate(t *testing.T) {
 	}
 	noRoots(t)
 	savedCert, savedPoll := moveCertTimeout, movePoll
-	moveCertTimeout, movePoll = 300*time.Millisecond, 20*time.Millisecond
+	moveCertTimeout, movePoll = 0, 20*time.Millisecond // the certificate is polled once: an untrusted one ends the move at once
 	t.Cleanup(func() { moveCertTimeout, movePoll = savedCert, savedPoll })
 
 	const from, to = "https://vault.example.com", "https://vault2.example.com"

@@ -311,17 +311,15 @@ test("expect-check.mjs: deleting or renaming a target's file, the directory, the
   }
 });
 
-test("the checker's own files: static relative imports, comments ignored, dynamic imports not followed", () => {
-  const root = join(here, "..", "..", "..");
-  assert.deepEqual(importClosure(join(here, "..", "expect-check.mjs"), root), [
-    "scripts/conformance/expect-check.mjs",
-    "scripts/conformance/lib/expect.mjs",
-    "scripts/conformance/lib/inventory.mjs",
-    "scripts/conformance/lib/operations.mjs",
-    "scripts/conformance/lib/results.mjs",
-    "scripts/conformance/targets/capabilities.mjs",
-    "scripts/conformance/targets/index.mjs",
-  ]);
+test("importClosure: static relative imports, comments ignored, dynamic imports not followed", () => {
+  const root = mkdtempSync(join(tmpdir(), "conformance-closure-test-"));
+  try {
+    writeFileSync(join(root, "main.mjs"), '// import "./commented-line.mjs";\n/* import "./commented-block.mjs"; */\nimport { b } from "./static.mjs";\nconst d = () => import("./dynamic.mjs");\n');
+    for (const name of ["static", "commented-line", "commented-block", "dynamic"]) writeFileSync(join(root, `${name}.mjs`), "export const b = 1;\n");
+    assert.deepEqual(importClosure(join(root, "main.mjs"), root), ["main.mjs", "static.mjs"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // Declared gaps (lacks): a new lacking operation, or a check newly needing

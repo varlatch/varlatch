@@ -130,7 +130,8 @@ func TestOpenRefuses(t *testing.T) {
 	files, paths := components(t, dir, 5000, 10)
 	bek, _ := PassphraseBEK([]byte("correct horse battery"))
 	out := filepath.Join(dir, "a.vlt")
-	if err := Seal(out, goManifest(t, envelope.GenerateKey(), files), paths, bek, SealOptions{}); err != nil {
+	warm := &KeyCache{} // the good BEK's key, derived once, for the cases that keep the salt
+	if err := Seal(out, goManifest(t, envelope.GenerateKey(), files), paths, bek, SealOptions{Keys: warm}); err != nil {
 		t.Fatal(err)
 	}
 	good, _ := os.ReadFile(out)
@@ -138,17 +139,18 @@ func TestOpenRefuses(t *testing.T) {
 	cases := map[string]struct {
 		data []byte
 		bek  BEK
+		keys *KeyCache
 		want error
 	}{
-		"the magic":     {flip(good, 0), bek, ErrFormat},
-		"the salt":      {flip(good, 10), bek, ErrIntegrity},
-		"the nonce":     {flip(good, 30), bek, ErrIntegrity},
-		"the body":      {flip(good, 100), bek, ErrIntegrity},
-		"the tag":       {flip(good, len(good)-1), bek, ErrIntegrity},
-		"a truncation":  {good[:len(good)-1], bek, ErrIntegrity},
-		"too short":     {good[:40], bek, ErrSize},
-		"another BEK":   {good, other, ErrIntegrity},
-		"a longer file": {append(bytes.Clone(good), 0), bek, ErrIntegrity},
+		"the magic":     {flip(good, 0), bek, warm, ErrFormat},
+		"the salt":      {flip(good, 10), bek, &KeyCache{}, ErrIntegrity},
+		"the nonce":     {flip(good, 30), bek, warm, ErrIntegrity},
+		"the body":      {flip(good, 100), bek, warm, ErrIntegrity},
+		"the tag":       {flip(good, len(good)-1), bek, warm, ErrIntegrity},
+		"a truncation":  {good[:len(good)-1], bek, warm, ErrIntegrity},
+		"too short":     {good[:40], bek, warm, ErrSize},
+		"another BEK":   {good, other, &KeyCache{}, ErrIntegrity},
+		"a longer file": {append(bytes.Clone(good), 0), bek, warm, ErrIntegrity},
 	}
 	for name, tc := range cases {
 		p := filepath.Join(dir, strings.ReplaceAll(name, " ", "-"))
@@ -156,7 +158,7 @@ func TestOpenRefuses(t *testing.T) {
 			t.Fatal(err)
 		}
 		scratch := t.TempDir()
-		_, err := Open(p, tc.bek, scratch)
+		_, err := OpenWith(p, tc.bek, scratch, OpenOptions{Keys: tc.keys})
 		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
 		}

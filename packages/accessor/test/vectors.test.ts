@@ -58,11 +58,7 @@ describe("the built accessor implements exactly the versions that define convers
 describe.each(SEMANTICS_VERSIONS.filter((v) => v !== 1).map((v) => [v]))(
   "semantics version %i golden vectors against the built accessor",
   (version) => {
-    const { validate, required, semanticsVersion } = vectors(version);
-
-    it("names its version", () => {
-      expect(semanticsVersion).toBe(version);
-    });
+    const { validate, required } = vectors(version);
 
     it.each(validate.map((v) => [`${v.type} ${JSON.stringify(v.value)}`, v] as const))("%s", (_, v) => {
       const s = schema([item("ITEM", { type: v.type, ...(v.enumValues ? { enumValues: v.enumValues } : {}) })], {

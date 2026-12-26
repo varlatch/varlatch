@@ -896,10 +896,8 @@ func TestRule6SettlementAndOldChainFlush(t *testing.T) {
 			return false
 		}
 		h.mu.Unlock()
-		h.clk.Advance(25 * time.Hour)
-		h.svc.schedule.NextDailyAt = h.clk.Now().Add(-time.Second)
 		// Clear 24h spool age by using a fresh base trigger at +2m instead of +25h.
-		h.clk.Advance(-25*time.Hour + 2*time.Minute)
+		h.clk.Advance(2 * time.Minute)
 		h.svc.schedule.NextDailyAt = h.clk.Now().Add(-time.Second)
 		if err := h.svc.Step(ctx); err != nil {
 			t.Fatal(err)

@@ -35,6 +35,31 @@ func heldTruncate(t *testing.T, db *DB) *sql.Tx {
 	return reader
 }
 
+// waitWriteLockHeld polls until another connection's BEGIN IMMEDIATE is
+// refused as busy: something holds the write lock.
+func waitWriteLockHeld(t *testing.T, db *DB) {
+	t.Helper()
+	probe, err := sql.Open("sqlite", fileURI(db.Path(), "_pragma=busy_timeout(0)"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close()
+	c, err := probe.Conn(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	waitFor(t, func() bool {
+		if _, err := c.ExecContext(bg, `BEGIN IMMEDIATE`); err != nil {
+			return IsBusy(err)
+		}
+		if _, err := c.ExecContext(bg, `ROLLBACK`); err != nil {
+			t.Fatal(err)
+		}
+		return false
+	})
+}
+
 // The failure ADR-0059 Decision 2 rules out, and the counters that see
 // it: a checkpoint on a connection of its own, as the checkpointer ran
 // TRUNCATE before, holds the write lock longer than the writer's busy
@@ -60,7 +85,7 @@ func TestForeignCheckpointFailsTheWriterAndIsCounted(t *testing.T) {
 		var busy, log, ckpt int
 		done <- foreign.QueryRowContext(bg, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &log, &ckpt)
 	}()
-	time.Sleep(200 * time.Millisecond) // it takes the write lock, then waits for the reader
+	waitWriteLockHeld(t, db) // it takes the write lock, then waits for the reader
 
 	ctx, busy := WithBusyNote(bg)
 	err = db.Write(ctx, insert("blocked"))
@@ -101,7 +126,7 @@ func TestTruncateOnTheWriterMakesJobsWait(t *testing.T) {
 		r, err := db.checkpointLocked(bg, "TRUNCATE", TriggerSize)
 		truncated <- result{r, err}
 	}()
-	time.Sleep(200 * time.Millisecond) // the writer runs it, waiting for the reader
+	waitWriteLockHeld(t, db) // the writer runs it, waiting for the reader
 
 	const jobs = 8
 	var wg sync.WaitGroup

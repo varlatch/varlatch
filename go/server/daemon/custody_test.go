@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/envelope"
@@ -183,7 +182,6 @@ func TestKeyCustodyCommands(t *testing.T) {
 	if code, out, errOut := run("custody", "attest", "--key", "root-kek", "--method", "passphrase-escrow"); code != ExitOK || !strings.Contains(out, `"method":"passphrase-escrow"`) {
 		t.Errorf("attest offline: %d %q %q", code, out, errOut)
 	}
-	time.Sleep(2 * time.Millisecond)
 	if code, out, _ := run("custody", "status"); code != ExitOK || !strings.Contains(out, `"root-kek":{"key":"root-kek","method":"passphrase-escrow"`) {
 		t.Errorf("status offline: %d %q", code, out)
 	}

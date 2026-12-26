@@ -73,15 +73,13 @@ func check(t *testing.T, v vectors) {
 		t.Fatalf("incomplete vectors")
 	}
 	for _, e := range v.Escrow {
-		kek, err := Restore(e.Blob, e.Passphrase)
-		if err != nil || hex.EncodeToString(kek) != e.KEK {
-			t.Errorf("%s: %v", e.Name, err)
-		}
-	}
-	for _, r := range v.EscrowRefusals {
-		if got := restoreMessage(r.Blob, r.Passphrase); got != r.Message {
-			t.Errorf("%s: %q, want %q", r.Name, got, r.Message)
-		}
+		t.Run("escrow "+e.Name, func(t *testing.T) {
+			t.Parallel() // each Restore is a scrypt
+			kek, err := Restore(e.Blob, e.Passphrase)
+			if err != nil || hex.EncodeToString(kek) != e.KEK {
+				t.Errorf("%s: %v", e.Name, err)
+			}
+		})
 	}
 	for _, s := range v.Shamir {
 		if len(s.Split) != s.Shares {
@@ -109,6 +107,20 @@ func check(t *testing.T, v vectors) {
 	}
 }
 
+// checkRefusals is for vectors made elsewhere: the Go ones take their
+// messages from restoreMessage, so comparing them again proves nothing.
+func checkRefusals(t *testing.T, v vectors) {
+	t.Helper()
+	for _, r := range v.EscrowRefusals {
+		t.Run("refusal "+r.Name, func(t *testing.T) {
+			t.Parallel()
+			if got := restoreMessage(r.Blob, r.Passphrase); got != r.Message {
+				t.Errorf("%s: %q, want %q", r.Name, got, r.Message)
+			}
+		})
+	}
+}
+
 func TestTSVectors(t *testing.T) {
 	b, err := os.ReadFile("testdata/ts-vectors.json")
 	if err != nil {
@@ -119,6 +131,7 @@ func TestTSVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(t, v)
+	checkRefusals(t, v)
 }
 
 // TestGoVectors makes the same kinds of vectors with this code, checks
