@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build windows
+
+package clientctx
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
+
+	"github.com/varlatch/varlatch/go/lib/jsjson"
+)
+
+const (
+	heldA = "https://a.example"
+	heldB = "https://b.example"
+)
+
+// hold opens path sharing nothing, as a virus scanner may: until release,
+// every read of it fails.
+func hold(t *testing.T, path string) (release func()) {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release = sync.OnceFunc(func() { _ = windows.CloseHandle(h) })
+	t.Cleanup(release)
+	if _, err := os.ReadFile(path); err == nil {
+		t.Fatal("the held file could be read")
+	}
+	return release
+}
+
+func heldEnv(t *testing.T) (mapEnv, string) {
+	t.Helper()
+	home := t.TempDir()
+	dir := filepath.Join(home, "config")
+	return mapEnv{"HOME": home, "USERPROFILE": home, "VARLATCH_CONFIG_DIR": dir}, dir
+}
+
+func token(value string) jsjson.Object { return jsjson.Object{{Key: "token", Value: value}} }
+
+func pendingEntry(server string) jsjson.Object {
+	return jsjson.Object{{Key: "server", Value: server}, {Key: "deviceCode", Value: "code"}}
+}
+
+// A file another program holds for a moment is waited for. Read as empty,
+// it would look signed out, and the write that follows would drop
+// everything else it holds.
+func TestHeldFilesAreWaitedFor(t *testing.T) {
+	env, dir := heldEnv(t)
+	if err := SaveCredential(heldA, token("a"), env); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateSettings(env, func(s jsjson.Object) (jsjson.Object, bool, error) { return s.Set("other", "kept"), true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SavePendingSignIn(pendingEntry(heldA), env); err != nil {
+		t.Fatal(err)
+	}
+	during := func(file string, do func() error) {
+		t.Helper()
+		release := hold(t, filepath.Join(dir, file))
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			release()
+		}()
+		if err := do(); err != nil {
+			t.Fatal(err)
+		}
+		release()
+	}
+
+	during("credentials.json", func() error {
+		e, err := LoadCredential(heldA, env)
+		if EntryToken(e) != "a" {
+			t.Errorf("read while held: %v", e)
+		}
+		return err
+	})
+	during("credentials.json", func() error { return SaveCredential(heldB, token("b"), env) })
+	if e, err := LoadCredential(heldA, env); err != nil || EntryToken(e) != "a" {
+		t.Errorf("the other sign-in is gone: %v %v", e, err)
+	}
+	during("settings.json", func() error { return SetDefaultServer(heldA, true, env) })
+	if s, err := ReadSettings(env); err != nil || s.Value("other") != "kept" {
+		t.Errorf("the other setting is gone: %v %v", s, err)
+	}
+	during("pending-sign-ins.json", func() error { _, err := SavePendingSignIn(pendingEntry(heldB), env); return err })
+	if p, err := LoadPendingSignIn(heldA, env); err != nil || p == nil {
+		t.Errorf("the other pending sign-in is gone: %v %v", p, err)
+	}
+}
+
+// Held past the limit: an error that says so, never "signed out".
+func TestHeldFilesAreAnError(t *testing.T) {
+	was := replaceRetryFor
+	replaceRetryFor = 200 * time.Millisecond
+	t.Cleanup(func() { replaceRetryFor = was })
+	env, dir := heldEnv(t)
+	if err := SaveCredential(heldA, token("a"), env); err != nil {
+		t.Fatal(err)
+	}
+	release := hold(t, filepath.Join(dir, "credentials.json"))
+	if e, err := LoadCredential(heldA, env); err == nil || !strings.Contains(err.Error(), "another program kept") {
+		t.Errorf("read: %v, %v", e, err)
+	}
+	if err := SaveCredential(heldB, token("b"), env); err == nil || !strings.Contains(err.Error(), "another program kept") {
+		t.Errorf("save: %v", err)
+	}
+	release()
+	if e, err := LoadCredential(heldA, env); err != nil || EntryToken(e) != "a" {
+		t.Errorf("after: %v %v", e, err)
+	}
+}
+
+// A reader without the lock, while another command replaces the file.
+func TestReadsDuringReplaces(t *testing.T) {
+	env, _ := heldEnv(t)
+	if err := SaveCredential(heldA, token("a"), env); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		for range 200 {
+			if err := SaveCredential(heldB, token("b"), env); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	reads, missed := 0, 0
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+			if missed > 0 {
+				t.Errorf("%d of %d reads found no sign-in", missed, reads)
+			}
+			return
+		default:
+		}
+		reads++
+		if e, err := LoadCredential(heldA, env); err != nil || EntryToken(e) != "a" {
+			missed++
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
+}
