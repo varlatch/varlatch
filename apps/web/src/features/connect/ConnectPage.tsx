@@ -63,6 +63,13 @@ function tierOf(name: string): Tier {
 /** What to choose when what is above it changes: something new only when asked again. */
 const again = (was: string, suggested: string) => (was === NEW ? suggested : was);
 
+/** What every member may do in a new environment, as its tier decides. */
+const MEMBERS: Record<Tier, string> = {
+  development: "It gets the tier development: every member of the organization can read and change what you add.",
+  staging: "It gets the tier staging: every member of the organization can read what you add.",
+  production: "It gets the tier production: members see the names of what you add, not the values, unless a grant lets them.",
+};
+
 function Choose({ request }: { request: ConnectRequest }) {
   const { api } = useSession();
   const client = useQueryClient();
@@ -116,6 +123,11 @@ function Choose({ request }: { request: ConnectRequest }) {
     } catch (err) {
       setError(left ? `${message(err).replace("Nothing changed", "The app isn't connected")} ${left}` : message(err));
       setBusy(false);
+      // Something may have been made after all, with only its answer lost.
+      if (makesEnvironment) {
+        void client.invalidateQueries({ queryKey: ["projects", org] });
+        void client.invalidateQueries({ queryKey: ["environments", org, project] });
+      }
     }
   };
 
@@ -183,7 +195,7 @@ function Choose({ request }: { request: ConnectRequest }) {
               {" "}with environment <span className="font-mono">{environment}</span>
             </>
           )}
-          . It starts empty, so add the secrets there afterwards.
+          . It starts empty, so add the secrets there afterwards. {MEMBERS[tierOf(environment)]}
         </p>
       )}
       {(error || failed) && (

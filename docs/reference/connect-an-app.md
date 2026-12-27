@@ -67,7 +67,9 @@ asks for your passkey.
 What's made is empty, so the app gets no values until you add them. A new
 environment inherits nothing from another one. It gets the tier `production`,
 unless it's called `staging` or has a usual name for development or tests, such
-as `dev`, `preview` or `test`. A new project has its contract in Varlatch.
+as `dev`, `preview` or `test`. The page says which: every member of the
+organization can read and change what's in a `development` environment, and read
+what's in `staging`. A new project has its contract in Varlatch.
 
 When you don't approve after that, the new project or environment stays, and
 nothing is connected to it.

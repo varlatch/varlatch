@@ -134,6 +134,7 @@ describe("making what isn't there yet", () => {
     expect(oneByTestId(root, "connect-approve").props.disabled).toBe(true);
     await choose("connect-project", "+new");
     expect(textOfNode(oneByTestId(root, "connect-new"))).toContain("project news with environment production");
+    expect(textOfNode(oneByTestId(root, "connect-new"))).toContain("members see the names of what you add, not the values");
     expect(fake.api.listEnvironments).not.toHaveBeenCalled();
     expect(fake.api.createProject).not.toHaveBeenCalled();
     await clickTestId(root, "connect-approve");
@@ -166,6 +167,32 @@ describe("making what isn't there yet", () => {
     await choose("connect-organization", "acme");
     expect(oneByTestId(root, "connect-environment").props.value).toBe("");
     expect(oneByTestId(root, "connect-approve").props.disabled).toBe(true);
+  });
+
+  it("says who can read a new environment, also when its project is new", async () => {
+    await mount(hash({ project: "news", environment: "preview" }));
+    await choose("connect-project", "+new");
+    expect(textOfNode(oneByTestId(root, "connect-new"))).toContain("tier development: every member of the organization can read and change");
+    await mount(hash({ environment: "staging-2" }));
+    await choose("connect-environment", "+new");
+    expect(textOfNode(oneByTestId(root, "connect-new"))).toContain("tier production");
+  });
+
+  it("goes on when something was made and only the answer got lost", async () => {
+    const projects = [{ slug: "shop", name: "Shop" }];
+    fake.api.listProjects = vi.fn(() => page([...projects]));
+    fake.api.listEnvironments = vi.fn(() => page([]));
+    fake.api.createProject = vi.fn(() => (projects.push({ slug: "news", name: "news" }), Promise.reject(new Error("Failed to fetch"))));
+    await mount(hash({ project: "news" }));
+    await choose("connect-project", "+new");
+    await clickTestId(root, "connect-approve");
+    await flush(6);
+    expect(options("connect-project")).toEqual(["Shop", "news"]);
+    await choose("connect-project", "news");
+    await choose("connect-environment", "+new");
+    await clickTestId(root, "connect-approve");
+    expect(fake.api.createProject).toHaveBeenCalledTimes(1);
+    expect(fake.api.connectApp).toHaveBeenCalledExactlyOnceWith("acme", "news", "production", expect.anything());
   });
 
   it("treats a new environment as production, unless its name says otherwise", async () => {
