@@ -63,10 +63,10 @@ function tierOf(name: string): Tier {
 /** What to choose when what is above it changes: something new only when asked again. */
 const again = (was: string, suggested: string) => (was === NEW ? suggested : was);
 
-/** What every member may do in a new environment, as its tier decides. */
+/** Who may do what in a new environment, as its tier decides. */
 const MEMBERS: Record<Tier, string> = {
-  development: "It gets the tier development: every member of the organization can read and change what you add.",
-  staging: "It gets the tier staging: every member of the organization can read what you add.",
+  development: "It gets the tier development: everyone in the organization except viewers can read and change what you add.",
+  staging: "It gets the tier staging: everyone in the organization except viewers can read what you add.",
   production: "It gets the tier production: members see the names of what you add, not the values, unless a grant lets them.",
 };
 

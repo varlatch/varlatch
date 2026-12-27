@@ -172,7 +172,7 @@ describe("making what isn't there yet", () => {
   it("says who can read a new environment, also when its project is new", async () => {
     await mount(hash({ project: "news", environment: "preview" }));
     await choose("connect-project", "+new");
-    expect(textOfNode(oneByTestId(root, "connect-new"))).toContain("tier development: every member of the organization can read and change");
+    expect(textOfNode(oneByTestId(root, "connect-new"))).toContain("tier development: everyone in the organization except viewers can read and change");
     await mount(hash({ environment: "staging-2" }));
     await choose("connect-environment", "+new");
     expect(textOfNode(oneByTestId(root, "connect-new"))).toContain("tier production");
