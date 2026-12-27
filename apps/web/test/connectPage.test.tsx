@@ -59,6 +59,8 @@ beforeEach(() => {
     listOrganizations: vi.fn(() => page([{ slug: "acme", name: "Acme" }, { slug: "other", name: "Other" }])),
     listProjects: vi.fn((org: string) => page(org === "acme" ? [{ slug: "shop", name: "Shop" }, { slug: "blog", name: "Blog" }] : [{ slug: "shop", name: "Shop" }])),
     listEnvironments: vi.fn(() => page([{ name: "production" }, { name: "staging" }])),
+    createProject: vi.fn(() => Promise.resolve({})),
+    createEnvironment: vi.fn(() => Promise.resolve({})),
     connectApp: vi.fn((organization: string, project: string, environment: string) =>
       Promise.resolve({ organization, project, environment, sealed: "c2VhbGVk", credentialExpiresAt: null, identityId: "idn_1", credentialId: "crd_1" }),
     ),
@@ -119,6 +121,104 @@ describe("connecting an app", () => {
     expect(textOfNode(oneByTestId(root, "connect-error"))).toContain("it was not given");
     expect(fake.replace).not.toHaveBeenCalled();
     expect(oneByTestId(root, "connect-approve").props.disabled).toBe(false);
+  });
+});
+
+const options = (id: string) => (oneByTestId(root, id).props.options as { value: string; label: string }[]).map((o) => o.label);
+
+describe("making what isn't there yet", () => {
+  it("offers a new project, and makes it only when the person chose it", async () => {
+    await mount(hash({ project: "news" }));
+    expect(options("connect-project")).toEqual(["Shop", "Blog", "Create project news"]);
+    expect(oneByTestId(root, "connect-project").props.value).toBe("");
+    expect(oneByTestId(root, "connect-approve").props.disabled).toBe(true);
+    await choose("connect-project", "+new");
+    expect(textOfNode(oneByTestId(root, "connect-new"))).toContain("project news with environment production");
+    expect(fake.api.listEnvironments).not.toHaveBeenCalled();
+    expect(fake.api.createProject).not.toHaveBeenCalled();
+    await clickTestId(root, "connect-approve");
+    expect(fake.api.createProject).toHaveBeenCalledExactlyOnceWith("acme", { slug: "news", name: "news", contractAuthority: "managed" });
+    expect(fake.api.createEnvironment).toHaveBeenCalledExactlyOnceWith("acme", "news", { name: "production", tier: "production" });
+    expect(fake.api.connectApp).toHaveBeenCalledExactlyOnceWith("acme", "news", "production", expect.anything());
+    expect(fake.replace.mock.calls[0]![0]).toContain("project=news&environment=production");
+  });
+
+  it("never takes another environment than the app asked for", async () => {
+    await mount(hash({ environment: "preview" }));
+    expect(options("connect-environment")).toEqual(["production", "staging", "Create environment preview"]);
+    expect(oneByTestId(root, "connect-environment").props.value).toBe("");
+    expect(oneByTestId(root, "connect-approve").props.disabled).toBe(true);
+    await choose("connect-environment", "+new");
+    await clickTestId(root, "connect-approve");
+    expect(fake.api.createProject).not.toHaveBeenCalled();
+    expect(fake.api.createEnvironment).toHaveBeenCalledExactlyOnceWith("acme", "shop", { name: "preview", tier: "development" });
+    expect(fake.api.connectApp).toHaveBeenCalledExactlyOnceWith("acme", "shop", "preview", expect.anything());
+  });
+
+  it("asks again for something new when the place above it changes", async () => {
+    await mount(hash({ project: "news", environment: "preview" }));
+    await choose("connect-project", "+new");
+    await choose("connect-organization", "other");
+    expect(oneByTestId(root, "connect-project").props.value).toBe("");
+    await choose("connect-project", "shop");
+    await choose("connect-environment", "+new");
+    expect(oneByTestId(root, "connect-approve").props.disabled).toBe(false);
+    await choose("connect-organization", "acme");
+    expect(oneByTestId(root, "connect-environment").props.value).toBe("");
+    expect(oneByTestId(root, "connect-approve").props.disabled).toBe(true);
+  });
+
+  it("treats a new environment as production, unless its name says otherwise", async () => {
+    for (const [environment, tier] of [["prod", "production"], ["live", "production"], ["staging-2", "production"], ["test", "development"]]) {
+      fake.api.createEnvironment!.mockClear();
+      await mount(hash({ environment: environment! }));
+      await choose("connect-environment", "+new");
+      await clickTestId(root, "connect-approve");
+      expect(fake.api.createEnvironment).toHaveBeenCalledExactlyOnceWith("acme", "shop", { name: environment, tier });
+    }
+  });
+
+  it("offers nothing that is there, or that can't be made", async () => {
+    await mount(hash());
+    expect(options("connect-project")).toEqual(["Shop", "Blog"]);
+    expect(options("connect-environment")).toEqual(["production", "staging"]);
+    for (const bad of [{ project: "News!" }, { project: "+new" }, { project: "" }, { project: "news", environment: "a/b" }, { project: "news", environment: "" }]) {
+      await mount(hash(bad));
+      expect(options("connect-project"), JSON.stringify(bad)).toEqual(["Shop", "Blog"]);
+      expect(oneByTestId(root, "connect-project").props.value).toBe("");
+    }
+  });
+
+  it("says what is there already when it wasn't approved, and goes on from there", async () => {
+    const projects = [{ slug: "shop", name: "Shop" }];
+    const environments: { name: string }[] = [];
+    fake.api.listProjects = vi.fn(() => page([...projects]));
+    fake.api.listEnvironments = vi.fn(() => page([...environments]));
+    fake.api.createProject = vi.fn((_: string, p: { slug: string }) => Promise.resolve(projects.push({ slug: p.slug, name: p.slug })));
+    fake.api.createEnvironment = vi.fn((_org: string, _project: string, e: { name: string }) => Promise.resolve(environments.push({ name: e.name })));
+    fake.api.createEnvironment.mockRejectedValueOnce(apiError(429, "RATE_LIMITED"));
+    fake.api.connectApp!.mockRejectedValueOnce(apiError(403, "STEP_UP_REQUIRED"));
+    await mount(hash({ project: "news" }));
+    await choose("connect-project", "+new");
+
+    await clickTestId(root, "connect-approve");
+    expect(textOfNode(oneByTestId(root, "connect-error"))).toContain("The new project news is there now, and empty.");
+    expect(fake.api.connectApp).not.toHaveBeenCalled();
+    expect(oneByTestId(root, "connect-project").props.value).toBe("news");
+    expect(oneByTestId(root, "connect-environment").props.value).toBe("+new");
+
+    await clickTestId(root, "connect-approve");
+    const text = textOfNode(oneByTestId(root, "connect-error"));
+    expect(text).toContain("The app isn't connected");
+    expect(text).toContain("The new environment production is there now, and empty.");
+    expect(text).not.toContain("Nothing changed");
+    expect(oneByTestId(root, "connect-environment").props.value).toBe("production");
+
+    await clickTestId(root, "connect-approve");
+    expect(fake.api.createProject).toHaveBeenCalledTimes(1);
+    expect(fake.api.createEnvironment).toHaveBeenCalledTimes(2);
+    expect(fake.api.connectApp).toHaveBeenCalledTimes(2);
+    expect(fake.replace).toHaveBeenCalledTimes(1);
   });
 });
 
