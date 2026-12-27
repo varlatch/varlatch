@@ -29,7 +29,9 @@ is told that the app isn't allowed.
 
 The page says who asks and, in the app's own words, what for. You choose the
 organization, the project and the environment, then approve with a trusted
-passkey. That approval is asked for **always**, also while every
+passkey. When the project or environment that the app suggests doesn't exist
+yet, you can choose to have it made: see
+[Something new](#something-new). That approval is asked for **always**, also while every
 [security control](security-controls.md) is off, and you need to be allowed to
 manage identities and access (`identity.manage` and `policy.manage`), as an
 admin is.
@@ -54,6 +56,24 @@ The audit log names the app and your approval with each of the three.
 To end it, retire the identity under **Access**, **Machines**. Connecting the
 same app again makes another identity and doesn't end the earlier one.
 
+### Something new
+
+An app you just started somewhere may have no project here yet. The lists then
+end with **Create project** or **Create environment**, with the name that the
+app suggests. It's never chosen for you, and what exists comes first. When you
+choose it and continue, the page first makes it, with your own rights, and then
+asks for your passkey.
+
+What's made is empty, so the app gets no values until you add them. A new
+environment inherits nothing from another one. It gets the tier `production`,
+unless it's called `staging` or has a usual name for development or tests, such
+as `dev`, `preview` or `test`. The page says which: everyone in the
+organization except [viewers](members.md) can read and change what's in a
+`development` environment, and read what's in `staging`. A new project has its contract in Varlatch.
+
+When you don't approve after that, the new project or environment stays, and
+nothing is connected to it.
+
 ## For an app's maker
 
 Make an [HPKE](https://www.rfc-editor.org/rfc/rfc9180) key pair for
@@ -70,7 +90,7 @@ https://varlatch.example.com/connect#return_to=…&label=…&key=…&state=…
 | `label` | what the values are for, such as `acme/shop/production`: at most 100 letters, digits, spaces and `. _ / -` |
 | `key` | the public key, base64url without padding |
 | `state` | at most 200 letters, digits, `_` and `-`; it comes back as it was |
-| `organization`, `project`, `environment` | optional: what the page chooses at first |
+| `organization`, `project`, `environment` | optional: what the page chooses at first, or offers to make when it isn't there |
 
 The browser comes back to `return_to` with the answer in the fragment, so no
 server's log gets it:

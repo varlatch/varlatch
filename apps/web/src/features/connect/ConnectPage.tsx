@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import { Fingerprint, ShieldAlert } from "lucide-react";
+import type { Tier } from "@varlatch/protocol";
 import { VarlatchApiError } from "@varlatch/sdk";
 import { Button, Callout, Field, Spinner } from "../../components/ui";
 import { Select } from "../../components/Select";
@@ -47,9 +48,33 @@ export function ConnectPage() {
   return <Frame>{apps.error ? <Problem title="This page could not be loaded">{message(apps.error)}</Problem> : <Loading />}</Frame>;
 }
 
+/** What the app suggested and doesn't exist yet. No slug or name can be this. */
+const NEW = "+new";
+
+/**
+ * How careful Varlatch is with a new environment. A name says too little to be
+ * less careful, unless it is one of these.
+ */
+function tierOf(name: string): Tier {
+  if (/^(dev|development|local|preview|test|testing)$/.test(name)) return "development";
+  return name === "staging" ? "staging" : "production";
+}
+
+/** What to choose when what is above it changes: something new only when asked again. */
+const again = (was: string, suggested: string) => (was === NEW ? suggested : was);
+
+/** Who may do what in a new environment, as its tier decides. */
+const MEMBERS: Record<Tier, string> = {
+  development: "It gets the tier development: everyone in the organization except viewers can read and change what you add.",
+  staging: "It gets the tier staging: everyone in the organization except viewers can read what you add.",
+  production: "It gets the tier production: members see the names of what you add, not the values, unless a grant lets them.",
+};
+
 function Choose({ request }: { request: ConnectRequest }) {
   const { api } = useSession();
-  const [chosen, setChosen] = useState(request.suggested);
+  const client = useQueryClient();
+  const { suggested } = request;
+  const [chosen, setChosen] = useState({ organization: suggested.organization, project: suggested.project, environment: suggested.environment });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const host = new URL(request.returnTo).host;
@@ -58,21 +83,51 @@ function Choose({ request }: { request: ConnectRequest }) {
   const orgs = useQuery({ queryKey: ["orgs"], queryFn: () => api.listOrganizations() });
   const org = orgs.data?.items.find((o) => o.slug === chosen.organization)?.slug ?? "";
   const projects = useQuery({ queryKey: ["projects", org], queryFn: () => api.listProjects(org), enabled: org !== "" });
-  const project = projects.data?.items.find((p) => p.slug === chosen.project)?.slug ?? "";
-  const environments = useQuery({ queryKey: ["environments", org, project], queryFn: () => api.listEnvironments(org, project), enabled: org !== "" && project !== "" });
-  const environment = environments.data?.items.find((e) => e.name === chosen.environment)?.name ?? "";
+  // Making what the app suggested is one more thing to choose, never chosen
+  // for the person, and only when it isn't there.
+  const canMakeProject = projects.data !== undefined && suggested.newProject && !projects.data.items.some((p) => p.slug === suggested.project);
+  const makesProject = canMakeProject && chosen.project === NEW;
+  const project = makesProject ? suggested.project : (projects.data?.items.find((p) => p.slug === chosen.project)?.slug ?? "");
+  const environments = useQuery({
+    queryKey: ["environments", org, project],
+    queryFn: () => api.listEnvironments(org, project),
+    enabled: org !== "" && project !== "" && !makesProject,
+  });
+  const canMakeEnvironment = makesProject || (environments.data !== undefined && suggested.newEnvironment && !environments.data.items.some((e) => e.name === suggested.environment));
+  const makesEnvironment = makesProject || (canMakeEnvironment && chosen.environment === NEW);
+  const environment = makesEnvironment ? suggested.environment : (environments.data?.items.find((e) => e.name === chosen.environment)?.name ?? "");
   const failed = orgs.error ?? projects.error ?? environments.error;
 
   const leave = (answer: Record<string, string>) => location.replace(answerAddress(request, answer));
   const connect = async () => {
     setBusy(true);
     setError("");
+    // Each step is remembered: when a later one fails or isn't approved, trying
+    // again goes on from there.
+    let left = "";
     try {
+      if (makesProject) {
+        await api.createProject(org, { slug: project, name: project, contractAuthority: "managed" });
+        left = `The new project ${project} is there now, and empty.`;
+        setChosen({ organization: org, project, environment: NEW });
+        await client.invalidateQueries({ queryKey: ["projects", org] });
+      }
+      if (makesEnvironment) {
+        await api.createEnvironment(org, project, { name: environment, tier: tierOf(environment) });
+        left = `${makesProject ? `The new project ${project} and its environment` : "The new environment"} ${environment} ${makesProject ? "are" : "is"} there now, and empty.`;
+        setChosen({ organization: org, project, environment });
+        await client.invalidateQueries({ queryKey: ["environments", org, project] });
+      }
       const made = await api.connectApp(org, project, environment, { returnTo: request.returnTo, label: request.label, publicKey: request.publicKey });
       leave({ organization: made.organization, project: made.project, environment: made.environment, sealed: made.sealed, expires: made.credentialExpiresAt ?? "" });
     } catch (err) {
-      setError(message(err));
+      setError(left ? `${message(err).replace("Nothing changed", "The app isn't connected")} ${left}` : message(err));
       setBusy(false);
+      // Something may have been made after all, with only its answer lost.
+      if (makesEnvironment) {
+        void client.invalidateQueries({ queryKey: ["projects", org] });
+        void client.invalidateQueries({ queryKey: ["environments", org, project] });
+      }
     }
   };
 
@@ -99,7 +154,7 @@ function Choose({ request }: { request: ConnectRequest }) {
             value={org}
             disabled={busy || !orgs.data}
             options={(orgs.data?.items ?? []).map((o) => ({ value: o.slug, label: o.name, description: o.slug }))}
-            onChange={(organization) => setChosen({ ...chosen, organization })}
+            onChange={(organization) => setChosen({ organization, project: again(chosen.project, suggested.project), environment: again(chosen.environment, suggested.environment) })}
           />
         </Field>
         <Field label="Project" htmlFor="connect-project">
@@ -107,10 +162,13 @@ function Choose({ request }: { request: ConnectRequest }) {
             id="connect-project"
             data-testid="connect-project"
             placeholder="Choose a project"
-            value={project}
+            value={makesProject ? NEW : project}
             disabled={busy || !projects.data}
-            options={(projects.data?.items ?? []).map((p) => ({ value: p.slug, label: p.name, description: p.slug }))}
-            onChange={(p) => setChosen({ ...chosen, organization: org, project: p })}
+            options={[
+              ...(projects.data?.items ?? []).map((p) => ({ value: p.slug, label: p.name, description: p.slug })),
+              ...(canMakeProject ? [{ value: NEW, label: `Create project ${suggested.project}`, description: "New and empty" }] : []),
+            ]}
+            onChange={(p) => setChosen({ organization: org, project: p, environment: again(chosen.environment, suggested.environment) })}
           />
         </Field>
         <Field label="Environment" htmlFor="connect-environment">
@@ -118,13 +176,28 @@ function Choose({ request }: { request: ConnectRequest }) {
             id="connect-environment"
             data-testid="connect-environment"
             placeholder="Choose an environment"
-            value={environment}
-            disabled={busy || !environments.data}
-            options={(environments.data?.items ?? []).map((e) => ({ value: e.name, label: e.name }))}
+            value={makesEnvironment ? NEW : environment}
+            disabled={busy || makesProject || !environments.data}
+            options={[
+              ...(makesProject ? [] : (environments.data?.items ?? [])).map((e) => ({ value: e.name, label: e.name })),
+              ...(canMakeEnvironment ? [{ value: NEW, label: `Create environment ${suggested.environment}`, description: `New and empty, tier ${tierOf(suggested.environment)}` }] : []),
+            ]}
             onChange={(e) => setChosen({ organization: org, project, environment: e })}
           />
         </Field>
       </div>
+      {makesEnvironment && (
+        <p className="mt-4 text-[13px]" data-testid="connect-new">
+          Varlatch first makes {makesProject ? "project " : "environment "}
+          <span className="font-mono">{makesProject ? project : environment}</span>
+          {makesProject && (
+            <>
+              {" "}with environment <span className="font-mono">{environment}</span>
+            </>
+          )}
+          . It starts empty, so add the secrets there afterwards. {MEMBERS[tierOf(environment)]}
+        </p>
+      )}
       {(error || failed) && (
         <p className="mt-4 text-[13px] text-deny" role="alert" data-testid="connect-error">
           {error || message(failed)}

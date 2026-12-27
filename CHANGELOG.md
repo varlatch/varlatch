@@ -5,6 +5,16 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Added
+
+- **Connecting an app can make its project.** When an app suggests a project or
+  environment that doesn't exist yet, the page where you approve it now offers
+  to make it, empty. It's never chosen for you, and it takes the same rights as
+  making one yourself. See
+  [Connect an app](docs/reference/connect-an-app.md#something-new).
+
 ## 0.68.0 (2026-12-26)
 
 An app, such as a deployment platform, can be let into one environment with a
