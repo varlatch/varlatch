@@ -17,6 +17,8 @@ fixes.
 
 ### Fixed
 
+- **Connecting an app works when you have no organization yet.** The page showed an
+  empty list with no way on. It now says so and lets you create one there.
 - **On Windows, a busy sign-in file no longer looks like an empty one.** While
   another program held `credentials.json`, such as a second `varlatch` command or
   a virus scanner, the CLI could say you were signed out, and signing in at that

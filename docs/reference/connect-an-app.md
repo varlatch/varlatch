@@ -58,6 +58,10 @@ same app again makes another identity and doesn't end the earlier one.
 
 ### Something new
 
+When you're in no organization yet, the page lets you create one first, and
+you become its admin. If your team already has one, ask an admin there to
+[invite you](members.md) instead.
+
 An app you just started somewhere may have no project here yet. The lists then
 end with **Create project** or **Create environment**, with the name that the
 app suggests. It's never chosen for you, and what exists comes first. When you

@@ -2,7 +2,7 @@
 import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
-import { Fingerprint, ShieldAlert } from "lucide-react";
+import { Building2, Fingerprint, Plus, ShieldAlert } from "lucide-react";
 import type { Tier } from "@varlatch/protocol";
 import { VarlatchApiError } from "@varlatch/sdk";
 import { Button, Callout, Field, Spinner } from "../../components/ui";
@@ -10,6 +10,7 @@ import { Select } from "../../components/Select";
 import { useSession } from "../../lib/session";
 import { CenteredCard } from "../../shell/AuthScreens";
 import { BrandMark } from "../../shell/BrandMark";
+import { NewOrgDialog } from "../../shell/Shell";
 import { approvalOutcomeMessage } from "../security-controls/approval";
 import { answerAddress, connectRequest, type ConnectRequest } from "./request";
 
@@ -77,11 +78,14 @@ function Choose({ request }: { request: ConnectRequest }) {
   const [chosen, setChosen] = useState({ organization: suggested.organization, project: suggested.project, environment: suggested.environment });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [creatingOrg, setCreatingOrg] = useState(false);
   const host = new URL(request.returnTo).host;
 
   // Only what exists counts as chosen, so a suggestion nobody can see is none.
   const orgs = useQuery({ queryKey: ["orgs"], queryFn: () => api.listOrganizations() });
   const org = orgs.data?.items.find((o) => o.slug === chosen.organization)?.slug ?? "";
+  // Somebody new here has nothing to choose from: they make an organization first.
+  const noOrg = orgs.data?.items.length === 0;
   const projects = useQuery({ queryKey: ["projects", org], queryFn: () => api.listProjects(org), enabled: org !== "" });
   // Making what the app suggested is one more thing to choose, never chosen
   // for the person, and only when it isn't there.
@@ -96,6 +100,7 @@ function Choose({ request }: { request: ConnectRequest }) {
   const canMakeEnvironment = makesProject || (environments.data !== undefined && suggested.newEnvironment && !environments.data.items.some((e) => e.name === suggested.environment));
   const makesEnvironment = makesProject || (canMakeEnvironment && chosen.environment === NEW);
   const environment = makesEnvironment ? suggested.environment : (environments.data?.items.find((e) => e.name === chosen.environment)?.name ?? "");
+  const noProject = projects.data?.items.length === 0 && !canMakeProject;
   const failed = orgs.error ?? projects.error ?? environments.error;
 
   const leave = (answer: Record<string, string>) => location.replace(answerAddress(request, answer));
@@ -145,6 +150,14 @@ function Choose({ request }: { request: ConnectRequest }) {
           </dd>
         </div>
       </dl>
+      {noOrg && (
+        <Callout tone="info" icon={<Building2 size={16} />} title="You have no organization here yet" className="mt-5" data-testid="connect-no-organization">
+          Secrets live in an organization. Create one to go on. If your team already has one, ask an admin there to invite you instead.
+          <Button variant="primary" className="mt-3 w-full" icon={<Plus size={16} />} data-testid="connect-create-organization" onClick={() => setCreatingOrg(true)}>
+            Create an organization
+          </Button>
+        </Callout>
+      )}
       <div className="mt-5 space-y-3">
         <Field label="Organization" htmlFor="connect-organization">
           <Select
@@ -152,7 +165,7 @@ function Choose({ request }: { request: ConnectRequest }) {
             data-testid="connect-organization"
             placeholder="Choose an organization"
             value={org}
-            disabled={busy || !orgs.data}
+            disabled={busy || !orgs.data || noOrg}
             options={(orgs.data?.items ?? []).map((o) => ({ value: o.slug, label: o.name, description: o.slug }))}
             onChange={(organization) => setChosen({ organization, project: again(chosen.project, suggested.project), environment: again(chosen.environment, suggested.environment) })}
           />
@@ -186,6 +199,11 @@ function Choose({ request }: { request: ConnectRequest }) {
           />
         </Field>
       </div>
+      {noProject && (
+        <p className="mt-4 text-[13px]" data-testid="connect-no-project">
+          This organization has no project yet. Create one in Varlatch, then start again from {host}.
+        </p>
+      )}
       {makesEnvironment && (
         <p className="mt-4 text-[13px]" data-testid="connect-new">
           Varlatch first makes {makesProject ? "project " : "environment "}
@@ -222,6 +240,15 @@ function Choose({ request }: { request: ConnectRequest }) {
         </Button>
       </div>
       <p className="mt-4 text-[13px] text-muted">This lasts until you end it under Access, Machines, or until your organization's limit for credentials.</p>
+      <NewOrgDialog
+        open={creatingOrg}
+        onClose={() => setCreatingOrg(false)}
+        onCreated={(organization) => {
+          setCreatingOrg(false);
+          setChosen({ organization, project: suggested.project, environment: suggested.environment });
+          void client.invalidateQueries({ queryKey: ["orgs"] });
+        }}
+      />
     </Frame>
   );
 }
