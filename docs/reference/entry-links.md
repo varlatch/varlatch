@@ -162,7 +162,8 @@ older one says that there is no link in the address.
   address. When one is refused, what was stored before it stays stored.
 - Somebody can leave a field empty. The page asks once whether that was meant, and
   the link stays `pending` until it ends. Cancel it when you don't need it.
-- Opened again, the address shows the values that are still missing.
+- Opened again, the address shows the values that are still missing. A link that
+  ended meanwhile is left out, and the page says so.
 
 ## The page
 

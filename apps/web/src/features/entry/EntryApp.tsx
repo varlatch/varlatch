@@ -23,8 +23,8 @@ type Step =
   | { kind: "loading" }
   | { kind: "stopped"; title: string; text: string; tone: "danger" | "neutral" }
   | { kind: "sign-in"; wrong?: string }
-  | { kind: "form"; links: OpenLink[] }
-  | { kind: "done"; items: string[]; skipped: string[] };
+  | { kind: "form"; links: OpenLink[]; ended: number }
+  | { kind: "done"; items: string[]; skipped: string[]; ended: number };
 
 type OpenLink = { token: string; view: EntryLinkView };
 
@@ -61,7 +61,10 @@ export function EntryApp() {
   const [step, setStep] = useState<Step>({ kind: "loading" });
 
   const refused = useCallback((err: unknown) => {
-    const before = stored.current.length > 0 ? ` Stored before that: ${stored.current.join(", ")}.` : "";
+    const before =
+      stored.current.length > 0 || tokens.current.length > 1
+        ? `${stored.current.length > 0 ? ` Stored before that: ${stored.current.join(", ")}.` : ""} Open the address again to see what is left to enter.`
+        : "";
     if (err instanceof EntryRefusal) {
       if (err.reason === "not-for-you") return setStep({ kind: "sign-in", wrong: err.message });
       if (err.code === "AUTHENTICATION_REQUIRED" || err.code === "INVALID_CREDENTIAL") {
@@ -85,21 +88,24 @@ export function EntryApp() {
   const look = useCallback(async () => {
     const mine = turn.current;
     const links = tokens.current;
-    // Of several, those that were used already are left out.
+    // Of several, those that were used already or ended are left out: they
+    // don't keep the others from being entered.
+    let ended = 0;
     const lookupAll = async (as: string | null): Promise<OpenLink[]> => {
       const found = await Promise.all(
         links.map((token) =>
           lookup(token, as).then(
             (view) => ({ token, view }),
             (err: unknown) => {
-              if (links.length > 1 && err instanceof EntryRefusal && err.code === "CONSUMED") return err;
+              if (links.length > 1 && err instanceof EntryRefusal && ["CONSUMED", "EXPIRED"].includes(err.code)) return err;
               throw err;
             },
           ),
         ),
       );
       const open = found.filter((f): f is OpenLink => !(f instanceof EntryRefusal));
-      if (open.length === 0) throw found[0];
+      ended = found.filter((f) => f instanceof EntryRefusal && f.code === "EXPIRED").length;
+      if (open.length === 0) throw found.find((f) => f instanceof EntryRefusal && f.code === "EXPIRED") ?? found[0];
       return open;
     };
     try {
@@ -131,7 +137,7 @@ export function EntryApp() {
         });
       }
       anyone.current = open[0]!.view.restrictedTo === "anyone";
-      setStep({ kind: "form", links: open });
+      setStep({ kind: "form", links: open, ended });
     } catch (err) {
       if (turn.current === mine) refused(err);
     }
@@ -206,12 +212,14 @@ export function EntryApp() {
             Nothing was entered for <span className="font-mono">{step.skipped.join(", ")}</span>.
           </span>
         )}
+        {step.ended > 0 && <span className="mt-2 block">{endedWords(step.ended)}</span>}
       </Callout>
     );
   else
     body = (
       <EntryForm
         links={step.links}
+        ended={step.ended}
         onSubmit={async (link, value) => {
           const mine = turn.current;
           try {
@@ -227,7 +235,7 @@ export function EntryApp() {
         onDone={(skipped) => {
           tokens.current = [];
           bearer.current = null;
-          setStep({ kind: "done", items: stored.current, skipped });
+          setStep({ kind: "done", items: stored.current, skipped, ended: step.ended });
         }}
         onRefused={refused}
       />
@@ -287,6 +295,8 @@ function SignIn({ wrong, onSignIn }: { wrong: string | undefined; onSignIn: () =
   );
 }
 
+const endedWords = (n: number) => `${n === 1 ? "One more link" : `${n} more links`} in this address ended before a value was entered. If it is still needed, ask for a new one.`;
+
 const WHO: Record<EntryLinkView["restrictedTo"], string> = {
   anyone: "Anyone who has this link can enter the value, once.",
   member: "Any member of the organization who has this link can enter the value, once.",
@@ -298,11 +308,14 @@ const CORRECTABLE = ["VALIDATION_FAILED", "UNREACHABLE", "MAINTENANCE", "RATE_LI
 
 function EntryForm({
   links,
+  ended,
   onSubmit,
   onDone,
   onRefused,
 }: {
   links: OpenLink[];
+  /** How many of the address's links can't be used any more, with nothing entered. */
+  ended: number;
   /** Sends one value; false when another link was opened meanwhile. */
   onSubmit: (link: OpenLink, value: { value: string } | { otpauth: string }) => Promise<boolean>;
   onDone: (skipped: string[]) => void;
@@ -449,6 +462,11 @@ function EntryForm({
           </div>
         );
       })}
+      {ended > 0 && (
+        <Callout tone="warn" title="Not every link still works" data-testid="entry-ended">
+          {endedWords(ended)}
+        </Callout>
+      )}
       {warned && (
         <Callout tone="warn" title="Not everything is filled in" data-testid="entry-empty">
           Nothing is entered for <span className="font-mono">{empty.map((l) => l.view.item).join(", ")}</span>. Fill it in, or go on without it.

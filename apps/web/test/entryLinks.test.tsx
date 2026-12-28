@@ -286,7 +286,7 @@ describe("several links in one address", () => {
     await fill("PORTAL_OTP", "otpauth://totp/x?secret=made-up");
     await send();
     expect(one("entry-stopped")).toBeDefined();
-    expect(text()).toContain("Stored before that: PORTAL_USER.");
+    expect(text()).toContain("Stored before that: PORTAL_USER. Open the address again");
     expect(submitted()).toHaveLength(2);
   });
   it("show those that are left when the address is opened again", async () => {
@@ -298,6 +298,17 @@ describe("several links in one address", () => {
     page.location.hash = `#${tokens.join(".")}`;
     await render(<EntryApp />);
     expect(text()).toContain("A value was entered already");
+  });
+  it("don't keep the others back when one ended", async () => {
+    answers["/v1/entry-links/lookup"] = (b) => (b.token === tokens[1] ? refusal(410, "EXPIRED", "This link has ended") : [200, views[String(b.token)]]);
+    await render(<EntryApp />);
+    expect([all("entry-value-PORTAL_USER").length, all("entry-value-PORTAL_PASSWORD").length, all("entry-value-PORTAL_OTP").length]).toEqual([1, 0, 1]);
+    expect(one("entry-ended")).toBeDefined();
+    await fill("PORTAL_USER", "robot");
+    await fill("PORTAL_OTP", "otpauth://totp/x?secret=made-up");
+    await send();
+    expect(submitted()).toHaveLength(2);
+    expect(text()).toContain("ended before a value was entered");
   });
   it("are refused together when they are not from one application for one place", async () => {
     for (const other of [{ project: "Other" }, { requestedBy: { name: "somebody", kind: "service" as const } }, { restrictedTo: "member" as const }]) {
