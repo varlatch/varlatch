@@ -138,6 +138,32 @@ beyond 100 pending links, or 300 an hour, of one identity.
 From the command line: `varlatch values ask PROVIDER_KEY`, `values asked` and
 `values ask-cancel`. In the dashboard: an item's panel, **Ask somebody…**.
 
+## Several values on one page
+
+An application often needs more than one value at once, such as a username, a
+password and a one-time code's seed. Make a link for each, then put them in one
+address: the first link's `url`, followed by a dot and what comes after the `#` of
+each other link.
+
+```
+https://varlatch.example.com/entry#vlt_entry_….vlt_entry_….vlt_entry_…
+```
+
+`/v1/meta` lists `values.entry-links-several` when the server's page takes this; an
+older one says that there is no link in the address.
+
+- At most ten links, all made by the same identity, for the same environment and with
+  the same `restrictedTo`. The page says once who asks and where the values go, so it
+  refuses links that differ in these.
+- Each value has its own field, with the item's name and its link's `description`
+  above it. Keep that short: "Username".
+- Nothing else changes: each link still writes one item, once, and has its own
+  `status`. The page sends the values one after the other, in the order of the
+  address. When one is refused, what was stored before it stays stored.
+- Somebody can leave a field empty. The page asks once whether that was meant, and
+  the link stays `pending` until it ends. Cancel it when you don't need it.
+- Opened again, the address shows the values that are still missing.
+
 ## The page
 
 `/entry` is Varlatch's own page, on your Varlatch's address. It shows the

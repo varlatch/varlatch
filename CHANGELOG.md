@@ -7,6 +7,16 @@ fixes.
 
 ## Unreleased
 
+### Added
+
+- **Several entry links on one page.** An application that needs a whole login can
+  put up to ten [entry links](docs/reference/entry-links.md#several-values-on-one-page)
+  in one address. Somebody then enters the username, the password and the one-time
+  code's seed on one page instead of opening a link for each. `/v1/meta` lists
+  `values.entry-links-several`.
+- **See what you type on the entry page.** Values are still hidden at first; "Show
+  what I type" shows one field.
+
 ## 0.69.0 (2026-12-28)
 
 Connecting an app now also works for somebody new: the page where you approve it

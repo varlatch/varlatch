@@ -90,7 +90,8 @@ var Capabilities = []string{
 // codes: a seed in a value's place, an exercise's minValiditySeconds and
 // fresh, a disclosure's totpSeeds. And oauth.connections, ADR-0062's: OAuth
 // connections, whose access token an exercise gives. And values.entry-links,
-// ADR-0063's: links a person enters a value with. And ADR-0064's:
+// ADR-0063's: links a person enters a value with, and
+// values.entry-links-several, once its page takes several in one address. And ADR-0064's:
 // capabilities.destination-kinds (web: and app: destinations, a page or an
 // application in an exercise) and capabilities.target-kinds (pipe: and field:
 // targets). And ADR-0065's installation.upgrade, on a systemd host: the
@@ -116,7 +117,7 @@ var Capabilities = []string{
 // page and the calls behind it (GET /v1/connect-apps, POST
 // …/connected-apps).
 // The TypeScript server lists none of them.
-var GoCapabilities = []string{"installation.upgrade", "installation.release-check", "installation.watcher", "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65", "account.notification-url", "apps.connect", "auth.session", "realtime.sse"}
+var GoCapabilities = []string{"installation.upgrade", "installation.release-check", "installation.watcher", "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "values.entry-links-several", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65", "account.notification-url", "apps.connect", "auth.session", "realtime.sse"}
 
 // SemanticsVersions are the Contract Semantics versions the server
 // evaluates (packages/contract/src/semantics.ts SEMANTICS_VERSIONS).
@@ -154,7 +155,7 @@ func (o *operations) GetMeta(ctx context.Context, _ api.GetMetaRequestObject) (a
 		hidden["auth.device"] = true
 	}
 	caps := slices.DeleteFunc(slices.Clone(Capabilities), func(c string) bool { return hidden[c] })
-	caps = append(caps, "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65")
+	caps = append(caps, "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "values.entry-links-several", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65")
 	if s.opts.UpgradeRequests != nil && s.opts.UpgradeRequests.Available() {
 		caps = append(caps, "installation.upgrade")
 	}
