@@ -106,8 +106,9 @@ Set it up once, as an admin:
      "subject": "machine:*", "exerciseOnly": true, "runIdClaim": "job_id" }
    ```
 
-   In the dashboard: the broker's page under **Access**, **Machines**, then **Add
-   binding** with "Only use capabilities".
+   In the dashboard: under **Access**, **Machines**, open the broker's row and
+   choose **Add binding**. Tick "Only use capabilities" and enter `job_id` as the
+   claim with the run's ID.
 
 Then, for each job:
 

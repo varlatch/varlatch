@@ -481,7 +481,12 @@ export function OidcBindings({ org, identity }: { org: string; identity: OrgIden
                 <MonoRow label="Issuer" value={b.issuer} />
                 <MonoRow label="Audience" value={b.audience} />
                 <MonoRow label="Subject" value={b.subject} />
-                {b.claims && Object.keys(b.claims).length > 0 && <MonoRow label="Claims" value={JSON.stringify(b.claims)} />}
+                {b.claims && Object.keys(b.claims).length > 0 && (
+                  <div className="flex min-w-0 gap-2">
+                    <span className="w-16 shrink-0 text-muted">Claims</span>
+                    <span className="min-w-0 break-all font-mono text-fg">{JSON.stringify(b.claims)}</span>
+                  </div>
+                )}
                 {bindingLimits(b) && <p className="text-xs text-muted" data-testid={`oidc-limits-${b.id}`}>{bindingLimits(b)}</p>}
               </div>
               <Button
@@ -536,7 +541,7 @@ export function OidcBindings({ org, identity }: { org: string; identity: OrgIden
               checked={exerciseOnly}
               onChange={setExerciseOnly}
               label="Only use capabilities"
-              description="It can use the secrets of a capability that was issued for it, and nothing else. Each token exchanges once."
+              description="It can use the secrets of a capability that was issued for it, and nothing else. Each token exchanges once, and may not live longer than 24 hours."
             />
           )}
           {broker && exerciseOnly && (
@@ -550,7 +555,7 @@ export function OidcBindings({ org, identity }: { org: string; identity: OrgIden
               checked={singleExchange}
               onChange={setSingleExchange}
               label="Exchange each token once"
-              description="Leave this off when a job signs in more than once with one token."
+              description="Leave this off when a job signs in more than once with one token, or gets tokens that live longer than 24 hours."
             />
           )}
           {create.error && <p className="text-sm text-deny">{failureMessage(create.error)}</p>}
