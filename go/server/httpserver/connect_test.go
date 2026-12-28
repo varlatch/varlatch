@@ -367,7 +367,7 @@ func TestConnectAppWithTokens(t *testing.T) {
 	})
 	id, summary := f.approvalAt(connectTokensPath, body)
 	for _, want := range []string{`Let apps.example.com use the secrets of \"production\", \"staging\" in project \"api\", for its \"workspace one\"`, `"acme/api/production, acme/api/staging"`, "use every secret there", "gives them the values",
-		"ask members to enter missing values", `workspace:w1`, `machine:*`, `production: tokens of`} {
+		"ask members to enter missing values", `workspace:w1`, `machine:*`, `production: tokens of`, `each for the run in claim \"job\"`} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("the summary does not say %s:\n%s", want, summary)
 		}
@@ -480,14 +480,19 @@ func TestWhatAnAppWithTokensCannotAsk(t *testing.T) {
 		"the same machines twice": {"admin", func(in, _, use, m map[string]any) {
 			in["uses"] = []any{use, map[string]any{"environment": "staging", "machines": m, "runIdClaim": "job"}}
 		}, "VALIDATION_FAILED"},
-		"more rights":                   {"admin", func(in, _, _, _ map[string]any) { in["actions"] = []string{"secret.reveal"} }, "VALIDATION_FAILED"},
-		"no such environment":           {"admin", func(_, _, use, _ map[string]any) { use["environment"] = "nowhere" }, "RESOURCE_NOT_FOUND"},
-		"a deleted environment":         {"admin", func(_, _, use, _ map[string]any) { use["environment"] = "old" }, "RESOURCE_NOT_FOUND"},
-		"a machine with every right":    {"svc", nil, "PERMISSION_DENIED"},
-		"an admin's sign-in of the CLI": {"admin-cli", nil, "PERMISSION_DENIED"},
-		"who may not grant":             {"member", nil, "PERMISSION_DENIED"},
-		"a viewer":                      {"viewer", nil, "PERMISSION_DENIED"},
-		"someone from elsewhere":        {"outsider", nil, "RESOURCE_NOT_FOUND"},
+		"machines that another use's match too": {"admin", func(in, _, use, _ map[string]any) {
+			in["uses"] = []any{use, map[string]any{"environment": "staging", "runIdClaim": "job",
+				"machines": map[string]any{"issuer": "https://apps.example.com/oidc", "subject": "machine:m*", "claims": map[string]any{"workspace": "w1"}}}}
+		}, "VALIDATION_FAILED"},
+		"machines that the app's token matches": {"admin", func(_, _, _, m map[string]any) { m["subject"] = "work*" }, "VALIDATION_FAILED"},
+		"more rights":                           {"admin", func(in, _, _, _ map[string]any) { in["actions"] = []string{"secret.reveal"} }, "VALIDATION_FAILED"},
+		"no such environment":                   {"admin", func(_, _, use, _ map[string]any) { use["environment"] = "nowhere" }, "RESOURCE_NOT_FOUND"},
+		"a deleted environment":                 {"admin", func(_, _, use, _ map[string]any) { use["environment"] = "old" }, "RESOURCE_NOT_FOUND"},
+		"a machine with every right":            {"svc", nil, "PERMISSION_DENIED"},
+		"an admin's sign-in of the CLI":         {"admin-cli", nil, "PERMISSION_DENIED"},
+		"who may not grant":                     {"member", nil, "PERMISSION_DENIED"},
+		"a viewer":                              {"viewer", nil, "PERMISSION_DENIED"},
+		"someone from elsewhere":                {"outsider", nil, "RESOURCE_NOT_FOUND"},
 	} {
 		status, v, _ := f.send(tc.who, connectTokensPath, tokensRequest(tc.change), "")
 		if code, _ := refusal(v); code != tc.code {

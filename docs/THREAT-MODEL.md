@@ -488,7 +488,8 @@ limits:
   issuer must be at the address the operator named, so a crafted link can't let
   in somebody else's issuer. A crafted link can name *another customer* of the
   same app: every binding therefore needs a random value that Varlatch answers
-  only to the approver's browser. It protects only when the app takes an answer
+  to the approver's browser; otherwise only who manages identities in that
+  organization can read it. It protects only when the app takes an answer
   from the session that asked, and lets no customer set that claim.
 
 **Entry links** (the Go server) let somebody write one value without being

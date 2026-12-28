@@ -40,7 +40,8 @@ import (
 //   - The app may serve many customers with one issuer, and anybody can send
 //     somebody else a link with their own subject in it. So every binding
 //     also requires ConnectionClaim, a value made here and answered only to
-//     the app, by way of the person's browser. The app puts it in its tokens
+//     the app, by way of the person's browser (and readable to who manages
+//     identities here). The app puts it in its tokens
 //     once it knows that this person started the request; without it nothing
 //     that was made can be used.
 
@@ -143,10 +144,13 @@ func (in ConnectTokensInput) check() error {
 		if u.Machines.Subject == "*" {
 			return invalid(at + ".subject: must be a subject, or the beginning of one")
 		}
-		// Two alike would match the same tokens, which then sign in as neither.
-		for _, other := range in.Uses[:i] {
-			if string(jsvalue.Stringify(jsvalue.Jsonb(other.Machines.js()))) == string(jsvalue.Stringify(jsvalue.Jsonb(u.Machines.js()))) {
-				return invalid(at + ": must differ from every other use's")
+		// A token that two bindings match signs in as neither.
+		if overlap(in.App, u.Machines) {
+			return invalid(at + ": a token could be both the app's and a machine's; give them another subject or claim")
+		}
+		for j, other := range in.Uses[:i] {
+			if overlap(other.Machines, u.Machines) {
+				return invalid(fmt.Sprintf("%s: a token could match uses.%d too; give each a claim or subject with its own value", at, j))
 			}
 		}
 		if seen[u.EnvironmentID] {
@@ -155,6 +159,29 @@ func (in ConnectTokensInput) check() error {
 		seen[u.EnvironmentID] = true
 	}
 	return nil
+}
+
+// overlap reports whether one token could match both.
+func overlap(a, b ConnectSignIn) bool {
+	if a.Issuer != b.Issuer {
+		return false
+	}
+	for _, c := range a.Claims {
+		if v, ok := b.Claims.Get(c.Key); ok && v != c.Value {
+			return false
+		}
+	}
+	pa, anyA := strings.CutSuffix(a.Subject, "*")
+	pb, anyB := strings.CutSuffix(b.Subject, "*")
+	switch {
+	case anyA && anyB:
+		return strings.HasPrefix(pa, pb) || strings.HasPrefix(pb, pa)
+	case anyA:
+		return strings.HasPrefix(b.Subject, pa)
+	case anyB:
+		return strings.HasPrefix(a.Subject, pb)
+	}
+	return a.Subject == b.Subject
 }
 
 func (s ConnectSignIn) js() jsvalue.Object {
@@ -192,7 +219,7 @@ func (in ConnectTokensInput) binding(organizationID string) *auth.Binding {
 	}
 	changes = append(changes, added("environment", strings.Join(places, ", ")), added("access", may), added("appSignIn", in.App.words()))
 	for _, u := range in.Uses {
-		changes = append(changes, added("machinesSignIn", u.Environment+": "+u.Machines.words()))
+		changes = append(changes, added("machinesSignIn", u.Environment+": "+u.Machines.words()+", each for the run in claim "+security.Quoted(u.RunIDClaim)))
 	}
 	return binding("identity.create", organizationID, map[string]string{"organizationId": organizationID, "projectId": in.ProjectID},
 		jsvalue.Object{

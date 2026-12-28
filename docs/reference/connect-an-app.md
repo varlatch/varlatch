@@ -197,8 +197,9 @@ Your app needs an OIDC issuer: discovery and keys at an `https` address with the
 - `app` is who your server is for this customer: one exact subject, and `claims`
   if you need more.
 - `uses` has one to five environments, by the names you suggest. `machines` is
-  whose tokens may exercise there. Its `subject` may end with `*`, and no two
-  uses may have the same `machines`. `runIdClaim` names the claim with the job,
+  whose tokens may exercise there. Its `subject` may end with `*`. No token may
+  match two uses, or a use and `app`: give each a claim or subject with a value of
+  its own. `runIdClaim` names the claim with the job,
   which is the `runId` of the Capabilities that a token may exercise.
 - `entryLinks` is optional.
 
@@ -226,8 +227,9 @@ What's on your side:
 - **Take an answer only from the person who started the request**, in the same
   session, once, and within minutes. All your customers share your issuer, so
   this is what keeps them apart: a customer could send somebody else a link with
-  their own subject in it. `connection` reaches only the browser of who
-  approved. Don't take it from anywhere else, and never show it to another
+  their own subject in it. Varlatch gives `connection` to the browser of
+  who approved, and shows it to nobody but those who manage identities in that
+  organization. Don't take it from anywhere else, and never show it to another
   customer or put it in a log.
 - **Let no customer choose a claim that a binding looks at**, `varlatch_connection`
   above all.
