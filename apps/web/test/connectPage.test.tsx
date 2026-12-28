@@ -24,7 +24,7 @@ vi.mock("../src/shell/AuthScreens", () => ({
   CenteredCard: ({ children, testId }: { children: React.ReactNode; testId?: string }) => <main data-testid={testId}>{children}</main>,
 }));
 vi.mock("../src/shell/Shell", () => ({
-  NewOrgDialog: (p: { open: boolean; onCreated: (slug: string) => void }) => (p.open ? <button data-testid="made-org" onClick={() => p.onCreated("mine")} /> : null),
+  NewOrgDialog: (p: { open: boolean; onCreated: (slug: string, made: unknown) => void }) => (p.open ? <button data-testid="made-org" onClick={() => p.onCreated("mine", { slug: "mine", name: "Mine" })} /> : null),
 }));
 vi.mock("../src/components/Select", () => ({ Select: (p: Record<string, unknown>) => <select {...p} /> }));
 
@@ -274,6 +274,20 @@ describe("somebody without an organization", () => {
     await choose("connect-project", "+new");
     await clickTestId(root, "connect-approve");
     expect(fake.api.connectApp).toHaveBeenCalledExactlyOnceWith("mine", "shop", "production", expect.anything());
+  });
+
+  it("isn't asked to create another one when the list can't be loaded again", async () => {
+    fake.api.listOrganizations = vi.fn(() => Promise.reject(new Error("Failed to fetch")));
+    fake.api.listOrganizations.mockImplementationOnce(() => page([]));
+    fake.api.listProjects = vi.fn(() => page([]));
+    await mount(hash());
+    await clickTestId(root, "connect-create-organization");
+    await clickTestId(root, "made-org");
+    await flush(8);
+    expect(fake.api.listOrganizations.mock.calls.length).toBeGreaterThan(1);
+    expect(allByTestId(root, "connect-no-organization")).toHaveLength(0);
+    expect(oneByTestId(root, "connect-organization").props.value).toBe("mine");
+    expect(options("connect-project")).toEqual(["Create project shop"]);
   });
 
   it("isn't told so before the list is there, or when it could not be loaded", async () => {

@@ -243,9 +243,11 @@ function Choose({ request }: { request: ConnectRequest }) {
       <NewOrgDialog
         open={creatingOrg}
         onClose={() => setCreatingOrg(false)}
-        onCreated={(organization) => {
+        onCreated={(organization, made) => {
           setCreatingOrg(false);
           setChosen({ organization, project: suggested.project, environment: suggested.environment });
+          // It's there, also when the list can't be loaded again right now.
+          client.setQueryData<Awaited<ReturnType<typeof api.listOrganizations>>>(["orgs"], (was) => was && { ...was, items: [...was.items, made] });
           void client.invalidateQueries({ queryKey: ["orgs"] });
         }}
       />
