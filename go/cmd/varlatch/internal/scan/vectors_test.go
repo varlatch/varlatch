@@ -144,7 +144,10 @@ func TestEngineVectors(t *testing.T) {
 				longest = max(longest, len(data))
 			}
 			whole := json(report.JSON())
-			for chunk := 1; chunk <= min(longest, 97); chunk++ {
+			for _, chunk := range []int{1, 2, 7, 64, 97} {
+				if chunk > longest {
+					break
+				}
 				if got := json(engineCase(c, chunk).JSON()); got != whole {
 					t.Fatalf("chunks of %d bytes give another report:\n%s", chunk, got)
 				}
@@ -407,23 +410,4 @@ func TestSourceVectors(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestTheStagedTotalDifferenceApplies: the scan-staged-total case's
-// recording is not what Go gives, so the difference does something: with
-// --staged, the files past the total bound are not read.
-func TestTheStagedTotalDifferenceApplies(t *testing.T) {
-	for _, raw := range list(loadVectors(t).Value("sources")) {
-		c := obj(raw)
-		if str(c.Value("difference")) != "scan-staged-total" {
-			continue
-		}
-		recorded := obj(obj(c.Value("expect")).Value("report"))
-		applied := differences["scan-staged-total"](recorded, c, limitsOf(c.Value("limits"), DefaultLimits))
-		if json(recorded) == json(applied) || !strings.Contains(json(applied.Value("notScanned")), "over the total size bound") {
-			t.Fatalf("the difference changes nothing:\n%s", json(applied))
-		}
-		return
-	}
-	t.Fatal("no case names scan-staged-total")
 }

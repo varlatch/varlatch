@@ -304,8 +304,8 @@ test("the Go tests a none replacement names exist, by their package", () => {
   assert.match(testRun, /working-directory: go\n/);
   // -count=1 only (no cached results); -run, -list or -tags would narrow it.
   // -json formats the same run for the step summary (with pipefail).
-  // -skip "$TIMING_TESTS" sets the timing tests aside for the step right
-  // after it, which runs exactly those, alone, over every package that
+  // -skip "$TIMING_TESTS" sets the timing tests aside for a step of
+  // go-checks, which runs exactly those, alone, over every package that
   // defines one (the next test); so between the two steps every test under
   // go/ still runs.
   assert.match(
@@ -316,11 +316,15 @@ test("the Go tests a none replacement names exist, by their package", () => {
     assert.match(testRun, /^\s*set -o pipefail\b/m);
   }
   if (testRun.includes('-skip "$TIMING_TESTS"')) {
-    const rest = testStep.slice(testRun.length);
-    assert.ok(rest.startsWith("\n\n      # ") || rest.startsWith("\n      - "), "a step follows 'Test'");
-    const alone = rest.slice(rest.indexOf("      - name: "));
-    const aloneRun = alone.slice(0, alone.indexOf("\n      - ", 1));
-    assert.match(aloneRun, /^      - name: Timing tests, alone\n/);
+    const jobOf = (name) => {
+      const rest = workflow.slice(workflow.indexOf(`\n  ${name}:\n`) + 1);
+      return rest.slice(0, rest.search(/\n  [a-z][\w-]*:\n/));
+    };
+    const when = (job) => job.match(/^    if: (.+)$/m)?.[1];
+    const checks = jobOf("go-checks");
+    assert.equal(when(checks), when(jobOf("go")), "go-checks runs whenever go does");
+    const aloneRun = stepOf(checks, "Timing tests, alone");
+    assert.doesNotMatch(aloneRun, /^        if: /m);
     assert.match(aloneRun, /working-directory: go\n/);
     assert.match(
       aloneRun,

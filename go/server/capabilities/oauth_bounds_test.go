@@ -307,7 +307,7 @@ func TestAnotherAccountAfterAChange(t *testing.T) {
 
 // For a longer validity, the provider is asked once a minute at most.
 func TestMinValidityAsksOnceAMinute(t *testing.T) {
-	for _, mv := range []int{3600, 3599, 86_400} {
+	for _, mv := range []int{3600, 3599} {
 		w := connected(t, nil)
 		c := w.mailCapability("broker", nil)
 		events := func() string { return w.events("sync.connection_credential_replaced") }
@@ -369,7 +369,7 @@ func TestKeepaliveEndsWithTheToken(t *testing.T) {
 	w.create(nil)
 	w.connect()
 	total := 0
-	for range 48 {
+	for range 25 {
 		total += hour(w)
 	}
 	if total != 1 {

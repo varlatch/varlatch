@@ -419,14 +419,14 @@ func TestRefusesIdleInstallationWithOlderOrgVersion(t *testing.T) {
 func TestConcurrencyAndStop(t *testing.T) {
 	f := newFixture(t)
 	f.exec(t, "CREATE TABLE filler (v BLOB) STRICT")
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 2; i++ {
 		f.exec(t, "INSERT INTO filler VALUES (randomblob(1048576))")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	sealing := make(chan struct{})
 	s := f.service(func(o *Options) { o.SealRate = 1 << 20 })
 	go func() {
-		// Sealing 8 MiB at 1 MiB/s: stop it while it runs.
+		// Sealing 2 MiB at 1 MiB/s: stop it while it runs.
 		for {
 			if m, _ := filepath.Glob(filepath.Join(f.dir, Dir, ".work-*", "*.partial")); len(m) > 0 {
 				close(sealing)
@@ -1889,7 +1889,7 @@ func TestVerifyRemoteStoppedReleasesLockAndAdmission(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			if c.want == context.DeadlineExceeded {
 				saved := RemoteVerifyTimeout
-				RemoteVerifyTimeout = 300 * time.Millisecond
+				RemoteVerifyTimeout = 2 * time.Second
 				t.Cleanup(func() { RemoteVerifyTimeout = saved })
 			}
 			inGet, release := stall()

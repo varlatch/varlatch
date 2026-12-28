@@ -64,6 +64,7 @@ varlatch init
 - [Renew from your phone](renew-from-your-phone.md): approve a machine's expiring CLI session from your phone with a passkey and optional ntfy alerts.
 - [Pages, applications and pipes](reference/typed-destinations.md): where a broker that types a value, or hands it to a process, may put it.
 - [Entry links](reference/entry-links.md): a person enters a secret's value on Varlatch's own page, for an application that never sees it.
+- [Connect an app](reference/connect-an-app.md): let a deployment platform read one environment with one approval, without copying a token.
 - [Notification URL](reference/notification-url.md): where your machines will announce their remote renewal requests, such as an ntfy topic.
 - [OAuth connections](reference/oauth-connections.md): access tokens for automations, refreshed in one place, without handing out a refresh token.
 - [One-time codes](reference/one-time-codes.md): two-factor sign-in codes for automations, without handing out the seed.

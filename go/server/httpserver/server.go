@@ -128,6 +128,9 @@ type Options struct {
 	// the adapters (nil: all).
 	Sync         bool
 	SyncAdapters []string
+	// ConnectApps are the addresses of the apps a person may connect to an
+	// environment (connect_apps); nil: none.
+	ConnectApps []string
 	// SyncClient replaces the outbound policy's clients for the platforms'
 	// requests (tests: the fake platforms); nil in varlatchd.
 	SyncClient *http.Client
@@ -367,6 +370,8 @@ var BuiltOperations = []string{
 	// Step 4.10a: the GitHub App, its registration and import (githubapp.go).
 	getGitHubAppPattern, removeGitHubAppPattern, startRegistrationPattern, completeRegistrationPattern,
 	attachRegistrationPattern, discardRegistrationPattern, importGitHubAppPattern, rotateGitHubAppKeyPattern, listInstallationsPattern,
+	// Connected apps (connect.go).
+	listConnectAppsPattern, connectAppPattern,
 	// ADR-0074 slice 1a: remote renewal (renewal.go).
 	createRenewalEnrollmentPattern, renewalEnrollmentStatusPattern, cancelRenewalEnrollmentPattern,
 	createRenewalPattern, renewalStatusPattern, cancelRenewalPattern, endRenewalChainsPattern,

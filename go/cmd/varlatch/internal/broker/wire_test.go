@@ -67,6 +67,7 @@ func TestWireVectors(t *testing.T) {
 	for _, c := range list(doc, "cases") {
 		name := str(c, "name")
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			b, err := Start(Options{
 				Placeholders: map[string]string{placeholder: "API_KEY"},
 				Destinations: []string{"api.example.com:443", closed},

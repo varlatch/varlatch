@@ -54,7 +54,7 @@ type permsFixture struct {
 	tokens map[string]string
 }
 
-func newPermsFixture(t *testing.T) *permsFixture {
+func newPermsFixture(t *testing.T, change ...func(*Options)) *permsFixture {
 	t.Helper()
 	ctx := context.Background()
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
@@ -69,14 +69,18 @@ func newPermsFixture(t *testing.T) *permsFixture {
 	pub, _ := url.Parse("http://127.0.0.1:8686")
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	authSvc := auth.New(store, auth.Options{PublicURL: pub, Now: func() time.Time { return now }, RootKEK: make([]byte, 32)})
-	srv, err := New(Options{
+	opts := Options{
 		Version:   "0.0.0-test",
 		PublicURL: pub,
 		Backend:   &fakeBackend{id: "inst_test", schema: true, kek: true, installation: true},
 		Auth:      authSvc,
 		Log:       log,
 		Now:       func() time.Time { return now },
-	})
+	}
+	for _, c := range change {
+		c(&opts)
+	}
+	srv, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}

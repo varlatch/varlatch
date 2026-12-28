@@ -885,7 +885,13 @@ func TestOnCheckpointReportsEveryTrigger(t *testing.T) {
 		_, err := db.Snapshot(bg, filepath.Join(t.TempDir(), "snap.db"), SnapshotOptions{StepPages: 4, Pause: 10 * time.Millisecond})
 		done <- err
 	}()
-	time.Sleep(100 * time.Millisecond)
+	waitFor(t, func() bool {
+		if db.ckptMu.TryLock() {
+			db.ckptMu.Unlock()
+			return false
+		}
+		return true
+	})
 	mustWrite(t, db, bigInsert("during-snapshot"))
 	deferred := log.wait(t, "deferred size trigger", func(r CheckpointResult) bool { return r.Deferred })
 	if deferred.Trigger != TriggerSize || deferred.Mode != "TRUNCATE" || deferred.WALBefore <= 256<<10 {

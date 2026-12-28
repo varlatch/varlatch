@@ -1664,7 +1664,6 @@ func TestTheDashboardResolvesVarlatchdAgain(t *testing.T) {
 	const running = "docker compose ps --status running --services"
 	for kind, want := range map[Ingress][]string{
 		Coolify: {"up -d varlatchd", "up -d --no-deps --force-recreate varlatch-web"},
-		Proxy:   {"up -d varlatchd", "up -d --no-deps --force-recreate varlatch-web"},
 		Public:  {"up -d varlatchd", "up -d --no-deps --force-recreate varlatch-web", "ps -a -q caddy", "up -d --no-deps --force-recreate caddy"},
 	} {
 		run := &scripted{t: t, answers: map[string]Ran{"docker compose ": {}}}

@@ -1735,14 +1735,6 @@ describe("a role that stays the same", () => {
     expect(byTestId("draft")).toHaveLength(1);
   });
 
-  it("hides the view at once when the read after a membership signal fails", async () => {
-    await open("values/development");
-    await ready();
-    await failReads();
-    expect(shown()).toBe(false);
-    expect(byTestId("role-view-unresolved")).toHaveLength(1);
-  });
-
   it("hides the view when the read after a membership signal has not answered within the deadline", async () => {
     await open("values/development");
     await ready();

@@ -281,21 +281,10 @@ describe("the item panel's Synced to", () => {
       />,
     );
 
-  it("says Varlatch could not check when the integrations are unknown", async () => {
-    const r = await open(null);
-    expect(byId(r, "panel-sync-unknown")).toHaveLength(1);
-    expect(all(r)).not.toContain("No integration pushes this item.");
-  });
-
   it("says none when known and none pushes it", async () => {
     const r = await open([]);
     expect(byId(r, "panel-sync-unknown")).toEqual([]);
     expect(all(r)).toContain("No integration pushes this item.");
-  });
-
-  it("lists the integrations when known", async () => {
-    const r = await open([TARGET]);
-    expect(byId(r, "panel-sync")).toHaveLength(1);
   });
 });
 

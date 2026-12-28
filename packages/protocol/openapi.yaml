@@ -52,6 +52,10 @@ tags:
     description: >
       Entry links (ADR-0063): varlatchd only, behind the capability
       values.entry-links.
+  - name: connected-apps
+    description: >
+      Connecting an app to an environment: varlatchd only, behind the
+      capability apps.connect.
 
 paths:
   /installation/backups:
@@ -2199,6 +2203,77 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OAuthDisconnection" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /connect-apps:
+    get:
+      tags: [connected-apps]
+      operationId: listConnectApps
+      summary: >
+        The apps that may ask a person to connect them on the dashboard's
+        /connect page (capability apps.connect), as the server's operator
+        named them in connect_apps. For people only.
+      responses:
+        "200":
+          description: The apps
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [returnTo]
+                      properties:
+                        returnTo:
+                          type: string
+                          format: uri
+                          description: The exact address the app is answered at.
+                  nextCursor: { $ref: "#/components/schemas/NextCursor" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /organizations/{org}/projects/{project}/environments/{environment}/connected-apps:
+    post:
+      tags: [connected-apps]
+      operationId: connectApp
+      summary: >
+        Let an app read every value of this environment (capability
+        apps.connect): makes a service identity, one Grant of
+        config.metadata.read and secret.reveal on the environment, and one
+        credential, together. Needs identity.manage and policy.manage, and
+        always a step-up approval by the person who asks (STEP_UP_REQUIRED,
+        operation identity.create), whatever the Organization's Security
+        Controls. Only the dashboard's session of a person may call it
+        (PERMISSION_DENIED for a machine and for the CLI's sign-in): the
+        approval names the app, and the caller is who gets the answer. An
+        app whose returnTo is not in connect_apps is
+        refused (PERMISSION_DENIED, reason unknown-app). While the
+        Organization enforces credential-lifetime the credential gets its
+        default lifetime, and none ends it otherwise but revocation. The
+        credential is in this answer only, sealed to the app's key; the
+        answer is never cacheable, and an Idempotency-Key is not read.
+      parameters:
+        - $ref: "#/components/parameters/org"
+        - $ref: "#/components/parameters/project"
+        - $ref: "#/components/parameters/environment"
+        - $ref: "#/components/parameters/approvalHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConnectAppInput" }
+      responses:
+        "201":
+          description: The app's identity, with its sealed credential
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectedApp" }
+        "403": { $ref: "#/components/responses/StepUpRequired" }
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
@@ -10137,6 +10212,50 @@ components:
             When the value was entered, or the link cancelled. Null also for a
             link that ended with its credential at a time not known.
 
+    ConnectAppInput:
+      type: object
+      additionalProperties: false
+      required: [returnTo, label, publicKey]
+      properties:
+        returnTo:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: One of GET /connect-apps' addresses, exactly.
+        label:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: "^[A-Za-z0-9][A-Za-z0-9 ._/-]*$"
+          description: The app's own words for what it needs the values for.
+        publicKey:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: >
+            The app's HPKE public key for MLKEM768-X25519, base64url without
+            padding. Best made anew for each request.
+    ConnectedApp:
+      type: object
+      required: [identityId, credentialId, credentialExpiresAt, organization, project, environment, sealed]
+      properties:
+        identityId: { type: string }
+        credentialId: { type: string }
+        credentialExpiresAt:
+          type: [string, "null"]
+          format: date-time
+        organization: { type: string, description: The Organization's slug. }
+        project: { type: string, description: The Project's slug. }
+        environment: { type: string, description: The environment's name. }
+        sealed:
+          type: string
+          description: >
+            The credential's token, sealed with HPKE (RFC 9180) in base mode:
+            MLKEM768-X25519, HKDF-SHA256, AES-256-GCM, empty aad, the
+            encapsulated key followed by the ciphertext, in base64url without
+            padding. info is five lines joined by a line feed:
+            varlatch-connect-v1, returnTo, organization, project and
+            environment.
     EntryLinkInput:
       type: object
       required: [item]

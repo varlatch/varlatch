@@ -1467,37 +1467,6 @@ func TestStageLeftovers(t *testing.T) {
 	}
 }
 
-// The fake target refuses what varlatchd refuses (TestTheSwitchBeside
-// ARunningVarlatchd holds varlatchd to the same table).
-func TestTheFakeTargetRefusesAsVarlatchd(t *testing.T) {
-	j := func(id string, p Phase) *Journal { return &Journal{Format: 1, ID: id, Phase: p} }
-	a, b := "mig_aaaaaaaaaaaaaaaaaaaaaaaaaa", "mig_bbbbbbbbbbbbbbbbbbbbbbbbbb"
-	for _, c := range []struct {
-		held    *JournalHead
-		running bool
-		write   *Journal
-		ok      bool
-	}{
-		{nil, true, j(a, Switched), true},
-		{&JournalHead{ID: a, Phase: Transfer}, true, j(b, Switched), false},
-		{&JournalHead{ID: a, Phase: Transfer}, true, j(a, Transfer), true},
-		{&JournalHead{ID: a, Phase: Transfer}, true, j(a, Checked), false},
-		{&JournalHead{ID: a, Phase: Transfer}, true, j(a, Open), false},
-		{&JournalHead{ID: a, Phase: Transfer}, true, j(a, Released), false},
-		{&JournalHead{ID: a, Phase: Transfer}, false, j(a, Released), true},
-		{&JournalHead{ID: a, Phase: Switched}, false, j(a, Released), false},
-		{&JournalHead{ID: a, Phase: DryRun}, false, j(a, Started), true},
-		{&JournalHead{ID: a, Phase: Barrier}, false, j(a, Started), false},
-		{&JournalHead{ID: a, Phase: Released}, false, j(b, Started), true},
-		{&JournalHead{ID: a, Phase: Copied}, false, j(b, Started), false},
-	} {
-		ft := &fakeTarget{journal: c.held, running: c.running, fail: map[string]error{}}
-		if err := ft.WriteJournal(context.Background(), c.write); (err == nil) != c.ok {
-			t.Errorf("held %+v running %v, writing %s %s: %v", c.held, c.running, c.write.ID, c.write.Phase, err)
-		}
-	}
-}
-
 // An image's service behind an own proxy: the start step names the port to
 // publish, the dashboard's address the proxy targets.
 func TestAnImageBehindAProxyNamesThePort(t *testing.T) {

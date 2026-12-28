@@ -425,6 +425,9 @@ func TestAKilledUpgradeIsFinishedOrUndone(t *testing.T) {
 		"snapshot", "stop:done", "data:keep-original:rename:original", "install:" + toVersion + ":varlatchd", "start:" + toVersion, "started", "done"}
 	for _, point := range of(2, points) {
 		t.Run(point, func(t *testing.T) {
+			// Not parallel: each case writes a varlatchd and runs it, and a
+			// process another case starts meanwhile can hold the file open for
+			// writing ("text file busy").
 			h := newHost(t)
 			inst := h.inspect(t)
 			j, err := h.upgrader(func(p string) bool { return p == point }).Run(context.Background(), inst, h.release(t, "to", safe))

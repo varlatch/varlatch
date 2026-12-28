@@ -23,7 +23,7 @@ func TestUnnamedLeavesTheDirectoryAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := 0
-	res, err := Run(context.Background(), Options{Dir: dir, Duration: 3 * time.Second, Unnamed: true, OnSample: func(Kind, time.Time, time.Duration) {
+	res, err := Run(context.Background(), Options{Dir: dir, Duration: 1 * time.Second, Unnamed: true, OnSample: func(Kind, time.Time, time.Duration) {
 		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 			seen++
 		}

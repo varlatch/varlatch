@@ -14,7 +14,7 @@
  */
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, posix, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -228,5 +228,4 @@ test("the shell patterns match as the changes job's [[ == ]] does", () => {
   assert.ok(shellGlob("services/varlatchd/test/go-*").test("services/varlatchd/test/go-values-fixture.test.ts"));
   assert.ok(!shellGlob("services/varlatchd/test/go-*").test("services/varlatchd/test/values.test.ts"));
   assert.ok(!shellGlob("package.json").test("apps/docs/package.json"));
-  assert.equal(posix.join("a", "b"), "a/b");
 });

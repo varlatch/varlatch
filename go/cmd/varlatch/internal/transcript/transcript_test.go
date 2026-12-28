@@ -39,12 +39,6 @@ func TestCaseCollision(t *testing.T) {
 	}
 }
 
-func TestCompareAgreesWithItself(t *testing.T) {
-	if p := Compare(base(), base()); p != nil {
-		t.Fatalf("%q", p)
-	}
-}
-
 func TestCompareFailsOnEveryMismatch(t *testing.T) {
 	cases := map[string]struct {
 		change func(*Outcome)

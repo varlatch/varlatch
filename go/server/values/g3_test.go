@@ -23,8 +23,8 @@ import (
 var goTestAll = regexp.MustCompile(`go test (-json )?(-count=1 )?\./\.\.\.( \| python3 \.\./scripts/go-test-summary\.py[^\n]*)?[ \t]*(\n|$)`)
 
 // go.yml's timing tests (TIMING_TESTS): the step 'Test' may set them aside
-// with -skip "$TIMING_TESTS", but only when the step right after it,
-// 'Timing tests, alone', runs exactly those over the packages that
+// with -skip "$TIMING_TESTS", but only when a later step,
+// 'Timing tests, alone' (in go-checks), runs exactly those over the packages that
 // scripts/check-timing-tests.sh --packages lists: every one that defines a
 // test of those names (scripts/conformance/test/repository.test.mjs checks
 // the list). So between the two every test under go/ still runs.
@@ -37,7 +37,7 @@ var (
 
 // everyTestRuns checks that go.yml's step 'Test' runs every package's
 // tests: unfiltered (goTestAll), or skipping only the timing tests, which
-// the next step then runs alone. It returns the timing tests' pattern in
+// a later step runs alone. It returns the timing tests' pattern in
 // the second case, nil in the first.
 func everyTestRuns(workflow string) (*regexp.Regexp, error) {
 	at := strings.Index(workflow, "      - name: Test\n")
@@ -62,12 +62,12 @@ func everyTestRuns(workflow string) (*regexp.Regexp, error) {
 	if !goTestAllSkipping.MatchString(test) {
 		return nil, fmt.Errorf("go.yml no longer runs go test ./...")
 	}
-	alone := strings.TrimPrefix(after, "\n")
-	if next := strings.Index(alone[1:], "\n      - "); next >= 0 {
-		alone = alone[:next+1]
+	_, alone, found := strings.Cut(after, "\n      - name: Timing tests, alone\n")
+	if next := strings.Index(alone, "\n      - "); next >= 0 {
+		alone = alone[:next]
 	}
-	if !strings.HasPrefix(alone, "      - name: Timing tests, alone\n") || !strings.Contains(alone, "working-directory: go\n") || !goTestTimingAlone.MatchString(alone) {
-		return nil, fmt.Errorf("go.yml's step 'Test' skips the timing tests, but the step after it does not run them alone over every package that defines one")
+	if !found || strings.Contains("\n"+alone, "\n        if: ") || !strings.Contains(alone, "working-directory: go\n") || !goTestTimingAlone.MatchString(alone) {
+		return nil, fmt.Errorf("go.yml's step 'Test' skips the timing tests, but no later step runs them alone over every package that defines one")
 	}
 	m := timingTestsValue.FindStringSubmatch(workflow)
 	if m == nil {
@@ -102,7 +102,7 @@ func TestGoTestAllPattern(t *testing.T) {
 }
 
 // TestEveryTestRunsPattern: everyTestRuns accepts the step 'Test' running
-// ./... unfiltered, or skipping only the timing tests when the next step
+// ./... unfiltered, or skipping only the timing tests when a later step
 // runs them alone, and nothing that would run fewer tests.
 func TestEveryTestRunsPattern(t *testing.T) {
 	const env = "env:\n  TIMING_TESTS: \"^(TestSlow)$\"\n"
@@ -127,6 +127,8 @@ func TestEveryTestRunsPattern(t *testing.T) {
 		{"summary pipe without pipefail", step(`go test -json -count=1 ./... | python3 ../scripts/go-test-summary.py --title "go"`) + next, false, false},
 		{"skipping, then alone", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + aloneOK + next, true, true},
 		{"skipping, then alone, as the last step", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + aloneOK, true, true},
+		{"skipping, alone in a later job", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + next + "\n  go-checks:\n    steps:\n      - uses: x\n" + aloneOK + next, true, true},
+		{"skipping, alone on a condition", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + strings.Replace(aloneOK, "        working", "        if: false\n        working", 1) + next, false, false},
 		{"skipping, no step alone", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + next, false, false},
 		{"skipping, alone over fewer packages", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + alone(`go test -count=1 -p 1 -run "$TIMING_TESTS" ./server/...`) + next, false, false},
 		{"skipping, alone over a list cut short", env + step(`go test -count=1 -skip "$TIMING_TESTS" ./...`) + alone("|\n          pkgs=$(../scripts/check-timing-tests.sh --packages | head -n 1)\n"+runPkgs) + next, false, false},

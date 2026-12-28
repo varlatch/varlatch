@@ -1376,14 +1376,15 @@ func TestAPendingUpgradeOfFormatOne(t *testing.T) {
 				}
 				// Recovered, at once and with the recovery interrupted
 				// anywhere, killed or cut.
-				for n := 0; ; n++ {
+				step := oneIn(6)
+				for n, i := 0, 0; ; n, i = n+step, i+1 {
 					h, _ := build()
 					at := ""
 					if n > 0 {
 						if at = interrupted(n, func(crash func(string) bool) { _, _ = h.upgrader(crash).Recover(context.Background()) }); at == "" {
 							break
 						}
-						if n%2 == 0 {
+						if i%2 == 0 {
 							h.shadow.cut()
 						}
 						// (That release makes an empty database where it finds

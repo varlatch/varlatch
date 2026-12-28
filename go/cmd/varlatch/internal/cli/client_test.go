@@ -229,7 +229,7 @@ func TestTokenEchoedByTheServerIsMasked(t *testing.T) {
 func TestClientMessagesNeverShowUserinfo(t *testing.T) {
 	const server = "https://user:hunter2pass@v.example"
 	const shown = "https://v.example"
-	for _, env := range []MapEnv{
+	for i, env := range []MapEnv{
 		{"VARLATCH_CONFIG_DIR": t.TempDir()},
 		{"VARLATCH_CONFIG_DIR": t.TempDir(), "HOME": t.TempDir(), "VARLATCH_AGENT_RUN": "run_1"},
 	} {
@@ -238,6 +238,15 @@ func TestClientMessagesNeverShowUserinfo(t *testing.T) {
 		var exit *exitError
 		if !errors.As(err, &exit) || exit.code != ExitDenied || strings.Contains(exit.message, "hunter2pass") || !strings.Contains(exit.message, "Not authenticated to "+shown) {
 			t.Errorf("%v", err)
+			continue
+		}
+		// The display form once, then sign-in instructions the fail-safe leaves as they are.
+		want := "Not authenticated to https://v.example: sign in with varlatch login --server and this server's URL (in a browser on this machine), " +
+			"adding --start to approve in a browser on any device, or --token-stdin to pipe a credential"
+		if i == 0 {
+			if got := clientctx.MaskUserinfoInText(exit.message); got != want {
+				t.Errorf("%q, want %q", got, want)
+			}
 		}
 	}
 	now := float64(time.Now().UnixMilli())
@@ -262,23 +271,5 @@ func TestClientMessagesNeverShowUserinfo(t *testing.T) {
 	want := "varlatch: https://v.example: the credential expired 2020-01-02T00:00:00.000Z; run varlatch login --server and this server's URL\n"
 	if stderr.String() != want {
 		t.Errorf("stderr %q, want %q", stderr.String(), want)
-	}
-}
-
-// TestNotAuthenticatedReadsAfterTheFailSafe: with a server URL holding a
-// user name and password, "Not authenticated" shows its display form once
-// and sign-in instructions that name "this server's URL", and the
-// fail-safe leaves them as they are.
-func TestNotAuthenticatedReadsAfterTheFailSafe(t *testing.T) {
-	r, _ := testRun(MapEnv{"VARLATCH_CONFIG_DIR": t.TempDir()})
-	_, err := r.connectClient("https://user:hunter2pass@v.example")
-	var exit *exitError
-	if !errors.As(err, &exit) {
-		t.Fatalf("%v", err)
-	}
-	want := "Not authenticated to https://v.example: sign in with varlatch login --server and this server's URL (in a browser on this machine), " +
-		"adding --start to approve in a browser on any device, or --token-stdin to pipe a credential"
-	if got := clientctx.MaskUserinfoInText(exit.message); got != want {
-		t.Errorf("%q, want %q", got, want)
 	}
 }

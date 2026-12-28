@@ -67,7 +67,9 @@ down or off requires approving with a trusted passkey.
     warning on stderr;
   - `security.enforce.<control>` in `GET /v1/meta` and `enforce` in each
     control's `availableModes`.
-- **Approvals that do not depend on a control.** Turning a control down
+- **Approvals that do not depend on a control.** [Connecting an
+  app](connect-an-app.md), where the operator allowed one, always needs an
+  approval. Turning a control down
   needs an approval whatever its mode, and so does lengthening or clearing
   the lifetimes `credential-lifetime` keeps while it is off. It keeps them
   when it is turned off without `--clear-config` or by the operator's

@@ -28,11 +28,18 @@ import (
 	"github.com/varlatch/varlatch/go/server/write"
 )
 
+// runAdmin runs an admin command. varlatchd looks for unfinished deliveries
+// as it starts, which holds the backup lock for a moment, so a backup that
+// finds another running is asked for again.
 func runAdmin(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
-	var stdout, stderr bytes.Buffer
-	code := admin(args, &stdout, &stderr)
-	return code, stdout.String(), stderr.String()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var stdout, stderr bytes.Buffer
+		code := admin(args, &stdout, &stderr)
+		if code == ExitOK || !strings.Contains(stderr.String(), backups.ErrRunning.Error()) || time.Now().After(deadline) {
+			return code, stdout.String(), stderr.String()
+		}
+	}
 }
 
 var (

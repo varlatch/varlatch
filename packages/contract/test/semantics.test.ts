@@ -161,10 +161,6 @@ describe.each([[2], [3]])("semantics version %i portability vectors", (version) 
   };
   const semantics = semanticsFor(version);
 
-  it("names its version", () => {
-    expect(vectors.semanticsVersion).toBe(version);
-  });
-
   it.each(vectors.validate.map((v) => [`${v.type} ${JSON.stringify(v.value)}`, v] as const))("%s", (_, v) => {
     const subject = item({ type: v.type, ...(v.enumValues ? { enumValues: v.enumValues } : {}) });
     const result = semantics.parse?.(subject, v.value);

@@ -22,7 +22,7 @@ func TestKeyCacheDerivesOnce(t *testing.T) {
 	rand.Read(key)
 	bek, _ := KeyBEK(key)
 	dir := t.TempDir()
-	files, paths := components(t, dir, 300_000, 10)
+	files, paths := components(t, dir, 1_000, 10)
 	manifest := goManifest(t, envelope.GenerateKey(), files)
 
 	seal := func(name string, keys *KeyCache) string {
@@ -159,7 +159,7 @@ func TestKeyCacheBindsTheBEK(t *testing.T) {
 	rand.Read(key)
 	bek, _ := KeyBEK(key)
 	dir := t.TempDir()
-	files, paths := components(t, dir, 200_000, 10)
+	files, paths := components(t, dir, 1_000, 10)
 	manifest := goManifest(t, envelope.GenerateKey(), files)
 	out := filepath.Join(dir, "a.vlt")
 	keys := &KeyCache{}

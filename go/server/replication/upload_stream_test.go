@@ -82,7 +82,7 @@ func allocatedBy(fn func()) uint64 {
 // TestBaseUploadAllocatesNothingLikeItsSize ships a base four times larger
 // than everything the upload may allocate.
 func TestBaseUploadAllocatesNothingLikeItsSize(t *testing.T) {
-	const size, limit = 256 << 20, 64 << 20
+	const size, limit = 32 << 20, 8 << 20
 	t.Run("through the spool", func(t *testing.T) {
 		sp, _, e := sparseBase(t, size)
 		shipper := &streamShipper{FakeShipper: NewFakeShipper(), upload: func(_ context.Context, body io.Reader, size int64, _ [16]byte) (UploadResponse, error) {

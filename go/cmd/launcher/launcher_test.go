@@ -27,7 +27,12 @@ import (
 	"github.com/varlatch/varlatch/go/server/config"
 )
 
+const launcherHelperArg = "-launcher-helper"
+
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == launcherHelperArg {
+		os.Exit(runLauncherHelper())
+	}
 	if len(os.Args) > 1 && os.Args[1] == sandboxSubcommand {
 		if os.Getenv("VARLATCH_TEST_RESTRICT_SELF_FAIL") == "1" {
 			landlockRestrictSelf = func(int) error {
@@ -596,17 +601,14 @@ func waitForFile(t *testing.T, path string, timeout time.Duration) string {
 	return ""
 }
 
-// TestLauncherHelperSubprocess is invoked by process tests as a subprocess so
-// each supervision / shim scenario runs in its own real OS process (and with
-// PR_SET_CHILD_SUBREAPER for zombie reaping).
-func TestLauncherHelperSubprocess(t *testing.T) {
-	if os.Getenv("VARLATCH_LAUNCHER_HELPER") != "1" {
-		return
-	}
+// runLauncherHelper runs a launcher scenario in its own real OS process (with
+// PR_SET_CHILD_SUBREAPER for zombie reaping); startHelper re-execs the test
+// binary into it via TestMain.
+func runLauncherHelper() int {
 	if os.Getenv("VARLATCH_HELPER_SUBREAPER") == "1" {
 		if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
 			fmt.Fprintf(os.Stderr, "PR_SET_CHILD_SUBREAPER: %v\n", err)
-			os.Exit(98)
+			return 98
 		}
 	}
 	grace, _ := time.ParseDuration(os.Getenv("VARLATCH_HELPER_GRACE"))
@@ -627,9 +629,9 @@ func TestLauncherHelperSubprocess(t *testing.T) {
 	var argv []string
 	if err := json.Unmarshal([]byte(os.Getenv("VARLATCH_HELPER_ARGV")), &argv); err != nil {
 		fmt.Fprintf(os.Stderr, "bad helper argv: %v\n", err)
-		os.Exit(97)
+		return 97
 	}
-	os.Exit(run(argv, paths, os.Stdout, os.Stderr))
+	return run(argv, paths, os.Stdout, os.Stderr)
 }
 
 func startHelper(t *testing.T, fx seedFixture, argv []string, extraEnv ...string) *exec.Cmd {
@@ -642,9 +644,8 @@ func startHelper(t *testing.T, fx seedFixture, argv []string, extraEnv ...string
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(testBin, "-test.run=^TestLauncherHelperSubprocess$")
+	cmd := exec.Command(testBin, launcherHelperArg)
 	cmd.Env = append(os.Environ(),
-		"VARLATCH_LAUNCHER_HELPER=1",
 		"VARLATCH_HELPER_SEED="+fx.paths.SeedDir,
 		"VARLATCH_HELPER_OPT="+fx.paths.OptDir,
 		"VARLATCH_HELPER_TRUSTED="+fx.paths.TrustedRoot,

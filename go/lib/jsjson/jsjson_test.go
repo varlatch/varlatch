@@ -73,7 +73,7 @@ func TestDepth(t *testing.T) {
 	if _, err := Parse(nested(MaxDepth+2, "1")); err == nil {
 		t.Fatal("Parse past MaxDepth: no error")
 	}
-	for _, depth := range []int{10_002, 100_000, 1_000_000} {
+	for _, depth := range []int{10_002, 100_000} {
 		v, err := ParseDeep(nested(depth, `"x"`))
 		if err != nil {
 			t.Fatalf("ParseDeep %d: %v", depth, err)

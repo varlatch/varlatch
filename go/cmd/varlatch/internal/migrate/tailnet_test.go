@@ -629,6 +629,7 @@ func index(calls []string, c string) int {
 func TestATailnetFailureUndoesTheMigration(t *testing.T) {
 	w := newTailnetWorld(t)
 	w.tgt.never = true
+	w.eng.Tailnet.Deadline, w.eng.Tailnet.UndoWait = 600*time.Millisecond, 300*time.Millisecond
 	j, err := w.eng.Run(context.Background(), false)
 	if err == nil || j.Phase != Released || !strings.Contains(err.Error(), "the tailnet handoff") {
 		t.Fatalf("%v %+v", err, j)

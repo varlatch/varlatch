@@ -215,12 +215,12 @@ func TestRunErrors(t *testing.T) {
 // never a file left.
 func TestRunRealSync(t *testing.T) {
 	dir := t.TempDir()
-	r, err := Run(context.Background(), Options{Dir: dir, Duration: 2 * time.Second, Interval: time.Millisecond})
+	r, err := Run(context.Background(), Options{Dir: dir, Duration: 500 * time.Millisecond, Interval: time.Millisecond})
 	switch {
 	case err == nil:
 		t.Log(r)
 	case strings.Contains(err.Error(), "samples"):
-		t.Logf("this disk is too slow for a p99 in two seconds: %v", err)
+		t.Logf("this disk is too slow for a p99 in half a second: %v", err)
 	default:
 		t.Fatal(err)
 	}

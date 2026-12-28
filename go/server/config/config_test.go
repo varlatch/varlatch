@@ -43,6 +43,7 @@ func TestParseEverySetting(t *testing.T) {
 		"data_dir = /srv/varlatch/\n" +
 		"root_kek_file = /etc/varlatch/root-kek\n" +
 		"trusted_proxies = 10.0.0.0/8, caddy\n" +
+		"connect_apps = https://apps.example.com/connect/done, http://localhost:4000/c, https://apps.example.com/connect/done\n" +
 		"outbound_allow = hooks.internal, 10.0.0.0/8:443, [::1/128]:*\n" +
 		"access_log = /var/log/varlatch/access.log\n" +
 		"sync = off\n" +
@@ -62,7 +63,8 @@ func TestParseEverySetting(t *testing.T) {
 		c.RootKEKFile != "/etc/varlatch/root-kek" || c.TrustedProxies != "10.0.0.0/8, caddy" ||
 		c.AccessLog != "/var/log/varlatch/access.log" || c.OutboundAllow != "hooks.internal, 10.0.0.0/8:443, [::1/128]:*" || c.Sync || !slices.Equal(c.SyncAdapters, []string{"coolify", "convex"}) || c.AuditExport ||
 		c.BackupKeyFile != "/etc/varlatch/bek" || c.BackupInterval != 12*time.Hour || c.BackupKeep != 30 ||
-		c.BackupDestinationsFile != "/etc/varlatch/destinations.json" || c.BackupDestination != "b2-eu" {
+		c.BackupDestinationsFile != "/etc/varlatch/destinations.json" || c.BackupDestination != "b2-eu" ||
+		!slices.Equal(c.ConnectApps, []string{"https://apps.example.com/connect/done", "http://localhost:4000/c"}) {
 		t.Errorf("%+v", c)
 	}
 }
@@ -85,6 +87,18 @@ func TestParseErrors(t *testing.T) {
 		"relative data_dir":                kek + "data_dir = data\n",
 		"relative root_kek_file":           "root_kek_file = root-kek\n",
 		"no Root KEK at all":               "listen = 127.0.0.1:1\n",
+		"connect_apps without a path":      kek + "public_url = https://v.example\nconnect_apps = https://apps.example.com\n",
+		"connect_apps with only a slash":   kek + "public_url = https://v.example\nconnect_apps = https://apps.example.com/\n",
+		"connect_apps with a query":        kek + "public_url = https://v.example\nconnect_apps = https://apps.example.com/a?b\n",
+		"connect_apps with a fragment":     kek + "public_url = https://v.example\nconnect_apps = https://apps.example.com/a#b\n",
+		"connect_apps with a way up":       kek + "public_url = https://v.example\nconnect_apps = https://apps.example.com/a/../b\n",
+		"connect_apps with a user":         kek + "public_url = https://v.example\nconnect_apps = https://me@apps.example.com/a\n",
+		"connect_apps with a wildcard":     kek + "public_url = https://v.example\nconnect_apps = https://*.example.com/a\n",
+		"connect_apps in capitals":         kek + "public_url = https://v.example\nconnect_apps = https://Apps.example.com/a\n",
+		"connect_apps over plain http":     kek + "public_url = https://v.example\nconnect_apps = http://apps.example.com/a\n",
+		"connect_apps with another scheme": kek + "public_url = https://v.example\nconnect_apps = javascript://apps.example.com/a\n",
+		"connect_apps with a long host":    kek + "public_url = https://v.example\nconnect_apps = https://" + strings.Repeat("a.", 45) + "example/a\n",
+		"connect_apps and no public_url":   kek + "connect_apps = https://apps.example.com/a\n",
 		"bad trusted proxy":                kek + "trusted_proxies = under_score\n",
 		"bad outbound allow entry":         kek + "outbound_allow = 10.0.0.0/33\n",
 		"bad access_log":                   kek + "access_log = access.log\n",

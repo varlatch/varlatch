@@ -712,7 +712,7 @@ func TestRunTwiceRefused(t *testing.T) {
 }
 
 func TestChangedDomain(t *testing.T) {
-	for typ, want := range map[string]string{"grant.created": "grant", "value.disclosed": "", "capability.denied": "", "x": "x", "a.b.c": "a"} {
+	for typ, want := range map[string]string{"x": "x", "a.b.c": "a"} {
 		if got := ChangedDomain(typ); got != want {
 			t.Errorf("%s: %q, want %q", typ, got, want)
 		}

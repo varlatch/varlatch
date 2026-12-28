@@ -860,18 +860,37 @@ func goStub(t *testing.T) []byte {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("no go")
 	}
-	out := filepath.Join(t.TempDir(), "stubcli")
+	stubOnce.Do(func() { stubBytes, stubErr = buildStub() })
+	if stubErr != nil {
+		t.Fatal(stubErr)
+	}
+	return append([]byte{}, stubBytes...)
+}
+
+var (
+	stubOnce  sync.Once
+	stubBytes []byte
+	stubErr   error
+)
+
+func buildStub() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "stubcli")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	out := filepath.Join(dir, "stubcli")
 	if b, err := exec.Command("go", "build", "-o", out, "./testdata/stubcli").CombinedOutput(); err != nil {
-		t.Fatalf("building the stub: %v\n%s", err, b)
+		return nil, fmt.Errorf("building the stub: %v\n%s", err, b)
 	}
 	b, err := os.ReadFile(out)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	if !bytes.Contains(b, []byte("installed with Homebrew")) {
-		t.Fatal("the stub does not carry self-update's Homebrew message")
+		return nil, errors.New("the stub does not carry self-update's Homebrew message")
 	}
-	return b
+	return b, nil
 }
 
 // install.sh run again over its own install of a Go binary, and over an

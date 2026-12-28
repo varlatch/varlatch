@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -530,7 +531,8 @@ func TestProtectionReaders(t *testing.T) {
 	want := mustSecrets(t, env, dir)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	for range 4 {
+	var passes [4]atomic.Int64
+	for i := range passes {
 		wg.Go(func() {
 			for {
 				select {
@@ -546,16 +548,29 @@ func TestProtectionReaders(t *testing.T) {
 					t.Errorf("protection read as %+v, %v", p, err)
 					return
 				}
+				passes[i].Add(1)
 			}
 		})
+	}
+	// A reader reads again once, which is enough for one change during its
+	// read. Two changes in one read take a person faster than any: each waits
+	// until every reader is past the read the last one may have met.
+	settled := func() {
+		for i := range passes {
+			for n := passes[i].Load(); passes[i].Load() == n && !t.Failed(); {
+				runtime.Gosched()
+			}
+		}
 	}
 	for range 10 {
 		if err := EnableProtection(env); err != nil {
 			t.Error(err)
 		}
+		settled()
 		if _, err := DisableProtection(env); err != nil {
 			t.Error(err)
 		}
+		settled()
 	}
 	close(stop)
 	wg.Wait()

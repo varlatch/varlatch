@@ -375,6 +375,7 @@ func TestRenewalAdmissionRules(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			e := newEnv(t)
 			k := newSoftKey(t)
 			me := e.dashboard(k)
@@ -744,6 +745,7 @@ func TestRenewalStatusAnswers(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			e := newEnv(t)
 			k := newSoftKey(t)
 			me := e.dashboard(k)
@@ -843,6 +845,7 @@ func TestRenewalApprovalCloses(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			e := newEnv(t)
 			k := newSoftKey(t)
 			me := e.dashboard(k)

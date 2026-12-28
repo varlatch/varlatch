@@ -40,6 +40,7 @@ func TestHookVectors(t *testing.T) {
 	if len(cases) < 1000 {
 		t.Fatalf("only %d cases", len(cases))
 	}
+	projects := map[string]string{} // setup -> directory; the hook only reads it
 	for _, raw := range cases {
 		c := raw.(jsjson.Object)
 		id := jsjson.String(c.Value("id"))
@@ -61,7 +62,11 @@ func TestHookVectors(t *testing.T) {
 		// backslashes are escapes to JSON.
 		jsonDir := ""
 		if cwd == "{{dir}}" {
-			dir = project(t, c)
+			setup := string(jsjson.Stringify([]any{c.Value("dirs"), c.Value("files"), c.Value("git"), c.Value("gitAdd")}))
+			if dir = projects[setup]; dir == "" {
+				dir = project(t, c)
+				projects[setup] = dir
+			}
 			jsonDir = strings.Trim(string(jsjson.Stringify(dir)), `"`)
 			stdin, cwd = strings.ReplaceAll(stdin, "{{dir}}", jsonDir), dir
 		}

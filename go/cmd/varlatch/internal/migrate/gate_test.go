@@ -1409,6 +1409,9 @@ esac
 		if err := os.WriteFile(filepath.Join(dir, "tailscale"), []byte(fake), 0o700); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(dir, "sleep"), []byte("#!/bin/sh\n"), 0o700); err != nil { // the script's waits cost no time
+			t.Fatal(err)
+		}
 		r, err := ExecRunner{Env: []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "TMPDIR=" + dir}}.Run(t.Context(), dir, "sh", []string{"-c", script}, nil)
 		calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
 		asked := strings.Count(string(calls), "cert --min-validity")

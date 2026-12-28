@@ -214,10 +214,11 @@ func TestGuardScriptDiscoveryScope(t *testing.T) {
 
 // A build without tags, the release's (its flags, for linux, windows and
 // darwin), holds neither variable's name; the rehearsal build holds both
-// (the control).
+// (the control). Windows and darwin build in CI only (builtWithout covers
+// them statically).
 func TestTheDefaultBinaryHasNoOverrides(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds varlatch four times")
+		t.Skip("builds varlatch twice, four times in CI")
 	}
 	gomod := filepath.Join(repoRoot(t), "go")
 	dir := t.TempDir()
@@ -244,7 +245,11 @@ func TestTheDefaultBinaryHasNoOverrides(t *testing.T) {
 			t.Errorf("the rehearsal build does not contain %s: the control does not see the override", v)
 		}
 	}
-	for _, p := range [][2]string{{"linux", "amd64"}, {"windows", "amd64"}, {"darwin", "arm64"}} {
+	platforms := [][2]string{{"linux", "amd64"}}
+	if os.Getenv("CI") != "" {
+		platforms = append(platforms, [2]string{"windows", "amd64"}, [2]string{"darwin", "arm64"})
+	}
+	for _, p := range platforms {
 		release := build("varlatch-"+p[0]+"-"+p[1], p[0], p[1])
 		for _, v := range overrideVariables {
 			if bytes.Contains(release, []byte(v)) {

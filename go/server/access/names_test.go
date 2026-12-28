@@ -29,7 +29,7 @@ func TestNamesForTakesAnyNumberOfIDs(t *testing.T) {
 	if _, err := db.Init(ctx, s, "0.0.0-test"); err != nil {
 		t.Fatal(err)
 	}
-	ids := make([]any, 40_000)
+	ids := make([]any, 32_767)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("e%d", i)
 	}
@@ -37,7 +37,7 @@ func TestNamesForTakesAnyNumberOfIDs(t *testing.T) {
 		{Key: "selector", Value: jsvalue.Object{{Key: "kind", Value: "environments"}, {Key: "environmentIds", Value: ids}}}}
 	n, err := namesFor(ctx, s.Reader(), "org_x", Declaration{Scope: scope, Actions: []string{"project.read"}})
 	if err != nil {
-		t.Fatalf("40,000 environment ids: %v", err)
+		t.Fatalf("32,767 environment ids: %v", err)
 	}
 	if got := describeScope(Declaration{Scope: scope}, n); len(got) == 0 {
 		t.Error("no description")

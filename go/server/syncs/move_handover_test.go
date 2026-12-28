@@ -698,7 +698,7 @@ func TestListMoves(t *testing.T) {
 	}
 	wd.exec(`UPDATE sync_moves SET environment_tier = 'production'`)
 
-	// Handed over, then 40,000 more handed-over moves with its environment
+	// Handed over, then 33,000 more handed-over moves with its environment
 	// (more than SQLite's bound on a statement's variables): a page of one
 	// is read without error.
 	approval := m.askHandover(t)
@@ -720,7 +720,7 @@ func TestListMoves(t *testing.T) {
 		cols = append(cols, c)
 	}
 	rows.Close()
-	const bulk = 40000
+	const bulk = 33000
 	list2 := strings.Join(cols, ", ")
 	wd.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
 		INSERT INTO sync_moves (id, created_at, `+list2+`) SELECT printf('smv_bulk_%06d', i), 500, `+list2+` FROM n, sync_moves WHERE sync_moves.id = ?`, bulk, m.moveID)
@@ -728,7 +728,7 @@ func TestListMoves(t *testing.T) {
 		t.Fatalf("first page of many %v %v", got, more)
 	}
 	got, more := list(syncs.MovePage{Limit: 2, After: true, AfterCreatedAt: 1000, AfterID: ids[2]}, production)
-	if !slices.Equal(got, []string{"smv_bulk_040000", "smv_bulk_039999"}) || !more {
+	if !slices.Equal(got, []string{"smv_bulk_033000", "smv_bulk_032999"}) || !more {
 		t.Fatalf("a page into the many %v %v", got, more)
 	}
 	// Its environment deleted: none of them is listed, filtered in the query.

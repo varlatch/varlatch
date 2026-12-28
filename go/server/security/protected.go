@@ -35,7 +35,8 @@ import (
 //     approval is asked for, and a request without one gets the default;
 //  4. the operation's existence preflight, then the requester's
 //     passkey-verification checkpoint, whatever the other controls' modes;
-//  5. only when a control at enforce asks for an approval, the exact
+//  5. only when a control at enforce asks for an approval, or the operation
+//     always does (AlwaysApprove), the exact
 //     binding (nil when the request changes nothing); a machine credential
 //     is refused, since it can never pass an approval; a request without
 //     one answers *auth.ApprovalNeeded, which rolls the job back;
@@ -60,6 +61,9 @@ type Protected struct {
 	// nothing. It runs the operation's refusals that do not depend on the
 	// approval first. effectiveTTL is credential-lifetime's decision.
 	Binding func(ctx context.Context, tx query.DBTX, effectiveTTL *int64) (*auth.Binding, error)
+	// AlwaysApprove asks for the approval whatever the controls' modes: the
+	// operation hands access to something outside Varlatch.
+	AlwaysApprove bool
 	// Preflight is the operation's existence checks, run whatever the
 	// controls' modes, before the passkey-verification checkpoint; nil for
 	// none.
@@ -247,7 +251,7 @@ func start(ctx context.Context, tx query.DBTX, r Request, op Protected, now func
 		return nil, err
 	}
 	requester := r.Principal
-	needsApproval := false
+	needsApproval := op.AlwaysApprove
 	approvalReason := ""
 	for _, c := range op.Checks {
 		ctl, on := active[c.Control]
@@ -279,7 +283,7 @@ func start(ctx context.Context, tx query.DBTX, r Request, op Protected, now func
 		}
 		if ctl.mode == Enforce {
 			needsApproval = true
-		} else if ctl.mode == Report {
+		} else if ctl.mode == Report && !op.AlwaysApprove {
 			if approvalReason == "" {
 				approvalReason = ReasonMachineCredential
 				if requester.Identity.Kind == "human" {

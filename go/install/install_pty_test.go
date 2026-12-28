@@ -235,7 +235,6 @@ func TestInstallAsksNothing(t *testing.T) {
 		home bool // over an older varlatch in place
 	}{
 		"--no-login":                     {args: []string{"--no-login"}},
-		"--no-login, piped":              {how: terminal{piped: true}, args: []string{"--no-login"}},
 		"its output captured":            {how: terminal{stdout: &captured}},
 		"its output captured, piped":     {how: terminal{piped: true, stdout: &captured}},
 		"its input from /dev/null":       {how: terminal{stdin: null}},

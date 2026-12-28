@@ -77,13 +77,7 @@ type runResult struct {
 
 func backupRun(t *testing.T, conf string) runResult {
 	t.Helper()
-	var out, errOut string
-	// varlatchd looks for unfinished deliveries as it starts, which holds the
-	// backup lock for a moment.
-	pollUntil(t, 30*time.Second, "no other backup running", func() bool {
-		_, out, errOut = runAdmin(t, "backup", "run", "--json", "--config", conf)
-		return !strings.Contains(errOut, "Another backup is running")
-	})
+	_, out, errOut := runAdmin(t, "backup", "run", "--json", "--config", conf)
 	var r runResult
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
 		t.Fatalf("backup run: %q %q", out, errOut)

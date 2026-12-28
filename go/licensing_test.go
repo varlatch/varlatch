@@ -119,24 +119,27 @@ func listModule(t *testing.T, target string) []pkg {
 
 func TestNoApachePackageDependsOnAGPL(t *testing.T) {
 	for _, target := range targets {
-		pkgs := listModule(t, target)
-		seen := map[string]bool{}
-		for _, p := range pkgs {
-			seen[p.ImportPath] = true
-		}
-		// The check means nothing if it does not see both binaries and their tests.
-		for _, want := range []string{module + "/cmd/varlatch", module + "/cmd/varlatchd", module + "/cmd/varlatch.test"} {
-			if !seen[want] {
-				t.Fatalf("%s: go list did not report %s", target, want)
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			pkgs := listModule(t, target)
+			seen := map[string]bool{}
+			for _, p := range pkgs {
+				seen[p.ImportPath] = true
 			}
-		}
-		root, err := os.Getwd()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if v := violations(pkgs, root); len(v) > 0 {
-			t.Fatalf("%s: Apache-2.0 packages depend on AGPL-3.0-or-later packages:\n%s", target, strings.Join(v, "\n"))
-		}
+			// The check means nothing if it does not see both binaries and their tests.
+			for _, want := range []string{module + "/cmd/varlatch", module + "/cmd/varlatchd", module + "/cmd/varlatch.test"} {
+				if !seen[want] {
+					t.Fatalf("%s: go list did not report %s", target, want)
+				}
+			}
+			root, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v := violations(pkgs, root); len(v) > 0 {
+				t.Fatalf("%s: Apache-2.0 packages depend on AGPL-3.0-or-later packages:\n%s", target, strings.Join(v, "\n"))
+			}
+		})
 	}
 }
 

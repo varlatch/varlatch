@@ -33,6 +33,8 @@ import type {
   ApiError,
   CapabilityExercise,
   OneTimeCode,
+  ConnectAppInput,
+  ConnectedApp,
   CreatedEntryLink,
   EntryLink,
   EntryLinkInput,
@@ -778,6 +780,20 @@ export class VarlatchClient {
       "DELETE",
       `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}`,
     );
+  }
+
+  /** The apps that may ask a person to connect them (capability apps.connect). */
+  listConnectApps(): Promise<Page<{ returnTo: string }>> {
+    return this.request("GET", "/v1/connect-apps");
+  }
+
+  /**
+   * Let an app read every value of an environment (capability apps.connect).
+   * Always needs the person's approval; the credential is sealed to the
+   * app's key.
+   */
+  connectApp(org: string, project: string, environment: string, input: ConnectAppInput): Promise<ConnectedApp> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/connected-apps`, input);
   }
 
   /**

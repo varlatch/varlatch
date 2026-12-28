@@ -58,6 +58,7 @@ file, then `sudo systemctl start varlatchd`.
 | [`sync`](#sync) | `on` | Sync Targets |
 | [`sync_adapters`](#sync_adapters) | all | the platforms Sync Targets may use |
 | [`audit_export`](#audit_export) | `on` | audit export to a bucket |
+| [`connect_apps`](#connect_apps) | none | apps that may ask a person for access |
 | [`serve_cli`](#serve_cli) | `off` | serving the CLI |
 | [`watcher`](#watcher) | `off` | heartbeats to the watcher service |
 | [`watcher_endpoint`](#watcher_endpoint) | none | the watcher service's address |
@@ -259,6 +260,18 @@ With `on`, an organization's admins may copy its audit log to a bucket they
 control ([Audit export](../reference/audit-export.md)). Nothing is sent
 anywhere until one does. With `off`, an export cannot be created or changed;
 removing one still works.
+
+## Connecting apps
+
+### `connect_apps`
+
+The apps that may send a person to the dashboard to be let into one
+environment ([Connect an app](../reference/connect-an-app.md)),
+comma-separated, each by the exact address the browser goes back to, such as
+`https://apps.example.com/secrets/connected`. It must be `https` (plain `http`
+only on this machine), with a path and without a query. Name only an app you
+run or trust: it still gets nothing until somebody approves. Unset, no app can
+ask. It needs `public_url`.
 
 ## Serving the CLI
 
