@@ -7,6 +7,17 @@ fixes.
 
 ## Unreleased
 
+## 0.69.0 (2026-12-28)
+
+Connecting an app now also works for somebody new: the page where you approve it
+can make the organization, project and environment that aren't there yet. The
+database schema does not change, and going back to 0.68.0 stays possible.
+
+### Upgrading
+
+- No configuration changes. On Windows, update the CLI too: it has a fix that can
+  keep you signed in.
+
 ### Added
 
 - **Connecting an app can make its project.** When an app suggests a project or
