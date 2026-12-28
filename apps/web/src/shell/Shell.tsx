@@ -21,6 +21,7 @@ import {
   Sun,
   Users,
 } from "lucide-react";
+import type { Organization } from "@varlatch/protocol";
 import { useSession } from "../lib/session";
 import { useMembershipWatcher } from "../lib/membership";
 import { useRoleView } from "./roleView";
@@ -404,7 +405,7 @@ export function NewOrgDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onCreated: (slug: string) => void;
+  onCreated: (slug: string, made: Organization) => void;
 }) {
   const { api } = useSession();
   const [name, setName] = useState("");
@@ -417,7 +418,7 @@ export function NewOrgDialog({
       setName("");
       setSlug("");
       setSlugTouched(false);
-      onCreated(org.slug);
+      onCreated(org.slug, org);
     },
   });
   return (

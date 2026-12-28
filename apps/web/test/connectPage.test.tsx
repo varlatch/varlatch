@@ -23,6 +23,9 @@ vi.mock("../src/shell/BrandMark", () => ({ BrandMark: () => null }));
 vi.mock("../src/shell/AuthScreens", () => ({
   CenteredCard: ({ children, testId }: { children: React.ReactNode; testId?: string }) => <main data-testid={testId}>{children}</main>,
 }));
+vi.mock("../src/shell/Shell", () => ({
+  NewOrgDialog: (p: { open: boolean; onCreated: (slug: string, made: unknown) => void }) => (p.open ? <button data-testid="made-org" onClick={() => p.onCreated("mine", { slug: "mine", name: "Mine" })} /> : null),
+}));
 vi.mock("../src/components/Select", () => ({ Select: (p: Record<string, unknown>) => <select {...p} /> }));
 
 import { ConnectPage } from "../src/features/connect/ConnectPage";
@@ -246,6 +249,63 @@ describe("making what isn't there yet", () => {
     expect(fake.api.createEnvironment).toHaveBeenCalledTimes(2);
     expect(fake.api.connectApp).toHaveBeenCalledTimes(2);
     expect(fake.replace).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("somebody without an organization", () => {
+  it("can create one here, and goes on with what the app suggested", async () => {
+    const organizations: { slug: string; name: string }[] = [];
+    fake.api.listOrganizations = vi.fn(() => page([...organizations]));
+    fake.api.listProjects = vi.fn(() => page([]));
+    await mount(hash({ organization: "secret-org" }));
+    expect(textOfNode(oneByTestId(root, "connect-no-organization"))).toContain("ask an admin there to invite you");
+    expect(oneByTestId(root, "connect-organization").props.disabled).toBe(true);
+    expect(allByTestId(root, "made-org")).toHaveLength(0);
+
+    await clickTestId(root, "connect-create-organization");
+    organizations.push({ slug: "mine", name: "Mine" });
+    await clickTestId(root, "made-org");
+    await flush(8);
+    expect(allByTestId(root, "connect-no-organization")).toHaveLength(0);
+    expect(oneByTestId(root, "connect-organization").props.value).toBe("mine");
+    expect(options("connect-project")).toEqual(["Create project shop"]);
+    expect(oneByTestId(root, "connect-approve").props.disabled).toBe(true);
+
+    await choose("connect-project", "+new");
+    await clickTestId(root, "connect-approve");
+    expect(fake.api.connectApp).toHaveBeenCalledExactlyOnceWith("mine", "shop", "production", expect.anything());
+  });
+
+  it("isn't asked to create another one when the list can't be loaded again", async () => {
+    fake.api.listOrganizations = vi.fn(() => Promise.reject(new Error("Failed to fetch")));
+    fake.api.listOrganizations.mockImplementationOnce(() => page([]));
+    fake.api.listProjects = vi.fn(() => page([]));
+    await mount(hash());
+    await clickTestId(root, "connect-create-organization");
+    await clickTestId(root, "made-org");
+    await flush(8);
+    expect(fake.api.listOrganizations.mock.calls.length).toBeGreaterThan(1);
+    expect(allByTestId(root, "connect-no-organization")).toHaveLength(0);
+    expect(oneByTestId(root, "connect-organization").props.value).toBe("mine");
+    expect(options("connect-project")).toEqual(["Create project shop"]);
+  });
+
+  it("isn't told so before the list is there, or when it could not be loaded", async () => {
+    fake.api.listOrganizations = vi.fn(() => new Promise(() => {}));
+    await mount(hash());
+    expect(allByTestId(root, "connect-no-organization")).toHaveLength(0);
+    fake.api.listOrganizations = vi.fn(() => Promise.reject(new Error("Failed to fetch")));
+    await mount(hash());
+    expect(allByTestId(root, "connect-no-organization")).toHaveLength(0);
+    expect(textOfNode(oneByTestId(root, "connect-error"))).toBe("Failed to fetch");
+  });
+
+  it("hears where to go when there is no project and the app suggests none", async () => {
+    fake.api.listProjects = vi.fn(() => page([]));
+    await mount(hash({ project: "" }));
+    expect(textOfNode(oneByTestId(root, "connect-no-project"))).toContain("start again from apps.example.com");
+    await mount(hash());
+    expect(allByTestId(root, "connect-no-project")).toHaveLength(0);
   });
 });
 
