@@ -61,7 +61,7 @@ func readPendingFile(env Env) (jsjson.Object, error) {
 	data, err := ReadSecretFile(env, path)
 	if err != nil {
 		var sealed *ProtectionError
-		if errors.As(err, &sealed) {
+		if errors.As(err, &sealed) || readHeld(err) {
 			return nil, err
 		}
 		return jsjson.Object{}, nil // readFileSync's failure, caught

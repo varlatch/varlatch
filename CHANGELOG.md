@@ -15,6 +15,15 @@ fixes.
   making one yourself. See
   [Connect an app](docs/reference/connect-an-app.md#something-new).
 
+### Fixed
+
+- **On Windows, a busy sign-in file no longer looks like an empty one.** While
+  another program held `credentials.json`, such as a second `varlatch` command or
+  a virus scanner, the CLI could say you were signed out, and signing in at that
+  moment could remove your sign-ins to other servers. The CLI now waits up to two
+  seconds, then stops with an error and changes nothing. The same goes for its
+  settings and for sign-ins you have started but not finished.
+
 ## 0.68.0 (2026-12-26)
 
 An app, such as a deployment platform, can be let into one environment with a

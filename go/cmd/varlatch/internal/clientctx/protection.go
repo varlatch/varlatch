@@ -307,7 +307,7 @@ func fileName(path string) string {
 // ReadSecretFile reads a file that may be sealed whole.
 func ReadSecretFile(env Env, path string) ([]byte, error) {
 	return readTwice(func() ([]byte, error) {
-		data, err := os.ReadFile(path)
+		data, err := readFile(path)
 		if err != nil || !credseal.Sealed(string(data)) {
 			return data, err
 		}
