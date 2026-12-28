@@ -7,6 +7,13 @@ fixes.
 
 ## Unreleased
 
+### Added
+
+- **The dashboard can limit an OIDC binding.** Under **Access**, **Machines**, the form
+  for a binding now takes the claims that a token must carry, "Only use
+  capabilities" with the claim that names the run, and "Exchange each token once".
+  Before, only the API could set these. The list shows a binding's claims too.
+
 ## 0.69.0 (2026-12-28)
 
 Connecting an app now also works for somebody new: the page where you approve it

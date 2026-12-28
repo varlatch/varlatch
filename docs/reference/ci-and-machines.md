@@ -106,6 +106,9 @@ Set it up once, as an admin:
      "subject": "machine:*", "exerciseOnly": true, "runIdClaim": "job_id" }
    ```
 
+   In the dashboard: the broker's page under **Access**, **Machines**, then **Add
+   binding** with "Only use capabilities".
+
 Then, for each job:
 
 1. The orchestrator issues a Capability for the broker, with its own
