@@ -39,7 +39,7 @@ import { describeEvent, emptyResolver, segmentsText } from "../src/features/audi
 import { actorOf, isVarlatchEvent } from "../src/features/audit/parts";
 import { EntryApp, secureEnough } from "../src/features/entry/EntryApp";
 import { EntryLinksPanel } from "../src/features/entry/EntryLinksPanel";
-import { strayEnds, takeToken } from "../src/features/entry/client";
+import { strayEnds, takeTokens } from "../src/features/entry/client";
 
 /** Entry links (ADR-0063): the page a value is entered on, and asking for one. */
 
@@ -106,11 +106,11 @@ afterEach(async () => {
 
 describe("the link's secret", () => {
   it("is taken out of the address at once, and is nothing else's", () => {
-    expect(takeToken()).toBe(TOKEN);
+    expect(takeTokens()).toEqual([TOKEN]);
     expect(page.replaced).toEqual(["/entry"]);
-    for (const hash of ["", "#", "#x", "#vlt_entry_", "#vlt_entry_<script>", `#${TOKEN}%00`, `#${TOKEN}&x=1`, "#/evil"]) {
+    for (const hash of ["", "#", "#x", "#vlt_entry_", "#vlt_entry_<script>", `#${TOKEN}%00`, `#${TOKEN}&x=1`, "#/evil", `#${TOKEN}.`, `#${TOKEN}.${TOKEN}`, `#${TOKEN}.x`, `#${Array.from({ length: 11 }, (_, i) => TOKEN + i).join(".")}`]) {
       page.location.hash = hash;
-      expect(takeToken()).toBe("");
+      expect(takeTokens()).toEqual([]);
     }
   });
   it("is sent in bodies alone, with no cookie and no referrer", async () => {
@@ -211,6 +211,114 @@ describe("the page", () => {
     expect(text()).toContain("This page needs HTTPS");
     expect(asked).toEqual([]);
     expect([secureEnough({ protocol: "http:", hostname: "localhost" }), secureEnough({ protocol: "http:", hostname: "x.example" })]).toEqual([true, false]);
+  });
+});
+
+describe("several links in one address", () => {
+  const tokens = ["u", "p", "o"].map((c) => `vlt_entry_${c.repeat(43)}`) as [string, string, string];
+  const views: Record<string, EntryLinkView> = {
+    [tokens[0]]: { ...view, item: "PORTAL_USER", description: "Username" },
+    [tokens[1]]: { ...view, item: "PORTAL_PASSWORD", description: "Password" },
+    [tokens[2]]: { ...view, item: "PORTAL_OTP", description: null, accepts: "otpauth" },
+  };
+  const used = new Set<string>();
+  const fill = async (item: string, value: string) => {
+    await act(async () => one(`entry-value-${item}`).props.onChange({ target: { value } }));
+  };
+  const submitted = () => asked.filter((a) => a.path.endsWith("submit")).map((a) => a.body);
+  beforeEach(() => {
+    used.clear();
+    page.location.hash = `#${tokens.join(".")}`;
+    answers["/v1/entry-links/lookup"] = (b) => (used.has(String(b.token)) ? refusal(410, "CONSUMED", "A value was entered") : [200, views[String(b.token)]]);
+    answers["/v1/entry-links/submit"] = (b) => (used.add(String(b.token)), [200, { status: "entered" }]);
+  });
+  it("are entered on one page, each value with its own link", async () => {
+    await render(<EntryApp />);
+    expect(page.replaced).toEqual(["/entry"]);
+    expect(root!.root.findAll((n) => n.type === "q").map((q) => q.children)).toEqual([["Username"], ["Password"]]);
+    expect(text()).toContain("These are not Varlatch's words");
+    await fill("PORTAL_USER", "robot");
+    await fill("PORTAL_PASSWORD", "made-up");
+    await fill("PORTAL_OTP", "otpauth://totp/x?secret=made-up");
+    await send();
+    expect(submitted()).toEqual([
+      { token: tokens[0], value: "robot" },
+      { token: tokens[1], value: "made-up" },
+      { token: tokens[2], otpauth: "otpauth://totp/x?secret=made-up" },
+    ]);
+    expect(text()).toContain("PORTAL_USER, PORTAL_PASSWORD, PORTAL_OTP");
+    expect(text()).not.toContain("made-up");
+  });
+  it("ask once before something is left empty", async () => {
+    await render(<EntryApp />);
+    expect(one("entry-submit").props.disabled).toBe(true);
+    await fill("PORTAL_USER", "robot");
+    await fill("PORTAL_PASSWORD", "made-up");
+    await send();
+    expect(submitted()).toEqual([]);
+    expect(one("entry-empty")).toBeDefined();
+    await send();
+    expect(submitted()).toHaveLength(2);
+    expect(one("entry-skipped")).toBeDefined();
+  });
+  it("keep what was stored when a later value is refused, and go on from there", async () => {
+    const ok = answers["/v1/entry-links/submit"]!;
+    answers["/v1/entry-links/submit"] = (b, i) => (b.token === tokens[2] ? refusal(422, "VALIDATION_FAILED", "otpauth: not a URI") : ok(b, i));
+    await render(<EntryApp />);
+    await fill("PORTAL_USER", "robot");
+    await fill("PORTAL_PASSWORD", "made-up");
+    await fill("PORTAL_OTP", "nonsense");
+    await send();
+    expect(text()).toContain("otpauth: not a URI");
+    expect([all("entry-stored-PORTAL_USER").length, all("entry-value-PORTAL_USER").length, one("entry-value-PORTAL_OTP").props.value]).toEqual([1, 0, "nonsense"]);
+    answers["/v1/entry-links/submit"] = ok;
+    await fill("PORTAL_OTP", "otpauth://totp/x?secret=made-up");
+    await send();
+    expect(submitted().map((b) => b.token)).toEqual([...tokens, tokens[2]]);
+    expect(one("entry-done")).toBeDefined();
+  });
+  it("say what was stored when the page can't go on", async () => {
+    const ok = answers["/v1/entry-links/submit"]!;
+    answers["/v1/entry-links/submit"] = (b, i) => (b.token === tokens[1] ? refusal(410, "EXPIRED", "This link has expired.") : ok(b, i));
+    await render(<EntryApp />);
+    await fill("PORTAL_USER", "robot");
+    await fill("PORTAL_PASSWORD", "made-up");
+    await fill("PORTAL_OTP", "otpauth://totp/x?secret=made-up");
+    await send();
+    expect(one("entry-stopped")).toBeDefined();
+    expect(text()).toContain("Stored before that: PORTAL_USER. Open the address again");
+    expect(submitted()).toHaveLength(2);
+  });
+  it("show those that are left when the address is opened again", async () => {
+    used.add(tokens[0]);
+    await render(<EntryApp />);
+    expect([all("entry-value-PORTAL_USER").length, all("entry-value-PORTAL_PASSWORD").length]).toEqual([0, 1]);
+    await act(async () => root!.unmount());
+    for (const t of tokens) used.add(t);
+    page.location.hash = `#${tokens.join(".")}`;
+    await render(<EntryApp />);
+    expect(text()).toContain("A value was entered already");
+  });
+  it("don't keep the others back when one ended", async () => {
+    answers["/v1/entry-links/lookup"] = (b) => (b.token === tokens[1] ? refusal(410, "EXPIRED", "This link has ended") : [200, views[String(b.token)]]);
+    await render(<EntryApp />);
+    expect([all("entry-value-PORTAL_USER").length, all("entry-value-PORTAL_PASSWORD").length, all("entry-value-PORTAL_OTP").length]).toEqual([1, 0, 1]);
+    expect(one("entry-ended")).toBeDefined();
+    await fill("PORTAL_USER", "robot");
+    await fill("PORTAL_OTP", "otpauth://totp/x?secret=made-up");
+    await send();
+    expect(submitted()).toHaveLength(2);
+    expect(text()).toContain("ended before a value was entered");
+  });
+  it("are refused together when they are not from one application for one place", async () => {
+    for (const other of [{ project: "Other" }, { requestedBy: { name: "somebody", kind: "service" as const } }, { restrictedTo: "member" as const }]) {
+      answers["/v1/entry-links/lookup"] = (b) => [200, b.token === tokens[1] ? { ...views[tokens[1]], ...other } : views[String(b.token)]];
+      page.location.hash = `#${tokens.join(".")}`;
+      await render(<EntryApp />);
+      expect(text()).toContain("These links don't belong together");
+      expect(all("entry-form")).toEqual([]);
+      await act(async () => root!.unmount());
+    }
   });
 });
 

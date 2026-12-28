@@ -9,17 +9,24 @@ import * as varlatchd from "../../lib/varlatchdSession";
  * in this page's memory only, and go in request bodies and one header.
  */
 
-/** The link's secret, taken out of the address before anything else happens. */
-export function takeToken(): string {
-  const token = decodeHash(window.location.hash);
-  // No history entry keeps it, and nothing that reads the address sees it.
+/** How many links one address opens at most. */
+const MAX_LINKS = 10;
+
+/**
+ * The links' secrets, taken out of the address before anything else happens:
+ * one, or several with a dot between them, which are entered on one page.
+ */
+export function takeTokens(): string[] {
+  const tokens = decodeHash(window.location.hash);
+  // No history entry keeps them, and nothing that reads the address sees them.
   if (window.location.hash !== "") window.history.replaceState(null, "", window.location.pathname);
-  return token;
+  return tokens;
 }
 
-function decodeHash(hash: string): string {
-  const raw = hash.replace(/^#/, "");
-  return /^vlt_entry_[A-Za-z0-9_-]{10,100}$/.test(raw) ? raw : "";
+function decodeHash(hash: string): string[] {
+  const all = hash.replace(/^#/, "").split(".");
+  const fine = all.length <= MAX_LINKS && new Set(all).size === all.length && all.every((raw) => /^vlt_entry_[A-Za-z0-9_-]{10,100}$/.test(raw));
+  return fine ? all : [];
 }
 
 /** A refusal, in the words the person reads. */
