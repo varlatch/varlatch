@@ -233,7 +233,7 @@ test("expect/go-binary.json lacks every operation but the ones the Go server has
     // ADR-0063: entry links, which only the Go server has.
     "listEntryLinks", "createEntryLink", "getEntryLink", "cancelEntryLink", "lookupEntryLink", "submitEntryLink",
     // Connected apps, which only the Go server has.
-    "listConnectApps", "connectApp",
+    "listConnectApps", "connectApp", "connectAppWithTokens",
     // ADR-0065 phase 2: upgrades asked for in the web app, which only the Go server has.
     "getInstallationUpgradeRequest", "requestInstallationUpgrade", "cancelInstallationUpgradeRequest",
     // ADR-0076 L4/L5: second approval of an irreversible container upgrade and offline upload.

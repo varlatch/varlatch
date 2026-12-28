@@ -309,6 +309,98 @@ describe("somebody without an organization", () => {
   });
 });
 
+const encode = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+const use = (environment: string) => ({ environment, runIdClaim: "job", machines: { issuer: "https://apps.example.com", subject: "machine:*", claims: { environment } } });
+const access = { app: { issuer: "https://apps.example.com", subject: "workspace:w1" }, entryLinks: true, uses: [use("invoices"), use("shop-login")] };
+const tokens = (change: Record<string, string> = {}) => `#${new URLSearchParams({ return_to: APP, label: "workspace one", state: "s1", project: "apps", access: encode(access), ...change })}`;
+
+describe("an app that signs in with its own tokens", () => {
+  const answer = { organization: "acme", project: "apps", audience: "https://varlatch.test/organizations/acme", identityId: "idn_1", connection: "con_é", uses: [] };
+  beforeEach(() => {
+    fake.api.listOrganizations = vi.fn(() => page([{ slug: "acme", name: "Acme" }]));
+    fake.api.connectAppWithTokens = vi.fn(() => Promise.resolve(answer));
+  });
+
+  it("gets a new, empty place of its own with one confirmation", async () => {
+    await mount(tokens());
+    expect(oneByTestId(root, "connect-organization").props.value).toBe("acme");
+    expect(oneByTestId(root, "connect-project").props.value).toBe("+new");
+    expect(shown()).toContain("The machine that uses a secret does get its value.");
+    expect(shown()).toContain("ask people here to fill in one that is missing");
+    expect(textOfNode(oneByTestId(root, "connect-places"))).toContain("project apps with environments invoices, shop-login, empty");
+    expect(fake.api.createProject).not.toHaveBeenCalled();
+    await clickTestId(root, "connect-approve");
+    expect(fake.api.createProject).toHaveBeenCalledExactlyOnceWith("acme", { slug: "apps", name: "apps", contractAuthority: "managed" });
+    expect(fake.api.createEnvironment!.mock.calls.map((c) => c[2])).toEqual([{ name: "invoices", tier: "production" }, { name: "shop-login", tier: "production" }]);
+    expect(fake.api.connectAppWithTokens).toHaveBeenCalledExactlyOnceWith("acme", "apps", { returnTo: APP, label: "workspace one", ...access });
+    expect(fake.api.connectApp).not.toHaveBeenCalled();
+    const to = String(fake.replace.mock.calls[0]![0]);
+    expect(to.startsWith(`${APP}#state=s1&answer=`)).toBe(true);
+    expect(JSON.parse(Buffer.from(new URLSearchParams(to.split("#")[1]).get("answer")!, "base64url").toString())).toEqual(answer);
+  });
+
+  it("can use an environment that is there, and each only once", async () => {
+    await mount(tokens());
+    await choose("connect-project", "shop");
+    expect(oneByTestId(root, "connect-environment-0").props.value).toBe("+new");
+    await choose("connect-environment-0", "production");
+    await choose("connect-environment-1", "production");
+    expect(allByTestId(root, "connect-twice")).toHaveLength(1);
+    expect(oneByTestId(root, "connect-approve").props.disabled).toBe(true);
+    await choose("connect-environment-1", "staging");
+    expect(textOfNode(oneByTestId(root, "connect-places"))).toContain("every secret in production, staging, now and later");
+    await clickTestId(root, "connect-approve");
+    expect(fake.api.createEnvironment).not.toHaveBeenCalled();
+    expect(fake.api.connectAppWithTokens).toHaveBeenCalledExactlyOnceWith("acme", "shop", {
+      returnTo: APP, label: "workspace one", ...access, uses: [{ ...access.uses[0], environment: "production" }, { ...access.uses[1], environment: "staging" }],
+    });
+  });
+
+  it("goes on from what was made when it wasn't approved", async () => {
+    const projects: { slug: string; name: string }[] = [];
+    const environments: { name: string }[] = [];
+    fake.api.listProjects = vi.fn(() => page([...projects]));
+    fake.api.listEnvironments = vi.fn(() => page([...environments]));
+    fake.api.createProject = vi.fn((_: string, p: { slug: string }) => Promise.resolve(projects.push({ slug: p.slug, name: p.slug })));
+    fake.api.createEnvironment = vi.fn((_o: string, _p: string, e: { name: string }) => Promise.resolve(environments.push({ name: e.name })));
+    fake.api.connectAppWithTokens!.mockRejectedValueOnce(apiError(403, "STEP_UP_REQUIRED"));
+    await mount(tokens());
+    await clickTestId(root, "connect-approve");
+    await flush(8);
+    const text = textOfNode(oneByTestId(root, "connect-error"));
+    expect(text).toContain("Made already, and empty: project apps, environment invoices, environment shop-login.");
+    expect(text).not.toContain("Nothing changed");
+    expect(fake.replace).not.toHaveBeenCalled();
+    await clickTestId(root, "connect-approve");
+    expect(fake.api.createProject).toHaveBeenCalledTimes(1);
+    expect(fake.api.createEnvironment).toHaveBeenCalledTimes(2);
+    expect(fake.replace).toHaveBeenCalledTimes(1);
+  });
+
+  it("chooses no organization when there are several and none was named", async () => {
+    fake.api.listOrganizations = vi.fn(() => page([{ slug: "acme", name: "Acme" }, { slug: "other", name: "Other" }]));
+    await mount(tokens());
+    expect(oneByTestId(root, "connect-organization").props.value).toBe("");
+    expect(oneByTestId(root, "connect-approve").props.disabled).toBe(true);
+  });
+
+  it("asks nothing for an app the operator did not name", async () => {
+    await mount(tokens({ return_to: "https://evil.example/connect/done" }));
+    expect(shown()).toContain("This app may not ask for access");
+  });
+
+  it("is asked for plainly, or not at all", () => {
+    expect(connectRequest(tokens())?.access).toEqual(access);
+    for (const bad of [
+      { key: "k" }, { environment: "production" }, { access: "" }, { access: "e30" }, { access: "!" }, { access: encode({ ...access, uses: [] }) }, { access: encode({ ...access, more: 1 }) },
+      { access: encode({ ...access, uses: [use("a"), use("a")] }) }, { access: encode({ ...access, uses: [use("a/b")] }) }, { access: encode({ ...access, entryLinks: "yes" }) },
+      { access: encode({ ...access, app: { issuer: "https://apps.example.com" } }) }, { access: encode({ ...access, app: { ...access.app, claims: { a: 1 } } }) },
+    ]) {
+      expect(connectRequest(tokens(bad as Record<string, string>)), JSON.stringify(bad)).toBeNull();
+    }
+  });
+});
+
 describe("a request", () => {
   it("is complete and plain, or none at all", () => {
     expect(connectRequest(hash())).not.toBeNull();

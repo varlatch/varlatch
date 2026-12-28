@@ -201,6 +201,65 @@ func checkBindingLimitMix(ctx context.Context, db query.DBTX, organizationID, id
 	return nil
 }
 
+// CheckIssuer refuses an issuer that no binding may have: it must be a plain
+// https URL that the outbound policy lets the server ask for its keys (a
+// refusal is recorded, configuration phase). Before anything is held.
+func CheckIssuer(ctx context.Context, w *write.Writer, policy *outbound.Policy, organizationID, actor string, resource jsvalue.Object, issuer string) error {
+	u, ok := whatwg.ParseURL(issuer)
+	if !ok {
+		return domainerr.New("VALIDATION_FAILED", "Invalid issuer URL")
+	}
+	// OIDC issuers are https, with no query or fragment (OIDC Core 2).
+	if u.Protocol != "https:" || u.Search != "" || u.Hash != "" {
+		return domainerr.New("VALIDATION_FAILED", "Issuer must be a plain https URL")
+	}
+	// The outbound policy (ADR-0057 Decision 6), before anything is held.
+	// The jwks_uri is unknown until discovery: the exchange checks it.
+	refusal, err := policy.RefusalFor(ctx, issuer, outbound.OIDC)
+	if err != nil || refusal == nil {
+		return err
+	}
+	if err := policy.RecordRefusal(ctx, w.Store, outbound.RefusalRecord{
+		OrganizationID: organizationID, Purpose: outbound.OIDC, Phase: "configuration", Refusal: refusal,
+		Resource: resource, ActorIdentityID: &actor,
+	}); err != nil {
+		return err
+	}
+	return &domainerr.Error{Code: "VALIDATION_FAILED", Message: refusal.Error(), Details: jsvalue.Object{{Key: "outbound", Value: string(refusal.Reason)}}}
+}
+
+// InsertOIDCBinding writes a binding that was checked and approved, and its
+// audit event, whose metadata ends with extra. The claims aren't in it.
+func InsertOIDCBinding(ctx context.Context, tx *storage.Tx, organizationID, identityID, actor string, in OIDCBindingInput, extra jsvalue.Object, at int64) (query.OidcBinding, error) {
+	var none query.OidcBinding
+	texts := make([]string, 3)
+	for i, s := range []string{in.Issuer, in.Audience, in.Subject} {
+		var err error
+		if texts[i], err = write.Text(s); err != nil {
+			return none, err
+		}
+	}
+	claims, err := claimsText(limits.Join(in.Claims, in.Limits))
+	if err != nil {
+		return none, err
+	}
+	b, err := query.New(tx).InsertOidcBinding(ctx, query.InsertOidcBindingParams{
+		ID: ids.New(ids.OIDCBinding), IdentityID: identityID, OrganizationID: organizationID, Issuer: texts[0], Audience: texts[1],
+		Subject: texts[2], Claims: claims, CreatedBy: sql.NullString{String: actor, Valid: true}, CreatedAt: at,
+	})
+	if err != nil {
+		return none, err
+	}
+	action := "identity.manage"
+	_, err = audit.Record(ctx, tx, audit.Event{
+		Type: "oidc_binding.created", Decision: audit.Info, ActorIdentityID: &actor, OrganizationID: &organizationID, Action: &action,
+		Resource: jsvalue.Object{{Key: "identityId", Value: identityID}, {Key: "oidcBindingId", Value: b.ID}},
+		Metadata: append(append(jsvalue.Object{{Key: "issuer", Value: in.Issuer}, {Key: "audience", Value: in.Audience}, {Key: "subject", Value: in.Subject}},
+			in.Limits.JS()...), extra...),
+	})
+	return b, err
+}
+
 // CreateOIDCBinding is createOidcBinding. The issuer must be a plain https
 // URL; the outbound policy refuses it (recorded, configuration phase)
 // before anything is held. A protected operation: admin-step-up's
@@ -210,33 +269,13 @@ func checkBindingLimitMix(ctx context.Context, db query.DBTX, organizationID, id
 func CreateOIDCBinding(ctx context.Context, w *write.Writer, approvals *auth.Service, policy *outbound.Policy, req Request, organizationID, identityID string,
 	in OIDCBindingInput, now func() time.Time) (jsvalue.Object, []auth.PendingReport, error) {
 	actor := req.Principal.Identity.ID
-	u, ok := whatwg.ParseURL(in.Issuer)
-	if !ok {
-		return nil, nil, domainerr.New("VALIDATION_FAILED", "Invalid issuer URL")
-	}
-	// OIDC issuers are https, with no query or fragment (OIDC Core 2).
-	if u.Protocol != "https:" || u.Search != "" || u.Hash != "" {
-		return nil, nil, domainerr.New("VALIDATION_FAILED", "Issuer must be a plain https URL")
-	}
-	// The outbound policy (ADR-0057 Decision 6), before anything is held.
-	// The jwks_uri is unknown until discovery: the exchange checks it.
-	refusal, err := policy.RefusalFor(ctx, in.Issuer, outbound.OIDC)
-	if err != nil {
+	if err := CheckIssuer(ctx, w, policy, organizationID, actor, jsvalue.Object{{Key: "identityId", Value: identityID}}, in.Issuer); err != nil {
 		return nil, nil, err
-	}
-	if refusal != nil {
-		if err := policy.RecordRefusal(ctx, w.Store, outbound.RefusalRecord{
-			OrganizationID: organizationID, Purpose: outbound.OIDC, Phase: "configuration", Refusal: refusal,
-			Resource: jsvalue.Object{{Key: "identityId", Value: identityID}}, ActorIdentityID: &actor,
-		}); err != nil {
-			return nil, nil, err
-		}
-		return nil, nil, &domainerr.Error{Code: "VALIDATION_FAILED", Message: refusal.Error(), Details: jsvalue.Object{{Key: "outbound", Value: string(refusal.Reason)}}}
 	}
 	r := approvalRequest(req.Principal, req.Approval, approvals)
 	var out jsvalue.Object
 	var reports []auth.PendingReport
-	err = w.Job(ctx, r.Gates(organizationID, write.Person(identityID, write.Shared)), func(ctx context.Context, tx *storage.Tx) error {
+	err := w.Job(ctx, r.Gates(organizationID, write.Person(identityID, write.Shared)), func(ctx context.Context, tx *storage.Tx) error {
 		p, err := security.Prepare(ctx, tx, r, security.Protected{
 			Scope:  write.Scope{OrganizationID: organizationID},
 			Checks: []security.Check{{Control: security.AdminStepUp, Operation: "oidc_binding.create"}},
@@ -269,34 +308,12 @@ func CreateOIDCBinding(ctx context.Context, w *write.Writer, approvals *auth.Ser
 			return err
 		}
 		reports = p.Access
-		texts := make([]string, 3)
-		for i, s := range []string{in.Issuer, in.Audience, in.Subject} {
-			if texts[i], err = write.Text(s); err != nil {
-				return err
-			}
-		}
-		claims, err := claimsText(limits.Join(in.Claims, in.Limits))
-		if err != nil {
-			return err
-		}
-		b, err := query.New(tx).InsertOidcBinding(ctx, query.InsertOidcBindingParams{
-			ID: ids.New(ids.OIDCBinding), IdentityID: identityID, OrganizationID: organizationID, Issuer: texts[0], Audience: texts[1],
-			Subject: texts[2], Claims: claims, CreatedBy: sql.NullString{String: actor, Valid: true}, CreatedAt: now().UnixMicro(),
-		})
-		if err != nil {
-			return err
-		}
 		// Report mode (ADR-0054 Decision 9), before the audit insert.
 		if err := p.Count(ctx, tx); err != nil {
 			return err
 		}
-		action := "identity.manage"
-		if _, err := audit.Record(ctx, tx, audit.Event{
-			Type: "oidc_binding.created", Decision: audit.Info, ActorIdentityID: &actor, OrganizationID: &organizationID, Action: &action,
-			Resource: jsvalue.Object{{Key: "identityId", Value: identityID}, {Key: "oidcBindingId", Value: b.ID}},
-			Metadata: append(append(jsvalue.Object{{Key: "issuer", Value: in.Issuer}, {Key: "audience", Value: in.Audience}, {Key: "subject", Value: in.Subject}},
-				in.Limits.JS()...), security.ApprovalMetadata(p.Approval)...),
-		}); err != nil {
+		b, err := InsertOIDCBinding(ctx, tx, organizationID, identityID, actor, in, security.ApprovalMetadata(p.Approval), now().UnixMicro())
+		if err != nil {
 			return err
 		}
 		out, err = BindingJS(b)

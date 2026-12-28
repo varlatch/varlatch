@@ -2,16 +2,14 @@
 import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
-import { Building2, Fingerprint, Plus, ShieldAlert } from "lucide-react";
-import type { Tier } from "@varlatch/protocol";
+import { Building2, Fingerprint, Plus } from "lucide-react";
 import { VarlatchApiError } from "@varlatch/sdk";
-import { Button, Callout, Field, Spinner } from "../../components/ui";
+import { Button, Callout, Field } from "../../components/ui";
 import { Select } from "../../components/Select";
 import { useSession } from "../../lib/session";
-import { CenteredCard } from "../../shell/AuthScreens";
-import { BrandMark } from "../../shell/BrandMark";
 import { NewOrgDialog } from "../../shell/Shell";
-import { approvalOutcomeMessage } from "../security-controls/approval";
+import { ChooseForTokens } from "./ConnectTokens";
+import { again, Frame, Loading, MEMBERS, message, NEW, Problem, tierOf } from "./parts";
 import { answerAddress, connectRequest, type ConnectRequest } from "./request";
 
 /**
@@ -20,7 +18,8 @@ import { answerAddress, connectRequest, type ConnectRequest } from "./request";
  * values. They choose which, approve with their passkey, and go back. The
  * server makes the app's machine identity, Grant and credential in one step
  * and answers the credential sealed to the app's key: this page passes on
- * what it cannot read.
+ * what it cannot read. An app that signs in with its own tokens asks for
+ * less, and gets no credential: ConnectTokens.tsx.
  */
 export function ConnectPage() {
   const { api } = useSession();
@@ -35,7 +34,10 @@ export function ConnectPage() {
     );
   }
   const unknown = apps.error instanceof VarlatchApiError && apps.error.status === 404;
-  if (apps.data?.items.some((a) => a.returnTo === request.returnTo)) return <Choose request={request} />;
+  if (apps.data?.items.some((a) => a.returnTo === request.returnTo)) {
+    const { access } = request;
+    return access ? <ChooseForTokens request={request} access={access} /> : <Choose request={request} />;
+  }
   if (apps.data || unknown) {
     return (
       <Frame>
@@ -48,28 +50,6 @@ export function ConnectPage() {
   }
   return <Frame>{apps.error ? <Problem title="This page could not be loaded">{message(apps.error)}</Problem> : <Loading />}</Frame>;
 }
-
-/** What the app suggested and doesn't exist yet. No slug or name can be this. */
-const NEW = "+new";
-
-/**
- * How careful Varlatch is with a new environment. A name says too little to be
- * less careful, unless it is one of these.
- */
-function tierOf(name: string): Tier {
-  if (/^(dev|development|local|preview|test|testing)$/.test(name)) return "development";
-  return name === "staging" ? "staging" : "production";
-}
-
-/** What to choose when what is above it changes: something new only when asked again. */
-const again = (was: string, suggested: string) => (was === NEW ? suggested : was);
-
-/** Who may do what in a new environment, as its tier decides. */
-const MEMBERS: Record<Tier, string> = {
-  development: "It gets the tier development: everyone in the organization except viewers can read and change what you add.",
-  staging: "It gets the tier staging: everyone in the organization except viewers can read what you add.",
-  production: "It gets the tier production: members see the names of what you add, not the values, unless a grant lets them.",
-};
 
 function Choose({ request }: { request: ConnectRequest }) {
   const { api } = useSession();
@@ -252,43 +232,5 @@ function Choose({ request }: { request: ConnectRequest }) {
         }}
       />
     </Frame>
-  );
-}
-
-function message(err: unknown): string {
-  const outcome = approvalOutcomeMessage(err);
-  if (outcome) return outcome;
-  if (err instanceof VarlatchApiError && err.code === "PERMISSION_DENIED" && !err.details?.reason) {
-    return "Only an admin of this organization can connect an app to it. Nothing changed.";
-  }
-  return err instanceof Error ? err.message : String(err);
-}
-
-function Problem({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <Callout tone="warn" icon={<ShieldAlert size={16} />} title={title} data-testid="connect-problem">
-      {children}
-    </Callout>
-  );
-}
-
-function Loading() {
-  return (
-    <div className="flex justify-center py-6">
-      <Spinner size={20} />
-    </div>
-  );
-}
-
-function Frame({ children }: { children: React.ReactNode }) {
-  return (
-    <CenteredCard testId="connect-page">
-      <div className="rounded-2xl border border-bd bg-raised px-8 pb-7 pt-8 shadow-pop">
-        <div className="mb-5 flex justify-center">
-          <BrandMark size={40} />
-        </div>
-        {children}
-      </div>
-    </CenteredCard>
   );
 }

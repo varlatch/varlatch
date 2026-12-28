@@ -5490,6 +5490,43 @@ type ConnectAppInput struct {
 	ReturnTo string `json:"returnTo"`
 }
 
+// ConnectAppWithTokensInput defines model for ConnectAppWithTokensInput.
+type ConnectAppWithTokensInput struct {
+	// App Whose OIDC tokens sign in as an identity.
+	App ConnectSignIn `json:"app"`
+
+	// EntryLinks Also let the app make entry links for members.
+	EntryLinks *bool `json:"entryLinks,omitempty"`
+
+	// Label The app's own words for what it needs the secrets for.
+	Label string `json:"label"`
+
+	// ReturnTo One of GET /connect-apps' addresses, exactly.
+	ReturnTo string `json:"returnTo"`
+	Uses     []struct {
+		// Environment The environment's name, each once.
+		Environment string `json:"environment"`
+
+		// Machines Whose OIDC tokens sign in as an identity.
+		Machines ConnectSignIn `json:"machines"`
+
+		// RunIdClaim The claim with the runId of the Capabilities a token may exercise.
+		RunIdClaim string `json:"runIdClaim"`
+	} `json:"uses"`
+}
+
+// ConnectSignIn Whose OIDC tokens sign in as an identity.
+type ConnectSignIn struct {
+	// Claims What a token must carry besides, exactly.
+	Claims *map[string]string `json:"claims,omitempty"`
+
+	// Issuer An https URL at returnTo's origin.
+	Issuer string `json:"issuer"`
+
+	// Subject Exact; for machines also the beginning of one, with * at the end.
+	Subject string `json:"subject"`
+}
+
 // ConnectedApp defines model for ConnectedApp.
 type ConnectedApp struct {
 	CredentialExpiresAt nullable.Nullable[time.Time] `json:"credentialExpiresAt"`
@@ -5507,6 +5544,29 @@ type ConnectedApp struct {
 
 	// Sealed The credential's token, sealed with HPKE (RFC 9180) in base mode: MLKEM768-X25519, HKDF-SHA256, AES-256-GCM, empty aad, the encapsulated key followed by the ciphertext, in base64url without padding. info is five lines joined by a line feed: varlatch-connect-v1, returnTo, organization, project and environment.
 	Sealed string `json:"sealed"`
+}
+
+// ConnectedAppWithTokens defines model for ConnectedAppWithTokens.
+type ConnectedAppWithTokens struct {
+	// Audience What the tokens' aud must be.
+	Audience string `json:"audience"`
+
+	// Connection What the tokens' claim varlatch_connection must be.
+	Connection string `json:"connection"`
+
+	// IdentityId The app's own identity.
+	IdentityId string `json:"identityId"`
+
+	// Organization The Organization's slug.
+	Organization string `json:"organization"`
+
+	// Project The Project's slug.
+	Project string `json:"project"`
+	Uses    []struct {
+		AgentIdentityId  string `json:"agentIdentityId"`
+		BrokerIdentityId string `json:"brokerIdentityId"`
+		Environment      string `json:"environment"`
+	} `json:"uses"`
 }
 
 // ContractAuthority defines model for ContractAuthority.
@@ -9576,6 +9636,12 @@ type RenameProjectJSONBody struct {
 	Name string `json:"name"`
 }
 
+// ConnectAppWithTokensParams defines parameters for ConnectAppWithTokens.
+type ConnectAppWithTokensParams struct {
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
+}
+
 // PushContractRevisionJSONBody defines parameters for PushContractRevision.
 type PushContractRevisionJSONBody struct {
 	// Contract Canonical Configuration Contract (see @varlatch/contract). A `semanticsVersion` in it pins that version, which must be one the server lists in `/v1/meta`. Without one, the revision keeps the active revision's version, or gets the newest version when the project has no active revision.
@@ -10262,6 +10328,9 @@ type CreateProjectJSONRequestBody CreateProjectJSONBody
 
 // RenameProjectJSONRequestBody defines body for RenameProject for application/json ContentType.
 type RenameProjectJSONRequestBody RenameProjectJSONBody
+
+// ConnectAppWithTokensJSONRequestBody defines body for ConnectAppWithTokens for application/json ContentType.
+type ConnectAppWithTokensJSONRequestBody = ConnectAppWithTokensInput
 
 // PushContractRevisionJSONRequestBody defines body for PushContractRevision for application/json ContentType.
 type PushContractRevisionJSONRequestBody PushContractRevisionJSONBody
@@ -11628,6 +11697,9 @@ type ServerInterface interface {
 	// RenameProject Rename a project's display name (capability projects.rename). The slug, which the CLI, URLs, contracts and grants use, does not change. The audit event project.renamed records the previous and the new name. Requires project.manage; existence-hiding.
 	// (PATCH /organizations/{org}/projects/{project})
 	RenameProject(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter)
+	// ConnectAppWithTokens Let an app that signs its own OIDC tokens have secrets of up to five environments used (capability apps.connect-tokens), without a credential. Makes together a ci identity for the app, with one Grant of capability.issue and config.metadata.read (and entry-link.create when entryLinks) on these environments, and for each environment a broker identity for the app's machines, exercise-only and tied to the run in runIdClaim, and an agent identity with secret.use there. Each issuer must be at returnTo's own origin. Every binding also requires the claim varlatch_connection with the value answered here, which the app may use only for the person who started the request. Needs what connecting an app to an environment needs, and always a step-up approval (STEP_UP_REQUIRED, operation identity.create). Only the dashboard's session of a person may call it. The answer is never cacheable, and an Idempotency-Key is not read.
+	// (POST /organizations/{org}/projects/{project}/connected-apps)
+	ConnectAppWithTokens(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, params ConnectAppWithTokensParams)
 
 	// (GET /organizations/{org}/projects/{project}/contract)
 	GetActiveContract(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter)
@@ -16976,6 +17048,65 @@ func (siw *ServerInterfaceWrapper) RenameProject(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ConnectAppWithTokens operation middleware
+func (siw *ServerInterfaceWrapper) ConnectAppWithTokens(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org Org
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectParameter
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ConnectAppWithTokensParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Approval" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Approval")]; found {
+		var VarlatchApproval ApprovalHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Approval", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Approval", valueList[0], &VarlatchApproval, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Approval", Err: err})
+			return
+		}
+
+		params.VarlatchApproval = &VarlatchApproval
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConnectAppWithTokens(w, r, org, project, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetActiveContract operation middleware
 func (siw *ServerInterfaceWrapper) GetActiveContract(w http.ResponseWriter, r *http.Request) {
 
@@ -21369,6 +21500,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}/oauth-connections/{item}/refresh", wrapper.RefreshOAuthConnection)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}/oauth-connections/{item}/disconnect", wrapper.DisconnectOAuthConnection)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/connect-apps", wrapper.ListConnectApps)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/connected-apps", wrapper.ConnectAppWithTokens)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}/connected-apps", wrapper.ConnectApp)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}/entry-links", wrapper.ListEntryLinks)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/projects/{project}/environments/{environment}/entry-links", wrapper.CreateEntryLink)
@@ -30117,6 +30249,79 @@ func (response RenameProjectdefaultJSONResponse) VisitRenameProjectResponse(w ht
 	return err
 }
 
+type ConnectAppWithTokensRequestObject struct {
+	Org     Org              `json:"org"`
+	Project ProjectParameter `json:"project"`
+	Params  ConnectAppWithTokensParams
+	Body    *ConnectAppWithTokensJSONRequestBody
+}
+
+type ConnectAppWithTokensResponseObject interface {
+	VisitConnectAppWithTokensResponse(w http.ResponseWriter) error
+}
+
+type ConnectAppWithTokens201JSONResponse ConnectedAppWithTokens
+
+func (response ConnectAppWithTokens201JSONResponse) VisitConnectAppWithTokensResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConnectAppWithTokens403JSONResponse struct{ StepUpRequiredJSONResponse }
+
+func (response ConnectAppWithTokens403JSONResponse) VisitConnectAppWithTokensResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConnectAppWithTokens429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ConnectAppWithTokens429JSONResponse) VisitConnectAppWithTokensResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConnectAppWithTokensdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ConnectAppWithTokensdefaultJSONResponse) VisitConnectAppWithTokensResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetActiveContractRequestObject struct {
 	Org     Org              `json:"org"`
 	Project ProjectParameter `json:"project"`
@@ -35898,6 +36103,9 @@ type StrictServerInterface interface {
 	// RenameProject Rename a project's display name (capability projects.rename). The slug, which the CLI, URLs, contracts and grants use, does not change. The audit event project.renamed records the previous and the new name. Requires project.manage; existence-hiding.
 	// (PATCH /organizations/{org}/projects/{project})
 	RenameProject(ctx context.Context, request RenameProjectRequestObject) (RenameProjectResponseObject, error)
+	// ConnectAppWithTokens Let an app that signs its own OIDC tokens have secrets of up to five environments used (capability apps.connect-tokens), without a credential. Makes together a ci identity for the app, with one Grant of capability.issue and config.metadata.read (and entry-link.create when entryLinks) on these environments, and for each environment a broker identity for the app's machines, exercise-only and tied to the run in runIdClaim, and an agent identity with secret.use there. Each issuer must be at returnTo's own origin. Every binding also requires the claim varlatch_connection with the value answered here, which the app may use only for the person who started the request. Needs what connecting an app to an environment needs, and always a step-up approval (STEP_UP_REQUIRED, operation identity.create). Only the dashboard's session of a person may call it. The answer is never cacheable, and an Idempotency-Key is not read.
+	// (POST /organizations/{org}/projects/{project}/connected-apps)
+	ConnectAppWithTokens(ctx context.Context, request ConnectAppWithTokensRequestObject) (ConnectAppWithTokensResponseObject, error)
 
 	// (GET /organizations/{org}/projects/{project}/contract)
 	GetActiveContract(ctx context.Context, request GetActiveContractRequestObject) (GetActiveContractResponseObject, error)
@@ -40115,6 +40323,41 @@ func (sh *strictHandler) RenameProject(w http.ResponseWriter, r *http.Request, o
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RenameProjectResponseObject); ok {
 		if err := validResponse.VisitRenameProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ConnectAppWithTokens operation middleware
+func (sh *strictHandler) ConnectAppWithTokens(w http.ResponseWriter, r *http.Request, org Org, project ProjectParameter, params ConnectAppWithTokensParams) {
+	var request ConnectAppWithTokensRequestObject
+
+	request.Org = org
+	request.Project = project
+	request.Params = params
+
+	var body ConnectAppWithTokensJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ConnectAppWithTokens(ctx, request.(ConnectAppWithTokensRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConnectAppWithTokens")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConnectAppWithTokensResponseObject); ok {
+		if err := validResponse.VisitConnectAppWithTokensResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

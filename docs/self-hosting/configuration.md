@@ -270,7 +270,8 @@ environment ([Connect an app](../reference/connect-an-app.md)),
 comma-separated, each by the exact address the browser goes back to, such as
 `https://apps.example.com/secrets/connected`. It must be `https` (plain `http`
 only on this machine), with a path and without a query. Name only an app you
-run or trust: it still gets nothing until somebody approves. Unset, no app can
+run or trust: it still gets nothing until somebody approves. An app that signs in
+with its own tokens can only name an issuer at the same address. Unset, no app can
 ask. It needs `public_url`.
 
 ## Serving the CLI

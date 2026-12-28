@@ -143,6 +143,7 @@ func (w *world) start() {
 	h, err := httpserver.New(httpserver.Options{
 		Version: "0.50.0-test", Backend: daemon.NewBackend(store, w.rootKEK), Log: log, PublicURL: public,
 		Auth: approvals, Values: vs, OAuth: w.oauth, Writer: wr, RootKEK: w.rootKEK, Now: w.now, Outbound: policy, OIDCFetch: w.fetch,
+		ConnectApps: []string{testIssuer + "/connected"},
 	})
 	if err != nil {
 		w.t.Fatal(err)
