@@ -106,6 +106,10 @@ Set it up once, as an admin:
      "subject": "machine:*", "exerciseOnly": true, "runIdClaim": "job_id" }
    ```
 
+   In the dashboard: under **Access**, **Machines**, open the broker's row and
+   choose **Add binding**. Tick "Only use capabilities" and enter `job_id` as the
+   claim with the run's ID.
+
 Then, for each job:
 
 1. The orchestrator issues a Capability for the broker, with its own

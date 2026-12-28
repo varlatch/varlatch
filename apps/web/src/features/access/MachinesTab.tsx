@@ -19,6 +19,7 @@ import type { IdentityCredential, OrgIdentity } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { formatDate, formatDateTime, timeAgo, timeUntil, useNow } from "../../lib/time";
 import {
+  Checkbox,
   Badge,
   Button,
   Callout,
@@ -391,7 +392,24 @@ export function bindingLimits(b: OidcBinding): string {
   return text && `${text[0]!.toUpperCase()}${text.slice(1)}.`;
 }
 
-function OidcBindings({ org, identity }: { org: string; identity: OrgIdentity }) {
+/**
+ * The claims typed into the form, as the API takes them: a JSON object of
+ * texts. Undefined for none; an Error says what is wrong.
+ */
+export function typedClaims(text: string): Record<string, string> | undefined | Error {
+  if (text.trim() === "") return undefined;
+  const wrong = new Error('Write claims as JSON with text values, such as {"environment": "production"}.');
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return wrong;
+  }
+  if (typeof v !== "object" || v === null || Array.isArray(v) || Object.values(v).some((x) => typeof x !== "string")) return wrong;
+  return Object.keys(v).length > 0 ? (v as Record<string, string>) : undefined;
+}
+
+export function OidcBindings({ org, identity }: { org: string; identity: OrgIdentity }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -399,13 +417,34 @@ function OidcBindings({ org, identity }: { org: string; identity: OrgIdentity })
   const [issuer, setIssuer] = useState(identity.kind === "ci" ? "https://token.actions.githubusercontent.com" : "");
   const [audience, setAudience] = useState("varlatch");
   const [subject, setSubject] = useState("");
+  const [claims, setClaims] = useState("");
+  const [exerciseOnly, setExerciseOnly] = useState(false);
+  const [runIdClaim, setRunIdClaim] = useState("");
+  const [singleExchange, setSingleExchange] = useState(false);
   const [adding, setAdding] = useState(false);
+  const canLimit = useCapability("auth.oidc.limits");
+  const broker = canLimit && identity.kind === "broker";
+  const required = typedClaims(claims);
   const key = ["oidc-bindings", org, identity.id];
   const bindings = useQuery({ queryKey: key, queryFn: () => api.listOidcBindings(org, identity.id) });
   const create = useMutation({
-    mutationFn: () => api.createOidcBinding(org, identity.id, { issuer, audience, subject }),
+    mutationFn: () => {
+      if (required instanceof Error) throw required;
+      return api.createOidcBinding(org, identity.id, {
+        issuer,
+        audience,
+        subject,
+        ...(required ? { claims: required } : {}),
+        ...(broker && exerciseOnly ? { exerciseOnly, ...(runIdClaim.trim() ? { runIdClaim: runIdClaim.trim() } : {}) } : {}),
+        ...(canLimit && singleExchange ? { singleExchange } : {}),
+      });
+    },
     onSuccess: () => {
       setSubject("");
+      setClaims("");
+      setExerciseOnly(false);
+      setRunIdClaim("");
+      setSingleExchange(false);
       setAdding(false);
       void qc.invalidateQueries({ queryKey: key });
     },
@@ -442,6 +481,12 @@ function OidcBindings({ org, identity }: { org: string; identity: OrgIdentity })
                 <MonoRow label="Issuer" value={b.issuer} />
                 <MonoRow label="Audience" value={b.audience} />
                 <MonoRow label="Subject" value={b.subject} />
+                {b.claims && Object.keys(b.claims).length > 0 && (
+                  <div className="flex min-w-0 gap-2">
+                    <span className="w-16 shrink-0 text-muted">Claims</span>
+                    <span className="min-w-0 break-all font-mono text-fg">{JSON.stringify(b.claims)}</span>
+                  </div>
+                )}
                 {bindingLimits(b) && <p className="text-xs text-muted" data-testid={`oidc-limits-${b.id}`}>{bindingLimits(b)}</p>}
               </div>
               <Button
@@ -469,7 +514,7 @@ function OidcBindings({ org, identity }: { org: string; identity: OrgIdentity })
           className="space-y-3 border-t border-bd px-4 py-3"
           onSubmit={(e) => {
             e.preventDefault();
-            if (issuer && audience && subject) create.mutate();
+            if (issuer && audience && subject && !(required instanceof Error)) create.mutate();
           }}
         >
           <div className="grid gap-3 sm:grid-cols-3">
@@ -483,12 +528,42 @@ function OidcBindings({ org, identity }: { org: string; identity: OrgIdentity })
               <Input data-autofocus data-testid="oidc-subject" mono className="w-full" value={subject} placeholder="repo:acme/api:*" onChange={(e) => setSubject(e.target.value)} />
             </Field>
           </div>
+          <Field
+            label="Required claims (optional)"
+            hint="JSON. A token has to carry each of these with exactly this value."
+            error={required instanceof Error ? required.message : undefined}
+          >
+            <Input data-testid="oidc-claims" mono className="w-full" value={claims} placeholder='{"environment": "production"}' onChange={(e) => setClaims(e.target.value)} />
+          </Field>
+          {broker && (
+            <Checkbox
+              data-testid="oidc-exercise-only"
+              checked={exerciseOnly}
+              onChange={setExerciseOnly}
+              label="Only use capabilities"
+              description="It can use the secrets of a capability that was issued for it, and nothing else. Each token exchanges once, and may not live longer than 24 hours."
+            />
+          )}
+          {broker && exerciseOnly && (
+            <Field label="Claim with the run's ID (optional)" hint="Then it can only use the capabilities of the run that its token names.">
+              <Input data-testid="oidc-run-claim" mono className="w-full" value={runIdClaim} placeholder="job_id" onChange={(e) => setRunIdClaim(e.target.value)} />
+            </Field>
+          )}
+          {canLimit && !(broker && exerciseOnly) && (
+            <Checkbox
+              data-testid="oidc-single-exchange"
+              checked={singleExchange}
+              onChange={setSingleExchange}
+              label="Exchange each token once"
+              description="Leave this off when a job signs in more than once with one token, or gets tokens that live longer than 24 hours."
+            />
+          )}
           {create.error && <p className="text-sm text-deny">{failureMessage(create.error)}</p>}
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>
               Cancel
             </Button>
-            <Button size="sm" variant="primary" type="submit" data-testid="create-oidc-binding" loading={create.isPending} disabled={!issuer || !audience || !subject}>
+            <Button size="sm" variant="primary" type="submit" data-testid="create-oidc-binding" loading={create.isPending} disabled={!issuer || !audience || !subject || required instanceof Error}>
               Add binding
             </Button>
           </div>
