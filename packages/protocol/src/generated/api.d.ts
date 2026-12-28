@@ -880,6 +880,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organizations/{org}/projects/{project}/connected-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let an app that signs its own OIDC tokens have secrets of up to five environments used (capability apps.connect-tokens), without a credential. Makes together a ci identity for the app, with one Grant of capability.issue and config.metadata.read (and entry-link.create when entryLinks) on these environments, and for each environment a broker identity for the app's machines, exercise-only and tied to the run in runIdClaim, and an agent identity with secret.use there. Each issuer must be at returnTo's own origin. Every binding also requires the claim varlatch_connection with the value answered here, which the app may use only for the person who started the request. Needs what connecting an app to an environment needs, and always a step-up approval (STEP_UP_REQUIRED, operation identity.create). Only the dashboard's session of a person may call it. The answer is never cacheable, and an Idempotency-Key is not read. */
+        post: operations["connectAppWithTokens"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organizations/{org}/projects/{project}/environments/{environment}/connected-apps": {
         parameters: {
             query?: never;
@@ -4866,6 +4883,50 @@ export interface components {
             /** @description The app's HPKE public key for MLKEM768-X25519, base64url without padding. Best made anew for each request. */
             publicKey: string;
         };
+        /** @description Whose OIDC tokens sign in as an identity. */
+        ConnectSignIn: {
+            /** @description An https URL at returnTo's origin. */
+            issuer: string;
+            /** @description Exact; for machines also the beginning of one, with * at the end. */
+            subject: string;
+            /** @description What a token must carry besides, exactly. */
+            claims?: {
+                [key: string]: string;
+            };
+        };
+        ConnectAppWithTokensInput: {
+            /** @description One of GET /connect-apps' addresses, exactly. */
+            returnTo: string;
+            /** @description The app's own words for what it needs the secrets for. */
+            label: string;
+            app: components["schemas"]["ConnectSignIn"];
+            /** @description Also let the app make entry links for members. */
+            entryLinks?: boolean;
+            uses: {
+                /** @description The environment's name, each once. */
+                environment: string;
+                machines: components["schemas"]["ConnectSignIn"];
+                /** @description The claim with the runId of the Capabilities a token may exercise. */
+                runIdClaim: string;
+            }[];
+        };
+        ConnectedAppWithTokens: {
+            /** @description The Organization's slug. */
+            organization: string;
+            /** @description The Project's slug. */
+            project: string;
+            /** @description What the tokens' aud must be. */
+            audience: string;
+            /** @description The app's own identity. */
+            identityId: string;
+            /** @description What the tokens' claim varlatch_connection must be. */
+            connection: string;
+            uses: {
+                environment: string;
+                brokerIdentityId: string;
+                agentIdentityId: string;
+            }[];
+        };
         ConnectedApp: {
             identityId: string;
             credentialId: string;
@@ -8390,6 +8451,41 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    connectAppWithTokens: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectAppWithTokensInput"];
+            };
+        };
+        responses: {
+            /** @description The identities that were made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectedAppWithTokens"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
             429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };

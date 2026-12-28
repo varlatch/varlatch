@@ -34,7 +34,9 @@ import type {
   CapabilityExercise,
   OneTimeCode,
   ConnectAppInput,
+  ConnectAppWithTokensInput,
   ConnectedApp,
+  ConnectedAppWithTokens,
   CreatedEntryLink,
   EntryLink,
   EntryLinkInput,
@@ -794,6 +796,15 @@ export class VarlatchClient {
    */
   connectApp(org: string, project: string, environment: string, input: ConnectAppInput): Promise<ConnectedApp> {
     return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/connected-apps`, input);
+  }
+
+  /**
+   * Let an app that signs in with its own OIDC tokens have secrets used
+   * (capability apps.connect-tokens). Always needs the person's approval;
+   * makes no credential.
+   */
+  connectAppWithTokens(org: string, project: string, input: ConnectAppWithTokensInput): Promise<ConnectedAppWithTokens> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/connected-apps`, input);
   }
 
   /**

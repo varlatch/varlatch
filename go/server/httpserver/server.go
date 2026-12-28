@@ -371,7 +371,7 @@ var BuiltOperations = []string{
 	getGitHubAppPattern, removeGitHubAppPattern, startRegistrationPattern, completeRegistrationPattern,
 	attachRegistrationPattern, discardRegistrationPattern, importGitHubAppPattern, rotateGitHubAppKeyPattern, listInstallationsPattern,
 	// Connected apps (connect.go).
-	listConnectAppsPattern, connectAppPattern,
+	listConnectAppsPattern, connectAppPattern, connectTokensPattern,
 	// ADR-0074 slice 1a: remote renewal (renewal.go).
 	createRenewalEnrollmentPattern, renewalEnrollmentStatusPattern, cancelRenewalEnrollmentPattern,
 	createRenewalPattern, renewalStatusPattern, cancelRenewalPattern, endRenewalChainsPattern,

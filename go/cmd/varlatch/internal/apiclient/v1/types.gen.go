@@ -5481,6 +5481,43 @@ type ConnectAppInput struct {
 	ReturnTo string `json:"returnTo"`
 }
 
+// ConnectAppWithTokensInput defines model for ConnectAppWithTokensInput.
+type ConnectAppWithTokensInput struct {
+	// App Whose OIDC tokens sign in as an identity.
+	App ConnectSignIn `json:"app"`
+
+	// EntryLinks Also let the app make entry links for members.
+	EntryLinks *bool `json:"entryLinks,omitempty"`
+
+	// Label The app's own words for what it needs the secrets for.
+	Label string `json:"label"`
+
+	// ReturnTo One of GET /connect-apps' addresses, exactly.
+	ReturnTo string `json:"returnTo"`
+	Uses     []struct {
+		// Environment The environment's name, each once.
+		Environment string `json:"environment"`
+
+		// Machines Whose OIDC tokens sign in as an identity.
+		Machines ConnectSignIn `json:"machines"`
+
+		// RunIdClaim The claim with the runId of the Capabilities a token may exercise.
+		RunIdClaim string `json:"runIdClaim"`
+	} `json:"uses"`
+}
+
+// ConnectSignIn Whose OIDC tokens sign in as an identity.
+type ConnectSignIn struct {
+	// Claims What a token must carry besides, exactly.
+	Claims *map[string]string `json:"claims,omitempty"`
+
+	// Issuer An https URL at returnTo's origin.
+	Issuer string `json:"issuer"`
+
+	// Subject Exact; for machines also the beginning of one, with * at the end.
+	Subject string `json:"subject"`
+}
+
 // ConnectedApp defines model for ConnectedApp.
 type ConnectedApp struct {
 	CredentialExpiresAt nullable.Nullable[time.Time] `json:"credentialExpiresAt"`
@@ -5498,6 +5535,29 @@ type ConnectedApp struct {
 
 	// Sealed The credential's token, sealed with HPKE (RFC 9180) in base mode: MLKEM768-X25519, HKDF-SHA256, AES-256-GCM, empty aad, the encapsulated key followed by the ciphertext, in base64url without padding. info is five lines joined by a line feed: varlatch-connect-v1, returnTo, organization, project and environment.
 	Sealed string `json:"sealed"`
+}
+
+// ConnectedAppWithTokens defines model for ConnectedAppWithTokens.
+type ConnectedAppWithTokens struct {
+	// Audience What the tokens' aud must be.
+	Audience string `json:"audience"`
+
+	// Connection What the tokens' claim varlatch_connection must be.
+	Connection string `json:"connection"`
+
+	// IdentityId The app's own identity.
+	IdentityId string `json:"identityId"`
+
+	// Organization The Organization's slug.
+	Organization string `json:"organization"`
+
+	// Project The Project's slug.
+	Project string `json:"project"`
+	Uses    []struct {
+		AgentIdentityId  string `json:"agentIdentityId"`
+		BrokerIdentityId string `json:"brokerIdentityId"`
+		Environment      string `json:"environment"`
+	} `json:"uses"`
 }
 
 // ContractAuthority defines model for ContractAuthority.
@@ -9567,6 +9627,12 @@ type RenameProjectJSONBody struct {
 	Name string `json:"name"`
 }
 
+// ConnectAppWithTokensParams defines parameters for ConnectAppWithTokens.
+type ConnectAppWithTokensParams struct {
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
+}
+
 // PushContractRevisionJSONBody defines parameters for PushContractRevision.
 type PushContractRevisionJSONBody struct {
 	// Contract Canonical Configuration Contract (see @varlatch/contract). A `semanticsVersion` in it pins that version, which must be one the server lists in `/v1/meta`. Without one, the revision keeps the active revision's version, or gets the newest version when the project has no active revision.
@@ -10253,6 +10319,9 @@ type CreateProjectJSONRequestBody CreateProjectJSONBody
 
 // RenameProjectJSONRequestBody defines body for RenameProject for application/json ContentType.
 type RenameProjectJSONRequestBody RenameProjectJSONBody
+
+// ConnectAppWithTokensJSONRequestBody defines body for ConnectAppWithTokens for application/json ContentType.
+type ConnectAppWithTokensJSONRequestBody = ConnectAppWithTokensInput
 
 // PushContractRevisionJSONRequestBody defines body for PushContractRevision for application/json ContentType.
 type PushContractRevisionJSONRequestBody PushContractRevisionJSONBody

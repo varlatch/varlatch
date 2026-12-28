@@ -2237,6 +2237,44 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /organizations/{org}/projects/{project}/connected-apps:
+    post:
+      tags: [connected-apps]
+      operationId: connectAppWithTokens
+      summary: >
+        Let an app that signs its own OIDC tokens have secrets of up to five
+        environments used (capability apps.connect-tokens), without a
+        credential. Makes together a ci identity for the app, with one Grant
+        of capability.issue and config.metadata.read (and entry-link.create
+        when entryLinks) on these environments, and for each environment a
+        broker identity for the app's machines, exercise-only and tied to the
+        run in runIdClaim, and an agent identity with secret.use there. Each
+        issuer must be at returnTo's own origin. Every binding also requires
+        the claim varlatch_connection with the value answered here, which the
+        app may use only for the person who started the request. Needs what
+        connecting an app to an environment needs, and always a step-up
+        approval (STEP_UP_REQUIRED, operation identity.create). Only the
+        dashboard's session of a person may call it. The answer is never
+        cacheable, and an Idempotency-Key is not read.
+      parameters:
+        - $ref: "#/components/parameters/org"
+        - $ref: "#/components/parameters/project"
+        - $ref: "#/components/parameters/approvalHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConnectAppWithTokensInput" }
+      responses:
+        "201":
+          description: The identities that were made
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectedAppWithTokens" }
+        "403": { $ref: "#/components/responses/StepUpRequired" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /organizations/{org}/projects/{project}/environments/{environment}/connected-apps:
     post:
       tags: [connected-apps]
@@ -10235,6 +10273,70 @@ components:
           description: >
             The app's HPKE public key for MLKEM768-X25519, base64url without
             padding. Best made anew for each request.
+    ConnectSignIn:
+      type: object
+      additionalProperties: false
+      required: [issuer, subject]
+      description: Whose OIDC tokens sign in as an identity.
+      properties:
+        issuer: { type: string, minLength: 1, maxLength: 2000, description: "An https URL at returnTo's origin." }
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Exact; for machines also the beginning of one, with * at the end.
+        claims:
+          type: object
+          additionalProperties: { type: string, maxLength: 500 }
+          description: What a token must carry besides, exactly.
+    ConnectAppWithTokensInput:
+      type: object
+      additionalProperties: false
+      required: [returnTo, label, app, uses]
+      properties:
+        returnTo:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: One of GET /connect-apps' addresses, exactly.
+        label:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: "^[A-Za-z0-9][A-Za-z0-9 ._/-]*$"
+          description: The app's own words for what it needs the secrets for.
+        app: { $ref: "#/components/schemas/ConnectSignIn" }
+        entryLinks: { type: boolean, description: Also let the app make entry links for members. }
+        uses:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items:
+            type: object
+            additionalProperties: false
+            required: [environment, machines, runIdClaim]
+            properties:
+              environment: { type: string, minLength: 1, maxLength: 200, description: "The environment's name, each once." }
+              machines: { $ref: "#/components/schemas/ConnectSignIn" }
+              runIdClaim: { type: string, minLength: 1, maxLength: 200, description: "The claim with the runId of the Capabilities a token may exercise." }
+    ConnectedAppWithTokens:
+      type: object
+      required: [organization, project, audience, identityId, connection, uses]
+      properties:
+        organization: { type: string, description: The Organization's slug. }
+        project: { type: string, description: The Project's slug. }
+        audience: { type: string, description: What the tokens' aud must be. }
+        identityId: { type: string, description: The app's own identity. }
+        connection: { type: string, description: What the tokens' claim varlatch_connection must be. }
+        uses:
+          type: array
+          items:
+            type: object
+            required: [environment, brokerIdentityId, agentIdentityId]
+            properties:
+              environment: { type: string }
+              brokerIdentityId: { type: string }
+              agentIdentityId: { type: string }
     ConnectedApp:
       type: object
       required: [identityId, credentialId, credentialExpiresAt, organization, project, environment, sealed]

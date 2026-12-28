@@ -80,6 +80,9 @@ answer.
 
 ## Brokers on many machines
 
+An app that its operator allowed can have all of this made with one approval:
+[Connect an app](connect-an-app.md#an-app-that-signs-in-with-its-own-tokens).
+
 A control plane that schedules jobs on many machines can decide, per job,
 which secrets a machine's broker may use, without the machine being able to
 widen that. This needs the Go server (0.50.0 or later): check that `/v1/meta`

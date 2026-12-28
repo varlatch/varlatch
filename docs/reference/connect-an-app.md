@@ -56,6 +56,39 @@ The audit log names the app and your approval with each of the three.
 To end it, retire the identity under **Access**, **Machines**. Connecting the
 same app again makes another identity and doesn't end the earlier one.
 
+### An app that signs in with its own tokens
+
+An app that runs jobs on machines of its own, such as an automation service,
+needs no credential of yours: it can prove who it is with tokens it signs
+itself ([Brokers on many machines](ci-and-machines.md#brokers-on-many-machines)).
+Connecting it takes the same one approval, and nothing is handed over that could
+leak or has to be kept. `/v1/meta` lists `apps.connect-tokens`.
+
+The page then suggests a project of its own for the app. When it isn't there
+yet, making it, with its environments, is chosen already: it starts empty, so
+the app can use only what is added there for it. You can choose an existing
+project and environment instead; the app can then use **every** secret in it.
+
+Varlatch makes, together:
+
+- a `ci` identity for the app itself, with `capability.issue` and
+  `config.metadata.read` on the environments you chose, and with
+  `entry-link.create` when it asked to send people a page for a value that is
+  missing. It reads no value;
+- for each environment a `broker` identity that the app's machines sign in to.
+  It has no grants, exercises Capabilities only, and only those of the job its
+  token is for;
+- for each environment an `agent` identity with `secret.use` there and nowhere
+  else.
+
+A machine that uses a secret gets its value: that's what using it means. The app
+decides which of the secrets in those environments a job uses, and for which
+sites. What it can't do is change one, or reach another environment.
+
+To end it, retire the app's `ci` identity under **Access**, **Machines**:
+everything it issued stops with it. Retire its `broker` and `agent` identities
+too, to tidy up.
+
 ### Something new
 
 When you're in no organization yet, the page lets you create one first, and
@@ -79,6 +112,8 @@ When you don't approve after that, the new project or environment stays, and
 nothing is connected to it.
 
 ## For an app's maker
+
+### A credential for one environment
 
 Make an [HPKE](https://www.rfc-editor.org/rfc/rfc9180) key pair for
 **MLKEM768-X25519** for each request, remember it with a random `state` and who
@@ -134,3 +169,68 @@ What's on your side:
 - Keep the private key where the token will be kept, and throw it away
   afterwards.
 - When you replace a connection, revoke the old credential.
+
+### With your own tokens
+
+Your app needs an OIDC issuer: discovery and keys at an `https` address with the
+**same origin as `return_to`**. Leave out `key` and `environment`, and add
+`access`, base64url without padding of this JSON:
+
+```json
+{
+  "app": { "issuer": "https://apps.example.com", "subject": "workspace:42" },
+  "entryLinks": true,
+  "uses": [
+    {
+      "environment": "invoices",
+      "machines": {
+        "issuer": "https://apps.example.com",
+        "subject": "machine:*",
+        "claims": { "workspace": "42", "environment": "invoices" }
+      },
+      "runIdClaim": "job"
+    }
+  ]
+}
+```
+
+- `app` is who your server is for this customer: one exact subject, and `claims`
+  if you need more.
+- `uses` has one to five environments, by the names you suggest. `machines` is
+  whose tokens may exercise there. Its `subject` may end with `*`. No token may
+  match two uses, or a use and `app`: give each a claim or subject with a value of
+  its own. `runIdClaim` names the claim with the job,
+  which is the `runId` of the Capabilities that a token may exercise.
+- `entryLinks` is optional.
+
+The browser comes back with `state` and `answer`, base64url of this JSON:
+
+```json
+{
+  "organization": "acme",
+  "project": "automations",
+  "audience": "https://varlatch.example.com/organizations/acme",
+  "identityId": "idn_…",
+  "connection": "con_…",
+  "uses": [{ "environment": "invoices", "brokerIdentityId": "idn_…", "agentIdentityId": "idn_…" }]
+}
+```
+
+`uses` is in the order you asked, with the environments that the person chose.
+From then on every token, your server's and your machines', needs `audience` as
+its `aud` and the claim **`varlatch_connection`** with the value of
+`connection`. Without that claim nothing signs in. Each token is exchanged once
+and may be valid for at most 24 hours.
+
+What's on your side:
+
+- **Take an answer only from the person who started the request**, in the same
+  session, once, and within minutes. All your customers share your issuer, so
+  this is what keeps them apart: a customer could send somebody else a link with
+  their own subject in it. Varlatch gives `connection` to the browser of
+  who approved, and shows it to nobody but those who manage identities in that
+  organization. Don't take it from anywhere else, and never show it to another
+  customer or put it in a log.
+- **Let no customer choose a claim that a binding looks at**, `varlatch_connection`
+  above all.
+- **Show which environments you were given.**

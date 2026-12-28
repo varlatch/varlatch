@@ -3,11 +3,13 @@
 package httpserver
 
 import (
+	"context"
 	"crypto/hpke"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/varlatch/varlatch/go/server/auth"
 	"github.com/varlatch/varlatch/go/server/authz"
 	"github.com/varlatch/varlatch/go/server/domainerr"
+	"github.com/varlatch/varlatch/go/server/outbound"
 	"github.com/varlatch/varlatch/go/server/write"
 )
 
@@ -98,7 +101,12 @@ func refusal(v map[string]any) (code string, reason any) {
 // approval asks for one and gives it, as a passkey would.
 func (f *connectFixture) approval(body string) (id, summary string) {
 	f.t.Helper()
-	status, v, _ := f.send("admin", connectPath, body, "")
+	return f.approvalAt(connectPath, body)
+}
+
+func (f *connectFixture) approvalAt(path, body string) (id, summary string) {
+	f.t.Helper()
+	status, v, _ := f.send("admin", path, body, "")
 	e, _ := v["error"].(map[string]any)
 	details, _ := e["details"].(map[string]any)
 	a, _ := details["approval"].(map[string]any)
@@ -305,7 +313,7 @@ func TestWhichAppsMayAsk(t *testing.T) {
 	if got := get(f.server, "/v1/connect-apps", "svc"); !strings.Contains(got, "PERMISSION_DENIED") {
 		t.Error(got)
 	}
-	if !strings.Contains(get(f.server, "/v1/meta", "admin"), `"apps.connect"`) {
+	if !strings.Contains(get(f.server, "/v1/meta", "admin"), `"apps.connect","apps.connect-tokens"`) {
 		t.Error("meta does not list it")
 	}
 	without := newPermsFixture(t)
@@ -315,5 +323,197 @@ func TestWhichAppsMayAsk(t *testing.T) {
 	}
 	if got := get(without.server, "/v1/connect-apps", "admin"); !strings.Contains(got, `"items":[]`) {
 		t.Error(got)
+	}
+}
+
+const connectTokensPath = "/v1/organizations/acme/projects/api/connected-apps"
+
+func newConnectTokensFixture(t *testing.T) *connectFixture {
+	f := newConnectFixture(t)
+	f.server.opts.Outbound = outbound.New(nil, outbound.Options{Resolve: func(_ context.Context, name string) ([]outbound.Answer, error) {
+		if name == "apps.example.com" {
+			return []outbound.Answer{{Address: "93.184.216.34", Family: 4}}, nil
+		}
+		return []outbound.Answer{{Address: "10.1.2.3", Family: 4}}, nil
+	}})
+	t.Cleanup(f.server.opts.Outbound.Close)
+	return f
+}
+
+// tokensRequest is an app's request; change may edit it first.
+func tokensRequest(change func(in, app, use, machines map[string]any)) string {
+	app := map[string]any{"issuer": "https://apps.example.com/oidc", "subject": "workspace:w1"}
+	machines := map[string]any{"issuer": "https://apps.example.com/oidc", "subject": "machine:*", "claims": map[string]any{"workspace": "w1", "environment": "production"}}
+	use := map[string]any{"environment": "production", "machines": machines, "runIdClaim": "job"}
+	in := map[string]any{"returnTo": connectTo, "label": "workspace one", "app": app, "uses": []any{use}}
+	if change != nil {
+		change(in, app, use, machines)
+	}
+	raw, _ := json.Marshal(in)
+	return string(raw)
+}
+
+// One approval makes what an app with its own tokens needs, and no
+// credential: an issuer that reads no value, and a Broker and an Agent for
+// each environment.
+func TestConnectAppWithTokens(t *testing.T) {
+	t.Parallel()
+	f := newConnectTokensFixture(t)
+	credentials := f.text(`SELECT count(*) FROM credentials`)
+	body := tokensRequest(func(in, _, use, _ map[string]any) {
+		in["entryLinks"] = true
+		in["uses"] = []any{use, map[string]any{"environment": "staging", "runIdClaim": "job",
+			"machines": map[string]any{"issuer": "https://apps.example.com/oidc", "subject": "machine:*", "claims": map[string]any{"environment": "staging"}}}}
+	})
+	id, summary := f.approvalAt(connectTokensPath, body)
+	for _, want := range []string{`Let apps.example.com use the secrets of \"production\", \"staging\" in project \"api\", for its \"workspace one\"`, `"acme/api/production, acme/api/staging"`, "use every secret there", "gives them the values",
+		"ask members to enter missing values", `workspace:w1`, `machine:*`, `production: tokens of`, `each for the run in claim \"job\"`} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("the summary does not say %s:\n%s", want, summary)
+		}
+	}
+	// It is for exactly this.
+	for name, change := range map[string]func(in, app, use, machines map[string]any){
+		"no entry links": nil,
+		"subject":        func(_, app, _, _ map[string]any) { app["subject"] = "workspace:w2" },
+		"claims":         func(_, _, _, machines map[string]any) { delete(machines, "claims") },
+	} {
+		if status, v, _ := f.send("admin", connectTokensPath, tokensRequest(change), id); status != 409 {
+			t.Errorf("another %s: %d %v", name, status, v)
+		}
+	}
+	status, out, header := f.send("admin", connectTokensPath, body, id)
+	if status != 201 || header.Get("Cache-Control") != "no-store" || out["organization"] != "acme" || out["project"] != "api" || out["audience"] != "http://127.0.0.1:8686/organizations/acme" {
+		t.Fatalf("%d %v %v", status, out, header)
+	}
+	if now := f.text(`SELECT count(*) FROM credentials`); now != credentials {
+		t.Errorf("%s credentials, then %s", credentials, now)
+	}
+	connection := out["connection"].(string)
+	if len(connection) < 20 {
+		t.Errorf("connection %q", connection)
+	}
+	uses := out["uses"].([]any)
+	production, staging := uses[0].(map[string]any), uses[1].(map[string]any)
+	if len(uses) != 2 || production["environment"] != "production" || staging["environment"] != "staging" {
+		t.Fatalf("%v", uses)
+	}
+	// Every one of the three bindings needs the connection's own claim.
+	if n := f.text(`SELECT count(*) FROM oidc_bindings WHERE json_extract(claims, '$.varlatch_connection') = ?`, connection); n != "3" {
+		t.Errorf("%s of 3 bindings require the connection", n)
+	}
+	if n := f.text(`SELECT count(*) FROM audit_events WHERE metadata LIKE '%'||?||'%' OR resource LIKE '%'||?||'%'`, connection, connection); n != "0" {
+		t.Error("the audit log has the connection's value")
+	}
+	if n := f.text(`SELECT count(*) FROM audit_events WHERE event_type IN ('identity.created', 'grant.created', 'oidc_binding.created') AND metadata LIKE '%"connectedApp":"'||?||'"%' AND metadata LIKE '%'||?||'%'`, connectTo, id); n != "11" {
+		t.Errorf("%s of 11 audit events name the app and the approval", n)
+	}
+	for _, who := range []struct {
+		id, kind string
+		may      map[string][]string
+	}{
+		{out["identityId"].(string), "ci", map[string][]string{"env_prod": {"capability.issue", "config.metadata.read", "entry-link.create"}, "env_stg": {"capability.issue", "config.metadata.read", "entry-link.create"}}},
+		{production["brokerIdentityId"].(string), "broker", nil},
+		{production["agentIdentityId"].(string), "agent", map[string][]string{"env_prod": {"secret.use"}}},
+		{staging["brokerIdentityId"].(string), "broker", nil},
+		{staging["agentIdentityId"].(string), "agent", map[string][]string{"env_stg": {"secret.use"}}},
+	} {
+		if kind := f.text(`SELECT kind FROM identities WHERE id = ?`, who.id); kind != who.kind {
+			t.Errorf("%s is a %s", who.kind, kind)
+		}
+		p := authz.Principal{IdentityID: who.id, IdentityKind: who.kind, OrganizationID: "org_acme"}
+		for _, env := range []string{"env_prod", "env_stg", "env_dev"} {
+			for _, action := range []string{"capability.issue", "config.metadata.read", "entry-link.create", "entry-link.create-open", "secret.use", "secret.reveal", "config.value.write", "environment.manage", "identity.manage"} {
+				d, err := authz.Decide(t.Context(), f.store.Reader(), p, action, authz.Resource{OrganizationID: "org_acme", ProjectID: "prj_api", Environment: &authz.Environment{ID: env, RootID: env, Tier: "production"}}, authz.Options{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := slices.Contains(who.may[env], action); d.Allowed != want {
+					t.Errorf("%s: %s in %s: %v", who.kind, action, env, d.Allowed)
+				}
+			}
+		}
+	}
+	if status, v, _ := f.send("admin", connectTokensPath, body, id); status != 409 {
+		t.Errorf("the approval works twice: %d %v", status, v)
+	}
+	// Without asking for it, no entry links; and another connection is another value.
+	id, _ = f.approvalAt(connectTokensPath, tokensRequest(nil))
+	_, out, _ = f.send("admin", connectTokensPath, tokensRequest(nil), id)
+	if actions := f.text(`SELECT actions FROM grants WHERE subject_identity_id = ?`, out["identityId"]); actions != `["capability.issue","config.metadata.read"]` {
+		t.Error(actions)
+	}
+	if out["connection"] == connection {
+		t.Error("two connections share their value")
+	}
+}
+
+func TestWhatAnAppWithTokensCannotAsk(t *testing.T) {
+	t.Parallel()
+	f := newConnectTokensFixture(t)
+	f.addGrant("grt_svc", "idn_svc", `{"kind":"organization"}`, "identity.manage", "policy.manage")
+	f.addGrant("grt_half", "idn_member", `{"kind":"organization"}`, "identity.manage")
+	before := f.made()
+	type edit = func(in, app, use, machines map[string]any)
+	issuer := func(url string) edit { return func(_, app, _, _ map[string]any) { app["issuer"] = url } }
+	for name, tc := range map[string]struct {
+		who    string
+		change edit
+		code   string
+	}{
+		"an app the operator didn't name": {"admin", func(in, _, _, _ map[string]any) { in["returnTo"] = "https://evil.example/connect/done" }, "PERMISSION_DENIED"},
+		"somebody else's issuer":          {"admin", issuer("https://evil.example/oidc"), "VALIDATION_FAILED"},
+		"another port":                    {"admin", issuer("https://apps.example.com:8443/oidc"), "VALIDATION_FAILED"},
+		"a name in front of it":           {"admin", issuer("https://x@apps.example.com/oidc"), "VALIDATION_FAILED"},
+		"a longer host":                   {"admin", issuer("https://apps.example.com.evil.example/oidc"), "VALIDATION_FAILED"},
+		"plain http":                      {"admin", issuer("http://apps.example.com/oidc"), "VALIDATION_FAILED"},
+		"an issuer with a query":          {"admin", issuer("https://apps.example.com/oidc?x=1"), "VALIDATION_FAILED"},
+		"somebody else's machines":        {"admin", func(_, _, _, m map[string]any) { m["issuer"] = "https://evil.example/oidc" }, "VALIDATION_FAILED"},
+		"any subject for the app":         {"admin", func(_, app, _, _ map[string]any) { app["subject"] = "workspace:*" }, "VALIDATION_FAILED"},
+		"any subject for machines":        {"admin", func(_, _, _, m map[string]any) { m["subject"] = "*" }, "VALIDATION_FAILED"},
+		"the connection's own claim":      {"admin", func(_, app, _, _ map[string]any) { app["claims"] = map[string]any{"varlatch_connection": "mine"} }, "VALIDATION_FAILED"},
+		"its machines' connection claim":  {"admin", func(_, _, _, m map[string]any) { m["claims"] = map[string]any{"varlatch_connection": "mine"} }, "VALIDATION_FAILED"},
+		"a reserved claim":                {"admin", func(_, _, _, m map[string]any) { m["claims"] = map[string]any{"varlatch:limits": "{}"} }, "VALIDATION_FAILED"},
+		"no run":                          {"admin", func(_, _, use, _ map[string]any) { delete(use, "runIdClaim") }, "VALIDATION_FAILED"},
+		"no environment":                  {"admin", func(in, _, _, _ map[string]any) { in["uses"] = []any{} }, "VALIDATION_FAILED"},
+		"an environment twice":            {"admin", func(in, _, use, _ map[string]any) { in["uses"] = []any{use, use} }, "VALIDATION_FAILED"},
+		"the same machines twice": {"admin", func(in, _, use, m map[string]any) {
+			in["uses"] = []any{use, map[string]any{"environment": "staging", "machines": m, "runIdClaim": "job"}}
+		}, "VALIDATION_FAILED"},
+		"machines that another use's match too": {"admin", func(in, _, use, _ map[string]any) {
+			in["uses"] = []any{use, map[string]any{"environment": "staging", "runIdClaim": "job",
+				"machines": map[string]any{"issuer": "https://apps.example.com/oidc", "subject": "machine:m*", "claims": map[string]any{"workspace": "w1"}}}}
+		}, "VALIDATION_FAILED"},
+		"machines that the app's token matches": {"admin", func(_, _, _, m map[string]any) { m["subject"] = "work*" }, "VALIDATION_FAILED"},
+		"more rights":                           {"admin", func(in, _, _, _ map[string]any) { in["actions"] = []string{"secret.reveal"} }, "VALIDATION_FAILED"},
+		"no such environment":                   {"admin", func(_, _, use, _ map[string]any) { use["environment"] = "nowhere" }, "RESOURCE_NOT_FOUND"},
+		"a deleted environment":                 {"admin", func(_, _, use, _ map[string]any) { use["environment"] = "old" }, "RESOURCE_NOT_FOUND"},
+		"a machine with every right":            {"svc", nil, "PERMISSION_DENIED"},
+		"an admin's sign-in of the CLI":         {"admin-cli", nil, "PERMISSION_DENIED"},
+		"who may not grant":                     {"member", nil, "PERMISSION_DENIED"},
+		"a viewer":                              {"viewer", nil, "PERMISSION_DENIED"},
+		"someone from elsewhere":                {"outsider", nil, "RESOURCE_NOT_FOUND"},
+	} {
+		status, v, _ := f.send(tc.who, connectTokensPath, tokensRequest(tc.change), "")
+		if code, _ := refusal(v); code != tc.code {
+			t.Errorf("%s: %d %v", name, status, v)
+		}
+	}
+	// An app at a private address, unless the operator allows it.
+	f.server.opts.ConnectApps = append(f.server.opts.ConnectApps, "https://intranet.example.com/done")
+	status, v, _ := f.send("admin", connectTokensPath, tokensRequest(func(in, app, _, m map[string]any) {
+		in["returnTo"], app["issuer"], m["issuer"] = "https://intranet.example.com/done", "https://intranet.example.com", "https://intranet.example.com"
+	}), "")
+	if code, _ := refusal(v); code != "VALIDATION_FAILED" {
+		t.Errorf("a private address: %d %v", status, v)
+	}
+	if n := f.text(`SELECT count(*) FROM approval_intents`); n != "0" || f.made() != before {
+		t.Errorf("%s approvals, %s, then %s", n, before, f.made())
+	}
+	// Whoever lost the right after approving doesn't get it through.
+	id, _ := f.approvalAt(connectTokensPath, tokensRequest(nil))
+	f.exec(`UPDATE org_memberships SET role = 'member' WHERE identity_id = 'idn_admin'`)
+	if status, _, _ := f.send("admin", connectTokensPath, tokensRequest(nil), id); status < 400 || f.made() != before {
+		t.Errorf("%d for a former admin", status)
 	}
 }

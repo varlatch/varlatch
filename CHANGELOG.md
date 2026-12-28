@@ -9,6 +9,13 @@ fixes.
 
 ### Added
 
+- **Connect an app that signs in with its own tokens.** An app with machines of
+  its own can now ask, on the same page and with one passkey approval, to have
+  the secrets of a project used. Varlatch makes the identities, grants and OIDC
+  bindings for it, makes no credential, and suggests a new, empty project, so
+  that the app can use only what is added there. Only an app in `connect_apps`
+  can ask. See
+  [Connect an app](docs/reference/connect-an-app.md#an-app-that-signs-in-with-its-own-tokens).
 - **Several entry links on one page.** An application that needs a whole login can
   put up to ten [entry links](docs/reference/entry-links.md#several-values-on-one-page)
   in one address. Somebody then enters the username, the password and the one-time
