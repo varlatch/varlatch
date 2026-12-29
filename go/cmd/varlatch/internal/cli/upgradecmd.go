@@ -4,6 +4,8 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -475,37 +477,37 @@ func (r *Run) recordReleaseCheck(ctx context.Context, u *upgrade.Upgrader, plan 
 const targetImageAsset = "varlatchd-image.txt"
 
 // verifiedTarget is what version declares, verified as an upgrade would.
-func verifiedTarget(ctx context.Context, src selfupdate.Source, version string) (release.VerifiedTarget, error) {
-	files, err := selfupdate.FetchAssets(ctx, src, version, []string{release.ManifestAsset, targetImageAsset}, "nothing was recorded")
+func verifiedTarget(ctx context.Context, src selfupdate.Source, version string) (release.VerifiedTarget, string, error) {
+	files, err := selfupdate.FetchAssets(ctx, src, version, []string{release.ManifestAsset, targetImageAsset, "SHA256SUMS"}, "nothing was recorded")
 	if err != nil {
-		return release.VerifiedTarget{}, err
+		return release.VerifiedTarget{}, "", err
 	}
 	image := strings.TrimSuffix(string(files[targetImageAsset]), "\n")
 	m, err := release.ParseManifest(files[release.ManifestAsset])
 	switch {
 	case err != nil:
-		return release.VerifiedTarget{}, fmt.Errorf("%v; nothing was recorded", err)
+		return release.VerifiedTarget{}, "", fmt.Errorf("%v; nothing was recorded", err)
 	case m.Version != version:
-		return release.VerifiedTarget{}, fmt.Errorf("the manifest of %s is for %s; nothing was recorded", version, m.Version)
+		return release.VerifiedTarget{}, "", fmt.Errorf("the manifest of %s is for %s; nothing was recorded", version, m.Version)
 	case !release.ValidImageReference(version, image):
-		return release.VerifiedTarget{}, fmt.Errorf("%s of %s names no varlatchd image of %s by its digest; nothing was recorded", targetImageAsset, version, version)
+		return release.VerifiedTarget{}, "", fmt.Errorf("%s of %s names no varlatchd image of %s by its digest; nothing was recorded", targetImageAsset, version, version)
 	}
-	return release.VerifiedTargetOf(m, image), nil
+	sum := sha256.Sum256(files["SHA256SUMS"])
+	return release.VerifiedTargetOf(m, image), hex.EncodeToString(sum[:]), nil
 }
 
 // recordReleasePath records the releases between installed and newest, when
 // newest does not follow installed, through `varlatchd admin release-check
 // record-path`. As for the target, it fails no check.
-func (r *Run) recordReleasePath(ctx context.Context, u *upgrade.Upgrader, src selfupdate.Source, installed, newest string, t release.VerifiedTarget) error {
+func (r *Run) recordReleasePath(ctx context.Context, u *upgrade.Upgrader, src selfupdate.Source, installed, newest string, t release.VerifiedTarget, sums string) error {
 	if t.Previous == nil || t.Previous.Version == installed {
 		return nil
 	}
 	path, err := release.FindReleasePath(ctx, installed, newest, func(ctx context.Context, version string) (release.VerifiedTarget, string, error) {
 		if version == newest {
-			return t, "", nil
+			return t, sums, nil
 		}
-		v, err := verifiedTarget(ctx, src, version)
-		return v, "", err
+		return verifiedTarget(ctx, src, version)
 	})
 	if err != nil {
 		return r.warn("varlatch upgrade --check: the releases between " + installed + " and " + newest + " could not be read: " + err.Error())
@@ -531,7 +533,7 @@ func (r *Run) recordReleasePath(ctx context.Context, u *upgrade.Upgrader, src se
 func (r *Run) recordReleaseTarget(ctx context.Context, u *upgrade.Upgrader, src selfupdate.Source, installed, version string) error {
 	args := []string{"admin", "release-check", "record-target", "--version", version}
 	src.Trusted = release.TrustedOnce(src.Trusted)
-	t, err := verifiedTarget(ctx, src, version)
+	t, sums, err := verifiedTarget(ctx, src, version)
 	if err != nil {
 		var se *selfupdate.Error
 		args = append(args, "--failed", release.TargetFailure(err, errors.As(err, &se) && se.Unreachable))
@@ -557,7 +559,7 @@ func (r *Run) recordReleaseTarget(ctx context.Context, u *upgrade.Upgrader, src 
 	if err != nil {
 		return nil // said above; a path to it is not known either
 	}
-	return r.recordReleasePath(ctx, u, src, installed, version, t)
+	return r.recordReleasePath(ctx, u, src, installed, version, t, sums)
 }
 
 // releaseCheckFailure names a failed look in the record's words.

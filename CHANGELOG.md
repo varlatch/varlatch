@@ -9,10 +9,12 @@ fixes.
 
 ### Added
 
-- **Go through several releases with one approval.** A managed container that is
+- **Go through several releases with one approval.** An installation that is
   several releases behind can go to the newest one with one passkey approval that
   names each release: **All together** in the Release tab, or
-  `varlatch upgrade --remote --all`. Varlatch goes through them one after the
+  `varlatch upgrade --remote --all` for a managed container. On a systemd host it
+  needs the host helper (`sudo varlatch upgrade --enable-web`), and it is not
+  offered when each upgrade needs a pasted read credential. Varlatch goes through them one after the
   other and serves in between. Each step is still verified, backed up and undone
   if it fails; then no step follows. It ends before a release that you could not
   go back from without restoring a backup, and you can cancel it on the way.

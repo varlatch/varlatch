@@ -14,11 +14,18 @@ import (
 	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 )
 
-// varlatchd in a container looks at the plan once it serves: one without its
-// approval on record goes. After a restore, held, no worker looks at it, and
+// varlatchd, in a container and on a host, looks at the plan once it serves:
+// one without its approval on record goes. After a restore, held, no worker looks at it, and
 // the start itself removes it.
 func TestStartLooksAtTheUpgradePlan(t *testing.T) {
-	t.Setenv("VARLATCH_IMAGE", "varlatchd")
+	t.Run("host", startLooksAtThePlan)
+	t.Run("container", func(t *testing.T) {
+		t.Setenv("VARLATCH_IMAGE", "varlatchd")
+		startLooksAtThePlan(t)
+	})
+}
+
+func startLooksAtThePlan(t *testing.T) {
 	in := newInstall(t, "backup_interval = off\n")
 	path := filepath.Join(in.data, upgraderequest.Dir, upgraderequest.PlanFile)
 	put := func() {

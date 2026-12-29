@@ -118,6 +118,10 @@ type Service struct {
 	// TUFSource fetches Sigstore TUF metadata under the outbound policy for
 	// offline verification by the container launcher.
 	TUFSource TUFSource
+	// VerifiedSums is the SHA-256 of a release's SHA256SUMS, its signature
+	// verified now, under the outbound policy: what a plan's step on a
+	// systemd host is compared with. Nil offers no plan there.
+	VerifiedSums func(ctx context.Context, version string) (string, error)
 	// SchemaVersion is this varlatchd's schema version.
 	SchemaVersion int64
 	// Arch is the container's Linux architecture ("amd64" or "arm64").
@@ -366,6 +370,7 @@ func (s *Service) Read(ctx context.Context) (State, error) {
 		return st, nil
 	}
 	st, _ := s.read()
+	st.Plan = s.readPlan()
 	return st, nil
 }
 
@@ -538,7 +543,7 @@ func (s *Service) RequestWithOptions(ctx context.Context, req auth.Requester, ki
 		return s.requestContainer(ctx, req, kind, version, requestID, approvalID, opts.WithoutOffsiteBackup)
 	}
 	if opts.WithoutOffsiteBackup {
-		return State{}, &domainerr.Error{Code: "VALIDATION_FAILED", Message: "withoutOffsiteBackup is for a launcher-managed container: a host upgrade always backs up off the host"}
+		return State{}, hostBacksUpOffsite()
 	}
 	if kind != "" && kind != upgraderequest.KindUpgrade {
 		return State{}, stateChanged("not-offered", "Remote rollback is available for launcher-managed container installations only")
@@ -560,7 +565,10 @@ func (s *Service) requestFile(ctx context.Context, req auth.Requester, version, 
 	if err != nil {
 		return State{}, err
 	}
-	// One at a time: none waiting, none the host is on.
+	// One at a time: no plan, none waiting, none the host is on.
+	if err := s.planInTheWay(""); err != nil {
+		return State{}, err
+	}
 	cur, _ := s.read()
 	if !cur.Final() {
 		return State{}, stateChanged("pending", "Another upgrade request is pending or running: wait for it, or cancel it before the host takes it")
@@ -576,27 +584,51 @@ func (s *Service) requestFile(ctx context.Context, req auth.Requester, version, 
 	if approvalID == "" {
 		return State{}, s.Approvals.StepUpRequired(ctx, req, b)
 	}
-	now := s.now()
-	file := upgraderequest.NewRequest(requestID, version, req.IdentityID, now)
-	last := Last{ID: requestID, From: s.Version, Version: version, RequestedBy: req.IdentityID, RequestedAt: file.RequestedAt, ExpiresAt: file.ExpiresAt}
+	if err := s.fileHost(ctx, hostFiling{version: version, requestID: requestID, requestedBy: req.IdentityID, prev: cur.Request,
+		authorize: func(ctx context.Context, tx *storage.Tx) (jsvalue.Object, error) {
+			approval, err := s.Approvals.ConsumeApproval(ctx, tx, req, approvalID, b)
+			if err != nil {
+				return nil, err
+			}
+			return jsvalue.Object{{Key: "approvalId", Value: approval.ID}, {Key: "passkeyId", Value: approval.PasskeyID}, {Key: "userVerified", Value: approval.UserVerified}}, nil
+		}}); err != nil {
+		return State{}, err
+	}
+	// The plan before this request, over: the tab shows the request.
+	_ = upgraderequest.RemovePlan(s.DataDir)
+	return s.Read(ctx)
+}
+
+// hostFiling is a request to write for the host helper.
+type hostFiling struct {
+	version, requestID, requestedBy string
+	// prev is the record that last.json names now, put back when it fails.
+	prev *Last
+	// authorize checks, in the write that files it, what allows the request,
+	// and returns what its event says of that.
+	authorize func(ctx context.Context, tx *storage.Tx) (jsvalue.Object, error)
+}
+
+// fileHost writes the request f, with its event. The caller holds s.mu.
+func (s *Service) fileHost(ctx context.Context, f hostFiling) error {
+	file := upgraderequest.NewRequest(f.requestID, f.version, f.requestedBy, s.now())
+	last := Last{ID: f.requestID, From: s.Version, Version: f.version, RequestedBy: f.requestedBy, RequestedAt: file.RequestedAt, ExpiresAt: file.ExpiresAt}
 	lastWritten, written := false, false
-	err = s.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+	err := s.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
 		var used int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type = ? AND json_extract(metadata, '$.requestId') = ?`, RequestedEvent, requestID).Scan(&used); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type = ? AND json_extract(metadata, '$.requestId') = ?`, RequestedEvent, f.requestID).Scan(&used); err != nil {
 			return err
 		}
 		if used > 0 {
 			return stateChanged("request-id-used", "This request id was used: start again for a new one")
 		}
-		approval, err := s.Approvals.ConsumeApproval(ctx, tx, req, approvalID, b)
+		authority, err := f.authorize(ctx, tx)
 		if err != nil {
 			return err
 		}
-		actor := req.IdentityID
-		if _, err := audit.Record(ctx, tx, audit.Event{Type: RequestedEvent, Decision: audit.Info, ActorIdentityID: &actor, Metadata: jsvalue.Object{
-			{Key: "from", Value: s.Version}, {Key: "to", Value: version}, {Key: "requestId", Value: requestID}, {Key: "expiresAt", Value: file.ExpiresAt},
-			{Key: "approvalId", Value: approval.ID}, {Key: "passkeyId", Value: approval.PasskeyID}, {Key: "userVerified", Value: approval.UserVerified},
-		}}); err != nil {
+		if _, err := audit.Record(ctx, tx, audit.Event{Type: RequestedEvent, Decision: audit.Info, ActorIdentityID: &f.requestedBy, Metadata: append(jsvalue.Object{
+			{Key: "from", Value: s.Version}, {Key: "to", Value: f.version}, {Key: "requestId", Value: f.requestID}, {Key: "expiresAt", Value: file.ExpiresAt},
+		}, authority...)}); err != nil {
 			return err
 		}
 		// The files last, inside the job: last.json, then the request.
@@ -616,10 +648,9 @@ func (s *Service) requestFile(ctx context.Context, req auth.Requester, version, 
 		return nil
 	})
 	if err != nil {
-		s.takeBack(requestID, cur.Request, lastWritten, written)
-		return State{}, err
+		s.takeBack(f.requestID, f.prev, lastWritten, written)
 	}
-	return s.Read(ctx)
+	return err
 }
 
 // takeBack undoes the files of a request whose job failed: the request
@@ -669,6 +700,12 @@ func (s *Service) Cancel(ctx context.Context, req auth.Requester, requestID stri
 	last, _ := s.readLast()
 	if last == nil || last.ID != requestID {
 		return State{}, domainerr.NotFound("Upgrade request")
+	}
+	// Cancelling a step ends its plan, first, so that no step follows.
+	if p, _ := upgraderequest.ReadPlan(s.DataDir); p != nil && p.Ended == "" && p.Step(func(st upgraderequest.PlanStep) bool { return st.RequestID == requestID }) >= 0 {
+		if err := s.endPlan(ctx, *p, upgraderequest.PlanCancelled, "", "", req.IdentityID); err != nil {
+			return State{}, err
+		}
 	}
 	if last.Ended != "" {
 		st, err := s.Read(ctx)

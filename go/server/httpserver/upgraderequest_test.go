@@ -241,7 +241,8 @@ func TestContainerUpgradeRequestAuthz(t *testing.T) {
 	}
 }
 
-// A plan of several upgrades: listed and served in a managed container only,
+// A plan of several upgrades: listed and served in a managed container, and on
+// a systemd host for its dashboard only,
 // asked for by a person who is an Installation Admin, with a step-up
 // approval, and cancelled by its id.
 func TestUpgradePlanRoutes(t *testing.T) {
@@ -287,5 +288,20 @@ func TestUpgradePlanRoutes(t *testing.T) {
 	}
 	if w := do(s, "POST", path+"/"+id+"/cancel", "", as("valid")); w.Code != 404 {
 		t.Fatalf("cancel of no plan: %d %s", w.Code, w.Body.String())
+	}
+
+	svc.ContainerMode = false
+	if slices.Contains(metaCapabilities(t, s), "installation.upgrade-plan") {
+		t.Fatal("listed on a host that cannot verify a release")
+	}
+	svc.VerifiedSums = func(_ context.Context, v string) (string, error) { return together[0].SumsSHA256, nil }
+	if !slices.Contains(metaCapabilities(t, s), "installation.upgrade-plan") {
+		t.Fatal("installation.upgrade-plan not listed on a host")
+	}
+	if w := do(s, "POST", path, body, as("valid")); w.Code != 403 || !strings.Contains(w.Body.String(), "PERMISSION_DENIED") {
+		t.Fatalf("a CLI credential on a host: %d %s", w.Code, w.Body.String())
+	}
+	if w := do(s, "POST", path, body, as("browser")); w.Code != 403 || !strings.Contains(w.Body.String(), "STEP_UP_REQUIRED") {
+		t.Fatalf("the dashboard on a host: %d %s", w.Code, w.Body.String())
 	}
 }
