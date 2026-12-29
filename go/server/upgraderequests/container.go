@@ -481,6 +481,7 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 			AllowUnsigned:     allowUnsigned,
 			AllowIrreversible: allowIrreversible,
 			AcceptUsedOpID:    acceptUsedOpID,
+			NextRelease:       s.nextRelease(ls, version),
 			Source:            s.ReleaseSource,
 			TUFSource:         s.TUFSource,
 		})

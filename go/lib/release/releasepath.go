@@ -38,9 +38,29 @@ type ReleasePath struct {
 	Steps     []PathStep `json:"steps"`
 }
 
-// Leads reports whether p is the way from installed to newest.
-func (p *ReleasePath) Leads(installed, newest string) bool {
-	return p != nil && p.From == installed && len(p.Steps) > 0 && p.Steps[len(p.Steps)-1].Version == newest
+// Between is the releases to go through after installed, up to and including
+// target; nil when p does not lead from the one to the other. An installation
+// that went a step along the recorded way is still on it.
+func (p *ReleasePath) Between(installed, target string) []PathStep {
+	if p == nil {
+		return nil
+	}
+	from, to := -1, -1
+	if p.From == installed {
+		from = 0
+	}
+	for i, s := range p.Steps {
+		if s.Version == installed {
+			from = i + 1
+		}
+		if s.Version == target {
+			to = i + 1
+		}
+	}
+	if from < 0 || to <= from {
+		return nil
+	}
+	return p.Steps[from:to]
 }
 
 func (p ReleasePath) check() error {

@@ -15,9 +15,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 	"github.com/varlatch/varlatch/go/server/outbound"
@@ -118,8 +120,11 @@ type StageOptions struct {
 	AllowUnsigned     bool
 	AllowIrreversible bool
 	AcceptUsedOpID    string
-	Source            ReleaseSource
-	TUFSource         TUFSource
+	// NextRelease is the release to go to before Version, "" when it is
+	// the next one or that is not known; for the refusal's words only.
+	NextRelease string
+	Source      ReleaseSource
+	TUFSource   TUFSource
 }
 
 // FetchError classifies an early staging failure so callers can surface clear
@@ -304,7 +309,7 @@ func StageRelease(ctx context.Context, o StageOptions) (release.Manifest, error)
 					}
 					return release.Manifest{}, &FetchError{
 						Reason:  "irreversible",
-						Message: irreversibleMessage(irrReason, o.Version, o.RunningVersion, m.Previous),
+						Message: irreversibleMessage(irrReason, o.Version, o.NextRelease),
 					}
 				}
 			}
@@ -523,13 +528,23 @@ func newStagingID() (string, error) {
 }
 
 // irreversibleMessage is the refusal of an irreversible upgrade that was not
-// accepted on the container. One that only skips releases names no
-// acceptance: the next release needs none.
-func irreversibleMessage(reason, version, running string, previous *release.Previous) string {
-	if previous != nil && previous.Version != running {
-		if order, ok := release.CompareVersions(previous.Version, running); ok && order > 0 {
-			return fmt.Sprintf("%s was checked against %s, not %s: upgrade one release at a time (varlatch upgrade --remote goes to the next one)", version, previous.Version, running)
-		}
+// accepted on the container. With a release to go to first, it names that one
+// and no acceptance.
+func irreversibleMessage(reason, version, next string) string {
+	if next != "" {
+		return fmt.Sprintf("%s skips releases, and each release is checked only against the one before it: upgrade to %s first (varlatch upgrade --remote %s)", version, next, next)
 	}
 	return fmt.Sprintf("%s; set VARLATCH_RELEASES_ACCEPT=%s as a Coolify field or Compose variable, then restart the container", reason, version)
+}
+
+// nextRelease is the release to go to before version, from the release
+// check's record; "" when version is the next one, when the record does not
+// lead there, or when the launcher undid that release before.
+func (s *Service) nextRelease(ls *launcherchan.Status, version string) string {
+	p, _ := release.ReadReleasePath(s.DataDir)
+	between := p.Between(s.Version, version)
+	if len(between) < 2 || ls.Record != nil && slices.Contains(ls.Record.Undone, between[0].Version) {
+		return ""
+	}
+	return between[0].Version
 }

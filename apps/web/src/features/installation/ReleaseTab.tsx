@@ -340,7 +340,7 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
         {minLauncher && (
           <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Update the container image" data-testid="release-minimum-launcher">
             <p>
-              Release <span className="font-mono">{latest.version}</span> requires launcher{" "}
+              Release <span className="font-mono">{minLauncher.version}</span> requires launcher{" "}
               <span className="font-mono">{minLauncher.required}</span> or newer (running{" "}
               <span className="font-mono">{minLauncher.running}</span>). Update the image by digest instead of upgrading in place.
             </p>

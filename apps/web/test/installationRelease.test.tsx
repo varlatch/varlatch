@@ -31,7 +31,7 @@ vi.hoisted(() => {
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api }) }));
 
 import { VarlatchApiError } from "@varlatch/sdk";
-import { checkLines, imageByDigest, lastFailure, nextRelease, releaseSummary, rollbackSentence, upgradeGuide } from "../src/features/installation/releaseStatus";
+import { checkLines, imageByDigest, lastFailure, releaseSummary, rollbackSentence, upgradeGuide } from "../src/features/installation/releaseStatus";
 import { ReleaseReport } from "../src/features/installation/ReleaseTab";
 import { useInstallationRelease } from "../src/features/installation/releaseNotice";
 import { InstallationPage } from "../src/features/installation/InstallationPage";
@@ -261,10 +261,22 @@ describe("Release tab", () => {
     expect(one("release-guide-coolify")).not.toContain(DIGEST);
     expect(root!.root.findAll((n) => n.props["data-testid"] === "release-irreversible")).toHaveLength(0);
 
-    // Undone here before: it is not offered, so the jump's own rules stand.
-    expect(nextRelease({ ...container, launcher: { ...launcher, undone: ["0.18.2"] } })).toBeNull();
-    expect(nextRelease({ ...container, launcher: { ...launcher, accept: { version: "0.19.0", valid: true, used: false } } })).toBeNull();
-    expect(nextRelease({ ...container, path: null })).toBeNull();
+    // The next one is irreversible itself: how to accept that one, not the jump.
+    const hard: InstallationRelease = { ...container, path: [{ ...path[0]!, rollbackSafe: false }, path[1]!] };
+    await show(hard);
+    expect(one("release-rollback")).toContain("Going back from it needs a restore too");
+    expect(one("release-guide-remote")).toContain("VARLATCH_RELEASES_ACCEPT=0.18.2");
+    expect(one("release-guide-remote")).toContain("varlatch upgrade --remote 0.18.2");
+    expect(one("release-guide-remote")).not.toContain("--all");
+    await show({ ...hard, launcher: { ...launcher, accept: { version: "0.18.2", valid: true, used: false } } });
+    expect(one("release-guide-remote")).toContain("two passkey approval links");
+    expect(one("release-guide-remote")).not.toContain("VARLATCH_RELEASES_ACCEPT");
+
+    // The next one needs a newer launcher: its own image, not the newest one's.
+    const launcherLine: Line = { ...pass("launcher"), status: "fail", detail: "release 0.18.2 requires launcher 0.18.2 or newer (running 0.18.1)" };
+    await show({ ...container, preflight: [launcherLine], path: [{ ...path[0]!, minimumLauncher: "0.18.2" }, path[1]!] });
+    expect(one("release-minimum-launcher")).toContain("Release 0.18.2 requires launcher 0.18.2");
+    expect(one("release-minimum-launcher")).toContain(nextImage);
   });
 
   it("shows a failed attempt next to the last success", async () => {

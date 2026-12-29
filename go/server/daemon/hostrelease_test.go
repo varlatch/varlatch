@@ -143,7 +143,7 @@ func TestAdminReleaseCheckRecordPath(t *testing.T) {
 	if code, errOut := run("0.51.0", "["+step("0.51.1", "0.51.0")+","+step("0.52.0", "0.51.1")+"]"); code != ExitOK {
 		t.Fatalf("%d %q", code, errOut)
 	}
-	if p, err := release.ReadReleasePath(in.data); err != nil || !p.Leads("0.51.0", "0.52.0") {
+	if p, err := release.ReadReleasePath(in.data); err != nil || len(p.Between("0.51.0", "0.52.0")) != 2 {
 		t.Fatalf("%+v %v", p, err)
 	}
 	if code, errOut := run("0.50.0", "["+step("0.51.1", "0.51.0")+"]"); code != ExitFailure || !strings.Contains(errOut, "nothing was written") {

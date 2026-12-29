@@ -156,6 +156,7 @@ func containerPreflightOf(env *hostEnv, configDir string, version string) func(c
 			in.Check = check
 		}
 		in.Target, in.TargetErr = release.ReadReleaseTarget(env.cfg.DataDir)
+		in.Path, _ = release.ReadReleasePath(env.cfg.DataDir) // unreadable: as if not known
 		return upgradecheck.JudgeTarget(in, targetVersion)
 	}
 }

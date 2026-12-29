@@ -209,7 +209,7 @@ func (c *ReleaseChecker) checkOnce(ctx context.Context) error {
 
 	if cmp, ok := release.CompareVersions(latest, c.Running); ok && cmp > 0 {
 		if err := c.verifyAndRecordTarget(ctx, latest, now); err != nil && c.Log != nil {
-			c.Log.Warn("managed release check could not verify newer target", "version", latest, "error", err)
+			c.Log.Warn("managed release check could not verify the newer release or the ones before it", "version", latest, "error", err)
 		}
 	}
 	return nil

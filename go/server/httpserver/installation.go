@@ -177,7 +177,11 @@ func (o *operations) upgradePreflight(ctx context.Context, check *release.Releas
 	if r.Path != nil {
 		list := make([]any, 0, len(r.Path))
 		for _, step := range r.Path {
-			list = append(list, jsvalue.Object{{Key: "version", Value: step.Version}, {Key: "rollbackSafe", Value: step.Verified.Declaration().KeepsWayBack()}, {Key: "image", Value: step.Verified.Image}})
+			item := jsvalue.Object{{Key: "version", Value: step.Version}, {Key: "rollbackSafe", Value: step.RollbackSafe}, {Key: "image", Value: step.Verified.Image}}
+			if step.Verified.MinimumLauncher != nil {
+				item = append(item, jsvalue.Member{Key: "minimumLauncher", Value: *step.Verified.MinimumLauncher})
+			}
+			list = append(list, item)
 		}
 		path = list
 	}

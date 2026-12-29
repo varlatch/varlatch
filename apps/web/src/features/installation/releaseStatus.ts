@@ -103,16 +103,16 @@ export function deploymentLabel(r: InstallationRelease, reported: Deployment): s
   return "varlatchd runs in a container (the image).";
 }
 
-/** Whether the target's minimumLauncher is newer than the running launcher. */
-export function requiresNewerLauncher(r: InstallationRelease): { required: string; running: string; image?: string | undefined } | null {
-  // Behind by several, the way is the next release, not the newest one's image.
-  if (!isManagedContainer(r) || nextRelease(r)) return null;
-  const minL = r.target?.verified?.minimumLauncher;
+/** Whether the next release's minimumLauncher is newer than the running launcher. */
+export function requiresNewerLauncher(r: InstallationRelease): { version: string; required: string; running: string; image?: string | undefined } | null {
+  if (!isManagedContainer(r)) return null;
+  const next = nextRelease(r);
+  const minL = next ? next.minimumLauncher : r.target?.verified?.minimumLauncher;
   const running = r.launcher?.version;
   if (!minL || !running) return null;
   const launcherFailed = r.preflight?.some((l) => l.id === "launcher" && l.status === "fail" && l.detail.includes("requires launcher"));
   if (!launcherFailed) return null;
-  return { required: minL, running, image: r.target?.verified?.image };
+  return { version: next?.version ?? r.target!.version, required: minL, running, image: next?.image ?? r.target?.verified?.image };
 }
 
 /** Human-readable launcher trust root summary (TUF root version & expiry, or "built-in root"). */
@@ -163,16 +163,9 @@ export function isJump(r: InstallationRelease): boolean {
   return !!t && t.verified.previous?.version !== r.running;
 }
 
-/**
- * The release to upgrade to next when the newest one skips releases; null
- * when the newest is the next, when the ones in between are not known, when
- * the launcher undid that release before, or when the jump was accepted on
- * the container.
- */
+/** The release to upgrade to next when the newest one skips releases, as the server names it; null otherwise. */
 export function nextRelease(r: InstallationRelease): ReleasePathStep | null {
-  const next = r.path && r.path.length > 1 ? r.path[0]! : null;
-  if (!next || !r.latest || launcherAccepts(r, r.latest.version) || r.launcher?.undone.includes(next.version)) return null;
-  return next;
+  return r.path?.[0] ?? null;
 }
 
 /** The rollback-safety sentence the upgrade card shows. */
@@ -183,7 +176,7 @@ export function rollbackSentence(r: InstallationRelease): { tone: "ok" | "warn" 
   if (isJump(r)) {
     const against = t.verified.previous?.version ?? "no earlier release";
     const next = nextRelease(r);
-    return { tone: "warn", text: `Not rollback-safe for ${r.running}: ${t.version} was checked against ${against}. ${next ? `Upgrade to ${next.version} first.` : "Upgrade one release at a time."}` };
+    return { tone: "warn", text: `Not rollback-safe for ${r.running}: ${t.version} was checked against ${against}. ${!next ? "Upgrade one release at a time." : next.rollbackSafe ? `Upgrade to ${next.version} first.` : `Upgrade to ${next.version} first. Going back from it needs a restore too, which loses every change made after it.`}` };
   }
   return { tone: "warn", text: `Not rollback-safe for ${r.running}: going back means restoring the pre-upgrade snapshot, which loses every change made after it.` };
 }
@@ -229,7 +222,7 @@ export function upgradeGuide(r: InstallationRelease, deployment: Deployment): Up
   const version = next?.version ?? latest.version;
   const jump = !next && isJump(r);
   const oneAtATime = next
-    ? `${latest.version} is ${r.path!.length} releases after ${r.running}, and each release is checked only against the one before it. The commands below upgrade to ${next.version}, the next one. After it, this page shows the one after that: ${r.path!.map((s) => s.version).join(", ")}.`
+    ? `${latest.version} is ${r.path!.length} releases after ${r.running}, and each release is checked only against the one before it. The commands below upgrade to ${next.version}, the next one. After it, this page shows the one after that. Still to come: ${r.path!.slice(1).map((s) => s.version).join(", ")}.`
     : jump
     ? `${version} declares itself rollback-safe only for the release before it. Going one release at a time (sudo varlatch upgrade <version> for each release after ${r.running}, oldest first) keeps each step rollback-safe where each release declares it.`
     : null;
@@ -262,16 +255,24 @@ export function upgradeGuide(r: InstallationRelease, deployment: Deployment): Up
   };
   const ready: GuideStep = { title: "Confirm it serves", note: "GET /readyz answers 200." };
   const sections: UpgradeGuide["sections"] = [];
-  if (isManagedContainer(r) && next?.rollbackSafe) {
+  if (isManagedContainer(r) && next) {
+    const accept: GuideStep = {
+      title: `Accept ${version}, which is irreversible: read its release notes, set this in a Coolify field or Compose variable, then restart the container`,
+      lines: [`VARLATCH_RELEASES_ACCEPT=${version}`],
+    };
+    const irreversible: GuideStep = {
+      title: `Request the irreversible upgrade to ${version} from any signed-in machine (prints two passkey approval links: one before backup and one after)`,
+      lines: [`varlatch upgrade --remote ${version}`],
+    };
     sections.push({
       title: "From the CLI (remote)",
       testId: "release-guide-remote",
-      steps: [
+      steps: !next.rollbackSafe ? (launcherAccepts(r, version) ? [irreversible] : [accept, irreversible]) : [
         { title: `Request the upgrade to ${version} from any signed-in machine (prints a passkey approval link)`, lines: [`varlatch upgrade --remote ${version}`] },
         { title: "Or go through all of them, one at a time, with an approval for each", lines: ["varlatch upgrade --remote --all"] },
       ],
     });
-  } else if (isManagedContainer(r) && !next && ((r.rollbackSafe === true && !jump) || launcherAccepts(r, version))) {
+  } else if (isManagedContainer(r) && ((r.rollbackSafe === true && !jump) || launcherAccepts(r, version))) {
     sections.push({
       title: "From the CLI (remote)",
       testId: "release-guide-remote",

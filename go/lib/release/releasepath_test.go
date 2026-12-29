@@ -42,8 +42,16 @@ func TestReleasePathRecord(t *testing.T) {
 	if err != nil || len(got.Steps) != 2 || got.Steps[0].Version != "0.51.1" || got.Steps[1].Version != "0.52.0" || got.Steps[0].Verified.Image != line["0.51.1"].Image {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if !got.Leads("0.51.0", "0.52.0") || got.Leads("0.51.1", "0.52.0") || got.Leads("0.51.0", "0.53.0") || (*ReleasePath)(nil).Leads("0.51.0", "0.52.0") {
-		t.Error("Leads names another way")
+	for _, c := range []struct {
+		from, to string
+		steps    int
+	}{{"0.51.0", "0.52.0", 2}, {"0.51.1", "0.52.0", 1}, {"0.51.0", "0.51.1", 1}, {"0.52.0", "0.52.0", 0}, {"0.51.0", "0.53.0", 0}, {"0.50.0", "0.52.0", 0}, {"0.52.0", "0.51.1", 0}} {
+		if between := got.Between(c.from, c.to); len(between) != c.steps || c.steps > 0 && between[c.steps-1].Version != c.to {
+			t.Errorf("%s to %s: %+v", c.from, c.to, between)
+		}
+	}
+	if (*ReleasePath)(nil).Between("0.51.0", "0.52.0") != nil {
+		t.Error("no record leads somewhere")
 	}
 	if _, err := FindReleasePath(context.Background(), "0.49.0", "0.52.0", verified); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a release that is not there: %v", err)

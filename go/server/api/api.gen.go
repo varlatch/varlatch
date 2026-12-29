@@ -6581,7 +6581,7 @@ type InstallationRelease struct {
 	// OutboundGitHubDenied True when varlatchd's outbound policy refused a GitHub release check or download; offline `--from-dir` upload or deploying a newer image is the guided path.
 	OutboundGitHubDenied *bool `json:"outboundGitHubDenied,omitempty"`
 
-	// Path The releases to go through to the newer release, oldest first and that release last, when it does not follow `running`: the first one is the release to upgrade to next. Null when the newer release is the next one, or when the check could not read the releases in between. The Go server only.
+	// Path The releases to go through to the newer release, oldest first and that release last, when it does not follow `running`: the first one is the release to upgrade to next. Null when the newer release is the next one, when the check could not read the releases in between, when the launcher undid the next one before, or when the operator accepted the jump (VARLATCH_RELEASES_ACCEPT). The Go server only.
 	Path nullable.Nullable[[]ReleasePathStep] `json:"path,omitempty"`
 
 	// Preflight The upgrade's pre-flight checklist for the newer release, in order; null when no newer release is known.
@@ -7694,7 +7694,10 @@ type ReleasePathStep struct {
 	// Image The release's container image, by its tag and index digest.
 	Image string `json:"image"`
 
-	// RollbackSafe Whether the release declares that going back to the one before it needs no restore, and raises no security floor above that one.
+	// MinimumLauncher The oldest container launcher that can upgrade to it, when declared.
+	MinimumLauncher *string `json:"minimumLauncher,omitempty"`
+
+	// RollbackSafe Whether going back from the release to the one before it needs no restore: the first one as this installation judges it, a later one as it declares itself.
 	RollbackSafe bool   `json:"rollbackSafe"`
 	Version      string `json:"version"`
 }

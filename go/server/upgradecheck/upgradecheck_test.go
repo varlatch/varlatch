@@ -531,7 +531,7 @@ func TestTheNextReleaseIsNamed(t *testing.T) {
 		in.Host.Launcher = &Launcher{Mode: "managed", Version: "0.51.0"}
 		return in
 	}
-	remedy := func(in Input) (string, []release.PathStep) {
+	remedy := func(in Input) (string, []Step) {
 		r := Judge(in)
 		l := line(t, r, LineRollbackSafe)
 		if l.Status != Fail || r.All() {
@@ -553,8 +553,49 @@ func TestTheNextReleaseIsNamed(t *testing.T) {
 	}
 	in := managed()
 	in.Path.Steps[0].Verified.RollbackSafe = false
-	if got, _ := remedy(in); strings.Contains(got, "--all") {
+	if got, _ := remedy(in); strings.Contains(got, "--all") || !strings.Contains(got, "set VARLATCH_RELEASES_ACCEPT=0.51.1 ") || strings.Contains(got, "ACCEPT=0.52.0") {
 		t.Errorf("the next one has no way back: %q", got)
+	}
+	in.Host.Launcher.AcceptVersion, in.Host.Launcher.AcceptValid = "0.51.1", true
+	if got, _ := remedy(in); !strings.Contains(got, "0.51.1 accepts it: varlatch upgrade --remote 0.51.1 (two passkey approvals)") {
+		t.Errorf("the next one is accepted: %q", got)
+	}
+	// The next one ends an open rollback window; the newest one does not say.
+	in = managed()
+	in.Host.WindowOpen, in.Path.Steps[0].Verified.EndsRollbackWindow = true, true
+	if got, path := remedy(in); path[0].RollbackSafe || !strings.Contains(got, "VARLATCH_RELEASES_ACCEPT=0.51.1") {
+		t.Errorf("the next one ends the window: %q", got)
+	}
+	// What only the newest one needs is not asked for yet.
+	in = managed()
+	newer := "0.52.0"
+	in.Host.WindowOpen, in.Target.Verified.EndsRollbackWindow, in.Target.Verified.MinimumLauncher = true, true, &newer
+	for _, l := range Judge(in).Lines {
+		if strings.Contains(l.Remedy, "ACCEPT") || strings.Contains(l.Detail, "requires launcher") {
+			t.Errorf("asked for now: %+v", l)
+		}
+	}
+	inTheWay := func(version string) Status {
+		for _, l := range JudgeTarget(in, version) {
+			if l.ID == LineInTheWay {
+				return l.Status
+			}
+		}
+		return ""
+	}
+	if next, newest := inTheWay("0.51.1"), inTheWay("0.52.0"); next != Pass || newest != Fail {
+		t.Errorf("a request for the next one: %s, for the newest: %s", next, newest)
+	}
+	in.Path.Steps[0].Verified.MinimumLauncher = &newer
+	if l := line(t, Judge(in), LineLauncher); !strings.Contains(l.Detail, "release 0.51.1 requires launcher 0.52.0") {
+		t.Errorf("the next one's launcher: %+v", l)
+	}
+	// One step on, the check has not run again: still on the recorded way.
+	in = managed()
+	in.Running = "0.51.0"
+	in.Path = &release.ReleasePath{From: "0.50.0", Steps: append([]release.PathStep{step("0.51.0", "0.50.0", true)}, in.Path.Steps...)}
+	if got, path := remedy(in); !strings.Contains(got, "Upgrade to 0.51.1 first") || strings.Contains(got, "ACCEPT") || len(path) != 2 {
+		t.Errorf("a step along the way: %q, path %v", got, path)
 	}
 	in = managed()
 	in.Host.Launcher.Undone = []string{"0.51.1"}
@@ -562,7 +603,7 @@ func TestTheNextReleaseIsNamed(t *testing.T) {
 		t.Errorf("the next one was undone: %q", got)
 	}
 	in = managed()
-	in.Path.From = "0.50.0" // recorded before the last upgrade
+	in.Path.From = "0.50.0" // another line of releases
 	if got, path := remedy(in); strings.Contains(got, "first") || path != nil {
 		t.Errorf("another installation's way: %q", got)
 	}
