@@ -6,9 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
+
+	"github.com/sigstore/sigstore-go/pkg/root"
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/apiclient"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/jsval"
@@ -25,8 +26,8 @@ var remoteStepOpenTimeout = 2 * time.Minute
 
 // releaseManifest is a release's release.json, verified as an upgrade
 // verifies it.
-func releaseManifest(ctx context.Context, r *Run, version string) (release.Manifest, error) {
-	files, err := selfupdate.FetchAssets(ctx, selfUpdateSource(r), version, []string{release.ManifestAsset}, "nothing was changed")
+func releaseManifest(ctx context.Context, src selfupdate.Source, version string) (release.Manifest, error) {
+	files, err := selfupdate.FetchAssets(ctx, src, version, []string{release.ManifestAsset}, "nothing was changed")
 	if err != nil {
 		return release.Manifest{}, err
 	}
@@ -38,28 +39,74 @@ func releaseManifest(ctx context.Context, r *Run, version string) (release.Manif
 func (r *Run) upgradePath(ctx context.Context, installed, newest string) ([]release.Manifest, error) {
 	ctx, cancel := context.WithTimeout(ctx, upgradePathTimeout)
 	defer cancel()
+	src := selfUpdateSource(r)
+	// Sigstore's trusted root is fetched once for the whole path.
+	var trusted root.TrustedMaterial
+	if fetch := src.Trusted; fetch != nil {
+		src.Trusted = func(ctx context.Context) (root.TrustedMaterial, error) {
+			if trusted == nil {
+				t, err := fetch(ctx)
+				if err != nil {
+					return nil, err
+				}
+				trusted = t
+			}
+			return trusted, nil
+		}
+	}
 	return release.Path(ctx, installed, newest, func(ctx context.Context, version string) (release.Manifest, error) {
-		return releaseManifest(ctx, r, version)
+		return releaseManifest(ctx, src, version)
 	})
+}
+
+// remoteCommand is `varlatch upgrade --remote` with args, for the same
+// server and with the same choices as opts, to show.
+func remoteCommand(opts remoteUpgradeOptions, args ...string) string {
+	words := append([]string{"varlatch", "upgrade", "--remote"}, args...)
+	if opts.WithoutOffsiteBackup {
+		words = append(words, "--without-offsite-backup")
+	}
+	if opts.Server != "" {
+		words = append(words, "--server", opts.Server)
+	}
+	for i, w := range words {
+		words[i] = shellWord(w)
+	}
+	return Printable(strings.Join(words, " "))
+}
+
+// orAll is ", or <--all> to go through them one at a time" where --all
+// would go through path: not in an assisted run, and not when its first
+// release has no way back.
+func (r *Run) orAll(opts remoteUpgradeOptions, path []release.Manifest) string {
+	if r.Assisted.On || !path[0].KeepsWayBack() {
+		return ""
+	}
+	return ", or " + remoteCommand(opts, "--all") + " to go through them one at a time"
 }
 
 // nextRemoteRelease is the release `upgrade --remote` without a version goes
 // to: the next one after the running release, as a jump that skips releases
-// is refused. It is the newest when the server verified that one as the
-// next, when the operator accepted that jump (VARLATCH_RELEASES_ACCEPT), or
-// when the path cannot be read from here: the server then judges it.
-func (r *Run) nextRemoteRelease(ctx context.Context, rel any, running, newest string) (next string, behind int) {
+// is refused, with the path to the newest when that is further. It is the
+// newest when the server verified that one as the next, when the operator
+// accepted that jump (VARLATCH_RELEASES_ACCEPT), or, with a warning, when
+// the path cannot be read from here: the server then judges it.
+func (r *Run) nextRemoteRelease(ctx context.Context, rel any, running, newest string) (next string, path []release.Manifest) {
 	if nestedStrField(rel, "target", "version") == newest && nestedStrField(rel, "target", "verified", "previous", "version") == running {
-		return newest, 1
+		return newest, nil
 	}
 	if remoteAccepts(rel, newest) {
-		return newest, 1
+		return newest, nil
 	}
 	path, err := r.upgradePath(ctx, running, newest)
-	if err != nil || len(path) == 0 {
-		return newest, 1
+	if err != nil {
+		_ = r.warn("Could not read which releases lie between " + Printable(running) + " and " + Printable(newest) + " (" + err.Error() + "): asking for " + Printable(newest) + ".")
+		return newest, nil
 	}
-	return path[0].Version, len(path)
+	if len(path) == 0 {
+		return newest, nil
+	}
+	return path[0].Version, path
 }
 
 // remoteAccepts is whether the operator accepted an irreversible upgrade to
@@ -71,21 +118,51 @@ func remoteAccepts(rel any, version string) bool {
 }
 
 // jumpRefusal is err, the server's refusal of an upgrade from running to
-// target, naming the next release when target skips some.
-func (r *Run) jumpRefusal(ctx context.Context, err error, running, target string) error {
+// target, naming the next release when target skips some. The server's own
+// reason stays, except where skipping releases is all that is wrong: what it
+// then suggests (VARLATCH_RELEASES_ACCEPT) is not for an installation that
+// is only behind.
+func (r *Run) jumpRefusal(ctx context.Context, err error, rel any, running, target string, opts remoteUpgradeOptions) error {
 	var e *apiclient.APIError
 	if !errors.As(err, &e) || !e.CodeIs("STATE_CHANGED") {
 		return err
 	}
-	if reason := strField(e.Details, "reason"); reason != "not-offered" && reason != "irreversible" {
+	reason := strField(e.Details, "reason")
+	if reason != "not-offered" && reason != "irreversible" {
 		return err
 	}
 	path, perr := r.upgradePath(ctx, running, target)
 	if perr != nil || len(path) < 2 {
 		return err
 	}
-	return Fail(fmt.Sprintf("varlatch upgrade --remote: %s is %d releases after %s, and each release is checked only against the one before it. Next is %s: run varlatch upgrade --remote %s, or varlatch upgrade --remote --all to go through them one at a time. Nothing was changed.",
-		target, len(path), running, path[0].Version, path[0].Version), ExitFailure)
+	next := path[0].Version
+	skips := fmt.Sprintf("%s is %d releases after %s, and each release is checked only against the one before it. Next is %s: run %s%s.",
+		target, len(path), running, next, remoteCommand(opts, next), r.orAll(opts, path))
+	if reason == "irreversible" || onlyRollbackLineFails(rel) {
+		return Fail("varlatch upgrade --remote: "+skips+" Nothing was changed.", ExitFailure)
+	}
+	return Fail("varlatch upgrade --remote: "+e.Message+"\nAlso, "+skips+" Nothing was changed.", ExitFailure)
+}
+
+// onlyRollbackLineFails is whether the rollback-safe line is all that the
+// server's pre-flight has against the upgrade, the release check aside.
+func onlyRollbackLineFails(rel any) bool {
+	lines, _ := jsval.Get(rel, "preflight")
+	list, _ := lines.([]any)
+	fails := false
+	for _, l := range list {
+		if strField(l, "status") == "pass" {
+			continue
+		}
+		switch strField(l, "id") {
+		case "rollback-safe":
+			fails = true
+		case "release-check":
+		default:
+			return false
+		}
+	}
+	return fails
 }
 
 // upgradeRemoteAll is `upgrade --remote --all`: every release from the
@@ -101,7 +178,6 @@ func (r *Run) upgradeRemoteAll(opts remoteUpgradeOptions) error {
 	if err != nil {
 		return err
 	}
-	opts.Server = server
 	api, err := r.connectClient(server)
 	if err != nil {
 		return err
@@ -120,16 +196,20 @@ func (r *Run) upgradeRemoteAll(opts remoteUpgradeOptions) error {
 	}
 	path, err := r.upgradePath(ctx, running, newest)
 	if err != nil {
-		return Fail(cmd+": the releases between "+running+" and "+newest+" could not be read: "+err.Error()+". Name one instead: varlatch upgrade --remote <version>. Nothing was changed.", ExitFailure)
+		return Fail(cmd+": the releases between "+running+" and "+newest+" could not be read: "+err.Error()+". Name the next one instead, as varlatch upgrade --remote <version>. Nothing was changed.", ExitFailure)
 	}
-	steps := path
-	if i := slices.IndexFunc(path, func(m release.Manifest) bool { return !m.KeepsWayBack() }); i >= 0 {
+	steps, stop := path, ""
+	launcher := nestedStrField(rel, "launcher", "version")
+	for i, m := range path {
+		if !m.KeepsWayBack() {
+			stop = m.Version + " needs its own decision: after it, going back means restoring a backup. Read its release notes, set VARLATCH_RELEASES_ACCEPT=" + m.Version + " on the container, then run " + remoteCommand(opts, m.Version) + "."
+		} else if launcherTooOld(launcher, m) {
+			stop = m.Version + " needs launcher " + *m.MinimumLauncher + " or newer, and this container has " + Printable(launcher) + ": update the container image for it."
+		} else {
+			continue
+		}
 		steps = path[:i]
-	}
-	stop := ""
-	if len(steps) < len(path) {
-		v := path[len(steps)].Version
-		stop = v + " needs its own decision: after it, going back means restoring a backup. Read its release notes, then run varlatch upgrade --remote " + v + "."
+		break
 	}
 	if len(steps) == 0 {
 		return Fail(cmd+": "+stop+" Nothing was changed.", ExitFailure)
@@ -171,6 +251,15 @@ func (r *Run) upgradeRemoteAll(opts remoteUpgradeOptions) error {
 		}
 	}
 	return nil
+}
+
+// launcherTooOld is whether m needs a newer launcher than the container's.
+func launcherTooOld(launcher string, m release.Manifest) bool {
+	if m.MinimumLauncher == nil || launcher == "" {
+		return false
+	}
+	order, ok := release.CompareVersions(launcher, *m.MinimumLauncher)
+	return !ok || order < 0
 }
 
 // waitRemoteRunning waits until the server answers as version.

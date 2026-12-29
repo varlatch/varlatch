@@ -235,10 +235,14 @@ func (r *Run) upgradeRemote(opts remoteUpgradeOptions) error {
 						return r.println("varlatchd " + runningVersion + " is up to date.")
 					}
 				}
-				next, behind := r.nextRemoteRelease(ctx, rel, runningVersion, latest)
+				next, path := r.nextRemoteRelease(ctx, rel, runningVersion, latest)
 				targetVersion = next
-				if behind > 1 && !opts.JSON {
-					_ = r.println(fmt.Sprintf("%s is %d releases after %s, and releases go one at a time: upgrading to %s next. To go on to %s, run this again after it, or use --all.", latest, behind, runningVersion, next, latest))
+				if len(path) > 1 && !opts.JSON {
+					_ = r.println(fmt.Sprintf("%s is %d releases after %s, and releases go one at a time: upgrading to %s next. To go on to %s, run this again after it%s.", latest, len(path), runningVersion, next, latest, r.orAll(opts, path)))
+				}
+				// The rerun after an approval asks for what was approved.
+				if r.Assisted.On {
+					r.argv = append(append([]string(nil), r.argv...), next)
 				}
 			} else if runningVersion != "" && targetVersion == runningVersion {
 				if opts.JSON {
@@ -292,7 +296,7 @@ func (r *Run) upgradeRemote(opts remoteUpgradeOptions) error {
 				}
 			}
 			if kind == upgraderequest.KindUpgrade && !remoteAccepts(rel, targetVersion) {
-				return r.jumpRefusal(ctx, err, runningVersion, targetVersion)
+				return r.jumpRefusal(ctx, err, rel, runningVersion, targetVersion, opts)
 			}
 			return err
 		}

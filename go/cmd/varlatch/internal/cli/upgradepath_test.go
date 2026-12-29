@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +24,12 @@ import (
 // rollback-safe.
 func publishLine(t *testing.T, unsafe ...string) *fakerelease.Server {
 	t.Helper()
+	return publishLineFor(t, nil, unsafe...)
+}
+
+// publishLineFor is publishLine with the versions that need a newer launcher.
+func publishLineFor(t *testing.T, launcher map[string]string, unsafe ...string) *fakerelease.Server {
+	t.Helper()
 	srv := fakerelease.New()
 	t.Cleanup(srv.Close)
 	previous, schema := release.Previous{Version: "0.59.0", SchemaVersion: 18}, int64(18)
@@ -32,8 +39,13 @@ func publishLine(t *testing.T, unsafe ...string) *fakerelease.Server {
 			schema++
 		}
 		before := previous
+		var needs *string
+		if l := launcher[v]; l != "" {
+			needs = &l
+		}
 		m, err := release.NewManifestV3(v, release.Declaration{
-			SchemaVersion: schema, CompatibleFrom: schema, RollbackSafe: safe, EndsRollbackWindow: true, Previous: &before,
+			MinimumLauncher: needs,
+			SchemaVersion:   schema, CompatibleFrom: schema, RollbackSafe: safe, EndsRollbackWindow: true, Previous: &before,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -67,6 +79,8 @@ type lineServer struct {
 	refuse   map[string]string // version -> details.reason
 	outcome  map[string]string // version -> the request's final state
 	lag      int               // release reads answered as before after an upgrade
+	stepUp   bool              // ask for an approval
+	failing  []string          // the pre-flight lines that fail
 	pending  string
 	asked    []string
 	requests []string
@@ -93,14 +107,32 @@ func newLineServer(t *testing.T, running string) *lineServer {
 			if s.accept != "" {
 				launcher["accept"] = map[string]any{"version": s.accept, "valid": true, "used": false}
 			}
+			preflight := []any{map[string]any{"id": "disk", "status": "pass"}, map[string]any{"id": "release-check", "status": "warn"}}
+			for _, id := range s.failing {
+				preflight = append(preflight, map[string]any{"id": id, "status": "fail"})
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"deployment": "image", "launcherMode": "managed", "running": s.running,
-				"latest": map[string]any{"version": s.latest}, "launcher": launcher,
+				"latest": map[string]any{"version": s.latest}, "launcher": launcher, "preflight": preflight,
 			})
 		case r.Method == "POST" && r.URL.Path == "/v1/installation/upgrade-request":
 			var body struct{ Version, RequestID string }
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			s.asked, s.requests = append(s.asked, body.Version), append(s.requests, body.RequestID)
+			if s.stepUp {
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{
+					"code": "STEP_UP_REQUIRED", "message": "Passkey approval required", "details": map[string]any{"approval": map[string]any{
+						"id": "apr_step1", "state": "pending", "url": s.URL + "/approve/apr_step1", "interval": 5,
+						"expiresAt": time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339),
+						"summary":   map[string]any{"title": "Upgrade Varlatch to " + body.Version, "changes": []any{}},
+					}},
+				}})
+				return
+			}
+			if s.pending != "" {
+				t.Errorf("asked for %s before %s was open", body.Version, s.pending)
+			}
 			if reason := s.refuse[body.Version]; reason != "" {
 				w.WriteHeader(http.StatusConflict)
 				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{
@@ -181,7 +213,7 @@ func TestUpgradeRemoteGoesToTheNextRelease(t *testing.T) {
 	})
 	t.Run("releases not readable from here", func(t *testing.T) {
 		s := newLineServer(t, "0.60.0")
-		if code, out, errs := s.upgrade(t); code != ExitOK {
+		if code, out, errs := s.upgrade(t); code != ExitOK || !strings.Contains(errs, "asking for 0.63.0") {
 			t.Fatalf("%d %q %q", code, out, errs)
 		}
 		s.wantAsked(t, "0.63.0")
@@ -203,11 +235,17 @@ func TestUpgradeRemoteRefusedJumpNamesTheNext(t *testing.T) {
 	publishLine(t)
 	for _, reason := range []string{"not-offered", "irreversible"} {
 		s := newLineServer(t, "0.60.0")
-		s.refuse["0.63.0"] = reason
+		s.refuse["0.63.0"], s.failing = reason, []string{"rollback-safe"}
 		code, _, errs := s.upgrade(t, "0.63.0")
-		if code != ExitFailure || !strings.Contains(errs, "0.63.0 is 3 releases after 0.60.0") || !strings.Contains(errs, "varlatch upgrade --remote 0.61.0") || !strings.Contains(errs, "--all") {
+		if code != ExitFailure || !strings.Contains(errs, "0.63.0 is 3 releases after 0.60.0") || !strings.Contains(errs, "varlatch upgrade --remote 0.61.0 --server "+s.URL) || !strings.Contains(errs, "--all") || strings.Contains(errs, "the server's own refusal") {
 			t.Errorf("%s: %d %q", reason, code, errs)
 		}
+	}
+	// Something else is wrong too: the server's reason comes first.
+	s := newLineServer(t, "0.60.0")
+	s.refuse["0.63.0"], s.failing = "not-offered", []string{"disk", "rollback-safe"}
+	if code, _, errs := s.upgrade(t, "0.63.0"); code != ExitFailure || !strings.Contains(errs, "the server's own refusal") || !strings.Contains(errs, "Next is 0.61.0") {
+		t.Errorf("another line fails: %d %q", code, errs)
 	}
 	for name, c := range map[string]struct{ target, reason, accept string }{
 		"another reason":   {"0.63.0", "pending", ""},
@@ -257,6 +295,27 @@ func TestUpgradeRemoteAll(t *testing.T) {
 		}
 		s.wantAsked(t)
 	})
+	t.Run("ends before a release the launcher is too old for", func(t *testing.T) {
+		publishLineFor(t, map[string]string{"0.62.0": "0.61.0"})
+		s := newLineServer(t, "0.60.0")
+		code, out, errs := s.upgrade(t, "--all")
+		if code != ExitOK || !strings.Contains(out, "It ends at 0.61.0. 0.62.0 needs launcher 0.61.0 or newer") {
+			t.Fatalf("%d %q %q", code, out, errs)
+		}
+		s.wantAsked(t, "0.61.0")
+	})
+	t.Run("stops when a release does not open", func(t *testing.T) {
+		publishLine(t)
+		orig := remoteStepOpenTimeout
+		remoteStepOpenTimeout = 100 * time.Millisecond
+		defer func() { remoteStepOpenTimeout = orig }()
+		s := newLineServer(t, "0.60.0")
+		s.lag = 1 << 30
+		if code, out, errs := s.upgrade(t, "--all"); code != ExitTempfail || !strings.Contains(errs, "0.61.0 does not answer yet") {
+			t.Fatalf("%d %q %q", code, out, errs)
+		}
+		s.wantAsked(t, "0.61.0")
+	})
 	t.Run("stops at a step undone", func(t *testing.T) {
 		publishLine(t)
 		s := newLineServer(t, "0.60.0")
@@ -286,10 +345,23 @@ func TestUpgradeRemoteAll(t *testing.T) {
 		for _, args := range [][]string{
 			{"--all"}, {"--remote", "--all", "0.61.0"}, {"--remote", "--all", "--rollback"}, {"--remote", "--all", "--json"},
 			{"--remote", "--all", "--from-dir", "/tmp/rel"}, {"--remote", "--all", "--request-id", "upr_aaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			{"--remote", "--all", "--approval", "apr_test123"},
 		} {
 			if code, _, errs := runUpgrade(t, nil, args...); code != ExitUsage || !strings.Contains(errs, "--all goes with --remote") {
 				t.Errorf("%v: %d %q", args, code, errs)
 			}
 		}
 	})
+}
+
+// An assisted run stops for the approval with a command that names the
+// release it chose, and is not told to use --all, which it cannot.
+func TestUpgradeRemoteAssistedRerunNamesTheRelease(t *testing.T) {
+	publishLine(t)
+	s := newLineServer(t, "0.60.0")
+	s.stepUp = true
+	code, out, errs := runUpgrade(t, MapEnv{"VARLATCH_TOKEN": "test-bearer-token", "VARLATCH_ASSISTED": "1"}, "--remote", "--server", s.URL)
+	if code != ExitTempfail || !regexp.MustCompile(`--approval apr_step1 .*--request-id upr_[a-z2-7]{26} 0\.61\.0`).MatchString(errs) || strings.Contains(out+errs, "--all") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
 }

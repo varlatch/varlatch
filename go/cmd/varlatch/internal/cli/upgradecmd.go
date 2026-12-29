@@ -110,8 +110,8 @@ func (r *Run) upgrade() error {
 		return UsageErrorWithUsage("varlatch upgrade: --without-offsite-backup goes with --remote (a host upgrade always backs up off the host)", "\n"+upgradeUsage)
 	}
 	all := parsed.Has("--all")
-	if all && (!remote || parsed.Has("--rollback") || parsed.Has("--json") || hasFromDir || hasReqID || len(parsed.Positionals) > 0) {
-		return UsageErrorWithUsage("varlatch upgrade: --all goes with --remote, and takes no version, --rollback, --from-dir, --request-id or --json", "\n"+upgradeUsage)
+	if all && (!remote || parsed.Has("--rollback") || parsed.Has("--json") || hasFromDir || hasReqID || r.Approval != "" || len(parsed.Positionals) > 0) {
+		return UsageErrorWithUsage("varlatch upgrade: --all goes with --remote, and takes no version, --rollback, --from-dir, --request-id, --approval or --json", "\n"+upgradeUsage)
 	}
 	if remote {
 		if parsed.Has("--yes") && !withoutOffsite {
