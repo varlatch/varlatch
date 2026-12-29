@@ -1147,6 +1147,42 @@ describe("several releases with one approval", () => {
     expect(all("web-upgrade-choice")).toHaveLength(0);
   });
 
+  it("does not say too late while the step can still be cancelled, and shows a step undone after a cancel", async () => {
+    const st = step(0, { state: "backing-up", launcherPhase: "verified" });
+    fake.api = { getUpgradeRequest: async () => ({ ...st, plan: ended({ ended: "cancelled" }) }) };
+    await showTab(behind());
+    expect(one("web-upgrade-plan-outcome")).toContain("Cancelling the step to 0.52.0");
+    expect(one("web-upgrade-plan-outcome")).not.toContain("too late");
+    await act(async () => root?.unmount());
+    fake.api = { getUpgradeRequest: async () => ({ ...step(0, { state: "undone", reasonDetail: "readyz did not answer" }), plan: ended({ ended: "cancelled" }) }) };
+    await showTab(behind());
+    expect(one("web-upgrade-outcome")).toContain("undid the upgrade to 0.52.0");
+    expect(one("web-upgrade-plan-outcome")).toContain("Cancelled. 0 of 3");
+  });
+
+  it("says when the step's record cannot be read, not that it downloads", async () => {
+    fake.api = { getUpgradeRequest: async () => ({ ...none, state: "restarting", launcherPhase: "stopping", unreadable: ["last.json"], plan: plan() }) };
+    await showTab(behind());
+    expect(all("web-upgrade-unreadable")).toHaveLength(1);
+    expect(one("web-upgrade-plan-progress")).not.toContain("Checking and downloading");
+  });
+
+  it("says what the release after them needs", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    const after = async (r: InstallationRelease) => {
+      await act(async () => root?.unmount());
+      await showTab(r);
+      await click("web-upgrade-together");
+      return one("web-upgrade-plan-after");
+    };
+    const two = VERSIONS.slice(0, 2);
+    const needs = path().map((s, i) => (i === 2 ? { ...s, minimumLauncher: "0.54.0" } : s));
+    expect(await after(behind({ path: needs, together: two }))).toContain("It needs launcher 0.54.0 or newer; this container has 0.51.0");
+    const r = behind({ together: two });
+    expect(await after({ ...r, launcher: { ...r.launcher!, undone: ["0.54.0"] } })).toContain("undone here before");
+    expect(await after(r)).toContain("with an approval of its own");
+  });
+
   it("says how it ended, and offers what is left", async () => {
     const show = async (p: Partial<Plan>, st: UpgradeRequestState, r = behind()) => {
       await act(async () => root?.unmount());

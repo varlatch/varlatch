@@ -192,6 +192,17 @@ export function rollbackSentence(r: InstallationRelease): { tone: "ok" | "warn" 
   return { tone: "warn", text: `Not rollback-safe for ${r.running}: going back means restoring the pre-upgrade snapshot, which loses every change made after it.` };
 }
 
+/** What `after`, the release after those one approval covers, needs. */
+export function afterTogether(r: InstallationRelease, after: ReleasePathStep): string {
+  const comes = `${after.version} comes after it`;
+  if (!after.rollbackSafe) return `${comes} and needs its own decision: going back from it means restoring a backup.`;
+  if (r.launcher?.undone.includes(after.version)) return `${comes}, but an upgrade to it was undone here before: wait for a newer release, or clear that entry first.`;
+  if (after.minimumLauncher && after.minimumLauncher !== r.launcher?.version) {
+    return `${comes}. It needs launcher ${after.minimumLauncher} or newer; this container has ${r.launcher?.version ?? "an unknown one"}. Update the container image if it is older.`;
+  }
+  return `${comes}, with an approval of its own.`;
+}
+
 /** The digest part of the verified image reference, sha256:... */
 export function imageDigest(image: string): string {
   const at = image.lastIndexOf("@");

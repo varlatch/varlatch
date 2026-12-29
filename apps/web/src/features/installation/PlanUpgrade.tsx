@@ -2,13 +2,14 @@
 import React, { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Circle, Fingerprint, Loader2, TriangleAlert, XCircle } from "lucide-react";
-import type { ReleasePathStep, UpgradePlan, UpgradePreflightLine, UpgradeRequestState } from "@varlatch/protocol";
+import type { InstallationRelease, UpgradePlan, UpgradePreflightLine, UpgradeRequestState } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { Button, Callout, Segmented, cn } from "../../components/ui";
 import { Dialog } from "../../components/Dialog";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage } from "../security-controls/approval";
 import { isOver, isPlanStep, newPlanId, offsiteConfirmed, planOutcome } from "./webUpgradeStatus";
+import { afterTogether } from "./releaseStatus";
 import { OffsiteConfirm, UpgradeButton, UpgradeProgress } from "./WebUpgrade";
 
 type Mode = "together" | "one";
@@ -20,19 +21,19 @@ type Mode = "together" | "one";
  */
 export function UpgradeChoice({
   versions,
-  path,
-  running,
+  release,
   version,
   offsite,
 }: {
   versions: string[];
-  path: ReleasePathStep[];
-  running: string;
+  release: InstallationRelease;
   /** The next release, for one by one. */
   version: string;
   offsite: UpgradePreflightLine | null;
 }) {
   const [chosen, setChosen] = useState<Mode | null>(null);
+  const { running } = release;
+  const path = release.path ?? [];
   const mode = chosen ?? (versions.length === path.length ? "together" : "one");
   const after = path[versions.length];
   return (
@@ -51,8 +52,7 @@ export function UpgradeChoice({
           <PlanButton versions={versions} running={running} offsite={offsite} />
           {after && (
             <p className="text-muted" data-testid="web-upgrade-plan-after">
-              This gets to {versions[versions.length - 1]}. {after.version} comes after it
-              {after.rollbackSafe ? ", with an approval of its own." : " and needs its own decision: going back from it means restoring a backup."}
+              This gets to {versions[versions.length - 1]}. {afterTogether(release, after)}
             </p>
           )}
         </>
@@ -126,7 +126,7 @@ function PlanButton({ versions, running, offsite }: { versions: string[]; runnin
               Each step is verified and backed up{offsite ? " on this server" : ""}. If its health checks fail, the release before it serves again, and no step follows.
             </li>
             <li>Afterwards you can go back to {versions[n - 2]} without a restore. Going back further means restoring a backup, which loses every change made after it.</li>
-            <li>The approval is valid for 2 hours. You can cancel until the last step stops Varlatch.</li>
+            <li>The approval is valid for 2 hours: a step that has not started by then does not run. You can cancel until the last step stops Varlatch.</li>
           </ul>
         </div>
         {offsite && <OffsiteConfirm offsite={offsite} typed={typed} onTyped={setTyped} disabled={ask.isPending} />}
@@ -157,7 +157,8 @@ export function PlanProgress({ plan, state, running }: { plan: UpgradePlan; stat
   // The step under way, or the one the plan stopped at.
   const at = plan.steps.findIndex((s) => s.requestId === state.request?.id);
   const underway = isPlanStep(plan, state) && !isOver(state.state);
-  const showStep = underway || (plan.ended === "stopped" && at === plan.reached);
+  const wentWrong = plan.ended === "stopped" || ["undone", "failed", "interrupted"].includes(state.state);
+  const showStep = underway || (!active && wentWrong && at >= 0 && at === plan.reached);
   return (
     <div className="space-y-3 rounded-lg border border-bd px-4 py-3" data-testid="web-upgrade-plan-progress" data-ended={plan.ended ?? ""}>
       <p className="font-medium">
@@ -180,7 +181,7 @@ export function PlanProgress({ plan, state, running }: { plan: UpgradePlan; stat
                 <Circle size={15} aria-hidden="true" />
               )}
               <span className="font-mono">{step.version}</span>
-              {current && !underway && <span className="text-muted">Checking and downloading</span>}
+              {current && !underway && isOver(state.state) && <span className="text-muted">Checking and downloading</span>}
               <span className="sr-only">{done ? "(done)" : failed ? "(not done)" : ""}</span>
             </li>
           );

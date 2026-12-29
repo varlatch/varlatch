@@ -100,6 +100,12 @@ export function planOutcome(plan: UpgradePlan, st: UpgradeRequestState, running:
     case "done":
       return { tone: "ok", text: `Upgraded to ${last} in ${n} steps. You can go back to ${plan.steps[n - 2]!.version} without a restore.` };
     case "cancelled":
+      if (isPlanStep(plan, st) && canCancelRequest(st, true)) {
+        return {
+          tone: "neutral",
+          text: `Cancelling the step to ${st.request!.version}. If Varlatch is already stopping for it, it finishes or undoes automatically. No step follows.`,
+        };
+      }
       return isPlanStep(plan, st) && !isOver(st.state)
         ? { tone: "warn", text: `Cancelled. It was too late to stop the step to ${st.request!.version}: it finishes or undoes automatically, and no step follows.` }
         : { tone: "neutral", text: `Cancelled. ${done}` };

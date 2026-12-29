@@ -111,6 +111,10 @@ func (r *Run) afterPlan(rel any, n int, opts remoteUpgradeOptions) string {
 			return version + " needs launcher " + m + " or newer, and this container has " + launcher + ": update the container image for it."
 		}
 	}
+	launcher, _ := jsval.Get(rel, "launcher")
+	if slices.Contains(releaseList(launcher, "undone"), version) {
+		return "An upgrade to " + version + " was undone here before: read why, then wait for a newer release or run launcher clear-undone " + version + " in the container."
+	}
 	return "To go on to " + version + ", run this again after it."
 }
 
@@ -143,7 +147,8 @@ func (r *Run) waitRemotePlan(poller *apiclient.Client, id string, versions []str
 				return Fail(cmd+": the server no longer has this upgrade (another one, or a restore, replaced it). See the Release tab.", ExitFailure)
 			}
 			reached := numField(plan, "reached")
-			if ended := strField(plan, "ended"); ended != "" {
+			ended := strField(plan, "ended")
+			if ended != "" && !planStepRunning(plan, st) {
 				return r.finishRemotePlan(plan, ended, reached, versions)
 			}
 			if reached > step && reached < len(versions) {
@@ -166,9 +171,22 @@ func (r *Run) waitRemotePlan(poller *apiclient.Client, id string, versions []str
 	}
 }
 
+// planStepRunning is whether a step of plan is under way: it can go on after
+// the plan ended, when it was too late to cancel it.
+func planStepRunning(plan, st any) bool {
+	state := strField(st, "state")
+	if state == "none" || isTerminalUpgradeState(state) {
+		return false
+	}
+	id := nestedStrField(st, "request", "id")
+	got, _ := jsval.Get(plan, "steps")
+	steps, _ := got.([]any)
+	return id != "" && slices.ContainsFunc(steps, func(s any) bool { return strField(s, "requestId") == id })
+}
+
 func (r *Run) finishRemotePlan(plan any, ended string, reached int, versions []string) error {
 	n := len(versions)
-	if ended == upgraderequest.PlanDone {
+	if ended == upgraderequest.PlanDone || reached == n {
 		return r.println(fmt.Sprintf("Upgrade to %s complete, in %d steps.", versions[n-1], n))
 	}
 	why := strField(plan, "detail")

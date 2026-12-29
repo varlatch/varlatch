@@ -95,11 +95,12 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
   const unknown = again && credentialError ? <ReadCredentialUnknown message={credentialError} /> : null;
   const versions = planning ? planVersions(release) : null;
   const choice =
-    offerable && versions ? <UpgradeChoice versions={versions} path={release.path ?? []} running={release.running} version={offerable} offsite={offsite} /> : null;
+    offerable && versions ? <UpgradeChoice versions={versions} release={release} version={offerable} offsite={offsite} /> : null;
   if (st.plan && (!st.plan.ended || Date.now() - Date.parse(st.plan.endedAt!) < SHOW_ENDED_MS)) {
     return (
       <>
         <PlanProgress plan={st.plan} state={st} running={release.running} />
+        {st.unreadable?.includes("last.json") && !isOver(st.state) && <UnreadableRequest state={st} />}
         {st.plan.ended &&
           isOver(st.state) &&
           (choice ?? (offerable ? <UpgradeButton version={offerable} running={release.running} managed={managed} irreversible={irreversible} offsite={offsite} /> : null))}

@@ -21,11 +21,12 @@ import (
 // stays at the last one.
 type planServer struct {
 	*httptest.Server
-	mu    sync.Mutex
-	path  []any
-	polls []func(plan map[string]any) (state map[string]any, status int)
-	asked []map[string]any
-	reads int
+	mu     sync.Mutex
+	path   []any
+	undone []string
+	polls  []func(plan map[string]any) (state map[string]any, status int)
+	asked  []map[string]any
+	reads  int
 }
 
 func newPlanServer(t *testing.T, together []string, polls ...func(map[string]any) (map[string]any, int)) *planServer {
@@ -43,13 +44,14 @@ func newPlanServer(t *testing.T, together []string, polls ...func(map[string]any
 			if len(s.asked) > 0 {
 				id, _ = s.asked[len(s.asked)-1]["planId"].(string)
 			}
-			return map[string]any{"id": id, "reached": 0, "ended": nil, "reason": nil, "detail": nil}
+			return map[string]any{"id": id, "reached": 0, "ended": nil, "reason": nil, "detail": nil,
+				"steps": []any{map[string]any{"version": "0.61.0", "requestId": "upr_x"}}}
 		}
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/v1/installation/release":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"deployment": "image", "launcherMode": "managed", "running": "0.60.0", "latest": map[string]any{"version": "0.63.0"},
-				"launcher": map[string]any{"mode": "managed", "version": "0.59.0"}, "path": s.path, "together": together,
+				"launcher": map[string]any{"mode": "managed", "version": "0.59.0", "undone": s.undone}, "path": s.path, "together": together,
 				"preflight": []any{map[string]any{"id": "backup", "status": "warn", "detail": "No destination is configured. More."}},
 			})
 		case r.Method == "POST" && r.URL.Path == "/v1/installation/upgrade-plan":
@@ -177,6 +179,15 @@ func TestUpgradeRemotePlanSaysWhatComesAfter(t *testing.T) {
 	}
 }
 
+func TestUpgradeRemotePlanSaysTheNextWasUndone(t *testing.T) {
+	s := newPlanServer(t, threeReleases[:2], endedAt(2, "done", "", ""))
+	s.undone = []string{"0.63.0"}
+	s.path = []any{map[string]any{}, map[string]any{}, map[string]any{"version": "0.63.0", "rollbackSafe": true}}
+	if code, out, errs := s.all(t); code != ExitOK || !strings.Contains(out, "An upgrade to 0.63.0 was undone here before") {
+		t.Errorf("%d %q %q", code, out, errs)
+	}
+}
+
 // Going without an off-site copy is confirmed once, for every step.
 func TestUpgradeRemotePlanWithoutOffsite(t *testing.T) {
 	s := newPlanServer(t, threeReleases, endedAt(3, "done", "", ""))
@@ -201,5 +212,23 @@ func TestUpgradeRemotePlanInterrupted(t *testing.T) {
 	})
 	if code, _, errs := s.all(t); code != ExitInterrupted || !strings.Contains(errs, "The upgrade goes on without you") {
 		t.Fatalf("%d %q", code, errs)
+	}
+}
+
+// A plan cancelled too late for its step is over once the step is, and says
+// how far that got.
+func TestUpgradeRemotePlanFollowsTheStepAfterACancel(t *testing.T) {
+	stopping := func(plan map[string]any) (map[string]any, int) {
+		plan["ended"] = "cancelled"
+		st, _ := stepAt(0, "0.61.0", "stopping")(plan)
+		return st, 0
+	}
+	s := newPlanServer(t, threeReleases, stopping, down, stopping, endedAt(1, "cancelled", "", ""))
+	if code, out, errs := s.all(t); code != ExitFailure || !strings.Contains(errs, "it was cancelled. Varlatch got to 0.61.0: 1 of 3 steps are done.") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	s = newPlanServer(t, threeReleases, stopping, endedAt(3, "cancelled", "", ""))
+	if code, out, errs := s.all(t); code != ExitOK || !strings.Contains(out, "Upgrade to 0.63.0 complete") {
+		t.Fatalf("%d %q %q", code, out, errs)
 	}
 }
