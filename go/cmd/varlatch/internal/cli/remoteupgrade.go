@@ -40,9 +40,9 @@ var (
 	remoteUpgradeTimeout = 15 * time.Minute
 	// remoteUpgradeWaitTimeout bounds waiting for the launcher after the
 	// request is filed. It starts at filing and outlasts the launcher's own
-	// budgets (pre-flight backup, data steps up to 15 minutes, held start),
-	// as the host upgrade's 30 minutes do.
-	remoteUpgradeWaitTimeout  = 30 * time.Minute
+	// budgets (pre-flight backup up to 35 minutes, data steps up to 15 minutes,
+	// held start).
+	remoteUpgradeWaitTimeout  = time.Hour
 	remoteUpgradeNewRequestID = func() (string, error) {
 		const alphabet = "abcdefghijklmnopqrstuvwxyz234567"
 		var b [26]byte

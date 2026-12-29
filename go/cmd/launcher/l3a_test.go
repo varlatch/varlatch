@@ -1359,6 +1359,43 @@ func TestL3aTrustedSnapshotByteEqualAndRestoreCheck(t *testing.T) {
 		if err != nil || !bytes.Equal(kept, archiveBytes) {
 			t.Fatalf("protected snapshot bytes mismatch: err=%v got=%q", err, string(kept))
 		}
+		fingerprint, err := snap.engine.OffsiteFingerprint()
+		if err != nil || res.Destination != fingerprint || res.DeliveredAt != snap.engine.paths.now().UTC().Format(time.RFC3339) {
+			t.Fatalf("delivery = %q to %q, want now to %q (%v)", res.DeliveredAt, res.Destination, fingerprint, err)
+		}
+	})
+
+	t.Run("destination_changed_meanwhile_is_not_recorded", func(t *testing.T) {
+		snap, rel, floor, op := setupSnapEnv(t, archiveSHA, "arc-001", "inst-abc", 0, "")
+		res, err := snap.TakeSnapshot(context.Background(), rel, floor, op, func() error {
+			f, err := os.OpenFile(filepath.Join(snap.engine.paths.ConfDir, "destinations.json"), os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			_, err = f.WriteString("\n")
+			return err
+		})
+		if err != nil || res.ArchiveID != "arc-001" || res.DeliveredAt != "" || res.Destination != "" {
+			t.Fatalf("snapshot = %+v, %v; want one without a recorded delivery", res, err)
+		}
+	})
+
+	t.Run("early_checks_without_the_backup", func(t *testing.T) {
+		snap, rel, floor, _ := setupSnapEnv(t, archiveSHA, "arc-001", "inst-abc", 1, "bucket unreachable")
+		eng := snap.engine
+		if err := eng.PreFlightBackup(context.Background(), rel, floor, false, false); err == nil || !strings.Contains(err.Error(), "bucket unreachable") {
+			t.Fatalf("full pre-flight: err = %v, want the backup's failure", err)
+		}
+		if err := eng.PreFlightBackup(context.Background(), rel, floor, false, true); err != nil {
+			t.Fatalf("checks only: %v", err)
+		}
+		if err := os.Remove(filepath.Join(eng.paths.ConfDir, "destinations.json")); err != nil {
+			t.Fatal(err)
+		}
+		if err := eng.PreFlightBackup(context.Background(), rel, floor, false, true); err == nil {
+			t.Fatal("checks only accepted a missing destinations file")
+		}
 	})
 
 	t.Run("byte_equal_mismatch_refused", func(t *testing.T) {
@@ -1377,7 +1414,7 @@ func TestL3aTrustedSnapshotByteEqualAndRestoreCheck(t *testing.T) {
 		t.Setenv("SNAP_EXPECT_LOCAL_ONLY", "1")
 		op.Offsite = launcherchan.OffsiteWaived
 		res, err := snap.TakeSnapshot(context.Background(), rel, floor, op, nil)
-		if err != nil || res.Note != waivedSnapshotNote || res.SHA256 != archiveSHA {
+		if err != nil || res.Note != waivedSnapshotNote || res.SHA256 != archiveSHA || res.DeliveredAt != "" {
 			t.Fatalf("waived snapshot: %+v, %v", res, err)
 		}
 		kept, err := os.ReadFile(filepath.Join(snap.engine.paths.RuntimeDir, "snapshots", op.ID, "snapshot.vltbak"))

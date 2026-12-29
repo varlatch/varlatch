@@ -4,12 +4,15 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
@@ -72,6 +75,57 @@ func classifyManagedOffsite(paths Paths, confPath string) (config.BackupDestinat
 		return bcfg, "", err
 	}
 	return bcfg, off, nil
+}
+
+// recentDeliveryWindow is how old a delivery may be to stand in for the backup
+// made before the stop.
+const recentDeliveryWindow = 30 * time.Minute
+
+// recentDelivery is whether the next upgrade may do without the backup made
+// while serving: this launcher's own record says that its last operation
+// committed the release now running, and that this operation's offline snapshot
+// was read back byte-equal from the destination configured now, at most
+// recentDeliveryWindow ago. Anything missing, unreadable or in the future is
+// no. The early backup only finds a failing destination before the stop; the
+// snapshot during the stop is always made.
+func (m *opMachine) recentDelivery(rec *Record) bool {
+	last := rec.LastOperation
+	if last == nil || last.Kind != OpKindUpgrade || last.Outcome != "committed" || last.Offsite != "" ||
+		rec.Current == nil || last.To != rec.Current.Version || last.SnapshotArchiveID == "" || !isHexSHA256(last.SnapshotSHA256) {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, last.SnapshotDeliveredAt)
+	if err != nil {
+		return false
+	}
+	if age := m.now().Sub(at); age < 0 || age > recentDeliveryWindow {
+		return false
+	}
+	now, err := m.engine.OffsiteFingerprint()
+	return err == nil && now != "" && now == last.SnapshotDestination
+}
+
+// OffsiteFingerprint is a digest of the configured destination's name and its
+// whole destinations file, so any change to either counts as another
+// destination. The file names credentials files and holds no secret.
+func (e *realOpEngine) OffsiteFingerprint() (string, error) {
+	paths := e.paths.withDefaults(e.confPath)
+	bcfg, err := config.LoadBackupDestinations(e.confPath)
+	if err != nil {
+		return "", fmt.Errorf("reading backup destination configuration from %s: %w", e.confPath, err)
+	}
+	file, err := managedbackup.CheckLocation(managedMounts(paths), "backup_destinations_file", bcfg.DestinationsFile)
+	if err != nil {
+		return "", err
+	}
+	raw, err := managedbackup.ContainerFiles.Read(file)
+	if err != nil {
+		return "", fmt.Errorf("reading backup_destinations_file %s: %w", bcfg.DestinationsFile, err)
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%q\n", bcfg.Destination)
+	h.Write(raw)
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // managedMounts is the launcher's view of the container mounts for the shared
@@ -166,6 +220,7 @@ func (s *trustedBackupSnapshotter) TakeSnapshot(ctx context.Context, installed *
 		return SnapshotResult{}, err
 	}
 
+	destination, destErr := s.engine.OffsiteFingerprint()
 	out, err := s.engine.runVarlatchdAdmin(ctx, installed, floor, defaultBackupTimeout, "admin", "backup", "run", "--json", "--verify-remote")
 	if err != nil {
 		if isUploadOnlyRemoteError(err) {
@@ -210,11 +265,18 @@ func (s *trustedBackupSnapshotter) TakeSnapshot(ctx context.Context, installed *
 		return SnapshotResult{}, err
 	}
 
-	return SnapshotResult{
+	result := SnapshotResult{
 		ArchiveID: res.ArchiveID,
 		SHA256:    keptSHA,
 		Note:      "trusted offline snapshot verified with byte-equal remote read-back",
-	}, nil
+	}
+	// Recorded only for a destination that was the same before and after: one
+	// changed meanwhile may not be the one that was read.
+	if after, err := s.engine.OffsiteFingerprint(); destErr == nil && err == nil && after == destination {
+		result.DeliveredAt = s.engine.paths.now().UTC().Format(time.RFC3339)
+		result.Destination = destination
+	}
+	return result, nil
 }
 
 func (s *trustedBackupSnapshotter) takeLocalSnapshot(ctx context.Context, installed *RecordedRelease, floor string, op *Operation, onCopied func() error, note string, args ...string) (SnapshotResult, error) {

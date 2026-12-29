@@ -733,7 +733,12 @@ allow prereleases, set `VARLATCH_RELEASES_PRERELEASE=1` on the container.
      `minimumLauncher`, and schema gates.
    - `verified`: the launcher runs a pre-flight backup to your off-host
      destination while Varlatch still serves, so a broken destination fails
-     with no downtime. It may take up to 10 minutes. Without an off-site copy,
+     with no downtime. It may take up to 30 minutes: it is slowed down on
+     purpose, so the server keeps answering. It is left out when the launcher's
+     last operation was the upgrade to the release now running, and that
+     upgrade's own snapshot was uploaded to the same destination and read back
+     less than 30 minutes ago; the configuration and custody checks still run,
+     and so does the snapshot during the stop. Without an off-site copy,
      it checks the destination's configuration and the custody attestations and skips the remote backup.
    - `awaiting-approval` (irreversible steps only): pauses before stopping for
      a second passkey approval.

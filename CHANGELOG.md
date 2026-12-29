@@ -40,6 +40,16 @@ fixes.
   helper (`varlatch upgrade --enable-web`) now accepts the next release on the way to
   the newest, which it works out itself from the signed releases. Before, it
   refused any release but the newest, so the button never worked on such a host.
+- **Several upgrades of a managed container in a row go faster.** The backup that is
+  made while Varlatch still serves is not repeated when the previous upgrade's own
+  backup was uploaded to the same destination and read back less than 30 minutes
+  ago. The backup during the stop is always made and checked.
+
+### Fixed
+
+- **A managed container with a large database can be upgraded.** The backup before
+  the stop had 10 minutes, which a database of about 1 GB or more could exceed;
+  the upgrade then ended with nothing changed. It now has 30 minutes.
 
 ### Fixed
 

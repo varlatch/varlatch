@@ -22,8 +22,12 @@ import (
 )
 
 const (
-	defaultDataOpTimeout    = 15 * time.Minute
-	defaultBackupTimeout    = 10 * time.Minute
+	defaultDataOpTimeout = 15 * time.Minute
+	defaultBackupTimeout = 10 * time.Minute
+	// earlyBackupTimeout bounds the backup made while varlatchd serves. It is
+	// paced there (server/backups, DefaultSealRate), so it takes longer than the
+	// same backup during the stop, and nobody waits for it.
+	earlyBackupTimeout      = launcherchan.PreFlightDeadline - 5*time.Minute
 	maxDataOpOutput         = 256 << 10
 	dataSpaceMarginBytes    = 64 << 20 // 64 MiB (matches host upgrade engine)
 	runtimeMinFreeBytes     = 4 << 20  // 4 MiB headroom for record & metadata
@@ -175,8 +179,9 @@ func (e *realOpEngine) CustodyStatus(ctx context.Context, rel *RecordedRelease, 
 //
 // waived (the admin confirmed upgrading without an off-site copy) still
 // checks the destination's configuration and the custody attestations, and
-// skips only the remote backup check.
-func (e *realOpEngine) PreFlightBackup(ctx context.Context, rel *RecordedRelease, floor string, waived bool) error {
+// skips only the remote backup check. checksOnly does the same for an upgrade
+// that needs the copy, when a recent delivery stands in (recentDelivery).
+func (e *realOpEngine) PreFlightBackup(ctx context.Context, rel *RecordedRelease, floor string, waived, checksOnly bool) error {
 	bcfg, off, err := classifyManagedOffsite(e.paths, e.confPath)
 	if err != nil {
 		return err
@@ -191,10 +196,10 @@ func (e *realOpEngine) PreFlightBackup(ctx context.Context, rel *RecordedRelease
 	if err := checkCustodyAttestations(cust); err != nil {
 		return err
 	}
-	if waived {
+	if waived || checksOnly {
 		return nil
 	}
-	if _, err := e.runVarlatchdAdmin(ctx, rel, floor, defaultBackupTimeout, "admin", "backup", "run", "--json", "--verify-remote"); err != nil {
+	if _, err := e.runVarlatchdAdmin(ctx, rel, floor, earlyBackupTimeout, "admin", "backup", "run", "--json", "--verify-remote"); err != nil {
 		if isUploadOnlyRemoteError(err) {
 			return fmt.Errorf("pre-flight remote backup check refused (upload-only or hosted-only destination requires guided upgrade path): %w", err)
 		}

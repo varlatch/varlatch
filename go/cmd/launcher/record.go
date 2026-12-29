@@ -199,6 +199,11 @@ type Operation struct {
 	SnapshotArchiveID   string           `json:"snapshotArchiveId,omitempty"`
 	SnapshotSHA256      string           `json:"snapshotSha256,omitempty"`
 	SnapshotNote        string           `json:"snapshotNote,omitempty"`
+	// SnapshotDeliveredAt is when the snapshot's off-site copy was read back
+	// byte-equal, and SnapshotDestination the destination's fingerprint
+	// (offsiteFingerprint). Both are "" for a snapshot without that check.
+	SnapshotDeliveredAt string           `json:"snapshotDeliveredAt,omitempty"`
+	SnapshotDestination string           `json:"snapshotDestination,omitempty"`
 	Phase               OperationPhase   `json:"phase"`
 	StartedAt           string           `json:"startedAt"`
 	PhaseStartedAt      string           `json:"phaseStartedAt"`
@@ -238,6 +243,10 @@ type CompletedOperation struct {
 	FinishedAt        string         `json:"finishedAt"`
 	// Offsite is "waived" for an upgrade without an off-site copy.
 	Offsite string `json:"offsite,omitempty"`
+	// SnapshotDeliveredAt and SnapshotDestination are a committed upgrade's
+	// (Operation's fields): recentDelivery reads them.
+	SnapshotDeliveredAt string `json:"snapshotDeliveredAt,omitempty"`
+	SnapshotDestination string `json:"snapshotDestination,omitempty"`
 }
 
 const (
