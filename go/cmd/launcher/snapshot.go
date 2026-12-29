@@ -81,10 +81,45 @@ func classifyManagedOffsite(paths Paths, confPath string) (config.BackupDestinat
 // made before the stop.
 const recentDeliveryWindow = 30 * time.Minute
 
+// deliveryFile, on the runtime volume, notes the last snapshot whose off-site
+// copy was read back. It is kept out of record.json, which an older launcher
+// refuses when it holds a field that it does not know.
+const deliveryFile = "last-delivery.json"
+
+// delivery names the operation whose snapshot (SHA256) was read back
+// byte-equal, when, and the destination's fingerprint (OffsiteFingerprint).
+type delivery struct {
+	OperationID string `json:"operationId"`
+	SHA256      string `json:"sha256"`
+	DeliveredAt string `json:"deliveredAt"`
+	Destination string `json:"destination"`
+}
+
+func writeDelivery(runtimeDir string, d delivery) error {
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(runtimeDir, "."+deliveryFile+".tmp")
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(runtimeDir, deliveryFile))
+}
+
+func readDelivery(runtimeDir string) (delivery, error) {
+	var d delivery
+	raw, err := readRegularFileBounded(filepath.Join(runtimeDir, deliveryFile), 4<<10)
+	if err != nil {
+		return d, err
+	}
+	return d, json.Unmarshal(raw, &d)
+}
+
 // recentDelivery is whether the next upgrade may do without the backup made
 // while serving: this launcher's own record says that its last operation
-// committed the release now running, and that this operation's offline snapshot
-// was read back byte-equal from the destination configured now, at most
+// committed the release now running, and its delivery note that this
+// operation's offline snapshot was read back byte-equal from the destination configured now, at most
 // recentDeliveryWindow ago. Anything missing, unreadable or in the future is
 // no. The early backup only finds a failing destination before the stop; the
 // snapshot during the stop is always made.
@@ -94,7 +129,11 @@ func (m *opMachine) recentDelivery(rec *Record) bool {
 		rec.Current == nil || last.To != rec.Current.Version || last.SnapshotArchiveID == "" || !isHexSHA256(last.SnapshotSHA256) {
 		return false
 	}
-	at, err := time.Parse(time.RFC3339, last.SnapshotDeliveredAt)
+	d, err := readDelivery(m.paths.RuntimeDir)
+	if err != nil || d.OperationID == "" || d.OperationID != last.ID || d.SHA256 != last.SnapshotSHA256 {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, d.DeliveredAt)
 	if err != nil {
 		return false
 	}
@@ -102,12 +141,13 @@ func (m *opMachine) recentDelivery(rec *Record) bool {
 		return false
 	}
 	now, err := m.engine.OffsiteFingerprint()
-	return err == nil && now != "" && now == last.SnapshotDestination
+	return err == nil && now != "" && now == d.Destination
 }
 
 // OffsiteFingerprint is a digest of the configured destination's name and its
-// whole destinations file, so any change to either counts as another
-// destination. The file names credentials files and holds no secret.
+// destinations file, path and content, so any change to either counts as another
+// destination. The file names credentials files and holds no secret; a change
+// inside those is not seen here, only by the snapshot during the stop.
 func (e *realOpEngine) OffsiteFingerprint() (string, error) {
 	paths := e.paths.withDefaults(e.confPath)
 	bcfg, err := config.LoadBackupDestinations(e.confPath)
@@ -123,7 +163,7 @@ func (e *realOpEngine) OffsiteFingerprint() (string, error) {
 		return "", fmt.Errorf("reading backup_destinations_file %s: %w", bcfg.DestinationsFile, err)
 	}
 	h := sha256.New()
-	fmt.Fprintf(h, "%q\n", bcfg.Destination)
+	fmt.Fprintf(h, "%q %q\n", bcfg.Destination, file)
 	h.Write(raw)
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

@@ -738,7 +738,9 @@ allow prereleases, set `VARLATCH_RELEASES_PRERELEASE=1` on the container.
      last operation was the upgrade to the release now running, and that
      upgrade's own snapshot was uploaded to the same destination and read back
      less than 30 minutes ago; the configuration and custody checks still run,
-     and so does the snapshot during the stop. Without an off-site copy,
+     and so does the snapshot during the stop. A destination that broke since then is
+     only noticed at that snapshot, which undoes the upgrade. An irreversible
+     step always makes this backup. Without an off-site copy,
      it checks the destination's configuration and the custody attestations and skips the remote backup.
    - `awaiting-approval` (irreversible steps only): pauses before stopping for
      a second passkey approval.

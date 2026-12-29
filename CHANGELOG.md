@@ -43,13 +43,15 @@ fixes.
 - **Several upgrades of a managed container in a row go faster.** The backup that is
   made while Varlatch still serves is not repeated when the previous upgrade's own
   backup was uploaded to the same destination and read back less than 30 minutes
-  ago. The backup during the stop is always made and checked.
+  ago. The backup during the stop is always made and checked, and an irreversible
+  step always makes both. This needs the container image of this release.
 
 ### Fixed
 
 - **A managed container with a large database can be upgraded.** The backup before
   the stop had 10 minutes, which a database of about 1 GB or more could exceed;
-  the upgrade then ended with nothing changed. It now has 30 minutes.
+  the upgrade then ended with nothing changed. It now has 30 minutes, with the container image of this
+  release: redeploy that image first if you are stuck on this.
 
 ### Fixed
 

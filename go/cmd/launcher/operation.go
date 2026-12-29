@@ -127,7 +127,7 @@ type SnapshotResult struct {
 	SHA256    string
 	Note      string
 	// DeliveredAt and Destination are set when the off-site copy was read back
-	// byte-equal (Operation.SnapshotDeliveredAt, SnapshotDestination).
+	// byte-equal (delivery).
 	DeliveredAt string
 	Destination string
 }
@@ -1379,12 +1379,14 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 			m.log.Warn("upgrading WITHOUT an off-site copy, as the admin confirmed: the local offline snapshot is still taken and checked, and the upgrade is still undone on its own if the new release does not come up",
 				"id", rec.Operation.ID, "from", rec.Operation.From, "to", rec.Operation.To, "offsite", string(off))
 		}
-		if !waived {
+		// Never for an irreversible upgrade: its acceptance is used up once it
+		// reaches stopping, so a failing destination must be found before.
+		if !waived && rec.Operation.Class != OpClassIrreversible {
 			earlySkipped = m.recentDelivery(rec)
 		}
 		if earlySkipped {
 			m.log.Info("not repeating the backup before the stop: this launcher's last upgrade delivered one off-site and read it back",
-				"id", rec.Operation.ID, "archiveId", rec.LastOperation.SnapshotArchiveID, "deliveredAt", rec.LastOperation.SnapshotDeliveredAt)
+				"id", rec.Operation.ID, "archiveId", rec.LastOperation.SnapshotArchiveID)
 		}
 		if err := m.engine.PreFlightBackup(ctx, rec.Current, rec.Floor, waived, earlySkipped); err != nil {
 			return refuseBeforeStop(err)
@@ -1546,12 +1548,18 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 		}
 		return child, urec, fmt.Errorf("offline snapshot failed: %w", err)
 	}
+	if snap.Destination != "" {
+		// Best effort: without it the next upgrade makes its early backup.
+		if err := writeDelivery(m.paths.RuntimeDir, delivery{
+			OperationID: rec.Operation.ID, SHA256: snap.SHA256, DeliveredAt: snap.DeliveredAt, Destination: snap.Destination,
+		}); err != nil {
+			m.log.Warn("could not note the snapshot's delivery; the next upgrade does not rely on it", "id", rec.Operation.ID, "error", err)
+		}
+	}
 	next = cloneRecord(rec)
 	next.Operation.SnapshotArchiveID = snap.ArchiveID
 	next.Operation.SnapshotSHA256 = snap.SHA256
 	next.Operation.SnapshotNote = snap.Note
-	next.Operation.SnapshotDeliveredAt = snap.DeliveredAt
-	next.Operation.SnapshotDestination = snap.Destination
 	next.Operation.Phase = PhaseBackedUp
 	next.Operation.PhaseStartedAt = m.nowRFC3339()
 	if err := m.writeRecord(next); err != nil {
@@ -2783,9 +2791,6 @@ func (m *opMachine) finishCommitted(ctx context.Context, rec *Record, child chil
 		SnapshotPath:      snapshotRelPath(snapOpID),
 		StartedAt:         op.StartedAt,
 		FinishedAt:        m.nowRFC3339(),
-
-		SnapshotDeliveredAt: op.SnapshotDeliveredAt,
-		SnapshotDestination: op.SnapshotDestination,
 	})
 	finished.Operation = nil
 	if err := m.writeRecord(finished); err != nil {
@@ -2913,9 +2918,6 @@ func (m *opMachine) RetryFinalization(ctx context.Context, child childHandle, re
 		SnapshotPath:      snapshotRelPath(snapOpID),
 		StartedAt:         op.StartedAt,
 		FinishedAt:        m.nowRFC3339(),
-
-		SnapshotDeliveredAt: op.SnapshotDeliveredAt,
-		SnapshotDestination: op.SnapshotDestination,
 	})
 	finished.Operation = nil
 	if err := m.writeRecord(finished); err != nil {
