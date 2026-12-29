@@ -1062,7 +1062,12 @@ func (s *Service) cancelContainer(ctx context.Context, req auth.Requester, reque
 	}
 	if coming {
 		st, err := s.Read(ctx)
+		// Not when the launcher has it all the same (last.json was lost).
 		yes := true
+		if s.LauncherStatus != nil {
+			ls := s.LauncherStatus()
+			yes = ls == nil || ls.Operation == nil || ls.Operation.RequestID != requestID
+		}
 		st.Cancelled = &yes
 		return st, err
 	}

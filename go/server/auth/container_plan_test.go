@@ -466,6 +466,41 @@ func TestCancellingAPlanAgain(t *testing.T) {
 	w.ended(t, "cancelled", "", 0)
 }
 
+// A plan whose end is on record does not run again when the file's end was
+// lost.
+func TestAPlanOverOnRecordStaysOver(t *testing.T) {
+	w := newPlanWorld(t)
+	w.approvePlan(t, false, "0.52.0", "0.53.0")
+	active := w.plan(t).Plan
+	if _, err := w.svc.CancelPlan(w.e.ctx, w.req(), planID); err != nil {
+		t.Fatal(err)
+	}
+	if err := upgraderequest.WritePlan(w.data, active); err != nil {
+		t.Fatal(err)
+	}
+	w.start("0.51.0")
+	w.pass(t)
+	if w.take(t) || w.plan(t) != nil {
+		t.Fatalf("it runs again: %+v", w.plan(t))
+	}
+}
+
+// Without last.json, a step the launcher runs is not said to be cancelled;
+// its plan ends.
+func TestCancellingAStepWhoseRecordIsLost(t *testing.T) {
+	w := newPlanWorld(t)
+	w.approvePlan(t, false, "0.52.0", "0.53.0")
+	w.pass(t)
+	w.take(t)
+	if err := os.Remove(filepath.Join(w.data, upgraderequest.Dir, "last.json")); err != nil {
+		t.Fatal(err)
+	}
+	st, err := w.svc.Cancel(w.e.ctx, w.req(), w.taken[0])
+	if err != nil || st.Cancelled == nil || *st.Cancelled || st.Plan.Ended != "cancelled" {
+		t.Fatalf("%+v %v", st, err)
+	}
+}
+
 // A download that fails, or a pre-flight line that does not pass yet, is
 // tried again for five minutes; then the plan ends.
 func TestAPlanWaitsForWhatPasses(t *testing.T) {

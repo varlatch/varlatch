@@ -568,6 +568,13 @@ func (s *Service) planNext(ctx context.Context) (*upgraderequest.Plan, int, erro
 		if a.digest != p.Digest() {
 			return nil, 0, s.endPlan(ctx, *p, upgraderequest.PlanStopped, planChanged, "The plan in the data directory is not the one that was approved", "")
 		}
+		// Over on record, and active in the file: a power failure lost the
+		// file's end. It does not run again.
+		if over, err := planEvent(ctx, reader, PlanEndedEvent, p.ID); err != nil {
+			return nil, 0, err
+		} else if over != nil {
+			return nil, 0, upgraderequest.RemovePlan(s.DataDir)
+		}
 		s.planSeen = p.ID
 	}
 	if s.fetching {
