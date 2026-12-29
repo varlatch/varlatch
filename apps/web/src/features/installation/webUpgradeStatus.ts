@@ -78,7 +78,7 @@ function randomId(random: (n: number) => Uint8Array): string {
 
 /** The releases one approval can cover, two or more, or null. */
 export function planVersions(r: InstallationRelease): string[] | null {
-  return isManagedContainer(r) && r.together && r.together.length > 1 ? r.together : null;
+  return r.together && r.together.length > 1 ? r.together : null;
 }
 
 /** The plan under way: its next step follows by itself. */
@@ -92,7 +92,7 @@ export function isPlanStep(plan: UpgradePlan, st: UpgradeRequestState): boolean 
 }
 
 /** How a plan ended, in words, with its tone; null while it is active. `running` is the release that serves. */
-export function planOutcome(plan: UpgradePlan, st: UpgradeRequestState, running: string): { tone: "ok" | "warn" | "danger" | "neutral"; text: string } | null {
+export function planOutcome(plan: UpgradePlan, st: UpgradeRequestState, running: string, managed = true): { tone: "ok" | "warn" | "danger" | "neutral"; text: string } | null {
   const n = plan.steps.length;
   const last = plan.steps[n - 1]!.version;
   const done = `${plan.reached} of ${n} steps ${plan.reached === 1 ? "is" : "are"} done, and Varlatch runs ${running}.`;
@@ -100,7 +100,7 @@ export function planOutcome(plan: UpgradePlan, st: UpgradeRequestState, running:
     case "done":
       return { tone: "ok", text: `Upgraded to ${last} in ${n} steps. You can go back to ${plan.steps[n - 2]!.version} without a restore.` };
     case "cancelled":
-      if (isPlanStep(plan, st) && canCancelRequest(st, true)) {
+      if (isPlanStep(plan, st) && canCancelRequest(st, managed)) {
         return {
           tone: "neutral",
           text: `Cancelling the step to ${st.request!.version}. If Varlatch is already stopping for it, it finishes or undoes automatically. No step follows.`,

@@ -508,7 +508,9 @@ The **Upgrade** button appears only when every line of the
 step: the next release, when it declares itself rollback-safe for the
 release you run. On a host that is several releases behind, that is the
 first release on the way to the newest; when it is done, the tab offers the
-one after it, with an approval of its own.
+one after it, with an approval of its own (**One by one**). **All together**
+goes through several with one approval: see
+[Several releases with one approval](#several-releases-with-one-approval).
 
 1. The admin confirms, with the downtime shown, and approves with a
    trusted passkey and its PIN, fingerprint or face. The approval is for
@@ -557,6 +559,38 @@ admin, or when the request expired), `installation.upgrade_cancel_too_late`,
 credential's check of the pre-upgrade archive, its result),
 `installation.upgraded` (with the request's id and `source: web`) and
 `installation.upgrade_undone`.
+
+### Several releases with one approval
+
+When a host is several releases behind, **All together** in the Release tab
+covers 2 to 10 releases with one passkey approval that names each: up to the
+first that needs a restore to go back from, or its own confirmation. `varlatchd`
+then writes one request after the other. The helper takes each as any other
+request, with its own verification, off-site backup, health checks and undo,
+and Varlatch serves again in between. No other upgrade is accepted meanwhile.
+
+Just before each request, `varlatchd` verifies that release's signed
+`SHA256SUMS` itself and compares it with the approved one, so it must reach
+GitHub and Sigstore under its
+[outbound policy](../reference/outbound-policy.md). The rest is given up, and
+the tab says why, when:
+
+- a step is refused, undone, cancelled or fails, or the helper does not take
+  its request within 10 minutes;
+- the person who approved it is no longer an Installation Admin;
+- a release does not verify, or is not the one that was approved;
+- an upgrade or a rollback from the terminal, or a restore, comes in between;
+- a pre-flight line does not pass, or GitHub cannot be reached, for five
+  minutes;
+- two hours have passed since the approval.
+
+You can cancel it on the way: a step that the host already took goes on, and no
+step follows. Afterwards you can go back to the release before the last step
+only; going further back means restoring a backup.
+
+It is not offered when the hosted backup service is your only destination: each
+upgrade then needs a read credential, which `varlatchd` holds in memory for one
+request only. Go one by one there.
 
 A version the host undid is not offered again from the web: run
 `sudo varlatch upgrade` after reading why (`sudo cat
@@ -692,7 +726,7 @@ through them:
 
 - **All together:** one approval for all of them, up to the first release that
   needs its own decision. The dialog lists every step. See
-  [Several releases with one approval](#several-releases-with-one-approval).
+  [Several releases with one approval](#several-releases-with-one-approval-in-a-container).
 - **One by one:** an approval for the next release only. After it, the tab
   offers the one after that.
 
@@ -858,7 +892,7 @@ That first upgrade requires a usable off-site destination that supports
 read-back. After a waived upgrade, keep the launcher on 0.62.0 or later so
 it can read the operation record.
 
-### Several releases with one approval
+### Several releases with one approval in a container
 
 **All together** in the Release tab, and `varlatch upgrade --remote --all`, use
 this. The CLI follows the upgrade to its end; stopping it with Ctrl-C does not

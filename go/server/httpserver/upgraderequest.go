@@ -216,13 +216,12 @@ func (o *operations) ConfirmInstallationUpgradeRequest(ctx context.Context, req 
 	return ok(st.JS()), nil
 }
 
-// upgradePlanRoute is upgradeRoute for a plan of several upgrades: a
-// launcher-managed container only.
+// upgradePlanRoute is upgradeRoute for a plan of several upgrades.
 func (o *operations) upgradePlanRoute(ctx context.Context) error {
 	if err := o.upgradeRoute(ctx); err != nil {
 		return err
 	}
-	if !o.s.opts.UpgradeRequests.IsContainerManaged() {
+	if !o.s.opts.UpgradeRequests.PlansAvailable() {
 		return domainerr.NotFound("Upgrade plan")
 	}
 	return nil
@@ -230,13 +229,18 @@ func (o *operations) upgradePlanRoute(ctx context.Context) error {
 
 // RequestInstallationUpgradePlan is POST /v1/installation/upgrade-plan: a
 // human Installation Admin approves several upgrades at once with one passkey
-// approval that names each (ADR-0080).
+// approval that names each (ADR-0080): on a systemd host, on a dashboard
+// session only, as for one upgrade there.
 func (o *operations) RequestInstallationUpgradePlan(ctx context.Context, req api.RequestInstallationUpgradePlanRequestObject) (api.RequestInstallationUpgradePlanResponseObject, error) {
 	if err := o.upgradePlanRoute(ctx); err != nil {
 		return nil, err
 	}
 	p := principalOf(ctx)
-	if !upgradePerson(p) {
+	if !o.s.opts.UpgradeRequests.IsContainerManaged() {
+		if _, _, err := dashboardSession(ctx, upgradeOwnerRefusal); err != nil {
+			return nil, err
+		}
+	} else if !upgradePerson(p) {
 		return nil, domainerr.New("PERMISSION_DENIED", containerUpgradeOwnerRefusal)
 	}
 	approvalID, err := approvalHeader(req.Params.VarlatchApproval)

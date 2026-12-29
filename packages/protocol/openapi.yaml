@@ -410,8 +410,9 @@ paths:
       operationId: requestInstallationUpgradePlan
       summary: Installation Admin only, upgrade through several releases with one approval
       description: >
-        Launcher-managed container only. Files a plan of 2 to 10 upgrades, one
-        after the other, for the start of `together` in GET
+        A launcher-managed container, or a systemd host whose helper is
+        installed (there from a dashboard session only). Files a plan of 2 to
+        10 upgrades, one after the other, for the start of `together` in GET
         /v1/installation/release, in order. Varlatch files each step itself,
         as an ordinary upgrade request with its own verification, backup and
         automatic undo, and serves between the steps. The plan ends, and no
@@ -451,6 +452,7 @@ paths:
                     The admin confirmed upgrading without an off-site copy, for
                     every step. As in POST /v1/installation/upgrade-request; the
                     plan ends when an off-site destination becomes usable.
+                    Refused on a systemd host.
       responses:
         "201":
           description: Filed; the first step follows
@@ -8126,8 +8128,7 @@ components:
       additionalProperties: false
       required: [id, from, steps, reached, requestedBy, requestedAt, expiresAt, withoutOffsiteBackup, ended, reason, detail, endedAt]
       description: >
-        Several upgrades that one approval covers (launcher-managed container
-        only): the last plan, until an upgrade of its own is asked for. The
+        Several upgrades that one approval covers: the last plan, until an upgrade of its own is asked for. The
         state around it is that of the last step filed.
       properties:
         id: { type: string }
@@ -8364,7 +8365,9 @@ components:
             /v1/installation/upgrade-plan): the start of `path`, up to the
             first that needs a restore to go back from, a newer container
             launcher, or its own confirmation. Null when there are fewer than
-            two, and outside a launcher-managed container. The Go server only.
+            two, in a container that is not launcher-managed, and on a systemd
+            host without the host helper or whose upgrades each need a read
+            credential. The Go server only.
           oneOf:
             - type: "null"
             - type: array

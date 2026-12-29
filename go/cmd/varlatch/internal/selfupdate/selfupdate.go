@@ -282,7 +282,8 @@ func Fetch(ctx context.Context, src Source, plan Plan, goos, goarch string) (*Do
 // FetchAssets downloads the named assets of release version and verifies
 // them as Fetch does: the signature on SHA256SUMS as the release workflow's
 // for the tag, then each asset against its line. Any failure is an *Error
-// ending in nothing (what was not done), and no asset is returned.
+// ending in nothing (what was not done), and no asset is returned. The name
+// SHA256SUMS gives that file itself, once verified.
 // `varlatch upgrade` fetches a server release's binaries and manifest with
 // it.
 func FetchAssets(ctx context.Context, src Source, version string, names []string, nothing string) (map[string][]byte, error) {
@@ -334,6 +335,10 @@ func fetchVerified(ctx context.Context, src Source, version, releaseURL string, 
 	}
 	files := map[string][]byte{}
 	for _, name := range names {
+		if name == "SHA256SUMS" {
+			files[name] = sums
+			continue
+		}
 		want, ok := checked[name]
 		if !ok {
 			return nil, fail("SHA256SUMS of %s does not list %s; %s", version, name, nothing)

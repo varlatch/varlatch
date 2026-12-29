@@ -402,23 +402,35 @@ func pathTo(in Input, newer string) []Step {
 	return path
 }
 
-// together is the releases on path that one approval can cover, in a managed
-// container: each keeps the way back without a restore, runs with this
-// launcher, was not undone here before, and has a known SHA256SUMS digest.
+// together is the releases on path that one approval can cover: each keeps the
+// way back without a restore, was not undone here before, has a known
+// SHA256SUMS digest and, in a managed container, runs with this launcher. On a
+// systemd host, none without the host helper, and none when each upgrade needs
+// a read credential, or when that is not known: one is held for one request.
 func together(in Input, path []Step) []release.PathStep {
-	if !in.Host.IsManagedContainer() {
+	h := in.Host
+	var covers func(s Step) bool
+	switch {
+	case h.IsManagedContainer():
+		covers = func(s Step) bool {
+			if m := s.Verified.MinimumLauncher; m != nil {
+				if cmp, ok := release.CompareVersions(h.Launcher.Version, *m); !ok || cmp < 0 {
+					return false
+				}
+			}
+			return !slices.Contains(h.Launcher.Undone, s.Version)
+		}
+	case h.Deployment == Systemd && !h.Backups.HostedOnly && h.Backups.HostedOnlyErr == nil && h.UpgradeErr == nil && h.Helper.Present && h.Helper.Enabled:
+		covers = func(s Step) bool {
+			return !h.Upgrade.Undid(s.Version) && !(s.Verified.EndsRollbackWindow && (h.WindowOpen || h.WindowErr != nil))
+		}
+	default:
 		return nil
 	}
-	la := in.Host.Launcher
 	var out []release.PathStep
 	for _, s := range path {
-		if !s.RollbackSafe || s.SumsSHA256 == "" || slices.Contains(la.Undone, s.Version) || len(out) == upgraderequest.MaxPlanSteps {
+		if !s.RollbackSafe || s.SumsSHA256 == "" || !covers(s) || len(out) == upgraderequest.MaxPlanSteps {
 			break
-		}
-		if m := s.Verified.MinimumLauncher; m != nil {
-			if cmp, ok := release.CompareVersions(la.Version, *m); !ok || cmp < 0 {
-				break
-			}
 		}
 		out = append(out, s.PathStep)
 	}

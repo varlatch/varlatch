@@ -2208,8 +2208,7 @@ export class VarlatchClient {
   }
 
   /**
-   * Installation Admin only, from a launcher-managed container's dashboard
-   * (capability installation.upgrade-plan): upgrade through `versions`, the
+   * Installation Admin only (capability installation.upgrade-plan): upgrade through `versions`, the
    * start of the release's `together`, one after the other, with one step-up
    * approval that names them all. `planId` is a fresh `upl_` id;
    * `withoutOffsiteBackup` is as for requestUpgrade, for every step.

@@ -1052,6 +1052,42 @@ describe("several releases with one approval", () => {
     expect(one("web-upgrade-plan-after")).toContain("0.54.0 comes after it and needs its own decision");
   });
 
+  it("is the same choice on a systemd host, in the host's words", async () => {
+    const host = (over: Partial<InstallationRelease> = {}): InstallationRelease => {
+      const r = ready({ previous: "0.53.0" });
+      return { ...r, latest: { ...r.latest!, version: "0.54.0" }, target: { ...r.target!, version: "0.54.0" }, path: path(), together: VERSIONS, ...over };
+    };
+    const asked: unknown[][] = [];
+    fake.api = { getUpgradeRequest: async () => none, requestUpgradePlan: async (...args: never[]) => (asked.push(args), { ...none, plan: plan() }) };
+    await showTab(host());
+    expect(mode()).toBe("together");
+    await click("web-upgrade-plan-button");
+    expect(one("dialog")).toContain("a step that the host already took goes on");
+    expect(one("dialog")).not.toContain("launcher");
+    await click("web-upgrade-plan-confirm-button");
+    await flush();
+    expect(asked[0]!.slice(1)).toEqual([VERSIONS, {}]);
+    expect(one("web-upgrade-plan-progress")).toContain("0.52.0Checking");
+    expect(one("web-upgrade-plan-progress")).not.toContain("downloading");
+
+    // A step the host is on, in the host's steps; then too late to cancel it.
+    await act(async () => root?.unmount());
+    const on = step(1, { state: "backing-up", updatedAt: ago(1000) });
+    fake.api = { getUpgradeRequest: async () => ({ ...on, plan: plan({ reached: 1 }) }), cancelUpgradePlan: async () => ({ ...on, cancelled: false, plan: ended({ ended: "cancelled", reached: 1 }) }) };
+    await showTab(host({ running: "0.52.0" }));
+    expect(all("web-upgrade-steps")[0]!.props["aria-label"]).toBe("The host's steps");
+    await click("web-upgrade-plan-cancel");
+    await flush();
+    expect(one("web-upgrade-plan-outcome")).toContain("too late to stop the step to 0.53.0");
+
+    // A read credential for each upgrade: the server lists none together.
+    await act(async () => root?.unmount());
+    fake.api = { getUpgradeRequest: async () => none };
+    await showTab(host({ together: null, readCredential: true }));
+    expect(all("web-upgrade-choice")).toHaveLength(0);
+    expect(one("web-upgrade-button")).toBe("Upgrade to 0.52.0");
+  });
+
   it("is not offered without the server's list, nor when a line fails", async () => {
     fake.api = { getUpgradeRequest: async () => none };
     await showTab(behind({ together: null }));

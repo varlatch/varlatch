@@ -159,7 +159,7 @@ func (o *operations) GetMeta(ctx context.Context, _ api.GetMetaRequestObject) (a
 	caps = append(caps, "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "values.entry-links-several", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65")
 	if s.opts.UpgradeRequests != nil && s.opts.UpgradeRequests.Available() {
 		caps = append(caps, "installation.upgrade")
-		if s.opts.UpgradeRequests.IsContainerManaged() {
+		if s.opts.UpgradeRequests.PlansAvailable() {
 			caps = append(caps, "installation.upgrade-plan")
 		}
 	}

@@ -223,6 +223,11 @@ A refusal never loses anything:
   blocks GitHub, upload a release offline with
   `varlatch upgrade --remote --from-dir <dir>`
   ([Offline and outbound-restricted installs](../operations/upgrade.md#offline-and-outbound-restricted-installs)).
+- **A systemd host's upgrade through several releases** with one approval:
+  `varlatchd` fetches each release's signed checksums and Sigstore's TUF
+  metadata under the `github` purpose, to compare them with the approval. If
+  the policy or network blocks GitHub, upgrade one release at a time, which
+  the host checks itself.
 
 Each refusal is recorded as the audit event `outbound.refused` (decision
 `deny`) with the purpose, the host, port and scheme, and the reason, never

@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -185,7 +186,8 @@ func TestUpgradeCheckRecordsTheReleasesInBetween(t *testing.T) {
 	}
 	code, _, errs := runUpgrade(t, MapEnv{"PATH": dir + ":/usr/bin:/bin"}, "--check", "--config", filepath.Join(dir, "varlatchd.conf"))
 	b, _ := os.ReadFile(log)
-	if code != ExitOK || !strings.Contains(string(b), `admin release-check record-path --from 0.51.0 --steps [{"version":"0.51.1",`) || !strings.Contains(string(b), `{"version":"0.52.0",`) {
+	if code != ExitOK || !strings.Contains(string(b), `admin release-check record-path --from 0.51.0 --steps [{"version":"0.51.1",`) || !strings.Contains(string(b), `{"version":"0.52.0",`) ||
+		len(regexp.MustCompile(`"sumsSha256":"[0-9a-f]{64}"`).FindAll(b, -1)) != 2 {
 		t.Fatalf("%d %q\n%s", code, errs, b)
 	}
 }

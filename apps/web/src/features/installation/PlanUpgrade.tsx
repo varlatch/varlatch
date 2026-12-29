@@ -9,14 +9,14 @@ import { Dialog } from "../../components/Dialog";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage } from "../security-controls/approval";
 import { isOver, isPlanStep, newPlanId, offsiteConfirmed, planOutcome } from "./webUpgradeStatus";
-import { afterTogether } from "./releaseStatus";
+import { afterTogether, isManagedContainer } from "./releaseStatus";
 import { OffsiteConfirm, UpgradeButton, UpgradeProgress } from "./WebUpgrade";
 
 type Mode = "together" | "one";
 
 /**
- * A managed container several releases behind: all together, with one
- * approval, or one by one. It opens on "All together" when one approval gets
+ * An installation several releases behind: all together, with one approval,
+ * or one by one. It opens on "All together" when one approval gets
  * to the newest release.
  */
 export function UpgradeChoice({
@@ -33,6 +33,7 @@ export function UpgradeChoice({
 }) {
   const [chosen, setChosen] = useState<Mode | null>(null);
   const { running } = release;
+  const managed = isManagedContainer(release);
   const path = release.path ?? [];
   const mode = chosen ?? (versions.length === path.length ? "together" : "one");
   const after = path[versions.length];
@@ -49,7 +50,7 @@ export function UpgradeChoice({
       />
       {mode === "together" ? (
         <>
-          <PlanButton versions={versions} running={running} offsite={offsite} />
+          <PlanButton versions={versions} running={running} managed={managed} offsite={offsite} />
           {after && (
             <p className="text-muted" data-testid="web-upgrade-plan-after">
               This gets to {versions[versions.length - 1]}. {afterTogether(release, after)}
@@ -57,14 +58,14 @@ export function UpgradeChoice({
           )}
         </>
       ) : (
-        <UpgradeButton version={version} running={running} managed offsite={offsite} />
+        <UpgradeButton version={version} running={running} managed={managed} offsite={offsite} />
       )}
     </div>
   );
 }
 
 /** "Upgrade to 0.54.0 in 3 steps", what the one approval covers, then the passkey prompt. */
-function PlanButton({ versions, running, offsite }: { versions: string[]; running: string; offsite: UpgradePreflightLine | null }) {
+function PlanButton({ versions, running, managed, offsite }: { versions: string[]; running: string; managed: boolean; offsite: UpgradePreflightLine | null }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const [confirming, setConfirming] = useState(false);
@@ -93,7 +94,7 @@ function PlanButton({ versions, running, offsite }: { versions: string[]; runnin
         open={confirming}
         onClose={close}
         title={`Upgrade Varlatch to ${last} in ${n} steps?`}
-        description={`From ${running}. The container launcher runs each upgrade; this page follows.`}
+        description={`From ${running}. The ${managed ? "container launcher" : "host"} runs each upgrade; this page follows.`}
         data-testid="web-upgrade-plan-confirm"
         footer={
           <>
@@ -126,7 +127,7 @@ function PlanButton({ versions, running, offsite }: { versions: string[]; runnin
               Each step is verified and backed up{offsite ? " on this server" : ""}. If its health checks fail, the release before it serves again, and no step follows.
             </li>
             <li>Afterwards you can go back to {versions[n - 2]} without a restore. Going back further means restoring a backup, which loses every change made after it.</li>
-            <li>The approval is valid for 2 hours: a step that has not started by then does not run. You can cancel until the last step stops Varlatch.</li>
+            <li>The approval is valid for 2 hours: a step that has not started by then does not run. {managed ? "You can cancel until the last step stops Varlatch." : "You can cancel on the way: a step that the host already took goes on, and no step follows."}</li>
           </ul>
         </div>
         {offsite && <OffsiteConfirm offsite={offsite} typed={typed} onTyped={setTyped} disabled={ask.isPending} />}
@@ -145,7 +146,7 @@ function PlanButton({ versions, running, offsite }: { versions: string[]; runnin
 }
 
 /** The plan's releases, the step under way, how it ended, and the cancel while it is active. */
-export function PlanProgress({ plan, state, running }: { plan: UpgradePlan; state: UpgradeRequestState; running: string }) {
+export function PlanProgress({ plan, state, running, managed }: { plan: UpgradePlan; state: UpgradeRequestState; running: string; managed: boolean }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const cancel = useMutation({
@@ -153,7 +154,7 @@ export function PlanProgress({ plan, state, running }: { plan: UpgradePlan; stat
     onSuccess: (st) => qc.setQueryData(["installation-upgrade-request"], st),
   });
   const active = !plan.ended;
-  const outcome = planOutcome(plan, state, running);
+  const outcome = planOutcome(plan, state, running, managed);
   // The step under way, or the one the plan stopped at.
   const at = plan.steps.findIndex((s) => s.requestId === state.request?.id);
   const underway = isPlanStep(plan, state) && !isOver(state.state);
@@ -181,13 +182,13 @@ export function PlanProgress({ plan, state, running }: { plan: UpgradePlan; stat
                 <Circle size={15} aria-hidden="true" />
               )}
               <span className="font-mono">{step.version}</span>
-              {current && !underway && isOver(state.state) && <span className="text-muted">Checking and downloading</span>}
+              {current && !underway && isOver(state.state) && <span className="text-muted">{managed ? "Checking and downloading" : "Checking"}</span>}
               <span className="sr-only">{done ? "(done)" : failed ? "(not done)" : ""}</span>
             </li>
           );
         })}
       </ol>
-      {showStep && <UpgradeProgress key={state.request!.id} state={state} running={running} offered={null} managed step />}
+      {showStep && <UpgradeProgress key={state.request!.id} state={state} running={running} offered={null} managed={managed} step />}
       {outcome && (
         <Callout tone={outcome.tone === "ok" ? "success" : outcome.tone} role={outcome.tone === "danger" || outcome.tone === "warn" ? "alert" : "status"} data-testid="web-upgrade-plan-outcome" data-reason={plan.reason ?? ""}>
           {outcome.text}

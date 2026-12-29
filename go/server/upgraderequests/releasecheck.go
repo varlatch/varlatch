@@ -423,6 +423,13 @@ func (c *ReleaseChecker) verifyTarget(ctx context.Context, version string, trust
 	return release.VerifiedTargetOf(m, img), hex.EncodeToString(digest[:]), nil
 }
 
+// VerifiedSums is the SHA-256 of version's SHA256SUMS, the release verified
+// now as an upgrade would (Service.VerifiedSums).
+func (c *ReleaseChecker) VerifiedSums(ctx context.Context, version string) (string, error) {
+	_, sums, err := c.verifyTarget(ctx, version, c.Trusted)
+	return sums, err
+}
+
 func classifyCheckFailure(err error) string {
 	if outbound.RefusalOf(err) != nil {
 		return "unreachable"

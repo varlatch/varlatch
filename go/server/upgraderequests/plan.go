@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,18 +15,20 @@ import (
 	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/storage"
+	"github.com/varlatch/varlatch/go/lib/upgradejournal"
 	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 	"github.com/varlatch/varlatch/go/server/audit"
 	"github.com/varlatch/varlatch/go/server/auth"
 	"github.com/varlatch/varlatch/go/server/domainerr"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
+	"github.com/varlatch/varlatch/go/server/upgradecheck"
 )
 
-// A plan is several upgrades that one approval covers (ADR-0080 Decision 3),
-// in a launcher-managed container. Each step is an ordinary upgrade, with
-// its own verification, backup and automatic undo; the launcher does not
-// know that there is a plan. varlatchd files the first step, and the release
-// that step brings files the next.
+// A plan is several upgrades that one approval covers (ADR-0080 Decision 3).
+// Each step is an ordinary upgrade, with its own verification, backup and
+// automatic undo; the container launcher, or the host helper (plan_host.go),
+// does not know that there is a plan. varlatchd files the first step, and the
+// release that step brings files the next.
 //
 // It fails closed: a step is filed only while everything the approval was
 // given for still holds, and anything else ends the plan.
@@ -141,8 +144,11 @@ func (s *Service) planInTheWay(planID string) error {
 // the pre-flight says one approval can cover, two at least. PlanPass files
 // the first step.
 func (s *Service) RequestPlan(ctx context.Context, req auth.Requester, planID string, versions []string, approvalID string, withoutOffsite bool) (State, error) {
-	if !s.isManaged() {
+	if !s.PlansAvailable() {
 		return State{}, domainerr.NotFound("Upgrade plan")
+	}
+	if withoutOffsite && !s.ContainerMode {
+		return State{}, hostBacksUpOffsite()
 	}
 	if !upgraderequest.ValidPlanID(planID) {
 		return State{}, &domainerr.Error{Code: "VALIDATION_FAILED", Message: "planId must be a fresh upl_ id"}
@@ -154,6 +160,16 @@ func (s *Service) RequestPlan(ctx context.Context, req auth.Requester, planID st
 	if err != nil {
 		return State{}, err
 	}
+	if !s.ContainerMode && approvalID == "" {
+		// Before a person approves: whether this varlatchd can check a step.
+		steps, err := offeredTogether(s.Preflight(ctx), versions)
+		if err != nil {
+			return State{}, err
+		}
+		if err := s.checkSums(ctx, steps[0].Version, steps[0].SumsSHA256); err != nil {
+			return State{}, err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.fetching {
@@ -162,24 +178,23 @@ func (s *Service) RequestPlan(ctx context.Context, req auth.Requester, planID st
 	if err := s.planInTheWay(""); err != nil {
 		return State{}, err
 	}
-	if cur, _ := s.readContainer(); !cur.Final() {
-		return State{}, stateChanged("pending", "Another upgrade request is pending or running: wait for it, or cancel it before the launcher stops Varlatch")
+	if cur := s.current(); !cur.Final() {
+		return State{}, stateChanged("pending", "Another upgrade request is pending or running: wait for it, or cancel it before Varlatch stops")
 	}
-	ls := s.LauncherStatus()
-	if ls == nil || ls.Record == nil || !ls.Record.Usable {
-		return State{}, stateChanged("not-offered", "The container launcher is not ready in managed mode")
+	r := s.Preflight(ctx)
+	steps, err := offeredTogether(r, versions)
+	if err != nil {
+		return State{}, err
 	}
-	offered := s.Preflight(ctx).Together
-	if len(versions) > len(offered) {
-		return State{}, stateChanged("not-offered", "These releases are not offered together now: look at the Release tab again")
-	}
-	steps := offered[:len(versions)]
-	for i, v := range versions {
-		if steps[i].Version != v {
-			return State{}, stateChanged("not-offered", "These releases are not offered together now: look at the Release tab again")
+	if s.ContainerMode {
+		ls := s.LauncherStatus()
+		if ls == nil || ls.Record == nil || !ls.Record.Usable {
+			return State{}, stateChanged("not-offered", "The container launcher is not ready in managed mode")
 		}
-	}
-	if err := s.checkContainerUpgradeOffered(ctx, ls, versions[0], withoutOffsite); err != nil {
+		if err := s.checkContainerUpgradeOffered(ctx, ls, versions[0], withoutOffsite); err != nil {
+			return State{}, err
+		}
+	} else if err := s.checkHostStep(r, versions[0]); err != nil {
 		return State{}, err
 	}
 	b := PlanBinding(installation, planID, s.Version, steps, withoutOffsite)
@@ -230,6 +245,18 @@ func (s *Service) RequestPlan(ctx context.Context, req auth.Requester, planID st
 	return s.Read(ctx)
 }
 
+// offeredTogether is the steps to versions, when they are the start of the
+// releases r says one approval can cover.
+func offeredTogether(r upgradecheck.Report, versions []string) ([]release.PathStep, error) {
+	if len(versions) <= len(r.Together) {
+		steps := r.Together[:len(versions)]
+		if slices.EqualFunc(steps, versions, func(st release.PathStep, v string) bool { return st.Version == v }) {
+			return steps, nil
+		}
+	}
+	return nil, stateChanged("not-offered", "These releases are not offered together now: look at the Release tab again")
+}
+
 // approvedPlan is what the approval's audit event says of a plan.
 type approvedPlan struct {
 	approvalID, digest string
@@ -254,7 +281,7 @@ func planEvent(ctx context.Context, db interface {
 // is still possible, by the requester. The state's Cancelled is false when a
 // step goes on (too late), or the plan was over.
 func (s *Service) CancelPlan(ctx context.Context, req auth.Requester, planID string) (State, error) {
-	if !s.isManaged() {
+	if !s.PlansAvailable() {
 		return State{}, domainerr.NotFound("Upgrade plan")
 	}
 	s.mu.Lock()
@@ -270,12 +297,12 @@ func (s *Service) CancelPlan(ctx context.Context, req auth.Requester, planID str
 			return State{}, err
 		}
 	}
-	st, _ := s.readContainer()
+	st := s.current()
 	s.mu.Unlock()
 	// Also when the plan was over: a cancellation tried again after its event
 	// could not be written still has the step to cancel.
 	if st.Request != nil && !st.Final() && p.Step(func(x upgraderequest.PlanStep) bool { return x.RequestID == st.Request.ID }) >= 0 {
-		return s.cancelContainer(ctx, req, st.Request.ID)
+		return s.Cancel(ctx, req, st.Request.ID)
 	}
 	out, err := s.Read(ctx)
 	out.Cancelled = &was
@@ -442,9 +469,6 @@ type planTrouble struct {
 // it. It has a loop of its own: a pass that files a step downloads a
 // release, and Watch must go on.
 func (s *Service) WatchPlan(ctx context.Context, admit func() (leave func(), ok bool)) {
-	if !s.ContainerMode {
-		return
-	}
 	tick := time.NewTicker(WatchEvery)
 	defer tick.Stop()
 	logged := ""
@@ -471,9 +495,6 @@ func (s *Service) WatchPlan(ctx context.Context, admit func() (leave func(), ok 
 // PlanPass is one look at the plan: it files the next step, ends the plan,
 // or waits.
 func (s *Service) PlanPass(ctx context.Context) error {
-	if !s.ContainerMode {
-		return nil
-	}
 	plan, at, err := s.planNext(ctx)
 	if err != nil || plan == nil {
 		return err
@@ -483,7 +504,11 @@ func (s *Service) PlanPass(ctx context.Context) error {
 		s.fetching = false
 		s.mu.Unlock()
 	}()
-	err = s.fileStep(ctx, *plan, at)
+	if s.ContainerMode {
+		err = s.fileStep(ctx, *plan, at)
+	} else {
+		err = s.fileHostStep(ctx, *plan, at)
+	}
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err() // varlatchd stops: the next one goes on
 	}
@@ -580,17 +605,23 @@ func (s *Service) planNext(ctx context.Context) (*upgraderequest.Plan, int, erro
 	if s.fetching {
 		return nil, 0, nil
 	}
-	var ls *launcherchan.Status
-	if s.LauncherStatus != nil {
-		ls = s.LauncherStatus()
-	}
-	st, _ := s.readContainer()
+	st := s.current()
 	filed := func(id string) (bool, error) {
 		var n int
 		err := reader.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type = ? AND json_extract(metadata, '$.requestId') = ?`, RequestedEvent, id).Scan(&n)
 		return n > 0, err
 	}
-	m, err := decidePlan(*p, s.Version, ls, st, filed, s.now())
+	var m planMove
+	if s.ContainerMode {
+		var ls *launcherchan.Status
+		if s.LauncherStatus != nil {
+			ls = s.LauncherStatus()
+		}
+		m, err = decidePlan(*p, s.Version, ls, st, filed, s.now())
+	} else {
+		j, jerr := upgradejournal.ReadWith(readFile, s.ConfigDir)
+		m, err = decideHostPlan(*p, s.Version, j, jerr, st, filed, s.now())
+	}
 	if err != nil {
 		return nil, 0, err
 	}
@@ -614,12 +645,13 @@ func (s *Service) planNext(ctx context.Context) (*upgraderequest.Plan, int, erro
 	return nil, 0, nil
 }
 
-// recordStep records the request of a step that the launcher got, or can
-// still take, although a crash came before its event was committed. One that
+// recordStep records the request of a step that the launcher or the host got,
+// or can still take, although a crash came before its event was committed. One that
 // is filed again now gets its event then, and one that only last.json names
 // was never made.
 func (s *Service) recordStep(ctx context.Context, p upgraderequest.Plan, st State, m planMove) error {
-	if st.Request == nil || st.Request.ID == s.stepSeen || st.State != "waiting" && st.OperationID == "" {
+	got := st.State == "waiting" || st.OperationID != "" || !s.ContainerMode && saidByHost(st)
+	if st.Request == nil || st.Request.ID == s.stepSeen || !got {
 		return nil
 	}
 	i := p.Step(func(x upgraderequest.PlanStep) bool { return x.RequestID == st.Request.ID })
@@ -689,22 +721,28 @@ func (s *Service) fileStep(ctx context.Context, p upgraderequest.Plan, at int) e
 	_, err = s.fileContainer(ctx, filing{
 		kind: upgraderequest.KindUpgrade, version: step.Version, requestID: step.RequestID, stagingID: stagingID, class: class,
 		requestedBy: p.RequestedBy, withoutOffsite: p.WithoutOffsiteBackup, planID: p.ID,
-		authorize: func(ctx context.Context, tx *storage.Tx) (jsvalue.Object, error) {
-			if !p.Current(s.now()) {
-				return nil, stateChanged("expired", "The approval expired before this step")
-			}
-			if err := checkApprover(ctx, tx, p.RequestedBy); err != nil {
-				return nil, err
-			}
-			a, err := planEvent(ctx, tx, PlanApprovedEvent, p.ID)
-			if err != nil {
-				return nil, err
-			}
-			if a == nil || a.digest != p.Digest() {
-				return nil, stateChanged(planChanged, "The plan in the data directory is not the one that was approved")
-			}
-			return planAuthority(p, at, a.approvalID), nil
-		},
+		authorize: s.authorizeStep(p, at),
 	})
 	return err
+}
+
+// authorizeStep is what the write that files the step at of p checks again:
+// the plan's life, the person who approved it, and the approval on record.
+func (s *Service) authorizeStep(p upgraderequest.Plan, at int) func(ctx context.Context, tx *storage.Tx) (jsvalue.Object, error) {
+	return func(ctx context.Context, tx *storage.Tx) (jsvalue.Object, error) {
+		if !p.Current(s.now()) {
+			return nil, stateChanged("expired", "The approval expired before this step")
+		}
+		if err := checkApprover(ctx, tx, p.RequestedBy); err != nil {
+			return nil, err
+		}
+		a, err := planEvent(ctx, tx, PlanApprovedEvent, p.ID)
+		if err != nil {
+			return nil, err
+		}
+		if a == nil || a.digest != p.Digest() {
+			return nil, stateChanged(planChanged, "The plan in the data directory is not the one that was approved")
+		}
+		return planAuthority(p, at, a.approvalID), nil
+	}
 }
