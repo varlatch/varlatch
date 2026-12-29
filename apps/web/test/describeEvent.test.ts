@@ -400,6 +400,13 @@ describe("upgrades, from the host and asked for in the web app (ADR-0065)", () =
     expect(sentence(upgrade("installation.upgrade_refused", { reason: "no-backup-destination" }, null))).toBe(
       "the host refused the upgrade to 0.52.0: no backup destination",
     );
+    expect(sentence(upgrade("installation.upgrade_plan_approved", { to: "0.54.0", steps: [{}, {}, {}] }))).toBe(
+      "approved the upgrade from 0.51.0 to 0.54.0 in 3 steps",
+    );
+    const ended = (metadata: Record<string, unknown>) => sentence(upgrade("installation.upgrade_plan_ended", { to: "0.54.0", steps: 3, ...metadata }, null));
+    expect(ended({ outcome: "done", reached: 3 })).toBe("finished the upgrade from 0.51.0 to 0.54.0, 3 of 3 steps");
+    expect(ended({ outcome: "expired", reached: 1 })).toBe("the upgrade from 0.51.0 to 0.54.0 ended after 1 of 3 steps: its approval lasts two hours");
+    expect(ended({ outcome: "stopped", reached: 1, reason: "not-offered" })).toBe("the upgrade from 0.51.0 to 0.54.0 stopped after 1 of 3 steps: not offered");
     const verified = upgrade("installation.upgrade_backup_verified", { archiveId: "a", versionId: "v", result: "passed" });
     expect(describeEvent(verified, names).title).toBe("Pre-upgrade backup verified");
     expect(sentence(verified)).toBe("checked the pre-upgrade archive's hosted copy with the read credential pasted for the upgrade");

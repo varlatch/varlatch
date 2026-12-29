@@ -281,6 +281,8 @@ var BuiltOperations = []string{
 	"POST /v1/installation/upgrade-request/upload",
 	"POST /v1/installation/upgrade-request/{upgradeRequest}/cancel",
 	"POST /v1/installation/upgrade-request/{upgradeRequest}/confirm",
+	"POST /v1/installation/upgrade-plan",
+	"POST /v1/installation/upgrade-plan/{upgradePlan}/cancel",
 	// Step 4.1d: the writes of values (valuewrites.go).
 	setValuePattern,
 	deleteValuePattern,

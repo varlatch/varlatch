@@ -109,6 +109,10 @@ func (s *Service) UploadContainer(
 		s.mu.Unlock()
 		return State{}, stateChanged("pending", "Another upgrade request is currently staging a release")
 	}
+	if err := s.planInTheWay(""); err != nil {
+		s.mu.Unlock()
+		return State{}, err
+	}
 	cur, _ := s.readContainer()
 	if !cur.Final() {
 		s.mu.Unlock()
@@ -144,6 +148,10 @@ func (s *Service) UploadContainer(
 	if s.fetching {
 		s.mu.Unlock()
 		return State{}, stateChanged("pending", "Another upgrade request is currently staging a release")
+	}
+	if err := s.planInTheWay(""); err != nil {
+		s.mu.Unlock()
+		return State{}, err
 	}
 	if cur2, _ := s.readContainer(); !cur2.Final() {
 		s.mu.Unlock()
@@ -320,6 +328,7 @@ func (s *Service) UploadContainer(
 		return State{}, err
 	}
 	CleanupStaleStaging(s.DataDir, sid, now)
+	_ = upgraderequest.RemovePlan(s.DataDir) // the plan before it, over
 	return s.Read(ctx)
 }
 

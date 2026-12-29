@@ -159,11 +159,11 @@ func FetchTUFBundle(ctx context.Context, client *http.Client, o StagedTUFFetchOp
 
 	tc, err := tuf.New(opts)
 	if err != nil {
-		return nil, fmt.Errorf("release: fetching Sigstore TUF metadata: %w", err)
+		return nil, rec.unreachable(fmt.Errorf("release: fetching Sigstore TUF metadata: %w", err))
 	}
 	trBytes, err := tc.GetTarget("trusted_root.json")
 	if err != nil {
-		return nil, fmt.Errorf("release: fetching Sigstore trusted_root.json target: %w", err)
+		return nil, rec.unreachable(fmt.Errorf("release: fetching Sigstore trusted_root.json target: %w", err))
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -223,13 +223,32 @@ type recordingTUFFetcher struct {
 	files     map[string][]byte
 	total     int64
 	recordErr error
+	lost      error // the last download's error, when the host was not reached
 }
 
-func (f *recordingTUFFetcher) DownloadFile(urlPath string, maxLength int64, timeout time.Duration) ([]byte, error) {
+// unreachable is err as an UnreachableError when the download behind it only
+// did not reach the host. go-tuf does not keep every error it wraps, so the
+// download's own error is the cause.
+func (f *recordingTUFFetcher) unreachable(err error) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.lost == nil {
+		return err
+	}
+	return &UnreachableError{fmt.Errorf("release: fetching Sigstore TUF metadata: %w", f.lost)}
+}
+
+func (f *recordingTUFFetcher) DownloadFile(urlPath string, maxLength int64, _ time.Duration) ([]byte, error) {
 	if maxLength > f.maxFileBytes {
 		maxLength = f.maxFileBytes
 	}
-	data, err := f.inner.DownloadFile(urlPath, maxLength, timeout)
+	data, lost, err := f.inner.fetch(urlPath, maxLength)
+	f.mu.Lock()
+	f.lost = nil
+	if lost {
+		f.lost = err
+	}
+	f.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}

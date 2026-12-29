@@ -21,11 +21,11 @@ func pathTarget(version, previous string) VerifiedTarget {
 // way, or not a record, is refused.
 func TestReleasePathRecord(t *testing.T) {
 	line := map[string]VerifiedTarget{"0.52.0": pathTarget("0.52.0", "0.51.1"), "0.51.1": pathTarget("0.51.1", "0.51.0"), "0.51.0": pathTarget("0.51.0", "0.50.0")}
-	verified := func(_ context.Context, v string) (VerifiedTarget, error) {
+	verified := func(_ context.Context, v string) (VerifiedTarget, string, error) {
 		if vt, ok := line[v]; ok {
-			return vt, nil
+			return vt, strings.Repeat("ab", 32), nil
 		}
-		return VerifiedTarget{}, ErrNotFound
+		return VerifiedTarget{}, "", ErrNotFound
 	}
 	p, err := FindReleasePath(context.Background(), "0.51.0", "0.52.0", verified)
 	if err != nil {
@@ -39,7 +39,7 @@ func TestReleasePathRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := ReadReleasePath(dir)
-	if err != nil || len(got.Steps) != 2 || got.Steps[0].Version != "0.51.1" || got.Steps[1].Version != "0.52.0" || got.Steps[0].Verified.Image != line["0.51.1"].Image {
+	if err != nil || len(got.Steps) != 2 || got.Steps[0].Version != "0.51.1" || got.Steps[1].Version != "0.52.0" || got.Steps[0].Verified.Image != line["0.51.1"].Image || got.Steps[1].SumsSHA256 != strings.Repeat("ab", 32) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	for _, c := range []struct {

@@ -240,3 +240,52 @@ func TestContainerUpgradeRequestAuthz(t *testing.T) {
 		}
 	}
 }
+
+// A plan of several upgrades: listed and served in a managed container only,
+// asked for by a person who is an Installation Admin, with a step-up
+// approval, and cancelled by its id.
+func TestUpgradePlanRoutes(t *testing.T) {
+	status := &launcherchan.Status{Mode: "pinned"}
+	pass := []upgradecheck.Line{{ID: upgradecheck.LineLauncher, Status: upgradecheck.Pass}}
+	together := []release.PathStep{{Version: "0.52.0", SumsSHA256: strings.Repeat("a", 64)}, {Version: "0.53.0", SumsSHA256: strings.Repeat("b", 64)}}
+	svc := &upgraderequests.Service{DataDir: t.TempDir(), Version: "0.51.0", ContainerMode: true,
+		LauncherStatus: func() *launcherchan.Status { return status },
+		Installation:   func(context.Context) (string, error) { return "inst_test", nil },
+		Preflight: func(context.Context) upgradecheck.Report {
+			return upgradecheck.Report{Target: &release.Target{Version: "0.53.0", Verified: &release.VerifiedTarget{}}, Lines: pass, Together: together,
+				Path: []upgradecheck.Step{{PathStep: together[0], RollbackSafe: true}, {PathStep: together[1], RollbackSafe: true}}}
+		},
+		ContainerPreflight: func(context.Context, string) []upgradecheck.Line { return pass }}
+	s, _, _, _, ta := newTestServerAuth(t, func(o *Options) { o.UpgradeRequests = svc })
+	svc.Writer, svc.Approvals = &write.Writer{Store: ta.store, Gates: write.NewGates()}, ta.svc
+	const path = "/v1/installation/upgrade-plan"
+	id := "upl_" + strings.Repeat("a", 26)
+	body := `{"planId":"` + id + `","versions":["0.52.0","0.53.0"]}`
+	as := func(who string) map[string]string {
+		return map[string]string{"Authorization": "Bearer " + ta.tokens[who], "Content-Type": "application/json"}
+	}
+	if w := do(s, "POST", path, body, as("valid")); w.Code != 404 || slices.Contains(metaCapabilities(t, s), "installation.upgrade-plan") {
+		t.Fatalf("a pinned container: %d %s", w.Code, w.Body.String())
+	}
+	status = &launcherchan.Status{Mode: "managed", Record: &launcherchan.RecordSummary{Present: true, Usable: true}}
+	if !slices.Contains(metaCapabilities(t, s), "installation.upgrade-plan") {
+		t.Fatal("installation.upgrade-plan not listed")
+	}
+	if w := do(s, "POST", path, body, as("agent-run")); w.Code != 403 || !strings.Contains(w.Body.String(), "PERMISSION_DENIED") {
+		t.Fatalf("an agent run: %d %s", w.Code, w.Body.String())
+	}
+	for _, who := range []string{"valid", "browser"} {
+		w := do(s, "POST", path, body, as(who))
+		if w.Code != 403 || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), "STEP_UP_REQUIRED") || !strings.Contains(w.Body.String(), "in 2 steps") {
+			t.Fatalf("%s: %d %s", who, w.Code, w.Body.String())
+		}
+	}
+	for _, bad := range []string{`{}`, `{"planId":"upl_x","versions":["0.52.0","0.53.0"]}`, `{"planId":"` + id + `","versions":["0.52.0"]}`} {
+		if w := do(s, "POST", path, bad, as("valid")); w.Code != 422 {
+			t.Errorf("%s: %d %s", bad, w.Code, w.Body.String())
+		}
+	}
+	if w := do(s, "POST", path+"/"+id+"/cancel", "", as("valid")); w.Code != 404 {
+		t.Fatalf("cancel of no plan: %d %s", w.Code, w.Body.String())
+	}
+}

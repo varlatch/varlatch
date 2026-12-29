@@ -17,7 +17,9 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/envelope"
+	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/replica"
+	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 	"github.com/varlatch/varlatch/go/server/config"
 	"github.com/varlatch/varlatch/go/server/db"
 	"github.com/varlatch/varlatch/go/server/ids"
@@ -527,6 +529,45 @@ func stoppedAtGate(t *testing.T, cfg *config.Config, run func(*config.Config) er
 		t.Fatal(err)
 	}
 	return &killed
+}
+
+// A restore ends an upgrade plan before it touches the database, and one
+// killed before that, run again, does too.
+func TestARestoreEndsAnUpgradePlan(t *testing.T) {
+	f := newFixture(t)
+	res, err := f.service(nil).Run(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := f.target(t)
+	sums := strings.Repeat("ab", 32)
+	plan, err := upgraderequest.NewPlan("upl_"+strings.Repeat("a", 26), "0.51.0", []release.PathStep{{Version: "0.52.0", SumsSHA256: sums}, {Version: "0.53.0", SumsSHA256: sums}},
+		"idn_"+strings.Repeat("a", 26), false, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Files beside the database that this restore keeps.
+	if err := upgraderequest.WritePlan(cfg.DataDir, plan); err != nil {
+		t.Fatal(err)
+	}
+	restore := func(cfg *config.Config) error {
+		_, err := Restore(t.Context(), cfg, res.Path, f.bekOf(t), f.rootKEK, nil)
+		return err
+	}
+	killed := stoppedAtGate(t, cfg, restore)
+	for name, c := range map[string]*config.Config{"restored": cfg, "killed at its gate": killed} {
+		if c == killed {
+			if p, err := upgraderequest.ReadPlan(c.DataDir); err != nil || p == nil {
+				t.Fatalf("no plan to end: %+v %v", p, err)
+			}
+			if err := restore(c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if p, err := upgraderequest.ReadPlan(c.DataDir); p != nil || err != nil {
+			t.Errorf("%s: the plan is still there: %+v %v", name, p, err)
+		}
+	}
 }
 
 // An archive whose components a restore cannot use, its manifest and its

@@ -499,11 +499,12 @@ func (r *Run) recordReleasePath(ctx context.Context, u *upgrade.Upgrader, src se
 	if t.Previous == nil || t.Previous.Version == installed {
 		return nil
 	}
-	path, err := release.FindReleasePath(ctx, installed, newest, func(ctx context.Context, version string) (release.VerifiedTarget, error) {
+	path, err := release.FindReleasePath(ctx, installed, newest, func(ctx context.Context, version string) (release.VerifiedTarget, string, error) {
 		if version == newest {
-			return t, nil
+			return t, "", nil
 		}
-		return verifiedTarget(ctx, src, version)
+		v, err := verifiedTarget(ctx, src, version)
+		return v, "", err
 	})
 	if err != nil {
 		return r.warn("varlatch upgrade --check: the releases between " + installed + " and " + newest + " could not be read: " + err.Error())

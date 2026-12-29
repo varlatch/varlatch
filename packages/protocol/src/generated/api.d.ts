@@ -206,6 +206,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/installation/upgrade-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Installation Admin only, upgrade through several releases with one approval
+         * @description Launcher-managed container only. Files a plan of 2 to 10 upgrades, one after the other, for the start of `together` in GET /v1/installation/release, in order. Varlatch files each step itself, as an ordinary upgrade request with its own verification, backup and automatic undo, and serves between the steps. The plan ends, and no step follows, when a step is refused, undone, cancelled or fails, when the person who approved it is no longer an Installation Admin, when a release's SHA256SUMS is not the one approved, when another upgrade or a restore comes between, or two hours after the approval. While it is active, no other upgrade or rollback request is accepted (STATE_CHANGED, details.reason plan-active). Always needs one step-up approval with a trusted passkey and user verification (operation `installation.upgrade`, STEP_UP_REQUIRED, then the same request with `Varlatch-Approval`), bound to this installation, the plan's id, the running release, and each release with the SHA-256 of its signed SHA256SUMS. Follow it with GET /v1/installation/upgrade-request (`plan`). Requires capability `installation.upgrade-plan`.
+         */
+        post: operations["requestInstallationUpgradePlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/installation/upgrade-plan/{upgradePlan}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Installation Admin only, end a plan of several upgrades
+         * @description Ends the plan, so that no step follows, and cancels the step under way where that is still possible. cancelled is false when that step goes on, or when the plan was over already. Any Installation Admin may cancel. Requires capability `installation.upgrade-plan`.
+         */
+        post: operations["cancelInstallationUpgradePlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/installation/remote-renewal": {
         parameters: {
             query?: never;
@@ -3479,6 +3519,41 @@ export interface components {
             approvalDeadline?: string | null;
             /** @description Non-fatal operational warning (such as Root KEK rotation warning past schema 10) */
             warning?: string | null;
+            plan?: components["schemas"]["UpgradePlan"];
+        };
+        /** @description Several upgrades that one approval covers (launcher-managed container only): the last plan, until an upgrade of its own is asked for. The state around it is that of the last step filed. */
+        UpgradePlan: {
+            id: string;
+            /** @description The release that served when it was approved */
+            from: string;
+            steps: {
+                version: string;
+                /** @description The upgrade request of this step */
+                requestId: string;
+            }[];
+            /** @description How many steps are done */
+            reached: number;
+            /** @description The Installation Admin's identity id */
+            requestedBy: string;
+            /** Format: date-time */
+            requestedAt: string;
+            /**
+             * Format: date-time
+             * @description No step is filed from then on
+             */
+            expiresAt: string;
+            withoutOffsiteBackup: boolean;
+            /**
+             * @description How it ended; null while it is active
+             * @enum {string|null}
+             */
+            ended: "done" | "cancelled" | "expired" | "stopped" | null;
+            /** @description Why it stopped: a step's refusal class, undone, interrupted, failed, no-answer, changed (another upgrade, release or rollback came between), approver, not-as-approved, offsite-usable, not-offered (a pre-flight line did not pass), or a download's failure. */
+            reason: string | null;
+            /** @description The same in words */
+            detail: string | null;
+            /** Format: date-time */
+            endedAt: string | null;
         };
         /**
          * @description Container launcher release mode (ADR-0076): managed when running under the launcher in managed mode with a usable record over the private channel, pinned otherwise.
@@ -3574,6 +3649,8 @@ export interface components {
             preflight?: null | components["schemas"]["UpgradePreflightLine"][];
             /** @description The releases to go through to the newer release, oldest first and that release last, when it does not follow `running`: the first one is the release to upgrade to next. Null when the newer release is the next one, when the check could not read the releases in between, when the launcher undid the next one before, or when the operator accepted the jump (VARLATCH_RELEASES_ACCEPT). The Go server only. */
             path?: null | components["schemas"]["ReleasePathStep"][];
+            /** @description The releases that one approval can cover (POST /v1/installation/upgrade-plan): the start of `path`, up to the first that needs a restore to go back from, a newer container launcher, or its own confirmation. Null when there are fewer than two, and outside a launcher-managed container. The Go server only. */
+            together?: null | string[];
         };
         ReleasePathStep: {
             version: string;
@@ -6710,6 +6787,67 @@ export interface operations {
                 };
             };
             403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    requestInstallationUpgradePlan: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description A fresh id; one used before is STATE_CHANGED with details.reason plan-id-used */
+                    planId: string;
+                    /** @description The releases to go through, oldest first */
+                    versions: string[];
+                    /** @description The admin confirmed upgrading without an off-site copy, for every step. As in POST /v1/installation/upgrade-request; the plan ends when an off-site destination becomes usable. */
+                    withoutOffsiteBackup?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Filed; the first step follows */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequestState"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelInstallationUpgradePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                upgradePlan: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequestState"];
+                };
+            };
             429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };

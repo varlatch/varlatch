@@ -4,6 +4,7 @@ package upgradecheck
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -619,5 +620,55 @@ func TestTheNextReleaseIsOffered(t *testing.T) {
 	in.Host.Launcher.AcceptVersion, in.Host.Launcher.AcceptValid = "0.52.0", true
 	if r := Judge(in); !r.All() || r.Next().Version != "0.52.0" {
 		t.Errorf("an accepted jump: %+v", r)
+	}
+}
+
+// One approval covers the releases on the way up to the first that needs
+// more than it: at least two, ten at most, in a managed container.
+func TestTheReleasesOneApprovalCovers(t *testing.T) {
+	behind := func(n int) Input {
+		in := ready()
+		in.Host.Deployment = Image
+		in.Host.Launcher = &Launcher{Mode: "managed", Version: "0.51.0", SandboxOK: true, SandboxABI: 3, RuntimeOK: true, RecordOK: true, Current: "0.51.0"}
+		in.Path = &release.ReleasePath{From: "0.51.0"}
+		before := "0.51.0"
+		for i := range n {
+			v := fmt.Sprintf("0.%d.0", 52+i)
+			in.Path.Steps = append(in.Path.Steps, release.PathStep{Version: v, SumsSHA256: strings.Repeat("ab", 32),
+				Verified: release.VerifiedTarget{SchemaVersion: 7, CompatibleFrom: 7, RollbackSafe: true, Previous: &release.Previous{Version: before, SchemaVersion: 7}}})
+			before = v
+		}
+		last := in.Path.Steps[n-1]
+		in.Check.LastSuccess.Latest.Version = last.Version
+		in.Target = &release.Target{Version: last.Version, CheckedAt: in.Target.CheckedAt, Verified: &last.Verified}
+		return in
+	}
+	newer, floor := "0.60.0", "0.53.0"
+	for name, c := range map[string]struct {
+		steps  int
+		change func(in *Input)
+		want   int
+	}{
+		"one behind":                       {1, func(*Input) {}, 0},
+		"three behind":                     {3, func(*Input) {}, 3},
+		"twelve behind":                    {12, func(*Input) {}, 10},
+		"the first is not rollback-safe":   {4, func(in *Input) { in.Path.Steps[0].Verified.RollbackSafe = false }, 0},
+		"the second is not rollback-safe":  {4, func(in *Input) { in.Path.Steps[1].Verified.RollbackSafe = false }, 0},
+		"the third is not rollback-safe":   {4, func(in *Input) { in.Path.Steps[2].Verified.RollbackSafe = false }, 2},
+		"the third raises the floor":       {4, func(in *Input) { in.Path.Steps[2].Verified.SecurityFloor = &newer }, 2},
+		"the third keeps the floor":        {4, func(in *Input) { in.Path.Steps[2].Verified.SecurityFloor = &floor }, 4},
+		"the third needs a newer launcher": {4, func(in *Input) { in.Path.Steps[2].Verified.MinimumLauncher = &newer }, 2},
+		"the third ends an open window":    {4, func(in *Input) { in.Host.WindowOpen, in.Path.Steps[2].Verified.EndsRollbackWindow = true, true }, 2},
+		"the third was undone here":        {4, func(in *Input) { in.Host.Launcher.Undone = []string{"0.54.0"} }, 2},
+		"no digest of the third":           {4, func(in *Input) { in.Path.Steps[2].SumsSHA256 = "" }, 2},
+		"a pinned container":               {4, func(in *Input) { in.Host.Launcher.Mode = "pinned" }, 0},
+		"a host":                           {4, func(in *Input) { in.Host.Deployment = Systemd }, 0},
+	} {
+		in := behind(c.steps)
+		c.change(&in)
+		r := Judge(in)
+		if len(r.Together) != c.want || c.want > 0 && r.Together[0].Version != "0.52.0" {
+			t.Errorf("%s: %d together, not %d", name, len(r.Together), c.want)
+		}
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/managedbackup"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/upgradejournal"
+	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 )
 
 // Deployment is how varlatchd runs, known, not chosen (Decision 8): from
@@ -278,6 +279,10 @@ type Report struct {
 	// Path is the releases to go through to the newer one, oldest first;
 	// nil when it is the next one, or when they are not known.
 	Path []Step
+	// Together is the releases one approval can cover, oldest first: the
+	// start of Path, up to the first that needs more than that approval.
+	// nil when there are fewer than two.
+	Together []release.PathStep
 }
 
 // Newer is the newer release the check found, "" for none.
@@ -306,6 +311,7 @@ func Judge(in Input) Report {
 		}
 	}
 	r.Path = pathTo(in, newer)
+	r.Together = together(in, r.Path)
 	// What an upgrade from here goes to; every line but the check's own is
 	// about that release.
 	step, to := r.Next(), newer
@@ -394,6 +400,32 @@ func pathTo(in Input, newer string) []Step {
 		path[i] = Step{PathStep: s, RollbackSafe: safe}
 	}
 	return path
+}
+
+// together is the releases on path that one approval can cover, in a managed
+// container: each keeps the way back without a restore, runs with this
+// launcher, was not undone here before, and has a known SHA256SUMS digest.
+func together(in Input, path []Step) []release.PathStep {
+	if !in.Host.IsManagedContainer() {
+		return nil
+	}
+	la := in.Host.Launcher
+	var out []release.PathStep
+	for _, s := range path {
+		if !s.RollbackSafe || s.SumsSHA256 == "" || slices.Contains(la.Undone, s.Version) || len(out) == upgraderequest.MaxPlanSteps {
+			break
+		}
+		if m := s.Verified.MinimumLauncher; m != nil {
+			if cmp, ok := release.CompareVersions(la.Version, *m); !ok || cmp < 0 {
+				break
+			}
+		}
+		out = append(out, s.PathStep)
+	}
+	if len(out) < 2 {
+		return nil
+	}
+	return out
 }
 
 // JudgeTarget evaluates the host/container pre-flight lines for an explicit

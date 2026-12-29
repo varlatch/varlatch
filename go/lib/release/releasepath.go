@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/root"
@@ -28,7 +29,15 @@ const ReleasePathFile = "release-path.json"
 type PathStep struct {
 	Version  string         `json:"version"`
 	Verified VerifiedTarget `json:"verified"`
+	// SumsSHA256 is the SHA-256 of its signed SHA256SUMS, which an approval
+	// for several releases names; "" when the check did not record it.
+	SumsSHA256 string `json:"sumsSha256,omitempty"`
 }
+
+var sumsSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// ValidSumsSHA256 is whether s is a SHA-256 in lowercase hex.
+func ValidSumsSHA256(s string) bool { return sumsSHA256Pattern.MatchString(s) }
 
 // ReleasePath is the record: the releases to go through after From, oldest
 // first, the last one the newest.
@@ -75,6 +84,9 @@ func (p ReleasePath) check() error {
 		if err := (Target{Version: s.Version, Verified: &s.Verified}).check(); err != nil {
 			return err
 		}
+		if s.SumsSHA256 != "" && !ValidSumsSHA256(s.SumsSHA256) {
+			return fmt.Errorf("release path: the SHA256SUMS digest of %s is not one", s.Version)
+		}
 		if s.Verified.Previous == nil || s.Verified.Previous.Version != at {
 			return fmt.Errorf("release path: %s does not follow %s", s.Version, at)
 		}
@@ -87,15 +99,16 @@ func (p ReleasePath) check() error {
 }
 
 // FindReleasePath reads the way from installed to newest; verified gives
-// what a release declares, verified against its signed SHA256SUMS.
-func FindReleasePath(ctx context.Context, installed, newest string, verified func(ctx context.Context, version string) (VerifiedTarget, error)) (ReleasePath, error) {
-	found := map[string]VerifiedTarget{}
+// what a release declares, verified against its signed SHA256SUMS, and that
+// file's SHA-256 ("" when the caller does not record it).
+func FindReleasePath(ctx context.Context, installed, newest string, verified func(ctx context.Context, version string) (VerifiedTarget, string, error)) (ReleasePath, error) {
+	found := map[string]PathStep{}
 	manifests, err := Path(ctx, installed, newest, func(ctx context.Context, version string) (Manifest, error) {
-		v, err := verified(ctx, version)
+		v, sums, err := verified(ctx, version)
 		if err != nil {
 			return Manifest{}, err
 		}
-		found[version] = v
+		found[version] = PathStep{Version: version, Verified: v, SumsSHA256: sums}
 		return Manifest{Version: version, Declaration: v.Declaration()}, nil
 	})
 	if err != nil {
@@ -103,7 +116,7 @@ func FindReleasePath(ctx context.Context, installed, newest string, verified fun
 	}
 	p := ReleasePath{From: installed}
 	for _, m := range manifests {
-		p.Steps = append(p.Steps, PathStep{Version: m.Version, Verified: found[m.Version]})
+		p.Steps = append(p.Steps, found[m.Version])
 	}
 	return p, nil
 }

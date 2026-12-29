@@ -123,8 +123,11 @@ type StageOptions struct {
 	// NextRelease is the release to go to before Version, "" when it is
 	// the next one or that is not known; for the refusal's words only.
 	NextRelease string
-	Source      ReleaseSource
-	TUFSource   TUFSource
+	// SumsSHA256, when set, is the SHA-256 the release's SHA256SUMS must
+	// have: the one a plan's approval names.
+	SumsSHA256 string
+	Source     ReleaseSource
+	TUFSource  TUFSource
 }
 
 // FetchError classifies an early staging failure so callers can surface clear
@@ -202,6 +205,12 @@ func StageRelease(ctx context.Context, o StageOptions) (release.Manifest, error)
 	sumsBytes, err := o.Source.Get(ctx, o.Version, "SHA256SUMS", upgraderequest.MaxSumsBytes)
 	if err != nil {
 		return release.Manifest{}, classifyDownloadErr("SHA256SUMS", err)
+	}
+	if got := sha256.Sum256(sumsBytes); o.SumsSHA256 != "" && hex.EncodeToString(got[:]) != o.SumsSHA256 {
+		return release.Manifest{}, &FetchError{
+			Reason:  "not-as-approved",
+			Message: fmt.Sprintf("SHA256SUMS of %s is not the one that was approved (got %x, approved %s)", o.Version, got, o.SumsSHA256),
+		}
 	}
 	sums, err := release.ParseSumsWithRole(release.RoleRelease, o.Version, sumsBytes)
 	if err != nil {

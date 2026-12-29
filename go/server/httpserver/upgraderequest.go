@@ -36,6 +36,13 @@ func (r reply) VisitConfirmInstallationUpgradeRequestResponse(w http.ResponseWri
 	return r.visit(w)
 }
 
+func (r reply) VisitRequestInstallationUpgradePlanResponse(w http.ResponseWriter) error {
+	return r.visit(w)
+}
+func (r reply) VisitCancelInstallationUpgradePlanResponse(w http.ResponseWriter) error {
+	return r.visit(w)
+}
+
 const upgradeOwnerRefusal = "An upgrade is asked for from the dashboard, by an Installation Admin signed in there with a passkey"
 const containerUpgradeOwnerRefusal = "An upgrade is asked for by a human Installation Admin signed in to the dashboard or the CLI, with a passkey approval"
 const rollbackCLIRefusal = "Fast-path rollback is available from the CLI only (varlatch upgrade --remote --rollback)"
@@ -203,6 +210,60 @@ func (o *operations) ConfirmInstallationUpgradeRequest(ctx context.Context, req 
 		return nil, err
 	}
 	st, err := o.s.opts.UpgradeRequests.Confirm(ctx, auth.RequesterOf(p), req.UpgradeRequest, approvalID)
+	if err != nil {
+		return nil, err
+	}
+	return ok(st.JS()), nil
+}
+
+// upgradePlanRoute is upgradeRoute for a plan of several upgrades: a
+// launcher-managed container only.
+func (o *operations) upgradePlanRoute(ctx context.Context) error {
+	if err := o.upgradeRoute(ctx); err != nil {
+		return err
+	}
+	if !o.s.opts.UpgradeRequests.IsContainerManaged() {
+		return domainerr.NotFound("Upgrade plan")
+	}
+	return nil
+}
+
+// RequestInstallationUpgradePlan is POST /v1/installation/upgrade-plan: a
+// human Installation Admin approves several upgrades at once with one passkey
+// approval that names each (ADR-0080).
+func (o *operations) RequestInstallationUpgradePlan(ctx context.Context, req api.RequestInstallationUpgradePlanRequestObject) (api.RequestInstallationUpgradePlanResponseObject, error) {
+	if err := o.upgradePlanRoute(ctx); err != nil {
+		return nil, err
+	}
+	p := principalOf(ctx)
+	if !upgradePerson(p) {
+		return nil, domainerr.New("PERMISSION_DENIED", containerUpgradeOwnerRefusal)
+	}
+	approvalID, err := approvalHeader(req.Params.VarlatchApproval)
+	if err != nil {
+		return nil, err
+	}
+	if err := bodyError(ctx); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, validation("planId: Invalid input: expected string, received undefined")
+	}
+	st, err := o.s.opts.UpgradeRequests.RequestPlan(ctx, auth.RequesterOf(p), req.Body.PlanId, req.Body.Versions, approvalID,
+		req.Body.WithoutOffsiteBackup != nil && *req.Body.WithoutOffsiteBackup)
+	if err != nil {
+		return nil, err
+	}
+	return reply{status: http.StatusCreated, body: st.JS()}, nil
+}
+
+// CancelInstallationUpgradePlan is POST
+// /v1/installation/upgrade-plan/{upgradePlan}/cancel: any Installation Admin.
+func (o *operations) CancelInstallationUpgradePlan(ctx context.Context, req api.CancelInstallationUpgradePlanRequestObject) (api.CancelInstallationUpgradePlanResponseObject, error) {
+	if err := o.upgradePlanRoute(ctx); err != nil {
+		return nil, err
+	}
+	st, err := o.s.opts.UpgradeRequests.CancelPlan(ctx, auth.RequesterOf(principalOf(ctx)), req.UpgradePlan)
 	if err != nil {
 		return nil, err
 	}

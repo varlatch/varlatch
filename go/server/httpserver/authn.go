@@ -304,6 +304,8 @@ var noStore = map[string]bool{
 	"POST /v1/installation/upgrade-request/upload":                   true,
 	"POST /v1/installation/upgrade-request/{upgradeRequest}/cancel":  true,
 	"POST /v1/installation/upgrade-request/{upgradeRequest}/confirm": true,
+	"POST /v1/installation/upgrade-plan":                             true,
+	"POST /v1/installation/upgrade-plan/{upgradePlan}/cancel":        true,
 	"POST /v1/installation/release/check":                            true,
 }
 

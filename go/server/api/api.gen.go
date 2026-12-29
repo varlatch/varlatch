@@ -4004,6 +4004,33 @@ func (e Tier) Valid() bool {
 	}
 }
 
+// Defines values for UpgradePlanEnded.
+const (
+	UpgradePlanEndedCancelled   UpgradePlanEnded = "cancelled"
+	UpgradePlanEndedDone        UpgradePlanEnded = "done"
+	UpgradePlanEndedExpired     UpgradePlanEnded = "expired"
+	UpgradePlanEndedLessThannil UpgradePlanEnded = "<nil>"
+	UpgradePlanEndedStopped     UpgradePlanEnded = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the UpgradePlanEnded enum.
+func (e UpgradePlanEnded) Valid() bool {
+	switch e {
+	case UpgradePlanEndedCancelled:
+		return true
+	case UpgradePlanEndedDone:
+		return true
+	case UpgradePlanEndedExpired:
+		return true
+	case UpgradePlanEndedLessThannil:
+		return true
+	case UpgradePlanEndedStopped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpgradePreflightLineId.
 const (
 	Backup       UpgradePreflightLineId = "backup"
@@ -6605,6 +6632,9 @@ type InstallationRelease struct {
 	// Target What the host's check verified of the newer release (its signed SHA256SUMS, release.json and varlatchd-image.txt), or why it could not; null when no newer release is known or the check recorded no verification of it. Display state: an upgrade verifies the release again.
 	Target nullable.Nullable[ReleaseTarget] `json:"target,omitempty"`
 
+	// Together The releases that one approval can cover (POST /v1/installation/upgrade-plan): the start of `path`, up to the first that needs a restore to go back from, a newer container launcher, or its own confirmation. Null when there are fewer than two, and outside a launcher-managed container. The Go server only.
+	Together nullable.Nullable[[]string] `json:"together,omitempty"`
+
 	// Unreadable True when a record exists on the host but cannot be read.
 	Unreadable bool `json:"unreadable"`
 }
@@ -8489,6 +8519,42 @@ type TailnetSelector struct {
 // Tier defines model for Tier.
 type Tier string
 
+// UpgradePlan Several upgrades that one approval covers (launcher-managed container only): the last plan, until an upgrade of its own is asked for. The state around it is that of the last step filed.
+type UpgradePlan struct {
+	// Detail The same in words
+	Detail nullable.Nullable[string] `json:"detail"`
+
+	// Ended How it ended; null while it is active
+	Ended   nullable.Nullable[UpgradePlanEnded] `json:"ended"`
+	EndedAt nullable.Nullable[time.Time]        `json:"endedAt"`
+
+	// ExpiresAt No step is filed from then on
+	ExpiresAt time.Time `json:"expiresAt"`
+
+	// From The release that served when it was approved
+	From string `json:"from"`
+	Id   string `json:"id"`
+
+	// Reached How many steps are done
+	Reached int `json:"reached"`
+
+	// Reason Why it stopped: a step's refusal class, undone, interrupted, failed, no-answer, changed (another upgrade, release or rollback came between), approver, not-as-approved, offsite-usable, not-offered (a pre-flight line did not pass), or a download's failure.
+	Reason      nullable.Nullable[string] `json:"reason"`
+	RequestedAt time.Time                 `json:"requestedAt"`
+
+	// RequestedBy The Installation Admin's identity id
+	RequestedBy string `json:"requestedBy"`
+	Steps       []struct {
+		// RequestId The upgrade request of this step
+		RequestId string `json:"requestId"`
+		Version   string `json:"version"`
+	} `json:"steps"`
+	WithoutOffsiteBackup bool `json:"withoutOffsiteBackup"`
+}
+
+// UpgradePlanEnded How it ended; null while it is active
+type UpgradePlanEnded string
+
 // UpgradePreflightLine defines model for UpgradePreflightLine.
 type UpgradePreflightLine struct {
 	Detail string `json:"detail"`
@@ -8538,6 +8604,9 @@ type UpgradeRequestState struct {
 
 	// OperationId Container launcher operation id (managed container mode only)
 	OperationId nullable.Nullable[string] `json:"operationId,omitempty"`
+
+	// Plan Several upgrades that one approval covers (launcher-managed container only): the last plan, until an upgrade of its own is asked for. The state around it is that of the last step filed.
+	Plan *UpgradePlan `json:"plan,omitempty"`
 
 	// Reason The class of a refusal (disabled, expired, not-newer, prerelease, superseded, not-latest, not-rollback-safe, ends-rollback-window, undone, held, pending, maintenance, schema, no-backup-destination, unreachable), of a failure (verification, backup, error, undo) or of an undo (health); never free text.
 	Reason nullable.Nullable[string] `json:"reason"`
@@ -8944,6 +9013,24 @@ type ChangeRemoteRenewalSettingsJSONBody struct {
 
 // ChangeRemoteRenewalSettingsJSONBodyMode defines parameters for ChangeRemoteRenewalSettings.
 type ChangeRemoteRenewalSettingsJSONBodyMode string
+
+// RequestInstallationUpgradePlanJSONBody defines parameters for RequestInstallationUpgradePlan.
+type RequestInstallationUpgradePlanJSONBody struct {
+	// PlanId A fresh id; one used before is STATE_CHANGED with details.reason plan-id-used
+	PlanId string `json:"planId"`
+
+	// Versions The releases to go through, oldest first
+	Versions []string `json:"versions"`
+
+	// WithoutOffsiteBackup The admin confirmed upgrading without an off-site copy, for every step. As in POST /v1/installation/upgrade-request; the plan ends when an off-site destination becomes usable.
+	WithoutOffsiteBackup *bool `json:"withoutOffsiteBackup,omitempty"`
+}
+
+// RequestInstallationUpgradePlanParams defines parameters for RequestInstallationUpgradePlan.
+type RequestInstallationUpgradePlanParams struct {
+	// VarlatchApproval The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session.
+	VarlatchApproval *ApprovalHeader `json:"Varlatch-Approval,omitempty"`
+}
 
 // RequestInstallationUpgradeJSONBody defines parameters for RequestInstallationUpgrade.
 type RequestInstallationUpgradeJSONBody struct {
@@ -10219,6 +10306,9 @@ type SubmitEntryLinkJSONRequestBody SubmitEntryLinkJSONBody
 // ChangeRemoteRenewalSettingsJSONRequestBody defines body for ChangeRemoteRenewalSettings for application/json ContentType.
 type ChangeRemoteRenewalSettingsJSONRequestBody ChangeRemoteRenewalSettingsJSONBody
 
+// RequestInstallationUpgradePlanJSONRequestBody defines body for RequestInstallationUpgradePlan for application/json ContentType.
+type RequestInstallationUpgradePlanJSONRequestBody RequestInstallationUpgradePlanJSONBody
+
 // RequestInstallationUpgradeJSONRequestBody defines body for RequestInstallationUpgrade for application/json ContentType.
 type RequestInstallationUpgradeJSONRequestBody RequestInstallationUpgradeJSONBody
 
@@ -11382,6 +11472,12 @@ type ServerInterface interface {
 	// GetInstallationReplication Installation Admin only, replica health on this host
 	// (GET /installation/replication)
 	GetInstallationReplication(w http.ResponseWriter, r *http.Request)
+	// RequestInstallationUpgradePlan Installation Admin only, upgrade through several releases with one approval
+	// (POST /installation/upgrade-plan)
+	RequestInstallationUpgradePlan(w http.ResponseWriter, r *http.Request, params RequestInstallationUpgradePlanParams)
+	// CancelInstallationUpgradePlan Installation Admin only, end a plan of several upgrades
+	// (POST /installation/upgrade-plan/{upgradePlan}/cancel)
+	CancelInstallationUpgradePlan(w http.ResponseWriter, r *http.Request, upgradePlan string)
 	// GetInstallationUpgradeRequest Installation Admin only, the last upgrade request and how far the host got with it
 	// (GET /installation/upgrade-request)
 	GetInstallationUpgradeRequest(w http.ResponseWriter, r *http.Request)
@@ -12723,6 +12819,73 @@ func (siw *ServerInterfaceWrapper) GetInstallationReplication(w http.ResponseWri
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetInstallationReplication(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RequestInstallationUpgradePlan operation middleware
+func (siw *ServerInterfaceWrapper) RequestInstallationUpgradePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RequestInstallationUpgradePlanParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Varlatch-Approval" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Varlatch-Approval")]; found {
+		var VarlatchApproval ApprovalHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Varlatch-Approval", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Varlatch-Approval", valueList[0], &VarlatchApproval, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Varlatch-Approval", Err: err})
+			return
+		}
+
+		params.VarlatchApproval = &VarlatchApproval
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RequestInstallationUpgradePlan(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelInstallationUpgradePlan operation middleware
+func (siw *ServerInterfaceWrapper) CancelInstallationUpgradePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "upgradePlan" -------------
+	var upgradePlan string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "upgradePlan", r.PathValue("upgradePlan"), &upgradePlan, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "upgradePlan", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelInstallationUpgradePlan(w, r, upgradePlan)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -21464,6 +21627,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-request/upload", wrapper.UploadInstallationUpgradeRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-request/{upgradeRequest}/cancel", wrapper.CancelInstallationUpgradeRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-request/{upgradeRequest}/confirm", wrapper.ConfirmInstallationUpgradeRequest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-plan", wrapper.RequestInstallationUpgradePlan)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/installation/upgrade-plan/{upgradePlan}/cancel", wrapper.CancelInstallationUpgradePlan)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/remote-renewal", wrapper.GetRemoteRenewalSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/installation/remote-renewal", wrapper.ChangeRemoteRenewalSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/installation/outbound", wrapper.GetInstallationOutbound)
@@ -23298,6 +23463,133 @@ type GetInstallationReplicationdefaultJSONResponse struct {
 }
 
 func (response GetInstallationReplicationdefaultJSONResponse) VisitGetInstallationReplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestInstallationUpgradePlanRequestObject struct {
+	Params RequestInstallationUpgradePlanParams
+	Body   *RequestInstallationUpgradePlanJSONRequestBody
+}
+
+type RequestInstallationUpgradePlanResponseObject interface {
+	VisitRequestInstallationUpgradePlanResponse(w http.ResponseWriter) error
+}
+
+type RequestInstallationUpgradePlan201JSONResponse UpgradeRequestState
+
+func (response RequestInstallationUpgradePlan201JSONResponse) VisitRequestInstallationUpgradePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestInstallationUpgradePlan403JSONResponse struct{ StepUpRequiredJSONResponse }
+
+func (response RequestInstallationUpgradePlan403JSONResponse) VisitRequestInstallationUpgradePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestInstallationUpgradePlan429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response RequestInstallationUpgradePlan429JSONResponse) VisitRequestInstallationUpgradePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestInstallationUpgradePlandefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response RequestInstallationUpgradePlandefaultJSONResponse) VisitRequestInstallationUpgradePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelInstallationUpgradePlanRequestObject struct {
+	UpgradePlan string `json:"upgradePlan"`
+}
+
+type CancelInstallationUpgradePlanResponseObject interface {
+	VisitCancelInstallationUpgradePlanResponse(w http.ResponseWriter) error
+}
+
+type CancelInstallationUpgradePlan200JSONResponse UpgradeRequestState
+
+func (response CancelInstallationUpgradePlan200JSONResponse) VisitCancelInstallationUpgradePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelInstallationUpgradePlan429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response CancelInstallationUpgradePlan429JSONResponse) VisitCancelInstallationUpgradePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelInstallationUpgradePlandefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response CancelInstallationUpgradePlandefaultJSONResponse) VisitCancelInstallationUpgradePlanResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -35788,6 +36080,12 @@ type StrictServerInterface interface {
 	// GetInstallationReplication Installation Admin only, replica health on this host
 	// (GET /installation/replication)
 	GetInstallationReplication(ctx context.Context, request GetInstallationReplicationRequestObject) (GetInstallationReplicationResponseObject, error)
+	// RequestInstallationUpgradePlan Installation Admin only, upgrade through several releases with one approval
+	// (POST /installation/upgrade-plan)
+	RequestInstallationUpgradePlan(ctx context.Context, request RequestInstallationUpgradePlanRequestObject) (RequestInstallationUpgradePlanResponseObject, error)
+	// CancelInstallationUpgradePlan Installation Admin only, end a plan of several upgrades
+	// (POST /installation/upgrade-plan/{upgradePlan}/cancel)
+	CancelInstallationUpgradePlan(ctx context.Context, request CancelInstallationUpgradePlanRequestObject) (CancelInstallationUpgradePlanResponseObject, error)
 	// GetInstallationUpgradeRequest Installation Admin only, the last upgrade request and how far the host got with it
 	// (GET /installation/upgrade-request)
 	GetInstallationUpgradeRequest(ctx context.Context, request GetInstallationUpgradeRequestRequestObject) (GetInstallationUpgradeRequestResponseObject, error)
@@ -37140,6 +37438,65 @@ func (sh *strictHandler) GetInstallationReplication(w http.ResponseWriter, r *ht
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetInstallationReplicationResponseObject); ok {
 		if err := validResponse.VisitGetInstallationReplicationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RequestInstallationUpgradePlan operation middleware
+func (sh *strictHandler) RequestInstallationUpgradePlan(w http.ResponseWriter, r *http.Request, params RequestInstallationUpgradePlanParams) {
+	var request RequestInstallationUpgradePlanRequestObject
+
+	request.Params = params
+
+	var body RequestInstallationUpgradePlanJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RequestInstallationUpgradePlan(ctx, request.(RequestInstallationUpgradePlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RequestInstallationUpgradePlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RequestInstallationUpgradePlanResponseObject); ok {
+		if err := validResponse.VisitRequestInstallationUpgradePlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelInstallationUpgradePlan operation middleware
+func (sh *strictHandler) CancelInstallationUpgradePlan(w http.ResponseWriter, r *http.Request, upgradePlan string) {
+	var request CancelInstallationUpgradePlanRequestObject
+
+	request.UpgradePlan = upgradePlan
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelInstallationUpgradePlan(ctx, request.(CancelInstallationUpgradePlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelInstallationUpgradePlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelInstallationUpgradePlanResponseObject); ok {
+		if err := validResponse.VisitCancelInstallationUpgradePlanResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
