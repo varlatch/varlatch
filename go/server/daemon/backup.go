@@ -95,8 +95,9 @@ type backupRunOpts struct {
 }
 
 // queueAdditional is whether a run leaves additional hosted deliveries to
-// varlatchd's follow-up: both backups of a managed container upgrade do, since
-// only the named destination's copy counts for it. The one made while serving
+// varlatchd's follow-up: a managed container's --verify-remote run does, which is
+// how both backups of its upgrade are made (and one made by hand), since only
+// the named destination's copy counts for it. The one made while serving
 // has the launcher's limit (defaultBackupTimeout), which a hosted service that
 // is slow or away would use up; the offline one runs while Varlatch is down. A
 // host's offline run may be its last, so it delivers.

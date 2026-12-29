@@ -47,7 +47,8 @@ fixes.
   backup made before the stop waited for that delivery too, for up to 10 minutes, so
   a hosted service that was slow or away could end the upgrade. As with the backup
   during the stop, only your `backup_destination` counts now; the hosted copy is
-  delivered in the background.
+  delivered in the background. This also goes for `varlatchd admin backup run --json
+  --verify-remote` in a managed container.
 
 ## 0.70.0 (2026-12-29)
 
