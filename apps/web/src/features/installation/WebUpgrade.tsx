@@ -103,7 +103,8 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
         {st.unreadable?.includes("last.json") && !isOver(st.state) && <UnreadableRequest state={st} />}
         {st.plan.ended &&
           isOver(st.state) &&
-          (choice ?? (offerable ? <UpgradeButton version={offerable} running={release.running} managed={managed} irreversible={irreversible} offsite={offsite} /> : null))}
+          (choice ??
+            (offerable ? <UpgradeButton version={offerable} running={release.running} managed={managed} irreversible={irreversible} offsite={offsite} readCredential={credential} /> : unknown))}
       </>
     );
   }

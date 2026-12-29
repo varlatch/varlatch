@@ -173,7 +173,7 @@ func (s *Service) checkSums(ctx context.Context, version, approved string) error
 	case err != nil && (verify.Err() != nil || errors.As(err, &unreachable) || outbound.RefusalOf(err) != nil):
 		return stateChanged("unreachable", fmt.Sprintf("Varlatch cannot reach GitHub or Sigstore to check release %s (%v). Upgrade one release at a time, which the host checks itself", version, err))
 	case err != nil:
-		return stateChanged("invalid-release", fmt.Sprintf("Release %s does not verify: %v", version, err))
+		return stateChanged("invalid-release", fmt.Sprintf("Release %s could not be verified: %v", version, err))
 	case got != approved:
 		return stateChanged("not-as-approved", fmt.Sprintf("SHA256SUMS of %s is not the one that was approved (got %s, approved %s)", version, got, approved))
 	}
@@ -202,9 +202,11 @@ func (s *Service) fileHostStep(ctx context.Context, p upgraderequest.Plan, at in
 	if err := s.planInTheWay(p.ID); err != nil {
 		return err
 	}
-	// A step whose filing a crash cut off is filed again.
-	if !cur.Final() && !(cur.Request != nil && cur.Request.ID == step.RequestID && cur.State == string(upgraderequest.Taken) && !saidByHost(cur)) {
-		return stateChanged("pending", "Another upgrade request is pending or running")
+	// The checks above take time, in which the helper may have said that it has
+	// this step after all, or the host made another upgrade: the helper runs a
+	// request each time it finds one, so the next look decides then.
+	if m, err := s.decide(ctx, p, cur); err != nil || m.do != planFile || m.at != at {
+		return err
 	}
 	return s.fileHost(ctx, hostFiling{version: step.Version, requestID: step.RequestID, requestedBy: p.RequestedBy, prev: cur.Request, authorize: s.authorizeStep(p, at)})
 }

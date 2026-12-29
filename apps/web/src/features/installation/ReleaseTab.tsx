@@ -274,7 +274,7 @@ export function ReleaseReport({
         description={
           isManagedContainer(release)
             ? "varlatchd checks GitHub daily in managed mode; your browser never does."
-            : "The host checks GitHub; your browser never does. This server only asks it to verify the releases of an upgrade through several."
+            : "The host checks GitHub; your browser never does. This server only downloads signed checksums from it, for an upgrade through several releases."
         }
         data-testid="release-check-how"
       >

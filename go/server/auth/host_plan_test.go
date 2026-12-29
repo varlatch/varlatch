@@ -286,6 +286,44 @@ func TestAHostPlanGoesOnAfterACrashWhileFiling(t *testing.T) {
 	}
 }
 
+// A step whose filing was cut off, which the helper says it has while the step
+// is checked to be filed again, is not filed twice, however it went.
+func TestAHostPlanDoesNotRepeatAStep(t *testing.T) {
+	for phase, reason := range map[upgraderequest.Phase]string{upgraderequest.Refused: "not-rollback-safe", upgraderequest.Failed: "backup", upgraderequest.BackingUp: ""} {
+		w := newHostPlanWorld(t)
+		w.approvePlan(t, "0.52.0", "0.53.0")
+		w.writeLast(t, 0, true)
+		w.e.clock.add(upgraderequests.NoAnswer + time.Second)
+		w.take(t)
+		w.start("0.51.0")
+		checked := false
+		w.onSums = func() error { checked = true; w.says(t, phase, reason); return nil }
+		w.pass(t)
+		w.onSums = nil
+		if !checked || w.take(t) {
+			t.Fatalf("%s: checked %v, filed again", phase, checked)
+		}
+		w.pass(t)
+		if w.take(t) || w.events(upgraderequests.RequestedEvent) != 1 {
+			t.Fatalf("%s: filed again, or not on record", phase)
+		}
+		if phase != upgraderequest.BackingUp {
+			w.ended(t, "stopped", string(phase), 0)
+		}
+	}
+
+	// An upgrade from the terminal, undone before it stopped varlatchd.
+	w := newHostPlanWorld(t)
+	w.approvePlan(t, "0.52.0", "0.53.0")
+	w.onSums = func() error {
+		now := w.e.clock.now().UTC().Format(time.RFC3339)
+		return upgradejournal.Write(w.etc, &upgradejournal.Journal{ID: strings.Repeat("f", 16), From: "0.51.0", To: "0.52.0", State: upgradejournal.Undone, Step: upgradejournal.Verified, StartedAt: now, UpdatedAt: now})
+	}
+	w.pass(t)
+	w.pass(t)
+	w.ended(t, "stopped", "changed", 0)
+}
+
 // Whatever no longer is as it was approved ends the plan, before the step.
 func TestAHostPlanStopsWhenSomethingChanged(t *testing.T) {
 	ends := func(p upgraderequest.Phase, reason string) func(t *testing.T, w *hostPlanWorld) {
@@ -348,6 +386,7 @@ func TestAHostPlanStopsWhenSomethingChanged(t *testing.T) {
 			w.approvePlan(t, "0.52.0", "0.53.0", "0.54.0")
 			c.do(t, w)
 			w.pass(t)
+			w.pass(t) // what changed during the check ends it at the next look
 			w.ended(t, c.how, c.reason, c.reached)
 		})
 	}

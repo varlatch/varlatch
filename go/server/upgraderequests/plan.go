@@ -606,22 +606,7 @@ func (s *Service) planNext(ctx context.Context) (*upgraderequest.Plan, int, erro
 		return nil, 0, nil
 	}
 	st := s.current()
-	filed := func(id string) (bool, error) {
-		var n int
-		err := reader.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type = ? AND json_extract(metadata, '$.requestId') = ?`, RequestedEvent, id).Scan(&n)
-		return n > 0, err
-	}
-	var m planMove
-	if s.ContainerMode {
-		var ls *launcherchan.Status
-		if s.LauncherStatus != nil {
-			ls = s.LauncherStatus()
-		}
-		m, err = decidePlan(*p, s.Version, ls, st, filed, s.now())
-	} else {
-		j, jerr := upgradejournal.ReadWith(readFile, s.ConfigDir)
-		m, err = decideHostPlan(*p, s.Version, j, jerr, st, filed, s.now())
-	}
+	m, err := s.decide(ctx, *p, st)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -643,6 +628,25 @@ func (s *Service) planNext(ctx context.Context) (*upgraderequest.Plan, int, erro
 		return p, m.at, nil
 	}
 	return nil, 0, nil
+}
+
+// decide is what to do with p now, the last request being as st says. The
+// caller holds s.mu.
+func (s *Service) decide(ctx context.Context, p upgraderequest.Plan, st State) (planMove, error) {
+	filed := func(id string) (bool, error) {
+		var n int
+		err := s.Writer.Store.Reader().QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type = ? AND json_extract(metadata, '$.requestId') = ?`, RequestedEvent, id).Scan(&n)
+		return n > 0, err
+	}
+	if !s.ContainerMode {
+		j, err := upgradejournal.ReadWith(readFile, s.ConfigDir)
+		return decideHostPlan(p, s.Version, j, err, st, filed, s.now())
+	}
+	var ls *launcherchan.Status
+	if s.LauncherStatus != nil {
+		ls = s.LauncherStatus()
+	}
+	return decidePlan(p, s.Version, ls, st, filed, s.now())
 }
 
 // recordStep records the request of a step that the launcher or the host got,

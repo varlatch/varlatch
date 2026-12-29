@@ -579,7 +579,8 @@ the tab says why, when:
   its request within 10 minutes;
 - the person who approved it is no longer an Installation Admin;
 - a release does not verify, or is not the one that was approved;
-- an upgrade or a rollback from the terminal, or a restore, comes in between;
+- an upgrade from the terminal, a rollback or a restore changes in between what
+  the host runs;
 - a pre-flight line does not pass, or GitHub cannot be reached, for five
   minutes;
 - two hours have passed since the approval.

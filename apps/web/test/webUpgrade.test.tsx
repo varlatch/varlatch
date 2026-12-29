@@ -1080,6 +1080,18 @@ describe("several releases with one approval", () => {
     await flush();
     expect(one("web-upgrade-plan-outcome")).toContain("too late to stop the step to 0.53.0");
 
+    // Ended because each upgrade needs a read credential now: one by one asks for it.
+    await act(async () => root?.unmount());
+    const over = { ...step(0, { state: "done" }), plan: ended({ ended: "stopped", reason: "read-credential-needed", reached: 1 }) };
+    fake.api = { getUpgradeRequest: async () => over };
+    await showTab(host({ running: "0.52.0", path: path().slice(1), together: null, readCredential: true }));
+    await click("web-upgrade-button");
+    expect(one("dialog")).toContain("Download Token");
+    await act(async () => root?.unmount());
+    await showTab(host({ running: "0.52.0", path: path().slice(1), together: null, readCredentialError: "cannot be read" }));
+    expect(all("web-upgrade-button")).toHaveLength(0);
+    expect(one("web-upgrade-read-credential-unknown")).toContain("cannot be read");
+
     // A read credential for each upgrade: the server lists none together.
     await act(async () => root?.unmount());
     fake.api = { getUpgradeRequest: async () => none };
