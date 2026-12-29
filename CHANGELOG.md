@@ -9,16 +9,16 @@ fixes.
 
 ### Added
 
-- **Go through several releases with one command.** `varlatch upgrade --remote --all`
-  upgrades a container that is several releases behind to the newest one, a
-  release at a time. Each release still has its own passkey approval, backup and
-  check. It stops when a step does not succeed, and before a release that you
-  could not go back from without restoring a backup.
-- **One approval for several upgrades, in the API.** `POST /v1/installation/upgrade-plan`
-  takes a managed container through up to 10 releases with one passkey approval
-  that names each of them. Varlatch runs them one after the other and serves in
-  between. Each step is still verified, backed up and undone if it fails; then no
-  step follows. Capability `installation.upgrade-plan`.
+- **Go through several releases with one approval.** A managed container that is
+  several releases behind can go to the newest one with one passkey approval that
+  names each release: **All together** in the Release tab, or
+  `varlatch upgrade --remote --all`. Varlatch goes through them one after the
+  other and serves in between. Each step is still verified, backed up and undone
+  if it fails; then no step follows. It ends before a release that you could not
+  go back from without restoring a backup, and you can cancel it on the way.
+  **One by one** asks for an approval per release instead, and so does `--all` on
+  a server older than this release. In the API it is
+  `POST /v1/installation/upgrade-plan`.
 
 ### Changed
 

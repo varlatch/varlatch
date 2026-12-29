@@ -173,6 +173,8 @@ export type ReleaseCheckFailure = components["schemas"]["ReleaseCheckFailure"];
 /** What the host's check verified of the newer release (ADR-0065 Decision 3). */
 export type ReleaseTarget = components["schemas"]["ReleaseTarget"];
 export type ReleasePathStep = components["schemas"]["ReleasePathStep"];
+/** Several upgrades that one approval covers, in a launcher-managed container. */
+export type UpgradePlan = components["schemas"]["UpgradePlan"];
 export type ReleaseTargetFailure = components["schemas"]["ReleaseTargetFailure"];
 /** One line of the upgrade's pre-flight checklist (ADR-0065 Decision 8). */
 export type UpgradePreflightLine = components["schemas"]["UpgradePreflightLine"];

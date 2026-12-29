@@ -16,6 +16,7 @@ import {
   OFFSITE_CONFIRM_PHRASE,
   POLL_MS,
   STEPS,
+  activePlan,
   canCancelRequest,
   failedStep,
   isOver,
@@ -29,10 +30,12 @@ import {
   oneClickVersion,
   opened,
   outcomeText,
+  planVersions,
   pollEvery,
   stepOf,
 } from "./webUpgradeStatus";
 import { unanswered } from "./releaseNotice";
+import { PlanProgress, UpgradeChoice } from "./PlanUpgrade";
 
 /** A request that ended this long ago is no longer shown. */
 const SHOW_ENDED_MS = 60 * 60_000;
@@ -45,6 +48,7 @@ const SHOW_ENDED_MS = 60 * 60_000;
  */
 export function WebUpgrade({ release }: { release: InstallationRelease }) {
   const supported = useCapability("installation.upgrade");
+  const planning = useCapability("installation.upgrade-plan");
   const { api } = useSession();
   const qc = useQueryClient();
   const managed = isManagedContainer(release);
@@ -70,7 +74,7 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
   useReloadWhenOpen(loadedWith, !!st?.request && RESTARTED.includes(st.state) && st.request.version !== loadedWith);
   // A request that ended may change the pre-flight (an undone version is
   // not offered again): the tab's release is asked again.
-  const ended = st ? isOver(st.state) : true;
+  const ended = st ? isOver(st.state) && !activePlan(st) : true;
   const wasEnded = useRef(ended);
   useEffect(() => {
     if (ended && !wasEnded.current) void qc.invalidateQueries({ queryKey: ["installation-release"] });
@@ -89,10 +93,24 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
   const credentialError = managed ? null : (release.readCredentialError ?? null);
   const offerable = credentialError ? null : again;
   const unknown = again && credentialError ? <ReadCredentialUnknown message={credentialError} /> : null;
+  const versions = planning ? planVersions(release) : null;
+  const choice =
+    offerable && versions ? <UpgradeChoice versions={versions} release={release} version={offerable} offsite={offsite} /> : null;
+  if (st.plan && (!st.plan.ended || Date.now() - Date.parse(st.plan.endedAt!) < SHOW_ENDED_MS)) {
+    return (
+      <>
+        <PlanProgress plan={st.plan} state={st} running={release.running} />
+        {st.unreadable?.includes("last.json") && !isOver(st.state) && <UnreadableRequest state={st} />}
+        {st.plan.ended &&
+          isOver(st.state) &&
+          (choice ?? (offerable ? <UpgradeButton version={offerable} running={release.running} managed={managed} irreversible={irreversible} offsite={offsite} /> : null))}
+      </>
+    );
+  }
   if (st.request && (!isOver(st.state) || recent)) {
     return (
       <>
-        <UpgradeProgress state={st} running={release.running} offered={offerable} managed={managed} irreversible={irreversible} offsite={offsite} readCredential={credential} />
+        <UpgradeProgress state={st} running={release.running} offered={offerable} managed={managed} irreversible={irreversible} offsite={offsite} readCredential={credential} choice={choice} />
         {isOver(st.state) && unknown}
       </>
     );
@@ -101,6 +119,7 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
     return <UnreadableRequest state={st} />;
   }
   if (unknown) return unknown;
+  if (choice) return choice;
   return offerable ? <UpgradeButton version={offerable} running={release.running} managed={managed} irreversible={irreversible} offsite={offsite} readCredential={credential} /> : null;
 }
 
@@ -193,8 +212,6 @@ export function UpgradeButton({
     setShown(false);
   };
   const [typed, setTyped] = useState("");
-  const typedId = useId();
-  const typedHelpId = useId();
   const withoutOffsite = managed && !!offsite;
   const ready = !withoutOffsite || offsiteConfirmed(typed);
   const ask = useMutation({
@@ -373,36 +390,7 @@ export function UpgradeButton({
           </Callout>
         )}
         {withoutOffsite && offsite && (
-          <div className="mt-3 space-y-3" data-testid="web-upgrade-offsite">
-            <Callout tone="warn" icon={<TriangleAlert size={16} />} title="No off-site copy" data-testid="web-upgrade-offsite-warning">
-              <p>{OFFSITE_TEXT}</p>
-              <p className="mt-1 text-muted">{offsiteReason(offsite)}</p>
-            </Callout>
-            <div className="space-y-1.5">
-              <label htmlFor={typedId} className="block text-[13px] text-muted">
-                Type <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-fg">{OFFSITE_CONFIRM_PHRASE}</span> to upgrade without an off-site copy
-              </label>
-              <div className="relative">
-                <Input
-                  id={typedId}
-                  aria-describedby={typedHelpId}
-                  data-testid="web-upgrade-offsite-confirm"
-                  data-autofocus
-                  mono
-                  className="w-full pr-8"
-                  value={typed}
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={ask.isPending}
-                  onChange={(e) => setTyped(e.target.value)}
-                />
-                {ready && <Check size={15} aria-hidden="true" className="absolute right-2.5 top-1/2 -translate-y-1/2 text-accent" />}
-              </div>
-              <p id={typedHelpId} className="text-[12px] text-muted">
-                The passkey approval names this choice, and the launcher checks again that no off-site destination can be used.
-              </p>
-            </div>
-          </div>
+          <OffsiteConfirm offsite={offsite} typed={typed} onTyped={setTyped} disabled={ask.isPending} />
         )}
         <Callout tone="warn" icon={<TriangleAlert size={16} />} className="mt-3" data-testid="web-upgrade-downtime">
           Varlatch is unavailable for about a minute while it restarts. CLI commands, Brokers and syncs that run then fail or wait; webhooks and syncs catch
@@ -418,6 +406,44 @@ export function UpgradeButton({
   );
 }
 
+/** The warning of an upgrade without an off-site copy, and the phrase that confirms it. */
+export function OffsiteConfirm({ offsite, typed, onTyped, disabled }: { offsite: UpgradePreflightLine; typed: string; onTyped: (v: string) => void; disabled: boolean }) {
+  const typedId = useId();
+  const typedHelpId = useId();
+  return (
+    <div className="mt-3 space-y-3" data-testid="web-upgrade-offsite">
+      <Callout tone="warn" icon={<TriangleAlert size={16} />} title="No off-site copy" data-testid="web-upgrade-offsite-warning">
+        <p>{OFFSITE_TEXT}</p>
+        <p className="mt-1 text-muted">{offsiteReason(offsite)}</p>
+      </Callout>
+      <div className="space-y-1.5">
+        <label htmlFor={typedId} className="block text-[13px] text-muted">
+          Type <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-fg">{OFFSITE_CONFIRM_PHRASE}</span> to upgrade without an off-site copy
+        </label>
+        <div className="relative">
+          <Input
+            id={typedId}
+            aria-describedby={typedHelpId}
+            data-testid="web-upgrade-offsite-confirm"
+            data-autofocus
+            mono
+            className="w-full pr-8"
+            value={typed}
+            autoComplete="off"
+            spellCheck={false}
+            disabled={disabled}
+            onChange={(e) => onTyped(e.target.value)}
+          />
+          {offsiteConfirmed(typed) && <Check size={15} aria-hidden="true" className="absolute right-2.5 top-1/2 -translate-y-1/2 text-accent" />}
+        </div>
+        <p id={typedHelpId} className="text-[12px] text-muted">
+          The passkey approval names this choice, and the launcher checks again that no off-site destination can be used.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 /** The request's steps, its outcome, and the cancel while cancellable. */
 export function UpgradeProgress({
   state,
@@ -427,6 +453,8 @@ export function UpgradeProgress({
   irreversible = false,
   offsite = null,
   readCredential = false,
+  choice = null,
+  step = false,
 }: {
   state: UpgradeRequestState;
   running: string;
@@ -435,6 +463,10 @@ export function UpgradeProgress({
   irreversible?: boolean;
   offsite?: UpgradePreflightLine | null;
   readCredential?: boolean | undefined;
+  /** What to offer once it is over, in place of the button for one release. */
+  choice?: React.ReactNode;
+  /** A step of a plan, shown in the plan's own progress, which cancels it. */
+  step?: boolean;
 }) {
   const { api } = useSession();
   const qc = useQueryClient();
@@ -572,12 +604,12 @@ export function UpgradeProgress({
         </Callout>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        {canCancelRequest(state, managed) && !tooLate && (
+        {!step && canCancelRequest(state, managed) && !tooLate && (
           <Button variant="danger" loading={cancel.isPending} data-testid="web-upgrade-cancel" onClick={() => cancel.mutate()}>
             Cancel the request
           </Button>
         )}
-        {over && offered && (
+        {over && !choice && offered && (
           <UpgradeButton
             version={offered}
             running={running}
@@ -588,11 +620,14 @@ export function UpgradeProgress({
             label={offered === version ? `Upgrade to ${offered} again` : undefined}
           />
         )}
-        <a href={DOCS_WEB_UPGRADE_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
-          Upgrading from the web app
-          <ArrowUpRight size={13} />
-        </a>
+        {!step && (
+          <a href={DOCS_WEB_UPGRADE_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
+            Upgrading from the web app
+            <ArrowUpRight size={13} />
+          </a>
+        )}
       </div>
+      {over && choice}
       {cancel.error && (
         <Callout tone="danger" icon={<TriangleAlert size={16} />} role="alert">
           {errorMessage(cancel.error)}

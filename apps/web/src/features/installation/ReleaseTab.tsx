@@ -317,7 +317,7 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
     irreversible && release.launcher?.accept?.version === offered.version && release.launcher?.accept?.used === true;
   return (
     <SectionCard
-      title={`Upgrade to ${offered.version}`}
+      title={release.path && release.together ? "Upgrade Varlatch" : `Upgrade to ${offered.version}`}
       description={
         managed
           ? "The container launcher verifies, snapshots, and upgrades from here or via varlatch upgrade --remote."

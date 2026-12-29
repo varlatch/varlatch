@@ -192,6 +192,17 @@ export function rollbackSentence(r: InstallationRelease): { tone: "ok" | "warn" 
   return { tone: "warn", text: `Not rollback-safe for ${r.running}: going back means restoring the pre-upgrade snapshot, which loses every change made after it.` };
 }
 
+/** What `after`, the release after those one approval covers, needs. */
+export function afterTogether(r: InstallationRelease, after: ReleasePathStep): string {
+  const comes = `${after.version} comes after it`;
+  if (!after.rollbackSafe) return `${comes} and needs its own decision: going back from it means restoring a backup.`;
+  if (r.launcher?.undone.includes(after.version)) return `${comes}, but an upgrade to it was undone here before: wait for a newer release, or clear that entry first.`;
+  if (after.minimumLauncher && after.minimumLauncher !== r.launcher?.version) {
+    return `${comes}. It needs launcher ${after.minimumLauncher} or newer; this container has ${r.launcher?.version ?? "an unknown one"}. Update the container image if it is older.`;
+  }
+  return `${comes}, with an approval of its own.`;
+}
+
 /** The digest part of the verified image reference, sha256:... */
 export function imageDigest(image: string): string {
   const at = image.lastIndexOf("@");
@@ -232,7 +243,10 @@ export function upgradeGuide(r: InstallationRelease, deployment: Deployment): Up
   // Of the next release, when the newest one skips some.
   const version = next?.version ?? latest.version;
   const jump = !next && isJump(r);
-  const oneAtATime = next
+  const together = deployment !== "host" && isManagedContainer(r) && (r.together?.length ?? 0) > 1;
+  const oneAtATime = together
+    ? null
+    : next
     ? `${latest.version} is ${r.path!.length} releases after ${r.running}, and each release is checked only against the one before it. Upgrade to ${next.version} now; after it, this page offers the one after that.`
     : jump
     ? `${version} declares itself rollback-safe only for the release before it. Going one release at a time (sudo varlatch upgrade <version> for each release after ${r.running}, oldest first) keeps each step rollback-safe where each release declares it.`
@@ -279,7 +293,7 @@ export function upgradeGuide(r: InstallationRelease, deployment: Deployment): Up
               : "Request the upgrade from any signed-in machine (prints a passkey approval link)",
           lines: [`varlatch upgrade --remote ${version}`],
         },
-        ...(next && safe ? [{ title: "Or go through all of them, one at a time, with an approval for each", lines: ["varlatch upgrade --remote --all"] }] : []),
+        ...(next && safe ? [{ title: together ? "Or go through several, one after the other, with one approval" : "Or go through all of them, one at a time, with an approval for each", lines: ["varlatch upgrade --remote --all"] }] : []),
       ],
     });
   }

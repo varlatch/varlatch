@@ -146,13 +146,15 @@ func nothingElseFails(rel any) bool {
 }
 
 // upgradeRemoteAll is `upgrade --remote --all`: every release from the
-// running one to the newest, one at a time, each its own request with its
-// own passkey approval. It stops before a release that does not keep the way
+// running one to the newest, one at a time. A server that can (`together` in
+// its release answer) takes them with one approval (upgradeRemotePlan); for
+// an older one each is its own request with its own passkey approval. It
+// stops before a release that does not keep the way
 // back, and at the first step that does not succeed.
 func (r *Run) upgradeRemoteAll(opts remoteUpgradeOptions) error {
 	const cmd = "varlatch upgrade --remote --all"
 	if r.Assisted.On {
-		return Fail(cmd+": each release needs its own approval, so an assisted run upgrades one at a time: run varlatch upgrade --remote, and again after each release. Nothing was changed.", ExitUsage)
+		return Fail(cmd+": an assisted run upgrades one release at a time, with an approval for each: run varlatch upgrade --remote, and again after each release. Nothing was changed.", ExitUsage)
 	}
 	server, err := r.remoteUpgradeServer(opts.Server)
 	if err != nil {
@@ -173,6 +175,9 @@ func (r *Run) upgradeRemoteAll(opts remoteUpgradeOptions) error {
 	if strField(rel, "deployment") != "image" || strField(rel, "launcherMode") != "managed" || !comparable || order <= 0 {
 		// Nothing to go through, or not here: it says which.
 		return r.upgradeRemote(opts)
+	}
+	if together := releaseList(rel, "together"); len(together) > 1 {
+		return r.upgradeRemotePlan(server, api, rel, together, opts)
 	}
 	path, err := r.upgradePath(ctx, running, newest)
 	if err != nil {
