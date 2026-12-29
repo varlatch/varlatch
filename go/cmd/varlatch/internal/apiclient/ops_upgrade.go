@@ -158,6 +158,12 @@ func (c *Client) sendMultipartUpload(ctx context.Context, path string, parts []U
 	return finish(res)
 }
 
+// RequestInstallationUpgradePlan is POST /v1/installation/upgrade-plan:
+// several upgrades with one approval.
+func (c *Client) RequestInstallationUpgradePlan(ctx context.Context, body jsjson.Object) (any, error) {
+	return c.Request(ctx, "POST", "/v1/installation/upgrade-plan", body, nil)
+}
+
 // CancelInstallationUpgradeRequest is POST
 // /v1/installation/upgrade-request/<id>/cancel.
 func (c *Client) CancelInstallationUpgradeRequest(ctx context.Context, requestID string) (any, error) {

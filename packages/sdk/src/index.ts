@@ -2208,6 +2208,27 @@ export class VarlatchClient {
   }
 
   /**
+   * Installation Admin only, from a launcher-managed container's dashboard
+   * (capability installation.upgrade-plan): upgrade through `versions`, the
+   * start of the release's `together`, one after the other, with one step-up
+   * approval that names them all. `planId` is a fresh `upl_` id;
+   * `withoutOffsiteBackup` is as for requestUpgrade, for every step.
+   */
+  requestUpgradePlan(planId: string, versions: string[], opts: { withoutOffsiteBackup?: boolean } = {}): Promise<UpgradeRequestState> {
+    const body: { planId: string; versions: string[]; withoutOffsiteBackup?: true } = { planId, versions };
+    if (opts.withoutOffsiteBackup) body.withoutOffsiteBackup = true;
+    return this.request("POST", "/v1/installation/upgrade-plan", body);
+  }
+
+  /**
+   * Installation Admin only: end the plan, and cancel its step under way
+   * where that is still possible; `cancelled` is false when that step goes on.
+   */
+  cancelUpgradePlan(planId: string): Promise<UpgradeRequestState> {
+    return this.request("POST", `/v1/installation/upgrade-plan/${encodeURIComponent(planId)}/cancel`);
+  }
+
+  /**
    * Installation Admin only: submit the second passkey step-up approval for an
    * irreversible container upgrade after its pre-flight backup succeeds
    * (ADR-0076 Decisions 4 and 6).

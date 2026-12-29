@@ -52,8 +52,9 @@ const upgradeUsage = `Usage:
                 run, and --recover, at boot, finishes or undoes an interrupted upgrade and nothing else. --remote
                 requests an upgrade or fast-path --rollback on a launcher-managed container installation from any
                 signed-in machine, prints the passkey approval link, and waits for the result. Without a version it
-                goes to the next release; --all goes on to the newest, one release at a time, each with its own
-                approval, and stops before one that you could not go back from. When no off-site
+                goes to the next release; --all goes on to the newest, one release at a time, with one
+                approval where the server can take them together and else one for each, and stops before one that
+                you could not go back from. When no off-site
                 backup destination can be used, --without-offsite-backup upgrades with only the snapshot the
                 launcher keeps on the server, after you type "no off-site copy" (--yes without a prompt).
                 A Compose installation's upgrade is varlatch-ts upgrade)`

@@ -58,6 +58,7 @@ import {
   IDLE_POLL_MS,
   POLL_MS,
   failedStep,
+  newPlanId,
   newRequestId,
   offeredAfter,
   oneClickVersion,
@@ -997,5 +998,177 @@ describe("managed upgrade without an off-site copy (0.62.0)", () => {
     };
     await showTab(managedRelease({ lines: warnLines() }));
     expect(one("web-upgrade-steps")).toContain("no off-site copy");
+  });
+});
+
+describe("several releases with one approval", () => {
+  const VERSIONS = ["0.52.0", "0.53.0", "0.54.0"];
+  const path = (last = true) => VERSIONS.map((version, i) => ({ version, rollbackSafe: i < 2 || last, image: "img" }));
+  const behind = (over: Partial<InstallationRelease> = {}, lines?: Line[]): InstallationRelease => {
+    const r = managedRelease({ previous: "0.53.0", ...(lines ? { lines } : {}) });
+    return { ...r, latest: { ...r.latest!, version: "0.54.0" }, target: { ...r.target!, version: "0.54.0" }, path: path(), together: VERSIONS, ...over };
+  };
+  type Plan = NonNullable<UpgradeRequestState["plan"]>;
+  const rid = (i: number) => "upr_" + "abc"[i]!.repeat(26);
+  const plan = (over: Partial<Plan> = {}): Plan => ({
+    id: "upl_" + "a".repeat(26),
+    from: "0.51.0",
+    steps: VERSIONS.map((version, i) => ({ version, requestId: rid(i) })),
+    reached: 0,
+    requestedBy: "idn_a",
+    requestedAt: ago(10_000),
+    expiresAt: ago(-7_000_000),
+    withoutOffsiteBackup: false,
+    ended: null,
+    reason: null,
+    detail: null,
+    endedAt: null,
+    ...over,
+  });
+  const ended = (over: Partial<Plan>) => plan({ endedAt: ago(1000), ...over });
+  const step = (i: number, over: Partial<UpgradeRequestState> = {}) => state({ request: { ...state().request!, id: rid(i), version: VERSIONS[i]! }, ...over });
+  const mode = () => all("web-upgrade-choice")[0]!.props["data-mode"];
+
+  it("opens on All together when one approval gets to the newest, and One by one stays a click away", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    await showTab(behind());
+    expect(mode()).toBe("together");
+    expect(one("web-upgrade-plan-button")).toBe("Upgrade to 0.54.0 in 3 steps");
+    expect(one("web-upgrade-plan")).toContain("you can go back to 0.53.0 without a restore, not further");
+    expect(all("web-upgrade-plan-after")).toHaveLength(0);
+    expect(all("release-one-at-a-time")).toHaveLength(0);
+    expect(one("release-guide-remote")).toContain("one approval");
+    await click("web-upgrade-one");
+    expect(one("web-upgrade-button")).toBe("Upgrade to 0.52.0");
+    expect(all("web-upgrade-plan-button")).toHaveLength(0);
+  });
+
+  it("opens on One by one when a release needs its own decision, and says which", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    await showTab(behind({ path: path(false), together: VERSIONS.slice(0, 2) }));
+    expect(mode()).toBe("one");
+    await click("web-upgrade-together");
+    expect(one("web-upgrade-plan-button")).toBe("Upgrade to 0.53.0 in 2 steps");
+    expect(one("web-upgrade-plan-after")).toContain("0.54.0 comes after it and needs its own decision");
+  });
+
+  it("is not offered without the server's list, nor when a line fails", async () => {
+    fake.api = { getUpgradeRequest: async () => none };
+    await showTab(behind({ together: null }));
+    expect(all("web-upgrade-choice")).toHaveLength(0);
+    expect(one("web-upgrade-button")).toBe("Upgrade to 0.52.0");
+    await act(async () => root?.unmount());
+    await showTab(behind({}, MANAGED_IDS.map((id) => (id === "disk" ? { ...pass(id), status: "fail" as const } : pass(id)))));
+    expect(all("web-upgrade-choice")).toHaveLength(0);
+    expect(all("web-upgrade-button")).toHaveLength(0);
+  });
+
+  it("names every step, the stops and the way back, then asks once", async () => {
+    const asked: unknown[][] = [];
+    fake.api = { getUpgradeRequest: async () => none, requestUpgradePlan: async (...args: never[]) => (asked.push(args), { ...none, plan: plan() }) };
+    await showTab(behind());
+    await click("web-upgrade-plan-button");
+    expect(one("web-upgrade-plan-steps")).toBe("0.51.0 to 0.52.00.52.0 to 0.53.00.53.0 to 0.54.0");
+    expect(one("web-upgrade-plan-downtime")).toContain("stops 3 times");
+    expect(one("dialog")).toContain("you can go back to 0.53.0 without a restore");
+    await click("web-upgrade-plan-confirm-button");
+    await flush();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]![0]).toMatch(/^upl_[a-z2-7]{26}$/);
+    expect(asked[0]!.slice(1)).toEqual([VERSIONS, {}]);
+    expect(one("web-upgrade-plan-progress")).toContain("0.52.0Checking and downloading");
+    expect(newPlanId(() => new Uint8Array(26))).toBe("upl_" + "a".repeat(26));
+  });
+
+  it("without an off-site copy, asks for the phrase first and sends the choice", async () => {
+    const asked: unknown[][] = [];
+    fake.api = { getUpgradeRequest: async () => none, requestUpgradePlan: async (...args: never[]) => (asked.push(args), { ...none, plan: plan() }) };
+    await showTab(behind({}, MANAGED_IDS.map((id) => (id === "backup" ? { ...pass(id), status: "warn" as const, detail: "No destination. More." } : pass(id)))));
+    await click("web-upgrade-plan-button");
+    expect(all("web-upgrade-plan-confirm-button")[0]!.props.disabled).toBe(true);
+    await click("web-upgrade-plan-confirm-button");
+    expect(asked).toHaveLength(0);
+    await act(async () => all("web-upgrade-offsite-confirm")[0]!.props.onChange({ target: { value: "no off-site copy" } }));
+    await click("web-upgrade-plan-confirm-button");
+    await flush();
+    expect(asked[0]![2]).toEqual({ withoutOffsiteBackup: true });
+  });
+
+  it("says why it was refused", async () => {
+    fake.api = {
+      getUpgradeRequest: async () => none,
+      requestUpgradePlan: async () => {
+        throw new VarlatchApiError(409, { code: "STATE_CHANGED", message: "These releases are not offered together now", requestId: "req_1" } as never);
+      },
+    };
+    await showTab(behind());
+    await click("web-upgrade-plan-button");
+    await click("web-upgrade-plan-confirm-button");
+    await flush();
+    expect(one("web-upgrade-plan-error")).toContain("not offered together now");
+  });
+
+  it("follows the step under way, keeps asking between two, and offers nothing else", async () => {
+    fake.api = { getUpgradeRequest: async () => ({ ...step(1, { state: "backing-up", launcherPhase: "verified" }), plan: plan({ reached: 1 }) }) };
+    await showTab(behind({ running: "0.52.0" }));
+    expect(all("web-upgrade-plan-release-0")[0]!.props["data-done"]).toBe(true);
+    expect(all("web-upgrade-plan-release-1")[0]!.props["data-current"]).toBe(true);
+    expect(one("web-upgrade-progress")).toContain("Upgrade to 0.53.0");
+    // One cancel: the plan's.
+    expect(all("web-upgrade-cancel")).toHaveLength(0);
+    expect(all("web-upgrade-plan-cancel")).toHaveLength(1);
+    expect(all("web-upgrade-choice")).toHaveLength(0);
+    await act(async () => root?.unmount());
+    // The step before is done, the next one not asked for yet.
+    const between = { ...step(0, { state: "done" }), plan: plan({ reached: 1 }) };
+    expect(pollEvery(between, null)).toBe(POLL_MS);
+    expect(pollEvery({ ...between, plan: ended({ ended: "done" }) }, null)).toBe(false);
+    fake.api = { getUpgradeRequest: async () => between };
+    await showTab(behind({ running: "0.52.0" }));
+    expect(all("web-upgrade-progress")).toHaveLength(0);
+    expect(one("web-upgrade-plan-release-1")).toContain("Checking and downloading");
+    expect(all("web-upgrade-button")).toHaveLength(0);
+  });
+
+  it("cancels the plan, and says when its step goes on", async () => {
+    const cancelled: string[] = [];
+    const running = step(0, { state: "restarting", launcherPhase: "stopping" });
+    fake.api = {
+      getUpgradeRequest: async () => ({ ...running, plan: plan() }),
+      cancelUpgradePlan: async (id: string) => (cancelled.push(id), { ...running, cancelled: false, plan: ended({ ended: "cancelled" }) }),
+    };
+    await showTab(behind());
+    await click("web-upgrade-plan-cancel");
+    await flush();
+    expect(cancelled).toEqual([plan().id]);
+    expect(one("web-upgrade-plan-outcome")).toContain("too late to stop the step to 0.52.0");
+    expect(all("web-upgrade-progress")).toHaveLength(1);
+    expect(all("web-upgrade-plan-cancel")).toHaveLength(0);
+    expect(all("web-upgrade-choice")).toHaveLength(0);
+  });
+
+  it("says how it ended, and offers what is left", async () => {
+    const show = async (p: Partial<Plan>, st: UpgradeRequestState, r = behind()) => {
+      await act(async () => root?.unmount());
+      fake.api = { getUpgradeRequest: async () => ({ ...st, plan: ended(p) }) };
+      await showTab(r);
+      return one("web-upgrade-plan-outcome");
+    };
+    expect(await show({ ended: "done", reached: 3 }, step(2, { state: "done" }), behind({ running: "0.54.0", newer: false, path: null, together: null }))).toContain(
+      "Upgraded to 0.54.0 in 3 steps. You can go back to 0.53.0 without a restore.",
+    );
+    const undone = { ended: "stopped" as const, reason: "undone", detail: "readyz did not answer.", reached: 1 };
+    expect(await show(undone, step(1, { state: "undone" }), behind({ running: "0.52.0", preflight: [], together: null }))).toBe(
+      "Stopped: readyz did not answer. 1 of 3 steps is done, and Varlatch runs 0.52.0.",
+    );
+    expect(all("web-upgrade-progress")[0]!.props["data-state"]).toBe("undone");
+    expect(await show({ ended: "expired" }, none)).toContain("The approval expired before the last step. 0 of 3 steps are done");
+    expect(all("web-upgrade-choice")).toHaveLength(1);
+    // Older than an hour: only the offer.
+    await act(async () => root?.unmount());
+    fake.api = { getUpgradeRequest: async () => ({ ...none, plan: ended({ ended: "expired", endedAt: ago(2 * 3600_000) }) }) };
+    await showTab(behind());
+    expect(all("web-upgrade-plan-progress")).toHaveLength(0);
+    expect(all("web-upgrade-choice")).toHaveLength(1);
   });
 });

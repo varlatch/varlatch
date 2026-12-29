@@ -340,7 +340,7 @@ func TestUpgradeRemoteAll(t *testing.T) {
 	t.Run("not assisted", func(t *testing.T) {
 		s := newLineServer(t, "0.60.0")
 		code, out, errs := runUpgrade(t, MapEnv{"VARLATCH_TOKEN": "test-bearer-token", "VARLATCH_ASSISTED": "1"}, "--remote", "--all", "--server", s.URL)
-		if code != ExitUsage || !strings.Contains(errs, "each release needs its own approval") {
+		if code != ExitUsage || !strings.Contains(errs, "an assisted run upgrades one release at a time") {
 			t.Fatalf("%d %q %q", code, out, errs)
 		}
 		s.wantAsked(t)

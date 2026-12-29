@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { InstallationRelease, UpgradeRequestState } from "@varlatch/protocol";
+import type { InstallationRelease, UpgradePlan, UpgradeRequestState } from "@varlatch/protocol";
 import { isManagedContainer, launcherAccepts, offeredRelease, offsiteWarning, verifiedTarget } from "./releaseStatus";
 
 /**
@@ -63,8 +63,54 @@ export function offsiteConfirmed(typed: string): boolean {
 
 /** A fresh request id: upr_ and 26 base32 characters, from the browser's random source. */
 export function newRequestId(random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))): string {
+  return "upr_" + randomId(random);
+}
+
+/** A fresh plan id: upl_ and 26 base32 characters. */
+export function newPlanId(random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))): string {
+  return "upl_" + randomId(random);
+}
+
+function randomId(random: (n: number) => Uint8Array): string {
   const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
-  return "upr_" + Array.from(random(26), (b) => alphabet[b % 32]).join("");
+  return Array.from(random(26), (b) => alphabet[b % 32]).join("");
+}
+
+/** The releases one approval can cover, two or more, or null. */
+export function planVersions(r: InstallationRelease): string[] | null {
+  return isManagedContainer(r) && r.together && r.together.length > 1 ? r.together : null;
+}
+
+/** The plan under way: its next step follows by itself. */
+export function activePlan(st: UpgradeRequestState | undefined): UpgradePlan | null {
+  return st?.plan && !st.plan.ended ? st.plan : null;
+}
+
+/** Whether the state's request is a step of the plan. */
+export function isPlanStep(plan: UpgradePlan, st: UpgradeRequestState): boolean {
+  return plan.steps.some((s) => s.requestId === st.request?.id);
+}
+
+/** How a plan ended, in words, with its tone; null while it is active. `running` is the release that serves. */
+export function planOutcome(plan: UpgradePlan, st: UpgradeRequestState, running: string): { tone: "ok" | "warn" | "danger" | "neutral"; text: string } | null {
+  const n = plan.steps.length;
+  const last = plan.steps[n - 1]!.version;
+  const done = `${plan.reached} of ${n} steps ${plan.reached === 1 ? "is" : "are"} done, and Varlatch runs ${running}.`;
+  switch (plan.ended) {
+    case "done":
+      return { tone: "ok", text: `Upgraded to ${last} in ${n} steps. You can go back to ${plan.steps[n - 2]!.version} without a restore.` };
+    case "cancelled":
+      return isPlanStep(plan, st) && !isOver(st.state)
+        ? { tone: "warn", text: `Cancelled. It was too late to stop the step to ${st.request!.version}: it finishes or undoes automatically, and no step follows.` }
+        : { tone: "neutral", text: `Cancelled. ${done}` };
+    case "expired":
+      return { tone: "warn", text: `The approval expired before the last step. ${done}` };
+    case "stopped": {
+      const why = (plan.detail || plan.reason || "a step did not succeed").replace(/\.$/, "");
+      return { tone: plan.reason === "undone" || plan.reason === "failed" || plan.reason === "interrupted" ? "danger" : "warn", text: `Stopped: ${why}. ${done}` };
+    }
+  }
+  return null;
 }
 
 type State = UpgradeRequestState["state"];
@@ -84,7 +130,7 @@ export const IDLE_POLL_MS = 10_000;
 
 /** How often to ask for the request's state: often while one runs, slowly while a click is offered, else not. */
 export function pollEvery(st: UpgradeRequestState | undefined, offered: string | null): number | false {
-  if (st && !isOver(st.state)) return POLL_MS;
+  if (st && (!isOver(st.state) || activePlan(st))) return POLL_MS;
   return offered ? IDLE_POLL_MS : false;
 }
 

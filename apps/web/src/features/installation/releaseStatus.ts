@@ -232,7 +232,10 @@ export function upgradeGuide(r: InstallationRelease, deployment: Deployment): Up
   // Of the next release, when the newest one skips some.
   const version = next?.version ?? latest.version;
   const jump = !next && isJump(r);
-  const oneAtATime = next
+  const together = deployment !== "host" && isManagedContainer(r) && (r.together?.length ?? 0) > 1;
+  const oneAtATime = together
+    ? null
+    : next
     ? `${latest.version} is ${r.path!.length} releases after ${r.running}, and each release is checked only against the one before it. Upgrade to ${next.version} now; after it, this page offers the one after that.`
     : jump
     ? `${version} declares itself rollback-safe only for the release before it. Going one release at a time (sudo varlatch upgrade <version> for each release after ${r.running}, oldest first) keeps each step rollback-safe where each release declares it.`
@@ -279,7 +282,7 @@ export function upgradeGuide(r: InstallationRelease, deployment: Deployment): Up
               : "Request the upgrade from any signed-in machine (prints a passkey approval link)",
           lines: [`varlatch upgrade --remote ${version}`],
         },
-        ...(next && safe ? [{ title: "Or go through all of them, one at a time, with an approval for each", lines: ["varlatch upgrade --remote --all"] }] : []),
+        ...(next && safe ? [{ title: together ? "Or go through several, one after the other, with one approval" : "Or go through all of them, one at a time, with an approval for each", lines: ["varlatch upgrade --remote --all"] }] : []),
       ],
     });
   }

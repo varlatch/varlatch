@@ -322,20 +322,10 @@ func (r *Run) upgradeRemote(opts remoteUpgradeOptions) error {
 		}
 	}
 
-	// Build a polling client without the 180s internal maintenance retry loop so
-	// we observe restarts/503s directly and print progress cleanly.
-	token, err := r.loadToken(server)
+	poller, token, err := r.upgradePoller(server)
 	if err != nil {
 		return err
 	}
-	zero := time.Duration(0)
-	poller := r.newClient(apiclient.Options{
-		Server:           server,
-		Token:            token,
-		UserAgent:        r.UserAgent(),
-		MaintenanceRetry: &zero,
-		Env:              r.Env,
-	})
 	// Second-approval client for irreversible upgrades: fresh step-up handler,
 	// never reusing the first request's --approval id.
 	var stepPoller *apiclient.Client
@@ -360,15 +350,30 @@ func (r *Run) upgradeRemote(opts remoteUpgradeOptions) error {
 	return r.waitRemoteUpgrade(waitCtx, poller, confirmer, kind, reqID, targetVersion, filed, opts.JSON)
 }
 
-func (r *Run) waitRemoteUpgrade(ctx context.Context, poller, confirmer *apiclient.Client, kind, reqID, targetVersion string, current any, asJSON bool) error {
-	signals, stop := interrupts()
-	defer stop()
-	waitCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+// upgradePoller is a client without the 180s internal maintenance retry
+// loop, so that a wait observes restarts/503s directly and prints progress
+// cleanly.
+func (r *Run) upgradePoller(server string) (*apiclient.Client, string, error) {
+	token, err := r.loadToken(server)
+	if err != nil {
+		return nil, "", err
+	}
+	zero := time.Duration(0)
+	return r.newClient(apiclient.Options{
+		Server:           server,
+		Token:            token,
+		UserAgent:        r.UserAgent(),
+		MaintenanceRetry: &zero,
+		Env:              r.Env,
+	}), token, nil
+}
 
-	interrupted := make(chan struct{})
-	finished := make(chan struct{})
-	defer close(finished)
+// interruptible is ctx, ended by the first interrupt, which the function it
+// answers tells; the second one exits. stop releases it.
+func interruptible(ctx context.Context) (waitCtx context.Context, wasInterrupted func() bool, stop func()) {
+	signals, stopSignals := interrupts()
+	waitCtx, cancel := context.WithCancel(ctx)
+	interrupted, finished := make(chan struct{}), make(chan struct{})
 	go func() {
 		for {
 			select {
@@ -385,6 +390,19 @@ func (r *Run) waitRemoteUpgrade(ctx context.Context, poller, confirmer *apiclien
 			}
 		}
 	}()
+	return waitCtx, func() bool {
+		select {
+		case <-interrupted:
+			return true
+		default:
+			return false
+		}
+	}, func() { close(finished); cancel(); stopSignals() }
+}
+
+func (r *Run) waitRemoteUpgrade(ctx context.Context, poller, confirmer *apiclient.Client, kind, reqID, targetVersion string, current any, asJSON bool) error {
+	waitCtx, wasInterrupted, stop := interruptible(ctx)
+	defer stop()
 
 	lastPrinted := ""
 	restartingPrinted := false
@@ -454,13 +472,11 @@ func (r *Run) waitRemoteUpgrade(ctx context.Context, poller, confirmer *apiclien
 	for {
 		select {
 		case <-waitCtx.Done():
-			select {
-			case <-interrupted:
+			if wasInterrupted() {
 				_ = r.warn("Stopped waiting (request " + reqID + " remains on the server).")
 				return ExitWith(ExitInterrupted)
-			default:
-				return Fail("varlatch upgrade --remote: stopped waiting for request "+reqID+" after "+remoteUpgradeWaitTimeout.String()+"; it may still be running on the server (see the Release tab, or run varlatch upgrade --remote again to follow it).", ExitTempfail)
 			}
+			return Fail("varlatch upgrade --remote: stopped waiting for request "+reqID+" after "+remoteUpgradeWaitTimeout.String()+"; it may still be running on the server (see the Release tab, or run varlatch upgrade --remote again to follow it).", ExitTempfail)
 		case <-time.After(remoteUpgradePollInterval):
 		}
 

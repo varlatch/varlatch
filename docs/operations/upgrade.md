@@ -687,6 +687,15 @@ When pre-flight shows no failures, click
 **Upgrade to `<version>`**, confirm, and approve with a trusted passkey (user
 verification).
 
+When the installation is several releases behind, you choose how to go
+through them:
+
+- **All together:** one approval for all of them, up to the first release that
+  needs its own decision. The dialog lists every step. See
+  [Several releases with one approval](#several-releases-with-one-approval).
+- **One by one:** an approval for the next release only. After it, the tab
+  offers the one after that.
+
 **From the CLI on any signed-in machine:**
 
 ```sh
@@ -702,7 +711,8 @@ version, the CLI asks for the newest release instead of the next one in two
 cases: you accepted that release with `VARLATCH_RELEASES_ACCEPT`, or the CLI
 cannot read the releases in between (it says so, and the server decides).
 
-`--all` shows the releases first, then asks for a passkey approval for each. It
+`--all` shows the releases first, then asks for one passkey approval for all of
+them. On a server that cannot do that yet, it asks for one per release. It
 stops when a step does not succeed, and before a release that needs a newer
 launcher or that you could not go back from without restoring a backup: run
 that one by its version. It takes no version, `--json`, `--from-dir`,
@@ -849,6 +859,10 @@ read-back. After a waived upgrade, keep the launcher on 0.62.0 or later so
 it can read the operation record.
 
 ### Several releases with one approval
+
+**All together** in the Release tab, and `varlatch upgrade --remote --all`, use
+this. The CLI follows the upgrade to its end; stopping it with Ctrl-C does not
+stop the upgrade, which you cancel in the Release tab.
 
 `POST /v1/installation/upgrade-plan` (capability `installation.upgrade-plan`)
 takes the container through several releases with one passkey approval. The
