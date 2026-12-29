@@ -38,6 +38,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/lib/storage/wal"
 	"github.com/varlatch/varlatch/go/lib/upgradejournal"
+	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 	"github.com/varlatch/varlatch/go/server/audit"
 	"github.com/varlatch/varlatch/go/server/auditexport"
 	"github.com/varlatch/varlatch/go/server/auth"
@@ -522,6 +523,11 @@ func serve(opts Options, h *hooks) int {
 	// (below, admission.EnterWork) wait until the host operator resumes.
 	if admission.Held() {
 		log.Warn("the installation was restored from an archive and is held: its background work (sync, webhooks, audit export, organization deletion) does not run until varlatchd admin restore resume", "file", filepath.Join(cfg.DataDir, backup.HoldFile))
+		// No upgrade plan approved before the restore goes on after it. The
+		// restore removed it; one put back with the data directory goes here.
+		if err := upgraderequest.RemovePlan(cfg.DataDir); err != nil {
+			log.Warn("the upgrade plan in the data directory could not be removed; it is not run while the installation is held", "error", err)
+		}
 	}
 	// Public HTTPS (step 6's decision 4), when listen_https is set: the
 	// certificate manager first, so the listeners report can show it.
@@ -971,6 +977,16 @@ func serve(opts Options, h *hooks) int {
 	watchDone := make(chan struct{})
 	go func() { defer close(watchDone); upgradeRequests.Watch(ctx, admission.Enter) }()
 	defer func() { cancel(); <-watchDone }()
+	planDone := make(chan struct{})
+	go func() {
+		defer close(planDone)
+		select {
+		case <-startOpen:
+			upgradeRequests.WatchPlan(ctx, admission.EnterWork)
+		case <-ctx.Done():
+		}
+	}()
+	defer func() { cancel(); <-planDone }()
 	hopts := httpserver.Options{
 		Outbound:        policy,
 		Version:         buildinfo.Version,

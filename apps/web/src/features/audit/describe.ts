@@ -947,6 +947,24 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       };
     case "installation.upgrade_confirmed":
       return { icon: "upload", title: "Irreversible upgrade confirmed", segments: [`confirmed the irreversible upgrade from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"} with a second passkey approval after pre-flight backup`] };
+    case "installation.upgrade_plan_approved": {
+      const steps = Array.isArray(m.steps) ? m.steps.length : "?";
+      return { icon: "upload", title: "Upgrade through several releases approved", segments: [`approved the upgrade from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"} in ${steps} steps`] };
+    }
+    case "installation.upgrade_plan_ended": {
+      const upgrade = `the upgrade from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"}`;
+      const reached = `${String(m.reached ?? "?")} of ${String(m.steps ?? "?")} steps`;
+      switch (str(m.outcome)) {
+        case "done":
+          return { icon: "upload", title: "Upgrade through several releases done", segments: [`finished ${upgrade}, ${reached}`] };
+        case "cancelled":
+          return { icon: "pause", title: "Upgrade through several releases cancelled", segments: [`ended ${upgrade} after ${reached}`] };
+        case "expired":
+          return { icon: "pause", title: "Upgrade through several releases expired", segments: [`${upgrade} ended after ${reached}: its approval lasts two hours`] };
+        default:
+          return { icon: "alert", title: "Upgrade through several releases stopped", segments: [`${upgrade} stopped after ${reached}: ${str(m.detail) ?? (str(m.reason) ?? "unknown").replace(/-/g, " ")}`] };
+      }
+    }
     case "installation.upgrade_cancelled":
       return str(m.reason) === "expired"
         ? { icon: "pause", title: "Upgrade request expired", segments: [`the request to upgrade to ${str(m.to) ?? "?"} expired before the host took it`] }

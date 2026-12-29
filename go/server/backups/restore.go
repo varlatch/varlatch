@@ -20,6 +20,7 @@ import (
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
+	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 	"github.com/varlatch/varlatch/go/server/audit"
 	"github.com/varlatch/varlatch/go/server/auditexport"
 	"github.com/varlatch/varlatch/go/server/config"
@@ -102,6 +103,12 @@ func restoreDatabase(ctx context.Context, cfg *config.Config, m backup.Manifest,
 
 	if testHookGateOpen != nil {
 		testHookGateOpen()
+	}
+
+	// An upgrade through several releases was approved in what is replaced
+	// here: it ends with it, before the database is touched.
+	if err := upgraderequest.RemovePlan(cfg.DataDir); err != nil {
+		return RestoreResult{}, fmt.Errorf("the upgrade plan in the data directory cannot be removed: %w", err)
 	}
 
 	// The snapshot replaces the database. The old WAL goes first: SQLite

@@ -48,6 +48,8 @@ const (
 	TooLateEvent             = "installation.upgrade_cancel_too_late"
 	RefusedEvent             = "installation.upgrade_refused"
 	UndoneEvent              = "installation.upgrade_undone"
+	PlanApprovedEvent        = "installation.upgrade_plan_approved"
+	PlanEndedEvent           = "installation.upgrade_plan_ended"
 	TrustUpdatedEvent        = "installation.trust_updated"
 	TrustUpdateRefusedEvent  = "installation.trust_update_refused"
 	SecurityFloorRaisedEvent = "installation.security_floor_raised"
@@ -146,6 +148,11 @@ type Service struct {
 	// cancelWarned is the expired request and error last logged when its
 	// removal failed: Watch logs it once, not at each look.
 	cancelWarned string
+	// trouble is what a plan's next step waits for (plan.go).
+	trouble planTrouble
+	// planSeen is the plan whose approval, or whose end, is known to be on
+	// record, and stepSeen the step whose request is: read once.
+	planSeen, stepSeen string
 }
 
 // The records of the upgrade-request directory a State can say cannot be
@@ -260,6 +267,8 @@ type State struct {
 	// (last.json, status.json, request.json): the state is what the rest
 	// says, and a new request may replace them.
 	Unreadable []string
+	// Plan is the plan of several upgrades, nil for none.
+	Plan *PlanState
 	// Cancelled is a cancel's outcome; nil elsewhere.
 	Cancelled *bool
 }
@@ -328,6 +337,9 @@ func (st State) JS() jsvalue.Object {
 	if st.Warning != "" {
 		o = append(o, jsvalue.Member{Key: "warning", Value: st.Warning})
 	}
+	if st.Plan != nil {
+		o = append(o, jsvalue.Member{Key: "plan", Value: st.Plan.JS()})
+	}
 	if st.Cancelled != nil {
 		o = append(o, jsvalue.Member{Key: "cancelled", Value: *st.Cancelled})
 	}
@@ -350,6 +362,7 @@ func (st State) Final() bool {
 func (s *Service) Read(ctx context.Context) (State, error) {
 	if s.ContainerMode {
 		st, _ := s.readContainer()
+		st.Plan = s.readPlan()
 		return st, nil
 	}
 	st, _ := s.read()

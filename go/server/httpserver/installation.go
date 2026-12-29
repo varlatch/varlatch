@@ -185,9 +185,17 @@ func (o *operations) upgradePreflight(ctx context.Context, check *release.Releas
 		}
 		path = list
 	}
+	var together any
+	if len(r.Together) > 0 {
+		list := make([]any, 0, len(r.Together))
+		for _, st := range r.Together {
+			list = append(list, st.Version)
+		}
+		together = list
+	}
 	out := jsvalue.Object{
 		{Key: "deployment", Value: string(host.Deployment)}, {Key: "schemaVersion", Value: host.Schema},
-		{Key: "target", Value: target}, {Key: "rollbackSafe", Value: safe}, {Key: "preflight", Value: lines}, {Key: "path", Value: path},
+		{Key: "target", Value: target}, {Key: "rollbackSafe", Value: safe}, {Key: "preflight", Value: lines}, {Key: "path", Value: path}, {Key: "together", Value: together},
 		{Key: "readCredential", Value: host.Backups.HostedOnly && host.Backups.HostedOnlyErr == nil},
 		{Key: "readCredentialError", Value: readCredentialError(host.Backups.HostedOnlyErr)},
 	}

@@ -4,6 +4,8 @@ package upgraderequests
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -93,6 +95,11 @@ func TestReleaseCheckerManagedPinnedAndOutboundRefusal(t *testing.T) {
 		p, err := release.ReadReleasePath(dataDir)
 		if err != nil || len(p.Between("0.59.0", "0.60.0")) != 2 || p.Steps[0].Version != "0.59.1" {
 			t.Fatalf("the way: %+v %v", p, err)
+		}
+		for _, s := range p.Steps {
+			if sum := sha256.Sum256(files[s.Version+"/SHA256SUMS"]); s.SumsSHA256 != hex.EncodeToString(sum[:]) {
+				t.Fatalf("the SHA256SUMS digest of %s: %q", s.Version, s.SumsSHA256)
+			}
 		}
 	})
 

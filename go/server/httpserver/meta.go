@@ -118,7 +118,7 @@ var Capabilities = []string{
 // …/connected-apps); apps.connect-tokens is the same for an app that signs in
 // with its own OIDC tokens (POST …/projects/{project}/connected-apps).
 // The TypeScript server lists none of them.
-var GoCapabilities = []string{"installation.upgrade", "installation.release-check", "installation.watcher", "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "values.entry-links-several", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65", "account.notification-url", "apps.connect", "apps.connect-tokens", "auth.session", "realtime.sse"}
+var GoCapabilities = []string{"installation.upgrade", "installation.upgrade-plan", "installation.release-check", "installation.watcher", "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "values.entry-links-several", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65", "account.notification-url", "apps.connect", "apps.connect-tokens", "auth.session", "realtime.sse"}
 
 // SemanticsVersions are the Contract Semantics versions the server
 // evaluates (packages/contract/src/semantics.ts SEMANTICS_VERSIONS).
@@ -159,6 +159,9 @@ func (o *operations) GetMeta(ctx context.Context, _ api.GetMetaRequestObject) (a
 	caps = append(caps, "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "values.entry-links-several", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65")
 	if s.opts.UpgradeRequests != nil && s.opts.UpgradeRequests.Available() {
 		caps = append(caps, "installation.upgrade")
+		if s.opts.UpgradeRequests.IsContainerManaged() {
+			caps = append(caps, "installation.upgrade-plan")
+		}
 	}
 	if s.opts.ReleaseChecker != nil && s.opts.ReleaseChecker.Available() {
 		caps = append(caps, "installation.release-check")

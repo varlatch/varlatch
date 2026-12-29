@@ -141,6 +141,10 @@ func TestInstallationReleasePreflight(t *testing.T) {
 		t.Errorf("the path: %s", b)
 	}
 
+	if together, has := doc["together"]; !has || together != nil {
+		t.Errorf("together, on a host: %v", together)
+	}
+
 	plain, _, _, _, tp := newTestServerAuth(t, func(o *Options) { o.ReleaseCheckDir, o.Version = dir, "0.51.0" })
 	w := do(plain, "GET", "/v1/installation/release", "", map[string]string{"Authorization": "Bearer " + tp.tokens["valid"]})
 	var bare map[string]any

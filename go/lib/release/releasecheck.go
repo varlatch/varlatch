@@ -229,6 +229,9 @@ func WriteDurably(path string, data []byte, mode os.FileMode) error {
 // made durable: it is there, and may not be after a power cut.
 var ErrNotDurable = errors.New("the file is written, but not known to survive a power cut")
 
+// SyncDir makes dir's entries durable, as WriteDurably does.
+func SyncDir(dir string) error { return syncDir(dir) }
+
 // syncDir makes a directory's entries durable, where its file system can
 // (Windows syncs no directory).
 var syncDir = func(dir string) error {

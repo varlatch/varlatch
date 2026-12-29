@@ -388,6 +388,10 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 		s.mu.Unlock()
 		return State{}, stateChanged("pending", "Another upgrade request is currently downloading its release")
 	}
+	if err := s.planInTheWay(""); err != nil {
+		s.mu.Unlock()
+		return State{}, err
+	}
 	cur, _ := s.readContainer()
 	if !cur.Final() {
 		s.mu.Unlock()
@@ -440,6 +444,10 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 			s.mu.Unlock()
 			return State{}, stateChanged("pending", "Another upgrade request is currently downloading its release")
 		}
+		if err := s.planInTheWay(""); err != nil {
+			s.mu.Unlock()
+			return State{}, err
+		}
 		if cur2, _ := s.readContainer(); !cur2.Final() {
 			s.mu.Unlock()
 			return State{}, stateChanged("pending", "Another upgrade request is pending or running")
@@ -452,90 +460,143 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 			s.mu.Unlock()
 		}()
 
-		sid, serr := newStagingID()
-		if serr != nil {
-			return State{}, serr
-		}
-		allowUnsigned := ls.Unsigned && !ls.Signed
-		allowIrreversible := ls.Accept != nil && ls.Accept.Valid && !ls.Accept.Used && ls.Accept.Version == version
-		acceptUsedOpID := ""
-		if ls.Accept != nil && ls.Accept.Used && ls.Accept.Version == version {
-			acceptUsedOpID = ls.Accept.OperationID
-			if acceptUsedOpID == "" {
-				acceptUsedOpID = "an earlier operation"
-			}
-		}
-		currentFloor := ""
-		if ls.Record != nil {
-			currentFloor = ls.Record.Floor
-		}
-		manifest, ferr := StageRelease(ctx, StageOptions{
-			DataDir:           s.DataDir,
-			StagingID:         sid,
-			Version:           version,
-			Arch:              s.arch(),
-			RunningVersion:    s.Version,
-			RunningSchema:     s.SchemaVersion,
-			RunningLauncher:   ls.LauncherVersion,
-			CurrentFloor:      currentFloor,
-			AllowUnsigned:     allowUnsigned,
-			AllowIrreversible: allowIrreversible,
-			AcceptUsedOpID:    acceptUsedOpID,
-			NextRelease:       s.nextRelease(ls, version),
-			Source:            s.ReleaseSource,
-			TUFSource:         s.TUFSource,
-		})
-		if ferr != nil {
-			_ = RemoveStagingDir(s.DataDir, sid)
-			var fe *FetchError
-			if errors.As(ferr, &fe) {
-				if (fe.Reason == "irreversible" || fe.Reason == "accept-used") && s.Writer != nil {
-					actor := req.IdentityID
-					auditReason := "accept-required"
-					if fe.Reason == "accept-used" {
-						auditReason = "accept-used"
-					}
-					meta := jsvalue.Object{
-						{Key: "requestId", Value: requestID},
-						{Key: "from", Value: s.Version},
-						{Key: "to", Value: version},
-						{Key: "class", Value: "irreversible"},
-						{Key: "reason", Value: auditReason},
-						{Key: "detail", Value: fe.Message},
-					}
-					if ls.Accept != nil && ls.Accept.Version != "" {
-						meta = append(meta, jsvalue.Member{Key: "acceptVersion", Value: ls.Accept.Version})
-					}
-					_, _ = s.recordOnce(ctx, requestID, audit.Event{Type: RefusedEvent, Decision: audit.Info, ActorIdentityID: &actor, Metadata: meta})
-				}
-				return State{}, stateChanged(fe.Reason, fe.Message)
-			}
-			return State{}, ferr
-		}
-		stagingID = sid
-		reqClass = "bounded"
-		if s.Version != "" && s.SchemaVersion > 0 && !manifest.Declaration.SafeFor(s.Version, s.SchemaVersion) {
-			reqClass = "irreversible"
-		}
-		if reqClass == "bounded" && manifest.SecurityFloor != nil {
-			if cmp, ok := release.CompareVersions(*manifest.SecurityFloor, s.Version); ok && cmp > 0 {
-				reqClass = "irreversible"
-			}
-		}
-		if reqClass == "bounded" && ls.Record != nil && ls.Record.Floor != "" {
-			if cmp, ok := release.CompareVersions(s.Version, ls.Record.Floor); ok && cmp < 0 {
-				reqClass = "irreversible"
-			}
+		if stagingID, reqClass, err = s.stage(ctx, ls, version, staging{actor: req.IdentityID, requestID: requestID, acceptable: true}); err != nil {
+			return State{}, err
 		}
 	}
 
+	return s.fileContainer(ctx, filing{
+		kind: kind, version: version, requestID: requestID, stagingID: stagingID, class: reqClass, requestedBy: req.IdentityID, withoutOffsite: withoutOffsite,
+		authorize: func(ctx context.Context, tx *storage.Tx) (jsvalue.Object, error) {
+			approval, err := s.Approvals.ConsumeApproval(ctx, tx, req, approvalID, binding)
+			if err != nil {
+				return nil, err
+			}
+			return jsvalue.Object{{Key: "approvalId", Value: approval.ID}, {Key: "passkeyId", Value: approval.PasskeyID}, {Key: "userVerified", Value: approval.UserVerified}}, nil
+		},
+	})
+}
+
+// staging is what stage needs beyond the release: who asked, with which
+// request, whether an irreversible upgrade the operator accepted
+// (VARLATCH_RELEASES_ACCEPT) may be staged, and the SHA256SUMS digest an
+// approval names, if any.
+type staging struct {
+	actor, requestID string
+	acceptable       bool
+	sumsSHA256       string
+}
+
+// stage downloads and stages version for the launcher, and says whether the
+// upgrade to it is bounded or irreversible. The caller holds s.fetching, not
+// s.mu.
+func (s *Service) stage(ctx context.Context, ls *launcherchan.Status, version string, o staging) (stagingID, class string, err error) {
+	sid, serr := newStagingID()
+	if serr != nil {
+		return "", "", serr
+	}
+	allowUnsigned := ls.Unsigned && !ls.Signed
+	allowIrreversible := o.acceptable && ls.Accept != nil && ls.Accept.Valid && !ls.Accept.Used && ls.Accept.Version == version
+	acceptUsedOpID := ""
+	if o.acceptable && ls.Accept != nil && ls.Accept.Used && ls.Accept.Version == version {
+		acceptUsedOpID = ls.Accept.OperationID
+		if acceptUsedOpID == "" {
+			acceptUsedOpID = "an earlier operation"
+		}
+	}
+	currentFloor := ""
+	if ls.Record != nil {
+		currentFloor = ls.Record.Floor
+	}
+	manifest, ferr := StageRelease(ctx, StageOptions{
+		DataDir:           s.DataDir,
+		StagingID:         sid,
+		Version:           version,
+		Arch:              s.arch(),
+		RunningVersion:    s.Version,
+		RunningSchema:     s.SchemaVersion,
+		RunningLauncher:   ls.LauncherVersion,
+		CurrentFloor:      currentFloor,
+		AllowUnsigned:     allowUnsigned,
+		AllowIrreversible: allowIrreversible,
+		AcceptUsedOpID:    acceptUsedOpID,
+		NextRelease:       s.nextRelease(ls, version),
+		SumsSHA256:        o.sumsSHA256,
+		Source:            s.ReleaseSource,
+		TUFSource:         s.TUFSource,
+	})
+	if ferr != nil {
+		_ = RemoveStagingDir(s.DataDir, sid)
+		var fe *FetchError
+		if errors.As(ferr, &fe) {
+			if (fe.Reason == "irreversible" || fe.Reason == "accept-used") && s.Writer != nil {
+				actor := o.actor
+				auditReason := "accept-required"
+				if fe.Reason == "accept-used" {
+					auditReason = "accept-used"
+				}
+				meta := jsvalue.Object{
+					{Key: "requestId", Value: o.requestID},
+					{Key: "from", Value: s.Version},
+					{Key: "to", Value: version},
+					{Key: "class", Value: "irreversible"},
+					{Key: "reason", Value: auditReason},
+					{Key: "detail", Value: fe.Message},
+				}
+				if ls.Accept != nil && ls.Accept.Version != "" {
+					meta = append(meta, jsvalue.Member{Key: "acceptVersion", Value: ls.Accept.Version})
+				}
+				_, _ = s.recordOnce(ctx, o.requestID, audit.Event{Type: RefusedEvent, Decision: audit.Info, ActorIdentityID: &actor, Metadata: meta})
+			}
+			return "", "", stateChanged(fe.Reason, fe.Message)
+		}
+		return "", "", ferr
+	}
+	class = "bounded"
+	if s.Version != "" && s.SchemaVersion > 0 && !manifest.Declaration.SafeFor(s.Version, s.SchemaVersion) {
+		class = "irreversible"
+	}
+	if class == "bounded" && manifest.SecurityFloor != nil {
+		if cmp, ok := release.CompareVersions(*manifest.SecurityFloor, s.Version); ok && cmp > 0 {
+			class = "irreversible"
+		}
+	}
+	if class == "bounded" && ls.Record != nil && ls.Record.Floor != "" {
+		if cmp, ok := release.CompareVersions(s.Version, ls.Record.Floor); ok && cmp < 0 {
+			class = "irreversible"
+		}
+	}
+	return sid, class, nil
+}
+
+// filing is a request ready to be written for the launcher. authorize, in
+// the job that records it, gives what authorizes it: the approval it consumes,
+// or the plan it is a step of (planID).
+type filing struct {
+	kind, version, requestID, stagingID, class, requestedBy string
+	withoutOffsite                                          bool
+	planID                                                  string
+	authorize                                               func(ctx context.Context, tx *storage.Tx) (jsvalue.Object, error)
+}
+
+// fileContainer records and writes a request, whole or not at all but for a
+// crash: last.json and request.json are written inside the job, before it
+// commits.
+func (s *Service) fileContainer(ctx context.Context, f filing) (State, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	cur, _ = s.readContainer()
-	if !cur.Final() {
-		if stagingID != "" {
-			_ = RemoveStagingDir(s.DataDir, stagingID)
+	cur, _ := s.readContainer()
+	if err := s.planInTheWay(f.planID); err != nil {
+		if f.stagingID != "" {
+			_ = RemoveStagingDir(s.DataDir, f.stagingID)
+		}
+		return State{}, err
+	}
+	// A plan's step whose filing a crash cut off is filed again.
+	if !cur.Final() && !(f.planID != "" && cur.Request != nil && cur.Request.ID == f.requestID && cur.State == string(upgraderequest.Taken)) {
+		if f.stagingID != "" {
+			_ = RemoveStagingDir(s.DataDir, f.stagingID)
 		}
 		return State{}, stateChanged("pending", "Another upgrade request is pending or running")
 	}
@@ -547,45 +608,45 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 
 	now := s.now()
 	var file upgraderequest.ContainerRequest
-	if kind == upgraderequest.KindRollback {
-		file = upgraderequest.NewContainerRollbackRequest(requestID, version, req.IdentityID, now)
+	if f.kind == upgraderequest.KindRollback {
+		file = upgraderequest.NewContainerRollbackRequest(f.requestID, f.version, f.requestedBy, now)
 	} else {
-		file = upgraderequest.NewContainerUpgradeRequest(requestID, version, stagingID, req.IdentityID, now)
-		file.WithoutOffsiteBackup = withoutOffsite
+		file = upgraderequest.NewContainerUpgradeRequest(f.requestID, f.version, f.stagingID, f.requestedBy, now)
+		file.WithoutOffsiteBackup = f.withoutOffsite
 	}
 	last := Last{
-		ID:          requestID,
+		ID:          f.requestID,
 		From:        s.Version,
-		Version:     version,
-		Kind:        kind,
-		Class:       reqClass,
-		StagingID:   stagingID,
-		RequestedBy: req.IdentityID,
+		Version:     f.version,
+		Kind:        f.kind,
+		Class:       f.class,
+		StagingID:   f.stagingID,
+		RequestedBy: f.requestedBy,
 		RequestedAt: file.RequestedAt,
 		ExpiresAt:   file.ExpiresAt,
 
 		WithoutOffsiteBackup: file.WithoutOffsiteBackup,
 	}
 	lastWritten, written := false, false
-	err = s.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
+	err := s.Writer.Job(ctx, nil, func(ctx context.Context, tx *storage.Tx) error {
 		var used int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type = ? AND json_extract(metadata, '$.requestId') = ?`, RequestedEvent, requestID).Scan(&used); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type = ? AND json_extract(metadata, '$.requestId') = ?`, RequestedEvent, f.requestID).Scan(&used); err != nil {
 			return err
 		}
 		if used > 0 {
 			return stateChanged("request-id-used", "This request id was used: start again for a new one")
 		}
-		approval, err := s.Approvals.ConsumeApproval(ctx, tx, req, approvalID, binding)
+		authority, err := f.authorize(ctx, tx)
 		if err != nil {
 			return err
 		}
-		actor := req.IdentityID
+		actor := f.requestedBy
 		meta := jsvalue.Object{
-			{Key: "from", Value: s.Version}, {Key: "to", Value: version}, {Key: "kind", Value: kind}, {Key: "requestId", Value: requestID}, {Key: "expiresAt", Value: file.ExpiresAt},
-			{Key: "approvalId", Value: approval.ID}, {Key: "passkeyId", Value: approval.PasskeyID}, {Key: "userVerified", Value: approval.UserVerified},
+			{Key: "from", Value: s.Version}, {Key: "to", Value: f.version}, {Key: "kind", Value: f.kind}, {Key: "requestId", Value: f.requestID}, {Key: "expiresAt", Value: file.ExpiresAt},
 		}
-		if reqClass != "" {
-			meta = append(meta, jsvalue.Member{Key: "class", Value: reqClass})
+		meta = append(meta, authority...)
+		if f.class != "" {
+			meta = append(meta, jsvalue.Member{Key: "class", Value: f.class})
 		}
 		if file.WithoutOffsiteBackup {
 			meta = append(meta, jsvalue.Member{Key: "withoutOffsiteBackup", Value: true})
@@ -607,13 +668,17 @@ func (s *Service) requestContainer(ctx context.Context, req auth.Requester, kind
 		return nil
 	})
 	if err != nil {
-		s.takeBackContainer(requestID, cur.Request, lastWritten, written)
-		if stagingID != "" {
-			_ = RemoveStagingDir(s.DataDir, stagingID)
+		s.takeBackContainer(f.requestID, cur.Request, lastWritten, written)
+		if f.stagingID != "" {
+			_ = RemoveStagingDir(s.DataDir, f.stagingID)
 		}
 		return State{}, err
 	}
-	CleanupStaleStaging(s.DataDir, stagingID, now)
+	CleanupStaleStaging(s.DataDir, f.stagingID, now)
+	if f.planID == "" {
+		// The plan before this request, over: the tab shows the request.
+		_ = upgraderequest.RemovePlan(s.DataDir)
+	}
 	return s.Read(ctx)
 }
 
@@ -621,8 +686,8 @@ func (s *Service) checkContainerUpgradeOffered(ctx context.Context, ls *launcher
 	if cmp, ok := release.CompareVersions(version, s.Version); !ok || cmp <= 0 {
 		return stateChanged("not-offered", fmt.Sprintf("Version %s is not newer than the running release %s", version, s.Version))
 	}
-	if ls.Record != nil && slices.Contains(ls.Record.Undone, version) {
-		return stateChanged("undone", fmt.Sprintf("The launcher previously undid an upgrade to %s; clear it with `docker exec <container> launcher clear-undone %s` or upgrade to a newer release", version, version))
+	if err := checkNotUndone(ls, version); err != nil {
+		return err
 	}
 	r := s.Preflight(ctx)
 	next := r.Next()
@@ -643,15 +708,27 @@ func (s *Service) checkContainerUpgradeOffered(ctx context.Context, ls *launcher
 		}
 		return nil
 	}
+	return s.checkExplicitVersion(ctx, version, withoutOffsite, r.Lines)
+}
+
+// checkNotUndone refuses a version the launcher undid here before.
+func checkNotUndone(ls *launcherchan.Status, version string) error {
+	if ls.Record != nil && slices.Contains(ls.Record.Undone, version) {
+		return stateChanged("undone", fmt.Sprintf("The launcher previously undid an upgrade to %s; clear it with `docker exec <container> launcher clear-undone %s` or upgrade to a newer release", version, version))
+	}
+	return nil
+}
+
+// checkExplicitVersion is the pre-flight for a version the release check does
+// not offer by itself, and for a plan's step; lines is what to judge when
+// there is no ContainerPreflight.
+func (s *Service) checkExplicitVersion(ctx context.Context, version string, withoutOffsite bool, lines []upgradecheck.Line) error {
 	// Explicit target version (e.g. `varlatch upgrade --remote <version>` when
 	// stepping one release at a time, or before the first daily check). Check
 	// every non-release-check pre-flight line; StageRelease then verifies
 	// boundedness against the downloaded release.json after approval.
-	var lines []upgradecheck.Line
 	if s.ContainerPreflight != nil {
 		lines = s.ContainerPreflight(ctx, version)
-	} else {
-		lines = r.Lines
 	}
 	hasLauncher := false
 	var checked []upgradecheck.Line
@@ -968,6 +1045,12 @@ func (s *Service) cancelContainer(ctx context.Context, req auth.Requester, reque
 	last, _ := s.readLast()
 	if last == nil || last.ID != requestID {
 		return State{}, domainerr.NotFound("Upgrade request")
+	}
+	// Cancelling a step ends its plan, first, so that no step follows.
+	if p, _ := upgraderequest.ReadPlan(s.DataDir); p != nil && p.Ended == "" && p.Step(func(st upgraderequest.PlanStep) bool { return st.RequestID == requestID }) >= 0 {
+		if err := s.endPlan(ctx, *p, upgraderequest.PlanCancelled, "", "", req.IdentityID); err != nil {
+			return State{}, err
+		}
 	}
 
 	var ls *launcherchan.Status

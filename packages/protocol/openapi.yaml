@@ -404,6 +404,84 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /installation/upgrade-plan:
+    post:
+      tags: [meta]
+      operationId: requestInstallationUpgradePlan
+      summary: Installation Admin only, upgrade through several releases with one approval
+      description: >
+        Launcher-managed container only. Files a plan of 2 to 10 upgrades, one
+        after the other, for the start of `together` in GET
+        /v1/installation/release, in order. Varlatch files each step itself,
+        as an ordinary upgrade request with its own verification, backup and
+        automatic undo, and serves between the steps. The plan ends, and no
+        step follows, when a step is refused, undone, cancelled or fails, when
+        the person who approved it is no longer an Installation Admin, when a
+        release's SHA256SUMS is not the one approved, when another upgrade or
+        a restore comes between, or two hours after the approval. While it is
+        active, no other upgrade or rollback request is accepted
+        (STATE_CHANGED, details.reason plan-active). Always needs one step-up
+        approval with a trusted passkey and user verification (operation
+        `installation.upgrade`, STEP_UP_REQUIRED, then the same request with
+        `Varlatch-Approval`), bound to this installation, the plan's id, the
+        running release, and each release with the SHA-256 of its signed
+        SHA256SUMS. Follow it with GET /v1/installation/upgrade-request
+        (`plan`). Requires capability `installation.upgrade-plan`.
+      parameters:
+        - $ref: "#/components/parameters/approvalHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [planId, versions]
+              properties:
+                planId: { type: string, pattern: "^upl_[a-z2-7]{26}$", description: "A fresh id; one used before is STATE_CHANGED with details.reason plan-id-used" }
+                versions:
+                  type: array
+                  minItems: 2
+                  maxItems: 10
+                  items: { type: string }
+                  description: The releases to go through, oldest first
+                withoutOffsiteBackup:
+                  type: boolean
+                  description: >
+                    The admin confirmed upgrading without an off-site copy, for
+                    every step. As in POST /v1/installation/upgrade-request; the
+                    plan ends when an off-site destination becomes usable.
+      responses:
+        "201":
+          description: Filed; the first step follows
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpgradeRequestState" }
+        "403": { $ref: "#/components/responses/StepUpRequired" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /installation/upgrade-plan/{upgradePlan}/cancel:
+    post:
+      tags: [meta]
+      operationId: cancelInstallationUpgradePlan
+      summary: Installation Admin only, end a plan of several upgrades
+      description: >
+        Ends the plan, so that no step follows, and cancels the step under way
+        where that is still possible. cancelled is false when that step goes
+        on, or when the plan was over already. Any Installation Admin may
+        cancel. Requires capability `installation.upgrade-plan`.
+      parameters:
+        - { name: upgradePlan, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Ended
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpgradeRequestState" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /installation/remote-renewal:
     get:
       tags: [meta]
@@ -8040,6 +8118,47 @@ components:
         warning:
           type: [string, "null"]
           description: Non-fatal operational warning (such as Root KEK rotation warning past schema 10)
+        plan:
+          $ref: "#/components/schemas/UpgradePlan"
+
+    UpgradePlan:
+      type: object
+      additionalProperties: false
+      required: [id, from, steps, reached, requestedBy, requestedAt, expiresAt, withoutOffsiteBackup, ended, reason, detail, endedAt]
+      description: >
+        Several upgrades that one approval covers (launcher-managed container
+        only): the last plan, until an upgrade of its own is asked for. The
+        state around it is that of the last step filed.
+      properties:
+        id: { type: string }
+        from: { type: string, description: The release that served when it was approved }
+        steps:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [version, requestId]
+            properties:
+              version: { type: string }
+              requestId: { type: string, description: The upgrade request of this step }
+        reached: { type: integer, description: How many steps are done }
+        requestedBy: { type: string, description: The Installation Admin's identity id }
+        requestedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time, description: No step is filed from then on }
+        withoutOffsiteBackup: { type: boolean }
+        ended:
+          type: [string, "null"]
+          enum: [done, cancelled, expired, stopped, null]
+          description: How it ended; null while it is active
+        reason:
+          type: [string, "null"]
+          description: >
+            Why it stopped: a step's refusal class, undone, interrupted, failed,
+            no-answer, changed (another upgrade, release or rollback came
+            between), approver, not-as-approved, offsite-usable, not-offered (a
+            pre-flight line did not pass), or a download's failure.
+        detail: { type: [string, "null"], description: The same in words }
+        endedAt: { type: [string, "null"], format: date-time }
 
     LauncherMode:
       type: string
@@ -8239,6 +8358,17 @@ components:
             - type: "null"
             - type: array
               items: { $ref: "#/components/schemas/ReleasePathStep" }
+        together:
+          description: >
+            The releases that one approval can cover (POST
+            /v1/installation/upgrade-plan): the start of `path`, up to the
+            first that needs a restore to go back from, a newer container
+            launcher, or its own confirmation. Null when there are fewer than
+            two, and outside a launcher-managed container. The Go server only.
+          oneOf:
+            - type: "null"
+            - type: array
+              items: { type: string }
     ReleasePathStep:
       type: object
       required: [version, rollbackSafe, image]

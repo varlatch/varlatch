@@ -848,6 +848,37 @@ That first upgrade requires a usable off-site destination that supports
 read-back. After a waived upgrade, keep the launcher on 0.62.0 or later so
 it can read the operation record.
 
+### Several releases with one approval
+
+`POST /v1/installation/upgrade-plan` (capability `installation.upgrade-plan`)
+takes the container through several releases with one passkey approval. The
+approval names every release, and `together` in
+`GET /v1/installation/release` lists the ones it can cover: 2 to 10 releases,
+up to the first that needs a restore to go back from, a newer image, or its
+own confirmation.
+
+Varlatch then upgrades one release at a time. Each step is verified, backed up
+and checked as usual, and Varlatch serves again before the next one starts. The
+rest is given up, and `GET /v1/installation/upgrade-request` says why (`plan`),
+when:
+
+- a step is refused, undone, cancelled or fails;
+- the person who approved it is no longer an Installation Admin;
+- a release's signed `SHA256SUMS` is not the one that was approved;
+- another upgrade, a rollback, a restore or a newer image comes in between;
+- a pre-flight line does not pass, or a download fails, for five minutes;
+- two hours have passed since the approval.
+
+No other upgrade or rollback request is accepted meanwhile. Cancelling
+(`POST /v1/installation/upgrade-plan/{upgradePlan}/cancel`) ends it, and stops
+the step under way if the launcher has not stopped Varlatch yet. Afterwards you
+can go back to the release before the last step only; going further back means
+restoring a backup.
+
+The audit log records `installation.upgrade_plan_approved`, one
+`installation.upgrade_requested` for each step (with `planId`), and
+`installation.upgrade_plan_ended` with its outcome.
+
 ### Bounded versus irreversible steps
 
 The launcher classifies every request as **bounded** or **irreversible**:

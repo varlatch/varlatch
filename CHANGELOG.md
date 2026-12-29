@@ -14,6 +14,11 @@ fixes.
   release at a time. Each release still has its own passkey approval, backup and
   check. It stops when a step does not succeed, and before a release that you
   could not go back from without restoring a backup.
+- **One approval for several upgrades, in the API.** `POST /v1/installation/upgrade-plan`
+  takes a managed container through up to 10 releases with one passkey approval
+  that names each of them. Varlatch runs them one after the other and serves in
+  between. Each step is still verified, backed up and undone if it fails; then no
+  step follows. Capability `installation.upgrade-plan`.
 
 ### Changed
 
