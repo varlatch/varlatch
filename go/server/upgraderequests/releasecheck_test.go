@@ -64,6 +64,38 @@ func TestReleaseCheckerManagedPinnedAndOutboundRefusal(t *testing.T) {
 		}
 	})
 
+	t.Run("a release that skips some records the ones in between", func(t *testing.T) {
+		files := makeFakeReleaseFiles(t, "0.60.0", "0.59.1", 10, 10, 10, true, "amd64", true)
+		between := makeFakeReleaseFiles(t, "0.59.1", "0.59.0", 10, 10, 10, true, "amd64", true)
+		check := func(dataDir string) error {
+			return (&ReleaseChecker{
+				DataDir: dataDir, Running: "0.59.0", Source: mapReleaseSource{files: files}, ListClient: listSrv.Client(), ListURL: listSrv.URL,
+				AllowUnsigned: func() bool { return true }, Now: func() time.Time { return now },
+			}).CheckOnce(context.Background())
+		}
+		// One in between that cannot be read leaves the target recorded.
+		dataDir := t.TempDir()
+		if err := check(dataDir); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := release.ReadReleasePath(dataDir); p != nil || err != nil {
+			t.Fatalf("a way with a gap: %+v %v", p, err)
+		}
+		if rt, err := release.ReadReleaseTarget(dataDir); err != nil || rt == nil || rt.Verified == nil {
+			t.Fatalf("the target: %+v %v", rt, err)
+		}
+		for name, b := range between {
+			files[name] = b
+		}
+		if err := check(dataDir); err != nil {
+			t.Fatal(err)
+		}
+		p, err := release.ReadReleasePath(dataDir)
+		if err != nil || !p.Leads("0.59.0", "0.60.0") || len(p.Steps) != 2 || p.Steps[0].Version != "0.59.1" {
+			t.Fatalf("the way: %+v %v", p, err)
+		}
+	})
+
 	t.Run("pinned mode (Enabled=false) does nothing", func(t *testing.T) {
 		dataDir := t.TempDir()
 		files := makeFakeReleaseFiles(t, "0.60.0", "0.59.0", 10, 10, 10, true, "amd64", true)

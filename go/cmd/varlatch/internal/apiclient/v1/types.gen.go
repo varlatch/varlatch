@@ -6572,6 +6572,9 @@ type InstallationRelease struct {
 	// OutboundGitHubDenied True when varlatchd's outbound policy refused a GitHub release check or download; offline `--from-dir` upload or deploying a newer image is the guided path.
 	OutboundGitHubDenied *bool `json:"outboundGitHubDenied,omitempty"`
 
+	// Path The releases to go through to the newer release, oldest first and that release last, when it does not follow `running`: the first one is the release to upgrade to next. Null when the newer release is the next one, or when the check could not read the releases in between. The Go server only.
+	Path nullable.Nullable[[]ReleasePathStep] `json:"path,omitempty"`
+
 	// Preflight The upgrade's pre-flight checklist for the newer release, in order; null when no newer release is known.
 	Preflight nullable.Nullable[[]UpgradePreflightLine] `json:"preflight,omitempty"`
 
@@ -7676,6 +7679,16 @@ type RefusedDestinations struct {
 
 // ReleaseCheckFailure Why the host's last check found no answer; never GitHub's own text.
 type ReleaseCheckFailure string
+
+// ReleasePathStep defines model for ReleasePathStep.
+type ReleasePathStep struct {
+	// Image The release's container image, by its tag and index digest.
+	Image string `json:"image"`
+
+	// RollbackSafe Whether the release declares that going back to the one before it needs no restore, and raises no security floor above that one.
+	RollbackSafe bool   `json:"rollbackSafe"`
+	Version      string `json:"version"`
+}
 
 // ReleaseTarget defines model for ReleaseTarget.
 type ReleaseTarget struct {

@@ -8225,6 +8225,30 @@ components:
             - type: "null"
             - type: array
               items: { $ref: "#/components/schemas/UpgradePreflightLine" }
+        path:
+          description: >
+            The releases to go through to the newer release, oldest first and
+            that release last, when it does not follow `running`: the first one
+            is the release to upgrade to next. Null when the newer release is
+            the next one, or when the check could not read the releases in
+            between. The Go server only.
+          oneOf:
+            - type: "null"
+            - type: array
+              items: { $ref: "#/components/schemas/ReleasePathStep" }
+    ReleasePathStep:
+      type: object
+      required: [version, rollbackSafe, image]
+      properties:
+        version: { type: string }
+        rollbackSafe:
+          type: boolean
+          description: >
+            Whether the release declares that going back to the one before it
+            needs no restore, and raises no security floor above that one.
+        image:
+          type: string
+          description: The release's container image, by its tag and index digest.
     ReleaseTargetFailure:
       type: string
       description: Why the host could not verify the newer release.

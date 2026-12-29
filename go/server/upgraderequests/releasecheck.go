@@ -299,8 +299,13 @@ func (c *ReleaseChecker) findNewest(ctx context.Context) (string, string, error)
 	return bestVer, bestPub, nil
 }
 
+// verifyAndRecordTarget verifies version, the newest release, and records
+// what it declares, or why it could not be verified; and, when it does not
+// follow the running release, the releases in between.
 func (c *ReleaseChecker) verifyAndRecordTarget(ctx context.Context, version string, now time.Time) error {
-	recordFailed := func(err error) error {
+	trusted := release.TrustedOnce(c.Trusted)
+	newest, err := c.verifyTarget(ctx, version, trusted)
+	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return ctx.Err() // varlatchd stops: not a failed check
 		}
@@ -313,84 +318,106 @@ func (c *ReleaseChecker) verifyAndRecordTarget(ctx context.Context, version stri
 		}, now)
 		return err
 	}
+	if _, err := release.RecordReleaseTarget(c.DataDir, release.Target{
+		Version:  version,
+		Verified: &newest,
+	}, now); err != nil {
+		return err
+	}
+	if p := newest.Previous; p == nil || p.Version == c.Running {
+		return nil
+	}
+	path, err := release.FindReleasePath(ctx, c.Running, version, func(ctx context.Context, v string) (release.VerifiedTarget, error) {
+		if v == version {
+			return newest, nil
+		}
+		return c.verifyTarget(ctx, v, trusted)
+	})
+	if err == nil {
+		_, err = release.RecordReleasePath(c.DataDir, path, now)
+	}
+	if err != nil {
+		return fmt.Errorf("the releases between %s and %s: %w", c.Running, version, err)
+	}
+	return nil
+}
+
+// verifyTarget is what version declares, verified as an upgrade would.
+func (c *ReleaseChecker) verifyTarget(ctx context.Context, version string, trusted func(context.Context) (root.TrustedMaterial, error)) (release.VerifiedTarget, error) {
+	var none release.VerifiedTarget
 	if c.Source == nil {
-		return recordFailed(&release.UnreachableError{Err: errors.New("no release download source")})
+		return none, &release.UnreachableError{Err: errors.New("no release download source")}
 	}
 	sumsBytes, err := c.Source.Get(ctx, version, "SHA256SUMS", upgraderequest.MaxSumsBytes)
 	if err != nil {
-		return recordFailed(err)
+		return none, err
 	}
 	allowUnsigned := c.AllowUnsigned != nil && c.AllowUnsigned()
 	bundleBytes, berr := c.Source.Get(ctx, version, "SHA256SUMS.sigstore.json", upgraderequest.MaxBundleBytes)
 	var sums release.Sums
 	switch {
 	case berr == nil:
-		if c.Trusted == nil {
-			return recordFailed(errors.New("no trusted root configured"))
+		if trusted == nil {
+			return none, errors.New("no trusted root configured")
 		}
-		tm, terr := c.Trusted(ctx)
+		tm, terr := trusted(ctx)
 		if terr != nil {
-			return recordFailed(&release.UnreachableError{Err: terr})
+			return none, &release.UnreachableError{Err: terr}
 		}
 		v, verr := release.NewVerifier(tm)
 		if verr != nil {
-			return recordFailed(verr)
+			return none, verr
 		}
 		sums, err = v.VerifySums(version, sumsBytes, bundleBytes)
 		if err != nil {
-			return recordFailed(fmt.Errorf("SHA256SUMS does NOT verify: %w", err))
+			return none, fmt.Errorf("SHA256SUMS does NOT verify: %w", err)
 		}
 	case allowUnsigned && errors.Is(berr, release.ErrNotFound):
 		if _, uerr := c.Source.Get(ctx, version, "UNSIGNED", upgraderequest.MaxUnsignedMarkerBytes); uerr != nil {
-			return recordFailed(uerr)
+			return none, uerr
 		}
 		sums, err = release.ParseSumsWithRole(release.RoleRelease, version, sumsBytes)
 		if err != nil {
-			return recordFailed(err)
+			return none, err
 		}
 	default:
-		return recordFailed(berr)
+		return none, berr
 	}
 
 	manifestWant, ok := sums[release.ManifestAsset]
 	if !ok {
-		return recordFailed(fmt.Errorf("SHA256SUMS does not list %s", release.ManifestAsset))
+		return none, fmt.Errorf("SHA256SUMS does not list %s", release.ManifestAsset)
 	}
 	imageWant, ok := sums[targetImageAsset]
 	if !ok {
-		return recordFailed(fmt.Errorf("SHA256SUMS does not list %s", targetImageAsset))
+		return none, fmt.Errorf("SHA256SUMS does not list %s", targetImageAsset)
 	}
 	manifestBytes, err := c.Source.Get(ctx, version, release.ManifestAsset, upgraderequest.MaxManifestBytes)
 	if err != nil {
-		return recordFailed(err)
+		return none, err
 	}
 	if sha256.Sum256(manifestBytes) != manifestWant {
-		return recordFailed(fmt.Errorf("%s does not match SHA256SUMS", release.ManifestAsset))
+		return none, fmt.Errorf("%s does not match SHA256SUMS", release.ManifestAsset)
 	}
 	imageBytes, err := c.Source.Get(ctx, version, targetImageAsset, maxImageAssetBytes)
 	if err != nil {
-		return recordFailed(err)
+		return none, err
 	}
 	if sha256.Sum256(imageBytes) != imageWant {
-		return recordFailed(fmt.Errorf("%s does not match SHA256SUMS", targetImageAsset))
+		return none, fmt.Errorf("%s does not match SHA256SUMS", targetImageAsset)
 	}
 	m, err := release.ParseManifest(manifestBytes)
 	if err != nil || m.Version != version {
 		if err == nil {
 			err = fmt.Errorf("release.json version %q does not match %q", m.Version, version)
 		}
-		return recordFailed(err)
+		return none, err
 	}
 	img := strings.TrimSpace(string(imageBytes))
 	if !release.ValidImageReference(version, img) {
-		return recordFailed(fmt.Errorf("invalid image reference %q in %s", img, targetImageAsset))
+		return none, fmt.Errorf("invalid image reference %q in %s", img, targetImageAsset)
 	}
-	vt := release.VerifiedTargetOf(m, img)
-	_, err = release.RecordReleaseTarget(c.DataDir, release.Target{
-		Version:  version,
-		Verified: &vt,
-	}, now)
-	return err
+	return release.VerifiedTargetOf(m, img), nil
 }
 
 func classifyCheckFailure(err error) string {

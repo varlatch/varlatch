@@ -304,7 +304,7 @@ func StageRelease(ctx context.Context, o StageOptions) (release.Manifest, error)
 					}
 					return release.Manifest{}, &FetchError{
 						Reason:  "irreversible",
-						Message: fmt.Sprintf("%s; set VARLATCH_RELEASES_ACCEPT=%s as a Coolify field or Compose variable, then restart the container", irrReason, o.Version),
+						Message: irreversibleMessage(irrReason, o.Version, o.RunningVersion, m.Previous),
 					}
 				}
 			}
@@ -520,4 +520,16 @@ func newStagingID() (string, error) {
 		return "", err
 	}
 	return "stg_" + hex.EncodeToString(b[:]), nil
+}
+
+// irreversibleMessage is the refusal of an irreversible upgrade that was not
+// accepted on the container. One that only skips releases names no
+// acceptance: the next release needs none.
+func irreversibleMessage(reason, version, running string, previous *release.Previous) string {
+	if previous != nil && previous.Version != running {
+		if order, ok := release.CompareVersions(previous.Version, running); ok && order > 0 {
+			return fmt.Sprintf("%s was checked against %s, not %s: upgrade one release at a time (varlatch upgrade --remote goes to the next one)", version, previous.Version, running)
+		}
+	}
+	return fmt.Sprintf("%s; set VARLATCH_RELEASES_ACCEPT=%s as a Coolify field or Compose variable, then restart the container", reason, version)
 }

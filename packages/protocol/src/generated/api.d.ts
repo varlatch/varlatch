@@ -3572,6 +3572,15 @@ export interface components {
             readCredentialError?: null | string;
             /** @description The upgrade's pre-flight checklist for the newer release, in order; null when no newer release is known. */
             preflight?: null | components["schemas"]["UpgradePreflightLine"][];
+            /** @description The releases to go through to the newer release, oldest first and that release last, when it does not follow `running`: the first one is the release to upgrade to next. Null when the newer release is the next one, or when the check could not read the releases in between. The Go server only. */
+            path?: null | components["schemas"]["ReleasePathStep"][];
+        };
+        ReleasePathStep: {
+            version: string;
+            /** @description Whether the release declares that going back to the one before it needs no restore, and raises no security floor above that one. */
+            rollbackSafe: boolean;
+            /** @description The release's container image, by its tag and index digest. */
+            image: string;
         };
         /**
          * @description Why the host could not verify the newer release.

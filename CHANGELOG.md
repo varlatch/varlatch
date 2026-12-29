@@ -23,6 +23,12 @@ fixes.
 - **An upgrade that skips releases names the next one.** Both `varlatch upgrade --remote`
   and `sudo varlatch upgrade` now say which release to go to first, instead of
   only that the newest is refused or not safe to go back from.
+- **The Release tab names the next release.** When the newest release skips some, the
+  tab says how far behind the installation is and shows the commands for the
+  next release, with that release's own image digest. It no longer suggests
+  accepting an irreversible upgrade with `VARLATCH_RELEASES_ACCEPT` to an
+  installation that is only behind. The release check now also verifies the
+  releases in between, and `GET /v1/installation/release` lists them in `path`.
 
 ## 0.70.0 (2026-12-29)
 

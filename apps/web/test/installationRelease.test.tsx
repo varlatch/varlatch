@@ -31,7 +31,7 @@ vi.hoisted(() => {
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api }) }));
 
 import { VarlatchApiError } from "@varlatch/sdk";
-import { checkLines, imageByDigest, lastFailure, releaseSummary, rollbackSentence, upgradeGuide } from "../src/features/installation/releaseStatus";
+import { checkLines, imageByDigest, lastFailure, nextRelease, releaseSummary, rollbackSentence, upgradeGuide } from "../src/features/installation/releaseStatus";
 import { ReleaseReport } from "../src/features/installation/ReleaseTab";
 import { useInstallationRelease } from "../src/features/installation/releaseNotice";
 import { InstallationPage } from "../src/features/installation/InstallationPage";
@@ -238,6 +238,33 @@ describe("Release tab", () => {
     expect(one("preflight-rollback-safe")).toContain("0.19.0 was checked against 0.18.2, not 0.18.1: upgrade one release at a time.");
     expect(one("release-one-at-a-time")).toContain("for each release after 0.18.1, oldest first");
     expect(one("release-guide-host")).toContain("sudo varlatch upgrade <version>");
+  });
+
+  it("sends an installation that is behind to the next release, with that release's image", async () => {
+    const nextImage = `ghcr.io/varlatch/varlatchd:0.18.2@sha256:${"fedcba9876543210".repeat(4)}`;
+    const path = [
+      { version: "0.18.2", rollbackSafe: true, image: nextImage },
+      { version: "0.19.0", rollbackSafe: true, image: IMAGE },
+    ];
+    await show({ ...preflighted({ previous: "0.18.2" }), path });
+    expect(one("release-status")).toContain("2 releases behind; 0.18.2 is next");
+    expect(one("release-rollback")).toContain("Upgrade to 0.18.2 first.");
+    expect(one("release-one-at-a-time")).toContain("0.18.2, the next one");
+    expect(one("release-upgrade-command")).toBe("sudo varlatch upgrade 0.18.2");
+
+    const launcher = { mode: "managed" as const, version: "0.18.1", signed: true, current: "0.18.1", previous: null, floor: null, undone: [] as string[], trust: null, warnings: [] };
+    const container: InstallationRelease = { ...preflighted({ previous: "0.18.2", deployment: "image" }), path, launcherMode: "managed", launcher };
+    await show(container);
+    expect(one("release-guide-remote")).toContain("varlatch upgrade --remote 0.18.2");
+    expect(one("release-guide-remote")).toContain("varlatch upgrade --remote --all");
+    expect(one("release-guide-coolify")).toContain(nextImage.slice(nextImage.indexOf("sha256:")));
+    expect(one("release-guide-coolify")).not.toContain(DIGEST);
+    expect(root!.root.findAll((n) => n.props["data-testid"] === "release-irreversible")).toHaveLength(0);
+
+    // Undone here before: it is not offered, so the jump's own rules stand.
+    expect(nextRelease({ ...container, launcher: { ...launcher, undone: ["0.18.2"] } })).toBeNull();
+    expect(nextRelease({ ...container, launcher: { ...launcher, accept: { version: "0.19.0", valid: true, used: false } } })).toBeNull();
+    expect(nextRelease({ ...container, path: null })).toBeNull();
   });
 
   it("shows a failed attempt next to the last success", async () => {

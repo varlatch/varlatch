@@ -262,7 +262,9 @@ type Input struct {
 	// that cannot be read.
 	Target    *release.Target
 	TargetErr error
-	Host      Host
+	// Path is the recorded way to the newer release, nil for none.
+	Path *release.ReleasePath
+	Host Host
 }
 
 // Report is the judgement: the target the tab offers (nil when the check
@@ -273,6 +275,9 @@ type Report struct {
 	Target       *release.Target
 	RollbackSafe *bool
 	Lines        []Line
+	// Path is the releases to go through to the newer one, oldest first;
+	// nil when it is the next one, or when they are not known.
+	Path []release.PathStep
 }
 
 // Newer is the newer release the check found, "" for none.
@@ -315,6 +320,7 @@ func Judge(in Input) Report {
 			r.RollbackSafe = &safe
 		}
 	}
+	r.Path = pathTo(in, newer)
 	r.Lines = []Line{
 		checkLine(in, newer, r.Target),
 		backupLine(in),
@@ -329,6 +335,39 @@ func Judge(in Input) Report {
 		r.Lines = append(r.Lines, launcherLine(in, r.Target))
 	}
 	return r
+}
+
+// pathTo is the releases to go through to newer, when it is not the next one
+// and the record is of this way.
+func pathTo(in Input, newer string) []release.PathStep {
+	if !in.Path.Leads(in.Running, newer) || len(in.Path.Steps) < 2 {
+		return nil
+	}
+	return in.Path.Steps
+}
+
+// nextRemedy is how to go to the first of path, the next release: "" when
+// the launcher undid it before, as it is not offered then.
+func nextRemedy(in Input, path []release.PathStep) string {
+	if len(path) == 0 {
+		return ""
+	}
+	next := path[0]
+	to := "Upgrade to " + next.Version + " first"
+	switch {
+	case in.Host.IsManagedContainer():
+		if slices.Contains(in.Host.Launcher.Undone, next.Version) {
+			return ""
+		}
+		to += ": varlatch upgrade --remote " + next.Version
+		if next.Verified.Declaration().KeepsWayBack() {
+			to += ", or varlatch upgrade --remote --all to go through them one at a time"
+		}
+		return to
+	case in.Host.Deployment == Image:
+		return to + ", by the digest its release names"
+	}
+	return to + ": sudo varlatch upgrade " + next.Version
 }
 
 // JudgeTarget evaluates the host/container pre-flight lines for an explicit
@@ -887,6 +926,7 @@ func rollbackLine(in Input, newer string, target *release.Target) Line {
 			}
 		}
 	}
+	next := ""
 	endsOpenWindow := in.Host.IsManagedContainer() && v.EndsRollbackWindow && in.Host.WindowOpen
 
 	if d.SafeFor(in.Running, in.Host.Schema) && !floorAboveFrom && !endsOpenWindow {
@@ -904,6 +944,9 @@ func rollbackLine(in Input, newer string, target *release.Target) Line {
 		}
 		why = newer + " was checked against " + checked + ", not " + in.Running + ": upgrade one release at a time."
 		nonManagedRemedy = "Upgrade one release at a time, oldest first: each step is rollback-safe where its release declares it"
+		if next = nextRemedy(in, pathTo(in, newer)); next != "" {
+			nonManagedRemedy = next
+		}
 	case !v.RollbackSafe:
 		why = newer + " does not declare itself rollback-safe for " + in.Running + ": going back means restoring the pre-upgrade snapshot, which loses every change made after it."
 		nonManagedRemedy = "Read the release notes, and upgrade from the host, which asks you to confirm it"
@@ -928,6 +971,9 @@ func rollbackLine(in Input, newer string, target *release.Target) Line {
 	case la.Accepts(newer):
 		l.Status = Pass
 		l.Detail = why + " VARLATCH_RELEASES_ACCEPT=" + newer + " is set and unused; upgrading requires two passkey approvals (one before the pre-flight backup and one after it succeeds). Going back means restoring the backup taken during this upgrade; every change after it would be lost."
+	case next != "":
+		// Only behind: the next release needs no acceptance.
+		l.Status, l.Detail, l.Remedy = Fail, why, next
 	case la != nil && la.AcceptVersion == newer && la.AcceptUsed:
 		l.Status = Fail
 		used := "already used"

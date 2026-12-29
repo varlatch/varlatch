@@ -260,6 +260,12 @@ record, or why they could not be verified, which it also says on standard
 error. A check that finds no newer release downloads nothing more. `--json`
 prints the result for a script.
 
+When the newest release skips some, the check verifies the releases in between
+the same way and records them in `release-path.json`. The Release tab then
+names the next release, and its commands are for that one: each release is
+checked only against the one before it. When one in between cannot be verified,
+the tab says to upgrade one release at a time and names none.
+
 The Release tab shows how `varlatchd` runs (the systemd unit, or the
 container image), the [pre-flight checklist](#the-pre-flight-checklist),
 and the exact commands for this installation: on a systemd host

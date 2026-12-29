@@ -28,6 +28,7 @@ import {
   lastFailure,
   launcherAccepts,
   launcherTrustLabel,
+  nextRelease,
   preflightDocs,
   preflightTone,
   releaseSummary,
@@ -310,7 +311,8 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
   const managed = isManagedContainer(release);
   const noDest = managed && hasFailingBackupLine(release);
   const minLauncher = requiresNewerLauncher(release);
-  const irreversible = managed && release.rollbackSafe === false;
+  // Only behind: the next release is the way, not accepting a jump.
+  const irreversible = managed && release.rollbackSafe === false && !nextRelease(release);
   const acceptMatched = irreversible && launcherAccepts(release, latest.version);
   const acceptUsed =
     irreversible && release.launcher?.accept?.version === latest.version && release.launcher?.accept?.used === true;

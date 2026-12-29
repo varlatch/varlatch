@@ -619,7 +619,7 @@ func streamAndStageUpload(ctx context.Context, o uploadStageOpts, mr *multipart.
 			}
 			return uploadStageResult{}, &FetchError{
 				Reason:  "irreversible",
-				Message: fmt.Sprintf("%s; set VARLATCH_RELEASES_ACCEPT=%s as a Coolify field or Compose variable, then restart the container", irrReason, o.Version),
+				Message: irreversibleMessage(irrReason, o.Version, o.RunningVersion, manifest.Previous),
 			}
 		}
 	}

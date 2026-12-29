@@ -69,11 +69,12 @@ func TestUpgradeCheckRecordsTheVerifiedTarget(t *testing.T) {
 	}
 	conf := filepath.Join(dir, "varlatchd.conf")
 
-	// Verified: discovery, then the target, exactly as declared.
+	// Verified: discovery, then the target, exactly as declared. 0.51.1, in
+	// between, is not published here: said, and no way is recorded.
 	standIn(0)
 	publish(nil, &fakerelease.Release{})
 	code, out, errs := runUpgrade(t, MapEnv{"PATH": bin}, "--check", "--config", conf)
-	if code != ExitOK || !strings.Contains(out, "varlatchd 0.52.0 is available (this host runs 0.51.0)") || errs != "" {
+	if code != ExitOK || !strings.Contains(out, "varlatchd 0.52.0 is available (this host runs 0.51.0)") || !strings.Contains(errs, "the releases between 0.51.0 and 0.52.0 could not be read") || strings.Count(errs, "\n") != 1 {
 		t.Fatalf("--check: %d %q %q", code, out, errs)
 	}
 	got := admin()
@@ -154,5 +155,37 @@ func TestUpgradeCheckRecordsTheVerifiedTarget(t *testing.T) {
 	code, out, errs = runUpgrade(t, MapEnv{"PATH": bin}, "--check", "--config", conf)
 	if got := admin(); code != ExitOK || !strings.Contains(out, "is up to date") || len(got) != 1 || strings.Contains(got[0], "record-target") {
 		t.Fatalf("up to date: %d %q %q\n%s", code, out, errs, strings.Join(got, "\n"))
+	}
+}
+
+// A newest release that skips some has the ones in between recorded too.
+func TestUpgradeCheckRecordsTheReleasesInBetween(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("varlatch upgrade runs on a Go installation's Linux host")
+	}
+	srv := fakerelease.New()
+	defer srv.Close()
+	useReleases(t, srv.Source())
+	previous := "0.51.0"
+	for _, v := range []string{"0.51.1", "0.52.0"} {
+		m, err := release.NewManifest(v, release.Declaration{SchemaVersion: 7, CompatibleFrom: 7, RollbackSafe: true, Previous: &release.Previous{Version: previous, SchemaVersion: 7}, ReversibleTo: &reversible})
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest, _ := m.Bytes()
+		srv.Publish(v, &fakerelease.Release{Files: map[string][]byte{release.ManifestAsset: manifest,
+			targetImageAsset: []byte("ghcr.io/varlatch/varlatchd:" + v + "@sha256:" + strings.Repeat("0123456789abcdef", 4) + "\n")}})
+		previous = v
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "admin.log")
+	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo varlatchd 0.51.0; exit 0; fi\nprintf '%s\\n' \"$*\" >> " + log + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "varlatchd"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errs := runUpgrade(t, MapEnv{"PATH": dir + ":/usr/bin:/bin"}, "--check", "--config", filepath.Join(dir, "varlatchd.conf"))
+	b, _ := os.ReadFile(log)
+	if code != ExitOK || !strings.Contains(string(b), `admin release-check record-path --from 0.51.0 --steps [{"version":"0.51.1",`) || !strings.Contains(string(b), `{"version":"0.52.0",`) {
+		t.Fatalf("%d %q\n%s", code, errs, b)
 	}
 }

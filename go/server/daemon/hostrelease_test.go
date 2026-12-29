@@ -128,6 +128,32 @@ func TestAdminReleaseCheckRecordTarget(t *testing.T) {
 	}
 }
 
+// admin release-check record-path writes the releases in between, and
+// refuses what is not a way from one release to another.
+func TestAdminReleaseCheckRecordPath(t *testing.T) {
+	in := newInstall(t, "")
+	step := func(version, previous string) string {
+		return `{"version":"` + version + `","verified":{"schemaVersion":7,"compatibleFrom":7,"rollbackSafe":true,"previous":{"version":"` + previous +
+			`","schemaVersion":7},"endsRollbackWindow":false,"image":"ghcr.io/varlatch/varlatchd:` + version + `@sha256:` + strings.Repeat("0123456789abcdef", 4) + `"}}`
+	}
+	run := func(from, steps string) (int, string) {
+		code, _, errOut := runAdmin(t, "release-check", "record-path", "--from", from, "--steps", steps, "--config", in.conf)
+		return code, errOut
+	}
+	if code, errOut := run("0.51.0", "["+step("0.51.1", "0.51.0")+","+step("0.52.0", "0.51.1")+"]"); code != ExitOK {
+		t.Fatalf("%d %q", code, errOut)
+	}
+	if p, err := release.ReadReleasePath(in.data); err != nil || !p.Leads("0.51.0", "0.52.0") {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if code, errOut := run("0.50.0", "["+step("0.51.1", "0.51.0")+"]"); code != ExitFailure || !strings.Contains(errOut, "nothing was written") {
+		t.Errorf("a gap: %d %q", code, errOut)
+	}
+	if code, errOut := run("0.51.0", "not json"); code != 64 || !strings.Contains(errOut, releaseCheckUsage) {
+		t.Errorf("not a list: %d %q", code, errOut)
+	}
+}
+
 // admin schema upgrade --database upgrades a copy, beside a running
 // varlatchd too; the live database under another name is not a copy.
 func TestAdminSchemaUpgradeOfACopy(t *testing.T) {
