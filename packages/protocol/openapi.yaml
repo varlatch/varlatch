@@ -8225,6 +8225,36 @@ components:
             - type: "null"
             - type: array
               items: { $ref: "#/components/schemas/UpgradePreflightLine" }
+        path:
+          description: >
+            The releases to go through to the newer release, oldest first and
+            that release last, when it does not follow `running`: the first one
+            is the release to upgrade to next. Null when the newer release is
+            the next one, when the check could not read the releases in
+            between, when the launcher undid the next one before, or when the
+            operator accepted the jump (VARLATCH_RELEASES_ACCEPT). The Go
+            server only.
+          oneOf:
+            - type: "null"
+            - type: array
+              items: { $ref: "#/components/schemas/ReleasePathStep" }
+    ReleasePathStep:
+      type: object
+      required: [version, rollbackSafe, image]
+      properties:
+        version: { type: string }
+        rollbackSafe:
+          type: boolean
+          description: >
+            Whether going back from the release to the one before it needs no
+            restore: the first one as this installation judges it, a later one
+            as it declares itself.
+        image:
+          type: string
+          description: The release's container image, by its tag and index digest.
+        minimumLauncher:
+          type: string
+          description: The oldest container launcher that can upgrade to it, when declared.
     ReleaseTargetFailure:
       type: string
       description: Why the host could not verify the newer release.

@@ -131,9 +131,10 @@ func (o *operations) upgradePreflight(ctx context.Context, check *release.Releas
 	in := upgradecheck.Input{Now: o.s.opts.Now(), Running: running, Check: check, Host: host}
 	if dir := o.s.opts.ReleaseCheckDir; dir != "" {
 		in.Target, in.TargetErr = release.ReadReleaseTarget(dir)
+		in.Path, _ = release.ReadReleasePath(dir) // unreadable: as if not known
 	}
 	r := upgradecheck.Judge(in)
-	var target, safe, lines any
+	var target, safe, lines, path any
 	if t := r.Target; t != nil {
 		failed := any(nil)
 		if t.Failed != nil {
@@ -173,9 +174,20 @@ func (o *operations) upgradePreflight(ctx context.Context, check *release.Releas
 		}
 		lines = list
 	}
+	if r.Path != nil {
+		list := make([]any, 0, len(r.Path))
+		for _, step := range r.Path {
+			item := jsvalue.Object{{Key: "version", Value: step.Version}, {Key: "rollbackSafe", Value: step.RollbackSafe}, {Key: "image", Value: step.Verified.Image}}
+			if step.Verified.MinimumLauncher != nil {
+				item = append(item, jsvalue.Member{Key: "minimumLauncher", Value: *step.Verified.MinimumLauncher})
+			}
+			list = append(list, item)
+		}
+		path = list
+	}
 	out := jsvalue.Object{
 		{Key: "deployment", Value: string(host.Deployment)}, {Key: "schemaVersion", Value: host.Schema},
-		{Key: "target", Value: target}, {Key: "rollbackSafe", Value: safe}, {Key: "preflight", Value: lines},
+		{Key: "target", Value: target}, {Key: "rollbackSafe", Value: safe}, {Key: "preflight", Value: lines}, {Key: "path", Value: path},
 		{Key: "readCredential", Value: host.Backups.HostedOnly && host.Backups.HostedOnlyErr == nil},
 		{Key: "readCredentialError", Value: readCredentialError(host.Backups.HostedOnlyErr)},
 	}

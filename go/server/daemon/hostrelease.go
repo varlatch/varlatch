@@ -38,11 +38,16 @@ import (
 //	    what that release's verified release.json and varlatchd-image.txt
 //	    declare, or why they could not be verified (ADR-0065 Decision 3):
 //	    release-target.json, beside the release check, written the same way
+//	varlatchd admin release-check record-path --from <version> --steps <json>
+//	    the releases between the installed one and the newest (ADR-0080
+//	    Decision 1), each with what it declares: release-path.json, beside
+//	    them, written the same way
 
 const (
 	statusUsage       = "Usage: varlatchd admin status [--json] [--config <file>]"
 	releaseCheckUsage = "Usage: varlatchd admin release-check record --repo <owner/name> (--version <version> [--published-at <time>] | --failed <unreachable|rate-limited|not-found|invalid-answer>) [--config <file>]\n" +
-		"       varlatchd admin release-check record-target --version <version> (--schema-version <n> --compatible-from <n> --rollback-safe <true|false> [--previous <version> --previous-schema <n>] --ends-rollback-window <true|false> --image <reference> | --failed <unreachable|rate-limited|not-found|not-verified|invalid-release>) [--config <file>]"
+		"       varlatchd admin release-check record-target --version <version> (--schema-version <n> --compatible-from <n> --rollback-safe <true|false> [--previous <version> --previous-schema <n>] --ends-rollback-window <true|false> --image <reference> | --failed <unreachable|rate-limited|not-found|not-verified|invalid-release>) [--config <file>]\n" +
+		"       varlatchd admin release-check record-path --from <version> --steps <json> [--config <file>]"
 )
 
 func statusArgs(rest []string) (asJSON bool, msg string) {
@@ -154,8 +159,8 @@ func runStatus(ctx context.Context, env *hostEnv, rest []string, stdout, stderr 
 	return ExitOK
 }
 
-// releaseCheckArgs reads `admin release-check record`'s and `record-target`'s
-// arguments: an outcome, or a target.
+// releaseCheckArgs reads `admin release-check record`'s, `record-target`'s and
+// `record-path`'s arguments: an outcome, a target, or a path.
 func releaseCheckArgs(rest []string) (any, string) {
 	if len(rest) > 0 && rest[0] == "record-target" {
 		t, msg := releaseTargetArgs(rest[1:])
@@ -163,6 +168,17 @@ func releaseCheckArgs(rest []string) (any, string) {
 			return nil, msg
 		}
 		return t, ""
+	}
+	if len(rest) > 0 && rest[0] == "record-path" {
+		v, ok := pairs(rest[1:], "--from", "--steps")
+		if !ok || len(v) != 2 {
+			return nil, releaseCheckUsage
+		}
+		steps, err := release.ParseReleasePathSteps(v["--steps"])
+		if err != nil {
+			return nil, releaseCheckUsage
+		}
+		return release.ReleasePath{From: v["--from"], Steps: steps}, ""
 	}
 	o, msg := releaseOutcomeArgs(rest)
 	if msg != "" {
@@ -289,6 +305,8 @@ func runReleaseCheck(cfg *config.Config, rest []string, stdout, stderr io.Writer
 	switch p := parsed.(type) {
 	case release.Target:
 		record, err = release.RecordReleaseTarget(cfg.DataDir, p, time.Now())
+	case release.ReleasePath:
+		record, err = release.RecordReleasePath(cfg.DataDir, p, time.Now())
 	case release.CheckOutcome:
 		record, err = release.RecordReleaseCheck(cfg.DataDir, p, time.Now())
 	}

@@ -188,6 +188,7 @@ func (s *Service) UploadContainer(
 		AllowUnsigned:     allowUnsigned,
 		AllowIrreversible: allowIrreversible,
 		AcceptUsedOpID:    acceptUsedOpID,
+		NextRelease:       s.nextRelease(ls, version),
 	}, mr)
 	if ferr != nil {
 		_ = RemoveStagingDir(s.DataDir, sid)
@@ -375,6 +376,7 @@ type uploadStageOpts struct {
 	AllowUnsigned     bool
 	AllowIrreversible bool
 	AcceptUsedOpID    string
+	NextRelease       string // as fetchOptions' (the refusal's words)
 }
 
 type uploadStageResult struct {
@@ -619,7 +621,7 @@ func streamAndStageUpload(ctx context.Context, o uploadStageOpts, mr *multipart.
 			}
 			return uploadStageResult{}, &FetchError{
 				Reason:  "irreversible",
-				Message: fmt.Sprintf("%s; set VARLATCH_RELEASES_ACCEPT=%s as a Coolify field or Compose variable, then restart the container", irrReason, o.Version),
+				Message: irreversibleMessage(irrReason, o.Version, o.NextRelease),
 			}
 		}
 	}

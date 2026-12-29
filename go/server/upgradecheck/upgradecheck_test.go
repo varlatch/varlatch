@@ -511,3 +511,105 @@ func TestManagedContainerIrreversibleAcceptFlow(t *testing.T) {
 		}
 	})
 }
+
+// An installation that is only behind is sent to the next release, never to
+// VARLATCH_RELEASES_ACCEPT, unless that release was undone here before.
+func TestTheNextReleaseIsNamed(t *testing.T) {
+	step := func(version, previous string, safe bool) release.PathStep {
+		return release.PathStep{Version: version, Verified: release.VerifiedTarget{SchemaVersion: 7, CompatibleFrom: 7, RollbackSafe: safe,
+			Previous: &release.Previous{Version: previous, SchemaVersion: 7}}}
+	}
+	behind := func(d Deployment) Input {
+		in := ready()
+		in.Host.Deployment = d
+		in.Target = target(now.Add(-time.Hour), "0.51.1")
+		in.Path = &release.ReleasePath{From: "0.51.0", Steps: []release.PathStep{step("0.51.1", "0.51.0", true), step("0.52.0", "0.51.1", true)}}
+		return in
+	}
+	managed := func() Input {
+		in := behind(Image)
+		in.Host.Launcher = &Launcher{Mode: "managed", Version: "0.51.0"}
+		return in
+	}
+	remedy := func(in Input) (string, []Step) {
+		r := Judge(in)
+		l := line(t, r, LineRollbackSafe)
+		if l.Status != Fail || r.All() {
+			t.Fatalf("a jump is offered: %+v", l)
+		}
+		return l.Detail + " " + l.Remedy, r.Path
+	}
+	for name, c := range map[string]struct {
+		in   Input
+		want string
+	}{
+		"a host":              {behind(Systemd), "Upgrade to 0.51.1 first: sudo varlatch upgrade 0.51.1"},
+		"a pinned container":  {behind(Image), "Upgrade to 0.51.1 first, by the digest its release names"},
+		"a managed container": {managed(), "Upgrade to 0.51.1 first: varlatch upgrade --remote 0.51.1, or varlatch upgrade --remote --all"},
+	} {
+		if got, path := remedy(c.in); !strings.Contains(got, c.want) || strings.Contains(got, "ACCEPT") || len(path) != 2 {
+			t.Errorf("%s: %q, path %v", name, got, path)
+		}
+	}
+	in := managed()
+	in.Path.Steps[0].Verified.RollbackSafe = false
+	if got, _ := remedy(in); strings.Contains(got, "--all") || !strings.Contains(got, "set VARLATCH_RELEASES_ACCEPT=0.51.1 ") || strings.Contains(got, "ACCEPT=0.52.0") {
+		t.Errorf("the next one has no way back: %q", got)
+	}
+	in.Host.Launcher.AcceptVersion, in.Host.Launcher.AcceptValid = "0.51.1", true
+	if got, _ := remedy(in); !strings.Contains(got, "0.51.1 accepts it: varlatch upgrade --remote 0.51.1 (two passkey approvals)") {
+		t.Errorf("the next one is accepted: %q", got)
+	}
+	// The next one ends an open rollback window; the newest one does not say.
+	in = managed()
+	in.Host.WindowOpen, in.Path.Steps[0].Verified.EndsRollbackWindow = true, true
+	if got, path := remedy(in); path[0].RollbackSafe || !strings.Contains(got, "VARLATCH_RELEASES_ACCEPT=0.51.1") {
+		t.Errorf("the next one ends the window: %q", got)
+	}
+	// What only the newest one needs is not asked for yet.
+	in = managed()
+	newer := "0.52.0"
+	in.Host.WindowOpen, in.Target.Verified.EndsRollbackWindow, in.Target.Verified.MinimumLauncher = true, true, &newer
+	for _, l := range Judge(in).Lines {
+		if strings.Contains(l.Remedy, "ACCEPT") || strings.Contains(l.Detail, "requires launcher") {
+			t.Errorf("asked for now: %+v", l)
+		}
+	}
+	inTheWay := func(version string) Status {
+		for _, l := range JudgeTarget(in, version) {
+			if l.ID == LineInTheWay {
+				return l.Status
+			}
+		}
+		return ""
+	}
+	if next, newest := inTheWay("0.51.1"), inTheWay("0.52.0"); next != Pass || newest != Fail {
+		t.Errorf("a request for the next one: %s, for the newest: %s", next, newest)
+	}
+	in.Path.Steps[0].Verified.MinimumLauncher = &newer
+	if l := line(t, Judge(in), LineLauncher); !strings.Contains(l.Detail, "release 0.51.1 requires launcher 0.52.0") {
+		t.Errorf("the next one's launcher: %+v", l)
+	}
+	// One step on, the check has not run again: still on the recorded way.
+	in = managed()
+	in.Running = "0.51.0"
+	in.Path = &release.ReleasePath{From: "0.50.0", Steps: append([]release.PathStep{step("0.51.0", "0.50.0", true)}, in.Path.Steps...)}
+	if got, path := remedy(in); !strings.Contains(got, "Upgrade to 0.51.1 first") || strings.Contains(got, "ACCEPT") || len(path) != 2 {
+		t.Errorf("a step along the way: %q, path %v", got, path)
+	}
+	in = managed()
+	in.Host.Launcher.Undone = []string{"0.51.1"}
+	if got, _ := remedy(in); strings.Contains(got, "first") || !strings.Contains(got, "VARLATCH_RELEASES_ACCEPT=0.52.0") {
+		t.Errorf("the next one was undone: %q", got)
+	}
+	in = managed()
+	in.Path.From = "0.50.0" // another line of releases
+	if got, path := remedy(in); strings.Contains(got, "first") || path != nil {
+		t.Errorf("another installation's way: %q", got)
+	}
+	in = managed()
+	in.Host.Launcher.AcceptVersion, in.Host.Launcher.AcceptValid = "0.52.0", true
+	if l := line(t, Judge(in), LineRollbackSafe); l.Status != Pass {
+		t.Errorf("an accepted jump: %+v", l)
+	}
+}

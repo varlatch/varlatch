@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sigstore/sigstore-go/pkg/root"
-
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/apiclient"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/jsval"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/selfupdate"
@@ -40,20 +38,7 @@ func (r *Run) upgradePath(ctx context.Context, installed, newest string) ([]rele
 	ctx, cancel := context.WithTimeout(ctx, upgradePathTimeout)
 	defer cancel()
 	src := selfUpdateSource(r)
-	// Sigstore's trusted root is fetched once for the whole path.
-	var trusted root.TrustedMaterial
-	if fetch := src.Trusted; fetch != nil {
-		src.Trusted = func(ctx context.Context) (root.TrustedMaterial, error) {
-			if trusted == nil {
-				t, err := fetch(ctx)
-				if err != nil {
-					return nil, err
-				}
-				trusted = t
-			}
-			return trusted, nil
-		}
-	}
+	src.Trusted = release.TrustedOnce(src.Trusted)
 	return release.Path(ctx, installed, newest, func(ctx context.Context, version string) (release.Manifest, error) {
 		return releaseManifest(ctx, src, version)
 	})

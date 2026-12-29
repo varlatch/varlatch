@@ -127,6 +127,19 @@ func TestInstallationReleasePreflight(t *testing.T) {
 	if safety["status"] != "fail" || safety["detail"] != "0.52.0 was checked against 0.51.1, not 0.51.0: upgrade one release at a time." {
 		t.Errorf("the rollback-safe line: %v", safety)
 	}
+	if path, has := doc["path"]; !has || path != nil {
+		t.Errorf("the releases in between are not known: %v", path)
+	}
+	between := strings.Replace(image, ":0.52.0@", ":0.51.1@", 1)
+	if _, err := release.RecordReleasePath(dir, release.ReleasePath{From: "0.51.0", Steps: []release.PathStep{
+		{Version: "0.51.1", Verified: release.VerifiedTarget{SchemaVersion: 7, CompatibleFrom: 7, RollbackSafe: true, Previous: &release.Previous{Version: "0.51.0", SchemaVersion: 7}, Image: between}},
+		{Version: "0.52.0", Verified: release.VerifiedTarget{SchemaVersion: 8, CompatibleFrom: 8, Previous: &release.Previous{Version: "0.51.1", SchemaVersion: 7}, Image: image}},
+	}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(get()["path"]); string(b) != `[{"image":"`+between+`","rollbackSafe":true,"version":"0.51.1"},{"image":"`+image+`","rollbackSafe":false,"version":"0.52.0"}]` {
+		t.Errorf("the path: %s", b)
+	}
 
 	plain, _, _, _, tp := newTestServerAuth(t, func(o *Options) { o.ReleaseCheckDir, o.Version = dir, "0.51.0" })
 	w := do(plain, "GET", "/v1/installation/release", "", map[string]string{"Authorization": "Bearer " + tp.tokens["valid"]})

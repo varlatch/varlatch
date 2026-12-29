@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -427,7 +428,7 @@ func (r *Run) upgradeCheck(ctx context.Context, u *upgrade.Upgrader, version str
 			return werr
 		}
 		if err == nil && plan.UpdateAvailable {
-			if werr := r.recordReleaseTarget(ctx, u, src, plan.Latest); werr != nil {
+			if werr := r.recordReleaseTarget(ctx, u, src, plan.Current, plan.Latest); werr != nil {
 				return werr
 			}
 		}
@@ -472,6 +473,51 @@ func (r *Run) recordReleaseCheck(ctx context.Context, u *upgrade.Upgrader, plan 
 // in its signed SHA256SUMS.
 const targetImageAsset = "varlatchd-image.txt"
 
+// verifiedTarget is what version declares, verified as an upgrade would.
+func verifiedTarget(ctx context.Context, src selfupdate.Source, version string) (release.VerifiedTarget, error) {
+	files, err := selfupdate.FetchAssets(ctx, src, version, []string{release.ManifestAsset, targetImageAsset}, "nothing was recorded")
+	if err != nil {
+		return release.VerifiedTarget{}, err
+	}
+	image := strings.TrimSuffix(string(files[targetImageAsset]), "\n")
+	m, err := release.ParseManifest(files[release.ManifestAsset])
+	switch {
+	case err != nil:
+		return release.VerifiedTarget{}, fmt.Errorf("%v; nothing was recorded", err)
+	case m.Version != version:
+		return release.VerifiedTarget{}, fmt.Errorf("the manifest of %s is for %s; nothing was recorded", version, m.Version)
+	case !release.ValidImageReference(version, image):
+		return release.VerifiedTarget{}, fmt.Errorf("%s of %s names no varlatchd image of %s by its digest; nothing was recorded", targetImageAsset, version, version)
+	}
+	return release.VerifiedTargetOf(m, image), nil
+}
+
+// recordReleasePath records the releases between installed and newest, when
+// newest does not follow installed, through `varlatchd admin release-check
+// record-path`. As for the target, it fails no check.
+func (r *Run) recordReleasePath(ctx context.Context, u *upgrade.Upgrader, src selfupdate.Source, installed, newest string, t release.VerifiedTarget) error {
+	if t.Previous == nil || t.Previous.Version == installed {
+		return nil
+	}
+	path, err := release.FindReleasePath(ctx, installed, newest, func(ctx context.Context, version string) (release.VerifiedTarget, error) {
+		if version == newest {
+			return t, nil
+		}
+		return verifiedTarget(ctx, src, version)
+	})
+	if err != nil {
+		return r.warn("varlatch upgrade --check: the releases between " + installed + " and " + newest + " could not be read: " + err.Error())
+	}
+	steps, err := json.Marshal(path.Steps)
+	if err != nil {
+		return err
+	}
+	if err := runQuiet(ctx, filepath.Join(u.BinDir, "varlatchd"), "admin", "release-check", "record-path", "--from", installed, "--steps", string(steps), "--config", u.ConfigPath); err != nil {
+		return r.warn("varlatch upgrade --check: the releases between " + installed + " and " + newest + " are not recorded for the dashboard: " + err.Error())
+	}
+	return nil
+}
+
 // recordReleaseTarget verifies the release a check found newer as an upgrade
 // would (ADR-0065 Decision 3): its SHA256SUMS signed by the release workflow
 // for its tag, then its release.json and varlatchd-image.txt against it; and
@@ -480,21 +526,10 @@ const targetImageAsset = "varlatchd-image.txt"
 // check found, and neither fails the check: a release that does not verify
 // is said on stderr. A varlatchd that does not know record-target yet
 // leaves the dashboard without the target.
-func (r *Run) recordReleaseTarget(ctx context.Context, u *upgrade.Upgrader, src selfupdate.Source, version string) error {
+func (r *Run) recordReleaseTarget(ctx context.Context, u *upgrade.Upgrader, src selfupdate.Source, installed, version string) error {
 	args := []string{"admin", "release-check", "record-target", "--version", version}
-	files, err := selfupdate.FetchAssets(ctx, src, version, []string{release.ManifestAsset, targetImageAsset}, "nothing was recorded")
-	var m release.Manifest
-	image := ""
-	if err == nil {
-		image = strings.TrimSuffix(string(files[targetImageAsset]), "\n")
-		if m, err = release.ParseManifest(files[release.ManifestAsset]); err != nil {
-			err = fmt.Errorf("%v; nothing was recorded", err)
-		} else if m.Version != version {
-			err = fmt.Errorf("the manifest of %s is for %s; nothing was recorded", version, m.Version)
-		} else if !release.ValidImageReference(version, image) {
-			err = fmt.Errorf("%s of %s names no varlatchd image of %s by its digest; nothing was recorded", targetImageAsset, version, version)
-		}
-	}
+	src.Trusted = release.TrustedOnce(src.Trusted)
+	t, err := verifiedTarget(ctx, src, version)
 	if err != nil {
 		var se *selfupdate.Error
 		args = append(args, "--failed", release.TargetFailure(err, errors.As(err, &se) && se.Unreachable))
@@ -502,7 +537,6 @@ func (r *Run) recordReleaseTarget(ctx context.Context, u *upgrade.Upgrader, src 
 			return werr
 		}
 	} else {
-		t := release.VerifiedTargetOf(m, image)
 		args = append(args, "--schema-version", fmt.Sprint(t.SchemaVersion), "--compatible-from", fmt.Sprint(t.CompatibleFrom), "--rollback-safe", fmt.Sprint(t.RollbackSafe))
 		if p := t.Previous; p != nil {
 			args = append(args, "--previous", p.Version, "--previous-schema", fmt.Sprint(p.SchemaVersion))
@@ -518,7 +552,10 @@ func (r *Run) recordReleaseTarget(ctx context.Context, u *upgrade.Upgrader, src 
 	if rerr := runQuiet(ctx, filepath.Join(u.BinDir, "varlatchd"), append(args, "--config", u.ConfigPath)...); rerr != nil {
 		return r.warn("varlatch upgrade --check: the verified release is not recorded for the dashboard: " + rerr.Error())
 	}
-	return nil
+	if err != nil {
+		return nil // said above; a path to it is not known either
+	}
+	return r.recordReleasePath(ctx, u, src, installed, version, t)
 }
 
 // releaseCheckFailure names a failed look in the record's words.

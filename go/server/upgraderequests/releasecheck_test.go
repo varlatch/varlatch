@@ -64,6 +64,38 @@ func TestReleaseCheckerManagedPinnedAndOutboundRefusal(t *testing.T) {
 		}
 	})
 
+	t.Run("a release that skips some records the ones in between", func(t *testing.T) {
+		files := makeFakeReleaseFiles(t, "0.60.0", "0.59.1", 10, 10, 10, true, "amd64", true)
+		between := makeFakeReleaseFiles(t, "0.59.1", "0.59.0", 10, 10, 10, true, "amd64", true)
+		check := func(dataDir string) error {
+			return (&ReleaseChecker{
+				DataDir: dataDir, Running: "0.59.0", Source: mapReleaseSource{files: files}, ListClient: listSrv.Client(), ListURL: listSrv.URL,
+				AllowUnsigned: func() bool { return true }, Now: func() time.Time { return now },
+			}).CheckOnce(context.Background())
+		}
+		// One in between that cannot be read leaves the target recorded.
+		dataDir := t.TempDir()
+		if err := check(dataDir); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := release.ReadReleasePath(dataDir); p != nil || err != nil {
+			t.Fatalf("a way with a gap: %+v %v", p, err)
+		}
+		if rt, err := release.ReadReleaseTarget(dataDir); err != nil || rt == nil || rt.Verified == nil {
+			t.Fatalf("the target: %+v %v", rt, err)
+		}
+		for name, b := range between {
+			files[name] = b
+		}
+		if err := check(dataDir); err != nil {
+			t.Fatal(err)
+		}
+		p, err := release.ReadReleasePath(dataDir)
+		if err != nil || len(p.Between("0.59.0", "0.60.0")) != 2 || p.Steps[0].Version != "0.59.1" {
+			t.Fatalf("the way: %+v %v", p, err)
+		}
+	})
+
 	t.Run("pinned mode (Enabled=false) does nothing", func(t *testing.T) {
 		dataDir := t.TempDir()
 		files := makeFakeReleaseFiles(t, "0.60.0", "0.59.0", 10, 10, 10, true, "amd64", true)
@@ -199,5 +231,35 @@ func TestPreFlightBackupIsNotNoAnswer(t *testing.T) {
 		if st, _ := s.readContainer(); st.NoAnswer != c.want {
 			t.Errorf("%s for %s: noAnswer %v, want %v", c.phase, c.age, st.NoAnswer, c.want)
 		}
+	}
+}
+
+// A refused jump names the release to go to first only where the record
+// leads there and the launcher did not undo it; else how to accept it.
+func TestARefusedJumpNamesTheNextRelease(t *testing.T) {
+	dir := t.TempDir()
+	step := func(version, previous string) release.PathStep {
+		return release.PathStep{Version: version, Verified: release.VerifiedTarget{SchemaVersion: 7, CompatibleFrom: 7, RollbackSafe: true,
+			Previous: &release.Previous{Version: previous, SchemaVersion: 7}, Image: "ghcr.io/varlatch/varlatchd:" + version + "@sha256:" + strings.Repeat("0123456789abcdef", 4)}}
+	}
+	s := &Service{DataDir: dir, Version: "0.59.0"}
+	status := &launcherchan.Status{Record: &launcherchan.RecordSummary{}}
+	message := func() string { return irreversibleMessage("why", "0.61.0", s.nextRelease(status, "0.61.0")) }
+	if got := message(); got != "why; set VARLATCH_RELEASES_ACCEPT=0.61.0 as a Coolify field or Compose variable, then restart the container" {
+		t.Errorf("no record: %q", got)
+	}
+	if _, err := release.RecordReleasePath(dir, release.ReleasePath{From: "0.59.0", Steps: []release.PathStep{step("0.60.0", "0.59.0"), step("0.61.0", "0.60.0")}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := message(); !strings.Contains(got, "upgrade to 0.60.0 first (varlatch upgrade --remote 0.60.0)") || strings.Contains(got, "ACCEPT") {
+		t.Errorf("behind: %q", got)
+	}
+	status.Record.Undone = []string{"0.60.0"}
+	if got := message(); !strings.Contains(got, "VARLATCH_RELEASES_ACCEPT=0.61.0") {
+		t.Errorf("the next one undone: %q", got)
+	}
+	status.Record.Undone, s.Version = nil, "0.59.1" // a patch release off that line
+	if got := message(); !strings.Contains(got, "VARLATCH_RELEASES_ACCEPT=0.61.0") {
+		t.Errorf("not on the way: %q", got)
 	}
 }

@@ -28,6 +28,7 @@ import {
   lastFailure,
   launcherAccepts,
   launcherTrustLabel,
+  nextRelease,
   preflightDocs,
   preflightTone,
   releaseSummary,
@@ -310,7 +311,8 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
   const managed = isManagedContainer(release);
   const noDest = managed && hasFailingBackupLine(release);
   const minLauncher = requiresNewerLauncher(release);
-  const irreversible = managed && release.rollbackSafe === false;
+  // Only behind: the next release is the way, not accepting a jump.
+  const irreversible = managed && release.rollbackSafe === false && !nextRelease(release);
   const acceptMatched = irreversible && launcherAccepts(release, latest.version);
   const acceptUsed =
     irreversible && release.launcher?.accept?.version === latest.version && release.launcher?.accept?.used === true;
@@ -338,7 +340,7 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
         {minLauncher && (
           <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Update the container image" data-testid="release-minimum-launcher">
             <p>
-              Release <span className="font-mono">{latest.version}</span> requires launcher{" "}
+              Release <span className="font-mono">{minLauncher.version}</span> requires launcher{" "}
               <span className="font-mono">{minLauncher.required}</span> or newer (running{" "}
               <span className="font-mono">{minLauncher.running}</span>). Update the image by digest instead of upgrading in place.
             </p>

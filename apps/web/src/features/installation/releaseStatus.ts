@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { InstallationRelease, ReleaseCheckFailure, ReleaseTarget, UpgradePreflightLine } from "@varlatch/protocol";
+import type { InstallationRelease, ReleaseCheckFailure, ReleasePathStep, ReleaseTarget, UpgradePreflightLine } from "@varlatch/protocol";
 import { formatDate, timeAgo } from "../../lib/time";
 import { hostCommand, type Deployment } from "./deployment";
 
@@ -47,7 +47,9 @@ export function releaseSummary(r: InstallationRelease, now: number): ReleaseSumm
   }
   // An old check still proves that a newer release exists.
   if (r.newer) {
-    return { tone: "warn", headline: `${latest.version} is available`, detail: `This installation runs ${r.running}. Checked ${timeAgo(latest.checkedAt, now)}.`, stale: false };
+    const next = nextRelease(r);
+    const behind = next ? `, ${r.path!.length} releases behind; ${next.version} is next` : "";
+    return { tone: "warn", headline: `${latest.version} is available`, detail: `This installation runs ${r.running}${behind}. Checked ${timeAgo(latest.checkedAt, now)}.`, stale: false };
   }
   const stale = now - Date.parse(latest.checkedAt) > RELEASE_CHECK_STALE_MS;
   return stale
@@ -101,15 +103,16 @@ export function deploymentLabel(r: InstallationRelease, reported: Deployment): s
   return "varlatchd runs in a container (the image).";
 }
 
-/** Whether the target's minimumLauncher is newer than the running launcher. */
-export function requiresNewerLauncher(r: InstallationRelease): { required: string; running: string; image?: string | undefined } | null {
+/** Whether the next release's minimumLauncher is newer than the running launcher. */
+export function requiresNewerLauncher(r: InstallationRelease): { version: string; required: string; running: string; image?: string | undefined } | null {
   if (!isManagedContainer(r)) return null;
-  const minL = r.target?.verified?.minimumLauncher;
+  const next = nextRelease(r);
+  const minL = next ? next.minimumLauncher : r.target?.verified?.minimumLauncher;
   const running = r.launcher?.version;
   if (!minL || !running) return null;
   const launcherFailed = r.preflight?.some((l) => l.id === "launcher" && l.status === "fail" && l.detail.includes("requires launcher"));
   if (!launcherFailed) return null;
-  return { required: minL, running, image: r.target?.verified?.image };
+  return { version: next?.version ?? r.target!.version, required: minL, running, image: next?.image ?? r.target?.verified?.image };
 }
 
 /** Human-readable launcher trust root summary (TUF root version & expiry, or "built-in root"). */
@@ -160,6 +163,11 @@ export function isJump(r: InstallationRelease): boolean {
   return !!t && t.verified.previous?.version !== r.running;
 }
 
+/** The release to upgrade to next when the newest one skips releases, as the server names it; null otherwise. */
+export function nextRelease(r: InstallationRelease): ReleasePathStep | null {
+  return r.path?.[0] ?? null;
+}
+
 /** The rollback-safety sentence the upgrade card shows. */
 export function rollbackSentence(r: InstallationRelease): { tone: "ok" | "warn" | "muted"; text: string } {
   const t = verifiedTarget(r);
@@ -167,7 +175,8 @@ export function rollbackSentence(r: InstallationRelease): { tone: "ok" | "warn" 
   if (r.rollbackSafe) return { tone: "ok", text: "Rollback-safe: going back needs no restore." };
   if (isJump(r)) {
     const against = t.verified.previous?.version ?? "no earlier release";
-    return { tone: "warn", text: `Not rollback-safe for ${r.running}: ${t.version} was checked against ${against}. Upgrade one release at a time.` };
+    const next = nextRelease(r);
+    return { tone: "warn", text: `Not rollback-safe for ${r.running}: ${t.version} was checked against ${against}. ${!next ? "Upgrade one release at a time." : next.rollbackSafe ? `Upgrade to ${next.version} first.` : `Upgrade to ${next.version} first. Going back from it needs a restore too, which loses every change made after it.`}` };
   }
   return { tone: "warn", text: `Not rollback-safe for ${r.running}: going back means restoring the pre-upgrade snapshot, which loses every change made after it.` };
 }
@@ -208,9 +217,13 @@ export interface UpgradeGuide {
 export function upgradeGuide(r: InstallationRelease, deployment: Deployment): UpgradeGuide | null {
   const latest = r.latest;
   if (!latest || !r.newer) return null;
-  const version = latest.version;
-  const jump = isJump(r);
-  const oneAtATime = jump
+  const next = nextRelease(r);
+  // Of the next release, when the newest one skips some.
+  const version = next?.version ?? latest.version;
+  const jump = !next && isJump(r);
+  const oneAtATime = next
+    ? `${latest.version} is ${r.path!.length} releases after ${r.running}, and each release is checked only against the one before it. The commands below upgrade to ${next.version}, the next one. After it, this page shows the one after that. Still to come: ${r.path!.slice(1).map((s) => s.version).join(", ")}.`
+    : jump
     ? `${version} declares itself rollback-safe only for the release before it. Going one release at a time (sudo varlatch upgrade <version> for each release after ${r.running}, oldest first) keeps each step rollback-safe where each release declares it.`
     : null;
   if (deployment === "host") {
@@ -221,13 +234,13 @@ export function upgradeGuide(r: InstallationRelease, deployment: Deployment): Up
       steps.push({ title: `Or straight to ${version}, which is not rollback-safe for ${r.running}: it asks you to confirm`, lines: [`sudo varlatch upgrade ${version}${pre}`] });
     } else {
       steps.push({
-        title: r.rollbackSafe === false ? "Upgrade; it says why going back would need the pre-upgrade snapshot, and asks you to confirm" : "Upgrade",
+        title: (next ? !next.rollbackSafe : r.rollbackSafe === false) ? "Upgrade; it says why going back would need the pre-upgrade snapshot, and asks you to confirm" : "Upgrade",
         lines: [`sudo varlatch upgrade ${version}${pre}`],
       });
     }
     return { sections: [{ title: "On the host", steps, testId: "release-guide-host" }], oneAtATime };
   }
-  const image = verifiedTarget(r)?.verified.image ?? null;
+  const image = next?.image ?? verifiedTarget(r)?.verified.image ?? null;
   const digest = image ? imageDigest(image) : "sha256:<the digest its release notes name>";
   const pinned = image ? imageByDigest(image) : "ghcr.io/varlatch/varlatchd@sha256:<new-digest>";
   const backup: GuideStep = { title: "Back up first, and keep a copy off the host", lines: ["docker exec <container> varlatchd admin backup run"] };
@@ -242,7 +255,24 @@ export function upgradeGuide(r: InstallationRelease, deployment: Deployment): Up
   };
   const ready: GuideStep = { title: "Confirm it serves", note: "GET /readyz answers 200." };
   const sections: UpgradeGuide["sections"] = [];
-  if (isManagedContainer(r) && ((r.rollbackSafe === true && !jump) || launcherAccepts(r, version))) {
+  if (isManagedContainer(r) && next) {
+    const accept: GuideStep = {
+      title: `Accept ${version}, which is irreversible: read its release notes, set this in a Coolify field or Compose variable, then restart the container`,
+      lines: [`VARLATCH_RELEASES_ACCEPT=${version}`],
+    };
+    const irreversible: GuideStep = {
+      title: `Request the irreversible upgrade to ${version} from any signed-in machine (prints two passkey approval links: one before backup and one after)`,
+      lines: [`varlatch upgrade --remote ${version}`],
+    };
+    sections.push({
+      title: "From the CLI (remote)",
+      testId: "release-guide-remote",
+      steps: !next.rollbackSafe ? (launcherAccepts(r, version) ? [irreversible] : [accept, irreversible]) : [
+        { title: `Request the upgrade to ${version} from any signed-in machine (prints a passkey approval link)`, lines: [`varlatch upgrade --remote ${version}`] },
+        { title: "Or go through all of them, one at a time, with an approval for each", lines: ["varlatch upgrade --remote --all"] },
+      ],
+    });
+  } else if (isManagedContainer(r) && ((r.rollbackSafe === true && !jump) || launcherAccepts(r, version))) {
     sections.push({
       title: "From the CLI (remote)",
       testId: "release-guide-remote",
