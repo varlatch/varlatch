@@ -123,31 +123,26 @@ func (r *Run) jumpRefusal(ctx context.Context, err error, rel any, running, targ
 	next := path[0].Version
 	skips := fmt.Sprintf("%s is %d releases after %s, and each release is checked only against the one before it. Next is %s: run %s%s.",
 		target, len(path), running, next, remoteCommand(opts, next), r.orAll(opts, path))
-	if reason == "irreversible" || onlyRollbackLineFails(rel) {
+	if reason == "irreversible" || nothingElseFails(rel) {
 		return Fail("varlatch upgrade --remote: "+skips+" Nothing was changed.", ExitFailure)
 	}
 	return Fail("varlatch upgrade --remote: "+e.Message+"\nAlso, "+skips+" Nothing was changed.", ExitFailure)
 }
 
-// onlyRollbackLineFails is whether the rollback-safe line is all that the
-// server's pre-flight has against the upgrade, the release check aside.
-func onlyRollbackLineFails(rel any) bool {
+// nothingElseFails is whether the server's pre-flight has nothing against the
+// upgrade but that it skips releases, the release check aside. The
+// rollback-safe line says so on an older server; a newer one's is about the
+// next release.
+func nothingElseFails(rel any) bool {
 	lines, _ := jsval.Get(rel, "preflight")
 	list, _ := lines.([]any)
-	fails := false
 	for _, l := range list {
-		if strField(l, "status") == "pass" {
-			continue
-		}
-		switch strField(l, "id") {
-		case "rollback-safe":
-			fails = true
-		case "release-check":
-		default:
+		id := strField(l, "id")
+		if strField(l, "status") != "pass" && id != "rollback-safe" && id != "release-check" {
 			return false
 		}
 	}
-	return fails
+	return len(list) > 0
 }
 
 // upgradeRemoteAll is `upgrade --remote --all`: every release from the

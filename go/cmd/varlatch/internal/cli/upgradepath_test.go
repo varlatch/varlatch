@@ -233,12 +233,16 @@ func TestUpgradeRemoteGoesToTheNextRelease(t *testing.T) {
 // server's own.
 func TestUpgradeRemoteRefusedJumpNamesTheNext(t *testing.T) {
 	publishLine(t)
-	for _, reason := range []string{"not-offered", "irreversible"} {
-		s := newLineServer(t, "0.60.0")
-		s.refuse["0.63.0"], s.failing = reason, []string{"rollback-safe"}
-		code, _, errs := s.upgrade(t, "0.63.0")
-		if code != ExitFailure || !strings.Contains(errs, "0.63.0 is 3 releases after 0.60.0") || !strings.Contains(errs, "varlatch upgrade --remote 0.61.0 --server "+s.URL) || !strings.Contains(errs, "--all") || strings.Contains(errs, "the server's own refusal") {
-			t.Errorf("%s: %d %q", reason, code, errs)
+	// An older server fails the rollback-safe line; on a newer one that line
+	// is about the next release and passes.
+	for _, failing := range [][]string{{"rollback-safe"}, nil} {
+		for _, reason := range []string{"not-offered", "irreversible"} {
+			s := newLineServer(t, "0.60.0")
+			s.refuse["0.63.0"], s.failing = reason, failing
+			code, _, errs := s.upgrade(t, "0.63.0")
+			if code != ExitFailure || !strings.Contains(errs, "0.63.0 is 3 releases after 0.60.0") || !strings.Contains(errs, "varlatch upgrade --remote 0.61.0 --server "+s.URL) || !strings.Contains(errs, "--all") || strings.Contains(errs, "the server's own refusal") {
+				t.Errorf("%s: %d %q", reason, code, errs)
+			}
 		}
 	}
 	// Something else is wrong too: the server's reason comes first.

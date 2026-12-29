@@ -630,6 +630,11 @@ func (s *Service) checkContainerUpgradeOffered(ctx context.Context, ls *launcher
 		return stateChanged("not-offered", skipsMessage(version, next.Version))
 	}
 	if next != nil && next.Version == version {
+		if len(r.Path) > 0 {
+			// A step along the recorded way does not wait for a release check
+			// that is old or failed: StageRelease verifies the download.
+			r.Lines = slices.DeleteFunc(slices.Clone(r.Lines), func(l upgradecheck.Line) bool { return l.ID == upgradecheck.LineReleaseCheck })
+		}
 		if !r.AllWith(withoutOffsite) {
 			if err := offsiteRefusal(r.Lines, withoutOffsite); err != nil {
 				return err

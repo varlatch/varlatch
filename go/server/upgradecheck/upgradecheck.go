@@ -341,6 +341,13 @@ func (r Report) Next() *release.Target {
 	return r.Target
 }
 
+// Offers is whether the one-click upgrade to version is offered: every line
+// passes, and they are about that release.
+func (r Report) Offers(version string) bool {
+	next := r.Next()
+	return r.All() && next != nil && next.Version == version
+}
+
 // bounded is whether going from the running release to one that declares v
 // keeps the way back without a restore, as `varlatch upgrade` judges it.
 func bounded(in Input, v *release.VerifiedTarget) bool {

@@ -212,7 +212,7 @@ func TestEveryRefusal(t *testing.T) {
 			f.writeJournal(rb)
 		}},
 		{"GitHub does not answer", next, "unreachable", func(f *fixture) { f.newestErr = &selfupdate.Error{Message: "down", Unreachable: true} }},
-		{"a newer release since", next, "superseded", func(f *fixture) { f.newest, f.pathErr = "0.52.1", release.ErrNoPath }},
+		{"the installed release is on another line", next, "not-latest", func(f *fixture) { f.newest, f.pathErr = "0.52.1", release.ErrNoPath }},
 		{"a release after the next one", "0.52.1", "not-latest", func(f *fixture) { f.newest, f.path = "0.53.0", []string{next, "0.52.1", "0.53.0"} }},
 		{"a release off the way", "0.52.1", "not-latest", func(f *fixture) { f.newest, f.path = "0.53.0", []string{next, "0.53.0"} }},
 		{"GitHub fails while the way is read", next, "unreachable", func(f *fixture) {
@@ -285,7 +285,8 @@ func TestAnUpgradeFromARequest(t *testing.T) {
 	}
 }
 
-// A host that is behind goes to the next release on the way to the newest;
+// A host that is behind goes to the next release on the way to the newest,
+// also when the newest came out after the request was approved;
 // a release on that way that does not verify upgrades nothing.
 func TestTheNextReleaseFromARequest(t *testing.T) {
 	f := newFixture(t)

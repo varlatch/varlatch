@@ -363,7 +363,7 @@ func (h *Helper) offTheWay(ctx context.Context, version, installed, newest strin
 	var se *selfupdate.Error
 	switch {
 	case errors.Is(err, release.ErrNoPath):
-		return "superseded", nil
+		return "not-latest", nil
 	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &se) && se.Unreachable:
 		return "unreachable", nil
 	case err != nil:

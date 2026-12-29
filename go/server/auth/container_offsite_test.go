@@ -188,4 +188,22 @@ func TestContainerOffersTheNextRelease(t *testing.T) {
 	if _, err := w.fileOffsite(requestID("a"), "", false); codeOf(err) != "STEP_UP_REQUIRED" {
 		t.Fatalf("the next one: %v", err)
 	}
+	// Its own lines are judged, but a failed release check is not waited for.
+	fail := func(id string) {
+		before := w.svc.Preflight
+		w.svc.Preflight = func(ctx context.Context) upgradecheck.Report {
+			r := before(ctx)
+			r.Lines = append(r.Lines, upgradecheck.Line{ID: id, Status: upgradecheck.Fail})
+			return r
+		}
+	}
+	fail(upgradecheck.LineReleaseCheck)
+	if _, err := w.fileOffsite(requestID("a"), "", false); codeOf(err) != "STEP_UP_REQUIRED" {
+		t.Fatalf("after a failed release check: %v", err)
+	}
+	fail(upgradecheck.LineRollbackSafe)
+	_, err = w.fileOffsite(requestID("a"), "", false)
+	if r := stateReason(t, err); r != "not-offered" {
+		t.Fatalf("an irreversible next one: %q: %v", r, err)
+	}
 }
