@@ -306,18 +306,23 @@ func Judge(in Input) Report {
 		}
 	}
 	r.Path = pathTo(in, newer)
-	// What an upgrade from here goes to: the next release.
-	step := r.Target
+	// What an upgrade from here goes to; every line but the check's own is
+	// about that release.
+	step, to := r.Next(), newer
 	if len(r.Path) > 0 {
-		step = &release.Target{Version: r.Path[0].Version, Verified: &r.Path[0].Verified}
+		to = step.Version
 	}
 	r.Lines = []Line{
 		checkLine(in, newer, r.Target),
 		backupLine(in),
 		custodyLine(in),
 		diskLine(in),
-		inTheWayLine(in, newer, step),
-		rollbackLine(in, newer, r.Target),
+		inTheWayLine(in, to, step),
+		rollbackLine(in, to, step),
+	}
+	if len(r.Path) > 0 {
+		l := &r.Lines[len(r.Lines)-1]
+		l.Detail = fmt.Sprintf("%s is the first of the %d releases up to %s. %s", to, len(r.Path), newer, l.Detail)
 	}
 	if in.Host.Deployment == Systemd {
 		r.Lines = append(r.Lines, helperLine(in))
@@ -325,6 +330,22 @@ func Judge(in Input) Report {
 		r.Lines = append(r.Lines, launcherLine(in, step))
 	}
 	return r
+}
+
+// Next is the release an upgrade goes to now: the first on the way to the
+// newer one, or the newer one itself. nil when it is not known.
+func (r Report) Next() *release.Target {
+	if len(r.Path) > 0 {
+		return &release.Target{Version: r.Path[0].Version, Verified: &r.Path[0].Verified}
+	}
+	return r.Target
+}
+
+// Offers is whether the one-click upgrade to version is offered: every line
+// passes, and they are about that release.
+func (r Report) Offers(version string) bool {
+	next := r.Next()
+	return r.All() && next != nil && next.Version == version
 }
 
 // bounded is whether going from the running release to one that declares v
@@ -373,27 +394,6 @@ func pathTo(in Input, newer string) []Step {
 		path[i] = Step{PathStep: s, RollbackSafe: safe}
 	}
 	return path
-}
-
-// nextRemedy is how to go to the first of path, the next release; "" without
-// one.
-func nextRemedy(in Input, path []Step) string {
-	if len(path) == 0 {
-		return ""
-	}
-	next := path[0]
-	first, remote := "Upgrade to "+next.Version+" first", "varlatch upgrade --remote "
-	switch {
-	case in.Host.IsManagedContainer() && next.RollbackSafe:
-		return first + ": " + remote + next.Version + ", or " + remote + "--all to go through them one at a time"
-	case in.Host.IsManagedContainer() && in.Host.Launcher.Accepts(next.Version):
-		return first + ". It is irreversible too, and VARLATCH_RELEASES_ACCEPT=" + next.Version + " accepts it: " + remote + next.Version + " (two passkey approvals)"
-	case in.Host.IsManagedContainer():
-		return first + ". It is irreversible too: read its release notes, set VARLATCH_RELEASES_ACCEPT=" + next.Version + " in a Coolify field or Compose variable, restart the container, then run " + remote + next.Version
-	case in.Host.Deployment == Image:
-		return first + ", by the digest its release names"
-	}
-	return first + ": sudo varlatch upgrade " + next.Version
 }
 
 // JudgeTarget evaluates the host/container pre-flight lines for an explicit
@@ -958,7 +958,6 @@ func rollbackLine(in Input, newer string, target *release.Target) Line {
 			}
 		}
 	}
-	next := ""
 	endsOpenWindow := in.Host.IsManagedContainer() && v.EndsRollbackWindow && in.Host.WindowOpen
 
 	if d.SafeFor(in.Running, in.Host.Schema) && !floorAboveFrom && !endsOpenWindow {
@@ -976,9 +975,6 @@ func rollbackLine(in Input, newer string, target *release.Target) Line {
 		}
 		why = newer + " was checked against " + checked + ", not " + in.Running + ": upgrade one release at a time."
 		nonManagedRemedy = "Upgrade one release at a time, oldest first: each step is rollback-safe where its release declares it"
-		if next = nextRemedy(in, pathTo(in, newer)); next != "" {
-			nonManagedRemedy = next
-		}
 	case !v.RollbackSafe:
 		why = newer + " does not declare itself rollback-safe for " + in.Running + ": going back means restoring the pre-upgrade snapshot, which loses every change made after it."
 		nonManagedRemedy = "Read the release notes, and upgrade from the host, which asks you to confirm it"
@@ -1003,9 +999,6 @@ func rollbackLine(in Input, newer string, target *release.Target) Line {
 	case la.Accepts(newer):
 		l.Status = Pass
 		l.Detail = why + " VARLATCH_RELEASES_ACCEPT=" + newer + " is set and unused; upgrading requires two passkey approvals (one before the pre-flight backup and one after it succeeds). Going back means restoring the backup taken during this upgrade; every change after it would be lost."
-	case next != "":
-		// Only behind: accepting the jump is not the way.
-		l.Status, l.Detail, l.Remedy = Fail, why, next
 	case la != nil && la.AcceptVersion == newer && la.AcceptUsed:
 		l.Status = Fail
 		used := "already used"

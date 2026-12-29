@@ -512,9 +512,10 @@ func TestManagedContainerIrreversibleAcceptFlow(t *testing.T) {
 	})
 }
 
-// An installation that is only behind is sent to the next release, never to
-// VARLATCH_RELEASES_ACCEPT, unless that release was undone here before.
-func TestTheNextReleaseIsNamed(t *testing.T) {
+// An installation that is only behind is offered the next release: every line
+// but the check's own is about that one, and accepting an irreversible
+// upgrade is never asked for the newest.
+func TestTheNextReleaseIsOffered(t *testing.T) {
 	step := func(version, previous string, safe bool) release.PathStep {
 		return release.PathStep{Version: version, Verified: release.VerifiedTarget{SchemaVersion: 7, CompatibleFrom: 7, RollbackSafe: safe,
 			Previous: &release.Previous{Version: previous, SchemaVersion: 7}}}
@@ -528,52 +529,59 @@ func TestTheNextReleaseIsNamed(t *testing.T) {
 	}
 	managed := func() Input {
 		in := behind(Image)
-		in.Host.Launcher = &Launcher{Mode: "managed", Version: "0.51.0"}
+		in.Host.Launcher = &Launcher{Mode: "managed", Version: "0.51.0", SandboxOK: true, SandboxABI: 3, RuntimeOK: true, RecordOK: true, Current: "0.51.0"}
 		return in
 	}
-	remedy := func(in Input) (string, []Step) {
+	for name, in := range map[string]Input{"a host": behind(Systemd), "a managed container": managed()} {
+		r := Judge(in)
+		if !r.All() || r.Next().Version != "0.51.1" || r.Target.Version != "0.52.0" || *r.RollbackSafe {
+			t.Errorf("%s: not offered: %+v", name, r)
+		}
+		if l := line(t, r, LineRollbackSafe); !strings.HasPrefix(l.Title, "0.51.1 is") || !strings.HasPrefix(l.Detail, "0.51.1 is the first of the 2 releases up to 0.52.0. ") {
+			t.Errorf("%s: %+v", name, l)
+		}
+	}
+	// The next one was undone on this host: not offered, and not skipped.
+	in := behind(Systemd)
+	in.Host.Upgrade = &upgradejournal.Journal{From: "0.51.0", To: "0.51.1", State: upgradejournal.Undone, Step: upgradejournal.Started}
+	if r := Judge(in); r.All() || line(t, r, LineInTheWay).Status != Fail || r.Next().Version != "0.51.1" {
+		t.Errorf("undone on the host: %+v", r)
+	}
+	// The next one is irreversible itself.
+	refused := func(in Input) string {
+		t.Helper()
 		r := Judge(in)
 		l := line(t, r, LineRollbackSafe)
 		if l.Status != Fail || r.All() {
-			t.Fatalf("a jump is offered: %+v", l)
+			t.Fatalf("offered: %+v", l)
 		}
-		return l.Detail + " " + l.Remedy, r.Path
+		return l.Detail + " " + l.Remedy
 	}
-	for name, c := range map[string]struct {
-		in   Input
-		want string
-	}{
-		"a host":              {behind(Systemd), "Upgrade to 0.51.1 first: sudo varlatch upgrade 0.51.1"},
-		"a pinned container":  {behind(Image), "Upgrade to 0.51.1 first, by the digest its release names"},
-		"a managed container": {managed(), "Upgrade to 0.51.1 first: varlatch upgrade --remote 0.51.1, or varlatch upgrade --remote --all"},
-	} {
-		if got, path := remedy(c.in); !strings.Contains(got, c.want) || strings.Contains(got, "ACCEPT") || len(path) != 2 {
-			t.Errorf("%s: %q, path %v", name, got, path)
-		}
-	}
-	in := managed()
+	in = behind(Systemd)
 	in.Path.Steps[0].Verified.RollbackSafe = false
-	if got, _ := remedy(in); strings.Contains(got, "--all") || !strings.Contains(got, "set VARLATCH_RELEASES_ACCEPT=0.51.1 ") || strings.Contains(got, "ACCEPT=0.52.0") {
-		t.Errorf("the next one has no way back: %q", got)
+	if got := refused(in); !strings.Contains(got, "upgrade from the host") || strings.Contains(got, "ACCEPT") {
+		t.Errorf("irreversible on a host: %q", got)
+	}
+	in = managed()
+	in.Path.Steps[0].Verified.RollbackSafe = false
+	if got := refused(in); !strings.Contains(got, "Set VARLATCH_RELEASES_ACCEPT=0.51.1 ") || strings.Contains(got, "ACCEPT=0.52.0") {
+		t.Errorf("irreversible in a container: %q", got)
 	}
 	in.Host.Launcher.AcceptVersion, in.Host.Launcher.AcceptValid = "0.51.1", true
-	if got, _ := remedy(in); !strings.Contains(got, "0.51.1 accepts it: varlatch upgrade --remote 0.51.1 (two passkey approvals)") {
-		t.Errorf("the next one is accepted: %q", got)
+	if r := Judge(in); !r.All() || r.Path[0].RollbackSafe {
+		t.Errorf("accepted: %+v", r)
 	}
-	// The next one ends an open rollback window; the newest one does not say.
 	in = managed()
 	in.Host.WindowOpen, in.Path.Steps[0].Verified.EndsRollbackWindow = true, true
-	if got, path := remedy(in); path[0].RollbackSafe || !strings.Contains(got, "VARLATCH_RELEASES_ACCEPT=0.51.1") {
+	if got := refused(in); !strings.Contains(got, "VARLATCH_RELEASES_ACCEPT=0.51.1") {
 		t.Errorf("the next one ends the window: %q", got)
 	}
 	// What only the newest one needs is not asked for yet.
 	in = managed()
 	newer := "0.52.0"
 	in.Host.WindowOpen, in.Target.Verified.EndsRollbackWindow, in.Target.Verified.MinimumLauncher = true, true, &newer
-	for _, l := range Judge(in).Lines {
-		if strings.Contains(l.Remedy, "ACCEPT") || strings.Contains(l.Detail, "requires launcher") {
-			t.Errorf("asked for now: %+v", l)
-		}
+	if r := Judge(in); !r.All() {
+		t.Errorf("asked for now: %+v", r.Lines)
 	}
 	inTheWay := func(version string) Status {
 		for _, l := range JudgeTarget(in, version) {
@@ -592,24 +600,24 @@ func TestTheNextReleaseIsNamed(t *testing.T) {
 	}
 	// One step on, the check has not run again: still on the recorded way.
 	in = managed()
-	in.Running = "0.51.0"
 	in.Path = &release.ReleasePath{From: "0.50.0", Steps: append([]release.PathStep{step("0.51.0", "0.50.0", true)}, in.Path.Steps...)}
-	if got, path := remedy(in); !strings.Contains(got, "Upgrade to 0.51.1 first") || strings.Contains(got, "ACCEPT") || len(path) != 2 {
-		t.Errorf("a step along the way: %q, path %v", got, path)
+	if r := Judge(in); !r.All() || r.Next().Version != "0.51.1" || len(r.Path) != 2 {
+		t.Errorf("a step along the way: %+v", r)
 	}
+	// Without a way to the next one, the newest is judged as itself.
 	in = managed()
 	in.Host.Launcher.Undone = []string{"0.51.1"}
-	if got, _ := remedy(in); strings.Contains(got, "first") || !strings.Contains(got, "VARLATCH_RELEASES_ACCEPT=0.52.0") {
+	if got := refused(in); !strings.Contains(got, "VARLATCH_RELEASES_ACCEPT=0.52.0") {
 		t.Errorf("the next one was undone: %q", got)
 	}
-	in = managed()
+	in = behind(Systemd)
 	in.Path.From = "0.50.0" // another line of releases
-	if got, path := remedy(in); strings.Contains(got, "first") || path != nil {
-		t.Errorf("another installation's way: %q", got)
+	if got := refused(in); !strings.Contains(got, "one release at a time") {
+		t.Errorf("another line of releases: %q", got)
 	}
 	in = managed()
 	in.Host.Launcher.AcceptVersion, in.Host.Launcher.AcceptValid = "0.52.0", true
-	if l := line(t, Judge(in), LineRollbackSafe); l.Status != Pass {
-		t.Errorf("an accepted jump: %+v", l)
+	if r := Judge(in); !r.All() || r.Next().Version != "0.52.0" {
+		t.Errorf("an accepted jump: %+v", r)
 	}
 }

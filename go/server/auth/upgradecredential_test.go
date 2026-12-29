@@ -19,10 +19,12 @@ import (
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/backup/hosted"
+	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 	"github.com/varlatch/varlatch/go/server/backups"
 	"github.com/varlatch/varlatch/go/server/domainerr"
 	"github.com/varlatch/varlatch/go/server/jsvalue"
+	"github.com/varlatch/varlatch/go/server/upgradecheck"
 	"github.com/varlatch/varlatch/go/server/upgraderequests"
 )
 
@@ -366,5 +368,31 @@ func TestAPastedCredentialIsBounded(t *testing.T) {
 	}
 	if _, err := w.svc.RequestWith(w.e.ctx, w.req(), "0.52.0", requestID("a"), a, supplied("key", padded[:8192])); err != nil || f.calls.Load() != 1 {
 		t.Fatalf("at the bound: %v", err)
+	}
+}
+
+// On a host that is behind, the next release is offered and the newest is
+// not, with a pasted read credential as without one.
+func TestAHostOffersTheNextRelease(t *testing.T) {
+	for _, hostedOnly := range []bool{false, true} {
+		w := newUpgradeWorld(t)
+		judged := w.svc.Preflight
+		w.svc.Preflight = func(ctx context.Context) upgradecheck.Report {
+			r := judged(ctx)
+			r.Target.Version = "0.53.0"
+			for _, v := range []string{"0.52.0", "0.53.0"} {
+				r.Path = append(r.Path, upgradecheck.Step{PathStep: release.PathStep{Version: v}, RollbackSafe: true})
+			}
+			return r
+		}
+		if hostedOnly {
+			w.hostedOnly(&fakeHosted{hostedOnly: true})
+		}
+		if _, err := w.svc.Request(w.e.ctx, w.req(), "0.53.0", requestID("a"), ""); reasonOf(err) != "not-offered" {
+			t.Errorf("hosted-only %v, the newest: %v", hostedOnly, err)
+		}
+		if _, err := w.svc.Request(w.e.ctx, w.req(), "0.52.0", requestID("a"), ""); codeOf(err) != "STEP_UP_REQUIRED" {
+			t.Errorf("hosted-only %v, the next one: %v", hostedOnly, err)
+		}
 	}
 }

@@ -532,9 +532,14 @@ func newStagingID() (string, error) {
 // and no acceptance.
 func irreversibleMessage(reason, version, next string) string {
 	if next != "" {
-		return fmt.Sprintf("%s skips releases, and each release is checked only against the one before it: upgrade to %s first (varlatch upgrade --remote %s)", version, next, next)
+		return skipsMessage(version, next)
 	}
 	return fmt.Sprintf("%s; set VARLATCH_RELEASES_ACCEPT=%s as a Coolify field or Compose variable, then restart the container", reason, version)
+}
+
+// skipsMessage says that version skips releases, and that next is first.
+func skipsMessage(version, next string) string {
+	return fmt.Sprintf("%s skips releases, and each release is checked only against the one before it: upgrade to %s first (varlatch upgrade --remote %s)", version, next, next)
 }
 
 // nextRelease is the release to go to before version, from the release

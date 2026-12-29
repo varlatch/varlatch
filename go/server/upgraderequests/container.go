@@ -625,7 +625,16 @@ func (s *Service) checkContainerUpgradeOffered(ctx context.Context, ls *launcher
 		return stateChanged("undone", fmt.Sprintf("The launcher previously undid an upgrade to %s; clear it with `docker exec <container> launcher clear-undone %s` or upgrade to a newer release", version, version))
 	}
 	r := s.Preflight(ctx)
-	if r.Target != nil && r.Target.Version == version {
+	next := r.Next()
+	if next != nil && next.Version != version && r.Target != nil && r.Target.Version == version {
+		return stateChanged("not-offered", skipsMessage(version, next.Version))
+	}
+	if next != nil && next.Version == version {
+		if len(r.Path) > 0 {
+			// A step along the recorded way does not wait for a release check
+			// that is old or failed: StageRelease verifies the download.
+			r.Lines = slices.DeleteFunc(slices.Clone(r.Lines), func(l upgradecheck.Line) bool { return l.ID == upgradecheck.LineReleaseCheck })
+		}
 		if !r.AllWith(withoutOffsite) {
 			if err := offsiteRefusal(r.Lines, withoutOffsite); err != nil {
 				return err

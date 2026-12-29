@@ -48,6 +48,8 @@ type fixture struct {
 	database            int64
 	newest              string
 	newestErr, fetchErr error
+	path                []string // the versions after installed, up to newest
+	pathErr             error
 	declaration         release.Declaration
 	windowEnds          bool
 	run                 func(onStep func(*journal.Journal, journal.Step)) (*journal.Journal, error)
@@ -104,6 +106,16 @@ func (f *fixture) helper() *Helper {
 			return upgrade.Installed{Version: installed, Schema: 7, Database: f.database, DataDir: f.data}, nil
 		},
 		Newest: func(context.Context) (string, error) { return f.newest, f.newestErr },
+		Path: func(_ context.Context, from, newest string) ([]release.Manifest, error) {
+			if from != installed || newest != f.newest {
+				f.t.Errorf("the path from %s to %s", from, newest)
+			}
+			var path []release.Manifest
+			for _, v := range f.path {
+				path = append(path, release.Manifest{Version: v})
+			}
+			return path, f.pathErr
+		},
 		Fetch: func(_ context.Context, v string) (upgrade.Release, error) {
 			if f.fetchErr != nil {
 				return upgrade.Release{}, f.fetchErr
@@ -200,7 +212,16 @@ func TestEveryRefusal(t *testing.T) {
 			f.writeJournal(rb)
 		}},
 		{"GitHub does not answer", next, "unreachable", func(f *fixture) { f.newestErr = &selfupdate.Error{Message: "down", Unreachable: true} }},
-		{"a newer release since", next, "superseded", func(f *fixture) { f.newest = "0.52.1" }},
+		{"the installed release is on another line", next, "not-latest", func(f *fixture) { f.newest, f.pathErr = "0.52.1", release.ErrNoPath }},
+		{"a release after the next one", "0.52.1", "not-latest", func(f *fixture) { f.newest, f.path = "0.53.0", []string{next, "0.52.1", "0.53.0"} }},
+		{"a release off the way", "0.52.1", "not-latest", func(f *fixture) { f.newest, f.path = "0.53.0", []string{next, "0.53.0"} }},
+		{"GitHub fails while the way is read", next, "unreachable", func(f *fixture) {
+			f.newest, f.pathErr = "0.53.0", &selfupdate.Error{Message: "down", Unreachable: true}
+		}},
+		{"the next release, not rollback-safe", next, "not-rollback-safe", func(f *fixture) {
+			f.newest, f.path = "0.53.0", []string{next, "0.53.0"}
+			f.declaration.RollbackSafe, f.declaration.CompatibleFrom = false, 8
+		}},
 		{"no such release", "0.53.0", "not-latest", nil},
 		{"a skipped release", next, "not-rollback-safe", func(f *fixture) {
 			// Checked against 0.51.1, which this host skipped.
@@ -261,6 +282,24 @@ func TestAnUpgradeFromARequest(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(f.records[2], " "), "--journal 0123456789abcdef") {
 		t.Fatalf("backing-up names no journal: %v", f.records[2])
+	}
+}
+
+// A host that is behind goes to the next release on the way to the newest,
+// also when the newest came out after the request was approved;
+// a release on that way that does not verify upgrades nothing.
+func TestTheNextReleaseFromARequest(t *testing.T) {
+	f := newFixture(t)
+	f.newest, f.path = "0.53.0", []string{next, "0.53.0"}
+	f.request(next)
+	if o, err := f.helper().FromRequest(context.Background()); err != nil || o.Phase != upgraderequest.Done || f.ran != 1 {
+		t.Fatalf("%+v %v (ran %d)", o, err, f.ran)
+	}
+	f = newFixture(t)
+	f.newest, f.pathErr = "0.53.0", &selfupdate.Error{Message: "its SHA256SUMS is not signed"}
+	f.request(next)
+	if o, err := f.helper().FromRequest(context.Background()); err == nil || o.Phase != upgraderequest.Failed || o.Reason != "verification" || f.ran != 0 {
+		t.Fatalf("%+v %v (ran %d)", o, err, f.ran)
 	}
 }
 

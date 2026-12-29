@@ -10,7 +10,7 @@ import { Dialog } from "../../components/Dialog";
 import { CodeBlock } from "../../components/CodeBlock";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage } from "../security-controls/approval";
-import { DOCS_RESTORE_URL, isManagedContainer, offsiteWarning } from "./releaseStatus";
+import { DOCS_RESTORE_URL, isManagedContainer, offeredRelease, offsiteWarning } from "./releaseStatus";
 import {
   DOCS_WEB_UPGRADE_URL,
   OFFSITE_CONFIRM_PHRASE,
@@ -78,7 +78,7 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
   }, [ended, qc]);
   if (!supported || !st) return null;
   const again = offeredAfter(offered, st);
-  const irreversible = managed && release.rollbackSafe === false;
+  const irreversible = managed && offeredRelease(release)?.rollbackSafe === false;
   const offsite = offsiteWarning(release);
   const recent = st.request && Date.now() - Date.parse(st.updatedAt ?? st.request.requestedAt) < SHOW_ENDED_MS;
   // A read credential is a host upgrade's only: in a container the launcher

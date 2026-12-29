@@ -265,7 +265,8 @@ the same way and records them in `release-path.json`. The Release tab then
 names the next release, and its commands are for that one: each release is
 checked only against the one before it. When one in between cannot be verified,
 the tab says to upgrade one release at a time and names none. After each
-upgrade the tab names the one after it from the same record.
+upgrade the tab names the one after it from the same record. The pre-flight
+checklist and the **Upgrade** button are for the next release too.
 
 The Release tab shows how `varlatchd` runs (the systemd unit, or the
 container image), the [pre-flight checklist](#the-pre-flight-checklist),
@@ -402,8 +403,9 @@ unknown, and each failure says what to do:
 6. **Rollback-safe for this release:** the release declares itself
    rollback-safe, checked against exactly the release this installation
    runs, and this release opens the upgraded database. A release declares
-   that only for the one before it, so an installation that is more than one
-   release behind fails this line ("0.52.0 was checked against 0.51.1, not
+   that only for the one before it, so on an installation that is more than
+   one release behind this line is about the next release. When the releases in
+   between are not known, it is about the newest one and fails ("0.52.0 was checked against 0.51.1, not
    0.51.0: upgrade one release at a time"). Going one release at a time,
    `sudo varlatch upgrade <version>` for each, oldest first, keeps each step
    rollback-safe where each release declares it. In container `managed` mode,
@@ -503,9 +505,10 @@ sudo systemctl start varlatch-upgrade.path
 
 The **Upgrade** button appears only when every line of the
 [pre-flight checklist](#the-pre-flight-checklist) passes, and only for one
-step: the newest release, when it declares itself rollback-safe for the
-release you run. A host that is two releases behind gets the commands, one
-release at a time.
+step: the next release, when it declares itself rollback-safe for the
+release you run. On a host that is several releases behind, that is the
+first release on the way to the newest; when it is done, the tab offers the
+one after it, with an approval of its own.
 
 1. The admin confirms, with the downtime shown, and approves with a
    trusted passkey and its PIN, fingerprint or face. The approval is for
@@ -519,7 +522,9 @@ release at a time.
 3. The helper takes it, by moving it into its own directory, and reads it
    as untrusted input. It refuses, and says why, when the request expired,
    the host does not accept requests, the version is a prerelease or not
-   newer, it is not the newest release (it asks GitHub again itself), the
+   newer, it is neither the newest release nor the next one on the way to it
+   (it asks GitHub again itself, and reads that way from the signed
+   releases), the
    release is not rollback-safe for this one, it would end a migration's
    rollback window, the host already undid an upgrade to that version (or
    rolled back from it), another upgrade or rollback is not over, the
@@ -564,7 +569,7 @@ web.
 The web app never upgrades anything, and `varlatchd` gains no privilege:
 it can only write a request that names a version, in its own data
 directory. The helper decides everything else itself: which release is the
-newest, from the pinned repository; whether it is signed by the release
+newest and which one is next, from the pinned repository; whether it is signed by the release
 workflow; whether it is one rollback-safe step; whether a backup reached
 your destination and checks out. What `varlatchd` recorded (the release
 check, the request's status, the helper's heartbeat) is display only: a
@@ -572,9 +577,11 @@ forged file can make the button appear, never make an upgrade happen.
 
 The helper cannot check the admin's passkey itself: the passkeys are in the
 database `varlatchd` controls. So a compromised `varlatchd` can file a
-request no admin made. What it gets is bounded: an upgrade to the newest
+request no admin made. What it gets is bounded: an upgrade to the next
 genuine, signed release, one step from the installed one and rollback-safe
-for it, with a backup first and the undo armed. A compromised browser
+for it, with a backup first and the undo armed. On a host that is several
+releases behind it can file those steps one after the other, up to the newest
+release; going back over more than the last one needs a restore. A compromised browser
 session gets less: every request needs a fresh passkey approval for it.
 The actor recorded with a request is as trustworthy as `varlatchd`; the
 releases, the outcome and the snapshot in `installation.upgraded` and

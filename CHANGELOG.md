@@ -29,6 +29,12 @@ fixes.
   accepting an irreversible upgrade with `VARLATCH_RELEASES_ACCEPT` to an
   installation that is only behind. The release check now also verifies the
   releases in between, and `GET /v1/installation/release` lists them in `path`.
+- **The Upgrade button works when the installation is several releases behind.** It
+  goes to the next release, and offers the one after it when that is done. The tab lists
+  the releases on the way and whether going back from each needs a restore. The host
+  helper (`varlatch upgrade --enable-web`) now accepts the next release on the way to
+  the newest, which it works out itself from the signed releases. Before, it
+  refused any release but the newest, so the button never worked on such a host.
 
 ## 0.70.0 (2026-12-29)
 

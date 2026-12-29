@@ -3570,7 +3570,7 @@ export interface components {
             readCredential?: boolean;
             /** @description Why whether a one-click upgrade needs a read credential cannot be decided (the backup destinations cannot be read), null when it can. A request is then refused (STATE_CHANGED read-credential-unknown): the dashboard shows this instead of the one-click upgrade. The Go server only. */
             readCredentialError?: null | string;
-            /** @description The upgrade's pre-flight checklist for the newer release, in order; null when no newer release is known. */
+            /** @description The upgrade's pre-flight checklist, in order; null when no newer release is known. It is for the release to upgrade to next: the first of `path`, or the newer release when `path` is null. */
             preflight?: null | components["schemas"]["UpgradePreflightLine"][];
             /** @description The releases to go through to the newer release, oldest first and that release last, when it does not follow `running`: the first one is the release to upgrade to next. Null when the newer release is the next one, when the check could not read the releases in between, when the launcher undid the next one before, or when the operator accepted the jump (VARLATCH_RELEASES_ACCEPT). The Go server only. */
             path?: null | components["schemas"]["ReleasePathStep"][];

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { InstallationRelease, UpgradeRequestState } from "@varlatch/protocol";
-import { isManagedContainer, launcherAccepts, offsiteWarning, verifiedTarget } from "./releaseStatus";
+import { isManagedContainer, launcherAccepts, offeredRelease, offsiteWarning, verifiedTarget } from "./releaseStatus";
 
 /**
  * The one-click upgrade on a systemd host (ADR-0065 phase 2, capability
@@ -29,10 +29,12 @@ export function oneClickVersion(r: InstallationRelease): string | null {
   const waivable = offsiteWarning(r);
   if (lines.some((l) => l.status !== "pass" && l !== waivable)) return null;
   if (r.latest?.version !== target.version) return null;
-  if (r.rollbackSafe !== true) {
-    if (!isManagedContainer(r) || !launcherAccepts(r, target.version)) return null;
+  // Behind by several, the next release: the pre-flight is for that one.
+  const { version, rollbackSafe } = offeredRelease(r)!;
+  if (rollbackSafe !== true) {
+    if (!isManagedContainer(r) || !launcherAccepts(r, version)) return null;
   }
-  return target.version;
+  return version;
 }
 
 /**
@@ -121,7 +123,7 @@ const REFUSED: Record<string, string> = {
   "not-newer": "the version is not newer than the one installed",
   prerelease: "the version is a prerelease",
   superseded: "a newer release was published since: the next release check offers it",
-  "not-latest": "the version is not the newest release",
+  "not-latest": "the version is neither the newest release nor the next one on the way to it",
   "not-rollback-safe": "the release is not rollback-safe for the installed one: upgrade one release at a time, with the commands",
   "accept-required": "this irreversible upgrade requires VARLATCH_RELEASES_ACCEPT set to the target version in a Coolify field or Compose variable, then restart",
   "accept-used": "VARLATCH_RELEASES_ACCEPT was already used by an earlier operation and cannot be reused",

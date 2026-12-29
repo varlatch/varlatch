@@ -125,6 +125,7 @@ func (r *Run) upgradeWeb(ctx context.Context, form string, u *upgrade.Upgrader, 
 			v, _, err := selfupdate.Newest(ctx, src, false)
 			return v, err
 		},
+		Path: r.upgradePath,
 		Fetch: func(ctx context.Context, v string) (upgrade.Release, error) {
 			return upgrade.Fetch(ctx, src, v, runtime.GOARCH)
 		},

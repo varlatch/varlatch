@@ -163,3 +163,47 @@ func TestContainerWaiverIsBoundToTheApproval(t *testing.T) {
 		}
 	})
 }
+
+// Behind by more than one, the next release is filed and the newest refused
+// with its name, before any approval is asked for.
+func TestContainerOffersTheNextRelease(t *testing.T) {
+	w := newContainerWorld(t)
+	w.setBackup(upgradecheck.Pass)
+	judged := w.svc.Preflight
+	path := func(versions ...string) {
+		w.svc.Preflight = func(ctx context.Context) upgradecheck.Report {
+			r := judged(ctx)
+			r.Target.Version = "0.53.0"
+			for _, v := range versions {
+				r.Path = append(r.Path, upgradecheck.Step{PathStep: release.PathStep{Version: v}, RollbackSafe: true})
+			}
+			return r
+		}
+	}
+	path("0.52.0", "0.53.0")
+	_, err := w.svc.RequestWithOptions(w.e.ctx, w.req(), upgraderequest.KindUpgrade, "0.53.0", requestID("a"), "", upgraderequests.RequestOptions{})
+	if r := stateReason(t, err); r != "not-offered" || !strings.Contains(err.Error(), "upgrade to 0.52.0 first") {
+		t.Fatalf("the newest: %q: %v", r, err)
+	}
+	if _, err := w.fileOffsite(requestID("a"), "", false); codeOf(err) != "STEP_UP_REQUIRED" {
+		t.Fatalf("the next one: %v", err)
+	}
+	// Its own lines are judged, but a failed release check is not waited for.
+	fail := func(id string) {
+		before := w.svc.Preflight
+		w.svc.Preflight = func(ctx context.Context) upgradecheck.Report {
+			r := before(ctx)
+			r.Lines = append(r.Lines, upgradecheck.Line{ID: id, Status: upgradecheck.Fail})
+			return r
+		}
+	}
+	fail(upgradecheck.LineReleaseCheck)
+	if _, err := w.fileOffsite(requestID("a"), "", false); codeOf(err) != "STEP_UP_REQUIRED" {
+		t.Fatalf("after a failed release check: %v", err)
+	}
+	fail(upgradecheck.LineRollbackSafe)
+	_, err = w.fileOffsite(requestID("a"), "", false)
+	if r := stateReason(t, err); r != "not-offered" {
+		t.Fatalf("an irreversible next one: %q: %v", r, err)
+	}
+}

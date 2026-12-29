@@ -6584,7 +6584,7 @@ type InstallationRelease struct {
 	// Path The releases to go through to the newer release, oldest first and that release last, when it does not follow `running`: the first one is the release to upgrade to next. Null when the newer release is the next one, when the check could not read the releases in between, when the launcher undid the next one before, or when the operator accepted the jump (VARLATCH_RELEASES_ACCEPT). The Go server only.
 	Path nullable.Nullable[[]ReleasePathStep] `json:"path,omitempty"`
 
-	// Preflight The upgrade's pre-flight checklist for the newer release, in order; null when no newer release is known.
+	// Preflight The upgrade's pre-flight checklist, in order; null when no newer release is known. It is for the release to upgrade to next: the first of `path`, or the newer release when `path` is null.
 	Preflight nullable.Nullable[[]UpgradePreflightLine] `json:"preflight,omitempty"`
 
 	// ReadCredential Whether a one-click upgrade asks for a read credential (a Download Token or the Archive Read Key): the backup destination is the hosted backup service alone, whose Delivery Credential cannot read the copy the upgrade gate checks. False when that cannot be decided (readCredentialError). The Go server only.
