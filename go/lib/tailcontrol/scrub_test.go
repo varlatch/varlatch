@@ -97,6 +97,7 @@ func TestTransportErrorsKeepTheirCause(t *testing.T) {
 	slow := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
+			panic(http.ErrAbortHandler) // an answer now could beat the deadline
 		case <-time.After(5 * time.Second):
 		}
 	}))
