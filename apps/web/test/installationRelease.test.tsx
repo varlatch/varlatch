@@ -248,8 +248,10 @@ describe("Release tab", () => {
     ];
     await show({ ...preflighted({ previous: "0.18.2" }), path });
     expect(one("release-status")).toContain("2 releases behind; 0.18.2 is next");
-    expect(one("release-rollback")).toContain("Upgrade to 0.18.2 first.");
-    expect(one("release-one-at-a-time")).toContain("0.18.2, the next one");
+    expect(one("release-rollback")).toContain("Rollback-safe");
+    expect(one("release-upgrade")).toContain("Release notes of 0.18.2");
+    expect(one("release-one-at-a-time")).toContain("Upgrade to 0.18.2 now");
+    expect(one("release-path")).toContain("0.18.2NextGoing back needs no restore0.19.0Going back needs no restore");
     expect(one("release-upgrade-command")).toBe("sudo varlatch upgrade 0.18.2");
 
     const launcher = { mode: "managed" as const, version: "0.18.1", signed: true, current: "0.18.1", previous: null, floor: null, undone: [] as string[], trust: null, warnings: [] };
@@ -264,13 +266,14 @@ describe("Release tab", () => {
     // The next one is irreversible itself: how to accept that one, not the jump.
     const hard: InstallationRelease = { ...container, path: [{ ...path[0]!, rollbackSafe: false }, path[1]!] };
     await show(hard);
-    expect(one("release-rollback")).toContain("Going back from it needs a restore too");
-    expect(one("release-guide-remote")).toContain("VARLATCH_RELEASES_ACCEPT=0.18.2");
-    expect(one("release-guide-remote")).toContain("varlatch upgrade --remote 0.18.2");
-    expect(one("release-guide-remote")).not.toContain("--all");
+    expect(one("release-rollback")).toContain("going back means restoring the pre-upgrade snapshot");
+    expect(one("release-path")).toContain("0.18.2NextGoing back needs a restore");
+    expect(one("release-irreversible")).toContain("VARLATCH_RELEASES_ACCEPT=0.18.2");
+    expect(root!.root.findAll((n) => n.props["data-testid"] === "release-guide-remote")).toHaveLength(0);
     await show({ ...hard, launcher: { ...launcher, accept: { version: "0.18.2", valid: true, used: false } } });
     expect(one("release-guide-remote")).toContain("two passkey approval links");
-    expect(one("release-guide-remote")).not.toContain("VARLATCH_RELEASES_ACCEPT");
+    expect(one("release-guide-remote")).toContain("varlatch upgrade --remote 0.18.2");
+    expect(one("release-guide-remote")).not.toContain("--all");
 
     // The next one needs a newer launcher: its own image, not the newest one's.
     const launcherLine: Line = { ...pass("launcher"), status: "fail", detail: "release 0.18.2 requires launcher 0.18.2 or newer (running 0.18.1)" };

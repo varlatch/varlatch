@@ -168,15 +168,26 @@ export function nextRelease(r: InstallationRelease): ReleasePathStep | null {
   return r.path?.[0] ?? null;
 }
 
-/** The rollback-safety sentence the upgrade card shows. */
+/**
+ * What an upgrade from here goes to, and the pre-flight is for: the next
+ * release, or the newest when that is the next. rollbackSafe is null until
+ * the release check verified it.
+ */
+export function offeredRelease(r: InstallationRelease): { version: string; rollbackSafe: boolean | null } | null {
+  const next = nextRelease(r);
+  if (next) return { version: next.version, rollbackSafe: next.rollbackSafe };
+  return r.latest ? { version: r.latest.version, rollbackSafe: r.rollbackSafe ?? null } : null;
+}
+
+/** The rollback-safety sentence the upgrade card shows, of the release offered. */
 export function rollbackSentence(r: InstallationRelease): { tone: "ok" | "warn" | "muted"; text: string } {
   const t = verifiedTarget(r);
   if (!t || r.rollbackSafe == null) return { tone: "muted", text: "Rollback-safety is not known until the host's release check verifies this release." };
-  if (r.rollbackSafe) return { tone: "ok", text: "Rollback-safe: going back needs no restore." };
-  if (isJump(r)) {
+  const next = nextRelease(r);
+  if (next?.rollbackSafe ?? r.rollbackSafe) return { tone: "ok", text: "Rollback-safe: going back needs no restore." };
+  if (!next && isJump(r)) {
     const against = t.verified.previous?.version ?? "no earlier release";
-    const next = nextRelease(r);
-    return { tone: "warn", text: `Not rollback-safe for ${r.running}: ${t.version} was checked against ${against}. ${!next ? "Upgrade one release at a time." : next.rollbackSafe ? `Upgrade to ${next.version} first.` : `Upgrade to ${next.version} first. Going back from it needs a restore too, which loses every change made after it.`}` };
+    return { tone: "warn", text: `Not rollback-safe for ${r.running}: ${t.version} was checked against ${against}. Upgrade one release at a time.` };
   }
   return { tone: "warn", text: `Not rollback-safe for ${r.running}: going back means restoring the pre-upgrade snapshot, which loses every change made after it.` };
 }
@@ -222,7 +233,7 @@ export function upgradeGuide(r: InstallationRelease, deployment: Deployment): Up
   const version = next?.version ?? latest.version;
   const jump = !next && isJump(r);
   const oneAtATime = next
-    ? `${latest.version} is ${r.path!.length} releases after ${r.running}, and each release is checked only against the one before it. The commands below upgrade to ${next.version}, the next one. After it, this page shows the one after that. Still to come: ${r.path!.slice(1).map((s) => s.version).join(", ")}.`
+    ? `${latest.version} is ${r.path!.length} releases after ${r.running}, and each release is checked only against the one before it. Upgrade to ${next.version} now; after it, this page offers the one after that.`
     : jump
     ? `${version} declares itself rollback-safe only for the release before it. Going one release at a time (sudo varlatch upgrade <version> for each release after ${r.running}, oldest first) keeps each step rollback-safe where each release declares it.`
     : null;
@@ -255,35 +266,20 @@ export function upgradeGuide(r: InstallationRelease, deployment: Deployment): Up
   };
   const ready: GuideStep = { title: "Confirm it serves", note: "GET /readyz answers 200." };
   const sections: UpgradeGuide["sections"] = [];
-  if (isManagedContainer(r) && next) {
-    const accept: GuideStep = {
-      title: `Accept ${version}, which is irreversible: read its release notes, set this in a Coolify field or Compose variable, then restart the container`,
-      lines: [`VARLATCH_RELEASES_ACCEPT=${version}`],
-    };
-    const irreversible: GuideStep = {
-      title: `Request the irreversible upgrade to ${version} from any signed-in machine (prints two passkey approval links: one before backup and one after)`,
-      lines: [`varlatch upgrade --remote ${version}`],
-    };
-    sections.push({
-      title: "From the CLI (remote)",
-      testId: "release-guide-remote",
-      steps: !next.rollbackSafe ? (launcherAccepts(r, version) ? [irreversible] : [accept, irreversible]) : [
-        { title: `Request the upgrade to ${version} from any signed-in machine (prints a passkey approval link)`, lines: [`varlatch upgrade --remote ${version}`] },
-        { title: "Or go through all of them, one at a time, with an approval for each", lines: ["varlatch upgrade --remote --all"] },
-      ],
-    });
-  } else if (isManagedContainer(r) && ((r.rollbackSafe === true && !jump) || launcherAccepts(r, version))) {
+  const safe = next ? next.rollbackSafe : r.rollbackSafe;
+  if (isManagedContainer(r) && ((safe === true && !jump) || launcherAccepts(r, version))) {
     sections.push({
       title: "From the CLI (remote)",
       testId: "release-guide-remote",
       steps: [
         {
           title:
-            r.rollbackSafe === false
+            safe === false
               ? "Request the irreversible upgrade from any signed-in machine (prints two passkey approval links: one before backup and one after)"
               : "Request the upgrade from any signed-in machine (prints a passkey approval link)",
           lines: [`varlatch upgrade --remote ${version}`],
         },
+        ...(next && safe ? [{ title: "Or go through all of them, one at a time, with an approval for each", lines: ["varlatch upgrade --remote --all"] }] : []),
       ],
     });
   }

@@ -8,7 +8,7 @@
 //
 // The web app asks; the host acts. varlatchd can only write a request that
 // names a version. The helper takes it, treats its bytes as untrusted,
-// finds the latest release itself, verifies it from scratch, judges it with
+// finds the next release itself, verifies it from scratch, judges it with
 // the same rules as `sudo varlatch upgrade <version> --yes` and refuses
 // what that would not do without an override flag, then runs the same
 // engine (cmd/varlatch/internal/upgrade), with its snapshot checked off the
@@ -81,6 +81,9 @@ type Helper struct {
 	// Newest is the newest release that is not a prerelease, asked of
 	// GitHub now (selfupdate.Newest).
 	Newest func(ctx context.Context) (string, error)
+	// Path is the releases from installed (left out) to newest, oldest
+	// first, each release's manifest verified (release.Path).
+	Path func(ctx context.Context, installed, newest string) ([]release.Manifest, error)
 	// Fetch downloads and verifies a release (upgrade.Fetch).
 	Fetch func(ctx context.Context, version string) (upgrade.Release, error)
 	// WindowEnds is whether upgrading to version, whose manifest ends a
@@ -310,7 +313,8 @@ func (h *Helper) refusal(ctx context.Context, req upgraderequest.Request, dataDi
 }
 
 // verified finds the newest release again, from GitHub, and refuses a
-// version that is not it; then downloads and verifies it and judges it as
+// version that is neither it nor the next one on the way to it (ADR-0080
+// Decision 9); then downloads and verifies it and judges it as
 // `varlatch upgrade <version> --yes` would without an override: rollback-
 // safe for the installed release, not below the database's schema, not
 // ending an open migration's rollback window. An error is a release that
@@ -323,10 +327,9 @@ func (h *Helper) verified(ctx context.Context, version string, inst upgrade.Inst
 		return upgrade.Release{}, "unreachable", nil
 	}
 	if newest != version {
-		if order, ok := release.CompareVersions(newest, version); ok && order > 0 {
-			return upgrade.Release{}, "superseded", nil
+		if reason, err := h.offTheWay(ctx, version, inst.Version, newest); reason != "" || err != nil {
+			return upgrade.Release{}, reason, err
 		}
-		return upgrade.Release{}, "not-latest", nil
 	}
 	rel, err := h.Fetch(ctx, version)
 	if err != nil {
@@ -347,4 +350,26 @@ func (h *Helper) verified(ctx context.Context, version string, inst upgrade.Inst
 		return rel, "ends-rollback-window", nil
 	}
 	return rel, "", nil
+}
+
+// offTheWay refuses a version that is not the first release after installed
+// on the way to newest, read here from the releases' signed manifests:
+// "" when it is. An error is a release on the way that did not verify.
+func (h *Helper) offTheWay(ctx context.Context, version, installed, newest string) (string, error) {
+	if order, ok := release.CompareVersions(newest, version); !ok || order <= 0 {
+		return "not-latest", nil
+	}
+	path, err := h.Path(ctx, installed, newest)
+	var se *selfupdate.Error
+	switch {
+	case errors.Is(err, release.ErrNoPath):
+		return "superseded", nil
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &se) && se.Unreachable:
+		return "unreachable", nil
+	case err != nil:
+		return "", err
+	case len(path) == 0 || path[0].Version != version:
+		return "not-latest", nil
+	}
+	return "", nil
 }

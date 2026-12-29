@@ -556,7 +556,7 @@ func (s *Service) requestFile(ctx context.Context, req auth.Requester, version, 
 	}
 	// Offered only as the pre-flight offers it, now (Decisions 4 and 8).
 	r := s.Preflight(ctx)
-	if !r.All() || r.Target.Version != version {
+	if next := r.Next(); !r.All() || next == nil || next.Version != version {
 		return State{}, stateChanged("not-offered", "An upgrade to "+version+" is not offered from the web now: every line of the Release tab's pre-flight must pass for it; the tab shows the commands")
 	}
 	b := Binding(installation, s.Version, version, requestID)

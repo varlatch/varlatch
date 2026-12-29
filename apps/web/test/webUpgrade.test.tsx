@@ -116,6 +116,22 @@ describe("one click is offered", () => {
     expect(oneClickVersion({ ...ready(), newer: false })).toBeNull();
   });
 
+  it("for the next release when the newest skips some", () => {
+    const step = (version: string, rollbackSafe = true) => ({ version, rollbackSafe, image: "img" });
+    const behind = (r: InstallationRelease, safe = true): InstallationRelease => ({ ...r, path: [step("0.51.1", safe), step("0.52.0")] });
+    expect(oneClickVersion(behind(ready({ previous: "0.51.1" })))).toBe("0.51.1");
+    expect(oneClickVersion(behind(ready({ previous: "0.51.1" }), false))).toBeNull();
+    // In a container an irreversible next one is offered once that one is accepted.
+    const launcher = { mode: "managed" as const, version: "0.51.0", signed: true, current: "0.51.0", previous: null, floor: null, undone: [] as string[], trust: null, warnings: [] };
+    const lines = IDS.filter((i) => i !== "helper").map(pass).concat(pass("launcher"));
+    const container: InstallationRelease = { ...ready({ deployment: "image", previous: "0.51.1", lines }), launcherMode: "managed", launcher };
+    expect(oneClickVersion(behind(container))).toBe("0.51.1");
+    expect(oneClickVersion(behind(container, false))).toBeNull();
+    const accepting = (version: string) => ({ ...behind(container, false), launcher: { ...launcher, accept: { version, valid: true, used: false } } });
+    expect(oneClickVersion(accepting("0.51.1"))).toBe("0.51.1");
+    expect(oneClickVersion(accepting("0.52.0"))).toBeNull();
+  });
+
   it("not for a version the host undid, nor the one a request just upgraded to", () => {
     expect(offeredAfter("0.52.0", undefined)).toBe("0.52.0");
     expect(offeredAfter("0.52.0", none)).toBe("0.52.0");

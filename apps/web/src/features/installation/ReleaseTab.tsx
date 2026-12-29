@@ -2,7 +2,7 @@
 import React, { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Info, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
-import type { InstallationRelease, UpgradePreflightLine, UpgradeRequestState } from "@varlatch/protocol";
+import type { InstallationRelease, ReleasePathStep, UpgradePreflightLine, UpgradeRequestState } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { useCapability } from "../projects/hooks";
 import { formatDateTime, timeAgo, useNow } from "../../lib/time";
@@ -28,7 +28,7 @@ import {
   lastFailure,
   launcherAccepts,
   launcherTrustLabel,
-  nextRelease,
+  offeredRelease,
   preflightDocs,
   preflightTone,
   releaseSummary,
@@ -305,20 +305,19 @@ export function ReleaseReport({
  * offered (oneClick, phase 2), and the exact commands for this installation.
  */
 function UpgradeCard({ release, deployment, repo, oneClick }: { release: InstallationRelease; deployment: Deployment; repo: string; oneClick?: React.ReactNode }) {
-  const latest = release.latest!;
+  const offered = offeredRelease(release)!;
   const rollback = rollbackSentence(release);
   const guide = upgradeGuide(release, deployment);
   const managed = isManagedContainer(release);
   const noDest = managed && hasFailingBackupLine(release);
   const minLauncher = requiresNewerLauncher(release);
-  // Only behind: the next release is the way, not accepting a jump.
-  const irreversible = managed && release.rollbackSafe === false && !nextRelease(release);
-  const acceptMatched = irreversible && launcherAccepts(release, latest.version);
+  const irreversible = managed && offered.rollbackSafe === false;
+  const acceptMatched = irreversible && launcherAccepts(release, offered.version);
   const acceptUsed =
-    irreversible && release.launcher?.accept?.version === latest.version && release.launcher?.accept?.used === true;
+    irreversible && release.launcher?.accept?.version === offered.version && release.launcher?.accept?.used === true;
   return (
     <SectionCard
-      title={`Upgrade to ${latest.version}`}
+      title={`Upgrade to ${offered.version}`}
       description={
         managed
           ? "The container launcher verifies, snapshots, and upgrades from here or via varlatch upgrade --remote."
@@ -328,14 +327,15 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
     >
       <div className="space-y-4 px-5 py-4 text-[13px]">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <a href={latest.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
-            Release notes of {latest.version}
+          <a href={releaseUrl(repo, offered.version)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
+            Release notes of {offered.version}
             <ArrowUpRight size={13} />
           </a>
           <span data-testid="release-rollback" data-tone={rollback.tone}>
             <Status tone={rollback.tone}>{rollback.text}</Status>
           </span>
         </div>
+        {release.path && <Path path={release.path} repo={repo} />}
         {release.preflight && <Preflight lines={release.preflight} />}
         {minLauncher && (
           <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Update the container image" data-testid="release-minimum-launcher">
@@ -367,21 +367,21 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
               {rollback.text}{" "}
               {acceptUsed ? (
                 <>
-                  <code className="font-mono text-xs">VARLATCH_RELEASES_ACCEPT={latest.version}</code> was already used
+                  <code className="font-mono text-xs">VARLATCH_RELEASES_ACCEPT={offered.version}</code> was already used
                   {release.launcher?.accept?.operationId ? ` by operation ${release.launcher.accept.operationId}` : ""} and stays spent; removing the
                   variable does not retry it. If the earlier attempt ended before stopping, run{" "}
-                  <code className="font-mono text-xs">docker exec &lt;container&gt; launcher clear-accept {latest.version}</code> to re-arm it;
+                  <code className="font-mono text-xs">docker exec &lt;container&gt; launcher clear-accept {offered.version}</code> to re-arm it;
                   otherwise wait for a newer release.
                 </>
               ) : (
                 <>
                   To run this irreversible upgrade from the dashboard or CLI, set{" "}
-                  <code className="font-mono text-xs">VARLATCH_RELEASES_ACCEPT={latest.version}</code> in a Coolify field or Compose variable, then
+                  <code className="font-mono text-xs">VARLATCH_RELEASES_ACCEPT={offered.version}</code> in a Coolify field or Compose variable, then
                   restart the container. Remove it after the upgrade.
                 </>
               )}
             </p>
-            {!acceptUsed && <CodeBlock lines={[`VARLATCH_RELEASES_ACCEPT=${latest.version}`]} />}
+            {!acceptUsed && <CodeBlock lines={[`VARLATCH_RELEASES_ACCEPT=${offered.version}`]} />}
           </Callout>
         )}
         {irreversible && acceptMatched && (
@@ -391,7 +391,7 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
             title="Irreversible upgrade accepted — two passkey approvals required"
             data-testid="release-irreversible"
           >
-            {rollback.text} <code className="font-mono text-xs">VARLATCH_RELEASES_ACCEPT={latest.version}</code> is set and unused. Upgrading
+            {rollback.text} <code className="font-mono text-xs">VARLATCH_RELEASES_ACCEPT={offered.version}</code> is set and unused. Upgrading
             requires two passkey approvals (one before the pre-flight backup and one after it succeeds, before Varlatch stops). Going back means
             restoring the backup taken during this upgrade; every change after it would be lost.
           </Callout>
@@ -414,6 +414,28 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
     </SectionCard>
   );
 }
+
+/** The releases up to the newest, in the order they are upgraded to. */
+function Path({ path, repo }: { path: ReleasePathStep[]; repo: string }) {
+  return (
+    <ol className="divide-y divide-bd rounded-lg border border-bd" aria-label="Releases up to the newest" data-testid="release-path">
+      {path.map((step, i) => (
+        <li key={step.version} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2">
+          <span className="inline-flex items-center gap-2">
+            <a href={releaseUrl(repo, step.version)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-accent hover:underline">
+              {step.version}
+              <ArrowUpRight size={13} />
+            </a>
+            {i === 0 && <span className="font-medium">Next</span>}
+          </span>
+          <Status tone={step.rollbackSafe ? "ok" : "warn"}>{step.rollbackSafe ? "Going back needs no restore" : "Going back needs a restore"}</Status>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const releaseUrl = (repo: string, version: string) => `https://github.com/${repo}/releases/tag/v${version}`;
 
 function Preflight({ lines }: { lines: UpgradePreflightLine[] }) {
   return (

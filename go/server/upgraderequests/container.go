@@ -625,7 +625,11 @@ func (s *Service) checkContainerUpgradeOffered(ctx context.Context, ls *launcher
 		return stateChanged("undone", fmt.Sprintf("The launcher previously undid an upgrade to %s; clear it with `docker exec <container> launcher clear-undone %s` or upgrade to a newer release", version, version))
 	}
 	r := s.Preflight(ctx)
-	if r.Target != nil && r.Target.Version == version {
+	next := r.Next()
+	if next != nil && next.Version != version && r.Target != nil && r.Target.Version == version {
+		return stateChanged("not-offered", skipsMessage(version, next.Version))
+	}
+	if next != nil && next.Version == version {
 		if !r.AllWith(withoutOffsite) {
 			if err := offsiteRefusal(r.Lines, withoutOffsite); err != nil {
 				return err

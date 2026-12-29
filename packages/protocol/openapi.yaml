@@ -8219,8 +8219,9 @@ components:
             - type: string
         preflight:
           description: >
-            The upgrade's pre-flight checklist for the newer release, in
-            order; null when no newer release is known.
+            The upgrade's pre-flight checklist, in order; null when no newer
+            release is known. It is for the release to upgrade to next: the
+            first of `path`, or the newer release when `path` is null.
           oneOf:
             - type: "null"
             - type: array

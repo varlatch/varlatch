@@ -203,7 +203,7 @@ var Reasons = map[Phase][]string{
 		"not-newer",            // the version is not newer than the installed one
 		"prerelease",           // the version is a prerelease
 		"superseded",           // a newer release was published since
-		"not-latest",           // the version is not the latest release
+		"not-latest",           // the version is neither the latest release nor the next one on the way to it
 		"not-rollback-safe",    // not declared rollback-safe for the installed release
 		"ends-rollback-window", // it would end a migration's rollback window
 		"undone",               // the host already undid an upgrade to it, or rolled back from it
