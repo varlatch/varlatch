@@ -33,6 +33,7 @@ const upgradeUsage = `Usage:
   varlatch upgrade --rollback [--yes] [--accept-data-loss] [--config <file>]
   varlatch upgrade --enable-web | --disable-web | --from-request | --recover [--config <file>]
   varlatch upgrade --remote [--from-dir <dir>] [<version>] [--rollback] [--server <url>] [--json]
+  varlatch upgrade --remote --all [--without-offsite-backup [--yes]] [--server <url>]
   varlatch upgrade --remote --without-offsite-backup [--yes] [<version>] [--server <url>] [--json]
                (a Go installation's upgrade, on its host, as root: downloads the release's varlatch, varlatchd and
                 release.json, checks that SHA256SUMS is signed by the release workflow of varlatch/varlatch for that
@@ -49,7 +50,9 @@ const upgradeUsage = `Usage:
                 the host and runs as varlatch upgrade does (--disable-web removes them); --from-request is what they
                 run, and --recover, at boot, finishes or undoes an interrupted upgrade and nothing else. --remote
                 requests an upgrade or fast-path --rollback on a launcher-managed container installation from any
-                signed-in machine, prints the passkey approval link, and waits for the result. When no off-site
+                signed-in machine, prints the passkey approval link, and waits for the result. Without a version it
+                goes to the next release; --all goes on to the newest, one release at a time, each with its own
+                approval, and stops before one that you could not go back from. When no off-site
                 backup destination can be used, --without-offsite-backup upgrades with only the snapshot the
                 launcher keeps on the server, after you type "no off-site copy" (--yes without a prompt).
                 A Compose installation's upgrade is varlatch-ts upgrade)`
@@ -89,7 +92,7 @@ func upgradeCommand(r *Run) (bool, error) {
 func (r *Run) upgrade() error {
 	parsed, err := strictOptions("upgrade", r.Args, OptionSpec{
 		Values:      []string{"--config", "--repo", "--server", "--request-id", "--from-dir"},
-		Booleans:    []string{"--check", "--json", "--yes", "--prerelease", "--accept-not-rollback-safe", "--end-rollback-window", "--rollback", "--accept-data-loss", "--enable-web", "--disable-web", "--from-request", "--recover", "--remote", "--without-offsite-backup"},
+		Booleans:    []string{"--check", "--json", "--yes", "--prerelease", "--accept-not-rollback-safe", "--end-rollback-window", "--rollback", "--accept-data-loss", "--enable-web", "--disable-web", "--from-request", "--recover", "--remote", "--all", "--without-offsite-backup"},
 		Positionals: 1,
 	}, upgradeUsage)
 	if err != nil {
@@ -105,6 +108,10 @@ func (r *Run) upgrade() error {
 	}
 	if !remote && withoutOffsite {
 		return UsageErrorWithUsage("varlatch upgrade: --without-offsite-backup goes with --remote (a host upgrade always backs up off the host)", "\n"+upgradeUsage)
+	}
+	all := parsed.Has("--all")
+	if all && (!remote || parsed.Has("--rollback") || parsed.Has("--json") || hasFromDir || hasReqID || len(parsed.Positionals) > 0) {
+		return UsageErrorWithUsage("varlatch upgrade: --all goes with --remote, and takes no version, --rollback, --from-dir, --request-id or --json", "\n"+upgradeUsage)
 	}
 	if remote {
 		if parsed.Has("--yes") && !withoutOffsite {
@@ -125,7 +132,7 @@ func (r *Run) upgrade() error {
 		if len(parsed.Positionals) > 0 {
 			version = parsed.Positionals[0]
 		}
-		return r.upgradeRemote(remoteUpgradeOptions{
+		opts := remoteUpgradeOptions{
 			Version:   version,
 			Rollback:  parsed.Has("--rollback"),
 			FromDir:   fromDirFlag,
@@ -135,7 +142,11 @@ func (r *Run) upgrade() error {
 
 			WithoutOffsiteBackup: withoutOffsite,
 			Yes:                  parsed.Has("--yes"),
-		})
+		}
+		if all {
+			return r.upgradeRemoteAll(opts)
+		}
+		return r.upgradeRemote(opts)
 	}
 	repo, given := parsed.Value("--repo")
 	if !given {
@@ -266,6 +277,7 @@ func (r *Run) upgrade() error {
 	if upgrade.ReturnsTo(inst.Version) {
 		goingBack += " (varlatch upgrade --rollback)"
 	}
+	next := "" // the next release, when this upgrade skips some
 	lines := []string{
 		"",
 		"  varlatchd " + inst.Version + " -> " + rel.Version + " (schema version " + fmt.Sprint(inst.Schema) + " -> " + fmt.Sprint(rel.Manifest.SchemaVersion) + ")",
@@ -285,6 +297,11 @@ func (r *Run) upgrade() error {
 		lines = append(lines, "  rollback:  NOT safe: "+rel.Version+"'s release.json does not declare it rollback-safe for "+inst.Version+" (it was checked",
 			"             against "+checked+"). "+goingBack+" means restoring the pre-upgrade snapshot,",
 			"             which loses every change made after it. "+notCounted)
+		if path, err := r.upgradePath(ctx, inst.Version, rel.Version); err == nil && len(path) > 1 {
+			next = path[0].Version
+			lines = append(lines, "  next:      "+next+" is the next release. Going one at a time keeps a way back where each release",
+				"             allows it: sudo varlatch upgrade "+next)
+		}
 	} else {
 		lines = append(lines, "  rollback:  NOT safe: once upgraded, the database needs varlatchd of schema "+fmt.Sprint(rel.Manifest.CompatibleFrom)+" or later,",
 			"             which "+inst.Version+" (schema "+fmt.Sprint(inst.Schema)+") is not. "+goingBack+" means",
@@ -315,6 +332,9 @@ func (r *Run) upgrade() error {
 	}
 	if !safe && !parsed.Has("--accept-not-rollback-safe") {
 		if !isTerminal(r.Stdin) || parsed.Has("--yes") {
+			if next != "" {
+				return Fail("varlatch upgrade: "+rel.Version+" skips releases, so it is not rollback-safe for this installation: upgrade to the next one first (sudo varlatch upgrade "+next+"), or pass --accept-not-rollback-safe after reading why above. Nothing was changed.", ExitFailure)
+			}
 			return Fail("varlatch upgrade: "+rel.Version+" is not rollback-safe for this installation: pass --accept-not-rollback-safe after reading why above. Nothing was changed.", ExitFailure)
 		}
 		ok, err := newTerminalPrompter(r).confirm("Upgrade to "+rel.Version+", which is not rollback-safe?", false)

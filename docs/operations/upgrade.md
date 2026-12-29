@@ -676,10 +676,19 @@ verification).
 **From the CLI on any signed-in machine:**
 
 ```sh
-varlatch upgrade --remote                # to the latest release known by the server
+varlatch upgrade --remote                # to the next release
+varlatch upgrade --remote --all          # to the newest, one release at a time
 varlatch upgrade --remote 0.61.0         # to a specific release
 varlatch upgrade --remote --server https://vault.example.com --json
 ```
+
+Each release is checked only against the one before it, so an installation
+that is several releases behind goes through them one at a time. `--all` shows
+the releases first, then asks for a passkey approval for each. It stops when a
+step does not succeed, and before a release that you could not go back from
+without restoring a backup: run that one by its version. It takes no version,
+`--json`, `--from-dir` or `--request-id`, and an assisted run (an AI agent's)
+upgrades one release per command instead.
 
 The CLI prints a one-time passkey approval link (opening it on a phone works),
 files the request once approved, and follows the launcher's phases across the
