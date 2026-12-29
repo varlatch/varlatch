@@ -123,9 +123,9 @@ type RunOptions struct {
 	// admin confirmed without an off-site copy).
 	LocalOnly bool
 	// QueueAdditional: an additional hosted destination's delivery is only
-	// recorded, for varlatchd's follow-up to make. A managed container
-	// upgrade's snapshot runs while Varlatch is stopped, and only the named
-	// destination's copy counts for it.
+	// recorded, for varlatchd's follow-up to make. Only the named
+	// destination's copy counts for a managed container upgrade, whose
+	// backups are bounded in time or made while Varlatch is stopped.
 	QueueAdditional bool
 	// Operation names the operation whose outcome depends on this
 	// archive's hosted copy; the archive is held while it is set.

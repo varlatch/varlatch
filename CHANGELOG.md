@@ -41,6 +41,14 @@ fixes.
   the newest, which it works out itself from the signed releases. Before, it
   refused any release but the newest, so the button never worked on such a host.
 
+### Fixed
+
+- **A container upgrade no longer waits for a second, hosted backup destination.** The
+  backup made before the stop waited for that delivery too, for up to 10 minutes, so
+  a hosted service that was slow or away could end the upgrade. As with the backup
+  during the stop, only your `backup_destination` counts now; the hosted copy is
+  delivered in the background.
+
 ## 0.70.0 (2026-12-29)
 
 An app that signs in with its own tokens can be connected with one approval, and
