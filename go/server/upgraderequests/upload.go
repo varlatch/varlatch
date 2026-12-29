@@ -245,10 +245,6 @@ func (s *Service) UploadContainer(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if err := s.planInTheWay(""); err != nil {
-		_ = RemoveStagingDir(s.DataDir, sid)
-		return State{}, err
-	}
 	cur, _ = s.readContainer()
 	if !cur.Final() {
 		_ = RemoveStagingDir(s.DataDir, sid)

@@ -34,23 +34,28 @@ type ctxFetcher struct {
 }
 
 func (f *ctxFetcher) DownloadFile(urlPath string, maxLength int64, _ time.Duration) ([]byte, error) {
-	var err error
+	data, _, err := f.fetch(urlPath, maxLength)
+	return data, err
+}
+
+// fetch is DownloadFile; lost is whether it failed only because the host was
+// not reached, or did not give its whole answer.
+func (f *ctxFetcher) fetch(urlPath string, maxLength int64) (data []byte, lost bool, err error) {
 	for attempt := 1; ; attempt++ {
 		if cerr := f.ctx.Err(); cerr != nil {
-			return nil, cerr
+			return nil, false, cerr
 		}
-		var data []byte
 		var retry bool
 		data, retry, err = f.download(urlPath, maxLength)
 		if err == nil {
-			return data, nil
+			return data, false, nil
 		}
 		if !retry || attempt == attempts {
-			return nil, err
+			return nil, retry, err
 		}
 		select {
 		case <-f.ctx.Done():
-			return nil, f.ctx.Err()
+			return nil, false, f.ctx.Err()
 		case <-time.After(time.Duration(attempt) * time.Second):
 		}
 	}

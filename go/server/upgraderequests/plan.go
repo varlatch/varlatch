@@ -116,10 +116,8 @@ func (s *Service) readPlan() *PlanState {
 }
 
 func (s *Service) reached(p upgraderequest.Plan) int {
-	if p.Ended != "" {
-		return p.Reached
-	}
-	return max(0, p.At(s.Version))
+	// A step under way when the plan ended can still be done after it.
+	return max(p.Reached, p.At(s.Version))
 }
 
 // planInTheWay refuses to file a request that is not planID's ("" for a
@@ -274,7 +272,9 @@ func (s *Service) CancelPlan(ctx context.Context, req auth.Requester, planID str
 	}
 	st, _ := s.readContainer()
 	s.mu.Unlock()
-	if was && st.Request != nil && !st.Final() && p.Step(func(x upgraderequest.PlanStep) bool { return x.RequestID == st.Request.ID }) >= 0 {
+	// Also when the plan was over: a cancellation tried again after its event
+	// could not be written still has the step to cancel.
+	if st.Request != nil && !st.Final() && p.Step(func(x upgraderequest.PlanStep) bool { return x.RequestID == st.Request.ID }) >= 0 {
 		return s.cancelContainer(ctx, req, st.Request.ID)
 	}
 	out, err := s.Read(ctx)
@@ -559,11 +559,14 @@ func (s *Service) planNext(ctx context.Context) (*upgraderequest.Plan, int, erro
 		if err != nil {
 			return nil, 0, err
 		}
-		if a == nil || a.digest != p.Digest() {
+		if a == nil {
 			if s.Log != nil {
 				s.Log.Warn("an upgrade plan without the record of its approval was removed: nothing was upgraded with it", "plan", p.ID)
 			}
 			return nil, 0, upgraderequest.RemovePlan(s.DataDir)
+		}
+		if a.digest != p.Digest() {
+			return nil, 0, s.endPlan(ctx, *p, upgraderequest.PlanStopped, planChanged, "The plan in the data directory is not the one that was approved", "")
 		}
 		s.planSeen = p.ID
 	}
@@ -604,14 +607,16 @@ func (s *Service) planNext(ctx context.Context) (*upgraderequest.Plan, int, erro
 	return nil, 0, nil
 }
 
-// recordStep records the request of a step that the launcher got although a
-// crash came before its event was committed.
+// recordStep records the request of a step that the launcher got, or can
+// still take, although a crash came before its event was committed. One that
+// is filed again now gets its event then, and one that only last.json names
+// was never made.
 func (s *Service) recordStep(ctx context.Context, p upgraderequest.Plan, st State, m planMove) error {
-	if st.Request == nil || m.do == planFile || st.Request.ID == s.stepSeen {
+	if st.Request == nil || st.Request.ID == s.stepSeen || st.State != "waiting" && st.OperationID == "" {
 		return nil
 	}
 	i := p.Step(func(x upgraderequest.PlanStep) bool { return x.RequestID == st.Request.ID })
-	if i < 0 {
+	if i < 0 || m.do == planFile && m.at == i {
 		return nil
 	}
 	a, err := planEvent(ctx, s.Writer.Store.Reader(), PlanApprovedEvent, p.ID)
@@ -669,6 +674,9 @@ func (s *Service) fileStep(ctx context.Context, p upgraderequest.Plan, at int) e
 	defer cancel()
 	stagingID, class, err := s.stage(staged, ls, step.Version, staging{actor: p.RequestedBy, requestID: step.RequestID, sumsSHA256: step.SumsSHA256})
 	if err != nil {
+		if staged.Err() != nil && ctx.Err() == nil {
+			return stateChanged("unreachable", "The download of "+step.Version+" took too long")
+		}
 		return err
 	}
 	_, err = s.fileContainer(ctx, filing{
@@ -686,7 +694,7 @@ func (s *Service) fileStep(ctx context.Context, p upgraderequest.Plan, at int) e
 				return nil, err
 			}
 			if a == nil || a.digest != p.Digest() {
-				return nil, stateChanged(planChanged, "The record of this plan's approval is gone")
+				return nil, stateChanged(planChanged, "The plan in the data directory is not the one that was approved")
 			}
 			return planAuthority(p, at, a.approvalID), nil
 		},

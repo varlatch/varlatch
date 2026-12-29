@@ -4,6 +4,7 @@ package release_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -65,7 +66,7 @@ func TestOfflineBundleVerifyFromStagedTUFRoot(t *testing.T) {
 
 	// Fetch staged TUF files over loopback HTTP (simulating varlatchd staging).
 	srv := httptest.NewServer(repo.HTTPHandler())
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	stagedFiles, err := release.FetchTUFBundle(context.Background(), srv.Client(), release.StagedTUFFetchOptions{
 		RepositoryURL: srv.URL,
@@ -133,6 +134,55 @@ func TestOfflineBundleVerifyFromStagedTUFRoot(t *testing.T) {
 	}
 }
 
+type failingTransport struct{ err error }
+
+func (f failingTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
+
+// Only a repository that is not reached, or does not give its whole answer,
+// is unreachable: metadata that does not verify is not.
+func TestFetchTUFBundleUnreachable(t *testing.T) {
+	now := time.Now().UTC()
+	sig := releasetest.New()
+	repo := releasetest.NewTUF(sig.TrustedRootJSON(), now)
+	other := releasetest.NewTUF(sig.TrustedRootJSON(), now)
+	srv := httptest.NewServer(repo.HTTPHandler())
+	t.Cleanup(srv.Close)
+	busy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "timestamp.json") {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		repo.HTTPHandler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(busy.Close)
+	denied := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+	t.Cleanup(denied.Close)
+	cause := errors.New("no route")
+	for name, c := range map[string]struct {
+		client      *http.Client
+		url         string
+		root        []byte
+		unreachable bool
+	}{
+		"no route":     {&http.Client{Transport: failingTransport{cause}}, srv.URL, repo.RootV1(), true},
+		"busy":         {srv.Client(), busy.URL, repo.RootV1(), true},
+		"denied":       {srv.Client(), denied.URL, repo.RootV1(), false},
+		"another root": {srv.Client(), srv.URL, other.RootV1(), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := release.FetchTUFBundle(context.Background(), c.client, release.StagedTUFFetchOptions{RepositoryURL: c.url, AnchorRoot: c.root})
+			var ue *release.UnreachableError
+			if err == nil || errors.As(err, &ue) != c.unreachable {
+				t.Fatalf("unreachable is not %v: %v", c.unreachable, err)
+			}
+			if name == "no route" && !errors.Is(err, cause) {
+				t.Errorf("the cause is lost: %v", err)
+			}
+		})
+	}
+}
+
 func TestFetchTUFBundleBoundsAndValidation(t *testing.T) {
 	now := time.Now().UTC()
 	sig := releasetest.New()
@@ -141,7 +191,7 @@ func TestFetchTUFBundleBoundsAndValidation(t *testing.T) {
 	repo.RotateRoot(now)
 
 	srv := httptest.NewServer(repo.HTTPHandler())
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	if _, err := release.FetchTUFBundle(context.Background(), srv.Client(), release.StagedTUFFetchOptions{
 		RepositoryURL: srv.URL,

@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -316,6 +318,24 @@ func TestAPlanStopsWhenSomethingChanged(t *testing.T) {
 		"disabled during the download": {do: func(t *testing.T, w *planWorld) {
 			w.onLine = func() { w.e.exec(`UPDATE identities SET disabled = true WHERE id = ?`, w.me.identityID) }
 		}, how: "stopped", reason: "approver"},
+		"two hours are over during the download": {do: func(t *testing.T, w *planWorld) {
+			w.onLine = func() { w.onLine = nil; w.e.clock.add(2 * time.Hour) }
+		}, how: "expired"},
+		"another plan file, between two looks": {do: func(t *testing.T, w *planWorld) {
+			w.lines[1].Status = upgradecheck.Fail
+			w.pass(t)
+			w.lines[1].Status = upgradecheck.Pass
+			w.e.clock.add(time.Minute)
+			alterPlan(t, w)
+		}, how: "stopped", reason: "changed"},
+		"another plan file, before a start": {do: func(t *testing.T, w *planWorld) {
+			alterPlan(t, w)
+			w.start("0.51.0")
+		}, how: "stopped", reason: "changed"},
+		"the launcher undid the next release before": {do: func(t *testing.T, w *planWorld) {
+			done(t, w, "committed")
+			w.status.Record.Undone = []string{"0.53.0"}
+		}, how: "stopped", reason: "undone", reached: 1},
 		"an off-site destination that can be used": {withoutOffsite: true, do: func(t *testing.T, w *planWorld) {
 			done(t, w, "committed")
 			w.lines = []upgradecheck.Line{w.lines[0], {ID: upgradecheck.LineBackup, Status: upgradecheck.Pass}}
@@ -338,6 +358,112 @@ func TestAPlanStopsWhenSomethingChanged(t *testing.T) {
 			w.ended(t, c.how, c.reason, c.reached)
 		})
 	}
+}
+
+// alterPlan puts another SHA256SUMS in the plan's second step.
+func alterPlan(t *testing.T, w *planWorld) {
+	t.Helper()
+	p, err := upgraderequest.ReadPlan(w.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Steps[1].SumsSHA256 = strings.Repeat("0", 64)
+	if err := upgraderequest.WritePlan(w.data, *p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// deadTUF is Sigstore's TUF repository, not reached.
+type deadTUF struct{}
+
+func (deadTUF) Fetch(ctx context.Context) (map[string][]byte, error) {
+	return release.FetchTUFBundle(ctx, &http.Client{Transport: deadTransport{}}, release.StagedTUFFetchOptions{})
+}
+
+type deadTransport struct{}
+
+func (deadTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("no route")
+}
+
+// Sigstore's metadata not being reached passes, like any other download.
+func TestAPlanWaitsForSigstore(t *testing.T) {
+	w := newPlanWorld(t)
+	w.approvePlan(t, false, "0.52.0", "0.53.0")
+	w.svc.TUFSource = deadTUF{}
+	w.pass(t)
+	if p := w.plan(t); p.Ended != "" || w.take(t) {
+		t.Fatalf("Sigstore not reached: %+v", p)
+	}
+	w.svc.TUFSource = nil
+	w.e.clock.add(time.Minute)
+	w.pass(t)
+	if !w.take(t) {
+		t.Fatal("not filed once Sigstore is reached")
+	}
+}
+
+// writeLast is a crash after last.json named the plan's step at: no event,
+// and request.json only if withRequest.
+func (w *planWorld) writeLast(t *testing.T, at int, withRequest bool) {
+	t.Helper()
+	p := w.plan(t)
+	file := upgraderequest.NewContainerUpgradeRequest(p.Steps[at].RequestID, p.Steps[at].Version, "stg_cut", w.me.identityID, w.e.clock.now())
+	b, _ := json.Marshal(upgraderequests.Last{ID: file.ID, From: w.svc.Version, Version: file.Version, Kind: "upgrade", StagingID: "stg_cut", RequestedBy: w.me.identityID, RequestedAt: file.RequestedAt, ExpiresAt: file.ExpiresAt})
+	if err := os.WriteFile(filepath.Join(w.data, upgraderequest.Dir, "last.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if withRequest {
+		if err := upgraderequest.WriteContainerRequest(w.data, file); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A step's request is on record exactly when it was made: also when the
+// launcher finished it before varlatchd could record it, and not when only
+// last.json names it.
+func TestAPlansRecordAfterACrash(t *testing.T) {
+	w := newPlanWorld(t)
+	w.approvePlan(t, false, "0.52.0", "0.53.0", "0.54.0")
+	w.writeLast(t, 0, true)
+	if !w.take(t) {
+		t.Fatal("not taken")
+	}
+	w.finish("committed")
+	w.start("0.52.0")
+	w.pass(t)
+	if n := w.e.count(`SELECT count(*) FROM audit_events WHERE event_type = ? AND json_extract(metadata, '$.to') = '0.52.0'`, upgraderequests.RequestedEvent); n != 1 {
+		t.Fatalf("%d requests of the step the launcher made", n)
+	}
+
+	w = newPlanWorld(t)
+	w.approvePlan(t, false, "0.52.0", "0.53.0")
+	w.writeLast(t, 0, false)
+	w.e.clock.add(2 * time.Hour)
+	w.start("0.51.0")
+	w.pass(t)
+	w.ended(t, "stopped", "no-answer", 0)
+	if n := w.events(upgraderequests.RequestedEvent); n != 0 {
+		t.Fatalf("%d requests on record, none was made", n)
+	}
+}
+
+// A cancellation whose event could not be written, tried again, still
+// cancels the step.
+func TestCancellingAPlanAgain(t *testing.T) {
+	w := newPlanWorld(t)
+	w.approvePlan(t, false, "0.52.0", "0.53.0")
+	w.pass(t)
+	p := w.plan(t).Plan
+	if err := upgraderequest.WritePlan(w.data, p.End(upgraderequest.PlanCancelled, "", "", 0, w.e.clock.now())); err != nil {
+		t.Fatal(err)
+	}
+	st, err := w.svc.CancelPlan(w.e.ctx, w.req(), planID)
+	if err != nil || st.Cancelled == nil || !*st.Cancelled || st.State != "cancelled" || w.take(t) {
+		t.Fatalf("%+v %v", st, err)
+	}
+	w.ended(t, "cancelled", "", 0)
 }
 
 // A download that fails, or a pre-flight line that does not pass yet, is
@@ -409,7 +535,7 @@ func TestAPlanIsAloneAndCancelled(t *testing.T) {
 	}
 	w.finish("committed")
 	w.start("0.52.0")
-	w.ended(t, "cancelled", "", 0)
+	w.ended(t, "cancelled", "", 1)
 
 	// Cancelled while the step's release is downloaded.
 	w = newPlanWorld(t)
@@ -430,22 +556,44 @@ func TestAPlanIsAloneAndCancelled(t *testing.T) {
 	if st, err := w.svc.RequestWithKind(w.e.ctx, w.req(), upgraderequest.KindUpgrade, "0.52.0", requestID("c"), id); err != nil || st.Plan != nil {
 		t.Fatalf("after the plan: %+v %v", st.Plan, err)
 	}
+
+	// Cancelled during the download by the id of the step's request, which is
+	// not filed yet: the
+	// first step's, and the second's while the last request is the first's.
+	for _, at := range []int{0, 1} {
+		w = newPlanWorld(t)
+		w.approvePlan(t, false, "0.52.0", "0.53.0", "0.54.0")
+		if at == 1 {
+			w.pass(t)
+			w.take(t)
+			w.finish("committed")
+			w.start("0.52.0")
+		}
+		steps := w.plan(t).Steps
+		w.onLine = func() {
+			w.onLine = nil
+			if _, err := w.svc.Cancel(w.e.ctx, w.req(), steps[at+1].RequestID); codeOf(err) != "RESOURCE_NOT_FOUND" {
+				t.Errorf("a step that is not next: %v", err)
+			}
+			st, err := w.svc.Cancel(w.e.ctx, w.req(), steps[at].RequestID)
+			if err != nil || st.Cancelled == nil || !*st.Cancelled || st.Plan.Ended != "cancelled" {
+				t.Errorf("step %d while it downloads: %+v %v", at+1, st, err)
+			}
+		}
+		w.pass(t)
+		w.ended(t, "cancelled", "", at)
+	}
 }
 
 // Only the approved plan is run: a file without the approval's record (a
-// crash before the commit, a restored database), one that says something
-// else, and one that cannot be read are removed.
+// crash before the commit, a restored database) and one that cannot be read
+// are removed. TestAPlanStopsWhenSomethingChanged has one that says
+// something else.
 func TestOnlyTheApprovedPlanRuns(t *testing.T) {
 	path := func(w *planWorld) string { return filepath.Join(w.data, upgraderequest.Dir, upgraderequest.PlanFile) }
 	for name, change := range map[string]func(t *testing.T, w *planWorld, p upgraderequest.Plan){
 		"no approval on record": func(t *testing.T, w *planWorld, p upgraderequest.Plan) {
 			p.ID = "upl_" + strings.Repeat("c", 26)
-			if err := upgraderequest.WritePlan(w.data, p); err != nil {
-				t.Fatal(err)
-			}
-		},
-		"another SHA256SUMS": func(t *testing.T, w *planWorld, p upgraderequest.Plan) {
-			p.Steps[1].SumsSHA256 = strings.Repeat("0", 64)
 			if err := upgraderequest.WritePlan(w.data, p); err != nil {
 				t.Fatal(err)
 			}

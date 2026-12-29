@@ -1043,14 +1043,28 @@ func (s *Service) cancelContainer(ctx context.Context, req auth.Requester, reque
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	last, _ := s.readLast()
-	if last == nil || last.ID != requestID {
+	filed := last != nil && last.ID == requestID
+	p, _ := upgraderequest.ReadPlan(s.DataDir)
+	step := -1
+	if p != nil {
+		step = p.Step(func(st upgraderequest.PlanStep) bool { return st.RequestID == requestID })
+	}
+	// The plan's next step, still downloading: it has an id, and no request.
+	coming := step >= 0 && !filed && step == p.At(s.Version) && (p.Ended == "" || p.Ended == upgraderequest.PlanCancelled)
+	if !filed && !coming {
 		return State{}, domainerr.NotFound("Upgrade request")
 	}
 	// Cancelling a step ends its plan, first, so that no step follows.
-	if p, _ := upgraderequest.ReadPlan(s.DataDir); p != nil && p.Ended == "" && p.Step(func(st upgraderequest.PlanStep) bool { return st.RequestID == requestID }) >= 0 {
+	if step >= 0 && p.Ended == "" {
 		if err := s.endPlan(ctx, *p, upgraderequest.PlanCancelled, "", "", req.IdentityID); err != nil {
 			return State{}, err
 		}
+	}
+	if coming {
+		st, err := s.Read(ctx)
+		yes := true
+		st.Cancelled = &yes
+		return st, err
 	}
 
 	var ls *launcherchan.Status

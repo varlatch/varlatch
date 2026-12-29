@@ -3,6 +3,8 @@
 package upgraderequest
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +23,38 @@ func testPlan(t *testing.T, now time.Time) Plan {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// The file and its digest are read by the releases that follow: the release
+// that a step brings must find the plan its predecessor wrote, and the digest
+// that the approval's event names. A change here ends every plan under way.
+func TestPlanFormatIsStable(t *testing.T) {
+	const file = `{"format":1,"id":"upl_aaaaaaaaaaaaaaaaaaaaaaaaaa","from":"0.51.0","steps":[` +
+		`{"version":"0.52.0","sumsSha256":"abababababababababababababababababababababababababababababababab","requestId":"upr_aaaaaaaaaaaaaaaaaaaaaaaaaa"},` +
+		`{"version":"0.53.0","sumsSha256":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","requestId":"upr_bbbbbbbbbbbbbbbbbbbbbbbbbb"}],` +
+		`"requestedBy":"idn_aaaaaaaaaaaaaaaaaaaaaaaaaa","withoutOffsiteBackup":false,"requestedAt":"2026-12-01T08:00:00.000Z","expiresAt":"2026-12-01T10:00:00.000Z"}`
+	dir := t.TempDir()
+	if err := MakeDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, Dir, PlanFile)
+	if err := os.WriteFile(path, []byte(file+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ReadPlan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(file))
+	if want := hex.EncodeToString(sum[:]); p.Digest() != want {
+		t.Errorf("digest %s, want %s", p.Digest(), want)
+	}
+	if err := WritePlan(dir, *p); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != file+"\n" {
+		t.Errorf("written again: %s", b)
+	}
 }
 
 // A plan reads back as it was written, active and ended, and its digest is
