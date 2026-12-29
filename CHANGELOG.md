@@ -7,6 +7,23 @@ fixes.
 
 ## Unreleased
 
+### Added
+
+- **Go through several releases with one command.** `varlatch upgrade --remote --all`
+  upgrades a container that is several releases behind to the newest one, a
+  release at a time. Each release still has its own passkey approval, backup and
+  check. It stops when a step does not succeed, and before a release that you
+  could not go back from without restoring a backup.
+
+### Changed
+
+- **`varlatch upgrade --remote` without a version goes to the next release.** It asked
+  for the newest one, which is refused when that skips releases. A script that
+  runs it on a server that is several releases behind now gets one release per run.
+- **An upgrade that skips releases names the next one.** Both `varlatch upgrade --remote`
+  and `sudo varlatch upgrade` now say which release to go to first, instead of
+  only that the newest is refused or not safe to go back from.
+
 ## 0.70.0 (2026-12-29)
 
 An app that signs in with its own tokens can be connected with one approval, and

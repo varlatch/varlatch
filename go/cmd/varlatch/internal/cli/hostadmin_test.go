@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/selfupdate"
 	"io"
 	"os"
 	"os/exec"
@@ -78,6 +79,8 @@ func TestMain(m *testing.M) {
 		code, _ := strconv.Atoi(strings.TrimSpace(string(status)))
 		os.Exit(code)
 	}
+	// No test reaches GitHub: one that needs releases sets its own source.
+	selfUpdateSource = func(*Run) selfupdate.Source { return selfupdate.Source{} }
 	os.Exit(m.Run())
 }
 

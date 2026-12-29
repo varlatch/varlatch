@@ -235,7 +235,15 @@ func (r *Run) upgradeRemote(opts remoteUpgradeOptions) error {
 						return r.println("varlatchd " + runningVersion + " is up to date.")
 					}
 				}
-				targetVersion = latest
+				next, path := r.nextRemoteRelease(ctx, rel, runningVersion, latest)
+				targetVersion = next
+				if len(path) > 1 && !opts.JSON {
+					_ = r.println(fmt.Sprintf("%s is %d releases after %s, and releases go one at a time: upgrading to %s next. To go on to %s, run this again after it%s.", latest, len(path), runningVersion, next, latest, r.orAll(opts, path)))
+				}
+				// The rerun after an approval asks for what was approved.
+				if r.Assisted.On {
+					r.argv = append(append([]string(nil), r.argv...), next)
+				}
 			} else if runningVersion != "" && targetVersion == runningVersion {
 				if opts.JSON {
 					return r.printJSON(jsjson.Object{
@@ -286,6 +294,9 @@ func (r *Run) upgradeRemote(opts remoteUpgradeOptions) error {
 				if reason == "outbound-refused" || reason == "unreachable" {
 					return Fail("varlatch upgrade --remote: "+apiErr.Message+". Use `varlatch upgrade --remote --from-dir <dir>` to upload release files offline, or deploy a newer container image.", ExitFailure)
 				}
+			}
+			if kind == upgraderequest.KindUpgrade && !remoteAccepts(rel, targetVersion) {
+				return r.jumpRefusal(ctx, err, rel, runningVersion, targetVersion, opts)
 			}
 			return err
 		}

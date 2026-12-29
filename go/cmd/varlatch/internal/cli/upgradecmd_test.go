@@ -323,6 +323,37 @@ func TestUpgradeBelowTheDatabasesSchema(t *testing.T) {
 	h.serves(t, "0.50.0-rc.4")
 }
 
+// A newest release that skips one names the one to go to first, and is
+// refused without --accept-not-rollback-safe as before.
+func TestUpgradeThatSkipsReleasesOnAHost(t *testing.T) {
+	if testing.Short() || runtime.GOOS != "linux" || os.Geteuid() != 0 {
+		t.Skip("builds varlatchd and runs as root on Linux (go.yml's Go container)")
+	}
+	from := cliBuild(t, "0.50.0-rc.4", "")
+	srv := fakerelease.New()
+	defer srv.Close()
+	defer func(f func(*Run) selfupdate.Source) { selfUpdateSource = f }(selfUpdateSource)
+	selfUpdateSource = func(*Run) selfupdate.Source { return srv.Source() }
+	schema, previous := checkoutSchema(t), "0.50.0-rc.4"
+	for _, v := range []string{"0.50.0-rc.5", "0.50.0-rc.6"} {
+		m, err := release.NewManifest(v, release.Declaration{SchemaVersion: schema, CompatibleFrom: 1, RollbackSafe: true,
+			Previous: &release.Previous{Version: previous, SchemaVersion: schema}, ReversibleTo: &reversible})
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest, _ := m.Bytes()
+		cli, server, name := upgrade.Assets(v, runtime.GOARCH)
+		srv.Publish(v, &fakerelease.Release{Files: map[string][]byte{cli: []byte("#!/bin/sh\n"), server: from, name: manifest}})
+		previous = v
+	}
+	h := newCLIHost(t, from)
+	code, out, errs := runUpgrade(t, MapEnv{"PATH": h.bin}, "--yes", "--config", h.conf)
+	if code != ExitFailure || !strings.Contains(out, "  next:      0.50.0-rc.5 is the next release.") || !strings.Contains(errs, "sudo varlatch upgrade 0.50.0-rc.5") || !strings.Contains(errs, "--accept-not-rollback-safe") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	h.serves(t, "0.50.0-rc.4")
+}
+
 // migrated gives the host's data directory a migration's journal, open
 // and switched at switched, as varlatch migrate leaves it; varlatchd is
 // restarted on it.
