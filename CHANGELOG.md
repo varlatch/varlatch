@@ -7,6 +7,18 @@ fixes.
 
 ## Unreleased
 
+## 0.70.0 (2026-12-29)
+
+An app that signs in with its own tokens can be connected with one approval, and
+somebody can enter a whole login on one page. The database schema does not
+change, and going back to 0.69.0 stays possible.
+
+### Upgrading
+
+- No configuration changes. An app that is in `connect_apps` already may now also
+  ask to be connected with its own tokens. Nothing happens until somebody
+  approves it.
+
 ### Added
 
 - **Connect an app that signs in with its own tokens.** An app with machines of
