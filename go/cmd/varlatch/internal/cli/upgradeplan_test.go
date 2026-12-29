@@ -227,6 +227,18 @@ func TestUpgradeRemotePlanFollowsTheStepAfterACancel(t *testing.T) {
 	if code, out, errs := s.all(t); code != ExitFailure || !strings.Contains(errs, "it was cancelled. Varlatch got to 0.61.0: 1 of 3 steps are done.") {
 		t.Fatalf("%d %q %q", code, out, errs)
 	}
+	unreadable := func(plan map[string]any) (map[string]any, int) {
+		plan["ended"] = "cancelled"
+		return map[string]any{"state": "restarting", "request": nil, "unreadable": []any{"last.json"}}, 0
+	}
+	undone := func(plan map[string]any) (map[string]any, int) {
+		plan["ended"] = "cancelled"
+		return map[string]any{"state": "undone", "reasonDetail": "readyz did not answer", "request": map[string]any{"id": "upr_x", "version": "0.61.0"}}, 0
+	}
+	s = newPlanServer(t, threeReleases, unreadable, undone)
+	if code, out, errs := s.all(t); code != ExitFailure || !strings.Contains(errs, "too late for the step to 0.61.0, which ended undone (readyz did not answer). Nothing was upgraded.") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
 	s = newPlanServer(t, threeReleases, stopping, endedAt(3, "cancelled", "", ""))
 	if code, out, errs := s.all(t); code != ExitOK || !strings.Contains(out, "Upgrade to 0.63.0 complete") {
 		t.Fatalf("%d %q %q", code, out, errs)

@@ -149,7 +149,7 @@ func (r *Run) waitRemotePlan(poller *apiclient.Client, id string, versions []str
 			reached := numField(plan, "reached")
 			ended := strField(plan, "ended")
 			if ended != "" && !planStepRunning(plan, st) {
-				return r.finishRemotePlan(plan, ended, reached, versions)
+				return r.finishRemotePlan(plan, st, ended, reached, versions)
 			}
 			if reached > step && reached < len(versions) {
 				step = reached
@@ -172,7 +172,8 @@ func (r *Run) waitRemotePlan(poller *apiclient.Client, id string, versions []str
 }
 
 // planStepRunning is whether a step of plan is under way: it can go on after
-// the plan ended, when it was too late to cancel it.
+// the plan ended, when it was too late to cancel it. One whose record cannot
+// be read (no request) counts: nothing else runs during a plan.
 func planStepRunning(plan, st any) bool {
 	state := strField(st, "state")
 	if state == "none" || isTerminalUpgradeState(state) {
@@ -181,10 +182,10 @@ func planStepRunning(plan, st any) bool {
 	id := nestedStrField(st, "request", "id")
 	got, _ := jsval.Get(plan, "steps")
 	steps, _ := got.([]any)
-	return id != "" && slices.ContainsFunc(steps, func(s any) bool { return strField(s, "requestId") == id })
+	return id == "" || slices.ContainsFunc(steps, func(s any) bool { return strField(s, "requestId") == id })
 }
 
-func (r *Run) finishRemotePlan(plan any, ended string, reached int, versions []string) error {
+func (r *Run) finishRemotePlan(plan, st any, ended string, reached int, versions []string) error {
 	n := len(versions)
 	if ended == upgraderequest.PlanDone || reached == n {
 		return r.println(fmt.Sprintf("Upgrade to %s complete, in %d steps.", versions[n-1], n))
@@ -196,6 +197,12 @@ func (r *Run) finishRemotePlan(plan any, ended string, reached int, versions []s
 	switch ended {
 	case upgraderequest.PlanCancelled:
 		why = "it was cancelled"
+		if state := strField(st, "state"); state == "undone" || state == "failed" || state == "interrupted" {
+			why += ", too late for the step to " + nestedStrField(st, "request", "version") + ", which ended " + state
+			if detail := strField(st, "reasonDetail"); detail != "" {
+				why += " (" + detail + ")"
+			}
+		}
 	case upgraderequest.PlanExpired:
 		why = "the approval expired before the last step"
 	}
