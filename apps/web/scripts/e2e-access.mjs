@@ -91,11 +91,21 @@ const savedInPlace = (id, rowSelector, text) =>
       { timeout: 10000 },
     ),
   );
+// Advanced holds three pages of its own: who may do what, roles, network rules.
+const openAdvanced = async (part) => {
+  await page.click('[data-testid="access-tab-advanced"]');
+  await page.click(`[data-testid="access-tab-${part}"]`);
+};
 const createMachine = async (name, kind, extra = async () => {}) => {
   await page.click('[data-testid="new-machine"]');
   await page.waitForSelector('[data-testid="machine-name"]', { timeout: 10000 });
   await page.fill('[data-testid="machine-name"]', name);
-  if (kind) await page.selectOption('[data-testid="machine-kind"]', kind);
+  if (kind) {
+    if ((await page.locator(`[data-machine-kind="${kind}"]`).count()) === 0) await page.click('[data-machine-kind="other"]');
+    await page.click(`[data-machine-kind="${kind}"]`);
+  }
+  // What it may read is given in the groups below, not here.
+  if (await page.locator('[data-testid="machine-project"]').count()) await page.selectOption('[data-testid="machine-project"]', "none");
   await extra();
   await page.click('[data-testid="create-machine"]');
 };
@@ -127,14 +137,16 @@ if (kit.group("machines")) {
 
   // 1b. Credential TTL + use budget flow through creation and are echoed once.
   await createMachine("budget-runner", null, async () => {
-    await page.fill('[data-testid="machine-ttl"]', "3600");
+    await page.selectOption('[data-testid="machine-ttl"]', "other");
+    await page.fill('[data-testid="machine-ttl-days"]', "1");
+    await page.click("text=Limit how often its token can be used");
     await page.fill('[data-testid="machine-max-uses"]', "5");
   });
   await page.waitForSelector('[data-testid="one-time-credential-limits"]', { timeout: 10000 });
   const limitsText = await page.textContent('[data-testid="one-time-credential-limits"]');
   check(
     "access.credential-expiry-use-budget-echoed-creation", "credential expiry and use budget echoed at creation",
-    /Expires /.test(limitsText) && /5 requests/.test(limitsText),
+    /Works until \d/.test(limitsText) && /5 requests/.test(limitsText),
     limitsText.trim().slice(0, 80),
   );
   await page.click('[data-testid="dismiss-credential"]');
@@ -143,17 +155,17 @@ if (kit.group("machines")) {
   // 1c. Another credential for an existing machine (identity.credentials.issue):
   // named, shown once, listed, authenticating as the machine, revocable alone.
   const deployerId = await page.getAttribute('[data-identity="ci-deployer"]', "data-identity-id");
-  await page.click('[data-identity="ci-deployer"]');
+  await page.click(`[data-testid="machine-credentials-${deployerId}"]`);
   await page.waitForSelector(`[data-testid="issue-credential-${deployerId}"]`, { timeout: 10000 });
   await page.click(`[data-testid="issue-credential-${deployerId}"]`);
   await page.waitForSelector('[data-testid="issue-credential-name"]', { timeout: 10000 });
   await page.fill('[data-testid="issue-credential-name"]', "nightly backup");
-  await page.fill('[data-testid="issue-credential-ttl"]', "3600");
+  await page.selectOption('[data-testid="issue-credential-ttl"]', "30");
   await page.click('[data-testid="issue-credential-submit"]');
   await page.waitForSelector('[data-testid="issued-credential"]', { timeout: 10000 });
   const issuedToken = (await page.textContent('[data-testid="issued-credential-token"]')).trim();
   check("access.issued-credential-shown-once-new-service", "issued credential shown once, a new service token", /^vlt_svc_/.test(issuedToken) && issuedToken !== machineToken);
-  check("access.issued-credential-expiry-echoed", "issued credential's expiry echoed", /Expires /.test(await page.textContent('[data-testid="issued-credential-limits"]')));
+  check("access.issued-credential-expiry-echoed", "issued credential's expiry echoed", /Works until \d/.test(await page.textContent('[data-testid="issued-credential-limits"]')));
   await page.click('[data-testid="dismiss-issued-credential"]');
   check("access.issued-credential-dismissed-not-re-shown", "issued credential dismissed, not re-shown", (await page.locator('[data-testid="issued-credential"]').count()) === 0);
   const issuedRow = page.locator(`[data-testid="credentials-panel-${deployerId}"] [data-credential]`, { hasText: "nightly backup" });
@@ -171,7 +183,7 @@ if (kit.group("machines")) {
     afterIssuedRevoke.status === 401 && firstStillWorks.status === 403,
     `issued ${afterIssuedRevoke.status}, first ${firstStillWorks.status}`,
   );
-  await page.click('[data-identity="ci-deployer"]');
+  await page.click(`[data-testid="machine-credentials-${deployerId}"]`);
 
   // 2. Default-deny: zero grants means the machine sees nothing.
   const before = await asMachine(machineToken, "/organizations/acme/projects");
@@ -180,14 +192,15 @@ if (kit.group("machines")) {
 
 if (kit.group("grants")) {
   // 3. Preset grant compiles to real access.
-  await page.click('[data-testid="access-tab-grants"]');
+  await openAdvanced("grants");
   await page.waitForSelector('[data-testid="grants-section"]', { timeout: 10000 });
   await page.selectOption('[data-testid="grant-subject"]', { label: "ci-deployer" });
   await page.selectOption('[data-testid="grant-permission"]', "preset:read-config");
+  await page.selectOption('[data-testid="grant-scope"]', "org");
   await page.click('[data-testid="create-grant"]');
   await page.waitForSelector('[data-grant-subject="ci-deployer"]', { timeout: 10000 });
   const grantRow = await page.textContent('[data-grant-subject="ci-deployer"]');
-  check("access.grant-row-reads-sentence-keeps-actions", "grant row reads as a sentence and keeps its actions", grantRow.includes("Read configuration") && grantRow.includes("project.read"));
+  check("access.grant-row-reads-sentence-keeps-actions", "grant row reads as a sentence and keeps its actions", grantRow.includes("See settings, not secrets") && grantRow.includes("project.read"));
   const after = await asMachine(machineToken, "/organizations/acme/projects");
   check("access.machine-can-read-configuration-after-grant", "machine can read configuration after grant", after.ok, `status ${after.status}`);
   const secrets = await fetch(
@@ -290,7 +303,7 @@ if (kit.group("oidc")) {
   // 5b. OIDC federation: bind, list, revoke (Machines tab).
   await page.click('[data-testid="access-tab-machines"]');
   await page.waitForSelector('[data-identity="ci-deployer"]', { timeout: 10000 });
-  await page.click('[data-identity="ci-deployer"]'); // expand: OIDC bindings and credentials
+  await page.click('[data-identity="ci-deployer"] [data-testid^="machine-credentials-"]'); // its details: OIDC bindings and tokens
   await page.waitForSelector('[data-testid="oidc-section"]', { timeout: 10000 });
   await page.click('[data-testid="add-oidc-binding"]');
   await page.fill('[data-testid="oidc-issuer"]', "https://token.actions.githubusercontent.com");
@@ -320,10 +333,11 @@ if (kit.group("roles-groups-teams")) {
   const denyBefore = await asMachine(machineToken, "/organizations/acme/projects");
   check("access.machine-denied-before-role-group-grant", "machine denied before role/group grant", !denyBefore.ok);
 
-  await page.click('[data-testid="access-tab-roles"]');
+  await openAdvanced("roles");
   await page.waitForSelector('[data-testid="roles-section"]', { timeout: 10000 });
   await page.click('[data-testid="new-role"]');
   await page.fill('[data-testid="role-name"]', "reader-role");
+  await page.click('[data-testid="role-actions"] summary');
   await page.click('[data-role-action="organization.read"]');
   await page.click('[data-role-action="project.read"]');
   await page.click('[data-testid="create-role"]');
@@ -342,7 +356,7 @@ if (kit.group("roles-groups-teams")) {
 
   // Grant the group the custom role, org-wide (Grants tab). Reset the scope
   // explicitly — the form may retain state from the earlier grant.
-  await page.click('[data-testid="access-tab-grants"]');
+  await openAdvanced("grants");
   await page.waitForSelector('[data-testid="grants-section"]', { timeout: 10000 });
   await page.selectOption('[data-testid="grant-scope"]', "org");
   await page.selectOption('[data-testid="grant-subject"]', { label: "readers" });
@@ -357,9 +371,10 @@ if (kit.group("roles-groups-teams")) {
 
   // 5c-bis. Role edit (ADR-0029): editing the role re-points the untouched
   // grant on the next authorization decision — no revoke window, no churn.
-  await page.click('[data-testid="access-tab-roles"]');
+  await openAdvanced("roles");
   await page.waitForSelector('[data-role="reader-role"]', { timeout: 10000 });
   await page.locator('[data-role="reader-role"] [data-testid^="open-role-"]').click();
+  if ((await page.locator('[data-testid="role-actions"][open]').count()) === 0) await page.click('[data-testid="role-actions"] summary');
   await page.locator('[data-testid="role-drawer"] [data-edit-action="project.read"]').click(); // toggle off
   await page.locator('[data-testid="role-drawer"] [data-testid^="save-role-"]').click();
   await page.waitForFunction(
@@ -374,6 +389,7 @@ if (kit.group("roles-groups-teams")) {
   const narrowed = await asMachine(machineToken, "/organizations/acme/projects");
   check("access.removing-action-role-narrows-member-immediately", "removing an action from the role narrows the member immediately", !narrowed.ok, `status ${narrowed.status}`);
   await page.locator('[data-role="reader-role"] [data-testid^="open-role-"]').click();
+  if ((await page.locator('[data-testid="role-actions"][open]').count()) === 0) await page.click('[data-testid="role-actions"] summary');
   await page.locator('[data-testid="role-drawer"] [data-edit-action="project.read"]').click(); // toggle back on
   await page.locator('[data-testid="role-drawer"] [data-testid^="save-role-"]').click();
   await page.waitForFunction(
@@ -399,7 +415,7 @@ if (kit.group("roles-groups-teams")) {
   check("access.team-owns-project", "team owns a project", true);
 
   // Restore default-deny for the sections that follow (Grants tab).
-  await page.click('[data-testid="access-tab-grants"]');
+  await openAdvanced("grants");
   await page.waitForSelector('[data-grant-subject="readers"]', { timeout: 10000 });
   await page.locator('[data-grant-subject="readers"] [data-testid^="revoke-grant-"]').click();
   await confirmDialog();
@@ -415,6 +431,7 @@ if (kit.group("roles-groups-teams")) {
   // and atomically swaps the permission — one operation, linked audit events.
   await page.selectOption('[data-testid="grant-subject"]', { label: "ci-deployer" });
   await page.selectOption('[data-testid="grant-permission"]', "preset:read-config");
+  await page.selectOption('[data-testid="grant-scope"]', "org");
   await page.click('[data-testid="create-grant"]');
   await page.waitForSelector('[data-grant-subject="ci-deployer"]', { timeout: 10000 });
   const editGrant = page.locator('[data-grant-subject="ci-deployer"] [data-testid^="edit-grant-"]');
@@ -474,7 +491,7 @@ if (kit.group("roles-groups-teams")) {
   // 5e. Group and team renames happen in place (ADR-0029) — same id, members
   // and owned projects intact. (Roles & teams tab; expansion state was reset
   // by tab switches, so the team is re-expanded before asserting ownership.)
-  await page.click('[data-testid="access-tab-roles"]');
+  await openAdvanced("roles");
   await page.waitForSelector('[data-group="readers"]', { timeout: 10000 });
   await page.locator('[data-group="readers"] button[aria-label="Actions for readers"]').click();
   await page.locator('[data-testid^="rename-group-"]').click();
@@ -498,8 +515,8 @@ if (kit.group("roles-groups-teams")) {
 }
 
 if (kit.group("requirements")) {
-  // 6. Tailnet requirement (Advanced tab), created with the full editor.
-  await page.click('[data-testid="access-tab-advanced"]');
+  // 6. Tailnet requirement (Advanced, Network rules), created with the full editor.
+  await openAdvanced("rules");
   await page.waitForSelector('[data-testid="requirements-section"]', { timeout: 10000 });
   await page.click('[data-testid="add-requirement"]');
   await page.fill('[data-testid="req-tailnet"]', "example.ts.net");
@@ -567,7 +584,7 @@ if (kit.group("requirements")) {
   check("access.device-pinned-requirement-created-through-api", "device-pinned requirement created through the API", pinned.status === 201, `status ${pinned.status}`);
   await page.reload();
   await page.waitForSelector('[data-testid="access-tab-advanced"]', { timeout: 20000 });
-  await page.click('[data-testid="access-tab-advanced"]');
+  await openAdvanced("rules");
   const pinnedRow = `[data-requirement="${pinned.json.id}"]`;
   await page.waitForSelector(`${pinnedRow} [data-target-environment]`, { timeout: 10000 });
   const pinnedText = await page.textContent(pinnedRow);
@@ -680,7 +697,7 @@ if (kit.group("capabilities")) {
 
   await page.reload();
   await page.waitForSelector('[data-testid="access-tab-advanced"]', { timeout: 20000 });
-  await page.click('[data-testid="access-tab-advanced"]');
+  await openAdvanced("rules");
   await page.waitForSelector('[data-testid="capabilities-section"]', { timeout: 20000 });
   await page.selectOption('[data-testid="capability-project"]', "api");
   await page.selectOption('[data-testid="capability-environment"]', "development");

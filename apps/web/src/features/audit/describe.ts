@@ -200,6 +200,8 @@ function doing(action: string | null | undefined): Segment {
   return label ? lower(label) : { kind: "mono", text: action ?? "do this" };
 }
 
+const ROLE_WORDS: Record<string, string> = { admin: "an admin", member: "a member", viewer: "a viewer" };
+
 const lower = (label: string) => label.charAt(0).toLowerCase() + label.slice(1);
 
 /** A protection as the Security page calls it; one this dashboard does not know keeps its name. */
@@ -540,7 +542,42 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
     case "oidc_binding.revoked":
       return { icon: "trash", title: "OIDC sign-in removed", segments: ["removed an OIDC sign-in from ", who(r.identityId, names)] };
 
+    case "membership.role_changed":
+      return {
+        icon: "users",
+        title: "Role changed",
+        segments: ["made ", who(r.identityId, names, "someone"), ` ${ROLE_WORDS[str(m.role) ?? ""] ?? str(m.role) ?? "something else"}`, ...(str(m.previousRole) ? [` (was ${str(m.previousRole)})`] : [])],
+      };
+    case "membership.removed":
+      return str(r.identityId) !== undefined && str(r.identityId) === event.actorIdentityId
+        ? { icon: "user", title: "Left the organization", segments: ["left the organization"] }
+        : { icon: "user", title: "Person removed", segments: ["removed ", who(r.identityId, names, "someone"), " from the organization"] };
+    case "credential.activated":
+      return { icon: "key", title: "Sign-in renewed", segments: ["started using a renewed sign-in"] };
+    case "setup.grant_rejected":
+      return { icon: "alert", title: "Enrollment refused", segments: ["was refused: the invitation or setup link was used, has ended or was never valid"] };
+    case "exposure.revocation_confirmed":
+      return {
+        icon: "check",
+        title: "Old secret confirmed revoked",
+        segments: ["confirmed that the old ", { kind: "mono", text: str(r.itemName) ?? "secret" }, " was revoked at its provider, after ", who(r.identityId, names, "someone"), " had received it"],
+      };
+
     // ---- projects, environments, contracts
+    case "organization.deletion_scheduled":
+      return { icon: "trash", title: "Deletion of the organization scheduled", segments: ["scheduled the deletion of the organization"] };
+    case "organization.deletion_approved":
+      return { icon: "trash", title: "Deletion of the organization approved", segments: ["approved the deletion of the organization"] };
+    case "organization.deletion_cancelled":
+      return { icon: "settings", title: "Deletion of the organization cancelled", segments: ["cancelled the deletion of the organization"] };
+    case "audit_tombstone.reader_removed":
+      return { icon: "user", title: "Reader of the deletion record removed", segments: ["stopped ", who(r.identityId, names, "someone"), " from reading the record kept after the deletion"] };
+    case "outbound.refused":
+      return {
+        icon: "alert",
+        title: "Address refused",
+        segments: ["was refused a connection to ", { kind: "mono", text: str(m.host) ?? "an address" }, " by this server's rules for outgoing connections", ...(typeof m.suppressed === "number" ? [` (and ${m.suppressed} more like it)`] : [])],
+      };
     case "organization.created":
       return { icon: "settings", title: "Organization created", segments: ["created the organization"] };
     case "organization.frozen":
@@ -598,6 +635,8 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
     }
     case "project.created":
       return { icon: "folder", title: "Project created", segments: ["created project ", { kind: "place", text: str(r.projectSlug) ?? names.project(str(r.projectId)) ?? "a project" }] };
+    case "project.deleted":
+      return { icon: "trash", title: "Project deleted", segments: ["deleted project ", { kind: "place", text: str(m.name) ?? str(r.projectSlug) ?? "a project" }] };
     case "project.renamed":
       return { icon: "folder", title: "Project renamed", segments: ["renamed project ", { kind: "place", text: str(r.projectSlug) ?? "a project" }, " to ", { kind: "name", text: str(m.name) ?? "" }] };
     case "environment.created":

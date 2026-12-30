@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { VarlatchApiError } from "@varlatch/sdk";
 import type { Webhook } from "@varlatch/protocol";
 import { useMirrorInvalidation } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
@@ -19,11 +20,14 @@ const URL_PATTERN = /^https?:\/\/.+/;
 const MAX_TYPES = 100;
 const failure = (err: unknown) => approvalOutcomeMessage(err) ?? errorMessage(err);
 
+/** An event's whole name: a filter takes no wildcards. */
+const TYPE_NAME = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$/;
+const named = (other: string) => other.split(/[\s,]+/).filter(Boolean);
+
 /** The types a form asks for: null is every event. */
 export function chosenTypes(all: boolean, groups: readonly string[], other: string): string[] | null {
   if (all) return null;
-  const typed = other.split(/[\s,]+/).filter(Boolean);
-  return [...new Set([...WEBHOOK_GROUPS.filter((g) => groups.includes(g.key)).flatMap((g) => g.types), ...typed])];
+  return [...new Set([...WEBHOOK_GROUPS.filter((g) => groups.includes(g.key)).flatMap((g) => g.types), ...named(other)])];
 }
 
 /** What a webhook is told, in words. */
@@ -129,36 +133,60 @@ export function WebhooksSection({ org, orgId }: { org: string; orgId: string | u
 function WebhookDialog({ org, webhook, onClose, onSaved }: { org: string; webhook: Webhook | null; onClose: () => void; onSaved: () => void }) {
   const { api } = useSession();
   const toast = useToast();
-  const before = groupsOf(webhook?.eventTypes ?? []);
+  // What the form started from: another one after someone else's change.
+  const [base, setBase] = useState(webhook);
+  const before = groupsOf(base?.eventTypes ?? []);
   const [url, setUrl] = useState(webhook?.url ?? "");
   const [all, setAll] = useState(webhook ? webhook.eventTypes === null : false);
   const [groups, setGroups] = useState<string[]>(webhook ? before.groups : ["refused"]);
   const [other, setOther] = useState(before.rest.join(", "));
   const [secret, setSecret] = useState<string | null>(null);
+  const [overtaken, setOvertaken] = useState(false);
   const types = chosenTypes(all, groups, other);
   const tooMany = types !== null && types.length > MAX_TYPES;
-  const ready = URL_PATTERN.test(url.trim()) && (types === null || types.length > 0) && !tooMany;
+  const unnamed = all ? undefined : named(other).find((t) => !TYPE_NAME.test(t));
+  const ready = URL_PATTERN.test(url.trim()) && (types === null || types.length > 0) && !tooMany && unnamed === undefined;
   const save = useMutation({
     mutationFn: async () => {
-      if (webhook) {
-        await api.updateWebhook(org, webhook.id, { expectedVersion: webhook.version, url: url.trim(), eventTypes: types });
+      setOvertaken(false);
+      if (base) {
+        try {
+          await api.updateWebhook(org, base.id, { expectedVersion: base.version, url: url.trim(), eventTypes: types });
+        } catch (err) {
+          if (!(err instanceof VarlatchApiError) || err.code !== "VERSION_CONFLICT") throw err;
+          // Someone else changed it: their version is shown, never written over.
+          const now = (await api.listWebhooks(org)).items.find((w) => w.id === base.id);
+          if (!now) throw new Error("Someone removed this webhook meanwhile.");
+          return { now };
+        }
         return null;
       }
       return (await api.createWebhook(org, { url: url.trim(), ...(types ? { eventTypes: types } : {}) })).secret;
     },
-    onSuccess: (issued) => {
+    onSuccess: (result) => {
       onSaved();
-      if (issued !== null) return setSecret(issued);
+      if (typeof result === "string") return setSecret(result);
+      if (result !== null) {
+        const kept = groupsOf(result.now.eventTypes ?? []);
+        setBase(result.now);
+        setUrl(result.now.url);
+        setAll(result.now.eventTypes === null);
+        setGroups(kept.groups);
+        setOther(kept.rest.join(", "));
+        setOvertaken(true);
+        return;
+      }
       toast.success("Webhook changed");
       onClose();
     },
-    // Someone else may have changed it: the list behind the dialog is read again.
+    // It may have been removed: the list behind the dialog is read again.
     onError: onSaved,
   });
 
   if (secret !== null) {
     return (
       <Dialog
+        key="secret"
         open
         onClose={onClose}
         dismissable={false}
@@ -240,19 +268,29 @@ function WebhookDialog({ org, webhook, onClose, onSaved }: { org: string; webhoo
                 />
               ))}
             </div>
-            <Fold title="Other events" startOpen={before.rest.length > 0}>
-              <Field label="Names of events" hint="Separated by commas. An event's own page in the audit log shows its name.">
+            <Fold title="Other events" startOpen={before.rest.length > 0} open={unnamed !== undefined} data-testid="webhook-other">
+              <Field
+                label="Names of events"
+                hint="Separated by commas. Open an event in the audit log to see its name."
+                error={unnamed !== undefined ? `“${unnamed}” is not the name of an event. Write each one in full, such as secret.validated.` : undefined}
+              >
                 <Input mono className="w-full" placeholder="secret.validated" value={other} onChange={(e) => setOther(e.target.value)} data-testid="webhook-event-types" />
               </Field>
             </Fold>
             {tooMany && <p className="text-[13px] text-deny">That is more than {MAX_TYPES} kinds of events. Choose Everything, or leave some out.</p>}
           </>
         )}
+        {overtaken && (
+          <p className="text-[13px] text-warn" role="alert" data-testid="webhook-overtaken">
+            Someone else changed this webhook meanwhile, so yours was not saved. This is how it is now.
+          </p>
+        )}
         {save.error && (
           <p className="text-[13px] text-deny" role="alert" data-testid="webhook-error">
             {failure(save.error)}
           </p>
         )}
+        <button type="submit" hidden />
       </form>
     </Dialog>
   );

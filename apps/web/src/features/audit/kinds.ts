@@ -30,15 +30,14 @@ const ACCESS_CHANGED = [
   "membership.role_changed",
   "membership.removed",
   "identity.created",
+  "identity.renamed",
   "identity.retired",
   "identity.reactivated",
   "credential.issued",
   "credential.revoked",
-  "requirement.created",
-  "requirement.updated",
-  "requirement.revoked",
-  "security_control.changed",
-  "security_control.reset",
+  "credential.activated",
+  "oidc_binding.created",
+  "oidc_binding.revoked",
 ];
 const INTEGRATIONS = [
   "sync.target_created",
@@ -54,26 +53,63 @@ const INTEGRATIONS = [
   "sync.github_app_key_rotated",
   "sync.github_app_removed",
   "sync.push_result",
+  "sync.move_handover",
+  "sync.move_undone",
+  "sync.import_allowance_created",
+  "sync.import_allowance_revoked",
   "sync.drift_detected",
 ];
 const STRUCTURE = [
   "project.created",
   "project.renamed",
+  "project.deleted",
   "environment.created",
   "environment.deleted",
   "contract.revision_pushed",
   "contract.activated",
+];
+const PROTECTION = [
+  "security_control.changed",
+  "security_control.reset",
+  "requirement.created",
+  "requirement.updated",
+  "requirement.revoked",
+  "organization.frozen",
+  "organization.unfrozen",
   "organization.renamed",
+  "organization.deletion_scheduled",
+  "organization.deletion_approved",
+  "organization.deletion_cancelled",
+  "webhook.created",
+  "webhook.updated",
+  "webhook.revoked",
+  "audit_export.created",
+  "audit_export.changed",
+  "audit_export.credential_replaced",
+  "audit_export.failing",
+  "audit_export.recovered",
+  "audit_export.abandoned",
+  "audit_export.completed",
+  "audit_export.removed",
+];
+
+const REFUSED = [
+  "authorization.denied",
+  "authentication.failed",
+  "capability.denied",
+  "outbound.refused",
+  "sync.github_app_registration_refused",
 ];
 
 /** What a webhook can be told, in groups to tick. */
 export const WEBHOOK_GROUPS: { key: string; label: string; types: string[] }[] = [
-  { key: "refused", label: "Something was refused", types: ["authorization.denied", "authentication.failed", "capability.denied"] },
+  { key: "refused", label: "Something was refused", types: REFUSED },
   { key: "secrets", label: "A secret was shown", types: ["secret.disclosed"] },
   { key: "values", label: "A value was changed", types: VALUES_CHANGED },
   { key: "access", label: "People, machines or access changed", types: ACCESS_CHANGED },
   { key: "integrations", label: "An integration changed or sent something", types: INTEGRATIONS },
   { key: "structure", label: "A project, environment or contract changed", types: STRUCTURE },
+  { key: "protection", label: "A protection, freeze, webhook or the copy of the audit log changed", types: PROTECTION },
 ];
 
 export type AuditKind = "" | "secrets" | "changes" | "refused";
@@ -121,6 +157,8 @@ export const CHANGES = [
   "sync.github_app_key_rotated",
   "sync.github_app_removed",
   "audit_export.*",
+  "audit_tombstone.*",
+  "exposure.*",
 ];
 
 /** Whether an event is of the kind, for a server that cannot filter by it. */

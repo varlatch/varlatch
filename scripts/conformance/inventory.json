@@ -479,7 +479,7 @@
           ]
         },
         "webhooks": {
-          "title": "audit webhooks: register, edit and revoke on the audit page",
+          "title": "webhooks: add, change and remove in Settings",
           "operations": [
             "listWebhooks",
             "createWebhook",
@@ -2116,7 +2116,7 @@
       "suite": "p4",
       "kind": "conformance",
       "group": "audit",
-      "title": "decision filter applies"
+      "title": "the Changes choice shows what changed and nothing else"
     },
     "p4.webhook-signing-secret-shown-once": {
       "suite": "p4",

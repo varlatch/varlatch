@@ -38,13 +38,17 @@ export function AuditPage() {
     kind: params.get("decision") === "deny" ? "refused" : "",
   }));
   const server = useServerFiltering(filters);
+  // An older server filters by everything but the changes: those are left out of the file's filter, never the rest.
+  const withoutKind = { ...filters, kind: "" as const };
+  const serverWithoutKind = useServerFiltering(withoutKind);
+  const exported = server ? filters : serverWithoutKind ? withoutKind : null;
   const [exporting, setExporting] = useState(false);
   const scope = useViewScope();
 
   const exportNdjson = async () => {
     setExporting(true);
     try {
-      const body = await api.exportAuditEventsNdjson(org, server ? serverFilters(filters, {}, rangeStart(filters.range)) : {});
+      const body = await api.exportAuditEventsNdjson(org, exported ? serverFilters(exported, {}, rangeStart(exported.range)) : {});
       // Not written when the view ended meanwhile (the caller's role changed).
       downloadIn(scope, new Blob([body], { type: "application/x-ndjson" }), `varlatch-audit-${org}.ndjson`);
     } catch (err) {
@@ -76,7 +80,9 @@ export function AuditPage() {
                 title={
                   server
                     ? "Downloads everything you filtered on, however far back, as NDJSON. A word you look for is not a filter."
-                    : "Downloads every event as NDJSON. This server does not filter exports."
+                    : exported
+                      ? "Downloads everything you filtered on, however far back, as NDJSON, but not only the changes: this server cannot filter on those."
+                      : "Downloads every event as NDJSON. This server does not filter exports."
                 }
               >
                 Export

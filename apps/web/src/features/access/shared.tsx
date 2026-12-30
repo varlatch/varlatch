@@ -171,7 +171,6 @@ export type AccessView = { identities: boolean; policy: boolean; audit: boolean;
 
 export function useAccessView(org: string | undefined): AccessView {
   const { api } = useSession();
-  const tellsSync = useCapability("organizations.permissions.sync");
   // Reads what the shell and the pages were told; it asks nothing itself.
   const permissions = useQuery({ queryKey: myPermissionsKey(org ?? ""), queryFn: () => api.myOrganizationPermissions(org as string), enabled: false });
   const may = (...actions: OrganizationPermissions["actions"][number][]) =>
@@ -180,8 +179,8 @@ export function useAccessView(org: string | undefined): AccessView {
     identities: may("identity.read", "identity.manage"),
     policy: may("policy.read", "policy.manage"),
     audit: may("audit.read"),
-    // Older servers never name this permission, not even to an admin.
-    integrations: !tellsSync || may("config.sync.manage"),
+    // Older servers do not say.
+    integrations: !permissions.isSuccess || permissions.data.manageIntegrations !== false,
   };
 }
 
