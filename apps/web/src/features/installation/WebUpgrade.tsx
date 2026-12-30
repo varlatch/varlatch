@@ -527,7 +527,7 @@ export function UpgradeProgress({
       </ol>
       {managed && state.launcherPhase === "verified" && !over && state.request?.kind !== "rollback" && !state.request?.withoutOffsiteBackup && (
         <p className="text-[13px] text-muted" data-testid="web-upgrade-backup-time">
-          Varlatch keeps working while it backs up, which can take up to 10 minutes.
+          Varlatch keeps working while it backs up, which can take several minutes, longer for a large database.
         </p>
       )}
       {managed && state.state === "awaiting-approval" && state.request && (

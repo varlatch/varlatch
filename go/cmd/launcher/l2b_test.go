@@ -152,6 +152,10 @@ type fakeEngine struct {
 	offsite         managedbackup.Offsite
 	offsiteErr      error
 	preflightWaived []bool
+	// preflightChecksOnly records its checksOnly argument; fingerprint is what
+	// OffsiteFingerprint reports ("" is an error).
+	preflightChecksOnly []bool
+	fingerprint         string
 
 	mu                sync.Mutex
 	dataOps           []dataOpRequest
@@ -252,9 +256,10 @@ func (e *fakeEngine) CustodyStatus(_ context.Context, rel *RecordedRelease, _ st
 	}, nil
 }
 
-func (e *fakeEngine) PreFlightBackup(_ context.Context, rel *RecordedRelease, _ string, waived bool) error {
+func (e *fakeEngine) PreFlightBackup(_ context.Context, rel *RecordedRelease, _ string, waived, checksOnly bool) error {
 	e.mu.Lock()
 	e.preflightCalls++
+	e.preflightChecksOnly = append(e.preflightChecksOnly, checksOnly)
 	e.preflightWaived = append(e.preflightWaived, waived)
 	fn := e.preflightFn
 	e.mu.Unlock()
@@ -262,6 +267,15 @@ func (e *fakeEngine) PreFlightBackup(_ context.Context, rel *RecordedRelease, _ 
 		return fn(rel)
 	}
 	return nil
+}
+
+func (e *fakeEngine) OffsiteFingerprint() (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.fingerprint == "" {
+		return "", errors.New("no fingerprint")
+	}
+	return e.fingerprint, nil
 }
 
 // ManagedOffsite is offsite ("" is a usable destination) or offsiteErr.
@@ -949,7 +963,7 @@ func TestHealthDeadlinesPerPhaseWithInjectedClock(t *testing.T) {
 		failAt  time.Duration
 		always1 bool
 	}{
-		{PhaseVerified, defaultBackupTimeout + defaultAdminStepTimeout, 15*time.Minute + 1*time.Second, false},
+		{PhaseVerified, earlyBackupTimeout + defaultAdminStepTimeout, 35*time.Minute + 1*time.Second, false},
 		{PhaseStopping, 29 * time.Second, 31 * time.Second, false},
 		{PhaseStopped, 14*time.Minute + 59*time.Second, 15*time.Minute + 1*time.Second, false},
 		{PhaseSwapIntent, 14 * time.Minute, 15*time.Minute + 2*time.Second, false},

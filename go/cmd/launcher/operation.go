@@ -126,6 +126,10 @@ type SnapshotResult struct {
 	ArchiveID string
 	SHA256    string
 	Note      string
+	// DeliveredAt and Destination are set when the off-site copy was read back
+	// byte-equal (delivery).
+	DeliveredAt string
+	Destination string
 }
 
 // Snapshotter is the seam for the trusted offline pre-upgrade snapshot
@@ -151,8 +155,11 @@ type opEngine interface {
 	CustodyStatus(ctx context.Context, rel *RecordedRelease, floor string) (custodyStatusReport, error)
 	// PreFlightBackup runs before stopping Varlatch. waived skips the remote
 	// backup check (the admin confirmed upgrading without an off-site copy)
-	// but not the destination and custody checks.
-	PreFlightBackup(ctx context.Context, rel *RecordedRelease, floor string, waived bool) error
+	// but not the destination and custody checks; checksOnly runs those alone
+	// for an upgrade that needs an off-site copy (recentDelivery).
+	PreFlightBackup(ctx context.Context, rel *RecordedRelease, floor string, waived, checksOnly bool) error
+	// OffsiteFingerprint identifies the off-site destination as configured now.
+	OffsiteFingerprint() (string, error)
 	// ManagedOffsite classifies the off-site destination (go/lib/managedbackup);
 	// an error is a misplaced or unreadable configuration, never waived.
 	ManagedOffsite() (off managedbackup.Offsite, destination string, err error)
@@ -1350,6 +1357,9 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 	}
 
 	// --- Step 6: Pre-flight backup (while varlatchd still serves) ---
+	// earlySkipped is whether a recent delivery stood in for it: the destination
+	// was then not tried before the stop.
+	earlySkipped := false
 	// Runs only for real claimed requests (!DevTrigger). Result is treated as
 	// the server's word only; failures end the upgrade before any downtime.
 	if req.Claimed {
@@ -1369,7 +1379,16 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 			m.log.Warn("upgrading WITHOUT an off-site copy, as the admin confirmed: the local offline snapshot is still taken and checked, and the upgrade is still undone on its own if the new release does not come up",
 				"id", rec.Operation.ID, "from", rec.Operation.From, "to", rec.Operation.To, "offsite", string(off))
 		}
-		if err := m.engine.PreFlightBackup(ctx, rec.Current, rec.Floor, waived); err != nil {
+		// Never for an irreversible upgrade: its acceptance is used up once it
+		// reaches stopping, so a failing destination must be found before.
+		if !waived && rec.Operation.Class != OpClassIrreversible {
+			earlySkipped = m.recentDelivery(rec)
+		}
+		if earlySkipped {
+			m.log.Info("not repeating the backup before the stop: this launcher's last upgrade delivered one off-site and read it back",
+				"id", rec.Operation.ID, "archiveId", rec.LastOperation.SnapshotArchiveID)
+		}
+		if err := m.engine.PreFlightBackup(ctx, rec.Current, rec.Floor, waived, earlySkipped); err != nil {
 			return refuseBeforeStop(err)
 		}
 		if ctx.Err() != nil {
@@ -1521,11 +1540,21 @@ func (m *opMachine) runUpgradeLocked(ctx context.Context, currentChild childHand
 			m.markInterrupted(rec, nil)
 			return nil, rec, errOpInterrupted
 		}
-		child, urec, uerr := m.undoOperation(ctx, rec, nil, "snapshot failed: "+err.Error(), true)
+		// Without the early backup, a destination that fails is only noticed
+		// here. That says nothing about the target, so it is not marked undone.
+		child, urec, uerr := m.undoOperation(ctx, rec, nil, "snapshot failed: "+err.Error(), !earlySkipped)
 		if uerr != nil {
 			return child, urec, uerr
 		}
 		return child, urec, fmt.Errorf("offline snapshot failed: %w", err)
+	}
+	if snap.Destination != "" {
+		// Best effort: without it the next upgrade makes its early backup.
+		if err := writeDelivery(m.paths.RuntimeDir, delivery{
+			OperationID: rec.Operation.ID, SHA256: snap.SHA256, DeliveredAt: snap.DeliveredAt, Destination: snap.Destination,
+		}); err != nil {
+			m.log.Warn("could not note the snapshot's delivery; the next upgrade does not rely on it", "id", rec.Operation.ID, "error", err)
+		}
 	}
 	next = cloneRecord(rec)
 	next.Operation.SnapshotArchiveID = snap.ArchiveID

@@ -256,11 +256,11 @@ func ReadStatusFile(dataDir string) (*Status, error) {
 
 // PreFlightDeadline is how long an operation may stay in phase verified,
 // while varlatchd still serves, before it counts as overrun. The off-site
-// backup and the check of its copy run there and end by themselves after 10
-// minutes; a shorter deadline would report an installation unhealthy, and a
+// backup and the check of its copy run there, paced so that requests stay fast,
+// and end by themselves after 30 minutes; a shorter deadline would report an installation unhealthy, and a
 // proxy that follows the image's HEALTHCHECK would stop sending it requests,
 // only because its backup takes a few minutes.
-const PreFlightDeadline = 15 * time.Minute
+const PreFlightDeadline = 35 * time.Minute
 
 // OverrunAt is whether the operation has overrun its phase at now. Launchers
 // before 0.64.0 gave phase verified 2 minutes; the launcher is the image's,
