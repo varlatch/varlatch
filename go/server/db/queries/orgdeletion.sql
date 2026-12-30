@@ -132,6 +132,9 @@ WHERE organization_id = @organization_id AND revoked_at IS NULL;
 UPDATE platform_connections SET revoked_at = @now, version = version + 1, updated_at = @now
 WHERE organization_id = @organization_id AND revoked_at IS NULL;
 
+-- name: DeleteOrganizationDestinationNames :exec
+DELETE FROM sync_destination_names WHERE organization_id = @organization_id;
+
 -- name: RemoveOrganizationGitHubApps :execrows
 -- The local registration goes, so the App can be imported elsewhere;
 -- GitHub still has it.

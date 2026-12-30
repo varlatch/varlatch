@@ -236,7 +236,29 @@ func read(t *testing.T, path string) (paritytest.Fixture, extra) {
 		t.Fatalf("%s: %d requests, %d exchanges, %d credentials: the fixture is incomplete", path, len(f.Requests), len(x.Exchanges), len(x.Credentials))
 	}
 	gateDenialOnPostgres(t, &f)
+	namedCoolifyTarget(t, &f)
 	return f, x
+}
+
+// namedCoolifyTarget is what varlatchd adds to the recorded answers: the
+// fixture's access check of the Coolify Target's application reads its
+// name, "Web", which the Target carries from then on. No other answer
+// changes, and no request is added.
+func namedCoolifyTarget(t *testing.T, f *paritytest.Fixture) {
+	t.Helper()
+	for i := range f.Requests {
+		r := &f.Requests[i]
+		if r.Name != "get the Coolify Connection" {
+			continue
+		}
+		body, ok := strings.CutSuffix(r.Expect.Body, `}]}`)
+		if !ok || strings.Contains(body, "destinationName") {
+			t.Fatalf("%s: not the recorded answer: %s", r.Name, r.Expect.Body)
+		}
+		r.Expect.Body = body + `,"destinationName":"Web"}]}`
+		return
+	}
+	t.Fatal("no request: get the Coolify Connection")
 }
 
 // fillPath is go-connections-fixture.test.ts's: acme's id and the named

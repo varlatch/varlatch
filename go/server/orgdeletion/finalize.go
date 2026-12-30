@@ -275,6 +275,9 @@ func (s *Service) finalizeIn(ctx context.Context, tx *storage.Tx, deletionID, or
 	if o.TargetsRevoked, err = q.RevokeOrganizationSyncTargets(ctx, query.RevokeOrganizationSyncTargetsParams{Now: now, OrganizationID: organizationID}); err != nil {
 		return nil, err
 	}
+	if err := q.DeleteOrganizationDestinationNames(ctx, organizationID); err != nil {
+		return nil, err
+	}
 	if o.ConnectionsRevoked, err = q.RevokeOrganizationConnections(ctx, query.RevokeOrganizationConnectionsParams{Now: now, OrganizationID: organizationID}); err != nil {
 		return nil, err
 	}

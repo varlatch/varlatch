@@ -327,7 +327,7 @@ them, use them, or manage the environment's integrations, and whether a
 Tailnet requirement conditions that. The approval covers that list, and
 says that the move leaves an integration that keeps pushing the
 environment's values to the application, writing over its variables,
-until someone removes it.
+until someone stops it.
 
 A member who holds `config.sync.import` on the project then plans the
 move with only the allowance's id
@@ -531,7 +531,8 @@ the one you picked or typed, and the first push confirms it.
 
 A check only reads. It sends the credential to the platform and nothing
 else; a stored credential goes only to its connection's own address. It
-reads nothing from the environment and stores nothing. An answer counts
+reads nothing from the environment, and stores nothing but
+[an application's or service's name](#names-from-coolify). An answer counts
 only when it has the platform's own shape, so a sign-in page in front of
 an instance, which answers too, does not pass.
 
@@ -558,3 +559,16 @@ Listing destinations reads in the same way, with the same credential:
 A listing appears in the audit log as **Destinations listed**, with how
 many it found and never their names. Through the API, it is
 `POST /v1/organizations/{org}/platform-connections/destinations`.
+
+### Names from Coolify
+
+Coolify identifies an application or a service by a UUID. When a check, a
+listing, or the plan of a move reads its name through one of the
+organization's connections, Varlatch keeps that name for the organization
+and gives it beside the UUID: `destinationName` on an integration,
+`applicationName` on a move and an import allowance. An approval to move an
+app in, or to create or repoint an integration, shows both. No request is made only for a name, so one changed in
+Coolify shows after the next of those reads. The name is for reading only:
+the UUID decides where values go and what an approval covers. Characters
+that cannot be seen are left out of it. Names are kept until the
+organization is deleted, also after a connection is revoked.

@@ -130,16 +130,15 @@ const (
 
 // where is a place as the approver reads it: the platform, the base
 // identity, and the destination on it (none for a Convex deployment, which
-// the base identity already is).
-func where(platform, baseIdentity, key string) string {
-	out := security.Quoted(platform) + " at " + security.Quoted(baseIdentity)
-	if key != "" {
-		out += ", " + security.Quoted(key)
+// the base identity already is), after the name it is known by, if any.
+func (p place) where(ctx context.Context, db query.DBTX, organizationID string) (string, error) {
+	out := security.Quoted(p.conn.Platform) + " at " + security.Quoted(p.conn.BaseIdentity)
+	if p.dest.Key == "" {
+		return out, nil
 	}
-	return out
+	name, err := destinationName(ctx, db, organizationID, p.canonical)
+	return out + ", " + namedDestination(name, security.Quoted(p.dest.Key)), err
 }
-
-func (p place) where() string { return where(p.conn.Platform, p.conn.BaseIdentity, p.dest.Key) }
 
 func rowLabel(c query.AnyConnectionRow) string {
 	return security.LabelWithID("connection", c.Name, c.ID)
@@ -214,15 +213,19 @@ func createTargetBinding(ctx context.Context, db query.DBTX, scope write.Scope, 
 		return nil, err
 	}
 	org, environmentID := scope.OrganizationID, scope.EnvironmentIDs[0]
+	there, err := to.where(ctx, db, org)
+	if err != nil {
+		return nil, err
+	}
 	return &auth.Binding{
 		Operation: createTargetOperation, OrganizationID: &org,
 		Target: map[string]string{"environmentId": environmentID},
 		Body:   targetBody(scope.ProjectID, environmentID, to, in.Mapping, in.RemoveOrphans, in.Redeploy),
 		Query:  map[string]string{},
 		Summary: auth.ApprovalSummary{
-			Title: "Push the values of " + source + " to " + to.where() + ", through " + rowLabel(to.conn) + ", now and after every change",
+			Title: "Push the values of " + source + " to " + there + ", through " + rowLabel(to.conn) + ", now and after every change",
 			Changes: append([]auth.ApprovalChange{
-				added("destination", to.where()), added("connection", rowLabel(to.conn)), added("mapping", pushes(in.Mapping)),
+				added("destination", there), added("connection", rowLabel(to.conn)), added("mapping", pushes(in.Mapping)),
 				added("removeOrphans", yesNo(in.RemoveOrphans)), added("redeploy", yesNo(in.Redeploy)),
 			}, optionChanges(to)...),
 		},
@@ -243,15 +246,21 @@ func repointTargetBinding(ctx context.Context, db query.DBTX, scope write.Scope,
 	from := "a stored destination this server cannot read"
 	if raw, err := StoredDestination(to.current.Destination); err == nil {
 		if was, err := placeOf(old, raw); err == nil {
-			from = was.where()
+			if from, err = was.where(ctx, db, scope.OrganizationID); err != nil {
+				return nil, err
+			}
 		}
+	}
+	there, err := to.where(ctx, db, scope.OrganizationID)
+	if err != nil {
+		return nil, err
 	}
 	change := func(field, from, to string) auth.ApprovalChange {
 		return auth.ApprovalChange{Field: field, From: &from, To: &to}
 	}
 	changes := []auth.ApprovalChange{}
 	if to.changed {
-		changes = append(changes, change("destination", from, to.where()))
+		changes = append(changes, change("destination", from, there))
 	}
 	if to.repointed {
 		changes = append(changes, change("connection", rowLabel(old), rowLabel(to.conn)))
@@ -269,9 +278,9 @@ func repointTargetBinding(ctx context.Context, db query.DBTX, scope write.Scope,
 		changes = append(changes, change("redeploy", yesNo(to.current.Redeploy), yesNo(to.redeploy)))
 	}
 	org, version := scope.OrganizationID, to.current.Version
-	title := "Push the values of " + source + " to " + to.where() + " instead of " + from
+	title := "Push the values of " + source + " to " + there + " instead of " + from
 	if !to.changed {
-		title = "Push the values of " + source + " to " + to.where() + " through " + rowLabel(to.conn) + " instead of " + rowLabel(old)
+		title = "Push the values of " + source + " to " + there + " through " + rowLabel(to.conn) + " instead of " + rowLabel(old)
 	}
 	return &auth.Binding{
 		Operation: repointTargetOperation, OrganizationID: &org,
