@@ -34,8 +34,7 @@ func TestRunLocalReachesNoHostedDestination(t *testing.T) {
 	}
 }
 
-// QueueAdditional (a managed container upgrade's snapshot, taken while
-// Varlatch is stopped): the bucket gets its copy, the additional hosted
+// QueueAdditional (both backups of a managed container upgrade): the bucket gets its copy, the additional hosted
 // destination is asked nothing, and the follow-up delivers it later.
 func TestQueueAdditionalLeavesTheHostedDeliveryToTheFollowUp(t *testing.T) {
 	h := newHostedFixture(t, true)
@@ -63,5 +62,38 @@ func TestQueueAdditionalLeavesTheHostedDeliveryToTheFollowUp(t *testing.T) {
 	h.followUpUntil(s, 100, func() bool { return h.record(t, res.ArchiveID).State == hosted.StateDelivered })
 	if p := h.record(t, res.ArchiveID); p.State != hosted.StateDelivered {
 		t.Fatalf("after the follow-up: %+v", p)
+	}
+}
+
+// A queued archive whose destination needs pairing again is still hashed by
+// the follow-up, which asks the service nothing: unhashed, it could never be
+// evicted.
+func TestQueuedArchiveIsHashedWhilePairAgain(t *testing.T) {
+	h := newHostedFixture(t, true)
+	s := h.service(nil)
+	p := &hosted.Progress{ArchiveID: "0b8f3c52-6a0e-4d7e-9a55-3f1f7d1c2a10", Endpoint: h.entry.Origin(), InstallationRef: h.entry.InstallationRef,
+		CreatedAt: "2026-12-30T00:00:00.000Z", State: hosted.StateQueued, Priority: hosted.Operator}
+	archive := s.archivePath(p.ArchiveID)
+	if err := os.MkdirAll(filepath.Dir(archive), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archive, []byte("an archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.writeState(h.entry.IdentityKey(), destState{PairAgain: string(hosted.CredentialRevoked)})
+	if s.readState(h.entry.IdentityKey()).PairAgain == "" {
+		t.Fatal("the destination does not need pairing again")
+	}
+	if err := s.save(p); err != nil {
+		t.Fatal(err)
+	}
+	h.followUpUntil(s, 5, func() bool { return h.record(t, p.ArchiveID).Hashed() })
+	if got := h.record(t, p.ArchiveID); !got.Hashed() || got.Protected() || got.State != hosted.StateQueued {
+		t.Fatalf("%+v", got)
+	}
+	h.cloud.mu.Lock()
+	defer h.cloud.mu.Unlock()
+	if len(h.cloud.calls) != 0 {
+		t.Fatalf("the hosted service was asked: %v", h.cloud.calls)
 	}
 }

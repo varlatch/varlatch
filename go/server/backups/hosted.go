@@ -123,9 +123,9 @@ type RunOptions struct {
 	// admin confirmed without an off-site copy).
 	LocalOnly bool
 	// QueueAdditional: an additional hosted destination's delivery is only
-	// recorded, for varlatchd's follow-up to make. A managed container
-	// upgrade's snapshot runs while Varlatch is stopped, and only the named
-	// destination's copy counts for it.
+	// recorded, for varlatchd's follow-up to make. Only the named
+	// destination's copy counts for a run a managed container verifies
+	// (--verify-remote), as its upgrade does before and during the stop.
 	QueueAdditional bool
 	// Operation names the operation whose outcome depends on this
 	// archive's hosted copy; the archive is held while it is set.
@@ -878,6 +878,11 @@ func (s *Service) stepWith(ctx context.Context, key string, p *hosted.Progress, 
 	}
 	st := s.readState(key)
 	if st.PairAgain != "" {
+		if p.Underway() && !p.Hashed() {
+			// Hashing asks the service nothing, and an archive that is not
+			// hashed may never be evicted (Progress.Protected).
+			return s.hash(ctx, p)
+		}
 		return done
 	}
 	s.creditWait(p)
@@ -1642,7 +1647,7 @@ func (s *Service) deliverRun(ctx context.Context, archiveID, createdAt, archive 
 		// On disk: an unhashed record is hashed by the follow-up (step).
 		res.Recorded = true
 		if o.QueueAdditional && !t.named {
-			res.Error = "queued: varlatchd's follow-up delivers it once varlatchd runs"
+			res.Error = "queued: varlatchd delivers it in the background while it runs"
 			add()
 			continue
 		}
