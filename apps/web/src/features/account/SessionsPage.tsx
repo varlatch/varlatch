@@ -308,9 +308,9 @@ function CredentialRow({
   // window, so turning it off and revoking it stay on offer until then.
   const chainOpen = chainCanRenew(c, now);
   return (
-    <li data-credential={c.id} className={cn("flex items-center gap-3 border-b border-bd px-5 py-3 last:border-b-0", nested && "pl-14", ended && "opacity-60")}>
+    <li data-credential={c.id} className={cn("flex flex-wrap items-center gap-3 border-b border-bd px-5 py-3 last:border-b-0", nested && "pl-14", ended && "opacity-60")}>
       {!nested && <CredentialIcon kind={c.kind} />}
-      <span className="min-w-0 flex-1">
+      <span className="min-w-[min(100%,14rem)] flex-1">
         <span className="flex flex-wrap items-center gap-2">
           <span className={cn("font-medium", revoked && "line-through")}>{c.current ? `This browser${(c as { client?: string | null }).client ? ` · ${(c as { client?: string | null }).client}` : ""}` : label(c)}</span>
           {c.current && <Badge tone="accent">this session</Badge>}

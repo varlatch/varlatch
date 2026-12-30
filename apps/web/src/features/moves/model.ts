@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { ImportAllowance, SyncMove, SyncMoveRow, SyncMoveUndo, SyncMoveUndoItem, Tier } from "@varlatch/protocol";
 import { VarlatchApiError } from "@varlatch/sdk";
+import { isRateLimited } from "../../lib/apiError";
 
 /**
  * Moving an existing Coolify application in: words for what the server's
@@ -186,7 +187,11 @@ export function adminPlanNeeds(tier: Tier | undefined): string {
   return `Planning a move needs config.sync.manage on the whole organization, project.manage on this project, and config.value.write, secret.reveal and config.value.read on ${where} in this project (through grants on the organization, the project, or that tier). The new environment does not exist yet, so only the server can check the tier.`;
 }
 
+/** The server's request limit (429, whatever its code): answered before the request is handled. */
+const ASKED_TO_WAIT = "The server asked to wait before trying again.";
+
 export function planFailure(err: unknown, ctx: PlanContext = {}): PlanFailure {
+  if (isRateLimited(err)) return { title: "Too many requests", body: `${ASKED_TO_WAIT} Nothing was staged.` };
   if (!(err instanceof VarlatchApiError)) {
     return { title: "The move could not be planned", body: err instanceof Error ? err.message : String(err) };
   }
@@ -236,7 +241,7 @@ export function planFailure(err: unknown, ctx: PlanContext = {}): PlanFailure {
       const widened = typeof d.widened === "number" ? d.widened : null;
       return {
         title: "More people could reach these values than the admin approved",
-        body: `Since the allowance was approved, access to this project changed${widened ? ` (${widened} more ${widened === 1 ? "identity" : "identities"}, or wider access for some)` : ""}: more people or machines could reveal, use or sync the moved Secrets than the admin agreed to. No plan was staged. Ask an admin for a new allowance, so they approve who can reach them now.`,
+        body: `Since the allowance was approved, access to this project changed${widened ? ` (${widened} more ${widened === 1 ? "identity" : "identities"}, or wider access for some)` : ""}: more people or machines could see, use or sync the moved Secrets than the admin agreed to. No plan was staged. Ask an admin for a new allowance, so they approve who can reach them now.`,
         needsAdmin: true,
       };
     }
@@ -294,10 +299,10 @@ export function openCount(items: ImportAllowance[], now: number): number {
   return items.filter((a) => allowanceState(a, now) === "open").length;
 }
 
-/** "3 could reveal, 5 could use, 2 could manage its integration". */
+/** "3 could see them, 5 could use, 2 could manage its integration". */
 export function audienceSummary(audience: ImportAllowance["audience"]): string {
   const parts = [
-    `${audience.reveal} could reveal`,
+    `${audience.reveal} could see them`,
     `${audience.use} could use`,
     `${audience.sync} could manage its integration`,
   ];
@@ -402,7 +407,6 @@ const PRE_WRITE_REFUSALS = new Set([
   "CONSUMED",
   "EXPIRED",
   "RESOURCE_NOT_FOUND",
-  "RATE_LIMITED",
 ]);
 
 /**
@@ -428,6 +432,7 @@ export function handoverFailure(err: unknown, approval: string | null, member = 
 function handoverFailureWords(err: unknown, approval: string | null, member: boolean): MoveOutcome {
   if (approval) return { kind: "refused", title: "Nothing changed", body: `${approval} The move is still planned; you can hand it over again.` };
   const again = "Nothing was created, nothing was sent to Coolify, and the move is still planned: you can try again.";
+  if (isRateLimited(err)) return { kind: "refused", title: "Too many requests", body: `${ASKED_TO_WAIT} ${again}` };
   if (!documented(err, PRE_WRITE_REFUSALS) && !documented(err, CHANGED_CODES)) return HANDOVER_UNCONFIRMED;
   const d = err.details ?? {};
   const reason = typeof d.reason === "string" ? d.reason : undefined;
@@ -446,8 +451,6 @@ function handoverFailureWords(err: unknown, approval: string | null, member: boo
       return { kind: "refused", title: "You cannot hand this move over", body: `${err.message.replace(/\.$/, "")}. ${again}` };
     case "ORGANIZATION_FROZEN":
       return { kind: "refused", title: "The organization is frozen", body: `Moves wait until the freeze is lifted. ${again}` };
-    case "RATE_LIMITED":
-      return { kind: "refused", title: "Too many requests", body: `The server asked to wait before trying again. ${again}` };
     case "VALIDATION_FAILED":
       if (reason === "platform-read-failed" || reason === "unsupported-version") {
         const read = planFailure(err, { member });
@@ -506,6 +509,7 @@ const HOLDS_TEXT: Record<string, string> = {
 
 /** A refused Undo, removal or discard, in words. Unknown errors keep the server's message, which never holds a value. */
 export function moveActionFailure(err: unknown, action: "undo" | "remove" | "discard"): string {
+  if (isRateLimited(err)) return `${ASKED_TO_WAIT} Nothing changed.`;
   if (!(err instanceof VarlatchApiError)) return err instanceof Error ? err.message : String(err);
   const d = err.details ?? {};
   const reason = typeof d.reason === "string" ? d.reason : undefined;
@@ -555,7 +559,7 @@ const UNDO_REFUSALS = new Set(["STATE_CHANGED", "PERMISSION_DENIED", "RESOURCE_N
  * except a rate limit, which comes before the request is handled.
  */
 export function undoFailure(err: unknown): MoveOutcome {
-  if (err instanceof VarlatchApiError && err.status === 429) {
+  if (isRateLimited(err)) {
     // Nothing ran, but the move is read again as after any other failure: it may have changed meanwhile.
     return {
       kind: "refused",

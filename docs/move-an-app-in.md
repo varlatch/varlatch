@@ -178,14 +178,14 @@ hand over**, the plan's page shows:
 - **Who could reach the moved Secrets**. For a member's move, this is the
   audience the admin approved with the allowance. For an admin's move,
   the approval lists them, by name and access mode, as the project's
-  grants stand when you hand the move over: who could reveal them, who
+  grants stand when you hand the move over: who could see them, who
   could use them in runs or through a broker, and who could manage their
   integration;
 - **What the integration may do afterwards** ([below](#after-the-handover)).
 
 Press **Approve and hand over**. The approval names the Secrets moved in,
 the integration the move leaves pushing to the application, and who could
-reveal, use or manage them. You see it before your passkey is asked for,
+see, use or manage them. You see it before your passkey is asked for,
 and can still cancel. It also covers the organization's security control
 modes, which it does not show.
 
@@ -397,7 +397,7 @@ create**. Only an organization admin can create one, whatever another
 member's grants, with what an admin's move needs on that tier, from a
 dashboard session, approved with a passkey every time.
 
-The approval lists who could reveal the moved Secrets, who could use
+The approval lists who could see the moved Secrets, who could use
 them in runs or through a broker, and who could manage the integration
 the move leaves pushing to the application, as the project's grants
 stand then. The allowance keeps that list. When the member plans or hands

@@ -58,7 +58,9 @@ export function Dialog({
       const target =
         panel.querySelector<HTMLElement>("[data-autofocus]") ??
         panel.querySelector<HTMLElement>("input:not([type=hidden]), textarea, select") ??
-        panel.querySelector<HTMLElement>("[data-dialog-footer] button:last-child") ??
+        // The main action, unless it destroys something: Enter alone must not confirm that.
+        panel.querySelector<HTMLElement>("[data-dialog-footer] button:last-child:not([data-danger])") ??
+        panel.querySelector<HTMLElement>("[data-dialog-footer] button:not([data-danger])") ??
         panel;
       target.focus();
     }, 0);

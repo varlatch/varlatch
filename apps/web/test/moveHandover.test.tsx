@@ -500,7 +500,7 @@ describe("reviewing a planned move", () => {
     fake.api.getMove = vi.fn(async () => MEMBER_MOVE);
     fake.api.listProjectImportAllowances = vi.fn(async () => ({ items: [allowance(identities)], nextCursor: null }));
     await openMove();
-    expect(text(one("move-review-audience"))).toMatch(/2 could reveal, 3 could use, 1 could manage its integration/);
+    expect(text(one("move-review-audience"))).toMatch(/2 could see them, 3 could use, 1 could manage its integration/);
     expect(all("move-review-identities")).toHaveLength(1);
 
     fake.api.myProjectPermissions = vi.fn(async () => perms("member", MEMBER_ACTIONS));
@@ -508,7 +508,7 @@ describe("reviewing a planned move", () => {
       throw apiError(403, "PERMISSION_DENIED");
     });
     await openMove();
-    expect(text(one("move-review-audience"))).toMatch(/2 could reveal/);
+    expect(text(one("move-review-audience"))).toMatch(/2 could see them/);
     expect(all("move-review-identities")).toEqual([]);
     expect(all("move-handover")).toHaveLength(1);
   });
@@ -543,7 +543,7 @@ describe("access withdrawn while a move's page is open", () => {
     expect(fake.api.listProjectImportAllowances).toHaveBeenCalled();
     const cached = client.getQueryData<{ items: ImportAllowance[] }>(moveKeys.projectAllowances("acme", "api"));
     expect(cached?.items[0]?.audience.identities).toBeUndefined();
-    expect(text(one("move-review-audience"))).toMatch(/2 could reveal/);
+    expect(text(one("move-review-audience"))).toMatch(/2 could see them/);
     expect(all("move-handover")).toHaveLength(1);
   });
 

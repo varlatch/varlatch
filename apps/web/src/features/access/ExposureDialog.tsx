@@ -26,7 +26,7 @@ import type { Names } from "./model";
 type Received = ExposureReport["received"][number];
 
 const WAY_WORDS: Record<string, string> = {
-  revealed: "revealed",
+  revealed: "viewed",
   delivered: "delivered to a process",
   export: "read for export",
   written: "written by them",

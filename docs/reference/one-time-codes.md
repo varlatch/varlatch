@@ -134,9 +134,9 @@ twice; writing the seed again clears that.
 | Audit log, events, webhooks, logs, errors | neither the seed nor a code |
 | Backups | in the archive, encrypted as every value is |
 
-## Revealing a seed
+## Showing a seed
 
-Whoever may reveal Secrets in the environment (`secret.reveal`) may reveal a
+Whoever may see Secrets in the environment (`secret.reveal`) may see a
 seed, for example to enroll a phone as well:
 
 ```http
@@ -144,7 +144,7 @@ POST …/environments/production/disclosures
 { "items": ["PORTAL_OTP"], "totpSeeds": true }
 ```
 
-In the dashboard that is **Reveal seed** on the item. It is recorded as
+In the dashboard that is **Show seed** on the item. It is recorded as
 `secret.disclosed`, with `totpSeeds` in its metadata. Without `totpSeeds` a
 seed is withheld, so a client that asks for every Secret by name never
 receives one. It is refused together with a purpose (a scan, an export) or

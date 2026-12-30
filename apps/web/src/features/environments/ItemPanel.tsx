@@ -29,6 +29,7 @@ import { OAuthPanel } from "../oauth/OAuthPanel";
 import { connectionLabel } from "../oauth/model";
 import { EntryLinksPanel } from "../entry/EntryLinksPanel";
 import { itemLedgerEntry, syncTargetItemStatus, targetLabel, targetPlatform } from "../sync/syncStatus";
+import { itemEventLabel, unnamedActor } from "./itemHistory";
 
 export type PanelActions = {
   reveal: () => void;
@@ -180,7 +181,7 @@ export function ItemPanelBody({
             >
               <span className="flex items-center gap-1.5">
                 {disclosed ? <EyeOff size={14} /> : <Eye size={14} />}
-                {disclosed ? "Hide" : server.totp ? "Reveal seed" : "Reveal"}
+                {disclosed ? "Hide" : server.totp ? "Show seed" : "Show"}
               </span>
               {!disclosed && <span className="text-[10.5px] font-normal text-muted">audited</span>}
             </Button>
@@ -193,7 +194,7 @@ export function ItemPanelBody({
                 Copy
               </CopyButton>
             ) : canReveal && sensitive && !tailnetOnly ? (
-              <Button className="h-auto min-h-10" disabled title="Reveal first to copy a secret">
+              <Button className="h-auto min-h-10" disabled title="Show it first to copy it">
                 Copy
               </Button>
             ) : null;
@@ -435,21 +436,6 @@ function SyncedTo({
   );
 }
 
-const EVENT_LABEL: Record<string, string> = {
-  "value.written": "set the value",
-  "value.deleted": "deleted the value",
-  "value.rotation_started": "started a rotation",
-  "value.rotation_completed": "finished the rotation",
-  "secret.disclosed": "revealed it",
-  "value.disclosed": "read it",
-  "secret.validated": "validated it",
-  "value.validated": "validated it",
-  "sync.push_attempted": "pushed it to an integration",
-  "sync.drift_detected": "found it differed from what Varlatch last wrote to an integration",
-  "capability.issued": "issued a capability for it",
-  "capability.exercised": "used it through a capability",
-};
-
 /** Bookkeeping that accompanies another event in the list; shown once, not twice. */
 const COMPANION = new Set(["sync.values_decrypted"]);
 
@@ -458,6 +444,8 @@ type AuditEvent = {
   eventType: string;
   occurredAt: string;
   actorIdentityId?: string | null;
+  resource?: unknown;
+  metadata?: unknown;
 };
 
 /** Item history: only on servers that can filter the audit log by item. */
@@ -483,8 +471,10 @@ function History({ org, env, name }: { org: string; env: Environment; name: stri
     retry: false,
   });
   if (!supported || auditRead === "denied") return null;
-  const who = (id: string | null | undefined) =>
-    (id && identities.data?.items.find((i) => i.id === id)?.name) || (id ? shortId(id) : "Varlatch");
+  const who = (e: AuditEvent) => {
+    const id = e.actorIdentityId;
+    return id ? (identities.data?.items.find((i) => i.id === id)?.name ?? shortId(id)) : unnamedActor(e);
+  };
   return (
     <PanelSection title="History">
       {events.isLoading ? (
@@ -495,10 +485,10 @@ function History({ org, env, name }: { org: string; env: Environment; name: stri
         <ul className="divide-y divide-bd overflow-hidden rounded-lg border border-bd" data-testid="panel-history">
           {events.data!.map((e) => (
             <li key={e.eventId} className="flex items-center gap-2.5 px-3 py-2 text-[13px]">
-              <Avatar name={who(e.actorIdentityId)} size="sm" />
+              <Avatar name={who(e)} size="sm" />
               <span className="min-w-0 flex-1 truncate">
-                <span className="text-fg">{who(e.actorIdentityId)}</span>{" "}
-                <span className="text-muted">{EVENT_LABEL[e.eventType] ?? e.eventType.replace(/[._]/g, " ")}</span>
+                <span className="text-fg">{who(e)}</span>{" "}
+                <span className="text-muted">{itemEventLabel(e)}</span>
               </span>
               <span className="shrink-0 text-xs text-muted" title={e.occurredAt}>
                 {timeAgo(e.occurredAt, now)}

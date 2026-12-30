@@ -30,7 +30,7 @@ export const ACTION_INFO: Record<string, { label: string; group: ActionGroup; de
   "capability.issue": { label: "Issue capabilities for brokers", group: "Secrets", description: "Let a broker it names use named secrets for an agent, within that agent's own grants. Machines only; it reads no value itself." },
   "entry-link.create": { label: "Ask for values", group: "Secrets", description: "Make a link a signed-in member enters one secret's value with, once. Machines only; it reads and replaces no value itself." },
   "entry-link.create-open": { label: "Ask anyone for values", group: "Secrets", description: "The same, with a link whoever has it can use without signing in. Machines only." },
-  "secret.reveal": { label: "Reveal secrets", group: "Secrets", description: "See secret plaintext in tools. Every reveal is audited." },
+  "secret.reveal": { label: "Show secrets", group: "Secrets", description: "See the secret itself in the dashboard and tools. Each time is recorded." },
   "identity.read": { label: "See people and machines", group: "Access", description: "List identities and their credentials metadata." },
   "identity.manage": { label: "Manage people and machines", group: "Access", description: "Invite people, create and retire machines, manage credentials." },
   "policy.read": { label: "See grants and roles", group: "Access", description: "Read grants, roles, groups, teams and requirements." },

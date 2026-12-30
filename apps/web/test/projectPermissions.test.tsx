@@ -583,7 +583,7 @@ describe("member keeps everything their role grants and hides ungranted controls
       </WithProject>,
     );
     expect(cellMenuLabels("LOG_LEVEL", "development")).toEqual(["Edit", "Rotate…", "Delete value"]);
-    expect(cellMenuLabels("DATABASE_URL", "staging")).toEqual(["Reveal"]);
+    expect(cellMenuLabels("DATABASE_URL", "staging")).toEqual(["Show"]);
     expect(cellMenuLabels("LOG_LEVEL", "staging")).toEqual([]);
     expect(cellMenuLabels("DATABASE_URL", "production")).toEqual([]);
     expect(all("add-name")).toHaveLength(1);
@@ -1124,6 +1124,6 @@ describe("older-server fallback without projects.permissions", () => {
     await act(async () => all("reveal-all")[0]!.props.onClick());
     await settle();
     expect(fake.api.discloseSecrets).toHaveBeenCalledTimes(1);
-    expect(fake.toastErrors).toEqual([{ title: "Could not reveal", description: "Not authorized for this action" }]);
+    expect(fake.toastErrors).toEqual([{ title: "Could not show the secrets", description: "Not authorized for this action" }]);
   });
 });

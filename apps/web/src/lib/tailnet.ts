@@ -39,7 +39,7 @@ export class TailnetOnlyError extends Error {
 export class DisclosureDiscardedError extends Error {
   readonly code = "DISCLOSURE_DISCARDED";
   constructor() {
-    super("Access to this environment changed while revealing, so nothing was shown. Reveal again.");
+    super("Access to this environment changed meanwhile, so nothing was shown. Try again.");
     this.name = "DisclosureDiscardedError";
   }
 }

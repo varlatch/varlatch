@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { VarlatchApiError, type RenewalPage } from "@varlatch/sdk";
+import { lacksPermission } from "../../lib/apiError";
 import { useSession } from "../../lib/session";
 import { errorMessage } from "../../shell/Shell";
 import { machinesKey, passkeyRefusal, promptFailed, reasonOf, renewalKey, renewalsKey } from "./renewal";
@@ -68,7 +69,7 @@ export function useRenewalDecision(id: string) {
         try {
           settle(await api.approveRenewal(id, {}));
         } catch (err) {
-          if (!(err instanceof VarlatchApiError && err.code === "PERMISSION_DENIED")) throw err;
+          if (!lacksPermission(err)) throw err;
           await loaded.refetch();
           setNotice(changed);
         }
