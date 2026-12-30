@@ -27,8 +27,8 @@ mkdir -p "$out/bin" "$out/releases" "$out/from"
 out=$(cd "$out" && pwd)
 arch=$(cd "$go" && go env GOARCH)
 
-# Synthetic stable releases newer than the published upgrade source (0.70.0).
-CANDIDATE=0.70.9000 NEXT=0.70.9001 UNSAFE=0.70.9002 BROKEN=0.70.9003
+# Synthetic stable releases newer than the published upgrade source (0.71.0).
+CANDIDATE=0.71.9000 NEXT=0.71.9001 UNSAFE=0.71.9002 BROKEN=0.71.9003
 schema=$(jq -r .schemaVersion "$go/release/release.json")
 
 # manifest <version> <previous>: its release.json, as the release makes it.
