@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Environment, Project } from "@varlatch/protocol";
@@ -961,6 +961,46 @@ describe("review round 2", () => {
       expect(unavailable[0]!.props.title).toContain(title);
       expect(pills().map((p) => p.props["data-health"])).toEqual(["unknown", "unknown"]);
     }
+  });
+});
+
+describe("a page's own state", () => {
+  // Drafts live in the page that holds them. The router keeps a page mounted
+  // when only the project or the environment in its path changes.
+  function Page() {
+    const { project, env } = useParams();
+    const [openedFor] = React.useState(`${project}/${env}`);
+    const navigate = useNavigate();
+    return (
+      <button data-testid="probe" onClick={(to: unknown) => navigate(String(to))}>
+        {openedFor}
+      </button>
+    );
+  }
+  const go = async (to: string) => {
+    await act(async () => all("probe")[0]!.props.onClick(to));
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  };
+
+  it("does not follow to another environment or project", async () => {
+    fake.api.listProjects = vi.fn(async () => ({ items: [PROJECT, { ...PROJECT, id: "prj_2", slug: "web" }], nextCursor: null }));
+    await mount(
+      <Routes>
+        <Route path="/o/:org/p/:project" element={<ProjectLayout />}>
+          <Route index element={<Page />} />
+        </Route>
+        <Route path="/o/:org/p/:project/e/:env" element={<EnvironmentLayout />}>
+          <Route index element={<Page />} />
+        </Route>
+      </Routes>,
+      ["/o/acme/p/api/e/development"],
+    );
+    expect(text(all("probe")[0]!)).toBe("api/development");
+    await go("/o/acme/p/api/e/production");
+    expect(text(all("probe")[0]!)).toBe("api/production");
+    await go("/o/acme/p/api");
+    await go("/o/acme/p/web");
+    expect(text(all("probe")[0]!)).toBe("web/undefined");
   });
 });
 
