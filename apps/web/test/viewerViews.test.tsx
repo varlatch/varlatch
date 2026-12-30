@@ -1133,24 +1133,72 @@ describe("one environment's missing values", () => {
     fake.api.getActiveContract = needs();
   });
 
-  it("has a field for each, and turns what is typed into an unsaved change in the list", async () => {
+  it("has a field for each, which stays where it is until it is saved", async () => {
     await editor();
     expect(text(all("missing-values")[0]!)).toContain("2 values are missing");
     expect(fields()).toEqual(["gap-MAIL_FROM", "gap-MAIL_KEY"]);
     expect(listed()).toEqual(["DATABASE_URL", "LOG_LEVEL"]);
     await act(async () => field("MAIL_KEY").props.onChange({ target: { value: "k1" } }));
-    await act(async () => field("MAIL_KEY").props.onBlur());
-    expect(fields()).toEqual(["gap-MAIL_FROM"]);
-    expect(listed()).toContain("MAIL_KEY");
     expect(text(root.root)).toContain("1 unsaved change");
+    expect(text(all("missing-values")[0]!)).toContain("1 value is missing");
+    expect(fields()).toEqual(["gap-MAIL_FROM", "gap-MAIL_KEY"]);
+    expect(listed()).not.toContain("MAIL_KEY");
+    // Emptied again: nothing to save, and still missing.
+    await act(async () => field("MAIL_KEY").props.onChange({ target: { value: "" } }));
+    expect(text(root.root)).not.toContain("unsaved change");
+    expect(text(all("missing-values")[0]!)).toContain("2 values are missing");
+  });
+
+  it("keeps what is being typed when someone else sets it, and when a reload fails", async () => {
+    await editor();
+    await act(async () => field("MAIL_KEY").props.onChange({ target: { value: "half" } }));
+    const load = fake.api.effectiveConfiguration!;
+    fake.api.effectiveConfiguration = vi.fn(async (...args: unknown[]) => {
+      const answer = await load(...args);
+      return { ...answer, items: [...answer.items, { name: "MAIL_KEY", sensitive: true, source: "self", versionId: "ver_9", value: null }] };
+    });
+    await act(async () => client.invalidateQueries());
+    await settle();
+    expect(field("MAIL_KEY").props.value).toBe("half");
+    expect(text(all("missing-values")[0]!)).toContain("Someone else has set it by now.");
+    fake.api.effectiveConfiguration = denyFn();
+    await act(async () => client.invalidateQueries());
+    await settle();
+    expect(field("MAIL_KEY").props.value).toBe("half");
+    // Nothing older is listed as if it were current.
+    expect(listed()).toEqual([]);
+  });
+
+  const paste = async (name: string, pasted: string) => {
+    const preventDefault = vi.fn();
+    const props = field(name).props;
+    await act(async () => props.onPaste({ preventDefault, currentTarget: { selectionStart: 0, selectionEnd: 0 }, clipboardData: { getData: () => pasted } }));
+    return preventDefault.mock.calls.length > 0;
+  };
+
+  it("never takes lines of a .env file for a value", async () => {
+    await editor();
+    // Its own line: only what follows the name.
+    expect(await paste("MAIL_KEY", "# Mail\nMAIL_KEY=abc123\n")).toBe(true);
+    expect(field("MAIL_KEY").props.value).toBe("abc123");
+    // One line cannot be read: nothing is pasted, and it says so.
+    expect(await paste("MAIL_FROM", "OTHER=1\nlower=2\n")).toBe(true);
+    expect(field("MAIL_FROM").props.value).toBe("");
+    expect(fake.toastErrors[0]!.title).toBe("Nothing was pasted");
+    // Another setting's line opens the import preview.
+    expect(await paste("MAIL_FROM", "OTHER=1\n# end")).toBe(true);
+    expect(field("MAIL_FROM").props.value).toBe("");
+    // One line is the browser's to paste.
+    expect(await paste("MAIL_FROM", "me@example.com\n")).toBe(false);
   });
 
   it("keeps the line breaks of a pasted key", async () => {
     await editor();
-    const pem = "-----BEGIN KEY-----\nabc\n-----END KEY-----\n";
-    const preventDefault = vi.fn();
-    await act(async () => field("MAIL_FROM").props.onPaste({ preventDefault, clipboardData: { getData: () => pem } }));
-    expect(preventDefault).toHaveBeenCalled();
+    const pem = "-----BEGIN KEY-----\nMIIBabc\nQw==\n-----END KEY-----\n";
+    expect(await paste("MAIL_FROM", pem)).toBe(true);
+    expect(text(all("missing-values")[0]!)).toContain("4 lines pasted");
+    // In the list, while filtering, with every line of it.
+    await act(async () => root.root.find((n) => n.type === "input" && n.props["data-testid"] === "values-filter").props.onChange({ target: { value: "MAIL_FROM" } }));
     const row = root.root.find((n) => n.props["data-row"] === "MAIL_FROM" && typeof n.type === "string");
     expect(row.findAll((n) => n.props.title === pem).length).toBeGreaterThan(0);
   });

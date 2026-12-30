@@ -16,6 +16,7 @@ export function AddItemForm({
   exists,
   onAdd,
   onPaste,
+  onPending,
   nameRef,
   className,
 }: {
@@ -25,6 +26,8 @@ export function AddItemForm({
   onAdd: (env: string, name: string, value: string) => void;
   /** Returns true when the paste was taken as an import. */
   onPaste: (text: string, env: string) => boolean;
+  /** Whether something is typed that is not added yet: leaving should ask. */
+  onPending?: (pending: boolean) => void;
   nameRef?: React.Ref<HTMLInputElement> | undefined;
   className?: string | undefined;
 }) {
@@ -34,6 +37,11 @@ export function AddItemForm({
   // What was typed was meant for one environment: it never follows to another.
   const blank = useRef(true);
   blank.current = name === "" && value === "";
+  const pending = !blank.current;
+  useEffect(() => {
+    onPending?.(pending);
+    return () => onPending?.(false);
+  }, [onPending, pending]);
   useEffect(() => {
     if (blank.current) setEnv(initialEnv);
   }, [initialEnv]);

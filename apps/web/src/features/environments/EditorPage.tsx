@@ -121,6 +121,10 @@ export function EditorPage() {
   const [active, setActive] = useState<string | null>(() => params.get("item"));
   const [editing, setEditing] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  // What was typed in the fields of missing values, above the list.
+  const [typedAbove, setTypedAbove] = useState<ReadonlySet<string>>(new Set());
+  // A new setting typed under the list and not added yet.
+  const [adding, setAdding] = useState(false);
   const [segment, setSegment] = useState<Segment>("all");
   const [rotateItem, setRotateItem] = useState<string | null>(null);
   // The item whose seed is replaced, "" to add one.
@@ -162,11 +166,20 @@ export function EditorPage() {
     });
   }, [contract.items, contract.byName, values.data, serverByName, drafts.drafts, envName, environment]);
 
-  // Said first and filled in there; a draft, or editing it from its panel,
-  // puts one in the list. A refused or failed refetch wins over older values.
-  const gaps = contract.known && values.isSuccess
-    ? rows.filter((r) => r.state === "missing_required" && editing !== r.name && drafts.get(envName, r.name)?.op !== "set")
-    : [];
+  // Said first and filled in there. One typed there stays there until it is
+  // saved, whatever a refetch says meanwhile; one changed elsewhere (its
+  // panel, an import) is in the list. A refused or failed refetch wins over
+  // older values.
+  const draftOf = (name: string) => {
+    const d = drafts.get(envName, name);
+    return d?.op === "set" ? d.value : undefined;
+  };
+  const gaps = rows.filter((r) => {
+    if (editing === r.name) return false;
+    const draft = draftOf(r.name);
+    if (draft !== undefined) return typedAbove.has(r.name);
+    return contract.known && values.isSuccess && r.state === "missing_required";
+  });
   const secretCount = rows.filter((r) => r.sensitive).length;
   const gapsAbove = canWrite && filter === "" && segment === "all";
   const visible = rows.filter(
@@ -199,13 +212,17 @@ export function EditorPage() {
     targetsOf: (_env, items) => targetsFor(items),
     onSaved: (_envs, saved) => {
       disclosure.maskEnv(envName);
+      setTypedAbove(new Set());
       // A value saved exactly as pasted: its source is a copy (ADR-0053).
       const hit = savedPastedValue(pastedRef.current, saved.get(envName));
       if (saved.has(envName)) pastedRef.current = new Map();
       if (hit) toast.info("Pasted values saved", { description: PASTE_SAVED_CHECKLIST });
     },
   });
-  useUnsavedGuard(drafts.count > 0, `You have ${plural(drafts.count, "unsaved change")} in ${envName}.`);
+  useUnsavedGuard(
+    drafts.count > 0 || adding,
+    drafts.count > 0 ? `You have ${plural(drafts.count, "unsaved change")} in ${envName}.` : `You typed a new setting for ${envName} and did not add it.`,
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -302,6 +319,7 @@ export function EditorPage() {
       drafts.setDraft(envName, row.name, { op: "set", value });
     }
     setEditing(null);
+    setTypedAbove((s) => new Set([...s].filter((n) => n !== row.name)));
     const i = visible.findIndex((r) => r.name === row.name);
     if (how === "tab") focusRow(visible[Math.min(visible.length - 1, i + 1)]?.name ?? row.name);
     else if (how === "shift-tab") focusRow(visible[Math.max(0, i - 1)]?.name ?? row.name);
@@ -393,6 +411,8 @@ export function EditorPage() {
     return true;
   };
   const existsIn = (_env: string, name: string) => Boolean(serverByName?.get(name) || drafts.drafts.get(envName)?.has(name));
+  // Not after a failed refetch, unless a value is being typed in the list.
+  const listed = values.isSuccess || (values.data !== undefined && editing !== null);
   const selectedRow = selected ? rows.find((r) => r.name === selected) : undefined;
   const revealedHere = disclosure.revealedEnvs.includes(envName);
 
@@ -457,10 +477,13 @@ export function EditorPage() {
     <div className="space-y-4">
       {(gapsAbove || !canWrite) && (
         <MissingValues
-          gaps={gaps}
+          gaps={gaps.map((r) => ({ name: r.name, contract: r.contract, sensitive: r.sensitive, draft: draftOf(r.name), taken: r.server !== undefined }))}
           canWrite={canWrite}
-          onAdd={(name, value) => drafts.setDraft(envName, name, { op: "set", value })}
-          onPaste={takePaste}
+          onChange={(name, value) => {
+            setTypedAbove((s) => (s.has(name) ? s : new Set(s).add(name)));
+            drafts.setDraft(envName, name, value === null ? null : { op: "set", value });
+          }}
+          onImport={setImportRows}
           asking={entryLinks && canWrite ? { org, project: slug, env: envName } : undefined}
         />
       )}
@@ -546,7 +569,7 @@ export function EditorPage() {
             {values.isError && (
               <EmptyState title="Values unavailable" description={errorMessage(values.error)} />
             )}
-            {values.data && rows.length === 0 && (
+            {listed && rows.length === 0 && (
               <EmptyState
                 title="No values yet"
                 description={
@@ -560,12 +583,12 @@ export function EditorPage() {
                 }
               />
             )}
-            {values.data && rows.length > 0 && visible.length === 0 && (
+            {listed && rows.length > 0 && visible.length === 0 && (
               <p className="px-5 py-8 text-center text-[13px] text-muted">
                 {filter ? `No setting matches “${filter}”.` : segment === "secrets" ? "No secrets." : "Nothing is set here yet."}
               </p>
             )}
-            {values.data && visible.map((row) => (
+            {listed && visible.map((row) => (
               <ValueRow
                 key={row.name}
                 row={row}
@@ -611,6 +634,7 @@ export function EditorPage() {
                 exists={existsIn}
                 onAdd={(_env, name, value) => drafts.setDraft(envName, name, { op: "set", value })}
                 onPaste={takePaste}
+                onPending={setAdding}
               />
               {codesSupported && (
                 <Button size="sm" variant="ghost" className="mt-2" icon={<KeyRound size={13} />} data-testid="add-code" onClick={() => setSeedItem("")}>
@@ -811,13 +835,13 @@ function ValueRow({
     value = <ConnectionValue label={connectionLabel(server.oauth) ?? ""} />;
   } else if (server.totp) {
     value = disclosed ? (
-      <span className="min-w-0 truncate font-mono text-[13px]">{disclosed.value}</span>
+      <span className="min-w-0 truncate font-mono text-[13px] max-sm:whitespace-normal max-sm:break-all">{disclosed.value}</span>
     ) : (
       <CodeValue label={codeLabel(server) ?? ""} />
     );
   } else if (sensitive) {
     value = disclosed ? (
-      <span className="min-w-0 truncate font-mono text-[13px]">{disclosed.value}</span>
+      <span className="min-w-0 truncate font-mono text-[13px] max-sm:whitespace-normal max-sm:break-all">{disclosed.value}</span>
     ) : (
       <SecretMask />
     );
@@ -873,7 +897,7 @@ function ValueRow({
         </span>
         {sensitive && <Lock size={13} className="shrink-0 text-muted" aria-label="Secret" />}
       </span>
-      <span className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden">
+      <span className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden max-sm:flex-wrap max-sm:gap-y-0.5">
         {value}
         {!editing && server?.rawValue !== undefined && !draft && <RefHint item={name} expanded={server.value} />}
         {server?.rotating && <RotatingMarker item={name} />}

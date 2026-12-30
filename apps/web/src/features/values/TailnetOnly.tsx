@@ -90,7 +90,7 @@ export function TailnetOnlyBadge({
       )}
       <span
         role="tooltip"
-        className="pointer-events-none absolute left-0 top-full z-40 mt-1.5 w-80 rounded-lg border border-bd bg-raised px-3 py-2 text-xs font-normal normal-case leading-relaxed text-fg opacity-0 shadow-pop transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+        className="pointer-events-none absolute left-0 top-full z-40 mt-1.5 w-80 max-sm:w-56 rounded-lg border border-bd bg-raised px-3 py-2 text-xs font-normal normal-case leading-relaxed text-fg shadow-pop hidden group-focus-within:block group-hover:block"
       >
         {rules ? (
           <>

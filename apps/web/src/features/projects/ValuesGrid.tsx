@@ -292,7 +292,12 @@ export function ValuesGrid() {
     },
   });
 
-  useUnsavedGuard(drafts.count > 0, `You have ${plural(drafts.count, "unsaved change")} in ${slug}.`);
+  // A new setting typed under the grid and not added yet.
+  const [adding, setAdding] = useState(false);
+  useUnsavedGuard(
+    drafts.count > 0 || adding,
+    drafts.count > 0 ? `You have ${plural(drafts.count, "unsaved change")} in ${slug}.` : `You typed a new setting for ${slug} and did not add it.`,
+  );
 
   // Cmd/Ctrl+S opens the review from anywhere on the page.
   useEffect(() => {
@@ -758,6 +763,7 @@ export function ValuesGrid() {
                     exists={existsIn}
                     onAdd={(env, name, value) => drafts.setDraft(env, name, { op: "set", value })}
                     onPaste={handlePaste}
+                    onPending={setAdding}
                   />
                 </td>
               </tr>
