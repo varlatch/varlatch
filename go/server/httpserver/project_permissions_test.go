@@ -5,6 +5,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -501,6 +502,20 @@ func TestMyProjectPermissionsRootGrantCoversDerived(t *testing.T) {
 		got, cond := tnOut.env(t, id)
 		if !slices.Equal(got, wantBase) || !slices.Equal(cond, wantCond) {
 			t.Errorf("tailnet viewer env %s: actions=%v cond=%v, want %v %v", id, got, cond, wantBase, wantCond)
+		}
+	}
+}
+
+// Who may manage integrations in the whole Organization is told beside the
+// actions, never among them: their values were fixed before this was told.
+func TestMyOrganizationPermissionsTellIntegrations(t *testing.T) {
+	t.Parallel()
+	f := newPermsFixture(t)
+	f.addGrant("grt_sync", "idn_viewer2", `{"kind":"organization"}`, "config.sync.manage")
+	for who, want := range map[string]bool{"admin": true, "viewer": false, "viewer2": true} {
+		w := do(f.server, "GET", "/v1/organizations/acme/me/permissions", "", map[string]string{"Authorization": "Bearer " + f.tokens[who]})
+		if body := w.Body.String(); w.Code != 200 || !strings.Contains(body, fmt.Sprintf(`"manageIntegrations":%t`, want)) || strings.Contains(body, "config.sync.manage") {
+			t.Errorf("%s: %d %s", who, w.Code, body)
 		}
 	}
 }

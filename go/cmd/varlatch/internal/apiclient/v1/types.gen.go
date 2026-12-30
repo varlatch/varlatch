@@ -2777,7 +2777,6 @@ func (e OneTimeCodePeriodSeconds) Valid() bool {
 // Defines values for OrganizationPermissionsActions.
 const (
 	OrganizationPermissionsActionsAuditRead          OrganizationPermissionsActions = "audit.read"
-	OrganizationPermissionsActionsConfigSyncManage   OrganizationPermissionsActions = "config.sync.manage"
 	OrganizationPermissionsActionsIdentityManage     OrganizationPermissionsActions = "identity.manage"
 	OrganizationPermissionsActionsIdentityRead       OrganizationPermissionsActions = "identity.read"
 	OrganizationPermissionsActionsOrganizationManage OrganizationPermissionsActions = "organization.manage"
@@ -2792,8 +2791,6 @@ const (
 func (e OrganizationPermissionsActions) Valid() bool {
 	switch e {
 	case OrganizationPermissionsActionsAuditRead:
-		return true
-	case OrganizationPermissionsActionsConfigSyncManage:
 		return true
 	case OrganizationPermissionsActionsIdentityManage:
 		return true
@@ -7513,8 +7510,11 @@ type OrganizationDeletion struct {
 // OrganizationPermissions defines model for OrganizationPermissions.
 type OrganizationPermissions struct {
 	// Actions The organization-scoped actions the caller is allowed here.
-	Actions        []OrganizationPermissionsActions `json:"actions"`
-	OrganizationId string                           `json:"organizationId"`
+	Actions []OrganizationPermissionsActions `json:"actions"`
+
+	// ManageIntegrations Whether the role and organization-wide Grants allow managing integrations (config.sync.manage). Absent from older servers.
+	ManageIntegrations *bool  `json:"manageIntegrations,omitempty"`
+	OrganizationId     string `json:"organizationId"`
 
 	// Role The caller's role; null for a machine identity.
 	Role nullable.Nullable[OrganizationPermissionsRole] `json:"role"`
