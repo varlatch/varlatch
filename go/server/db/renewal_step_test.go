@@ -149,3 +149,31 @@ func TestNoQueryDeletesCredentialsOrRenewals(t *testing.T) {
 		}
 	}
 }
+
+// Schema version 22 adds an enrollment's machine name, rollback-safe: the
+// enrollments of a schema 21 database keep none.
+func TestVersion22AddsMachineNamesRollbackSafe(t *testing.T) {
+	ctx := context.Background()
+	older := openFile(t, filepath.Join(t.TempDir(), "v21.db"))
+	defer older.Close()
+	exec(t, older, schemaBefore(t, v21Marker),
+		"INSERT INTO schema_version (version, compatible_from, created_at, created_by_release, updated_at, updated_by_release) VALUES (21, 18, 1, 'test', 1, 'test')",
+		"INSERT INTO identities (id, kind, name) VALUES ('idn_a', 'human', 'Alice')",
+		"INSERT INTO credentials (id, identity_id, kind, token_hash, expires_at) VALUES ('crd_a', 'idn_a', 'cli', 'hash_a', 100)",
+		"INSERT INTO renewal_enrollments (id, credential_id, identity_id, operation_id, body_hash, public_key, created_at, expires_at) VALUES ('rne_a', 'crd_a', 'idn_a', 'operation-id-0001', '"+strings.Repeat("a", 64)+"', '"+strings.Repeat("A", 43)+"', 1, 2)",
+	)
+	up, err := UpgradeIfRollbackSafe(ctx, older, testRelease)
+	if err != nil || !up.Changed || up.From != 21 || up.To != SchemaVersion || up.CompatibleFrom != 18 {
+		t.Fatalf("UpgradeIfRollbackSafe from 21 = %+v, %v", up, err)
+	}
+	var n int
+	if err := older.Reader().QueryRowContext(ctx, "SELECT count(*) FROM renewal_enrollments WHERE machine_name IS NULL").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("the enrollment after the upgrade: %d, %v", n, err)
+	}
+	exec(t, older, "UPDATE renewal_enrollments SET machine_name = '"+strings.Repeat("é", 64)+"'")
+	for _, bad := range []string{"", strings.Repeat("a", 65)} {
+		if err := tryExec(older, "UPDATE renewal_enrollments SET machine_name = '"+bad+"'"); err == nil {
+			t.Errorf("accepted a name of %d characters", len(bad))
+		}
+	}
+}

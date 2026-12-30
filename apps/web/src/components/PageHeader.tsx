@@ -57,7 +57,7 @@ export function PageHeader({
   return (
     <header className={cn("mb-6", className)}>
       {breadcrumbs && breadcrumbs.length > 0 && (
-        <div className="-mx-8 mb-6 border-b border-bd px-8 pb-3.5">
+        <div className="-mx-4 mb-6 border-b border-bd px-4 pb-3.5 max-sm:mb-4 sm:-mx-8 sm:px-8">
           <Breadcrumbs items={breadcrumbs} />
         </div>
       )}
@@ -107,12 +107,12 @@ export function Tabs({
   "aria-label"?: string | undefined;
 }) {
   const base =
-    "relative inline-flex h-10 cursor-pointer items-center gap-2 border-b-2 px-1 text-sm font-medium transition-colors";
+    "relative inline-flex h-10 shrink-0 cursor-pointer whitespace-nowrap max-sm:h-11 items-center gap-2 border-b-2 px-1 text-sm font-medium transition-colors";
   const on = "border-accent text-fg";
   const off = "border-transparent text-muted hover:text-fg";
   return (
     <div className={cn("flex items-end justify-between gap-4 border-b border-bd", className)}>
-      <div role="tablist" aria-label={ariaLabel} className="-mb-px flex min-w-0 items-end gap-6 overflow-x-auto overflow-y-hidden">
+      <div role="tablist" aria-label={ariaLabel} className="-mb-px flex min-w-0 items-end gap-6 overflow-x-auto max-sm:gap-4 overflow-y-hidden">
         {items.map((t) => {
           const inner = (
             <>

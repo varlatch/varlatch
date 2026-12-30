@@ -2042,6 +2042,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/machines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's machines, and their CLI sessions without remote renewal
+         * @description ADR-0082 Decision 1, varlatchd only. A machine is a remote renewal chain, with its name, its state and its waiting request; those waiting come first. A machine that needs a sign-in is left out once another has its name, or 30 days after its session ended; one that was revoked or signed out is not listed. sessions are the caller's valid CLI sessions that are not enrolled. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        get: operations["listMyMachines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/machines/{machine}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename one of the caller's machines
+         * @description ADR-0082 Decision 1, varlatchd only. White space is collapsed and invisible characters are dropped. A name another machine of the caller holds, one that is signed in or can still ask, is VALIDATION_FAILED with details.reason name-taken; names that differ only in case are the same. Another person's machine, or none, is RESOURCE_NOT_FOUND. Requires the dashboard's session bearer.
+         */
+        patch: operations["renameMyMachine"];
+        trace?: never;
+    };
     "/me/renewals": {
         parameters: {
             query?: never;
@@ -5859,8 +5899,12 @@ export interface components {
         };
         RenewalEnrollmentPage: {
             enrollment: components["schemas"]["RenewalEnrollment"];
-            /** @description The credential's name */
+            /** @description The name the machine proposed, or has once confirmed; untrusted text. */
             machine: string;
+            /** @description Another machine of the caller holds that name. */
+            nameTaken: boolean;
+            /** @description machine, with a number when another machine holds it. */
+            suggestedName: string;
             client: string | null;
             email: string | null;
             chainMaxAgeSeconds: number;
@@ -5900,6 +5944,56 @@ export interface components {
             };
             /** @description For unknown, whether the presented credential can still ask (so the machine may recreate the request). */
             canAsk?: boolean;
+        };
+        /** @description One of the caller's machines (ADR-0082 Decision 1), a remote renewal chain. */
+        MyMachine: {
+            /** @description The chain's id. */
+            id: string;
+            /** @description The chain's newest credential */
+            credentialId: string;
+            /** @description Untrusted text. */
+            name: string;
+            /** @description False for a machine enrolled before machines had names: name is then its session's. */
+            named: boolean;
+            /** @description Such as Linux or macOS, as its client said. */
+            system: string | null;
+            /**
+             * @description waiting: a request waits for the caller. signed-in: its session is valid. can-ask: its session ended and it may ask for a new one. sign-in: only a sign-in at the machine helps.
+             * @enum {string}
+             */
+            state: "waiting" | "signed-in" | "can-ask" | "sign-in";
+            /** Format: date-time */
+            enrolledAt: string;
+            /** Format: date-time */
+            lastUsedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When its newest session ends or ended.
+             */
+            sessionExpiresAt: string;
+            /** @description False for an approved session the machine has not used yet. */
+            pickedUp: boolean;
+            /** @description Why it cannot ask, one of createRenewal's rules; null when it can. */
+            rule: string | null;
+            /**
+             * Format: date-time
+             * @description Until when it can ask; null when it cannot.
+             */
+            askUntil: string | null;
+            request: components["schemas"]["PendingRenewal"] | null;
+        };
+        /** @description A valid CLI session of the caller without remote renewal. */
+        MyMachineSession: {
+            credentialId: string;
+            /** @description Untrusted text. */
+            name: string;
+            system: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastUsedAt: string | null;
+            /** Format: date-time */
+            expiresAt: string | null;
         };
         PendingRenewal: {
             id: string;
@@ -10989,6 +11083,60 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listMyMachines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The machines and the other CLI sessions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        machines: components["schemas"]["MyMachine"][];
+                        sessions: components["schemas"]["MyMachineSession"][];
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    renameMyMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's chain id. */
+                machine: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Renamed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
     listMyRenewals: {
         parameters: {
             query?: never;
@@ -11190,6 +11338,8 @@ export interface operations {
                     assertion: {
                         [key: string]: unknown;
                     };
+                    /** @description What to call the machine; without it, the page's suggestedName. One another machine of the caller holds is VALIDATION_FAILED with details.reason name-taken, and nothing is confirmed. */
+                    name?: string;
                 };
             };
         };
@@ -11256,6 +11406,8 @@ export interface operations {
                     public_key: string;
                     /** @description The machine's ML-DSA-65 public key, base64url without padding (capability auth.remote-renewal.ml-dsa-65; an older server refuses it). Optional. With one, every machine proof of the enrollment and its chain needs the Varlatch-Renewal-Proof-ML-DSA-65 header too. */
                     public_key_mldsa65?: string;
+                    /** @description What the machine proposes to be called, its host name (capability auth.remote-renewal.machine-name; an older server refuses it). Optional, cleaned and cut to 64 characters; its person can change it. */
+                    machine_name?: string;
                 };
             };
         };

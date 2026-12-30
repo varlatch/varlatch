@@ -106,7 +106,8 @@ varlatch session renew --remote --server https://vault.example.com --wait   # wa
 varlatch session renew --remote --server https://vault.example.com --cancel # cancels the waiting request
 ```
 
-Approve the request on its page with your passkey. The machine installs
+Approve the request with your passkey, on its page or (from **0.72.0**) under
+Account, Your machines, which lists each machine by name. The machine installs
 the renewed session the next time any command contacts the server, so you
 do not have to wait for the command: `varlatch run` also checks every
 minute while its command runs. `--json` prints one document with the

@@ -600,7 +600,7 @@ func (s *Service) ExchangeCLI(ctx context.Context, p *Principal, ttlSeconds int6
 			return err
 		}
 		if name == nil {
-			name = str("browser-handoff login")
+			name = str(handoffSignInName)
 		}
 		issued, err = IssueCredential(ctx, tx, now, Issue{
 			IdentityID: p.Identity.ID, Kind: KindCLI, Name: name, ExpiresAt: &expiresAt, ActorIdentityID: &p.Identity.ID,

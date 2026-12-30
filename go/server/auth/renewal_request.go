@@ -108,8 +108,8 @@ var ruleMessages = map[string]string{
 	RulePending:          "A renewal of this session is already waiting for approval",
 	RuleAlreadyRenewed:   "This session was already renewed once: a session is renewed at most once",
 	RuleCooldown:         "A renewal of this session was denied in the last hour",
-	RulePendingQuota:     "Three renewal requests of yours are already waiting for approval",
-	RuleDailyQuota:       "You made ten renewal requests in the last 24 hours",
+	RulePendingQuota:     "Twenty renewal requests of yours are already waiting for approval",
+	RuleDailyQuota:       "A machine may ask ten times in 24 hours, and all your machines together a hundred times",
 }
 
 // Error is the refusal as an error: RATE_LIMITED with retryAfter for the
@@ -167,13 +167,13 @@ func renewable(c query.RenewalCredentialRow, settings RenewalSettings, now int64
 
 // admit is admission of a new request in its write job: renewable, then
 // the source's pending request and successor, the cooldown after a denial
-// and the person's quotas.
+// and the quotas of the machine and the person.
 func admit(ctx context.Context, q *query.Queries, c query.RenewalCredentialRow, settings RenewalSettings, now int64) (*RenewalRefusal, error) {
 	if r := renewable(c, settings, now); r != nil {
 		return r, nil
 	}
 	counts, err := q.RenewalAdmissionCounts(ctx, query.RenewalAdmissionCountsParams{
-		CredentialID: c.ID, IdentityID: c.IdentityID, DeniedSince: nullTime(now - micro(renewalDenyCooldown)), MadeSince: now - micro(renewalQuotaWindow),
+		CredentialID: c.ID, IdentityID: c.IdentityID, ChainID: c.ChainID.String, DeniedSince: nullTime(now - micro(renewalDenyCooldown)), MadeSince: now - micro(renewalQuotaWindow),
 	})
 	if err != nil {
 		return nil, err
@@ -191,7 +191,11 @@ func admit(ctx context.Context, q *query.Queries, c query.RenewalCredentialRow, 
 		first, _ := asInt(counts.FirstPendingExpiry)
 		return &RenewalRefusal{Rule: RulePendingQuota, RetryAfter: max(first, now+1)}, nil
 	}
-	if counts.MadeOfIdentity >= renewalPerDay {
+	if counts.MadeOfMachine >= renewalPerMachinePerDay {
+		first, _ := asInt(counts.FirstMadeOfMachine)
+		return &RenewalRefusal{Rule: RuleDailyQuota, RetryAfter: first + micro(renewalQuotaWindow)}, nil
+	}
+	if counts.MadeOfIdentity >= renewalPerPersonPerDay {
 		first, _ := asInt(counts.FirstMadeAt)
 		return &RenewalRefusal{Rule: RuleDailyQuota, RetryAfter: first + micro(renewalQuotaWindow)}, nil
 	}
@@ -380,7 +384,7 @@ func (s *Service) CreateRenewal(ctx context.Context, call MachineCall, candidate
 		if err != nil {
 			return err
 		}
-		notice, err = s.renewalNotice(ctx, q, row, machineName(c.Name, c.Client))
+		notice, err = s.renewalNotice(ctx, q, row, machineName(c.MachineName, c.Name, c.Client))
 		return err
 	})
 	if err != nil {

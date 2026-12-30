@@ -46,10 +46,10 @@ func TestVersion21AcceptsTargetApprovalsRollbackSafe(t *testing.T) {
 	if err != nil || !up.Changed || up.From != 20 || up.To != 21 || up.CompatibleFrom != 18 {
 		t.Fatalf("schema 21's rollback-safe upgrade = %+v, %v", up, err)
 	}
-	if changes, err := schemadiff.Diff(ctx, schemaSQL, schemaOf(t, older)); err != nil || len(changes) != 0 {
-		t.Fatalf("the upgraded schema differs from a new one: %v, %v", changes, err)
+	if changes, err := schemadiff.Diff(ctx, schemaBefore(t, v21Marker), schemaOf(t, older)); err != nil || len(changes) != 0 {
+		t.Fatalf("the upgraded schema differs from schema 21: %v, %v", changes, err)
 	}
-	if changes, err := schemadiff.Diff(ctx, schemaBefore(t, v20Marker), schemaSQL); err != nil || schemadiff.Breaks(changes) || len(changes) == 0 {
+	if changes, err := schemadiff.Diff(ctx, schemaBefore(t, v20Marker), schemaBefore(t, v21Marker)); err != nil || schemadiff.Breaks(changes) || len(changes) == 0 {
 		t.Fatalf("version 21's change: %v, %v", changes, err)
 	}
 	count := func(q string) int {

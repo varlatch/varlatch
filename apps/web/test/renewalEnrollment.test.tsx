@@ -45,6 +45,8 @@ const enrollmentPage = (status: RenewalEnrollmentPage["enrollment"]["status"] = 
     confirmUrl: "https://varlatch.test/me/renewal-enrollments/ren_1",
   },
   machine: "build-box",
+  nameTaken: false,
+  suggestedName: "build-box",
   client: "varlatch CLI 0.60.0 on Linux",
   email: "ada@example.test",
   chainMaxAgeSeconds: 7 * 86_400,
@@ -106,7 +108,7 @@ it("confirms with a trusted passkey", async () => {
   await click("enrollment-confirm");
   expect(fake.api.startRenewalEnrollmentConfirmation).toHaveBeenCalledWith("ren_1");
   expect(fake.startAuthentication).toHaveBeenCalledWith({ optionsJSON: { challenge: "e1", userVerification: "required" } });
-  expect(fake.api.confirmRenewalEnrollment).toHaveBeenCalledWith("ren_1", { id: "cred", response: {} });
+  expect(fake.api.confirmRenewalEnrollment).toHaveBeenCalledWith("ren_1", { id: "cred", response: {} }, "build-box");
   expect(one("enrollment-page").props["data-status"]).toBe("confirmed");
   expect(text(one("enrollment-done"))).toContain("build-box can ask you for more time from your phone, for up to 7 days");
 });
@@ -151,4 +153,22 @@ it("shows another account's enrollment as the generic page", async () => {
   });
   await mount();
   expect(byTestId("renewal-other-account")).toHaveLength(1);
+});
+
+it("suggests a free name, takes the person's, and keeps the page when it is taken", async () => {
+  fake.api.getMyRenewalEnrollment = vi.fn(async () => enrollmentPage("pending", { nameTaken: true, suggestedName: "build-box 2" }));
+  await mount();
+  expect(one("enrollment-name").props.value).toBe("build-box 2");
+  expect(text(root.root)).toContain("Another machine of yours is already called build-box.");
+  const type = (value: string) => act(async () => one("enrollment-name").props.onChange({ target: { value } }));
+  await type("  ");
+  expect(one("enrollment-confirm").props.disabled).toBe(true);
+  await type("attic");
+  fake.api.confirmRenewalEnrollment = vi.fn(async () => {
+    throw new VarlatchApiError(422, { code: "VALIDATION_FAILED", message: "name: taken", requestId: "r", details: { reason: "name-taken" } });
+  });
+  await click("enrollment-confirm");
+  expect(fake.api.confirmRenewalEnrollment).toHaveBeenCalledWith("ren_1", expect.anything(), "attic");
+  expect(text(root.root)).toContain("Another machine of yours has this name. Choose a different one. Nothing was confirmed.");
+  expect(one("enrollment-name").props.value).toBe("attic");
 });

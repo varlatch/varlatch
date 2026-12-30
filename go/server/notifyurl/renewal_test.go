@@ -63,7 +63,7 @@ func (k *kit) enrollMachine() *renewingMachine {
 	pk := base64.RawURLEncoding.EncodeToString(pub)
 	op := randomID(t)
 	body := fmt.Appendf(nil, `{"operation_id":%q,"public_key":%q}`, op, pk)
-	en, _, err := k.auth.CreateEnrollment(k.ctx, k.machineCall(m, auth.ProofEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", op, body), auth.MachineKey{Ed25519: pk})
+	en, _, err := k.auth.CreateEnrollment(k.ctx, k.machineCall(m, auth.ProofEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", op, body), auth.MachineKey{Ed25519: pk}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func (k *kit) enrollMachine() *renewingMachine {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := k.auth.ConfirmEnrollment(k.ctx, en.ID, k.identity, k.session, k.passkey.Assert(t, o, origin), "req_confirm"); err != nil {
+	if _, err := k.auth.ConfirmEnrollment(k.ctx, en.ID, k.identity, k.session, k.passkey.Assert(t, o, origin), nil, "req_confirm"); err != nil {
 		t.Fatal(err)
 	}
 	return m

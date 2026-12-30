@@ -54,6 +54,7 @@ const OrgSecurityPage = lazy(() =>
 const AccountLayout = lazy(() => import("./features/account/AccountLayout").then((m) => ({ default: m.AccountLayout })));
 const ProfilePage = lazy(() => import("./features/settings/ProfilePage").then((m) => ({ default: m.ProfilePage })));
 const SecurityPage = lazy(() => import("./features/account/SecurityPage").then((m) => ({ default: m.SecurityPage })));
+const YourMachinesPage = lazy(() => import("./features/account/YourMachinesPage").then((m) => ({ default: m.YourMachinesPage })));
 const SessionsPage = lazy(() => import("./features/account/SessionsPage").then((m) => ({ default: m.SessionsPage })));
 const DevicePage = lazy(() => import("./features/device/DevicePage").then((m) => ({ default: m.DevicePage })));
 const ConnectPage = lazy(() => import("./features/connect/ConnectPage").then((m) => ({ default: m.ConnectPage })));
@@ -199,6 +200,7 @@ export const routes: RouteObject[] = [
                 children: [
                   { index: true, element: <ProfilePage /> },
                   { path: "security", element: <SecurityPage /> },
+                  { path: "machines", element: <YourMachinesPage /> },
                   { path: "sessions", element: <SessionsPage /> },
                 ],
               },

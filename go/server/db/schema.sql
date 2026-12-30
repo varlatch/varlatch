@@ -1886,3 +1886,11 @@ CREATE INDEX organizations_non_idle_idx ON organizations (key_rotation_state) WH
 -- without it.
 ALTER TABLE renewal_enrollments ADD COLUMN public_key_mldsa65 TEXT
   CHECK (public_key_mldsa65 IS NULL OR (length(public_key_mldsa65) = 2603 AND public_key_mldsa65 NOT GLOB '*[^A-Za-z0-9_-]*'));
+
+-- Machine names: Go only, schema version 22. What the machine proposed to be
+-- called, then what its person confirmed or changed it to (untrusted text);
+-- NULL for one enrolled without a name. A confirmed enrollment is its
+-- chain's one row, so this is the chain's name.
+ALTER TABLE renewal_enrollments ADD COLUMN machine_name TEXT
+  CHECK (machine_name IS NULL OR length(machine_name) BETWEEN 1 AND 64);
+CREATE INDEX renewal_enrollments_chain_idx ON renewal_enrollments (chain_id) WHERE chain_id IS NOT NULL;

@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useState } from "react";
+import React from "react";
 import { useParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { Fingerprint, ShieldAlert, ShieldCheck, ShieldX, TimerOff, UserX } from "lucide-react";
 import { VarlatchApiError, type RenewalPage } from "@varlatch/sdk";
+import { displayEmail } from "../../lib/identity";
 import { useSession } from "../../lib/session";
 import { countdown, formatDateTime, timeAgo, useNow } from "../../lib/time";
 import { Button, Callout, Spinner } from "../../components/ui";
 import { BrandMark } from "../../shell/BrandMark";
 import { CenteredCard } from "../../shell/AuthScreens";
 import { errorMessage } from "../../shell/Shell";
-import { cappedText, closedText, duration, passkeyRefusal, promptFailed, reasonOf, renewalKey, renewalsKey, secureOrigin, sourceLeft } from "./renewal";
+import { cappedText, closedText, duration, secureOrigin, sourceLeft } from "./renewal";
+import { useRenewalDecision } from "./useRenewalDecision";
 
 /**
  * A remote renewal request's page (ADR-0074 Decision 3), where the
@@ -24,20 +24,8 @@ import { cappedText, closedText, duration, passkeyRefusal, promptFailed, reasonO
  */
 export function RenewalRequestPage() {
   const { id } = useParams() as { id: string };
-  const { api } = useSession();
-  const qc = useQueryClient();
   const now = useNow(1000);
-  const loaded = useQuery({
-    queryKey: renewalKey(id),
-    queryFn: () => api.getMyRenewal(id),
-    retry: false,
-    refetchOnWindowFocus: true,
-    // A pending request's quote and state move with time: read it again.
-    refetchInterval: (q) => (q.state.data?.request.status === "pending" ? 30_000 : false),
-  });
-  const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const { loaded, busy, error, notice, approve, deny } = useRenewalDecision(id);
 
   if (!secureOrigin()) {
     return (
@@ -69,83 +57,6 @@ export function RenewalRequestPage() {
     );
   }
   const page = loaded.data;
-
-  const settle = (after: RenewalPage) => {
-    qc.setQueryData(renewalKey(id), after);
-    void qc.invalidateQueries({ queryKey: renewalsKey });
-  };
-  // A refusal that says the page is out of date shows the page again.
-  const handle = async (err: unknown, nothing: string) => {
-    if (err instanceof VarlatchApiError && err.code === "STATE_CHANGED") {
-      await loaded.refetch();
-      void qc.invalidateQueries({ queryKey: renewalsKey });
-      if (reasonOf(err) === "quote-stale") {
-        setNotice("The renewal time on this page was out of date, so the page was reloaded. Check the new time and approve again.");
-      }
-      return;
-    }
-    setError(`${passkeyRefusal(err) ?? `${errorMessage(err)}.`} ${nothing}`);
-  };
-
-  const changed = "This request changed since the page loaded, so the page was reloaded. Check it again.";
-  const approve = async () => {
-    setBusy("approve");
-    setError(null);
-    setNotice(null);
-    try {
-      // A capped request can only be closed: the server answers capped
-      // before it looks at any passkey (Decision 3, step 3). Read it again
-      // first: an admin may have raised the chain's maximum age since, and
-      // closing a request that is no longer capped is a failed approval.
-      if (page.capped) {
-        const fresh = (await loaded.refetch()).data;
-        if (!fresh?.capped || fresh.request.status !== "pending") {
-          setNotice(changed);
-          return;
-        }
-        try {
-          settle(await api.approveRenewal(id, {}));
-        } catch (err) {
-          if (!(err instanceof VarlatchApiError && err.code === "PERMISSION_DENIED")) throw err;
-          await loaded.refetch();
-          setNotice(changed);
-        }
-        return;
-      }
-      let options;
-      try {
-        options = await api.startRenewalApproval(id, { quotedExpiresAt: page.quotedExpiresAt, settingsVersion: page.settingsVersion });
-      } catch (err) {
-        await handle(err, "Nothing was approved.");
-        return;
-      }
-      let assertion: unknown;
-      try {
-        assertion = await startAuthentication({ optionsJSON: options.publicKey as unknown as PublicKeyCredentialRequestOptionsJSON });
-      } catch (err) {
-        setError(`${promptFailed(err)} Nothing was approved.`);
-        return;
-      }
-      settle(await api.approveRenewal(id, assertion));
-    } catch (err) {
-      await handle(err, "Nothing was approved.");
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const deny = async () => {
-    setBusy("deny");
-    setError(null);
-    setNotice(null);
-    try {
-      settle(await api.denyRenewal(id));
-    } catch (err) {
-      await handle(err, "Nothing changed.");
-    } finally {
-      setBusy(null);
-    }
-  };
 
   const closed = closedText(page, now);
   return (
@@ -194,7 +105,7 @@ export function RenewalRequestPage() {
                   loading={busy === "approve"}
                   disabled={busy !== null}
                   data-testid="renewal-close-capped"
-                  onClick={() => void approve()}
+                  onClick={() => void approve(page)}
                 >
                   Close the request
                 </Button>
@@ -208,7 +119,7 @@ export function RenewalRequestPage() {
                     loading={busy === "approve"}
                     disabled={busy !== null}
                     data-testid="renewal-approve"
-                    onClick={() => void approve()}
+                    onClick={() => void approve(page)}
                   >
                     Approve with passkey
                   </Button>
@@ -231,7 +142,7 @@ function Account({ page }: { page: RenewalPage }) {
     <div className="mb-4 rounded-lg border border-bd bg-inset px-4 py-2.5 text-[13px]" data-testid="renewal-account">
       <span className="block text-muted">For</span>
       <span className="block [overflow-wrap:anywhere] font-medium" data-testid="renewal-email">
-        {page.email ?? "your account"}
+        {displayEmail(page.email) ?? "your account"}
       </span>
       <span className="block [overflow-wrap:anywhere] font-mono text-[12.5px] text-muted" data-testid="renewal-dashboard">
         on {page.dashboardUrl ?? location.origin}
@@ -314,7 +225,7 @@ export function OtherAccount() {
 export function Frame({ children }: { children: React.ReactNode }) {
   return (
     <CenteredCard testId="renewal-frame">
-      <div className="rounded-2xl border border-bd bg-raised px-6 pb-7 pt-8 shadow-pop sm:px-8">
+      <div className="rounded-2xl border border-bd bg-raised px-5 pb-7 pt-8 shadow-pop sm:px-8">
         <div className="mb-5 flex justify-center">
           <BrandMark size={40} />
         </div>

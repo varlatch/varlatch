@@ -101,6 +101,81 @@ func (q *Queries) BoundRenewalChallenge(ctx context.Context, arg BoundRenewalCha
 	return i, err
 }
 
+const cLICredentialsOfIdentity = `-- name: CLICredentialsOfIdentity :many
+SELECT c.id, c.kind, c.name, c.client, c.created_at, c.expires_at, c.max_uses, c.last_used_at, c.renewal_key, c.chain_id,
+       c.chain_started_at, c.renewed_from, c.activated_at, c.superseded_at, c.renewal_disabled_at,
+       i.kind AS identity_kind, i.disabled, e.machine_name
+FROM credentials c JOIN identities i ON i.id = c.identity_id
+LEFT JOIN renewal_enrollments e ON e.chain_id = c.chain_id
+WHERE c.identity_id = ? AND c.kind = 'cli' AND c.revoked_at IS NULL
+ORDER BY c.created_at, c.id
+`
+
+type CLICredentialsOfIdentityRow struct {
+	ID                string
+	Kind              string
+	Name              sql.NullString
+	Client            sql.NullString
+	CreatedAt         int64
+	ExpiresAt         sql.NullInt64
+	MaxUses           sql.NullInt64
+	LastUsedAt        sql.NullInt64
+	RenewalKey        sql.NullString
+	ChainID           sql.NullString
+	ChainStartedAt    sql.NullInt64
+	RenewedFrom       sql.NullString
+	ActivatedAt       sql.NullInt64
+	SupersededAt      sql.NullInt64
+	RenewalDisabledAt sql.NullInt64
+	IdentityKind      string
+	Disabled          bool
+	MachineName       sql.NullString
+}
+
+// A person's CLI credentials that are not revoked, oldest first, with
+// their chain's machine name (ADR-0082 Decision 1).
+func (q *Queries) CLICredentialsOfIdentity(ctx context.Context, identityID string) ([]CLICredentialsOfIdentityRow, error) {
+	rows, err := q.db.QueryContext(ctx, cLICredentialsOfIdentity, identityID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CLICredentialsOfIdentityRow
+	for rows.Next() {
+		var i CLICredentialsOfIdentityRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Name,
+			&i.Client,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.MaxUses,
+			&i.LastUsedAt,
+			&i.RenewalKey,
+			&i.ChainID,
+			&i.ChainStartedAt,
+			&i.RenewedFrom,
+			&i.ActivatedAt,
+			&i.SupersededAt,
+			&i.RenewalDisabledAt,
+			&i.IdentityKind,
+			&i.Disabled,
+			&i.MachineName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const cancelPendingEnrollmentsOfCredential = `-- name: CancelPendingEnrollmentsOfCredential :execrows
 UPDATE renewal_enrollments SET status = 'cancelled', decided_at = ?1
 WHERE credential_id = ?2 AND status = 'pending'
@@ -261,8 +336,9 @@ func (q *Queries) CloseRenewalRequest(ctx context.Context, arg CloseRenewalReque
 
 const confirmRenewalEnrollment = `-- name: ConfirmRenewalEnrollment :execrows
 UPDATE renewal_enrollments
-SET status = 'confirmed', decided_at = ?1, chain_id = ?2, passkey_id = ?3, user_verified = ?4
-WHERE id = ?5 AND status = 'pending' AND expires_at > ?1
+SET status = 'confirmed', decided_at = ?1, chain_id = ?2, passkey_id = ?3, user_verified = ?4,
+    machine_name = ?5
+WHERE id = ?6 AND status = 'pending' AND expires_at > ?1
 `
 
 type ConfirmRenewalEnrollmentParams struct {
@@ -270,6 +346,7 @@ type ConfirmRenewalEnrollmentParams struct {
 	ChainID      sql.NullString
 	PasskeyID    sql.NullString
 	UserVerified sql.NullInt64
+	MachineName  sql.NullString
 	ID           string
 }
 
@@ -279,6 +356,7 @@ func (q *Queries) ConfirmRenewalEnrollment(ctx context.Context, arg ConfirmRenew
 		arg.ChainID,
 		arg.PasskeyID,
 		arg.UserVerified,
+		arg.MachineName,
 		arg.ID,
 	)
 	if err != nil {
@@ -438,8 +516,8 @@ func (q *Queries) InsertRenewalChallenge(ctx context.Context, arg InsertRenewalC
 }
 
 const insertRenewalEnrollment = `-- name: InsertRenewalEnrollment :exec
-INSERT INTO renewal_enrollments (id, credential_id, identity_id, operation_id, body_hash, public_key, public_key_mldsa65, created_at, expires_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO renewal_enrollments (id, credential_id, identity_id, operation_id, body_hash, public_key, public_key_mldsa65, machine_name, created_at, expires_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertRenewalEnrollmentParams struct {
@@ -450,6 +528,7 @@ type InsertRenewalEnrollmentParams struct {
 	BodyHash         string
 	PublicKey        string
 	PublicKeyMldsa65 sql.NullString
+	MachineName      sql.NullString
 	CreatedAt        int64
 	ExpiresAt        int64
 }
@@ -463,6 +542,7 @@ func (q *Queries) InsertRenewalEnrollment(ctx context.Context, arg InsertRenewal
 		arg.BodyHash,
 		arg.PublicKey,
 		arg.PublicKeyMldsa65,
+		arg.MachineName,
 		arg.CreatedAt,
 		arg.ExpiresAt,
 	)
@@ -574,6 +654,39 @@ func (q *Queries) LowerCredentialExpiry(ctx context.Context, arg LowerCredential
 	return id, err
 }
 
+const machineOfIdentity = `-- name: MachineOfIdentity :one
+SELECT e.id, e.credential_id, e.machine_name, c.name, c.client
+FROM renewal_enrollments e JOIN credentials c ON c.id = e.credential_id
+WHERE e.chain_id = ? AND e.identity_id = ?
+  AND EXISTS (SELECT 1 FROM credentials m WHERE m.chain_id = e.chain_id AND m.revoked_at IS NULL)
+`
+
+type MachineOfIdentityParams struct {
+	ChainID    sql.NullString
+	IdentityID string
+}
+
+type MachineOfIdentityRow struct {
+	ID           string
+	CredentialID string
+	MachineName  sql.NullString
+	Name         sql.NullString
+	Client       sql.NullString
+}
+
+func (q *Queries) MachineOfIdentity(ctx context.Context, arg MachineOfIdentityParams) (MachineOfIdentityRow, error) {
+	row := q.db.QueryRowContext(ctx, machineOfIdentity, arg.ChainID, arg.IdentityID)
+	var i MachineOfIdentityRow
+	err := row.Scan(
+		&i.ID,
+		&i.CredentialID,
+		&i.MachineName,
+		&i.Name,
+		&i.Client,
+	)
+	return i, err
+}
+
 const pendingEnrollmentsOfCredential = `-- name: PendingEnrollmentsOfCredential :one
 SELECT count(*) FROM renewal_enrollments
 WHERE credential_id = ?1 AND status = 'pending' AND expires_at > ?2
@@ -593,8 +706,9 @@ func (q *Queries) PendingEnrollmentsOfCredential(ctx context.Context, arg Pendin
 
 const pendingRenewalRequestsOfIdentity = `-- name: PendingRenewalRequestsOfIdentity :many
 SELECT r.id, r.source_credential_id, r.created_at, r.expires_at, r.estimate_expires_at, r.requester_ip, r.requester_user_agent,
-       c.name, c.client
+       c.name, c.client, e.machine_name
 FROM renewal_requests r JOIN credentials c ON c.id = r.source_credential_id
+LEFT JOIN renewal_enrollments e ON e.chain_id = r.chain_id
 WHERE r.identity_id = ?1 AND r.status = 'pending' AND r.expires_at > ?2
 ORDER BY r.created_at DESC, r.id DESC
 `
@@ -614,6 +728,7 @@ type PendingRenewalRequestsOfIdentityRow struct {
 	RequesterUserAgent sql.NullString
 	Name               sql.NullString
 	Client             sql.NullString
+	MachineName        sql.NullString
 }
 
 // A person's pending requests, newest first, with their machine.
@@ -636,6 +751,7 @@ func (q *Queries) PendingRenewalRequestsOfIdentity(ctx context.Context, arg Pend
 			&i.RequesterUserAgent,
 			&i.Name,
 			&i.Client,
+			&i.MachineName,
 		); err != nil {
 			return nil, err
 		}
@@ -709,7 +825,9 @@ SELECT
   (SELECT count(*) FROM renewal_requests r4 WHERE r4.identity_id = ?3 AND r4.status = 'pending') AS pending_of_identity,
   (SELECT min(r5.expires_at) FROM renewal_requests r5 WHERE r5.identity_id = ?3 AND r5.status = 'pending') AS first_pending_expiry,
   (SELECT count(*) FROM renewal_requests r6 WHERE r6.identity_id = ?3 AND r6.created_at > ?4) AS made_of_identity,
-  (SELECT min(r7.created_at) FROM renewal_requests r7 WHERE r7.identity_id = ?3 AND r7.created_at > ?4) AS first_made_at
+  (SELECT min(r7.created_at) FROM renewal_requests r7 WHERE r7.identity_id = ?3 AND r7.created_at > ?4) AS first_made_at,
+  (SELECT count(*) FROM renewal_requests r8 WHERE r8.identity_id = ?3 AND r8.chain_id = ?5 AND r8.created_at > ?4) AS made_of_machine,
+  (SELECT min(r9.created_at) FROM renewal_requests r9 WHERE r9.identity_id = ?3 AND r9.chain_id = ?5 AND r9.created_at > ?4) AS first_made_of_machine
 `
 
 type RenewalAdmissionCountsParams struct {
@@ -717,6 +835,7 @@ type RenewalAdmissionCountsParams struct {
 	DeniedSince  sql.NullInt64
 	IdentityID   string
 	MadeSince    int64
+	ChainID      string
 }
 
 type RenewalAdmissionCountsRow struct {
@@ -727,15 +846,18 @@ type RenewalAdmissionCountsRow struct {
 	FirstPendingExpiry  interface{}
 	MadeOfIdentity      int64
 	FirstMadeAt         interface{}
+	MadeOfMachine       int64
+	FirstMadeOfMachine  interface{}
 }
 
-// What admission reads of a source and its person.
+// What admission reads of a source, its machine (the chain) and its person.
 func (q *Queries) RenewalAdmissionCounts(ctx context.Context, arg RenewalAdmissionCountsParams) (RenewalAdmissionCountsRow, error) {
 	row := q.db.QueryRowContext(ctx, renewalAdmissionCounts,
 		arg.CredentialID,
 		arg.DeniedSince,
 		arg.IdentityID,
 		arg.MadeSince,
+		arg.ChainID,
 	)
 	var i RenewalAdmissionCountsRow
 	err := row.Scan(
@@ -746,6 +868,8 @@ func (q *Queries) RenewalAdmissionCounts(ctx context.Context, arg RenewalAdmissi
 		&i.FirstPendingExpiry,
 		&i.MadeOfIdentity,
 		&i.FirstMadeAt,
+		&i.MadeOfMachine,
+		&i.FirstMadeOfMachine,
 	)
 	return i, err
 }
@@ -765,8 +889,9 @@ func (q *Queries) RenewalChainMLDSA65Key(ctx context.Context, chainID sql.NullSt
 const renewalCredential = `-- name: RenewalCredential :one
 SELECT c.id, c.identity_id, c.kind, c.name, c.client, c.created_at, c.expires_at, c.revoked_at, c.max_uses,
        c.renewal_key, c.chain_id, c.chain_started_at, c.renewed_from, c.activated_at, c.superseded_at,
-       c.renewal_disabled_at, i.kind AS identity_kind, i.disabled
+       c.renewal_disabled_at, i.kind AS identity_kind, i.disabled, e.machine_name
 FROM credentials c JOIN identities i ON i.id = c.identity_id
+LEFT JOIN renewal_enrollments e ON e.chain_id = c.chain_id
 WHERE c.id = ?
 `
 
@@ -789,6 +914,7 @@ type RenewalCredentialRow struct {
 	RenewalDisabledAt sql.NullInt64
 	IdentityKind      string
 	Disabled          bool
+	MachineName       sql.NullString
 }
 
 // A credential and its identity, as a write job re-reads them.
@@ -814,12 +940,13 @@ func (q *Queries) RenewalCredential(ctx context.Context, id string) (RenewalCred
 		&i.RenewalDisabledAt,
 		&i.IdentityKind,
 		&i.Disabled,
+		&i.MachineName,
 	)
 	return i, err
 }
 
 const renewalEnrollment = `-- name: RenewalEnrollment :one
-SELECT id, credential_id, identity_id, operation_id, body_hash, public_key, status, created_at, expires_at, decided_at, chain_id, passkey_id, user_verified, public_key_mldsa65 FROM renewal_enrollments WHERE id = ?
+SELECT id, credential_id, identity_id, operation_id, body_hash, public_key, status, created_at, expires_at, decided_at, chain_id, passkey_id, user_verified, public_key_mldsa65, machine_name FROM renewal_enrollments WHERE id = ?
 `
 
 func (q *Queries) RenewalEnrollment(ctx context.Context, id string) (RenewalEnrollment, error) {
@@ -840,12 +967,13 @@ func (q *Queries) RenewalEnrollment(ctx context.Context, id string) (RenewalEnro
 		&i.PasskeyID,
 		&i.UserVerified,
 		&i.PublicKeyMldsa65,
+		&i.MachineName,
 	)
 	return i, err
 }
 
 const renewalEnrollmentByOperation = `-- name: RenewalEnrollmentByOperation :one
-SELECT id, credential_id, identity_id, operation_id, body_hash, public_key, status, created_at, expires_at, decided_at, chain_id, passkey_id, user_verified, public_key_mldsa65 FROM renewal_enrollments WHERE credential_id = ? AND operation_id = ?
+SELECT id, credential_id, identity_id, operation_id, body_hash, public_key, status, created_at, expires_at, decided_at, chain_id, passkey_id, user_verified, public_key_mldsa65, machine_name FROM renewal_enrollments WHERE credential_id = ? AND operation_id = ?
 `
 
 type RenewalEnrollmentByOperationParams struct {
@@ -871,6 +999,7 @@ func (q *Queries) RenewalEnrollmentByOperation(ctx context.Context, arg RenewalE
 		&i.PasskeyID,
 		&i.UserVerified,
 		&i.PublicKeyMldsa65,
+		&i.MachineName,
 	)
 	return i, err
 }
@@ -976,6 +1105,20 @@ func (q *Queries) RenewalRequestBySuccessor(ctx context.Context, arg RenewalRequ
 		&i.LapseRecordedAt,
 	)
 	return i, err
+}
+
+const setMachineName = `-- name: SetMachineName :exec
+UPDATE renewal_enrollments SET machine_name = ? WHERE id = ?
+`
+
+type SetMachineNameParams struct {
+	MachineName sql.NullString
+	ID          string
+}
+
+func (q *Queries) SetMachineName(ctx context.Context, arg SetMachineNameParams) error {
+	_, err := q.db.ExecContext(ctx, setMachineName, arg.MachineName, arg.ID)
+	return err
 }
 
 const setRemoteRenewalSettings = `-- name: SetRemoteRenewalSettings :execrows

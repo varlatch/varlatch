@@ -46,6 +46,9 @@ const proofMLDSAContext = "varlatch-renewal-proof"
 // capMLDSA65 is the capability of a server that takes an ML-DSA-65 key.
 const capMLDSA65 = "auth.remote-renewal.ml-dsa-65"
 
+// capMachineName is the capability of a server that takes a machine's name.
+const capMachineName = "auth.remote-renewal.machine-name"
+
 // ProofMessage is the message a proof signs, one value per line:
 // varlatch-renewal-proof-v1, the operation, the method, the request path
 // without its query, the installation id, the hex SHA-256 of the bearer
@@ -116,11 +119,19 @@ func (h *HTTPServer) readMeta(ctx context.Context) (*serverMeta, error) {
 }
 
 func (h *HTTPServer) TakesMLDSA65(ctx context.Context) (bool, error) {
+	return h.has(ctx, capMLDSA65)
+}
+
+func (h *HTTPServer) TakesMachineName(ctx context.Context) (bool, error) {
+	return h.has(ctx, capMachineName)
+}
+
+func (h *HTTPServer) has(ctx context.Context, capability string) (bool, error) {
 	meta, err := h.readMeta(ctx)
 	if err != nil {
 		return false, err
 	}
-	return slices.Contains(meta.capabilities, any(capMLDSA65)), nil
+	return slices.Contains(meta.capabilities, any(capability)), nil
 }
 
 // signed sends a machine call: the proof over exactly what is sent.

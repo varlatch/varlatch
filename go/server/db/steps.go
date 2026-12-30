@@ -946,4 +946,12 @@ CREATE INDEX approval_intents_expires ON approval_intents (expires_at);
 CREATE INDEX approval_intent_challenges_identity ON approval_intent_challenges (identity_id, created_at);
 CREATE INDEX approval_intent_challenges_intent ON approval_intent_challenges (intent_id);
 `},
+	// 22: a machine's name on its enrollment (ADR-0082 Decision 1). Nullable
+	// and never read by schema 21's varlatchd, which goes on showing the
+	// credential's name: rollback-safe from 18.
+	{To: 22, CompatibleFrom: 18, SQL: `
+ALTER TABLE renewal_enrollments ADD COLUMN machine_name TEXT
+  CHECK (machine_name IS NULL OR length(machine_name) BETWEEN 1 AND 64);
+CREATE INDEX renewal_enrollments_chain_idx ON renewal_enrollments (chain_id) WHERE chain_id IS NOT NULL;
+`},
 }
