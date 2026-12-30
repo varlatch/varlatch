@@ -37,6 +37,10 @@ fixes.
 - An item's history describes OAuth connections and entry links in words.
 - On a phone: the GitHub App card, terminal sessions and "Move an app in" are
   readable, and each person's menu under Access is in reach.
+- **Discarded changes stay discarded.** Going straight from one environment to
+  another, or from one project to another, with unsaved values asked whether to
+  discard them, and then kept them as unsaved changes of the page you went to.
+  Saving there would have written them to the wrong environment.
 
 ## 0.72.0 (2026-12-30)
 
