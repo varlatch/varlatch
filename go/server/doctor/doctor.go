@@ -719,7 +719,7 @@ func launcherReleases(in Inputs, st *launcherchan.Status, stErr error) Check {
 	}
 	if len(rec.Undone) > 0 {
 		c.Status = Fail
-		c.Remedy = "The undone release(s) failed health checks and will not be offered again; wait for a newer release"
+		c.Remedy = "Undone releases are not offered again until cleared: once what went wrong is put right, run `docker exec <container> launcher clear-undone <version>`"
 		return c
 	}
 	if acceptProblem != "" {

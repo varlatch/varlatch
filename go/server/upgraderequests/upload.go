@@ -196,7 +196,7 @@ func (s *Service) UploadContainer(
 		AllowUnsigned:     allowUnsigned,
 		AllowIrreversible: allowIrreversible,
 		AcceptUsedOpID:    acceptUsedOpID,
-		NextRelease:       s.nextRelease(ls, version),
+		NextRelease:       s.nextRelease(version),
 	}, mr)
 	if ferr != nil {
 		_ = RemoveStagingDir(s.DataDir, sid)
@@ -341,7 +341,7 @@ func (s *Service) checkContainerUploadOffered(ctx context.Context, ls *launcherc
 		return stateChanged("not-offered", fmt.Sprintf("Version %s is not newer than the running release %s", version, s.Version))
 	}
 	if ls.Record != nil && slices.Contains(ls.Record.Undone, version) {
-		return stateChanged("undone", fmt.Sprintf("The launcher previously undid an upgrade to %s; clear it with `docker exec <container> launcher clear-undone %s` or upgrade to a newer release", version, version))
+		return stateChanged("undone", fmt.Sprintf("The launcher previously undid an upgrade to %s; clear it with `docker exec <container> launcher clear-undone %s` once what went wrong is put right", version, version))
 	}
 	if ls.Record != nil && ls.Record.Floor != "" {
 		if cmp, ok := release.CompareVersions(version, ls.Record.Floor); ok && cmp < 0 {

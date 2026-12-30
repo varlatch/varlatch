@@ -144,6 +144,12 @@ describe("one click is offered", () => {
     // A newer release than the one undone is offered as usual.
     expect(offeredAfter("0.52.1", state({ state: "undone", reason: "health" }))).toBe("0.52.1");
     expect(offeredAfter(null, none)).toBeNull();
+    // A managed container's launcher says which are undone: one cleared is offered again.
+    for (const st of [state({ state: "undone", reason: "health" }), state({ state: "refused", reason: "undone" })]) {
+      expect(offeredAfter("0.52.0", st, ["0.52.0"])).toBeNull();
+      expect(offeredAfter("0.52.0", st, [])).toBe("0.52.0");
+    }
+    expect(offeredAfter("0.52.0", state({ state: "done" }), [])).toBeNull();
   });
 
   it("asks often while the host works, slowly while a click is offered, else not", () => {

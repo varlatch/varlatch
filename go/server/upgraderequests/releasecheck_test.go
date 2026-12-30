@@ -242,7 +242,7 @@ func TestPreFlightBackupIsNotNoAnswer(t *testing.T) {
 }
 
 // A refused jump names the release to go to first only where the record
-// leads there and the launcher did not undo it; else how to accept it.
+// leads there; else how to accept it.
 func TestARefusedJumpNamesTheNextRelease(t *testing.T) {
 	dir := t.TempDir()
 	step := func(version, previous string) release.PathStep {
@@ -250,8 +250,7 @@ func TestARefusedJumpNamesTheNextRelease(t *testing.T) {
 			Previous: &release.Previous{Version: previous, SchemaVersion: 7}, Image: "ghcr.io/varlatch/varlatchd:" + version + "@sha256:" + strings.Repeat("0123456789abcdef", 4)}}
 	}
 	s := &Service{DataDir: dir, Version: "0.59.0"}
-	status := &launcherchan.Status{Record: &launcherchan.RecordSummary{}}
-	message := func() string { return irreversibleMessage("why", "0.61.0", s.nextRelease(status, "0.61.0")) }
+	message := func() string { return irreversibleMessage("why", "0.61.0", s.nextRelease("0.61.0")) }
 	if got := message(); got != "why; set VARLATCH_RELEASES_ACCEPT=0.61.0 as a Coolify field or Compose variable, then restart the container" {
 		t.Errorf("no record: %q", got)
 	}
@@ -261,11 +260,7 @@ func TestARefusedJumpNamesTheNextRelease(t *testing.T) {
 	if got := message(); !strings.Contains(got, "upgrade to 0.60.0 first (varlatch upgrade --remote 0.60.0)") || strings.Contains(got, "ACCEPT") {
 		t.Errorf("behind: %q", got)
 	}
-	status.Record.Undone = []string{"0.60.0"}
-	if got := message(); !strings.Contains(got, "VARLATCH_RELEASES_ACCEPT=0.61.0") {
-		t.Errorf("the next one undone: %q", got)
-	}
-	status.Record.Undone, s.Version = nil, "0.59.1" // a patch release off that line
+	s.Version = "0.59.1" // a patch release off that line
 	if got := message(); !strings.Contains(got, "VARLATCH_RELEASES_ACCEPT=0.61.0") {
 		t.Errorf("not on the way: %q", got)
 	}

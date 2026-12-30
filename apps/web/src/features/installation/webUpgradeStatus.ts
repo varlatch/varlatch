@@ -41,11 +41,13 @@ export function oneClickVersion(r: InstallationRelease): string | null {
  * The version a click upgrades to once the last request is known: not one
  * the host undid (Decision 6: the pre-flight says so too, once the tab's
  * release is asked again), and not the one a request just upgraded to (the
- * tab's release is the one before it until the page reloads).
+ * tab's release is the one before it until the page reloads). In a managed
+ * container undoneHere is the launcher's own list, which decides: an entry can
+ * be cleared, and an upgrade undone because its backup failed may not be on it.
  */
-export function offeredAfter(version: string | null, st: UpgradeRequestState | undefined): string | null {
+export function offeredAfter(version: string | null, st: UpgradeRequestState | undefined, undoneHere?: string[]): string | null {
   if (!version || st?.request?.version !== version) return version;
-  const undone = st.state === "undone" || (st.state === "refused" && st.reason === "undone");
+  const undone = undoneHere ? undoneHere.includes(version) : st.state === "undone" || (st.state === "refused" && st.reason === "undone");
   return undone || st.state === "done" ? null : version;
 }
 
@@ -362,7 +364,7 @@ export function outcomeText(st: UpgradeRequestState, tooLate = false, isManaged 
       case "undone":
         return {
           tone: "danger",
-          text: `The launcher undid the upgrade to ${v}${detail}. ${st.request?.from ?? "The previous release"} serves again.${snap} ${v} is recorded as undone and is not offered again.`,
+          text: `The launcher undid the upgrade to ${v}${detail}. ${st.request?.from ?? "The previous release"} serves again.${snap} To try ${v} again, clear it first if it is listed under Undone releases.`,
         };
       case "interrupted":
         return {

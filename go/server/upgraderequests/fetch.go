@@ -15,11 +15,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
-	"github.com/varlatch/varlatch/go/lib/launcherchan"
 	"github.com/varlatch/varlatch/go/lib/release"
 	"github.com/varlatch/varlatch/go/lib/upgraderequest"
 	"github.com/varlatch/varlatch/go/server/outbound"
@@ -552,12 +550,12 @@ func skipsMessage(version, next string) string {
 }
 
 // nextRelease is the release to go to before version, from the release
-// check's record; "" when version is the next one, when the record does not
-// lead there, or when the launcher undid that release before.
-func (s *Service) nextRelease(ls *launcherchan.Status, version string) string {
+// check's record; "" when version is the next one or the record does not lead
+// there.
+func (s *Service) nextRelease(version string) string {
 	p, _ := release.ReadReleasePath(s.DataDir)
 	between := p.Between(s.Version, version)
-	if len(between) < 2 || ls.Record != nil && slices.Contains(ls.Record.Undone, between[0].Version) {
+	if len(between) < 2 {
 		return ""
 	}
 	return between[0].Version

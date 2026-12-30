@@ -605,12 +605,31 @@ func TestTheNextReleaseIsOffered(t *testing.T) {
 	if r := Judge(in); !r.All() || r.Next().Version != "0.51.1" || len(r.Path) != 2 {
 		t.Errorf("a step along the way: %+v", r)
 	}
-	// Without a way to the next one, the newest is judged as itself.
+	// The next one was undone in this container: not offered, and clearing it
+	// comes before skipping it.
 	in = managed()
 	in.Host.Launcher.Undone = []string{"0.51.1"}
-	if got := refused(in); !strings.Contains(got, "VARLATCH_RELEASES_ACCEPT=0.52.0") {
-		t.Errorf("the next one was undone: %q", got)
+	r := Judge(in)
+	l := line(t, r, LineInTheWay)
+	clearAt, skipAt := strings.Index(l.Remedy, "launcher clear-undone 0.51.1"), strings.Index(l.Remedy, "VARLATCH_RELEASES_ACCEPT=0.52.0")
+	if r.All() || r.Next().Version != "0.51.1" || len(r.Path) != 2 || l.Status != Fail || clearAt < 0 || skipAt < clearAt {
+		t.Errorf("undone in the container: %+v", r)
 	}
+	if l := line(t, r, LineRollbackSafe); l.Status != Pass || strings.Contains(l.Remedy, "ACCEPT") {
+		t.Errorf("undone in the container: %+v", l)
+	}
+	if strings.Contains(l.Remedy, "clear-accept") {
+		t.Errorf("no acceptance was used: %q", l.Remedy)
+	}
+	in.Host.Launcher.AcceptVersion, in.Host.Launcher.AcceptValid, in.Host.Launcher.AcceptUsed = "0.52.0", true, true
+	if l := line(t, Judge(in), LineInTheWay); !strings.Contains(l.Remedy, "launcher clear-accept 0.52.0") {
+		t.Errorf("the acceptance is spent: %q", l.Remedy)
+	}
+	in.Host.Launcher.AcceptUsed = false
+	if r := Judge(in); !r.All() || r.Next().Version != "0.52.0" {
+		t.Errorf("skipping the undone one, accepted: %+v", r)
+	}
+	// Without a way to the next one, the newest is judged as itself.
 	in = behind(Systemd)
 	in.Path.From = "0.50.0" // another line of releases
 	if got := refused(in); !strings.Contains(got, "one release at a time") {
