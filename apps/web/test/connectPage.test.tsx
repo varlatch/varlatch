@@ -13,10 +13,10 @@ import { allByTestId, apiError, clickTestId, createTestQueryClient, flush, oneBy
  * fragment, with the app's own state.
  */
 
-const fake = vi.hoisted(() => ({ api: {} as Record<string, ReturnType<typeof vi.fn>>, replace: vi.fn() }));
+const fake = vi.hoisted(() => ({ api: {} as Record<string, ReturnType<typeof vi.fn>>, replace: vi.fn(), assign: vi.fn(), keep: vi.fn() }));
 vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("location", { protocol: "https:", hostname: "varlatch.test", origin: "https://varlatch.test", replace: (to: string) => fake.replace(to) });
+  vi.stubGlobal("location", { protocol: "https:", hostname: "varlatch.test", origin: "https://varlatch.test", replace: (to: string) => fake.replace(to), assign: (to: string) => fake.assign(to) });
 });
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api }) }));
 vi.mock("../src/shell/BrandMark", () => ({ BrandMark: () => null }));
@@ -24,7 +24,7 @@ vi.mock("../src/shell/AuthScreens", () => ({
   CenteredCard: ({ children, testId }: { children: React.ReactNode; testId?: string }) => <main data-testid={testId}>{children}</main>,
 }));
 vi.mock("../src/shell/Shell", () => ({
-  NewOrgDialog: (p: { open: boolean; onCreated: (slug: string, made: unknown) => void }) => (p.open ? <button data-testid="made-org" onClick={() => p.onCreated("mine", { slug: "mine", name: "Mine" })} /> : null),
+  NewOrgDialog: (p: { open: boolean; suggested?: string; onCreated: (slug: string, made: unknown) => void }) => (p.open ? <button data-testid="made-org" title={p.suggested} onClick={() => p.onCreated("mine", { slug: "mine", name: "Mine" })} /> : null),
 }));
 vi.mock("../src/components/Select", () => ({ Select: (p: Record<string, unknown>) => <select {...p} /> }));
 
@@ -57,6 +57,7 @@ const shown = () => textOfNode(oneByTestId(root, "connect-page"));
 
 beforeEach(() => {
   fake.replace.mockReset();
+  fake.assign.mockReset();
   fake.api = {
     listConnectApps: vi.fn(() => page([{ returnTo: APP }])),
     listOrganizations: vi.fn(() => page([{ slug: "acme", name: "Acme" }, { slug: "other", name: "Other" }])),
@@ -78,6 +79,48 @@ describe("connecting an app", () => {
     await clickTestId(root, "connect-approve");
     expect(fake.api.connectApp).toHaveBeenCalledExactlyOnceWith("acme", "shop", "production", { returnTo: APP, label: asked.label, publicKey: asked.key });
     expect(fake.replace).toHaveBeenCalledExactlyOnceWith(`${APP}#state=s1&organization=acme&project=shop&environment=production&sealed=c2VhbGVk&expires=`);
+  });
+
+  describe("where values are still missing", () => {
+    beforeEach(() => {
+      vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: fake.keep, removeItem: () => {} });
+      fake.keep.mockReset();
+      fake.api.listProjects = vi.fn(() => page([{ slug: "shop", name: "Shop", activeContractRevisionId: "rev_1" }]));
+      fake.api.getActiveContract = vi.fn(() =>
+        Promise.resolve({ id: "rev_1", semanticsVersion: 3, contract: { items: ["MAIL_KEY", "DATABASE_URL"].map((name) => ({ name, type: "string", sensitive: true, required: { kind: "always" } })) } }),
+      );
+      fake.api.effectiveConfiguration = vi.fn(() => Promise.resolve({ items: [{ name: "DATABASE_URL", sensitive: true, source: "self", versionId: "ver_1", value: null }] }));
+    });
+    const answer = `${APP}#state=s1&organization=acme&project=shop&environment=production&sealed=c2VhbGVk&expires=`;
+
+    it("names them after the approval, and goes back when told to", async () => {
+      await mount(hash());
+      await clickTestId(root, "connect-approve");
+      expect(fake.replace).not.toHaveBeenCalled();
+      expect(shown()).toContain("one value is missing");
+      expect(textOfNode(oneByTestId(root, "connect-lacking"))).toContain("MAIL_KEY");
+      expect(shown()).not.toContain("DATABASE_URL");
+      expect(JSON.parse(fake.keep.mock.calls[0]![1] as string)).toEqual({ place: "acme/shop/production", returnTo: APP, address: answer });
+      await clickTestId(root, "connect-back");
+      expect(fake.assign).toHaveBeenCalledExactlyOnceWith(answer);
+    });
+
+    it("goes straight back when that can't be found out", async () => {
+      fake.api.effectiveConfiguration = vi.fn(() => Promise.reject(apiError(403, "PERMISSION_DENIED")));
+      await mount(hash());
+      await clickTestId(root, "connect-approve");
+      expect(fake.replace).toHaveBeenCalledExactlyOnceWith(answer);
+    });
+
+    it("doesn't send anyone to add them when the answer could get lost", async () => {
+      fake.keep.mockImplementation(() => {
+        throw new Error("no storage");
+      });
+      await mount(hash());
+      await clickTestId(root, "connect-approve");
+      expect(allByTestId(root, "connect-add-values")).toHaveLength(0);
+      expect(allByTestId(root, "connect-back").length).toBeGreaterThan(0);
+    });
   });
 
   it("lets the person choose another place, and forgets what was below it", async () => {
@@ -130,12 +173,10 @@ describe("connecting an app", () => {
 const options = (id: string) => (oneByTestId(root, id).props.options as { value: string; label: string }[]).map((o) => o.label);
 
 describe("making what isn't there yet", () => {
-  it("offers a new project, and makes it only when the person chose it", async () => {
+  it("chooses the new project the app asked for, says what it makes, and makes it only on approval", async () => {
     await mount(hash({ project: "news" }));
     expect(options("connect-project")).toEqual(["Shop", "Blog", "Create project news"]);
-    expect(oneByTestId(root, "connect-project").props.value).toBe("");
-    expect(oneByTestId(root, "connect-approve").props.disabled).toBe(true);
-    await choose("connect-project", "+new");
+    expect(oneByTestId(root, "connect-project").props.value).toBe("+new");
     expect(textOfNode(oneByTestId(root, "connect-new"))).toContain("project news with environment production");
     expect(textOfNode(oneByTestId(root, "connect-new"))).toContain("members see the names of what you add, not the values");
     expect(fake.api.listEnvironments).not.toHaveBeenCalled();
@@ -161,9 +202,8 @@ describe("making what isn't there yet", () => {
 
   it("asks again for something new when the place above it changes", async () => {
     await mount(hash({ project: "news", environment: "preview" }));
-    await choose("connect-project", "+new");
     await choose("connect-organization", "other");
-    expect(oneByTestId(root, "connect-project").props.value).toBe("");
+    expect(oneByTestId(root, "connect-project").props.value).toBe("+new");
     await choose("connect-project", "shop");
     await choose("connect-environment", "+new");
     expect(oneByTestId(root, "connect-approve").props.disabled).toBe(false);
@@ -269,9 +309,7 @@ describe("somebody without an organization", () => {
     expect(allByTestId(root, "connect-no-organization")).toHaveLength(0);
     expect(oneByTestId(root, "connect-organization").props.value).toBe("mine");
     expect(options("connect-project")).toEqual(["Create project shop"]);
-    expect(oneByTestId(root, "connect-approve").props.disabled).toBe(true);
-
-    await choose("connect-project", "+new");
+    expect(oneByTestId(root, "connect-project").props.value).toBe("+new");
     await clickTestId(root, "connect-approve");
     expect(fake.api.connectApp).toHaveBeenCalledExactlyOnceWith("mine", "shop", "production", expect.anything());
   });

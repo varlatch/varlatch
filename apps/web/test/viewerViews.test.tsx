@@ -1200,7 +1200,7 @@ describe("one environment's missing values", () => {
   const settle = async () => {
     for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
   };
-  const editor = async () => {
+  const editor = async (hash = "") => {
     const context: EnvironmentContext = { org: "acme", project: PROJECT, environments: [DEV_ENV, PROD_ENV], environment: DEV_ENV };
     await mount(
       <Routes>
@@ -1208,7 +1208,7 @@ describe("one environment's missing values", () => {
           <Route index element={<EditorPage />} />
         </Route>
       </Routes>,
-      ["/o/acme/p/api/e/development"],
+      [`/o/acme/p/api/e/development${hash}`],
     );
     await settle();
   };
@@ -1351,6 +1351,74 @@ describe("one environment's missing values", () => {
     await act(async () => client.invalidateQueries());
     await settle();
     expect(all("missing-values")).toHaveLength(0);
+  });
+
+  describe("asked for by a link", () => {
+    const APP = "https://apps.example.com/connect/done";
+    const LINK = `#add=NEW_KEY,LOG_LEVEL,NEW_KEY,lower&return_to=${encodeURIComponent(APP)}&state=s1`;
+    const assign = vi.fn();
+    const kept = new Map<string, string>();
+    beforeEach(() => {
+      assign.mockReset();
+      kept.clear();
+      vi.stubGlobal("location", { assign });
+      vi.stubGlobal("sessionStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) });
+      fake.capabilities.push("apps.connect");
+      fake.api.listConnectApps = vi.fn(async () => ({ items: [{ returnTo: APP }], nextCursor: null }));
+    });
+
+    it("has a field for a name without a value, saves nothing by itself, and goes back to the app", async () => {
+      await editor(LINK);
+      expect(fields()).toEqual(["gap-MAIL_FROM", "gap-MAIL_KEY", "gap-NEW_KEY"]);
+      const callout = text(all("asked-values")[0]!);
+      expect(callout).toContain("This link asks for a value");
+      expect(callout).toContain("LOG_LEVEL has a value already");
+      expect(text(root.root)).not.toContain("unsaved change");
+      await act(async () => field("NEW_KEY").props.onChange({ target: { value: "v" } }));
+      expect(text(root.root)).toContain("1 unsaved change");
+      await act(async () => all("back-to-app")[0]!.props.onClick());
+      expect(assign).toHaveBeenCalledExactlyOnceWith(`${APP}#state=s1&add=done`);
+    });
+
+    it("names no way back to an app the operator did not name", async () => {
+      fake.api.listConnectApps = vi.fn(async () => ({ items: [{ returnTo: "https://apps.example.com/other" }], nextCursor: null }));
+      await editor(LINK);
+      expect(all("asked-values")).toHaveLength(1);
+      expect(all("back-to-app")).toHaveLength(0);
+      expect(text(root.root)).not.toContain("apps.example.com");
+    });
+
+    it("adds no field once it is ignored, or for someone who can't add values", async () => {
+      await editor(LINK);
+      await act(async () => all("asked-dismiss")[0]!.props.onClick());
+      expect(fields()).toEqual(["gap-MAIL_FROM", "gap-MAIL_KEY"]);
+      await act(async () => root.unmount());
+      fake.api.myOrganizationPermissions = viewerPerms();
+      fake.capabilities.push("projects.permissions");
+      fake.api.myProjectPermissions = vi.fn(async () => ({
+        projectId: "prj_1",
+        role: "viewer",
+        actions: ["project.read"],
+        environments: [DEV_ENV, PROD_ENV].map((e) => ({ id: e.id, actions: [], conditionalActions: [] })),
+      }));
+      await editor(LINK);
+      expect(fields()).toEqual([]);
+      expect(text(all("asked-values")[0]!)).toContain("You can't add values here");
+    });
+
+    it("keeps the way back to an app that was just connected here, and only here", async () => {
+      const waiting = { returnTo: APP, address: `${APP}#state=s1&sealed=abc` };
+      kept.set("varlatch-connected-app", JSON.stringify({ ...waiting, place: "acme/api/production" }));
+      await editor();
+      expect(all("app-waiting")).toHaveLength(0);
+      await act(async () => root.unmount());
+      kept.set("varlatch-connected-app", JSON.stringify({ ...waiting, place: "acme/api/development" }));
+      await editor();
+      expect(text(all("app-waiting")[0]!)).toContain("2 values are still missing here");
+      await act(async () => all("back-to-app")[0]!.props.onClick());
+      expect(assign).toHaveBeenCalledExactlyOnceWith(waiting.address);
+      expect(kept.size).toBe(0);
+    });
   });
 });
 

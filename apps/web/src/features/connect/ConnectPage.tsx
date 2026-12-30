@@ -9,6 +9,7 @@ import { Select } from "../../components/Select";
 import { useSession } from "../../lib/session";
 import { NewOrgDialog } from "../../shell/Shell";
 import { ChooseForTokens } from "./ConnectTokens";
+import { Connected, lackingIn, type Lacking } from "./Connected";
 import { again, Frame, Loading, MEMBERS, message, NEW, Problem, tierOf } from "./parts";
 import { answerAddress, connectRequest, type ConnectRequest } from "./request";
 
@@ -59,6 +60,9 @@ function Choose({ request }: { request: ConnectRequest }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [creatingOrg, setCreatingOrg] = useState(false);
+  // The project the app suggested was made here: it is there now, also when the list can't say so yet.
+  const [madeIn, setMadeIn] = useState("");
+  const [done, setDone] = useState<{ org: string; project: string; lacking: Lacking[]; address: string } | null>(null);
   const host = new URL(request.returnTo).host;
 
   // Only what exists counts as chosen, so a suggestion nobody can see is none.
@@ -67,10 +71,10 @@ function Choose({ request }: { request: ConnectRequest }) {
   // Somebody new here has nothing to choose from: they make an organization first.
   const noOrg = orgs.data?.items.length === 0;
   const projects = useQuery({ queryKey: ["projects", org], queryFn: () => api.listProjects(org), enabled: org !== "" });
-  // Making what the app suggested is one more thing to choose, never chosen
-  // for the person, and only when it isn't there.
-  const canMakeProject = projects.data !== undefined && suggested.newProject && !projects.data.items.some((p) => p.slug === suggested.project);
-  const makesProject = canMakeProject && chosen.project === NEW;
+  // A project the app suggested that isn't there is chosen as a new one: the
+  // page says what it makes, and what exists is one choice away.
+  const canMakeProject = madeIn !== org && projects.data !== undefined && suggested.newProject && !projects.data.items.some((p) => p.slug === suggested.project);
+  const makesProject = canMakeProject && (chosen.project === NEW || chosen.project === suggested.project);
   const project = makesProject ? suggested.project : (projects.data?.items.find((p) => p.slug === chosen.project)?.slug ?? "");
   const environments = useQuery({
     queryKey: ["environments", org, project],
@@ -94,6 +98,7 @@ function Choose({ request }: { request: ConnectRequest }) {
       if (makesProject) {
         await api.createProject(org, { slug: project, name: project, contractAuthority: "managed" });
         left = `The new project ${project} is there now, and empty.`;
+        setMadeIn(org);
         setChosen({ organization: org, project, environment: NEW });
         await client.invalidateQueries({ queryKey: ["projects", org] });
       }
@@ -103,8 +108,17 @@ function Choose({ request }: { request: ConnectRequest }) {
         setChosen({ organization: org, project, environment });
         await client.invalidateQueries({ queryKey: ["environments", org, project] });
       }
-      const made = await api.connectApp(org, project, environment, { returnTo: request.returnTo, label: request.label, publicKey: request.publicKey });
-      leave({ organization: made.organization, project: made.project, environment: made.environment, sealed: made.sealed, expires: made.credentialExpiresAt ?? "" });
+      const answer = await api.connectApp(org, project, environment, { returnTo: request.returnTo, label: request.label, publicKey: request.publicKey });
+      const address = answerAddress(request, {
+        organization: answer.organization,
+        project: answer.project,
+        environment: answer.environment,
+        sealed: answer.sealed,
+        expires: answer.credentialExpiresAt ?? "",
+      });
+      const lacking = await lackingIn(api, org, project, [environment]);
+      if (lacking.length > 0) setDone({ org, project, lacking, address });
+      else location.replace(address);
     } catch (err) {
       setError(left ? `${message(err).replace("Nothing changed", "The app isn't connected")} ${left}` : message(err));
       setBusy(false);
@@ -116,6 +130,7 @@ function Choose({ request }: { request: ConnectRequest }) {
     }
   };
 
+  if (done) return <Connected {...done} returnTo={request.returnTo} />;
   return (
     <Frame>
       <h1 className="text-[20px] font-semibold">Connect {host}?</h1>
@@ -222,6 +237,7 @@ function Choose({ request }: { request: ConnectRequest }) {
       <p className="mt-4 text-[13px] text-muted">This lasts until you end it under Access, Machines, or until your organization's limit for credentials.</p>
       <NewOrgDialog
         open={creatingOrg}
+        suggested={suggested.organization}
         onClose={() => setCreatingOrg(false)}
         onCreated={(organization, made) => {
           setCreatingOrg(false);

@@ -24,6 +24,13 @@ fixes.
   `applicationName` on a move and an import allowance. No extra request is made
   for it, and an integration that has not been read since the upgrade has no name
   yet.
+- **What is still missing after connecting an app.** When the environment misses
+  values, `/connect` names them and offers to add them first. A button there takes
+  you back to the app.
+- **Links that ask for values by name**, for apps: `#add=NAME,NAME` after an
+  environment's address opens it with an empty field for each. A link never
+  carries a value, and nothing is saved until you do (capability `values.add-link`,
+  [Connect an app](docs/reference/connect-an-app.md#ask-for-a-value-by-name)).
 - **The audit log's `eventType` filter takes several**, separated by commas, up to
   50 event types and prefixes (capability `audit.filters.types`).
 
@@ -70,6 +77,9 @@ fixes.
   invitation, which names its person, no longer asks for a name.
 - `varlatchd admin bootstrap-status` also says each administrator's `name`, and
   `POST /auth/passkey/registration/options` takes a `personName`.
+- **Connecting an app** suggests the new project the app asked for, when it isn't
+  there yet. What you approve is in plainer words, and what the app says about
+  itself is on a line of its own.
 - A **network requirement** is now called a **network rule** in the dashboard.
 - `GET /v1/organizations/{organization}/me/permissions` also says whether you may
   manage integrations (`manageIntegrations`).

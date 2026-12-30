@@ -205,14 +205,14 @@ func (s ConnectSignIn) words() string {
 }
 
 func (in ConnectTokensInput) binding(organizationID string) *auth.Binding {
-	may := "have its machines use every secret there and in environments derived from it, which gives them the values, and list names; change nothing"
+	may := "its machines can use every secret there, and in environments derived from it, which gives them the values. It can list the names. It can't change anything"
 	if in.EntryLinks {
-		may += ", but ask members to enter missing values"
+		may += ", but it can ask members to enter missing values"
 	}
 	names := make([]string, len(in.Uses))
 	places := make([]string, len(in.Uses))
 	uses := make([]any, len(in.Uses))
-	changes := []auth.ApprovalChange{added("connectedApp", in.ReturnTo)}
+	changes := []auth.ApprovalChange{added("connectedApp", in.ReturnTo), added("appSays", in.Label)}
 	for i, u := range in.Uses {
 		names[i], places[i] = security.Quoted(u.Environment), in.Organization+"/"+in.Project+"/"+u.Environment
 		uses[i] = jsvalue.Object{{Key: "environmentId", Value: u.EnvironmentID}, {Key: "machines", Value: u.Machines.js()}, {Key: "runIdClaim", Value: u.RunIDClaim}}
@@ -226,7 +226,7 @@ func (in ConnectTokensInput) binding(organizationID string) *auth.Binding {
 			{Key: "connectedApp", Value: in.ReturnTo}, {Key: "label", Value: in.Label}, {Key: "audience", Value: in.Audience}, {Key: "app", Value: in.App.js()},
 			{Key: "actions", Value: stringsJS(in.appActions())}, {Key: "uses", Value: uses},
 		}, nil, auth.ApprovalSummary{
-			Title:   fmt.Sprintf("Let %s use the secrets of %s in project %s, for its %s", in.host(), strings.Join(names, ", "), security.Quoted(in.Project), security.Quoted(in.Label)),
+			Title:   fmt.Sprintf("Let %s use the secrets of %s in project %s", in.host(), strings.Join(names, ", "), security.Quoted(in.Project)),
 			Changes: changes,
 		})
 }
