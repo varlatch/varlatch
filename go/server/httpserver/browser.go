@@ -321,8 +321,13 @@ func personName(typed *string) (string, error) {
 	if codePoints(name) > 200 {
 		return "", validation("personName: must be at most 200 characters")
 	}
-	if strings.ContainsFunc(name, unicode.IsControl) {
+	if strings.ContainsFunc(name, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Bidi_Control)
+	}) {
 		return "", validation("personName: must be one line of text")
+	}
+	if !strings.ContainsFunc(name, unicode.IsPrint) {
+		return "", nil // nothing anybody could see
 	}
 	return name, nil
 }

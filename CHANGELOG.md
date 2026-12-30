@@ -62,10 +62,10 @@ fixes.
 - The menu leaves out Access, Audit and Connections for people who could only read
   there that they have no access.
 - **`varlatch setup` ends in a few lines**: that it is done, where to sign in, and
-  what is still to do. `varlatch doctor`'s whole report shows only when
+  what is worth a look. `varlatch doctor`'s whole report shows only when
   something Varlatch needs is wrong.
-- **The page where you make your first passkey** says what to do next: go back to
-  your terminal during setup, or open Varlatch after an invitation. It greets you by
+- **The page where you make your first passkey** says what to do next: open
+  Varlatch, or go back to your terminal when `varlatch setup` gave you the link. It greets you by
   name, and the command line's steps are under **Set up the command line**. An
   invitation, which names its person, no longer asks for a name.
 - `varlatchd admin bootstrap-status` also says each administrator's `name`, and

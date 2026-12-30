@@ -42,10 +42,13 @@ func (s bootstrapStatus) called(id string) string {
 	for _, a := range s.Admins {
 		if a.ID == id && a.Name != "" {
 			return strings.Map(func(r rune) rune {
-				if !unicode.IsPrint(r) {
-					return '?'
+				switch {
+				case unicode.IsPrint(r), r == '\u200c', r == '\u200d': // the joiners are part of some names
+					return r
+				case unicode.IsSpace(r):
+					return ' '
 				}
-				return r
+				return '?'
 			}, a.Name)
 		}
 	}

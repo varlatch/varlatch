@@ -87,7 +87,7 @@ try {
     await page.fill("#name", "  Sam ");
     await page.click("#enroll");
     await page.waitForSelector("#back-to-terminal", { timeout: 5000 });
-    check("enroll-steps.administrator-sent-back-to-setup", "the first administrator is greeted by name and sent back to setup", (await page.textContent("#title")) === "You're in, Sam" && /Go back to your terminal/.test(await text(page)));
+    check("enroll-steps.administrator-sent-back-to-setup", "the first administrator is greeted by name and sent back to setup", (await page.textContent("#title")) === "You're in, Sam" && /Go back to your terminal.*If it has stopped, run it again/.test(await text(page)));
     await page.close();
   }
   const verifiedOnly = { off: "enroll-steps.meta-off-verified-route-only", error: "enroll-steps.meta-error-verified-route-only" };
