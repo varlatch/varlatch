@@ -18,6 +18,7 @@ import { Button, Callout, Field, Input, Select, Skeleton } from "../../component
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage, durationWords } from "./approval";
+import { CONTROL_LABEL, MODE_LABEL } from "./words";
 import { Group } from "./Group";
 
 /**
@@ -37,19 +38,19 @@ export const controlReportKey = (org: string) => ["security-control-report", org
 /** Each control in plain words, in the order the page lists them. */
 export const CONTROL_TEXT: Record<SecurityControlName, { label: string; line: string }> = {
   "admin-step-up": {
-    label: "Ask for a passkey before admin changes",
+    label: CONTROL_LABEL["admin-step-up"],
     line: "When on, adding machines or admins and giving access need one.",
   },
   "requirement-protection": {
-    label: "Ask for a passkey before network rules change",
+    label: CONTROL_LABEL["requirement-protection"],
     line: "When on, changing or removing a network rule needs one.",
   },
   "passkey-verification": {
-    label: "Only accept sign-ins with a PIN, fingerprint or face",
+    label: CONTROL_LABEL["passkey-verification"],
     line: "When on, everyone else has to sign in again.",
   },
   "credential-lifetime": {
-    label: "Make machine tokens expire",
+    label: CONTROL_LABEL["credential-lifetime"],
     line: "When on, new ones end after a number of days you choose.",
   },
 };
@@ -76,7 +77,6 @@ export const REASON_TEXT: Record<SecurityReportReason, string> = {
   "would-refuse": "lasts too long",
 };
 
-const MODE_LABEL: Record<SecurityControlMode, string> = { off: "Off", report: "Only count", enforce: "On" };
 const MODE_RANK: Record<SecurityControlMode, number> = { off: 0, report: 1, enforce: 2 };
 
 /** Whether a change weakens the control, field by field, as the server decides it. */
@@ -142,7 +142,7 @@ const REMOVING_PASSKEYS = "Removing a trusted passkey asks for a passkey too, fo
 /** What turning a control on changes at once, said before saving. */
 export const ENFORCE_NOTE: Record<SecurityControlName, string[]> = {
   "admin-step-up": [
-    "Each of these asks the person for a trusted passkey: adding machines, bringing one back, issuing their tokens, and letting CI sign in as one, or no longer; inviting an admin; promoting, demoting or removing people; any change to access, roles, groups or teams; adding, repointing or removing integrations; deleting; and exporting a .env file.",
+    "Each of these asks the person for a trusted passkey: adding machines, bringing one back, issuing their tokens, and letting CI sign in as one, or no longer; inviting an admin; promoting, demoting or removing people; any change to access, roles, groups or teams; adding, repointing or removing integrations; any change to webhooks; deleting; and exporting a .env file.",
     "Inviting a member doesn't ask, but an invitation that names groups or teams is refused: add the person to them afterwards.",
     "A machine can't give a passkey, so automation that does any of these stops. Choose Only count first to see which.",
     "Someone who lost every trusted passkey needs whoever runs this server: varlatch admin reenroll, or varlatch admin security reset.",

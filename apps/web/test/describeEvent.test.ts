@@ -156,7 +156,7 @@ describe("describeEvent", () => {
       names,
     );
     expect(d.title).toBe("Access denied");
-    expect(segmentsText(d.segments)).toBe("was denied secret.use on api / production");
+    expect(segmentsText(d.segments)).toBe("wasn't allowed to use secrets in api / production");
   });
 
   it("calls a read made for an env file a read for export, never a download (ADR-0053)", () => {
@@ -246,10 +246,10 @@ describe("describeEvent", () => {
   it("grants read as role names, then readable actions", () => {
     expect(
       sentence(event({ eventType: "grant.created", resource: { subjectIdentityId: "idn_agent" }, metadata: { roleId: "rol_use" } })),
-    ).toBe("granted Use secrets to claude-code-agent");
+    ).toBe("gave claude-code-agent the role Use secrets");
     expect(
       sentence(event({ eventType: "grant.created", resource: { subjectIdentityId: "idn_agent" }, metadata: { actions: "secret.use" } })),
-    ).toBe("granted Use secrets to claude-code-agent");
+    ).toBe("gave claude-code-agent the role Use secrets");
     expect(
       sentence(event({ eventType: "grant.created", resource: { subjectIdentityId: "idn_x" }, metadata: { actions: "a,b,c" } })),
     ).toBe("granted 3 permissions to an identity");
@@ -335,7 +335,7 @@ describe("capabilities for another broker and exercise-only sign-ins (ADR-0060)"
     expect(sentence(event({ ...created, metadata: {} }))).toBe("let claude-code-agent sign in with OIDC");
     expect(sentence(event({ ...created, metadata: { exerciseOnly: true } }))).toBe("let claude-code-agent use capabilities, and nothing else, with OIDC");
     expect(sentence(event({ eventType: "authorization.denied", decision: "deny", metadata: { reason: "exercise_only_credential" } }))).toBe(
-      "was denied a request its exercise-only credential may not make",
+      "wasn't allowed: its token is only for using secrets, not for this",
     );
   });
 });
@@ -345,13 +345,13 @@ describe("security control events (ADR-0054)", () => {
     const changed = (metadata: Record<string, unknown>) =>
       event({ eventType: "security_control.changed", resource: { control: "credential-lifetime" }, metadata });
     expect(sentence(changed({ control: "credential-lifetime", fromMode: "off", toMode: "report", loosened: false, loosenedFields: "" }))).toBe(
-      "changed security control credential-lifetime from off to report",
+      "changed the protection “Make machine tokens expire” from Off to Only count",
     );
     const weakened = changed({ control: "credential-lifetime", fromMode: "report", toMode: "off", loosened: true, loosenedFields: "mode", approvalId: "apr_1" });
-    expect(sentence(weakened)).toBe("changed security control credential-lifetime from report to off, approved with a trusted passkey");
+    expect(sentence(weakened)).toBe("changed the protection “Make machine tokens expire” from Only count to Off, approved with a passkey");
     expect(describeEvent(weakened, names).title).toBe("Security control weakened");
     expect(sentence(changed({ control: "credential-lifetime", fromMode: "report", toMode: "report", loosened: false }))).toBe(
-      "changed security control credential-lifetime (lifetimes only)",
+      "changed the protection “Make machine tokens expire” (only the number of days)",
     );
   });
 
@@ -362,7 +362,7 @@ describe("security control events (ADR-0054)", () => {
       resource: { control: "admin-step-up" },
       metadata: { control: "admin-step-up", operator: true, fromMode: "report", toMode: "off", approvalsClosed: 2 },
     });
-    expect(sentence(reset)).toBe("reset security control admin-step-up to off (the host operator's reset), closing 2 pending approvals");
+    expect(sentence(reset)).toBe("turned off the protection “Ask for a passkey before admin changes” (by whoever runs this server), closing 2 pending approvals");
     expect(describeEvent(reset, names).title).toBe("Security control reset");
   });
 
@@ -372,7 +372,7 @@ describe("security control events (ADR-0054)", () => {
       resource: { control: "admin-step-up" },
       metadata: { control: "admin-step-up", configVersion: 1, operation: "grant.create", reason: "no-approval", bucketHour: "2026-11-10T10:00:00.000Z", count: 3 },
     });
-    expect(sentence(summary)).toBe("would have been stopped 3 times by admin-step-up doing grant.create (no-approval) in report mode");
+    expect(sentence(summary)).toBe("would have been stopped 3 times by “Ask for a passkey before admin changes” doing grant.create (no-approval)");
     expect(describeEvent(summary, names).title).toBe("Security control report");
   });
 });

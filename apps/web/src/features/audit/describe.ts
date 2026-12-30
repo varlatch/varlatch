@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import type { SecurityControlMode, SecurityControlName } from "@varlatch/protocol";
 import { placeLabel, withoutTLS } from "../access/places";
+import { CONTROL_LABEL, MODE_LABEL } from "../security-controls/words";
 
 /**
  * Plain-English audit lines. Each event becomes an icon, a short title and a
@@ -192,9 +194,17 @@ function typedInto(metadata: Rec, names: NameResolver): Segment[] {
   ];
 }
 
-function actionText(action: string | null | undefined): Segment {
-  return { kind: "mono", text: action ?? "an action" };
+/** An action as it goes in a sentence: "view access"; one without words of its own keeps its name. */
+function doing(action: string | null | undefined): Segment {
+  const label = action ? ACTION_LABELS[action] : undefined;
+  return label ? lower(label) : { kind: "mono", text: action ?? "do this" };
 }
+
+const lower = (label: string) => label.charAt(0).toLowerCase() + label.slice(1);
+
+/** A protection as the Security page calls it; one this dashboard does not know keeps its name. */
+const protection = (control: string): Segment => ({ kind: "name", text: control in CONTROL_LABEL ? `“${CONTROL_LABEL[control as SecurityControlName]}”` : control });
+const setting = (mode: string): Segment => ({ kind: "name", text: MODE_LABEL[mode as SecurityControlMode] ?? mode });
 
 /** Human summary of the decision recorded in `authorization`. */
 export function authorizationSummary(event: AuditEventLike): string | undefined {
@@ -322,9 +332,9 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
     // ---- access decisions
     case "authorization.denied":
       if (str(m.reason) === "exercise_only_credential") {
-        return { icon: "shield", title: "Access denied", segments: ["was denied a request its exercise-only credential may not make"] };
+        return { icon: "shield", title: "Access denied", segments: ["wasn't allowed: its token is only for using secrets, not for this"] };
       }
-      return { icon: "shield", title: "Access denied", segments: ["was denied ", actionText(event.action), ...inPlace(r, names, "on")] };
+      return { icon: "shield", title: "Access denied", segments: ["wasn't allowed to ", doing(event.action), ...inPlace(r, names, "in")] };
     case "authentication.failed":
       return {
         icon: "shield",
@@ -423,10 +433,10 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       const self = str(r.identityId) === event.actorIdentityId;
       return {
         icon: "key",
-        title: "Credential issued",
+        title: self ? "Signed in" : "Token made",
         segments: self
           ? [`signed in${kind ? ` (${kind === "cli" ? "CLI" : kind})` : ""}`]
-          : [`issued a ${kind ? `${kind === "cli" ? "CLI" : kind} ` : ""}credential for `, who(r.identityId, names)],
+          : ["made a token for ", who(r.identityId, names)],
       };
     }
     case "credential.revoked": {
@@ -443,15 +453,15 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       const role = names.role(str(m.roleId));
       const actions = (str(m.actions) ?? "").split(",").filter(Boolean);
       const what: Segment[] = role
-        ? [{ kind: "name", text: role }]
+        ? ["the role ", { kind: "name", text: role }]
         : actions.length > 0 && actions.length <= 2
-          ? actions.flatMap((a, i) => [...(i > 0 ? [" and "] : []), ACTION_LABELS[a] ?? a])
+          ? [`the right to ${actions.map((a) => lower(ACTION_LABELS[a] ?? a)).join(" and ")}`]
           : [plural(actions.length, "permission")];
       const subject = r.subjectGroupId ? { kind: "name" as const, text: names.group(str(r.subjectGroupId)) ?? "a group" } : who(r.subjectIdentityId, names);
-      return { icon: "user-plus", title: m.replaces ? "Grant replaced" : "Grant created", segments: ["granted ", ...what, " to ", subject] };
+      return { icon: "user-plus", title: m.replaces ? "Access changed" : "Access given", segments: ["gave ", subject, " ", ...what] };
     }
     case "grant.revoked":
-      return { icon: "trash", title: "Grant revoked", segments: [m.replacedBy ? "replaced a grant" : "revoked a grant"] };
+      return { icon: "trash", title: "Access ended", segments: [m.replacedBy ? "changed what someone may do" : "ended an access"] };
     case "role.created":
       return { icon: "users", title: "Role created", segments: ["created role ", { kind: "name", text: str(m.name) ?? names.role(str(r.roleId)) ?? "a role" }] };
     case "role.updated":
@@ -533,6 +543,10 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
     // ---- projects, environments, contracts
     case "organization.created":
       return { icon: "settings", title: "Organization created", segments: ["created the organization"] };
+    case "organization.frozen":
+      return { icon: "shield", title: "Organization frozen", segments: ["froze the organization"] };
+    case "organization.unfrozen":
+      return { icon: "shield", title: "Freeze lifted", segments: ["lifted the freeze"] };
     case "organization.renamed":
       return { icon: "settings", title: "Organization renamed", segments: ["renamed the organization to ", { kind: "name", text: str(m.name) ?? "" }] };
     // ---- security controls (ADR-0054)
@@ -542,13 +556,13 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       const from = str(m.fromMode);
       return {
         icon: "shield",
-        title: m.loosened === true ? "Security control weakened" : "Security control changed",
+        title: m.loosened === true ? "Protection weakened" : "Protection changed",
         segments: [
-          "changed security control ",
-          { kind: "mono", text: control },
-          ...(from && to && from !== to ? [" from ", { kind: "name" as const, text: from }, " to ", { kind: "name" as const, text: to }] : []),
-          ...(from && to && from === to ? [" (lifetimes only)"] : []),
-          ...(m.loosened === true ? [", approved with a trusted passkey"] : []),
+          "changed the protection ",
+          protection(control),
+          ...(from && to && from !== to ? [" from ", setting(from), " to ", setting(to)] : []),
+          ...(from && to && from === to ? [" (only the number of days)"] : []),
+          ...(m.loosened === true ? [", approved with a passkey"] : []),
         ],
       };
     }
@@ -557,11 +571,11 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       const closed = typeof m.approvalsClosed === "number" ? m.approvalsClosed : 0;
       return {
         icon: "shield",
-        title: "Security control reset",
+        title: "Protection turned off from the server",
         segments: [
-          "reset security control ",
-          { kind: "mono", text: control },
-          " to off (the host operator's reset)",
+          "turned off the protection ",
+          protection(control),
+          " (by whoever runs this server)",
           ...(closed > 0 ? [`, closing ${closed} pending approval${closed === 1 ? "" : "s"}`] : []),
         ],
       };
@@ -573,13 +587,12 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       const count = typeof m.count === "number" ? m.count : 0;
       return {
         icon: "shield",
-        title: "Security control report",
+        title: "Counted, not stopped",
         segments: [
-          `would have been stopped ${count} time${count === 1 ? "" : "s"} by `,
-          { kind: "mono", text: control },
+          `would have been stopped ${count === 1 ? "once" : `${count} times`} by `,
+          protection(control),
           ...(str(m.operation) ? [" doing ", { kind: "mono" as const, text: str(m.operation)! }] : []),
           ...(str(m.reason) ? [` (${str(m.reason)})`] : []),
-          " in report mode",
         ],
       };
     }

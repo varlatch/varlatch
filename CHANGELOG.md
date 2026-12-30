@@ -24,15 +24,22 @@ fixes.
   `applicationName` on a move and an import allowance. No extra request is made
   for it, and an integration that has not been read since the upgrade has no name
   yet.
+- **The audit log's `eventType` filter takes several**, separated by commas, up to
+  50 event types and prefixes (capability `audit.filters.types`).
 
 ### Changed
 
+- **The audit log shows what you ask for**: everything, secrets shown, changes, or
+  what was refused. The same thing again and again is one line that says how
+  often. Finding a word, a person or a time is under **More filters**.
+- **Webhooks moved to Settings**, for people who may manage the organization. You
+  tick what to be told about instead of typing the names of events.
 - **The Security page is four protections in plain words**, off, on or only
   counting, each saying what it changes before you save it. Below them is a line
   for each thing worth a look: admins who can't approve, machine tokens that never
   end, blocked addresses, a copy of the audit log. How long machine tokens last is
   in days. The CLI and the API keep their names and seconds.
-- **Freezing an organization** is one button, with what it stops in three
+- **Freezing an organization** is one button, with what it stops in four
   sentences before you confirm. Every other page of a frozen organization says so.
 - **Access says in a sentence what each person and machine can do**, what they
   got through a group included. Roles, groups, exact grants and network rules are
