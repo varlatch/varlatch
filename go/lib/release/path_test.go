@@ -9,7 +9,8 @@ import (
 )
 
 func TestPath(t *testing.T) {
-	previous := map[string]string{"0.70.0": "0.69.0", "0.69.0": "0.68.0", "0.68.0": "0.67.0", "0.67.0": "0.50.2", "0.50.2": "0.50.0", "0.50.0": "", "0.80.0": "0.81.0"}
+	previous := map[string]string{"0.70.0": "0.69.0", "0.69.0": "0.68.0", "0.68.0": "0.67.0", "0.67.0": "0.50.2", "0.50.2": "0.50.0", "0.50.0": "", "0.80.0": "0.81.0",
+		"0.75.0": "0.70.0", "0.75.1": "0.70.0"} // 0.75.0 is withdrawn: its fix names the release before it
 	unreachable := errors.New("unreachable")
 	read := func(_ context.Context, v string) (Manifest, error) {
 		p, ok := previous[v]
@@ -35,6 +36,8 @@ func TestPath(t *testing.T) {
 		{"0.23.1", "0.70.0", nil, ErrNoPath}, // before its first release
 		{"0.70.0", "0.69.0", nil, ErrNoPath}, // older
 		{"0.70.0", "0.71.0", nil, unreachable},
+		{"0.69.0", "0.75.1", []string{"0.70.0", "0.75.1"}, nil}, // never through 0.75.0
+		{"0.75.0", "0.75.1", nil, ErrNoPath},                    // no tested step from it
 	} {
 		got, err := Path(context.Background(), c.installed, c.newest, read)
 		if !errors.Is(err, c.err) || len(got) != len(c.want) {

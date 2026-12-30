@@ -17,13 +17,24 @@
 //	    version, run in turn on its schema: each step's changes held
 //	    against the step's own compatibleFrom (schemadiff.JudgeSteps), and
 //	    the schema they give is the one checked (schema.sql, or --current)
-//	releasecheck previous --tags <file> [--declaration <file>]
+//	releasecheck previous --tags <file> [--declaration <file>] [--withdrawn <file>]
 //	    the declaration's previous release is the last Go release among
 //	    the tags in the file (one per line: the v* tags reachable from
 //	    HEAD), compared as semantic versions (rc.10 after rc.9, 0.50.0
-//	    after its release candidates); none of them when it names none
+//	    after its release candidates); none of them when it names none.
+//	    Releases after it may be passed over only when release/withdrawn.json
+//	    names each one, and it may not be one of them
+//	releasecheck withdrawn [--declaration <file>] [--withdrawn <file>]
+//	    the withdrawn releases this one passes over, one version per line
+//	releasecheck steps
+//	    this build's upgrade steps, with the SHA-256 of each one's SQL
+//	releasecheck carried --from <release.json> [--steps <file>] [--declaration <file>]
+//	    this release keeps what a withdrawn one brought (its checked-in
+//	    declaration, and its `releasecheck steps`): its schema steps
+//	    unchanged, and no lower securityFloor or minimumLauncher
 //
-// The declaration defaults to release/release.json. Exit 0 when the checks
+// The declaration defaults to release/release.json, the withdrawn releases
+// to release/withdrawn.json. Exit 0 when the checks
 // pass, 1 when they fail, 64 on a usage error.
 package main
 
@@ -49,6 +60,8 @@ const (
 	exitFailed  = 1
 	exitUsage   = 64
 	declDefault = "release/release.json"
+
+	withdrawnDefault = "release/withdrawn.json"
 )
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -88,7 +101,7 @@ func newerReleases(tags []string, previous *release.Previous) []string {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	usage := func(msg string) int {
-		fmt.Fprintf(stderr, "releasecheck: %s\nUsage: releasecheck declaration|manifest|schema|previous [flags] (see the package comment)\n", msg)
+		fmt.Fprintf(stderr, "releasecheck: %s\nUsage: releasecheck declaration|manifest|schema|previous|withdrawn|steps|carried [flags] (see the package comment)\n", msg)
 		return exitUsage
 	}
 	if len(args) == 0 {
@@ -102,14 +115,38 @@ func run(args []string, stdout, stderr io.Writer) int {
 	current := fs.String("current", "", "")
 	asJSON := fs.Bool("json", false, "")
 	tags := fs.String("tags", "", "")
+	withdrawnPath := fs.String("withdrawn", withdrawnDefault, "")
+	from := fs.String("from", "", "")
+	stepsPath := fs.String("steps", "", "")
 	if err := fs.Parse(args[1:]); err != nil {
 		return usage(err.Error())
 	}
 	if fs.NArg() > 0 {
 		return usage("unexpected argument " + fs.Arg(0))
 	}
+	// only is whether no flag but the named ones was given.
+	only := func(names ...string) bool {
+		ok := true
+		fs.Visit(func(f *flag.Flag) { ok = ok && slices.Contains(names, f.Name) })
+		return ok
+	}
 	// Usage first: nothing is read for a command that cannot run.
 	switch args[0] {
+	case "withdrawn":
+		if !only("declaration", "withdrawn") {
+			return usage("withdrawn takes only --declaration and --withdrawn")
+		}
+	case "steps":
+		if !only() {
+			return usage("steps takes no flags")
+		}
+	case "carried":
+		if *from == "" {
+			return usage("carried needs --from")
+		}
+		if !only("from", "steps", "declaration") {
+			return usage("carried takes only --from, --steps and --declaration")
+		}
 	case "declaration":
 		if *version != "" || *previous != "" || *current != "" || *asJSON {
 			return usage("declaration takes only --declaration")
@@ -126,7 +163,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return usage("previous needs --tags")
 		}
 		if *version != "" || *previous != "" || *current != "" || *asJSON {
-			return usage("previous takes only --tags and --declaration")
+			return usage("previous takes only --tags, --declaration and --withdrawn")
 		}
 	case "schema":
 		if *previous == "" {
@@ -141,6 +178,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "releasecheck %s: "+format+"\n", append([]any{args[0]}, a...)...)
 		return exitFailed
+	}
+	if args[0] == "steps" {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(stepSums()); err != nil {
+			return fail("%v", err)
+		}
+		return exitOK
 	}
 	raw, err := os.ReadFile(*declPath)
 	if err != nil {
@@ -202,12 +247,59 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail("%v", err)
 		}
-		newer := newerReleases(strings.Split(string(raw), "\n"), decl.Previous)
-		if len(newer) > 0 {
-			return fail("%s's previous (%s) is not the last Go release: %s came after it; name it in previous",
-				*declPath, previousName(decl), strings.Join(newer, ", "))
+		list, err := readWithdrawn(*withdrawnPath)
+		if err != nil {
+			return fail("%v", err)
+		}
+		if err := checkPrevious(decl, strings.Split(string(raw), "\n"), list); err != nil {
+			return fail("%s's %v", *declPath, err)
+		}
+		if over := passedOver(list, decl.Previous); len(over) > 0 {
+			fmt.Fprintf(stdout, "%s's previous (%s) is the last good Go release; withdrawn since: %s\n", *declPath, previousName(decl), strings.Join(over, ", "))
+			return exitOK
 		}
 		fmt.Fprintf(stdout, "%s's previous (%s) is the last Go release reachable\n", *declPath, previousName(decl))
+		return exitOK
+
+	case "withdrawn":
+		list, err := readWithdrawn(*withdrawnPath)
+		if err != nil {
+			return fail("%v", err)
+		}
+		for _, v := range passedOver(list, decl.Previous) {
+			fmt.Fprintln(stdout, v)
+		}
+		return exitOK
+
+	case "carried":
+		if err := matches(); err != nil {
+			return fail("%v", err)
+		}
+		raw, err := os.ReadFile(*from)
+		if err != nil {
+			return fail("%v", err)
+		}
+		theirs, err := release.ParseDeclaration(raw)
+		if err != nil {
+			return fail("%s: %v", *from, err)
+		}
+		var steps []stepSum
+		if *stepsPath != "" {
+			b, err := os.ReadFile(*stepsPath)
+			if err != nil {
+				return fail("%v", err)
+			}
+			if err := json.Unmarshal(b, &steps); err != nil {
+				return fail("%s: %v", *stepsPath, err)
+			}
+		}
+		if problems := notCarried(decl, theirs, steps); len(problems) > 0 {
+			for _, p := range problems {
+				fmt.Fprintln(stdout, "  PROBLEM: "+p)
+			}
+			return fail("%d problems: this release does not keep what the withdrawn one brought", len(problems))
+		}
+		fmt.Fprintf(stdout, "%s keeps what the withdrawn release brought (schema %d)\n", *declPath, theirs.SchemaVersion)
 		return exitOK
 
 	case "schema":

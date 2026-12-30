@@ -88,3 +88,51 @@ gh workflow run macos-signing-dry-run.yml --repo varlatch/varlatch --ref main
 gh api -X DELETE "$policies/$id"
 gh api "$policies" --jq '.branch_policies[] | [.type, .name] | @tsv'   # only: tag v*
 ```
+
+# A broken release
+
+Installations go from one release to the next. `release.json` names the release
+before it in `previous`, and an upgrade follows those names. When a published
+release fails on installations, an ordinary fix doesn't help the ones before
+it: the way to the fix goes through the broken release.
+
+**Withdraw it when it fails for many installations and few have it yet.** The
+fix then names the last good release as its `previous`, so installations skip
+the broken one. Nothing has to change on them. When it fails for only a few,
+make an ordinary fix instead.
+
+To withdraw 0.71.0 in favor of 0.71.1, with 0.70.0 as the last good release:
+
+1. Name it in `withdrawn.json`, with the reason:
+
+   ```json
+   [{ "version": "0.71.0", "reason": "does not start with a proxy configured" }]
+   ```
+
+   Entries stay there after the fix is out.
+2. In `release.json`, set `previous` to 0.70.0 and its schema version.
+3. Keep what 0.71.0 brought. Its schema steps stay as they were, also when one
+   is the cause: put the correction in a new step. `securityFloor` and
+   `minimumLauncher` are no lower than its own.
+4. In the release notes of 0.71.1, say that 0.71.0 is withdrawn, who is affected,
+   and what an installation that runs it has to do (below). Put a line at the top
+   of 0.71.0's own notes too. Leave the release up. Until 0.71.1 is out, 0.71.0
+   is still the newest release and still offered.
+
+CI holds the fix to this. `releasecheck previous` refuses a `previous` that passes
+over a release `withdrawn.json` doesn't name, or that is itself named there.
+`check-withdrawn.sh` compares the steps and the two limits. `g6.sh` lets the
+withdrawn release write to an installation, then upgrades it with the fix, and
+runs the fix on it.
+
+**An installation that runs 0.71.0** has no tested step to 0.71.1. It goes back
+to 0.70.0 first, which keeps its data, and then takes 0.71.1 like any other:
+
+```sh
+varlatch upgrade --remote --rollback   # a managed container
+sudo varlatch upgrade --rollback       # a systemd host
+```
+
+Going back is refused when the step to 0.71.0 was irreversible. Such an
+installation takes 0.71.1 as an irreversible upgrade, with the confirmation that
+asks for.

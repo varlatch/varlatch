@@ -563,6 +563,9 @@ jobs:
             git fetch --no-tags --depth=1 origin "refs/tags/v$previous:refs/tags/v$previous"
             git show "v$previous:go/server/db/schema.sql" > "$RUNNER_TEMP/previous-schema.sql"
             go run ./server/db/releasecheck schema --previous "$RUNNER_TEMP/previous-schema.sql"
+            # The withdrawn releases this one passes over, usually none
+            # (go/release/README.md): what each brought is kept.
+            release/check-withdrawn.sh "$RUNNER_TEMP"
           else
             go test -count=1 -tags g6fixture -run '^TestTheG6FixtureUpgradesToItsSchema$' ./server/db/
             go run -tags g6fixture ./server/db/releasecheck declaration --declaration release/testdata/g6/fixture.json
@@ -645,7 +648,7 @@ jobs:
       # install.sh is POSIX sh; its behavior (every prefix, end to end) is in
       # go/install's tests above.
       - name: install.sh, the G9a runner, the restore drill, G6, the setup and the upgrade test pass shellcheck
-        run: shellcheck -s sh go/install/install.sh go/bench/g9a/run.sh go/bench/restore-drill.sh go/release/g6.sh go/install/test-setup.sh go/install/build-upgrade.sh go/install/test-upgrade.sh
+        run: shellcheck -s sh go/install/install.sh go/bench/g9a/run.sh go/bench/restore-drill.sh go/release/g6.sh go/release/check-withdrawn.sh go/install/test-setup.sh go/install/build-upgrade.sh go/install/test-upgrade.sh
 
       - name: The release's asset scripts, the nightly report and the image pull pass shellcheck
         run: shellcheck -x -s bash go/release/build-assets.sh go/release/check-assets.sh go/release/add-signed-macos.sh go/release/sign-macos.sh go/release/check-macos.sh go/release/macos-identity.sh scripts/ci-nightly-report.sh scripts/ci-pull-image.sh go/install/swtpm/*.sh
@@ -1672,7 +1675,8 @@ jobs:
             old="$RUNNER_TEMP/varlatchd" new="$RUNNER_TEMP/varlatchd-g6fixture"
             safe=$(jq -r '.rollbackSafe' go/release/testdata/g6/fixture.json)
           fi
-          suites="cli-core security oidc broker client-runtime audit-export realtime-events"
+          quick="cli-core security oidc broker client-runtime audit-export realtime-events"
+          suites=$quick
           case "$EVENT" in schedule | workflow_dispatch) suites="$suites sync deletion webhooks" ;; esac
           # shellcheck disable=SC2086 # one argument per suite
           G6_CLI="go:$RUNNER_TEMP/varlatch" G6_ROLLBACK_SAFE=$safe sh go/release/g6.sh "$old" "$new" "$RUNNER_TEMP/g6" $suites
@@ -1683,6 +1687,19 @@ jobs:
             # archived, restored and upgraded again.
             (cd go && go build -tags conformance,g6fixture -o "$RUNNER_TEMP/varlatchd-g6fixture" ./cmd/varlatchd)
             G6_ROLLBACK_SAFE=true G6_CONFORMANCE=off sh go/release/g6.sh "$RUNNER_TEMP/varlatchd" "$RUNNER_TEMP/varlatchd-g6fixture" "$RUNNER_TEMP/g6-fixture"
+            # The same two as a withdrawn release and the one that passes
+            # over it, so that path of the gate is run before it is needed.
+            G6_ROLLBACK_SAFE=withdrawn G6_CONFORMANCE=off sh go/release/g6.sh "$RUNNER_TEMP/varlatchd" "$RUNNER_TEMP/varlatchd-g6fixture" "$RUNNER_TEMP/g6-fixture-withdrawn"
+            # Each withdrawn release this one passes over, usually none:
+            # with the quick suites, also in the nightly run.
+            (cd go && go run ./server/db/releasecheck withdrawn) > "$RUNNER_TEMP/withdrawn-versions"
+            while read -r w; do
+              git fetch --no-tags --depth=1 origin "refs/tags/v$w:refs/tags/v$w"
+              git worktree add --detach "$RUNNER_TEMP/withdrawn-$w" "v$w"
+              (cd "$RUNNER_TEMP/withdrawn-$w/go" && go build -tags conformance -o "$RUNNER_TEMP/varlatchd-withdrawn-$w" ./cmd/varlatchd)
+              # shellcheck disable=SC2086 # one argument per suite
+              G6_CLI="go:$RUNNER_TEMP/varlatch" G6_ROLLBACK_SAFE=withdrawn sh go/release/g6.sh "$RUNNER_TEMP/varlatchd-withdrawn-$w" "$RUNNER_TEMP/varlatchd" "$RUNNER_TEMP/g6-withdrawn-$w" $quick < /dev/null
+            done < "$RUNNER_TEMP/withdrawn-versions"
           else
             # The not-rollback-safe path, cheaply (no conformance runs): the
             # same fixture step declared not rollback-safe (g6unsafe:
