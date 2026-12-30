@@ -9,6 +9,12 @@ fixes.
 
 ### Changed
 
+- **Projects** says in a sentence what each project is missing, puts those first,
+  and has a button that takes you there. The filter appears from 13 projects on.
+- **A project's Values** says how many values are missing and where, with a button
+  that opens the first one. Environment names show in full, with their state below
+  them, and an empty cell says "Not needed", "Not set" or the default that applies
+  instead of a dash. On a phone it shows one environment at a time.
 - **Show, not Reveal.** The dashboard's buttons, menus and activity log now say
   "show" and "viewed" where they said "reveal". The permission is still
   `secret.reveal`, and each time is still recorded.

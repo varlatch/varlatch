@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, Check, MoreHorizontal, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
-import type { Project, Tier } from "@varlatch/protocol";
+import { ArrowUpRight, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import type { Environment, Project } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { timeAgo, formatDateTime, useNow } from "../../lib/time";
-import { Avatar, Badge, Button, Callout, Count, EmptyState, Kbd, Menu, Skeleton, TierDot, cn } from "../../components/ui";
+import { Button, Callout, Count, EmptyState, Menu, Skeleton, cn } from "../../components/ui";
 import { usePrompt } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { PageHeader } from "../../components/PageHeader";
@@ -19,6 +19,8 @@ import { keys, useCapability, useOrgName, useProjects } from "./hooks";
 import { environmentCreationAccess, useProjectPermissions } from "./permissions";
 import type { EnvHealth } from "./health";
 import { useProjectSummary, useSeen } from "./projectSummary";
+import { firstGap, groupProjects, slugSaysMore, type ProjectKind } from "./projectStatus";
+import { envPath, plural } from "../values/model";
 import { useAuditFilters, useIdentityNames, useProjectLastChange } from "./lastChange";
 import { NewProjectDialog } from "./NewProjectDialog";
 import { NewEnvironmentDialog } from "./NewEnvironmentDialog";
@@ -26,9 +28,11 @@ import { useDeleteProject } from "./deleteProject";
 import { Onboarding, useOnboarding } from "./Onboarding";
 
 /**
- * Projects landing: one compact row per project with environment health
- * from metadata, and the house filter as the way in ("/" focuses, ↑↓ select,
- * ↵ opens). A new organization sees the getting-started steps instead.
+ * Projects landing: which project needs me? One name, one sentence and, where
+ * something is missing, one button; those come first. A long list has the
+ * house filter as the way in ("/" focuses, ↑↓ select, ↵ opens) and stays
+ * alphabetical, since its rows load as they scroll into view. A new
+ * organization sees the getting-started steps instead.
  */
 export function ProjectsPage() {
   const { org } = useParams() as { org: string };
@@ -149,7 +153,34 @@ export function ProjectsPage() {
   );
 }
 
-/** The filter, the rows and the keyboard hints. */
+/** Up to this many projects are all loaded at once and grouped, without a filter. */
+const SHORT_LIST = 12;
+/** How long a short list waits for every project's state before it shows as it is. */
+const PLACE_WITHIN_MS = 1500;
+
+/**
+ * What each project's row found out, once every row has: the groups change
+ * together, so a row does not move under the pointer as its neighbours load.
+ * Null until then.
+ */
+function usePlacement(projects: Project[]) {
+  const [kinds, setKinds] = useState<ReadonlyMap<string, ProjectKind>>(new Map());
+  const [placed, setPlaced] = useState<ReadonlyMap<string, ProjectKind> | null>(null);
+  const report = useCallback((id: string, kind: ProjectKind) => {
+    setKinds((m) => (m.get(id) === kind ? m : new Map(m).set(id, kind)));
+  }, []);
+  const settled = projects.every((p) => (kinds.get(p.id) ?? "loading") !== "loading");
+  useLayoutEffect(() => {
+    if (settled) setPlaced(kinds);
+  }, [settled, kinds]);
+  useEffect(() => {
+    const t = window.setTimeout(() => setPlaced((p) => p ?? new Map()), PLACE_WITHIN_MS);
+    return () => window.clearTimeout(t);
+  }, []);
+  return { placed, report };
+}
+
+/** The projects: those with gaps first, or a filter over a long list. */
 function ProjectList({ org, projects }: { org: string; projects: Project[] }) {
   const navigate = useNavigate();
   const now = useNow(60_000);
@@ -159,9 +190,18 @@ function ProjectList({ org, projects }: { org: string; projects: Project[] }) {
   const [filter, setFilter] = useState("");
   const [focused, setFocused] = useState(false);
   const [keyboard, setKeyboard] = useState(false);
+  const { placed, report } = usePlacement(projects);
+  const short = projects.length <= SHORT_LIST;
 
-  const sorted = useMemo(() => [...projects].sort((a, b) => a.slug.localeCompare(b.slug)), [projects]);
-  const matches = useMemo(() => sorted.filter((p) => matchesFilter(filter, p.slug, p.name)), [sorted, filter]);
+  const sorted = useMemo(() => [...projects].sort((a, b) => a.name.localeCompare(b.name) || a.slug.localeCompare(b.slug)), [projects]);
+  const groups = useMemo(
+    () =>
+      short
+        ? groupProjects(sorted, placed ?? new Map())
+        : [{ title: null, projects: sorted.filter((p) => matchesFilter(filter, p.slug, p.name)) }],
+    [short, sorted, placed, filter],
+  );
+  const matches = useMemo(() => groups.flatMap((g) => g.projects), [groups]);
   const open = useCallback(
     (p: Project, { newTab }: { newTab: boolean }) => {
       const to = `/o/${org}/p/${p.slug}`;
@@ -198,79 +238,84 @@ function ProjectList({ org, projects }: { org: string; projects: Project[] }) {
   }, [onKeyDown]);
 
   const selecting = focused || keyboard;
-  const grid = showUpdated
-    ? "@min-[860px]:grid-cols-[auto_minmax(0,max-content)_auto_minmax(0,1fr)_auto_auto_auto]"
-    : "@min-[860px]:grid-cols-[auto_minmax(0,max-content)_auto_minmax(0,1fr)_auto_auto]";
+  const waiting = short && placed === null;
 
   return (
     <div>
-      <div
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        onMouseDown={() => {
-          setKeyboard(false);
-          keyboardRef.current = false;
-        }}
-      >
-        <FilterInput
-          size="lg"
-          value={filter}
-          onChange={setFilter}
-          shown={matches.length}
-          total={projects.length}
-          noun="project"
-          placeholder="Filter projects…"
-          aria-label="Filter projects"
-          data-testid="project-filter"
-          countTestId="project-filter-count"
-          onKeyDown={nav.onKeyDown}
-        />
-      </div>
-      <div className="@container mt-4 overflow-hidden rounded-xl border border-bd bg-raised">
-        {matches.length === 0 ? (
-          <div className="px-5 py-10 text-center text-[13px] text-muted" data-testid="project-filter-empty">
-            No project matches <span className="font-mono text-fg">{filter.trim()}</span>.{" "}
-            <button type="button" className="link cursor-pointer" onClick={() => setFilter("")}>
-              Clear the filter
-            </button>
-          </div>
-        ) : (
-          <ul
-            ref={(el) => {
-              nav.listRef.current = el;
-            }}
-            aria-label="Projects"
-            className={cn("@min-[860px]:grid", grid)}
-          >
-            {matches.map((p, i) => (
-              <ProjectRow
-                key={p.id}
-                org={org}
-                project={p}
-                filter={filter}
-                active={selecting && i === nav.active}
-                navProps={nav.itemProps(i)}
-                canRename={canRename}
-                showUpdated={showUpdated}
-                names={names}
-                now={now}
-              />
-            ))}
-          </ul>
-        )}
-      </div>
-      <p className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted" aria-hidden="true">
-        <span className="inline-flex items-center gap-1.5">
-          <Kbd>↑</Kbd>
-          <Kbd>↓</Kbd> select
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <Kbd>↵</Kbd> open
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <Kbd>esc</Kbd> clear
-        </span>
-      </p>
+      {!short && (
+        <div
+          className="mb-4"
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onMouseDown={() => {
+            setKeyboard(false);
+            keyboardRef.current = false;
+          }}
+        >
+          <FilterInput
+            size="lg"
+            value={filter}
+            onChange={setFilter}
+            shown={matches.length}
+            total={projects.length}
+            noun="project"
+            placeholder="Find a project…"
+            aria-label="Find a project"
+            data-testid="project-filter"
+            countTestId="project-filter-count"
+            onKeyDown={nav.onKeyDown}
+          />
+        </div>
+      )}
+      {waiting && <ListSkeleton />}
+      {matches.length === 0 ? (
+        <div className="rounded-xl border border-bd bg-raised px-5 py-10 text-center text-[13px] text-muted" data-testid="project-filter-empty">
+          No project matches <span className="font-mono text-fg">{filter.trim()}</span>.{" "}
+          <button type="button" className="link cursor-pointer" onClick={() => setFilter("")}>
+            Clear the filter
+          </button>
+        </div>
+      ) : (
+        // One list whatever the groups: a row keeps its state when it moves.
+        <ul
+          ref={(el) => {
+            nav.listRef.current = el;
+          }}
+          aria-label="Projects"
+          hidden={waiting}
+        >
+          {groups.flatMap((g) => [
+            ...(g.title
+              ? [
+                  <li key={`title:${g.title}`} data-testid="project-group" className="pb-2.5 pt-7 text-[13px] font-medium text-muted first:pt-0">
+                    <h2>{g.title}</h2>
+                  </li>,
+                ]
+              : []),
+            ...g.projects.map((p, k) => {
+              const i = matches.indexOf(p);
+              return (
+                <ProjectRow
+                  key={p.id}
+                  org={org}
+                  project={p}
+                  filter={filter}
+                  first={k === 0}
+                  last={k === g.projects.length - 1}
+                  eager={short}
+                  onKind={report}
+                  active={selecting && i === nav.active}
+                  navProps={nav.itemProps(i)}
+                  canRename={canRename}
+                  showUpdated={showUpdated}
+                  names={names}
+                  now={now}
+                />
+              );
+            }),
+          ])}
+        </ul>
+      )}
     </div>
   );
 }
@@ -279,6 +324,10 @@ function ProjectRow({
   org,
   project,
   filter,
+  first,
+  last: lastRow,
+  eager,
+  onKind,
   active,
   navProps,
   canRename,
@@ -289,6 +338,12 @@ function ProjectRow({
   org: string;
   project: Project;
   filter: string;
+  /** The first or last row of its group: the group's rounded corners. */
+  first: boolean;
+  last: boolean;
+  /** Load without waiting to scroll into view. */
+  eager: boolean;
+  onKind: (id: string, kind: ProjectKind) => void;
   active: boolean;
   navProps: { "data-nav-index": number; "data-active": true | undefined; onMouseMove: () => void };
   canRename: boolean;
@@ -296,9 +351,12 @@ function ProjectRow({
   names: Map<string, string> | null;
   now: number;
 }) {
-  const [seenRef, seen] = useSeen<HTMLLIElement>();
+  const [seenRef, inView] = useSeen<HTMLLIElement>();
+  const seen = eager || inView;
   const summary = useProjectSummary(org, project, seen);
   const last = useProjectLastChange(org, project, seen);
+  const { kind } = summary;
+  useLayoutEffect(() => onKind(project.id, kind), [onKind, project.id, kind]);
   const perms = useProjectPermissions(org, project.slug, seen);
   const [addingEnv, setAddingEnv] = useState(false);
   const canDelete = useCapability("projects.delete");
@@ -331,7 +389,15 @@ function ProjectRow({
   };
 
   const actor = last.data?.actorIdentityId ? (names?.get(last.data.actorIdentityId) ?? null) : null;
-  const cell = "@min-[860px]:flex @min-[860px]:items-center";
+  const gap = kind === "gap" ? firstGap(summary.health.filter((h) => perms.canEnv(h.env.id, "config.value.write"))) : undefined;
+  const canFill = summary.roots.some((env) => perms.canEnv(env.id, "config.value.write"));
+  const step = gap
+    ? { label: "Fill in values", run: () => navigate(envPath(org, project.slug, gap.env.name)) }
+    : kind === "empty" && summary.roots.length === 0 && canManageProject
+      ? { label: "Add environments", run: () => setAddingEnv(true) }
+      : kind === "empty" && canFill
+        ? { label: "Add values", run: () => navigate(to) }
+        : null;
 
   return (
     <li
@@ -339,82 +405,41 @@ function ProjectRow({
       {...navProps}
       data-testid="project-row"
       data-slug={project.slug}
+      data-kind={kind}
       className={cn(
-        "group relative flex items-start gap-2 border-b border-bd px-4 py-3.5 transition-colors last:border-b-0",
-        "@min-[860px]:col-span-full @min-[860px]:grid @min-[860px]:grid-cols-subgrid @min-[860px]:items-center @min-[860px]:gap-x-5 @min-[860px]:py-3",
-        active ? "bg-hover" : "hover:bg-hover/50",
+        "group relative flex items-center gap-4 border-x border-t border-bd px-5 py-4 transition-colors max-sm:flex-wrap max-sm:gap-x-2 max-sm:px-4",
+        first && "rounded-t-xl",
+        lastRow && "rounded-b-xl border-b",
+        active ? "bg-hover" : "bg-raised hover:bg-hover/50",
       )}
     >
       {active && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5 bg-accent" />}
-      <Link
-        to={to}
-        data-testid="project-link"
-        className={cn(
-          "flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2.5 rounded-md",
-          "@min-[860px]:col-[1/-2] @min-[860px]:grid @min-[860px]:grid-cols-subgrid @min-[860px]:gap-x-5",
-        )}
-      >
-        <span className="min-w-0 max-w-64 truncate font-mono text-[15px] font-semibold text-fg">
-          <Highlight text={project.slug} needle={filter} />
-        </span>
-        <span className={cn("min-w-0 truncate text-[13.5px] text-muted", project.name === project.slug && "@max-[859px]:hidden")}>
-          {project.name !== project.slug && <Highlight text={project.name} needle={filter} />}
-        </span>
-        <span className={cell}>
-          <Badge className="h-[22px] px-2 text-xs" title={project.contractAuthority === "git" ? "The contract lives in git" : "The contract is edited in Varlatch"}>
-            {project.contractAuthority}
-          </Badge>
-        </span>
-        <span className="order-2 flex basis-full flex-wrap items-center gap-2 @min-[860px]:order-none @min-[860px]:basis-auto">
-          <EnvironmentPills summary={summary} />
-        </span>
-        <span className="order-1 ml-auto text-[13px] tabular-nums text-muted @min-[860px]:order-none @min-[860px]:ml-0 @min-[860px]:text-right">
-          {summary.itemsLoading ? (
-            <Skeleton className="inline-block h-3.5 w-14 align-middle" />
-          ) : summary.envsError ? null : summary.contract === "unreadable" ? (
-            <span
-              data-testid="project-health-unavailable"
-              title={
-                summary.contractErrorKind === "denied"
-                  ? "Your access does not include reading the contract; health and unset contract items are unavailable"
-                  : "The contract could not be loaded; health and unset contract items are unavailable"
-              }
-            >
-              {summary.items !== undefined && summary.items > 0
-                ? `${summary.items} item${summary.items === 1 ? "" : "s"} · health unavailable`
-                : "health unavailable"}
-            </span>
-          ) : summary.items === 0 && summary.contract === "none" ? (
-            "no contract"
-          ) : summary.items !== undefined ? (
-            `${summary.items} item${summary.items === 1 ? "" : "s"}`
-          ) : null}
-        </span>
-        {showUpdated && (
-          <span className="order-1 hidden min-w-0 items-center gap-2 text-[13px] text-muted @min-[600px]:flex @min-[860px]:order-none">
-            {last.data ? (
-              <span className="inline-flex items-center gap-2" title={`${formatDateTime(last.data.at)}${actor ? ` by ${actor}` : ""}`}>
-                {actor && <Avatar name={actor} size="xs" />}
-                updated {timeAgo(last.data.at, now)}
-              </span>
-            ) : last.isLoading ? (
-              <Skeleton className="h-3.5 w-24" />
-            ) : null}
+      <Link to={to} data-testid="project-link" className="min-w-0 flex-1 rounded-md">
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2.5">
+          <span className="min-w-0 break-words text-[15px] font-semibold text-fg">
+            <Highlight text={project.name} needle={filter} />
           </span>
-        )}
-      </Link>
-      <div className="flex shrink-0 items-center justify-end gap-2 @min-[860px]:col-[-2/-1]">
-        {/* Always laid out so selecting a row never shifts the columns. */}
-        <span
-          aria-hidden="true"
-          className={cn(
-            "hidden items-center gap-1 rounded-md border border-bd bg-inset px-1.5 py-0.5 text-[11px] text-muted @min-[860px]:inline-flex",
-            !active && "invisible",
+          {(slugSaysMore(project.name, project.slug) || (filter !== "" && !matchesFilter(filter, project.name))) && (
+            <span className="min-w-0 truncate font-mono text-[12.5px] text-muted">
+              <Highlight text={project.slug} needle={filter} />
+            </span>
           )}
-        >
-          ↵ open
         </span>
-        <Menu
+        <span className="mt-1 block text-[13.5px] leading-relaxed text-muted">
+          <ProjectSentence summary={summary} />
+        </span>
+      </Link>
+      {showUpdated && last.data && (
+        <span className="hidden shrink-0 text-[12.5px] text-muted lg:block" title={`${formatDateTime(last.data.at)}${actor ? ` by ${actor}` : ""}`}>
+          Changed {timeAgo(last.data.at, now)}
+        </span>
+      )}
+      {step && (
+        <Button className="max-sm:order-last max-sm:mt-1 max-sm:w-full" data-testid="project-step" onClick={step.run}>
+          {step.label}
+        </Button>
+      )}
+      <Menu
           data-testid="project-menu"
           label={`Actions for ${project.slug}`}
           width="w-52"
@@ -461,8 +486,7 @@ function ProjectRow({
           ]}
         >
           <MoreHorizontal size={16} />
-        </Menu>
-      </div>
+      </Menu>
       {addingEnv && (
         <NewEnvironmentDialog
           org={org}
@@ -478,83 +502,103 @@ function ProjectRow({
   );
 }
 
-function EnvironmentPills({ summary }: { summary: ReturnType<typeof useProjectSummary> }) {
-  if (summary.envsLoading) {
+const TODO = "Nothing says yet which settings this app needs.";
+
+/** The state of a project in one or two sentences, each environment by name. */
+function ProjectSentence({ summary }: { summary: ReturnType<typeof useProjectSummary> }) {
+  if (summary.envsError) return <>Its environments could not be loaded.</>;
+  if (summary.envsLoading || summary.kind === "loading") return <Skeleton className="inline-block h-3.5 w-56 max-w-full align-middle" />;
+  if (summary.roots.length === 0) return <>No environments yet.</>;
+  const of = (state: EnvHealth["state"]) => summary.health.filter((h) => h.health.state === state);
+  // Production first: it is what the project needs most.
+  const missing = of("missing").sort((a, b) => Number(b.env.tier === "production") - Number(a.env.tier === "production"));
+  const others = of("ok");
+  const derived =
+    summary.derived > 0 ? (
+      <span title={`${summary.derived} personal or preview environment${summary.derived === 1 ? "" : "s"}`}> And {summary.derived} based on {summary.derived === 1 ? "one of them" : "them"}.</span>
+    ) : null;
+  if (summary.empty) {
     return (
       <>
-        <Skeleton className="h-7 w-28" />
-        <Skeleton className="h-7 w-24" />
+        <EnvNames of={summary.health} />: nothing in {summary.roots.length === 1 ? "it" : "them"} yet.{derived}
       </>
     );
   }
-  if (summary.envsError) return <span className="text-[13px] text-subtle">Environments unavailable</span>;
-  if (summary.roots.length === 0) return <span className="text-[13px] text-subtle">No environments</span>;
+  if (missing.length > 0) {
+    return (
+      <>
+        {missing.map(({ env, health }) => (
+          <span
+            key={env.id}
+            data-env={env.name}
+            data-health="missing"
+            title={health.state === "missing" ? health.items.join(", ") : undefined}
+            className={cn("mr-1 inline-block first-letter:uppercase", env.tier === "production" && "text-deny")}
+          >
+            {env.name} is missing {health.state === "missing" ? plural(health.items.length, "value") : ""}.
+          </span>
+        ))}
+        {others.map(({ env }) => (
+          <span key={env.id} className="sr-only" data-env={env.name} data-health="ok">
+            {env.name} is all set.
+          </span>
+        ))}
+      </>
+    );
+  }
+  if (summary.contract === "none") {
+    return (
+      <>
+        <EnvNames of={summary.health} />. {TODO}
+        {derived}
+      </>
+    );
+  }
+  if (summary.kind === "unknown") {
+    return (
+      <>
+        <EnvNames of={summary.health} />
+        <span
+          data-testid="project-health-unavailable"
+          title={summary.contractErrorKind === "error" ? "The contract, the list of settings this app needs, could not be loaded" : undefined}
+        >
+          {summary.items ? `, ${plural(summary.items, "setting")}` : ""}.{" "}
+          {summary.contractErrorKind === "error" ? "Could not check what is missing." : "You can't see whether something is missing."}
+        </span>
+        {derived}
+      </>
+    );
+  }
   return (
     <>
-      {summary.health.map(({ env, health }) => (
-        <EnvPill key={env.id} name={env.name} tier={env.tier as Tier} health={health} />
-      ))}
-      {summary.derived > 0 && (
-        <span
-          className="text-xs text-muted"
-          title={`${summary.derived} personal or preview environment${summary.derived === 1 ? "" : "s"}`}
-        >
-          +{summary.derived}
-        </span>
-      )}
+      All set in <EnvNames of={summary.health} />.{derived}
     </>
   );
 }
 
-function EnvPill({ name, tier, health }: { name: string; tier: Tier; health: EnvHealth }) {
-  const title =
-    health.state === "ok"
-      ? `${name}: every required item has a value`
-      : health.state === "missing"
-        ? `${name}: no value for ${health.items.join(", ")}`
-        : health.state === "no-contract"
-          ? `${name}: no active contract yet`
-          : health.state === "unknown"
-            ? `${name}: health unavailable`
-            : `${name} (${tier})`;
+function EnvNames({ of }: { of: { env: Environment; health: EnvHealth }[] }) {
   return (
-    <span
-      title={title}
-      data-env={name}
-      data-health={health.state}
-      className="inline-flex h-7 max-w-full items-center gap-2 rounded-md border border-bd bg-inset/50 px-2.5 text-[12.5px] text-fg"
-    >
-      <TierDot tier={tier} />
-      <span className="truncate">{name}</span>
-      {health.state === "ok" && (
-        <>
-          <Check size={14} className="shrink-0 text-allow" aria-hidden="true" />
-          <span className="sr-only">ready</span>
-        </>
-      )}
-      {health.state === "missing" && (
-        <span className="inline-flex shrink-0 items-center gap-1 text-deny">
-          <TriangleAlert size={13} aria-hidden="true" />
-          {health.items.length} missing
-        </span>
-      )}
-      {health.state === "loading" && <Skeleton className="h-3 w-3 rounded-full" />}
-    </span>
+    <>
+      {of.map(({ env, health }, i) => (
+        <React.Fragment key={env.id}>
+          {i > 0 && (i === of.length - 1 ? " and " : ", ")}
+          <span data-env={env.name} data-health={health.state}>
+            {env.name}
+          </span>
+        </React.Fragment>
+      ))}
+    </>
   );
 }
 
 function ListSkeleton() {
   return (
     <div aria-busy="true" aria-label="Loading projects">
-      <Skeleton className="h-11 w-full rounded-lg" />
-      <div className="mt-4 overflow-hidden rounded-xl border border-bd bg-raised">
+      <div className="overflow-hidden rounded-xl border border-bd bg-raised">
         {[0, 1, 2].map((i) => (
-          <div key={i} className="flex items-center gap-5 border-b border-bd px-4 py-4 last:border-b-0">
-            <Skeleton className="h-4 w-28" />
-            <Skeleton className="h-4 w-20" />
-            <Skeleton className="h-6 w-14" />
-            <Skeleton className="h-7 w-28" />
-            <Skeleton className="h-7 w-24" />
+          <div key={i} className="space-y-2.5 border-b border-bd px-5 py-4 last:border-b-0">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-3.5 w-64 max-w-full" />
           </div>
         ))}
       </div>

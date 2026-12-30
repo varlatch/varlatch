@@ -6,6 +6,7 @@ import { useSession } from "../../lib/session";
 import { contractStatusOf } from "../values/queries";
 import { contractItems, environmentHealth, itemCount, type ContractItemMeta, type EnvHealth } from "./health";
 import { keys, sortEnvironments } from "./hooks";
+import { projectKind } from "./projectStatus";
 
 /**
  * Metadata a project row needs: environments, the active contract and which
@@ -69,6 +70,9 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
           : undefined
       : undefined;
 
+  // Nothing set anywhere, as far as every environment's own answer goes.
+  const empty = envs.isSuccess && settled && readable.length === roots.length && readable.every((p) => p.size === 0);
+
   const contractErrorKind: "denied" | "error" | null = status === "denied" || status === "error" ? status : null;
 
   return {
@@ -82,6 +86,9 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
     contractErrorKind,
     health,
     items,
+    empty,
+    /** What the list says about the project (projectStatus.ts). */
+    kind: projectKind({ loading: envs.isError ? false : itemsLoading, empty, health }),
   };
 }
 

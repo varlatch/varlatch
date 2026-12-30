@@ -61,7 +61,7 @@ export function AddItemForm({
         aria-label="New item name"
         mono
         placeholder="NEW_ITEM"
-        className="w-56"
+        className="w-56 max-sm:w-full"
         value={name}
         invalid={taken || (name !== "" && !ITEM_NAME_PATTERN.test(name))}
         title={taken ? `${name} already has a value or change in ${env}: edit its cell instead` : undefined}
@@ -70,7 +70,7 @@ export function AddItemForm({
       />
       {environments.length > 1 && (
         <Select
-          className="w-44"
+          className="w-44 max-sm:w-full"
           data-testid="add-env"
           aria-label="Environment"
           value={env}

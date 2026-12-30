@@ -18,6 +18,7 @@ const fake = vi.hoisted(() => ({
   toastErrors: [] as { title: string; description?: string }[],
   toastSuccesses: [] as string[],
   confirmResult: false,
+  phone: false,
 }));
 vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -31,8 +32,8 @@ vi.hoisted(() => {
     removeEventListener: () => {},
     scrollTo: () => {},
   });
-  vi.stubGlobal("matchMedia", () => ({
-    matches: true,
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("max-width") ? fake.phone : true,
     addEventListener: () => {},
     removeEventListener: () => {},
   }));
@@ -196,7 +197,7 @@ async function mount(element: React.ReactElement, initialEntries = ["/o/acme/pro
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={initialEntries}>{element}</MemoryRouter>
       </QueryClientProvider>,
-      { createNodeMock: () => ({ querySelector: () => null, focus: () => {} }) },
+      { createNodeMock: () => ({ querySelector: () => null, focus: () => {}, select: () => {}, style: { height: "" }, scrollHeight: 32 }) },
     );
   });
   await flush(4);
@@ -213,7 +214,26 @@ function viewerPerms() {
   }));
 }
 
+const adminPerms = () =>
+  vi.fn(async () => ({
+    organizationId: "org_a",
+    role: "admin" as const,
+    actions: ["organization.read", "project.read", "identity.read", "policy.read", "policy.manage"],
+  }));
+
+function WithProjectContext({ project = PROJECT, children }: { project?: Project; children: React.ReactNode }) {
+  const context: ProjectContext = { org: "acme", project, environments: [DEV_ENV, PROD_ENV] };
+  return (
+    <Routes>
+      <Route path="/o/:org/p/:project/*" element={<Outlet context={context} />}>
+        <Route index element={children} />
+      </Route>
+    </Routes>
+  );
+}
+
 beforeEach(() => {
+  fake.phone = false;
   fake.confirmResult = false;
   fake.toastErrors = [];
   fake.toastSuccesses = [];
@@ -277,8 +297,9 @@ describe("project summary for a viewer", () => {
     expect(all("project-row")).toHaveLength(1);
     const unavailable = all("project-health-unavailable");
     expect(unavailable).toHaveLength(1);
-    expect(text(unavailable[0]!)).toContain("2 items");
-    expect(text(unavailable[0]!)).toContain("health unavailable");
+    expect(text(unavailable[0]!)).toContain("2 settings");
+    expect(text(unavailable[0]!)).toContain("You can't see whether something is missing");
+    expect(all("project-step")).toHaveLength(0);
     expect(all("new-project")).toHaveLength(0);
     expect(all("onboarding")).toHaveLength(0);
     // Env pills report unknown health rather than false valid/missing.
@@ -370,17 +391,6 @@ describe("environment header for a viewer", () => {
 });
 
 describe("values grid, Contract page and scoped Grants", () => {
-  function WithProjectContext({ project = PROJECT, children }: { project?: Project; children: React.ReactNode }) {
-    const context: ProjectContext = { org: "acme", project, environments: [DEV_ENV, PROD_ENV] };
-    return (
-      <Routes>
-        <Route path="/o/:org/p/:project/*" element={<Outlet context={context} />}>
-          <Route index element={children} />
-        </Route>
-      </Routes>
-    );
-  }
-
   it("shows health unavailable on grid columns and omits the Missing filter while Contract is loading or denied", async () => {
     let resolveContract!: (v: unknown) => void;
     fake.api.getActiveContract = vi.fn(() => new Promise((resolve) => (resolveContract = resolve)));
@@ -391,10 +401,11 @@ describe("values grid, Contract page and scoped Grants", () => {
       </WithProjectContext>,
       ["/o/acme/p/api"],
     );
-    // Values arrived before the Contract response: must show health unavailable, never valid, and omit Missing filter.
-    expect(text(all("column-status-development")[0]!)).toBe("health unavailable");
-    expect(text(all("column-status-production")[0]!)).toBe("health unavailable");
+    // Values arrived before the Contract response: must not say all set, and omit Missing filter.
+    expect(text(all("column-status-development")[0]!)).toBe("Checking…");
+    expect(text(all("column-status-production")[0]!)).toBe("Checking…");
     expect(all("segment-missing")).toHaveLength(0);
+    expect(all("missing-notice")).toHaveLength(0);
 
     // Once the Contract resolves with a missing required item, health and Missing filter appear.
     await act(async () =>
@@ -414,7 +425,7 @@ describe("values grid, Contract page and scoped Grants", () => {
     expect(all("segment-missing")).toHaveLength(1);
     await act(async () => root.unmount());
 
-    // After a 403 denial: health unavailable, withheld values, and no misleading Missing filter.
+    // After a 403 denial: no word on gaps, withheld values, and no misleading Missing filter.
     fake.api.getActiveContract = denyFn();
     await mount(
       <WithProjectContext>
@@ -422,10 +433,11 @@ describe("values grid, Contract page and scoped Grants", () => {
       </WithProjectContext>,
       ["/o/acme/p/api"],
     );
-    expect(text(all("column-status-development")[0]!)).toBe("health unavailable");
-    expect(text(all("column-status-production")[0]!)).toBe("health unavailable");
+    expect(text(all("column-status-development")[0]!)).toBe("You can't see gaps");
+    expect(text(all("column-status-production")[0]!)).toBe("You can't see gaps");
     expect(all("segment-missing")).toHaveLength(0);
-    expect(text(root.root)).toContain("set · value hidden");
+    expect(all("missing-notice")).toHaveLength(0);
+    expect(text(root.root)).toContain("Set, hidden from you");
     expect(text(root.root)).not.toContain("Nothing is missing");
   });
 
@@ -745,12 +757,6 @@ describe("review round 2", () => {
   };
   const byProp = (id: string) => root.root.find((n) => n.props["data-testid"] === id);
   const failed = () => new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req_9" });
-  const adminPerms = () =>
-    vi.fn(async () => ({
-      organizationId: "org_a",
-      role: "admin" as const,
-      actions: ["organization.read", "project.read", "identity.read", "policy.read", "policy.manage"],
-    }));
 
   it("keeps creation for a policy manager without policy.read, and gates only the lists", async () => {
     fake.api.myOrganizationPermissions = vi.fn(async () => ({
@@ -947,9 +953,9 @@ describe("review round 2", () => {
     const pills = () => root.root.findAll((n) => typeof n.type === "string" && n.props["data-env"] !== undefined);
     expect(pills().map((p) => p.props["data-health"])).not.toContain("unknown");
 
-    for (const [error, title] of [
-      [denied(), "Your access does not include reading the contract"],
-      [failed(), "The contract could not be loaded"],
+    for (const [error, says] of [
+      [denied(), "You can't see whether something is missing."],
+      [failed(), "Could not check what is missing."],
     ] as const) {
       fake.api.getActiveContract = vi.fn(async () => {
         throw error;
@@ -958,9 +964,69 @@ describe("review round 2", () => {
       await settle();
       const unavailable = all("project-health-unavailable");
       expect(unavailable).toHaveLength(1);
-      expect(unavailable[0]!.props.title).toContain(title);
+      expect(text(unavailable[0]!)).toContain(says);
       expect(pills().map((p) => p.props["data-health"])).toEqual(["unknown", "unknown"]);
     }
+  });
+});
+
+describe("filling in what is missing", () => {
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  };
+  const required = (name: string, required: unknown = { kind: "always" }) => ({ name, type: "string", sensitive: false, required });
+  const grid = async () => {
+    fake.api.getActiveContract = vi.fn(async () => ({
+      id: "rev_1",
+      semanticsVersion: 3,
+      contract: { items: [required("LOG_LEVEL"), required("A_NEW"), required("PROD_ONLY", { kind: "selector", selector: { kind: "tier", tier: "production" } })] },
+    }));
+    await mount(
+      <WithProjectContext>
+        <ValuesGrid />
+      </WithProjectContext>,
+      ["/o/acme/p/api"],
+    );
+    await settle();
+  };
+  const cells = () => root.root.findAll((n) => n.type === "td" && typeof n.props["data-cell"] === "string").map((n) => n.props["data-cell"] as string);
+  const editors = () => root.root.findAll((n) => (n.type === "input" || n.type === "textarea") && String(n.props["aria-label"]).includes(" in "));
+
+  it("says how many are missing where, and opens the first one", async () => {
+    fake.api.myOrganizationPermissions = adminPerms();
+    await grid();
+    expect(text(all("missing-notice")[0]!)).toContain("3 values are missing");
+    expect(text(all("missing-notice")[0]!)).toContain("1 in development and 2 in production.");
+    await act(async () => all("fill-missing")[0]!.props.onClick());
+    expect(editors().map((n) => n.props["aria-label"])).toEqual(["A_NEW in development"]);
+    // Only the gaps are left on screen.
+    expect(cells().every((c) => c.startsWith("A_NEW:") || c.startsWith("PROD_ONLY:"))).toBe(true);
+  });
+
+  it("says it to a caller who cannot write, without a button", async () => {
+    fake.capabilities.push("projects.permissions");
+    fake.api.myProjectPermissions = vi.fn(async () => ({
+      projectId: "prj_1",
+      role: "viewer",
+      actions: ["project.read"],
+      environments: [DEV_ENV, PROD_ENV].map((e) => ({ id: e.id, actions: [], conditionalActions: [] })),
+    }));
+    await grid();
+    expect(all("missing-notice")).toHaveLength(1);
+    expect(all("fill-missing")).toHaveLength(0);
+  });
+
+  it("shows one environment at a time on a phone, starting where production has a gap", async () => {
+    fake.phone = true;
+    fake.api.myOrganizationPermissions = adminPerms();
+    await grid();
+    expect(cells().every((c) => c.includes(":production:"))).toBe(true);
+    expect(text(all("missing-notice")[0]!)).toContain("A_NEW, PROD_ONLY");
+    await act(async () => all("pick-development")[0]!.props.onClick());
+    expect(cells().every((c) => c.includes(":development:"))).toBe(true);
+    expect(text(all("missing-notice")[0]!)).toContain("1 value is missing");
+    await act(async () => all("fill-missing")[0]!.props.onClick());
+    expect(editors().map((n) => n.props["aria-label"])).toEqual(["A_NEW in development"]);
   });
 });
 

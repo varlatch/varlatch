@@ -7,11 +7,11 @@ import type { Environment, Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { useViewActive } from "../../lib/orgView";
+import { PHONE, useMedia } from "../../lib/useMedia";
 import { useToast } from "../../components/Toast";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
 import { Menu } from "../../components/Select";
 import {
-  Badge,
   Button,
   Callout,
   EmptyState,
@@ -31,6 +31,7 @@ import {
   envPath,
   groupEnvironments,
   isSensitive,
+  listNames,
   parseDotenv,
   plural,
   storedText,
@@ -52,7 +53,7 @@ import { ReviewDialog } from "../values/ReviewDialog";
 import { RotateDialog } from "../values/RotateDialog";
 import { ExportDialog, ImportDialog, PASTE_SAVED_CHECKLIST, savedPastedValue } from "../values/TransferDialogs";
 import { AddItemForm } from "../values/AddItemForm";
-import { DisclosureNotice, SaveBar, TypeBadge } from "../values/bits";
+import { DisclosureNotice, SaveBar } from "../values/bits";
 import { TailnetConnectPrompt, TailnetOnlyBadge } from "../values/TailnetOnly";
 import { TAILNET_ONLY_GUIDANCE, isTailnetOnly } from "../../lib/tailnet";
 import type { CommitHow } from "../values/ValueEditor";
@@ -63,7 +64,8 @@ import { targetCoversItem, targetLabel } from "../sync/syncStatus";
  * environments in tier order (derived environments grouped under their
  * root). Non-secret values show in place; Secrets stay masked until an
  * explicit, audited reveal. Cells edit inline into drafts; nothing is saved
- * until the review.
+ * until the review. What is missing is said first, with a way to fill it in.
+ * A phone shows one environment at a time: the name, and its value below it.
  */
 
 type Segment = "all" | "missing" | "secrets";
@@ -125,6 +127,9 @@ export function ValuesGrid() {
   const exportEnv = exportEnvId ? (environments.find((e) => e.id === exportEnvId) ?? null) : null;
   const [rotating, setRotating] = useState<{ env: Environment; item: string } | null>(null);
   const [newEnvOpen, setNewEnvOpen] = useState(false);
+  const phone = useMedia(PHONE);
+  // The environment a phone shows, by id; until it is picked, the one that needs something.
+  const [picked, setPicked] = useState<string | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const pendingFocus = useRef<Pos | null>(null);
 
@@ -155,11 +160,11 @@ export function ValuesGrid() {
       roots.map((env, i) => {
         const col = columns[i];
         const byName = col?.data?.byName;
-        let missing = 0;
+        const missing: string[] = [];
         const secrets: string[] = [];
         for (const r of rows) {
           const server = byName?.get(r.name);
-          if (byName && cellStateOf(server, r.contract, env) === "missing_required") missing++;
+          if (byName && cellStateOf(server, r.contract, env) === "missing_required") missing.push(r.name);
           if (server && !server.totp && !server.oauth && isSensitive(server, r.contract)) secrets.push(r.name);
         }
         return {
@@ -174,9 +179,23 @@ export function ValuesGrid() {
     [roots, columns, rows, restricted],
   );
 
+  // Gaps no draft fills yet, by column: what the notice counts and opens.
+  const gaps = contract.known
+    ? roots.flatMap((env, col) =>
+        stats[col]!.missing.filter((n) => drafts.drafts.get(env.name)?.get(n)?.op !== "set").map((row) => ({ row, col, env })),
+      )
+    : [];
+  const loadingAll = contract.isLoading || columns.some((c) => c.isLoading);
+  const needy = (gaps.find((g) => g.env.tier === "production") ?? gaps[0])?.env.id;
+  useEffect(() => {
+    if (phone && !loadingAll && picked === null && roots.length > 0) setPicked(needy ?? roots[0]!.id);
+  }, [phone, loadingAll, picked, needy, roots]);
+  const pickedCol = Math.max(0, roots.findIndex((env) => env.id === picked));
+  const shownCols = phone ? roots.map((_, i) => i).filter((i) => i === pickedCol) : roots.map((_, i) => i);
+
   const missingRows = contract.known
     ? rows.filter((r) =>
-        roots.some((env, i) => columns[i]?.data && cellStateOf(columns[i]!.data!.byName.get(r.name), r.contract, env) === "missing_required"),
+        shownCols.some((i) => stats[i]!.missing.includes(r.name)),
       )
     : [];
   const secretRows = rows.filter((r) => r.sensitive);
@@ -186,6 +205,22 @@ export function ValuesGrid() {
       matchesFilter(filter, r.name) &&
       (activeSegment === "all" || (activeSegment === "missing" ? missingRows.includes(r) : r.sensitive)),
   );
+
+  const shownGaps = gaps.filter((g) => shownCols.includes(g.col));
+  // A new setting on a phone goes where the page is looking.
+  const addable = phone ? writableRoots.filter((env) => env.id === roots[pickedCol]?.id) : writableRoots;
+  // From the top of the grid down.
+  const fillable = missingRows
+    .flatMap((r) => shownGaps.filter((g) => g.row === r.name))
+    .find((g) => perms.canEnv(g.env.id, "config.value.write"));
+  const fillIn = () => {
+    if (!fillable) return;
+    setFilter("");
+    setSegment("missing");
+    const p = { row: fillable.row, col: fillable.col };
+    setActive(p);
+    setEditing(p);
+  };
 
   // Keep the active cell on screen and focused after keyboard moves.
   useEffect(() => {
@@ -379,7 +414,6 @@ export function ValuesGrid() {
   };
 
   const dirtyEnvs = roots.filter((e) => drafts.drafts.get(e.name)?.size).map((e) => e.name);
-  const loadingAll = contract.isLoading || columns.some((c) => c.isLoading);
 
   if (roots.length === 0) {
     return (
@@ -421,21 +455,102 @@ export function ValuesGrid() {
   );
   const exportable = environments.filter((env) => perms.canEnvOrConditional(env.id, "config.value.read"));
 
+  const tools = (
+    <>
+      {revealable.length > 0 && (
+        <Menu
+          label="Show secrets"
+          data-testid="reveal-menu"
+          align="start"
+          width="w-64"
+          header={<p className="text-xs text-muted">Each time is recorded in the audit log.</p>}
+          buttonClassName="h-8 gap-2 border border-bd bg-raised px-3 text-sm hover:border-bd-strong"
+          items={revealable.map((env) => {
+            const i = roots.indexOf(env);
+            return {
+              label: (
+                <span className="flex items-center gap-2">
+                  <TierDot tier={env.tier as Tier} />
+                  <span className="font-mono text-[13px]">{env.name}</span>
+                </span>
+              ),
+              hint: plural(stats[i]?.secrets.length ?? 0, "secret"),
+              onSelect: () => void reveal(env, stats[i]?.secrets ?? []),
+              "data-testid": `reveal-in-${env.name}`,
+            };
+          })}
+        >
+          <Eye size={14} />
+          <span className="text-fg">Show secrets</span>
+        </Menu>
+      )}
+      {exportable.length > 0 && (
+        <Menu
+          label="Export .env"
+          data-testid="export-menu"
+          width="w-60"
+          header={<p className="text-xs text-muted">Non-secret values; secrets only if you choose.</p>}
+          buttonClassName="h-8 gap-2 border border-bd bg-raised px-3 text-sm hover:border-bd-strong"
+          items={exportable.map((env) => ({
+            label: (
+              <span className={cn("flex items-center gap-2", env.parentEnvironmentId && "pl-4")}>
+                <TierDot tier={env.tier as Tier} />
+                <span className="truncate font-mono text-[13px]">{env.name}</span>
+              </span>
+            ),
+            ...(isTailnetOnly(env) ? { hint: "tailnet only" } : {}),
+            onSelect: () => setExportEnvId(env.id),
+            "data-testid": `export-${env.name}`,
+          }))}
+        >
+          <Download size={14} />
+          <span className="text-fg">Export .env</span>
+          <ChevronDown size={13} />
+        </Menu>
+      )}
+    </>
+  );
+
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-4">
+      {phone && roots.length > 1 && (
+        <Segmented
+          value={roots[pickedCol]!.id}
+          onChange={(id) => {
+            setPicked(id);
+            setEditing(null);
+            setActive(null);
+          }}
+          aria-label="Environment"
+          className="max-w-full self-start overflow-x-auto"
+          options={roots.map((env) => ({
+            value: env.id,
+            label: env.name,
+            icon: <TierDot tier={env.tier as Tier} />,
+            "data-testid": `pick-${env.name}`,
+          }))}
+        />
+      )}
+      {shownGaps.length > 0 && !loadingAll && (
+        <MissingNotice
+          gaps={shownGaps}
+          byName={phone || roots.length === 1}
+          onFill={fillable ? fillIn : undefined}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-2.5">
         <FilterInput
           className="w-full max-w-sm sm:w-72"
           value={filter}
           onChange={setFilter}
-          placeholder={`Filter ${plural(rows.length, "item")}…`}
+          placeholder="Find a setting…"
           data-testid="values-filter"
-          aria-label="Filter items"
+          aria-label="Find a setting"
           {...(filter ? { shown: visible.length, total: rows.length } : {})}
           onKeyDown={(e) => {
             if ((e.key === "ArrowDown" || e.key === "Enter") && visible[0]) {
               e.preventDefault();
-              focusCell({ row: visible[0].name, col: active?.col ?? 0 });
+              focusCell({ row: visible[0].name, col: active?.col ?? shownCols[0]! });
             }
           }}
         />
@@ -451,58 +566,11 @@ export function ValuesGrid() {
             { value: "secrets", label: "Secrets", count: secretRows.length, "data-testid": "segment-secrets" },
           ]}
         />
-        {revealable.length > 0 && (
-          <Menu
-            label="Show secrets"
-            data-testid="reveal-menu"
-            align="start"
-            width="w-64"
-            header={<p className="text-xs text-muted">Each time is recorded in the audit log.</p>}
-            buttonClassName="h-8 gap-2 border border-bd bg-raised px-3 text-sm hover:border-bd-strong"
-            items={revealable.map((env) => {
-              const i = roots.indexOf(env);
-              return {
-                label: (
-                  <span className="flex items-center gap-2">
-                    <TierDot tier={env.tier as Tier} />
-                    <span className="font-mono text-[13px]">{env.name}</span>
-                  </span>
-                ),
-                hint: plural(stats[i]?.secrets.length ?? 0, "secret"),
-                onSelect: () => void reveal(env, stats[i]?.secrets ?? []),
-                "data-testid": `reveal-in-${env.name}`,
-              };
-            })}
-          >
-            <Eye size={14} />
-            <span className="text-fg">Show secrets</span>
-            <span className="text-xs">audited</span>
-          </Menu>
-        )}
-        <div className="flex-1" />
-        {exportable.length > 0 && (
-          <Menu
-            label="Export .env"
-            data-testid="export-menu"
-            width="w-60"
-            header={<p className="text-xs text-muted">Non-secret values; secrets only if you choose.</p>}
-            buttonClassName="h-8 gap-2 border border-bd bg-raised px-3 text-sm hover:border-bd-strong"
-            items={exportable.map((env) => ({
-              label: (
-                <span className={cn("flex items-center gap-2", env.parentEnvironmentId && "pl-4")}>
-                  <TierDot tier={env.tier as Tier} />
-                  <span className="truncate font-mono text-[13px]">{env.name}</span>
-                </span>
-              ),
-              ...(isTailnetOnly(env) ? { hint: "tailnet only" } : {}),
-              onSelect: () => setExportEnvId(env.id),
-              "data-testid": `export-${env.name}`,
-            }))}
-          >
-            <Download size={14} />
-            <span className="text-fg">Export .env</span>
-            <ChevronDown size={13} />
-          </Menu>
+        {!phone && (
+          <>
+            <div className="flex-1" />
+            {tools}
+          </>
         )}
       </div>
 
@@ -529,28 +597,31 @@ export function ValuesGrid() {
           data-testid="matrix"
           role="grid"
           aria-label={`${slug} values`}
-          className="w-full table-fixed border-collapse text-sm"
-          style={{ minWidth: 240 + roots.length * 280 }}
+          className={cn("w-full text-sm", phone ? "block" : "table-fixed border-collapse")}
+          style={phone ? undefined : { minWidth: 240 + roots.length * 220 }}
           onKeyDown={onGridKey}
         >
-          <colgroup>
-            <col style={{ width: "max(22%, 240px)" }} />
-            {roots.map((env) => (
-              <col key={env.id} />
-            ))}
-          </colgroup>
-          <thead>
-            <tr>
-              <th className="sticky left-0 z-10 h-12 border-b border-bd bg-raised px-4 text-left text-[13px] font-medium text-fg">
-                Config item
-              </th>
-              {groups.map(({ root, derived }, i) => (
+          {!phone && (
+            <colgroup>
+              <col style={{ width: "max(22%, 240px)" }} />
+              {roots.map((env) => (
+                <col key={env.id} />
+              ))}
+            </colgroup>
+          )}
+          <thead className={phone ? "block" : undefined}>
+            <tr className={phone ? "block" : undefined}>
+              {!phone && (
+                <th className="sticky left-0 z-10 border-b border-bd bg-raised px-4 text-left text-[13px] font-medium text-fg">Name</th>
+              )}
+              {groups.map(({ root, derived }, i) => shownCols.includes(i) && (
                 <ColumnHeader
                   key={root.id}
                   org={org}
                   project={slug}
                   env={root}
                   derived={derived}
+                  stacked={phone}
                   stat={stats[i]!}
                   contractStatus={contract.status}
                   tailnetBadge={
@@ -567,14 +638,14 @@ export function ValuesGrid() {
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody className={phone ? "block" : undefined}>
             {loadingAll && rows.length === 0 &&
               [0, 1, 2, 3].map((i) => (
-                <tr key={i}>
-                  <td className="h-[52px] border-b border-bd px-4">
+                <tr key={i} className={phone ? "block" : undefined}>
+                  <td className={cn("h-[52px] border-b border-bd px-4", phone && "flex items-center")}>
                     <Skeleton className="h-4 w-36" />
                   </td>
-                  {roots.map((env) => (
+                  {!phone && roots.map((env) => (
                     <td key={env.id} className="border-b border-l border-bd px-4">
                       <Skeleton className="h-4 w-24" />
                     </td>
@@ -582,17 +653,17 @@ export function ValuesGrid() {
                 </tr>
               ))}
             {!loadingAll && rows.length === 0 && (
-              <tr>
-                <td colSpan={roots.length + 1} className="border-b border-bd">
+              <tr className={phone ? "block" : undefined}>
+                <td colSpan={roots.length + 1} className={cn("border-b border-bd", phone && "block")}>
                   <EmptyState
-                    title={!contract.known ? "No values set yet" : "No configuration yet"}
+                    title={!contract.known ? "No values set yet" : "Nothing here yet"}
                     description={
                       contract.status === "denied"
-                        ? "Items appear here once values are set. Your access does not include reading the contract."
+                        ? "Settings appear here once they have values. You can't see the contract, the list of settings this app needs."
                         : contract.status === "error"
-                          ? "Items appear here once values are set. The contract could not be loaded."
+                          ? "Settings appear here once they have values. The contract, the list of settings this app needs, could not be loaded."
                           : writableRoots.length > 0
-                            ? "Add an item below, paste a .env file into it, or push a contract with varlatch contract push."
+                            ? "Add a setting below, or paste a whole .env file into it."
                             : "No values have been set in this project yet."
                     }
                   />
@@ -600,28 +671,28 @@ export function ValuesGrid() {
               </tr>
             )}
             {rows.length > 0 && visible.length === 0 && (
-              <tr>
-                <td colSpan={roots.length + 1} className="border-b border-bd px-4 py-8 text-center text-[13px] text-muted">
-                  {filter ? `No item matches “${filter}”.` : activeSegment === "missing" ? "Nothing is missing." : "No secrets."}
+              <tr className={phone ? "block" : undefined}>
+                <td colSpan={roots.length + 1} className={cn("border-b border-bd px-4 py-8 text-center text-[13px] text-muted", phone && "block")}>
+                  {filter ? `No setting matches “${filter}”.` : activeSegment === "missing" ? "Nothing is missing." : "No secrets."}
                 </td>
               </tr>
             )}
             {visible.map((row) => (
-              <tr key={row.name} data-grid-row={row.name} className="hover:bg-hover/30">
+              <tr key={row.name} data-grid-row={row.name} className={phone ? "block border-b border-bd" : "hover:bg-hover/30"}>
                 <th
                   scope="row"
-                  className="sticky left-0 z-10 h-[52px] border-b border-bd bg-raised px-4 text-left font-normal"
-                  title={row.contract?.description}
+                  className={cn("text-left font-normal", phone ? "block px-4 pt-3" : "sticky left-0 z-10 h-[52px] border-b border-bd bg-raised px-4")}
+                  title={[row.contract?.description, row.type && `Type: ${row.type}`].filter(Boolean).join("\n") || undefined}
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-mono text-[13px] font-semibold text-fg">
+                    <span className={cn("font-mono text-[13px] font-semibold text-fg", phone ? "break-all" : "truncate")}>
                       <Highlight text={row.name} needle={filter} />
                     </span>
-                    <TypeBadge type={row.type} />
                     {row.sensitive && <Lock size={13} className="shrink-0 text-muted" aria-label="Secret" />}
                   </span>
                 </th>
                 {roots.map((env, col) => {
+                  if (!shownCols.includes(col)) return null;
                   const column = columns[col];
                   const server = column?.data?.byName.get(row.name);
                   const isActive = active?.row === row.name && active.col === col;
@@ -629,6 +700,7 @@ export function ValuesGrid() {
                     <ValuesGridCell
                       key={env.id}
                       name={row.name}
+                      stacked={phone}
                       env={env}
                       pos={`${row.name}:${col}`}
                       server={server}
@@ -643,7 +715,7 @@ export function ValuesGrid() {
                       unavailable={column?.isError ?? false}
                       conflict={review.conflicts.has(`${env.name}\u0000${row.name}`)}
                       active={isActive}
-                      tabbable={isActive || (!active && col === 0 && row === visible[0])}
+                      tabbable={isActive || (!active && col === shownCols[0] && row === visible[0])}
                       editing={editing?.row === row.name && editing.col === col}
                       historyHref={envPath(org, slug, env.name, row.name)}
                       canWrite={perms.canEnv(env.id, "config.value.write")}
@@ -655,13 +727,13 @@ export function ValuesGrid() {
               </tr>
             ))}
           </tbody>
-          {writableRoots.length > 0 && (
-            <tfoot>
-              <tr>
-                <td colSpan={roots.length + 1} className="bg-inset/30 px-4 py-3">
+          {addable.length > 0 && (
+            <tfoot className={phone ? "block" : undefined}>
+              <tr className={phone ? "block" : undefined}>
+                <td colSpan={roots.length + 1} className={cn("bg-inset/30 px-4 py-3", phone && "block")}>
                   <AddItemForm
-                    environments={writableRoots}
-                    initialEnv={writableRoots[0]!.name}
+                    environments={addable}
+                    initialEnv={addable[0]!.name}
                     exists={existsIn}
                     onAdd={(env, name, value) => drafts.setDraft(env, name, { op: "set", value })}
                     onPaste={handlePaste}
@@ -672,6 +744,8 @@ export function ValuesGrid() {
           )}
         </table>
       </div>
+
+      {phone && <div className="flex flex-wrap gap-2.5">{tools}</div>}
 
       <SaveBar count={drafts.count} envs={dirtyEnvs} onDiscard={discard} onReview={review.openReview} />
 
@@ -739,11 +813,49 @@ export function ValuesGrid() {
   );
 }
 
+/** What is missing and where, and the button that starts filling it in. */
+function MissingNotice({
+  gaps,
+  byName,
+  onFill,
+}: {
+  gaps: { row: string; env: Environment }[];
+  /** One environment: say which settings; otherwise how many in each. */
+  byName: boolean;
+  onFill: (() => void) | undefined;
+}) {
+  const counts = new Map<string, number>();
+  for (const g of gaps) counts.set(g.env.name, (counts.get(g.env.name) ?? 0) + 1);
+  const one = gaps.length === 1;
+  return (
+    <Callout
+      tone="danger"
+      data-testid="missing-notice"
+      className="items-center px-5 py-4 max-sm:flex-col max-sm:items-stretch"
+      title={<span className="text-[15px] font-semibold">{one ? "1 value is missing" : `${gaps.length} values are missing`}</span>}
+      actions={
+        onFill && (
+          <Button variant="primary" className="max-sm:w-full" data-testid="fill-missing" onClick={onFill}>
+            {one ? "Fill it in" : "Fill them in"}
+          </Button>
+        )
+      }
+    >
+      {byName ? (
+        <span className="break-words font-mono text-[12.5px]">{gaps.map((g) => g.row).join(", ")}</span>
+      ) : (
+        `${listNames([...counts].map(([env, n]) => `${n} in ${env}`))}.`
+      )}
+    </Callout>
+  );
+}
+
 function ColumnHeader({
   org,
   project,
   env,
   derived,
+  stacked,
   stat,
   contractStatus,
   tailnetBadge,
@@ -757,7 +869,9 @@ function ColumnHeader({
   project: string;
   env: Environment;
   derived: Environment[];
-  stat: { missing: number; secrets: string[]; loading: boolean; error: boolean; tailnetOnly: boolean };
+  /** On a phone: the one environment shown, over its values. */
+  stacked: boolean;
+  stat: { missing: string[]; secrets: string[]; loading: boolean; error: boolean; tailnetOnly: boolean };
   contractStatus: ContractStatus;
   tailnetBadge: React.ReactNode;
   revealed: boolean;
@@ -769,64 +883,26 @@ function ColumnHeader({
   const contractKnown = contractStatus === "ready" || contractStatus === "none";
   const unavailableTitle =
     contractStatus === "denied"
-      ? "Your access does not include reading the contract; missing required items cannot be checked"
+      ? "You can't see the contract, the list of settings this app needs, so not what is missing either"
       : contractStatus === "error"
-        ? "The contract could not be loaded; missing required items cannot be checked"
-        : "Waiting for the contract to load; missing required items cannot be checked yet";
+        ? "The contract, the list of settings this app needs, could not be loaded"
+        : "Waiting for the contract, the list of settings this app needs";
   return (
-    <th className="h-12 border-b border-l border-bd pl-4 pr-3 text-left font-normal" data-column={env.name}>
-      <div className="flex min-w-0 items-center gap-1.5">
+    <th
+      className={cn("border-b border-bd py-2.5 pl-4 pr-3 text-left align-top font-normal", stacked ? "block" : "border-l")}
+      data-column={env.name}
+    >
+      <div className="flex min-w-0 items-center gap-2">
         <TierDot tier={env.tier as Tier} className="size-2.5 shrink-0" />
         <Link
           to={envPath(org, project, env.name)}
           className="min-w-0 truncate font-mono text-[13.5px] font-semibold text-fg hover:text-accent"
+          title={env.name}
           data-testid={`column-${env.name}`}
         >
           {env.name}
         </Link>
-        {!stat.loading &&
-          (stat.error ? (
-            <Badge tone="neutral">unavailable</Badge>
-          ) : !contractKnown ? (
-            <Badge
-              tone="neutral"
-              data-testid={`column-status-${env.name}`}
-              data-health="unavailable"
-              title={unavailableTitle}
-            >
-              health unavailable
-            </Badge>
-          ) : stat.missing > 0 ? (
-            <Badge tone="danger" data-testid={`column-status-${env.name}`}>
-              {stat.missing} missing
-            </Badge>
-          ) : contractStatus === "none" ? null : (
-            <Badge
-              tone="accent"
-              data-testid={`column-status-${env.name}`}
-              title="Every required item has a value or a contract default"
-            >
-              valid
-            </Badge>
-          ))}
-        {tailnetBadge}
         <span className="flex-1" />
-        {derived.length > 0 && (
-          <Menu
-            label={`Environments derived from ${env.name}`}
-            data-testid={`derived-${env.name}`}
-            width="w-64"
-            header={<p className="text-xs text-muted">Derived from {env.name}: inherit its values, override some.</p>}
-            buttonClassName="h-6 shrink-0 gap-1 whitespace-nowrap rounded-md px-1.5 text-[11.5px] font-medium"
-            items={derived.map((d) => ({
-              label: <span className="font-mono text-[13px]">{d.name}</span>,
-              hint: isTailnetOnly(d) ? `${d.kind} · tailnet only` : d.kind,
-              onSelect: () => onOpenDerived(d),
-            }))}
-          >
-            +{derived.length} derived
-          </Menu>
-        )}
         {canReveal && stat.secrets.length > 0 && !stat.tailnetOnly && (
           <IconButton
             size="sm"
@@ -837,6 +913,41 @@ function ColumnHeader({
           >
             {revealed ? <EyeOff size={14} /> : <Eye size={14} />}
           </IconButton>
+        )}
+      </div>
+      <div className="mt-1 flex min-h-5 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-[18px] text-[12.5px] leading-5 text-muted">
+        {!stat.loading &&
+          (stat.error ? (
+            <span>Could not be loaded</span>
+          ) : !contractKnown ? (
+            <span data-testid={`column-status-${env.name}`} data-health="unavailable" title={unavailableTitle}>
+              {contractStatus === "denied" ? "You can't see gaps" : contractStatus === "error" ? "Gaps not checked" : "Checking…"}
+            </span>
+          ) : stat.missing.length > 0 ? (
+            <span className="font-medium text-deny" data-testid={`column-status-${env.name}`}>
+              {stat.missing.length} missing
+            </span>
+          ) : contractStatus === "none" ? null : (
+            <span data-testid={`column-status-${env.name}`} title="Everything this app needs has a value or a default">
+              All set
+            </span>
+          ))}
+        {tailnetBadge}
+        {derived.length > 0 && (
+          <Menu
+            label={`Environments based on ${env.name}`}
+            data-testid={`derived-${env.name}`}
+            width="w-64"
+            header={<p className="text-xs text-muted">Based on {env.name}: they use its values and override some.</p>}
+            buttonClassName="-mx-1 h-5 shrink-0 gap-1 whitespace-nowrap rounded-md px-1 text-[12px] font-medium"
+            items={derived.map((d) => ({
+              label: <span className="font-mono text-[13px]">{d.name}</span>,
+              hint: isTailnetOnly(d) ? `${d.kind} · tailnet only` : d.kind,
+              onSelect: () => onOpenDerived(d),
+            }))}
+          >
+            +{derived.length} more
+          </Menu>
         )}
       </div>
     </th>
