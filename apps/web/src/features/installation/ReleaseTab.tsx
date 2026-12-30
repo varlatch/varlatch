@@ -154,6 +154,12 @@ export function ReleaseReport({
             <Status tone={summary.tone}>{summary.headline}</Status>
           </span>
           <span className="mt-1 block text-[13px] text-muted">{summary.detail}</span>
+          {summary.tone === "muted" && !isManagedContainer(release) && (
+            <div className="mt-3 space-y-2 pb-1">
+              <p className="text-[13px]">To look now, run this on the server:</p>
+              <CodeBlock lines={checkLines(deployment)} data-testid="release-look-command" />
+            </div>
+          )}
         </div>
         <dl className="grid gap-x-8 gap-y-3 px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]">
           <dt className="text-muted">Running</dt>

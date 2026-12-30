@@ -230,7 +230,7 @@ function Guidance({ report, deployment }: { report: TailnetListenerReport | null
         <p>
           {endpoint ? "Browsers" : "Then browsers"} reach the endpoint only where your tailnet policy lets their device connect
           to it. Start from this grant{destination.kind === "placeholder" ? ", put in the node," : ""} and narrow the source to the
-          people, groups or devices that may read tailnet-protected values. Network requirements still decide which of those
+          people, groups or devices that may read tailnet-protected values. Network rules still decide which of those
           devices may read which values.
         </p>
         <CodeBlock lines={endpointRule(endpoint, node).split("\n")} data-testid="tailnet-rule" />

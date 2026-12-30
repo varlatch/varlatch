@@ -83,7 +83,7 @@ export function NotificationUrlCard() {
   const clear = async () => {
     const ok = await confirm({
       title: "Clear the notification URL?",
-      description: "Your machines' renewal requests are no longer announced there. The banner in the dashboard still shows them.",
+      description: "Nothing is sent there any more when a computer asks for more time. The banner in the dashboard still shows it.",
       confirmLabel: "Clear",
       tone: "danger",
     });
@@ -145,8 +145,8 @@ export function NotificationUrlCard() {
 
   return (
     <SectionCard
-      title="Renewal notifications"
-      description="Where your machines' renewal requests are announced, so you see them on your phone."
+      title="Tell your phone"
+      description="When a computer of yours asks for more time, Varlatch sends a message to this address."
       data-testid="notification-url"
     >
       <div className="px-5 py-4">

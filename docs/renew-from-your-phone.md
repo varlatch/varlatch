@@ -196,7 +196,7 @@ and Android. You can use `ntfy.sh` or your own public ntfy server:
 2. **Subscribe on your phone.** Install the ntfy app and subscribe to that
    topic so alerts wake your phone.
 3. **Save the URL in Varlatch.** In the dashboard, open **Account → Sessions**
-   and scroll to **Renewal notifications**. Paste your topic URL (for example
+   and scroll to **Tell your phone** (before **0.73.0**: **Renewal notifications**). Paste your topic URL (for example
    `https://ntfy.sh/your-long-random-topic`), click **Save with passkey**, and
    confirm with a trusted passkey.
 
@@ -487,7 +487,7 @@ fingerprint, or face) enabled, and that the passkey on your phone is marked
 phone** on the enrollment page to verify before relying on it.
 
 **Notifications are not arriving on your phone (or arrive late on iOS).**
-Open **Account → Sessions → Renewal notifications** and check that your
+Open **Account → Sessions → Tell your phone** and check that your
 receiver's host is listed. If the dashboard says the URL can no longer be read,
 set it again. Verify that your ntfy app is subscribed to the exact topic, that
 the URL uses public `https://` with no redirects and no username or password in
