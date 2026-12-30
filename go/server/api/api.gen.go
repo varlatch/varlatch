@@ -2786,7 +2786,6 @@ func (e OneTimeCodePeriodSeconds) Valid() bool {
 // Defines values for OrganizationPermissionsActions.
 const (
 	OrganizationPermissionsActionsAuditRead          OrganizationPermissionsActions = "audit.read"
-	OrganizationPermissionsActionsConfigSyncManage   OrganizationPermissionsActions = "config.sync.manage"
 	OrganizationPermissionsActionsIdentityManage     OrganizationPermissionsActions = "identity.manage"
 	OrganizationPermissionsActionsIdentityRead       OrganizationPermissionsActions = "identity.read"
 	OrganizationPermissionsActionsOrganizationManage OrganizationPermissionsActions = "organization.manage"
@@ -2801,8 +2800,6 @@ const (
 func (e OrganizationPermissionsActions) Valid() bool {
 	switch e {
 	case OrganizationPermissionsActionsAuditRead:
-		return true
-	case OrganizationPermissionsActionsConfigSyncManage:
 		return true
 	case OrganizationPermissionsActionsIdentityManage:
 		return true
@@ -7522,8 +7519,11 @@ type OrganizationDeletion struct {
 // OrganizationPermissions defines model for OrganizationPermissions.
 type OrganizationPermissions struct {
 	// Actions The organization-scoped actions the caller is allowed here.
-	Actions        []OrganizationPermissionsActions `json:"actions"`
-	OrganizationId string                           `json:"organizationId"`
+	Actions []OrganizationPermissionsActions `json:"actions"`
+
+	// ManageIntegrations Whether the role and organization-wide Grants allow managing integrations (config.sync.manage). Absent from older servers.
+	ManageIntegrations *bool  `json:"manageIntegrations,omitempty"`
+	OrganizationId     string `json:"organizationId"`
 
 	// Role The caller's role; null for a machine identity.
 	Role nullable.Nullable[OrganizationPermissionsRole] `json:"role"`
@@ -11864,7 +11864,7 @@ type ServerInterface interface {
 	// RevokeInvitation Revoke a pending invitation (capability invitations.manage). Its token stops working at once, also for an enrollment already started with it. The audit event invitation.revoked records it. An invitation that is consumed, expired, or already revoked is refused with VERSION_CONFLICT, its status in details.status. Requires identity.manage; existence-hiding.
 	// (DELETE /organizations/{org}/invitations/{invitation})
 	RevokeInvitation(w http.ResponseWriter, r *http.Request, org Org, invitation string)
-	// MyOrganizationPermissions The caller's own organization-level permissions in this Organization (capability organizations.permissions): the caller's role, and which of the organization-scoped actions (organization.read, organization.manage, project.read, project.manage, identity.read, identity.manage, policy.read, policy.manage, audit.read, and config.sync.manage with capability organizations.permissions.sync) their role and organization-wide Grants allow. Grants on a project or an environment are not counted; value and environment actions are not listed. The authorization outcome only: no Grant ids or other data. Clients use it to show only what the caller may read. Needs organization.read; existence-hiding. Never cached.
+	// MyOrganizationPermissions The caller's own organization-level permissions in this Organization (capability organizations.permissions): the caller's role, and which of the organization-scoped actions (organization.read, organization.manage, project.read, project.manage, identity.read, identity.manage, policy.read, policy.manage, audit.read) their role and organization-wide Grants allow, and whether they allow managing integrations. Grants on a project or an environment are not counted; value and environment actions are not listed. The authorization outcome only: no Grant ids or other data. Clients use it to show only what the caller may read. Needs organization.read; existence-hiding. Never cached.
 	// (GET /organizations/{org}/me/permissions)
 	MyOrganizationPermissions(w http.ResponseWriter, r *http.Request, org Org)
 	// RemoveMember Remove a person from the Organization, or leave it when {member} is the caller or "me" (capability members.lifecycle, ADR-0052). Removing someone else needs a live built-in admin membership; an explicit Grant such as organization.manage does not substitute. Leaving needs only a live membership. The last admin can neither be removed nor leave (VALIDATION_FAILED, details.reason last-admin).
@@ -36632,7 +36632,7 @@ type StrictServerInterface interface {
 	// RevokeInvitation Revoke a pending invitation (capability invitations.manage). Its token stops working at once, also for an enrollment already started with it. The audit event invitation.revoked records it. An invitation that is consumed, expired, or already revoked is refused with VERSION_CONFLICT, its status in details.status. Requires identity.manage; existence-hiding.
 	// (DELETE /organizations/{org}/invitations/{invitation})
 	RevokeInvitation(ctx context.Context, request RevokeInvitationRequestObject) (RevokeInvitationResponseObject, error)
-	// MyOrganizationPermissions The caller's own organization-level permissions in this Organization (capability organizations.permissions): the caller's role, and which of the organization-scoped actions (organization.read, organization.manage, project.read, project.manage, identity.read, identity.manage, policy.read, policy.manage, audit.read, and config.sync.manage with capability organizations.permissions.sync) their role and organization-wide Grants allow. Grants on a project or an environment are not counted; value and environment actions are not listed. The authorization outcome only: no Grant ids or other data. Clients use it to show only what the caller may read. Needs organization.read; existence-hiding. Never cached.
+	// MyOrganizationPermissions The caller's own organization-level permissions in this Organization (capability organizations.permissions): the caller's role, and which of the organization-scoped actions (organization.read, organization.manage, project.read, project.manage, identity.read, identity.manage, policy.read, policy.manage, audit.read) their role and organization-wide Grants allow, and whether they allow managing integrations. Grants on a project or an environment are not counted; value and environment actions are not listed. The authorization outcome only: no Grant ids or other data. Clients use it to show only what the caller may read. Needs organization.read; existence-hiding. Never cached.
 	// (GET /organizations/{org}/me/permissions)
 	MyOrganizationPermissions(ctx context.Context, request MyOrganizationPermissionsRequestObject) (MyOrganizationPermissionsResponseObject, error)
 	// RemoveMember Remove a person from the Organization, or leave it when {member} is the caller or "me" (capability members.lifecycle, ADR-0052). Removing someone else needs a live built-in admin membership; an explicit Grant such as organization.manage does not substitute. Leaving needs only a live membership. The last admin can neither be removed nor leave (VALIDATION_FAILED, details.reason last-admin).

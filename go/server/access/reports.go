@@ -425,12 +425,13 @@ func CredentialReview(ctx context.Context, db query.DBTX, organizationID string,
 // Organization-scoped actions the caller's own permissions report.
 var organizationPermissionActions = []string{
 	"organization.read", "organization.manage", "project.read", "project.manage", "identity.read",
-	"identity.manage", "policy.read", "policy.manage", "audit.read", "config.sync.manage",
+	"identity.manage", "policy.read", "policy.manage", "audit.read",
 }
 
 // MyPermissions is GET …/me/permissions: which Organization-scoped actions
 // the caller's built-in role (a person's) and Organization-wide Grants
-// allow. The outcome only: no Grant ids.
+// allow, and whether they allow managing integrations. The outcome only: no
+// Grant ids.
 func MyPermissions(ctx context.Context, db query.DBTX, organizationID, identityID string, human bool) (jsvalue.Object, error) {
 	var role string
 	if human {
@@ -443,13 +444,20 @@ func MyPermissions(ctx context.Context, db query.DBTX, organizationID, identityI
 	if err != nil {
 		return nil, err
 	}
+	may := func(action string) bool {
+		return authz.Evaluate(authz.Input{Action: action, Resource: authz.Resource{OrganizationID: organizationID}, OrgRole: role, Grants: grants}).Allowed
+	}
 	actions := []any{}
 	for _, action := range organizationPermissionActions {
-		if authz.Evaluate(authz.Input{Action: action, Resource: authz.Resource{OrganizationID: organizationID}, OrgRole: role, Grants: grants}).Allowed {
+		if may(action) {
 			actions = append(actions, action)
 		}
 	}
-	return jsvalue.Object{{Key: "organizationId", Value: organizationID}, {Key: "role", Value: orNull(role)}, {Key: "actions", Value: actions}}, nil
+	return jsvalue.Object{
+		{Key: "organizationId", Value: organizationID}, {Key: "role", Value: orNull(role)}, {Key: "actions", Value: actions},
+		// Beside the actions, whose values /v1 fixed before this one was told.
+		{Key: "manageIntegrations", Value: may("config.sync.manage")},
+	}, nil
 }
 
 // projectPermissionActions are the Project-scoped actions reported by
