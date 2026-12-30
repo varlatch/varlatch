@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useEffect, useRef } from "react";
-import { Link, Outlet, useNavigate, useParams } from "react-router-dom";
+import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, KeyRound, Layers, RefreshCw, ScrollText, ShieldOff, Trash2 } from "lucide-react";
-import type { Tier } from "@varlatch/protocol";
+import type { Environment, Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
-import { EmptyState, TierChip, TierDot } from "../../components/ui";
+import { EmptyState, Segmented, Select, TierChip, TierDot } from "../../components/ui";
 import { Menu } from "../../components/Select";
 import { useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
@@ -58,6 +58,7 @@ export function EnvironmentLayout() {
   const confirm = useConfirm();
   const toast = useToast();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const { project, isLoading } = useProject(org, slug);
   const envs = useEnvironments(org, slug);
   const perms = useProjectPermissions(org, slug, Boolean(project));
@@ -120,7 +121,8 @@ export function EnvironmentLayout() {
     environment,
   };
 
-  const items = meta.data?.items;
+  // A refused or failed refetch wins over the answer kept from before it.
+  const items = meta.isSuccess ? meta.data.items : undefined;
   const contractItems = contract.items;
   const missing = items && contract.known
     ? contractItems.filter((c) => cellStateOf(items.find((i) => i.name === c.name), c, environment) === "missing_required").length
@@ -128,10 +130,10 @@ export function EnvironmentLayout() {
   const itemCount = items ? new Set([...items.map((i) => i.name), ...contractItems.map((c) => c.name)]).size : undefined;
   const unavailableTitle =
     contract.status === "denied"
-      ? "Your access does not include reading the contract, so missing required items cannot be checked."
+      ? "You can't see the contract, the list of settings this app needs, so not what is missing either."
       : contract.status === "error"
-        ? "The contract could not be loaded, so missing required items cannot be checked."
-        : "Waiting for the contract to load; missing required items cannot be checked yet.";
+        ? "The contract, the list of settings this app needs, could not be loaded."
+        : "Waiting for the contract, the list of settings this app needs.";
 
   const deleteEnvironment = async () => {
     if (children.length > 0) {
@@ -226,7 +228,7 @@ export function EnvironmentLayout() {
         breadcrumbs={[
           { label: orgName, to: `/o/${org}/projects` },
           { label: "Projects", to: `/o/${org}/projects` },
-          { label: project.slug, to: `/o/${org}/p/${slug}` },
+          { label: project.name, to: `/o/${org}/p/${slug}` },
           { label: environment.name },
         ]}
         title={
@@ -239,7 +241,7 @@ export function EnvironmentLayout() {
         }
         badges={
           <span className="inline-flex flex-wrap items-center gap-2">
-            <TierChip tier={tier} />
+            {environment.name !== tier && <TierChip tier={tier} />}
             {isTailnetOnly(environment) && (
               <TailnetOnlyBadge org={org} project={project} env={environment} environments={envs.data?.items ?? []} />
             )}
@@ -247,12 +249,12 @@ export function EnvironmentLayout() {
         }
         subtitle={
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span>{environment.kind}</span>
+            {environment.kind !== "shared" && <span className="first-letter:uppercase">{environment.kind}</span>}
             {parent && (
               <>
                 <span aria-hidden="true">·</span>
                 <span>
-                  derived from{" "}
+                  based on{" "}
                   <Link to={envPath(org, slug, parent.name)} className="font-mono text-fg hover:text-accent">
                     {parent.name}
                   </Link>
@@ -261,8 +263,8 @@ export function EnvironmentLayout() {
             )}
             {itemCount !== undefined && (
               <>
-                <span aria-hidden="true">·</span>
-                <span>{plural(itemCount, "item")}</span>
+                {environment.kind !== "shared" && <span aria-hidden="true">·</span>}
+                <span>{plural(itemCount, "setting")}</span>
                 <span aria-hidden="true">·</span>
                 {!contract.known ? (
                   <span
@@ -271,10 +273,10 @@ export function EnvironmentLayout() {
                     data-health="unavailable"
                     title={unavailableTitle}
                   >
-                    health unavailable
+                    {contract.status === "denied" ? "you can't see what is missing" : contract.status === "error" ? "could not check what is missing" : "checking what is missing"}
                   </span>
                 ) : missing > 0 ? (
-                  <span className="text-deny" data-testid="environment-health" data-health="missing">
+                  <span className="text-deny" data-testid="environment-health" data-health="missing" title="Counted in what is saved">
                     {missing} missing
                   </span>
                 ) : contract.status === "none" ? (
@@ -283,12 +285,11 @@ export function EnvironmentLayout() {
                   </span>
                 ) : (
                   <span
-                    className="text-allow"
                     data-testid="environment-health"
                     data-health="ok"
-                    title="Every required item has a value or a contract default"
+                    title="Everything this app needs has a value or a default"
                   >
-                    valid
+                    all set
                   </span>
                 )}
               </>
@@ -296,7 +297,13 @@ export function EnvironmentLayout() {
           </span>
         }
         actions={
-          canDeleteEnv ? (
+          <>
+            <EnvironmentSwitch
+              environments={context.environments.filter((e) => !e.parentEnvironmentId)}
+              current={environment}
+              onPick={(name) => navigate(`${envPath(org, slug, name)}${pathname.slice(base.length)}`)}
+            />
+            {canDeleteEnv && (
             <Menu
               label={`${envName} actions`}
               data-testid="environment-menu"
@@ -313,7 +320,8 @@ export function EnvironmentLayout() {
             >
               <Ellipsis size={16} />
             </Menu>
-          ) : undefined
+            )}
+          </>
         }
         tabs={
           <Tabs
@@ -335,5 +343,42 @@ export function EnvironmentLayout() {
       {/* A page per environment: a draft for development must never wait to be saved to production. */}
       <Outlet key={environment.id} context={context} />
     </>
+  );
+}
+
+/** The project's other environments, on the same tab: one click, whatever is open. */
+function EnvironmentSwitch({
+  environments,
+  current,
+  onPick,
+}: {
+  environments: Environment[];
+  current: Environment;
+  onPick: (name: string) => void;
+}) {
+  if (environments.length === 0 || (environments.length === 1 && environments[0]!.id === current.id)) return null;
+  const options = environments.map((e) => ({
+    value: e.id,
+    label: e.name,
+    icon: <TierDot tier={e.tier as Tier} />,
+    "data-testid": `switch-${e.name}`,
+  }));
+  const pick = (id: string) => {
+    const env = environments.find((e) => e.id === id);
+    if (env && env.id !== current.id) onPick(env.name);
+  };
+  // A handful fits side by side; more are a list.
+  return environments.length <= 4 ? (
+    <Segmented value={current.id} onChange={pick} options={options} aria-label="Environment" className="max-w-full overflow-x-auto" />
+  ) : (
+    <Select
+      className="w-52"
+      aria-label="Environment"
+      data-testid="environment-switch"
+      placeholder="Other environments"
+      value={environments.some((e) => e.id === current.id) ? current.id : ""}
+      onChange={pick}
+      options={options}
+    />
   );
 }

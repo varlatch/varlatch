@@ -179,8 +179,7 @@ check(
 );
 check(
   "onboarding.projects-page-renders-normally", "projects page still renders normally",
-  (await page.locator('[data-testid="project-row"][data-slug="web"]').count()) === 1 &&
-    (await page.locator('[data-testid="project-filter"]').count()) === 1,
+  (await page.locator('[data-testid="project-row"][data-slug="web"]').count()) === 1,
 );
 
 check("onboarding.no-content-security-policy-violations", "no Content-Security-Policy violations", cspViolations.length === 0, cspViolations.slice(0, 3).join(" | "));

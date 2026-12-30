@@ -20,6 +20,17 @@ fixes.
   pressing Enter by accident no longer confirms it.
 - A default from the contract also shows for optional items, which it already
   applied to.
+- **Projects** says in a sentence what each project is missing, with a button that
+  takes you there, and puts those projects first. From 13 projects on the list is
+  alphabetical and has a filter instead.
+- **A project's Values** says how many values are missing and where, with a button
+  that opens the first one. Environment names show in full, with their state below
+  them, and an empty cell says "Not needed", "Not set" or the default that applies
+  instead of a dash. On a phone it shows one environment at a time.
+- **An environment's page** starts with fields for its missing values, says which
+  secrets you are waiting for from someone else, and has a switch to the project's
+  other shared environments. Show, Change and Add are visible buttons; they used to appear
+  only under the pointer.
 
 ### Fixed
 

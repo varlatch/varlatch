@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import type { Environment, Tier } from "@varlatch/protocol";
 import { Button, Input, Select, TierDot, cn } from "../../components/ui";
@@ -16,6 +16,7 @@ export function AddItemForm({
   exists,
   onAdd,
   onPaste,
+  onPending,
   nameRef,
   className,
 }: {
@@ -25,14 +26,29 @@ export function AddItemForm({
   onAdd: (env: string, name: string, value: string) => void;
   /** Returns true when the paste was taken as an import. */
   onPaste: (text: string, env: string) => boolean;
+  /** Whether something is typed that is not added yet: leaving should ask. */
+  onPending?: (pending: boolean) => void;
   nameRef?: React.Ref<HTMLInputElement> | undefined;
   className?: string | undefined;
 }) {
   const [name, setName] = useState("");
   const [env, setEnv] = useState(initialEnv);
   const [value, setValue] = useState("");
+  // What was typed was meant for one environment: it never follows to another.
+  const blank = useRef(true);
+  blank.current = name === "" && value === "";
+  const pending = !blank.current;
   useEffect(() => {
-    if (!environments.some((e) => e.name === env)) setEnv(initialEnv);
+    onPending?.(pending);
+    return () => onPending?.(false);
+  }, [onPending, pending]);
+  useEffect(() => {
+    if (blank.current) setEnv(initialEnv);
+  }, [initialEnv]);
+  useEffect(() => {
+    if (environments.some((e) => e.name === env)) return;
+    setEnv(initialEnv);
+    setValue("");
   }, [environments, env, initialEnv]);
   const taken = name !== "" && exists(env, name);
   const valid = ITEM_NAME_PATTERN.test(name) && !taken;
@@ -61,7 +77,7 @@ export function AddItemForm({
         aria-label="New item name"
         mono
         placeholder="NEW_ITEM"
-        className="w-56"
+        className="w-56 max-sm:w-full"
         value={name}
         invalid={taken || (name !== "" && !ITEM_NAME_PATTERN.test(name))}
         title={taken ? `${name} already has a value or change in ${env}: edit its cell instead` : undefined}
@@ -70,7 +86,7 @@ export function AddItemForm({
       />
       {environments.length > 1 && (
         <Select
-          className="w-44"
+          className="w-44 max-sm:w-full"
           data-testid="add-env"
           aria-label="Environment"
           value={env}

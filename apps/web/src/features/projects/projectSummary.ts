@@ -3,9 +3,11 @@ import { useCallback, useEffect, useRef, useState, type RefCallback } from "reac
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { Environment, Project } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
+import { isPermissionDeniedError } from "../access/shared";
 import { contractStatusOf } from "../values/queries";
 import { contractItems, environmentHealth, itemCount, type ContractItemMeta, type EnvHealth } from "./health";
 import { keys, sortEnvironments } from "./hooks";
+import { projectKind } from "./projectStatus";
 
 /**
  * Metadata a project row needs: environments, the active contract and which
@@ -41,17 +43,24 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
 
   // Not yet enabled (a row out of view): its disabled query reads as loading.
   const status = contractStatusOf(contract, project.activeContractRevisionId);
-  const contractState: "loading" | "none" | "unreadable" | ContractItemMeta[] =
+  const contractState: "loading" | "none" | "unreadable" | "failed" | ContractItemMeta[] =
     status === "ready" && contract.data
       ? contractItems(contract.data.contract)
       : status === "none"
         ? "none"
         : status === "loading"
           ? "loading"
-          : "unreadable";
+          : status === "error"
+            ? "failed"
+            : "unreadable";
 
+  // A refused or failed refetch wins over the answer cached before it, as for the contract.
   const presenceSets = presence.map((q) =>
-    q.isPending ? ("loading" as const) : q.data ? new Set(q.data.items.map((i) => i.name)) : ("unreadable" as const),
+    q.isPending
+      ? ("loading" as const)
+      : q.isError
+        ? isPermissionDeniedError(q.error) ? ("unreadable" as const) : ("failed" as const)
+        : new Set(q.data.items.map((i) => i.name)),
   );
   const health: { env: Environment; health: EnvHealth }[] = roots.map((env, i) => ({
     env,
@@ -69,7 +78,8 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
           : undefined
       : undefined;
 
-  const contractErrorKind: "denied" | "error" | null = status === "denied" || status === "error" ? status : null;
+  // Nothing set anywhere, as far as every environment's own answer goes.
+  const empty = envs.isSuccess && settled && readable.length === roots.length && readable.every((p) => p.size === 0);
 
   return {
     environments: all,
@@ -79,9 +89,11 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
     envsError: envs.isError,
     itemsLoading,
     contract: contractState,
-    contractErrorKind,
     health,
     items,
+    empty,
+    /** What the list says about the project (projectStatus.ts). */
+    kind: projectKind({ loading: itemsLoading, failed: envs.isError, empty, health }),
   };
 }
 

@@ -2,15 +2,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Eye, EyeOff, KeyRound, Link2, Lock, Pencil, TriangleAlert } from "lucide-react";
+import { Eye, KeyRound, Link2, Lock, TriangleAlert } from "lucide-react";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { useViewActive } from "../../lib/orgView";
+import { useMedia } from "../../lib/useMedia";
+import { MissingValues } from "./MissingValues";
 import { useToast } from "../../components/Toast";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
 import { Drawer, SidePanel } from "../../components/Drawer";
 import { CopyButton } from "../../components/CodeBlock";
-import { Button, Callout, EmptyState, IconButton, Kbd, Segmented, Skeleton, cn } from "../../components/ui";
+import { Button, Callout, EmptyState, Segmented, Skeleton, cn } from "../../components/ui";
 import { errorMessage } from "../../shell/Shell";
 import { formatDateTime, timeAgo, useNow } from "../../lib/time";
 import { keys, useCapability, useEnvironmentContext } from "../projects/hooks";
@@ -47,7 +49,7 @@ import { AddItemForm } from "../values/AddItemForm";
 import { OAuthDialog } from "../oauth/OAuthDialog";
 import { CAPABILITY as OAUTH, connectionLabel } from "../oauth/model";
 import { SeedDialog } from "../values/SeedDialog";
-import { CodeValue, ConnectionValue, DisclosureNotice, DraftMarker, RefHint, RotatingMarker, SaveBar, SecretMask, TypeBadge } from "../values/bits";
+import { CodeValue, ConnectionValue, DisclosureNotice, DraftMarker, RefHint, RotatingMarker, SaveBar, SecretMask } from "../values/bits";
 import { ValueEditor, type CommitHow } from "../values/ValueEditor";
 import { targetCoversItem, targetLabel } from "../sync/syncStatus";
 import { ItemPanelBody, panelHeading, type PanelActions } from "./ItemPanel";
@@ -68,19 +70,7 @@ type Row = {
   sensitive: boolean;
   state: CellState;
 };
-type Segment = "all" | "missing" | "secrets";
-
-function useWide(): boolean {
-  const query = "(min-width: 1200px)";
-  const [wide, setWide] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const mq = matchMedia(query);
-    const on = () => setWide(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
-  return wide;
-}
+type Segment = "all" | "secrets";
 
 export function EditorPage() {
   const { org, project, environment, environments } = useEnvironmentContext();
@@ -102,7 +92,7 @@ export function EditorPage() {
   const viewActive = useViewActive();
   const qc = useQueryClient();
   const toast = useToast();
-  const wide = useWide();
+  const wide = useMedia("(min-width: 1200px)");
 
   const values = useEnvValues(org, slug, environment);
   const perms = useProjectPermissions(org, slug);
@@ -131,12 +121,17 @@ export function EditorPage() {
   const [active, setActive] = useState<string | null>(() => params.get("item"));
   const [editing, setEditing] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  // What was typed in the fields of missing values, above the list.
+  const [typedAbove, setTypedAbove] = useState<ReadonlySet<string>>(new Set());
+  // A new setting typed under the list and not added yet.
+  const [adding, setAdding] = useState(false);
   const [segment, setSegment] = useState<Segment>("all");
   const [rotateItem, setRotateItem] = useState<string | null>(null);
   // The item whose seed is replaced, "" to add one.
   const [seedItem, setSeedItem] = useState<string | null>(null);
   const codesSupported = useCapability("values.totp");
   const oauthSupported = useCapability(OAUTH);
+  const entryLinks = useCapability("values.entry-links");
   const [addingOAuth, setAddingOAuth] = useState(false);
   const [deadlines, setDeadlines] = useState<Map<string, string>>(() => new Map());
   const [importRows, setImportRows] = useState<{ name: string; value: string }[] | null>(null);
@@ -171,13 +166,27 @@ export function EditorPage() {
     });
   }, [contract.items, contract.byName, values.data, serverByName, drafts.drafts, envName, environment]);
 
-  const missingCount = contract.known ? rows.filter((r) => r.state === "missing_required").length : 0;
+  // Said first and filled in there. One typed there stays there until it is
+  // saved, whatever a refetch says meanwhile; one changed elsewhere (its
+  // panel, an import) is in the list. A refused or failed refetch wins over
+  // older values.
+  const draftOf = (name: string) => {
+    const d = drafts.get(envName, name);
+    return d?.op === "set" ? d.value : undefined;
+  };
+  const gaps = rows.filter((r) => {
+    if (editing === r.name) return false;
+    const draft = draftOf(r.name);
+    if (draft !== undefined) return typedAbove.has(r.name);
+    return contract.known && values.isSuccess && r.state === "missing_required";
+  });
   const secretCount = rows.filter((r) => r.sensitive).length;
-  const activeSegment: Segment = contract.known || segment !== "missing" ? segment : "all";
+  const gapsAbove = canWrite && filter === "" && segment === "all";
   const visible = rows.filter(
     (r) =>
       matchesFilter(filter, r.name) &&
-      (activeSegment === "all" || (activeSegment === "missing" ? r.state === "missing_required" : r.sensitive)),
+      (segment === "all" || r.sensitive) &&
+      !(gapsAbove && gaps.includes(r)),
   );
   const authorizedSecrets = rows.filter((r) => r.sensitive && r.server && !r.server.totp && !r.server.oauth).map((r) => r.name);
 
@@ -203,13 +212,17 @@ export function EditorPage() {
     targetsOf: (_env, items) => targetsFor(items),
     onSaved: (_envs, saved) => {
       disclosure.maskEnv(envName);
+      setTypedAbove(new Set());
       // A value saved exactly as pasted: its source is a copy (ADR-0053).
       const hit = savedPastedValue(pastedRef.current, saved.get(envName));
       if (saved.has(envName)) pastedRef.current = new Map();
       if (hit) toast.info("Pasted values saved", { description: PASTE_SAVED_CHECKLIST });
     },
   });
-  useUnsavedGuard(drafts.count > 0, `You have ${plural(drafts.count, "unsaved change")} in ${envName}.`);
+  useUnsavedGuard(
+    drafts.count > 0 || adding,
+    drafts.count > 0 ? `You have ${plural(drafts.count, "unsaved change")} in ${envName}.` : `You typed a new setting for ${envName} and did not add it.`,
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -306,6 +319,7 @@ export function EditorPage() {
       drafts.setDraft(envName, row.name, { op: "set", value });
     }
     setEditing(null);
+    setTypedAbove((s) => new Set([...s].filter((n) => n !== row.name)));
     const i = visible.findIndex((r) => r.name === row.name);
     if (how === "tab") focusRow(visible[Math.min(visible.length - 1, i + 1)]?.name ?? row.name);
     else if (how === "shift-tab") focusRow(visible[Math.max(0, i - 1)]?.name ?? row.name);
@@ -390,7 +404,15 @@ export function EditorPage() {
     toast.undo(`Discarded ${plural(n, "change")}`, () => drafts.setDrafts(saved));
   };
 
+  const takePaste = (text: string) => {
+    const parsed = parseDotenv(text);
+    if (!parsed || parsed.length < 2) return false;
+    setImportRows(parsed);
+    return true;
+  };
   const existsIn = (_env: string, name: string) => Boolean(serverByName?.get(name) || drafts.drafts.get(envName)?.has(name));
+  // Not after a failed refetch, unless a value is being typed in the list.
+  const listed = values.isSuccess || (values.data !== undefined && editing !== null);
   const selectedRow = selected ? rows.find((r) => r.name === selected) : undefined;
   const revealedHere = disclosure.revealedEnvs.includes(envName);
 
@@ -453,13 +475,25 @@ export function EditorPage() {
 
   return (
     <div className="space-y-4">
+      {(gapsAbove || !canWrite) && (
+        <MissingValues
+          gaps={gaps.map((r) => ({ name: r.name, contract: r.contract, sensitive: r.sensitive, draft: draftOf(r.name), taken: r.server !== undefined }))}
+          canWrite={canWrite}
+          onChange={(name, value) => {
+            setTypedAbove((s) => (s.has(name) ? s : new Set(s).add(name)));
+            drafts.setDraft(envName, name, value === null ? null : { op: "set", value });
+          }}
+          onImport={setImportRows}
+          asking={entryLinks && canWrite ? { org, project: slug, env: envName } : undefined}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-2.5">
         <FilterInput
           className="w-full max-w-sm sm:w-72"
           value={filter}
           onChange={setFilter}
-          placeholder={`Filter ${plural(rows.length, "item")}…`}
-          aria-label="Filter items"
+          placeholder="Find a setting…"
+          aria-label="Find a setting"
           data-testid="values-filter"
           {...(filter ? { shown: visible.length, total: rows.length } : {})}
           onKeyDown={(e) => {
@@ -471,14 +505,11 @@ export function EditorPage() {
           }}
         />
         <Segmented
-          value={activeSegment}
+          value={segment}
           onChange={setSegment}
           aria-label="Show"
           options={[
             { value: "all", label: "All", "data-testid": "segment-all" },
-            ...(contract.known
-              ? [{ value: "missing" as const, label: "Missing", count: missingCount, "data-testid": "segment-missing" }]
-              : []),
             { value: "secrets", label: "Secrets", count: secretCount, "data-testid": "segment-secrets" },
           ]}
         />
@@ -494,7 +525,7 @@ export function EditorPage() {
               onClick={() => void reveal("all")}
               title="Requests every secret you may see here. Recorded in the audit log."
             >
-              Show all secrets <span className="text-xs text-muted">audited</span>
+              Show all secrets
             </Button>
           )}
       </div>
@@ -538,26 +569,26 @@ export function EditorPage() {
             {values.isError && (
               <EmptyState title="Values unavailable" description={errorMessage(values.error)} />
             )}
-            {!values.isLoading && rows.length === 0 && (
+            {listed && rows.length === 0 && (
               <EmptyState
                 title="No values yet"
                 description={
                   contract.status === "denied"
-                    ? "Items appear here once values are set. Your access does not include reading the contract."
+                    ? "Settings appear here once they have values. You can't see the contract, the list of settings this app needs."
                     : contract.status === "error"
-                      ? "Items appear here once values are set. The contract could not be loaded."
+                      ? "Settings appear here once they have values. The contract, the list of settings this app needs, could not be loaded."
                       : canWrite
-                        ? "Add an item below, paste a .env file into it, or push a contract with varlatch contract push."
+                        ? "Add a setting below, or paste a whole .env file into it."
                         : "No values have been set in this environment yet."
                 }
               />
             )}
-            {rows.length > 0 && visible.length === 0 && (
+            {listed && rows.length > 0 && visible.length === 0 && (
               <p className="px-5 py-8 text-center text-[13px] text-muted">
-                {filter ? `No item matches “${filter}”.` : activeSegment === "missing" ? "Nothing is missing." : "No secrets."}
+                {filter ? `No setting matches “${filter}”.` : segment === "secrets" ? "No secrets." : "Nothing is set here yet."}
               </p>
             )}
-            {!values.isLoading && visible.map((row) => (
+            {listed && visible.map((row) => (
               <ValueRow
                 key={row.name}
                 row={row}
@@ -596,18 +627,14 @@ export function EditorPage() {
             ))}
           </div>
           {canWrite && (
-            <div className="border-t border-bd bg-inset/30 px-5 py-3">
+            <div className="border-t border-bd bg-inset/30 px-5 py-3 max-sm:px-4">
               <AddItemForm
                 environments={[environment]}
                 initialEnv={envName}
                 exists={existsIn}
                 onAdd={(_env, name, value) => drafts.setDraft(envName, name, { op: "set", value })}
-                onPaste={(text) => {
-                  const parsed = parseDotenv(text);
-                  if (!parsed || parsed.length < 2) return false;
-                  setImportRows(parsed);
-                  return true;
-                }}
+                onPaste={takePaste}
+                onPending={setAdding}
               />
               {codesSupported && (
                 <Button size="sm" variant="ghost" className="mt-2" icon={<KeyRound size={13} />} data-testid="add-code" onClick={() => setSeedItem("")}>
@@ -781,7 +808,7 @@ function ValueRow({
     value = sensitive ? (
       <SecretMask className="text-fg/80" />
     ) : (
-      <span className="min-w-0 truncate font-mono text-[13px]" title={draft.value}>
+      <span className="min-w-0 truncate font-mono text-[13px] max-sm:whitespace-normal max-sm:break-all" title={draft.value}>
         {draft.value || <em className="text-muted">(empty)</em>}
       </span>
     );
@@ -793,44 +820,48 @@ function ValueRow({
     );
   } else if (state === "missing_required") {
     value = (
-      <span className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-deny/60 bg-deny/[0.05] px-2 py-0.5 text-[12.5px] font-medium text-deny">
-        <TriangleAlert size={12} /> missing · required
-      </span>
+      <span className="text-[13px] font-medium text-deny">Missing</span>
     );
   } else if (state === "covered_by_default") {
-    value = <span className="font-mono text-[13px] italic text-muted">default {contract?.defaultValue}</span>;
+    value = (
+      <span className="min-w-0 truncate font-mono text-[13px] text-muted" title="Not set here, so the contract's default applies">
+        <span className="text-fg/90">{contract?.defaultValue === "" ? "(empty)" : contract?.defaultValue}</span>{" "}
+        <span className="font-sans text-[12.5px]">default</span>
+      </span>
+    );
   } else if (!server) {
-    value = <span className="text-muted">—</span>;
+    value = <span className="text-[13px] text-muted">{contract?.required.selector ? "Not needed" : "Not set"}</span>;
   } else if (server.oauth) {
     value = <ConnectionValue label={connectionLabel(server.oauth) ?? ""} />;
   } else if (server.totp) {
     value = disclosed ? (
-      <span className="min-w-0 truncate font-mono text-[13px]">{disclosed.value}</span>
+      <span className="min-w-0 truncate font-mono text-[13px] max-sm:whitespace-normal max-sm:break-all">{disclosed.value}</span>
     ) : (
       <CodeValue label={codeLabel(server) ?? ""} />
     );
   } else if (sensitive) {
     value = disclosed ? (
-      <span className="min-w-0 truncate font-mono text-[13px]">{disclosed.value}</span>
+      <span className="min-w-0 truncate font-mono text-[13px] max-sm:whitespace-normal max-sm:break-all">{disclosed.value}</span>
     ) : (
       <SecretMask />
     );
   } else if (withheld) {
     value = tailnetOnly ? (
       <span className="text-[12.5px] text-muted" title={TAILNET_ONLY_GUIDANCE}>
-        set · tailnet only
+        Set, shown on the tailnet only
       </span>
     ) : (
-      <span className="text-[12.5px] text-muted">set · value hidden</span>
+      <span className="text-[12.5px] text-muted">Set, hidden from you</span>
     );
   } else {
     value = (
-      <span className="min-w-0 truncate font-mono text-[13px]" title={server.value ?? ""}>
+      <span className="min-w-0 truncate font-mono text-[13px] max-sm:whitespace-normal max-sm:break-all" title={server.value ?? ""}>
         {server.value === "" ? <em className="text-muted">(empty)</em> : server.value}
       </span>
     );
   }
 
+  const word = server?.oauth ? "Open" : !draft && (state === "missing_required" || state === "unset_optional") ? "Add" : "Change";
   const copy = !draft && server ? (sensitive ? disclosed?.value : withheld ? undefined : (server.value ?? undefined)) : undefined;
 
   return (
@@ -849,7 +880,8 @@ function ValueRow({
         if (canWrite && kind !== "deleted") onEdit();
       }}
       className={cn(
-        "group relative flex min-h-14 cursor-pointer items-center gap-4 border-b border-bd px-5 py-2 outline-none transition-colors last:border-b-0",
+        "group relative flex min-h-14 cursor-pointer items-center gap-4 border-b border-bd px-5 py-2.5 outline-none transition-colors last:border-b-0",
+        "max-sm:flex-wrap max-sm:gap-x-2 max-sm:gap-y-1 max-sm:px-4",
         "focus-visible:bg-hover/70",
         selected ? "bg-hover" : "hover:bg-hover/50",
         kind === "edited" && "bg-warn/[0.05]",
@@ -859,19 +891,18 @@ function ValueRow({
       )}
     >
       {selected && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px] bg-accent" />}
-      <span className="flex w-[34%] min-w-0 shrink-0 items-center gap-2">
-        <span className="truncate font-mono text-[13px] font-semibold">
+      <span className="flex w-[30%] min-w-0 shrink-0 items-center gap-2 max-sm:w-full" title={contract?.description}>
+        <span className="truncate font-mono text-[13px] font-semibold max-sm:whitespace-normal max-sm:break-all">
           <Highlight text={name} needle={filter} />
         </span>
-        <TypeBadge type={contract?.type} />
+        {sensitive && <Lock size={13} className="shrink-0 text-muted" aria-label="Secret" />}
       </span>
-      <span className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden">
-        {sensitive && !editing && <Lock size={13} className="shrink-0 text-muted" aria-label="Secret" />}
+      <span className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden max-sm:flex-wrap max-sm:gap-y-0.5">
         {value}
         {!editing && server?.rawValue !== undefined && !draft && <RefHint item={name} expanded={server.value} />}
         {server?.rotating && <RotatingMarker item={name} />}
         {server?.source === "parent" && !draft && (
-          <span className="shrink-0 text-[11px] text-muted" title="Inherited from the parent environment">
+          <span className="shrink-0 text-[11.5px] text-muted" title="This environment uses the value of the one it is based on">
             inherited
           </span>
         )}
@@ -879,37 +910,30 @@ function ValueRow({
       </span>
       {changedAt && !editing && (
         <span
-          className="hidden shrink-0 text-xs text-muted group-hover:invisible group-focus-within:invisible group-aria-selected:invisible md:inline"
+          className="hidden shrink-0 text-xs text-muted xl:inline"
           title={formatDateTime(changedAt)}
         >
           changed {timeAgo(changedAt, now)}
         </span>
       )}
       {!editing && (
-        <span className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md border border-bd bg-raised p-0.5 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100">
+        <span className="flex shrink-0 items-center gap-1.5">
+          {copy !== undefined && copy !== null && <CopyButton value={copy} label={`Copy ${name}`} />}
           {canReveal && sensitive && server && !draft && !tailnetOnly && !server.oauth && (!server.totp || disclosed) && (
-            <IconButton
+            <Button
               size="sm"
-              label={disclosed ? "Hide" : isDisclosed ? "Show again" : "Show (audited)"}
               data-testid={`eye-${name}`}
+              aria-label={`${disclosed ? "Hide" : "Show"} ${name}`}
+              title={disclosed || isDisclosed ? undefined : "Recorded in the audit log"}
               onClick={onEye}
             >
-              {disclosed ? <EyeOff size={14} /> : <Eye size={14} />}
-            </IconButton>
+              {disclosed ? "Hide" : "Show"}
+            </Button>
           )}
-          {copy !== undefined && copy !== null && <CopyButton value={copy} label={`Copy ${name}`} />}
           {canWrite && kind !== "deleted" && (
-            <>
-              <IconButton
-                size="sm"
-                label={sensitive && server ? "Overwrite without showing it" : "Edit"}
-                data-testid={`edit-${name}`}
-                onClick={onEdit}
-              >
-                <Pencil size={13} />
-              </IconButton>
-              <Kbd className="mx-1 hidden group-aria-selected:inline-flex">E</Kbd>
-            </>
+            <Button size="sm" data-testid={`edit-${name}`} aria-label={`${word} ${name}`} onClick={onEdit}>
+              {word}
+            </Button>
           )}
         </span>
       )}

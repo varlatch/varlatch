@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useState } from "react";
 import { Outlet, useNavigate, useParams } from "react-router-dom";
-import { Ellipsis, GitBranch, Layers, Pencil, Trash2, Type } from "lucide-react";
+import { Ellipsis, Layers, Trash2, Type } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
-import { Badge, EmptyState } from "../../components/ui";
+import { EmptyState } from "../../components/ui";
 import { Menu, type MenuItem } from "../../components/Select";
 import { usePrompt } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
@@ -18,6 +18,7 @@ import { useFrozen } from "../security-controls/IncidentFreeze";
 import { NewEnvironmentDialog } from "./NewEnvironmentDialog";
 import { useDeleteProject } from "./deleteProject";
 import { environmentCreationAccess, useProjectPermissions } from "./permissions";
+import { slugSaysMore } from "./projectStatus";
 import {
   keys,
   sortEnvironments,
@@ -29,7 +30,7 @@ import {
 } from "./hooks";
 
 /**
- * Project workspace: one header (breadcrumbs, slug, contract authority) and
+ * Project workspace: one header (breadcrumbs, name) and
  * the tabs Values / Contract / Integrations / Activity. Child routes render
  * content only and read the project from `useProjectContext()`.
  */
@@ -128,17 +129,15 @@ export function ProjectLayout() {
         breadcrumbs={[
           { label: orgName, to: `/o/${org}/projects` },
           { label: "Projects", to: `/o/${org}/projects` },
-          { label: project.slug },
+          { label: project.name },
         ]}
-        title={<span className="font-mono">{project.slug}</span>}
+        title={project.name}
         badges={
-          <>
-            {project.name !== project.slug && <span className="text-lg text-muted">{project.name}</span>}
-            <Badge className="h-6 gap-1.5 px-2 text-xs" data-testid="contract-authority-badge">
-              {project.contractAuthority === "git" ? <GitBranch size={13} /> : <Pencil size={12} />}
-              {project.contractAuthority === "git" ? "git contract" : "managed contract"}
-            </Badge>
-          </>
+          slugSaysMore(project.name, project.slug) ? (
+            <span className="font-mono text-[13px] text-muted" title="Its name in links and in the CLI">
+              {project.slug}
+            </span>
+          ) : undefined
         }
         actions={
           menu.length > 0 ? (
