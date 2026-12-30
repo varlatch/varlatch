@@ -212,8 +212,10 @@ export function ValuesGrid() {
   const activeSegment: Segment = contract.known || segment !== "missing" ? segment : "all";
   const visible = rows.filter(
     (r) =>
-      matchesFilter(filter, r.name) &&
-      (activeSegment === "all" || (activeSegment === "missing" ? missingRows.includes(r) : r.sensitive)),
+      // The row someone types in stays, whatever a refetch says meanwhile.
+      r.name === editing?.row ||
+      (matchesFilter(filter, r.name) &&
+        (activeSegment === "all" || (activeSegment === "missing" ? missingRows.includes(r) : r.sensitive))),
   );
 
   const nothingMissing = shownCols.some((i) => stats[i]!.loading)

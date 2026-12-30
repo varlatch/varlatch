@@ -31,12 +31,15 @@ export function AddItemForm({
   const [name, setName] = useState("");
   const [env, setEnv] = useState(initialEnv);
   const [value, setValue] = useState("");
-  // What was typed was meant for one environment: it never follows to another.
-  const blank = useRef(true);
-  blank.current = name === "" && value === "";
+  // What was typed was meant for one environment and never follows to another.
+  // The empty form does, also when it becomes empty after the page moved on.
+  const blank = name === "" && value === "";
+  const followed = useRef(initialEnv);
   useEffect(() => {
-    if (blank.current) setEnv(initialEnv);
-  }, [initialEnv]);
+    if (!blank || followed.current === initialEnv) return;
+    followed.current = initialEnv;
+    setEnv(initialEnv);
+  }, [blank, initialEnv]);
   useEffect(() => {
     if (environments.some((e) => e.name === env)) return;
     setEnv(initialEnv);
