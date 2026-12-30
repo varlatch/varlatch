@@ -634,13 +634,14 @@ export function Callout({
     neutral: "text-muted",
   } as const;
   return (
-    <div className={cn("flex items-start gap-3 rounded-lg border px-4 py-3 text-[13px]", tones[tone], className)} {...props}>
+    <div className={cn("flex flex-wrap items-start gap-3 rounded-lg border px-4 py-3 text-[13px]", tones[tone], className)} {...props}>
       {icon && <span className={cn("mt-0.5 shrink-0", iconTone[tone])}>{icon}</span>}
-      <div className="min-w-0 flex-1">
+      {/* Wide enough to read: on a phone the actions go below it. */}
+      <div className="min-w-0 flex-1 basis-56">
         {title && <p className="font-medium">{title}</p>}
         {children && <div className={cn(title ? "mt-0.5 text-muted" : "text-fg/90")}>{children}</div>}
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }
