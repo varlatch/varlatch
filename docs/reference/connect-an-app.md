@@ -103,8 +103,9 @@ you become its admin. If your team already has one, ask an admin there to
 An app you just started somewhere may have no project here yet. The lists then
 end with **Create project** or **Create environment**, with the name that the
 app suggests. A project that isn't there is chosen as a new one, and the page says
-what it makes; what exists is in the same list. A new environment in a project that is there
-already is yours to choose. When you continue, the page first makes it, with your own rights, and then asks for your passkey.
+what it makes; what exists is in the same list. A new environment in a project
+that is there already is yours to choose. When you continue, the page first makes
+it, with your own rights, and then asks for your passkey.
 
 What's made is empty, so the app gets no values until you add them. A new
 environment inherits nothing from another one. It gets the tier `production`,
@@ -265,4 +266,5 @@ and stay as they are.
 
 With `return_to` and `state` the page has a button back to your app, which opens
 `return_to` with `#state=…&add=done`. That says that the person came back, not that
-they saved something: look for yourself with the access you have.
+they saved something: look for yourself with the access you have. Check that
+`state` is one you gave this person.

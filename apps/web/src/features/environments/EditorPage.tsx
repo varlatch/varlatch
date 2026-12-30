@@ -10,6 +10,8 @@ import { useMedia } from "../../lib/useMedia";
 import { MissingValues } from "./MissingValues";
 import { addLink, type AddLink } from "./addLink";
 import { AskedValues } from "./AskedValues";
+import { goBack } from "../connect/back";
+import { useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
 import { Drawer, SidePanel } from "../../components/Drawer";
@@ -98,6 +100,7 @@ export function EditorPage() {
 
   const values = useEnvValues(org, slug, environment);
   const perms = useProjectPermissions(org, slug);
+  const confirm = useConfirm();
   const canWrite = perms.canEnv(environment.id, "config.value.write");
   const canReveal = perms.canEnvOrConditional(environment.id, "secret.reveal");
   // A Tailnet Requirement covers this environment: its values are read
@@ -231,10 +234,27 @@ export function EditorPage() {
       if (hit) toast.info("Pasted values saved", { description: PASTE_SAVED_CHECKLIST });
     },
   });
-  useUnsavedGuard(
-    drafts.count > 0 || adding,
-    drafts.count > 0 ? `You have ${plural(drafts.count, "unsaved change")} in ${envName}.` : `You typed a new setting for ${envName} and did not add it.`,
-  );
+  // Going back to an app leaves the dashboard: asked here first, so that the
+  // browser doesn't ask again.
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const unsaved = drafts.count > 0 || adding;
+  const whatIsUnsaved = drafts.count > 0 ? `You have ${plural(drafts.count, "unsaved change")} in ${envName}.` : `You typed a new setting for ${envName} and did not add it.`;
+  useUnsavedGuard(unsaved && leaving === null, whatIsUnsaved);
+  useEffect(() => {
+    if (leaving) goBack(leaving);
+  }, [leaving]);
+  const backToApp = async (address: string) => {
+    const go =
+      !unsaved ||
+      (await confirm({
+        title: "Go back without saving?",
+        description: `${whatIsUnsaved} Going back now discards them.`,
+        tone: "danger",
+        confirmLabel: "Discard and go back",
+        cancelLabel: "Keep editing",
+      }));
+    if (go) setLeaving(address);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -494,8 +514,10 @@ export function EditorPage() {
         env={envName}
         asked={asked}
         has={values.isSuccess ? (name) => serverByName?.has(name) ?? false : undefined}
+        unread={values.isError}
         missing={gapsChecked ? rows.filter((r) => r.state === "missing_required").length : undefined}
-        canWrite={perms.isLoading ? undefined : canWrite}
+        canWrite={perms.isLoading ? undefined : perms.known || perms.denied || perms.unsupported ? canWrite : "unknown"}
+        onBack={(address) => void backToApp(address)}
         onDismiss={() => setAsked(null)}
       />
       {(gapsAbove || !canWrite) && (

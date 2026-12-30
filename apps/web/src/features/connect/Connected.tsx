@@ -1,61 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import type { VarlatchClient } from "@varlatch/sdk";
 import { Button } from "../../components/ui";
-import { cellStateOf, contractItemsOf } from "../values/model";
-import { goBack, keepWaiting, placeOf } from "./back";
+import { useSession } from "../../lib/session";
+import { goBack, keepWaiting } from "./back";
+import type { Lacking } from "./lacking";
 import { Frame } from "./parts";
-
-/** What an environment's contract asks for and nobody has filled in. */
-export type Lacking = { environment: string; names: string[] };
-
-/** Longer than this, the app gets its answer first: it is waiting for it. */
-const PATIENCE_MS = 5_000;
-
-/**
- * The environments among these that miss values. Nothing is said when that
- * can't be found out: the app is connected either way, and gets its answer.
- */
-export async function lackingIn(
-  api: Pick<VarlatchClient, "listProjects" | "listEnvironments" | "getActiveContract" | "effectiveConfiguration">,
-  org: string,
-  project: string,
-  environments: string[],
-): Promise<Lacking[]> {
-  const look = async (): Promise<Lacking[]> => {
-    const revision = (await api.listProjects(org)).items.find((p) => p.slug === project)?.activeContractRevisionId;
-    if (!revision) return [];
-    const [contract, there] = await Promise.all([api.getActiveContract(org, project), api.listEnvironments(org, project)]);
-    const found = await Promise.all(
-      environments.map(async (name) => {
-        const environment = there.items.find((e) => e.name === name);
-        if (!environment) return { environment: name, names: [] };
-        const { items } = await api.effectiveConfiguration(org, project, name);
-        const names = contractItemsOf(contract).filter((c) => cellStateOf(items.find((i) => i.name === c.name), c, environment) === "missing_required");
-        return { environment: name, names: names.map((c) => c.name) };
-      }),
-    );
-    return found.filter((f) => f.names.length > 0);
-  };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const tooLate = new Promise<Lacking[]>((resolve) => {
-    timer = setTimeout(() => resolve([]), PATIENCE_MS);
-  });
-  return Promise.race([look().catch(() => []), tooLate]).finally(() => clearTimeout(timer));
-}
 
 /** Names shown before the rest is a number. */
 const SHOWN = 6;
 
 /** After the approval, when values are still missing: add them first, or go back now. */
-export function Connected({ org, project, lacking, returnTo, address }: { org: string; project: string; lacking: Lacking[]; returnTo: string; address: string }) {
+export function Connected({
+  org,
+  project,
+  environments,
+  lacking,
+  returnTo,
+  address,
+}: {
+  org: string;
+  project: string;
+  /** Every environment the app was given, whether or not it misses something. */
+  environments: string[];
+  lacking: Lacking[];
+  returnTo: string;
+  address: string;
+}) {
+  const { identityId } = useSession();
   const navigate = useNavigate();
   const host = new URL(returnTo).host;
   const first = lacking[0]!;
   const many = lacking.reduce((n, l) => n + l.names.length, 0);
   // Without this tab's storage the answer would be lost on the way.
-  const [kept] = useState(() => keepWaiting({ place: placeOf(org, project, first.environment), returnTo, address }));
+  const [kept] = useState(() => identityId !== null && keepWaiting({ identityId, org, project, environments, returnTo, address }));
   return (
     <Frame>
       <h1 className="text-[20px] font-semibold">Connected, but {many === 1 ? "one value is" : `${many} values are`} missing</h1>
@@ -77,7 +55,7 @@ export function Connected({ org, project, lacking, returnTo, address }: { org: s
       </dl>
       <div className="mt-5 flex flex-col gap-2">
         {kept && (
-          <Button variant="primary" size="lg" data-testid="connect-add-values" onClick={() => navigate(`/o/${org}/p/${project}/e/${encodeURIComponent(first.environment)}`)}>
+          <Button variant="primary" size="lg" data-testid="connect-add-values" onClick={() => navigate(`/o/${org}/p/${project}/e/${encodeURIComponent(first.environment)}`, { replace: true })}>
             Add {many === 1 ? "it" : "them"} now
           </Button>
         )}

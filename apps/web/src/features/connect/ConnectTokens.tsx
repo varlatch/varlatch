@@ -6,7 +6,8 @@ import { Button, Callout, Field } from "../../components/ui";
 import { Select } from "../../components/Select";
 import { useSession } from "../../lib/session";
 import { NewOrgDialog } from "../../shell/Shell";
-import { Connected, lackingIn, type Lacking } from "./Connected";
+import { Connected } from "./Connected";
+import { lackingNow, type Lacking } from "./lacking";
 import { Frame, MEMBERS, message, NEW, tierOf } from "./parts";
 import { answerAddress, encodeAnswer, type ConnectRequest, type TokenAccess } from "./request";
 
@@ -31,7 +32,7 @@ export function ChooseForTokens({ request, access }: { request: ConnectRequest; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [creatingOrg, setCreatingOrg] = useState(false);
-  const [done, setDone] = useState<{ org: string; project: string; lacking: Lacking[]; address: string } | null>(null);
+  const [done, setDone] = useState<{ org: string; project: string; environments: string[]; lacking: Lacking[]; address: string } | null>(null);
   const host = new URL(request.returnTo).host;
 
   const orgs = useQuery({ queryKey: ["orgs"], queryFn: () => api.listOrganizations() });
@@ -81,8 +82,9 @@ export function ChooseForTokens({ request, access }: { request: ConnectRequest; 
         uses: access.uses.map((u, i) => ({ ...u, environment: places[i]!.environment })),
       });
       const address = answerAddress(request, { answer: encodeAnswer(connected) });
-      const lacking = await lackingIn(api, org, project, places.map((p) => p.environment));
-      if (lacking.length > 0) setDone({ org, project, lacking, address });
+      const given = places.map((p) => p.environment);
+      const lacking = await lackingNow(api, org, project, given);
+      if (lacking.length > 0) setDone({ org, project, environments: given, lacking, address });
       else location.replace(address);
     } catch (err) {
       setError(left.length > 0 ? `${message(err).replace("Nothing changed", "The app isn't connected")} Made already, and empty: ${left.join(", ")}.` : message(err));

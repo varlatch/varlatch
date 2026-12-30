@@ -9,7 +9,8 @@ import { Select } from "../../components/Select";
 import { useSession } from "../../lib/session";
 import { NewOrgDialog } from "../../shell/Shell";
 import { ChooseForTokens } from "./ConnectTokens";
-import { Connected, lackingIn, type Lacking } from "./Connected";
+import { Connected } from "./Connected";
+import { lackingNow, type Lacking } from "./lacking";
 import { again, Frame, Loading, MEMBERS, message, NEW, Problem, tierOf } from "./parts";
 import { answerAddress, connectRequest, type ConnectRequest } from "./request";
 
@@ -62,7 +63,7 @@ function Choose({ request }: { request: ConnectRequest }) {
   const [creatingOrg, setCreatingOrg] = useState(false);
   // The project the app suggested was made here: it is there now, also when the list can't say so yet.
   const [madeIn, setMadeIn] = useState("");
-  const [done, setDone] = useState<{ org: string; project: string; lacking: Lacking[]; address: string } | null>(null);
+  const [done, setDone] = useState<{ org: string; project: string; environments: string[]; lacking: Lacking[]; address: string } | null>(null);
   const host = new URL(request.returnTo).host;
 
   // Only what exists counts as chosen, so a suggestion nobody can see is none.
@@ -116,8 +117,9 @@ function Choose({ request }: { request: ConnectRequest }) {
         sealed: answer.sealed,
         expires: answer.credentialExpiresAt ?? "",
       });
-      const lacking = await lackingIn(api, org, project, [environment]);
-      if (lacking.length > 0) setDone({ org, project, lacking, address });
+      const given = [environment];
+      const lacking = await lackingNow(api, org, project, given);
+      if (lacking.length > 0) setDone({ org, project, environments: given, lacking, address });
       else location.replace(address);
     } catch (err) {
       setError(left ? `${message(err).replace("Nothing changed", "The app isn't connected")} ${left}` : message(err));

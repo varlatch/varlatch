@@ -13,12 +13,12 @@ import { allByTestId, apiError, clickTestId, createTestQueryClient, flush, oneBy
  * fragment, with the app's own state.
  */
 
-const fake = vi.hoisted(() => ({ api: {} as Record<string, ReturnType<typeof vi.fn>>, replace: vi.fn(), assign: vi.fn(), keep: vi.fn() }));
+const fake = vi.hoisted(() => ({ api: {} as Record<string, ReturnType<typeof vi.fn>>, replace: vi.fn(), keep: vi.fn() }));
 vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("location", { protocol: "https:", hostname: "varlatch.test", origin: "https://varlatch.test", replace: (to: string) => fake.replace(to), assign: (to: string) => fake.assign(to) });
+  vi.stubGlobal("location", { protocol: "https:", hostname: "varlatch.test", origin: "https://varlatch.test", replace: (to: string) => fake.replace(to) });
 });
-vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api }) }));
+vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api, identityId: "idn_ann" }) }));
 vi.mock("../src/shell/BrandMark", () => ({ BrandMark: () => null }));
 vi.mock("../src/shell/AuthScreens", () => ({
   CenteredCard: ({ children, testId }: { children: React.ReactNode; testId?: string }) => <main data-testid={testId}>{children}</main>,
@@ -57,7 +57,6 @@ const shown = () => textOfNode(oneByTestId(root, "connect-page"));
 
 beforeEach(() => {
   fake.replace.mockReset();
-  fake.assign.mockReset();
   fake.api = {
     listConnectApps: vi.fn(() => page([{ returnTo: APP }])),
     listOrganizations: vi.fn(() => page([{ slug: "acme", name: "Acme" }, { slug: "other", name: "Other" }])),
@@ -83,6 +82,7 @@ describe("connecting an app", () => {
 
   describe("where values are still missing", () => {
     beforeEach(() => {
+      vi.stubGlobal("window", { addEventListener: () => {} });
       vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: fake.keep, removeItem: () => {} });
       fake.keep.mockReset();
       fake.api.listProjects = vi.fn(() => page([{ slug: "shop", name: "Shop", activeContractRevisionId: "rev_1" }]));
@@ -100,9 +100,10 @@ describe("connecting an app", () => {
       expect(shown()).toContain("one value is missing");
       expect(textOfNode(oneByTestId(root, "connect-lacking"))).toContain("MAIL_KEY");
       expect(shown()).not.toContain("DATABASE_URL");
-      expect(JSON.parse(fake.keep.mock.calls[0]![1] as string)).toEqual({ place: "acme/shop/production", returnTo: APP, address: answer });
+      expect(JSON.parse(fake.keep.mock.calls[0]![1] as string)).toEqual({
+        identityId: "idn_ann", org: "acme", project: "shop", environments: ["production"], returnTo: APP, address: answer, until: expect.any(Number) });
       await clickTestId(root, "connect-back");
-      expect(fake.assign).toHaveBeenCalledExactlyOnceWith(answer);
+      expect(fake.replace).toHaveBeenCalledExactlyOnceWith(answer);
     });
 
     it("goes straight back when that can't be found out", async () => {

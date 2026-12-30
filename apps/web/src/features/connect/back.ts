@@ -9,12 +9,14 @@ import { useCapability } from "../projects/hooks";
  * a link says is the word of whoever made it.
  */
 
-/** One environment: "acme/shop/production". */
-export const placeOf = (org: string, project: string, env: string) => `${org}/${project}/${env}`;
-
-/** An app that was just connected to a place and waits for the answer. */
+/** An app that was just connected and waits for the answer. */
 export type Waiting = {
-  place: string;
+  /** Who connected it: somebody else who signs in in this tab can't send their answer. */
+  identityId: string;
+  org: string;
+  project: string;
+  /** Every environment the app was given. */
+  environments: string[];
   returnTo: string;
   /** Where to go: returnTo with the server's answer, which only the app can read, in its fragment. */
   address: string;
@@ -22,32 +24,43 @@ export type Waiting = {
 
 const KEY = "varlatch-connected-app";
 
-/** Kept for this tab only, so that adding values, or reloading, loses no answer. */
+/** How long apps are told to accept an answer (docs/reference/connect-an-app.md). */
+const ACCEPTED_MS = 60 * 60_000;
+
+/** Kept for this tab only, while the person adds values. One at a time: an app connected later replaces it. */
 export function keepWaiting(waiting: Waiting): boolean {
   try {
-    sessionStorage.setItem(KEY, JSON.stringify(waiting));
+    sessionStorage.setItem(KEY, JSON.stringify({ ...waiting, until: Date.now() + ACCEPTED_MS }));
     return true;
   } catch {
     return false;
   }
 }
 
-export function waitingAt(place: string): Waiting | null {
+export function waitingAt(identityId: string | null, org: string, project: string, env: string): Waiting | null {
   try {
-    const w = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as Partial<Waiting> | null;
-    return w && w.place === place && typeof w.returnTo === "string" && typeof w.address === "string" && w.address.startsWith(`${w.returnTo}#`) ? (w as Waiting) : null;
+    const w = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as (Waiting & { until: number }) | null;
+    if (!w || !identityId || w.identityId !== identityId || !(w.until > Date.now())) return null;
+    return w.org === org && w.project === project && w.environments.includes(env) && w.address.startsWith(`${w.returnTo}#`) ? w : null;
   } catch {
     return null;
   }
 }
 
+/** Leaves for the app. The answer is forgotten once the page is really gone. */
 export function goBack(address: string): void {
-  try {
-    sessionStorage.removeItem(KEY);
-  } catch {
-    // It ends with the tab.
-  }
-  location.assign(address);
+  window.addEventListener(
+    "pagehide",
+    () => {
+      try {
+        sessionStorage.removeItem(KEY);
+      } catch {
+        // It ends with the tab.
+      }
+    },
+    { once: true },
+  );
+  location.replace(address);
 }
 
 /** The host of an app's address, once the server says that the operator named it; null until then, and otherwise. */
