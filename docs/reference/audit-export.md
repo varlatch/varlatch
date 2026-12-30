@@ -118,7 +118,7 @@ Temporary credentials (STS) are not supported: the key must stay valid.
 3. **Check the key before you save the export:** run `varlatch audit-export
    check` with it and the same `--retention <mode>:<days>` (and
    `--path-style`, if you use it) as the export will have (see
-   [Set it up](#set-it-up)), or **Check** in the dashboard's setup. Without
+   [Set it up](#set-it-up)), or **Test it** in the dashboard's setup. Without
    `--retention` the check writes no retention headers, so it does not prove
    the key may set retention. We have not run this minimal key against B2
    ourselves.
@@ -143,8 +143,9 @@ outbound allow list (`outbound_allow`, see
 
 ## Set it up
 
-In the dashboard: the organization's **Security** page, **Audit export**,
-**Set up audit export**. With the CLI, the secret access key never goes on
+In the dashboard: the organization's **Security** page, **Set up a copy**.
+It asks for the bucket and its key first; the prefix, path-style addresses
+and where to start are under **More**. With the CLI, the secret access key never goes on
 the command line: pass it on standard input (`--secret-stdin`) or in a file
 (`--secret-file <path>`). Without either, the CLI asks for it with a hidden
 prompt, which only works in a terminal; scripts and

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
+import { RefreshCw, TriangleAlert } from "lucide-react";
 import {
   VarlatchApiError,
   type CredentialLifetimeConfig,
@@ -14,65 +14,69 @@ import {
 } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { formatTime, timeAgo, useNow } from "../../lib/time";
-import { Badge, Button, Callout, Input, SectionCard, Select, Skeleton } from "../../components/ui";
+import { Button, Callout, Field, Input, Select, Skeleton } from "../../components/ui";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage, durationWords } from "./approval";
+import { Group } from "./Group";
 
 /**
  * The Organization's Security Controls (ADR-0054 Decisions 1, 2, 5 and 9),
- * the first section of the Security page. Every control is off unless an
- * admin changes it. Each one says what report mode counts and what enforce
- * would change, with its counts of the last 30 days for admins. Tightening
- * saves at once; loosening (a mode towards off, a lifetime that grows,
- * lifetimes cleared) needs the admin's approval with a trusted passkey,
- * which the session's approval dialog asks for. enforce is offered per
- * control, where this server can enforce it (the control's
- * availableModes); elsewhere it is shown as coming in a later release,
- * never as a broken choice.
+ * the first part of the Security page: a sentence and a choice each. Every
+ * control is off unless an admin changes it. Choosing another setting says
+ * what it changes, with one button that does it. Tightening saves at once;
+ * loosening (a mode towards off, a lifetime that grows) needs the admin's
+ * approval with a trusted passkey, which the session's approval dialog asks
+ * for. "On" (enforce) is offered per control, where this server can enforce
+ * it (the control's availableModes).
  */
 
 export const securityControlsKey = (org: string) => ["security-controls", org] as const;
 export const controlReportKey = (org: string) => ["security-control-report", org] as const;
 
-export const CONTROL_TEXT: Record<SecurityControlName, { label: string; report: string; enforce: string }> = {
-  "requirement-protection": {
-    label: "Requirement protection",
-    report: "Counts each edit or revocation of a Tailnet Requirement made without an approval. Creating one is not counted: it only restricts.",
-    enforce: "Editing or revoking a Tailnet Requirement would need an approval with a trusted passkey, so a stolen admin sign-in cannot remove one from off the tailnet.",
-  },
+/** Each control in plain words, in the order the page lists them. */
+export const CONTROL_TEXT: Record<SecurityControlName, { label: string; line: string }> = {
   "admin-step-up": {
-    label: "Admin step-up",
-    report:
-      "Counts each administrative change made without an approval: machine identities and credentials, grants, roles, groups and teams, admins and members, integrations, deletion, and .env export.",
-    enforce: "Those changes would need an approval with a trusted passkey. A machine credential can never give one, so it would be refused.",
+    label: "Ask for a passkey before admin changes",
+    line: "A stolen session can't add people or machines.",
+  },
+  "requirement-protection": {
+    label: "Ask for a passkey before network rules change",
+    line: "A stolen session can't lift the tailnet rule on production.",
   },
   "passkey-verification": {
-    label: "Passkey verification",
-    report:
-      "Counts requests by a person's dashboard or CLI sign-in that was not made with a trusted passkey that verified them (PIN, fingerprint or face). Only requests that were allowed and succeeded count, and machine credentials never do. Access counts are best-effort: a busy server can drop some, so a count is a lower bound.",
-    enforce: "Such sign-ins would be refused in this organization until the person signs in again with a trusted passkey and a PIN, fingerprint or face.",
+    label: "Only accept sign-ins with a PIN, fingerprint or face",
+    line: "Anyone else has to sign in again.",
   },
   "credential-lifetime": {
-    label: "Credential lifetime",
-    report:
-      "Counts machine credentials issued without a lifetime (they would get the default) and with one above the maximum (they would be refused). OIDC and agent-run credentials are not counted.",
-    enforce: "Machine credentials would get the default lifetime when none is given, and longer ones would be refused. Existing credentials never change.",
+    label: "Make machine tokens expire",
+    line: "After a number of days you choose.",
   },
+};
+const ORDER = Object.keys(CONTROL_TEXT) as SecurityControlName[];
+
+/** What only counting counts, said before it is chosen. */
+const COUNT_NOTE: Record<SecurityControlName, string> = {
+  "admin-step-up":
+    "Counts each admin change made without a passkey: machines and their tokens, access, roles, groups and teams, admins and members, integrations, deletion, and exporting a .env file.",
+  "requirement-protection": "Counts each time a network rule is changed or removed without a passkey. Adding one isn't counted.",
+  "passkey-verification":
+    "Counts each person's request made from a sign-in without a trusted passkey that asked for a PIN, fingerprint or face. Machines are never counted, and a busy server can miss some.",
+  "credential-lifetime": "Counts new machine tokens without an end date, and ones that last longer than the most you allow.",
 };
 
 /** Why a control counted an attempt, in words. */
 export const REASON_TEXT: Record<SecurityReportReason, string> = {
-  "no-approval": "no approval",
-  "machine-credential": "machine credential",
-  "no-evidence": "no sign-in evidence",
-  "not-user-verified": "not verified",
-  "untrusted-passkey": "unconfirmed passkey",
-  "would-default": "would get the default",
-  "would-refuse": "would be refused",
+  "no-approval": "no passkey asked",
+  "machine-credential": "done by a machine",
+  "no-evidence": "signed in before this was recorded",
+  "not-user-verified": "no PIN, fingerprint or face",
+  "untrusted-passkey": "passkey not confirmed yet",
+  "would-default": "no end date",
+  "would-refuse": "lasts too long",
 };
 
-const MODE_LABEL: Record<SecurityControlMode, string> = { off: "Off", report: "Report", enforce: "Enforce" };
+const MODE_LABEL: Record<SecurityControlMode, string> = { off: "Off", report: "Only count", enforce: "On" };
 const MODE_RANK: Record<SecurityControlMode, number> = { off: 0, report: 1, enforce: 2 };
 
 /** Whether a change weakens the control, field by field, as the server decides it. */
@@ -86,16 +90,26 @@ export function loosens(current: SecurityControl, next: { mode: SecurityControlM
   return false;
 }
 
-/** The lifetimes typed, or why they cannot be saved. Both empty clears them. */
-export function parseLifetimes(defaultTtl: string, maxTtl: string): { config: CredentialLifetimeConfig | null } | { error: string } {
-  const d = defaultTtl.trim();
-  const m = maxTtl.trim();
-  if (d === "" && m === "") return { config: null };
-  if (!/^\d+$/.test(d) || !/^\d+$/.test(m)) return { error: "Give both lifetimes in whole seconds, or leave both empty." };
-  const config = { defaultTtlSeconds: Number(d), maxTtlSeconds: Number(m) };
-  if (config.defaultTtlSeconds <= 0) return { error: "The default lifetime must be more than 0 seconds." };
-  if (config.defaultTtlSeconds > config.maxTtlSeconds) return { error: "The default lifetime cannot be longer than the maximum." };
-  return { config };
+const DAY = 86_400;
+/** A stored lifetime as the days field shows it; one that is no whole number of days keeps its decimals. */
+export const asDays = (seconds: number) => String(Math.round((seconds / DAY) * 1000) / 1000);
+
+/**
+ * The days typed, or why they cannot be saved. A field left as it was keeps
+ * the exact seconds stored, which the API and the CLI may have set to
+ * something other than whole days.
+ */
+export function parseLifetimes(defaultDays: string, maxDays: string, stored: CredentialLifetimeConfig | null): { config: CredentialLifetimeConfig } | { error: string } {
+  const seconds = (typed: string, before: number | undefined) => {
+    const t = typed.trim();
+    if (before !== undefined && t === asDays(before)) return before;
+    return /^\d{1,5}$/.test(t) && Number(t) > 0 ? Number(t) * DAY : null;
+  };
+  const defaultTtlSeconds = seconds(defaultDays, stored?.defaultTtlSeconds);
+  const maxTtlSeconds = seconds(maxDays, stored?.maxTtlSeconds);
+  if (defaultTtlSeconds === null || maxTtlSeconds === null) return { error: "Give both as a whole number of days." };
+  if (defaultTtlSeconds > maxTtlSeconds) return { error: "The usual number of days can't be more than the most you allow." };
+  return { config: { defaultTtlSeconds, maxTtlSeconds } };
 }
 
 /** What the request sends: only what changed, and the version it was read at. */
@@ -123,16 +137,32 @@ export function modesOf(control: SecurityControl, available: readonly SecurityCo
   return control.availableModes ?? available;
 }
 
-/** What turning a control to enforce changes at once, said before saving. */
-export const ENFORCE_NOTE: Partial<Record<SecurityControlName, string>> = {
-  "requirement-protection":
-    "From then on, editing or removing a Tailnet Requirement needs the approval of the person asking, with a trusted passkey, and a machine credential cannot do either. Removing a trusted passkey also needs an approval, for everyone in this organization. Creating a requirement stays free.",
-  "credential-lifetime":
-    "From then on, a machine credential issued without a lifetime gets the default, and one asked for longer than the maximum is refused, for people and machines alike. Existing credentials keep their expiry. Removing a trusted passkey also needs an approval, for everyone in this organization.",
-  "admin-step-up":
-    "From then on, each administrative change listed above (machine identities and their credentials, grants, roles, groups and teams, admins and members, integrations, deletion and .env export) needs the approval of the person asking, with a trusted passkey that verifies them. A machine credential is refused, so automation that makes these changes stops: look at report first, where it counts them as machine credential. Someone who has lost every trusted passkey cannot approve; the host operator can enroll a new one (varlatch admin reenroll) or turn the control off (varlatch admin security reset). Removing a trusted passkey also needs an approval, for everyone in this organization.",
-  "passkey-verification":
-    "From then on, every person in this organization, admins included, is refused here until they sign in again with a trusted passkey that asks for a PIN, fingerprint or face; other organizations and machine credentials are not affected. Look at report first: everyone it counts would be refused. Your own sign-in must qualify, or saving is refused. A person whose passkeys cannot verify them gets back in only through the host operator's reset (varlatch admin security reset). Removing a trusted passkey also needs an approval, for everyone in this organization.",
+const REMOVING_PASSKEYS = "Removing a trusted passkey asks for a passkey too, for everyone here.";
+
+/** What turning a control on changes at once, said before saving. */
+export const ENFORCE_NOTE: Record<SecurityControlName, string[]> = {
+  "admin-step-up": [
+    "Adding people or machines, giving access, changing integrations, deleting, and exporting a .env file each ask the person for a trusted passkey.",
+    "A machine can't give one, so automation that does any of these stops. Choose Only count first to see which.",
+    "Someone who lost every trusted passkey needs whoever runs this server: varlatch admin reenroll, or varlatch admin security reset.",
+    REMOVING_PASSKEYS,
+  ],
+  "requirement-protection": [
+    "Changing or removing a network rule asks the person for a trusted passkey. A machine can't do either. Adding a rule stays free.",
+    REMOVING_PASSKEYS,
+  ],
+  "passkey-verification": [
+    "Everyone here, admins included, is refused until they sign in again with a trusted passkey that asks for a PIN, fingerprint or face. Machines aren't affected.",
+    "Choose Only count first: everyone it counts would be refused.",
+    "Your own sign-in has to qualify, or nothing changes.",
+    "Someone whose passkeys can't do this gets back in only through whoever runs this server: varlatch admin security reset.",
+    REMOVING_PASSKEYS,
+  ],
+  "credential-lifetime": [
+    "A new token without an end date gets the usual number of days. One that lasts longer than you allow is refused, for people and machines alike.",
+    "Tokens that exist keep their end date.",
+    REMOVING_PASSKEYS,
+  ],
 };
 
 /** The message for a failed save. */
@@ -140,8 +170,8 @@ export function saveError(err: unknown): string {
   const approval = approvalOutcomeMessage(err);
   if (approval) return approval;
   if (err instanceof VarlatchApiError) {
-    if (err.code === "VERSION_CONFLICT") return "Someone changed this control meanwhile. It was reloaded: check it and save again.";
-    if (err.code === "CONTROL_MODE_UNAVAILABLE") return "Enforce is not available for this control on this server yet. Use report to see what it would do.";
+    if (err.code === "VERSION_CONFLICT") return "Someone changed this meanwhile. It was loaded again: check it and save again.";
+    if (err.code === "CONTROL_MODE_UNAVAILABLE") return "This server can't turn this on yet. Only count shows what it would do.";
     // Enforcing passkey-verification from a sign-in it would refuse (ADR-0054 Decision 7).
     if (err.code === "PASSKEY_VERIFICATION_REQUIRED") {
       return "Your own sign-in would be refused, so nothing was changed. Sign in again with a trusted passkey that asks for your PIN, fingerprint or face, then turn it on.";
@@ -161,10 +191,20 @@ export interface ReportState {
   retry: () => void;
 }
 
+/** The page's first sentence: how many protections are on. */
+export function protectionsSentence(items: readonly SecurityControl[]): string {
+  const on = items.filter((c) => c.mode === "enforce").length;
+  const counting = items.filter((c) => c.mode === "report").length;
+  if (on === 0 && counting === 0) return items.length === 4 ? "All four are off, which is how everyone starts." : "All are off, which is how everyone starts.";
+  const parts = [on === 0 ? "None is on" : `${on} of ${items.length} ${on === 1 ? "is" : "are"} on`];
+  if (counting > 0) parts.push(`${counting} only count${counting === 1 ? "s" : ""}`);
+  return `${parts.join(", ")}.`;
+}
+
 /**
- * The controls section. `admin` decides whether the modes can be changed;
- * `report` is the counts' state, null when the caller cannot read them
- * (or the server has none).
+ * The protections. `admin` decides whether they can be changed; `report` is
+ * the counts' state, null when the caller cannot read them (or the server
+ * has none).
  */
 export function SecurityControlsCard({
   org,
@@ -178,42 +218,13 @@ export function SecurityControlsCard({
   report: ReportState | null;
 }) {
   const available = controls?.availableModes ?? ["off", "report"];
-  const enforceable = (controls?.items ?? []).filter((c) => modesOf(c, available).includes("enforce"));
-  const everyControl = enforceable.length > 0 && enforceable.length === (controls?.items.length ?? 0);
   const data = report?.data ?? null;
+  const rank = (c: SecurityControl) => (ORDER.indexOf(c.control) + ORDER.length + 1) % (ORDER.length + 1);
+  const items = [...(controls?.items ?? [])].sort((a, b) => rank(a) - rank(b));
   return (
-    <SectionCard
-      id="security-controls"
-      title="Controls"
-      description="Optional protections for this organization. Every control is off unless an admin turns it on."
-      className="scroll-mt-6"
-      data-testid="security-controls-section"
-    >
-      <div className="grid gap-x-6 gap-y-1.5 border-b border-bd px-5 py-3.5 text-[13px] sm:grid-cols-[auto_1fr]" data-testid="security-controls-explainer">
-        <span className="font-medium">Off</span>
-        <span className="text-muted">No effect. The default for every control.</span>
-        <span className="font-medium">Report</span>
-        <span className="text-muted">Counts what the control would have done, without refusing or changing anything.</span>
-        <span className="font-medium">Enforce</span>
-        <span className="text-muted" data-testid="security-controls-enforce-note">
-          {enforceable.length === 0
-            ? "Coming in a later release. Report shows today what it would do."
-            : everyControl
-              ? "The control applies."
-              : `The control applies. Offered for ${enforceable.map((c) => CONTROL_TEXT[c.control].label.toLowerCase()).join(", ")}; for the others, coming in a later release.`}
-        </span>
-      </div>
-      {admin ? (
-        <p className="border-b border-bd px-5 py-2.5 text-xs text-muted">
-          Turning a control down or off, or making a lifetime longer, needs your approval with a trusted passkey.
-        </p>
-      ) : (
-        <p className="border-b border-bd px-5 py-2.5 text-xs text-muted" data-testid="security-controls-member-note">
-          An admin of this organization manages these controls.
-        </p>
-      )}
+    <Group id="security-controls" title="Protections" data-testid="security-controls-section">
       {report && <ReportStatus report={report} />}
-      {(controls?.items ?? []).map((c) => (
+      {items.map((c) => (
         <ControlRow
           key={`${c.control}-${c.version}`}
           org={org}
@@ -225,11 +236,11 @@ export function SecurityControlsCard({
           days={data?.days ?? 30}
         />
       ))}
-    </SectionCard>
+    </Group>
   );
 }
 
-/** Where the counts stand: loading, failed (with retry), or as of when, and whether the last refresh failed. */
+/** Said only when the counts could not be loaded, or are not current. */
 export function ReportStatus({ report }: { report: ReportState }) {
   const now = useNow();
   const retry = (
@@ -237,17 +248,10 @@ export function ReportStatus({ report }: { report: ReportState }) {
       Retry
     </Button>
   );
-  if (report.data === null && report.loading) {
-    return (
-      <p className="border-b border-bd px-5 py-2.5 text-xs text-muted" data-testid="security-report-status" data-state="loading">
-        Loading what each control counted…
-      </p>
-    );
-  }
   if (report.data === null && report.error) {
     return (
       <div className="border-b border-bd px-5 py-3" data-testid="security-report-status" data-state="failed">
-        <Callout tone="danger" icon={<TriangleAlert size={16} />} role="alert" actions={retry} title="Could not load what each control counted">
+        <Callout tone="danger" icon={<TriangleAlert size={16} />} role="alert" actions={retry} title="Could not load what was counted">
           {errorMessage(report.error)}
         </Callout>
       </div>
@@ -264,15 +268,11 @@ export function ReportStatus({ report }: { report: ReportState }) {
       </div>
     );
   }
-  return (
-    <p className="border-b border-bd px-5 py-2.5 text-xs text-muted" data-testid="security-report-status" data-state="current">
-      Counts of the last {report.data.days} days, as of {asOf}. The current hour is live and refreshes every minute.
-    </p>
-  );
+  return null;
 }
 
 /** Beside passkey-verification's counts: access counts can be dropped. */
-const BEST_EFFORT = " Access counts are best-effort: a busy server can drop some, so this is a lower bound.";
+const BEST_EFFORT = " A busy server can miss some, so there may be more.";
 
 /** How many entries a control shows before "Show all". */
 const ENTRIES_SHOWN = 5;
@@ -281,36 +281,32 @@ const ENTRIES_SHOWN = 5;
 export function ControlCounts({ control, counts, days }: { control: SecurityControl; counts: SecurityControlCounts; days: number }) {
   const now = useNow();
   const [all, setAll] = useState(false);
+  const [open, setOpen] = useState(false);
   const entries = all ? counts.entries : counts.entries.slice(0, ENTRIES_SHOWN);
+  const best = control.control === "passkey-verification" ? BEST_EFFORT : "";
   if (counts.total === 0) {
     return (
-      <p className="mt-3 rounded-lg border border-bd bg-inset px-3 py-2 text-[13px] text-muted" data-testid={`security-control-counts-${control.control}`} data-total="0">
-        {control.mode === "off"
-          ? `Nothing counted in the last ${days} days. Set it to report to see what it would do.`
-          : `Nothing counted in the last ${days} days.`}
-        {control.control === "passkey-verification" && control.mode !== "off" && BEST_EFFORT}
+      <p className="mt-2 text-[13px] text-muted" data-testid={`security-control-counts-${control.control}`} data-total="0">
+        Nothing counted in the last {days} days.{best}
       </p>
     );
   }
   return (
-    <div className="mt-3 rounded-lg border border-bd" data-testid={`security-control-counts-${control.control}`} data-total={counts.total}>
-      <p className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-bd bg-inset px-3 py-2 text-[13px]">
+    <div className="mt-2" data-testid={`security-control-counts-${control.control}`} data-total={counts.total}>
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
         <span>
-          <span className="font-semibold tabular-nums">{counts.total}</span> counted in the last {days} days
+          Counted <span className="font-semibold tabular-nums text-fg">{counts.total === 1 ? "once" : `${counts.total} times`}</span> in the last {days} days.{best}
         </span>
-        <span className="text-muted" data-testid={`security-control-current-hour-${control.control}`}>
-          {counts.currentHour} this hour
-        </span>
+        <Button size="sm" variant="secondary" aria-expanded={open} onClick={() => setOpen((v) => !v)} data-testid={`security-control-counted-${control.control}`}>
+          {open ? "Hide" : "Show what"}
+        </Button>
       </p>
-      {control.control === "passkey-verification" && (
-        <p className="border-b border-bd px-3 py-1.5 text-xs text-muted" data-testid="security-control-best-effort">
-          {BEST_EFFORT.trim()}
-        </p>
-      )}
+      {open && (
+      <div className="mt-2 overflow-x-auto rounded-lg border border-bd">
       <table className="w-full text-[13px]">
         <thead>
           <tr className="text-left text-xs text-muted">
-            <th className="px-3 py-1.5 font-medium">Operation</th>
+            <th className="px-3 py-1.5 font-medium">What</th>
             <th className="px-3 py-1.5 font-medium">Why</th>
             <th className="px-3 py-1.5 font-medium">Who</th>
             <th className="px-3 py-1.5 text-right font-medium">Count</th>
@@ -342,6 +338,8 @@ export function ControlCounts({ control, counts, days }: { control: SecurityCont
           {all ? "Show fewer" : `Show all ${counts.entries.length}`}
         </button>
       )}
+      </div>
+      )}
     </div>
   );
 }
@@ -370,10 +368,14 @@ function ControlRow({
   const text = CONTROL_TEXT[control.control];
   const lifetime = control.control === "credential-lifetime";
   const [mode, setMode] = useState<SecurityControlMode>(control.mode);
-  const [defaultTtl, setDefaultTtl] = useState(control.config ? String(control.config.defaultTtlSeconds) : "");
-  const [maxTtl, setMaxTtl] = useState(control.config ? String(control.config.maxTtlSeconds) : "");
+  const stored = control.config;
+  const [defaultDays, setDefaultDays] = useState(stored ? asDays(stored.defaultTtlSeconds) : "90");
+  const [maxDays, setMaxDays] = useState(stored ? asDays(stored.maxTtlSeconds) : "365");
   const [error, setError] = useState<string | null>(null);
-  const parsed = lifetime ? parseLifetimes(defaultTtl, maxTtl) : { config: control.config };
+  const [changing, setChanging] = useState(false);
+  // The days are asked for once it does something; turned off, it keeps the ones it had.
+  const askDays = admin && lifetime && mode !== "off" && (changing || mode !== control.mode);
+  const parsed = askDays ? parseLifetimes(defaultDays, maxDays, stored) : { config: stored };
   const next = "config" in parsed ? { mode, config: parsed.config } : null;
   const input = next ? changeInput(control, next) : null;
   const weaker = next ? loosens(control, next) : false;
@@ -385,114 +387,121 @@ function ControlRow({
         qc.invalidateQueries({ queryKey: securityControlsKey(org) }),
         qc.invalidateQueries({ queryKey: controlReportKey(org) }),
       ]);
-      toast.success(`${text.label} saved`, {
-        description: result.loosened ? "Approved with your passkey." : result.changed ? undefined : "Nothing was different.",
+      toast.success("Protection saved", {
+        description: result.changed ? `${text.label}: ${MODE_LABEL[result.control.mode].toLowerCase()}.` : "Nothing was different.",
       });
     },
     onError: async (err) => {
       const message = saveError(err);
       setError(message);
-      toast.error(`${text.label} not saved`, { description: message });
+      toast.error("Not saved", { description: message });
       if (err instanceof VarlatchApiError && err.code === "VERSION_CONFLICT") await qc.invalidateQueries({ queryKey: securityControlsKey(org) });
     },
   });
+  const reset = () => {
+    setMode(control.mode);
+    setDefaultDays(stored ? asDays(stored.defaultTtlSeconds) : "90");
+    setMaxDays(stored ? asDays(stored.maxTtlSeconds) : "365");
+    setChanging(false);
+    setError(null);
+  };
   const options = (["off", "report", "enforce"] as const).map((m) => ({
     value: m,
     label: MODE_LABEL[m],
     disabled: !available.includes(m),
-    ...(available.includes(m) ? {} : { description: m === "enforce" ? "Coming in a later release" : "Not available yet" }),
+    ...(!available.includes(m)
+      ? { description: "This server can't do this yet" }
+      : m === "report"
+        ? { description: "Stops nothing, shows what it would stop" }
+        : {}),
   }));
+  const changed = mode !== control.mode;
+  const editing = changed || changing;
+  const action = mode === control.mode ? "Save" : mode === "enforce" ? "Turn on" : mode === "report" ? "Only count" : "Turn off";
   return (
     <div className="border-b border-bd px-5 py-4 last:border-b-0" data-testid={`security-control-${control.control}`} data-mode={control.mode}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <p className="flex items-center gap-2 text-[14px] font-medium">
-            {text.label}
-            <Badge tone={control.mode === "off" ? "neutral" : "accent"} data-testid={`security-control-mode-${control.control}`}>
-              {control.mode !== "off" && <ShieldCheck size={11} aria-hidden="true" />}
-              {MODE_LABEL[control.mode]}
-            </Badge>
-          </p>
-          <dl className="mt-1.5 space-y-1 text-[13px]">
-            <div>
-              <dt className="inline font-medium">Report counts: </dt>
-              <dd className="inline text-muted" data-testid={`security-control-report-text-${control.control}`}>
-                {text.report}
-              </dd>
-            </div>
-            <div>
-              <dt className="inline font-medium">Enforce would: </dt>
-              <dd className="inline text-muted">
-                {text.enforce}
-                {!available.includes("enforce") && <span className="text-subtle"> (coming in a later release)</span>}
-              </dd>
-            </div>
-          </dl>
-          {lifetime && control.config && (
-            <p className="mt-0.5 text-[13px] text-muted" data-testid="security-control-lifetimes">
-              Default {durationWords(control.config.defaultTtlSeconds)}, at most {durationWords(control.config.maxTtlSeconds)}.
+          <p className="text-[14px] font-medium">{text.label}</p>
+          <p className="mt-0.5 text-[13px] text-muted">{text.line}</p>
+          {control.mode !== "off" && (
+            <p className="mt-0.5 text-[13px] text-muted" data-testid={`security-control-since-${control.control}`}>
+              {lifetime && stored ? `${durationWords(stored.defaultTtlSeconds)} unless someone picks another number, ${durationWords(stored.maxTtlSeconds)} at most. ` : ""}
+              {control.changedAt ? `Changed ${timeAgo(control.changedAt, now)} by ${control.changedBy ? (control.changedBy.name ?? control.changedBy.id) : "whoever runs this server"}.` : ""}
             </p>
           )}
-          <p className="mt-0.5 text-xs text-muted">
-            Version {control.version}
-            {control.changedAt
-              ? `, changed ${timeAgo(control.changedAt, now)}${control.changedBy ? ` by ${control.changedBy.name ?? control.changedBy.id}` : " by whoever runs this server"}`
-              : ", never changed"}
-          </p>
         </div>
-        {admin && (
-          <Select
-            size="sm"
-            value={mode}
-            onChange={(v) => setMode(v as SecurityControlMode)}
-            options={options}
-            aria-label={`${text.label} mode`}
-            data-testid={`security-control-select-${control.control}`}
-          />
+        {admin ? (
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            {lifetime && control.mode !== "off" && !editing && (
+              <Button size="sm" variant="secondary" onClick={() => setChanging(true)} data-testid="security-control-days">
+                Change days
+              </Button>
+            )}
+            <Select
+              size="sm"
+              value={mode}
+              onChange={(v) => setMode(v as SecurityControlMode)}
+              options={options}
+              aria-label={text.label}
+              data-testid={`security-control-select-${control.control}`}
+            />
+          </div>
+        ) : (
+          <span className="shrink-0 text-[13px] text-muted" data-testid={`security-control-mode-${control.control}`}>
+            {MODE_LABEL[control.mode]}
+          </span>
         )}
       </div>
-      {counts && <ControlCounts control={control} counts={counts} days={days} />}
-      {!counts && countsLoading && <Skeleton className="mt-3 h-9 w-full rounded-lg" />}
-      {admin && lifetime && (
-        <div className="mt-3 flex flex-wrap items-end gap-3 text-[13px]">
-          <label className="space-y-1">
-            <span className="block text-muted">Default lifetime (seconds)</span>
-            <Input mono className="w-36" inputMode="numeric" value={defaultTtl} onChange={(e) => setDefaultTtl(e.target.value)} data-testid="security-control-default-ttl" />
-          </label>
-          <label className="space-y-1">
-            <span className="block text-muted">Maximum lifetime (seconds)</span>
-            <Input mono className="w-36" inputMode="numeric" value={maxTtl} onChange={(e) => setMaxTtl(e.target.value)} data-testid="security-control-max-ttl" />
-          </label>
+      {!editing && counts && (control.mode !== "off" || counts.total > 0) && <ControlCounts control={control} counts={counts} days={days} />}
+      {!editing && !counts && countsLoading && control.mode !== "off" && <Skeleton className="mt-3 h-5 w-2/3 rounded-lg" />}
+      {editing && (
+        <div className="mt-3 space-y-3 rounded-lg border border-bd bg-inset px-4 py-3.5 text-[13px]" data-testid={`security-control-change-${control.control}`}>
+          {askDays && (
+            <div className="flex flex-wrap gap-4">
+              <Field label="A new token lasts" hint="days, unless someone picks another number">
+                <Input className="w-24" inputMode="numeric" value={defaultDays} onChange={(e) => setDefaultDays(e.target.value)} data-testid="security-control-default-ttl" />
+              </Field>
+              <Field label="And never longer than" hint="days">
+                <Input className="w-24" inputMode="numeric" value={maxDays} onChange={(e) => setMaxDays(e.target.value)} data-testid="security-control-max-ttl" />
+              </Field>
+            </div>
+          )}
+          {changed && mode === "report" && <p data-testid={`security-control-count-note-${control.control}`}>{COUNT_NOTE[control.control]} It stops nothing.</p>}
+          {changed && mode === "enforce" && (
+            <ul className="list-disc space-y-1.5 pl-4" data-testid={`security-control-enforce-note-${control.control}`}>
+              {ENFORCE_NOTE[control.control].map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
+          {weaker && <p data-testid={`security-control-weaker-${control.control}`}>This protects less than it does now, so it asks for your passkey.</p>}
+          {"error" in parsed && (
+            <p className="text-deny" data-testid="security-control-input-error">
+              {parsed.error}
+            </p>
+          )}
+          {error && (
+            <p className="text-deny" role="alert" data-testid={`security-control-error-${control.control}`}>
+              {error}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              loading={save.isPending}
+              disabled={!input}
+              onClick={() => input && save.mutate(input)}
+              data-testid={`security-control-save-${control.control}`}
+            >
+              {action}
+            </Button>
+            <Button variant="secondary" size="sm" disabled={save.isPending} onClick={reset} data-testid={`security-control-cancel-${control.control}`}>
+              Cancel
+            </Button>
+          </div>
         </div>
-      )}
-      {admin && "error" in parsed && (
-        <p className="mt-2 text-xs text-deny" data-testid="security-control-input-error">
-          {parsed.error}
-        </p>
-      )}
-      {admin && mode === "enforce" && control.mode !== "enforce" && ENFORCE_NOTE[control.control] && (
-        <p className="mt-3 text-[13px] text-muted" data-testid={`security-control-enforce-note-${control.control}`}>
-          {ENFORCE_NOTE[control.control]}
-        </p>
-      )}
-      {admin && input && (
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          <Button
-            variant="primary"
-            size="sm"
-            loading={save.isPending}
-            onClick={() => save.mutate(input)}
-            data-testid={`security-control-save-${control.control}`}
-          >
-            {weaker ? "Approve and save" : "Save"}
-          </Button>
-          {weaker && <span className="text-xs text-muted">This weakens the control: you approve it with a trusted passkey first.</span>}
-        </div>
-      )}
-      {error && (
-        <p className="mt-2 text-[13px] text-deny" role="alert" data-testid={`security-control-error-${control.control}`}>
-          {error}
-        </p>
       )}
     </div>
   );

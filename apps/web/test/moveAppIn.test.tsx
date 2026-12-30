@@ -843,7 +843,7 @@ describe("while frozen, through the freeze gate", () => {
         <ProjectIntegrations />
       </FreezeGate>,
     );
-    expect(text(one("incident-freeze-banner"))).not.toContain("This page is not available");
+    expect(text(one("incident-freeze-banner"))).not.toContain("Nothing here can be read");
     expect(all("project-moves")).toHaveLength(1);
     expect(all("moves-frozen")).toHaveLength(1);
     expect(all("project-integrations-frozen")).toHaveLength(1);

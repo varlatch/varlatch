@@ -38,7 +38,7 @@ const MOST = 3;
 const list = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 
 /** These hold for a whole organization or not at all: the server does not apply them to a project. */
-const ORGANIZATION_ONLY = ["organization.manage", "policy.manage"];
+const ORGANIZATION_ONLY = ["organization.manage", "policy.manage", "identity.manage", "audit.read"];
 
 /** What a set of actions lets someone do, where they were given. */
 export function abilityWords(all: readonly string[], scope: Grant["scope"]["kind"] = "organization"): string {

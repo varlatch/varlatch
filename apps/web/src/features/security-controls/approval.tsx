@@ -113,13 +113,16 @@ export function durationWords(seconds: number): string {
 export function changeValue(field: string, value: string | null): string {
   if (value === null || value === "") return "none";
   if (/TtlSeconds$/.test(field) && /^\d+$/.test(value)) return durationWords(Number(value));
-  return value;
+  return VALUE_WORDS[value] ?? value;
 }
+
+/** The server's words for an integration a freeze stopped. */
+const VALUE_WORDS: Record<string, string> = { held: "stopped", "resumes pushing": "sends again" };
 
 export function fieldLabel(field: string): string {
   const moved = /^Secrets moved in \((\d+)\)$/.exec(field);
   if (moved) return `Moves in (${moved[1]})`;
-  return FIELD_LABELS[field] ?? field;
+  return FIELD_LABELS[field] ?? field.replace(/^Sync Target /, "Integration ");
 }
 
 /** What went wrong, for the person, from an approval route's error. */

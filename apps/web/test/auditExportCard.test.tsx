@@ -93,6 +93,8 @@ async function mount(status: AuditExportStatus) {
     root = create(tree(status));
   });
   await settle();
+  // A copy that runs is one line; the rest is behind its button.
+  if (all("look-audit-export-open")[0]?.props["aria-expanded"] === false) await click("look-audit-export-open");
 }
 /** The page's query answering again, with a newer export. */
 async function rerender(status: AuditExportStatus) {
@@ -133,7 +135,7 @@ beforeEach(() => {
 describe("a live export", () => {
   it("shows its health, destination, retention, heartbeat and what the key may read, never the key", async () => {
     await mount({ enabled: true, export: exportOf() });
-    expect(text(one("audit-export-health"))).toBe("Delivering");
+    expect(text(one("audit-export-health"))).toBe("Working");
     expect(text(one("audit-export-destination"))).toContain("s3.eu-central-1.amazonaws.com, bucket acme-audit, prefix acme/");
     expect(text(one("audit-export-retention"))).toContain("compliance, 400 days; Object Lock verified");
     expect(text(one("audit-export-heartbeat"))).toContain("last at");
@@ -186,7 +188,7 @@ describe("a live export", () => {
   it("stopped by the host operator: said, changes disabled, removal still possible", async () => {
     await mount({ enabled: false, export: exportOf() });
     expect(text(one("audit-export-off"))).toContain("audit_export = off in varlatchd.conf");
-    expect(text(one("audit-export-health"))).toBe("Stopped by the host operator");
+    expect(text(one("audit-export-health"))).toBe("Turned off by whoever runs this server");
     for (const id of ["audit-export-check", "audit-export-change", "audit-export-key"]) expect(one(id).props.disabled, id).toBe(true);
     expect(one("audit-export-remove").props.disabled).not.toBe(true);
   });
@@ -195,7 +197,7 @@ describe("a live export", () => {
     await mount({ enabled: true, export: exportOf() });
     await click("audit-export-check");
     expect(fake.api.checkAuditExport).toHaveBeenCalledWith("acme", { destination: exportOf().destination, retention: { mode: "compliance", days: 400 } });
-    expect(text(one("audit-export-check-result"))).toContain("passed the check");
+    expect(text(one("audit-export-check-result"))).toContain("The test passed");
   });
 
   it("removes only after the organization is named again", async () => {
@@ -204,12 +206,12 @@ describe("a live export", () => {
     await click("audit-export-remove");
     const asked = fake.confirm.mock.calls[0]![0] as { typeToConfirm: string; consequences: { text: string }[]; tone: string };
     expect(asked).toMatchObject({ typeToConfirm: "acme", tone: "danger" });
-    expect(asked.consequences.map((c) => c.text).join(" ")).toContain("What it delivered stays in acme-audit");
+    expect(asked.consequences.map((c) => c.text).join(" ")).toContain("What is in acme-audit stays there");
     expect(fake.api.removeAuditExport).not.toHaveBeenCalled();
     fake.confirm.mockResolvedValue(true);
     await click("audit-export-remove");
     expect(fake.api.removeAuditExport).toHaveBeenCalledWith("acme", 3);
-    expect(fake.toasts).toEqual(["Audit export removed"]);
+    expect(fake.toasts).toEqual(["Copy stopped"]);
   });
 
   it("a change says when it needs an approval, and sends only what changed", async () => {
@@ -223,14 +225,14 @@ describe("a live export", () => {
     expect(text(one("audit-export-save"))).toBe("Save");
     // Shortening: an approval.
     await type("audit-export-days", "30");
-    expect(text(one("audit-export-needs-approval"))).toContain("A shorter or weaker retention needs your approval");
+    expect(text(one("audit-export-needs-approval"))).toContain("Locking it for less time asks for your passkey");
     expect(text(one("audit-export-save"))).toBe("Approve and save…");
     await type("audit-export-days", "400");
     await type("audit-export-bucket", "acme-audit-2");
-    expect(text(one("audit-export-needs-approval"))).toContain("A new destination needs your approval");
+    expect(text(one("audit-export-needs-approval"))).toContain("Another place asks for your passkey");
     await click("audit-export-save");
     expect(fake.api.changeAuditExport).toHaveBeenCalledWith("acme", { expectedVersion: 3, destination: { bucket: "acme-audit-2" } });
-    expect(fake.toasts).toEqual(["Audit export changed"]);
+    expect(fake.toasts).toEqual(["Copy changed"]);
   });
 
   it("a new key goes in a password field and is sent once", async () => {
@@ -301,7 +303,7 @@ describe("after the review of #147", () => {
     const SECRET = "the-secret-access-key-0001";
     fake.api.createAuditExport.mockRejectedValueOnce(new Error("The test write failed (S3 error AccessDenied, HTTP 403): the key may not do this"));
     await mount({ enabled: true, export: null });
-    await click("audit-export-create");
+    await click("look-audit-export-open");
     await type("audit-export-endpoint", "https://s3.eu-central-1.amazonaws.com");
     await type("audit-export-region", "eu-central-1");
     await type("audit-export-bucket", "acme-audit");
@@ -319,7 +321,7 @@ describe("after the review of #147", () => {
     expect(all("audit-export-dialog")).toHaveLength(0);
     expect(JSON.stringify(root.toJSON())).not.toContain(SECRET);
     // Opening the dialog again starts empty.
-    await click("audit-export-create");
+    await click("look-audit-export-open");
     expect(one("audit-export-secret").props.value).toBe("");
   });
 });
@@ -371,8 +373,8 @@ describe("after the review of #150", () => {
 describe("no export", () => {
   it("says it is not set up; setting up checks first if asked, then creates with what was typed", async () => {
     await mount({ enabled: true, export: null });
-    expect(text(one("audit-export-none"))).toContain("Not set up.");
-    await click("audit-export-create");
+    expect(text(one("look-audit-export"))).toContain("no copy outside this server");
+    await click("look-audit-export-open");
     expect(one("audit-export-save").props.disabled).toBe(true);
     expect(one("audit-export-secret").props.type).toBe("password");
     await type("audit-export-endpoint", "https://s3.eu-central-1.amazonaws.com");
@@ -388,7 +390,7 @@ describe("no export", () => {
       retention: { mode: "compliance", days: 400 },
       credential: { accessKeyId: "AKIA0001", secretAccessKey: "the-secret" },
     });
-    expect(text(one("audit-export-check-result"))).toContain("passed the check");
+    expect(text(one("audit-export-check-result"))).toContain("The test passed");
     await click("audit-export-save");
     expect(fake.api.createAuditExport).toHaveBeenCalledWith("acme", {
       destination,
@@ -396,14 +398,15 @@ describe("no export", () => {
       retention: { mode: "compliance", days: 400 },
       from: "beginning",
     });
-    expect(fake.toasts).toEqual(["Audit export set up"]);
+    expect(fake.toasts).toEqual(["The audit log is being copied"]);
   });
 
   it("an ended export: says so; switched off: cannot be set up", async () => {
     await mount({ enabled: false, export: exportOf({ state: "removed", removedAt: "2026-11-12T10:00:00.000Z", lag: null }) });
-    expect(text(one("audit-export-none"))).toContain("The last export was removed on");
-    expect(one("audit-export-create").props.disabled).toBe(true);
-    expect(text(one("audit-export-off"))).not.toContain("can still be removed");
+    expect(text(one("look-audit-export"))).toContain("turned copies off");
+    expect(all("look-audit-export-open")).toHaveLength(0);
+    await mount({ enabled: true, export: exportOf({ state: "removed", removedAt: "2026-11-12T10:00:00.000Z", lag: null }) });
+    expect(text(one("look-audit-export"))).toContain("The last copy was removed on");
   });
 });
 
@@ -418,7 +421,7 @@ describe("the words", () => {
   });
 
   it("names the health", () => {
-    expect(exportHealth(exportOf(), true, NOW).label).toBe("Delivering");
+    expect(exportHealth(exportOf(), true, NOW).label).toBe("Working");
     expect(exportHealth(exportOf({ lag: { pending: 3, oldestPendingAt: iso(2 * 3_600_000) } }), true, NOW).label).toBe("Behind");
     expect(exportHealth(exportOf({ state: "completed" }), true, NOW).label).toBe("Completed");
     expect(exportHealth(exportOf({ state: "abandoned" }), true, NOW).label).toBe("Abandoned");

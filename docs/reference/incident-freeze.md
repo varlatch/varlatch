@@ -103,8 +103,8 @@ and no approval: it only takes access away. Machine credentials can never
 freeze. Give a reason, up to 200 characters: members see it; the audit log
 records that one was given, never its text.
 
-- **Dashboard**: the organization's Security page, "Freeze organization".
-  Type the organization's slug to confirm.
+- **Dashboard**: the organization's Security page, **Freeze…**. It says what
+  stops, asks why, and has you type the organization's slug to confirm.
 - **CLI**:
 
   ```sh
@@ -126,7 +126,7 @@ froze; no second admin is needed. Lifting undoes nothing done during the
 freeze: a credential revoked while frozen stays revoked.
 
 - **Dashboard**: the Security page shows who froze the organization, when
-  and why, and "Lift freeze". The confirmation lists the Sync Targets that
+  and why, and **Lift the freeze…**. The confirmation lists the Sync Targets that
   will resume pushing (to people who may manage Sync Targets; others see
   that they resume, not which); then approve with your passkey.
 - **CLI**:

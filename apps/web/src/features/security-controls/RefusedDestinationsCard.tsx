@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, Ban, CircleCheck, CircleHelp } from "lucide-react";
+import { ArrowUpRight, Ban, CircleHelp } from "lucide-react";
 import { OUTBOUND_POLICY_DOCS, OUTBOUND_REFUSAL_LABELS } from "@varlatch/protocol";
 import type { RefusedDestination, RefusedDestinations } from "@varlatch/sdk";
 import { OUTBOUND_HOST_NOTE, OUTBOUND_REFUSAL_MESSAGES } from "../../lib/outbound";
@@ -9,7 +9,7 @@ import { useSession } from "../../lib/session";
 import { formatDateTime, timeAgo, useNow } from "../../lib/time";
 import { useCapability } from "../projects/hooks";
 import { myPermissionsKey, refusedDestinationsKey } from "./keys";
-import { Badge, Mono, SectionCard } from "../../components/ui";
+import { Badge, Mono } from "../../components/ui";
 
 export { refusedDestinationsKey };
 
@@ -45,6 +45,16 @@ export function useRefusedDestinations(org: string) {
   });
 }
 
+/** The result in a sentence, and whether someone should look. */
+export function refusedTitle(refused: RefusedDestinations): { title: string; fine: boolean } {
+  const { kind } = refusedSummary(refused);
+  const n = refused.items.length;
+  if (kind === "refused") return { title: n === 1 ? "This server blocks one address you use" : `This server blocks ${n} addresses you use`, fine: false };
+  if (kind === "unchecked") return { title: "Some addresses you use could not be checked", fine: false };
+  if (kind === "nothing-configured") return { title: "No webhooks or connections that this server could block", fine: true };
+  return { title: "This server connects to every address you use", fine: true };
+}
+
 /**
  * What the empty or partial result means: an all-clear only when every
  * configured destination was checked. Older servers send no counts.
@@ -77,26 +87,8 @@ export function RefusedDestinationsCard({ refused }: { refused: RefusedDestinati
   const now = useNow();
   const summary = refusedSummary(refused);
   return (
-    <SectionCard
-      id="security-refused-destinations"
-      title="Refused destinations"
-      description="Destinations this organization configured that this installation does not connect to. Deliveries to them wait."
-      className="scroll-mt-6"
-      data-testid="security-refused-destinations"
-      data-count={refused.items.length}
-    >
-      {summary.kind === "all-allowed" || summary.kind === "nothing-configured" ? (
-        <p className="flex items-center gap-2 px-5 py-4 text-[13px] text-muted" data-testid="refused-destinations-none" data-kind={summary.kind}>
-          <CircleCheck size={15} className="text-accent" aria-hidden="true" />
-          {summary.kind === "all-allowed"
-            ? "None. This installation connects to every destination this organization configured."
-            : "None. This organization has no webhooks, Coolify or Convex connections, or OIDC issuers."}
-        </p>
-      ) : summary.kind === "unchecked" ? (
-        <p className="px-5 py-4 text-[13px] text-muted" data-testid="refused-destinations-none" data-kind="unchecked">
-          None of those checked.
-        </p>
-      ) : (
+    <div data-testid="security-refused-destinations" data-count={refused.items.length}>
+      {refused.items.length > 0 && (
         <ul>
           {refused.items.map((d) => (
             <li
@@ -145,6 +137,6 @@ export function RefusedDestinationsCard({ refused }: { refused: RefusedDestinati
           <ArrowUpRight size={12} aria-hidden="true" />
         </a>
       </p>
-    </SectionCard>
+    </div>
   );
 }

@@ -27,6 +27,13 @@ fixes.
 
 ### Changed
 
+- **The Security page is four protections in plain words**, off, on or only
+  counting, each saying what it changes before you save it. Below them is a line
+  for each thing worth a look: admins who can't approve, machine tokens that never
+  end, blocked addresses, a copy of the audit log. How long machine tokens last is
+  in days. The CLI and the API keep their names and seconds.
+- **Freezing an organization** is one button, with what it stops in three
+  sentences before you confirm. Every other page of a frozen organization says so.
 - **Access says in a sentence what each person and machine can do**, what they
   got through a group included. Roles, groups, exact grants and network rules are
   together under **Advanced**. Links to the old tabs still work.

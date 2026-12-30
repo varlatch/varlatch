@@ -320,29 +320,26 @@ describe("the audit export section (ADR-0056)", () => {
     withAuditExport();
     await mount();
     expect(fake.refused).toEqual([]);
-    expect(text(one("audit-export-none"))).toContain("Not set up. The audit log stays in this installation only.");
-    expect(one("audit-export-create").props.disabled).toBe(false);
+    expect(text(one("look-audit-export"))).toContain("The audit log has no copy outside this server");
+    expect(text(one("look-audit-export-open"))).toBe("Set up a copy");
     expect(byTestId("audit-export-live")).toHaveLength(0);
     expect(byTestId("security-member-note")).toHaveLength(0);
   });
 
-  it("a member sees nothing new: no section, no request, the same note", async () => {
+  it("a member sees no row for it, and nothing is asked", async () => {
     fake.actions = MEMBER;
-    await mount();
-    const before = text(one("security-member-note"));
-    root.unmount();
     withAuditExport();
     await mount();
-    expect(byTestId("security-audit-export")).toHaveLength(0);
+    expect(byTestId("look-audit-export")).toHaveLength(0);
     expect(fake.api.getAuditExport).not.toHaveBeenCalled();
     expect(fake.refused).toEqual([]);
-    expect(text(one("security-member-note"))).toBe(before);
+    expect(text(one("security-member-note"))).toContain("the copy of the audit log");
   });
 
   it("is not asked of a server without the capability", async () => {
     fake.api.getAuditExport = vi.fn();
     await mount();
-    expect(byTestId("security-audit-export")).toHaveLength(0);
+    expect(byTestId("look-audit-export")).toHaveLength(0);
     expect(fake.api.getAuditExport).not.toHaveBeenCalled();
   });
 });
@@ -353,58 +350,38 @@ describe("the Security page for an admin", () => {
     expect(one("security-page").props["data-manage"]).toBe("true");
     expect(fake.refused).toEqual([]);
     expect(byTestId("security-member-note")).toHaveLength(0);
-    expect(text(one("security-report-status"))).toContain("Counts of the last 30 days, as of");
-    for (const id of ["security-overview", "security-controls-section", "security-approval-keys", "security-credentials", "security-requirements", "security-checklist"]) {
-      expect(byTestId(id), id).toHaveLength(1);
-    }
-    expect(text(one("security-overview"))).toContain("Admin step-up: report");
+    expect(byTestId("security-report-status")).toHaveLength(0);
     expect(fake.api.securityControlReport).toHaveBeenCalledWith("acme", { days: 30 });
 
-    // Counts: total, the live hour, the first five entries, then all of them.
-    const counts = one("security-control-counts-admin-step-up");
-    expect(text(counts)).toContain("21 counted in the last 30 days");
-    expect(text(one("security-control-current-hour-admin-step-up"))).toBe("2 this hour");
+    // What a protection counted: a sentence, then the first five, then all of them.
+    expect(text(one("security-control-counts-admin-step-up"))).toContain("Counted 21 times in the last 30 days.");
+    expect(byTestId("security-control-entry")).toHaveLength(0);
+    await click("security-control-counted-admin-step-up");
     expect(byTestId("security-control-entry")).toHaveLength(5);
     expect(text(byTestId("security-control-entry")[0]!)).toContain("grant.create");
-    expect(text(byTestId("security-control-entry")[0]!)).toContain("no approval");
     await click("security-control-entries-toggle-admin-step-up");
     expect(byTestId("security-control-entry")).toHaveLength(6);
-    // An off control with nothing counted says how to see what it would do.
-    expect(text(one("security-control-counts-passkey-verification"))).toContain("Set it to report to see what it would do");
+    // One that is off and counted nothing says nothing.
+    expect(byTestId("security-control-counts-passkey-verification")).toHaveLength(0);
 
-    // Approval keys: counts by name, a warning for an admin who cannot approve, no key material.
-    expect(one("approval-keys-idn_ada").props["data-trusted"]).toBe(1);
+    // Who can't approve, then each admin by name.
+    expect(one("look-approval-keys").props["data-state"]).toBe("look");
+    expect(text(one("look-approval-keys"))).toContain("One admin can't approve changes yet");
+    await click("look-approval-keys-open");
     expect(text(one("approval-keys-idn_ada"))).toContain("Laptop");
-    expect(text(one("approval-keys-idn_ada"))).toContain("1 trusted, 1 unconfirmed");
-    expect(text(one("approval-keys-idn_zoe"))).toContain("Cannot approve yet");
-    expect(text(one("approval-keys-warning"))).toContain("One admin has no trusted passkey");
+    expect(text(one("approval-keys-idn_zoe"))).toContain("Can't approve yet");
     expect(text(one("approval-keys-warning"))).toContain("varlatch admin reenroll");
 
-    // Credentials: the summary, expiry warnings first, then the review, linking to Access, Machines.
-    expect(one("credentials-tile-never-used").props["data-value"]).toBe(1);
-    expect(one("credentials-tile-expiring").props["data-value"]).toBe(1);
-    expect(one("credentials-tile-expired").props["data-value"]).toBe(1);
-    expect(text(one("security-credential-expiry-crd_gone"))).toContain("Credential expired");
-    expect(text(one("security-credential-expiry-crd_soon"))).toMatch(/Credential expires in 3 days/);
+    // Tokens: what is wrong with how many, then each of them.
+    expect(text(one("look-credentials"))).toContain("1 machine token ended, 1 ends soon, 1 never ends, 1 was never used");
+    await click("look-credentials-open");
+    expect(text(one("security-credential-expiry-crd_gone"))).toContain("Token expired");
+    expect(text(one("security-credential-expiry-crd_soon"))).toMatch(/Token expires in 3 days/);
     expect(text(one("security-credential-review-crd_never"))).toContain("Never used");
     expect(links()).toContain("/o/acme/access?tab=machines");
 
-    // Requirements: the count and the editor.
-    expect(one("security-requirements-count").props["data-count"]).toBe(1);
-    expect(links()).toContain("/o/acme/access?tab=advanced");
-
-    // Checklist: each item links to its docs page.
+    expect(text(one("look-requirements"))).toContain("One network rule limits where values can be read");
     for (const item of CHECKLIST) expect(links()).toContain(item.url);
-    expect(links()).toContain("/account/security");
-  });
-
-  it("shows enforce as coming in a later release, never as a choice", async () => {
-    await mount();
-    const enforce = one("security-control-select-admin-step-up-enforce");
-    expect(enforce.props.disabled).toBe(true);
-    expect(enforce.props.title).toBe("Coming in a later release");
-    expect(text(one("security-controls-enforce-note"))).toContain("Coming in a later release");
-    expect(text(one("security-control-admin-step-up"))).toContain("(coming in a later release)");
   });
 
   it("says so when nothing was counted and nothing needs a look", async () => {
@@ -423,17 +400,10 @@ describe("the Security page for an admin", () => {
     await mount();
     expect(text(one("security-control-counts-admin-step-up"))).toBe("Nothing counted in the last 30 days.");
     // Zero access counts are not a promise: they can be dropped.
-    expect(text(one("security-control-counts-passkey-verification"))).toContain("Access counts are best-effort: a busy server can drop some");
-    expect(text(one("security-control-report-text-passkey-verification"))).toContain("Only requests that were allowed and succeeded count");
-    expect(byTestId("security-control-entry")).toHaveLength(0);
-    expect(text(one("security-credentials-empty"))).toContain("Nothing to review");
-    expect(text(one("security-requirements-count"))).toBe("No Tailnet Requirements yet.");
-  });
-
-  it("says every control is off when none is on", async () => {
-    fake.api.listSecurityControls = vi.fn(async () => ({ items: CONTROLS.map((c) => control(c.control)), availableModes: ["off", "report"] }));
-    await mount();
-    expect(text(one("security-overview"))).toContain("Every control is off, as it is by default");
+    expect(text(one("security-control-counts-passkey-verification"))).toContain("A busy server can miss some");
+    expect(one("look-credentials").props["data-state"]).toBe("fine");
+    expect(text(one("look-credentials"))).toContain("Every machine token was used in the last 30 days and has an end date");
+    expect(text(one("look-requirements"))).toContain("Values can be read from any network");
   });
 
   it("hides a section the server refuses, and shows another error in its place", async () => {
@@ -444,7 +414,7 @@ describe("the Security page for an admin", () => {
       throw new VarlatchApiError(500, { code: "INTERNAL", message: "Something broke", requestId: "req_2" });
     });
     await mount();
-    expect(byTestId("security-approval-keys")).toHaveLength(0);
+    expect(byTestId("look-approval-keys")).toHaveLength(0);
     expect(text(one("security-credentials-error"))).toContain("Something broke");
     expect(byTestId("security-controls-section")).toHaveLength(1);
   });
@@ -454,6 +424,8 @@ describe("refused destinations on the Security page (ADR-0057)", () => {
   it("lists them for an admin: kind, name, host, reason and since when, and where they are allowed", async () => {
     await mount();
     expect(fake.api.refusedDestinations).toHaveBeenCalledWith("acme");
+    expect(text(one("look-refused-destinations"))).toContain("This server blocks 2 addresses you use");
+    await click("look-refused-destinations-open");
     const card = one("security-refused-destinations");
     expect(card.props["data-count"]).toBe(2);
     const coolify = text(one("refused-destination-pc_1"));
@@ -478,20 +450,23 @@ describe("refused destinations on the Security page (ADR-0057)", () => {
   it("says when nothing is refused", async () => {
     fake.api.refusedDestinations = vi.fn(async () => ({ ...REFUSED, items: [] }));
     await mount();
-    expect(text(one("refused-destinations-none"))).toContain("connects to every destination");
+    expect(one("look-refused-destinations").props["data-state"]).toBe("fine");
+    expect(text(one("look-refused-destinations"))).toContain("connects to every address you use");
   });
 
   it("never reads destinations it could not check as allowed", async () => {
     fake.api.refusedDestinations = vi.fn(async () => ({ ...REFUSED, items: [], unresolved: 4 }));
     await mount();
-    expect(one("refused-destinations-none").props["data-kind"]).toBe("unchecked");
-    expect(text(one("refused-destinations-none"))).not.toContain("connects to every destination");
+    expect(one("look-refused-destinations").props["data-state"]).toBe("look");
+    expect(text(one("look-refused-destinations"))).toContain("Some addresses you use could not be checked");
+    await click("look-refused-destinations-open");
     expect(text(one("refused-destinations-unchecked"))).toContain("4 of 4 destinations could not be checked");
   });
 
   it("names destinations it could not check next to refused ones", async () => {
     fake.api.refusedDestinations = vi.fn(async () => ({ ...REFUSED, unresolved: 1 }));
     await mount();
+    await click("look-refused-destinations-open");
     expect(byTestId("refused-destination-pc_1")).toHaveLength(1);
     expect(text(one("refused-destinations-unchecked"))).toContain("1 of 4 destinations could not be checked: its name did not resolve");
   });
@@ -499,7 +474,7 @@ describe("refused destinations on the Security page (ADR-0057)", () => {
   it("says when the organization configured nothing to check", async () => {
     fake.api.refusedDestinations = vi.fn(async () => ({ ...REFUSED, items: [], checked: 0 }));
     await mount();
-    expect(one("refused-destinations-none").props["data-kind"]).toBe("nothing-configured");
+    expect(text(one("look-refused-destinations"))).toContain("No webhooks or connections that this server could block");
   });
 
   it("is not asked for without organization.manage, and named in the member note", async () => {
@@ -508,15 +483,15 @@ describe("refused destinations on the Security page (ADR-0057)", () => {
     await mount();
     expect(fake.refused).toEqual([]);
     expect(fake.api.refusedDestinations).not.toHaveBeenCalled();
-    expect(byTestId("security-refused-destinations")).toHaveLength(0);
-    expect(text(one("security-member-note"))).toContain("destinations this installation refuses (needs organization.manage)");
+    expect(byTestId("look-refused-destinations")).toHaveLength(0);
+    expect(text(one("security-member-note"))).toContain("blocked addresses");
   });
 
   it("is not asked of a server without the capability", async () => {
     fake.api.meta = async () => ({ apiMajor: 1, capabilities: CAPABILITIES.filter((c) => c !== "security.refused-destinations") });
     await mount();
     expect(fake.api.refusedDestinations).not.toHaveBeenCalled();
-    expect(byTestId("security-refused-destinations")).toHaveLength(0);
+    expect(byTestId("look-refused-destinations")).toHaveLength(0);
   });
 });
 
@@ -531,14 +506,9 @@ describe("the Security page for a member", () => {
     expect(byTestId("security-control-select-admin-step-up")).toHaveLength(0);
     expect(byTestId("security-report-status")).toHaveLength(0);
     const note = text(one("security-member-note"));
-    expect(note).toContain("An admin of this organization manages its security");
-    expect(note).toContain("what each control counted (needs organization.manage)");
-    expect(note).toContain("machine credentials to review (needs identity.manage)");
-    expect(note).toContain("Tailnet Requirements (needs policy.read)");
-    for (const id of ["security-approval-keys", "security-credentials", "security-requirements", "security-control-counts-admin-step-up"]) {
-      expect(byTestId(id), id).toHaveLength(0);
-    }
-    expect(byTestId("security-checklist")).toHaveLength(1);
+    expect(note).toContain("An admin looks after this");
+    for (const left of ["what each protection counted", "which admins can approve", "machine tokens to look at", "network rules"]) expect(note).toContain(left);
+    expect(byTestId("security-look")).toHaveLength(0);
     expect(fake.api.listIdentities).not.toHaveBeenCalled();
     expect(fake.api.securityControlReport).not.toHaveBeenCalled();
     expect(fake.api.securityApprovalKeys).not.toHaveBeenCalled();
@@ -551,15 +521,15 @@ describe("the Security page for a member", () => {
     fake.actions = [...MEMBER, "identity.manage", "policy.read"];
     await mount();
     expect(fake.refused).toEqual([]);
-    expect(byTestId("security-credentials")).toHaveLength(1);
-    expect(byTestId("security-requirements")).toHaveLength(1);
-    expect(byTestId("security-approval-keys")).toHaveLength(0);
+    expect(byTestId("look-credentials")).toHaveLength(1);
+    expect(byTestId("look-requirements")).toHaveLength(1);
+    expect(byTestId("look-approval-keys")).toHaveLength(0);
     expect(byTestId("security-control-counts-admin-step-up")).toHaveLength(0);
     expect(byTestId("security-control-select-admin-step-up")).toHaveLength(0);
     const note = text(one("security-member-note"));
-    expect(note).toContain("needs organization.manage");
-    expect(note).not.toContain("identity.manage");
-    expect(note).not.toContain("policy.read");
+    expect(note).toContain("which admins can approve");
+    expect(note).not.toContain("machine tokens");
+    expect(note).not.toContain("network rules");
   });
 
   it("says so when the permission lookup fails, shows nothing it would have to guess, and recovers on retry", async () => {
@@ -577,7 +547,7 @@ describe("the Security page for a member", () => {
     fail = false;
     await click("security-permissions-retry");
     expect(byTestId("security-permissions-error")).toHaveLength(0);
-    expect(byTestId("security-approval-keys")).toHaveLength(1);
+    expect(byTestId("look-approval-keys")).toHaveLength(1);
   });
 });
 
@@ -591,18 +561,18 @@ describe("the counts of the controls", () => {
     await mount();
     const status = one("security-report-status");
     expect(status.props["data-state"]).toBe("failed");
-    expect(text(status)).toContain("Could not load what each control counted");
+    expect(text(status)).toContain("Could not load what was counted");
     expect(text(status)).toContain("Counting is down.");
     expect(byTestId("security-control-counts-admin-step-up")).toHaveLength(0);
     fail = false;
     await click("security-report-retry");
-    expect(one("security-report-status").props["data-state"]).toBe("current");
-    expect(text(one("security-control-counts-admin-step-up"))).toContain("21 counted");
+    expect(byTestId("security-report-status")).toHaveLength(0);
+    expect(text(one("security-control-counts-admin-step-up"))).toContain("Counted 21 times");
   });
 
   it("say they are not current when a refresh fails, and keep the last counts with their time", async () => {
     await mount();
-    expect(one("security-report-status").props["data-state"]).toBe("current");
+    expect(byTestId("security-report-status")).toHaveLength(0);
     fake.api.securityControlReport = vi.fn(async () => {
       throw new VarlatchApiError(500, { code: "INTERNAL", message: "Counting is down.", requestId: "req_5" });
     });
@@ -612,17 +582,17 @@ describe("the counts of the controls", () => {
     expect(status.props["data-state"]).toBe("stale");
     expect(text(status)).toMatch(/Counts as of .+; refreshing them failed/);
     expect(text(status)).toContain("not current");
-    expect(text(one("security-control-counts-admin-step-up"))).toContain("21 counted");
+    expect(text(one("security-control-counts-admin-step-up"))).toContain("Counted 21 times");
   });
 
   it("show a placeholder while they load, without moving the page", async () => {
     let release: (r: SecurityControlReport) => void = () => undefined;
     fake.api.securityControlReport = vi.fn(() => new Promise<SecurityControlReport>((resolve) => (release = resolve)));
     await mount();
-    expect(one("security-report-status").props["data-state"]).toBe("loading");
+    expect(byTestId("security-control-counts-admin-step-up")).toHaveLength(0);
     await act(async () => release(report()));
     await settle();
-    expect(one("security-report-status").props["data-state"]).toBe("current");
+    expect(byTestId("security-report-status")).toHaveLength(0);
   });
 });
 
@@ -685,7 +655,7 @@ describe("loosening on the Security page", () => {
 
     await mount((page) => <ApprovalDialogProvider>{page}</ApprovalDialogProvider>);
     await click("security-control-select-admin-step-up-off");
-    expect(text(one("security-control-save-admin-step-up"))).toBe("Approve and save");
+    expect(text(one("security-control-save-admin-step-up"))).toBe("Turn off");
     const reportsBefore = calls.filter((c) => c.path.endsWith("/control-report")).length;
     await act(async () => void one("security-control-save-admin-step-up").props.onClick());
     await settle();
@@ -696,7 +666,7 @@ describe("loosening on the Security page", () => {
     expect(patches.map((c) => c.approval)).toEqual([null, "apr_9"]);
     expect(patches[1]!.body).toEqual({ mode: "off", expectedVersion: 1 });
     expect(byTestId("approval-dialog")).toHaveLength(0);
-    expect(fake.toasts).toEqual(["Admin step-up saved"]);
+    expect(fake.toasts).toEqual(["Protection saved"]);
     expect(calls.filter((c) => c.path.endsWith("/control-report")).length).toBeGreaterThan(reportsBefore);
   });
 });
