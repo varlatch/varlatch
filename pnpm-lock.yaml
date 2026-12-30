@@ -182,11 +182,11 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  js-yaml@>=4.0.0 <4.3.2: 4.3.2
+  js-yaml@>=4.0.0 <4.3.3: 4.3.3
   '@hono/node-server@>=1.19.10 <2.1.6': 2.1.6
   hono@>=4.0.0 <4.13.16: 4.13.16
   '@redocly/openapi-core@1.34.19>minimatch': 11.0.25
-  ws@>=8.0.0 <8.23.0: 8.23.1
+  ws@>=8.0.0 <8.23.2: 8.23.4
 
 pnpmfileChecksum: sha256-ik/M+vWrJ2nWNO/eXcYjfWF1Hlo62rVbicUUf7pu7q4=
 
@@ -1937,8 +1937,8 @@ packages:
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
 
-  js-yaml@4.3.2:
-    resolution: {integrity: sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==}
+  js-yaml@4.3.3:
+    resolution: {integrity: sha512-Ba8qCsNXxvfnGJyExbqwstn5IFwq8XC2HkzWmJasttDy0B+wDPhZ6CfwcSpSUcgjChic8VBPQG0yumFhofT0rQ==}
     hasBin: true
 
   jsesc@3.1.0:
@@ -2508,8 +2508,8 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.23.1:
-    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -3228,7 +3228,7 @@ snapshots:
       colorette: 1.4.0
       https-proxy-agent: 7.0.6(supports-color@10.2.2)
       js-levenshtein: 1.1.6
-      js-yaml: 4.3.2
+      js-yaml: 4.3.3
       minimatch: 11.0.25
       pluralize: 8.0.0
       yaml-ast-parser: 0.0.43
@@ -3668,7 +3668,7 @@ snapshots:
     dependencies:
       esbuild: 0.27.0
       prettier: 3.9.6
-      ws: 8.23.1
+      ws: 8.23.4
     optionalDependencies:
       react: 19.1.1
     transitivePeerDependencies:
@@ -3956,7 +3956,7 @@ snapshots:
 
   js-tokens@4.0.0: {}
 
-  js-yaml@4.3.2:
+  js-yaml@4.3.3:
     dependencies:
       argparse: 2.0.1
 
@@ -4437,7 +4437,7 @@ snapshots:
 
   wrappy@1.0.2: {}
 
-  ws@8.23.1: {}
+  ws@8.23.4: {}
 
   yallist@3.1.1: {}
 

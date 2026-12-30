@@ -106,7 +106,7 @@ what the bundler includes.
 | tslib | 1.14.1 | 0BSD | dashboard |
 | tslib | 2.8.1 | 0BSD | dashboard |
 | tsyringe | 4.10.0 | MIT | dashboard |
-| ws | 8.23.1 | MIT | dashboard |
+| ws | 8.23.4 | MIT | dashboard |
 | zod | 4.6.7 | MIT | dashboard |
 
 ## Go modules
@@ -1523,7 +1523,7 @@ MIT License
     SOFTWARE
 ````
 
-### ws@8.23.1
+### ws@8.23.4
 
 ````text
 Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com>
