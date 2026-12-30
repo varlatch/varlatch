@@ -32,12 +32,15 @@ const ENV_LINE = /^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*=(?!=*\s*$)/m;
  */
 export function MissingValues({
   gaps,
+  checked,
   canWrite,
   onChange,
   onImport,
   asking,
 }: {
   gaps: Gap[];
+  /** Whether these are all: false while the values or the contract could not be read. */
+  checked: boolean;
   canWrite: boolean;
   /** The unsaved value, or null for none. */
   onChange: (name: string, value: string | null) => void;
@@ -53,7 +56,7 @@ export function MissingValues({
   const box = useRef<HTMLDivElement>(null);
   // A field once shown stays shown, whatever is found missing next to it.
   const seen = useRef(new Set<string>());
-  const todo = gaps.filter((g) => g.draft === undefined);
+  const todo = gaps.filter((g) => g.draft === undefined && !g.taken);
   for (const g of todo) {
     if (todo.filter((t) => seen.current.has(t.name)).length >= SHOWN) break;
     seen.current.add(g.name);
@@ -80,12 +83,18 @@ export function MissingValues({
     <>
       {gaps.length > 0 && (
         <Callout
-          tone={todo.length > 0 ? "danger" : "info"}
+          tone={todo.length > 0 || !checked ? "danger" : "info"}
           data-testid="missing-values"
           className="px-5 py-4"
           title={
             <span className="text-[15px] font-semibold">
-              {todo.length === 0 ? "Nothing is missing once you save" : todo.length === 1 ? "1 value is missing" : `${todo.length} values are missing`}
+              {!checked
+                ? "Could not check what else is missing"
+                : todo.length === 0
+                  ? "Nothing is missing once you save"
+                  : todo.length === 1
+                    ? "1 value is missing"
+                    : `${todo.length} values are missing`}
             </span>
           }
         >
@@ -167,7 +176,10 @@ function GapField({
     e.preventDefault();
     if (rows && rows.length > 0) onImport(rows);
     else if (ENV_LINE.test(pasted)) {
-      toast.error("Nothing was pasted", { description: "This looks like a .env file, and one of its lines is not NAME=value." });
+      toast.error("Nothing was pasted", {
+        description: "This looks like a .env file, and one of its lines is not NAME=value.",
+        action: { label: "Use it as the value", onClick: () => set(pasted) },
+      });
     } else {
       const { selectionStart, selectionEnd } = e.currentTarget;
       set(text.slice(0, selectionStart ?? text.length) + pasted + text.slice(selectionEnd ?? text.length));
@@ -236,10 +248,12 @@ function GapField({
         )}
       </div>
       {/* The same height with or without a value: nothing below moves while typing. */}
-      {(gap.draft !== undefined || onAsk) && (
+      {(gap.draft !== undefined || gap.taken || onAsk) && (
         <p className="mt-1.5 text-[12.5px] text-muted">
           {gap.draft !== undefined ? (
             gap.taken ? "Someone else has set it by now. Saving replaces their value." : "Not saved yet."
+          ) : gap.taken ? (
+            "Someone else has set it by now."
           ) : (
             <>
               {waiting && "Waiting for someone to enter it. "}

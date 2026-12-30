@@ -174,11 +174,11 @@ export function EditorPage() {
     const d = drafts.get(envName, name);
     return d?.op === "set" ? d.value : undefined;
   };
+  const gapsChecked = contract.known && values.isSuccess;
   const gaps = rows.filter((r) => {
     if (editing === r.name) return false;
-    const draft = draftOf(r.name);
-    if (draft !== undefined) return typedAbove.has(r.name);
-    return contract.known && values.isSuccess && r.state === "missing_required";
+    if (typedAbove.has(r.name)) return true;
+    return draftOf(r.name) === undefined && gapsChecked && r.state === "missing_required";
   });
   const secretCount = rows.filter((r) => r.sensitive).length;
   const gapsAbove = canWrite && filter === "" && segment === "all";
@@ -401,6 +401,7 @@ export function EditorPage() {
     const n = drafts.count;
     drafts.setDrafts(new Map());
     setEditing(null);
+    setTypedAbove(new Set());
     toast.undo(`Discarded ${plural(n, "change")}`, () => drafts.setDrafts(saved));
   };
 
@@ -478,6 +479,7 @@ export function EditorPage() {
       {(gapsAbove || !canWrite) && (
         <MissingValues
           gaps={gaps.map((r) => ({ name: r.name, contract: r.contract, sensitive: r.sensitive, draft: draftOf(r.name), taken: r.server !== undefined }))}
+          checked={gapsChecked}
           canWrite={canWrite}
           onChange={(name, value) => {
             setTypedAbove((s) => (s.has(name) ? s : new Set(s).add(name)));
