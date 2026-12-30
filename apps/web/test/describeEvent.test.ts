@@ -252,7 +252,7 @@ describe("describeEvent", () => {
     ).toBe("gave claude-code-agent the right to use secrets");
     expect(
       sentence(event({ eventType: "grant.created", resource: { subjectIdentityId: "idn_x" }, metadata: { actions: "a,b,c" } })),
-    ).toBe("granted 3 permissions to an identity");
+    ).toBe("gave an identity 3 permissions");
   });
 
   it("never shows a raw ID when a name is unknown", () => {

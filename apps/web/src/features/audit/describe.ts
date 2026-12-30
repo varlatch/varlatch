@@ -905,11 +905,11 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
 
     // ---- webhooks and installation
     case "webhook.created":
-      return { icon: "webhook", title: "Webhook registered", segments: ["added a webhook", ...(str(m.url) ? [" ", { kind: "mono" as const, text: str(m.url)! }] : [])] };
+      return { icon: "webhook", title: "Webhook added", segments: ["added a webhook", ...(str(m.url) ? [" ", { kind: "mono" as const, text: str(m.url)! }] : [])] };
     case "webhook.updated":
-      return { icon: "webhook", title: "Webhook changed", segments: ["changed an audit webhook"] };
+      return { icon: "webhook", title: "Webhook changed", segments: ["changed a webhook"] };
     case "webhook.revoked":
-      return { icon: "trash", title: "Webhook revoked", segments: ["removed a webhook"] };
+      return { icon: "trash", title: "Webhook removed", segments: ["removed a webhook"] };
     case "bootstrap.completed":
       return { icon: "login", title: "Installation bootstrapped", segments: ["set up this installation"] };
     case "recovery.completed":
